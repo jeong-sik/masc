@@ -37,7 +37,8 @@ masc-tui 가 띄운 서버에서는 이 일이 생기지 않는다. masc-tui 는
   물려받지 않는다. 새 세션의 리더가 나중에 터미널 장치를 열어야 한다면 `O_NOCTTY` 로 열어
   제어 터미널을 새로 얻지 않는다.
 - **I2.** 서버의 프로세스 그룹을 끄면 자손이 모두 끝난다. 이 그룹을 끄는 곳은 여럿이다.
-  - masc-tui 와 `masc setup` 의 `Masc_tui_server_lifecycle.stop`: TERM 을 보내고 5초 뒤 KILL 한다.
+  - masc-tui 와 `masc setup` 의 `Masc_server_lifecycle.stop`: TERM 을 보내고 그룹이 끝날 때까지
+    기다린다. 서버가 스스로 정한 종료 한도(`[shutdown] force_timeout_sec`)를 5초 넘기면 KILL 한다.
   - launchd 의 그룹 종료.
   - 운영자의 `kill -- -<pgid>`.
 - **I3.** 터미널에서 띄운 서버도 Ctrl+C 와 터미널 닫힘에 정리 종료한다.
@@ -55,8 +56,8 @@ masc-tui 가 띄운 서버에서는 이 일이 생기지 않는다. masc-tui 는
 자식은 `/dev/tty` 를 열지 못하게 된다. 하지만 I2 가 깨진다.
 
 - 자식이 서버 그룹을 떠나서, 그룹을 끄는 신호가 자식에게 닿지 않는다.
-- `masc setup` 은 TERM 뒤 5초에 KILL 한다. 서버 정리는 10초까지 걸릴 수 있다. 그 사이에 서버가
-  KILL 되면 자식은 고아로 남는다. 적대적 리뷰에서 ppid 1 인 고아를 재현했다.
+- 정리를 끝내지 못한 서버가 KILL 되면 자식은 고아로 남는다. TERM 뒤 5초에 KILL 하던 `masc setup`
+  으로 적대적 리뷰에서 ppid 1 인 고아를 재현했다.
 - 터미널 hangup, launchd 의 그룹 종료도 자식을 놓친다. 손자 프로세스는 신호를 아예 받지 못한다.
 
 ### 3.2 서버가 SIGTTIN·SIGTTOU 무시

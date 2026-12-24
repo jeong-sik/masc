@@ -15,11 +15,6 @@ let is_health_body_ready body =
       | Error _ -> false)
   | exception Yojson.Json_error _ -> false
 
-let stop_owned_server_async owned =
-  Eio.Cancel.protect (fun () ->
-      Eio_unix.run_in_systhread (fun () ->
-          Masc_server_lifecycle.stop owned ~grace_sec:5.0))
-
 let start_owned_server t =
   let cli = t.Executor_state.cli in
   let discovery =
@@ -41,7 +36,11 @@ let start_owned_server t =
             ~env:(Unix.environment ()))
       |> Result.map (fun owned ->
              (match Atomic.exchange t.Executor_state.owned_server (Some owned) with
-             | Some prev -> stop_owned_server_async prev
+             | Some prev ->
+                 (* It has ended, but its group may hold what it started. *)
+                 Eio.Cancel.protect (fun () ->
+                     Eio_unix.run_in_systhread (fun () ->
+                         Masc_server_lifecycle.stop prev))
              | None -> ());
              owned)
 

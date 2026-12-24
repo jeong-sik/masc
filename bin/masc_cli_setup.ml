@@ -450,7 +450,10 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_run
     ~finally:(fun () ->
       match !owned with
       | None -> ()
-      | Some server -> Masc_server_lifecycle.stop server ~grace_sec:5.0)
+      | Some server ->
+        if Masc_server_lifecycle.is_running server then
+          prerr_endline "Stopping the server this setup started.";
+        Masc_server_lifecycle.stop server)
     (fun () ->
       try
         require_valid_workspace_config base_path;

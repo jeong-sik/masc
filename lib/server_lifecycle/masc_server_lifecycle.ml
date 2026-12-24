@@ -70,6 +70,7 @@ type exit_observation =
 
 type owned_server = {
   pgid : int;
+  base_path : string;
   output : startup_output;
   observed : exit_observation Atomic.t;
 }
@@ -204,13 +205,73 @@ let start ~masc_bin ~flags ~base_path ~host ~port ~env =
       Ok
         {
           pgid = handle.Process_eio_detached.devnull_pgid;
+          base_path;
           output;
           observed = Atomic.make Still_running;
         }
   | Error msg -> Error msg
 
-let stop t ~grace_sec =
-  Process_eio_detached.tree_kill ~pgid:t.pgid ~signal:Sys.sigterm ~grace_sec
+(* A server ends itself once its shutdown takes [shutdown] force_timeout_sec,
+   but arms that limit on its main fiber. SIGKILL is for a server whose main
+   fiber never gets there, so it comes this much later. *)
+let kill_margin_sec = 5.0
+
+let workspace_float ~base_path key =
+  match
+    In_channel.with_open_bin
+      (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+      In_channel.input_all
+  with
+  | exception Sys_error _ -> None
+  | text ->
+    Option.bind
+      (Result.to_option (Otoml.Parser.from_string_result text))
+      (fun document ->
+        Otoml.find_result document Otoml.get_float (String.split_on_char '.' key)
+        |> Result.to_option)
+
+(* The server reads the environment it was started with, its workspace's
+   runtime.toml, then the copy this build carries. The programs that start one
+   do not load the workspace's file, so the reader below would skip it. A value
+   the server refuses is one it never ran with. *)
+let kill_after_sec ~base_path =
+  let module Shutdown = Env_config_runtime.Shutdown in
+  let key = Shutdown.force_timeout_sec_toml_key in
+  let in_workspace =
+    match Env_config_core.resolve_value Shutdown.force_timeout_sec_env with
+    | Env_config_core.From_env _ | Env_config_core.From_toml _ -> None
+    | Env_config_core.Unset -> workspace_float ~base_path key
+  in
+  let limit =
+    match in_workspace with
+    | Some seconds when Float.is_finite seconds && seconds > 0.0 -> seconds
+    | Some _ | None ->
+      (try Shutdown.force_timeout_sec ()
+       with Env_config_core.Config_error _ -> Shipped_runtime_toml.float key)
+  in
+  limit +. kill_margin_sec
+
+let stop_poll_interval_s = 0.1
+
+let stop t =
+  let signal_group signal =
+    Process_eio_detached.tree_kill ~pgid:t.pgid ~signal ~grace_sec:0.0
+  in
+  signal_group Sys.sigterm;
+  let deadline =
+    Monotonic_deadline.after ~seconds:(kill_after_sec ~base_path:t.base_path)
+  in
+  let rec wait () =
+    (* The group of an ended server still answers until it is collected. *)
+    ignore (observe_exit t : exit_observation);
+    if Process_eio_detached.is_pgid_alive ~pgid:t.pgid then
+      if Monotonic_deadline.passed deadline then signal_group Sys.sigkill
+      else begin
+        Unix.sleepf stop_poll_interval_s;
+        wait ()
+      end
+  in
+  wait ()
 
 (* RFC-0470 §4.2: the supervisor of a server started from a terminal. *)
 

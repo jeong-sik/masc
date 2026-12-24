@@ -26,10 +26,13 @@
 #   --build       dune build bin/masc_tui.exe before touching anything;
 #                 a failed build leaves the running session untouched.
 #   --timeout N   whole seconds to wait for the old session to end after
-#                 SIGTERM (default 10: the TUI gives a first SIGTERM a full
-#                 finish, so a mid-turn session needs more than one refresh;
-#                 a second SIGTERM would force an immediate end, and this
-#                 script never sends one).
+#                 SIGTERM (default 20). The TUI gives a first SIGTERM a full
+#                 finish, so a mid-turn session needs more than one refresh.
+#                 A session that started its own server ends once that server
+#                 has: at most 5 seconds past the workspace's [shutdown]
+#                 force_timeout_sec, which is 10 as shipped. A second SIGTERM
+#                 would force an immediate end, and this script never sends
+#                 one.
 #   --dry-run     report what would happen; restart nothing.
 #   --base-path P the base path for the fresh TUI and where per-PID exit
 #                 logs are looked for (default: the checkout root).
@@ -66,7 +69,7 @@ TUI_COMM_A="masc_tui.exe"
 TUI_COMM_B="masc-tui"
 
 BASE_PATH=""
-TIMEOUT=10
+TIMEOUT=20
 DRY_RUN=0
 DO_BUILD=0
 

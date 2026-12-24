@@ -38,7 +38,7 @@ val execute : Executor_state.t -> Cmd.t -> unit
 val execute_all : Executor_state.t -> Cmd.t list -> unit
 (** Flatten and dispatch a command list in order. *)
 
-val shutdown : ?preserve_owned_server:bool -> Executor_state.t -> unit
-(** Shut down {!Sse_hub}, {!Voice_runner}, and (unless
-    [preserve_owned_server = true], e.g. during an in-place restart) stop any
-    auto-started local {!Masc_server_lifecycle.owned_server}. *)
+val shutdown : Executor_state.t -> unit
+(** Shut down {!Sse_hub} and {!Voice_runner}. The local
+    {!Masc_server_lifecycle.owned_server} keeps running: it can take seconds
+    to end, so the caller stops it once the terminal is given back. *)

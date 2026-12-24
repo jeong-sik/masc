@@ -428,8 +428,11 @@ let test_a_second_start_joins_the_first () =
   @@ fun () ->
   Out_channel.with_open_bin masc (fun oc ->
       Printf.fprintf oc
-        "#!/bin/sh\necho started >> %s\nuntil [ -e %s ]; do /bin/sleep 0.05; done\nexit 3\n"
-        (Filename.quote starts) (Filename.quote release));
+        "#!/bin/sh\n\
+         echo started >> %s\n\
+         while [ -d %s ] && ! [ -e %s ]; do /bin/sleep 0.05; done\n\
+         exit 3\n"
+        (Filename.quote starts) (Filename.quote dir) (Filename.quote release));
   Unix.chmod masc 0o700;
   Unix.putenv "PATH" dir;
   let port =

@@ -125,18 +125,9 @@ let test_start_stop_reaped () =
       Alcotest.(check bool)
         "owned server comes up after start" true
         (Process_eio_detached.is_pgid_alive ~pgid);
-      L.stop owned ~grace_sec:0.3;
-      let rec await_exit tries =
-        if not (L.is_running owned) then true
-        else if tries <= 0 then false
-        else (
-          Unix.sleepf 0.05;
-          await_exit (tries - 1))
-      in
+      L.stop owned;
       Alcotest.(check bool)
-        "lifecycle observes and reaps the exited child" true (await_exit 40);
-      Alcotest.(check bool)
-        "reaped startup handle stays exited" false (L.is_running owned);
+        "lifecycle observes and reaps the exited child" false (L.is_running owned);
       Alcotest.(check bool)
         "owned server is gone after stop and reap" false
         (Process_eio_detached.is_pgid_alive ~pgid);
@@ -186,6 +177,45 @@ let test_a_process_with_domains_starts_a_server () =
   let script = write_script base_path "fake-masc" "#!/bin/sh\nexit 4\n" in
   let report = await_exit_report (start_fake ~script ~base_path ~port:18993) in
   Alcotest.(check string) "the server ran" "exited with status 4" report.L.status
+
+(* A server finishes its Keepers' turns after SIGTERM and then exits 0. *)
+let test_stop_waits_for_the_servers_own_shutdown () =
+  let base_path = temp_dir "tui-lifecycle-shutdown" in
+  let script =
+    write_script base_path "fake-masc"
+      "#!/bin/sh\n\
+       trap 'sleep 1; echo stored > turns; exit 0' TERM\n\
+       echo up > up\n\
+       sleep 30\n"
+  in
+  let owned = start_fake ~script ~base_path ~port:18992 in
+  let rec await_up tries =
+    if not (Sys.file_exists (Filename.concat base_path "up")) then
+      if tries <= 0 then Alcotest.fail "the server did not come up"
+      else begin
+        Unix.sleepf 0.05;
+        await_up (tries - 1)
+      end
+  in
+  await_up 100;
+  L.stop owned;
+  Alcotest.(check string) "it stored what its turns did" "stored\n"
+    (read_file (Filename.concat base_path "turns"));
+  Alcotest.(check bool) "it ended by itself" true
+    (match L.observe_exit owned with
+     | L.Exited_with (Unix.WEXITED 0) -> true
+     | L.Exited_with (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _)
+     | L.Still_running | L.Reaped_elsewhere -> false)
+
+let test_kill_waits_out_the_servers_own_limit () =
+  let base_path = temp_dir "tui-lifecycle-limit" in
+  let masc = Filename.concat base_path ".masc" in
+  let config = Filename.concat masc "config" in
+  List.iter (fun dir -> Unix.mkdir dir 0o755) [ masc; config ];
+  Out_channel.with_open_bin (Filename.concat config "runtime.toml") (fun oc ->
+      output_string oc "[shutdown]\nforce_timeout_sec = 45.0\n");
+  Alcotest.(check bool) "SIGKILL comes after the workspace's limit" true
+    (L.kill_after_sec ~base_path > 45.0)
 
 let last_line_testable =
   Alcotest.testable
@@ -335,7 +365,11 @@ let () =
       ( "start_stop",
         [ Alcotest.test_case "start then stop is reaped" `Quick test_start_stop_reaped;
           Alcotest.test_case "a process with domains starts a server" `Quick
-            test_a_process_with_domains_starts_a_server ]
+            test_a_process_with_domains_starts_a_server;
+          Alcotest.test_case "stop waits for the server's own shutdown" `Quick
+            test_stop_waits_for_the_servers_own_shutdown;
+          Alcotest.test_case "SIGKILL waits out the server's own limit" `Quick
+            test_kill_waits_out_the_servers_own_limit ]
       );
       ( "startup_output",
         [

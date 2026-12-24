@@ -135,9 +135,16 @@ val start :
     this process exiting. Returns the owned handle, or a message on spawn
     failure. *)
 
-val stop : owned_server -> grace_sec:float -> unit
-(** Tree-kill only this owned server: SIGTERM to the process group, then
-    SIGKILL after [grace_sec] if anything survives. Idempotent. *)
+val stop : owned_server -> unit
+(** SIGTERM to this server's process group, then wait until the group has
+    ended. What is left of it after {!kill_after_sec} gets SIGKILL. Blocks the
+    calling thread. *)
+
+val kill_after_sec : base_path:string -> float
+(** How long {!stop} waits: the limit a server of this workspace sets its own
+    shutdown, [[shutdown] force_timeout_sec], and 5 seconds. The server
+    interrupts its Keepers and stores what their turns did within that limit,
+    so a shorter wait would lose it. *)
 
 (** {1 A server started from a terminal}
 

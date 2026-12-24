@@ -267,7 +267,7 @@
   .ms-sound input {width:4rem}
   .ms-tools {order:2}
 }
-.ms-lane-selection {position:absolute;inset-block:0;pointer-events:none;background:var(--selection-bg);border-inline:1px solid var(--selection-border)}
+.ms-lane-selection {position:absolute;inset-block:0;pointer-events:none;background:color-mix(in srgb,var(--selection-border) 18%,transparent);border-inline:1px solid var(--selection-border)}
 .ms-track-lane canvas[data-range]{touch-action:pan-y}
 .ms-arrange-panel {border-bottom:1px solid var(--line-2);background:var(--bg-1);font-size:12px}
 .ms-arrange-panel > summary {display:list-item;padding:6px 12px;border:0;background:var(--bg-2);font-weight:600}

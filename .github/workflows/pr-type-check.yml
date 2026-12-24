@@ -95,35 +95,31 @@ permissions:
 # `cancel-in-progress: false` cancels the one left pending when a third run
 # of that head arrives.
 #
-# A new head does stop the runs of the heads before it: the first step of
-# `changes` cancels them by run id. Their check runs sit on commits the pull
+# A new head does stop the runs of the heads before it: `stop-older-heads`
+# cancels them by run id. Their check runs sit on commits the pull
 # request has left, so none of them is a required check of the new head. In the
 # day before 2026-12-24 about 410 of 1270 pull request runs were still going
 # when the next head arrived; most branches push their changelog fragment
 # within three minutes of opening, because the file is named after the number.
 
 jobs:
-  changes:
+  # A job of its own, because its token can cancel and start workflow runs.
+  # `changes` runs scripts out of the pull request's merge commit, and those must
+  # not get that token. This job runs nothing from the pull request.
+  stop-older-heads:
+    if: >-
+      github.event.action == 'synchronize'
+      && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read
-      actions: write # cancel the runs of older heads
-    outputs:
-      src: ${{ steps.filter.outputs.src }}
-      dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
-      rocq: ${{ steps.filter.outputs.rocq }}
-      radio_web: ${{ steps.filter.outputs.radio_web }}
-      graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
+      actions: write
     steps:
       # A lower run number keeps a late run from stopping a newer one, and the
-      # head comparison leaves the second run of this same head alone. This job
-      # is a required check, so a refused API call shows on this step and does
-      # not fail the job. A fork's token cannot cancel runs.
+      # head comparison leaves the second run of this same head alone. A refused
+      # API call shows on this step and does not fail the job: a run that goes on
+      # costs a runner and nothing else. A fork's token cannot cancel runs.
       - name: Stop the runs of this pull request's older heads
-        if: >-
-          github.event.action == 'synchronize'
-          && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -147,6 +143,18 @@ jobs:
           done <<<"$older"
           exit "$failed"
 
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      src: ${{ steps.filter.outputs.src }}
+      dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
+      rocq: ${{ steps.filter.outputs.rocq }}
+      radio_web: ${{ steps.filter.outputs.radio_web }}
+      graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
+    steps:
       # No checkout and no REST call. The file list is the difference between
       # the pull request's merge commit and its first parent (the base branch,
       # lower stack layers included), read with a blobless two-commit fetch:

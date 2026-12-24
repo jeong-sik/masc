@@ -206,7 +206,22 @@ let test_provider_quota_family_threads_hint () =
     (KFR.Retry_after_observed { retry_class = (KFR.Hard_quota KFR.Provider_quota_refused); retry_after = Some 3600.0 })
     (Agent_core.Error.Provider
        (Llm_provider.Error.HardQuota
-          { provider = "glm"; retry_after = Some 3600.0; detail = "balance 0" }));
+          { provider = "glm"
+          ; refusal = Llm_provider.Retry.Limit_spent
+          ; retry_after = Some 3600.0
+          ; detail = "balance 0"
+          }));
+  check_route
+    "a client that says the account is unpaid is a payment refusal"
+    (KFR.Retry_after_observed
+       { retry_class = KFR.Hard_quota KFR.Payment_refused; retry_after = None })
+    (Agent_core.Error.Provider
+       (Llm_provider.Error.HardQuota
+          { provider = "claude_code"
+          ; refusal = Llm_provider.Retry.Unpaid
+          ; retry_after = None
+          ; detail = "plan ended"
+          }));
   (* [keeper_runtime_attempt] folds RateLimit and HardQuota into one transport
      value for the walk. The route reads the provider error before that fold,
      so a rate limit stays this candidate's backpressure and never becomes
@@ -1153,7 +1168,11 @@ let test_retry_after_hint_clamps_to_max_retry_after_s () =
        })
     (Agent_core.Error.Provider
        (Llm_provider.Error.HardQuota
-          { provider = "glm"; retry_after = Some 120_000.0; detail = "quota" }));
+          { provider = "glm"
+          ; refusal = Llm_provider.Retry.Limit_spent
+          ; retry_after = Some 120_000.0
+          ; detail = "quota"
+          }));
   check_route
     "within-ceiling 12h hint is preserved verbatim"
     (KFR.Retry_after_observed

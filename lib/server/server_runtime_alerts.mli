@@ -11,8 +11,9 @@ type account_cause =
       (** the provider refused the credential: a 401, or an official client
           whose login ended *)
   | Payment_refused
-      (** the provider refused to serve the account until it is paid for (a 402)
-          and stated no time it will serve it again *)
+      (** the provider refused to serve the account until it is paid for (a 402,
+          or an official client that says so) and stated no time it will serve
+          it again *)
   | Every_request_refused
       (** the smallest request was refused too: a spend-limit 400 lands here,
           a single malformed request does not *)

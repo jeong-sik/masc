@@ -7088,7 +7088,11 @@ let test_a_quota_hint_that_names_no_time_is_recorded_as_observed () =
                 Error
                   (Agent_core.Error.Provider
                      (Llm_provider.Error.HardQuota
-                        { provider = "other"; retry_after; detail = "out of credit" })))
+                        { provider = "other"
+                        ; refusal = Llm_provider.Retry.Limit_spent
+                        ; retry_after
+                        ; detail = "out of credit"
+                        })))
              [ id ]
          in
          Alcotest.(check bool)
@@ -7585,7 +7589,8 @@ let test_delayed_failure_release () =
       let terminal = ref None in
       let err = Agent_core.Error.Provider
           (Llm_provider.Error.HardQuota
-             { provider = id; retry_after = Some 5.; detail = "quota" }) in
+             { provider = id; refusal = Llm_provider.Retry.Limit_spent
+             ; retry_after = Some 5.; detail = "quota" }) in
       let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:assignment_id ~runtime_id_of:Fun.id
@@ -8507,6 +8512,7 @@ let test_attempt_loop_reorders_shared_quota_sibling_same_turn () =
                       (Agent_core.Error.Provider
                          (Llm_provider.Error.HardQuota
                             { provider = "shared_a"
+                            ; refusal = Llm_provider.Retry.Limit_spent
                             ; retry_after = Some 300.0
                             ; detail = "account quota exhausted"
                             })))
@@ -8559,6 +8565,7 @@ let test_attempt_quota_scope_survives_runtime_reload () =
                     (Agent_core.Error.Provider
                        (Llm_provider.Error.HardQuota
                           { provider = "shared_a"
+                          ; refusal = Llm_provider.Retry.Limit_spent
                           ; retry_after = Some 300.0
                           ; detail = "old account quota exhausted"
                           })))
@@ -8826,7 +8833,11 @@ let test_a_resumed_walk_goes_on_past_the_hint_and_reaches_the_failed_runtime_las
             | "B" ->
               Agent_core.Error.Provider
                 (Llm_provider.Error.HardQuota
-                   { provider = "acct_b"; retry_after = Some 88441.0; detail = "weekly limit reached" })
+                   { provider = "acct_b"
+                   ; refusal = Llm_provider.Retry.Limit_spent
+                   ; retry_after = Some 88441.0
+                   ; detail = "weekly limit reached"
+                   })
             | "C" -> retryable_network_error "C dropped the connection"
             | _ -> stop_the_walk)
       in
@@ -9392,7 +9403,11 @@ let note_shared_reset_ahead () =
 let shared_account_refusal provider =
   Agent_core.Error.Provider
     (Llm_provider.Error.HardQuota
-       { provider; retry_after = Some 300.0; detail = "account quota exhausted" })
+       { provider
+       ; refusal = Llm_provider.Retry.Limit_spent
+       ; retry_after = Some 300.0
+       ; detail = "account quota exhausted"
+       })
 ;;
 
 let unexpected_candidate id = Alcotest.failf "unexpected candidate %s" id

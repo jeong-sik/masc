@@ -334,11 +334,11 @@ let claude_quota_standing : Runtime_claude_turn.quota_block -> Runtime_candidate
 ;;
 
 let standing_of_signal_refusal ~now = function
-  | Some (Llm_provider.Retry.Signal_hard_quota { retry_after; resets_at; _ }) ->
+  | Some (Llm_provider.Retry.Signal_hard_quota { refusal; retry_after; resets_at; _ }) ->
     (* The rule a Keeper turn's refusal is dated by, too. *)
     Some
       (Runtime_candidate_standing.Hard_quota
-         { source = Runtime_quota_window.Provider_quota_refused
+         { source = Keeper_runtime_failure_route.quota_source refusal
          ; resets_at =
              Runtime_standing_laws.Publication.quota_deadline
                (fun a b -> Float.compare a b < 0)

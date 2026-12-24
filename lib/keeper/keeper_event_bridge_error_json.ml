@@ -409,7 +409,7 @@ let core_provider_error_fields error =
     ; "retry_after_s", retry_after_json retry_after
     ; "detail", `String detail
     ]
-  | Llm_provider.Error.HardQuota { provider; retry_after; detail } ->
+  | Llm_provider.Error.HardQuota { provider; refusal = _; retry_after; detail } ->
     [ "variant", `String "hard_quota"
     ; "message", `String message
     ; "provider", `String provider

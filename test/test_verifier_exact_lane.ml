@@ -297,6 +297,7 @@ let claude_code_hard_quota ~retry_after =
   Agent_core.Error.Provider
     (Llm_provider.Error.HardQuota
        { provider = "claude_code"
+       ; refusal = Llm_provider.Retry.Limit_spent
        ; retry_after
        ; detail = "Claude Code quota blocked (rate_limit=rejected api_status=429)"
        })

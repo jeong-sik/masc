@@ -522,7 +522,11 @@ let test_split_failure_kinds_stay_distinct () =
     (Krf.of_core_error
        (Agent_core.Error.Provider
           (Llm_provider.Error.HardQuota
-             { provider = "claude_code"; retry_after = None; detail = "spent" })))
+             { provider = "claude_code"
+             ; refusal = Llm_provider.Retry.Limit_spent
+             ; retry_after = None
+             ; detail = "spent"
+             })))
       .Krf.cause;
   check "timeout -> silent"
     Krf.Failure_kind.Silent

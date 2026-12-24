@@ -36,14 +36,14 @@ let core_error_of_refusal ?response_clock ~detail ~overflow_message ~unclassifie
          { message = detail
          ; reason = Agent_core.Retry.Request_body_refused_by_provider { status = 413 }
          })
-  | Some (Llm_provider.Retry.Signal_hard_quota { retry_after; resets_at; _ }) ->
+  | Some (Llm_provider.Retry.Signal_hard_quota { refusal; retry_after; resets_at; _ }) ->
     let retry_after =
       match Option.bind resets_at (wait_until_reset ?response_clock) with
       | Some _ as wait -> wait
       | None -> retry_after
     in
     Agent_core.Error.Provider
-      (Llm_provider.Error.HardQuota { provider = "acp"; retry_after; detail })
+      (Llm_provider.Error.HardQuota { provider = "acp"; refusal; retry_after; detail })
   | Some (Llm_provider.Retry.Signal_rate_limited { retry_after; _ }) ->
     Agent_core.Error.Provider
       (Llm_provider.Error.RateLimit { provider = "acp"; retry_after; detail })

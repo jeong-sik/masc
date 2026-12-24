@@ -4980,10 +4980,14 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
   let unavail_err = rpc ~code:503 "upstream overloaded" in
   let overflow_err = rpc ~data:(data_code "context_length_exceeded") "prompt exceeds model window" in
   let other_err = rpc "internal schema parse failure" in
-  check_core "exceeded_current_quota_error -> HardQuota" quota_err (function
-    | Agent_core.Error.Provider (Agent_core.Llm_provider.Error.HardQuota _) -> true | _ -> false);
-  check_core "402 -> HardQuota" quota_402_err (function
-    | Agent_core.Error.Provider (Agent_core.Llm_provider.Error.HardQuota _) -> true | _ -> false);
+  check_core "exceeded_current_quota_error -> a spent limit" quota_err (function
+    | Agent_core.Error.Provider
+        (Agent_core.Llm_provider.Error.HardQuota { refusal = Retry.Limit_spent; _ }) -> true
+    | _ -> false);
+  check_core "402 -> an unpaid account" quota_402_err (function
+    | Agent_core.Error.Provider
+        (Agent_core.Llm_provider.Error.HardQuota { refusal = Retry.Unpaid; _ }) -> true
+    | _ -> false);
   check_core "RESOURCE_EXHAUSTED + QUOTA_EXCEEDED data -> HardQuota with retry_after"
     resource_exhausted_quota_err (function
     | Agent_core.Error.Provider

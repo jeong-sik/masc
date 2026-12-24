@@ -448,6 +448,12 @@ let classify_structured_refusal ~retry_after_header ~status ~body : structured_r
     signals
 ;;
 
+type account_refusal =
+  | Unpaid
+  | Limit_spent
+
+let account_refusal_of_status status = if status = 402 then Unpaid else Limit_spent
+
 type signal_refusal =
   | Signal_context_overflow of
       { message : string
@@ -456,6 +462,7 @@ type signal_refusal =
   | Signal_request_body_too_large of { message : string }
   | Signal_hard_quota of
       { message : string
+      ; refusal : account_refusal
       ; retry_after : float option
       ; resets_at : float option
       }
@@ -495,21 +502,21 @@ let classify_structured_signals
   in
   let classify_by_fields () =
     if signals_indicate_account_quota signals
-    then Some (Signal_hard_quota { message; retry_after; resets_at })
+    then Some (Signal_hard_quota { message; refusal = Limit_spent; retry_after; resets_at })
     else if signals_indicate_context_overflow signals
     then Some (Signal_context_overflow { message; limit = signals.n_ctx })
     else classify_non_quota_overflow_fields ()
   in
   match refusal_http_status_opt http_status with
-  | Some 402 -> Some (Signal_hard_quota { message; retry_after; resets_at })
+  | Some 402 -> Some (Signal_hard_quota { message; refusal = Unpaid; retry_after; resets_at })
   | Some 401 -> Some (Signal_auth_error { message })
   | Some 403 ->
     if signals_indicate_account_quota signals
-    then Some (Signal_hard_quota { message; retry_after; resets_at })
+    then Some (Signal_hard_quota { message; refusal = Limit_spent; retry_after; resets_at })
     else Some (Signal_authorization_error { message })
   | Some 429 ->
     if signals_indicate_account_quota signals
-    then Some (Signal_hard_quota { message; retry_after; resets_at })
+    then Some (Signal_hard_quota { message; refusal = Limit_spent; retry_after; resets_at })
     else Some (Signal_rate_limited { message; retry_after })
   | Some 413 -> Some (Signal_request_body_too_large { message })
   | Some (400 | 422 as status) ->
@@ -517,7 +524,7 @@ let classify_structured_signals
      | Some (Structured_context_overflow { message; limit }) ->
        Some (Signal_context_overflow { message; limit })
      | Some (Structured_account_quota { message; retry_after }) ->
-       Some (Signal_hard_quota { message; retry_after; resets_at })
+       Some (Signal_hard_quota { message; refusal = Limit_spent; retry_after; resets_at })
      | None -> classify_non_quota_overflow_fields ())
   | Some status ->
     (match server_status_class_of_code status with

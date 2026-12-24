@@ -45,7 +45,9 @@ type scope
     cannot be mixed accidentally at call sites. *)
 
 type refusal = Keeper_runtime_failure_route.hard_quota_source =
-  | Payment_refused  (** an HTTP 402: the account's balance or budget *)
+  | Payment_refused
+      (** the account has to be paid for: an HTTP 402, or an official client
+          that says so *)
   | Provider_quota_refused  (** the provider's typed hard quota, e.g. a spent usage window *)
 (** The typed constructor a hard-quota refusal arrived as. *)
 

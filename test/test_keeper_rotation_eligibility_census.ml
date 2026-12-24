@@ -72,6 +72,7 @@ let provider_hard_quota =
   Agent_core.Error.Provider
     (Llm_provider.Error.HardQuota
        { provider = "claude_code"
+       ; refusal = Llm_provider.Retry.Limit_spent
        ; retry_after = None
        ; detail = "Claude Code subscription quota blocked"
        })

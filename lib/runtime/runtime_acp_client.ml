@@ -710,9 +710,9 @@ let rpc_error ~method_name ~code ~message ~data =
       Retry.classify_structured_json ?http_status ~fallback_message:message
         (Option.value ~default:`Null structured_data)
     with
-    | Some (Retry.Signal_hard_quota { message; retry_after; resets_at }) ->
+    | Some (Retry.Signal_hard_quota { message; refusal; retry_after; resets_at }) ->
       let resets_at = Option.bind resets_at calendar_moment in
-      Some (Retry.Signal_hard_quota { message; retry_after; resets_at })
+      Some (Retry.Signal_hard_quota { message; refusal; retry_after; resets_at })
     | ( Some
           ( Retry.Signal_context_overflow _
           | Retry.Signal_request_body_too_large _
@@ -5693,7 +5693,11 @@ let prompt
         (* No reset was stated. Leave the duration to the quota policy. *)
         Some
           (Llm_provider.Retry.Signal_hard_quota
-             { message; retry_after = None; resets_at = None })
+             { message
+             ; refusal = Llm_provider.Retry.Limit_spent
+             ; retry_after = None
+             ; resets_at = None
+             })
       | Runtime_kimi_session_log.No_quota_evidence ->
         Llm_provider.Retry.classify_structured_json
           ?http_status:status

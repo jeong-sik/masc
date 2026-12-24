@@ -508,6 +508,7 @@ let provider_error_of_quota_block ~observed_at ~detail
   | Runtime_claude_turn.Quota_spent { resets_at; windows = _ } ->
     Llm_provider.Error.HardQuota
       { provider = "claude_code"
+      ; refusal = Llm_provider.Retry.Limit_spent
       ; retry_after =
           Option.map
             (fun timestamp -> Float.max 0.0 (Float.of_int timestamp -. observed_at))
@@ -601,7 +602,11 @@ let claude_error_to_core_error ?response_clock ?account = function
       } ->
     Agent_core.Error.Provider
       (Llm_provider.Error.HardQuota
-         { provider = "claude_code"; retry_after = None; detail })
+         { provider = "claude_code"
+         ; refusal = Llm_provider.Retry.Unpaid
+         ; retry_after = None
+         ; detail
+         })
   | Runtime_claude_error.Turn_failed_with_observation
       { api_error_status = None
       ; api_error_cause = Some Runtime_claude_turn.Rate_limit

@@ -54,6 +54,7 @@ type provider_error =
       }
   | HardQuota of
       { provider : string
+      ; refusal : Retry.account_refusal
       ; retry_after : float option
       ; detail : string
       }

@@ -677,6 +677,7 @@ let attempt_runtime_candidates
                    Agent_core.Error.Provider
                      (Llm_provider.Error.HardQuota
                         { provider = attempt_runtime_id
+                        ; refusal = Llm_provider.Retry.Limit_spent
                         ; retry_after
                         ; detail = Agent_core.Error.to_string error
                         })

@@ -821,7 +821,11 @@ let test_structured_json_signals_and_status_optional_ssot () =
        with
        | Some
            (Retry.Signal_hard_quota
-             { message = "spent"; retry_after = None; resets_at = Some 1798416000. }) -> ()
+             { message = "spent"
+             ; refusal = Retry.Limit_spent
+             ; retry_after = None
+             ; resets_at = Some 1798416000.
+             }) -> ()
        | _ -> failf "Muse ACP quota of kind %s must be a hard quota with its reset" kind)
     [ "tierLimit"; "a kind added later" ];
   List.iter
@@ -944,7 +948,9 @@ let test_structured_json_signals_and_status_optional_ssot () =
        ~http_status:200
        (parse {|{"error":{"code":402,"message":"Insufficient Balance"}}|})
    with
-   | Some (Retry.Signal_hard_quota { message = "Insufficient Balance"; _ }) -> ()
+   | Some
+       (Retry.Signal_hard_quota
+         { message = "Insufficient Balance"; refusal = Retry.Unpaid; _ }) -> ()
    | _ -> fail "non-refusal caller http_status 200 must not shadow JSON status 402");
   (match
      Retry.classify_structured_json

@@ -53,23 +53,12 @@ let classify_usage_trust ~(usage_reported : bool)
     ~(usage : Agent_core.Types.api_usage) : usage_trust =
   Keeper_usage_trust.classify ~usage_reported ~usage
 
-(* #9943: per-keeper turn-latency bucket counter.  Buckets are
-   chosen so each name a reachable operator state:
+(* #9943: per-keeper turn-latency bucket counter. A turn has no length limit,
+   and one that reviews or writes often takes longer than ten minutes, so a
+   bucket says how long a turn took and nothing about its health.
 
-   - [under_60s]:    routine turn; no signal.
-   - [60-300s]:      acceptable for cloud-LLM heavy turns.
-   - [300-600s]:     unusually slow; investigate if persistent.
-   - [600-1200s]:    long turn — approaches but does not exceed
-                     the keeper turn deadline. Operator-actionable
-                     latency warning.
-   - [over_1200s]:   turn longer than the keeper turn deadline.
-                     Inspect owner-specific runtime evidence
-                     (provider timeout, admission/capacity, or
-                     turn liveness) before classifying the cause.
-
-   Boundaries are inclusive on the upper edge so 60.0 → 60-300,
-   600.0 → 600-1200, 1200.0 → over_1200s.  This matches the
-   typical "alert on turn > 600s" threshold operators use. *)
+   A bound belongs to the bucket above it: 60.0 → 60-300,
+   600.0 → 600-1200, 1200.0 → over_1200s. *)
 let turn_latency_bucket (latency_ms : int) : string =
   let s = float_of_int latency_ms /. 1000.0 in
   if s < 60.0 then "under_60s"
@@ -78,11 +67,6 @@ let turn_latency_bucket (latency_ms : int) : string =
   else if s < 1200.0 then "600-1200s"
   else "over_1200s"
 
-(* Default WARN threshold (10 minutes).  Picks up the 600-1200s
-   and over_1200s buckets without firing on routine cloud-LLM
-   turns. *)
-let long_turn_warn_threshold_ms = 600_000
-
 let record_turn_latency_bucket
     ~(keeper : string)
     ~(latency_ms : int) : unit =
@@ -90,13 +74,7 @@ let record_turn_latency_bucket
   Otel_metric_store.inc_counter
     Keeper_metrics.(to_string TurnLatencyBucket)
     ~labels:[ ("keeper", keeper); ("bucket", bucket) ]
-    ();
-  let threshold = long_turn_warn_threshold_ms in
-  if latency_ms >= threshold then
-    Log.Keeper.warn
-      "[long-turn] keeper=%s latency_ms=%d (>= %d ms threshold) bucket=%s \
-       — inspect owner-specific runtime evidence before classifying timeout cause"
-      keeper latency_ms threshold bucket
+    ()
 
 let label_or_unknown raw =
   let trimmed = String.trim raw in

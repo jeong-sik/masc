@@ -99,10 +99,8 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
     | Some { cost_usd = Some _; _ } -> `Float turn_cost
     | Some { cost_usd = None; _ } | None -> `Null
   in
-  (* #9943: per-keeper turn-latency bucket counter + WARN if the
-     turn crossed the long-turn threshold (default 600s, env-
-     overridable).  Emitted once per snapshot write so the
-     counter rate matches the JSONL row rate. *)
+  (* #9943: per-keeper turn-latency bucket counter.  Emitted once per
+     snapshot write so the counter rate matches the JSONL row rate. *)
   record_turn_latency_bucket ~keeper:meta.name ~latency_ms;
   let runtime_profile =
     latency_runtime_profile

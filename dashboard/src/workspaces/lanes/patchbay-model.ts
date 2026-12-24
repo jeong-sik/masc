@@ -12,7 +12,7 @@ import {
   type LaneArchetype,
 } from './lane-identity'
 import { writerFilterLabel } from './patchbay-channel-writers'
-import { channelFilterLabel, EVERY_CHANNEL, isChannelFilter } from './patchbay-channel-filter'
+import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET } from './patchbay-channel-filter'
 import { GOAL_PHASES, type GoalPhase } from '../work/types'
 import {
   isBlank,
@@ -827,7 +827,7 @@ export function newCable(
     fromJack,
     toJack,
     wake: 'NOW',
-    whenFilter: bringsOwnerMentions({ fromJack }) ? EVERY_CHANNEL : 'any',
+    whenFilter: bringsOwnerMentions({ fromJack }) ? NO_CHANNEL_YET : 'any',
     excludeActor: skipsActorAtFirst(toJack),
     gate: null,
     lastSubjectKey: null,

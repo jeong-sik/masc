@@ -257,9 +257,11 @@ describe('an owner-mention cable', () => {
       .toBe(true)
   })
 
-  it('starts with every channel, wakes at once and writes its channels down', () => {
+  it('starts with no channel chosen, wakes at once and writes its channels down', () => {
     const plugged = newCable([], ownerMention, inbox)
-    expect(plugged.whenFilter).toBe('channel:any')
+    expect(humanFilterLabel(plugged.whenFilter)).toBe('채널을 고르지 않음')
+    // The server refuses this line. An "any" here would be every signal, and "channel:any" every channel.
+    expect(renderPatchToml({ ...createEmptyPatch('calls'), cables: [plugged] })).toContain('when = "channel:"')
     expect(bringsOwnerMentions(plugged)).toBe(true)
     expect(carriesConnector(plugged)).toBe(false)
     expect(wakeOptionsFor(plugged).map((option) => option.mode)).toEqual(['NOW'])
@@ -271,7 +273,7 @@ describe('an owner-mention cable', () => {
   it('names the channels and leaves what it cannot read as written', () => {
     expect(humanFilterLabel('channel:any')).toBe('모든 채널')
     expect(humanFilterLabel('channel:C0123456789,G0987')).toBe('채널 C0123456789, G0987')
-    for (const raw of ['channel:', 'channel:C1,', 'channel:C1,C1', 'channel:D0123', 'channel:general']) {
+    for (const raw of ['channel:C1,', 'channel:C1,C1', 'channel:D0123', 'channel:general']) {
       expect(humanFilterLabel(raw)).toBe(raw)
     }
   })

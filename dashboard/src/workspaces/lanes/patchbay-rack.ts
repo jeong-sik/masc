@@ -189,6 +189,7 @@ import {
 } from './patchbay-walkthrough'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
+import { parseChannelFilter } from './patchbay-channel-filter'
 import { refusedReasonLabel } from './patchbay-refused-reason'
 import { ConnectorFilter } from './patchbay-connector-filter'
 import { OwnerMentionChannels } from './patchbay-owner-mention'
@@ -2249,6 +2250,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
    *  reader's original choice to move are both still current. */
   const handleSavePatch = async (move?: PendingMove): Promise<boolean> => {
     if (draft === null || isReadOnly || inWalkthrough || saving || savingInFlightRef.current || keepFormBeforeMove()) return false
+    const unchosen = draft.cables.find((cable) => parseChannelFilter(cable.whenFilter).kind === 'none_yet')
+    if (unchosen !== undefined) {
+      setSelectedCableId(unchosen.id)
+      setPinnedFlowId(null)
+      setOpError('저장하지 않았습니다. 주인을 부른 글을 받을 채널을 고르세요. 채널 ID를 적거나 「모든 채널」을 누르면 됩니다.')
+      return false
+    }
     savingInFlightRef.current = true
     setOpenPopover(null)
     setSaving(true)

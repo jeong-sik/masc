@@ -1214,6 +1214,22 @@ describe('PatchbayRack DOM integration', () => {
     expect(saved[0]!.toml).toContain('when = "channel:C0123456789,G0987"')
   })
 
+  it('saves a new owner-mention cable only after its channels are chosen', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const rack = await mountConnectorPatch({ walks: [], cables: [] }, { saved, snapshot: { configuredKeeperNames: ['imp'] } })
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-expand-keepers')) })
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-keeper:imp.out.owner_mention')) })
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-keeper:imp.in.inbox')) })
+    const every = () => within(rack.getByTestId('pb-cable-channels')).getByRole('button', { name: '모든 채널' })
+    expect(every().getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(saved).toEqual([])
+    expect(container.textContent).toContain('주인을 부른 글을 받을 채널을 고르세요')
+    await act(async () => { fireEvent.click(every()) })
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(saved[0]!.toml).toContain('when = "channel:any"')
+  })
+
   it('keeps unrecognized writer filters intact while editing a gate', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const rack = await mountConnectorPatch({

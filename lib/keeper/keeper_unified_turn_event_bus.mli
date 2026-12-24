@@ -6,14 +6,16 @@
 
 type t
 
-(** [on_pending_count_change] is invoked with the new [pending_tool_count]
-    whenever a drain changes it. Used to mirror the in-flight
+(** [on_pending_count_change] is invoked whenever a drain changes
+    [pending_tool_count], with a function that reads it. Two drains can call
+    back in either order, so the callback reads the count when it writes it.
+    Used to mirror the in-flight
     tool count into the registry's live [turn_observation] so the supervisor
     sweep can exclude active tool execution from the no-progress window.
     Defaults to a no-op. *)
 val create :
   ?event_bus:Agent_core.Event_bus.t
-  -> ?on_pending_count_change:(int -> unit)
+  -> ?on_pending_count_change:((unit -> int) -> unit)
   -> keeper_name:string
   -> scope:Keeper_turn_scope.t
   -> unit

@@ -61,8 +61,8 @@ let test_correlate_call mode () =
   let publish = Agent_core.Event_bus.publish (Scope.bus bus ~scope) in
   let counts = ref [] in
   let t = EB.create ~event_bus:bus ~keeper_name:"a" ~scope
-      ~on_pending_count_change:(fun n ->
-        counts := (n, Agent_core.Event_bus.subscriber_count bus) :: !counts) () in
+      ~on_pending_count_change:(fun count ->
+        counts := (count (), Agent_core.Event_bus.subscriber_count bus) :: !counts) () in
   let journal = mode <> `Live in
   let first = invocation ~journal "A" in
   let other = match mode with
@@ -274,7 +274,7 @@ let test_reader_takes_events_as_they_arrive () =
       ~event_bus:bus
       ~keeper_name:"a"
       ~scope
-      ~on_pending_count_change:(Eio.Stream.add counts)
+      ~on_pending_count_change:(fun count -> Eio.Stream.add counts (count ()))
       ()
   in
   Fun.protect
@@ -291,6 +291,32 @@ let test_reader_takes_events_as_they_arrive () =
          ; tool_completed "first", 1
          ; tool_completed "second", 0
          ])
+;;
+
+(* The registry may write the first change after the second one. *)
+let test_late_count_write_reads_the_latest () =
+  Eio_main.run @@ fun _env ->
+  let bus = Agent_core.Event_bus.create () in
+  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
+  let publish = Agent_core.Event_bus.publish (Scope.bus bus ~scope) in
+  let writes = ref [] in
+  let t =
+    EB.create
+      ~event_bus:bus
+      ~keeper_name:"a"
+      ~scope
+      ~on_pending_count_change:(fun count -> writes := count :: !writes)
+      ()
+  in
+  Fun.protect
+    ~finally:(fun () -> EB.unsubscribe t)
+    (fun () ->
+       publish (tool_called "first");
+       ignore (EB.drain t);
+       publish (tool_completed "first");
+       ignore (EB.drain t);
+       check (list int) "both writes carry the latest count" [ 0; 0 ]
+         (List.map (fun count -> count ()) !writes))
 ;;
 
 let test_execution_scope_isolates_queue_tracker_and_fsm () =
@@ -310,9 +336,9 @@ let test_execution_scope_isolates_queue_tracker_and_fsm () =
     let published_b = Scope.bus bus ~scope:scope_b in
     let a_counts = ref [] and b_counts = ref [] in
     let a = EB.create ~event_bus:bus ~keeper_name:"a" ~scope:scope_a
-        ~on_pending_count_change:(fun count -> a_counts := count :: !a_counts) () in
+        ~on_pending_count_change:(fun count -> a_counts := count () :: !a_counts) () in
     let b = EB.create ~event_bus:bus ~keeper_name:"a" ~scope:scope_b
-        ~on_pending_count_change:(fun count -> b_counts := count :: !b_counts) () in
+        ~on_pending_count_change:(fun count -> b_counts := count () :: !b_counts) () in
     let evidence () = In_channel.with_open_bin path In_channel.input_all in
     Fun.protect ~finally:(fun () -> EB.unsubscribe a; EB.unsubscribe b) (fun () ->
       Agent_core.Event_bus.publish published_b (tool_called "b-tool");
@@ -553,8 +579,8 @@ let test_background_owner scope_kind () =
     let scope = Scope.create ~keeper_turn_id:101 ~keeper_name:"a" in
     let publish event = Agent_core.Event_bus.publish (Scope.bus bus ~scope) event in
     let seen, signal = Eio.Promise.create () in
-    let on_pending_count_change n =
-      if n = 1 then ignore (Eio.Promise.try_resolve signal ()) in
+    let on_pending_count_change count =
+      if count () = 1 then ignore (Eio.Promise.try_resolve signal ()) in
     let t = EB.create ~event_bus:bus ~keeper_name:"a" ~scope ~on_pending_count_change () in
     Fun.protect ~finally:(fun () -> EB.unsubscribe ~stop:F.External t) (fun () ->
       publish (tool_called "late");
@@ -636,6 +662,8 @@ let () =
     ; ( "concurrency"
       , [ test_case "execution scope isolates queue, tracker and FSM" `Quick
             test_execution_scope_isolates_queue_tracker_and_fsm
+        ; test_case "a late count write reads the latest" `Quick
+            test_late_count_write_reads_the_latest
         ; test_case "concurrent drains preserve tool order and count" `Quick
             test_concurrent_drains_preserve_tool_order_and_count
         ; test_case "pure transitions under concurrent domains" `Quick

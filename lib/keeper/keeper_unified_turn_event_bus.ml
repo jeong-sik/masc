@@ -28,7 +28,7 @@ type t =
   ; drain_mutex : Cross_context_mutex.t
   ; reader : (unit, exn) result Eio.Promise.t option Atomic.t
   ; state : event_bus_state Atomic.t
-  ; on_pending_count_change : int -> unit
+  ; on_pending_count_change : (unit -> int) -> unit
   }
 
 let create ?event_bus ?(on_pending_count_change = fun _ -> ()) ~keeper_name ~scope () =
@@ -139,6 +139,8 @@ let emit_fsm_transition ~keeper_name ~turn_id ~pending_count transition =
       ~to_state:Keeper_turn_fsm.Streaming
 ;;
 
+let pending_tool_count t = (Atomic.get t.state).pending_tool_count
+
 let drain_batch ~site ~closing t =
   (* Serialize dequeue and state-fold under [Cross_context_mutex.with_durable_lock].
      This is Eio-safe across [Runtime_event_bus.drain]'s internal mutex yield,
@@ -191,9 +193,8 @@ let drain_batch ~site ~closing t =
       new_summary, old.pending_tool_count <> new_state.pending_tool_count)
   in
   (* Mirror the in-flight count to the registry outside [t.drain_mutex] so lock
-     order stays strictly separate from [Keeper_registry]'s own mutex, reading
-     the latest authoritative count. *)
-  if count_changed then t.on_pending_count_change (Atomic.get t.state).pending_tool_count;
+     order stays strictly separate from [Keeper_registry]'s own mutex. *)
+  if count_changed then t.on_pending_count_change (fun () -> pending_tool_count t);
   new_summary
 ;;
 
@@ -215,8 +216,6 @@ let tool_completed_count t =
   (Atomic.get t.state).tracker
   |> Keeper_unified_turn_types.turn_tool_completed_count
 ;;
-
-let pending_tool_count t = (Atomic.get t.state).pending_tool_count
 
 (* The wait takes nothing from the queue. A batch taken before [drain_mutex]
    could be folded after a later one that another [drain] took meanwhile. *)

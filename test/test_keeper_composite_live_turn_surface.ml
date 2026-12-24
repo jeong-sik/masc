@@ -59,7 +59,7 @@ let test_live_turn_surfaces_model_and_tools () =
           ~wake:Keeper_registry.Proactive_tick name;
         Keeper_registry.set_turn_selected_runtime ~observation_token:(Some observation_token) ~base_path:base name
           (Some { Keeper_registry.sr_runtime_id = "claude_code.sonnet"; sr_model = Some "claude-sonnet" });
-        Keeper_registry.record_turn_tool_inflight ~observation_token ~base_path:base name ~count:3)
+        Keeper_registry.record_turn_tool_inflight ~observation_token ~base_path:base name ~count:(fun () -> 3))
       ()
   in
   check bool "is_live true" true (J.member "is_live" json |> J.to_bool);
@@ -197,7 +197,7 @@ let test_run_state_in_turn_reports_chat_request () =
         let observation_token = Masc.Keeper_turn_observation_token.fresh () in
         Keeper_registry.mark_turn_started ~turn_id:1 ~observation_token ~base_path:base
           ~wake:Keeper_registry.Chat_request name;
-        Keeper_registry.record_turn_tool_inflight ~observation_token ~base_path:base name ~count:2)
+        Keeper_registry.record_turn_tool_inflight ~observation_token ~base_path:base name ~count:(fun () -> 2))
       ()
   in
   check bool "is_live true during a chat turn" true
@@ -421,7 +421,7 @@ let test_late_predecessor_cannot_finish_successor () =
   start b;
   check int "display counters deliberately coincide" a_counter (live ()).turn_id;
   Keeper_registry.record_turn_tool_inflight ~observation_token:b
-    ~base_path:base name ~count:2;
+    ~base_path:base name ~count:(fun () -> 2);
   let b_hooks = hooks b in
   fire_before_turn b_hooks;
   check (option string) "current hook records progress"
@@ -449,7 +449,7 @@ let test_late_predecessor_cannot_finish_successor () =
     Keeper_registry.mark_turn_runtime_exhausted ~observation_token ~base_path:base name)
     [Some a; None];
   Keeper_registry.record_turn_tool_inflight ~observation_token:a
-    ~base_path:base name ~count:0;
+    ~base_path:base name ~count:(fun () -> 0);
   finish a;
   let after = entry () in
   check bool "stale cleanup leaves the whole successor entry untouched"
@@ -513,7 +513,7 @@ let test_live_turn_survives_non_running_lifecycle () =
     let token = Masc.Keeper_turn_observation_token.fresh () in
     Keeper_registry.mark_turn_started ~turn_id:1 ~observation_token:token ~base_path:base
       ~wake:Keeper_registry.Chat_request name;
-    Keeper_registry.record_turn_tool_inflight ~observation_token:token ~base_path:base name ~count:2;
+    Keeper_registry.record_turn_tool_inflight ~observation_token:token ~base_path:base name ~count:(fun () -> 2);
     let read () =
       match Keeper_registry.get ~base_path:base name with
       | None -> fail "keeper disappeared"

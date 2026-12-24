@@ -58,7 +58,7 @@ let exercise env sw base_path =
   let observation_token = Keeper_turn_observation_token.fresh () in
   Keeper_registry.mark_turn_started ~base_path ~turn_id:1 ~observation_token
     ~wake:Keeper_registry.Proactive_tick keeper;
-  Keeper_registry.record_turn_tool_inflight ~base_path ~observation_token keeper ~count:2;
+  Keeper_registry.record_turn_tool_inflight ~base_path ~observation_token keeper ~count:(fun () -> 2);
   check "tool progress does not edit the task" (same () = initial);
   Keeper_registry.mark_turn_finished ~base_path ~observation_token keeper;
   ignore (add "unrelated");

@@ -1385,13 +1385,15 @@ let record_turn_progress ~observation_token ~base_path name ~event_kind =
 ;;
 
 (* Write-through observation of the turn event bus [pending_tool_count] in the
-   live [turn_observation]. It has no timeout or lifecycle authority. A missing observation or a different ownership token is a no-op, including
-   when a successor has already started before the background drain finishes. *)
+   live [turn_observation]. A missing observation or a different ownership token
+   is a no-op, including when a successor has already started before the
+   background drain finishes. Two drains can come here in either order, so
+   [count] is read inside the update: the last write carries the latest count. *)
 let record_turn_tool_inflight ~observation_token ~base_path name ~count =
   let (_ : bool) =
     update_entry_if_registered ~base_path name (fun e ->
       update_current_turn ~observation_token:(Some observation_token) e
-        (fun obs -> { obs with active_tool_count = count }))
+        (fun obs -> { obs with active_tool_count = count () }))
   in
   ()
 ;;

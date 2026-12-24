@@ -196,7 +196,7 @@ type t = private
   { id : Keeper_execution_scope_id.t
   ; revision : int64
   ; input : Yojson.Safe.t option
-  ; input_sha256 : string
+  ; input_sha256 : Agent_core_sha256.t
   ; gate_obligations : gate_obligation list
       (** The approvals this execution stopped for and has not handed on.
           [Discharge_gate] removes one. [Settle] keeps the rest, so an

@@ -100,7 +100,7 @@ let operation stmt =
       | Some input ->
           let* actual = Operation.execution_digest input
             |> Result.map_error (fun detail -> Integrity_error detail) in
-          if String.equal actual execution_digest then Ok ()
+          if String.equal (Agent_core_sha256.to_hex actual) execution_digest then Ok ()
           else Error (Integrity_error "input_json does not match execution_digest")
     in
     let created_at = Sqlite3.column_double stmt 7 in
@@ -216,7 +216,7 @@ let check_batch_digest input raw =
   | Some input ->
     let* actual = Operation.execution_digest input
       |> Result.map_error (fun detail -> Integrity_error detail) in
-    if String.equal actual digest then Ok digest
+    if String.equal (Agent_core_sha256.to_hex actual) digest then Ok digest
     else Error (Integrity_error "batch original input digest mismatch")
 ;;
 

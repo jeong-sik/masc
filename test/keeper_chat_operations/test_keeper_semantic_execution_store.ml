@@ -650,7 +650,8 @@ let test_input_survives_checkpoint_deferral_and_independent_work () =
     let cp = checkpoint () in
     let deferred = defer_checkpoint store ~now:21. claimed cp in
     let waiting = get store id in
-    check string "admission digest binds actual claimed input" claimed.execution_digest waiting.input_sha256;
+    check string "admission digest binds actual claimed input" claimed.execution_digest
+      (Agent_core_sha256.to_hex waiting.input_sha256);
     check bool "checkpoint keeps original request pending with admitted input" true
       (deferred.state = Chat.Queued && deferred.input = Some input);
     let b = claim store ~now:22. in
@@ -661,7 +662,8 @@ let test_input_survives_checkpoint_deferral_and_independent_work () =
     with_open path (fun reopened ->
       let saved = get reopened id in
       check bool "A retains its own edited input after checkpoint deferral and B" true (saved.input = Some input);
-      check string "A input identity survived reopen" waiting.input_sha256 saved.input_sha256;
+      check bool "A input identity survived reopen" true
+        (Agent_core_sha256.equal waiting.input_sha256 saved.input_sha256);
       let reclaimed = Keeper_chat_operation_queue.claim_next reopened ~now:25. |> store_ok in
       check bool "same request is reclaimed" true
         (Option.map (fun operation -> operation.Chat.operation_id) reclaimed = Some operation_id);
@@ -671,7 +673,8 @@ let test_input_survives_checkpoint_deferral_and_independent_work () =
       check bool "actual delivery releases request input" true (Option.is_none delivered.input);
       let done_ = get reopened id in
       check bool "actual semantic completion releases payload" true (Option.is_none done_.input);
-      check string "terminal admission retains digest" saved.input_sha256 done_.input_sha256;
+      check bool "terminal admission retains digest" true
+        (Agent_core_sha256.equal saved.input_sha256 done_.input_sha256);
       (match Keeper_chat_execution_record.semantic_prepare reopened ~id ~input ~sources:[] ~now:30. |> execution_ok with
        | Semantic_existing same ->
          check bool "terminal retry does not restore released input" true (Option.is_none same.input)
@@ -687,7 +690,8 @@ let test_input_canonical_idempotency_and_conflict () =
     let reordered = `Assoc ["a", `Assoc ["a", `String "A"; "b", `String "B"]; "z", `Int 1] in
     let a = Keeper_chat_execution_record.semantic_prepare store ~id ~input:first ~sources:[] ~now:1. |> execution_ok |> created in
     (match Keeper_chat_execution_record.semantic_prepare store ~id ~input:reordered ~sources:[] ~now:2. |> execution_ok with
-     | Semantic_existing existing -> check string "canonical input is one admission" a.input_sha256 existing.input_sha256
+     | Semantic_existing existing -> check bool "canonical input is one admission" true
+         (Agent_core_sha256.equal a.input_sha256 existing.input_sha256)
      | Semantic_created _ -> fail "object order created another admission");
     (match Keeper_chat_execution_record.semantic_prepare store ~id ~input:(`Assoc ["z", `Int 2]) ~sources:[] ~now:3. with
      | Error (Keeper_chat_execution_record.Admission_conflict _) -> () | _ -> fail "changed input reused admitted identity");

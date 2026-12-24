@@ -221,7 +221,7 @@ let operation operation_id state : (Op.t, string) result =
     { Op.operation_id
     ; batch_membership = None
     ; admission_digest
-    ; execution_digest
+    ; execution_digest = Agent_core_sha256.to_hex execution_digest
     ; sequence = 0L
     ; source
     ; input = None

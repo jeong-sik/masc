@@ -109,7 +109,8 @@ let operation_record keeper_name operation_id state : Keeper_chat_operation.t =
   let input=`Assoc ["message",`String "unanswered request"] in
   {operation_id; batch_membership=None;
    admission_digest=Keeper_chat_operation.admission_digest ~source ~input |> Result.get_ok;
-   execution_digest=Keeper_chat_operation.execution_digest input |> Result.get_ok;
+   execution_digest=Keeper_chat_operation.execution_digest input |> Result.get_ok
+     |> Agent_core_sha256.to_hex;
    sequence=0L; source; input=None; created_at=1.; state}
 
 let failed_operation ?(kind = Keeper_chat_operation.Turn_cancelled) ?(completed_at = 42.)

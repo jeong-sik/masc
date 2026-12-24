@@ -282,7 +282,7 @@ type t =
   { id : Keeper_execution_scope_id.t
   ; revision : int64
   ; input : Yojson.Safe.t option
-  ; input_sha256 : string
+  ; input_sha256 : Agent_core_sha256.t
   ; gate_obligations : gate_obligation list
   ; receipt_obligations : receipt_obligation list
   ; sources : source_member list
@@ -459,7 +459,7 @@ let create ~id ~input ~sources ~now =
 
 let same_admission left right =
   Scope_id.equal left.id right.id && left.sources = right.sources
-  && String.equal left.input_sha256 right.input_sha256
+  && Agent_core_sha256.equal left.input_sha256 right.input_sha256
 
 let recovery_origin = function
   | Preparing -> Some Unconfirmed_sources
@@ -475,7 +475,8 @@ let validate_native_call ~id ~input_sha256 ~phase native_call =
   | No_native_call -> Ok ()
   | Active call | Terminal_unacknowledged (call, _) ->
     if Option.is_none (Scope_id.direct_operation_id id) then Error "native call requires a direct operation"
-    else if call.operation_digest <> input_sha256 then Error "native call operation digest changed"
+    else if call.operation_digest <> Agent_core_sha256.to_hex input_sha256 then
+      Error "native call operation digest changed"
     else match phase, native_call with
       | (Preparing | Ready | Preparing_checkpoint _ | Preparation_wait _ | Suspended _), _ -> Error "native call has no running or terminal execution"
       | (Recovering _ | Settled _), Active _ -> Error "inactive execution retains an active native call"
@@ -559,6 +560,7 @@ let append_native_history history call =
 
 let validate_native_history ~id ~input_sha256 ~native_call history =
   let module Ids = Set.Make (String) in
+  let operation_digest = Agent_core_sha256.to_hex input_sha256 in
   let rec validate call_ids locators = function
     | [] -> Ok ()
     | (reference : Keeper_native_call.history_ref) :: rest ->
@@ -566,7 +568,7 @@ let validate_native_history ~id ~input_sha256 ~native_call history =
           (Agent_core.Agent.execution_locator_to_yojson reference.locator) in
       if Option.is_none (Scope_id.direct_operation_id id) then
         Error "native history requires a direct operation"
-      else if reference.operation_digest <> input_sha256 then
+      else if reference.operation_digest <> operation_digest then
         Error "historical native operation digest changed"
       else if Ids.mem reference.call_id call_ids || Ids.mem locator locators then
         Error "native history repeats a call identity or locator"
@@ -1164,7 +1166,7 @@ let to_json execution =
          ; "id", Scope_id.to_json execution.id
          ; "revision", `Intlit (Int64.to_string execution.revision)
          ; "input", (match execution.input with None -> `Null | Some payload -> `Assoc ["payload", payload])
-         ; "input_sha256", `String execution.input_sha256
+         ; "input_sha256", `String (Agent_core_sha256.to_hex execution.input_sha256)
          ; "gate_obligations", `List (List.map gate_obligation_json execution.gate_obligations)
          ; "receipt_obligations", `List (List.map receipt_obligation_json execution.receipt_obligations)
          ; "sources", `List (List.map source_to_json execution.sources)
@@ -1601,8 +1603,7 @@ let of_json json =
                | Official_checkpointed _ | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _);_}),
              (Keeper_native_call.No_native_call | Active _ | Terminal_unacknowledged _) ->
            Error "response intent lost its original direct input wait") in
-    let* input_sha256 = string "input_sha256" fields in
-    let* () = if canonical_sha input_sha256 then Ok () else Error "invalid admitted input digest" in
+    let* input_sha256 = sha256 ~invalid:"invalid admitted input digest" "input_sha256" fields in
     let* () = validate_native_call ~id ~input_sha256 ~phase native_call in
     let* () = validate_native_history ~id ~input_sha256 ~native_call native_calls in
     let* () = validate_input_branch ~id ~revision ~phase ~native_call ~intent:input_response_intent input_branch in
@@ -1611,7 +1612,7 @@ let of_json json =
       | value ->
           let* wrapper = exact ["payload"] value in
           let* payload, digest = canonical_input (field "payload" wrapper) in
-          if String.equal digest input_sha256 then Ok (Some payload)
+          if Agent_core_sha256.equal digest input_sha256 then Ok (Some payload)
           else Error "admitted input digest does not match payload" in
     let* () = match phase, input with
       | Settled _, None -> Ok ()

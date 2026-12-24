@@ -547,8 +547,8 @@ max_output_tokens = 8192
     "expected_revision": "r1",
     "plan": {
       "check": [
-        {"output": "check", "model": "model-a", "slots": ["one.a", "two.a"]},
-        {"output": "check_peer", "model": "model-b", "slots": ["three.b"]}
+        {"output": "check", "model": "model-a"},
+        {"output": "check_peer", "model": "model-b"}
       ]
     }
   }
@@ -560,7 +560,7 @@ max_output_tokens = 8192
 
 ```json
 {
-  "protocol": "masc.lane.review-panel.v1",
+  "protocol": "masc.lane.review-panel.v2",
   "agreement": "all",
   "revision": "r1",
   "roles": [{
@@ -577,15 +577,17 @@ max_output_tokens = 8192
 - `plan`에는 팀과 단독 고정 역할을 넣는다. `single_model_guard: true`를 지원하는 워커에서
   단독 모델을 고정할 때는 한 명만 넣고 그 항목에 `pinned: true`를 지정한다.
   현재 경로를 따르는 단독 배정으로 되돌릴 때는 그 역할을 뺀 전체 명단을 저장한다.
-  각 표의 `model`은 실제 API 모델 ID이고 `slots`는 서버가 그 출력에서 지금 부르는 연결의 id를 차례대로 적은 것이다.
+  각 표의 `model`은 실제 API 모델 ID다. 계정은 적지 않는다. 서버가 요청을 부를 때마다 그 출력의 순서에서 계정을 고른다.
   계정과 추론 강도를 바꿔 같은 모델의 표를 늘릴 수 없다.
+- 저장한 명단을 읽지 못하는 워커는 `unreadable: true`와 빈 `plan`을 돌려주고 새 검수를 시작하지 않는다.
+  그 응답의 `revision`으로 저장하면 읽지 못한 명단이 새 명단으로 바뀐다.
 - 워커는 저장 전에 `expected_revision`과 현재 버전을 비교하고 잘못된 명단이나 중복을 거절한다.
-  기존 의뢰의 명단은 보존한다. 모든 검수자에게 같은 자료를 보내고 개별 답을 확인한 후
+  워커는 검수를 시작할 때마다 저장된 명단을 읽고, 시작한 검수는 그 명단으로 끝낸다. 모든 검수자에게 같은 자료를 보내고 개별 답을 확인한 후
   전원 동의했을 때만 다음 단계로 넘기는 일은 워커가 맡는다.
   받지 않을 때는 `status`를 `failed_before_effect`로 하고 `result.message`에 까닭을 적는다. 화면이 그 문장을 그대로 보여 준다.
 - 대시보드는 검수자의 모델을 내부 작업 `<설치>/<출력>`의 `steps`로 저장한다(`set_job`). 그 검수자가 `plan`에 있으면 이어서 `plan`을 다시 읽고,
-  지금 부르는 연결과 다른 역할을 고쳐 한 번에 저장한다. 저장을 되돌릴 때도 같다. 인원은 관리자가 **지금 모델로 배정**을 누를 때 바뀐다. `slots`에는 서버가 그 출력에서 지금 부르는 연결의 id를 그대로 적는다.
-  명단이 그것과 다르면 화면이 그 역할의 검수가 멈춰 있다고 알린다. 권한이 줄어든 팀은 자동 축소하지 않는다.
+  지금 부르는 모델과 다른 역할을 고쳐 한 번에 저장한다. 저장을 되돌릴 때도 같다. 인원은 관리자가 **지금 모델로 배정**을 누를 때 바뀐다.
+  명단이 지금 부르는 모델과 다르면 화면이 그 역할의 검수가 멈춰 있다고 알린다. 권한이 줄어든 팀은 자동 축소하지 않는다.
   [모델 배정과 복구 방법](web-lane-addons.md#누가-검수하고-누가-다음-작업을-맡는지-정하기)을 참고한다.
 
 ### host 에게 요청하기

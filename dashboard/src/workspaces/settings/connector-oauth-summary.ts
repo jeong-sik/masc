@@ -265,7 +265,8 @@ export function ConnectorOAuthSummary({
         ${visible.length === 0 && html`<p className="conn-desc">${missing
           ? '선택한 Keeper를 확인할 수 없습니다. 조회할 Keeper를 다시 선택하세요.'
           : services.length ? '일치하는 서비스가 없습니다.'
-          : '이 범위에 표시할 서비스가 없습니다. Keeper의 외부 도구 설정에서 등록하세요.'}</p>`}
+          : html`이 범위에 표시할 서비스가 없습니다. Keeper의 ${filter
+            ? html`<a className="conn-oauth-link" href=${'#' + keeperToolsPath(filter)}>외부 도구 설정</a>` : '외부 도구 설정'}에서 등록하세요.`}</p>`}
         <div className="conn-oauth-grid">
           ${visible.map(svc => {
             const allKeepers = [...svc.onKeepers, ...svc.offKeepers, ...svc.unreadableKeepers]

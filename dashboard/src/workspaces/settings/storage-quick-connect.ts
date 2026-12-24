@@ -97,7 +97,7 @@ export function StorageQuickConnect({ presets, verifiedNames, busy, blocked, con
       <div className="storage-row">
         <div>
           <h3>원터치 폴더 연결</h3>
-          <p className="storage-note">클릭 한 번으로 전용 폴더를 만들고 MASC에 연결합니다. 연결 후 아래에서 Keeper·Add-on 권한을 지정하세요.</p>
+          <p className="storage-note">누르면 전용 폴더를 만들어 연결합니다. 읽고 쓸 Keeper와 Add-on은 위 목록에서 정합니다.</p>
         </div>
         ${!customOpen && defaultPreset && html`
           <button type="button" className="btn-ghost" disabled=${blocked}

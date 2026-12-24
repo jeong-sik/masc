@@ -611,9 +611,10 @@ Use **도구 호출** to return to just the tool result cards.
   - **전하지 않음** counts, for each fault, the events the cable could not
     deliver, at the time it last happened.
   - These entries do not establish receipt or completion.
-- In messenger settings the service's activity link opens its history, limited
-  to the selected Keeper if one was specified. Choose **도구 호출 기록** in
-  Keeper settings to follow one Keeper's tool calls across services.
+- In messenger settings, **타임라인** beside the recent messages opens the
+  history of the chosen service. **활동 보기** on a messenger in Keeper settings
+  shows only that Keeper's records. Choose **도구 호출 기록** there to follow one
+  Keeper's tool calls across services.
 - From a Webhook binding, **활동 보기** shows records matching both its
   installation and binding ID. Use **이전 수발신 더 보기** to load older pages
   or **필터 초기화** to return to all activity.

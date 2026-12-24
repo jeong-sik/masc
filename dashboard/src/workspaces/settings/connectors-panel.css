@@ -25,36 +25,7 @@
   line-height: 1.45;
 }
 
-.conn-shortcuts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2) var(--sp-3);
-  color: var(--fg-2);
-  font-size: var(--fs-13);
-  line-height: 1.5;
-}
 .conn-heading { font-size: var(--fs-15); margin: 0 var(--sp-1) 0 0; }
-.conn-shortcuts :is(a, .conn-shortcut) {
-  color: var(--info-fg);
-  font-weight: 550;
-  padding-block: var(--sp-1);
-  text-decoration: none;
-}
-.conn-shortcut {
-  border: 0;
-  background: none;
-  font: inherit;
-  padding-inline: 0;
-  cursor: pointer;
-}
-.conn-shortcuts :is(a, .conn-shortcut):is(:hover, :focus-visible) { text-decoration: underline; }
-/* A phone taps each shortcut as a 44px target. */
-.ap-shell[data-mobile="true"] .conn-shortcuts a {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--mobile-touch-target-min);
-}
 
 /* ── Connector Selector Strip ── */
 .conn-strip {

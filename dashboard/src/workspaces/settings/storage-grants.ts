@@ -287,7 +287,7 @@ export async function registerPresetFolder(input: PresetRegistrationInput): Prom
       }
       return {
         saved: true,
-        text: `${input.name} 공유 폴더를 연결했습니다. 아래에서 Keeper나 Add-on 권한을 할당하세요.`,
+        text: `${input.name} 공유 폴더를 연결했습니다. 위 목록에서 Keeper나 Add-on 권한을 할당하세요.`,
       }
     }
     default:
@@ -418,7 +418,7 @@ export async function registerS3Bucket(input: S3RegistrationInput): Promise<Rece
       }
       return {
         saved: true,
-        text: `${input.name} (${created.path}) 버킷을 연결했습니다. 아래에서 Keeper나 Add-on 권한을 할당하세요.`,
+        text: `${input.name} (${created.path}) 버킷을 연결했습니다. 위 목록에서 Keeper나 Add-on 권한을 할당하세요.`,
       }
     }
     default:

@@ -9,6 +9,9 @@ type value_display =
   | Object_node of { count : int }
   | Array_node of { count : int }
   | String_val of string
+  | String_row of { text : string; first : bool }
+      (** One row of a string {!wrap_strings} spread over several, drawn as it is.
+          Only the [first] carries the key. *)
   | Redacted_secret
   | Int_val of int
   | Float_val of float
@@ -47,6 +50,12 @@ val flatten :
 (** Project a {!Yojson.Safe.t} document into visible collapsible tree rows.
     Nodes in [collapsed], or at depth [>= max_depth] unless listed in
     [expanded], render as compact summaries ([{N keys}] / [[N items]]). *)
+
+val wrap_strings : width:int -> line list -> line list
+(** Spread each string that {!draw} would cut at [width] columns over as many
+    rows as it needs; a string that fits its row is left as it is. A line feed keeps
+    its mark and ends its row, so a row that ends without the mark goes on in the
+    next one. *)
 
 val line_count : max_depth:int -> Yojson.Safe.t -> int
 (** Number of rows produced by [flatten ~max_depth] with the default folds.

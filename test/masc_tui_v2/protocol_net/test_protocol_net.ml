@@ -3435,7 +3435,7 @@ let test_round2_wire_regressions () =
                      "inputHash": "h42",
                      "sequence": 1,
                      "waitingSec": 14.5,
-                     "inputPreview": "git status",
+                     "inputJson": "git status",
                      "phase": "HUMAN_REQUIRED",
                      "summaryStatus": { "__typename": "DashboardGateSummaryPending", "pending": true },
                      "exactAttempt": { "__typename": "DashboardGateExactAttemptUnbound", "unbound": true },
@@ -9605,7 +9605,7 @@ let test_wave4_layer2_wire_codecs () =
                         "inputHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                         "sequence": 3,
                         "waitingSec": 12.5,
-                        "inputPreview": "{\"cmd\":\"git push\"}",
+                        "inputJson": "{\"cmd\":\"git push\"}",
                         "phase": "BLOCKED",
                         "exactAttempt": {
                           "__typename": "DashboardGateExactAttemptUnbound",

@@ -27,7 +27,7 @@ type gate_pending = {
   id : string;
   keeper : string;
   tool_name : string;
-  input_preview : string option;
+  input_json : string;
   waiting_s : float option;
   phase : string;
 }
@@ -291,7 +291,7 @@ let decode_gql_gate_pending
       id;
       keeper;
       tool_name;
-      input_preview = gql_gate_nonblank_opt p.input_preview;
+      input_json = p.input_json;
       waiting_s = Some waiting_sec;
       phase = gate_phase_of_gql p.phase;
     }

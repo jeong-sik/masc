@@ -421,7 +421,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           id = "gate-1";
           keeper = "gamma";
           tool_name = "deploy";
-          input_preview = Some "staging";
+          input_json = "staging";
           waiting_s = Some 12.0;
           phase = "pending";
         };
@@ -2236,7 +2236,7 @@ let test_journeys_tab_multipane_dives_safety () =
     let gates =
       List.map
         (fun (g : Wire_gate.gate_pending) ->
-          { g with input_preview = Some long_gate_json })
+          { g with input_json = long_gate_json })
         (Work_store.gate_pending_list base.work)
     in
     {
@@ -5223,7 +5223,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             id = "gate-big";
             keeper = "alpha";
             tool_name = "deploy";
-            input_preview = Some gate_json;
+            input_json = gate_json;
             waiting_s = Some 5.0;
             phase = "pending";
           }));

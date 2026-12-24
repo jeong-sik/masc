@@ -81,12 +81,25 @@ let entry_of_tool_approval (ta : Wire_approvals.held_tool_approval) : entry =
     created_at_unix = Some ta.asked_at;
   }
 
-let entry_of_gate (g : Wire_gate.gate_pending) : entry =
-  let summary =
-    match g.input_preview with
-    | Some p when not (String.equal (String.trim p) "") -> p
-    | Some _ | None -> g.phase
+(* One row has no room for the input of an Execute call: its working folder alone
+   can fill the row. The command is what the person decides on. *)
+let gate_summary (g : Wire_gate.gate_pending) =
+  let key = "input" in
+  let json = Approval_input.masked_json ~key g.input_json in
+  let field name = function
+    | `Assoc fields -> List.assoc_opt name fields
+    | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
   in
+  let input = Option.value (field key json) ~default:json in
+  let shown =
+    match (field "command" input, field "argv" input, input) with
+    | Some (`String text), _, _ | _, _, `String text -> text
+    | _, Some (`List _ as argv), _ -> Yojson.Safe.to_string argv
+    | _, _, input -> Yojson.Safe.to_string input
+  in
+  Masc_tui_term.Grapheme.(truncate_to_width ~max_width:200 (reveal_hidden shown))
+
+let entry_of_gate (g : Wire_gate.gate_pending) : entry =
   {
     id = "gate:" ^ g.id;
     kind =
@@ -94,7 +107,7 @@ let entry_of_gate (g : Wire_gate.gate_pending) : entry =
         { request_id = g.id; keeper = g.keeper; tool = g.tool_name };
     payload = Payload_gate g;
     title = g.keeper ^ " · " ^ g.tool_name;
-    summary;
+    summary = gate_summary g;
     keeper = Some g.keeper;
     created_at_unix = None;
   }

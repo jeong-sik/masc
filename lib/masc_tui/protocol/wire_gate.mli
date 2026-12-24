@@ -19,7 +19,8 @@ type gate_pending = {
   id : string;
   keeper : string;
   tool_name : string;
-  input_preview : string option;
+  input_json : string;
+  (** The whole input of the call, with its secret values masked by the server. *)
   waiting_s : float option;
   phase : string;
 }

@@ -1174,7 +1174,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                       Rect.make ~x:content.x ~y:!y ~w:content.w
                         ~h:(Int.max 0 (bot - !y - 1))
                     in
-                    let lines = Detail_text.approval_lines ~key:"args" ta.args_preview in
+                    let lines = Detail_text.approval_lines ~key:"args" ~width:jt_rect.w ta.args_preview in
                     ignore
                       (Json_tree.draw grid ~rect:jt_rect ~theme
                          ~scroll:model.work.detail_scroll_offset lines)
@@ -1215,14 +1215,11 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                          ();
                        incr y
                    | Some _ | None -> ());
-                  let raw_in =
-                    match g.input_preview with Some s -> s | None -> "{}"
-                  in
                   let jt_rect =
                     Rect.make ~x:content.x ~y:!y ~w:content.w
                       ~h:(Int.max 0 (bot - !y - 1))
                   in
-                  let lines = Detail_text.approval_lines ~key:"input" raw_in in
+                  let lines = Detail_text.approval_lines ~key:"input" ~width:jt_rect.w g.input_json in
                   ignore
                     (Json_tree.draw grid ~rect:jt_rect ~theme
                        ~scroll:model.work.detail_scroll_offset lines);

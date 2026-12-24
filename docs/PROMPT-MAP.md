@@ -94,6 +94,8 @@ Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `keeper.autonomous.wake.txt` | 자율 깨우기 기본 입력 문구 | user |
 | `mcp.md` | `mcp_server_eio_tool_profile.ml` | MCP 프로토콜의 instructions 필드 (모델 호출 아님) |
 | `play.agent_guide.md` | `server/server_routes_http_routes_play_guide.ml` | `GET /play/agent.md` 응답 본문. 초대 링크를 받은 외부 에이전트가 읽는다 (모델 호출 아님) |
+| `keeper.board_context.md` | `server/server_routes_http_routes_activity.ml` — Board 글의 맥락 추론을 Keeper 에게 맡기기 | user |
+| `patchbay.lane_cover.md` | `graphql_patchbay.ml` — 레인 표지 그림 만들기 | 이미지 모델의 prompt. `motif.*` 가 `image` 안에 끼워짐 |
 | `lane_cli_probe.md` | `bin/masc_lane_cli_probe.ml` | system+user 픽스처 쌍 |
 | `eval.calibration.few_shot.md` | `eval_calibration.ml` | 다른 프롬프트 안에 끼워짐 |
 
@@ -136,6 +138,8 @@ Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `fusion.judge.md` | `fusion.judge`, `.meta`, `.output` |
 | `mcp.md` | `mcp.full`, `.managed_agent`, `.operator_remote`, `.seat` |
 | `play.agent_guide.md` | `play.agent_guide` |
+| `keeper.board_context.md` | `keeper.board_context` |
+| `patchbay.lane_cover.md` | `patchbay.lane_cover.image` |
 | `tool_failure.md` `lane_cli_probe.md` `eval.calibration.few_shot.md` 외 보조 파일 | 없음 |
 
 슬롯은 기본이 조각이고, 운영자가 따로 손대는 것만 마커 끝에 `[primary: 설명]` 을 단다. 설명을 적지 않으면 그룹 파일의 설명을 쓰는데, 그러면 목록의 모든 행이 같은 문장을 말한다. 파일을 읽는 사람 기준으로 접었더니 한 파일 안에 운영자용 프롬프트와 조립용 조각이 같이 살게 됐고, 등급이 파일 단위면 그 둘을 구분할 수 없다.

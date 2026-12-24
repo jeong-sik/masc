@@ -11717,6 +11717,15 @@ let test_patchbay_ai_cover_generation () =
         "runtimeId preserved" "gemini-image"
         (gql_string (gql_member "runtimeId" ok_res));
       Alcotest.(check bool)
+        "the prompt has the motif of the lane's archetype" true
+        (String_util.contains_substring !captured_prompt
+           (String.trim
+              (Prompt_registry.get_prompt
+                 Prompt_names.patchbay_lane_cover_motif_pipeline)));
+      Alcotest.(check bool)
+        "and the title of the lane" true
+        (String_util.contains_substring !captured_prompt "Release Ops");
+      Alcotest.(check bool)
         "prompt strips newlines, backticks, and quotes" false
         (String.contains !captured_prompt '\n'
          || String.contains !captured_prompt '`'

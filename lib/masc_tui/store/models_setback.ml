@@ -11,24 +11,26 @@ type t = Change of refused | Account of not_connected
 let not_connected : Models_save.why -> not_connected = function
   | Refused { refusals; on } -> Refused { refusals; on }
   | Not_saved reason -> Not_saved reason
-  | Unknown { reason; sent = _; since = _ } -> No_answer reason
   | Overtaken | File_changed | Obstacle _ -> Not_saved None
 
 let newly (before : Models_save.t) (after : Models_save.t) =
   let was_sent =
     match before.progress with
     | Sending _ -> true
-    | Quiet | Rereading _ | Settling _ | Stopped _ -> false
+    | Quiet | Rereading _ | Settling _ | Stopped _ | Unanswered _ -> false
   in
   match after.progress with
   | Quiet | Sending _ | Rereading _ | Settling _ -> None
+  | Unanswered { sent = { action = Connect _ as action; _ }; reason; since = _ } ->
+      Some (action, Account (No_answer reason))
+  | Unanswered { sent = { action = Change _ | Take_back | Read_file; _ }; _ } -> None
   | Stopped { action; why } -> (
       match action, why with
       | Connect _, _ -> Some (action, Account (not_connected why))
       | (Change _ | Take_back | Read_file), Refused { refusals; on } when was_sent ->
           Some (action, Change { refusals; on })
       | ( (Change _ | Take_back | Read_file)
-        , (Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _) ) ->
+        , (Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _) ) ->
           None)
 
 let refused = function

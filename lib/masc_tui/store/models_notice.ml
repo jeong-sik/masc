@@ -96,7 +96,7 @@ let no_answer ~could_not_read action since =
       Say.make ~ko:"위에 보이는 것이 지금 서버의 설정입니다."
         ~en:"What you see above is what the server has now."
 
-let stopped (store : Models_store.t) settings action = function
+let stopped settings action = function
   | Refused { refusals; on = _ } ->
       let says =
         match action with
@@ -127,14 +127,15 @@ let stopped (store : Models_store.t) settings action = function
           says = Say.concat ~sep:" " (not_done action :: Option.to_list reason);
         };
       ]
-  | Unknown { reason; sent = _; since } ->
-      let could_not_read = Models_store.could_not_read store in
-      let now = no_answer ~could_not_read action since in
-      [
-        urgent
-          ~ko:(Printf.sprintf "답을 받지 못했습니다(%s). %s" reason.ko now.ko)
-          ~en:(Printf.sprintf "No answer came (%s). %s" reason.en now.en);
-      ]
+
+let unanswered (store : Models_store.t) (sent : sent) ~(reason : Say.t) since =
+  let could_not_read = Models_store.could_not_read store in
+  let now = no_answer ~could_not_read sent.action since in
+  [
+    urgent
+      ~ko:(Printf.sprintf "답을 받지 못했습니다(%s). %s" reason.ko now.ko)
+      ~en:(Printf.sprintf "No answer came (%s). %s" reason.en now.en);
+  ]
 
 let saved { what; warnings } =
   let done_ : Models_sentence.t = { urgent = false; says = what } in
@@ -174,11 +175,8 @@ let beside (store : Models_store.t) =
         refusals
   | ( (Some _ | None)
     , ( Stopped
-          {
-            why = Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _;
-            _;
-          }
-      | Quiet | Sending _ | Rereading _ | Settling _ ) ) ->
+          { why = Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _; _ }
+      | Quiet | Sending _ | Rereading _ | Settling _ | Unanswered _ ) ) ->
       []
 
 (* Of what was refused, all but what the person reads at the line they are on. *)
@@ -191,7 +189,7 @@ let left_to_say settings (store : Models_store.t) action = function
       in
       let refusals = List.filter (fun refusal -> not (is_at_the_cursor refusal)) refusals in
       Refused { refusals; on }
-  | (Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _) as why -> why
+  | (Overtaken | File_changed | Obstacle _ | Not_saved _) as why -> why
 
 let file_unread ~is_running =
   if is_running then
@@ -218,15 +216,17 @@ let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
   match Observed.to_option store.settings with
   | None -> []
   | Some settings -> (
+      let and_the_save_before = function
+        | Read_file -> List.concat_map saved (Option.to_list store.save.said)
+        | Change _ | Connect _ | Take_back -> []
+      in
       match store.told, store.save.progress with
       | Some told, _ -> [ { urgent = true; says = told } ]
-      | None, Stopped { action; why } -> (
-          let stopped =
-            stopped store settings action (left_to_say settings store action why)
-          in
-          match action with
-          | Read_file -> stopped @ List.concat_map saved (Option.to_list store.save.said)
-          | Change _ | Connect _ | Take_back -> stopped)
+      | None, Stopped { action; why } ->
+          stopped settings action (left_to_say settings store action why)
+          @ and_the_save_before action
+      | None, Unanswered { sent; reason; since } ->
+          unanswered store sent ~reason since @ and_the_save_before sent.action
       | None, (Sending { action; _ } | Rereading { action; _ } | Settling { action; _ }) ->
           [ on_its_way action ]
       | None, Quiet -> (
@@ -320,9 +320,9 @@ let of_change settings (store : Models_store.t) =
   | ( None
     , None
     , Stopped
-        { action; why = (Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _) as why }
-    ) ->
-      stopped store settings action why
+        { action; why = (Overtaken | File_changed | Obstacle _ | Not_saved _) as why } ) ->
+      stopped settings action why
+  | None, None, Unanswered { sent; reason; since } -> unanswered store sent ~reason since
   (* It was said on the list before the panel was opened. *)
   | None, None, Stopped { why = Refused _; _ }
   | None, None, (Quiet | Sending _ | Rereading _ | Settling _) ->
@@ -340,7 +340,7 @@ let joining (store : Models_store.t) joining =
           on_its_way action;
           calm ~ko:"그다음에 이 계정을 연결합니다." ~en:"This account is connected after that.";
         ]
-  | Stopped _ ->
+  | Stopped _ | Unanswered _ ->
       [
         urgent
           ~ko:"앞에서 바꾼 것이 저장되지 않아 기다리고 있습니다. 이 창을 닫고 먼저 정하세요."

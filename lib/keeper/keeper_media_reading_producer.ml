@@ -351,7 +351,8 @@ let admit t ?grant ?approval_id retained prepared =
        | Exact_rejected reason -> Error (Media.Approval_rejected reason)
        | Exact_approved (Spent _) -> Error (Media.Approval_mismatch lookup))
     | Some _, Queue_result.Exact_absent
-    | Some _, Queue_result.Exact_found _
+    | Some _, Queue_result.Exact_found
+        { exact_state = (Exact_pending | Exact_rejected _ | Exact_approved (Unspent | Spent _)); _ }
     | _, (Queue_result.Exact_ambiguous _ | Known_approval_missing _ | Known_approval_mismatch _) ->
       Error (Media.Approval_mismatch lookup) in
   match approval_id, lookup with
@@ -430,7 +431,8 @@ let assess t retained =
          let execution_pending = match lookup with
            | Queue_result.Exact_found { exact_state = Exact_approved (Spent _); _ }
                when execution_pending = [] -> [pending_observation retained Media.Outcome_unknown]
-           | Queue_result.Exact_found {exact_state=(Exact_pending | Exact_rejected _ | Exact_approved _);_}
+           | Queue_result.Exact_found
+               { exact_state = (Exact_pending | Exact_rejected _ | Exact_approved (Unspent | Spent _)); _ }
            | Exact_absent | Exact_ambiguous _
            | Known_approval_missing _ | Known_approval_mismatch _ -> execution_pending in
          match approval_observations @ execution_pending with

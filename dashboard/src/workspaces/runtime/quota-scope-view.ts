@@ -300,18 +300,13 @@ export function computeScopeImpact(
   const runtimeIdSet = new Set(runtimeIds)
 
   const laneIds = lanes
-    .filter((lane) => lane.declared && lane.runtime_ids.some((id) => runtimeIdSet.has(id)))
+    .filter((lane) => lane.runtime_ids.some((id) => runtimeIdSet.has(id)))
     .map((lane) => lane.id)
     .sort((a, b) => a.localeCompare(b))
   const laneIdSet = new Set(laneIds)
 
   const keepers = assignments
-    .filter((a) => {
-      if (a.resolved.kind === 'lane' && a.resolved.id !== null) {
-        return laneIdSet.has(a.resolved.id) || runtimeIdSet.has(a.resolved.id)
-      }
-      return false
-    })
+    .filter((a) => a.resolved.kind === 'lane' && laneIdSet.has(a.resolved.id))
     .map((a) => a.keeper)
     .sort((a, b) => a.localeCompare(b))
 

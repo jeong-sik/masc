@@ -1473,20 +1473,10 @@ let test_the_default_names_an_order () =
   let content =
     "[runtime]\ndefault = \"coding\"\n" ^ coding_order ^ account_tables ^ model_tables
   in
-  with_runtime_text content (fun path ->
+  with_runtime_text content (fun _path ->
     Alcotest.(check string) "the route is the order" "coding" (Runtime.get_default_route ());
     Alcotest.(check string) "the runtime it enters on is the order's head" "openai.gpt"
-      (Runtime.get_default_runtime_id ());
-    let view =
-      Runtime_resolved_view.load ~now:0.
-        ~config:(Workspace.default_config (Filename.dirname path))
-    in
-    Alcotest.(check (option string)) "the resolved view keeps the configured route"
-      (Some "coding") view.default_route;
-    Alcotest.(check (option string)) "the resolved view names its separate entry runtime"
-      (Some "openai.gpt")
-      (Option.map (fun (row : Runtime_resolved_view.runtime) -> row.runtime_id)
-         view.default_runtime))
+      (Runtime.get_default_runtime_id ()))
 ;;
 
 (* An official client whose account declares [seats], or no [max-concurrent]. *)
@@ -2810,11 +2800,7 @@ let test_resolved_rows_carry_their_own_binding () =
            (fun route ->
               let ceiling, effort = fields (row (entry_runtime route)) in
               route, ceiling, effort)
-           [ "effortful"; "bigout"; "think" ]);
-      Alcotest.(check (option (pair (option int) (option string))))
-        "the default runtime's row carries its own binding"
-        (Some (Some 65536, Some "high"))
-        (Option.map fields view.default_runtime))
+           [ "effortful"; "bigout"; "think" ]))
 ;;
 
 let test_max_context_accessor_clamps_to_provider_cap () =

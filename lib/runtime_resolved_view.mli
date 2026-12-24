@@ -1,11 +1,6 @@
 (** The runtime state the Runtime screen reads, as typed values: each
-    runtime's credential, admission and standing, the lanes dispatch can walk
-    and the media overrides. [Query.runtimeResolved] renders {!load}. *)
-
-type transport =
-  | Http
-  | Cli
-[@@deriving enumerate]
+    runtime's credential, admission and standing, and the lanes dispatch can
+    walk. [Query.runtimeResolved] renders {!load}. *)
 
 (** How an exact lane calls this runtime when one of its [slots] names it:
     the runtime table's api format decides it
@@ -56,7 +51,6 @@ type runtime =
   ; provider_id : string
   ; model : string
   ; declared_reasoning_effort : string option
-  ; transport : transport
   ; exact_slot_kind : exact_slot_kind
   ; is_local : bool
   ; credential_state : Runtime_credential_state.t
@@ -67,7 +61,6 @@ type runtime =
   ; last_answered : Runtime_candidate_backpressure.answered option
   ; admission : Runtime_admission.t option
   ; effective_max_context : int
-  ; max_context_source : Runtime_instance.max_context_source
   ; max_output_tokens : int option
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option
@@ -87,7 +80,6 @@ type lane =
   { lane_id : string
   ; runtime_ids : string list
   ; order : lane_order
-  ; origin : Runtime_dispatch_lanes.origin
   }
 
 type exact_lane =
@@ -105,19 +97,12 @@ type assignment_resolution =
 
 type assignment =
   { keeper : string
-  ; assignment_source : Runtime_dispatch_lanes.assignment_source
   ; resolved : assignment_resolution
   }
 
 type 'registry projection =
-  { default_route : string option
-  ; spare_lane : string option
-      (** [\[runtime\].spare]: the lane an operator Keeper's walk goes on
-          into after its own candidates. *)
-  ; default_runtime : runtime option
-  ; runtimes : runtime list
+  { runtimes : runtime list
   ; lanes : lane list
-  ; media : Runtime_schema.media_overrides
   ; exact_lanes : 'registry
   ; assignments : assignment list
   ; review_model_catalog : review_model_catalog
@@ -130,8 +115,8 @@ val runtime_of : now:float -> Runtime_instance.t -> runtime
     is proved from it, with the Keeper walk's rate-limit rest. *)
 
 val load : now:float -> config:Workspace.config -> t
-(** One read of the loaded runtime state. The default reuses its list
-    row. Siblings share quota and credential refusal observations. *)
+(** One read of the loaded runtime state. Siblings share quota and credential
+    refusal observations. *)
 
 val load_standings : now:float -> config:Workspace.config -> unit projection
 (** What a reader is told has moved when it changes: {!load} without what

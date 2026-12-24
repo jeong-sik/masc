@@ -151,7 +151,6 @@ function toGqlRuntime(
     exactSlotKind: upperEnum(r.exactSlotKind ?? r.exact_slot_kind, 'HTTP'),
     declaredReasoningEffort,
     effectiveMaxContext: Number(r.effectiveMaxContext ?? r.effective_max_context ?? 128_000),
-    maxContextSource: String(r.maxContextSource ?? r.max_context_source ?? 'capability'),
     maxOutputTokens: r.maxOutputTokens ?? r.max_output_tokens ?? null,
     isLocal: Boolean(r.isLocal ?? r.is_local ?? false),
     credentialState,
@@ -186,19 +185,12 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
 
   const rawRuntimes = Array.isArray(fixture.runtimes) ? fixture.runtimes : []
   const runtimes = rawRuntimes.map((rt) => toGqlRuntime(rt, admissionMap))
-  const defaultRuntime =
-    fixture.defaultRuntime
-      ? toGqlRuntime(fixture.defaultRuntime, admissionMap)
-      : fixture.default_runtime
-        ? toGqlRuntime(fixture.default_runtime, admissionMap)
-        : null
 
   const rawLanes = Array.isArray(fixture.lanes) ? fixture.lanes : []
   const lanes = rawLanes.map((l) => {
     const rec = asRecord(l)
     return {
       laneId: String(rec.laneId ?? rec.id ?? ''),
-      declared: Boolean(rec.declared ?? true),
       runtimeIds: Array.isArray(rec.runtimeIds)
         ? rec.runtimeIds
         : Array.isArray(rec.runtime_ids)
@@ -245,7 +237,6 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
     }
     return {
       keeper: String(rec.keeper ?? ''),
-      assignmentSource: upperEnum(rec.assignmentSource ?? rec.assignment_source, 'DEFAULT'),
       resolved,
     }
   })
@@ -269,24 +260,16 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
       ? catalogRaw.unspecified_models
       : ['default', 'auto']
 
-  const mediaRaw = asRecord(fixture.media)
   return {
     data: {
       runtimeResolved: {
         generatedAt: String(
           fixture.generatedAt ?? fixture.generated_at_iso ?? fixture.generated_at ?? '2026-12-01T00:00:00Z',
         ),
-        defaultRoute: (fixture.defaultRoute ?? fixture.default_route ?? null) as string | null,
-        spareLane: (fixture.spareLane ?? fixture.spare_lane ?? null) as string | null,
-        defaultRuntime,
         runtimes,
         lanes,
         exactLanes,
         assignments,
-        media: {
-          visionReader: (mediaRaw.visionReader ?? mediaRaw.vision_reader ?? null) as string | null,
-          imageGenerator: (mediaRaw.imageGenerator ?? mediaRaw.image_generator ?? null) as string | null,
-        },
         reviewModelCatalog: {
           families,
           unspecifiedModels,

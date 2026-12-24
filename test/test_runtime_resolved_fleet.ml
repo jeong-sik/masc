@@ -90,26 +90,15 @@ let load config = View.load ~now:0. ~config
 
 let assignment_rows (view : View.t) =
   List.map
-    (fun ({ keeper; assignment_source; resolved } : View.assignment) ->
+    (fun ({ keeper; resolved } : View.assignment) ->
        ( keeper
-       , (match assignment_source with
-          | Runtime_dispatch_lanes.Explicit -> "explicit"
-          | Default -> "default")
        , match resolved with
          | Assignment_lane id -> id
          | Assignment_missing -> failf "%s has no lane" keeper ))
     view.assignments
 ;;
 
-let lanes (view : View.t) =
-  List.map
-    (fun (lane : View.lane) ->
-       ( lane.lane_id
-       , match lane.origin with
-         | Runtime_dispatch_lanes.Declared -> true
-         | From_assignment -> false ))
-    view.lanes
-;;
+let lanes (view : View.t) = List.map (fun (lane : View.lane) -> lane.lane_id) view.lanes
 
 let row (view : View.t) id =
   match List.find_opt (fun (row : View.runtime) -> row.runtime_id = id) view.runtimes with
@@ -121,17 +110,14 @@ let test_every_keeper_has_a_row_and_its_lane () =
   with_fleet ~directory_keepers:[ "both"; "rider" ] @@ fun config ->
   let view = load config in
   check
-    (list (triple string string string))
+    (list (pair string string))
     "one row per keeper in the directory or the assignments"
-    [ "assigned", "explicit", "sol"
-    ; "both", "explicit", "main"
-    ; "rider", "default", "main"
-    ]
+    [ "assigned", "sol"; "both", "main"; "rider", "main" ]
     (assignment_rows view);
   check
-    (list (pair string bool))
+    (list string)
     "each order is listed once, whether or not a row resolves to it"
-    [ "main", true; "sol", true; "small", true ]
+    [ "main"; "sol"; "small" ]
     (lanes view)
 ;;
 

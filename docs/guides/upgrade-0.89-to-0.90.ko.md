@@ -111,7 +111,8 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 | `volumeGcSummary`, `keeperCleanupSummary`, `DashboardToolInventoryEntry.registeredSchema` | 없습니다. Keeper마다 한 저장소 정리는 새 `Query.keeperCleanup`에 있습니다 |
 | `Query.runtimeDefaults` | `Query.modelSettings` |
 | `Query.cacheStats`, 이름이 `DashboardCache`로 시작하는 타입 | 없습니다. 이 칸이 보여 주던 응답 캐시가 없어졌습니다 |
-| `RuntimeResolvedRuntime.isDefault` | `RuntimeResolved.defaultRuntime` |
+| `RuntimeResolvedRuntime.isDefault`, `RuntimeResolved.defaultRoute`, `defaultRuntime`, `spareLane`, `media`, 타입 `RuntimeMediaOverrides` | `Query.modelSettings`의 `defaultOrder`, `spareOrder`, `media` |
+| `RuntimeResolvedRuntime.transport`, `maxContextSource`, `RuntimeResolvedLane.declared`, `RuntimeKeeperAssignment.assignmentSource`, 타입 `RuntimeTransport`, `RuntimeAssignmentSource` | 없습니다 |
 | `RuntimeResolved.configPath` | `RuntimeConfigRaw.path` |
 | `RuntimeResolvedRuntime.modelTableId`, `bindingTableKey`, `exactBodyDeadlineMissing`, `RuntimeConfigRaw.matchesLoadedConfig`, `ModelKeeper.outsideOrders`, 타입 `RuntimeAssignmentUnavailable` | 없습니다 |
 | `SetupInventory.defaultRuntimeId`, 그리고 `SetupIntegration`에서 `id`와 `configuredRuntimeIds`를 뺀 모든 칸 | `Query.modelSettings` |

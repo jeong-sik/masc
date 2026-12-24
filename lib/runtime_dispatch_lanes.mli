@@ -1,13 +1,4 @@
-(** The lanes a Keeper's turn can dispatch through, and which runtime each
-    Keeper's assignment names. *)
-
-(** Where a lane comes from. [Declared] is an order of the settings, and a
-    Keeper on it walks every candidate. [From_assignment] is the lane of one
-    runtime that [Runtime.resolve_assignment] makes on the spot for the id of a
-    runtime, with no failover to walk. *)
-type origin =
-  | Declared
-  | From_assignment
+(** Which order each Keeper's assignment names. *)
 
 type assignment_source =
   | Explicit
@@ -32,9 +23,3 @@ val operator_keeper_names :
 (** The union of the explicit assignment keys, the Keeper registry and the
     declared Keepers, without the Keepers of people. A Keeper that has not been
     turned on yet is in it. *)
-
-val dispatchable_lanes :
-  keeper_names:string list ->
-  Runtime.dashboard_runtime_resolved_snapshot ->
-  (Runtime_lane.t * origin) list
-(** The orders, then the lanes [Runtime.resolve_assignment] makes on the spot. *)

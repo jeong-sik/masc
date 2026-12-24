@@ -1,12 +1,3 @@
-(* Where a lane on this surface comes from. [Declared] is an order of the
-   settings, and a Keeper on it walks every candidate. [From_assignment] is the
-   lane of one runtime that [Runtime.resolve_assignment] makes on the spot for
-   the id of a runtime. It has no failover to walk, so the reader has to be able
-   to tell the two apart. *)
-type origin =
-  | Declared
-  | From_assignment
-
 type assignment_source =
   | Explicit
   | Default
@@ -50,26 +41,4 @@ let operator_keeper_names ~assignments ~(config : Workspace.config) : string lis
   assigned @ registered @ Keeper_meta_store.configured_keeper_names config
   |> List.sort_uniq String.compare
   |> List.filter (fun name -> not (Runtime_account_access.names_persons_keeper reading name))
-;;
-
-(* The orders, and the lanes [Runtime.resolve_assignment] makes on the spot. No
-   order says those, and this document is supposed to say everything a dispatch
-   goes through. *)
-let dispatchable_lanes ~keeper_names (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
-  : (Runtime_lane.t * origin) list
-  =
-  let declared = snapshot.rs_lanes in
-  let seen = List.map Runtime_lane.id declared in
-  let implicit =
-    keeper_names
-    |> List.filter_map (fun keeper -> snd (assignment_target snapshot keeper))
-    |> List.filter_map (fun id ->
-      match snapshot.rs_resolve_assignment id with
-      | `Lane lane when not (List.mem (Runtime_lane.id lane) seen) -> Some lane
-      | `Lane _ | `Missing -> None)
-    |> List.sort_uniq (fun a b ->
-      String.compare (Runtime_lane.id a) (Runtime_lane.id b))
-  in
-  List.map (fun lane -> lane, Declared) declared
-  @ List.map (fun lane -> lane, From_assignment) implicit
 ;;

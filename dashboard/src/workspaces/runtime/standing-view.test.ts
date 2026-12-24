@@ -26,8 +26,7 @@ function account(scopeId: string, runtimeIds: readonly string[], standing: Runti
 function assigned(keeper: string, laneId: string | null): RuntimeAssignment {
   return {
     keeper,
-    assignment_source: 'explicit',
-    resolved: { kind: laneId === null ? 'missing' : 'lane', id: laneId },
+    resolved: laneId === null ? { kind: 'missing' } : { kind: 'lane', id: laneId },
   }
 }
 
@@ -84,8 +83,8 @@ describe('latestFailureAt', () => {
 
 describe('keepersWithoutVerifiedAccount', () => {
   const lanes: readonly RuntimeLaneSnapshot[] = [
-    { id: 'lane-a', declared: true, runtime_ids: ['a.one', 'b.one'], order: 'fixed' },
-    { id: 'lane-c', declared: true, runtime_ids: ['c.one'], order: 'fixed' },
+    { id: 'lane-a', runtime_ids: ['a.one', 'b.one'], order: 'fixed' },
+    { id: 'lane-c', runtime_ids: ['c.one'], order: 'fixed' },
   ]
 
   it('counts a Keeper whose lane has a verified account as covered, through any runtime of that account', () => {

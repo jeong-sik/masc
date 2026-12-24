@@ -39,7 +39,6 @@ function makeRuntime(overrides: Partial<RuntimeResolution> = {}): RuntimeResolut
     provider_id: 'claude_sub',
     model: 'claude-sonnet-4-6',
     effective_max_context: 200_000,
-    max_context_source: 'capability',
     max_output_tokens: 16_000,
     is_local: false,
     credential_state: 'configured',
@@ -149,7 +148,7 @@ describe('runtime info clarity surfaces', () => {
       capabilities: { supports_image_input: true, supports_image_output: true },
     })
     const scope = makeScope([rt.id])
-    const lanes: RuntimeLaneSnapshot[] = [{ id: 'primary', declared: true, runtime_ids: [rt.id], order: 'fixed' }]
+    const lanes: RuntimeLaneSnapshot[] = [{ id: 'primary', runtime_ids: [rt.id], order: 'fixed' }]
     const enriched = enrichQuotaScopes({
       scopes: [scope],
       accountEmails: new Map(),
@@ -164,9 +163,6 @@ describe('runtime info clarity surfaces', () => {
         resolved=${{
           kind: 'ready',
           data: {
-            default_route: 'primary',
-            spare_lane: null,
-            default_runtime: rt,
             runtimes: [rt],
             lanes,
             exact_lanes: { state: 'read', lanes: [] },
@@ -218,9 +214,9 @@ describe('runtime info clarity surfaces', () => {
     const scope = makeScope([rtMissing.id, rtConfigured.id], {
       standing: standingOf('deferred', 'window', NOW + 600),
     })
-    const lanes: RuntimeLaneSnapshot[] = [{ id: 'coding', declared: true, runtime_ids: [rtMissing.id], order: 'fixed' }]
+    const lanes: RuntimeLaneSnapshot[] = [{ id: 'coding', runtime_ids: [rtMissing.id], order: 'fixed' }]
     const assignments: RuntimeAssignment[] = [
-      { keeper: 'alpha-keeper', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'coding' } },
+      { keeper: 'alpha-keeper', resolved: { kind: 'lane', id: 'coding' } },
     ]
     const [enriched] = enrichQuotaScopes({
       scopes: [scope],

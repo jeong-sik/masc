@@ -21,7 +21,6 @@ function makeRelayRuntime(
     declaredReasoningEffort: 'high',
     exactSlotKind: 'HTTP',
     effectiveMaxContext: 200_000,
-    maxContextSource: 'binding_override',
     maxOutputTokens: 16_384,
     isLocal: false,
     credentialState: 'CONFIGURED',
@@ -65,13 +64,10 @@ function makeRelayInput(
   const rt = makeRelayRuntime()
   return {
     generatedAt: '2026-12-15T00:00:00Z',
-    defaultRoute: 'main',
-    spareLane: null,
-    defaultRuntime: rt,
     runtimes: [rt],
     lanes: [
-      { laneId: 'main', declared: true, runtimeIds: ['openai.gpt-5'], order: 'FIXED' },
-      { laneId: 'pool', declared: true, runtimeIds: ['openai.gpt-5', 'zai.glm'], order: 'SPREAD_BY_KEEPER' },
+      { laneId: 'main', runtimeIds: ['openai.gpt-5'], order: 'FIXED' },
+      { laneId: 'pool', runtimeIds: ['openai.gpt-5', 'zai.glm'], order: 'SPREAD_BY_KEEPER' },
     ],
     exactLanes: {
       __typename: 'RuntimeExactLanesRead',
@@ -80,16 +76,13 @@ function makeRelayInput(
     assignments: [
       {
         keeper: 'sangsu',
-        assignmentSource: 'EXPLICIT',
         resolved: { __typename: 'RuntimeAssignmentLane', laneId: 'main' },
       },
       {
         keeper: 'dreamer',
-        assignmentSource: 'DEFAULT',
         resolved: { __typename: 'RuntimeAssignmentMissing', missing: true },
       },
     ],
-    media: { visionReader: 'openai.gpt-5', imageGenerator: null },
     reviewModelCatalog: {
       families: [{ modelIdentity: 'gemini-4-neon', variantModelIds: ['gemini-4-neon-high'] }],
       unspecifiedModels: ['default', 'auto'],
@@ -116,19 +109,17 @@ describe('runtime-resolved-relay', () => {
     if (!res.ok) return
 
     expect(res.value.generated_at_iso).toBe('2026-12-15T00:00:00Z')
-    expect(res.value.default_route).toBe('main')
-    expect(res.value.media).toEqual({ vision_reader: 'openai.gpt-5', image_generator: null })
     expect(res.value.lanes).toEqual([
-      { id: 'main', declared: true, runtime_ids: ['openai.gpt-5'], order: 'fixed' },
-      { id: 'pool', declared: true, runtime_ids: ['openai.gpt-5', 'zai.glm'], order: 'spread_by_keeper' },
+      { id: 'main', runtime_ids: ['openai.gpt-5'], order: 'fixed' },
+      { id: 'pool', runtime_ids: ['openai.gpt-5', 'zai.glm'], order: 'spread_by_keeper' },
     ])
     expect(res.value.exact_lanes).toEqual({
       state: 'read',
       lanes: [{ id: 'exact-verifier', runtime_ids: ['openai.gpt-5'] }],
     })
     expect(res.value.assignments).toEqual([
-      { keeper: 'sangsu', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'main' } },
-      { keeper: 'dreamer', assignment_source: 'default', resolved: { kind: 'missing', id: null } },
+      { keeper: 'sangsu', resolved: { kind: 'lane', id: 'main' } },
+      { keeper: 'dreamer', resolved: { kind: 'missing' } },
     ])
 
     const rt = res.value.runtimes[0]!
@@ -140,7 +131,6 @@ describe('runtime-resolved-relay', () => {
       declared_reasoning_effort: 'high',
       exact_slot_kind: 'http',
       effective_max_context: 200_000,
-      max_context_source: 'binding_override',
       api_max_concurrent: 4,
       max_output_tokens: 16_384,
       is_local: false,
@@ -208,7 +198,6 @@ describe('runtime-resolved-relay', () => {
       })
       const res = mapRelayRuntimeResolved(
         makeRelayInput({
-          defaultRuntime: null,
           runtimes: [rt],
           exactLanes: { __typename: 'RuntimeExactLanesUnavailable', reason: 'registry offline' },
           assignments: [],
@@ -241,11 +230,10 @@ describe('runtime-resolved-relay', () => {
     ])
   })
 
-  it('fails closed on unknown enums, unions, maxContextSource, negative admission counts, or null payload', () => {
+  it('fails closed on unknown enums, unions, negative admission counts, or null payload', () => {
     expect(mapRelayRuntimeResolved(null).ok).toBe(false)
 
     const cases: readonly RelayRuntimeResolvedInput[] = [
-      makeRelayInput({ runtimes: [makeRelayRuntime({ maxContextSource: 'invented_source' })] }),
       makeRelayInput({ runtimes: [makeRelayRuntime({ credentialState: '%future added value' })] }),
       makeRelayInput({ runtimes: [makeRelayRuntime({ exactSlotKind: '%future added value' })] }),
       makeRelayInput({
@@ -312,16 +300,6 @@ describe('runtime-resolved-relay', () => {
         assignments: [
           {
             keeper: 'k',
-            assignmentSource: '%future added value',
-            resolved: { __typename: 'RuntimeAssignmentMissing', missing: true },
-          },
-        ],
-      }),
-      makeRelayInput({
-        assignments: [
-          {
-            keeper: 'k',
-            assignmentSource: 'DEFAULT',
             resolved: { __typename: '%other' },
           },
         ],
@@ -353,7 +331,6 @@ describe('runtime-resolved-relay', () => {
           return Response.json(
             runtimeResolvedGqlBody({
               generated_at_iso: '2026-12-15T01:00:00Z',
-              default_route: 'default',
               runtimes: [
                 {
                   id: 'anthropic.claude',
@@ -361,7 +338,6 @@ describe('runtime-resolved-relay', () => {
                   provider_id: 'anthropic',
                   model: 'claude-sonnet',
                   effective_max_context: 200_000,
-                  max_context_source: 'capability',
                   api_max_concurrent: 3,
                   max_output_tokens: 8192,
                   is_local: false,
@@ -376,7 +352,7 @@ describe('runtime-resolved-relay', () => {
                   last_success: null,
                 },
               ],
-              lanes: [{ id: 'default', declared: true, runtime_ids: ['anthropic.claude'] }],
+              lanes: [{ id: 'default', runtime_ids: ['anthropic.claude'] }],
               exact_lanes: { state: 'read', lanes: [] },
               assignments: [],
             }),

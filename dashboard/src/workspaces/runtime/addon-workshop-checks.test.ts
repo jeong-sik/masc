@@ -563,9 +563,6 @@ it('fails closed when RuntimeResolvedQuery fails or lacks review_model_catalog',
   resetRelayEnvironmentForTest()
   const withoutCatalog: RuntimeResolvedPayload = {
     generated_at_iso: '2026-12-24T00:00:00Z',
-    default_route: null,
-    spare_lane: null,
-    default_runtime: null,
     runtimes: [],
     lanes: [],
     exact_lanes: { state: 'read', lanes: [] },

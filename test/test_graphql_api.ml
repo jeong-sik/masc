@@ -2631,8 +2631,8 @@ let credential_state_name : Runtime_credential_state.t -> string = function
   | Unconfigured -> "UNCONFIGURED"
 
 (* Query.runtimeResolved renders the loaded runtime state typed: the same
-   runtimes, default route and lanes the view reads, a transport and a
-   credential state per runtime, and a standing that names a state. The
+   runtimes and lanes the view reads, a credential state per runtime, and a
+   standing that names a state. The
    assigned order names its account, so it is called as written, beside the
    order that starts where the service says. *)
 let runtime_resolved_toml =
@@ -2838,15 +2838,12 @@ let test_runtime_resolved_query () =
         {|{
             runtimeResolved {
               generatedAt
-              defaultRoute
-              defaultRuntime { runtimeId }
               runtimes {
                 runtimeId
                 provider
                 providerId
                 model
                 declaredReasoningEffort
-                transport
                 exactSlotKind
                 isLocal
                 credentialState
@@ -2860,15 +2857,13 @@ let test_runtime_resolved_query () =
                 standing { state cause until { at by } }
                 admission { scope declaredMax enforcedForRuntime slots { maxSlots } }
                 effectiveMaxContext
-                maxContextSource
                 maxOutputTokens
                 lastAnsweredAt
                 accountFactNotedAt
                 quotaRest { cause resetStated until }
                 failedAttempt { notedAt failure recordedBy }
               }
-              lanes { laneId runtimeIds declared order }
-              media { visionReader imageGenerator }
+              lanes { laneId runtimeIds order }
               reviewModelCatalog {
                 families { modelIdentity variantModelIds }
                 unspecifiedModels
@@ -2884,7 +2879,6 @@ let test_runtime_resolved_query () =
               }
               assignments {
                 keeper
-                assignmentSource
                 resolved {
                   __typename
                   ... on RuntimeAssignmentLane { laneId }
@@ -2899,12 +2893,6 @@ let test_runtime_resolved_query () =
       Alcotest.(check bool) "no errors" true (member "errors" json = `Null);
       let resolved = json |> member "data" |> member "runtimeResolved" in
       let view = Masc.Runtime_resolved_view.load ~now:0. ~config in
-      Alcotest.(check (option string)) "defaultRoute is the loaded default"
-        (Some "main")
-        (resolved |> member "defaultRoute" |> to_string_option);
-      Alcotest.(check (option string)) "defaultRuntime is the loaded default"
-        (Some "rr_claude.sonnet")
-        (resolved |> member "defaultRuntime" |> member "runtimeId" |> to_string_option);
       let runtimes = resolved |> member "runtimes" |> to_list in
       Alcotest.(check (list string)) "runtimes are the loaded ones, in order"
         (List.map
@@ -2920,8 +2908,6 @@ let test_runtime_resolved_query () =
               (fun x -> member "runtimeId" x |> to_string = r.runtime_id)
               runtimes
           in
-          Alcotest.(check string) (r.runtime_id ^ " transport") "CLI"
-            (row |> member "transport" |> to_string);
           Alcotest.(check string) (r.runtime_id ^ " exactSlotKind: an official client is a CLI slot") "CLI"
             (row |> member "exactSlotKind" |> to_string);
           Alcotest.(check string) (r.runtime_id ^ " credentialState")
@@ -2935,9 +2921,6 @@ let test_runtime_resolved_query () =
           Alcotest.(check int) (r.runtime_id ^ " effectiveMaxContext")
             r.effective_max_context
             (row |> member "effectiveMaxContext" |> to_int);
-          Alcotest.(check string) (r.runtime_id ^ " maxContextSource")
-            (Runtime_instance.max_context_source_to_string r.max_context_source)
-            (row |> member "maxContextSource" |> to_string);
           Alcotest.(check (option int)) (r.runtime_id ^ " maxOutputTokens")
             r.max_output_tokens
             (row |> member "maxOutputTokens" |> to_int_option);
@@ -3002,8 +2985,6 @@ let test_runtime_resolved_query () =
           (fun a -> member "keeper" a |> to_string = "assigned")
           assignments
       in
-      Alcotest.(check string) "assigned source is EXPLICIT" "EXPLICIT"
-        (assigned_row |> member "assignmentSource" |> to_string);
       let assigned_resolved = member "resolved" assigned_row in
       Alcotest.(check string) "assigned resolves to RuntimeAssignmentLane"
         "RuntimeAssignmentLane"
@@ -3011,21 +2992,16 @@ let test_runtime_resolved_query () =
       Alcotest.(check string) "assigned laneId" "codex"
         (assigned_resolved |> member "laneId" |> to_string);
       let lanes = resolved |> member "lanes" |> to_list in
-      Alcotest.(check (list (triple string (list string) bool)))
-        "lanes are the declared lanes and the one the assignment resolves to"
+      Alcotest.(check (list (pair string (list string))))
+        "lanes are the orders of the settings"
         (List.map
            (fun (l : Masc.Runtime_resolved_view.lane) ->
-             ( l.lane_id
-             , l.runtime_ids
-             , (match l.origin with
-                | Masc.Runtime_dispatch_lanes.Declared -> true
-                | Masc.Runtime_dispatch_lanes.From_assignment -> false) ))
+             l.lane_id, l.runtime_ids)
            view.lanes)
         (List.map
            (fun l ->
              ( l |> member "laneId" |> to_string
-             , l |> member "runtimeIds" |> to_list |> List.map to_string
-             , l |> member "declared" |> to_bool ))
+             , l |> member "runtimeIds" |> to_list |> List.map to_string ))
            lanes);
       Alcotest.(check bool) "the assignment's lane is listed" true
         (List.exists

@@ -177,11 +177,6 @@ export interface RuntimeCapabilities {
   readonly image_output?: boolean
 }
 
-export interface RuntimeMediaOverrides {
-  readonly vision_reader?: string | null
-  readonly image_generator?: string | null
-}
-
 export interface RuntimeMediaCapabilities {
   readonly visionInput: boolean
   readonly imageOutput: boolean
@@ -221,7 +216,6 @@ export interface RuntimeResolution {
   readonly provider_id: string
   readonly model: string
   readonly effective_max_context: number
-  readonly max_context_source: string
   readonly api_max_concurrent?: number | null
   readonly max_output_tokens: number | null
   readonly is_local: boolean
@@ -287,7 +281,6 @@ export function resolveRuntimeMediaCapabilities(
 
 export interface RuntimeLaneSnapshot {
   readonly id: string
-  readonly declared: boolean
   readonly runtime_ids: readonly string[]
   /** `spread_by_keeper` starts each Keeper at a different candidate, so
    *  `runtime_ids` is the set, not the order one Keeper walks. */
@@ -309,34 +302,16 @@ export type RuntimeExactLanes =
 
 export interface RuntimeAssignment {
   readonly keeper: string
-  readonly assignment_source: 'explicit' | 'default'
-  readonly resolved:
-    | { readonly kind: 'lane' | 'missing'; readonly id: string | null }
-    | {
-        readonly kind: 'unavailable'
-        readonly id: string
-        readonly reason: {
-          readonly kind: string
-          readonly message: string
-          readonly provider_id: string
-          readonly provider_label: string
-          readonly model_id: string
-        }
-      }
+  readonly resolved: { readonly kind: 'lane'; readonly id: string } | { readonly kind: 'missing' }
 }
 
 export interface RuntimeResolvedPayload {
   readonly generated_at_iso?: string
-  readonly default_route: string | null
-  /** [runtime].spare: the lane an operator Keeper's walk goes on into after its own candidates. */
-  readonly spare_lane: string | null
-  readonly default_runtime: RuntimeResolution | null
   readonly runtimes: readonly RuntimeResolution[]
   readonly lanes: readonly RuntimeLaneSnapshot[]
   readonly exact_lanes: RuntimeExactLanes
   readonly assignments: readonly RuntimeAssignment[]
   readonly review_model_catalog?: RuntimeReviewModelCatalog
-  readonly media?: RuntimeMediaOverrides | null
   readonly provider_admission?: readonly RuntimeProviderAdmission[]
 }
 

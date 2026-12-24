@@ -20,9 +20,10 @@ type shown_input =
   ; original : Yojson.Safe.t option
   }
 
-(* The masks of a chat approval, on the stored input. The printed line is masked
-   once more there, and a mask over a number leaves text that is no JSON: that text
-   is shown as one string. *)
+(* The masks of a chat approval, on the stored input, and the value of every key
+   that names a secret: a chat approval shows [db_password], for it has no original
+   to open. The printed line is masked once more there, and a mask over a number
+   leaves text that is no JSON: that text is shown as one string. *)
 let shown_input (entry : pending_approval) =
   let redaction =
     Keeper_secret_redaction.snapshot
@@ -32,7 +33,7 @@ let shown_input (entry : pending_approval) =
   let printed =
     Keeper_tool_approval_policy.printed_input
       ~redact_text:(Keeper_secret_redaction.redact_approval_text redaction)
-      entry.input
+      (Secret_key_name.mask_json entry.input)
   in
   if String.equal printed (Yojson.Safe.to_string entry.input)
   then { input = entry.input; masked = false; original = None }

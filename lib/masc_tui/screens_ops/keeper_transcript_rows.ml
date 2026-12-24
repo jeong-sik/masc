@@ -81,7 +81,7 @@ let concise_tool_preview ~max_w raw =
               |> List.take 3
               |> List.map (fun (k, v) ->
                      let vs =
-                       if Json_tree.is_secret_key k then "[redacted]"
+                       if Secret_key_name.is_secret k then "[redacted]"
                        else
                          match v with
                          | `String s -> sanitize_one_line s

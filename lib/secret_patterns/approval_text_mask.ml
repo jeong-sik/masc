@@ -256,7 +256,7 @@ let quoted_starts text =
     i = 0
     ||
     match text.[i - 1] with
-    | ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '(' | ')' -> true
+    | ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '(' | ')' | '`' -> true
     | _ -> false
   in
   let rec outside i starts =

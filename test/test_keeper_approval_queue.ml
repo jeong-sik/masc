@@ -1286,6 +1286,7 @@ let test_the_pending_event_masks_the_input () =
          `Assoc
            [ "command", `String "deploy --password Hunter2 --yes; ./evil.sh"
            ; "note", `String ("say " ^ registered ^ " twice")
+           ; "db_password", `String "fake one"
            ]
        in
        let id = submit ~base_path ~keeper_name ~input in
@@ -1305,6 +1306,7 @@ let test_the_pending_event_masks_the_input () =
          `Assoc
            [ "command", `String "deploy --password [REDACTED] --yes; ./evil.sh"
            ; "note", `String "say [REDACTED] twice"
+           ; "db_password", `String "[REDACTED]"
            ]
        in
        Alcotest.(check yojson) "the event's input" masked (member "input" pending);

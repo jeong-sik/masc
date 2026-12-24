@@ -65,6 +65,7 @@ let test_what_may_run_is_shown () =
     ; {|A="B="bearer run1""|}
     ; {|echo it\'s; A=""bearer run1|}
     ; "# \"\nA=\"B=\"bearer run1\"\""
+    ; "x=`# '`\nA='B='bearer run1''"
     ; "cat <<E\n\"\nE\nA=\"B=\"bearer run1"
     ; {|A="$(echo ")" "bearer run1"|}
     ; {|AUTH="Bearer $TOKEN"; run|}
@@ -152,11 +153,30 @@ let test_every_place_shows_the_next_line () =
     check bool "Slack shows the next line" true (contains text "./run.sh");
     check bool "and not the cookie" false (contains text "abc")
 
+(* The dashboard's test reads the same names. *)
+let test_a_key_name_says_its_value_is_a_secret () =
+  let open Yojson.Safe.Util in
+  Yojson.Safe.from_file "fixtures/secret-display.json" |> member "keys" |> to_list
+  |> List.iter (fun case ->
+    let key = to_string (member "key" case) in
+    check bool key (to_bool (member "secret" case)) (Secret_key_name.is_secret key));
+  let masked text = Yojson.Safe.to_string (Secret_key_name.mask_json (Yojson.Safe.from_string text)) in
+  check string "every value below the name"
+    {|{"db_password":"[REDACTED]","credentials":{"user":"[REDACTED]","pins":["[REDACTED]"]},"run":"./next.sh"}|}
+    (masked {|{"db_password":"fake one","credentials":{"user":"a","pins":[7]},"run":"./next.sh"}|});
+  check string "the text of an object inside a string"
+    {|{"arguments":"{\"db_password\":\"[REDACTED]\",\"run\":\"./next.sh\"}"}|}
+    (masked {|{"arguments":"{\"db_password\": \"fake one\", \"run\": \"./next.sh\"}"}|});
+  let plain = {|{"arguments":"{ \"run\": \"./next.sh\" }","note":"{ not json"}|} in
+  check string "a text without a secret stays as written" plain (masked plain)
+
 let () =
   run "approval_text_mask"
     [ ( "commands"
       , [ test_case "a mask ends with the value" `Quick test_a_mask_ends_with_the_value
         ; test_case "what may run is shown" `Quick test_what_may_run_is_shown
         ; test_case "every place shows the next line" `Quick test_every_place_shows_the_next_line
+        ; test_case "a key name says its value is a secret" `Quick
+            test_a_key_name_says_its_value_is_a_secret
         ] )
     ]

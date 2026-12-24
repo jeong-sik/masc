@@ -30,10 +30,10 @@ export function readGatePayload(text: unknown): unknown {
 
 const REDACTED = '[REDACTED]'
 
-/** The server masks the secrets in a call before it sends the call, each held to
- * its value. A text rule here would take more and hide what the call runs. Only
- * the value of a key with a secret name is masked here too, because the names
- * known here are more than the server's. Number tokens, duplicate keys, escaping
+/** For the arguments of a held tool call only. The server masks the secrets in
+ * them before it sends them, each held to its value. A text rule here would take
+ * more and hide what the call runs. Only the value of a key with a secret name is
+ * masked here too, because the server masks fewer names in these arguments. Number tokens, duplicate keys, escaping
  * and whitespace stay as received, and so does a text that is no JSON. */
 function maskedSecretKeys(source: string): string {
   const first = source.trimStart()[0]
@@ -67,14 +67,13 @@ export function ApprovalInputPreview({ source, ...view }: InputView & { readonly
   return html`<${InputPreview} ...${view} masked=${masked} original=${masked === source ? null : source} />`
 }
 
-/** The input of a Gate request, as the server masked it. */
+/** The input of a Gate request, as the server masked it. Nothing is masked here. */
 export function GateInputPreview({ input, inputMasked, original, ...view }: InputView & {
   readonly input: string
   readonly inputMasked: boolean
   /** Null when nothing is masked, and for a reader that may not decide. */
   readonly original: string | null
 }) {
-  const masked = useMemo(() => maskedSecretKeys(input), [input])
   return html`
     ${inputMasked && html`
       <p className="wk-input-masked" role="note">
@@ -82,7 +81,7 @@ export function GateInputPreview({ input, inputMasked, original, ...view }: Inpu
         ${original === null ? ' 원문은 승인을 결정할 수 있는 사람만 볼 수 있습니다.' : ' 「민감값 표시」를 누르면 원문을 봅니다.'}
       </p>
     `}
-    <${InputPreview} ...${view} masked=${masked} original=${original ?? (masked === input ? null : input)} />
+    <${InputPreview} ...${view} masked=${input} original=${original} />
   `
 }
 

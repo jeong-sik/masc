@@ -486,7 +486,7 @@ let json_kv_summary = function
       List.map
         (fun (k, v) ->
           let display =
-            if Json_tree.is_secret_key k then "[REDACTED]"
+            if Secret_key_name.is_secret k then "[REDACTED]"
             else format_json_scalar v
           in
           (k, display))

@@ -493,6 +493,17 @@ describe('approvals in the Keeper chat', () => {
     expect(card('appr-1')!.textContent).not.toContain('민감값 표시')
   })
 
+  it('shows a Gate input as the server sent it, with no mask and no button of its own', async () => {
+    queue[0] = {
+      ...queue[0], toolName: 'write_file', inputMasked: false, inputJson: '{"password_hint":"none","db_password":"shown"}',
+    }
+    pendingGateApprovals.value = [gate('appr-1', 100, { toolName: 'write_file' })]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.querySelector('pre')?.textContent)
+      .toBe('{"password_hint":"none","db_password":"shown"}'))
+    expect(card('appr-1')!.textContent).not.toContain('민감값 표시')
+  })
+
   it('draws arguments that are no JSON, and the reason, as the server has masked them', () => {
     const because = 'Sources: password=[REDACTED] and Bearer tokens-page'
     pendingApprovals.value = [tool('ap-1', 100, { args: '{"command":"make deploy', because })]

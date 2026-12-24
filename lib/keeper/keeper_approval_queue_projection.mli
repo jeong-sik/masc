@@ -10,7 +10,8 @@ val input_preview_of_json : Yojson.Safe.t -> string
 type shown_input =
   { input : Yojson.Safe.t
         (** The whole input with its secret values masked, as in a chat approval
-            ({!Keeper_tool_approval_policy.printed_input}). *)
+            ({!Keeper_tool_approval_policy.printed_input}), and the value of every
+            key that {!Secret_key_name.is_secret} knows. *)
   ; masked : bool  (** [input] differs from what the call holds. *)
   ; original : Yojson.Safe.t option
         (** The input as the call holds it, when [masked]. Only for a caller that

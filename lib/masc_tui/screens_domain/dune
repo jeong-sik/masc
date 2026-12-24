@@ -12,5 +12,6 @@
   masc_tui_store
   masc_tui_screens_core
   masc.masc_types
+  masc.secret_patterns
   masc.tui_studio
   yojson))

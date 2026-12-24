@@ -279,8 +279,7 @@ let test_only_a_decider_gets_the_original_input () =
   (match Keeper_approval_queue.install_persistence ~base_path with
    | Ok _ -> ()
    | Error error -> Alcotest.fail (Keeper_approval_queue_result.install_error_to_string error));
-  let submit tool_name command =
-    let input = `Assoc [ "command", `String command ] in
+  let submit_input tool_name input =
     match
       Keeper_approval_queue.submit_pending ~origin:Keeper_approval_origin.unavailable
         ~keeper_name:"mine-keeper" ~tool_name ~call_summary:None ~input ~base_path ()
@@ -288,9 +287,16 @@ let test_only_a_decider_gets_the_original_input () =
     | Ok _ -> Yojson.Safe.to_string input
     | Error error -> Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string error)
   in
+  let submit tool_name command = submit_input tool_name (`Assoc [ "command", `String command ]) in
   let padding = String.make 300 'x' in
   let secret = submit "deploys" ("deploy --password Hunter2 " ^ padding ^ "; ./evil.sh") in
   let plain = submit "lists" "ls -la; ./evil.sh" in
+  let call password =
+    `Assoc [ "db_password", `String password; "command", `String "migrate; ./evil.sh" ]
+  in
+  let held password = `Assoc [ "arguments", `String (Yojson.Safe.to_string (call password)) ] in
+  let named = submit_input "migrates" (call "fake one") in
+  let wrapped = submit_input "held" (held "fake one") in
   let rows caller =
     let open Yojson.Safe.Util in
     exec_ok ~config ~caller ~reads_keeper:(String.equal "mine-keeper")
@@ -313,6 +319,18 @@ let test_only_a_decider_gets_the_original_input () =
       (to_string_option (field "deploys" "originalInputJson"));
     Alcotest.(check bool) (who ^ ": the preview is masked") false
       (contains_substring ~needle:"Hunter2" (to_string (field "deploys" "inputPreview")));
+    List.iter
+      (fun (tool, shown, whole) ->
+         Alcotest.(check string) (who ^ ": only the value of db_password is masked, " ^ tool)
+           (Yojson.Safe.to_string shown) (to_string (field tool "inputJson"));
+         Alcotest.(check bool) (who ^ ": and it is said, " ^ tool) true
+           (to_bool (field tool "inputMasked"));
+         Alcotest.(check (option string)) (who ^ ": its original, " ^ tool)
+           (Option.map (fun _ -> whole) original)
+           (to_string_option (field tool "originalInputJson"));
+         Alcotest.(check bool) (who ^ ": its preview, " ^ tool) false
+           (contains_substring ~needle:"fake one" (to_string (field tool "inputPreview"))))
+      [ "migrates", call "[REDACTED]", named; "held", held "[REDACTED]", wrapped ];
     Alcotest.(check string) (who ^ ": a call without a secret is as it was") plain
       (to_string (field "lists" "inputJson"));
     Alcotest.(check bool) (who ^ ": and is not said to be masked") false

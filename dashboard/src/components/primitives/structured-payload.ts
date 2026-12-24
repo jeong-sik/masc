@@ -114,7 +114,7 @@ function formatPayloadBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-/** Mirrors OCaml `Json_tree.is_secret_key` + `Secret_patterns.is_sensitive_key`. */
+/** Mirrors OCaml `Secret_key_name.is_secret`. */
 export function isSecretJsonKey(key: string): boolean {
   const lower = key.trim().toLowerCase()
   if (!lower) return false

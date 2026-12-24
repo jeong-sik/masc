@@ -346,13 +346,15 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
   let turn = review.turn in
   let base_path = turn.config.base_path and keeper_name = turn.meta.name in
   let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
-  let redact = Keeper_secret_redaction.redact_text redaction in
+  (* A person or the judge decides on this text, so a mask may not hide what
+     runs behind a secret. *)
+  let redact_text = Keeper_secret_redaction.redact_approval_text redaction in
   let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint in
   let arguments = Keeper_approval_request_fingerprint.canonical_request_json review.input in
   let input =
     `Assoc
       [ "tool", `String review.tool_name
-      ; "arguments", `String (redact (Yojson.Safe.to_string arguments))
+      ; "arguments", `String (Keeper_tool_approval_policy.printed_input ~redact_text arguments)
       ; "fingerprint", `String (fingerprint review.input)
       ; "effect", `String (Word.effect_name review.target.kind)
         (* Where the text that can ask came from. A writer's standing can
@@ -373,7 +375,7 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
           (match review.answerer with
            | Law.Asks_judge -> Judge_first
            | Law.Asks_person | Law.No_question -> Person_only)
-    ; call_summary = Some (redact (review.tool_name ^ " · " ^ because review))
+    ; call_summary = Some (redact_text (review.tool_name ^ " · " ^ because review))
     ; causal_context
     ; task_id = Option.map Keeper_id.Task_id.to_string turn.meta.current_task_id
     ; continuation_channel = turn.continuation

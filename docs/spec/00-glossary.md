@@ -20,6 +20,8 @@ status: reference
 | **Lane** (레인) | 혼자 쓰면 뜻이 정해지지 않는 말 | 앞에 무엇의 lane인지 적는다 |
 
 - 애드온과 플러그인은 같은 것이다. 메뉴와 문서는 Add-on, 화면의 한국어 안내는 플러그인이라고 쓴다.
+  Claude Code나 Muse의 plugin은 다르다. 그 공식 클라이언트에 설치하는 것이고 MASC의 Add-on이
+  아니다.
 - 웹훅은 커넥터가 아니라 Add-on이다. 대시보드의 「외부 연결」 화면은 커넥터와 MCP 서비스의
   연결을 다루고, 웹훅은 주고받은 기록만 보여 준다.
 - 대시보드의 「Lanes」 메뉴는 패치베이와 Add-on을 함께 담는다. 이 화면에서 Lane은 함께 일할
@@ -2355,8 +2357,10 @@ status: reference
   MASC는 원하는 schema를 프롬프트에 적어 보내고 답을 JSON으로 엄격하게 읽는다(`Json_syntax`).
   둘러싼 글을 떼거나 고쳐 읽지 않는다. JSON으로 읽힌 답이 쓸 만한지는 부른 쪽의 도메인
   검증기가 판정한다. API 계정과 공식 클라이언트에 같은 규칙을 쓴다.
-  경계: 이 말은 호출 방식이다. 그 방식으로 묻는 일은 **Internal Job**이고, Add-on의 작업도
-  이 방식으로 묻는다.
+  경계: 이 말은 호출 방식이다. 그 방식으로 묻는 일은 **Internal Job**이다.
+  Add-on 문서의 「패키지가 선언하는 exact output」은 패키지가 이 방식으로 받을 답 하나에 붙인
+  이름이다(`[world.exact_outputs.<이름>]`). 답의 JSON Schema를 함께 선언하고, 부를 모델은
+  `[runtime.addon_exact_lanes]`에 적는다.
   → [Exact_output](../../packages/agent_core/lib/llm_provider/exact_output.mli),
   [Keeper_lane_cli_oneshot](../../lib/keeper/keeper_lane_cli_oneshot.mli)
 

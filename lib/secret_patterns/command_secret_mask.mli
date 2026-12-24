@@ -25,8 +25,11 @@
     - a value that is what runs or code, as in [sudo -p password: run],
       [> password: run], [A=password: run] and [if token: run], also in a quoted
       text that a shell can read again;
-    - a value behind any flag, as in [echo -n password: x], for the flag may take
-      the name;
+    - a value behind a flag, as in [tool -n password: x], for the flag may take the
+      name. The [-n], [-e] and [-E] of [echo] take none, so in
+      [echo -n password: x] the value goes. It is shown there too when [echo] is
+      not the first word of a command ([sudo echo -n password: x]), and behind a
+      [<<], or a [$(] or a backtick in double quotes;
     - a name with no quote sign and no space behind it, as in
       [docker run token:v1];
     - an object, a list, and a value that starts with [%], or with [-] or [.]
@@ -50,8 +53,11 @@
     takes no value ([dropdb --password production]) or that is a value itself
     ([exec -a --password run], [eval '>' --password run]), and the second name of
     an [alias a=b token=run]. Nor does it know a program that takes one argument
-    and runs the next ([flock password: run]). Behind a [$(] in double quotes the
-    quotes are not known, so a redirect can be missed:
+    and runs the next ([flock password: run]), or what a shell does with a word: a
+    text behind [A=] can be the command of [bash -c] ([bash -c A="token: run"]),
+    a [$(a)] can give no word ([sudo -p $(a) "password": run]), and [echo] can be a
+    function that runs what it is given. Behind a [$(] in double quotes the quotes
+    are not known, so a redirect can be missed:
     [sudo -p > "$(a) " "password": run]. *)
 
 val is_secret_flag : string -> bool

@@ -23,14 +23,24 @@ let fail ~now ~keeper ~context matches err (m : Model.t) =
   in
   Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next, cmds
 
-let checkpoint_success ~now ~keeper ~inventory ~matches msg (m : Model.t) =
+let checkpoint_replied ~keeper ~inventory ~matches ~tell (m : Model.t) =
   let cmds =
     match inventory with
     | Some _ -> []
     | None ->
         [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_checkpoints { keeper } } ]
   in
-  close matches m |> Model.with_toast ~now ~level:Model.Toast_success msg, cmds
+  tell (close matches m), cmds
+
+(* A toast is cut to one short line and soon goes away, so it only says how
+   many problems there were. The incident list keeps each of them. *)
+let tell_problems ~now ~keeper ~summary problems (m : Model.t) =
+  let summary = summary (List.length problems) in
+  m
+  |> Model.with_incident ~source:(Health.Source_keeper keeper) ~summary
+       ~detail:(String.concat "\n" problems) ~status:Health.Resolved
+  |> Model.with_toast ~now ~level:Model.Toast_warning
+       (Say.map (fun text -> Printf.sprintf "%s (%s)" text keeper) summary)
 
 let checkpoint_purge ~now ~keeper result (m : Model.t) =
   let matches = confirmation ~keeper Nav.Keeper_act_apply_purge in
@@ -66,7 +76,16 @@ let checkpoint_purge ~now ~keeper result (m : Model.t) =
                  keeper rpt.messages_before rpt.messages_after rpt.bytes_removed
                  res.apply_allowed)
       in
-      checkpoint_success ~now ~keeper ~inventory:res.inventory ~matches msg
+      let tell =
+        match res.warnings with
+        | [] -> Model.with_toast ~now ~level:Model.Toast_success msg
+        | warnings ->
+            tell_problems ~now ~keeper warnings ~summary:(fun count ->
+                Say.make
+                  ~ko:(Printf.sprintf "체크포인트를 정리했지만 문제가 %d개 있었습니다" count)
+                  ~en:(Printf.sprintf "Checkpoint purged, problems: %d" count))
+      in
+      checkpoint_replied ~keeper ~inventory:res.inventory ~matches ~tell
         { m with keeper_context }
 
 let checkpoint_delete ~now ~keeper result (m : Model.t) =
@@ -83,18 +102,27 @@ let checkpoint_delete ~now ~keeper result (m : Model.t) =
               m.keeper_context
         | None -> m.keeper_context
       in
-      let msg =
-        Say.make
-          ~ko:
-            (Printf.sprintf "체크포인트 이력 삭제 (%s): 삭제 %d · 누락 %d · 거절 %d"
-               keeper (List.length res.deleted) (List.length res.missing)
-               (List.length res.refused))
-          ~en:
-            (Printf.sprintf "Checkpoint history delete (%s): deleted %d · missing %d · refused %d"
-               keeper (List.length res.deleted) (List.length res.missing)
-               (List.length res.refused))
+      let tell =
+        match
+          List.map (( ^ ) "failed: ") res.failed
+          @ List.map (( ^ ) "refused: ") res.refused
+        with
+        | [] ->
+            Model.with_toast ~now ~level:Model.Toast_success
+              (Say.make
+                 ~ko:
+                   (Printf.sprintf "체크포인트 이력 삭제 (%s): 삭제 %d · 누락 %d"
+                      keeper (List.length res.deleted) (List.length res.missing))
+                 ~en:
+                   (Printf.sprintf "Checkpoint history delete (%s): deleted %d · missing %d"
+                      keeper (List.length res.deleted) (List.length res.missing)))
+        | kept ->
+            tell_problems ~now ~keeper kept ~summary:(fun count ->
+                Say.make
+                  ~ko:(Printf.sprintf "체크포인트 파일 %d개를 삭제하지 못했습니다" count)
+                  ~en:(Printf.sprintf "Checkpoint files not deleted: %d" count))
       in
-      checkpoint_success ~now ~keeper ~inventory:res.inventory ~matches msg
+      checkpoint_replied ~keeper ~inventory:res.inventory ~matches ~tell
         { m with keeper_context }
 
 let control ~now ~keeper ~label result (m : Model.t) =

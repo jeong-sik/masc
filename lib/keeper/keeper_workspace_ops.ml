@@ -26,25 +26,8 @@ let handle_tool_search_files_with_read_authority
   let requested_op = Safe_ops.json_string_opt "op" args in
   match requested_op with
   | None | Some "" | Some "rg" ->
-    (match
-       Keeper_workspace_read_ops.try_handle_with_authority ~read_authority ~turn_sandbox_factory ~config ~meta
-         ~args ~op:"rg" ~raw_path
-     with
-    | Some response -> response
-    | None ->
-      (* Unreachable: search_files is rg-only and try_handle always handles
-         rg. Kept as a typed guard rather than an assert so a future routing
-         change degrades to a clear message instead of a crash. *)
-      Keeper_tool_execution.failure
-        ~class_:Tool_result.Runtime_failure
-        (Yojson.Safe.to_string
-           (`Assoc
-               [ "ok", `Bool false
-               ; ( "error"
-                 , `String
-                     "search_files supports only rg (pattern search); use \
-                      Execute for directory listing, file reads, find, or git" )
-               ])))
+    Keeper_workspace_read_ops.try_handle_with_authority ~read_authority ~turn_sandbox_factory ~config ~meta
+      ~args ~raw_path
   | Some other ->
     (* Fail closed: preserve the caller-requested op in both the echoed
        [op] field and the error message so policy/audit see the real

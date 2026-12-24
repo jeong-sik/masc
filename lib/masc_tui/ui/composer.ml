@@ -263,18 +263,20 @@ let resolve_mode ~breakpoint (st : state) =
       else Collapsed_bar
   | Layout.Micro -> Collapsed_bar
 
-let desired_height ~breakpoint ~max_height (st : state) =
+let expanded_height ~max_height ~draft ~voice_active ~has_tray =
   let cap = Int.max 1 (Int.min 6 max_height) in
+  let draft_lines = List.length (String.split_on_char '\n' draft) in
+  let extra = Bool.to_int voice_active + Bool.to_int has_tray in
+  Int.max 2 (Int.min cap (draft_lines + 1 + extra))
+
+let desired_height ~breakpoint ~max_height (st : state) =
   match resolve_mode ~breakpoint st with
   | Auto_folded_pill -> 0
   | Collapsed_bar -> 1
   | Expanded_multiline ->
-      let draft_lines = List.length (String.split_on_char '\n' st.draft) in
-      let extra =
-        (if is_voice_active st.voice then 1 else 0)
-        + if has_attachment_tray st then 1 else 0
-      in
-      Int.max 2 (Int.min cap (draft_lines + 1 + extra))
+      expanded_height ~max_height ~draft:st.draft
+        ~voice_active:(is_voice_active st.voice)
+        ~has_tray:(has_attachment_tray st)
 
 let folded_footer_pill ~lang (st : state) =
   let hint = Say.resolve lang (Say.make ~ko:"[i] 입력" ~en:"[i] write") in

@@ -97,7 +97,7 @@ bot_token = "xoxb-…"
 - 운영 중에는 Admin 이 저장 경로(`POST /api/v1/gate/connector/slack/apps`)와 지우기 경로(`DELETE`)로 앱을 붙이고, 토큰을 바꾸고, 뗀다. 서버를 다시 켜지 않는다. 저장 경로는 Slack 에 두 토큰을 먼저 물어보고, Slack 이 받을 때만 파일을 쓴다.
 - 파일을 손으로 써도 된다. 권한이 600 이 아니어도 거절하지 않는다. 기능은 그대로 돌고, 같은 OS 사용자의 Keeper 가 읽는 위험(아래)은 권한으로 막히지 않는다.
 - 환경 변수에 두지 않는 이유
-  - ACP 런타임(Antigravity, Kimi, Vibe, Muse, Grok)은 서버 환경 전체를 Keeper 프로세스에 넘긴다. 빼는 목록에 든 이름만 뺀다(`lib/runtime/runtime_acp_client.ml`).
+  - ACP 런타임(Antigravity, Kimi, Vibe, Muse, Grok)은 서버 환경 전체를 Keeper 프로세스에 넘긴다. 빼는 목록에 든 이름만 뺀다(`lib/runtime/runtime_acp_host_command.ml`).
   - 그래서 환경에 둔 봇 토큰은 ACP Keeper 가 읽고, 다른 Keeper 이름으로 Slack 에 쓸 수 있다.
 - Keeper 비밀 폴더(`secrets/<keeper>/env`)에 두지 않는 이유: 그 값은 Keeper 프로세스 환경에 들어간다(`lib/keeper/keeper_secret_projection.mli`).
 - 남는 위험: 서버와 같은 OS 사용자로 셸을 쓰는 Keeper 는 이 파일을 읽을 수 있다. masc 의 다른 비밀 파일(`credentials.toml`, `secrets/`)과 같은 수준이다.

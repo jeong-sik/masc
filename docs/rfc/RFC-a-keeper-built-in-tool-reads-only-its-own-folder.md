@@ -138,7 +138,7 @@ masc 가 넘기는 인자는 이렇다.
 
 조사는 코드와 앞선 RFC 의 측정에 기댄다. 이 문서에서 새로 잰 것은 없다.
 
-- MASC 의 권한 답은 `read` 에서 종류가 read·search·think 인 호출을 허락한다. 호출이 가리키는 경로는 보지 않는다(`lib/runtime/runtime_acp_client.ml`). `full` 은 모두 허락한다.
+- MASC 의 권한 답은 `read` 에서 종류가 read·search·think 인 호출을 허락한다. 호출이 가리키는 경로는 보지 않는다(`lib/runtime/runtime_acp_permission.ml`). `full` 은 모두 허락한다.
 - Grok: 모든 호출이 MASC 에 묻는다(`permissions.ask=["*"]`). 그래서 MASC 의 답이 곧 경계다.
   - grok 1.0.92 의 로컬 세션 기록(2026-11-30, 세션 3개)에서 `read_file` 은 kind `read` 로 `rawInput.target_file` 과 `locations` 에 같은 절대 경로를 실었다.
   - `list_dir` 은 kind `other` 였다. `read` 는 이미 이 호출을 거절한다.

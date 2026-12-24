@@ -1085,14 +1085,14 @@ let validate_agent_compaction_threshold (provider : Runtime_schema.provider)
     (match provider.api_format with
      | Runtime_schema.Acp_runtime ->
        (match provider.acp with
-        | Some options when Runtime_acp_client.takes_compaction_point options.driver -> Ok ()
+        | Some options when Runtime_acp_host_command.takes_compaction_point options.driver -> Ok ()
         | Some options ->
           Error
             (Printf.sprintf
                "model %S declares agent-compaction-threshold, but the %s host takes no \
                 compaction point"
                spec.id
-               (Runtime_acp_client.driver_to_string options.driver))
+               (Runtime_acp_driver.driver_to_string options.driver))
         (* [acp_execution] refuses a provider without ACP options. *)
         | None -> Ok ())
      | Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api
@@ -1722,7 +1722,7 @@ let acp_execution (provider : Runtime_schema.provider)
         ; args = options.args
         ; strip_env = options.strip_env
         ; skills_dirs = options.skills_dirs
-        ; model = Runtime_acp_client.model_selection_of_string spec.api_name
+        ; model = Runtime_acp_driver.model_selection_of_string spec.api_name
         ; effort = spec.reasoning_effort
         ; mode = options.mode
         ; contributor_mode = options.contributor_mode

@@ -9,7 +9,7 @@ let brain_dirname = "brain"
 let conversations = [ brain_dirname; "conversations" ]
 let brain dir = Filename.concat (cli dir) brain_dirname
 
-(* As [Runtime_acp_client.prepare_antigravity_gemini_dir] writes them. *)
+(* As [Runtime_acp_host_folders.prepare_antigravity_gemini_dir] writes them. *)
 let written_by_masc dir =
   Filename.concat dir "config"
   :: List.map

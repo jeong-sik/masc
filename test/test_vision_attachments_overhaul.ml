@@ -183,14 +183,14 @@ supports-image-input = false
 
   (* Live ACP promptCapabilities.image probe refines effective_media_capabilities *)
   let parsed_caps_true =
-    Runtime_acp_client.For_testing.parse_capabilities
+    Runtime_acp_session_update.parse_capabilities
       (`Assoc
          [ "agentCapabilities",
            `Assoc [ "promptCapabilities", `Assoc [ "image", `Bool true ] ]
          ])
   in
   let parsed_caps_false =
-    Runtime_acp_client.For_testing.parse_capabilities
+    Runtime_acp_session_update.parse_capabilities
       (`Assoc
          [ "agentCapabilities",
            `Assoc [ "promptCapabilities", `Assoc [ "image", `Bool false ] ]
@@ -200,21 +200,21 @@ supports-image-input = false
   check bool "ACP parse_capabilities reads image=false" false parsed_caps_false.image_prompt;
 
   Runtime_acp_client.record_observed_image_prompt
-    ~driver:Runtime_acp_client.Antigravity ~cli_path:"/fake/bin/agy-probe-test" false;
+    ~driver:Runtime_acp_driver.Antigravity ~cli_path:"/fake/bin/agy-probe-test" false;
   check (option bool) "observed ACP image_prompt false" (Some false)
     (Runtime_acp_client.observed_image_prompt
-       ~driver:Runtime_acp_client.Antigravity ~cli_path:"/fake/bin/agy-probe-test");
+       ~driver:Runtime_acp_driver.Antigravity ~cli_path:"/fake/bin/agy-probe-test");
   check bool "ACP probe=false turns effective vision input off" false
     (Runtime_agent.runtime_accepts_image_input ~runtime:rt_agy_acp);
 
   Runtime_acp_client.record_observed_image_prompt
-    ~driver:Runtime_acp_client.Antigravity ~cli_path:"/fake/bin/agy-probe-test" true;
+    ~driver:Runtime_acp_driver.Antigravity ~cli_path:"/fake/bin/agy-probe-test" true;
   check bool "ACP probe=true enables effective vision input" true
     (Runtime_agent.runtime_accepts_image_input ~runtime:rt_agy_acp);
 
   (* Explicit TOML supports-image-input = false cannot be overridden by live ACP probe *)
   Runtime_acp_client.record_observed_image_prompt
-    ~driver:Runtime_acp_client.Kimi_code ~cli_path:"/fake/bin/kimi-probe-test" true;
+    ~driver:Runtime_acp_driver.Kimi_code ~cli_path:"/fake/bin/kimi-probe-test" true;
   check bool "explicit TOML supports-image-input=false wins over live probe" false
     (Runtime_agent.runtime_accepts_image_input ~runtime:rt_acp_forced_off)
 
@@ -915,10 +915,10 @@ let test_codex_and_acp_image_output_decoders () =
       ]
   in
   match
-    Runtime_acp_client.For_testing.parse_session_update
-      ~driver:Runtime_acp_client.Antigravity acp_update
+    Runtime_acp_session_update.parse_session_update
+      ~driver:Runtime_acp_driver.Antigravity acp_update
   with
-  | Some (Runtime_acp_client.Media_output { mime_type; data_bytes }) ->
+  | Some (Runtime_acp_protocol.Media_output { mime_type; data_bytes }) ->
     check string "ACP image chunk mime_type" "image/png" mime_type;
     check string "ACP image chunk decoded bytes" sample_png data_bytes
   | _ -> fail "expected ACP agent_message_chunk image to decode to Media_output"
@@ -1396,7 +1396,7 @@ max-context = 128000
   check (option bool) "catalog declares glm-5 non-vision" (Some false)
     (Option.map (fun (c : Llm_provider.Capabilities.capabilities) -> c.supports_image_input) catalog_caps);
   Runtime_acp_client.record_observed_image_prompt
-    ~driver:Runtime_acp_client.Kimi_code
+    ~driver:Runtime_acp_driver.Kimi_code
     ~cli_path:"/fake/bin/acp-catalog-false-probe"
     true;
   check bool "live ACP probe=true must NOT override catalog supports_image_input=false"
@@ -1736,10 +1736,10 @@ let test_acp_tool_call_update_media_filtering_and_dedup () =
       ]
   in
   (match
-     Runtime_acp_client.For_testing.parse_session_update
-       ~driver:Runtime_acp_client.Antigravity mcp_read_update
+     Runtime_acp_session_update.parse_session_update
+       ~driver:Runtime_acp_driver.Antigravity mcp_read_update
    with
-   | Some (Runtime_acp_client.Tool_call_updated { media_outputs; _ }) ->
+   | Some (Runtime_acp_protocol.Tool_call_updated { media_outputs; _ }) ->
      check int "MCP keeper_image_read tool_call_update emits 0 media_outputs"
        0 (List.length media_outputs)
    | _ -> fail "expected Tool_call_updated for MCP read");
@@ -1758,10 +1758,10 @@ let test_acp_tool_call_update_media_filtering_and_dedup () =
   in
   let parsed_media =
     match
-      Runtime_acp_client.For_testing.parse_session_update
-        ~driver:Runtime_acp_client.Antigravity gen_update
+      Runtime_acp_session_update.parse_session_update
+        ~driver:Runtime_acp_driver.Antigravity gen_update
     with
-    | Some (Runtime_acp_client.Tool_call_updated { media_outputs; _ }) ->
+    | Some (Runtime_acp_protocol.Tool_call_updated { media_outputs; _ }) ->
       check int "native generate_image deduplicates content + rawOutput to 1 image"
         1 (List.length media_outputs);
       media_outputs
@@ -1775,7 +1775,7 @@ let test_acp_tool_call_update_media_filtering_and_dedup () =
         | Agent_core.Types.ContentBlockDelta { delta = Agent_core.Types.MediaDelta _; _ } ->
           incr emitted_media
         | _ -> ())
-      ~driver:Runtime_acp_client.Antigravity
+      ~driver:Runtime_acp_driver.Antigravity
       ~mcp_server_name:"masc"
       ~model:"fixture"
       ~session_id:"sess-media-dedupe"
@@ -1785,14 +1785,14 @@ let test_acp_tool_call_update_media_filtering_and_dedup () =
       ()
   in
   let ev =
-    Runtime_acp_client.Tool_call_updated
+    Runtime_acp_protocol.Tool_call_updated
       { tool_call_id = "tc-gen-1"
       ; title = Some "generate_image"
       ; kind = None
       ; status = None
       ; raw_input = None
       ; raw_output = None
-      ; identity = Some (Runtime_acp_client.Native_tool { name = Some "generate_image"; kind = None; read_paths = None })
+      ; identity = Some (Runtime_acp_protocol.Native_tool { name = Some "generate_image"; kind = None; read_paths = None })
       ; media_outputs = parsed_media
       }
   in

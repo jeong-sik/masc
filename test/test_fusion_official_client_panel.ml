@@ -1361,7 +1361,7 @@ let test_a_signed_out_client_is_noted_on_its_account () =
    | Ok () -> ()
    | Error detail -> failf "the signed-out ACP fixture must initialize: %s" detail);
   check_noted ~runtime_id:agy_runtime ~signed_out:(function
-    | F.Acp_failure Runtime_acp_client.Login_missing -> true
+    | F.Acp_failure Runtime_acp_error.Login_missing -> true
     | _ -> false)
 ;;
 
@@ -1587,7 +1587,7 @@ let test_exact_slot_refuses_an_unselectable_model () =
   match result with
   | Error
       (Masc.Fusion_official_client.Acp_failure
-        (Runtime_acp_client.Protocol_error { stage = "session/set_model"; _ })) -> ()
+        (Runtime_acp_error.Protocol_error { stage = "session/set_model"; _ })) -> ()
   | Error failure ->
     failf "expected model selection refusal, got %s"
       (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime failure)
@@ -1626,7 +1626,7 @@ let test_guarded_acp_updates () =
     check int (scenario ^ " model refusals") (if expected then 0 else 1) !refused;
     match expected, result with
     | true, Ok { text = "answer"; model = observed; _ } when String.equal model observed -> ()
-    | false, Error (Masc.Fusion_official_client.Acp_failure (Runtime_acp_client.Protocol_error _)) -> ()
+    | false, Error (Masc.Fusion_official_client.Acp_failure (Runtime_acp_error.Protocol_error _)) -> ()
     | _, Error failure ->
       failf "%s: %s" scenario (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime failure)
     | _, Ok _ -> failf "%s accepted the wrong model" scenario)
@@ -1664,11 +1664,11 @@ let test_acp_host_by_grant_and_driver () =
     | Runtime_grok_home.Answer_only -> "answer only"
   in
   let policy_name = function
-    | Runtime_acp_client.Allow_all -> "allow all"
-    | Runtime_acp_client.Allow_masc_mcp_only _ -> "masc mcp only"
-    | Runtime_acp_client.Allow_read_and_masc_mcp _ -> "read and masc mcp"
-    | Runtime_acp_client.Allow_host_image_generation -> "host image generation"
-    | Runtime_acp_client.Deny_all -> "deny all"
+    | Runtime_acp_permission.Allow_all -> "allow all"
+    | Runtime_acp_permission.Allow_masc_mcp_only _ -> "masc mcp only"
+    | Runtime_acp_permission.Allow_read_and_masc_mcp _ -> "read and masc mcp"
+    | Runtime_acp_permission.Allow_host_image_generation -> "host image generation"
+    | Runtime_acp_permission.Deny_all -> "deny all"
   in
   let seen ~driver grant =
     let host = F.acp_host ~driver grant in
@@ -1676,7 +1676,7 @@ let test_acp_host_by_grant_and_driver () =
   in
   List.iter
     (fun driver ->
-       let label = Runtime_acp_client.show_driver driver in
+       let label = Runtime_acp_driver.driver_to_string driver in
        check (pair string string)
          (label ^ ": no host tool refuses every call")
          ("answer only", "deny all")
@@ -1684,12 +1684,12 @@ let test_acp_host_by_grant_and_driver () =
        check (pair string string)
          (label ^ ": an image run gets the image tool only on Grok Build")
          (match driver with
-          | Runtime_acp_client.Grok_build -> "image generation", "host image generation"
-          | Runtime_acp_client.(Antigravity | Kimi_code | Mistral_vibe | Muse_code) ->
+          | Runtime_acp_driver.Grok_build -> "image generation", "host image generation"
+          | Runtime_acp_driver.(Antigravity | Kimi_code | Mistral_vibe | Muse_code) ->
             "answer only", "deny all")
          (seen ~driver F.Host_image_generation))
-    Runtime_acp_client.all_drivers;
-  let host = F.acp_host ~driver:Runtime_acp_client.Grok_build F.Host_image_generation in
+    Runtime_acp_driver.all_drivers;
+  let host = F.acp_host ~driver:Runtime_acp_driver.Grok_build F.Host_image_generation in
   let offered =
     match Runtime_grok_home.allowed_tools host.F.grok_host_use with
     | None -> fail "an image run's Grok profile lists its tools"
@@ -1701,10 +1701,10 @@ let test_acp_host_by_grant_and_driver () =
        check bool
          (name ^ ", offered in an image run, is admitted by its policy")
          true
-         (Runtime_acp_client.should_allow_tool_call
+         (Runtime_acp_permission.should_allow_tool_call
             ~policy:host.F.permission_policy
-            (Runtime_acp_client.Native_tool
-               { name = Some name; kind = Some Runtime_acp_client.Tool_other; read_paths = None })))
+            (Runtime_acp_protocol.Native_tool
+               { name = Some name; kind = Some Runtime_acp_protocol.Tool_other; read_paths = None })))
     offered
 ;;
 

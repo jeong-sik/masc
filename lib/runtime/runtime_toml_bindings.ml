@@ -296,7 +296,7 @@ let with_antigravity_pools ~shipped ~providers bindings =
   else (
     let pools = Pools.of_list (shipped ()) in
     let pool_of (spec : Runtime_schema.model_spec) =
-      match Runtime_acp_client.model_selection_of_string spec.api_name with
+      match Runtime_acp_driver.model_selection_of_string spec.api_name with
       | Keep_cli_default -> None
       | Explicit_model name -> Pools.find_opt name pools
     in

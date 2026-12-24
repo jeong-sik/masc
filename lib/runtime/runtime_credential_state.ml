@@ -106,7 +106,7 @@ let program_of (runtime : Runtime_instance.t) =
   | Runtime_execution.Claude_code { cli_path; _ } -> Some (Runtime_official_cli_install.Claude, cli_path)
   | Runtime_execution.Codex_app_server { cli_path; _ } -> Some (Runtime_official_cli_install.Codex, cli_path)
   | Runtime_execution.Acp { driver; cli_path; _ } ->
-    Some (Runtime_acp_client.install_client_of_driver driver, cli_path)
+    Some (Runtime_acp_driver.install_client_of_driver driver, cli_path)
 ;;
 
 let look_for_programs () =

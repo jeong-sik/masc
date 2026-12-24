@@ -274,7 +274,7 @@ Fresh state 는 필요 없다. changelog 에 `Fresh state required` 를 두지 �
 ## 10. 범위 밖
 
 - **ACP 프로세스 회수 기다림.**
-  - `Acp.close` 가 protect 안에서 자식 프로세스 회수를 최대 6초 기다린다. 값은 `default_reap_grace_seconds` 5.0 + 1.0 이다(`lib/runtime/runtime_acp_client.ml:87`, `:2917`, `:3738`).
+  - `Acp.close` 가 protect 안에서 자식 프로세스 회수를 최대 6초 기다린다. 값은 `default_reap_grace_seconds` 5.0 + 1.0 이다(`lib/runtime/runtime_acp_connection.ml`의 `reap_wait_seconds`).
   - 한 종료(2026-12-06)에서 ACP 턴 일곱에 +1초에 취소가 닿았고, claim 은 +3~+6초에 풀렸다.
   - ACP autonomous 정지: n=54, 중앙값 1.98초, p90 6.59초, 14개가 3초를 넘겼다.
   - 로그 시각이 1초 단위라 원인 확신은 중간이다.

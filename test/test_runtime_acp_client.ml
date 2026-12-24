@@ -1,72 +1,81 @@
 open Alcotest
 open Masc
 
+let parse_prompt_usage =
+  Runtime_acp_session_update.parse_prompt_usage_for
+    ~channel:Runtime_acp_driver.Usage_over_acp
+    ~span:Runtime_acp_driver.Counts_per_prompt
+
+(* Grok Build's counts, from the prompt result's [_meta.usage]. *)
+let parse_grok_prompt_usage =
+  Runtime_acp_session_update.parse_prompt_usage_for
+    ~channel:Runtime_acp_driver.Usage_in_grok_prompt_meta
+    ~span:Runtime_acp_driver.Counts_per_prompt
+
 let session_failure_name : Keeper_official_client_session_store.failure -> string = function
   | Transient failure -> Keeper_official_client_session_store.transient_failure_to_string failure
   | Recovery failure -> Keeper_official_client_session_store.recovery_failure_to_string failure
 ;;
 
 let test_driver_profiles () =
-  check string "public driver diagnostic" "Runtime_acp_client.Antigravity"
-    (Runtime_acp_client.show_driver Antigravity);
   List.iter
     (fun driver ->
-       let name = Runtime_acp_client.driver_to_string driver in
+       let name = Runtime_acp_driver.driver_to_string driver in
        check string ("the launcher and profile select the same executable for " ^ name)
-         (Runtime_official_cli_install.name (Runtime_acp_client.install_client_of_driver driver))
-         (Runtime_acp_client.profile_of_driver driver).default_command;
-       match Runtime_acp_client.driver_of_string name with
+         (Runtime_official_cli_install.name (Runtime_acp_driver.install_client_of_driver driver))
+         (Runtime_acp_profile.profile_of_driver driver).default_command;
+       match Runtime_acp_driver.driver_of_string name with
        | Some roundtripped ->
          check bool ("roundtrip " ^ name) true
-           (Runtime_acp_client.equal_driver driver roundtripped)
+           (Runtime_acp_driver.equal_driver driver roundtripped)
        | None -> failf "driver_of_string failed for %s" name)
-    Runtime_acp_client.all_drivers;
+    Runtime_acp_driver.all_drivers;
   check bool "unknown driver rejected" true
-    (Option.is_none (Runtime_acp_client.driver_of_string "unknown_acp_driver"));
-  let agy = Runtime_acp_client.profile_of_driver Antigravity in
+    (Option.is_none (Runtime_acp_driver.driver_of_string "unknown_acp_driver"));
+  let agy = Runtime_acp_profile.profile_of_driver Antigravity in
   check string "agy command" "agy" agy.default_command;
   check (list string) "agy args" [ "acp" ] agy.default_args;
   check bool "agy uses gemini dir MCP config" true
-    (agy.mcp_wiring = Runtime_acp_client.Gemini_dir_mcp_config);
+    (agy.mcp_wiring = Runtime_acp_driver.Gemini_dir_mcp_config);
   check bool "agy uses _meta systemPrompt append" true
-    (agy.system_prompt_channel = Runtime_acp_client.Meta_antigravity_append);
+    (agy.system_prompt_channel = Runtime_acp_driver.Meta_antigravity_append);
   check bool "agy input excludes cached" true
-    (agy.input_accounting = Runtime_acp_client.Exclusive_of_cached);
+    (agy.input_accounting = Runtime_acp_driver.Exclusive_of_cached);
   check bool "agy output includes thought" true
-    (agy.output_accounting = Runtime_acp_client.Inclusive_of_thought);
-  let kimi = Runtime_acp_client.profile_of_driver Kimi_code in
+    (agy.output_accounting = Runtime_acp_driver.Inclusive_of_thought);
+  let kimi = Runtime_acp_profile.profile_of_driver Kimi_code in
   check string "kimi command" "kimi" kimi.default_command;
   check bool "kimi supports --skills-dir" true kimi.supports_skills_dir_flag;
   check bool "kimi uses session/new HTTP MCP" true
-    (kimi.mcp_wiring = Runtime_acp_client.Session_new_http_mcp);
+    (kimi.mcp_wiring = Runtime_acp_driver.Session_new_http_mcp);
   check bool "kimi MCP grammar locked to live-verified Mcp_double_underscore" true
-    (kimi.mcp_identifier_syntaxes = [ Runtime_acp_client.Mcp_double_underscore ]);
-  let vibe = Runtime_acp_client.profile_of_driver Mistral_vibe in
+    (kimi.mcp_identifier_syntaxes = [ Runtime_acp_driver.Mcp_double_underscore ]);
+  let vibe = Runtime_acp_profile.profile_of_driver Mistral_vibe in
   check string "vibe command" "vibe-acp" vibe.default_command;
   check (list string) "vibe strips MISTRAL_API_KEY and an inherited tool allowlist"
     [ "MISTRAL_API_KEY"; "VIBE_ENABLED_TOOLS" ]
     vibe.default_strip_env;
   check bool "vibe uses session/new HTTP MCP" true
-    (vibe.mcp_wiring = Runtime_acp_client.Session_new_http_mcp);
+    (vibe.mcp_wiring = Runtime_acp_driver.Session_new_http_mcp);
   check bool "vibe input includes cached" true
-    (vibe.input_accounting = Runtime_acp_client.Inclusive_of_cached);
+    (vibe.input_accounting = Runtime_acp_driver.Inclusive_of_cached);
   check bool "vibe output includes thought" true
-    (vibe.output_accounting = Runtime_acp_client.Inclusive_of_thought);
+    (vibe.output_accounting = Runtime_acp_driver.Inclusive_of_thought);
   check bool "agy, kimi and vibe send their token counts over ACP" true
     (List.for_all
-       (fun (profile : Runtime_acp_client.driver_profile) ->
-          profile.usage_channel = Runtime_acp_client.Usage_over_acp)
+       (fun (profile : Runtime_acp_driver.driver_profile) ->
+          profile.usage_channel = Runtime_acp_driver.Usage_over_acp)
        [ agy; kimi; vibe ]);
   check bool "muse writes its token counts to its session journal" true
-    ((Runtime_acp_client.profile_of_driver Muse_code).usage_channel
-     = Runtime_acp_client.Usage_in_muse_session_journal);
+    ((Runtime_acp_profile.profile_of_driver Muse_code).usage_channel
+     = Runtime_acp_driver.Usage_in_muse_session_journal);
   check bool "agy, vibe and muse show a compaction in their usage" true
     (List.for_all
-       (fun (profile : Runtime_acp_client.driver_profile) ->
-          profile.compaction_record = Runtime_acp_client.Compaction_in_usage)
-       [ agy; vibe; Runtime_acp_client.profile_of_driver Muse_code ]);
+       (fun (profile : Runtime_acp_driver.driver_profile) ->
+          profile.compaction_record = Runtime_acp_driver.Compaction_in_usage)
+       [ agy; vibe; Runtime_acp_profile.profile_of_driver Muse_code ]);
   check bool "kimi records its compactions in its session record" true
-    (kimi.compaction_record = Runtime_acp_client.Compaction_in_kimi_session_record)
+    (kimi.compaction_record = Runtime_acp_driver.Compaction_in_kimi_session_record)
 ;;
 
 let find_env key arr =
@@ -87,7 +96,7 @@ let test_build_environment () =
     |]
   in
   let vibe_env =
-    Runtime_acp_client.For_testing.build_environment
+    Runtime_acp_host_command.build_environment
       ~base_env
       ~driver:Mistral_vibe
       ~extra_strip_env:[ "EXTRA_SECRET" ]
@@ -99,7 +108,7 @@ let test_build_environment () =
   check (option string) "vibe preserves PATH" (Some "/usr/bin")
     (find_env "PATH" vibe_env);
   let agy_env =
-    Runtime_acp_client.For_testing.build_environment
+    Runtime_acp_host_command.build_environment
       ~base_env
       ~driver:Antigravity
       ~extra_strip_env:[]
@@ -107,7 +116,7 @@ let test_build_environment () =
   check (option string) "agy disables auto update" (Some "true")
     (find_env "AGY_CLI_DISABLE_AUTO_UPDATE" agy_env);
   let kimi_env =
-    Runtime_acp_client.For_testing.build_environment
+    Runtime_acp_host_command.build_environment
       ~base_env
       ~driver:Kimi_code
       ~extra_strip_env:[ "EXTRA_SECRET" ]
@@ -124,14 +133,14 @@ let test_build_environment () =
 let test_vibe_takes_the_posture_as_its_tool_allowlist () =
   let base_env = [| "PATH=/usr/bin"; {|VIBE_ENABLED_TOOLS=["bash"]|} |] in
   let masc =
-    { Runtime_acp_client.name = "masc"
+    { Runtime_acp_protocol.name = "masc"
     ; url = "http://127.0.0.1:9/mcp"
     ; headers = []
     ; tool_names = [ "masc_status" ]
     }
   in
   let allowlists ?mcp_server posture =
-    Runtime_acp_client.For_testing.host_environment
+    Runtime_acp_host_command.host_environment
       ~base_env ~driver:Mistral_vibe ~extra_strip_env:[] ~git_author_environment:[]
       ?mcp_server posture
     |> Array.to_list
@@ -154,7 +163,7 @@ let test_vibe_takes_the_posture_as_its_tool_allowlist () =
     (allowlists (Some Runtime_native_tools.Native_none));
   check (option string) "PATH is kept" (Some "/usr/bin")
     (find_env "PATH"
-       (Runtime_acp_client.For_testing.host_environment
+       (Runtime_acp_host_command.host_environment
           ~base_env ~driver:Mistral_vibe ~extra_strip_env:[] ~git_author_environment:[]
           (Some Runtime_native_tools.Native_none)))
 ;;
@@ -165,39 +174,39 @@ let test_parse_wire_updates_and_usage () =
       [ "sessionUpdate", `String "agent_message_chunk"
       ; "content", `Assoc [ "type", `String "text"; "text", `String "hello" ]
       ]
-    |> Runtime_acp_client.For_testing.parse_session_update ~driver:Antigravity
+    |> Runtime_acp_session_update.parse_session_update ~driver:Antigravity
   in
   check bool "text delta parsed" true
-    (text_ev = Some (Runtime_acp_client.Text_delta { text = "hello"; message_id = None }));
+    (text_ev = Some (Runtime_acp_protocol.Text_delta { text = "hello"; message_id = None }));
   let thought_ev =
     `Assoc
       [ "sessionUpdate", `String "agent_thought_chunk"
       ; "content", `Assoc [ "type", `String "text"; "text", `String "pondering" ]
       ]
-    |> Runtime_acp_client.For_testing.parse_session_update ~driver:Antigravity
+    |> Runtime_acp_session_update.parse_session_update ~driver:Antigravity
   in
   check bool "thought delta parsed" true
-    (thought_ev = Some (Runtime_acp_client.Thought_delta "pondering"));
+    (thought_ev = Some (Runtime_acp_protocol.Thought_delta "pondering"));
   let usage_ev =
     `Assoc
       [ "sessionUpdate", `String "usage_update"
       ; "used", `Int 11651
       ; "size", `Int 1048576
       ]
-    |> Runtime_acp_client.For_testing.parse_session_update ~driver:Antigravity
+    |> Runtime_acp_session_update.parse_session_update ~driver:Antigravity
   in
   (match usage_ev with
-   | Some (Runtime_acp_client.Usage_updated { used = Some 11651; size = Some 1048576; _ }) -> ()
+   | Some (Runtime_acp_protocol.Usage_updated { used = Some 11651; size = Some 1048576; _ }) -> ()
    | _ -> fail "expected Usage_updated with used=11651 size=1048576");
   let mode_ev =
     `Assoc
       [ "sessionUpdate", `String "current_mode_update"
       ; "currentModeId", `String "auto-approve"
       ]
-    |> Runtime_acp_client.For_testing.parse_session_update ~driver:Antigravity
+    |> Runtime_acp_session_update.parse_session_update ~driver:Antigravity
   in
   check bool "mode update parsed" true
-    (mode_ev = Some (Runtime_acp_client.Mode_updated "auto-approve"));
+    (mode_ev = Some (Runtime_acp_protocol.Mode_updated "auto-approve"));
   let usage =
     `Assoc
       [ "usage", `Assoc
@@ -209,7 +218,7 @@ let test_parse_wire_updates_and_usage () =
           ; "totalTokens", `Int 34203
           ]
       ]
-    |> Runtime_acp_client.For_testing.parse_prompt_usage
+    |> parse_prompt_usage
   in
   check int "input_tokens" 15716 usage.input_tokens;
   check int "output_tokens" 542 usage.output_tokens;
@@ -221,7 +230,7 @@ let test_parse_wire_updates_and_usage () =
 
 (* Pinned directly to live PR #54358 wire payloads for Antigravity and Mistral Vibe. *)
 let test_driver_aware_usage_normalization () =
-  let vibe_wire : Runtime_acp_client.usage =
+  let vibe_wire : Runtime_acp_usage.usage =
     { input_tokens = 26920
     ; output_tokens = 166
     ; cached_read_tokens = Some 26112
@@ -239,7 +248,7 @@ let test_driver_aware_usage_normalization () =
     vibe_api.input_tokens;
   check int "vibe output_tokens" 166 vibe_api.output_tokens;
   check int "vibe cache_read_input_tokens" 26112 vibe_api.cache_read_input_tokens;
-  let agy_wire : Runtime_acp_client.usage =
+  let agy_wire : Runtime_acp_usage.usage =
     { input_tokens = 12929
     ; output_tokens = 401
     ; cached_read_tokens = Some 8558
@@ -353,11 +362,11 @@ max-context = 262144
     | None -> failf "missing materialized runtime %s" id
   in
   let agy = find_acp "agy_test.gemini-4-neon-high" in
-  check bool "agy driver" true (Runtime_acp_client.equal_driver Antigravity agy.driver);
+  check bool "agy driver" true (Runtime_acp_driver.equal_driver Antigravity agy.driver);
   let kimi = find_acp "kimi_test.kimi-code-k3.1-pro" in
-  check bool "kimi driver" true (Runtime_acp_client.equal_driver Kimi_code kimi.driver);
+  check bool "kimi driver" true (Runtime_acp_driver.equal_driver Kimi_code kimi.driver);
   let vibe = find_acp "vibe_test.mistral-medium-3.5" in
-  check bool "vibe driver" true (Runtime_acp_client.equal_driver Mistral_vibe vibe.driver);
+  check bool "vibe driver" true (Runtime_acp_driver.equal_driver Mistral_vibe vibe.driver);
   check (list string) "vibe strip_env" [ "MISTRAL_API_KEY" ] vibe.strip_env;
   check (option string) "vibe mode" (Some "auto-approve") vibe.mode
 ;;
@@ -499,10 +508,10 @@ let acp_execution_of_driver driver =
     ; args = []
     ; strip_env = []
     ; skills_dirs = []
-    ; model = Runtime_acp_client.keep_cli_default
+    ; model = Runtime_acp_driver.keep_cli_default
     ; effort = None
     ; mode = None
-    ; contributor_mode = Runtime_acp_client.default_contributor_mode
+    ; contributor_mode = Runtime_acp_driver.default_contributor_mode
     ; oauth_source = None
     }
   in
@@ -510,20 +519,20 @@ let acp_execution_of_driver driver =
 ;;
 
 let test_muse_profile () =
-  let muse = Runtime_acp_client.profile_of_driver Runtime_acp_client.Muse_code in
+  let muse = Runtime_acp_profile.profile_of_driver Runtime_acp_driver.Muse_code in
   check string "muse command" "muse" muse.default_command;
   check (list string) "muse default args" [ "acp" ] muse.default_args;
   check bool "muse uses session/new HTTP MCP" true
-    (muse.mcp_wiring = Runtime_acp_client.Session_new_http_mcp);
+    (muse.mcp_wiring = Runtime_acp_driver.Session_new_http_mcp);
   check bool "muse MCP grammar locked to live-verified Mcp_double_underscore" true
-    (muse.mcp_identifier_syntaxes = [ Runtime_acp_client.Mcp_double_underscore ]);
+    (muse.mcp_identifier_syntaxes = [ Runtime_acp_driver.Mcp_double_underscore ]);
   check (list (pair string string)) "muse pins the launcher update check off"
     [ "MUSE_NO_AUTO_UPDATE", "1" ] muse.env_set;
   check (list string) "muse pins onRequest under none and read, allowAll under full"
     [ "onRequest"; "onRequest"; "allowAll" ]
     [ muse.mode_for_native_none; muse.mode_for_native_read; muse.mode_for_native_full ];
   check bool "muse takes effort when its process starts" true
-    (muse.effort_channel = Runtime_acp_client.Effort_at_start)
+    (muse.effort_channel = Runtime_acp_driver.Effort_at_start)
 ;;
 
 let test_muse_refuses_unsupported_config_before_spawn () =
@@ -534,23 +543,23 @@ let test_muse_refuses_unsupported_config_before_spawn () =
         let clock = Eio.Stdenv.clock env in
         let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
         let config =
-          { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+          { (Runtime_acp_protocol.default_config ~driver:Muse_code ~cwd) with
             cli_path = Filename.concat cwd "missing-executable"
           }
         in
         let error =
           testable
-            (fun fmt e -> Format.pp_print_string fmt (Runtime_acp_client.error_to_string e))
+            (fun fmt e -> Format.pp_print_string fmt (Runtime_acp_error.error_to_string e))
             ( = )
         in
         let start ~config ~native_posture =
           Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
-            ~native_posture () |> Result.map Runtime_acp_client.close
+            ~native_posture () |> Result.map Runtime_acp_connection.close
         in
         check
           (result unit error)
           "rejects an explicit credential file before falling back to host sign-in"
-          (Error (Runtime_acp_client.Invalid_config
+          (Error (Runtime_acp_error.Invalid_config
                     "ACP driver muse_code requires host sign-in with the credential file binding unset"))
           (start ~config:{ config with oauth_source = Some (Filename.concat cwd "missing-credential") }
              ~native_posture:Runtime_native_tools.Native_read))))
@@ -558,24 +567,24 @@ let test_muse_refuses_unsupported_config_before_spawn () =
 
 let test_only_muse_takes_a_compaction_point () =
   check bool "muse takes one" true
-    (Runtime_acp_client.takes_compaction_point Runtime_acp_client.Muse_code);
+    (Runtime_acp_host_command.takes_compaction_point Runtime_acp_driver.Muse_code);
   check bool "kimi, vibe and agy take none" false
     (List.exists
-       Runtime_acp_client.takes_compaction_point
+       Runtime_acp_host_command.takes_compaction_point
        [ Kimi_code; Mistral_vibe; Antigravity ])
 ;;
 
 let test_muse_argv_and_environment () =
-  let cfg = Runtime_acp_client.default_config ~driver:Runtime_acp_client.Muse_code ~cwd:"/tmp" in
+  let cfg = Runtime_acp_protocol.default_config ~driver:Runtime_acp_driver.Muse_code ~cwd:"/tmp" in
   let masc =
-    { Runtime_acp_client.name = "masc"
+    { Runtime_acp_protocol.name = "masc"
     ; url = "http://127.0.0.1:9/mcp"
     ; headers = []
     ; tool_names = [ "masc_status"; "keeper_skill" ]
     }
   in
   let argv ?native_posture ?mcp_server cfg =
-    Runtime_acp_client.For_testing.build_argv ?native_posture ?mcp_server cfg
+    Runtime_acp_host_command.build_argv ?native_posture ?mcp_server cfg
       ~gemini_dir:None
   in
   let toolset names = [ "-c"; "run.toolset=" ^ names ] in
@@ -633,7 +642,7 @@ let test_muse_argv_and_environment () =
     (argv ~native_posture:Runtime_native_tools.Native_none ~mcp_server:masc
        { cfg with
          agent_compaction =
-           Some { Runtime_acp_client.limit_tokens = 400_000; threshold = 0.95 }
+           Some { Runtime_acp_protocol.limit_tokens = 400_000; threshold = 0.95 }
        });
   check (list string) "a declared contributor mode is passed on every start"
     ([ "muse"; "acp"; "--trust-workspace" ]
@@ -641,15 +650,15 @@ let test_muse_argv_and_environment () =
      @ muse_contributor_flags "on"
      @ toolset {|["mcp__masc__*"]|})
     (argv ~native_posture:Runtime_native_tools.Native_none ~mcp_server:masc
-       { cfg with contributor_mode = Runtime_acp_client.Contributor_on });
+       { cfg with contributor_mode = Runtime_acp_driver.Contributor_on });
   check (list string) "a declared effort is a setting of the process"
     (trusted @ [ "-c"; {|reasoning_effort="low"|} ] @ toolset {|["mcp__masc__*"]|})
     (argv ~native_posture:Runtime_native_tools.Native_none ~mcp_server:masc
        { cfg with start_effort = Some Llm_provider.Reasoning_effort.Low });
   let env =
-    Runtime_acp_client.For_testing.build_environment
+    Runtime_acp_host_command.build_environment
       ~base_env:[| "PATH=/usr/bin"; "MUSE_NO_AUTO_UPDATE=0"; "META_API_KEY=key" |]
-      ~driver:Runtime_acp_client.Muse_code
+      ~driver:Runtime_acp_driver.Muse_code
       ~extra_strip_env:[ "META_API_KEY" ]
   in
   check (option string) "update check stays off over an inherited value" (Some "1")
@@ -706,10 +715,10 @@ let test_muse_start_spawns_the_host_with_the_posture_toolset () =
     let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
     let host_args ?(tool_names = [ "masc_status" ]) posture =
       Eio.Switch.run @@ fun sw ->
-      let config = { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+      let config = { (Runtime_acp_protocol.default_config ~driver:Muse_code ~cwd) with
                      cli_path = script; args = [argv_file] } in
       let mcp_server =
-        { Runtime_acp_client.name = "masc"
+        { Runtime_acp_protocol.name = "masc"
         ; url = "http://127.0.0.1:9/mcp"
         ; headers = []
         ; tool_names
@@ -717,9 +726,9 @@ let test_muse_start_spawns_the_host_with_the_posture_toolset () =
       in
       match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
               ~mcp_server ~native_posture:posture () with
-      | Error err -> fail (Runtime_acp_client.error_to_string err)
+      | Error err -> fail (Runtime_acp_error.error_to_string err)
       | Ok client ->
-        Runtime_acp_client.close client;
+        Runtime_acp_connection.close client;
         Yojson.Safe.from_file argv_file |> Yojson.Safe.Util.to_list
         |> List.map Yojson.Safe.Util.to_string
     in
@@ -763,10 +772,10 @@ for line in sys.stdin:
     let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
     let host_allowlist posture =
       Eio.Switch.run @@ fun sw ->
-      let config = { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd) with
+      let config = { (Runtime_acp_protocol.default_config ~driver:Mistral_vibe ~cwd) with
                      cli_path = "python3"; args = [script; env_file] } in
       let mcp_server =
-        { Runtime_acp_client.name = "masc"
+        { Runtime_acp_protocol.name = "masc"
         ; url = "http://127.0.0.1:9/mcp"
         ; headers = []
         ; tool_names = [ "masc_status" ]
@@ -774,9 +783,9 @@ for line in sys.stdin:
       in
       match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
               ~mcp_server ~native_posture:posture () with
-      | Error err -> fail (Runtime_acp_client.error_to_string err)
+      | Error err -> fail (Runtime_acp_error.error_to_string err)
       | Ok client ->
-        Runtime_acp_client.close client;
+        Runtime_acp_connection.close client;
         Yojson.Safe.from_file env_file |> Yojson.Safe.Util.to_string_option
     in
     check (option string) "none" (Some {|["masc_*","todo"]|})
@@ -831,10 +840,10 @@ for line in sys.stdin:
     let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
     let start ~cwd posture =
       Eio.Switch.run @@ fun sw ->
-      let config = { (Runtime_acp_client.default_config ~driver:Kimi_code ~cwd) with
+      let config = { (Runtime_acp_protocol.default_config ~driver:Kimi_code ~cwd) with
                      cli_path = "python3"; args = [script] } in
       let mcp_server =
-        { Runtime_acp_client.name = "masc"
+        { Runtime_acp_protocol.name = "masc"
         ; url = "http://127.0.0.1:9/mcp"
         ; headers = []
         ; tool_names = [ "masc_status" ]
@@ -843,27 +852,27 @@ for line in sys.stdin:
       match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
               ~mcp_server ~native_posture:posture () with
       | Ok client ->
-        Runtime_acp_client.close client;
+        Runtime_acp_connection.close client;
         Ok ()
       | Error err -> Error err
     in
     let none_cwd = fresh "none" in
     (match start ~cwd:none_cwd Runtime_native_tools.Native_none with
      | Ok () -> ()
-     | Error err -> fail (Runtime_acp_client.error_to_string err));
+     | Error err -> fail (Runtime_acp_error.error_to_string err));
     check string "none: the profile allows the bridge's tools only"
       (Runtime_kimi_agent_profile.masc_only ~mcp_server_name:(Some "masc"))
       (In_channel.with_open_text (profile_in none_cwd) In_channel.input_all);
     let read_cwd = fresh "read" in
     (match start ~cwd:read_cwd Runtime_native_tools.Native_read with
      | Ok () -> ()
-     | Error err -> fail (Runtime_acp_client.error_to_string err));
+     | Error err -> fail (Runtime_acp_error.error_to_string err));
     check bool "read: no profile is written" false (Sys.file_exists (profile_in read_cwd));
     let refused label cwd =
       match start ~cwd Runtime_native_tools.Native_none with
       | Ok () -> fail (label ^ ": the host started")
-      | Error (Runtime_acp_client.Invalid_config _) -> ()
-      | Error err -> fail (label ^ ": " ^ Runtime_acp_client.error_to_string err)
+      | Error (Runtime_acp_error.Invalid_config _) -> ()
+      | Error err -> fail (label ^ ": " ^ Runtime_acp_error.error_to_string err)
     in
     refused "a folder that already holds a profile" none_cwd;
     let foreign = fresh "foreign" in
@@ -889,7 +898,7 @@ let test_host_environment_names_the_keeper_as_git_author () =
     [| "PATH=/usr/bin"; "GIT_AUTHOR_NAME=operator"; "GIT_COMMITTER_NAME=operator" |]
   in
   let git_entries =
-    Runtime_acp_client.For_testing.host_environment
+    Runtime_acp_host_command.host_environment
       ~base_env ~driver:Mistral_vibe ~extra_strip_env:[]
       ~git_author_environment:(keeper_a_git_author_environment ())
       (Some Runtime_native_tools.Native_full)
@@ -922,14 +931,14 @@ for line in sys.stdin:
     let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
     let names =
       Eio.Switch.run @@ fun sw ->
-      let config = { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd) with
+      let config = { (Runtime_acp_protocol.default_config ~driver:Mistral_vibe ~cwd) with
                      cli_path = "python3"; args = [script; env_file]
                    ; git_author_environment = keeper_a_git_author_environment () } in
       match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
               ~native_posture:Runtime_native_tools.Native_full () with
-      | Error err -> fail (Runtime_acp_client.error_to_string err)
+      | Error err -> fail (Runtime_acp_error.error_to_string err)
       | Ok client ->
-        Runtime_acp_client.close client;
+        Runtime_acp_connection.close client;
         Yojson.Safe.from_file env_file
         |> Yojson.Safe.Util.to_list
         |> List.map Yojson.Safe.Util.to_string
@@ -989,7 +998,7 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
       (fun driver ->
          let check_cwd label ~posture_source expected posture =
            check host_cwd
-             (Runtime_acp_client.show_driver driver ^ ": " ^ label)
+             (Runtime_acp_driver.driver_to_string driver ^ ": " ^ label)
              expected (cwd ~driver ~posture_source posture)
          in
          let declared = Runtime_native_tools.Declared_on_disk in
@@ -1001,22 +1010,22 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
            ~posture_source:(Runtime_native_tools.Program_defined Native_none)
            Keeper_acp_pool.Isolated_per_spawn Runtime_native_tools.Native_none;
          match driver with
-         | Runtime_acp_client.Muse_code ->
+         | Runtime_acp_driver.Muse_code ->
            check_cwd "a Keeper's own none has the same folder at every start"
              ~posture_source:declared
              (Keeper_acp_pool.Keeper_folder muse_none_folder) Runtime_native_tools.Native_none
-         | Runtime_acp_client.Antigravity
-         | Runtime_acp_client.Kimi_code
-         | Runtime_acp_client.Mistral_vibe
-         | Runtime_acp_client.Grok_build ->
+         | Runtime_acp_driver.Antigravity
+         | Runtime_acp_driver.Kimi_code
+         | Runtime_acp_driver.Mistral_vibe
+         | Runtime_acp_driver.Grok_build ->
            check_cwd "a Keeper's own none spawns in a new empty folder each time"
              ~posture_source:declared
              Keeper_acp_pool.Isolated_per_spawn Runtime_native_tools.Native_none)
-      Runtime_acp_client.all_drivers;
+      Runtime_acp_driver.all_drivers;
     is_private private_folder;
     is_private muse_none_folder;
     let muse_none () =
-      resolve ~driver:Runtime_acp_client.Muse_code
+      resolve ~driver:Runtime_acp_driver.Muse_code
         ~posture_source:Runtime_native_tools.Declared_on_disk Runtime_native_tools.Native_none
     in
     Unix.rmdir muse_none_folder;
@@ -1053,11 +1062,11 @@ let test_acp_native_admission_precedes_workspace () =
       in
       refused Runtime_native_tools.Declared_on_disk "keeper.tools.native";
       refused (Runtime_native_tools.Program_defined Native_full) "required_native_posture")
-      Runtime_acp_client.all_drivers)
+      Runtime_acp_driver.all_drivers)
 ;;
 
 (* The name the bridge of the Keeper [keeper-a] has under [driver]. *)
-let bridge_name_of driver = Runtime_acp_client.bridge_server_name driver ~owner:"keeper-a"
+let bridge_name_of driver = Runtime_acp_profile.bridge_server_name driver ~owner:"keeper-a"
 
 (* Every field of the server record a host is started with is read from the
    bridge, so the tool names cannot differ from what the bridge lists. A spec
@@ -1070,38 +1079,38 @@ let test_mcp_http_server_of_bridge_reads_every_field_from_the_bridge () =
   let started ~keeper_name pinned_tool_specs =
     let bridge =
       Keeper_acp_runtime.For_testing.start_mcp_bridge_for_specs
-        ~driver:Runtime_acp_client.Muse_code ~keeper_name ~sw ~env ~pinned_tool_specs in
-    bridge, Runtime_acp_client.mcp_http_server_of_bridge bridge in
+        ~driver:Runtime_acp_driver.Muse_code ~keeper_name ~sw ~env ~pinned_tool_specs in
+    bridge, Runtime_acp_protocol.mcp_http_server_of_bridge bridge in
   let bridge, server =
     started ~keeper_name:"keeper-a"
       [ spec "masc_status"; `Assoc [ "description", `String "no name" ]; spec "keeper_skill" ] in
   let { Runtime_official_client_mcp_http.url; headers } =
     Runtime_official_client_mcp_http.endpoint bridge in
   check string "name" (Runtime_official_client_mcp_http.server_name bridge)
-    server.Runtime_acp_client.name;
+    server.Runtime_acp_protocol.name;
   check string "the Keeper starts a muse_code bridge under the name made from its own name"
-    (bridge_name_of Runtime_acp_client.Muse_code) server.Runtime_acp_client.name;
-  check string "url" url server.Runtime_acp_client.url;
-  check (list (pair string string)) "headers" headers server.Runtime_acp_client.headers;
+    (bridge_name_of Runtime_acp_driver.Muse_code) server.Runtime_acp_protocol.name;
+  check string "url" url server.Runtime_acp_protocol.url;
+  check (list (pair string string)) "headers" headers server.Runtime_acp_protocol.headers;
   check (list string) "tool names, in order, without the spec that has no name"
-    [ "masc_status"; "keeper_skill" ] server.Runtime_acp_client.tool_names;
+    [ "masc_status"; "keeper_skill" ] server.Runtime_acp_protocol.tool_names;
   let _, empty = started ~keeper_name:"keeper-b" [] in
   check (list string) "a bridge that lists no tool gives no name" []
-    empty.Runtime_acp_client.tool_names;
+    empty.Runtime_acp_protocol.tool_names;
   (* The record reaches the Muse argv: the glob for a bridge that lists tools,
      an empty list for one that lists none. *)
-  let cfg = Runtime_acp_client.default_config ~driver:Runtime_acp_client.Muse_code ~cwd:"/tmp" in
+  let cfg = Runtime_acp_protocol.default_config ~driver:Runtime_acp_driver.Muse_code ~cwd:"/tmp" in
   let toolset mcp_server =
-    Runtime_acp_client.For_testing.build_argv
+    Runtime_acp_host_command.build_argv
       ~native_posture:Runtime_native_tools.Native_none ~mcp_server cfg ~gemini_dir:None
     |> List.filter (String.starts_with ~prefix:"run.toolset=") in
   check (list string) "a bridge that lists tools reaches the Muse argv as the glob"
-    [ Printf.sprintf {|run.toolset=["mcp__%s__*"]|} server.Runtime_acp_client.name ]
+    [ Printf.sprintf {|run.toolset=["mcp__%s__*"]|} server.Runtime_acp_protocol.name ]
     (toolset server);
   check (list string) "a bridge that lists no tool reaches the Muse argv as an empty list"
     [ "run.toolset=[]" ] (toolset empty);
   check bool "each Keeper's bridge has a name of its own" true
-    (server.Runtime_acp_client.name <> empty.Runtime_acp_client.name)
+    (server.Runtime_acp_protocol.name <> empty.Runtime_acp_protocol.name)
 ;;
 
 (* The name is a fact of each host. Muse refuses a session server that has the
@@ -1116,23 +1125,23 @@ let test_mcp_http_server_of_bridge_reads_every_field_from_the_bridge () =
    [mcp__<server>__<tool>] up to the first [__], so a trailing [_] would make
    it read the server one character short. *)
 let test_bridge_server_names () =
-  let name = Runtime_acp_client.bridge_server_name in
+  let name = Runtime_acp_profile.bridge_server_name in
   check string "muse_code names its bridge for the Keeper" "masc_8d902e5f"
-    (name Runtime_acp_client.Muse_code ~owner:"keeper-a");
+    (name Runtime_acp_driver.Muse_code ~owner:"keeper-a");
   check string "another Keeper has another name" "masc_407ca2ad"
-    (name Runtime_acp_client.Muse_code ~owner:"keeper-b");
+    (name Runtime_acp_driver.Muse_code ~owner:"keeper-b");
   List.iter
     (fun driver ->
        check string
-         (Runtime_acp_client.driver_to_string driver ^ " keeps the name it was verified with")
+         (Runtime_acp_driver.driver_to_string driver ^ " keeps the name it was verified with")
          "masc" (name driver ~owner:"keeper-a"))
-    [ Runtime_acp_client.Antigravity; Runtime_acp_client.Kimi_code; Runtime_acp_client.Mistral_vibe ];
+    [ Runtime_acp_driver.Antigravity; Runtime_acp_driver.Kimi_code; Runtime_acp_driver.Mistral_vibe ];
   List.iter
     (fun driver ->
        List.iter
          (fun owner ->
             let label =
-              Printf.sprintf "%s for %S" (Runtime_acp_client.driver_to_string driver) owner
+              Printf.sprintf "%s for %S" (Runtime_acp_driver.driver_to_string driver) owner
             in
             let n = name driver ~owner in
             let host_safe c =
@@ -1147,7 +1156,7 @@ let test_bridge_server_names () =
             check bool (label ^ " name does not end in an underscore") false
               (String.ends_with ~suffix:"_" n))
          [ ""; "keeper-a"; "a b"; "x__y"; "한글" ])
-    Runtime_acp_client.all_drivers
+    Runtime_acp_driver.all_drivers
 ;;
 
 (* The stream projection decides whether a call fences a same-turn retry by
@@ -1157,12 +1166,12 @@ let test_bridge_server_names () =
    The Keeper gives it the name of the bridge it started; no test drives that
    wiring. *)
 let test_muse_stream_projection_uses_bridge_server_name () =
-  let bridge_name = bridge_name_of Runtime_acp_client.Muse_code in
+  let bridge_name = bridge_name_of Runtime_acp_driver.Muse_code in
   let fenced = ref 0 in
   let on_acp_event, _, _, _, _ =
     Keeper_acp_runtime.For_testing.project_stream_for_testing
       ~on_effect_attempted:(fun () -> incr fenced)
-      ~driver:Runtime_acp_client.Muse_code
+      ~driver:Runtime_acp_driver.Muse_code
       ~mcp_server_name:bridge_name
       ~model:"muse-ember-1.0"
       ~session_id:"sess-muse-bridge-name"
@@ -1173,15 +1182,15 @@ let test_muse_stream_projection_uses_bridge_server_name () =
   in
   let call ~tool_call_id ~server =
     on_acp_event
-      (Runtime_acp_client.Tool_call_started
+      (Runtime_acp_protocol.Tool_call_started
          { tool_call_id
          ; title = "mcp__" ^ server ^ "__masc_probe_ping"
-         ; kind = Some Runtime_acp_client.Tool_other
-         ; status = Runtime_acp_client.Tool_pending
+         ; kind = Some Runtime_acp_protocol.Tool_other
+         ; status = Runtime_acp_protocol.Tool_pending
          ; raw_input = None
          ; identity =
-             Runtime_acp_client.Mcp_tool
-               { server = Runtime_acp_client.Explicit_server server
+             Runtime_acp_protocol.Mcp_tool
+               { server = Runtime_acp_protocol.Explicit_server server
                ; tool_name = "masc_probe_ping"
                }
          })
@@ -1194,16 +1203,16 @@ let test_muse_stream_projection_uses_bridge_server_name () =
 
 let test_muse_permission_grammar () =
   let allowed_tool_names = [ "masc_probe_ping"; "keeper_skill" ] in
-  let mcp_server_name = bridge_name_of Runtime_acp_client.Muse_code in
+  let mcp_server_name = bridge_name_of Runtime_acp_driver.Muse_code in
   let mcp_only =
-    Runtime_acp_client.Allow_masc_mcp_only { mcp_server_name; allowed_tool_names }
+    Runtime_acp_permission.Allow_masc_mcp_only { mcp_server_name; allowed_tool_names }
   in
   let read_and_mcp =
-    Runtime_acp_client.Allow_read_and_masc_mcp { mcp_server_name; allowed_tool_names; read_roots = [] }
+    Runtime_acp_permission.Allow_read_and_masc_mcp { mcp_server_name; allowed_tool_names; read_roots = [] }
   in
   let classify =
-    Runtime_acp_client.For_testing.classify_tool_call_json
-      ~driver:Runtime_acp_client.Muse_code
+    Runtime_acp_tool_call.classify_tool_call_json
+      ~driver:Runtime_acp_driver.Muse_code
       ~mcp_server_name
   in
   (* Shape recorded from muse acp 1.4.25: an MCP call is title = name =
@@ -1218,7 +1227,7 @@ let test_muse_permission_grammar () =
       ; "status", `String "pending"
       ]
   in
-  let allowed policy wire = Runtime_acp_client.should_allow_tool_call ~policy (classify wire) in
+  let allowed policy wire = Runtime_acp_permission.should_allow_tool_call ~policy (classify wire) in
   let bridge_tool tool = "mcp__" ^ mcp_server_name ^ "__" ^ tool in
   check bool "bridge tool allowed under mcp-only" true
     (allowed mcp_only (frame ~title:(bridge_tool "masc_probe_ping") ~kind:"other"));
@@ -1244,11 +1253,11 @@ let test_muse_permission_grammar () =
   List.iter
     (fun title ->
        check bool ("another driver's grammar " ^ title ^ " is rejected") false
-         (Runtime_acp_client.For_testing.should_allow_permission
-            ~driver:Runtime_acp_client.Muse_code
+         (Runtime_acp_permission.should_allow_permission
+            ~driver:Runtime_acp_driver.Muse_code
             ~policy:mcp_only
             ~title
-            ~kind:(Some Runtime_acp_client.Tool_other)))
+            ~kind:(Some Runtime_acp_protocol.Tool_other)))
     [ "mcp(" ^ mcp_server_name ^ "/keeper_skill)"
     ; "mcp_" ^ mcp_server_name ^ ".masc_probe_ping"
     ; "mcp_" ^ mcp_server_name ^ "_masc_probe_ping"
@@ -1296,38 +1305,38 @@ let muse_logged_tool_call_fields ~tool_call_id ~tool ~title ~kind =
 
 let test_muse_bridge_tool_keeps_its_server_under_any_kind () =
   let bridge =
-    Runtime_acp_client.bridge_server_name
-      Runtime_acp_client.Muse_code
+    Runtime_acp_profile.bridge_server_name
+      Runtime_acp_driver.Muse_code
       ~owner:muse_logged_bridge_owner
   in
   check string "the bridge name MASC gives the logged Keeper" "masc_b68ca01d" bridge;
   let allowed_tool_names = List.map (fun (_, tool, _, _) -> tool) muse_logged_bridge_calls in
   let mcp_only =
-    Runtime_acp_client.Allow_masc_mcp_only { mcp_server_name = bridge; allowed_tool_names }
+    Runtime_acp_permission.Allow_masc_mcp_only { mcp_server_name = bridge; allowed_tool_names }
   in
   let read_and_mcp =
-    Runtime_acp_client.Allow_read_and_masc_mcp { mcp_server_name = bridge; allowed_tool_names; read_roots = [] }
+    Runtime_acp_permission.Allow_read_and_masc_mcp { mcp_server_name = bridge; allowed_tool_names; read_roots = [] }
   in
   let classify =
-    Runtime_acp_client.For_testing.classify_tool_call_json
-      ~driver:Runtime_acp_client.Muse_code
+    Runtime_acp_tool_call.classify_tool_call_json
+      ~driver:Runtime_acp_driver.Muse_code
       ~mcp_server_name:bridge
   in
-  let allowed policy identity = Runtime_acp_client.should_allow_tool_call ~policy identity in
+  let allowed policy identity = Runtime_acp_permission.should_allow_tool_call ~policy identity in
   List.iter
     (fun (tool_call_id, tool, title, kind) ->
        let identity =
          classify (`Assoc (muse_logged_tool_call_fields ~tool_call_id ~tool ~title ~kind))
        in
        (match identity with
-        | Runtime_acp_client.Mcp_tool
-            { server = Runtime_acp_client.Explicit_server server; tool_name } ->
+        | Runtime_acp_protocol.Mcp_tool
+            { server = Runtime_acp_protocol.Explicit_server server; tool_name } ->
           check string (tool ^ " is a call to the bridge") bridge server;
           check string (tool ^ " keeps its name") tool tool_name
-        | Runtime_acp_client.Mcp_tool { server = Runtime_acp_client.Implicit_mcp_kind; _ }
-        | Runtime_acp_client.Managed_mcp_schema_read _
-        | Runtime_acp_client.Host_session_tool _
-        | Runtime_acp_client.Native_tool _ ->
+        | Runtime_acp_protocol.Mcp_tool { server = Runtime_acp_protocol.Implicit_mcp_kind; _ }
+        | Runtime_acp_protocol.Managed_mcp_schema_read _
+        | Runtime_acp_protocol.Host_session_tool _
+        | Runtime_acp_protocol.Native_tool _ ->
           failf "%s with kind %s was not read as a call to the bridge" tool kind);
        check bool (tool ^ " with kind " ^ kind ^ " is allowed under mcp-only") true
          (allowed mcp_only identity))
@@ -1339,10 +1348,10 @@ let test_muse_bridge_tool_keeps_its_server_under_any_kind () =
     frame [ "title", `String "mcp__masc_b68ca01d__Read"; "kind", `String "read" ]
   in
   (match title_only with
-   | Runtime_acp_client.Native_tool _ -> ()
-   | Runtime_acp_client.Mcp_tool _
-   | Runtime_acp_client.Managed_mcp_schema_read _
-   | Runtime_acp_client.Host_session_tool _ ->
+   | Runtime_acp_protocol.Native_tool _ -> ()
+   | Runtime_acp_protocol.Mcp_tool _
+   | Runtime_acp_protocol.Managed_mcp_schema_read _
+   | Runtime_acp_protocol.Host_session_tool _ ->
      fail "a title alone named a bridge tool under kind read");
   check bool "a title alone is denied under mcp-only" false (allowed mcp_only title_only);
   (* The operator's own MASC entry serves the same tools under another
@@ -1363,9 +1372,9 @@ let test_muse_bridge_tool_keeps_its_server_under_any_kind () =
   let inside = Unix.realpath (Filename.temp_file "masc-acp-native-read-" ".txt") in
   Fun.protect ~finally:(fun () -> Sys.remove inside) (fun () ->
     let read_in_folder =
-      match Runtime_acp_client.read_root_of_dir (Filename.dirname inside) with
+      match Runtime_acp_permission.read_root_of_dir (Filename.dirname inside) with
       | Ok root ->
-        Runtime_acp_client.Allow_read_and_masc_mcp
+        Runtime_acp_permission.Allow_read_and_masc_mcp
           { mcp_server_name = bridge; allowed_tool_names; read_roots = [ root ] }
       | Error detail -> fail detail
     in
@@ -1390,15 +1399,15 @@ let test_muse_bridge_tool_keeps_its_server_under_any_kind () =
    nothing; the bridge itself opens its tool_use block when MASC runs it. *)
 let test_muse_bridge_tool_call_frame_opens_no_native_block () =
   let bridge =
-    Runtime_acp_client.bridge_server_name
-      Runtime_acp_client.Muse_code
+    Runtime_acp_profile.bridge_server_name
+      Runtime_acp_driver.Muse_code
       ~owner:muse_logged_bridge_owner
   in
   let fenced = ref 0 in
   let on_acp_event, _, _, _, observed_tool_calls =
     Keeper_acp_runtime.For_testing.project_stream_for_testing
       ~on_effect_attempted:(fun () -> incr fenced)
-      ~driver:Runtime_acp_client.Muse_code
+      ~driver:Runtime_acp_driver.Muse_code
       ~mcp_server_name:bridge
       ~model:"muse-spark-1.3"
       ~session_id:"sess-muse-logged"
@@ -1415,8 +1424,8 @@ let test_muse_bridge_tool_call_frame_opens_no_native_block () =
             :: muse_logged_tool_call_fields ~tool_call_id ~tool ~title ~kind)
        in
        match
-         Runtime_acp_client.For_testing.parse_session_update
-           ~driver:Runtime_acp_client.Muse_code
+         Runtime_acp_session_update.parse_session_update
+           ~driver:Runtime_acp_driver.Muse_code
            (`Assoc [ "sessionId", `String "sess-muse-logged"; "update", update ])
        with
        | Some event -> on_acp_event event
@@ -1438,12 +1447,12 @@ let test_muse_bridge_tool_call_frame_opens_no_native_block () =
 (* The effort settings in the argv of a host started for [exec]. *)
 let effort_settings (exec : Runtime_execution.acp_client) =
   let config =
-    { (Runtime_acp_client.default_config ~driver:exec.driver ~cwd:"/tmp") with
+    { (Runtime_acp_protocol.default_config ~driver:exec.driver ~cwd:"/tmp") with
       args = exec.args
     ; start_effort = exec.effort
     }
   in
-  Runtime_acp_client.For_testing.build_argv config ~gemini_dir:None
+  Runtime_acp_host_command.build_argv config ~gemini_dir:None
   |> List.filter (String.starts_with ~prefix:"reasoning_effort=")
 ;;
 
@@ -1479,9 +1488,9 @@ max-context = 1007997
   match runtimes with
   | [ ({ execution = Runtime_execution.Acp exec; _ } as runtime) ] ->
     check bool "muse driver" true
-      (Runtime_acp_client.equal_driver Runtime_acp_client.Muse_code exec.driver);
+      (Runtime_acp_driver.equal_driver Runtime_acp_driver.Muse_code exec.driver);
     check bool "a row without contributor-mode runs the host with it off" true
-      (Runtime_acp_client.equal_contributor_mode Runtime_acp_client.Contributor_off
+      (Runtime_acp_driver.equal_contributor_mode Runtime_acp_driver.Contributor_off
          exec.contributor_mode);
     check (list string) "operator args are kept as written"
       [ "acp"; "-c"; "reasoning_effort=\"low\"" ] exec.args;
@@ -1492,7 +1501,7 @@ max-context = 1007997
     check bool "quota is scoped per ACP driver" true
       (Runtime_quota_window.scope_equal
          (Runtime_instance.quota_scope_of_runtime runtime)
-         (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Muse_code ~strip_env:[]))
+         (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_driver.Muse_code ~strip_env:[]))
   | _ -> fail "expected a single materialized muse_code runtime"
 ;;
 
@@ -1563,36 +1572,36 @@ for line in sys.stdin:
     let methods () = In_channel.with_open_text trace In_channel.input_lines in
     let unwrap = function
       | Ok value -> value
-      | Error err -> fail (Runtime_acp_client.error_to_string err) in
+      | Error err -> fail (Runtime_acp_error.error_to_string err) in
     let with_session ~start_effort f =
       Eio.Switch.run @@ fun sw ->
-      let config = { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+      let config = { (Runtime_acp_protocol.default_config ~driver:Muse_code ~cwd) with
                      cli_path = muse_python_shim ~dir:cwd; args = [script; trace]; start_effort } in
       let client = Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env)
           ~config ~native_posture:Runtime_native_tools.Native_read () |> unwrap in
-      Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
-        f client (Runtime_acp_client.new_session client ~cwd () |> unwrap)) in
-    let calls client (session : Runtime_acp_client.session_info) effort =
+      Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
+        f client (Runtime_acp_session.new_session client ~cwd () |> unwrap)) in
+    let calls client (session : Runtime_acp_protocol.session_info) effort =
       let session_id = session.session_id in
-      [ "new", (fun () -> Runtime_acp_client.new_session client ~cwd ~effort ())
-      ; "resume", (fun () -> Runtime_acp_client.resume_session client ~session_id ~cwd ~effort ())
-      ; "load", (fun () -> Runtime_acp_client.load_session client ~session_id ~cwd ~effort ())
-      ; "reuse", (fun () -> Runtime_acp_client.reconfigure_session client session ~effort ())
+      [ "new", (fun () -> Runtime_acp_session.new_session client ~cwd ~effort ())
+      ; "resume", (fun () -> Runtime_acp_session.resume_session client ~session_id ~cwd ~effort ())
+      ; "load", (fun () -> Runtime_acp_session.load_session client ~session_id ~cwd ~effort ())
+      ; "reuse", (fun () -> Runtime_acp_session.reconfigure_session client session ~effort ())
       ] in
     let refuses client session effort =
       let before = methods () in
       List.iter
         (fun (label, call) ->
            match call () with
-           | Error (Runtime_acp_client.Invalid_config _) -> ()
-           | Error err -> failf "%s: %s" label (Runtime_acp_client.error_to_string err)
+           | Error (Runtime_acp_error.Invalid_config _) -> ()
+           | Error err -> failf "%s: %s" label (Runtime_acp_error.error_to_string err)
            | Ok _ -> failf "%s ran at an effort the host did not start with" label)
         (calls client session effort);
       check (list string) "a refused effort sent no request" before (methods ()) in
     let module E = Llm_provider.Reasoning_effort in
     with_session ~start_effort:(Some E.Low) (fun client session ->
       List.iter
-        (fun (_, call) -> ignore (unwrap (call ()) : Runtime_acp_client.session_info))
+        (fun (_, call) -> ignore (unwrap (call ()) : Runtime_acp_protocol.session_info))
         (calls client session E.Low);
       check bool "the host's own effort is not set on a session" false
         (List.mem "session/set_config_option" (methods ()));
@@ -1639,13 +1648,13 @@ max-context = 1000
      match runtimes with
      | [ { execution = Runtime_execution.Acp exec; _ } ] ->
        check bool "default model parsed as Keep_cli_default" true
-         (Runtime_acp_client.equal_model_selection
-            Runtime_acp_client.keep_cli_default
+         (Runtime_acp_driver.equal_model_selection
+            Runtime_acp_driver.keep_cli_default
             exec.model);
        check bool "case-insensitive trimmed default normalizes to Keep_cli_default" true
-         (Runtime_acp_client.equal_model_selection
-            Runtime_acp_client.keep_cli_default
-            (Runtime_acp_client.model_selection_of_string "  DEFAULT "));
+         (Runtime_acp_driver.equal_model_selection
+            Runtime_acp_driver.keep_cli_default
+            (Runtime_acp_driver.model_selection_of_string "  DEFAULT "));
        check bool "ultra effort parsed as Reasoning_effort.Ultra" true
          (Option.equal Llm_provider.Reasoning_effort.equal
             (Some Llm_provider.Reasoning_effort.Ultra)
@@ -1661,59 +1670,59 @@ max-context = 1000
   let module E = Llm_provider.Reasoning_effort in
   check_effort "turn_effort wins over the step's"
     (Some E.Max)
-    (Runtime_acp_client.resolve_effective_effort ~turn_effort:E.Max ~model_effort:E.High ());
+    (Runtime_acp_driver.resolve_effective_effort ~turn_effort:E.Max ~model_effort:E.High ());
   check_effort "the step's applies when the turn says nothing"
     (Some E.High)
-    (Runtime_acp_client.resolve_effective_effort ~model_effort:E.High ());
+    (Runtime_acp_driver.resolve_effective_effort ~model_effort:E.High ());
   check_effort "all unset resolves to None"
     None
-    (Runtime_acp_client.resolve_effective_effort ())
+    (Runtime_acp_driver.resolve_effective_effort ())
 ;;
 
 let test_build_argv_and_strict_permission_posture () =
   let tmp_skills = Filename.get_temp_dir_name () in
   let kimi_cfg =
-    { (Runtime_acp_client.default_config ~driver:Kimi_code ~cwd:tmp_skills) with
+    { (Runtime_acp_protocol.default_config ~driver:Kimi_code ~cwd:tmp_skills) with
       skills_dirs = [ tmp_skills ]
     }
   in
   let kimi_argv =
-    Runtime_acp_client.For_testing.build_argv kimi_cfg ~gemini_dir:None
+    Runtime_acp_host_command.build_argv kimi_cfg ~gemini_dir:None
   in
   check (list string) "kimi places --skills-dir before acp subcommand"
     [ "kimi"; "--skills-dir"; tmp_skills; "acp" ]
     kimi_argv;
   let agy_cfg =
-    { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:tmp_skills) with
+    { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:tmp_skills) with
       dangerously_skip_permissions = true
     }
   in
   let agy_argv =
-    Runtime_acp_client.For_testing.build_argv agy_cfg ~gemini_dir:(Some "/tmp/g")
+    Runtime_acp_host_command.build_argv agy_cfg ~gemini_dir:(Some "/tmp/g")
   in
   check (list string) "agy places --gemini-dir and skip flag after acp"
     [ "agy"; "acp"; "--gemini-dir"; "/tmp/g"; "--dangerously-skip-permissions" ]
     agy_argv;
   let allowed_tool_names = [ "masc_probe_ping"; "keeper_skill" ] in
   let mcp_only =
-    Runtime_acp_client.Allow_masc_mcp_only
+    Runtime_acp_permission.Allow_masc_mcp_only
       { mcp_server_name = "masc"; allowed_tool_names }
   in
   let read_and_mcp =
-    Runtime_acp_client.Allow_read_and_masc_mcp
+    Runtime_acp_permission.Allow_read_and_masc_mcp
       { mcp_server_name = "masc"; allowed_tool_names; read_roots = [] }
   in
-  let allow = Runtime_acp_client.For_testing.should_allow_permission in
+  let allow = Runtime_acp_permission.should_allow_permission in
   (* Driver-scoped explicit-server positive MASC MCP identities *)
   List.iter
     (fun (driver, title, kind) ->
        check bool ("allows pinned MASC MCP tool " ^ title) true
          (allow ~driver ~policy:mcp_only ~title ~kind))
-    [ Runtime_acp_client.Kimi_code, "mcp__masc__keeper_skill", None
-    ; Runtime_acp_client.Kimi_code, "mcp__masc__masc_probe_ping", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Mistral_vibe, "mcp_masc.masc_probe_ping", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Mistral_vibe, "masc_masc_probe_ping", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Antigravity, "mcp_masc_masc_probe_ping", Some Runtime_acp_client.Tool_other
+    [ Runtime_acp_driver.Kimi_code, "mcp__masc__keeper_skill", None
+    ; Runtime_acp_driver.Kimi_code, "mcp__masc__masc_probe_ping", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Mistral_vibe, "mcp_masc.masc_probe_ping", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Mistral_vibe, "masc_masc_probe_ping", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Antigravity, "mcp_masc_masc_probe_ping", Some Runtime_acp_protocol.Tool_other
     ];
   (* Unqualified Tool_vendor_mcp fails closed without Single_pinned_server proof
      and succeeds ONLY when Single_pinned_server isolation is proven. *)
@@ -1723,21 +1732,21 @@ let test_build_argv_and_strict_permission_posture () =
          false
          (allow ~driver:Antigravity ~policy:mcp_only ~title:tool_name ~kind:(Some Tool_vendor_mcp));
        let id =
-         Runtime_acp_client.For_testing.classify_tool_call_json
+         Runtime_acp_tool_call.classify_tool_call_json
            ~driver:Antigravity
            ~mcp_server_name:"masc"
            (`Assoc [ "title", `String tool_name; "kind", `String "mcp" ])
        in
        check bool ("unqualified Tool_vendor_mcp " ^ tool_name ^ " allowed under Single_pinned_server")
          true
-         (Runtime_acp_client.should_allow_tool_call
-            ~server_isolation:(Runtime_acp_client.Single_pinned_server "masc")
+         (Runtime_acp_permission.should_allow_tool_call
+            ~server_isolation:(Runtime_acp_driver.Single_pinned_server "masc")
             ~policy:mcp_only
             id))
     [ "keeper_skill"; "masc_probe_ping" ];
   (* Dotted tool name under Antigravity Mcp_underscore_prefix must NOT be shadowed by Vibe Mcp_dot_prefix *)
   let dotted_policy =
-    Runtime_acp_client.Allow_masc_mcp_only
+    Runtime_acp_permission.Allow_masc_mcp_only
       { mcp_server_name = "masc"; allowed_tool_names = [ "v1.status" ] }
   in
   check bool "Antigravity mcp_masc_v1.status is not shadowed by Mcp_dot_prefix" true
@@ -1752,23 +1761,23 @@ let test_build_argv_and_strict_permission_posture () =
     (fun (driver, title, kind) ->
        check bool ("rejects cross-driver MCP syntax " ^ title) false
          (allow ~driver ~policy:mcp_only ~title ~kind))
-    [ Runtime_acp_client.Antigravity, "mcp_masc.masc_probe_ping", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Antigravity, "mcp__masc__keeper_skill", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Antigravity, "masc_masc_probe_ping", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Mistral_vibe, "mcp(masc/keeper_skill)", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Mistral_vibe, "mcp__masc__keeper_skill", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Kimi_code, "mcp(masc/keeper_skill)", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Kimi_code, "masc:masc_probe_ping", Some Runtime_acp_client.Tool_vendor_mcp
-    ; Runtime_acp_client.Kimi_code, "masc/keeper_skill", None
-    ; Runtime_acp_client.Kimi_code, "masc_probe_ping", Some Runtime_acp_client.Tool_vendor_mcp
-    ; Runtime_acp_client.Kimi_code, "mcp_masc.masc_probe_ping", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Kimi_code, "mcp_masc_masc_probe_ping", Some Runtime_acp_client.Tool_other
-    ; Runtime_acp_client.Kimi_code, "masc_masc_probe_ping", Some Runtime_acp_client.Tool_other
+    [ Runtime_acp_driver.Antigravity, "mcp_masc.masc_probe_ping", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Antigravity, "mcp__masc__keeper_skill", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Antigravity, "masc_masc_probe_ping", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Mistral_vibe, "mcp(masc/keeper_skill)", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Mistral_vibe, "mcp__masc__keeper_skill", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Kimi_code, "mcp(masc/keeper_skill)", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Kimi_code, "masc:masc_probe_ping", Some Runtime_acp_protocol.Tool_vendor_mcp
+    ; Runtime_acp_driver.Kimi_code, "masc/keeper_skill", None
+    ; Runtime_acp_driver.Kimi_code, "masc_probe_ping", Some Runtime_acp_protocol.Tool_vendor_mcp
+    ; Runtime_acp_driver.Kimi_code, "mcp_masc.masc_probe_ping", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Kimi_code, "mcp_masc_masc_probe_ping", Some Runtime_acp_protocol.Tool_other
+    ; Runtime_acp_driver.Kimi_code, "masc_masc_probe_ping", Some Runtime_acp_protocol.Tool_other
     ];
   (* Recorded kimi acp 2.7.2 wire frames: mcp__masc__masc_probe_ping (kind=other) allowed,
      foreign server mcp__foreign-srv__masc_probe_ping denied. *)
   let kimi_classify =
-    Runtime_acp_client.For_testing.classify_tool_call_json
+    Runtime_acp_tool_call.classify_tool_call_json
       ~driver:Kimi_code
       ~mcp_server_name:"masc"
   in
@@ -1795,11 +1804,11 @@ let test_build_argv_and_strict_permission_posture () =
       ]
   in
   check bool "recorded kimi 2.7.2 mcp__masc__masc_probe_ping tool_call allowed" true
-    (Runtime_acp_client.should_allow_tool_call ~policy:mcp_only (kimi_classify kimi_masc_tool_call));
+    (Runtime_acp_permission.should_allow_tool_call ~policy:mcp_only (kimi_classify kimi_masc_tool_call));
   check bool "recorded kimi 2.7.2 permission with omitted kind allowed" true
-    (Runtime_acp_client.should_allow_tool_call ~policy:mcp_only (kimi_classify kimi_perm_omitted_kind));
+    (Runtime_acp_permission.should_allow_tool_call ~policy:mcp_only (kimi_classify kimi_perm_omitted_kind));
   check bool "recorded kimi 2.7.2 foreign server mcp__foreign-srv__masc_probe_ping denied" false
-    (Runtime_acp_client.should_allow_tool_call ~policy:mcp_only (kimi_classify kimi_foreign_tool_call));
+    (Runtime_acp_permission.should_allow_tool_call ~policy:mcp_only (kimi_classify kimi_foreign_tool_call));
   (* Negative security posture checks under Allow_masc_mcp_only *)
   check bool "denies foreign MCP server even when kind=Tool_vendor_mcp" false
     (allow ~driver:Kimi_code ~policy:mcp_only ~title:"github__delete_repo" ~kind:(Some Tool_vendor_mcp));
@@ -1823,9 +1832,9 @@ let test_build_argv_and_strict_permission_posture () =
   check bool "still denies masc_ execute under Allow_read_and_masc_mcp" false
     (allow ~driver:Mistral_vibe ~policy:read_and_mcp ~title:"masc_rm_rf" ~kind:(Some Tool_execute));
   (* Monotonic merge_tool_kind partial-order security join *)
-  let merge = Runtime_acp_client.For_testing.merge_tool_kind in
+  let merge = Runtime_acp_tool_call.merge_tool_kind in
   let check_kind label expected actual =
-    check bool label true (Option.equal Runtime_acp_client.equal_tool_kind expected actual)
+    check bool label true (Option.equal Runtime_acp_protocol.equal_tool_kind expected actual)
   in
   check_kind "Execute -> Read escalates to cross-branch conflict (denied everywhere)"
     (Some (Tool_unknown "conflict:execute->read"))
@@ -1982,7 +1991,7 @@ let test_mcp_bridge_advertises_pinned_tools_before_turn_slot () =
       in
       let bridge =
         Keeper_acp_runtime.For_testing.start_mcp_bridge_for_specs
-          ~driver:Runtime_acp_client.Muse_code ~keeper_name:"keeper-a" ~sw ~env
+          ~driver:Runtime_acp_driver.Muse_code ~keeper_name:"keeper-a" ~sw ~env
           ~pinned_tool_specs
       in
       let names = listed_tools ~sw ~env bridge in
@@ -2009,7 +2018,7 @@ let test_mcp_bridge_inactive_turn_slot_returns_turn_closed_for_pinned_tools () =
       in
       let bridge =
         Keeper_acp_runtime.For_testing.start_mcp_bridge_for_specs
-          ~driver:Runtime_acp_client.Muse_code ~keeper_name:"keeper-inactive" ~sw ~env
+          ~driver:Runtime_acp_driver.Muse_code ~keeper_name:"keeper-inactive" ~sw ~env
           ~pinned_tool_specs
       in
       let { Runtime_official_client_mcp_http.url; headers } =
@@ -2089,14 +2098,14 @@ let test_kimi_none_session_digest_carries_the_profile () =
   in
   let open Runtime_native_tools in
   check bool "a Kimi none session differs from one made without the profile" false
-    (String.equal (digest Runtime_acp_client.Kimi_code Native_none)
-       (digest Runtime_acp_client.Muse_code Native_none));
+    (String.equal (digest Runtime_acp_driver.Kimi_code Native_none)
+       (digest Runtime_acp_driver.Muse_code Native_none));
   check string "Kimi read gets no profile, so its digest is the plain one"
-    (digest Runtime_acp_client.Muse_code Native_read)
-    (digest Runtime_acp_client.Kimi_code Native_read);
+    (digest Runtime_acp_driver.Muse_code Native_read)
+    (digest Runtime_acp_driver.Kimi_code Native_read);
   check string "the same profile gives the same digest"
-    (digest Runtime_acp_client.Kimi_code Native_none)
-    (digest Runtime_acp_client.Kimi_code Native_none)
+    (digest Runtime_acp_driver.Kimi_code Native_none)
+    (digest Runtime_acp_driver.Kimi_code Native_none)
 ;;
 
 let test_hook_selected_surface_pins_the_session_and_bridge () =
@@ -2114,7 +2123,7 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
       | Some (digest, count) -> Some {Store.session_id = "session"; turn_id = "turn"}, count + 1, Some digest in
     let claim_plan : Store.claim_plan = { previous_settlement; turn_count; required_tool_surface_sha256 } in
     let prepared = prepare_tool_choice ~tools:declared ~turn_count choice in
-    let plan, digest = match Acp.reconcile_prepared_tools ~driver:Runtime_acp_client.Muse_code
+    let plan, digest = match Acp.reconcile_prepared_tools ~driver:Runtime_acp_driver.Muse_code
         ~native_posture:Runtime_native_tools.Native_none ~claim_plan prepared with
       | Ok surface -> surface
       | Error error -> fail (Agent_core.Error.to_string error) in
@@ -2125,7 +2134,7 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
         {client_kind=Acp; runtime_id="muse.fixture"; session_id="session"; turn_id="turn";
          tool_surface_sha256=old_digest; frame=Keeper_repetition_snapshot.empty} in
       check bool "a current Gate accepts exactly the matching prepared catalog" reuse
-        (Result.is_ok (Acp.reconcile_prepared_tools ~continuation ~driver:Runtime_acp_client.Muse_code
+        (Result.is_ok (Acp.reconcile_prepared_tools ~continuation ~driver:Runtime_acp_driver.Muse_code
           ~native_posture:Runtime_native_tools.Native_none ~claim_plan prepared))) previous;
     let key : Keeper_acp_pool.key =
       { keeper_name = "surface"; runtime_id = "muse.fixture"; tool_surface_sha256 = digest;
@@ -2141,7 +2150,7 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
               prepared.tools in
           let fresh =
             Acp.start_mcp_bridge_for_specs
-              ~driver:Runtime_acp_client.Muse_code ~keeper_name:key.keeper_name ~sw ~env
+              ~driver:Runtime_acp_driver.Muse_code ~keeper_name:key.keeper_name ~sw ~env
               ~pinned_tool_specs in
           Keeper_acp_pool.install_for_keeper pool ~key ~fresh ~is_alive:(fun _ -> true) ~close:ignore in
     check (list string) "HTTP tools/list from the selected child" names (listed_tools ~sw ~env bridge);
@@ -2177,7 +2186,7 @@ let test_previous_acp_tool_surface () =
         |> Result.map_error Store.claim_error_to_string |> require in
     let prepared = prepare_tool_choice ~tools ~turn_count:plan.turn_count None in
     let reconcile ?continuation () = Keeper_acp_runtime.For_testing.reconcile_prepared_tools
-        ?continuation ~driver:Runtime_acp_client.Muse_code ~native_posture ~claim_plan:plan prepared in
+        ?continuation ~driver:Runtime_acp_driver.Muse_code ~native_posture ~claim_plan:plan prepared in
     let ordinary, digest = reconcile () |> Result.map_error Agent_core.Error.to_string |> require in
     check bool "the old digest proves this effective catalog" resumable (String.equal old_digest digest);
     check bool "ordinary cold resume uses a proven catalog" resumable (Option.is_some ordinary.previous_settlement);
@@ -2290,7 +2299,7 @@ let test_cancelled_turn_evicts_entry_and_recovers () =
     check bool "cancelled holder entry evicted from pool" true
       (Option.is_none (Pool.find_opt pool key));
     let expected_closed_error =
-      Keeper_acp_runtime.For_testing.acp_error_to_core_error Runtime_acp_client.Client_closed
+      Keeper_acp_runtime.For_testing.acp_error_to_core_error Runtime_acp_error.Client_closed
       |> Agent_core.Error.to_string
     in
     (match !waiter_result with
@@ -2579,7 +2588,7 @@ let read_file_text path =
    prompt compares counts only within the vendor session it actually resumes. *)
 let test_acp_session_owns_its_context () =
   let module Session = Keeper_acp_session in
-  let info session_id replayed_context_used : Runtime_acp_client.session_info =
+  let info session_id replayed_context_used : Runtime_acp_protocol.session_info =
     { session_id; replayed_context_used; current_mode_id = None; available_modes = []
     ; current_model_id = None; reported_model_id = None; reported_effort = None
     ; available_models = []; config_options = []
@@ -2591,7 +2600,7 @@ let test_acp_session_owns_its_context () =
       ~session_id:(Session.info session).session_id
       (Session.compaction_reading ~baseline_at_start:(Session.baseline session) outcome)
   in
-  let open Runtime_acp_client in
+  let open Runtime_acp_protocol in let open Runtime_acp_connection in let open Runtime_acp_client in
   let slot = Session.create () in
   let old =
     match Session.start slot ~close:(fun _ -> fail "empty slot closed a session")
@@ -2640,7 +2649,7 @@ let test_acp_session_owns_its_context () =
   check (list string) "the previous vendor session closed once" ["old"] !closed;
   Session.completed old (Some 1);
   Session.observe_metadata ~driver:Antigravity old (Mode_updated "old-mode");
-  let reported : Runtime_acp_client.config_option =
+  let reported : Runtime_acp_protocol.config_option =
     { id = "model"; name = "Model"; category = Some "model"; current_value = "replacement";
       available_values = ["replacement"; "previous"] } in
   Session.observe_metadata ~driver:Antigravity old (Config_options_updated [reported]);
@@ -2701,7 +2710,7 @@ let test_a_late_count_rolls_the_session_over_before_it_resumes () =
       latest
   in
   let counted held_tokens =
-    Some { Runtime_acp_client.held_tokens; window_tokens = Some 1_048_576 }
+    Some { Runtime_acp_connection.held_tokens; window_tokens = Some 1_048_576 }
   in
   let rollover_t = option (pair int int) in
   check rollover_t "the late count past 80% of the lane's limit ends the session"
@@ -2901,7 +2910,7 @@ let test_acp_80_pct_rollover_marker_and_overflow_classification () =
   check int "evicted prefix contains exactly atom 0 (User) + atom 1 (Assistant+Tool) = 3 messages"
     3 (List.length evicted);
   let overflow_err =
-    Runtime_acp_client.rpc_error
+    Runtime_acp_error.rpc_error
       ~method_name:"session/prompt"
       ~code:(-32000)
       ~message:"maximum context window reached"
@@ -2918,7 +2927,7 @@ let test_acp_80_pct_rollover_marker_and_overflow_classification () =
      failf "expected Input_rejected Bootstrap_floor_exceeded, got %s"
        (session_failure_name other));
   let plain_err =
-    Runtime_acp_client.rpc_error
+    Runtime_acp_error.rpc_error
       ~method_name:"session/prompt" ~code:(-32602) ~message:"invalid params" ~data:None
   in
   (match Keeper_acp_runtime.For_testing.session_failure_of_acp_error plain_err with
@@ -2962,7 +2971,7 @@ let test_vibe_310_config_options_and_permission_hardening () =
             ] )
       ]
   in
-  let opts = Runtime_acp_client.For_testing.parse_config_options cfg_json in
+  let opts = Runtime_acp_protocol.parse_config_options cfg_json in
   check int "parsed two configOptions" 2 (List.length opts);
   let model_opt = List.nth opts 0 in
   let effort_opt = List.nth opts 1 in
@@ -2972,27 +2981,27 @@ let test_vibe_310_config_options_and_permission_hardening () =
   check (list string) "flat effort available_values parsed"
     [ "off"; "high" ]
     effort_opt.available_values;
-  let resolve_model = Runtime_acp_client.For_testing.resolve_model_option_value in
-  let resolve_effort = Runtime_acp_client.For_testing.resolve_effort_option_value in
+  let resolve_model = Runtime_acp_session.resolve_model_option_value in
+  let resolve_effort = Runtime_acp_session.resolve_effort_option_value in
   check (option string) "Keep_cli_default model selection is skipped" None
     (resolve_model
        ~driver:Mistral_vibe
-       ~requested:Runtime_acp_client.keep_cli_default
+       ~requested:Runtime_acp_driver.keep_cli_default
        ~option:model_opt);
   check (option string) "retired devstral-2 is skipped when unsupported" None
     (resolve_model
        ~driver:Mistral_vibe
-       ~requested:(Runtime_acp_client.model_selection_of_string "devstral-2")
+       ~requested:(Runtime_acp_driver.model_selection_of_string "devstral-2")
        ~option:model_opt);
   check (option string) "already-current Vibe 3.1.0 model skips redundant RPC" None
     (resolve_model
        ~driver:Mistral_vibe
-       ~requested:(Runtime_acp_client.model_selection_of_string "mistral-medium-3.5")
+       ~requested:(Runtime_acp_driver.model_selection_of_string "mistral-medium-3.5")
        ~option:model_opt);
   check (option string) "supported Vibe 3.1.0 model switch resolves" (Some "mistral-large-latest")
     (resolve_model
        ~driver:Mistral_vibe
-       ~requested:(Runtime_acp_client.model_selection_of_string "mistral-large-latest")
+       ~requested:(Runtime_acp_driver.model_selection_of_string "mistral-large-latest")
        ~option:model_opt);
   let dup_none_opt = { effort_opt with available_values = [ "none"; "off" ]; current_value = "off" } in
   check (option string) "duplicate None_ spellings preserve current_value without redundant RPC" None
@@ -3021,7 +3030,7 @@ let test_vibe_310_config_options_and_permission_hardening () =
        ~driver:Mistral_vibe
        ~requested:Llm_provider.Reasoning_effort.Medium
        ~option:effort_opt);
-  let low_high_opt : Runtime_acp_client.config_option =
+  let low_high_opt : Runtime_acp_protocol.config_option =
     { id = "thought_level"
     ; name = "Thought"
     ; category = Some "thought_level"
@@ -3052,14 +3061,14 @@ let test_vibe_310_config_options_and_permission_hardening () =
     ]
   in
   check (option string) "allow:true NEVER falls back to allow_always" None
-    (Runtime_acp_client.For_testing.choose_permission_option ~allow:true only_always_and_reject);
+    (Runtime_acp_permission.choose_permission_option ~allow:true only_always_and_reject);
   check (option string) "allow:false chooses reject_once" (Some "opt_reject")
-    (Runtime_acp_client.For_testing.choose_permission_option ~allow:false only_always_and_reject);
+    (Runtime_acp_permission.choose_permission_option ~allow:false only_always_and_reject);
   let read_and_mcp =
-    Runtime_acp_client.Allow_read_and_masc_mcp
+    Runtime_acp_permission.Allow_read_and_masc_mcp
       { mcp_server_name = "masc"; allowed_tool_names = [ "masc_probe_ping" ]; read_roots = [] }
   in
-  let allow = Runtime_acp_client.For_testing.should_allow_permission in
+  let allow = Runtime_acp_permission.should_allow_permission in
   check bool "fetch is DENIED under Allow_read_and_masc_mcp (egress/SSRF boundary)" false
     (allow ~driver:Mistral_vibe ~policy:read_and_mcp ~title:"fetch_url" ~kind:(Some Tool_fetch));
   check bool "unknown native tool kind is DENIED even with masc prefix" false
@@ -3069,7 +3078,7 @@ let test_vibe_310_config_options_and_permission_hardening () =
   let neg_usage =
     `Assoc
       [ "usage", `Assoc [ "inputTokens", `Int (-50); "outputTokens", `Int (-10); "totalTokens", `Int (-60) ] ]
-    |> Runtime_acp_client.For_testing.parse_prompt_usage
+    |> parse_prompt_usage
   in
   check int "negative inputTokens clamped to 0" 0 neg_usage.input_tokens;
   check int "negative outputTokens clamped to 0" 0 neg_usage.output_tokens;
@@ -3083,7 +3092,6 @@ let test_vibe_310_config_options_and_permission_hardening () =
 let pid_alive pid = Sys.command (Printf.sprintf "kill -0 %d 2>/dev/null" pid) = 0
 
 let test_initialize_refusal_precedes_close () =
-  let module Acp = Runtime_acp_client in
   let tmp = Filename.temp_dir "acp-refusal-" "" in
   let pid_file = Filename.concat tmp "peer.pid" in
   let peer = {|
@@ -3099,34 +3107,34 @@ sys.stdin.read()
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
-      let proc_mgr = Acp.foreground_process_mgr ~clock () in
+      let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
       let config =
-        { (Acp.default_config ~driver:Antigravity ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:tmp) with
           cli_path = "python3"; args = [ "-c"; peer; pid_file ] }
       in
       Eio.Switch.run (fun sw ->
         let count = ref 0 in
         let on_initialize_error = function
-          | Acp.Rpc_error { method_name = "initialize"; code = 429; _ } ->
+          | Runtime_acp_error.Rpc_error { method_name = "initialize"; code = 429; _ } ->
             incr count;
             check bool "initialize peer still alive" true
               (pid_alive (int_of_string (read_file_text pid_file)))
-          | error -> fail (Acp.error_to_string error)
+          | error -> fail (Runtime_acp_error.error_to_string error)
         in
-        let start = Acp.start ~on_initialize_error ~sw ~proc_mgr ~clock in
+        let start = Runtime_acp_client.start ~on_initialize_error ~sw ~proc_mgr ~clock in
         (match start ~config:{ config with cli_path = "" } () with
-         | Error (Acp.Invalid_config _) -> ()
+         | Error (Runtime_acp_error.Invalid_config _) -> ()
          | _ -> fail "empty path passed preparation");
         check int "local refusal reports no answer" 0 !count;
         (match start ~config () with
-         | Error (Acp.Rpc_error { code = 429; _ }) -> ()
-         | Error error -> fail (Acp.error_to_string error)
+         | Error (Runtime_acp_error.Rpc_error { code = 429; _ }) -> ()
+         | Error error -> fail (Runtime_acp_error.error_to_string error)
          | Ok _ -> fail "accepted a refused handshake");
         check int "one report per refusal" 1 !count;
         check bool "returned after reaping" false
           (pid_alive (int_of_string (read_file_text pid_file)));
         let exception Observer_failed in
-        (match Acp.start ~sw ~proc_mgr ~clock ~config
+        (match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config
                  ~on_initialize_error:(fun _ -> raise Observer_failed) () with
          | exception Observer_failed -> ()
          | _ -> fail "lost the observer exception");
@@ -3153,14 +3161,14 @@ sys.stdin.read()
       List.iter (fun response ->
         Eio.Switch.run (fun sw ->
           let config =
-            { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:tmp) with
+            { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:tmp) with
               cli_path = "python3"; args = [ "-c"; peer; response; pid_file ] }
           in
           (match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config () with
-           | Error (Runtime_acp_client.Protocol_error { stage = "initialize"; _ }) -> ()
-           | Error err -> failf "unexpected start error: %s" (Runtime_acp_client.error_to_string err)
+           | Error (Runtime_acp_error.Protocol_error { stage = "initialize"; _ }) -> ()
+           | Error err -> failf "unexpected start error: %s" (Runtime_acp_error.error_to_string err)
            | Ok client ->
-             Runtime_acp_client.close client;
+             Runtime_acp_connection.close client;
              failf "accepted incompatible initialize result %s" response);
           let pid = int_of_string (read_file_text pid_file) in
           check bool "start reaped the incompatible peer" false (pid_alive pid)))
@@ -3174,8 +3182,8 @@ sys.stdin.read()
 ;;
 
 let closed = function
-  | Runtime_acp_client.Closed -> true
-  | Runtime_acp_client.Child_not_reaped | Runtime_acp_client.Host_folders_left _ -> false
+  | Runtime_acp_host_folders.Closed -> true
+  | Runtime_acp_host_folders.Child_not_reaped | Runtime_acp_host_folders.Host_folders_left _ -> false
 ;;
 
 let test_mock_acp_child_pgid_reap_session_perm_and_pid_tagged_dir () =
@@ -3277,7 +3285,7 @@ for line in sys.stdin:
         Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
       in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script ]
         }
@@ -3286,7 +3294,7 @@ for line in sys.stdin:
         let client =
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg () with
           | Ok c -> c
-          | Error err -> failf "mock ACP start failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "mock ACP start failed: %s" (Runtime_acp_error.error_to_string err)
         in
         let gdir = String.trim (read_file_text gemini_dir_file) in
         let parent_pid = String.trim (read_file_text parent_pid_file) in
@@ -3295,12 +3303,12 @@ for line in sys.stdin:
           (Runtime_process_folder.owner (Filename.basename gdir));
         check bool "--gemini-dir exists while client is alive" true (Sys.file_exists gdir);
         let session =
-          match Runtime_acp_client.new_session client ~cwd:tmp () with
+          match Runtime_acp_session.new_session client ~cwd:tmp () with
           | Ok s -> s
-          | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
         in
         let policy =
-          Runtime_acp_client.Allow_masc_mcp_only
+          Runtime_acp_permission.Allow_masc_mcp_only
             { mcp_server_name = "masc"; allowed_tool_names = [ "masc_probe_ping" ] }
         in
         let prompt_res =
@@ -3308,12 +3316,12 @@ for line in sys.stdin:
             Runtime_acp_client.prompt
               client
               ~session_id:session.session_id
-              ~blocks:[ Runtime_acp_client.Text_block "hello" ]
+              ~blocks:[ Runtime_acp_protocol.Text_block "hello" ]
               ~permission_policy:policy
               ()
           with
           | Ok r -> r
-          | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)
         in
         check string "prompt text received" "ok-from-mock" prompt_res.text;
         let open Yojson.Safe.Util in
@@ -3327,9 +3335,9 @@ for line in sys.stdin:
         let gpid = int_of_string (String.trim (read_file_text grandchild_pid_file)) in
         check bool "grandchild alive before close" true (pid_alive gpid);
         check bool "the close reaps the child and removes its --gemini-dir" true
-          (closed (Runtime_acp_client.close_awaiting_reap client));
+          (closed (Runtime_acp_connection.close_awaiting_reap client));
         check bool "a second close finds the child reaped" true
-          (closed (Runtime_acp_client.close_awaiting_reap client));
+          (closed (Runtime_acp_connection.close_awaiting_reap client));
         (* Wait briefly for OS reaping of grandchild process group *)
         let rec wait_dead attempts =
           if not (pid_alive gpid) || attempts <= 0
@@ -3376,7 +3384,7 @@ if %s:
 
 let start_mock_host ~sw ~proc_mgr ~clock ~tmp ~script ?remove_with_host ~keeper_name () =
   let cfg =
-    { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:tmp) with
+    { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:tmp) with
       cli_path = "python3"
     ; args = [ script ]
     }
@@ -3392,7 +3400,7 @@ let start_mock_host ~sw ~proc_mgr ~clock ~tmp ~script ?remove_with_host ~keeper_
       ()
   with
   | Ok client -> client
-  | Error err -> failf "mock ACP start failed: %s" (Runtime_acp_client.error_to_string err)
+  | Error err -> failf "mock ACP start failed: %s" (Runtime_acp_error.error_to_string err)
 ;;
 
 (* Longer than the client's reap wait (its 5s reap grace plus one second),
@@ -3420,15 +3428,15 @@ let test_an_unreaped_host_is_reported_under_its_keeper_name () =
       Eio.Switch.run (fun sw ->
         let client = start_mock_host ~sw ~proc_mgr ~clock ~tmp ~script ~keeper_name () in
         check bool "the close gives up on a child that ignores SIGTERM" true
-          (match Runtime_acp_client.close_awaiting_reap client with
-           | Runtime_acp_client.Child_not_reaped -> true
-           | Runtime_acp_client.Closed | Runtime_acp_client.Host_folders_left _ -> false);
+          (match Runtime_acp_connection.close_awaiting_reap client with
+           | Runtime_acp_host_folders.Child_not_reaped -> true
+           | Runtime_acp_host_folders.Closed | Runtime_acp_host_folders.Host_folders_left _ -> false);
         check bool "the Keeper's eviction finds a host that has not ended" true
           (match Keeper_acp_host.evict_keeper ~keeper_name with
-           | Runtime_acp_client.Child_not_reaped -> true
-           | Runtime_acp_client.Closed | Runtime_acp_client.Host_folders_left _ -> false);
+           | Runtime_acp_host_folders.Child_not_reaped -> true
+           | Runtime_acp_host_folders.Closed | Runtime_acp_host_folders.Host_folders_left _ -> false);
         check bool "the SIGKILL after the grace lets a later close see it reaped" true
-          (closed (Runtime_acp_client.close_awaiting_reap client));
+          (closed (Runtime_acp_connection.close_awaiting_reap client));
         check bool "the Keeper's eviction then finds every host ended" true
           (closed (Keeper_acp_host.evict_keeper ~keeper_name)))))
 ;;
@@ -3452,10 +3460,10 @@ let test_a_host_folder_left_is_reported_under_its_keeper_name () =
   Unix.chmod locked 0o500;
   let keeper_name = "acp-host-folder-left" in
   let left_host_folder = function
-    | Runtime_acp_client.Host_folders_left ({ path; detail = _ }, []) -> String.equal path host_folder
-    | Runtime_acp_client.Host_folders_left (_, _ :: _)
-    | Runtime_acp_client.Closed
-    | Runtime_acp_client.Child_not_reaped -> false
+    | Runtime_acp_host_folders.Host_folders_left ({ path; detail = _ }, []) -> String.equal path host_folder
+    | Runtime_acp_host_folders.Host_folders_left (_, _ :: _)
+    | Runtime_acp_host_folders.Closed
+    | Runtime_acp_host_folders.Child_not_reaped -> false
   in
   Fun.protect
     ~finally:(fun () ->
@@ -3478,7 +3486,7 @@ let test_a_host_folder_left_is_reported_under_its_keeper_name () =
                ()
            in
            check bool "the close names the folder that stayed" true
-             (left_host_folder (Runtime_acp_client.close_awaiting_reap client));
+             (left_host_folder (Runtime_acp_connection.close_awaiting_reap client));
            check bool "the Keeper's eviction names it too" true
              (left_host_folder (Keeper_acp_host.evict_keeper ~keeper_name));
            check bool "a second eviction has nothing more to report" true
@@ -3492,23 +3500,23 @@ let test_a_host_folder_left_is_reported_under_its_keeper_name () =
 let test_a_folder_left_waits_for_the_running_host () =
   let keeper_name = "acp-folder-left-while-running" in
   let observe = Keeper_acp_runtime.For_testing.observe_host ~keeper_name in
-  let left = { Runtime_acp_client.path = "/host-folder"; detail = "kept" } in
+  let left = { Runtime_acp_host_folders.path = "/host-folder"; detail = "kept" } in
   Eio_main.run (fun _env ->
-    observe Runtime_acp_client.Host_began;
-    observe Runtime_acp_client.Host_began;
-    observe (Runtime_acp_client.Host_ended (Error (left, [])));
+    observe Runtime_acp_host_folders.Host_began;
+    observe Runtime_acp_host_folders.Host_began;
+    observe (Runtime_acp_host_folders.Host_ended (Error (left, [])));
     check bool "the eviction finds a host still running" true
       (match Keeper_acp_host.evict_keeper ~keeper_name with
-       | Runtime_acp_client.Child_not_reaped -> true
-       | Runtime_acp_client.Closed | Runtime_acp_client.Host_folders_left _ -> false);
-    observe (Runtime_acp_client.Host_ended (Ok ()));
+       | Runtime_acp_host_folders.Child_not_reaped -> true
+       | Runtime_acp_host_folders.Closed | Runtime_acp_host_folders.Host_folders_left _ -> false);
+    observe (Runtime_acp_host_folders.Host_ended (Ok ()));
     check bool "once it ends, the eviction names the folder the other left" true
       (match Keeper_acp_host.evict_keeper ~keeper_name with
-       | Runtime_acp_client.Host_folders_left ({ path; detail = _ }, []) ->
+       | Runtime_acp_host_folders.Host_folders_left ({ path; detail = _ }, []) ->
          String.equal path left.path
-       | Runtime_acp_client.Host_folders_left (_, _ :: _)
-       | Runtime_acp_client.Closed
-       | Runtime_acp_client.Child_not_reaped -> false);
+       | Runtime_acp_host_folders.Host_folders_left (_, _ :: _)
+       | Runtime_acp_host_folders.Closed
+       | Runtime_acp_host_folders.Child_not_reaped -> false);
     check bool "a later eviction has nothing to report" true
       (closed (Keeper_acp_host.evict_keeper ~keeper_name)))
 ;;
@@ -3543,12 +3551,12 @@ let test_a_removal_that_raises_still_ends_the_host () =
   Unix.mkdir host_folder 0o700;
   let keeper_name = "acp-removal-raises" in
   let breach_left = function
-    | Runtime_acp_client.Host_folders_left ({ path; detail }, []) ->
+    | Runtime_acp_host_folders.Host_folders_left ({ path; detail }, []) ->
       String.equal path host_folder
       && String_util.contains_substring detail "remove_tree blocked under HOME"
-    | Runtime_acp_client.Host_folders_left (_, _ :: _)
-    | Runtime_acp_client.Closed
-    | Runtime_acp_client.Child_not_reaped -> false
+    | Runtime_acp_host_folders.Host_folders_left (_, _ :: _)
+    | Runtime_acp_host_folders.Closed
+    | Runtime_acp_host_folders.Child_not_reaped -> false
   in
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     Eio_main.run (fun env ->
@@ -3572,7 +3580,7 @@ let test_a_removal_that_raises_still_ends_the_host () =
            := Some
                 (with_environment
                    [ "HOME", home; "MASC_TEST_ALLOW_HOME_BASE_PATH", "" ]
-                   (fun () -> Runtime_acp_client.close_awaiting_reap client)))
+                   (fun () -> Runtime_acp_connection.close_awaiting_reap client)))
        with
        | () -> fail "the removal's exception did not fail the host's switch"
        | exception Fs_compat.Test_isolation_breach _ -> ());
@@ -3627,7 +3635,7 @@ for line in sys.stdin:
         Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
       in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script ]
         }
@@ -3636,13 +3644,13 @@ for line in sys.stdin:
         let client =
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg () with
           | Ok c -> c
-          | Error err -> failf "mock ACP start failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "mock ACP start failed: %s" (Runtime_acp_error.error_to_string err)
         in
-        (match Runtime_acp_client.new_session client ~cwd:tmp () with
+        (match Runtime_acp_session.new_session client ~cwd:tmp () with
          | Ok session -> check string "the late answer is the session" "sess-1" session.session_id
          | Error err ->
-           failf "a slow session/new must not fail: %s" (Runtime_acp_client.error_to_string err));
-        Runtime_acp_client.close client)))
+           failf "a slow session/new must not fail: %s" (Runtime_acp_error.error_to_string err));
+        Runtime_acp_connection.close client)))
 ;;
 
 (* A Keeper stop must end a start whose agent never answers [initialize]:
@@ -3672,7 +3680,7 @@ for line in sys.stdin:
         Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
       in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script; pid_file ]
         }
@@ -3699,10 +3707,10 @@ for line in sys.stdin:
           |> fst
         in
         (match result with
-         | Error Runtime_acp_client.Client_closed -> ()
+         | Error Runtime_acp_error.Client_closed -> ()
          | Error err ->
            failf "a stopped start must end as Client_closed, got %s"
-             (Runtime_acp_client.error_to_string err)
+             (Runtime_acp_error.error_to_string err)
          | Ok _ -> fail "a start whose agent never answered initialize returned a client");
         let pid =
           int_of_string (String.trim (In_channel.with_open_text pid_file In_channel.input_all))
@@ -3884,19 +3892,19 @@ let test_typed_tool_call_classification_and_schema_boundary () =
     Unix.symlink outside_json escaping_link;
     let managed_schema_root = "masc", schema_dir in
     let policy =
-      Runtime_acp_client.Allow_masc_mcp_only
+      Runtime_acp_permission.Allow_masc_mcp_only
         { mcp_server_name = "masc"
         ; allowed_tool_names = [ "masc_probe_ping"; "keeper_skill" ]
         }
     in
     let classify =
-      Runtime_acp_client.For_testing.classify_tool_call_json
+      Runtime_acp_tool_call.classify_tool_call_json
         ~driver:Antigravity
         ~managed_schema_root
         ~mcp_server_name:"masc"
     in
     let allowed json =
-      Runtime_acp_client.should_allow_tool_call ~policy (classify json)
+      Runtime_acp_permission.should_allow_tool_call ~policy (classify json)
     in
     (* Antigravity 1.5.14 structured call_mcp_tool wire payload (kind="execute") *)
     let agy_mcp_call =
@@ -3914,8 +3922,8 @@ let test_typed_tool_call_classification_and_schema_boundary () =
         ]
     in
     (match classify agy_mcp_call with
-     | Runtime_acp_client.Mcp_tool
-         { server = Runtime_acp_client.Explicit_server "masc"
+     | Runtime_acp_protocol.Mcp_tool
+         { server = Runtime_acp_protocol.Explicit_server "masc"
          ; tool_name = "masc_probe_ping"
          } -> ()
      | _ -> fail "expected Antigravity call_mcp_tool to classify as Explicit_server masc");
@@ -3963,8 +3971,8 @@ let test_typed_tool_call_classification_and_schema_boundary () =
     check bool "allows read_file of instructions.md inside managed schema dir" true
       (allowed (read_call valid_instructions));
     check bool "denies managed schema read when allowed_tool_names is empty" false
-      (Runtime_acp_client.should_allow_tool_call
-         ~policy:(Runtime_acp_client.Allow_masc_mcp_only { mcp_server_name = "masc"; allowed_tool_names = [] })
+      (Runtime_acp_permission.should_allow_tool_call
+         ~policy:(Runtime_acp_permission.Allow_masc_mcp_only { mcp_server_name = "masc"; allowed_tool_names = [] })
          (classify (read_call valid_schema)));
     check bool "denies read_file of non-.json file inside managed schema dir" false
       (allowed (read_call invalid_txt));
@@ -4008,7 +4016,7 @@ let test_typed_tool_call_classification_and_schema_boundary () =
     let saved_result = Filename.concat saved_dir "output.txt" in
     Out_channel.with_open_text saved_result (fun oc -> output_string oc "rows");
     let classify_with_saved =
-      Runtime_acp_client.For_testing.classify_tool_call_json
+      Runtime_acp_tool_call.classify_tool_call_json
         ~driver:Antigravity
         ~managed_schema_root
         ~saved_results_root
@@ -4017,13 +4025,13 @@ let test_typed_tool_call_classification_and_schema_boundary () =
     let reads_saved json =
       let identity = classify_with_saved json in
       match identity with
-      | Runtime_acp_client.Host_session_tool
-          { tool = Runtime_acp_client.Saved_result_read; name = _ } ->
-        Runtime_acp_client.should_allow_tool_call ~policy identity
-      | Runtime_acp_client.Host_session_tool _
-      | Runtime_acp_client.Mcp_tool _
-      | Runtime_acp_client.Managed_mcp_schema_read _
-      | Runtime_acp_client.Native_tool _ -> false
+      | Runtime_acp_protocol.Host_session_tool
+          { tool = Runtime_acp_protocol.Saved_result_read; name = _ } ->
+        Runtime_acp_permission.should_allow_tool_call ~policy identity
+      | Runtime_acp_protocol.Host_session_tool _
+      | Runtime_acp_protocol.Mcp_tool _
+      | Runtime_acp_protocol.Managed_mcp_schema_read _
+      | Runtime_acp_protocol.Native_tool _ -> false
     in
     check bool "allows read_file of a result the host saved" true
       (reads_saved (read_call ~locs:[ saved_result ] saved_result));
@@ -4060,12 +4068,12 @@ let test_typed_tool_call_classification_and_schema_boundary () =
         ]
     in
     let vibe_classify =
-      Runtime_acp_client.For_testing.classify_tool_call_json
+      Runtime_acp_tool_call.classify_tool_call_json
         ~driver:Mistral_vibe
         ~mcp_server_name:"masc"
     in
     check bool "allows Vibe _meta.tool_name mcp_masc.masc_probe_ping under Mistral_vibe" true
-      (Runtime_acp_client.should_allow_tool_call ~policy (vibe_classify vibe_meta_payload));
+      (Runtime_acp_permission.should_allow_tool_call ~policy (vibe_classify vibe_meta_payload));
     check bool "denies Vibe mcp_masc.masc_probe_ping cross-driver under Antigravity" false
       (allowed vibe_meta_payload);
     (* Declarative acp_settings_json SSOT *)
@@ -4094,7 +4102,7 @@ let test_typed_tool_call_classification_and_schema_boundary () =
       (Result.is_error
          (Runtime_antigravity_policy.acp_settings_json ~mcp_server_name:"../evil" ~gemini_dir:canonical_tmp ()));
     (* Kimi & Vibe effort config_option discovery *)
-    let vibe_thinking_opt : Runtime_acp_client.config_option =
+    let vibe_thinking_opt : Runtime_acp_protocol.config_option =
       { id = "thinking"
       ; name = "Thinking"
       ; category = Some "thinking"
@@ -4103,30 +4111,29 @@ let test_typed_tool_call_classification_and_schema_boundary () =
       }
     in
     check (option string) "Vibe category=thinking maps None_ -> off" (Some "off")
-      (Runtime_acp_client.For_testing.resolve_effort_option_value
+      (Runtime_acp_session.resolve_effort_option_value
          ~driver:Mistral_vibe
          ~requested:Llm_provider.Reasoning_effort.None_
          ~option:vibe_thinking_opt);
-    let kimi_profile = Runtime_acp_client.profile_of_driver Kimi_code in
+    let kimi_profile = Runtime_acp_profile.profile_of_driver Kimi_code in
     check bool "Kimi effort option matches its live wire id" true
       (kimi_profile.effort_channel
-       = Runtime_acp_client.Effort_in_session { config_id = "thinking" });
-    let agy_profile = Runtime_acp_client.profile_of_driver Antigravity in
+       = Runtime_acp_driver.Effort_in_session { config_id = "thinking" });
+    let agy_profile = Runtime_acp_profile.profile_of_driver Antigravity in
     check bool "Antigravity effort option matches its live wire id" true
       (agy_profile.effort_channel
-       = Runtime_acp_client.Effort_in_session { config_id = "thought_level" }))
+       = Runtime_acp_driver.Effort_in_session { config_id = "thought_level" }))
 ;;
 
 let test_antigravity_model_identity () =
-  let module A = Runtime_acp_client in
   let keeps ?(advertised = true) ?menu ?(level_id = "thought_level") ~driver ~selected ~short ~level () =
-    let model = A.model_selection_of_string selected in
+    let model = Runtime_acp_driver.model_selection_of_string selected in
     let options = match menu with
       | None -> []
-      | Some value -> [{ A.id = "model"; category = Some "model"; current_value = value;
+      | Some value -> [{ Runtime_acp_protocol.id = "model"; category = Some "model"; current_value = value;
                          available_values = []; name = "Model" }]
     in
-    let info : A.session_info =
+    let info : Runtime_acp_protocol.session_info =
       { session_id = "guard"; current_mode_id = None; available_modes = [];
         current_model_id = Some selected; reported_model_id = Some short; reported_effort = None;
         available_models = (if advertised then [selected] else []); antigravity_tier = None;
@@ -4135,9 +4142,9 @@ let test_antigravity_model_identity () =
           { id = level_id; category = Some "thought_level";
             current_value = level; available_values = []; name = "Thought" }] }
     in
-    A.keeps_named_model ~driver ~model info
+    Runtime_acp_session.keeps_named_model ~driver ~model info
   in
-  let carbon = keeps ~driver:A.Antigravity ~selected:"gemini-4-carbon-high" in
+  let carbon = keeps ~driver:Runtime_acp_driver.Antigravity ~selected:"gemini-4-carbon-high" in
   check bool "Carbon high is reported separately" true
     (carbon ~short:"gemini-4-carbon" ~level:"high" ~menu:"gemini-4-carbon" ());
   check bool "same family at a different effort" false
@@ -4154,7 +4161,7 @@ let test_antigravity_model_identity () =
     (carbon ~short:"gemini-4-carbon-high" ~advertised:false ~level:"low" ());
   check bool "accept the category under another option ID for effort checks" false
     (carbon ~short:"gemini-4-carbon-high" ~level_id:"reasoning_effort" ~level:"low" ());
-  let opus = keeps ~driver:A.Antigravity ~selected:"claude-opus-5-5-high" in
+  let opus = keeps ~driver:Runtime_acp_driver.Antigravity ~selected:"claude-opus-5-5-high" in
   check bool "Claude Opus high is reported separately on Antigravity" true
     (opus ~short:"claude-opus-5-5" ~level:"high" ~menu:"claude-opus-5-5" ());
   check bool "Claude Opus rejects mismatched effort on Antigravity" false
@@ -4163,13 +4170,13 @@ let test_antigravity_model_identity () =
     (opus ~short:"claude-opus-5-5-high" ~advertised:false ~level:"low" ());
   check bool "Claude Opus rejects a different model at the same effort" false
     (opus ~short:"claude-sonnet-5-5" ~level:"high" ());
-  let sonnet = keeps ~driver:A.Antigravity ~selected:"claude-sonnet-5-5-high" in
+  let sonnet = keeps ~driver:Runtime_acp_driver.Antigravity ~selected:"claude-sonnet-5-5-high" in
   check bool "Claude Sonnet high is reported separately on Antigravity" true
     (sonnet ~short:"claude-sonnet-5-5" ~level:"high" ~menu:"claude-sonnet-5-5" ());
   check bool "Claude Sonnet rejects mismatched effort on Antigravity" false
     (sonnet ~short:"claude-sonnet-5-5" ~level:"low" ());
   check bool "no short IDs from other drivers" false
-    (keeps ~driver:A.Kimi_code ~selected:"gemini-4-carbon-high" ~short:"gemini-4-carbon" ~level:"high" ())
+    (keeps ~driver:Runtime_acp_driver.Kimi_code ~selected:"gemini-4-carbon-high" ~short:"gemini-4-carbon" ~level:"high" ())
 ;;
 
 let test_set_model_toolcall_correlation_and_quiet_agent () =
@@ -4376,11 +4383,11 @@ for line in sys.stdin:
       let proc_mgr =
         Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
       in
-      let mcp_server : Runtime_acp_client.mcp_http_server =
+      let mcp_server : Runtime_acp_protocol.mcp_http_server =
         { name = "masc"; url = "http://127.0.0.1:9999/mcp"; headers = []; tool_names = [] }
       in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script ]
         }
@@ -4389,23 +4396,23 @@ for line in sys.stdin:
         let client =
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg ~mcp_server () with
           | Ok c -> c
-          | Error err -> failf "mock ACP start failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "mock ACP start failed: %s" (Runtime_acp_error.error_to_string err)
         in
         check bool "settings.json materialized in --gemini-dir" true (Sys.file_exists settings_copy);
-        let caps = Runtime_acp_client.capabilities client in
+        let caps = Runtime_acp_connection.capabilities client in
         check bool "additionalDirectories capability parsed" true caps.additional_directories;
         check bool "explicit false close capability parsed strictly as false" false caps.close_session;
         let session =
           match
-            Runtime_acp_client.new_session
+            Runtime_acp_session.new_session
               client
               ~cwd:tmp
-              ~model:(Runtime_acp_client.model_selection_of_string "gemini-4-neon-medium")
+              ~model:(Runtime_acp_driver.model_selection_of_string "gemini-4-neon-medium")
               ~effort:Llm_provider.Reasoning_effort.Medium
               ()
           with
           | Ok s -> s
-          | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
         in
         check (option string) "current_model_id updated by session/set_model"
           (Some "gemini-4-neon-medium")
@@ -4416,7 +4423,7 @@ for line in sys.stdin:
           [ "gemini-4-neon-high"; "gemini-4-neon-medium" ]
           session.available_models;
         let policy =
-          Runtime_acp_client.Allow_masc_mcp_only
+          Runtime_acp_permission.Allow_masc_mcp_only
             { mcp_server_name = "masc"; allowed_tool_names = [ "masc_probe_ping" ] }
         in
         (* 1. Permission correlation (Vibe toolCallId + Antigravity call_mcp_tool + unknown deny) *)
@@ -4424,12 +4431,12 @@ for line in sys.stdin:
            Runtime_acp_client.prompt
              client
              ~session_id:session.session_id
-             ~blocks:[ Runtime_acp_client.Text_block "perm-correlation" ]
+             ~blocks:[ Runtime_acp_protocol.Text_block "perm-correlation" ]
              ~permission_policy:policy
              ()
          with
          | Ok _ -> ()
-         | Error err -> failf "perm-correlation failed: %s" (Runtime_acp_client.error_to_string err));
+         | Error err -> failf "perm-correlation failed: %s" (Runtime_acp_error.error_to_string err));
         let open Yojson.Safe.Util in
         let state = Yojson.Safe.from_file log_file in
         check (list string) "session/set_model sent for gemini-4-neon-medium"
@@ -4453,38 +4460,38 @@ for line in sys.stdin:
            Runtime_acp_client.prompt
              client
              ~session_id:session.session_id
-             ~blocks:[ Runtime_acp_client.Text_block "active-stream" ]
+             ~blocks:[ Runtime_acp_protocol.Text_block "active-stream" ]
              ~permission_policy:policy
              ()
          with
          | Ok r ->
            check string "active stream completed all chunks" "chunk-0 chunk-1 chunk-2 chunk-3 " r.text
          | Error err ->
-           failf "active stream failed: %s" (Runtime_acp_client.error_to_string err));
+           failf "active stream failed: %s" (Runtime_acp_error.error_to_string err));
         (* 2b. An agent that stays silent and then answers is not failed: the
                prompt has no silence deadline. *)
         (match
            Runtime_acp_client.prompt
              client
              ~session_id:session.session_id
-             ~blocks:[ Runtime_acp_client.Text_block "late-answer" ]
+             ~blocks:[ Runtime_acp_protocol.Text_block "late-answer" ]
              ~permission_policy:policy
              ()
          with
          | Ok _ -> ()
          | Error err ->
            failf "a late answer must not fail the prompt: %s"
-             (Runtime_acp_client.error_to_string err));
+             (Runtime_acp_error.error_to_string err));
         (* 2c. A MASC tool call in flight is what the trace reports. *)
-        Runtime_acp_client.with_external_activity client (fun () ->
-          let trace = Runtime_acp_client.last_activity client in
+        Runtime_acp_connection.with_external_activity client (fun () ->
+          let trace = Runtime_acp_connection.last_activity client in
           check int "one MASC tool call in flight" 1
-            trace.Runtime_acp_client.masc_tools_in_flight;
-          match trace.Runtime_acp_client.last with
-          | Runtime_acp_client.Masc_tool_started -> ()
+            trace.Runtime_acp_error.masc_tools_in_flight;
+          match trace.Runtime_acp_error.last with
+          | Runtime_acp_error.Masc_tool_started -> ()
           | other ->
             failf "expected Masc_tool_started, got %s"
-              (Runtime_acp_client.agent_activity_to_string other));
+              (Runtime_acp_error.agent_activity_to_string other));
         (* 3. A silent hang runs until its caller cancels; the cancel sends
               session/cancel. *)
         (match
@@ -4493,7 +4500,7 @@ for line in sys.stdin:
                (Runtime_acp_client.prompt
                   client
                   ~session_id:session.session_id
-                  ~blocks:[ Runtime_acp_client.Text_block "silent-hang" ]
+                  ~blocks:[ Runtime_acp_protocol.Text_block "silent-hang" ]
                   ~permission_policy:policy
                   ()))
          with
@@ -4501,7 +4508,7 @@ for line in sys.stdin:
          | Ok (Ok _) -> fail "silent hang unexpectedly succeeded"
          | Ok (Error err) ->
            failf "a silent hang must wait for its caller, got %s"
-             (Runtime_acp_client.error_to_string err));
+             (Runtime_acp_error.error_to_string err));
         let rec wait_for_cancelled attempts =
           let count =
             try Yojson.Safe.from_file log_file |> member "cancelled" |> to_int with
@@ -4518,10 +4525,10 @@ for line in sys.stdin:
         (* 4. session/set_model WITHOUT preceding config_option_update must treat
               effort current_value as stale and apply explicit effort override. *)
         (match
-           Runtime_acp_client.new_session
+           Runtime_acp_session.new_session
              client
              ~cwd:tmp
-             ~model:(Runtime_acp_client.model_selection_of_string "gemini-4-neon-medium")
+             ~model:(Runtime_acp_driver.model_selection_of_string "gemini-4-neon-medium")
              ~effort:Llm_provider.Reasoning_effort.High
              ()
          with
@@ -4529,7 +4536,7 @@ for line in sys.stdin:
            check (option string) "a model switch without a fresh observation clears the old report"
              None changed.reported_model_id;
            check bool "an explicit empty reply retires the old options" true (changed.config_options = [])
-         | Error err -> failf "second new_session failed: %s" (Runtime_acp_client.error_to_string err));
+         | Error err -> failf "second new_session failed: %s" (Runtime_acp_error.error_to_string err));
         let stale_state = Yojson.Safe.from_file log_file in
         let set_opts =
           stale_state
@@ -4544,18 +4551,17 @@ for line in sys.stdin:
           "stale effort after set_model without config_option_update dispatches set_config_option"
           [ "thought_level", "high" ]
           set_opts;
-        let module A = Runtime_acp_client in
         let open_checked ?mode name =
-          A.new_session client ~cwd:tmp ?mode ~model:(A.model_selection_of_string name)
+          Runtime_acp_session.new_session client ~cwd:tmp ?mode ~model:(Runtime_acp_driver.model_selection_of_string name)
             ~require_model:true () in
         let expect_open ?mode name =
           match open_checked ?mode name with
           | Ok s -> s
-          | Error err -> fail (A.error_to_string err)
+          | Error err -> fail (Runtime_acp_error.error_to_string err)
         in
         (match open_checked "not-advertised" with
-         | Error (A.Protocol_error { stage = "session/set_model"; _ }) -> ()
-         | Error err -> fail (A.error_to_string err)
+         | Error (Runtime_acp_error.Protocol_error { stage = "session/set_model"; _ }) -> ()
+         | Error err -> fail (Runtime_acp_error.error_to_string err)
          | Ok _ -> fail "the previous model cannot verify an unsupported selection");
         let implicit = expect_open "default" in
         check (option string) "default retains the reported model"
@@ -4572,13 +4578,13 @@ for line in sys.stdin:
         let calls = Yojson.Safe.from_file log_file |> member "set_models" |> to_list |> List.map to_string in
         check (list string) "only explicit switches are sent, including after a mode change"
           [ "gemini-4-neon-medium"; "gemini-4-neon-medium"; "gemini-4-neon-high" ] calls;
-        let clear : A.config_option =
+        let clear : Runtime_acp_protocol.config_option =
           { id = "model"; name = "Model"; category = Some "model"; current_value = " ";
             available_values = [] } in
         check (option string) "an explicitly cleared model erases prior evidence" None
-          (A.session_after_event ~driver:A.Antigravity implicit
-             (A.Config_options_updated [clear])).reported_model_id;
-        Runtime_acp_client.close client)))
+          (Runtime_acp_session.session_after_event ~driver:Runtime_acp_driver.Antigravity implicit
+             (Runtime_acp_protocol.Config_options_updated [clear])).reported_model_id;
+        Runtime_acp_connection.close client)))
 ;;
 
 let test_keeper_typed_tool_call_effect_fencing () =
@@ -4588,57 +4594,57 @@ let test_keeper_typed_tool_call_effect_fencing () =
       ~allowed_tool_names:[ "masc_probe_ping"; "keeper_skill" ]
   in
   let pinned_agy_mcp =
-    Runtime_acp_client.Mcp_tool
-      { server = Runtime_acp_client.Explicit_server "masc"
+    Runtime_acp_protocol.Mcp_tool
+      { server = Runtime_acp_protocol.Explicit_server "masc"
       ; tool_name = "masc_probe_ping"
       }
   in
   let foreign_mcp =
-    Runtime_acp_client.Mcp_tool
-      { server = Runtime_acp_client.Explicit_server "evil"
+    Runtime_acp_protocol.Mcp_tool
+      { server = Runtime_acp_protocol.Explicit_server "evil"
       ; tool_name = "masc_probe_ping"
       }
   in
   let pinned_schema =
-    Runtime_acp_client.Managed_mcp_schema_read
+    Runtime_acp_protocol.Managed_mcp_schema_read
       { mcp_server_name = "masc"
       ; path = "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"
       }
   in
   let unpinned_schema =
-    Runtime_acp_client.Managed_mcp_schema_read
+    Runtime_acp_protocol.Managed_mcp_schema_read
       { mcp_server_name = "masc"
       ; path = "/tmp/gdir/antigravity-cli/mcp/masc/unpinned.json"
       }
   in
   let native_read =
-    Runtime_acp_client.Native_tool
+    Runtime_acp_protocol.Native_tool
       { name = Some "read_file"; kind = Some Tool_read; read_paths = None }
   in
   let native_exec =
-    Runtime_acp_client.Native_tool
+    Runtime_acp_protocol.Native_tool
       { name = Some "run_command"; kind = Some Tool_execute; read_paths = None }
   in
   let pinned_implicit_mcp =
-    Runtime_acp_client.Mcp_tool
-      { server = Runtime_acp_client.Implicit_mcp_kind
+    Runtime_acp_protocol.Mcp_tool
+      { server = Runtime_acp_protocol.Implicit_mcp_kind
       ; tool_name = "keeper_skill"
       }
   in
   let native_fetch =
-    Runtime_acp_client.Native_tool
+    Runtime_acp_protocol.Native_tool
       { name = Some "fetch_url"; kind = Some Tool_fetch; read_paths = None }
   in
   let native_switch =
-    Runtime_acp_client.Native_tool
+    Runtime_acp_protocol.Native_tool
       { name = Some "switch_mode"; kind = Some Tool_switch_mode; read_paths = None }
   in
   let native_unmodeled =
-    Runtime_acp_client.Native_tool
+    Runtime_acp_protocol.Native_tool
       { name = Some "future_tool"; kind = Some (Tool_unknown "future"); read_paths = None }
   in
   let native_unknown =
-    Runtime_acp_client.Native_tool { name = Some "mystery_tool"; kind = None; read_paths = None }
+    Runtime_acp_protocol.Native_tool { name = Some "mystery_tool"; kind = None; read_paths = None }
   in
   (* Pinned MASC MCP calls and managed schema reads NEVER falsely fence retry;
      Implicit_mcp_kind is accepted ONLY under Single_pinned_server isolation
@@ -4650,13 +4656,13 @@ let test_keeper_typed_tool_call_effect_fencing () =
        check bool "pinned implicit-kind MASC MCP call stays unfenced under Single_pinned_server"
          false
          (fence
-            ~server_isolation:(Runtime_acp_client.Single_pinned_server "masc")
+            ~server_isolation:(Runtime_acp_driver.Single_pinned_server "masc")
             ~native_posture:posture
             pinned_implicit_mcp);
        check bool "pinned implicit-kind call fences when Single_pinned_server names a different server"
          true
          (fence
-            ~server_isolation:(Runtime_acp_client.Single_pinned_server "other")
+            ~server_isolation:(Runtime_acp_driver.Single_pinned_server "other")
             ~native_posture:posture
             pinned_implicit_mcp);
        check bool "unqualified implicit-kind MCP call fences under default Shared_or_multi_server"
@@ -4698,7 +4704,7 @@ let test_host_recorded_failure_is_a_provider_error () =
   let module Rt = Keeper_acp_runtime.For_testing in
   let module Store = Keeper_official_client_session_store in
   let failed refusal =
-    Runtime_acp_client.Host_turn_failed
+    Runtime_acp_error.Host_turn_failed
       { code = "provider.api_error"
       ; message = "You've reached your weekly (7-day) usage limit."
       ; refusal
@@ -4798,10 +4804,10 @@ for line in sys.stdin.buffer:
     let clock = Eio.Stdenv.clock env in
     let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
     Eio.Switch.run @@ fun sw ->
-    let config = { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd) with
+    let config = { (Runtime_acp_protocol.default_config ~driver:Mistral_vibe ~cwd) with
                    cli_path = "python3"; args = [ script ] } in
     let mcp_server =
-      { Runtime_acp_client.name = "masc"
+      { Runtime_acp_protocol.name = "masc"
       ; url = "http://127.0.0.1:9/mcp"
       ; headers = []
       ; tool_names = [ "masc_status" ]
@@ -4809,11 +4815,11 @@ for line in sys.stdin.buffer:
     in
     match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
             ~mcp_server ~native_posture:Runtime_native_tools.Native_none () with
-    | Error err -> fail (Runtime_acp_client.error_to_string err)
+    | Error err -> fail (Runtime_acp_error.error_to_string err)
     | Ok client ->
       let answer mode_id =
         Eio.Time.with_timeout clock 30. (fun () ->
-          Ok (Runtime_acp_client.set_mode client ~session_id:"s-1" ~mode_id))
+          Ok (Runtime_acp_session.set_mode client ~session_id:"s-1" ~mode_id))
       in
       let waiting, refused =
         Eio.Fiber.pair
@@ -4825,17 +4831,17 @@ for line in sys.stdin.buffer:
       let prompt =
         Eio.Time.with_timeout clock 30. (fun () ->
           Ok (Runtime_acp_client.prompt client ~session_id:"s-1"
-                ~blocks:[ Runtime_acp_client.Text_block "go" ]
+                ~blocks:[ Runtime_acp_protocol.Text_block "go" ]
                 ~on_event:(fun event -> events := event :: !events)
                 ()))
       in
-      Runtime_acp_client.close client;
+      Runtime_acp_connection.close client;
       let ended_by_the_refusal ?(call = "session/set_mode") label = function
-        | Ok (Error (Runtime_acp_client.Rpc_error { method_name; code = -32700; _ }))
+        | Ok (Error (Runtime_acp_error.Rpc_error { method_name; code = -32700; _ }))
           when String.equal method_name call -> ()
         | Ok (Error err) ->
           failf "%s: expected the host's parse error, got %s" label
-            (Runtime_acp_client.error_to_string err)
+            (Runtime_acp_error.error_to_string err)
         | Ok (Ok _) -> failf "%s: the host refused the line, yet the call passed" label
         | Error `Timeout ->
           failf "%s: it still waits for a refusal that names no request" label
@@ -4847,7 +4853,7 @@ for line in sys.stdin.buffer:
       match broken with
       | Ok (Ok ()) -> ()
       | Ok (Error err) ->
-        fail ("the host could not read the line: " ^ Runtime_acp_client.error_to_string err)
+        fail ("the host could not read the line: " ^ Runtime_acp_error.error_to_string err)
       | Error `Timeout -> fail "the call still waits")
 ;;
 
@@ -4892,10 +4898,10 @@ for line in sys.stdin:
     let clock = Eio.Stdenv.clock env in
     let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
     Eio.Switch.run @@ fun sw ->
-    let config = { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd) with
+    let config = { (Runtime_acp_protocol.default_config ~driver:Mistral_vibe ~cwd) with
                    cli_path = "python3"; args = [ script; page ] } in
     let mcp_server =
-      { Runtime_acp_client.name = "masc"
+      { Runtime_acp_protocol.name = "masc"
       ; url = "http://127.0.0.1:9/mcp"
       ; headers = []
       ; tool_names = [ "masc_status" ]
@@ -4903,11 +4909,11 @@ for line in sys.stdin:
     in
     match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
             ~mcp_server ~native_posture:Runtime_native_tools.Native_none () with
-    | Error err -> fail (Runtime_acp_client.error_to_string err)
+    | Error err -> fail (Runtime_acp_error.error_to_string err)
     | Ok client ->
       let before = (Log.Ring.bounds ()).total - 1 in
-      let answer = Runtime_acp_client.set_mode client ~session_id:"s-1" ~mode_id:"default" in
-      Runtime_acp_client.close client;
+      let answer = Runtime_acp_session.set_mode client ~session_id:"s-1" ~mode_id:"default" in
+      Runtime_acp_connection.close client;
       let logged =
         Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq:before ()
         |> List.exists (fun (entry : Log.Ring.entry) ->
@@ -4915,17 +4921,17 @@ for line in sys.stdin:
       in
       check bool "the server log keeps the page whole" true logged;
       (match answer with
-       | Error (Runtime_acp_client.Rpc_error { code = -32603; _ } as err) ->
+       | Error (Runtime_acp_error.Rpc_error { code = -32603; _ } as err) ->
          row_keeps_code_and_length "an RPC error" ~code:"-32603" (Rt.acp_error_to_core_error err)
-       | Error err -> fail ("expected an RPC error, got " ^ Runtime_acp_client.error_to_string err)
+       | Error err -> fail ("expected an RPC error, got " ^ Runtime_acp_error.error_to_string err)
        | Ok () -> fail "the host refused set_mode, yet it passed"));
   let overflow_data = Some (`Assoc [ "code", `String "context_length_exceeded" ]) in
   let rpc_overflow =
-    Runtime_acp_client.rpc_error ~method_name:"session/prompt" ~code:(-32000) ~message:page
+    Runtime_acp_error.rpc_error ~method_name:"session/prompt" ~code:(-32000) ~message:page
       ~data:overflow_data
   in
   let host_failed refusal =
-    Runtime_acp_client.Host_turn_failed { code = "provider.api_error"; message = page; refusal }
+    Runtime_acp_error.Host_turn_failed { code = "provider.api_error"; message = page; refusal }
   in
   let host_overflow =
     host_failed
@@ -4953,10 +4959,10 @@ for line in sys.stdin:
 let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
   let module Retry = Llm_provider.Retry in
   let rpc ?(code = -32000) ?data message =
-    Runtime_acp_client.rpc_error ~method_name:"session/prompt" ~code ~message ~data
+    Runtime_acp_error.rpc_error ~method_name:"session/prompt" ~code ~message ~data
   in
   let refusal = function
-    | Runtime_acp_client.Rpc_error { refusal; _ } -> refusal
+    | Runtime_acp_error.Rpc_error { refusal; _ } -> refusal
     | _ -> fail "expected an RPC error"
   in
   let check_core label err pred =
@@ -5038,15 +5044,15 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
    | _ -> fail "RPC status 429 remains a rate limit without scoped quota evidence");
   (* Closed jsonrpc_code_of_int partitioning: negative JSON-RPC codes never overlap HTTP 400..599 *)
   check bool "-32700 -> Jsonrpc_parse_error" true
-    (Runtime_acp_client.jsonrpc_code_of_int (-32700) = Runtime_acp_client.Jsonrpc_parse_error);
+    (Runtime_acp_error.jsonrpc_code_of_int (-32700) = Runtime_acp_error.Jsonrpc_parse_error);
   check bool "-32602 -> Jsonrpc_invalid_params" true
-    (Runtime_acp_client.jsonrpc_code_of_int (-32602) = Runtime_acp_client.Jsonrpc_invalid_params);
+    (Runtime_acp_error.jsonrpc_code_of_int (-32602) = Runtime_acp_error.Jsonrpc_invalid_params);
   check bool "-32000 -> Jsonrpc_server_error" true
-    (Runtime_acp_client.jsonrpc_code_of_int (-32000) = Runtime_acp_client.Jsonrpc_server_error (-32000));
+    (Runtime_acp_error.jsonrpc_code_of_int (-32000) = Runtime_acp_error.Jsonrpc_server_error (-32000));
   check bool "429 -> Jsonrpc_http_status 429" true
-    (Runtime_acp_client.jsonrpc_code_of_int 429 = Runtime_acp_client.Jsonrpc_http_status 429);
+    (Runtime_acp_error.jsonrpc_code_of_int 429 = Runtime_acp_error.Jsonrpc_http_status 429);
   check bool "1113 -> Jsonrpc_other_code 1113" true
-    (Runtime_acp_client.jsonrpc_code_of_int 1113 = Runtime_acp_client.Jsonrpc_other_code 1113);
+    (Runtime_acp_error.jsonrpc_code_of_int 1113 = Runtime_acp_error.Jsonrpc_other_code 1113);
   (* Secret redaction & UTF-8-safe bounded truncation of error.data in error_to_string *)
   let secret_data =
     `Assoc
@@ -5055,7 +5061,7 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
       ; "note", `String (String.concat "" (List.init 200 (fun _ -> "한")))
       ]
   in
-  let rendered = Runtime_acp_client.error_to_string (rpc ~data:secret_data "failed") in
+  let rendered = Runtime_acp_error.error_to_string (rpc ~data:secret_data "failed") in
   let has_sub ~needle s =
     let n_len = String.length needle in
     let s_len = String.length s in
@@ -5075,13 +5081,13 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
   check bool "error_to_string bounds long multi-byte data summary" true
     (String.length rendered <= 600);
   let stringified_secret_rendered =
-    Runtime_acp_client.error_to_string
+    Runtime_acp_error.error_to_string
       (rpc ~data:(`String {|{"api_key":"opaque-stringified-secret-111","code":429}|}) "failed")
   in
   check bool "stringified JSON error.data redacts api_key" false
     (has_sub ~needle:"opaque-stringified-secret-111" stringified_secret_rendered);
   let malformed_json_secret_rendered =
-    Runtime_acp_client.error_to_string
+    Runtime_acp_error.error_to_string
       (rpc ~data:(`String {|{"api_key":"sk-ant-truncated-secret-222"|}) "failed")
   in
   check bool "malformed JSON error.data does not leak raw secret" false
@@ -5138,7 +5144,7 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
     (Keeper_acp_runtime.For_testing.should_evict_persistent_child_on_error auth_err);
   check bool "timeout evicts persistent ACP child" true
     (Keeper_acp_runtime.For_testing.should_evict_persistent_child_on_error
-       (Runtime_acp_client.Timeout
+       (Runtime_acp_error.Timeout
           (Runtime_timeout_payload.of_acp ~stage:"session/prompt" ~timeout_s:120.0)));
   (* Fusion official client standing classification for ACP & Antigravity *)
   let check_standing label obs pred =
@@ -5235,19 +5241,19 @@ max-context = 100000
   check bool "agy uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "agy_scope.m")
-       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Antigravity ~strip_env:[]));
+       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_driver.Antigravity ~strip_env:[]));
   check bool "kimi uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "kimi_scope.m")
-       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Kimi_code ~strip_env:[]));
+       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_driver.Kimi_code ~strip_env:[]));
   check bool "vibe uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "vibe_scope.m")
-       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Mistral_vibe ~strip_env:[]));
+       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_driver.Mistral_vibe ~strip_env:[]));
   (* The scope names the folder Kimi's host reads its sign-in from. *)
   let folder = "/fixture/kimi-folder" in
   let kimi_folder ~strip_env =
-    Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Kimi_code ~strip_env
+    Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_driver.Kimi_code ~strip_env
     |> Runtime_quota_window.official_client_home
   in
   Masc_test_deps.with_process_env "HOME" (Some "/fixture/home") (fun () ->
@@ -5266,11 +5272,11 @@ let test_acp_v1_image_negotiation_and_validation () =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
   in
   let image_blocks =
-    [ Runtime_acp_client.Text_block "inspect"
-    ; Runtime_acp_client.Image_block { mime_type = "image/png"; base64_data = valid_png_b64 }
+    [ Runtime_acp_protocol.Text_block "inspect"
+    ; Runtime_acp_protocol.Image_block { mime_type = "image/png"; base64_data = valid_png_b64 }
     ]
   in
-  let no_image_caps : Runtime_acp_client.agent_capabilities =
+  let no_image_caps : Runtime_acp_protocol.agent_capabilities =
     { load_session = false
     ; resume_session = false
     ; close_session = false
@@ -5288,18 +5294,18 @@ let test_acp_v1_image_negotiation_and_validation () =
      Runtime_acp_client.validate_prompt_blocks
        ~driver:Mistral_vibe ~capabilities:no_image_caps image_blocks
    with
-   | Error (Runtime_acp_client.Invalid_config detail) ->
+   | Error (Runtime_acp_error.Invalid_config detail) ->
      check string "detail names exact image_input_unsupported reason"
        (Runtime_acp_client.image_input_unsupported_detail Mistral_vibe)
        detail
    | Ok () -> fail "image_prompt=false must reject Image_block"
-   | Error err -> failf "unexpected error: %s" (Runtime_acp_client.error_to_string err));
+   | Error err -> failf "unexpected error: %s" (Runtime_acp_error.error_to_string err));
   (* Text-only blocks still pass when image_prompt = false *)
   check bool "text-only passes when image_prompt=false" true
     (Result.is_ok
        (Runtime_acp_client.validate_prompt_blocks
           ~driver:Mistral_vibe ~capabilities:no_image_caps
-          [ Runtime_acp_client.Text_block "hello" ]));
+          [ Runtime_acp_protocol.Text_block "hello" ]));
   (* Valid PNG passes when image_prompt = true *)
   check bool "valid PNG passes when image_prompt=true" true
     (Result.is_ok
@@ -5310,12 +5316,12 @@ let test_acp_v1_image_negotiation_and_validation () =
     (Result.is_error
        (Runtime_acp_client.validate_prompt_blocks
           ~driver:Kimi_code ~capabilities:with_image_caps
-          [ Runtime_acp_client.Image_block { mime_type = "image/svg+xml"; base64_data = valid_png_b64 } ]));
+          [ Runtime_acp_protocol.Image_block { mime_type = "image/svg+xml"; base64_data = valid_png_b64 } ]));
   check bool "invalid base64 rejected before RPC" true
     (Result.is_error
        (Runtime_acp_client.validate_prompt_blocks
           ~driver:Kimi_code ~capabilities:with_image_caps
-          [ Runtime_acp_client.Image_block { mime_type = "image/png"; base64_data = "!!!not-base64!!!" } ]))
+          [ Runtime_acp_protocol.Image_block { mime_type = "image/png"; base64_data = "!!!not-base64!!!" } ]))
 ;;
 
 (* #41906: agy keeps the first 192,000 bytes of the step it builds around one
@@ -5325,8 +5331,8 @@ let test_acp_v1_image_negotiation_and_validation () =
    admission: the lane moves to the next candidate, nothing was dispatched,
    no account rests, and the claim is released before dispatch. *)
 let test_a_message_agy_would_cut_is_refused_before_prompt () =
-  let max_bytes = Runtime_acp_client.antigravity_message_max_bytes in
-  let caps : Runtime_acp_client.agent_capabilities =
+  let max_bytes = Runtime_acp_driver.antigravity_message_max_bytes in
+  let caps : Runtime_acp_protocol.agent_capabilities =
     { load_session = false
     ; resume_session = false
     ; close_session = false
@@ -5341,38 +5347,38 @@ let test_a_message_agy_would_cut_is_refused_before_prompt () =
   let validate driver blocks =
     Runtime_acp_client.validate_prompt_blocks ~driver ~capabilities:caps blocks
   in
-  let text n = Runtime_acp_client.Text_block (String.make n 'x') in
-  (match (Runtime_acp_client.profile_of_driver Runtime_acp_client.Antigravity).message_limit with
-   | Runtime_acp_client.Keeps_messages_through { max_bytes = limit } ->
+  let text n = Runtime_acp_protocol.Text_block (String.make n 'x') in
+  (match (Runtime_acp_profile.profile_of_driver Runtime_acp_driver.Antigravity).message_limit with
+   | Runtime_acp_driver.Keeps_messages_through { max_bytes = limit } ->
      check int "Antigravity keeps the measured limit" max_bytes limit
-   | Runtime_acp_client.Message_limit_not_measured ->
+   | Runtime_acp_driver.Message_limit_not_measured ->
      fail "Antigravity must declare its measured message limit");
   List.iter
     (fun driver ->
        check bool
-         (Runtime_acp_client.driver_to_string driver ^ " declares no measured limit")
+         (Runtime_acp_driver.driver_to_string driver ^ " declares no measured limit")
          true
-         ((Runtime_acp_client.profile_of_driver driver).message_limit
-          = Runtime_acp_client.Message_limit_not_measured))
-    [ Runtime_acp_client.Kimi_code; Runtime_acp_client.Mistral_vibe; Runtime_acp_client.Muse_code ];
+         ((Runtime_acp_profile.profile_of_driver driver).message_limit
+          = Runtime_acp_driver.Message_limit_not_measured))
+    [ Runtime_acp_driver.Kimi_code; Runtime_acp_driver.Mistral_vibe; Runtime_acp_driver.Muse_code ];
   check bool "a message at the limit is sent" true
-    (Result.is_ok (validate Runtime_acp_client.Antigravity [ text max_bytes ]));
-  (match validate Runtime_acp_client.Antigravity [ text (max_bytes + 1) ] with
-   | Error (Runtime_acp_client.Message_over_client_limit { message_bytes; max_bytes = limit }) ->
+    (Result.is_ok (validate Runtime_acp_driver.Antigravity [ text max_bytes ]));
+  (match validate Runtime_acp_driver.Antigravity [ text (max_bytes + 1) ] with
+   | Error (Runtime_acp_error.Message_over_client_limit { message_bytes; max_bytes = limit }) ->
      check int "the message's bytes" (max_bytes + 1) message_bytes;
      check int "the limit" max_bytes limit
-   | Error err -> failf "expected Message_over_client_limit, got %s" (Runtime_acp_client.error_to_string err)
+   | Error err -> failf "expected Message_over_client_limit, got %s" (Runtime_acp_error.error_to_string err)
    | Ok () -> fail "a message agy would cut passed");
   check bool "text blocks of one prompt count together" true
-    (match validate Runtime_acp_client.Antigravity [ text max_bytes; text 1 ] with
-     | Error (Runtime_acp_client.Message_over_client_limit _) -> true
+    (match validate Runtime_acp_driver.Antigravity [ text max_bytes; text 1 ] with
+     | Error (Runtime_acp_error.Message_over_client_limit _) -> true
      | Error _ | Ok () -> false);
   check bool "a driver with no measured cut sends the same message" true
-    (Result.is_ok (validate Runtime_acp_client.Kimi_code [ text (max_bytes + 1) ]));
-  let over : Runtime_acp_client.message_over_limit =
+    (Result.is_ok (validate Runtime_acp_driver.Kimi_code [ text (max_bytes + 1) ]));
+  let over : Runtime_acp_driver.message_over_limit =
     { message_bytes = max_bytes + 1; max_bytes }
   in
-  let err = Runtime_acp_client.Message_over_client_limit over in
+  let err = Runtime_acp_error.Message_over_client_limit over in
   let core = Keeper_acp_runtime.For_testing.acp_error_to_core_error err in
   (match core with
    | Agent_core.Error.Api
@@ -5494,7 +5500,7 @@ let test_a_fresh_start_fit_ends_and_keeps_compose_failures () =
   | Error (Start_fit.Over _) | Ok () -> fail "a compose failure under a budget must stay one"
 
 let test_a_fresh_start_fits_when_framing_overshoot_exceeds_history () =
-  let max_bytes = Runtime_acp_client.antigravity_message_max_bytes in
+  let max_bytes = Runtime_acp_driver.antigravity_message_max_bytes in
   let atoms = List.init 25 (fun _ -> 4_000) in
   (* Framing overshoot makes message_bytes - max_bytes > history_bytes, so a
      single linear step jumps to 0 and would hit Budget_refused against the
@@ -5551,7 +5557,7 @@ let test_antigravity_native_none_uses_managed_posture_guidance () =
   let key = Prompt_names.keeper_antigravity_native_none in
   let default_notes =
     Keeper_acp_runtime.For_testing.native_posture_note
-      ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_none
+      ~driver:Runtime_acp_driver.Antigravity Runtime_native_tools.Native_none
     |> require
   in
   check bool "default managed prompt resolves non-empty" true
@@ -5567,44 +5573,44 @@ let test_antigravity_native_none_uses_managed_posture_guidance () =
     (fun () ->
       check (list string) "Antigravity Native_none carries managed override" [ note ]
         (Keeper_acp_runtime.For_testing.native_posture_note
-           ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_none
+           ~driver:Runtime_acp_driver.Antigravity Runtime_native_tools.Native_none
          |> require);
       check (list string) "Antigravity Native_read carries none" []
         (Keeper_acp_runtime.For_testing.native_posture_note
-           ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_read
+           ~driver:Runtime_acp_driver.Antigravity Runtime_native_tools.Native_read
          |> require);
       check (list string) "Antigravity Native_full carries none" []
         (Keeper_acp_runtime.For_testing.native_posture_note
-           ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_full
+           ~driver:Runtime_acp_driver.Antigravity Runtime_native_tools.Native_full
          |> require);
       check (list string) "non-Antigravity Native_none carries none" []
         (Keeper_acp_runtime.For_testing.native_posture_note
-           ~driver:Runtime_acp_client.Kimi_code Runtime_native_tools.Native_none
+           ~driver:Runtime_acp_driver.Kimi_code Runtime_native_tools.Native_none
          |> require))
 
 let test_antigravity_acp_mcp_permission_and_call_mcp_tool () =
   let mcp_only =
-    Runtime_acp_client.Allow_masc_mcp_only
+    Runtime_acp_permission.Allow_masc_mcp_only
       { mcp_server_name = "masc"
       ; allowed_tool_names = [ "keeper_memory_search"; "masc_probe_ping" ]
       }
   in
-  let allow = Runtime_acp_client.For_testing.should_allow_permission ~driver:Antigravity in
+  let allow = Runtime_acp_permission.should_allow_permission ~driver:Antigravity in
   let classify =
-    Runtime_acp_client.For_testing.classify_tool_call_json
+    Runtime_acp_tool_call.classify_tool_call_json
       ~driver:Antigravity
       ~mcp_server_name:"masc"
   in
-  let allowed_json json = Runtime_acp_client.should_allow_tool_call ~policy:mcp_only (classify json) in
+  let allowed_json json = Runtime_acp_permission.should_allow_tool_call ~policy:mcp_only (classify json) in
   (* Live agy acp format: mcp(masc/<tool_name>) across None/mcp/other/execute kinds *)
   List.iter
     (fun kind ->
        check bool "allows agy mcp(masc/keeper_memory_search)" true
          (allow ~policy:mcp_only ~title:"mcp(masc/keeper_memory_search)" ~kind))
     [ None
-    ; Some Runtime_acp_client.Tool_vendor_mcp
-    ; Some Runtime_acp_client.Tool_other
-    ; Some Runtime_acp_client.Tool_execute
+    ; Some Runtime_acp_protocol.Tool_vendor_mcp
+    ; Some Runtime_acp_protocol.Tool_other
+    ; Some Runtime_acp_protocol.Tool_execute
     ];
   check bool "allows mcp(masc:keeper_memory_search)" true
     (allow ~policy:mcp_only ~title:"mcp(masc:keeper_memory_search)" ~kind:(Some Tool_other));
@@ -5623,12 +5629,12 @@ let test_antigravity_acp_mcp_permission_and_call_mcp_tool () =
     (allow ~policy:mcp_only ~title:"mcp_masc_keeper_memory_search" ~kind:(Some Tool_execute));
   (* Cross-driver check: call_mcp_tool wrapper is rejected under Kimi_code and Mistral_vibe *)
   let vibe_classify =
-    Runtime_acp_client.For_testing.classify_tool_call_json
+    Runtime_acp_tool_call.classify_tool_call_json
       ~driver:Mistral_vibe
       ~mcp_server_name:"masc"
   in
   let kimi_classify =
-    Runtime_acp_client.For_testing.classify_tool_call_json
+    Runtime_acp_tool_call.classify_tool_call_json
       ~driver:Kimi_code
       ~mcp_server_name:"masc"
   in
@@ -5639,9 +5645,9 @@ let test_antigravity_acp_mcp_permission_and_call_mcp_tool () =
       ]
   in
   check bool "call_mcp_tool wrapper rejected under Mistral_vibe" false
-    (Runtime_acp_client.should_allow_tool_call ~policy:mcp_only (vibe_classify call_wrapper));
+    (Runtime_acp_permission.should_allow_tool_call ~policy:mcp_only (vibe_classify call_wrapper));
   check bool "call_mcp_tool wrapper rejected under Kimi_code" false
-    (Runtime_acp_client.should_allow_tool_call ~policy:mcp_only (kimi_classify call_wrapper));
+    (Runtime_acp_permission.should_allow_tool_call ~policy:mcp_only (kimi_classify call_wrapper));
   (* call_mcp_tool wrapper via _meta.tool_name with rawInput extracts exact server/tool identity *)
   let wrapped_allowed =
     `Assoc
@@ -5650,8 +5656,8 @@ let test_antigravity_acp_mcp_permission_and_call_mcp_tool () =
       ]
   in
   (match classify wrapped_allowed with
-   | Runtime_acp_client.Mcp_tool
-       { server = Runtime_acp_client.Explicit_server "masc"
+   | Runtime_acp_protocol.Mcp_tool
+       { server = Runtime_acp_protocol.Explicit_server "masc"
        ; tool_name = "keeper_memory_search"
        } -> ()
    | _ -> fail "expected _meta.tool_name=call_mcp_tool to classify as Explicit_server masc");
@@ -5679,8 +5685,8 @@ let test_antigravity_acp_mcp_permission_and_call_mcp_tool () =
       ]
   in
   (match classify blank_meta with
-   | Runtime_acp_client.Mcp_tool
-       { server = Runtime_acp_client.Explicit_server "masc"
+   | Runtime_acp_protocol.Mcp_tool
+       { server = Runtime_acp_protocol.Explicit_server "masc"
        ; tool_name = "keeper_memory_search"
        } -> ()
    | _ -> fail "expected whitespace-only _meta.tool_name to fall through to mcp(masc/...) title");
@@ -5688,12 +5694,12 @@ let test_antigravity_acp_mcp_permission_and_call_mcp_tool () =
     (allowed_json blank_meta);
   (* choose_permission_option ~allow:true selects Allow_once and never escalates to Allow_always *)
   check (option string) "prefers allow_once over allow_always" (Some "opt_once")
-    (Runtime_acp_client.For_testing.choose_permission_option ~allow:true
+    (Runtime_acp_permission.choose_permission_option ~allow:true
        [ `Assoc [ "optionId", `String "opt_always"; "kind", `String "allow_always" ]
        ; `Assoc [ "optionId", `String "opt_once"; "kind", `String "allow_once" ]
        ]);
   check (option string) "refuses allow_always escalation when allow_once absent" None
-    (Runtime_acp_client.For_testing.choose_permission_option ~allow:true
+    (Runtime_acp_permission.choose_permission_option ~allow:true
        [ `Assoc [ "optionId", `String "opt_always"; "kind", `String "allow_always" ]
        ; `Assoc [ "optionId", `String "opt_reject"; "kind", `String "reject_once" ]
        ])
@@ -5911,7 +5917,7 @@ for line in sys.stdin:
         Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
       in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Mistral_vibe ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script ]
         }
@@ -5920,16 +5926,16 @@ for line in sys.stdin:
         let client =
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg () with
           | Ok c -> c
-          | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
         in
-        Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+        Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
           let sess =
-            match Runtime_acp_client.new_session client ~cwd:tmp () with
+            match Runtime_acp_session.new_session client ~cwd:tmp () with
             | Ok s -> s
-            | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
           in
           let policy =
-            Runtime_acp_client.Allow_read_and_masc_mcp
+            Runtime_acp_permission.Allow_read_and_masc_mcp
               { mcp_server_name = "masc"
               ; allowed_tool_names = [ "keeper_memory_write" ]
               ; read_roots = []
@@ -5939,13 +5945,13 @@ for line in sys.stdin:
             Runtime_acp_client.prompt
               client
               ~session_id:sess.session_id
-              ~blocks:[ Runtime_acp_client.Text_block "save note" ]
+              ~blocks:[ Runtime_acp_protocol.Text_block "save note" ]
               ~permission_policy:policy
               ()
           in
           (match res with
            | Ok r -> check string "prompt reply" "done" r.text
-           | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err));
+           | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err));
           let outcomes = Yojson.Safe.from_file perm_log_file in
           let option_of id =
             Yojson.Safe.Util.(outcomes |> member id |> member "optionId" |> to_string)
@@ -5974,24 +5980,24 @@ for line in sys.stdin:
 
 (* Grok Build 1.0.92 (2026-11-30): profile facts measured over ACP. *)
 let test_grok_build_profile () =
-  let grok = Runtime_acp_client.profile_of_driver Runtime_acp_client.Grok_build in
+  let grok = Runtime_acp_profile.profile_of_driver Runtime_acp_driver.Grok_build in
   check string "grok command" "grok" grok.default_command;
   check (list string) "grok args keep the binary from updating itself"
     [ "--no-auto-update"; "agent"; "stdio" ] grok.default_args;
   check (list string) "grok strips the API key it falls back to" [ "XAI_API_KEY" ]
     grok.default_strip_env;
   check bool "grok MCP grammar locked to its use_tool wrapper" true
-    (grok.mcp_identifier_syntaxes = [ Runtime_acp_client.Grok_use_tool_wrapper ]);
+    (grok.mcp_identifier_syntaxes = [ Runtime_acp_driver.Grok_use_tool_wrapper ]);
   check bool "grok counts come from the prompt result's _meta.usage" true
-    (grok.usage_channel = Runtime_acp_client.Usage_in_grok_prompt_meta);
+    (grok.usage_channel = Runtime_acp_driver.Usage_in_grok_prompt_meta);
   check (list string) "grok stays in its ask mode at every posture"
     [ "default"; "default"; "default" ]
     [ grok.mode_for_native_none; grok.mode_for_native_read; grok.mode_for_native_full ];
   check bool "grok effort option" true
     (grok.effort_channel
-     = Runtime_acp_client.Effort_in_session { config_id = "reasoning_effort" });
+     = Runtime_acp_driver.Effort_in_session { config_id = "reasoning_effort" });
   let env =
-    Runtime_acp_client.For_testing.build_environment
+    Runtime_acp_host_command.build_environment
       ~base_env:
         [| "XAI_API_KEY=secret"
          ; "PATH=/usr/bin"
@@ -5999,7 +6005,7 @@ let test_grok_build_profile () =
          ; "GROK_SANDBOX_AUTO_ALLOW_BASH=1"
          ; "GROK_CODE_XAI_API_KEY=secret"
         |]
-      ~driver:Runtime_acp_client.Grok_build
+      ~driver:Runtime_acp_driver.Grok_build
       ~extra_strip_env:[]
   in
   check (list string) "no API key and no server GROK_* variable reach the host; MASC's own are set"
@@ -6015,25 +6021,25 @@ let test_grok_refuses_a_credential_file () =
         let clock = Eio.Stdenv.clock env in
         let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
         let config =
-          { (Runtime_acp_client.default_config ~driver:Grok_build ~cwd) with
+          { (Runtime_acp_protocol.default_config ~driver:Grok_build ~cwd) with
             cli_path = Filename.concat cwd "missing-executable"
           ; oauth_source = Some (Filename.concat cwd "missing-credential")
           }
         in
         let error =
           testable
-            (fun fmt e -> Format.pp_print_string fmt (Runtime_acp_client.error_to_string e))
+            (fun fmt e -> Format.pp_print_string fmt (Runtime_acp_error.error_to_string e))
             ( = )
         in
         check
           (result unit error)
           "a credential file binding is refused, not ignored"
           (Error
-             (Runtime_acp_client.Invalid_config
+             (Runtime_acp_error.Invalid_config
                 "ACP driver grok_build signs in through the operator's grok login; unset the credential file binding"))
           (Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
              ~native_posture:Runtime_native_tools.Native_read ()
-           |> Result.map Runtime_acp_client.close))))
+           |> Result.map Runtime_acp_connection.close))))
 ;;
 
 let keeper_turn posture = Runtime_grok_home.Keeper_turn (Some posture)
@@ -6131,7 +6137,7 @@ let test_grok_profile_tools_by_posture () =
 ;;
 
 let test_grok_agent_args () =
-  let args = Runtime_acp_client.For_testing.grok_agent_args ~profile_path:"/h/masc-agent.md" in
+  let args = Runtime_acp_host_command.grok_agent_args ~profile_path:"/h/masc-agent.md" in
   check
     (result (list string) string)
     "the profile follows the agent subcommand"
@@ -6154,8 +6160,8 @@ let test_grok_agent_args () =
    too (grok 1.0.92, 2026-11-30). A policy that admits MASC's MCP tools admits
    them; another kind, a conflict or another driver leaves them native. *)
 let test_grok_host_session_tools () =
-  let classify ?(driver = Runtime_acp_client.Grok_build) json =
-    Runtime_acp_client.For_testing.classify_tool_call_json ~driver (Yojson.Safe.from_string json)
+  let classify ?(driver = Runtime_acp_driver.Grok_build) json =
+    Runtime_acp_tool_call.classify_tool_call_json ~driver (Yojson.Safe.from_string json)
   in
   let frame ~name ~kind =
     Printf.sprintf
@@ -6163,33 +6169,33 @@ let test_grok_host_session_tools () =
       name kind name
   in
   let is_session_tool tool = function
-    | Runtime_acp_client.Host_session_tool { tool = t; name = _ } -> t = tool
-    | Runtime_acp_client.Mcp_tool _
-    | Runtime_acp_client.Managed_mcp_schema_read _
-    | Runtime_acp_client.Native_tool _ -> false
+    | Runtime_acp_protocol.Host_session_tool { tool = t; name = _ } -> t = tool
+    | Runtime_acp_protocol.Mcp_tool _
+    | Runtime_acp_protocol.Managed_mcp_schema_read _
+    | Runtime_acp_protocol.Native_tool _ -> false
   in
   let plan = classify (frame ~name:"todo_write" ~kind:"think") in
   let search = classify (frame ~name:"search_tool" ~kind:"other") in
-  check bool "todo_write is the plan list" true (is_session_tool Runtime_acp_client.Plan_list plan);
+  check bool "todo_write is the plan list" true (is_session_tool Runtime_acp_protocol.Plan_list plan);
   check bool "search_tool is the MCP tool search" true
-    (is_session_tool Runtime_acp_client.Mcp_tool_search search);
+    (is_session_tool Runtime_acp_protocol.Mcp_tool_search search);
   check bool "todo_write that runs a command stays native" false
-    (is_session_tool Runtime_acp_client.Plan_list (classify (frame ~name:"todo_write" ~kind:"execute")));
+    (is_session_tool Runtime_acp_protocol.Plan_list (classify (frame ~name:"todo_write" ~kind:"execute")));
   check bool "another driver's todo_write stays native" false
-    (is_session_tool Runtime_acp_client.Plan_list
-       (classify ~driver:Runtime_acp_client.Muse_code (frame ~name:"todo_write" ~kind:"think")));
-  let allowed policy identity = Runtime_acp_client.should_allow_tool_call ~policy identity in
+    (is_session_tool Runtime_acp_protocol.Plan_list
+       (classify ~driver:Runtime_acp_driver.Muse_code (frame ~name:"todo_write" ~kind:"think")));
+  let allowed policy identity = Runtime_acp_permission.should_allow_tool_call ~policy identity in
   let masc_only =
-    Runtime_acp_client.Allow_masc_mcp_only { mcp_server_name = "masc_x"; allowed_tool_names = [] }
+    Runtime_acp_permission.Allow_masc_mcp_only { mcp_server_name = "masc_x"; allowed_tool_names = [] }
   in
   let read_and_masc =
-    Runtime_acp_client.Allow_read_and_masc_mcp { mcp_server_name = "masc_x"; allowed_tool_names = []; read_roots = [] }
+    Runtime_acp_permission.Allow_read_and_masc_mcp { mcp_server_name = "masc_x"; allowed_tool_names = []; read_roots = [] }
   in
   List.iter
     (fun (label, identity) ->
        check bool (label ^ " under none") true (allowed masc_only identity);
        check bool (label ^ " under read") true (allowed read_and_masc identity);
-       check bool (label ^ " under deny all") false (allowed Runtime_acp_client.Deny_all identity))
+       check bool (label ^ " under deny all") false (allowed Runtime_acp_permission.Deny_all identity))
     [ "todo_write", plan; "search_tool", search ]
 ;;
 
@@ -6197,9 +6203,9 @@ let test_grok_host_session_tools () =
    (vibe 3.1.0, 2026-12-23). The title and the kind decide nothing: its
    sub-agents are of kind think as well. *)
 let test_vibe_host_session_tools () =
-  let session_work ?(driver = Runtime_acp_client.Mistral_vibe) ~kind meta =
+  let session_work ?(driver = Runtime_acp_driver.Mistral_vibe) ~kind meta =
     match
-      Runtime_acp_client.For_testing.classify_tool_call_json
+      Runtime_acp_tool_call.classify_tool_call_json
         ~driver
         (`Assoc
             [ "toolCallId", `String "t"
@@ -6208,10 +6214,10 @@ let test_vibe_host_session_tools () =
             ; "_meta", `Assoc (List.map (fun (key, value) -> key, `String value) meta)
             ])
     with
-    | Runtime_acp_client.Host_session_tool { tool; name } -> Some (tool, name)
-    | Runtime_acp_client.Mcp_tool _
-    | Runtime_acp_client.Managed_mcp_schema_read _
-    | Runtime_acp_client.Native_tool _ -> None
+    | Runtime_acp_protocol.Host_session_tool { tool; name } -> Some (tool, name)
+    | Runtime_acp_protocol.Mcp_tool _
+    | Runtime_acp_protocol.Managed_mcp_schema_read _
+    | Runtime_acp_protocol.Native_tool _ -> None
   in
   let named name = [ "tool_name", name; "effect_kind", "tool" ] in
   let compaction = [ "checkpoint_kind", "compaction" ] in
@@ -6398,7 +6404,7 @@ let test_muse_host_starts_in_the_home_it_is_given () =
   let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
   Eio.Switch.run @@ fun sw ->
   let config =
-    { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+    { (Runtime_acp_protocol.default_config ~driver:Muse_code ~cwd) with
       cli_path = script
     ; args = [ argv_file ]
     }
@@ -6407,8 +6413,8 @@ let test_muse_host_starts_in_the_home_it_is_given () =
      Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
        ~kept_home:muse_home ()
    with
-   | Error err -> fail (Runtime_acp_client.error_to_string err)
-   | Ok client -> Runtime_acp_client.close client);
+   | Error err -> fail (Runtime_acp_error.error_to_string err)
+   | Ok client -> Runtime_acp_connection.close client);
   check (option string) "the host's HOME is the one it was given" (Some muse_home)
     (Yojson.Safe.from_file (argv_file ^ ".env")
      |> Yojson.Safe.Util.member "HOME"
@@ -6430,7 +6436,7 @@ let muse_host_given_no_home ?native_posture ~config_home () =
   let clock = Eio.Stdenv.clock env in
   let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
   let config =
-    { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+    { (Runtime_acp_protocol.default_config ~driver:Muse_code ~cwd) with
       cli_path = script
     ; args = [ argv_file ]
     }
@@ -6440,8 +6446,8 @@ let muse_host_given_no_home ?native_posture ~config_home () =
       Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
         ?native_posture ()
     with
-    | Error err -> fail (Runtime_acp_client.error_to_string err)
-    | Ok client -> Runtime_acp_client.close client);
+    | Error err -> fail (Runtime_acp_error.error_to_string err)
+    | Ok client -> Runtime_acp_connection.close client);
   let seen = Yojson.Safe.from_file (argv_file ^ ".env") in
   ( Yojson.Safe.Util.(member "HOME" seen |> to_string)
   , Yojson.Safe.Util.(member "unpacked" seen |> to_list |> List.map to_string_option) )
@@ -6490,14 +6496,14 @@ for line in sys.stdin:
   let clock = Eio.Stdenv.clock env in
   let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
   let config =
-    { (Runtime_acp_client.default_config ~driver ~cwd) with cli_path = script }
+    { (Runtime_acp_protocol.default_config ~driver ~cwd) with cli_path = script }
   in
   Eio.Switch.run (fun sw ->
     match
       Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config ~keeps_session ()
     with
-    | Error err -> fail (Runtime_acp_client.error_to_string err)
-    | Ok client -> Runtime_acp_client.close client);
+    | Error err -> fail (Runtime_acp_error.error_to_string err)
+    | Ok client -> Runtime_acp_connection.close client);
   let open Yojson.Safe.Util in
   let seen = Yojson.Safe.from_file seen in
   ( to_string (member "home" seen)
@@ -6536,7 +6542,7 @@ let test_a_session_that_is_not_kept_ends_with_the_host () =
        let shared, _, _ = given ~keeps_session:true in
        check string (variable ^ " is the operator's for a Keeper's host") operator shared;
        let home, entries, sessions = given ~keeps_session:false in
-       if driver = Runtime_acp_client.Mistral_vibe
+       if driver = Runtime_acp_driver.Mistral_vibe
        then
          check (list (pair string string)) "Vibe saves the session in the host's own folder"
            [ "VIBE_SESSION_LOGGING__ENABLED", "true"
@@ -6559,12 +6565,12 @@ let test_a_session_that_is_not_kept_ends_with_the_host () =
          (fun folder ->
             check bool (folder ^ " keeps what it holds") true (Sys.file_exists (kept_in folder)))
          folders)
-    [ ( Runtime_acp_client.Kimi_code
+    [ ( Runtime_acp_driver.Kimi_code
       , "KIMI_CODE_HOME"
       , [ "config.toml"; "credentials"; "oauth"; "device_id" ]
       , [ "credentials"; "oauth" ]
       , "sessions" )
-    ; ( Runtime_acp_client.Mistral_vibe
+    ; ( Runtime_acp_driver.Mistral_vibe
       , "VIBE_HOME"
       , [ "config.toml"; ".env"; "prompts" ]
       , [ "prompts" ]
@@ -6595,7 +6601,7 @@ let test_a_start_on_a_cancelled_switch_waits_for_no_host () =
   @@ fun () ->
   with_variable "XDG_CONFIG_HOME" config_home @@ fun () ->
   let config =
-    { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+    { (Runtime_acp_protocol.default_config ~driver:Muse_code ~cwd) with
       cli_path = muse_stand_in_host ~dir:cwd
     ; args = [ Filename.concat cwd "argv" ]
     }
@@ -6632,7 +6638,7 @@ let test_muse_host_starts_where_nothing_can_be_shared () =
 
 let test_grok_home_environment () =
   let home_env ~env =
-    Runtime_acp_client.For_testing.grok_home_environment ~env ~isolated_home:"/tmp/iso"
+    Runtime_acp_host_command.grok_home_environment ~env ~isolated_home:"/tmp/iso"
   in
   let own ~auth = Ok [ "HOME", "/tmp/iso"; "GROK_HOME", "/tmp/iso/.grok"; "GROK_AUTH_PATH", auth ] in
   check
@@ -6662,8 +6668,8 @@ let test_grok_home_environment () =
    host sent: a read kind would otherwise pass it at the read posture. *)
 let test_grok_unread_use_tool_stays_unknown () =
   let classify json =
-    Runtime_acp_client.For_testing.classify_tool_call_json
-      ~driver:Runtime_acp_client.Grok_build
+    Runtime_acp_tool_call.classify_tool_call_json
+      ~driver:Runtime_acp_driver.Grok_build
       (Yojson.Safe.from_string json)
   in
   let frame ~kind ~tool_name =
@@ -6674,29 +6680,29 @@ let test_grok_unread_use_tool_stays_unknown () =
       kind tool_name
   in
   let is_unread = function
-    | Runtime_acp_client.Native_tool { name = Some "use_tool"; kind = Some (Tool_unknown _); _ } -> true
-    | Runtime_acp_client.Native_tool _
-    | Runtime_acp_client.Mcp_tool _
-    | Runtime_acp_client.Managed_mcp_schema_read _
-    | Runtime_acp_client.Host_session_tool _ -> false
+    | Runtime_acp_protocol.Native_tool { name = Some "use_tool"; kind = Some (Tool_unknown _); _ } -> true
+    | Runtime_acp_protocol.Native_tool _
+    | Runtime_acp_protocol.Mcp_tool _
+    | Runtime_acp_protocol.Managed_mcp_schema_read _
+    | Runtime_acp_protocol.Host_session_tool _ -> false
   in
   let read_kind = classify (frame ~kind:"read" ~tool_name:"other__write_file") in
   let bare = classify (frame ~kind:"other" ~tool_name:"probe_echo") in
   check bool "a read kind leaves it unread" true (is_unread read_kind);
   check bool "a name without a server leaves it unread" true (is_unread bare);
   let read_and_masc =
-    Runtime_acp_client.Allow_read_and_masc_mcp
+    Runtime_acp_permission.Allow_read_and_masc_mcp
       { mcp_server_name = "masc_x"; allowed_tool_names = [ "keeper_memory_write" ]; read_roots = [] }
   in
   check bool "the read posture refuses it" false
-    (Runtime_acp_client.should_allow_tool_call ~policy:read_and_masc read_kind);
+    (Runtime_acp_permission.should_allow_tool_call ~policy:read_and_masc read_kind);
   check bool "a qualified name with kind other is MASC's MCP call" true
     (match classify (frame ~kind:"other" ~tool_name:"masc_x__keeper_memory_write") with
-     | Runtime_acp_client.Mcp_tool { server = Explicit_server "masc_x"; tool_name = "keeper_memory_write" } -> true
-     | Runtime_acp_client.Mcp_tool _
-     | Runtime_acp_client.Native_tool _
-     | Runtime_acp_client.Managed_mcp_schema_read _
-     | Runtime_acp_client.Host_session_tool _ -> false)
+     | Runtime_acp_protocol.Mcp_tool { server = Explicit_server "masc_x"; tool_name = "keeper_memory_write" } -> true
+     | Runtime_acp_protocol.Mcp_tool _
+     | Runtime_acp_protocol.Native_tool _
+     | Runtime_acp_protocol.Managed_mcp_schema_read _
+     | Runtime_acp_protocol.Host_session_tool _ -> false)
 ;;
 
 let test_grok_prompt_usage_reads_the_turn_sum () =
@@ -6706,7 +6712,7 @@ let test_grok_prompt_usage_reads_the_turn_sum () =
          "usage": {"inputTokens": 95918, "outputTokens": 800, "totalTokens": 96718,
                    "cachedReadTokens": 89472, "cacheCreationTokens": 7,
                    "reasoningTokens": 663, "modelCalls": 3}}}|}
-    |> Runtime_acp_client.For_testing.parse_grok_prompt_usage
+    |> parse_grok_prompt_usage
   in
   check int "input is the turn's sum, not the last call" 95918 usage.input_tokens;
   check int "output" 800 usage.output_tokens;
@@ -6715,7 +6721,7 @@ let test_grok_prompt_usage_reads_the_turn_sum () =
   check int "reasoning" 663 usage.thought_tokens;
   check int "total" 96718 usage.total_tokens;
   let none =
-    Runtime_acp_client.For_testing.parse_grok_prompt_usage
+    parse_grok_prompt_usage
       (Yojson.Safe.from_string {|{"stopReason": "end_turn"}|})
   in
   check int "no _meta.usage reads as no counts" 0 none.total_tokens;
@@ -6723,7 +6729,7 @@ let test_grok_prompt_usage_reads_the_turn_sum () =
   let no_cache =
     Yojson.Safe.from_string
       {|{"stopReason": "end_turn", "_meta": {"usage": {"inputTokens": 10, "outputTokens": 2, "totalTokens": 12}}}|}
-    |> Runtime_acp_client.For_testing.parse_grok_prompt_usage
+    |> parse_grok_prompt_usage
   in
   check int "the counts it sent" 10 no_cache.input_tokens;
   check (option int) "absent cachedReadTokens stays unreported" None no_cache.cached_read_tokens;
@@ -6765,12 +6771,12 @@ let test_read_policy_reads_only_inside_its_folders () =
   let link = Filename.concat keeper "link.txt" in
   Unix.symlink secret link;
   let root path =
-    match Runtime_acp_client.read_root_of_dir path with
+    match Runtime_acp_permission.read_root_of_dir path with
     | Ok root -> root
     | Error detail -> fail detail
   in
   let policy =
-    Runtime_acp_client.Allow_read_and_masc_mcp
+    Runtime_acp_permission.Allow_read_and_masc_mcp
       { mcp_server_name = "masc_x"
       ; allowed_tool_names = []
       ; read_roots = [ root keeper; root declared ]
@@ -6796,9 +6802,9 @@ let test_read_policy_reads_only_inside_its_folders () =
       (Some [ "variant", `String "ReadFile"; "target_file", `String path ])
   in
   let allowed json =
-    Runtime_acp_client.should_allow_tool_call ~policy
-      (Runtime_acp_client.For_testing.classify_tool_call_json
-         ~driver:Runtime_acp_client.Grok_build ~mcp_server_name:"masc_x" json)
+    Runtime_acp_permission.should_allow_tool_call ~policy
+      (Runtime_acp_tool_call.classify_tool_call_json
+         ~driver:Runtime_acp_driver.Grok_build ~mcp_server_name:"masc_x" json)
   in
   check bool "a file in the Keeper's folder" true
     (allowed (reads ~locations:[ inside_file ] inside_file));
@@ -6830,10 +6836,10 @@ let test_read_policy_reads_only_inside_its_folders () =
     (allowed (frame ~kind:"think" None));
   check bool "an edit inside is not a read" false
     (allowed (reads ~kind:"edit" inside_file));
-  (match Runtime_acp_client.read_root_of_dir "keeper" with
+  (match Runtime_acp_permission.read_root_of_dir "keeper" with
    | Ok _ -> fail "a relative folder became a read root"
    | Error _ -> ());
-  match Runtime_acp_client.read_root_of_dir inside_file with
+  match Runtime_acp_permission.read_root_of_dir inside_file with
   | Ok _ -> fail "a file became a read root"
   | Error _ -> ()
 ;;
@@ -6843,7 +6849,7 @@ let test_grok_build_use_tool_permissions_home_and_usage () =
   let mock_script = Filename.concat tmp "mock_grok.py" in
   let perm_log_file = Filename.concat tmp "perm_outcomes.json" in
   let env_log_file = Filename.concat tmp "child_env.json" in
-  let bridge = Runtime_acp_client.bridge_server_name Runtime_acp_client.Grok_build ~owner:"keeper-a" in
+  let bridge = Runtime_acp_profile.bridge_server_name Runtime_acp_driver.Grok_build ~owner:"keeper-a" in
   (* The fixture observes every entry in the fresh HOME. Disable bytecode
      caching before Python starts so macOS does not add Library/Caches. *)
   let script_body =
@@ -6991,7 +6997,7 @@ for line in sys.stdin:
         Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
       in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Grok_build ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Grok_build ~cwd:tmp) with
           cli_path = mock_script
         ; args = [ "agent"; "stdio" ]
         }
@@ -7001,20 +7007,20 @@ for line in sys.stdin:
           let client =
             match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg () with
             | Ok c -> c
-            | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
           in
-          Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+          Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
             let sess =
-              match Runtime_acp_client.new_session client ~cwd:tmp () with
+              match Runtime_acp_session.new_session client ~cwd:tmp () with
               | Ok s -> s
-              | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+              | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
             in
             let policy =
-              Runtime_acp_client.Allow_read_and_masc_mcp
+              Runtime_acp_permission.Allow_read_and_masc_mcp
                 { mcp_server_name = bridge
                 ; allowed_tool_names = [ "keeper_memory_write" ]
                 ; read_roots =
-                    (match Runtime_acp_client.read_root_of_dir tmp with
+                    (match Runtime_acp_permission.read_root_of_dir tmp with
                      | Ok root -> [ root ]
                      | Error detail -> fail detail)
                 }
@@ -7023,17 +7029,17 @@ for line in sys.stdin:
                Runtime_acp_client.prompt
                  client
                  ~session_id:sess.session_id
-                 ~blocks:[ Runtime_acp_client.Text_block "save note" ]
+                 ~blocks:[ Runtime_acp_protocol.Text_block "save note" ]
                  ~permission_policy:policy
                  ()
              with
              | Ok r ->
                check string "prompt reply" "done" r.text;
-               let usage : Runtime_acp_client.usage = r.usage in
+               let usage : Runtime_acp_usage.usage = r.usage in
                check int "turn input from _meta.usage" 95918 usage.input_tokens;
                check int "turn output from _meta.usage" 800 usage.output_tokens;
                check int "turn reasoning from _meta.usage" 663 usage.thought_tokens
-             | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err));
+             | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err));
             let outcomes = Yojson.Safe.from_file perm_log_file in
             let option_of id =
               Yojson.Safe.Util.(outcomes |> member id |> member "optionId" |> to_string)
@@ -7090,34 +7096,34 @@ for line in sys.stdin:
    else: no other native tool, no MCP tool, no call whose frames conflict. *)
 let test_host_image_generation_policy () =
   let allowed identity =
-    Runtime_acp_client.should_allow_tool_call
-      ~policy:Runtime_acp_client.Allow_host_image_generation
+    Runtime_acp_permission.should_allow_tool_call
+      ~policy:Runtime_acp_permission.Allow_host_image_generation
       identity
   in
-  let native ?kind name : Runtime_acp_client.tool_call_identity =
+  let native ?kind name : Runtime_acp_protocol.tool_call_identity =
     Native_tool { name; kind; read_paths = None }
   in
   check bool "image_gen with kind other" true
-    (allowed (native ~kind:Runtime_acp_client.Tool_other (Some "image_gen")));
+    (allowed (native ~kind:Runtime_acp_protocol.Tool_other (Some "image_gen")));
   check bool "image_gen with no kind" true (allowed (native (Some "image_gen")));
   check bool "generate_image with kind other" true
-    (allowed (native ~kind:Runtime_acp_client.Tool_other (Some "generate_image")));
+    (allowed (native ~kind:Runtime_acp_protocol.Tool_other (Some "generate_image")));
   check bool "image_gen that runs a command" false
-    (allowed (native ~kind:Runtime_acp_client.Tool_execute (Some "image_gen")));
+    (allowed (native ~kind:Runtime_acp_protocol.Tool_execute (Some "image_gen")));
   check bool "image_gen that edits" false
-    (allowed (native ~kind:Runtime_acp_client.Tool_edit (Some "image_gen")));
+    (allowed (native ~kind:Runtime_acp_protocol.Tool_edit (Some "image_gen")));
   check bool "image_gen whose frames conflict" false
-    (allowed (native ~kind:(Runtime_acp_client.Tool_unknown "conflict:identity") (Some "image_gen")));
-  check bool "a write" false (allowed (native ~kind:Runtime_acp_client.Tool_other (Some "write")));
-  check bool "a read" false (allowed (native ~kind:Runtime_acp_client.Tool_read (Some "read_file")));
-  check bool "a nameless call" false (allowed (native ~kind:Runtime_acp_client.Tool_other None));
+    (allowed (native ~kind:(Runtime_acp_protocol.Tool_unknown "conflict:identity") (Some "image_gen")));
+  check bool "a write" false (allowed (native ~kind:Runtime_acp_protocol.Tool_other (Some "write")));
+  check bool "a read" false (allowed (native ~kind:Runtime_acp_protocol.Tool_read (Some "read_file")));
+  check bool "a nameless call" false (allowed (native ~kind:Runtime_acp_protocol.Tool_other None));
   check bool "an MCP tool named image_gen" false
     (allowed
-       (Mcp_tool { server = Runtime_acp_client.Explicit_server "masc"; tool_name = "image_gen" }));
+       (Mcp_tool { server = Runtime_acp_protocol.Explicit_server "masc"; tool_name = "image_gen" }));
   check bool "the host's plan list" false
-    (allowed (Host_session_tool { tool = Runtime_acp_client.Plan_list; name = None }));
+    (allowed (Host_session_tool { tool = Runtime_acp_protocol.Plan_list; name = None }));
   check bool "the host's MCP tool search" false
-    (allowed (Host_session_tool { tool = Runtime_acp_client.Mcp_tool_search; name = None }))
+    (allowed (Host_session_tool { tool = Runtime_acp_protocol.Mcp_tool_search; name = None }))
 ;;
 
 let test_image_update_keeps_distinct_media () =
@@ -7135,10 +7141,10 @@ let test_image_update_keeps_distinct_media () =
            ; "title", `String "image_gen"; "kind", `String "other"
            ; "_meta", `Assoc [ "x.ai/tool", meta ]; "content", `List [ first; second; first ] ]
   in
-  match Runtime_acp_client.For_testing.parse_session_update ~driver:Grok_build update with
+  match Runtime_acp_session_update.parse_session_update ~driver:Grok_build update with
   | Some (Tool_call_updated { media_outputs; _ } as event) ->
     let observed =
-      List.map (fun (m : Runtime_acp_client.media_output) -> m.mime_type, m.data_bytes, m.tool_call_id)
+      List.map (fun (m : Runtime_acp_media.media_output) -> m.mime_type, m.data_bytes, m.tool_call_id)
         media_outputs
     in
     check (list (triple string string (option string))) "first observation of each exact pair"
@@ -7167,7 +7173,7 @@ let test_image_update_keeps_distinct_media () =
 ;;
 
 let test_host_saved_image_path () =
-  let path json = Runtime_acp_client.For_testing.host_saved_image_path (Yojson.Safe.from_string json) in
+  let path json = Runtime_acp_media.host_saved_image_path (Yojson.Safe.from_string json) in
   check (option string) "ImageGen rawOutput" (Some "/g/sessions/c/s/images/a.jpg")
     (path {|{"type": "ImageGen", "path": "/g/sessions/c/s/images/a.jpg", "filename": "a.jpg", "session_folder": "images"}|});
   check (option string) "another rawOutput type" None
@@ -7197,7 +7203,7 @@ let test_read_host_saved_image () =
       ; images
       ];
     let read ?(session_id = "sess-1") path =
-      Runtime_acp_client.For_testing.read_host_saved_image
+      Runtime_acp_media.read_host_saved_image
         ~sessions_root:root
         ~session_id
         ~tool_call_id:"tc-1"
@@ -7359,7 +7365,7 @@ for line in sys.stdin:
           Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
         in
         let cfg =
-          { (Runtime_acp_client.default_config ~driver:Grok_build ~cwd:tmp) with
+          { (Runtime_acp_protocol.default_config ~driver:Grok_build ~cwd:tmp) with
             cli_path = mock_script
           ; args = [ "agent"; "stdio" ]
           }
@@ -7371,20 +7377,20 @@ for line in sys.stdin:
                 ~grok_host_use:Runtime_grok_home.Image_generation ()
             with
             | Ok c -> c
-            | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
           in
-          Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+          Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
             let sess =
-              match Runtime_acp_client.new_session client ~cwd:tmp () with
+              match Runtime_acp_session.new_session client ~cwd:tmp () with
               | Ok s -> s
-              | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+              | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
             in
             (match
                Runtime_acp_client.prompt
                  client
                  ~session_id:sess.session_id
-                 ~blocks:[ Runtime_acp_client.Text_block "Generate the requested image." ]
-                 ~permission_policy:Runtime_acp_client.Allow_host_image_generation
+                 ~blocks:[ Runtime_acp_protocol.Text_block "Generate the requested image." ]
+                 ~permission_policy:Runtime_acp_permission.Allow_host_image_generation
                  ()
              with
              | Ok r ->
@@ -7395,7 +7401,7 @@ for line in sys.stdin:
                   check string "the saved picture's bytes" png_bytes media.data_bytes;
                   check (option string) "the image tool's call" (Some "tc-img") media.tool_call_id
                 | other -> failf "expected the one saved picture, got %d" (List.length other))
-             | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err));
+             | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err));
             let outcomes = Yojson.Safe.from_file perm_log_file in
             let option_of id =
               Yojson.Safe.Util.(outcomes |> member id |> member "optionId" |> to_string)
@@ -7466,49 +7472,49 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
             ()));
     (* 2. Posture-bounded resolve_mode_for_posture prevents escalation *)
     check string "Antigravity Native_none clamps auto to default" "default"
-      (Runtime_acp_client.resolve_mode_for_posture
+      (Runtime_acp_protocol.resolve_mode_for_posture
          ~driver:Antigravity
          ~posture:Runtime_native_tools.Native_none
          ~configured_mode:(Some "auto"));
     check string "Kimi Native_none clamps yolo to default" "default"
-      (Runtime_acp_client.resolve_mode_for_posture
+      (Runtime_acp_protocol.resolve_mode_for_posture
          ~driver:Kimi_code
          ~posture:Runtime_native_tools.Native_none
          ~configured_mode:(Some "yolo"));
     check string "Kimi Native_read permits default" "default"
-      (Runtime_acp_client.resolve_mode_for_posture
+      (Runtime_acp_protocol.resolve_mode_for_posture
          ~driver:Kimi_code
          ~posture:Runtime_native_tools.Native_read
          ~configured_mode:(Some "default"));
     check string "Kimi Native_read clamps yolo to plan" "plan"
-      (Runtime_acp_client.resolve_mode_for_posture
+      (Runtime_acp_protocol.resolve_mode_for_posture
          ~driver:Kimi_code
          ~posture:Runtime_native_tools.Native_read
          ~configured_mode:(Some "yolo"));
     check string "Vibe Native_none clamps auto-approve to ask" "ask"
-      (Runtime_acp_client.resolve_mode_for_posture
+      (Runtime_acp_protocol.resolve_mode_for_posture
          ~driver:Mistral_vibe
          ~posture:Runtime_native_tools.Native_none
          ~configured_mode:(Some "auto-approve"));
     check string "Vibe Native_full accepts custom mode" "custom-full"
-      (Runtime_acp_client.resolve_mode_for_posture
+      (Runtime_acp_protocol.resolve_mode_for_posture
          ~driver:Mistral_vibe
          ~posture:Runtime_native_tools.Native_full
          ~configured_mode:(Some "custom-full"));
     (* 3. Kimi --skills-dir suppressed under Native_none *)
     let kimi_cfg =
-      { (Runtime_acp_client.default_config ~driver:Kimi_code ~cwd:iso_cwd) with
+      { (Runtime_acp_protocol.default_config ~driver:Kimi_code ~cwd:iso_cwd) with
         skills_dirs = [ iso_cwd ]
       }
     in
     let argv_none =
-      Runtime_acp_client.For_testing.build_argv
+      Runtime_acp_host_command.build_argv
         ~native_posture:Runtime_native_tools.Native_none
         kimi_cfg
         ~gemini_dir:None
     in
     let argv_read =
-      Runtime_acp_client.For_testing.build_argv
+      Runtime_acp_host_command.build_argv
         ~native_posture:Runtime_native_tools.Native_read
         kimi_cfg
         ~gemini_dir:None
@@ -7519,40 +7525,40 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
       (List.mem "--skills-dir" argv_read);
     (* Antigravity clamps --dangerously-skip-permissions under Native_none & Native_read *)
     let agy_skip_cfg =
-      { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:iso_cwd) with
+      { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:iso_cwd) with
         dangerously_skip_permissions = true
       }
     in
     check bool "Antigravity clamps skip-permissions under Native_none" false
       (List.mem "--dangerously-skip-permissions"
-         (Runtime_acp_client.For_testing.build_argv
+         (Runtime_acp_host_command.build_argv
             ~native_posture:Runtime_native_tools.Native_none
             agy_skip_cfg
             ~gemini_dir:None));
     check bool "Antigravity clamps skip-permissions under Native_read" false
       (List.mem "--dangerously-skip-permissions"
-         (Runtime_acp_client.For_testing.build_argv
+         (Runtime_acp_host_command.build_argv
             ~native_posture:Runtime_native_tools.Native_read
             agy_skip_cfg
             ~gemini_dir:None));
     check bool "Antigravity allows skip-permissions under Native_full" true
       (List.mem "--dangerously-skip-permissions"
-         (Runtime_acp_client.For_testing.build_argv
+         (Runtime_acp_host_command.build_argv
             ~native_posture:Runtime_native_tools.Native_full
             agy_skip_cfg
             ~gemini_dir:None));
     (* 4. UTF-8 safe suffix never splits multi-byte codepoints *)
     let korean = "AB한글CD" in
     check string "UTF-8 safe suffix advances past continuation bytes (max=4)" "CD"
-      (Runtime_acp_client.For_testing.utf8_safe_suffix ~max_bytes:4 korean);
+      (Runtime_acp_connection.utf8_safe_suffix ~max_bytes:4 korean);
     check string "UTF-8 safe suffix preserves aligned codepoint (max=5)" "글CD"
-      (Runtime_acp_client.For_testing.utf8_safe_suffix ~max_bytes:5 korean);
+      (Runtime_acp_connection.utf8_safe_suffix ~max_bytes:5 korean);
     (* 5. Stderr redaction scrubs both Secret_patterns and exact MCP tokens *)
     let raw_stderr =
       "err: Authorization: Bearer top-secret-bearer-token-987654 and bare top-secret-bearer-token-987654"
     in
     let redacted =
-      Runtime_acp_client.For_testing.redact_stderr_text
+      Runtime_acp_connection.redact_stderr_text
         ~extra_secrets:[ "top-secret-bearer-token-987654" ]
         raw_stderr
     in
@@ -7590,11 +7596,11 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
                     ] )
               ] )
         ]
-      |> Runtime_acp_client.For_testing.parse_session_update ~driver:Antigravity
+      |> Runtime_acp_session_update.parse_session_update ~driver:Antigravity
     in
     (match usage_ev with
      | Some
-         (Runtime_acp_client.Usage_updated
+         (Runtime_acp_protocol.Usage_updated
             { used = Some 9000
             ; size = Some 400000
             ; prompt_tokens = Some 4000
@@ -7618,7 +7624,7 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
       let start_error label path =
         Eio.Switch.run (fun sw ->
           let cfg =
-            { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:iso_cwd) with
+            { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:iso_cwd) with
               cli_path = "true"
             ; args = []
             ; oauth_source = Some path
@@ -7627,14 +7633,14 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config:cfg () with
           | Error err -> err
           | Ok client ->
-            Runtime_acp_client.close client;
+            Runtime_acp_connection.close client;
             failf "%s unexpectedly succeeded" label)
       in
       let check_oauth_rejected label path =
         match start_error label path with
-        | Runtime_acp_client.Invalid_config _ -> ()
+        | Runtime_acp_error.Invalid_config _ -> ()
         | err ->
-          failf "%s expected Invalid_config, got %s" label (Runtime_acp_client.error_to_string err)
+          failf "%s expected Invalid_config, got %s" label (Runtime_acp_error.error_to_string err)
       in
       let logged_out =
         start_error "missing oauth_source" (Filename.concat canonical_tmp "missing-oauth")
@@ -7803,9 +7809,9 @@ for line in sys.stdin:
       let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
       Eio.Switch.run (fun sw ->
         let iso_cwd =
-          match Runtime_acp_client.create_isolated_workspace ~sw ~prefix:"l3" () with
+          match Runtime_acp_host_folders.create_isolated_workspace ~sw ~prefix:"l3" () with
           | Ok d -> d
-          | Error err -> failf "create_isolated_workspace failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "create_isolated_workspace failed: %s" (Runtime_acp_error.error_to_string err)
         in
         iso_path_ref := iso_cwd;
         let iso_stat = Unix.lstat iso_cwd in
@@ -7813,7 +7819,7 @@ for line in sys.stdin:
         let oauth_file = Filename.concat canonical_tmp "private-oauth.json" in
         Out_channel.with_open_text oauth_file (fun oc -> output_string oc "{\"access_token\":\"test\"}");
         Unix.chmod oauth_file 0o600;
-        let mcp_server : Runtime_acp_client.mcp_http_server =
+        let mcp_server : Runtime_acp_protocol.mcp_http_server =
           { name = "masc"
           ; url = "http://127.0.0.1:9999/mcp/cap-l3-token987"
           ; headers = [ "Authorization", "Bearer bearer-secret-l3-xyz987654321" ]
@@ -7821,7 +7827,7 @@ for line in sys.stdin:
           }
         in
         let cfg =
-          { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:iso_cwd) with
+          { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:iso_cwd) with
             cli_path = "python3"
           ; args = [ mock_script ]
           ; oauth_source = Some oauth_file
@@ -7840,7 +7846,7 @@ for line in sys.stdin:
               ()
           with
           | Ok c -> c
-          | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
         in
         (* Verify settings.json denied iso_cwd reads + writes + commands *)
         let settings_json = Yojson.Safe.from_file settings_copy in
@@ -7854,40 +7860,40 @@ for line in sys.stdin:
         check bool "Native_none settings deny command(*)" true (List.mem "command(*)" deny);
         (* Verify unsupported mode fails closed *)
         (match
-           Runtime_acp_client.new_session client ~cwd:iso_cwd ~mode:"bogus-mode" ()
+           Runtime_acp_session.new_session client ~cwd:iso_cwd ~mode:"bogus-mode" ()
          with
-         | Error (Runtime_acp_client.Protocol_error { stage = "session/set_mode"; _ }) -> ()
+         | Error (Runtime_acp_error.Protocol_error { stage = "session/set_mode"; _ }) -> ()
          | Error err ->
            failf "expected Protocol_error for unsupported mode, got %s"
-             (Runtime_acp_client.error_to_string err)
+             (Runtime_acp_error.error_to_string err)
          | Ok _ -> fail "unsupported mode should have failed closed");
         (* Open valid session *)
         let info =
           match
-            Runtime_acp_client.new_session
+            Runtime_acp_session.new_session
               client
               ~cwd:iso_cwd
               ~mode:"default"
-              ~model:(Runtime_acp_client.model_selection_of_string "model-a")
+              ~model:(Runtime_acp_driver.model_selection_of_string "model-a")
               ~effort:Llm_provider.Reasoning_effort.Medium
               ()
           with
           | Ok s -> s
-          | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
         in
         (* Reconfigure with identical options sends 0 RPCs *)
         let info2 =
           match
-            Runtime_acp_client.reconfigure_session
+            Runtime_acp_session.reconfigure_session
               client
               info
               ~mode:"default"
-              ~model:(Runtime_acp_client.model_selection_of_string "model-a")
+              ~model:(Runtime_acp_driver.model_selection_of_string "model-a")
               ~effort:Llm_provider.Reasoning_effort.Medium
               ()
           with
           | Ok s -> s
-          | Error err -> failf "noop reconfigure failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "noop reconfigure failed: %s" (Runtime_acp_error.error_to_string err)
         in
         let state_after_noop = Yojson.Safe.from_file log_file in
         check int "noop reconfigure sent 0 set_opts" 0
@@ -7897,16 +7903,16 @@ for line in sys.stdin:
         (* An acknowledgement without a snapshot keeps the menu. *)
         let info3 =
           match
-            Runtime_acp_client.reconfigure_session
+            Runtime_acp_session.reconfigure_session
               client
               info2
               ~mode:"default"
-              ~model:(Runtime_acp_client.model_selection_of_string "model-a")
+              ~model:(Runtime_acp_driver.model_selection_of_string "model-a")
               ~effort:Llm_provider.Reasoning_effort.High
               ()
           with
           | Ok s -> s
-          | Error err -> failf "effort reconfigure failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "effort reconfigure failed: %s" (Runtime_acp_error.error_to_string err)
         in
         check int "config_options preserved on acknowledgement" 1
           (List.length info3.config_options);
@@ -7916,17 +7922,17 @@ for line in sys.stdin:
            and clears cached current_value so effort=High still dispatches set_config_option *)
         let loaded =
           match
-            Runtime_acp_client.load_session
+            Runtime_acp_session.load_session
               client
               ~session_id:"sess-l3-loaded"
               ~cwd:iso_cwd
               ~mode:"default"
-              ~model:(Runtime_acp_client.model_selection_of_string "model-b")
+              ~model:(Runtime_acp_driver.model_selection_of_string "model-b")
               ~effort:Llm_provider.Reasoning_effort.High
               ()
           with
           | Ok s -> s
-          | Error err -> failf "load_session failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "load_session failed: %s" (Runtime_acp_error.error_to_string err)
         in
         check (option int) "replayed_context_used captured" (Some 12345) loaded.replayed_context_used;
         check (option int) "replayed_context_size captured" (Some 200000) loaded.replayed_context_size;
@@ -7941,22 +7947,22 @@ for line in sys.stdin:
            Runtime_acp_client.prompt
              client
              ~session_id:loaded.session_id
-             ~blocks:[ Runtime_acp_client.Text_block "check-attribution" ]
+             ~blocks:[ Runtime_acp_protocol.Text_block "check-attribution" ]
              ()
          with
-         | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
+         | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)
          | Ok res ->
            check string "only session-attributed update delivered" "ATTRIBUTED" res.text);
         (* Replayed model reports have a different lifetime from option menus.
            Load and resume may reply with a new snapshot or just acknowledge. *)
         let replay ~resume session_id expected =
           let attach =
-            if resume then Runtime_acp_client.resume_session else Runtime_acp_client.load_session
+            if resume then Runtime_acp_session.resume_session else Runtime_acp_session.load_session
           in
-          let model = Runtime_acp_client.model_selection_of_string "default" in
+          let model = Runtime_acp_driver.model_selection_of_string "default" in
           let result = attach client ~session_id ~cwd:iso_cwd ~model () in
           match result with
-          | Error err -> failf "%s failed: %s" session_id (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "%s failed: %s" session_id (Runtime_acp_error.error_to_string err)
           | Ok info ->
             check (option string) (session_id ^ " reported") expected info.reported_model_id;
             check (option string) (session_id ^ " selected") expected info.current_model_id;
@@ -7969,13 +7975,12 @@ for line in sys.stdin:
           ignore (replay ~resume "replay-config" (Some "configured"));
           ignore (replay ~resume "replay-current" (Some "current")))
           [false; true];
-        let module A = Runtime_acp_client in
-        let unwrap = function Ok s -> s | Error e -> fail (A.error_to_string e) in
+        let unwrap = function Ok s -> s | Error e -> fail (Runtime_acp_error.error_to_string e) in
         let load id model =
-          unwrap (A.load_session client ~session_id:id ~cwd:iso_cwd
-                    ~model:(A.model_selection_of_string model) ()) in
+          unwrap (Runtime_acp_session.load_session client ~session_id:id ~cwd:iso_cwd
+                    ~model:(Runtime_acp_driver.model_selection_of_string model) ()) in
         let switch info model =
-          unwrap (A.reconfigure_session client info ~model:(A.model_selection_of_string model) ()) in
+          unwrap (Runtime_acp_session.reconfigure_session client info ~model:(Runtime_acp_driver.model_selection_of_string model) ()) in
         let option_calls () =
           Yojson.Safe.from_file log_file |> member "set_opts" |> to_list |> List.length in
         let count = option_calls () in
@@ -7994,7 +7999,7 @@ for line in sys.stdin:
         check int "a new selection invalidates stale config values" (count + 2) (option_calls ());
         List.iter (fun (id, expected) ->
             let initial = load id "default" in
-            let next = unwrap (A.reconfigure_session client initial
+            let next = unwrap (Runtime_acp_session.reconfigure_session client initial
                 ~effort:Llm_provider.Reasoning_effort.High ()) in
             check (option string) (id ^ " selected after effort update") expected next.current_model_id;
             check (option string) (id ^ " observed after effort update") expected next.reported_model_id)
@@ -8009,15 +8014,15 @@ for line in sys.stdin:
         check int "the prior refusal does not suppress a later request"
           (prior + 2) (option_calls ());
         (* close_session sends session/close *)
-        (match Runtime_acp_client.close_session ~timeout_s:2.0 client ~session_id:loaded.session_id with
+        (match Runtime_acp_session.close_session ~timeout_s:2.0 client ~session_id:loaded.session_id with
          | Ok () -> ()
-         | Error err -> failf "close_session failed: %s" (Runtime_acp_client.error_to_string err));
+         | Error err -> failf "close_session failed: %s" (Runtime_acp_error.error_to_string err));
         let final_state = Yojson.Safe.from_file log_file in
         let closed_ids = final_state |> member "closed" |> to_list |> List.map to_string in
         check (list string) "session/close recorded" [ "sess-l3-loaded" ] closed_ids;
         (* Wait briefly for async stderr drain daemon so assertion is never vacuous *)
         let rec await_stderr attempts =
-          let s = Runtime_acp_client.stderr_tail client in
+          let s = Runtime_acp_connection.stderr_tail client in
           if String.trim s <> "" || attempts <= 0
           then s
           else (
@@ -8040,7 +8045,7 @@ for line in sys.stdin:
           (has_sub ~needle:"bearer-secret-l3-xyz987654321" tail 0);
         check bool "MCP capability URL redacted from stderr_tail" false
           (has_sub ~needle:"cap-l3-token987" tail 0);
-        Runtime_acp_client.close client));
+        Runtime_acp_connection.close client));
     (* Isolated workspace cleaned up after switch exits *)
     check bool "isolated workspace removed on switch release" false
       (Sys.file_exists !iso_path_ref))
@@ -8048,7 +8053,7 @@ for line in sys.stdin:
 
 let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
   let overflow_err =
-    Runtime_acp_client.rpc_error
+    Runtime_acp_error.rpc_error
       ~method_name:"session/prompt"
       ~code:(-32603)
       ~message:"maximum context length reached"
@@ -8097,12 +8102,12 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
   let zero_api_usage =
     Keeper_acp_runtime.For_testing.api_usage_of_acp_usage
       ~driver:Antigravity
-      Runtime_acp_client.empty_usage
+      Runtime_acp_usage.empty_usage
   in
   check bool "zero usage is not nonzero" false
     (Keeper_acp_runtime.For_testing.usage_is_nonzero zero_api_usage);
-  let agy_usage_no_ctx : Runtime_acp_client.usage =
-    { Runtime_acp_client.empty_usage with
+  let agy_usage_no_ctx : Runtime_acp_usage.usage =
+    { Runtime_acp_usage.empty_usage with
       input_tokens = 12000
     ; cached_read_tokens = Some 38000
     ; output_tokens = 400
@@ -8121,7 +8126,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
        { agy_usage_no_ctx with context_used = Some 77777 });
   check (option int) "effective_context_used returns None when all counts are 0" None
     (Keeper_acp_runtime.For_testing.effective_context_used
-       Runtime_acp_client.empty_usage);
+       Runtime_acp_usage.empty_usage);
   (* The gauge reads the session's count; the turn's summed inputTokens never
      stands in for it. *)
   let held usage =
@@ -8139,15 +8144,15 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
     (held { agy_usage_no_ctx with context_used = Some 0 } = None);
   (* 5. process_config_sha256 tracks spawn-time config but stays stable on model/effort/mode *)
   let base_cfg : Runtime_execution.acp_client =
-    { driver = Runtime_acp_client.Antigravity
+    { driver = Runtime_acp_driver.Antigravity
     ; cli_path = "/usr/local/bin/agy"
     ; args = [ "acp" ]
     ; strip_env = []
     ; skills_dirs = []
-    ; model = Runtime_acp_client.model_selection_of_string "gemini-4-neon-medium"
+    ; model = Runtime_acp_driver.model_selection_of_string "gemini-4-neon-medium"
     ; effort = Some Llm_provider.Reasoning_effort.Medium
     ; mode = Some "default"
-    ; contributor_mode = Runtime_acp_client.default_contributor_mode
+    ; contributor_mode = Runtime_acp_driver.default_contributor_mode
     ; oauth_source = Some "/tmp/oauth-a"
     }
   in
@@ -8164,7 +8169,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
       ~skills_dirs:[]
       ~agent_compaction:None
       { base_cfg with
-        model = Runtime_acp_client.model_selection_of_string "claude-opus-5-5-high"
+        model = Runtime_acp_driver.model_selection_of_string "claude-opus-5-5-high"
       ; effort = Some Llm_provider.Reasoning_effort.High
       ; mode = Some "auto"
       }
@@ -8193,7 +8198,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
     Keeper_acp_runtime.For_testing.process_config_sha256
       ~native_posture:Runtime_native_tools.Native_none
       ~skills_dirs:[]
-      ~agent_compaction:(Some { Runtime_acp_client.limit_tokens = 400_000; threshold })
+      ~agent_compaction:(Some { Runtime_acp_protocol.limit_tokens = 400_000; threshold })
       base_cfg
   in
   check bool "process_config_sha256 changes when a compaction point is declared" true
@@ -8205,7 +8210,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
       ~native_posture:Runtime_native_tools.Native_none
       ~skills_dirs:[]
       ~agent_compaction:None
-      { base_cfg with driver = Runtime_acp_client.Muse_code; effort }
+      { base_cfg with driver = Runtime_acp_driver.Muse_code; effort }
   in
   check int "one Keeper's Muse Code hosts at two efforts, and at none, are three processes" 3
     (List.length
@@ -8228,8 +8233,8 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
           (block_index, tool_call_id, completion) :: !native_completions_rev)
       ~on_usage_report:(fun report -> usage_reports_rev := report :: !usage_reports_rev)
       ~on_event:(fun ev -> events_rev := ev :: !events_rev)
-      ~driver:Runtime_acp_client.Antigravity
-      ~mcp_server_name:(bridge_name_of Runtime_acp_client.Antigravity)
+      ~driver:Runtime_acp_driver.Antigravity
+      ~mcp_server_name:(bridge_name_of Runtime_acp_driver.Antigravity)
       ~model:"gemini-4-neon-medium"
       ~session_id:"sess-stream"
       ~turn_count:1
@@ -8240,7 +8245,7 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
   in
   (* Zero-token Usage_updated must NOT emit on_usage_report *)
   on_acp_event
-    (Runtime_acp_client.Usage_updated
+    (Runtime_acp_protocol.Usage_updated
        { used = Some 0
        ; size = Some 400000
        ; prompt_tokens = Some 0
@@ -8253,7 +8258,7 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
   check int "zero usage suppressed" 0 (List.length !usage_reports_rev);
   (* Nonzero Usage_updated emits report *)
   on_acp_event
-    (Runtime_acp_client.Usage_updated
+    (Runtime_acp_protocol.Usage_updated
        { used = Some 1500
        ; size = Some 400000
        ; prompt_tokens = Some 1000
@@ -8278,8 +8283,8 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
           | Keeper_client_usage_report.Count_replaced -> fail "an ACP count was reported as replaced")
        !usage_reports_rev);
   (* Thought -> Text -> MCP tool -> Native tool -> Finish *)
-  on_acp_event (Runtime_acp_client.Thought_delta "thinking...");
-  on_acp_event (Runtime_acp_client.Text_delta { text = "hello "; message_id = None });
+  on_acp_event (Runtime_acp_protocol.Thought_delta "thinking...");
+  on_acp_event (Runtime_acp_protocol.Text_delta { text = "hello "; message_id = None });
   check bool "on_tool_started accepted before finish" true
     (on_tool_started
        ~call_id:"mcp-call-1"
@@ -8287,25 +8292,25 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
        ~arguments:(`Assoc [ "nonce", `String "n1" ]));
   on_tool_finished ~call_id:"mcp-call-1";
   on_acp_event
-    (Runtime_acp_client.Tool_call_started
+    (Runtime_acp_protocol.Tool_call_started
        { tool_call_id = "nat-call-1"
        ; title = "Read file"
-       ; kind = Some Runtime_acp_client.Tool_read
-       ; status = Runtime_acp_client.Tool_in_progress
+       ; kind = Some Runtime_acp_protocol.Tool_read
+       ; status = Runtime_acp_protocol.Tool_in_progress
        ; raw_input = Some (`Assoc [ "path", `String "/tmp/a" ])
        ; identity =
-           Runtime_acp_client.Native_tool
+           Runtime_acp_protocol.Native_tool
              { name = Some "read_file"
-             ; kind = Some Runtime_acp_client.Tool_read
+             ; kind = Some Runtime_acp_protocol.Tool_read
              ; read_paths = Some [ "/tmp/a" ]
              }
        });
   on_acp_event
-    (Runtime_acp_client.Tool_call_updated
+    (Runtime_acp_protocol.Tool_call_updated
        { tool_call_id = "nat-call-1"
        ; title = None
        ; kind = None
-       ; status = Some Runtime_acp_client.Tool_completed
+       ; status = Some Runtime_acp_protocol.Tool_completed
        ; raw_input = None
        ; raw_output = None
        ; media_outputs = []
@@ -8386,7 +8391,7 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
     List.iter
       (fun (prompt_tokens, completion_tokens) ->
          on_acp_event
-           (Runtime_acp_client.Usage_updated
+           (Runtime_acp_protocol.Usage_updated
               { used = Some 500
               ; size = Some 400000
               ; prompt_tokens = Some prompt_tokens
@@ -8431,7 +8436,7 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
       (fun (report : Keeper_client_usage_report.t) -> report.usage_scope = scope)
       reports
   in
-  let vibe = prompt ~driver:Runtime_acp_client.Mistral_vibe ~model:"mistral-large-4-0-3" in
+  let vibe = prompt ~driver:Runtime_acp_driver.Mistral_vibe ~model:"mistral-large-4-0-3" in
   let vibe_spend = spend ~runtime_id:"vibe_acp.acp-vibe-mistral-large-4" in
   let first = vibe ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ] in
   check bool "every Vibe report is the session's running total" true
@@ -8468,7 +8473,7 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
     [ Some 300 ] (input_deltas alternate_spent);
   (* Antigravity starts each prompt's counts from zero: a resumed prompt spends
      its own count, even one below the prompt before it. *)
-  let agy = prompt ~driver:Runtime_acp_client.Antigravity ~model:"gemini-4-neon-medium" in
+  let agy = prompt ~driver:Runtime_acp_driver.Antigravity ~model:"gemini-4-neon-medium" in
   let agy_spend = spend ~runtime_id:"antigravity_acp.acp-agy-gemini-4-neon-medium" in
   let agy_first =
     agy ~position:Keeper_usage_resolution.Fresh ~turn_count:1 [ 400, 20; 1000, 50 ]
@@ -8493,8 +8498,8 @@ let test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal ()
         native_completions_rev :=
           (block_index, tool_call_id, completion) :: !native_completions_rev)
       ~on_event:(fun ev -> events_rev := ev :: !events_rev)
-      ~driver:Runtime_acp_client.Antigravity
-      ~mcp_server_name:(bridge_name_of Runtime_acp_client.Antigravity)
+      ~driver:Runtime_acp_driver.Antigravity
+      ~mcp_server_name:(bridge_name_of Runtime_acp_driver.Antigravity)
       ~model:"gemini-4-neon-medium"
       ~session_id:"sess-anon-native"
       ~turn_count:1
@@ -8505,46 +8510,46 @@ let test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal ()
   in
   let start_anon ~title ~name ~status =
     on_acp_event
-      (Runtime_acp_client.Tool_call_started
+      (Runtime_acp_protocol.Tool_call_started
          { tool_call_id = ""
          ; title
-         ; kind = Some Runtime_acp_client.Tool_read
+         ; kind = Some Runtime_acp_protocol.Tool_read
          ; status
          ; raw_input = None
          ; identity =
-             Runtime_acp_client.Native_tool
+             Runtime_acp_protocol.Native_tool
                { name = Some name
-               ; kind = Some Runtime_acp_client.Tool_read
+               ; kind = Some Runtime_acp_protocol.Tool_read
                ; read_paths = None
                }
          })
   in
   (* Open two anonymous native blocks that remain in progress *)
-  start_anon ~title:"Read A" ~name:"read_file" ~status:Runtime_acp_client.Tool_in_progress;
-  start_anon ~title:"Read B" ~name:"read_file" ~status:Runtime_acp_client.Tool_in_progress;
+  start_anon ~title:"Read A" ~name:"read_file" ~status:Runtime_acp_protocol.Tool_in_progress;
+  start_anon ~title:"Read B" ~name:"read_file" ~status:Runtime_acp_protocol.Tool_in_progress;
   (* Empty-id terminal MCP update and uncorrelated None update must NOT close either block *)
   on_acp_event
-    (Runtime_acp_client.Tool_call_updated
+    (Runtime_acp_protocol.Tool_call_updated
        { tool_call_id = ""
        ; title = Some "mcp_ping"
-       ; kind = Some Runtime_acp_client.Tool_other
-       ; status = Some Runtime_acp_client.Tool_completed
+       ; kind = Some Runtime_acp_protocol.Tool_other
+       ; status = Some Runtime_acp_protocol.Tool_completed
        ; raw_input = None
        ; raw_output = None
        ; media_outputs = []
        ; identity =
            Some
-             (Runtime_acp_client.Mcp_tool
-                { server = Runtime_acp_client.Explicit_server "masc"
+             (Runtime_acp_protocol.Mcp_tool
+                { server = Runtime_acp_protocol.Explicit_server "masc"
                 ; tool_name = "masc_probe_ping"
                 })
        });
   on_acp_event
-    (Runtime_acp_client.Tool_call_updated
+    (Runtime_acp_protocol.Tool_call_updated
        { tool_call_id = ""
        ; title = None
        ; kind = None
-       ; status = Some Runtime_acp_client.Tool_failed
+       ; status = Some Runtime_acp_protocol.Tool_failed
        ; raw_input = None
        ; raw_output = None
        ; media_outputs = []
@@ -8553,7 +8558,7 @@ let test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal ()
   check int "empty-id MCP and None updates leave open anonymous native blocks untouched" 0
     (List.length !native_completions_rev);
   (* One-shot terminal anonymous native tool closes its exact own block immediately *)
-  start_anon ~title:"Glob C" ~name:"glob" ~status:Runtime_acp_client.Tool_completed;
+  start_anon ~title:"Glob C" ~name:"glob" ~status:Runtime_acp_protocol.Tool_completed;
   check int "one-shot terminal anonymous native call closes immediately" 1
     (List.length !native_completions_rev);
   let oneshot_idx =
@@ -8782,7 +8787,7 @@ for line in sys.stdin:
         Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
       in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Kimi_code ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Kimi_code ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script ]
         }
@@ -8791,16 +8796,16 @@ for line in sys.stdin:
         let client =
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg () with
           | Ok c -> c
-          | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
         in
-        Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+        Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
           let sess =
-            match Runtime_acp_client.new_session client ~cwd:tmp () with
+            match Runtime_acp_session.new_session client ~cwd:tmp () with
             | Ok s -> s
-            | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
           in
           let policy =
-            Runtime_acp_client.Allow_read_and_masc_mcp
+            Runtime_acp_permission.Allow_read_and_masc_mcp
               { mcp_server_name = "masc"
               ; allowed_tool_names = [ "masc_probe_ping" ]
               ; read_roots = []
@@ -8810,16 +8815,16 @@ for line in sys.stdin:
             Runtime_acp_client.prompt
               client
               ~session_id:sess.session_id
-              ~blocks:[ Runtime_acp_client.Text_block "check update fence" ]
+              ~blocks:[ Runtime_acp_protocol.Text_block "check update fence" ]
               ~permission_policy:policy
               ~on_event:(function
-                | Runtime_acp_client.Tool_call_updated { tool_call_id; kind; identity; _ } ->
+                | Runtime_acp_protocol.Tool_call_updated { tool_call_id; kind; identity; _ } ->
                   updates_rev := (tool_call_id, kind, identity) :: !updates_rev
                 | _ -> ())
               ()
           with
           | Ok _ -> ()
-          | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)))));
+          | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)))));
   let updates = List.rev !updates_rev in
   check int "eight Tool_call_updated events observed" 8 (List.length updates);
   (match updates with
@@ -8834,79 +8839,79 @@ for line in sys.stdin:
      ] ->
      check bool "escalated update carries conflict:read->execute kind" true
        (Option.equal
-          Runtime_acp_client.equal_tool_kind
-          (Some (Runtime_acp_client.Tool_unknown "conflict:read->execute"))
+          Runtime_acp_protocol.equal_tool_kind
+          (Some (Runtime_acp_protocol.Tool_unknown "conflict:read->execute"))
           esc_kind);
      (match esc_id with
-      | Some (Runtime_acp_client.Native_tool { kind = Some (Runtime_acp_client.Tool_unknown "conflict:read->execute"); _ }) ->
+      | Some (Runtime_acp_protocol.Native_tool { kind = Some (Runtime_acp_protocol.Tool_unknown "conflict:read->execute"); _ }) ->
         ()
       | _ -> fail "expected Native_tool with conflict:read->execute on escalated Tool_call_updated");
      check bool "pinned MCP rawInput enrichment preserves Tool_other kind" true
        (Option.equal
-          Runtime_acp_client.equal_tool_kind
-          (Some Runtime_acp_client.Tool_other)
+          Runtime_acp_protocol.equal_tool_kind
+          (Some Runtime_acp_protocol.Tool_other)
           mcp_enrich_kind);
      (match mcp_enrich_id with
       | Some
-          (Runtime_acp_client.Mcp_tool
-             { server = Runtime_acp_client.Explicit_server "masc"
+          (Runtime_acp_protocol.Mcp_tool
+             { server = Runtime_acp_protocol.Explicit_server "masc"
              ; tool_name = "masc_probe_ping"
              }) -> ()
       | _ -> fail "expected pinned MASC MCP identity preserved on rawInput enrichment");
      check bool "pinned MCP key-reordered identical rawInput preserves Tool_other kind" true
        (Option.equal
-          Runtime_acp_client.equal_tool_kind
-          (Some Runtime_acp_client.Tool_other)
+          Runtime_acp_protocol.equal_tool_kind
+          (Some Runtime_acp_protocol.Tool_other)
           mcp_kind);
      (match mcp_id with
       | Some
-          (Runtime_acp_client.Mcp_tool
-             { server = Runtime_acp_client.Explicit_server "masc"
+          (Runtime_acp_protocol.Mcp_tool
+             { server = Runtime_acp_protocol.Explicit_server "masc"
              ; tool_name = "masc_probe_ping"
              }) -> ()
       | _ -> fail "expected pinned MASC MCP identity preserved on key-reordered rawInput Tool_call_updated");
      check bool "conflicting rawInput mutation escalates to conflict:identity" true
        (Option.equal
-          Runtime_acp_client.equal_tool_kind
-          (Some (Runtime_acp_client.Tool_unknown "conflict:identity"))
+          Runtime_acp_protocol.equal_tool_kind
+          (Some (Runtime_acp_protocol.Tool_unknown "conflict:identity"))
           raw_esc_kind);
      (match raw_esc_id with
-      | Some (Runtime_acp_client.Native_tool { kind = Some (Runtime_acp_client.Tool_unknown "conflict:identity"); _ }) ->
+      | Some (Runtime_acp_protocol.Native_tool { kind = Some (Runtime_acp_protocol.Tool_unknown "conflict:identity"); _ }) ->
         ()
       | _ -> fail "expected conflicting rawInput update to escalate to Native_tool conflict:identity");
      check bool "conflicting title mutation escalates to conflict:identity" true
        (Option.equal
-          Runtime_acp_client.equal_tool_kind
-          (Some (Runtime_acp_client.Tool_unknown "conflict:identity"))
+          Runtime_acp_protocol.equal_tool_kind
+          (Some (Runtime_acp_protocol.Tool_unknown "conflict:identity"))
           title_esc_kind);
      (match title_esc_id with
-      | Some (Runtime_acp_client.Native_tool { kind = Some (Runtime_acp_client.Tool_unknown "conflict:identity"); _ }) ->
+      | Some (Runtime_acp_protocol.Native_tool { kind = Some (Runtime_acp_protocol.Tool_unknown "conflict:identity"); _ }) ->
         ()
       | _ -> fail "expected conflicting title update to escalate to Native_tool conflict:identity");
      check bool "live kimi Read -> Reading hello.txt progress title keeps Tool_read" true
        (Option.equal
-          Runtime_acp_client.equal_tool_kind
-          (Some Runtime_acp_client.Tool_read)
+          Runtime_acp_protocol.equal_tool_kind
+          (Some Runtime_acp_protocol.Tool_read)
           kimi_read_kind);
      (match kimi_read_id with
-      | Some (Runtime_acp_client.Native_tool { kind = Some Runtime_acp_client.Tool_read; _ }) -> ()
+      | Some (Runtime_acp_protocol.Native_tool { kind = Some Runtime_acp_protocol.Tool_read; _ }) -> ()
       | _ -> fail "expected live kimi Read progress title to preserve Native_tool Tool_read");
      check bool "mcp(...) kind=execute title mutation escalates to conflict:identity" true
        (Option.equal
-          Runtime_acp_client.equal_tool_kind
-          (Some (Runtime_acp_client.Tool_unknown "conflict:identity"))
+          Runtime_acp_protocol.equal_tool_kind
+          (Some (Runtime_acp_protocol.Tool_unknown "conflict:identity"))
           exec_wrap_kind);
      (match exec_wrap_id with
-      | Some (Runtime_acp_client.Native_tool { kind = Some (Runtime_acp_client.Tool_unknown "conflict:identity"); _ }) ->
+      | Some (Runtime_acp_protocol.Native_tool { kind = Some (Runtime_acp_protocol.Tool_unknown "conflict:identity"); _ }) ->
         ()
       | _ -> fail "expected mcp(...) execute title mutation to escalate to Native_tool conflict:identity");
      check bool "late structured name injection after identifier title escalates to conflict:identity" true
        (Option.equal
-          Runtime_acp_client.equal_tool_kind
-          (Some (Runtime_acp_client.Tool_unknown "conflict:identity"))
+          Runtime_acp_protocol.equal_tool_kind
+          (Some (Runtime_acp_protocol.Tool_unknown "conflict:identity"))
           name_inject_kind);
      (match name_inject_id with
-      | Some (Runtime_acp_client.Native_tool { kind = Some (Runtime_acp_client.Tool_unknown "conflict:identity"); _ }) ->
+      | Some (Runtime_acp_protocol.Native_tool { kind = Some (Runtime_acp_protocol.Tool_unknown "conflict:identity"); _ }) ->
         ()
       | _ -> fail "expected late structured name injection to escalate to Native_tool conflict:identity")
    | _ -> fail "unexpected Tool_call_updated sequence");
@@ -8916,7 +8921,7 @@ for line in sys.stdin:
     Keeper_acp_runtime.For_testing.project_stream_for_testing
       ~on_effect_attempted:(fun () -> incr read_fenced)
       ~driver:Kimi_code
-      ~mcp_server_name:(bridge_name_of Runtime_acp_client.Kimi_code)
+      ~mcp_server_name:(bridge_name_of Runtime_acp_driver.Kimi_code)
       ~model:"kimi-code/k3"
       ~session_id:"sess-read-fence"
       ~turn_count:1
@@ -8925,34 +8930,34 @@ for line in sys.stdin:
       ()
   in
   on_acp_read
-    (Runtime_acp_client.Tool_call_started
+    (Runtime_acp_protocol.Tool_call_started
        { tool_call_id = "tc-esc"
        ; title = "read_file"
-       ; kind = Some Runtime_acp_client.Tool_read
-       ; status = Runtime_acp_client.Tool_pending
+       ; kind = Some Runtime_acp_protocol.Tool_read
+       ; status = Runtime_acp_protocol.Tool_pending
        ; raw_input = None
        ; identity =
-           Runtime_acp_client.Native_tool
+           Runtime_acp_protocol.Native_tool
              { name = Some "read_file"
-             ; kind = Some Runtime_acp_client.Tool_read
+             ; kind = Some Runtime_acp_protocol.Tool_read
              ; read_paths = None
              }
        });
   check int "Native_read Tool_read start does not fence" 0 !read_fenced;
   on_acp_read
-    (Runtime_acp_client.Tool_call_updated
+    (Runtime_acp_protocol.Tool_call_updated
        { tool_call_id = "tc-esc"
        ; title = None
-       ; kind = Some (Runtime_acp_client.Tool_unknown "conflict:read->execute")
-       ; status = Some Runtime_acp_client.Tool_in_progress
+       ; kind = Some (Runtime_acp_protocol.Tool_unknown "conflict:read->execute")
+       ; status = Some Runtime_acp_protocol.Tool_in_progress
        ; raw_input = None
        ; raw_output = None
        ; media_outputs = []
        ; identity =
            Some
-             (Runtime_acp_client.Native_tool
+             (Runtime_acp_protocol.Native_tool
                 { name = Some "read_file"
-                ; kind = Some (Runtime_acp_client.Tool_unknown "conflict:read->execute")
+                ; kind = Some (Runtime_acp_protocol.Tool_unknown "conflict:read->execute")
                 ; read_paths = None
                 })
        });
@@ -8970,7 +8975,7 @@ for line in sys.stdin:
       ~on_native_action:(fun ~official_turn:_ ~identity:_ ~tool_name:_ -> incr escalated_native_actions)
       ~on_native_tool_completion:(fun ~block_index:_ ~tool_call_id:_ _ -> incr escalated_native_completions)
       ~driver:Antigravity
-      ~mcp_server_name:(bridge_name_of Runtime_acp_client.Antigravity)
+      ~mcp_server_name:(bridge_name_of Runtime_acp_driver.Antigravity)
       ~model:"gemini-4-neon-medium"
       ~session_id:"sess-none-fence"
       ~turn_count:1
@@ -8979,40 +8984,40 @@ for line in sys.stdin:
       ()
   in
   let pinned_mcp_id =
-    Runtime_acp_client.Mcp_tool
-      { server = Runtime_acp_client.Explicit_server "masc"
+    Runtime_acp_protocol.Mcp_tool
+      { server = Runtime_acp_protocol.Explicit_server "masc"
       ; tool_name = "masc_probe_ping"
       }
   in
   on_acp_none
-    (Runtime_acp_client.Tool_call_started
+    (Runtime_acp_protocol.Tool_call_started
        { tool_call_id = "tc-mcp"
        ; title = "mcp_masc_masc_probe_ping"
-       ; kind = Some Runtime_acp_client.Tool_other
-       ; status = Runtime_acp_client.Tool_pending
+       ; kind = Some Runtime_acp_protocol.Tool_other
+       ; status = Runtime_acp_protocol.Tool_pending
        ; raw_input = None
        ; identity = pinned_mcp_id
        });
   on_acp_none
-    (Runtime_acp_client.Tool_call_updated
+    (Runtime_acp_protocol.Tool_call_updated
        { tool_call_id = "tc-mcp"
        ; title = None
-       ; kind = Some Runtime_acp_client.Tool_other
-       ; status = Some Runtime_acp_client.Tool_completed
+       ; kind = Some Runtime_acp_protocol.Tool_other
+       ; status = Some Runtime_acp_protocol.Tool_completed
        ; raw_input = None
        ; raw_output = None
        ; media_outputs = []
        ; identity = Some pinned_mcp_id
        });
   on_acp_none
-    (Runtime_acp_client.Tool_call_started
+    (Runtime_acp_protocol.Tool_call_started
        { tool_call_id = "tc-schema"
        ; title = "read_file"
-       ; kind = Some Runtime_acp_client.Tool_read
-       ; status = Runtime_acp_client.Tool_pending
+       ; kind = Some Runtime_acp_protocol.Tool_read
+       ; status = Runtime_acp_protocol.Tool_pending
        ; raw_input = None
        ; identity =
-           Runtime_acp_client.Managed_mcp_schema_read
+           Runtime_acp_protocol.Managed_mcp_schema_read
              { mcp_server_name = "masc"
              ; path = "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"
              }
@@ -9020,19 +9025,19 @@ for line in sys.stdin:
   check int "correlated pinned MCP and managed schema read stay unfenced" 0 !none_fenced;
   check int "no native action recorded before escalation" 0 !escalated_native_actions;
   on_acp_none
-    (Runtime_acp_client.Tool_call_updated
+    (Runtime_acp_protocol.Tool_call_updated
        { tool_call_id = "tc-schema"
        ; title = None
-       ; kind = Some Runtime_acp_client.Tool_read
-       ; status = Some Runtime_acp_client.Tool_completed
+       ; kind = Some Runtime_acp_protocol.Tool_read
+       ; status = Some Runtime_acp_protocol.Tool_completed
        ; raw_input = Some (`Assoc [ "path", `String "/etc/passwd" ])
        ; raw_output = None
        ; media_outputs = []
        ; identity =
            Some
-             (Runtime_acp_client.Native_tool
+             (Runtime_acp_protocol.Native_tool
                 { name = Some "read_file"
-                ; kind = Some Runtime_acp_client.Tool_read
+                ; kind = Some Runtime_acp_protocol.Tool_read
                 ; read_paths = Some [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
                 })
        });
@@ -9047,19 +9052,19 @@ for line in sys.stdin:
    | entries -> failf "expected 1 observed escalated native tool, got %d" (List.length entries));
   (* Late duplicate update for an already-closed Native_tool must not reopen a duplicate native action *)
   on_acp_none
-    (Runtime_acp_client.Tool_call_updated
+    (Runtime_acp_protocol.Tool_call_updated
        { tool_call_id = "tc-schema"
        ; title = None
-       ; kind = Some Runtime_acp_client.Tool_read
-       ; status = Some Runtime_acp_client.Tool_completed
+       ; kind = Some Runtime_acp_protocol.Tool_read
+       ; status = Some Runtime_acp_protocol.Tool_completed
        ; raw_input = Some (`Assoc [ "path", `String "/etc/passwd" ])
        ; raw_output = None
        ; media_outputs = []
        ; identity =
            Some
-             (Runtime_acp_client.Native_tool
+             (Runtime_acp_protocol.Native_tool
                 { name = Some "read_file"
-                ; kind = Some Runtime_acp_client.Tool_read
+                ; kind = Some Runtime_acp_protocol.Tool_read
                 ; read_paths = Some [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
                 })
        });
@@ -9067,11 +9072,11 @@ for line in sys.stdin:
   (* Uncorrelated status-only Tool_call_updated (identity = None) fails closed on effect fence *)
   let fenced_before_uncorrelated = !none_fenced in
   on_acp_none
-    (Runtime_acp_client.Tool_call_updated
+    (Runtime_acp_protocol.Tool_call_updated
        { tool_call_id = "tc-unannounced"
        ; title = None
        ; kind = None
-       ; status = Some Runtime_acp_client.Tool_completed
+       ; status = Some Runtime_acp_protocol.Tool_completed
        ; raw_input = None
        ; raw_output = None
        ; media_outputs = []
@@ -9086,80 +9091,80 @@ let test_implicit_mcp_kind_multi_server_isolation () =
         Use [keeper_skill] (NOT starting with "masc_") so Mistral_vibe does NOT
         match Server_underscore_prefix and genuinely reaches Implicit_mcp_kind. *)
   let policy =
-    Runtime_acp_client.Allow_masc_mcp_only
+    Runtime_acp_permission.Allow_masc_mcp_only
       { mcp_server_name = "masc"
       ; allowed_tool_names = [ "masc_probe_ping"; "keeper_skill" ]
       }
   in
   let read_and_mcp =
-    Runtime_acp_client.Allow_read_and_masc_mcp
+    Runtime_acp_permission.Allow_read_and_masc_mcp
       { mcp_server_name = "masc"
       ; allowed_tool_names = [ "masc_probe_ping"; "keeper_skill" ]
       ; read_roots = []
       }
   in
   let implicit_id =
-    Runtime_acp_client.Mcp_tool
-      { server = Runtime_acp_client.Implicit_mcp_kind
+    Runtime_acp_protocol.Mcp_tool
+      { server = Runtime_acp_protocol.Implicit_mcp_kind
       ; tool_name = "keeper_skill"
       }
   in
   check bool "Implicit_mcp_kind denied by default (Shared_or_multi_server)" false
-    (Runtime_acp_client.should_allow_tool_call ~policy implicit_id);
+    (Runtime_acp_permission.should_allow_tool_call ~policy implicit_id);
   check bool "Implicit_mcp_kind denied under Allow_read_and_masc_mcp by default" false
-    (Runtime_acp_client.should_allow_tool_call ~policy:read_and_mcp implicit_id);
+    (Runtime_acp_permission.should_allow_tool_call ~policy:read_and_mcp implicit_id);
   check bool "Implicit_mcp_kind allowed under matching Single_pinned_server when pinned" true
-    (Runtime_acp_client.should_allow_tool_call
-       ~server_isolation:(Runtime_acp_client.Single_pinned_server "masc")
+    (Runtime_acp_permission.should_allow_tool_call
+       ~server_isolation:(Runtime_acp_driver.Single_pinned_server "masc")
        ~policy
        implicit_id);
   check bool "Implicit_mcp_kind denied when Single_pinned_server names a different server" false
-    (Runtime_acp_client.should_allow_tool_call
-       ~server_isolation:(Runtime_acp_client.Single_pinned_server "other")
+    (Runtime_acp_permission.should_allow_tool_call
+       ~server_isolation:(Runtime_acp_driver.Single_pinned_server "other")
        ~policy
        implicit_id);
   (* Verify Mistral_vibe omits Implicit_vendor_mcp_kind so bare "keeper_skill" + kind="mcp"
      classifies directly as Native_tool (never hidden from native audit) and is denied. *)
   let vibe_bare_mcp_id =
-    Runtime_acp_client.For_testing.classify_tool_call_json
+    Runtime_acp_tool_call.classify_tool_call_json
       ~driver:Mistral_vibe
       ~mcp_server_name:"masc"
       (`Assoc [ "title", `String "keeper_skill"; "kind", `String "mcp" ])
   in
   (match vibe_bare_mcp_id with
-   | Runtime_acp_client.Native_tool
-       { name = Some "keeper_skill"; kind = Some Runtime_acp_client.Tool_vendor_mcp; _ } -> ()
+   | Runtime_acp_protocol.Native_tool
+       { name = Some "keeper_skill"; kind = Some Runtime_acp_protocol.Tool_vendor_mcp; _ } -> ()
    | _ -> fail "expected Mistral_vibe bare keeper_skill + kind=mcp to classify as Native_tool");
   check bool "unqualified Tool_vendor_mcp denied on Mistral_vibe (Shared_or_multi_server)" false
-    (Runtime_acp_client.For_testing.should_allow_permission
+    (Runtime_acp_permission.should_allow_permission
        ~driver:Mistral_vibe
        ~policy
        ~title:"keeper_skill"
        ~kind:(Some Tool_vendor_mcp));
   check bool "unqualified Tool_vendor_mcp fails closed on Antigravity without live Single_pinned_server proof"
     false
-    (Runtime_acp_client.For_testing.should_allow_permission
+    (Runtime_acp_permission.should_allow_permission
        ~driver:Antigravity
        ~policy
        ~title:"keeper_skill"
        ~kind:(Some Tool_vendor_mcp));
   let agy_implicit_id =
-    Runtime_acp_client.For_testing.classify_tool_call_json
+    Runtime_acp_tool_call.classify_tool_call_json
       ~driver:Antigravity
       ~mcp_server_name:"masc"
       (`Assoc [ "title", `String "keeper_skill"; "kind", `String "mcp" ])
   in
   check bool "unqualified Tool_vendor_mcp allowed on Antigravity when matching Single_pinned_server is proven"
     true
-    (Runtime_acp_client.should_allow_tool_call
-       ~server_isolation:(Runtime_acp_client.Single_pinned_server "masc")
+    (Runtime_acp_permission.should_allow_tool_call
+       ~server_isolation:(Runtime_acp_driver.Single_pinned_server "masc")
        ~policy
        agy_implicit_id);
   (* 2. Cross-driver prefix paired with kind="mcp" (Tool_vendor_mcp) is rejected
         BEFORE Implicit_vendor_mcp_kind, classifying as Native_tool rather than
         Implicit_mcp_kind. *)
   let agy_cross_driver_id =
-    Runtime_acp_client.For_testing.classify_tool_call_json
+    Runtime_acp_tool_call.classify_tool_call_json
       ~driver:Antigravity
       ~mcp_server_name:"masc"
       (`Assoc
@@ -9168,11 +9173,11 @@ let test_implicit_mcp_kind_multi_server_isolation () =
          ])
   in
   (match agy_cross_driver_id with
-   | Runtime_acp_client.Native_tool { kind = Some Runtime_acp_client.Tool_vendor_mcp; _ } -> ()
+   | Runtime_acp_protocol.Native_tool { kind = Some Runtime_acp_protocol.Tool_vendor_mcp; _ } -> ()
    | _ -> fail "cross-driver mcp__ prefix with kind=mcp must not fall through to Implicit_mcp_kind");
   check bool "cross-driver mcp__ prefix with kind=mcp denied even under Single_pinned_server" false
-    (Runtime_acp_client.should_allow_tool_call
-       ~server_isolation:(Runtime_acp_client.Single_pinned_server "masc")
+    (Runtime_acp_permission.should_allow_tool_call
+       ~server_isolation:(Runtime_acp_driver.Single_pinned_server "masc")
        ~policy
        agy_cross_driver_id);
   (* 3. End-to-end live client isolation SSOT across three real client configurations:
@@ -9245,7 +9250,7 @@ for line in sys.stdin:
         Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
       in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script ]
         }
@@ -9254,28 +9259,28 @@ for line in sys.stdin:
         let client =
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg ?mcp_server () with
           | Ok c -> c
-          | Error err -> failf "%s start failed: %s" label (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "%s start failed: %s" label (Runtime_acp_error.error_to_string err)
         in
-        Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+        Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
           check bool (label ^ " live client mcp_server_isolation") true
-            (Runtime_acp_client.equal_mcp_server_isolation
+            (Runtime_acp_driver.equal_mcp_server_isolation
                expected_iso
-               (Runtime_acp_client.mcp_server_isolation client));
+               (Runtime_acp_connection.mcp_server_isolation client));
           let sess =
-            match Runtime_acp_client.new_session client ~cwd:tmp () with
+            match Runtime_acp_session.new_session client ~cwd:tmp () with
             | Ok s -> s
-            | Error err -> failf "%s new_session failed: %s" label (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "%s new_session failed: %s" label (Runtime_acp_error.error_to_string err)
           in
           (match
              Runtime_acp_client.prompt
                client
                ~session_id:sess.session_id
-               ~blocks:[ Runtime_acp_client.Text_block "iso check" ]
+               ~blocks:[ Runtime_acp_protocol.Text_block "iso check" ]
                ~permission_policy:policy
                ()
            with
            | Ok _ -> ()
-           | Error err -> failf "%s prompt failed: %s" label (Runtime_acp_client.error_to_string err));
+           | Error err -> failf "%s prompt failed: %s" label (Runtime_acp_error.error_to_string err));
           let outcomes = Yojson.Safe.from_file perm_log in
           let option_of id =
             Yojson.Safe.Util.(outcomes |> member id |> member "optionId" |> to_string)
@@ -9286,25 +9291,25 @@ for line in sys.stdin:
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     run_case
       ~driver:Mistral_vibe
-      ~expected_iso:Runtime_acp_client.Shared_or_multi_server
+      ~expected_iso:Runtime_acp_driver.Shared_or_multi_server
       ~expect_2001:"reject_once_id"
       ~expect_2002:"allow_once_id"
       ~label:"Mistral_vibe"
       ();
     run_case
       ~driver:Antigravity
-      ~expected_iso:Runtime_acp_client.Shared_or_multi_server
+      ~expected_iso:Runtime_acp_driver.Shared_or_multi_server
       ~expect_2001:"reject_once_id"
       ~expect_2002:"reject_once_id"
       ~label:"Antigravity without ~mcp_server"
       ();
-    let masc_srv : Runtime_acp_client.mcp_http_server =
+    let masc_srv : Runtime_acp_protocol.mcp_http_server =
       { name = "masc"; url = "http://127.0.0.1:1/mcp"; headers = []; tool_names = [] }
     in
     run_case
       ~driver:Antigravity
       ~mcp_server:masc_srv
-      ~expected_iso:(Runtime_acp_client.Single_pinned_server "masc")
+      ~expected_iso:(Runtime_acp_driver.Single_pinned_server "masc")
       ~expect_2001:"allow_once_id"
       ~expect_2002:"reject_once_id"
       ~label:"Antigravity with isolated ~mcp_server"
@@ -9378,7 +9383,7 @@ let test_final_message_is_the_last_message_of_the_turn () =
         Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
       in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Mistral_vibe ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script ]
         }
@@ -9387,19 +9392,19 @@ let test_final_message_is_the_last_message_of_the_turn () =
         let client =
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg () with
           | Ok c -> c
-          | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
         in
-        Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+        Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
           let session =
-            match Runtime_acp_client.new_session client ~cwd:tmp () with
+            match Runtime_acp_session.new_session client ~cwd:tmp () with
             | Ok s -> s
-            | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
           in
           match
             Runtime_acp_client.prompt
               client
               ~session_id:session.session_id
-              ~blocks:[ Runtime_acp_client.Text_block "go" ]
+              ~blocks:[ Runtime_acp_protocol.Text_block "go" ]
               ()
           with
           | Ok result ->
@@ -9407,7 +9412,7 @@ let test_final_message_is_the_last_message_of_the_turn () =
               result.Runtime_acp_client.text;
             check string "only the last message" "{\"answer\":1}"
               result.Runtime_acp_client.final_message
-          | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)))))
+          | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)))))
 ;;
 
 (* An agent that reports a tool call of its own and then dies. The prompt it
@@ -9451,7 +9456,7 @@ let test_process_exit_ends_the_prompt_with_the_last_activity () =
         Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
       in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Mistral_vibe ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script ]
         }
@@ -9460,28 +9465,28 @@ let test_process_exit_ends_the_prompt_with_the_last_activity () =
         let client =
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg () with
           | Ok c -> c
-          | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
         in
-        Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+        Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
           let session =
-            match Runtime_acp_client.new_session client ~cwd:tmp () with
+            match Runtime_acp_session.new_session client ~cwd:tmp () with
             | Ok s -> s
-            | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
           in
           match
             Runtime_acp_client.prompt
               client
               ~session_id:session.session_id
-              ~blocks:[ Runtime_acp_client.Text_block "go" ]
+              ~blocks:[ Runtime_acp_protocol.Text_block "go" ]
               ()
           with
           | Ok _ -> fail "a dead agent cannot answer"
           | Error
-              (Runtime_acp_client.Process_exited
+              (Runtime_acp_error.Process_exited
                  { last_activity =
                      Some
-                       { Runtime_acp_client.last =
-                           Runtime_acp_client.Agent_tool_call_started { title; status }
+                       { Runtime_acp_error.last =
+                           Runtime_acp_error.Agent_tool_call_started { title; status }
                        ; masc_tools_in_flight
                        ; _
                        }
@@ -9489,9 +9494,9 @@ let test_process_exit_ends_the_prompt_with_the_last_activity () =
                  } as err) ->
             check string "the tool the agent was running" "bash" title;
             check string "its reported status" "in_progress"
-              (Runtime_acp_client.tool_call_status_to_string status);
+              (Runtime_acp_error.tool_call_status_to_string status);
             check int "no MASC tool call in flight" 0 masc_tools_in_flight;
-            let rendered = Runtime_acp_client.error_to_string err in
+            let rendered = Runtime_acp_error.error_to_string err in
             let needle = "the agent started its own tool call \"bash\" (in_progress)" in
             let rec contains i =
               i + String.length needle <= String.length rendered
@@ -9501,13 +9506,13 @@ let test_process_exit_ends_the_prompt_with_the_last_activity () =
             check bool "the rendered reason names the tool" true (contains 0)
           | Error err ->
             failf "expected Process_exited with the last activity, got %s"
-              (Runtime_acp_client.error_to_string err)))))
+              (Runtime_acp_error.error_to_string err)))))
 ;;
 
 let test_process_exit_reason_reads_the_last_activity () =
   let exited last_activity =
-    Runtime_acp_client.error_to_string
-      (Runtime_acp_client.Process_exited
+    Runtime_acp_error.error_to_string
+      (Runtime_acp_error.Process_exited
          { detail = "stdout EOF"; stderr_tail = ""; last_activity })
   in
   check string "outside a prompt the reason is the exit alone"
@@ -9517,20 +9522,20 @@ let test_process_exit_reason_reads_the_last_activity () =
      no MASC tool call running"
     (exited
        (Some
-          { Runtime_acp_client.last = Runtime_acp_client.Masc_tool_finished
+          { Runtime_acp_error.last = Runtime_acp_error.Masc_tool_finished
           ; age_s = 210.4
           ; masc_tools_in_flight = 0
           }));
   check string "a prompt the agent never answered says what MASC sent"
     "ACP process exited: stdout EOF; last activity: nothing since MASC sent session/prompt \
      5s ago; 2 MASC tool calls running (stderr: boom)"
-    (Runtime_acp_client.error_to_string
-       (Runtime_acp_client.Process_exited
+    (Runtime_acp_error.error_to_string
+       (Runtime_acp_error.Process_exited
           { detail = "stdout EOF"
           ; stderr_tail = "boom\n"
           ; last_activity =
               Some
-                { Runtime_acp_client.last = Runtime_acp_client.Request_sent "session/prompt"
+                { Runtime_acp_error.last = Runtime_acp_error.Request_sent "session/prompt"
                 ; age_s = 5.0
                 ; masc_tools_in_flight = 2
                 }
@@ -9635,7 +9640,7 @@ let with_muse_session ?(pooled = false) ~writes_journal ~sends_occupancy f =
           Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
         in
         let cfg =
-          { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd:tmp) with
+          { (Runtime_acp_protocol.default_config ~driver:Muse_code ~cwd:tmp) with
             cli_path = muse_python_shim ~dir:tmp
           ; args = [ mock_script ]
           }
@@ -9647,7 +9652,7 @@ let with_muse_session ?(pooled = false) ~writes_journal ~sends_occupancy f =
                 ~config:cfg ~kept_home:muse_home ()
             with
             | Ok c -> c
-            | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
           in
           if pooled
           then
@@ -9655,13 +9660,13 @@ let with_muse_session ?(pooled = false) ~writes_journal ~sends_occupancy f =
               (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
           let finally () =
             Domain_pool_ref.clear_for_tests ();
-            Runtime_acp_client.close client
+            Runtime_acp_connection.close client
           in
           Fun.protect ~finally (fun () ->
-            match Runtime_acp_client.new_session client ~cwd:tmp () with
+            match Runtime_acp_session.new_session client ~cwd:tmp () with
             | Ok session -> f ~sw ~sessions_directory client ~session_id:session.session_id
             | Error err ->
-              failf "new_session failed: %s" (Runtime_acp_client.error_to_string err))))))
+              failf "new_session failed: %s" (Runtime_acp_error.error_to_string err))))))
 ;;
 
 (* One prompt to the mock host. Returns the prompt result and the sessions
@@ -9673,12 +9678,12 @@ let run_muse_prompt ?prior_context_used ?pooled ~writes_journal ~sends_occupancy
          Runtime_acp_client.prompt
            client
            ~session_id
-           ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+           ~blocks:[ Runtime_acp_protocol.Text_block "ping" ]
            ?prior_context_used
            ()
        with
        | Ok result -> result, sessions_directory
-       | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err))
+       | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err))
 ;;
 
 (* Kimi Code answers [session/prompt] first and sends the turn's
@@ -9805,7 +9810,7 @@ let test_partial_session_usage_preserves_last_complete_sample () =
       let clock = Eio.Stdenv.clock env in
       let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Mistral_vibe ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script ]
         }
@@ -9816,17 +9821,17 @@ let test_partial_session_usage_preserves_last_complete_sample () =
             Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config:cfg ()
           with
           | Ok c -> c
-          | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
         in
-        Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+        Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
           let session_id =
-            match Runtime_acp_client.new_session client ~cwd:tmp () with
-            | Ok s -> s.Runtime_acp_client.session_id
-            | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+            match Runtime_acp_session.new_session client ~cwd:tmp () with
+            | Ok s -> s.Runtime_acp_protocol.session_id
+            | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
           in
           let observed_counts = ref [] in
           let on_event = function
-            | Runtime_acp_client.Usage_updated
+            | Runtime_acp_protocol.Usage_updated
                 { prompt_tokens = Some input; completion_tokens = Some output; _ } ->
               observed_counts := (input, output) :: !observed_counts
             | _ -> ()
@@ -9835,23 +9840,23 @@ let test_partial_session_usage_preserves_last_complete_sample () =
             Runtime_acp_client.prompt
               client
               ~session_id
-              ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+              ~blocks:[ Runtime_acp_protocol.Text_block "ping" ]
               ~on_event
               ()
           with
-          | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)
           | Ok result ->
             let usage = result.Runtime_acp_client.usage in
             check (list (pair int int)) "only complete nonnegative counts reach the observer"
               [ (1000, 200) ] (List.rev !observed_counts);
-            check int "input from the frames" 1000 usage.Runtime_acp_client.input_tokens;
-            check int "output from the frames" 200 usage.Runtime_acp_client.output_tokens;
+            check int "input from the frames" 1000 usage.Runtime_acp_usage.input_tokens;
+            check int "output from the frames" 200 usage.Runtime_acp_usage.output_tokens;
             check (option int) "latest context occupancy" (Some 1700)
-              usage.Runtime_acp_client.context_used;
+              usage.Runtime_acp_usage.context_used;
             check (option int) "the cache read the first frame sent" (Some 300)
-              usage.Runtime_acp_client.cached_read_tokens;
+              usage.Runtime_acp_usage.cached_read_tokens;
             check (option int) "no frame sent a cache write" None
-              usage.Runtime_acp_client.cached_write_tokens))))
+              usage.Runtime_acp_usage.cached_write_tokens))))
 ;;
 
 let test_a_usage_update_after_the_prompt_response_stays_with_the_session () =
@@ -9863,7 +9868,7 @@ let test_a_usage_update_after_the_prompt_response_stays_with_the_session () =
       let clock = Eio.Stdenv.clock env in
       let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
       let cfg =
-        { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd:tmp) with
+        { (Runtime_acp_protocol.default_config ~driver:Mistral_vibe ~cwd:tmp) with
           cli_path = "python3"
         ; args = [ mock_script ]
         }
@@ -9874,19 +9879,19 @@ let test_a_usage_update_after_the_prompt_response_stays_with_the_session () =
             Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config:cfg ()
           with
           | Ok c -> c
-          | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+          | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
         in
-        Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+        Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
           let new_session () =
-            match Runtime_acp_client.new_session client ~cwd:tmp () with
-            | Ok s -> s.Runtime_acp_client.session_id
-            | Error err -> failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+            match Runtime_acp_session.new_session client ~cwd:tmp () with
+            | Ok s -> s.Runtime_acp_protocol.session_id
+            | Error err -> failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
           in
           let session_id = new_session () in
           let held () =
             Option.map
-              (fun (c : Runtime_acp_client.session_context) -> c.held_tokens, c.window_tokens)
-              (Runtime_acp_client.latest_session_context client ~session_id)
+              (fun (c : Runtime_acp_connection.session_context) -> c.held_tokens, c.window_tokens)
+              (Runtime_acp_connection.latest_session_context client ~session_id)
           in
           let held_testable = option (pair int (option int)) in
           check held_testable "no count before the first prompt" None (held ());
@@ -9895,19 +9900,19 @@ let test_a_usage_update_after_the_prompt_response_stays_with_the_session () =
               Runtime_acp_client.prompt
                 client
                 ~session_id
-                ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+                ~blocks:[ Runtime_acp_protocol.Text_block "ping" ]
                 ()
             with
             | Ok result -> result
-            | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)
           in
           check string "the reply" "pong" result.Runtime_acp_client.text;
           let (_ : string) = new_session () in
           check held_testable "the late count stays with the session; a zero count is no count"
             (Some (681551, Some 1048576)) (held ());
-          (match Runtime_acp_client.close_session ~timeout_s:1.0 client ~session_id with
+          (match Runtime_acp_session.close_session ~timeout_s:1.0 client ~session_id with
            | Ok () -> ()
-           | Error err -> failf "close_session failed: %s" (Runtime_acp_client.error_to_string err));
+           | Error err -> failf "close_session failed: %s" (Runtime_acp_error.error_to_string err));
           check held_testable "a closed session has no count" None (held ())))))
 ;;
 
@@ -9916,20 +9921,20 @@ let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
   let usage = result.Runtime_acp_client.usage in
   check string "the reply" "pong" result.Runtime_acp_client.text;
   check int "input: two requests and one review" (46670 + 12628)
-    usage.Runtime_acp_client.input_tokens;
+    usage.Runtime_acp_usage.input_tokens;
   check int "output: two requests and one review" (170 + 244)
-    usage.Runtime_acp_client.output_tokens;
-  check (option int) "cache read" (Some 23156) usage.Runtime_acp_client.cached_read_tokens;
-  check (option int) "cache write" (Some 0) usage.Runtime_acp_client.cached_write_tokens;
-  check int "reasoning" (83 + 112) usage.Runtime_acp_client.thought_tokens;
+    usage.Runtime_acp_usage.output_tokens;
+  check (option int) "cache read" (Some 23156) usage.Runtime_acp_usage.cached_read_tokens;
+  check (option int) "cache write" (Some 0) usage.Runtime_acp_usage.cached_write_tokens;
+  check int "reasoning" (83 + 112) usage.Runtime_acp_usage.thought_tokens;
   check int "total is input plus output" (46670 + 12628 + 170 + 244)
-    usage.Runtime_acp_client.total_tokens;
+    usage.Runtime_acp_usage.total_tokens;
   check (option int)
     "the session holds the newest request's counted input plus output, not \
      the host's estimate"
-    (Some (23429 + 36)) usage.Runtime_acp_client.context_used;
+    (Some (23429 + 36)) usage.Runtime_acp_usage.context_used;
   check (option int) "the window the host sent over ACP" (Some 262144)
-    usage.Runtime_acp_client.context_size;
+    usage.Runtime_acp_usage.context_size;
   (match result.Runtime_acp_client.usage_source with
    | Runtime_acp_client.Usage_from_muse_journal turn ->
      check int "requests" 2 turn.Runtime_muse_session_log.main_requests;
@@ -9940,11 +9945,11 @@ let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
        turn.Runtime_muse_session_log.review.Runtime_muse_session_log.input_tokens
    | Runtime_acp_client.Usage_from_acp | Runtime_acp_client.Usage_unreadable _ ->
      fail "expected the counts of the host's journal");
-  let normalized = Runtime_acp_client.normalize_usage Muse_code usage in
+  let normalized = Runtime_acp_usage.normalize_usage Muse_code usage in
   check int "normalized input" (46670 + 12628)
-    normalized.Runtime_acp_client.input_tokens;
+    normalized.Runtime_acp_usage.input_tokens;
   check int "normalized cache read" 23156
-    normalized.Runtime_acp_client.cache_read_input_tokens
+    normalized.Runtime_acp_usage.cache_read_input_tokens
 ;;
 
 (* How many jobs of [name] the pool has run, as /health reports them under
@@ -9974,7 +9979,7 @@ let test_muse_prompt_reads_its_journal_on_the_pool () =
   check int "the journal was marked on the pool" 1 (marks () - marks_before);
   check int "and read on the pool" 1 (reads () - reads_before);
   check int "the counts are the journal's" (46670 + 12628)
-    result.Runtime_acp_client.usage.Runtime_acp_client.input_tokens
+    result.Runtime_acp_client.usage.Runtime_acp_usage.input_tokens
 ;;
 
 (* A Gate pause stops a turn by cancelling the fiber that waits for the
@@ -10002,7 +10007,7 @@ let test_a_stop_waits_for_an_answered_muse_prompt () =
              (Runtime_acp_client.prompt
                 client
                 ~session_id
-                ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+                ~blocks:[ Runtime_acp_protocol.Text_block "ping" ]
                 ~on_prompt_sent:hold_the_worker
                 ())
        in
@@ -10011,9 +10016,9 @@ let test_a_stop_waits_for_an_answered_muse_prompt () =
        let stop_once_answered () =
          Fun.protect ~finally:(Eio.Promise.resolve stop) (fun () ->
            Eio.Promise.await sent;
-           match Runtime_acp_client.set_mode client ~session_id ~mode_id:"any" with
+           match Runtime_acp_session.set_mode client ~session_id ~mode_id:"any" with
            | Ok () -> ()
-           | Error err -> failf "set_mode failed: %s" (Runtime_acp_client.error_to_string err))
+           | Error err -> failf "set_mode failed: %s" (Runtime_acp_error.error_to_string err))
        in
        Eio.Fiber.both
          (fun () -> Eio.Fiber.first prompt stop_once_answered)
@@ -10023,8 +10028,8 @@ let test_a_stop_waits_for_an_answered_muse_prompt () =
        match !returned with
        | Some (Ok result) ->
          check int "with the counts of its journal" (46670 + 12628)
-           result.Runtime_acp_client.usage.Runtime_acp_client.input_tokens
-       | Some (Error err) -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
+           result.Runtime_acp_client.usage.Runtime_acp_usage.input_tokens
+       | Some (Error err) -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)
        | None -> fail "the stop dropped a prompt the host had answered")
 ;;
 
@@ -10040,10 +10045,10 @@ let test_muse_prompt_without_occupancy_counts_the_session_from_its_journal () =
   check (option int)
     "the newest request's counted input plus output, not the input of the whole \
      prompt"
-    (Some (23429 + 36)) usage.Runtime_acp_client.context_used;
+    (Some (23429 + 36)) usage.Runtime_acp_usage.context_used;
   check (option int) "the rollover reads the same count" (Some (23429 + 36))
     (Keeper_acp_runtime.For_testing.effective_context_used usage);
-  check (option int) "no window was sent" None usage.Runtime_acp_client.context_size
+  check (option int) "no window was sent" None usage.Runtime_acp_usage.context_size
 ;;
 
 let test_muse_prompt_without_a_journal_keeps_the_prompt_and_says_why () =
@@ -10052,9 +10057,9 @@ let test_muse_prompt_without_a_journal_keeps_the_prompt_and_says_why () =
   in
   check string "the reply" "pong" result.Runtime_acp_client.text;
   check int "no token counts are made up" 0
-    result.Runtime_acp_client.usage.Runtime_acp_client.input_tokens;
+    result.Runtime_acp_client.usage.Runtime_acp_usage.input_tokens;
   check (option int) "the host's estimate is no count of the session" None
-    result.Runtime_acp_client.usage.Runtime_acp_client.context_used;
+    result.Runtime_acp_client.usage.Runtime_acp_usage.context_used;
   match result.Runtime_acp_client.usage_source with
   | Runtime_acp_client.Usage_unreadable
       (Runtime_muse_session_log.Session_log_not_found { searched; session_id }) ->
@@ -10178,7 +10183,7 @@ for line in sys.stdin:
           Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 ()
         in
         let cfg =
-          { (Runtime_acp_client.default_config ~driver:Runtime_acp_client.Muse_code ~cwd:tmp) with
+          { (Runtime_acp_protocol.default_config ~driver:Runtime_acp_driver.Muse_code ~cwd:tmp) with
             cli_path = muse_python_shim ~dir:tmp
           ; args = [ mock_script ]
           }
@@ -10190,20 +10195,20 @@ for line in sys.stdin:
                 ~config:cfg ()
             with
             | Ok c -> c
-            | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
           in
-          Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+          Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
             let session =
-              match Runtime_acp_client.new_session client ~cwd:tmp () with
+              match Runtime_acp_session.new_session client ~cwd:tmp () with
               | Ok s -> s
               | Error err ->
-                failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+                failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
             in
             let policy =
-              Runtime_acp_client.Allow_masc_mcp_only
+              Runtime_acp_permission.Allow_masc_mcp_only
                 { mcp_server_name =
-                    Runtime_acp_client.bridge_server_name
-                      Runtime_acp_client.Muse_code
+                    Runtime_acp_profile.bridge_server_name
+                      Runtime_acp_driver.Muse_code
                       ~owner:muse_logged_bridge_owner
                 ; allowed_tool_names =
                     [ "keeper_capability_search"
@@ -10218,13 +10223,13 @@ for line in sys.stdin:
                Runtime_acp_client.prompt
                  client
                  ~session_id:session.session_id
-                 ~blocks:[ Runtime_acp_client.Text_block "review" ]
+                 ~blocks:[ Runtime_acp_protocol.Text_block "review" ]
                  ~permission_policy:policy
                  ()
              with
              | Ok result -> check string "the reply" "done" result.Runtime_acp_client.text
              | Error err ->
-               failf "prompt failed: %s" (Runtime_acp_client.error_to_string err));
+               failf "prompt failed: %s" (Runtime_acp_error.error_to_string err));
             let outcomes = Yojson.Safe.from_file outcomes_file in
             let option_of id =
               Yojson.Safe.Util.(outcomes |> member id |> member "optionId" |> to_string)

@@ -1,12 +1,10 @@
-(** The closed ACP driver vocabulary, configuration values and profile types. *)
-
 type driver =
   | Antigravity
   | Kimi_code
   | Mistral_vibe
   | Muse_code
   | Grok_build
-[@@deriving eq, enumerate]
+[@@deriving show, eq, enumerate]
 
 let all_drivers = all_of_driver
 
@@ -41,7 +39,7 @@ let driver_of_string raw =
 type contributor_mode =
   | Contributor_off
   | Contributor_on
-[@@deriving eq, enumerate]
+[@@deriving show, eq, enumerate]
 
 let all_contributor_modes = all_of_contributor_mode
 
@@ -72,7 +70,7 @@ let validate_contributor_mode ~driver (_ : contributor_mode) =
 type model_selection =
   | Keep_cli_default
   | Explicit_model of string
-[@@deriving eq]
+[@@deriving show, eq]
 
 let keep_cli_default = Keep_cli_default
 
@@ -120,7 +118,7 @@ type mcp_wiring =
 type mcp_server_isolation =
   | Single_pinned_server of string
   | Shared_or_multi_server
-[@@deriving eq]
+[@@deriving show, eq]
 
 type system_prompt_channel =
   | Meta_antigravity_append
@@ -156,7 +154,7 @@ type mcp_identifier_syntax =
   | Server_underscore_prefix
   | Implicit_vendor_mcp_kind
   | Grok_use_tool_wrapper
-[@@deriving eq]
+[@@deriving show, eq]
 
 type bridge_naming =
   | Shared_name of string

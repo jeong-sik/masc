@@ -1,6 +1,5 @@
 module Host = Keeper_official_client_host
 module Session_store = Keeper_official_client_session_store
-module Acp = Runtime_acp_client
 
 let config_error = Host.config_error
 let internal_error = Host.internal_error
@@ -67,23 +66,23 @@ let host_message_length message =
 ;;
 
 let acp_error_to_core_error ?response_clock = function
-  | Acp.Invalid_config detail -> config_error ~field:"acp" detail
-  | Acp.Login_missing as missing ->
+  | Runtime_acp_error.Invalid_config detail -> config_error ~field:"acp" detail
+  | Runtime_acp_error.Login_missing as missing ->
     Agent_core.Error.Provider
       (Llm_provider.Error.AuthError
-         { provider = "acp"; detail = Acp.error_to_string missing })
-  | Acp.Spawn_refused refusal ->
+         { provider = "acp"; detail = Runtime_acp_error.error_to_string missing })
+  | Runtime_acp_error.Spawn_refused refusal ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
          { provider = "acp"
          ; detail =
              "ACP client spawn refused: " ^ Process_eio.spawn_refusal_to_string refusal
          })
-  | Acp.Protocol_error { stage; detail } ->
+  | Runtime_acp_error.Protocol_error { stage; detail } ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ParseError
          { detail = Printf.sprintf "ACP protocol error (%s): %s" stage detail })
-  | Acp.Rpc_error { method_name; code; message; refusal; _ } ->
+  | Runtime_acp_error.Rpc_error { method_name; code; message; refusal; _ } ->
     let detail =
       Printf.sprintf
         "ACP RPC error in %s (code %d): %s"
@@ -105,7 +104,7 @@ let acp_error_to_core_error ?response_clock = function
            (Llm_provider.Error.ProviderReportedError
               { provider = "acp"; error_type = Some (Printf.sprintf "rpc_%d" code); detail }))
       refusal
-  | Acp.Host_turn_failed { code; message; refusal } ->
+  | Runtime_acp_error.Host_turn_failed { code; message; refusal } ->
     let detail =
       Printf.sprintf
         "ACP host recorded the prompt as failed (%s): %s"
@@ -121,25 +120,25 @@ let acp_error_to_core_error ?response_clock = function
            (Llm_provider.Error.ProviderReportedError
               { provider = "acp"; error_type = Some code; detail }))
       refusal
-  | Acp.Timeout { seconds; stage = Some stage; _ } ->
+  | Runtime_acp_error.Timeout { seconds; stage = Some stage; _ } ->
     Agent_core.Error.Api
       (Agent_core.Retry.Timeout
          { message = Printf.sprintf "ACP timeout in %s after %.1fs" stage seconds
          ; phase = None
          })
-  | Acp.Timeout { seconds; _ } ->
+  | Runtime_acp_error.Timeout { seconds; _ } ->
     Agent_core.Error.Api
       (Agent_core.Retry.Timeout
          { message = Printf.sprintf "ACP timeout after %.1fs" seconds
          ; phase = None
          })
-  | Acp.Process_exited _ as exited ->
+  | Runtime_acp_error.Process_exited _ as exited ->
     (* The rendering carries the agent's last activity, so the blocker summary
        and the turn record say where the agent stopped. *)
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
-         { provider = "acp"; detail = Acp.error_to_string exited })
-  | Acp.Client_closed ->
+         { provider = "acp"; detail = Runtime_acp_error.error_to_string exited })
+  | Runtime_acp_error.Client_closed ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
          { provider = "acp"; detail = "ACP client closed" })
@@ -148,10 +147,10 @@ let acp_error_to_core_error ?response_clock = function
      [Attempt_rejected] moves the walk to the next candidate, records
      [Rejected_before_dispatch], and rests no account; it is not a size
      refusal, so the same candidate gets no shorter retry. *)
-  | Acp.Message_over_client_limit _ as over ->
+  | Runtime_acp_error.Message_over_client_limit _ as over ->
     Agent_core.Error.Api
       (Llm_provider.Retry.InvalidRequest
-         { message = Acp.error_to_string over
+         { message = Runtime_acp_error.error_to_string over
          ; reason = Llm_provider.Retry.Attempt_rejected
          })
 ;;
@@ -161,7 +160,7 @@ let acp_error_to_core_error ?response_clock = function
    storms. Transport, timeout, protocol, and non-quota RPC failures still evict
    the entry to keep session state clean. *)
 let should_evict_persistent_child_on_error = function
-  | Acp.Rpc_error { refusal; _ } | Acp.Host_turn_failed { refusal; _ } ->
+  | Runtime_acp_error.Rpc_error { refusal; _ } | Runtime_acp_error.Host_turn_failed { refusal; _ } ->
     (match refusal with
      | Some (Llm_provider.Retry.Signal_hard_quota _ | Llm_provider.Retry.Signal_rate_limited _) -> false
      | Some (Llm_provider.Retry.Signal_context_overflow _)
@@ -170,26 +169,26 @@ let should_evict_persistent_child_on_error = function
      | Some (Llm_provider.Retry.Signal_authorization_error _)
      | Some (Llm_provider.Retry.Signal_provider_unavailable _)
      | None -> true)
-  | Acp.Invalid_config _
-  | Acp.Login_missing
-  | Acp.Spawn_refused _
-  | Acp.Protocol_error _
-  | Acp.Timeout _
-  | Acp.Process_exited _
-  | Acp.Client_closed -> true
+  | Runtime_acp_error.Invalid_config _
+  | Runtime_acp_error.Login_missing
+  | Runtime_acp_error.Spawn_refused _
+  | Runtime_acp_error.Protocol_error _
+  | Runtime_acp_error.Timeout _
+  | Runtime_acp_error.Process_exited _
+  | Runtime_acp_error.Client_closed -> true
   (* Refused before sending: the child and its session saw nothing. *)
-  | Acp.Message_over_client_limit _ -> false
+  | Runtime_acp_error.Message_over_client_limit _ -> false
 ;;
 
 let session_failure_of_acp_error : _ -> Session_store.failure = function
-  | Acp.Invalid_config _ | Acp.Login_missing -> Transient Pre_dispatch_failed
-  | Acp.Spawn_refused refusal -> Session_store.failure_of_spawn_refusal refusal
-  | Acp.Protocol_error _ -> Recovery Protocol_failed
-  | Acp.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
-  | Acp.Host_turn_failed
+  | Runtime_acp_error.Invalid_config _ | Runtime_acp_error.Login_missing -> Transient Pre_dispatch_failed
+  | Runtime_acp_error.Spawn_refused refusal -> Session_store.failure_of_spawn_refusal refusal
+  | Runtime_acp_error.Protocol_error _ -> Recovery Protocol_failed
+  | Runtime_acp_error.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
+  | Runtime_acp_error.Host_turn_failed
       { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ } ->
     Recovery (Input_rejected Bootstrap_floor_exceeded)
-  | Acp.Host_turn_failed
+  | Runtime_acp_error.Host_turn_failed
       { refusal =
           ( None
           | Some
@@ -201,7 +200,7 @@ let session_failure_of_acp_error : _ -> Session_store.failure = function
               | Llm_provider.Retry.Signal_provider_unavailable _ ) )
       ; _
       }
-  | Acp.Rpc_error
+  | Runtime_acp_error.Rpc_error
       { refusal =
           ( None
           | Some
@@ -213,8 +212,8 @@ let session_failure_of_acp_error : _ -> Session_store.failure = function
               | Llm_provider.Retry.Signal_provider_unavailable _ ) )
       ; _
       } -> Recovery Provider_rejected
-  | Acp.Timeout _ | Acp.Process_exited _ | Acp.Client_closed -> Recovery Transport_interrupted
-  | Acp.Message_over_client_limit _ -> Transient Pre_dispatch_failed
+  | Runtime_acp_error.Timeout _ | Runtime_acp_error.Process_exited _ | Runtime_acp_error.Client_closed -> Recovery Transport_interrupted
+  | Runtime_acp_error.Message_over_client_limit _ -> Transient Pre_dispatch_failed
 ;;
 
 (* A context overflow is judged by when it came: in a Gate continuation the
@@ -248,8 +247,8 @@ let classify_context_overflow
 let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observed
   : _ -> Session_store.failure * Agent_core.Error.t
   = function
-  | ( Acp.Rpc_error {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
-    | Acp.Host_turn_failed {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
+  | ( Runtime_acp_error.Rpc_error {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
+    | Runtime_acp_error.Host_turn_failed {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
     ) as err ->
     (match Keeper_fork_laws.body_decision Provider_413 activity_observed with
      | Refused_body -> session_failure_of_acp_error err, acp_error_to_core_error err
@@ -259,7 +258,7 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
          (Llm_provider.Error.ProviderReportedError
             { provider="acp"; error_type=Some "body_refused_after_activity"
             ; detail="ACP returned a body refusal after observed activity" }))
-  | Acp.Rpc_error
+  | Runtime_acp_error.Rpc_error
       { method_name
       ; code
       ; message
@@ -283,7 +282,7 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
            code
            (host_message_length message))
       ~before_activity_error:(acp_error_to_core_error rpc_err)
-  | Acp.Host_turn_failed
+  | Runtime_acp_error.Host_turn_failed
       { code; message; refusal = Some (Llm_provider.Retry.Signal_context_overflow _) } as
     failed ->
     classify_context_overflow
@@ -302,11 +301,11 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
            code
            (host_message_length message))
       ~before_activity_error:(acp_error_to_core_error failed)
-  | ( Acp.Invalid_config _
-    | Acp.Login_missing
-    | Acp.Spawn_refused _
-    | Acp.Protocol_error _
-    | Acp.Rpc_error
+  | ( Runtime_acp_error.Invalid_config _
+    | Runtime_acp_error.Login_missing
+    | Runtime_acp_error.Spawn_refused _
+    | Runtime_acp_error.Protocol_error _
+    | Runtime_acp_error.Rpc_error
         { refusal =
             ( None
             | Some
@@ -317,7 +316,7 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
                 | Llm_provider.Retry.Signal_provider_unavailable _ ) )
         ; _
         }
-    | Acp.Host_turn_failed
+    | Runtime_acp_error.Host_turn_failed
         { refusal =
             ( None
             | Some
@@ -328,19 +327,19 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
                 | Llm_provider.Retry.Signal_provider_unavailable _ ) )
         ; _
         }
-    | Acp.Timeout _
-    | Acp.Process_exited _
-    | Acp.Client_closed
-    | Acp.Message_over_client_limit _ ) as err ->
+    | Runtime_acp_error.Timeout _
+    | Runtime_acp_error.Process_exited _
+    | Runtime_acp_error.Client_closed
+    | Runtime_acp_error.Message_over_client_limit _ ) as err ->
     session_failure_of_acp_error err, acp_error_to_core_error ?response_clock err
 ;;
 
 let should_evict_on_session_setup_error = function
-  | Acp.Timeout _ | Acp.Protocol_error _ | Acp.Process_exited _ | Acp.Client_closed -> true
-  | Acp.Invalid_config _
-  | Acp.Login_missing
-  | Acp.Spawn_refused _
-  | Acp.Rpc_error _
-  | Acp.Host_turn_failed _
-  | Acp.Message_over_client_limit _ -> false
+  | Runtime_acp_error.Timeout _ | Runtime_acp_error.Protocol_error _ | Runtime_acp_error.Process_exited _ | Runtime_acp_error.Client_closed -> true
+  | Runtime_acp_error.Invalid_config _
+  | Runtime_acp_error.Login_missing
+  | Runtime_acp_error.Spawn_refused _
+  | Runtime_acp_error.Rpc_error _
+  | Runtime_acp_error.Host_turn_failed _
+  | Runtime_acp_error.Message_over_client_limit _ -> false
 ;;

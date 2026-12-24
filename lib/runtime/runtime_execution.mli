@@ -30,16 +30,16 @@ type claude_code =
   }
 
 type acp_client =
-  { driver : Runtime_acp_client.driver
+  { driver : Runtime_acp_driver.driver
   ; cli_path : string
   ; args : string list
   ; strip_env : string list
   ; skills_dirs : string list
-  ; model : Runtime_acp_client.model_selection
+  ; model : Runtime_acp_driver.model_selection
   ; effort : Llm_provider.Reasoning_effort.t option
       (** The effort that the step states. *)
   ; mode : string option
-  ; contributor_mode : Runtime_acp_client.contributor_mode
+  ; contributor_mode : Runtime_acp_driver.contributor_mode
   ; oauth_source : string option
   }
 

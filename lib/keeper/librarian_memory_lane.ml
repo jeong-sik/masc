@@ -35,15 +35,14 @@ let cli_binding (runtime : Runtime_instance.t) =
       ; effort model_effort
       ]
     | Acp config ->
-      let module Acp = Runtime_acp_client in
       [ text config.cli_path
       ; strings config.args
       ; strings (List.sort_uniq String.compare config.strip_env)
-      ; text (Acp.contributor_mode_to_string config.contributor_mode)
+      ; text (Runtime_acp_driver.contributor_mode_to_string config.contributor_mode)
       ; optional Fun.id config.oauth_source
       ; effort config.effort
       ; text
-          (Acp.resolve_mode_for_posture ~driver:config.driver
+          (Runtime_acp_protocol.resolve_mode_for_posture ~driver:config.driver
              ~posture:Runtime_native_tools.Native_none ~configured_mode:config.mode)
       ]
   in

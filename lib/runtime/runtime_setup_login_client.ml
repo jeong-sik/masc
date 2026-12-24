@@ -9,7 +9,7 @@ type browser = Host_browser | Idle_command of string
 type login =
   | Native of { client : native; account_home : string }
   | Acp_keyring of
-      { driver : Runtime_acp_client.driver
+      { driver : Runtime_acp_driver.driver
       ; host : Runtime_account_access.host_account
       }
 (* A login and the browser decided for its sign-in. Whatever makes a login
@@ -51,9 +51,9 @@ let native_client = function
 let installation : client -> Runtime_official_cli_install.client = function
   | Codex -> Codex
   | Claude -> Claude
-  | Mistral_vibe -> Runtime_acp_client.install_client_of_driver Mistral_vibe
-  | Kimi_code -> Runtime_acp_client.install_client_of_driver Kimi_code
-  | Antigravity_acp -> Runtime_acp_client.install_client_of_driver Antigravity
+  | Mistral_vibe -> Runtime_acp_driver.install_client_of_driver Mistral_vibe
+  | Kimi_code -> Runtime_acp_driver.install_client_of_driver Kimi_code
+  | Antigravity_acp -> Runtime_acp_driver.install_client_of_driver Antigravity
 
 let of_service : Runtime_service.t -> client option = function
   | Codex -> Some Codex
@@ -66,7 +66,7 @@ let of_service : Runtime_service.t -> client option = function
 let official_client : Runtime_service.t -> Runtime_official_cli_install.client option = function
   | Codex -> Some Codex
   | Claude_code -> Some Claude
-  | Acp driver -> Some (Runtime_acp_client.install_client_of_driver driver)
+  | Acp driver -> Some (Runtime_acp_driver.install_client_of_driver driver)
   | Http _ -> None
 
 type operator_refusal = Inherited_home | Unsupported_connection
@@ -132,9 +132,9 @@ let login_of ~account_request ~runtime_root ~account_id ~client ~account =
   match client with
   | Codex -> native_home ~runtime_root ~account_id ~client:Codex_home account
   | Claude -> native_home ~runtime_root ~account_id ~client:Claude_home account
-  | Mistral_vibe -> host_keyring ~account_request ~driver:Runtime_acp_client.Mistral_vibe account
-  | Kimi_code -> host_keyring ~account_request ~driver:Runtime_acp_client.Kimi_code account
-  | Antigravity_acp -> host_keyring ~account_request ~driver:Runtime_acp_client.Antigravity account
+  | Mistral_vibe -> host_keyring ~account_request ~driver:Runtime_acp_driver.Mistral_vibe account
+  | Kimi_code -> host_keyring ~account_request ~driver:Runtime_acp_driver.Kimi_code account
+  | Antigravity_acp -> host_keyring ~account_request ~driver:Runtime_acp_driver.Antigravity account
 
 let prepare ~account_request ~browser ~runtime_root ~account_id ~client ~account =
   Result.map (fun login -> { login; browser })
@@ -167,7 +167,7 @@ let terminal_sign_in (provider : Runtime_schema.provider) =
 let argv ~cli_path t =
   let client = match t.login with
     | Native {client; _} -> installation (native_client client)
-    | Acp_keyring {driver; _} -> Runtime_acp_client.install_client_of_driver driver
+    | Acp_keyring {driver; _} -> Runtime_acp_driver.install_client_of_driver driver
   in
   cli_path :: login_arguments client
 
@@ -179,7 +179,7 @@ let client_environment = function
     Runtime_claude_auth_status.login_environment ~account_home
     |> Result.map_error Runtime_claude_error.error_to_string
   | Acp_keyring { driver; _ } ->
-    Ok (Runtime_acp_client.official_client_environment ~driver ~extra_strip_env:[])
+    Ok (Runtime_acp_host_command.official_client_environment ~driver ~extra_strip_env:[])
 
 (* The variable that names the command an official client runs to open a
    link. Claude Code 2.1.326 runs the file it names, with the link as its one
@@ -271,7 +271,7 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
     let config = { (Runtime_claude_command.default_config ~cwd:account_home) with cli_path } in
     claude_signed_in (Runtime_claude_auth_status.probe_subscription ~mgr ~clock ~cwd ~account config)
   | Acp_keyring { driver; host = _ } ->
-    let install_client = Runtime_acp_client.install_client_of_driver driver in
+    let install_client = Runtime_acp_driver.install_client_of_driver driver in
     let* spawn_path =
       Runtime_official_cli_install.spawn_path install_client ~command:cli_path
       |> Result.map_error Runtime_official_cli_install.path_error_message
@@ -280,7 +280,7 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
      | Ok (Unix.WEXITED 0, _, _) -> Ok Login_completed
      | Ok ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _) | Error _ ->
        Error
-         (Runtime_acp_client.driver_label driver
+         (Runtime_acp_driver.driver_label driver
           ^ " CLI did not report a healthy version after setup."))
 
 let publish ~workspace ~integration_id ~cli_path t = match t.login with
@@ -288,4 +288,4 @@ let publish ~workspace ~integration_id ~cli_path t = match t.login with
     Runtime_setup_accounts.register_home ~workspace ~integration_id ~cli_path ~account_home
     |> Result.map_error Runtime_setup_accounts.error_message
   | Acp_keyring { driver; _ } ->
-    Error (Runtime_acp_client.driver_label driver ^ " stores credentials in the host OS keyring/CLI store and publishes no separate setup credential copy.")
+    Error (Runtime_acp_driver.driver_label driver ^ " stores credentials in the host OS keyring/CLI store and publishes no separate setup credential copy.")

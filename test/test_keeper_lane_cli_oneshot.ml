@@ -1223,13 +1223,13 @@ let test_input_size_refusal_classification () =
    account: the walk goes on to the next slot, the slot is not rested, and
    the size is the lane's to read. *)
 let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
-  let over : Runtime_acp_client.message_over_limit =
-    { message_bytes = Runtime_acp_client.antigravity_message_max_bytes + 1
-    ; max_bytes = Runtime_acp_client.antigravity_message_max_bytes
+  let over : Runtime_acp_driver.message_over_limit =
+    { message_bytes = Runtime_acp_driver.antigravity_message_max_bytes + 1
+    ; max_bytes = Runtime_acp_driver.antigravity_message_max_bytes
     }
   in
   let acp_over = Masc.Fusion_official_client.Acp_failure
-      (Runtime_acp_client.Message_over_client_limit over)
+      (Runtime_acp_error.Message_over_client_limit over)
   in
   let failure = Cli_oneshot.Execution_failed { runtime_id = "agy.gemini"; cause = acp_over } in
   check bool "the refusal does not rest the slot" false
@@ -1240,7 +1240,7 @@ let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
   check bool "the refusal leaves no standing" true
     (Option.is_none
        (Masc.Fusion_official_client.For_testing.acp_standing_of_error ~now
-          (Runtime_acp_client.Message_over_client_limit over)));
+          (Runtime_acp_error.Message_over_client_limit over)));
   with_runtime (fun () ->
     Eio_main.run @@ fun env ->
     let calls = ref 0 in
@@ -1289,7 +1289,7 @@ let test_codex_session_budget_and_acp_quota_refusal () =
   in
   let acp runtime ?(code = -32000) ?data message =
     mk_exec runtime (Masc.Fusion_official_client.Acp_failure
-      (Runtime_acp_client.rpc_error ~method_name:"session/prompt" ~code ~message ~data))
+      (Runtime_acp_error.rpc_error ~method_name:"session/prompt" ~code ~message ~data))
   in
   let provider_code value = `Assoc [ "code", `String value ] in
   let acp_quota = acp "kimi_acp.k3" ~data:(provider_code "exceeded_current_quota_error") "quota" in

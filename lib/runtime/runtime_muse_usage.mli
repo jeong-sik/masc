@@ -7,7 +7,7 @@
     as a prompt for a session, so a release without [usage] could start one:
     the read asks [--version] first and sends nothing below
     {!minimum_version}. Both commands run with the environment the ACP host
-    starts from ({!Runtime_acp_client.official_client_environment}), so they
+    starts from ({!Runtime_acp_host_command.official_client_environment}), so they
     use the operator's own Muse sign-in and do not update the binary, in an
     empty working folder that is removed when the read ends. *)
 

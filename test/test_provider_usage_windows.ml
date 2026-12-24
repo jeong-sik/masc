@@ -1771,15 +1771,15 @@ let no_antigravity ~scope:_ _ = fail "an Antigravity read was asked for"
 let no_muse ~scope:_ _ = fail "a Muse Code read was asked for"
 
 let muse_exec : Runtime_execution.acp_client =
-  { driver = Runtime_acp_client.Muse_code
+  { driver = Runtime_acp_driver.Muse_code
   ; cli_path = "/usr/bin/true"
   ; args = [ "acp" ]
   ; strip_env = []
   ; skills_dirs = []
-  ; model = Runtime_acp_client.keep_cli_default
+  ; model = Runtime_acp_driver.keep_cli_default
   ; effort = None
   ; mode = None
-  ; contributor_mode = Runtime_acp_client.default_contributor_mode
+  ; contributor_mode = Runtime_acp_driver.default_contributor_mode
   ; oauth_source = None
   }
 

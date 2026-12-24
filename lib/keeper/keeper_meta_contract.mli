@@ -210,6 +210,13 @@ val missing_required_sandbox_profile_error :
 (** Error text shared by effective-meta reconcile and keeper-up parsing when a
     declarative keeper profile omits the required [sandbox_profile]. *)
 
+val declared_or_live :
+  Keeper_types_profile.keeper_profile_defaults -> 'a option -> 'a option -> 'a option
+(** [declared_or_live defaults declared live] is an optional setting of a
+    Keeper whose keeper.toml is [defaults]. The file owns the setting: a key it
+    leaves out is unset, whatever the running record still holds. [live] answers
+    only for a Keeper that has no file ([defaults.manifest_path = None]). *)
+
 val missing_required_sandbox_image_error :
   keeper_name:string ->
   Keeper_types_profile.sandbox_profile ->

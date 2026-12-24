@@ -105,6 +105,14 @@ include Keeper_types_profile_toml
 let normalize_keeper_group = Keeper_types_profile_defaults.normalize_keeper_group
 let normalize_remote_endpoint = Keeper_types_profile_defaults.normalize_remote_endpoint
 
+let default_telemetry_feedback_window_hours =
+  Keeper_types_profile_defaults.default_telemetry_feedback_window_hours
+;;
+
+let max_telemetry_feedback_window_hours =
+  Keeper_types_profile_defaults.max_telemetry_feedback_window_hours
+;;
+
 (* ── JSON workspace-seq helpers ───────────────────────────────────────── *)
 
 let operator_todo_placeholder_marker = "OPERATOR_TODO"

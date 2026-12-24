@@ -199,21 +199,11 @@ module Ns = Runtime_toml_namespace
 let obsolete_top_level_namespaces = [ "system"; "routes"; "profiles" ]
 
 (* A provider's bindings are a top-level table named after its id, so the id
-   may not be a table another reader owns: [Runtime_toml_namespace] for the
-   tables with a reader of their own, the keeper runtime settings'
-   namespaces from their registry, and the obsolete tables this loader still
-   refuses. Only provider ids become top-level tables; a model id sits under
+   may not be a table another reader owns ([Runtime_toml_namespace]) or an
+   obsolete table this loader still refuses. Only provider ids become top-level tables; a model id sits under
    [[models]] and inside [[<provider>.<model>]], and an SSH endpoint under
    [[exec.ssh.endpoints]], so neither can collide and neither is checked. *)
-let reserved_provider_ids =
-  let base = List.map Ns.key Ns.all in
-  let extra =
-    List.filter
-      (fun name -> not (List.exists (String.equal name) base))
-      Keeper_runtime_config.owned_namespaces
-  in
-  base @ extra @ obsolete_top_level_namespaces
-;;
+let reserved_provider_ids = List.map Ns.key Ns.all @ obsolete_top_level_namespaces
 
 let is_reserved name = List.exists (String.equal name) reserved_provider_ids
 

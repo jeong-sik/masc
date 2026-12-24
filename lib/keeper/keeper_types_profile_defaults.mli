@@ -61,6 +61,12 @@ type keeper_profile_defaults = {
 
 val empty_keeper_profile_defaults : keeper_profile_defaults
 
+val default_telemetry_feedback_window_hours : int
+(** What [telemetry_feedback_window_hours] is when the key is absent. *)
+
+val max_telemetry_feedback_window_hours : int
+(** The longest window a turn summarizes: one week. *)
+
 val normalize_keeper_group : string option -> string option
 (** Trim a configured group name. A missing or blank group is [None]. *)
 

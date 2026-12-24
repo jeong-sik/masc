@@ -9,7 +9,7 @@ module Keeper_oauth = struct
 
   (* Registered as Toml_only. These names identify slots in the boot store. *)
   let setting get shipped field =
-    let toml_key = "keeper_oauth." ^ field in
+    let toml_key = Runtime_toml_namespace.path Keeper_oauth field in
     let store_name = "MASC_KEEPER_OAUTH_" ^ String.uppercase_ascii field in
     { store_name; toml_key; read = (fun () -> get ~default:(shipped toml_key) store_name) }
   ;;
@@ -90,7 +90,7 @@ module Mcp_client_config = struct
 
   (* Registered as Toml_only. These names identify slots in the boot store. *)
   let text ~store_name field =
-    let toml_key = "mcp_client." ^ field in
+    let toml_key = Runtime_toml_namespace.path Mcp_client field in
     { store_name
     ; toml_key
     ; read = (fun () -> get_string ~default:(Shipped_runtime_toml.string toml_key) store_name)

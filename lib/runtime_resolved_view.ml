@@ -435,7 +435,7 @@ let read_exact_lanes () =
 let project ~now ~(config : Workspace.config) ~admission_of ~registry =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let keeper_names =
-    Runtime_dispatch_lanes.all_keeper_names ~assignments:snapshot.rs_assignments ~config
+    Runtime_dispatch_lanes.operator_keeper_names ~assignments:snapshot.rs_assignments ~config
   in
   let catalog = Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ()) in
   let antigravity_rows = antigravity_catalog_rows ~catalog in

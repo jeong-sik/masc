@@ -44,8 +44,12 @@ export function optionalKeeperScalar(field: ConfigFieldSpec): boolean {
     case 'keeper.max_context_override':
     case 'keeper.sandbox_image':
     case 'keeper.microvm_backend':
+    case 'keeper.microvm_memory':
+    case 'keeper.microvm_cpus':
     case 'keeper.network_mode':
     case 'keeper.remote_endpoint':
+    case 'keeper.observation_run':
+    case 'keeper.telemetry_feedback_window_hours':
     case 'keeper.tools.native':
       return true
     default: return false

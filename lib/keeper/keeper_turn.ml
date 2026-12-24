@@ -835,8 +835,10 @@ let run_keeper_invocation_turn_admitted_inner
                 | Some true ->
                   let window_hours =
                     match meta.telemetry_feedback_window_hours with
-                    | Some n when n > 0 -> min n 168
-                    | _ -> 24
+                    | Some n when n > 0 ->
+                      min n Keeper_types_profile.max_telemetry_feedback_window_hours
+                    | Some _ | None ->
+                      Keeper_types_profile.default_telemetry_feedback_window_hours
                   in
                   let window_minutes = window_hours * 60 in
                   (* compute reads JSONL via Eio (Fs_compat.fold_jsonl_lines),

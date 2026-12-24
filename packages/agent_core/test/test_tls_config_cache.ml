@@ -37,6 +37,16 @@ let test_cached_physical_identity () =
          (first == second))
 ;;
 
+let test_names_chacha20_first () =
+  match Api_common.tls_client_config () with
+  | Error err -> skip_note err
+  | Ok config ->
+    Alcotest.(check bool)
+      "the client names its ciphers in masc's order"
+      true
+      ((Tls.Config.of_client config).Tls.Config.ciphers = Tls_ciphers.preferred)
+;;
+
 let test_make_https_result_reuses_cache () =
   match Api_common.tls_client_config () with
   | Error err -> skip_note err
@@ -58,6 +68,7 @@ let () =
             "make_https_result reuses cache"
             `Quick
             test_make_https_result_reuses_cache
+        ; Alcotest.test_case "ChaCha20 first" `Quick test_names_chacha20_first
         ] )
     ]
 ;;

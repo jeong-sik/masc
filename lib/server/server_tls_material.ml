@@ -216,6 +216,7 @@ let load_or_generate ~now ~base_path ~bind_host ~cert_file ~key_file =
 let tls_config t =
   match
     Tls.Config.server
+      ~ciphers:Tls_ciphers.preferred
       ~certificates:(`Single (t.chain, t.key))
       ~alpn_protocols:[ alpn_h2; alpn_http1 ]
       ~version:(`TLS_1_3, `TLS_1_3)

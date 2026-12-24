@@ -82,6 +82,7 @@
   ; Cohttp_eio + Websocket-functor stack.
   uri
   ca-certs
+  masc.tls_ciphers
   tls
   tls-eio
   domain-name

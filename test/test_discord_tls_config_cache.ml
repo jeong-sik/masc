@@ -23,7 +23,11 @@ let test_physical_identity () =
     Alcotest.(check bool)
       "same physical Tls.Config.client on repeat calls"
       true
-      (first == second)
+      (first == second);
+    Alcotest.(check bool)
+      "the client names its ciphers in masc's order"
+      true
+      ((Tls.Config.of_client first).Tls.Config.ciphers = Tls_ciphers.preferred)
 ;;
 
 let () =

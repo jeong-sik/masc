@@ -211,6 +211,9 @@ let tls_client ~sw ~net ~port ~alpn =
   let session = Tls_eio.client_of_flow config flow in
   match Tls_eio.epoch session with
   | Ok epoch ->
+    (* This client names AES first, as a browser does. *)
+    check bool "the listener chose ChaCha20-Poly1305" true
+      (epoch.Tls.Core.ciphersuite = `CHACHA20_POLY1305_SHA256);
     epoch.Tls.Core.alpn_protocol, Tls_stream_socket.wrap ~on_send_shutdown:ignore session
   | Error () -> fail "no session after the client handshake"
 ;;

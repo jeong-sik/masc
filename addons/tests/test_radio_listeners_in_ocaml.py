@@ -216,8 +216,9 @@ class Work:
         self.instants += MOST
         waiting = self.there("SELECT count(*) FROM listener_requests WHERE channel='pop' AND status='pending'")[0][0]
         most = MOST - 1 - waiting
-        rows = (f"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {most}) "
-                "INSERT INTO listener_requests(id, channel, listener_name, query_text, created_at, updated_at) "
+        # Python counts the rows of a statement only when it starts with INSERT.
+        rows = ("INSERT INTO listener_requests(id, channel, listener_name, query_text, created_at, updated_at) "
+                f"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {most}) "
                 f"SELECT 'crowd-' || i, 'pop', 'many', 'a song', {first!r} + i * {APART!r}, {first!r} FROM n")
         more = [self.asks()[0] for _ in range(3)]
         for request in more:

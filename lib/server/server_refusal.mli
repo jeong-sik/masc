@@ -44,8 +44,6 @@ module Code : sig
     | Artifact_check_conflict
     | Artifact_check_unavailable
     | Artifact_check_commit_uncertain
-    | Shared_artifacts_unavailable
-    | Share_config_invalid
 
   type draft =
     | Invalid_draft_open
@@ -106,8 +104,6 @@ module Code : sig
     | Reference_too_large
     | Reference_unreadable
     | Invalid_play_observation
-    | Play_bearer_required
-    | Invalid_play_credential
     | Invalid_room_request
     | Room_message_conflict
     | Room_unavailable
@@ -157,7 +153,6 @@ module Code : sig
     | Page_out_of_range
     | Payload_too_large
     | Pdf_text_not_served
-    | Shared_attachment_unavailable
     | Store_io_failed
     | Transform_failed
     | Truncated_upload
@@ -253,7 +248,6 @@ module Code : sig
     | Server_unavailable
 
   type shared_board =
-    | Shared_board_unavailable
     | Invalid_board_comment_page
     | Unsupported_board_post_response_format
 

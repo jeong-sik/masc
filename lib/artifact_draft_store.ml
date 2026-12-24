@@ -1127,7 +1127,7 @@ type export_result =
   | Export_generation_changed of Artifact_draft.target
   | Export_refused of Document_renderer.refusal
   | Export_unavailable of Document_renderer.unavailable
-  | Export_store_unavailable of string
+  | Export_store_unavailable of store_unavailable
 
 let max_export_append_retries = 5
 
@@ -1197,7 +1197,7 @@ let load_durable_media ~store att_id =
   let id = Draft_block.Attachment_id.to_string att_id in
   match Attachment_store.get_meta store ~id with
   | Error err ->
-    Error (`Store_unavailable (Attachment_store.get_error_to_string err))
+    Error (`Store_unavailable (Attachment_read err))
   | Ok None ->
     Error (`Invalid (Printf.sprintf "referenced attachment %s not found" id))
   | Ok (Some meta) ->
@@ -1209,7 +1209,7 @@ let load_durable_media ~store att_id =
         | Attachment_store.Image ->
           (match Attachment_store.get_bytes store ~id with
            | Error err ->
-             Error (`Store_unavailable (Attachment_store.get_error_to_string err))
+             Error (`Store_unavailable (Attachment_read err))
            | Ok None ->
              Error (`Invalid (Printf.sprintf "referenced attachment %s bytes missing" id))
            | Ok (Some bytes) -> Ok (`Image (id, meta, bytes)))
@@ -1606,11 +1606,11 @@ let export_draft
         Export_invalid Published_artifact.invalid_id_message
       else
         match directory ~base_path with
-        | Error err -> Export_store_unavailable (store_unavailable_to_string err)
+        | Error err -> Export_store_unavailable err
         | Ok None -> Export_missing
         | Ok (Some _) ->
           (match load_history ~base_path artifact_id with
-           | Error err -> Export_store_unavailable (store_unavailable_to_string err)
+           | Error err -> Export_store_unavailable err
            | Ok (_, None) -> Export_missing
            | Ok (initial_snapshot, Some initial_history) ->
              let initial_draft = Draft.current initial_history in
@@ -1651,7 +1651,7 @@ let export_draft
                     | Error (`Unsupported_hwpx reason) ->
                       Unsupported_hwpx_export { reason }
                     | Error (`Invalid msg) -> Export_invalid msg
-                    | Error (`Store_unavailable msg) -> Export_store_unavailable msg
+                    | Error (`Store_unavailable err) -> Export_store_unavailable err
                     | Ok input_tar ->
                       (match
                          Document_renderer.export_document
@@ -1685,10 +1685,10 @@ let export_draft
                           with
                           | Error err ->
                             Export_store_unavailable
-                              (Attachment_store.put_error_to_string err)
+                              (Store_io (Attachment_store.put_error_to_string err))
                           | Ok meta ->
                             (match Draft_block.Attachment_id.of_string meta.id with
-                             | Error msg -> Export_store_unavailable msg
+                             | Error msg -> Export_store_unavailable (Store_io msg)
                              | Ok attachment_id ->
                                let rec record_exported_line
                                    attempts
@@ -1708,7 +1708,7 @@ let export_draft
                                        ~actor
                                        ~at
                                    with
-                                   | Error msg -> Export_store_unavailable msg
+                                   | Error msg -> Export_store_unavailable (Store_io msg)
                                    | Ok (entry, next_history) ->
                                      (match
                                         append_entry
@@ -1738,26 +1738,23 @@ let export_draft
                                          | Ok (next_snap, Some next_h) ->
                                            record_exported_line (attempts + 1) next_snap next_h
                                          | Ok (_, None) -> Export_missing
-                                         | Error err ->
-                                           Export_store_unavailable
-                                             (store_unavailable_to_string err))
+                                         | Error err -> Export_store_unavailable err)
                                       | Retry ->
                                         Export_store_unavailable
-                                          "export ledger append contended after retries"
+                                          (Store_io "export ledger append contended after retries")
                                       | Uncertain ->
                                         Export_store_unavailable
-                                          "export ledger append outcome uncertain"
+                                          (Store_io "export ledger append outcome uncertain")
                                       | Failed err ->
-                                        Export_store_unavailable
-                                          (store_unavailable_to_string (Journal_tx err)))
+                                        Export_store_unavailable (Journal_tx err))
                                in
                                record_exported_line 0 initial_snapshot initial_history)))))
   in
   try run () with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | Sys_error msg -> Export_store_unavailable msg
+  | Sys_error msg -> Export_store_unavailable (Store_io msg)
   | Unix.Unix_error (err, op, _) ->
-    Export_store_unavailable (op ^ ": " ^ Unix.error_message err)
+    Export_store_unavailable (Store_io (op ^ ": " ^ Unix.error_message err))
 
 let validate_all_files ~base_path =
   let dir = root ~base_path in

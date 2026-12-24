@@ -127,8 +127,9 @@ Proof.
              destruct loud as [least|]; try destruct (least <=? whole); discriminate.
       * destruct wanted as [power|]; [destruct (whole <=? share * power)|];
           destruct loud as [least|]; try destruct (least <=? whole); discriminate.
-      * destruct wanted as [power|]; [destruct (whole <=? share * power)|];
-          destruct loud as [least|]; try destruct (least <=? whole); discriminate.
+      * destruct (stands_out times columns);
+          (destruct wanted as [power|]; [destruct (whole <=? share * power)|];
+           destruct loud as [least|]; try destruct (least <=? whole); discriminate).
     + intros [_ [one [other [R [C W]]]]]. rewrite R, C. apply Nat.leb_le in W. rewrite W. reflexivity.
 Qed.
 

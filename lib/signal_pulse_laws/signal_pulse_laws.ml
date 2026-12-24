@@ -1,11 +1,4 @@
 
-(** val fst : ('a1 * 'a2) -> 'a1 **)
-
-let fst = function
-| (x, _) -> x
-
-
-
 (** val add : int -> int -> int **)
 
 let rec add = (+)
@@ -18,30 +11,6 @@ let rec mul = ( * )
 
 module Nat =
  struct
-  (** val max : int -> int -> int **)
-
-  let rec max n m =
-    (fun fO fS n -> if n=0 then fO () else fS (n-1))
-      (fun _ -> m)
-      (fun n' ->
-      (fun fO fS n -> if n=0 then fO () else fS (n-1))
-        (fun _ -> n)
-        (fun m' -> Stdlib.Int.succ (max n' m'))
-        m)
-      n
-
-  (** val min : int -> int -> int **)
-
-  let rec min n m =
-    (fun fO fS n -> if n=0 then fO () else fS (n-1))
-      (fun _ -> 0)
-      (fun n' ->
-      (fun fO fS n -> if n=0 then fO () else fS (n-1))
-        (fun _ -> 0)
-        (fun m' -> Stdlib.Int.succ (min n' m'))
-        m)
-      n
-
   (** val divmod : int -> int -> int -> int -> int * int **)
 
   let rec divmod x y q u =
@@ -53,14 +22,6 @@ module Nat =
         (fun u' -> divmod x' y q u')
         u)
       x
-
-  (** val div : int -> int -> int **)
-
-  let div x y =
-    (fun fO fS n -> if n=0 then fO () else fS (n-1))
-      (fun _ -> y)
-      (fun y' -> fst (divmod x y' 0 y'))
-      y
  end
 
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
@@ -115,7 +76,9 @@ let interval_due =
 let next_due every due now =
   add due
     (mul every
-      (add (Nat.div ((fun n m -> Stdlib.max 0 (n-m)) now due) every)
+      (add
+        ((fun n m -> if m=0 then 0 else n/m)
+          ((fun n m -> Stdlib.max 0 (n-m)) now due) every)
         (Stdlib.Int.succ 0)))
 
 (** val wait_for : int -> int -> int option -> int -> int **)
@@ -123,6 +86,6 @@ let next_due every due now =
 let wait_for shortest longest due now =
   match due with
   | Some due0 ->
-    Nat.max shortest
-      (Nat.min longest ((fun n m -> Stdlib.max 0 (n-m)) due0 now))
+    Stdlib.max shortest
+      (Stdlib.min longest ((fun n m -> Stdlib.max 0 (n-m)) due0 now))
   | None -> longest

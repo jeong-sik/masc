@@ -1,6 +1,4 @@
-(** MQTT 3.1.1 topic filters and topic names as the signal-triggers
-    bridge checked them: [validate_mqtt_topic_filter] and
-    [mqtt_topic_matches] of [detectors.py]. *)
+(** MQTT 3.1.1 topic filters and topic names. *)
 
 val max_string : int
 (** 65,535: the longest MQTT UTF-8 string (1.5.3), a filter or topic name
@@ -31,8 +29,9 @@ val is_name : string -> bool
 (** A topic name a client may publish to: not empty, without NUL, [+] or
     [#]. *)
 
-val matches : filter -> string -> bool
-(** [mqtt_topic_matches]: a topic name ({!is_name}) matches when each
-    level equals the filter's, [+] standing for one level and [#] for the
-    rest, the parent level included. A filter that starts with [#] or [+]
-    matches no topic that starts with [$]. *)
+val wanted : filter list -> string -> bool
+(** Whether a message with this topic rings: it is a topic name ({!is_name})
+    that one of the filters asks for ([Signal_topic_laws.wanted]): each level
+    is the filter's, [+] standing for one level and [#] for the rest, the
+    parent level included. A filter that starts with [#] or [+] asks for no
+    topic that starts with [$]. *)

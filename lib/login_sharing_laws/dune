@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for a login that several Keepers share
+;; (proofs/login_sharing/LoginSharingLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_login_sharing_laws)
+ (public_name masc.login_sharing_laws)
+ (wrapped false))

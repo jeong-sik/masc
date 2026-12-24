@@ -25,7 +25,9 @@ renew_before_sec = 600
 # The tools that only read, from this server's tool list on 2026-12-17.
 # Any other tool counts as one that writes (atlassian.toml).
 # Left out though the server calls them reads: audit-database, propose-automation, railql-query,
-# and get-bucket-credentials and list-variables, whose answers can hold secret values.
+# and get-bucket-credentials, list-variables and list-webhooks, whose answers can hold
+# secret values (a Slack or Discord webhook address is one). get-service-config names
+# variables without their values, and list-inbound-hooks shows no secret.
 read_tools = [
   "describe-database",
   "describe-environment",
@@ -85,7 +87,6 @@ read_tools = [
   "list-tcp-proxies",
   "list-traces",
   "list-verifiers",
-  "list-webhooks",
   "list-workspaces",
   "railql-schema",
   "railql-validate",

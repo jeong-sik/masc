@@ -208,6 +208,10 @@ val batch_operations : base_path:string -> keeper_name:string ->
   Keeper_chat_operation.Operation_id.t ->
   (Keeper_chat_operation.t list, command_error) result
 
+val undelivered_replies : base_path:string -> keeper_name:string ->
+  (Keeper_chat_operation.t list, command_error) result
+(** {!Keeper_chat_operation_store.undelivered_replies}. *)
+
 val exact_operation
   :  base_path:string
   -> keeper_name:string

@@ -421,6 +421,57 @@ let test_classified_failure_reopens_with_its_batch () =
       (List.map stored (store_ok (Store.list_failed reopened))))
 ;;
 
+(* The next turn asks which replies were not delivered. An operation that failed
+   before delivery is passed over, even with the reference of its turn, and a
+   requeued operation counts from when it settled. *)
+let test_a_reply_is_undelivered_until_a_later_one_settles () =
+  with_store "undelivered-replies" @@ fun _path store ->
+  let submit name ~now =
+    ignore (store_ok (Store.submit store ~now ~operation_id:(id name)
+      ~source:(source "same") ~input:(input name)))
+  in
+  let claim ~now = ignore (store_ok (Store.claim_next store ~now)) in
+  let succeed name ~now =
+    ignore (store_ok (Store.succeed_running store ~now ~operation_id:(id name) ~outcome_ref:name))
+  in
+  let fail_turn name ~now ~kind ~outcome_ref =
+    ignore (store_ok (Store.fail_running store ~now ~operation_id:(id name) ~kind
+      ~detail:"why" ~outcome_ref))
+  in
+  let undelivered what expected =
+    check (list string) what expected
+      (List.map
+         (fun (operation : Operation.t) -> Id.to_string operation.operation_id)
+         (store_ok (Store.undelivered_replies store)))
+  in
+  submit "overtaken" ~now:1.;
+  submit "delivered" ~now:2.;
+  undelivered "nothing has settled" [];
+  ignore (store_ok (Store.move_queued_to_end store ~now:3. ~operation_id:(id "overtaken")));
+  claim ~now:4.;
+  succeed "delivered" ~now:5.;
+  undelivered "a delivered reply" [];
+  claim ~now:6.;
+  fail_turn "overtaken" ~now:7. ~kind:Operation.Delivery_failed ~outcome_ref:(Some "turn");
+  undelivered "an operation admitted earlier can settle last" [ "overtaken" ];
+  submit "crashed" ~now:8.;
+  claim ~now:9.;
+  fail_turn "crashed" ~now:10. ~kind:Operation.Turn_exception ~outcome_ref:(Some "turn");
+  submit "unwritten" ~now:11.;
+  claim ~now:12.;
+  fail_turn "unwritten" ~now:13. ~kind:Operation.Delivery_failed ~outcome_ref:None;
+  undelivered "a failure before delivery is passed over" [ "overtaken" ];
+  submit "answered" ~now:14.;
+  claim ~now:15.;
+  undelivered "a running operation has not settled" [ "overtaken" ];
+  fail_turn "answered" ~now:16. ~kind:Operation.Delivery_failed ~outcome_ref:(Some "turn");
+  undelivered "a later failure takes its place" [ "answered" ];
+  submit "last" ~now:17.;
+  claim ~now:18.;
+  succeed "last" ~now:19.;
+  undelivered "a later delivery ends it" []
+;;
+
 let test_unknown_failure_issue_is_refused () =
   with_store "unknown-issue" @@ fun path store ->
   let operation_id = id "unknown-issue" in
@@ -1301,6 +1352,8 @@ let () =
             test_commit_failure_and_uncertain_readback
         ; test_case "classified failure survives batch settlement and restart" `Quick
             test_classified_failure_reopens_with_its_batch
+        ; test_case "a reply is undelivered until a later one settles" `Quick
+            test_a_reply_is_undelivered_until_a_later_one_settles
         ; test_case "unknown failure issues are refused" `Quick
             test_unknown_failure_issue_is_refused
         ; test_case "terminal SQL immutability" `Quick test_terminal_row_is_sql_immutable

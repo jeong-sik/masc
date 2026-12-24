@@ -98,6 +98,9 @@ In the user message, a line the host wrote opens with input_marker and a space: 
 ### context.input_entry_tag (vars: index, total, speaker, surface, received_at, reply_to)
 [{{index}}/{{total}} · {{speaker}} · {{surface}} · {{received_at}} · reply: {{reply_to}}]
 
+### context.undelivered_reply (vars: received_at, reply_to, reason)
+[Earlier reply not delivered] Your reply to the input received at {{received_at}} (reply: {{reply_to}}) is recorded as a failed delivery: {{reason}}. Your history can hold its text all the same, but nothing confirms that the people it was for saw it.
+
 ### context.reply_delivery
 [Reply delivery]
 Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When a keeper_surface_post ends the turn, no reply text follows. A turn that pauses to wait for a later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.

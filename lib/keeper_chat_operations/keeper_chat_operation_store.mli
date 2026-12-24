@@ -321,6 +321,13 @@ val operations_beginning_with
   -> counted:(source:Yojson.Safe.t -> bool)
   -> (id_prefix_match, error) result
 
+val undelivered_replies : t -> (Operation.t list, error) result
+(** The operations whose turn ended and whose reply the store records as
+    [Delivery_failed], oldest first, unless an operation that began after that
+    settled a delivery of its own, made or failed: its input could name the
+    failure. An operation that waited and then went on from its checkpoint
+    began at its first run. One that failed before delivery is passed over. *)
+
 val list_failed : t -> (Operation.t list, error) result
 (** Every durable [Failed] record, including settled batch members, in queue
     order. The members of a batch stand together where its execution stands,

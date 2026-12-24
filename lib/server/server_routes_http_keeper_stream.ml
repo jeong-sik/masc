@@ -803,6 +803,18 @@ let operation_succeeded ~base_path ~keeper_name request_id =
          operation.Keeper_chat_operation.state)
 ;;
 
+(* The history can hold a reply as if it had been sent. Say so when its
+   delivery is recorded as failed and no later input could. A read that fails
+   leaves the lines out: the turn still answers its own input. *)
+let undelivered_replies ~base_path ~keeper_name =
+  match Keeper_owner_registry.undelivered_replies ~base_path ~keeper_name with
+  | Ok replies -> List.filter_map Keeper_input_entry.undelivered_reply replies
+  | Error error ->
+    Log.Server.warn "the undelivered replies were not read (keeper=%s): %s" keeper_name
+      (Keeper_owner_registry.command_error_to_string error);
+    []
+;;
+
 let operation_payload_of_json ?base_path ?connector_source ?batch
     ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at ~source
     ~input () =
@@ -898,6 +910,11 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
            ~metadata
            ~quoted:(quoted @ Server_discord_turn_context.passive_lines passive))
   in
+  let undelivered_replies =
+    match connector_source with
+    | Some (base_path, _) -> undelivered_replies ~base_path ~keeper_name
+    | None -> []
+  in
   let turn_instructions =
     combined_turn_instructions
       ~turn_instructions:input.turn_instructions
@@ -917,8 +934,9 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; received_at
     ; reply_to = source.continuation_channel
     ; quoted =
-        Option.fold ~none:[] ~some:(fun (c : Gate_keeper_backend.connector_turn_context) -> c.quoted)
-          connector
+        undelivered_replies
+        @ Option.fold ~none:[] ~some:(fun (c : Gate_keeper_backend.connector_turn_context) -> c.quoted)
+            connector
     ; blocks =
         (if String.equal (String.trim raw_message) ""
          then input.user_blocks
@@ -941,8 +959,8 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
   in
   (* A batch renders every member from its own frozen input; the head's
      combined input still names the batch's attachments. What the head read
-     for its connector message (the message it answers, the room's passive
-     lines) goes on the head member. *)
+     (undelivered replies, the message it answers, the room's passive lines)
+     goes on the head member. *)
   let entries, input_operations =
     match batch with
     | None ->

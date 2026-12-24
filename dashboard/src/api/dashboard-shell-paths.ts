@@ -6,7 +6,7 @@ import type { DashboardShellPathsQuery } from '../__generated__/DashboardShellPa
 
 const dashboardShellPathsQuery = graphql`
   query DashboardShellPathsQuery {
-    dashboardShell(light: true) {
+    dashboardShell {
       paths {
         effectiveBasePath
         effectiveMascRoot
@@ -25,7 +25,7 @@ function asNonEmptyString(v: unknown): string | null {
 }
 
 /**
- * Reads `effective_base_path` and `effective_masc_root` from `Query.dashboardShell(light: true)`.
+ * Reads `effective_base_path` and `effective_masc_root` from `Query.dashboardShell`.
  * Used by member-scoped workspace precondition reads and Discord operator authority checks.
  */
 export async function fetchDashboardShellPaths(

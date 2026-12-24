@@ -43,23 +43,29 @@ let row_fields_changed (before : registry_entry) (after : registry_entry) =
 
 (* Every swap of [registry] goes through [swap_in] or [swap_out], so a
    committed swap that changes what the roster shows announces that Keeper's
-   row: an added or removed entry always, a replaced one when
-   its phase or failure moved. Both run inside the lifecycle key lock, which
-   is why the announcement is one non-yielding broadcast that never raises. *)
+   row: an added or removed entry always, a replaced one when its phase or
+   failure moved. A registration and a removal set or drop the phase with no
+   phase event, so they announce the roster too, for the readers that count or
+   list what the registry holds. Both run inside the lifecycle key lock, which
+   is why an announcement is a non-yielding broadcast that never raises. *)
 let swap_in ~current ~key (entry : registry_entry) =
   let before = StringMap.find_opt key current in
   if Atomic.compare_and_set registry current (StringMap.add key entry current)
   then begin
     (match before with
-     | None -> Keeper_row_broadcast.changed ~keeper_name:entry.name
+     | None ->
+       Keeper_row_broadcast.changed ~keeper_name:entry.name;
+       Keeper_row_broadcast.roster_changed ()
      | Some before ->
        (* An update keeps the entry's sizes owner. A registration that
           replaces the entry brings a fresh one, and nothing else would drop
           what the replaced owner kept. *)
-       if before.message_sizes != entry.message_sizes
+       let registered_again = before.message_sizes != entry.message_sizes in
+       if registered_again
        then Keeper_message_measurement_memo.release before.message_sizes;
        if row_fields_changed before entry
-       then Keeper_row_broadcast.changed ~keeper_name:entry.name);
+       then Keeper_row_broadcast.changed ~keeper_name:entry.name;
+       if registered_again then Keeper_row_broadcast.roster_changed ());
     true
   end
   else false
@@ -69,6 +75,7 @@ let swap_out ~current ~key (entry : registry_entry) =
   if Atomic.compare_and_set registry current (StringMap.remove key current)
   then begin
     Keeper_row_broadcast.changed ~keeper_name:entry.name;
+    Keeper_row_broadcast.roster_changed ();
     true
   end
   else false

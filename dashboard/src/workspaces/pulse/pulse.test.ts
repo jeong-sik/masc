@@ -72,6 +72,18 @@ import { PulseWorkspace } from './index'
 import { ROUTE } from '../../routes/paths'
 import { REFRESH_BUSY_LABEL, REFRESH_MIN_BUSY_MS } from '../../components/primitives/refresh-button'
 import type { PulseKeeperRow } from './types'
+
+// A workspace with no unanswered rejection, as Query.dashboardShell says it.
+const NO_REJECTIONS = {
+  tasksDone24h: 0,
+  tasksAwaitingVerification: 0,
+  tasksInProgress: 0,
+  unansweredRejections: 0,
+  oldestUnansweredRejectionAt: null,
+  turns24h: null,
+  verificationsPassed24h: null,
+  verificationsRejected24h: null,
+}
 import type { ProviderUsageScope, RuntimeAccountsPayload, RuntimeResolvedPayload } from '../runtime/types'
 import { standingOf, UNVERIFIED } from '../runtime/runtime-standing.test-fixture'
 
@@ -217,7 +229,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
         generated_at: null,
         project: 'masc',
         version: '0.81.0',
-        counts: { agents: 4, tasks: 20, tasks_done_24h: 12, keepers: 3, configured_keepers: 4, total_runtimes: 2 },
+        configured_keepers: 4,
         scorecard: {
           tasks_done_24h: 12,
           tasks_awaiting_verification: 3,
@@ -227,7 +239,6 @@ describe('Pulse Workspace — Model & Formatters', () => {
           turns_24h: 400_000,
           verifications_passed_24h: 10,
           verifications_rejected_24h: 1,
-          goals_completed_24h: 1,
         },
         groups: [],
       }),
@@ -248,7 +259,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
       generated_at: null,
       project: null,
       version: null,
-      counts: { agents: null, tasks: null, tasks_done_24h: done, keepers: null, configured_keepers: null, total_runtimes: null },
+      configured_keepers: null,
       scorecard: {
         tasks_done_24h: done,
         tasks_awaiting_verification: awaiting,
@@ -258,7 +269,6 @@ describe('Pulse Workspace — Model & Formatters', () => {
         turns_24h: null,
         verifications_passed_24h: null,
         verifications_rejected_24h: null,
-        goals_completed_24h: null,
       },
       groups: [],
     })
@@ -371,7 +381,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
       generated_at: null,
       project: 'masc',
       version: '0.81.0',
-      counts: { agents: 1, tasks: 1, tasks_done_24h: 1, keepers: 1, configured_keepers: 1, total_runtimes: 1 },
+      configured_keepers: 1,
       scorecard: {
         tasks_done_24h: 1,
         tasks_awaiting_verification: 0,
@@ -381,7 +391,6 @@ describe('Pulse Workspace — Model & Formatters', () => {
         turns_24h: 10,
         verifications_passed_24h: 1,
         verifications_rejected_24h: 0,
-        goals_completed_24h: 0,
       },
       groups: [],
     })
@@ -658,14 +667,7 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.1.0' },
-              counts: {
-                agents: 0,
-                tasks: 0,
-                tasksDone24h: 9,
-                keepers: 2,
-                configuredKeepers: 2,
-                totalRuntimes: 2,
-              },
+              counts: { configuredKeepers: 2 },
               scorecard24h: {
                 tasksDone24h: 9,
                 tasksAwaitingVerification: 2,
@@ -675,7 +677,6 @@ describe('PulseWorkspace DOM Integration', () => {
                 turns24h: 1250,
                 verificationsPassed24h: null,
                 verificationsRejected24h: null,
-                goalsCompleted24h: null,
               },
               groups: [{ group: 'Core', keeperCount: 2, keepers: ['code-reviewer-sister', 'e-masc-the-leader'] }],
             },
@@ -958,14 +959,7 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: null },
-              counts: {
-                agents: 0,
-                tasks: 0,
-                tasksDone24h: 0,
-                keepers: 0,
-                configuredKeepers: 0,
-                totalRuntimes: 0,
-              },
+              counts: { configuredKeepers: 0 },
               scorecard24h: {
                 tasksDone24h: 0,
                 tasksAwaitingVerification: 0,
@@ -975,7 +969,6 @@ describe('PulseWorkspace DOM Integration', () => {
                 turns24h: null,
                 verificationsPassed24h: null,
                 verificationsRejected24h: null,
-                goalsCompleted24h: null,
               },
               groups: [],
             },
@@ -1158,15 +1151,8 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: null },
-              counts: {
-                agents: 0,
-                tasks: 0,
-                tasksDone24h: 0,
-                keepers: 1,
-                configuredKeepers: 1,
-                totalRuntimes: 1,
-              },
-              scorecard24h: null,
+              counts: { configuredKeepers: 1 },
+              scorecard24h: { ...NO_REJECTIONS, unansweredRejections: null },
               groups: [],
             },
           },
@@ -1199,7 +1185,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls).toEqual([])
 
     // 2. Signed-in worker loads unified member routes (skips admin-only Query.runtimeMetrics);
-    //    a scorecard that names no count renders "1건 · 일부 미확인"
+    //    a scorecard that could not count its rejections renders "1건 · 일부 미확인"
     authSession.value = makeSignedInSession({ accountId: 'acc-1', role: 'worker' })
     resourceCache.clearAll()
     const view = render(
@@ -1267,22 +1253,10 @@ describe('PulseWorkspace DOM Integration', () => {
   })
 
   // Pulse's own sources, and the five lists the shell reads.
-  // A workspace with no unanswered rejection, as Query.dashboardShell says it.
-  const NO_REJECTIONS = {
-    tasksDone24h: 0,
-    tasksAwaitingVerification: 0,
-    tasksInProgress: 0,
-    unansweredRejections: 0,
-    oldestUnansweredRejectionAt: null,
-    turns24h: null,
-    verificationsPassed24h: null,
-    verificationsRejected24h: null,
-    goalsCompleted24h: null,
-  }
   const queueFetch = (own: {
     readonly pending?: readonly KeeperToolApprovalWaitFields[]
     readonly asks?: readonly unknown[]
-    readonly scorecard?: Readonly<Record<string, unknown>> | null
+    readonly scorecard?: Readonly<Record<string, unknown>>
     readonly shellStatus?: number
     readonly taskLoop?: Readonly<Record<string, unknown>>
   } = {}) =>
@@ -1303,15 +1277,8 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: null },
-              counts: {
-                agents: 0,
-                tasks: 0,
-                tasksDone24h: 0,
-                keepers: 0,
-                configuredKeepers: 0,
-                totalRuntimes: 0,
-              },
-              scorecard24h: own.scorecard === undefined ? NO_REJECTIONS : own.scorecard,
+              counts: { configuredKeepers: 0 },
+              scorecard24h: own.scorecard ?? NO_REJECTIONS,
               groups: [],
             },
           },
@@ -1533,7 +1500,7 @@ describe('PulseWorkspace DOM Integration', () => {
   })
 
   it('does not call the queue empty when the scorecard names no count of unanswered rejections', async () => {
-    vi.stubGlobal('fetch', queueFetch({ scorecard: null }))
+    vi.stubGlobal('fetch', queueFetch({ scorecard: { ...NO_REJECTIONS, unansweredRejections: null } }))
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
@@ -2154,14 +2121,7 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.12.0' },
-              counts: {
-                agents: 1,
-                tasks: 8,
-                tasksDone24h: 3,
-                keepers: 2,
-                configuredKeepers: 2,
-                totalRuntimes: 3,
-              },
+              counts: { configuredKeepers: 2 },
               scorecard24h: {
                 tasksDone24h: 3,
                 tasksAwaitingVerification: 1,
@@ -2171,7 +2131,6 @@ describe('PulseWorkspace DOM Integration', () => {
                 turns24h: 88,
                 verificationsPassed24h: 5,
                 verificationsRejected24h: 1,
-                goalsCompleted24h: 2,
               },
               groups: [{ group: 'Core', keeperCount: 2, keepers: ['alpha', 'beta'] }],
             },
@@ -2214,8 +2173,8 @@ describe('PulseWorkspace DOM Integration', () => {
       data: {
         project: 'masc',
         version: '0.12.0',
-        counts: { keepers: 2, configured_keepers: 2, tasks_done_24h: 3 },
-        scorecard: { unanswered_rejections: 1, oldest_unanswered_rejection_at: '2026-12-06T20:00:00Z', turns_24h: 88 },
+        configured_keepers: 2,
+        scorecard: { tasks_done_24h: 3, unanswered_rejections: 1, oldest_unanswered_rejection_at: '2026-12-06T20:00:00Z', turns_24h: 88 },
         groups: [{ group: 'Core', keeper_count: 2, keepers: ['alpha', 'beta'] }],
       },
     })
@@ -2251,7 +2210,7 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.12.0' },
-              counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 1, configuredKeepers: 1, totalRuntimes: 1 },
+              counts: { configuredKeepers: 1 },
               scorecard24h: {
                 tasksDone24h: 0,
                 tasksAwaitingVerification: 0,
@@ -2261,7 +2220,6 @@ describe('PulseWorkspace DOM Integration', () => {
                 turns24h: 0,
                 verificationsPassed24h: 0,
                 verificationsRejected24h: 0,
-                goalsCompleted24h: 0,
               },
               groups: [],
             },
@@ -2363,7 +2321,7 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.12.0' },
-              counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 1, configuredKeepers: 1, totalRuntimes: 1 },
+              counts: { configuredKeepers: 1 },
               scorecard24h: {
                 tasksDone24h: 0,
                 tasksAwaitingVerification: 0,
@@ -2373,7 +2331,6 @@ describe('PulseWorkspace DOM Integration', () => {
                 turns24h: 0,
                 verificationsPassed24h: 0,
                 verificationsRejected24h: 0,
-                goalsCompleted24h: 0,
               },
               groups: [],
             },

@@ -20,34 +20,18 @@ let make_tools_projection ~(config : Workspace.config) json =
     encoded = Http_response_payload.prepare raw }
 ;;
 
-type t = {
-  generated_at : float;
-  base_path : string;
-  workspace_path : string;
-  masc_root : string;
-  shell : Yojson.Safe.t;
-  shell_light : Yojson.Safe.t;
-  tools : tools_projection;
-}
-
-type partial = {
-  shell : (Yojson.Safe.t * Yojson.Safe.t) option;
-  tools : tools_projection option;
-  latest : t option;
-}
-
 type publisher = {
   config : Workspace.config;
   masc_root : string;
   is_current : unit -> bool;
-  state : partial Atomic.t;
+  tools : tools_projection option Atomic.t;
 }
 type tools_update = { publisher : publisher; projection : tools_projection }
 let active : publisher option Atomic.t = Atomic.make None
 
 let activate ~config ~is_current =
   let publisher = { config; masc_root = Workspace.masc_dir config; is_current;
-    state = Atomic.make { shell = None; tools = None; latest = None } } in
+    tools = Atomic.make None } in
   Atomic.set active (Some publisher);
   publisher
 ;;
@@ -61,13 +45,12 @@ let rec retire publisher =
       then retire publisher
 ;;
 
-let read_publisher publisher select =
-  let value = select (Atomic.get publisher.state) in
-  if publisher.is_current () then value else None
+let current_tools publisher =
+  let tools = Atomic.get publisher.tools in
+  if publisher.is_current () then tools else None
 ;;
 
-let current () = Option.bind (Atomic.get active)
-    (fun publisher -> read_publisher publisher (fun state -> state.latest))
+let tools () = Option.bind (Atomic.get active) current_tools
 
 let publisher_for_config (config : Workspace.config) =
   match Atomic.get active with
@@ -77,39 +60,18 @@ let publisher_for_config (config : Workspace.config) =
   | Some _ | None -> None
 ;;
 
-let current_for_config config =
-  Option.bind (publisher_for_config config) (fun publisher -> read_publisher publisher (fun state -> state.latest))
-let shell_for_config config =
-  Option.bind (publisher_for_config config) (fun publisher -> read_publisher publisher (fun state -> state.shell))
-let () = Graphql_dashboard_shell.install_published_shell_reader shell_for_config
-let tools_for_config config =
-  Option.bind (publisher_for_config config) (fun publisher -> read_publisher publisher (fun state -> state.tools))
+let tools_for_config config = Option.bind (publisher_for_config config) current_tools
+
 let () =
   Graphql_runtime_tools_usage.install_published_tools_reader (fun config ->
     Option.map (fun (p : tools_projection) -> p.json) (tools_for_config config))
-
-let update publisher change =
-  let generated_at = Unix.gettimeofday () in
-  Lockfree_atomic.update publisher.state (fun previous ->
-    let next = change previous in
-    match next.shell, next.tools with
-    | Some (shell, shell_light), Some tools ->
-      {next with latest = Some { generated_at; base_path = publisher.config.base_path;
-        workspace_path = publisher.config.workspace_path; masc_root = publisher.masc_root;
-        shell; shell_light; tools }}
-    | (None, _) | (_, None) -> next)
-;;
-
-let publish_shell publisher ~shell ~shell_light =
-  update publisher (fun state -> {state with shell = Some (shell, shell_light)})
-;;
 
 let prepare_tools publisher json =
   {publisher; projection = make_tools_projection ~config:publisher.config json}
 ;;
 
-let publish_tools {publisher; projection = tools} =
-  update publisher (fun state -> {state with tools = Some tools})
+let publish_tools {publisher; projection} =
+  Atomic.set publisher.tools (Some projection)
 ;;
 
 let should_reuse_projection ~now ~ttl ~refreshed_at =
@@ -193,20 +155,6 @@ let invalidate_public_activity_events ~base_path =
   Lockfree_atomic.update public_activity_cache (function
     | Some entry -> if String.equal entry.base_path base_path then None else Some entry
     | None -> None)
-;;
-
-let make_for_test ~config ~shell ?(shell_light = `Null) ~tools () =
-  {generated_at = Unix.gettimeofday (); base_path = config.Workspace.base_path;
-   workspace_path = config.workspace_path; masc_root = Workspace.masc_dir config;
-   shell; shell_light; tools = make_tools_projection ~config tools}
-;;
-
-let publish_for_test (snapshot : t) =
-  let config = { (Workspace.default_config snapshot.base_path) with
-    workspace_path = snapshot.workspace_path } in
-  let publisher = activate ~config ~is_current:(fun () -> true) in
-  Atomic.set publisher.state {shell = Some (snapshot.shell, snapshot.shell_light);
-    tools = Some snapshot.tools; latest = Some snapshot}
 ;;
 
 let reset_for_test () = Atomic.set active None

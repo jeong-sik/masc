@@ -1,15 +1,13 @@
 module Input = Server_observation_input
 module Commit = Dashboard_observation_commit
 
-type component = Shell | Tools | Cost_24h
+type component = Tools | Cost_24h
 
 let components_of_topic : Sse_event.Types.dashboard_observation_topic -> component list = function
-  | `Runtime_resolved | `Runtime_probe -> [Shell; Tools]
-  | `Ide_presence -> [Shell]
-  | `Tools | `Tool_metrics | `Skill_usage -> [Tools]
+  | `Runtime_resolved | `Runtime_probe | `Tools | `Tool_metrics | `Skill_usage -> [Tools]
   | `Model_metrics -> [Cost_24h]
-  (* The disk has its own read ([Query.hostDisk]); no read model carries it. *)
-  | `Host_disk | `Telemetry
+  (* [Query.hostDisk] and [Query.dashboardShell] read their sources when asked. *)
+  | `Host_disk | `Shell | `Ide_presence | `Telemetry
   | `Logs | `Attribution | `Keeper_row | `Keeper_runtime_trace
   | `Keeper_sandbox | `Keeper_turns | `Keeper_memory_health
   | `Runtime_observables | `Scheduled_automation | `Skills | `Async_requests
@@ -18,7 +16,7 @@ let components_of_topic : Sse_event.Types.dashboard_observation_topic -> compone
   | `Ide_events | `Tool_approval_waits | `Tool_approval_mode | `Keeper_asks | `Keeper_queue
   | `Gate_queue | `Gate_policy | `Installation_asks | `Gate_connector
   | `Gate_tool_events | `Chat_operation | `Discord_reply | `Connector_inputs
-  | `Provider_accounts | `Shell -> []
+  | `Provider_accounts -> []
 ;;
 
 let components_of_input input =
@@ -26,13 +24,10 @@ let components_of_input input =
     | Input.Keeper {change = Asks | Tool_approval_waits | Tool_approval_mode
         | Event_queue | Waiting_inventory _; _}
     | Gate _ | Connector _ -> [Tools]
-    | Every_keeper_row -> [Shell]
-    (* Both Shell views consume task counts and unanswered rejections.
-       Announce [shell] only after publishing their replacement. *)
-    | Dataset Backlog -> [Shell]
+    | Every_keeper_row
     | Keeper {change = Phase _ | Composite | Row | Turn | Turn_preview | Chat
         | Native_tasks | Child_content | Memory_journal | Async_requests; _}
-    | Dataset (Repositories | Candle_ledger | Candle_shop_receipts | Verification_requests | Harness_verdicts | Goals
+    | Dataset (Repositories | Backlog | Candle_ledger | Candle_shop_receipts | Verification_requests | Harness_verdicts | Goals
         | Keeper_metrics _
         | Clients | Account_emails | Provider_usage | Provider_standing
         | Keeper_costs | Runtime_config | Runtime_probe | Runtime_metrics
@@ -50,7 +45,6 @@ let components_of_input input =
 ;;
 
 type readers = {
-  shell : Workspace.config -> Server_dashboard_http_core.shell_payloads;
   tools : Workspace.config -> Dashboard_snapshot.tools_result;
   cost_24h : now:float -> Workspace.config -> Server_model_metrics_stream.cost_24h_observation;
 }
@@ -58,7 +52,6 @@ type readers = {
 let custom_readers = Atomic.make false
 
 let readers = ref {
-  shell = Server_dashboard_http_core.dashboard_shell_payloads;
   tools = (fun config -> Server_dashboard_http_runtime_info.dashboard_tools_http_result
     ~read_policy:Dashboard_projection_read.Current config);
   cost_24h = (fun ~now config ->
@@ -77,11 +70,11 @@ let cost_24h_change_read_spacing_s = 30.0
 let cost_24h_keepalive_interval_s =
   Server_model_metrics_stream.max_cached_staleness_s *. 0.5
 
-let cost_24h_needs_shell_refresh
+let shell_cost_changed
     (previous : Server_model_metrics_stream.cost_24h_observation option)
     (obs : Server_model_metrics_stream.cost_24h_observation) =
-  (* Shell may have published [null] after cache eviction, even if the value
-     restored by this refresh is the same as before. *)
+  (* A Shell read after the cached cost expired answered [null], even if the
+     value this read restored is the same as before. *)
   (obs.cache_was_absent && Option.is_some obs.cost_usd)
   || not (Option.equal Float.equal
        (Option.bind previous (fun prev -> prev.cost_usd)) obs.cost_usd)
@@ -107,9 +100,6 @@ type tools_read =
 
 (* [Pool_wait] attributes time to the submitting function. Keep each
    component's name stable and take the clock sample on the worker. *)
-let read_shell config () =
-  Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () -> (!readers).shell config))
-
 let read_tools config publisher () =
   Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
     match (!readers).tools config with
@@ -118,9 +108,7 @@ let read_tools config publisher () =
     | Tools_pending _ -> Awaiting_tools
     | Tools_error _ -> Failed_tools))
 
-let read_cost_24h config clock ~shell_settled () =
-  (* Wait outside the pool so even a single worker can still run Shell. *)
-  Eio.Promise.await shell_settled;
+let read_cost_24h config clock () =
   if not (Atomic.get custom_readers)
   then
     (* Coalesce outside the pool with concurrent live 24h REST/GraphQL/SSE
@@ -141,12 +129,10 @@ let install ~state ~sw ~clock ~mono_clock =
       let publisher = Dashboard_snapshot.activate ~config ~is_current in
       Eio.Switch.on_release sw (fun () -> Dashboard_snapshot.retire publisher);
       let mutex = Stdlib.Mutex.create () in
-      let shell_changes = Eio.Stream.create 1
-      and tools_changes = Eio.Stream.create 1
+      let tools_changes = Eio.Stream.create 1
       and cost_24h_changes = Eio.Stream.create 1 in
       let signal component =
         let changes = match component with
-          | Shell -> shell_changes
           | Tools -> tools_changes
           | Cost_24h -> cost_24h_changes in
         Stdlib.Mutex.protect mutex (fun () ->
@@ -171,53 +157,13 @@ let install ~state ~sw ~clock ~mono_clock =
         (fun input -> List.iter signal (components_of_input input));
       let announce topic = if is_current () then
         Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace topic in
-      (* Shell reacts quickly to agent/runtime presence changes; Tools
-         receives per-tool-call invalidations and coalesces bursts over a
-         wider spacing so high-frequency tool activity does not flood the
-         shared CPU pool every second. *)
+      (* Every tool call invalidates Tools, so a burst of calls is read once. *)
       let tools_change_read_spacing_s = 3.0 in
       let worker_config label ?spacing_s timeout_s =
         let interval_s = Server_observation_retry.initial_delay_s in
         let change_read_spacing_s = Option.value spacing_s ~default:interval_s in
         { (Proactive_refresh.default_config ~label ~interval_s) with
           timeout_s; change_read_spacing_s } in
-      (* Let the first Shell attempt settle before the cold 24h cost scan claims
-         a background pool worker, so a 1-domain pool never queues Shell behind
-         a multi-second JSONL scan on startup. *)
-      let shell_settled, resolve_shell_settled = Eio.Promise.create () in
-      let shell_settled_once = Atomic.make false in
-      let mark_shell_settled () =
-        if Atomic.compare_and_set shell_settled_once false true
-        then Eio.Promise.resolve resolve_shell_settled ()
-      in
-      let shell_config =
-        { (worker_config "dashboard Shell sources" (Env_config_runtime.Dashboard.shell_timeout_sec ())) with
-          on_failure = Some (fun _ -> mark_shell_settled ()) } in
-      (* A Shell built again says nothing new more often than not: its JSON
-         carries the build time and the runtime's open file counts, but what
-         [Query.dashboardShell] answers from it stays the same. Only a Shell
-         whose answer differs is announced. From its publication until its
-         notice goes out there is no last answer, so a publication or a
-         notice that fails is announced by the next Shell. A scope installed
-         again starts empty and announces its first Shell. *)
-      let shell_notice =
-        Last_announced.create ~equal:Graphql_dashboard_shell.equal_answers () in
-      Proactive_refresh.start_on_change ~sw ~clock ~changes:shell_changes
-        ~config:shell_config
-        ~compute:(read_shell config)
-        ~on_result:(fun { Server_dashboard_http_core.shell; shell_light } ->
-          mark_shell_settled ();
-          if is_current () then (
-            match
-              Last_announced.offer shell_notice
-                (Graphql_dashboard_shell.answers ~config ~shell ~shell_light)
-                ~publish:(fun () ->
-                  Dashboard_snapshot.publish_shell publisher ~shell ~shell_light)
-                ~announce:(fun () ->
-                  Workspace_dataset_event.try_announce_dashboard_observation
-                    ~scope:`Workspace `Shell)
-            with
-            | Last_announced.Announced | Unchanged | Not_sent _ -> ()));
       Proactive_refresh.start_on_change ~sw ~clock ~changes:tools_changes
         ~config:(worker_config "dashboard Tools sources" ~spacing_s:tools_change_read_spacing_s
           Server_dashboard_http_core_cache.dashboard_request_timeout_s)
@@ -236,13 +182,13 @@ let install ~state ~sw ~clock ~mono_clock =
           live_deadline = Some (fun () -> Mcp_server.observe_model_metrics_24h_deadline scope) } in
       Proactive_refresh.start_on_change_or_deadline ~sw ~clock ~changes:cost_24h_changes
         ~config:cost_24h_config
-        ~compute:(read_cost_24h config clock ~shell_settled)
+        ~compute:(read_cost_24h config clock)
         ~next_deadline:(fun (_, obs) -> cost_24h_next_deadline ~now:(Eio.Time.now clock) obs)
         ~on_result:(fun (observed_at, obs) -> if is_current () then (
           if obs.Server_model_metrics_stream.read_failed then raise Cost_24h_read_failed;
           let previous = !last_cost_24h in
           last_cost_24h := Some obs;
-          if cost_24h_needs_shell_refresh previous obs then signal Shell;
+          if shell_cost_changed previous obs then announce `Shell;
           (* The read must have sampled the window at or past the previous
              edge. A read that finished past it may still include the old row. *)
           let previous_warmer_deadline = Option.bind previous (fun prev -> prev.next_change_at) in
@@ -253,7 +199,6 @@ let install ~state ~sw ~clock ~mono_clock =
 
 module For_testing = struct
   type nonrec readers = readers = {
-    shell : Workspace.config -> Server_dashboard_http_core.shell_payloads;
     tools : Workspace.config -> Dashboard_snapshot.tools_result;
     cost_24h : now:float -> Workspace.config -> Server_model_metrics_stream.cost_24h_observation;
   }

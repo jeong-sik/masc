@@ -392,15 +392,34 @@ let test_an_allowed_call_leaves_the_queue_read_alone () =
     Keeper_approval.Audit.[ Pending; Resolved; Summary_updated; Grant_consumed ]
 ;;
 
-(* The runtime document lists lanes for the Keeper names, and nothing else
-   tells its readers that the roster moved. *)
-let test_roster_change_names_the_runtime_document () =
-  let notices = Broadcast.observations Server_observation_input.Every_keeper_row in
-  check bool "a roster change names the runtime document" true
-    (List.exists
-       (fun (payload : Sse_event.Types.dashboard_observation_changed_payload) ->
-          payload.topic = `Runtime_resolved && payload.scope = `Workspace)
-       notices)
+(* The runtime document lists lanes for the Keeper names, the Shell counts the
+   Keepers and lists their groups, and the MCP client list has a row for each
+   Keeper. Nothing else tells their readers that the roster moved. *)
+let names_for_the_workspace input topic =
+  List.exists
+    (fun (payload : Sse_event.Types.dashboard_observation_changed_payload) ->
+       payload.topic = topic && payload.scope = `Workspace)
+    (Broadcast.observations input)
+;;
+
+let test_roster_change_names_every_read_that_lists_keepers () =
+  let names = names_for_the_workspace Server_observation_input.Every_keeper_row in
+  check bool "a roster change names the runtime document" true (names `Runtime_resolved);
+  check bool "a roster change names the Shell" true (names `Shell);
+  check bool "a roster change names the MCP client list" true (names `Ide_presence);
+  let phase =
+    names_for_the_workspace
+      (Server_observation_input.Keeper
+         { keeper = "piano"
+         ; change =
+             Phase
+               { previous = Keeper_state_machine.Running
+               ; current = Keeper_state_machine.Paused
+               }
+         })
+  in
+  check bool "a phase change names the Shell" true (phase `Shell);
+  check bool "a phase change names the MCP client list" true (phase `Ide_presence)
 ;;
 
 (* The publisher here never suspends. *)
@@ -443,8 +462,8 @@ let () = run "dashboard commit observation"
       test_gate_mode_names_the_queue_read;
     test_case "an allowed call leaves the queue read alone" `Quick
       test_an_allowed_call_leaves_the_queue_read_alone;
-    test_case "a roster change names the runtime document" `Quick
-      test_roster_change_names_the_runtime_document;
+    test_case "a roster change names every read that lists Keepers" `Quick
+      test_roster_change_names_every_read_that_lists_keepers;
     test_case "a change joins a key that still waits" `Quick
       test_a_change_joins_a_key_that_still_waits]]
 ;;

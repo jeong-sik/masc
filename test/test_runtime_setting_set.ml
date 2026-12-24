@@ -492,7 +492,6 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "board.flush_interval_sec", "30.1234567"
         ; "process_memory_log.interval_sec", "60.1234567"
         ; "dashboard.keeper_action_stale_sec", "3600.1234567"
-        ; "dashboard.shell_timeout_sec", "16.1234567"
         ; "maintenance.pulse_interval_sec", "60.1234567"
         ; "maintenance.repo_sync_interval_sec", "300.1234567"
         ; "operator.cache_ttl_sec", "30.1234567"
@@ -593,8 +592,6 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_runtime.Process_memory_log.interval_sec ());
       exact "keeper progress age" 3600.1234567
         (Env_config_runtime.Dashboard.keeper_action_stale_sec ());
-      exact "shell timeout" 16.1234567
-        (Env_config_runtime.Dashboard.shell_timeout_sec ());
       exact "maintenance pulse interval" 60.1234567
         (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ());
       exact "repository sync interval" 300.1234567

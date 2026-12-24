@@ -10,25 +10,14 @@ type dashboard_shell_status = {
   version : string nullable;
 }
 
-type dashboard_shell_counts = {
-  agents : int;
-  tasks : int;
-  tasks_done_24h <json name="tasksDone24h"> : int;
-  keepers : int;
-  persisted_keepers <json name="persistedKeepers"> : int nullable;
-  configured_keepers <json name="configuredKeepers"> : int;
-  total_runtimes <json name="totalRuntimes"> : int;
-}
-
 type dashboard_shell_scorecard = {
-  tasks_done_24h <json name="tasksDone24h"> : int;
-  tasks_done_total <json name="tasksDoneTotal"> : int;
-  tasks_in_progress <json name="tasksInProgress"> : int;
-  tasks_claimed <json name="tasksClaimed"> : int;
-  tasks_awaiting_verification <json name="tasksAwaitingVerification"> : int;
-  tasks_todo <json name="tasksTodo"> : int;
-  tasks_cancelled <json name="tasksCancelled"> : int;
-  goals_completed_24h <json name="goalsCompleted24h"> : int nullable;
+  tasks_done_24h <json name="tasksDone24h"> : int nullable;
+  tasks_done_total <json name="tasksDoneTotal"> : int nullable;
+  tasks_in_progress <json name="tasksInProgress"> : int nullable;
+  tasks_claimed <json name="tasksClaimed"> : int nullable;
+  tasks_awaiting_verification <json name="tasksAwaitingVerification"> : int nullable;
+  tasks_todo <json name="tasksTodo"> : int nullable;
+  tasks_cancelled <json name="tasksCancelled"> : int nullable;
   verifications_passed_24h <json name="verificationsPassed24h"> : int nullable;
   verifications_rejected_24h <json name="verificationsRejected24h"> : int nullable;
   board_posts_24h <json name="boardPosts24h"> : int nullable;
@@ -45,8 +34,7 @@ type dashboard_shell_group = {
 type dashboard_shell = {
   generated_at <json name="generatedAt"> : string;
   status : dashboard_shell_status;
-  counts : dashboard_shell_counts;
-  scorecard_24h <json name="scorecard24h"> : dashboard_shell_scorecard nullable;
+  scorecard_24h <json name="scorecard24h"> : dashboard_shell_scorecard;
   groups : dashboard_shell_group list;
 }
 

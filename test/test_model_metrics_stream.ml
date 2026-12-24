@@ -232,14 +232,14 @@ let test_observe_cost_24h_preserves_cached_cost_on_transient_failure () =
          Alcotest.(check (option (float 0.001)))
            "transient read failure preserves last cached 24h cost"
            (Some 2.5)
-           (Stream.peek_cached_cost_24h_usd ~base_path ~now:(now +. 60.0));
+           (Cost_24h_cache.peek ~base_path ~now:(now +. 60.0));
          let past_ttl = now +. Stream.max_cached_staleness_s +. 1.0 in
          let failed_late = Stream.observe_cost_24h_usd ~base_path ~now:past_ttl in
          Alcotest.(check bool) "sustained failure still sets read_failed" true failed_late.read_failed;
          Alcotest.(check bool)
            "sustained failure does not refresh staleness TTL"
            true
-           (Option.is_none (Stream.peek_cached_cost_24h_usd ~base_path ~now:past_ttl)));
+           (Option.is_none (Cost_24h_cache.peek ~base_path ~now:past_ttl)));
     let after_expiry = now +. Stream.max_cached_staleness_s +. 2.0 in
     let recovered = Stream.observe_cost_24h_usd ~base_path ~now:after_expiry in
     Alcotest.(check bool) "recovery after expiry sees cache_was_absent" true recovered.cache_was_absent;

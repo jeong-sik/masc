@@ -819,8 +819,8 @@ and logs a warning for each. Delete the lines to stop the warnings.
 - `[bootstrap]`: `listener_retry_interval_sec`
 - `[operator]`: `refresh_interval_sec`
 - `[dashboard]`: `execution_timeout_sec`, `execution_trust_timeout_sec`,
-  `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`,
-  `shell_prewarm_outer_timeout_sec`
+  `shell_timeout_sec`, `shell_light_timeout_sec`,
+  `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec`
 
 What changes in the model settings and the prompt presets is in
 [the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90.ko.md).

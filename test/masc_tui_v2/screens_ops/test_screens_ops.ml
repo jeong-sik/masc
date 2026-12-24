@@ -873,16 +873,6 @@ let make_populated_model ~cols ~rows ~lang =
         generated_at_unix = Some now_unix;
         project = Some "masc";
         version = Some "0.77.1";
-        counts =
-          {
-            agents = 4;
-            tasks = 4;
-            tasks_done_24h = 34;
-            keepers = 4;
-            persisted_keepers = Observed.known ~observed_at:now_mono 4;
-            configured_keepers = Observed.known ~observed_at:now_mono 4;
-            total_runtimes = 177;
-          };
         scorecard_24h =
           {
             tasks_done_24h = Observed.known ~observed_at:now_mono 34;
@@ -892,7 +882,6 @@ let make_populated_model ~cols ~rows ~lang =
             tasks_awaiting_verification = Observed.known ~observed_at:now_mono 2;
             tasks_todo = Observed.known ~observed_at:now_mono 18;
             tasks_cancelled = Observed.known ~observed_at:now_mono 1;
-            goals_completed_24h = Observed.known ~observed_at:now_mono 3;
             verifications_passed_24h = Observed.known ~observed_at:now_mono 31;
             verifications_rejected_24h = Observed.known ~observed_at:now_mono 3;
             board_posts_24h = Observed.known ~observed_at:now_mono 19;

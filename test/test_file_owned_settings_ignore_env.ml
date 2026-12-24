@@ -192,7 +192,6 @@ let file_owned_keys =
   ; "web_search.searxng_image"
   ; "lane_addons.control_command_timeout_sec"
   ; "dashboard.keeper_action_stale_sec"
-  ; "dashboard.shell_timeout_sec"
   ; "dashboard.access_change_ring_entries"
   ; "dashboard.activity_summary_rows"
   ]

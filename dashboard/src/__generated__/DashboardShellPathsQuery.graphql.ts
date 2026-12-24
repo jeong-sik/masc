@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<08738f35ddfa64060bad0edc4a8caf91>>
- * @relayHash e3c37bdb2d9382ab6a2009bdbdd43da1
+ * @generated SignedSource<<6db593070332304f6432e14ecfc9dbf1>>
+ * @relayHash 28c01f5b1dc3f6ef788704410b0e9404
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 90ecefc999f9aede66a78990dd0ecbdbefd72130f5f5a81e0231cfaab5ab9893
+// @relayRequestID 468b83c1dd7d30277fd87502db2520eeb22958f7715b47e24bce4e1760976d48
 
 import { ConcreteRequest } from 'relay-runtime';
 export type DashboardShellPathsQuery$variables = Record<PropertyKey, never>;
@@ -29,13 +29,7 @@ const node: ConcreteRequest = (function(){
 var v0 = [
   {
     "alias": null,
-    "args": [
-      {
-        "kind": "Literal",
-        "name": "light",
-        "value": true
-      }
-    ],
+    "args": null,
     "concreteType": "DashboardShell",
     "kind": "LinkedField",
     "name": "dashboardShell",
@@ -67,7 +61,7 @@ var v0 = [
         "storageKey": null
       }
     ],
-    "storageKey": "dashboardShell(light:true)"
+    "storageKey": null
   }
 ];
 return {
@@ -88,16 +82,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "e3c37bdb2d9382ab6a2009bdbdd43da1",
-    "id": "90ecefc999f9aede66a78990dd0ecbdbefd72130f5f5a81e0231cfaab5ab9893",
+    "cacheID": "28c01f5b1dc3f6ef788704410b0e9404",
+    "id": "468b83c1dd7d30277fd87502db2520eeb22958f7715b47e24bce4e1760976d48",
     "metadata": {},
     "name": "DashboardShellPathsQuery",
     "operationKind": "query",
-    "text": "query DashboardShellPathsQuery {\n  dashboardShell(light: true) {\n    paths {\n      effectiveBasePath\n      effectiveMascRoot\n    }\n  }\n}\n"
+    "text": "query DashboardShellPathsQuery {\n  dashboardShell {\n    paths {\n      effectiveBasePath\n      effectiveMascRoot\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "c65d214a452c8a34a4ea3e48386f3007";
+(node as any).hash = "4b1390cd366b302d1708f86e7f975f2b";
 
 export default node;

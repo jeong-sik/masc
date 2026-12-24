@@ -1,7 +1,5 @@
 (** Dashboard_http_keeper_snapshot — per-keeper config rendering and K2 feed
-    delegations.
-
-    Extracted from [dashboard_http_keeper.ml] during godfile decomposition. *)
+    delegations. *)
 
 val keeper_config_json :
   Workspace.config ->

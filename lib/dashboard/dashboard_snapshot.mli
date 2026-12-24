@@ -1,6 +1,7 @@
-(** Immutable projections published by source-owned server workers. Reads never
-    compute or touch the filesystem. An epoch's publisher cannot replace a
-    successor's values, including when both epochs use the same paths. *)
+(** The Tools projection a source-owned server worker publishes, and the public
+    activity window. Reads of the projection never compute or touch the
+    filesystem. An epoch's publisher cannot replace a successor's value,
+    including when both epochs use the same paths. *)
 
 type tools_projection = private {
   base_path : string;
@@ -17,16 +18,6 @@ type tools_result =
   | Tools_error of Yojson.Safe.t
 (** Readiness from the actual tools reader, independent of empty inventories. *)
 
-type t = private {
-  generated_at : float;
-  base_path : string;
-  workspace_path : string;
-  masc_root : string;
-  shell : Yojson.Safe.t;
-  shell_light : Yojson.Safe.t;
-  tools : tools_projection;
-}
-
 type publisher
 type tools_update
 
@@ -38,23 +29,18 @@ val activate : config:Workspace.config -> is_current:(unit -> bool) -> publisher
 val retire : publisher -> unit
 (** Clear only this publisher; a successor keeps its current values. *)
 
-val publish_shell : publisher -> shell:Yojson.Safe.t -> shell_light:Yojson.Safe.t -> unit
 val prepare_tools : publisher -> Yojson.Safe.t -> tools_update
 (** Prepare JSON, ETag and encodings on a worker, retaining the exact publisher. *)
 val publish_tools : tools_update -> unit
-(** Install successful immutable component values. The complete snapshot becomes
-    available after both components have succeeded. A later component write
-    retains the other. Publishing prepared Tools does no encoding or I/O.
-    A retired publisher can update only its own cell. *)
+(** Install a successful immutable value. It does no encoding or I/O. A retired
+    publisher can update only its own cell. *)
 
-val current : unit -> t option
-val current_for_config : Workspace.config -> t option
-val shell_for_config : Workspace.config -> (Yojson.Safe.t * Yojson.Safe.t) option
+val tools : unit -> tools_projection option
+(** What the current epoch's publisher holds. *)
+
 val tools_for_config : Workspace.config -> tools_projection option
-(** Constant-time atomic reads. [current_for_config] also requires the exact
-    published base/workspace/MASC-root scope, without filesystem resolution.
-    Component readers have the same scope check and become available after
-    their own success; they do not wait for unrelated components. *)
+(** {!tools} when it was published for the exact base, workspace and MASC-root
+    scope of this config, without filesystem resolution. *)
 
 val public_activity_events : Workspace.config -> Yojson.Safe.t
 (** Shared public events projection. Every hit revalidates its Public parent
@@ -66,10 +52,6 @@ val public_activity_events_cached_opt : Workspace.config -> Yojson.Safe.t option
 val invalidate_public_activity_events : base_path:string -> unit
 (** Drop this workspace's retained public window before source publication. *)
 
-val publish_for_test : t -> unit
-val make_for_test :
-  config:Workspace.config -> shell:Yojson.Safe.t ->
-  ?shell_light:Yojson.Safe.t -> tools:Yojson.Safe.t -> unit -> t
 val reset_for_test : unit -> unit
 
 module For_testing : sig

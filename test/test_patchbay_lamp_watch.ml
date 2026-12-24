@@ -161,6 +161,32 @@ let test_a_notice_that_fails_goes_out_with_the_next_read () =
       check int "the same lamps are announced again" 2
         (Eio.Stream.take announced))
 
+(* The rule {!Last_announced.offer} keeps for every producer that uses it. *)
+let test_a_notice_that_does_not_go_out_leaves_no_last_value () =
+  let last = Last_announced.create ~equal:Int.equal () in
+  let refuse = ref true and sent = ref [] in
+  let offer value =
+    match
+      Last_announced.offer last value ~announce:(fun () ->
+        if !refuse then (refuse := false; Error (Failure "the stream refused"))
+        else (sent := value :: !sent; Ok ()))
+    with
+    | Last_announced.Announced -> "announced"
+    | Unchanged -> "unchanged"
+    | Not_sent (_ : exn) -> "not sent" in
+  check string "the first notice fails" "not sent" (offer 1);
+  check string "the same value goes out on the next offer" "announced" (offer 1);
+  check string "then it is the last value" "unchanged" (offer 1);
+  refuse := true;
+  check string "the notice for a new value fails" "not sent" (offer 2);
+  check string "going back to the announced value announces it" "announced" (offer 1);
+  let refused = Failure "the announcer raised" in
+  (match Last_announced.offer last 3 ~announce:(fun () -> raise refused) with
+   | _ -> fail "the announcer's exception was lost"
+   | exception exn when exn == refused -> ());
+  check string "a notice that raised leaves no last value" "announced" (offer 1);
+  check (list int) "the notices that went out" [ 1; 1; 1 ] !sent
+
 let () =
   run "patchbay_lamp_watch"
     [
@@ -178,5 +204,7 @@ let () =
             test_announces_a_turn_that_took_a_cables_row;
           test_case "a notice that fails goes out with the next read" `Quick
             test_a_notice_that_fails_goes_out_with_the_next_read;
+          test_case "a notice that does not go out leaves no last value" `Quick
+            test_a_notice_that_does_not_go_out_leaves_no_last_value;
         ] );
     ]

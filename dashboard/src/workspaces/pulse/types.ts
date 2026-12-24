@@ -86,14 +86,7 @@ export interface PulseShellSnapshot {
   readonly generated_at: string | null
   readonly project: string | null
   readonly version: string | null
-  readonly counts: {
-    readonly agents: number | null
-    readonly tasks: number | null
-    readonly tasks_done_24h: number | null
-    readonly keepers: number | null
-    readonly configured_keepers: number | null
-    readonly total_runtimes: number | null
-  }
+  readonly configured_keepers: number | null
   readonly scorecard: {
     readonly tasks_done_24h: number | null
     readonly tasks_awaiting_verification: number | null
@@ -105,7 +98,6 @@ export interface PulseShellSnapshot {
     readonly turns_24h: number | null
     readonly verifications_passed_24h: number | null
     readonly verifications_rejected_24h: number | null
-    readonly goals_completed_24h: number | null
   }
   readonly groups: readonly DashboardShellGroup[]
 }

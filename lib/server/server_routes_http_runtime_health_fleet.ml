@@ -571,66 +571,6 @@ let keeper_event_queue_health_json ~execution_snapshot () =
       ~owner_lifecycle:(queue_owner_lifecycle execution_snapshot)
     |> keeper_event_queue_health_dimensions ~source_unavailable:false
 
-(* [fleet_reading] pairs the reading with the meta scan taken from it. It is
-   [None] exactly when there is no workspace state: no Keeper is paused on
-   disk, bootable, or an autoboot target. *)
-let keeper_fleet_runtime_resolution_base_fields
-    ~phase_snapshot
-    ~fleet_reading
-    ?(include_reaction_ledger = true)
-    () =
-  let base_path = runtime_base_path_opt () in
-  let meta_reading = Option.map fst fleet_reading in
-  let execution_snapshot =
-    match meta_reading with
-    | Some reading -> keeper_execution_snapshot reading
-    | None -> empty_keeper_execution_snapshot
-  in
-  let phase_counts = phase_snapshot.counts in
-  (* A failing keeper's fiber is alive and still runs turns, so it counts
-     here as it does in [Keeper_registry.count_running]. *)
-  let keeper_fibers = phase_counts.running + phase_counts.failing in
-  let paused_scan, bootable_names, autoboot_scan =
-    match fleet_reading with
-    | Some (_, scan) -> scan.paused_scan, scan.bootable_names, scan.autoboot_scan
-    | None -> empty_paused_keeper_scan, [], empty_autoboot_keeper_scan
-  in
-  let paused_keepers_json =
-    paused_keepers_health_json_of_scan
-      ~registry_paused_names:(registry_paused_keeper_names ())
-      paused_scan
-  in
-  let fleet_safety =
-    keeper_fleet_safety_health_json
-      ~meta_reading
-      ~bootable_names
-      ~autoboot_scan
-      ~phase_snapshot
-      ~execution_snapshot
-      ?base_path
-      ~phase_counts
-      ~paused_keepers_json
-      ()
-  in
-  let fields =
-    [ "keeper_fibers", `Int keeper_fibers
-    ; "paused_keepers", `Int (paused_keeper_count paused_keepers_json)
-    ; "paused_keepers_health", paused_keepers_json
-    ; ( "fd_observation"
-      , Keeper_fd_pressure.runtime_state_json ~active_keepers:keeper_fibers
-          () )
-    ; "keeper_fleet_safety", fleet_safety
-    ; "keeper_owner", keeper_owner_health_json ()
-    ; "keeper_board_event_collection", keeper_board_event_collection_health_json ()
-    ]
-  in
-  if include_reaction_ledger
-  then
-    fields @
-    [ "keeper_reaction_ledger", keeper_reaction_ledger_health_json ~execution_snapshot () ]
-  else fields
-;;
-
 let fd_accountant_snapshot_json () =
   let snapshot = Fd_accountant.fd_snapshot () in
   let observed_int = function
@@ -719,129 +659,63 @@ let runtime_truth_json ~build ~path_diagnostics ~keeper_fibers ~fd_accountant =
     ]
 ;;
 
-type shell_fleet =
-  { scope : Mcp_server.workspace_scope
-  ; phases : keeper_phase_snapshot
-  ; reading : keeper_meta_reading
-  }
-
-let current_scope () = Option.map Mcp_server.workspace_scope (current_server_state_opt ())
-
-let phases_for scope =
-  keeper_phase_snapshot
-    ?base_path:(Option.map (fun (s : Mcp_server.workspace_scope) -> s.config.base_path) scope)
-    ()
-;;
-
-(* Sample phases before the read which discovers execution owners. Keep
-   the raw population for a paired shell, never the full view's decisions. *)
-let full_runtime_resolution_fields ~include_reaction_ledger () =
-  let scope = current_scope () in
-  let phases = phases_for scope in
-  let observation =
-    Option.map
-      (fun (scope : Mcp_server.workspace_scope) ->
-         { scope; phases; reading = read_boot_fleet scope.config })
-      scope
-  in
-  let fleet_reading =
-    Option.map
-      (fun { reading; _ } ->
-         reading, { (keeper_fleet_meta_scan reading) with
-                    bootable_names = boot_path_bootable_names reading })
-      observation
-  in
-  let fields =
-    keeper_fleet_runtime_resolution_base_fields
-      ~phase_snapshot:phases ~fleet_reading ~include_reaction_ledger ()
-    @ [ "fd_accountant", fd_accountant_snapshot_json () ]
-  in
-  fields, observation
-;;
-
-let shell_fleet_fields () = full_runtime_resolution_fields ~include_reaction_ledger:true ()
-
-let keeper_fleet_runtime_resolution_fields () = fst (shell_fleet_fields ())
-
+(* Phases are sampled before the read that discovers execution owners. With no
+   workspace state no Keeper is paused on disk, bootable, or an autoboot
+   target. *)
 let keeper_fleet_runtime_resolution_tools_fields () =
-  fst (full_runtime_resolution_fields ~include_reaction_ledger:false ())
-;;
-
-let light_fields ~phase_snapshot reading =
-  let fleet_reading =
-    Option.map
-      (fun reading -> reading, keeper_fleet_meta_scan ~include_paused_details:false reading)
-      reading
+  let config =
+    current_server_state_opt ()
+    |> Option.map (fun state -> (Mcp_server.workspace_scope state).config)
   in
-  keeper_fleet_runtime_resolution_base_fields
-    ~phase_snapshot ~fleet_reading ~include_reaction_ledger:false ()
-  @ [ "fd_accountant", fd_accountant_snapshot_json () ]
-;;
-
-let light_fields_for_scope ?profile_snapshot scope =
-  let phase_snapshot = phases_for scope in
-  let read (scope : Mcp_server.workspace_scope) =
-    let config = scope.config in
-    let profile_snapshot =
-      match profile_snapshot with
-      | Some snapshot -> snapshot
-      | None -> Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
-    in
-    read_keeper_metas ~profile_snapshot config
+  let phase_snapshot =
+    keeper_phase_snapshot
+      ?base_path:(Option.map (fun (config : Workspace.config) -> config.base_path) config)
+      ()
   in
-  light_fields ~phase_snapshot (Option.map read scope)
-;;
-
-let keeper_fleet_runtime_resolution_light_fields ?profile_snapshot () =
-  light_fields_for_scope ?profile_snapshot (current_scope ())
-;;
-
-type shell_profiles =
-  { snapshot : Keeper_types_profile.keeper_profile_snapshot
-  ; observed_epoch : Mcp_server.Workspace_scope_epoch.t option
-  }
-
-(* Profile collection can yield before we observe the full fleet. The
-   fleet's later epoch alone cannot vouch for these earlier declarations. *)
-let read_shell_profiles config =
-  let observed_epoch =
-    match current_scope () with
-    | Some scope when scope.config == config -> Some scope.epoch
-    | Some _ | None -> None
+  let meta_reading = Option.map read_boot_fleet config in
+  let execution_snapshot, paused_scan, bootable_names, autoboot_scan =
+    match meta_reading with
+    | Some reading ->
+      let scan = keeper_fleet_meta_scan reading in
+      ( keeper_execution_snapshot reading
+      , scan.paused_scan
+      , boot_path_bootable_names reading
+      , scan.autoboot_scan )
+    | None ->
+      ( empty_keeper_execution_snapshot
+      , empty_paused_keeper_scan
+      , []
+      , empty_autoboot_keeper_scan )
   in
-  let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
-  { snapshot; observed_epoch }
-;;
-
-let shell_profile_snapshot profiles = profiles.snapshot
-
-let scope_matches config scope epoch =
-  match scope with
-  | Some (scope : Mcp_server.workspace_scope) ->
-    scope.config == config && Mcp_server.Workspace_scope_epoch.equal scope.epoch epoch
-  | None -> false
-;;
-
-let paired_running_count ~config observation =
-  if scope_matches config (current_scope ()) observation.scope.epoch
-  then Some (running_persisted_count observation.reading)
-  else None
-;;
-
-let paired_light_fields ~config ~profiles ~fleet =
-  (* Pin every fallback to the same scope we checked. A standalone light
-     view and a failed full section have no fleet, but both still have
-     the epoch from before their profile read. *)
-  let scope = current_scope () in
-  match profiles.observed_epoch with
-  | Some epoch when scope_matches config scope epoch ->
-    let profile_snapshot = profiles.snapshot in
-    let read () = light_fields_for_scope ~profile_snapshot scope in
-    (match fleet with
-     | Some observation when scope_matches config scope observation.scope.epoch ->
-       (match with_matching_profiles observation.reading profile_snapshot with
-        | Some reading -> light_fields ~phase_snapshot:observation.phases (Some reading)
-        | None -> read ())
-     | Some _ | None -> read ())
-  | Some _ | None -> light_fields_for_scope scope
+  let phase_counts = phase_snapshot.counts in
+  (* A failing keeper's fiber is alive and still runs turns, so it counts
+     here as it does in [Keeper_registry.count_running]. *)
+  let keeper_fibers = phase_counts.running + phase_counts.failing in
+  let paused_keepers_json =
+    paused_keepers_health_json_of_scan
+      ~registry_paused_names:(registry_paused_keeper_names ())
+      paused_scan
+  in
+  let fleet_safety =
+    keeper_fleet_safety_health_json
+      ~meta_reading
+      ~bootable_names
+      ~autoboot_scan
+      ~phase_snapshot
+      ~execution_snapshot
+      ?base_path:(runtime_base_path_opt ())
+      ~phase_counts
+      ~paused_keepers_json
+      ()
+  in
+  [ "keeper_fibers", `Int keeper_fibers
+  ; "paused_keepers", `Int (paused_keeper_count paused_keepers_json)
+  ; "paused_keepers_health", paused_keepers_json
+  ; ( "fd_observation"
+    , Keeper_fd_pressure.runtime_state_json ~active_keepers:keeper_fibers () )
+  ; "keeper_fleet_safety", fleet_safety
+  ; "keeper_owner", keeper_owner_health_json ()
+  ; "keeper_board_event_collection", keeper_board_event_collection_health_json ()
+  ; "fd_accountant", fd_accountant_snapshot_json ()
+  ]
 ;;

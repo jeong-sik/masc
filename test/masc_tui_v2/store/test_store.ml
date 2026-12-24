@@ -3592,16 +3592,6 @@ let test_v25_data_pipeline_and_settings_2pane () =
       generated_at_unix = Some 1795250000.0;
       project = Some "masc";
       version = Some "0.1.0";
-      counts =
-        {
-          agents = 1;
-          tasks = 1;
-          tasks_done_24h = 0;
-          keepers = 1;
-          persisted_keepers = Observed.unreported;
-          configured_keepers = Observed.unreported;
-          total_runtimes = 1;
-        };
       scorecard_24h =
         {
           tasks_done_24h = Observed.unreported;
@@ -3611,7 +3601,6 @@ let test_v25_data_pipeline_and_settings_2pane () =
           tasks_awaiting_verification = Observed.unreported;
           tasks_todo = Observed.unreported;
           tasks_cancelled = Observed.unreported;
-          goals_completed_24h = Observed.unreported;
           verifications_passed_24h = Observed.unreported;
           verifications_rejected_24h = Observed.unreported;
           board_posts_24h = Observed.unreported;
@@ -14875,16 +14864,6 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
       generated_at_unix = Some now_unix;
       project = Some "test";
       version = Some "0.1";
-      counts =
-        {
-          agents = 0;
-          tasks = 0;
-          tasks_done_24h = 0;
-          keepers = 3;
-          persisted_keepers = Observed.unreported;
-          configured_keepers = Observed.unreported;
-          total_runtimes = 1;
-        };
       scorecard_24h =
         {
           tasks_done_24h = Observed.unreported;
@@ -14894,7 +14873,6 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
           tasks_awaiting_verification = Observed.unreported;
           tasks_todo = Observed.unreported;
           tasks_cancelled = Observed.unreported;
-          goals_completed_24h = Observed.unreported;
           verifications_passed_24h = Observed.unreported;
           verifications_rejected_24h = Observed.unreported;
           board_posts_24h = Observed.unreported;

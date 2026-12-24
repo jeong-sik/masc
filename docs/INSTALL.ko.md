@@ -751,8 +751,8 @@ Goal 등)은 정리할 때까지 비어 있거나 오류를 반환합니다.
 - `[bootstrap]`: `listener_retry_interval_sec`
 - `[operator]`: `refresh_interval_sec`
 - `[dashboard]`: `execution_timeout_sec`, `execution_trust_timeout_sec`,
-  `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`,
-  `shell_prewarm_outer_timeout_sec`
+  `shell_timeout_sec`, `shell_light_timeout_sec`,
+  `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec`
 
 모델 설정과 프롬프트 프리셋에서 달라지는 것은
 [0.89.0에서 0.90.0으로 올리기](guides/upgrade-0.89-to-0.90.ko.md)에 있습니다.

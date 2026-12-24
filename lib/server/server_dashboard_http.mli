@@ -2,7 +2,6 @@
 
     Runtime-includes these sub-modules so callers reach the
     dashboard surface through a single namespace:
-    - {!Server_dashboard_http_core}
     - {!Server_dashboard_http_runtime_info}
     - {!Server_dashboard_http_composite_enrich}
 
@@ -15,10 +14,6 @@
     (server_routes_http_routes_dashboard,
     server_routes_http_routes_keeper_gate), and via dotted call from
     server_runtime_bootstrap. *)
-
-include module type of struct
-  include Server_dashboard_http_core
-end
 
 include module type of struct
   include Server_dashboard_http_runtime_info

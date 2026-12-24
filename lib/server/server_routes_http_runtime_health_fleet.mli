@@ -67,37 +67,7 @@ val runtime_truth_json :
   fd_accountant:Yojson.Safe.t ->
   Yojson.Safe.t
 
-val keeper_fleet_runtime_resolution_fields :
-  unit -> (string * Yojson.Safe.t) list
-
 val keeper_fleet_runtime_resolution_tools_fields :
   unit -> (string * Yojson.Safe.t) list
-(** The full fleet observation's boot-path semantics and paused details,
-    without the reaction-ledger scan unused by the Tools projection. *)
-
-val keeper_fleet_runtime_resolution_light_fields :
-  ?profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
-  unit -> (string * Yojson.Safe.t) list
-
-(** The phase sample and raw metadata of a full shell. The light view
-    may consume them only during the same publication, for the same
-    workspace epoch and matching declarations. *)
-type shell_fleet
-
-val shell_fleet_fields : unit -> (string * Yojson.Safe.t) list * shell_fleet option
-
-type shell_profiles
-(** A profile snapshot bound to the workspace epoch before collection.
-    Its lifetime is a single shell publication. *)
-
-val read_shell_profiles : Workspace.config -> shell_profiles
-val shell_profile_snapshot : shell_profiles -> Keeper_types_profile.keeper_profile_snapshot
-
-val paired_running_count : config:Workspace.config -> shell_fleet -> int option
-(** [None] on workspace replacement or a different requested workspace.
-    The shell must then count from its own configuration. *)
-
-val paired_light_fields :
-  config:Workspace.config ->
-  profiles:shell_profiles ->
-  fleet:shell_fleet option -> (string * Yojson.Safe.t) list
+(** The fleet's safety, its paused Keepers and the boot path's bootable set,
+    for the runtime resolution [/api/v1/dashboard/tools] answers. *)

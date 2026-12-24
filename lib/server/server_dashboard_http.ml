@@ -1,6 +1,5 @@
 (** Server_dashboard_http — Dashboard HTTP handlers (facade). *)
 
-include Server_dashboard_http_core
 include Server_dashboard_http_runtime_info
 open Server_utils
 

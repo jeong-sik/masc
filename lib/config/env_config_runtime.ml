@@ -779,16 +779,6 @@ module Dashboard = struct
       ~default:(Shipped_runtime_toml.int activity_summary_rows_toml_key)
       activity_summary_rows_env
   ;;
-
-  (** Seconds one build of the Shell snapshot may take. *)
-  let shell_timeout_env = "MASC_DASHBOARD_SHELL_TIMEOUT_SEC"
-  let shell_timeout_toml_key = "dashboard.shell_timeout_sec"
-
-  let shell_timeout_sec () =
-    Float.max 1.0
-      (get_float
-         ~default:(Shipped_runtime_toml.float shell_timeout_toml_key)
-         shell_timeout_env)
 end
 
 (** {1 Internal Timers and TTLs}

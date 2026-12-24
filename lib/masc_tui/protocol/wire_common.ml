@@ -114,30 +114,6 @@ let unwrap_v2_or_raw json =
       else Ok (None, json)
   | bad -> field_type_error "response" "an object" bad
 
-let observed_of_json ~observed_at decode json key =
-  match assoc_member_opt key json with
-  | None -> Ok Observed.unreported
-  | Some `Null -> Ok Observed.absent
-  | Some raw ->
-      let* value = decode raw in
-      Ok (Observed.known ~observed_at value)
-
-let observed_float ~observed_at json key =
-  observed_of_json ~observed_at
-    (function
-      | `Float f when Float.is_finite f -> Ok f
-      | `Int i -> Ok (Float.of_int i)
-      | `Float _ -> Error (Printf.sprintf "field %S must be finite" key)
-      | bad -> field_type_error key "a finite number" bad)
-    json key
-
-let observed_int ~observed_at json key =
-  observed_of_json ~observed_at
-    (function
-      | `Int i -> Ok i
-      | bad -> field_type_error key "an integer" bad)
-    json key
-
 (* Pure civil date <-> days since 1970-01-01 (Howard Hinnant's algorithm). *)
 let days_from_civil ~year ~month ~day =
   let y = if month <= 2 then year - 1 else year in

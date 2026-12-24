@@ -222,6 +222,7 @@ execution_trust_timeout_sec = 30.0
 shell_light_timeout_sec = 8.0
 shell_prewarm_inner_timeout_sec = 30.0
 shell_prewarm_outer_timeout_sec = 35.0
+shell_timeout_sec = 16.0
 |}
 
 let test_retired_keys_warn_and_the_file_loads () =
@@ -241,6 +242,7 @@ let test_retired_keys_warn_and_the_file_loads () =
     ; "dashboard.shell_light_timeout_sec: " ^ gone
     ; "dashboard.shell_prewarm_inner_timeout_sec: " ^ gone
     ; "dashboard.shell_prewarm_outer_timeout_sec: " ^ gone
+    ; "dashboard.shell_timeout_sec: " ^ gone
     ; "operator.refresh_interval_sec: " ^ gone
     ]
     (List.sort String.compare (Keeper_runtime_config.validation_warnings report));

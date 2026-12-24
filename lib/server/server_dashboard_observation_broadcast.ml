@@ -9,15 +9,18 @@ let keeper name topics = List.map (observation (`Keeper name)) topics
 let observations = function
   | Input.Chat_operation { keeper = keeper_name; operation_id } ->
       [observation (`Operation { keeper_name; operation_id }) `Chat_operation]
+  (* The Shell counts the Keepers that run, and the MCP client list shows
+     each registered Keeper with a status its phase decides. *)
   | Keeper { keeper = name; change = Phase _ } ->
       keeper name [`Keeper_row; `Keeper_sandbox; `Keeper_runtime_trace]
-      @ workspace [`Ide_presence]
+      @ workspace [`Shell; `Ide_presence]
   | Keeper { keeper = name; change = Composite | Row } ->
       keeper name [`Keeper_row; `Keeper_sandbox; `Keeper_runtime_trace]
-      @ workspace [`Ide_presence]
+  (* The Shell counts the turns of the last 24 hours. A turn is counted before
+     its slot closes, and the slot closing is what sends this. *)
   | Keeper { keeper = name; change = Turn } ->
       keeper name [`Keeper_turns; `Keeper_row; `Keeper_runtime_trace]
-      @ workspace [`Telemetry]
+      @ workspace [`Telemetry; `Shell]
   | Keeper { change = Turn_preview; _ } -> []
   | Keeper { keeper = name; change = Native_tasks | Child_content } ->
       keeper name [`Keeper_runtime_trace; `Keeper_sandbox]
@@ -41,8 +44,10 @@ let observations = function
   | Keeper { change = Chat; _ } -> []
   (* The runtime document lists each Keeper's lanes and the runtimes on offer
      (Runtime_resolved_view.load). A Keeper made or removed, or a runtime
-     catalogue change, moves it. *)
-  | Every_keeper_row -> workspace [`Keeper_row; `Ide_presence; `Runtime_resolved]
+     catalogue change, moves it. The Shell lists the Keeper groups. The MCP
+     client list has a row for each registered Keeper. *)
+  | Every_keeper_row ->
+      workspace [`Keeper_row; `Runtime_resolved; `Shell; `Ide_presence]
   | Gate Approvals -> workspace [`Gate_queue; `Gate_tool_events]
   | Gate Rules -> workspace [`Gate_policy; `Gate_tool_events]
   (* A lane's mode decides which queued rows wait for a person
@@ -51,10 +56,12 @@ let observations = function
   | Gate (Installation_asks _) -> workspace [`Installation_asks; `Gate_tool_events]
   | Connector _ -> workspace [`Gate_connector]
   | Store Schedule -> workspace [`Scheduled_automation]
-  | Store Runtime_config -> workspace [`Runtime_resolved; `Skills; `Tools]
+  | Store Runtime_config -> workspace [`Runtime_resolved; `Skills; `Tools; `Shell]
   | Store Skill_catalog -> workspace [`Skills; `Skill_usage; `Tools; `Tool_metrics]
   | Store (Tools | Lane_addon_exports) -> workspace [`Tools; `Tool_metrics]
   | Store Goals -> workspace [`Telemetry]
+  (* An agent record written again, its last signal included, which the MCP
+     client list shows. *)
   | Workspace_agent_signal _ -> workspace [`Ide_presence]
   | Agent_core { keeper = name } ->
       workspace [`Telemetry] @ keeper name [`Keeper_runtime_trace]
@@ -86,9 +93,11 @@ let observations = function
   | Dataset (Provider_usage | Provider_standing | Account_emails) ->
       workspace [`Runtime_resolved]
   | Dataset (Runtime_metrics | Keeper_costs) -> workspace [`Model_metrics; `Telemetry]
-  | Dataset Clients -> workspace [`Ide_presence]
-  | Dataset Repositories -> workspace [`Ide_presence; `Ide_events]
-  | Dataset (Candle_ledger | Candle_shop_receipts | Backlog | Goals | Harness_verdicts | Lanes | Machine_live _ | Play_room _
+  (* The Shell counts the agents, the Tasks and the rejections nobody
+     answered. *)
+  | Dataset (Clients | Backlog) -> workspace [`Shell]
+  | Dataset Repositories -> workspace [`Ide_events]
+  | Dataset (Candle_ledger | Candle_shop_receipts | Goals | Harness_verdicts | Lanes | Machine_live _ | Play_room _
       | Lane_addons _ | Browser_observation _ | Keeper_oauth_attempts _
       | World_memory | Play_seats | Patchbay | Runtime_alerts | Dashboard_observation _) -> []
 ;;

@@ -15310,7 +15310,7 @@ let dashboard_shell_field =
     | Ok live -> Ok live.workspace_config)
 
 let host_disk_field =
-  Graphql_dashboard_shell.make_host_disk_field ~authorize:(fun ctx ->
+  Graphql_host_disk.make_field ~authorize:(fun ctx ->
     match authorize_entry ctx ~parent:"Query" ~field:"hostDisk" with
     | Error msg -> Error msg
     | Ok live -> Ok live.workspace_config)

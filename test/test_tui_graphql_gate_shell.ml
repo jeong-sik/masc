@@ -9,7 +9,6 @@
 
 open Masc_tui_core
 module Graphql_api = Masc.Graphql_api
-module Graphql_dashboard_shell = Masc.Graphql_dashboard_shell
 module Workspace = Masc.Workspace
 module Keeper_ask = Masc.Keeper_ask
 module Keeper_ask_store = Masc.Keeper_ask_store
@@ -49,13 +48,9 @@ let with_workspace f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
-  Dashboard_snapshot.reset_for_test ();
-  Graphql_dashboard_shell.For_testing.reset_decode_cache ();
   Schedule_runner_status.reset_for_test ();
   Fun.protect
     ~finally:(fun () ->
-      Dashboard_snapshot.reset_for_test ();
-      Graphql_dashboard_shell.For_testing.reset_decode_cache ();
       Schedule_runner_status.reset_for_test ();
       Masc_test_deps.cleanup_test_workspace base_path)
     (fun () ->
@@ -212,116 +207,26 @@ let test_generated_queries_and_get_paths () =
   Alcotest.(check string) "cursor preserved" "cur-1"
     (vars_json |> member "cursor" |> to_string)
 
-let make_published_shell_json ~config =
-  `Assoc
-    [ "generated_at", `String "2026-12-15T00:00:00Z"
-    ; ( "status"
-      , `Assoc
-          [ "base_path", `String config.Workspace.base_path
-          ; "workspace_root", `String config.base_path
-          ; "workspace_path", `String config.workspace_path
-          ; "workspace_differs", `Bool false
-          ; "project", `String "masc-prod"
-          ; "tempo_interval_s", `Float 45.0
-          ; "version", `String "0.83.66"
-          ] )
-    ; ( "counts"
-      , `Assoc
-          [ "agents", `Int 2
-          ; "tasks", `Int 14
-          ; "tasks_done_24h", `Int 6
-          ; "keepers", `Int 4
-          ; "persisted_keepers", `Int 9
-          ; "total_runtimes", `Int 6
-          ] )
-    ; "configured_keepers", `Int 11
-    ; ( "scorecard_24h"
-      , `Assoc
-          [ "tasks_done_24h", `Int 6
-          ; "tasks_done_total", `Int 42
-          ; "tasks_in_progress", `Int 3
-          ; "tasks_claimed", `Int 1
-          ; "tasks_awaiting_verification", `Int 2
-          ; "tasks_todo", `Int 2
-          ; "tasks_cancelled", `Int 0
-          ; "turns_24h", `Int 312
-          ; "verifications_passed_24h", `Int 5
-          ; "verifications_rejected_24h", `Int 1
-          ; "board_posts_24h", `Int 18
-          ; "cost_24h_usd", `Float 1.25
-          ; "goals_completed_24h", `Int 2
-          ] )
-    ; ( "groups"
-      , `List
-          [ `Assoc
-              [ "group", `String "ops"
-              ; "keeper_count", `Int 2
-              ; "keepers", `List [ `String "alpha"; `String "beta" ]
-              ]
-          ; `Assoc
-              [ "group", `Null
-              ; "keeper_count", `Int 1
-              ; "keepers", `List [ `String "solo" ]
-              ]
-          ] )
-    ]
-
 let test_live_dashboard_shell_roundtrip () =
   with_workspace @@ fun ~base_path:_ ~config ->
   ignore
     (Workspace.add_task config ~title:"Shell live task" ~priority:1
-       ~description:"verify live fallback"
+       ~description:"counted by the Shell"
       : string);
-  let fallback =
-    ok_or_fail "decode live fallback shell"
+  let shell =
+    ok_or_fail "decode the Shell"
       (Wire_fleet.decode_dashboard_shell ~observed_at
          (exec_get_path ~config Wire_fleet.dashboard_shell_path))
   in
-  Alcotest.(check bool) "fallback generated_at_unix present" true
-    (Option.is_some fallback.generated_at_unix);
-  Alcotest.(check int) "fallback counts.tasks sees added task" 1
-    fallback.counts.tasks;
-  Alcotest.(check (option int)) "fallback scorecard tasks_todo" (Some 1)
-    (Observed.to_option fallback.scorecard_24h.tasks_todo);
-  let snap =
-    Dashboard_snapshot.make_for_test ~config
-      ~shell:(make_published_shell_json ~config)
-      ~shell_light:(make_published_shell_json ~config)
-      ~tools:(`Assoc []) ()
-  in
-  Dashboard_snapshot.publish_for_test snap;
-  Graphql_dashboard_shell.For_testing.reset_decode_cache ();
-  let published =
-    ok_or_fail "decode published snapshot shell"
-      (Wire_fleet.decode_dashboard_shell ~observed_at
-         (exec_get_path ~config Wire_fleet.dashboard_shell_path))
-  in
-  Alcotest.(check (option string)) "project" (Some "masc-prod")
-    published.project;
-  Alcotest.(check (option string)) "version" (Some "0.83.66") published.version;
-  Alcotest.(check int) "counts.agents" 2 published.counts.agents;
-  Alcotest.(check int) "counts.tasks" 14 published.counts.tasks;
-  Alcotest.(check int) "counts.tasks_done_24h" 6 published.counts.tasks_done_24h;
-  Alcotest.(check int) "counts.keepers" 4 published.counts.keepers;
-  Alcotest.(check (option int)) "counts.persisted_keepers" (Some 9)
-    (Observed.to_option published.counts.persisted_keepers);
-  Alcotest.(check (option int)) "counts.configured_keepers" (Some 11)
-    (Observed.to_option published.counts.configured_keepers);
-  Alcotest.(check int) "counts.total_runtimes" 6 published.counts.total_runtimes;
-  Alcotest.(check (option int)) "scorecard turns_24h" (Some 312)
-    (Observed.to_option published.scorecard_24h.turns_24h);
-  Alcotest.(check (option (float 0.001))) "scorecard cost_24h_usd" (Some 1.25)
-    (Observed.to_option published.scorecard_24h.cost_24h_usd);
-  Alcotest.(check (option int)) "scorecard goals_completed_24h" (Some 2)
-    (Observed.to_option published.scorecard_24h.goals_completed_24h);
-  Alcotest.(check (option int)) "scorecard verifications_passed_24h" (Some 5)
-    (Observed.to_option published.scorecard_24h.verifications_passed_24h);
-  Alcotest.(check (option int)) "scorecard verifications_rejected_24h" (Some 1)
-    (Observed.to_option published.scorecard_24h.verifications_rejected_24h);
-  Alcotest.(check (option int)) "scorecard board_posts_24h" (Some 18)
-    (Observed.to_option published.scorecard_24h.board_posts_24h);
-  Alcotest.(check (list (option string))) "groups" [ Some "ops"; None ]
-    (List.map (fun (g : Wire_fleet.shell_group) -> g.group) published.groups)
+  Alcotest.(check bool) "generated_at_unix present" true
+    (Option.is_some shell.generated_at_unix);
+  Alcotest.(check (option string)) "version"
+    (Some (Masc.Build_identity.current ()).release_version) shell.version;
+  Alcotest.(check (option int)) "scorecard tasks_todo" (Some 1)
+    (Observed.to_option shell.scorecard_24h.tasks_todo);
+  Alcotest.(check (option int)) "scorecard turns_24h is not observed" None
+    (Observed.to_option shell.scorecard_24h.turns_24h);
+  Alcotest.(check int) "no groups" 0 (List.length shell.groups)
 
 let mk_choice ~id ~label ?description () =
   match Keeper_ask.choice ~choice_id:id ~label ?description () with

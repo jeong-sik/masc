@@ -10,7 +10,7 @@
     announcement and do not ask on a timer. The top bar reads
     [Query.hostDisk], and the Infra card and the TUI read the sandbox fleet.
     Both measure the directory again for each read
-    ({!Keeper_disk_pressure.measured_json}). *)
+    ({!Keeper_disk_pressure.measure}). *)
 
 val install :
   state:Mcp_server.server_state -> sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit

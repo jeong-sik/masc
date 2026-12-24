@@ -712,34 +712,9 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 [ Layout.Flex 1; Layout.Flex 1; Layout.Flex 1 ]
             in
             let done_sub =
-              let posts_part =
-                match Observed.to_option sc.board_posts_24h with
-                | Some n ->
-                    Some
-                      (Printf.sprintf "%s %s"
-                         (Ops_common.say model ~ko:"게시" ~en:"Posts")
-                         (Format_val.format_value Format_val.Count
-                            (Float.of_int n)))
-                | None -> None
-              in
-              let goals_part =
-                match Observed.to_option sc.goals_completed_24h with
-                | Some n ->
-                    Some
-                      (Printf.sprintf "%s %s"
-                         (Ops_common.say model ~ko:"목표" ~en:"Goals")
-                         (Format_val.format_value Format_val.Count
-                            (Float.of_int n)))
-                | None -> None
-              in
-              match (posts_part, goals_part) with
-              | Some p, Some g -> p ^ " · " ^ g
-              | Some p, None -> p
-              | None, Some g -> g
-              | None, None ->
-                  Printf.sprintf "%s %s"
-                    (Ops_common.say model ~ko:"목표" ~en:"Goals")
-                    (fmt_i sc.goals_completed_24h)
+              Printf.sprintf "%s %s"
+                (Ops_common.say model ~ko:"게시" ~en:"Posts")
+                (fmt_i sc.board_posts_24h)
             in
             let verify_val =
               let p_s = fmt_i sc.verifications_passed_24h in

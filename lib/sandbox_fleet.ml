@@ -395,7 +395,7 @@ let build_fallback_snapshot ~now ~base_path =
 
 let host_storage ~base_path =
   let masc_root = Config_dir_resolver.masc_root ~base_path in
-  Keeper_disk_pressure.measured_json ~masc_root ()
+  Keeper_disk_pressure.(measure ~masc_root () |> observation_to_json)
 
 let with_host_storage ~base_path snap =
   { snap with fs_host_storage_json = host_storage ~base_path }

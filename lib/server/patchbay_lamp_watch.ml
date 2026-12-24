@@ -98,7 +98,7 @@ let watch ~sw ~clock ~changes ~read ~announce =
   in
   Proactive_refresh.start_on_change ~sw ~clock ~changes ~config ~compute:read
     ~on_result:(fun lamps ->
-      match Last_announced.offer last lamps ~publish:ignore ~announce with
+      match Last_announced.offer last lamps ~announce with
       | Last_announced.Announced | Unchanged | Not_sent (_ : exn) -> ())
 
 let install ~state ~sw ~clock =

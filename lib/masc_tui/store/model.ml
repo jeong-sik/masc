@@ -4844,7 +4844,6 @@ let empty_scorecard : Wire_fleet.daily_scorecard =
     tasks_awaiting_verification = Observed.unreported;
     tasks_todo = Observed.unreported;
     tasks_cancelled = Observed.unreported;
-    goals_completed_24h = Observed.unreported;
     verifications_passed_24h = Observed.unreported;
     verifications_rejected_24h = Observed.unreported;
     board_posts_24h = Observed.unreported;
@@ -4925,7 +4924,6 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
     tasks_cancelled =
       or_observed base.tasks_cancelled
         (from_backlog (fun c -> c.Wire_planning.cancelled));
-    goals_completed_24h = base.goals_completed_24h;
     verifications_passed_24h = base.verifications_passed_24h;
     verifications_rejected_24h = base.verifications_rejected_24h;
     board_posts_24h = or_observed base.board_posts_24h board_posts_fb;

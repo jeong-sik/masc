@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7ca24a848d28db91d6a16cf8b5b15b40>>
+ * @generated SignedSource<<22901e8de1beab12cd3a8f20b688c86e>>
  * @relayHash ba3dbcc64db1287dea18e7fc0dd10534
  * @lightSyntaxTransform
  */
@@ -17,7 +17,7 @@ export type QueueContextOverlayShellQuery$data = {
     readonly counts: {
       readonly agents: number;
       readonly keepers: number;
-      readonly tasks: number;
+      readonly tasks: number | null | undefined;
     };
   };
 };

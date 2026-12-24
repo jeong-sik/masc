@@ -55,8 +55,8 @@ val readiness_json :
     the boot is and nothing of the workspace. *)
 
 val capabilities : string list
-(** Additive server API capability flags advertised on [Query.dashboardShell]
-    and authenticated [/health]. Never added to the unauthenticated public
+(** Additive server API capability flags advertised on authenticated [/health].
+    Never added to the unauthenticated public
     {!health_json} probe. *)
 
 val capabilities_json : Yojson.Safe.t

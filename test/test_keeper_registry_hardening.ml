@@ -68,8 +68,11 @@ let test_update_entry_rejects_corrupted_result () =
   | Some e -> check string "original base_path preserved" original_base_path e.base_path
 ;;
 
+let every_row = "every row"
+
 (* A committed registry swap announces that Keeper's row when
-   it added or removed the entry or moved its phase or failure. *)
+   it added or removed the entry or moved its phase or failure. One that
+   registers or removes the Keeper announces every row too. *)
 let hearing_row_signals ~base_path f =
   let id = Printf.sprintf "keeper-registry-row-signals-%d-%s" (Unix.getpid ())
     (Digest.to_hex (Digest.string base_path)) in
@@ -83,6 +86,9 @@ let hearing_row_signals ~base_path f =
       with
       | Some kind, Some name when String.equal kind Masc.Keeper_row_broadcast.row_changed_event ->
         heard := name :: !heard
+      | Some kind, None
+        when String.equal kind Masc.Keeper_row_broadcast.roster_changed_event ->
+        heard := every_row :: !heard
       | (Some _ | None), (Some _ | None) -> ())
     ();
   Fun.protect ~finally:(fun () -> Masc.Sse.unsubscribe_external id) (fun () ->
@@ -96,7 +102,8 @@ let test_registry_swaps_announce_roster_rows () =
   KR.For_testing.clear ();
   hearing_row_signals ~base_path (fun take ->
     let captured = register "alice" in
-    check (list string) "a new entry is the Keeper's row" [ "alice" ] (take ());
+    check (list string) "a new entry is the Keeper's row and the roster"
+      [ "alice"; every_row ] (take ());
     KR.set_failure_reason ~base_path "alice" (Some (KR.Exception "boom"));
     check (list string) "a failure is the Keeper's row" [ "alice" ] (take ());
     (match KR.update_entry ~base_path "alice" (fun entry ->
@@ -125,10 +132,19 @@ let test_registry_swaps_announce_roster_rows () =
      | Error error -> fail (KSM.transition_error_to_string error));
     check (list string) "a phase change is one signal for the Keeper's row" [ "alice" ] (take ());
     ignore (register "alice");
-    check (list string) "a re-registration that moves the phase is the Keeper's row"
-      [ "alice" ] (take ());
+    check (list string)
+      "a re-registration that moves the phase is the Keeper's row and the roster"
+      [ "alice"; every_row ] (take ());
     KR.For_testing.unregister ~base_path "alice";
-    check (list string) "a removed entry is the Keeper's row" [ "alice" ] (take ()))
+    check (list string) "a removed entry is the Keeper's row and the roster"
+      [ "alice"; every_row ] (take ()))
+;;
+
+(* A declaration names its Keeper's group, which the Shell lists. *)
+let test_a_written_declaration_announces_the_roster () =
+  hearing_row_signals ~base_path (fun take ->
+    Masc.Keeper_types_profile.invalidate_keeper_profile_snapshots ();
+    check (list string) "a written declaration is every row" [ every_row ] (take ()))
 ;;
 
 let test_heartbeat_recovery_leaves_the_turn_cause () =
@@ -1462,6 +1478,8 @@ let () =
     ; ( "roster_rows"
       , [ test_case "registry swaps announce roster rows" `Quick
             test_registry_swaps_announce_roster_rows
+        ; test_case "a written declaration announces the roster" `Quick
+            test_a_written_declaration_announces_the_roster
         ; test_case "heartbeat recovery leaves the turn cause" `Quick
             test_heartbeat_recovery_leaves_the_turn_cause
         ] )

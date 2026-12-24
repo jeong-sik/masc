@@ -440,13 +440,6 @@ module Dashboard : sig
   (** [dashboard.activity_summary_rows]: how many tool-call rows one activity
       summary reads for one Keeper, at least 1. A value below 1 is refused
       where the summary reads. *)
-
-  val shell_timeout_env : string
-  val shell_timeout_toml_key : string
-
-  val shell_timeout_sec : unit -> float
-  (** [dashboard.shell_timeout_sec]: seconds one build of the Shell snapshot
-      may take, at least 1. *)
 end
 
 (** {1 Internal timers / cache TTLs} *)

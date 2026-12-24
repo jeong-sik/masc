@@ -27,15 +27,6 @@ val read_boot_fleet : Workspace.config -> keeper_meta_reading
 (** One full projection. Read each declared profile by its boot filename
     once, including failures. Other names retain live lookups. *)
 
-val running_persisted_count : keeper_meta_reading -> int
-(** Count running Keepers only among the readable persisted entries, using
-    the live registry phase of the identity in each metadata record. *)
-
-val with_matching_profiles :
-  keeper_meta_reading -> Keeper_types_profile.keeper_profile_snapshot -> keeper_meta_reading option
-(** Use the light view's profile overlay on the same raw metadata only
-    when it declares the same population. No boot decision is shared. *)
-
 val boot_path_bootable_names : keeper_meta_reading -> string list
 (** Declared Keepers the boot path does not exclude and whose profile loads.
     For a reading taken without a profile snapshot ([read_keeper_metas] with

@@ -63,7 +63,7 @@ val get_fleet_json :
     synchronously. With a scheduler the read triggers a
     single-flight background refresh when [sw] and [clock] are provided.
     [data.host_storage] is added to every answer that carries a snapshot,
-    measured for that answer ({!Keeper_disk_pressure.measured_json}), so a
+    measured for that answer ({!Keeper_disk_pressure.measure}), so a
     reader that follows [host_disk] gets a measurement taken after the
     notice. It is not kept with the probe. The pending answer has no disk. *)
 

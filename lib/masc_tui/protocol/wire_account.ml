@@ -1,7 +1,7 @@
 open Json_decode_fields
 open Wire_common
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let auth_provider_accounts_path = Provider_accounts_graphql_query.get_path
 let auth_integrations_path = Person_integrations_graphql_query.get_path

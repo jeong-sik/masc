@@ -168,7 +168,7 @@ let rms_level_of_pcm16_le buf ~offset ~len =
     if not (Float.is_finite rms) then 0.0
     else Float.max 0.0 (Float.min 1.0 (Float.sqrt rms *. 1.8))
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let assoc_opt key = function
   | `Assoc fields -> List.assoc_opt key fields

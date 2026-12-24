@@ -22,7 +22,7 @@ type t =
 
 module Wire = Verification_rocq_graphql_t
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let invalid field = Error ("inconsistent verificationRocq." ^ field)
 let present s =
   String.length s <= 200 && not (String.equal (String.trim s) "")

@@ -285,7 +285,6 @@
   masc.keeper_portrait
   masc.keeper_metrics
   masc.keeper_failure_taxonomy
-  masc.keeper_paste_naming
   masc.keeper_types
   masc.keeper_types_profile_sandbox
   masc.keeper_heartbeat_laws

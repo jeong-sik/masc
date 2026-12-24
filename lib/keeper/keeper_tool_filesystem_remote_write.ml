@@ -296,7 +296,6 @@ type authorize_declared_root =
   -> (Keeper_gate.decision, unit) result
 
 type declared_root_writes =
-  | Refuse_declared_roots
   | Authorize_declared_roots of authorize_declared_root
   | Replay_declared_root of
       { endpoint_matches : Exec_ssh_endpoint.t -> bool
@@ -429,10 +428,8 @@ let handle_content_with_endpoint
          accepts keeps meaning the keeper's own file. *)
       let resolved =
         match keeper_tree, declared_root_writes with
-        | (Ok _ as tree_target),
-          (Refuse_declared_roots | Authorize_declared_roots _ | Replay_declared_root _) ->
+        | (Ok _ as tree_target), (Authorize_declared_roots _ | Replay_declared_root _) ->
           tree_target
-        | (Error _ as refused), Refuse_declared_roots -> refused
         | (Error _ as refused),
           (Authorize_declared_roots authorize | Replay_declared_root { authorize; _ }) ->
           (* The endpoint this write runs on is the one whose roots decide it
@@ -448,13 +445,13 @@ let handle_content_with_endpoint
              refused)
       in
       (match resolved, declared_root_writes with
-       | Error refused, (Refuse_declared_roots | Authorize_declared_roots _ | Replay_declared_root _) ->
+       | Error refused, (Authorize_declared_roots _ | Replay_declared_root _) ->
          refused
        | Ok (Keeper_tree_target { target; _ }), Replay_declared_root _ ->
          approval_input_drifted ~target
-       | Ok (Keeper_tree_target _ as remote_target), (Refuse_declared_roots | Authorize_declared_roots _)
+       | Ok (Keeper_tree_target _ as remote_target), Authorize_declared_roots _
        | Ok (Declared_root_target _ as remote_target),
-         (Refuse_declared_roots | Authorize_declared_roots _ | Replay_declared_root _) ->
+         (Authorize_declared_roots _ | Replay_declared_root _) ->
          let target, remote_path =
            match remote_target with
            | Keeper_tree_target { target; remote_path; _ } -> target, remote_path
@@ -641,7 +638,7 @@ let handle_content_with_endpoint
                    Declared_root_target { endpoint_config; _ } ->
                    patch_source_matches ~endpoint:endpoint_config ~requested_target:target ~patch
                  | Replay_declared_root _, Keeper_tree_target _ -> false
-                 | (Refuse_declared_roots | Authorize_declared_roots _),
+                 | Authorize_declared_roots _,
                    (Keeper_tree_target _ | Declared_root_target _) -> true
                in
                if not source_matches then approval_input_drifted ~target
@@ -758,7 +755,7 @@ let handle ~declared_root_writes ~turn_sandbox_factory ~(config : Workspace.conf
   let approved_endpoint_matches =
     match declared_root_writes with
     | Replay_declared_root { endpoint_matches; _ } -> Some endpoint_matches
-    | Refuse_declared_roots | Authorize_declared_roots _ -> None
+    | Authorize_declared_roots _ -> None
   in
   match Keeper_tool_call_endpoint.write_route ?turn_sandbox_factory ?approved_endpoint_matches
           ~config ~meta ~args () with

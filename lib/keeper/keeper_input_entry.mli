@@ -118,7 +118,7 @@ val prompt_and_blocks :
 (** The prompt and explicit blocks a turn is sent with. A turn of one text
     block goes as its prompt with no explicit blocks: every runtime sends a
     prompt as that one text, and the text-only turn keeps its own handling
-    (a paste correction appended to the prompt, Gate approval admission).
+    (Gate approval admission).
     A turn with media goes as blocks, with {!text} as its prompt.
 
     Attachments must already be blocks of an input. An attachment passed to

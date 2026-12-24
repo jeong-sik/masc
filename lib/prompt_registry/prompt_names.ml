@@ -157,12 +157,6 @@ let patchbay_lane_cover_motif_pipeline = "patchbay.lane_cover.motif.pipeline"
 let patchbay_lane_cover_motif_watch = "patchbay.lane_cover.motif.watch"
 let patchbay_lane_cover_motif_solo = "patchbay.lane_cover.motif.solo"
 let patchbay_lane_cover_motif_other = "patchbay.lane_cover.motif.other"
-let keeper_paste_delivery_correction_inlined = "keeper.paste_delivery.correction_inlined"
-
-let keeper_paste_delivery_correction_unreadable =
-  "keeper.paste_delivery.correction_unreadable"
-;;
-
 let runtime_verification_challenge = "runtime_verification.challenge"
 let keeper_context_direct_input_source = "keeper.context.direct_input_source"
 let keeper_context_input_entry_tag = "keeper.context.input_entry_tag"

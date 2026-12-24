@@ -38,8 +38,6 @@ const GROUPS: readonly PromptGroupSpec[] = [
       ['keeper.fork', '일을 잠시 나누어 맡을 때', '나누어 맡은 한 가지만 하고 결과를 돌려주게 합니다.'],
       ['keeper.fork.channel', '바쁠 때 온 메신저 글', '다른 일을 하는 동안 온 글에 바로 답할지, 나중으로 넘길지 정합니다.'],
       ['keeper.fork.panel', '방송 패널로 받은 질문', '라디오에서 온 질문에 답할지 정하고 답을 씁니다.'],
-      ['keeper.paste_delivery.correction_inlined', '붙여넣은 글을 파일로 두지 못했을 때', '파일이 없다고 알리고 본문을 그대로 붙입니다.'],
-      ['keeper.paste_delivery.correction_unreadable', '붙여넣은 글을 잃었을 때', '다시 붙여 달라고 부탁하게 합니다.'],
     ],
   },
   {

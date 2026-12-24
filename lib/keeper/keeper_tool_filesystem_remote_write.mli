@@ -7,8 +7,7 @@
     A name in the keeper's own tree is an internal write and takes no Gate
     decision. A path the tree refuses may be under one of the endpoint's
     declared roots ([allowed_paths], #38593); the caller says through
-    {!declared_root_writes} whether such a path is written and, if so, which
-    Gate decides it. *)
+    {!declared_root_writes} which Gate decides such a path. *)
 
 type patch_request =
   { old_string : string
@@ -26,8 +25,6 @@ type authorize_declared_root =
   -> (Keeper_gate.decision, unit) result
 
 type declared_root_writes =
-  | Refuse_declared_roots
-      (** A path outside the keeper's tree is refused, declared or not. *)
   | Authorize_declared_roots of authorize_declared_root
       (** A path under a declared root is written only when this decision
           allows it. It is asked right before the write, with the bytes that

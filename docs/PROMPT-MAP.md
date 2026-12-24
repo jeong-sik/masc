@@ -1,6 +1,6 @@
 # Prompt Map
 
-`config/prompts` 의 전체 52개 파일이 각각 누구에게 읽히고 wire 의 어느 자리에 붙는지 정리한다.
+`config/prompts` 의 전체 50개 파일이 각각 누구에게 읽히고 wire 의 어느 자리에 붙는지 정리한다.
 
 ## 원칙
 
@@ -107,7 +107,6 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `keeper.memory.selection.md`, `keeper.memory.selection.candidate.md` | `keeper/keeper_memory_select.ml`, `keeper/keeper_workspace_memory_selection.ml` — 목적별 Memory 항목 선택 지침 및 후보 배치 | system / user (`primary`) |
 | `keeper.memory.selection.criteria.md`, `keeper.memory.selection.request_context.md` | `keeper/keeper_memory_select.ml` — Memory 선택 기준 및 요청 맥락 조각 | 조립용 슬롯 (`fragment`) |
 | `keeper.official_client.resume.md` | `keeper/keeper_direct_checkpoint_continuation.ml` — 공식 클라이언트 중단 작업 이어가기 | user (`primary`) |
-| `keeper.paste_delivery.correction_inlined.md`, `keeper.paste_delivery.correction_unreadable.md` | `keeper/keeper_paste_delivery.ml` — 붙여넣은 파일을 작업 폴더에 두지 못했을 때 본문 인라인/읽기 불가 정정 문구 | user (`primary`) |
 | `keeper.postcard.memory.md`, `keeper.postcard.subject.md`, `keeper.postcard.visit.md` | `keeper/keeper_postcard_art.ml` — 기억·방문 엽서 그림 및 Keeper 피사체 묘사 | 이미지 모델 prompt (`primary`) |
 | `keeper.vision.extraction_query.md`, `keeper.vision.output.md`, `keeper.vision.request_header.md` | `keeper/keeper_vision_ingest.ml`, `keeper/keeper_vision_tool.ml` — 첨부 이미지 텍스트 추출 질의, 요청 안내, 출력 지침 | system / user (`primary`) |
 | `librarian.context_review.md` | `keeper/keeper_librarian_context_review.ml` — 작업 문맥 변경안의 의미 보존 검토 | 조립용 슬롯 (`fragment`) |
@@ -158,7 +157,6 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `keeper.antigravity.native_none.md`, `keeper.codex.native_read.md`, `keeper.official_client.resume.md` | 파일명과 동일한 키 (`primary`) |
 | `keeper.fork.md`, `keeper.fork.channel.md`, `keeper.fork.panel.md` | 파일명과 동일한 키 (`primary`) |
 | `keeper.memory.selection.md`, `keeper.memory.selection.candidate.md` | 파일명과 동일한 키 (`primary`) |
-| `keeper.paste_delivery.correction_inlined.md`, `keeper.paste_delivery.correction_unreadable.md` | 파일명과 동일한 키 (`primary`) |
 | `keeper.postcard.memory.md`, `keeper.postcard.subject.md`, `keeper.postcard.visit.md` | 파일명과 동일한 키 (`primary`) |
 | `keeper.vision.extraction_query.md`, `keeper.vision.output.md`, `keeper.vision.request_header.md` | 파일명과 동일한 키 (`primary`) |
 | `runtime_verification.challenge.md` | `runtime_verification.challenge` |

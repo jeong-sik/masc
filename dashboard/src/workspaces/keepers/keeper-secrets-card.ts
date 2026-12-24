@@ -17,7 +17,8 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
 }) {
   const [saved, setSaved] = useState<SavedSecrets | null>(null)
   const [readError, setReadError] = useState<string | null>(null)
-  /** The server keeps no secret for a Keeper that never ran: it answers 404 to the read and to a save. */
+  /** The server keeps no secret for a Keeper that never ran: it answers 404 to the read and to a save. It answers the
+   *  same for a Keeper whose saved record has an older format, which its next start writes anew. */
   const [neverRan, setNeverRan] = useState(false)
   const [name, setName] = useState('')
   const [value, setValue] = useState('')

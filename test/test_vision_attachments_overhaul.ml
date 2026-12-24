@@ -968,7 +968,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   let media_store = Agent_core.History.Memory_store.create () in
   let parsed =
     match
-      Server_routes_http_keeper_stream.parse_keeper_chat_stream_request
+      Server_keeper_chat_request.parse_keeper_chat_stream_request
         ~base_path:base_dir ~media_store req_body
     with
     | Ok p -> p

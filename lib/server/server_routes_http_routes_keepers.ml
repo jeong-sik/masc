@@ -6,6 +6,7 @@
    group in the middle of its own pipeline. *)
 
 open Server_auth
+open Server_keeper_chat_request
 open Server_routes_http_keeper_stream
 
 module Gift_windows = Server_dashboard_http_keeper_gift_windows

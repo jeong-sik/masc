@@ -1,5 +1,5 @@
 (* The journal events one Keeper turn writes, in the order the route
-   publishes them (server_routes_http_keeper_stream.ml): Run_started, the
+   publishes them (server_keeper_chat_turn.ml): Run_started, the
    runtime's stream events, then Reply_details ... Text_message_end,
    Run_finished on success, or Text_message_end, Event_error on failure.
    Agui_response_cases puts turns together into operations. *)

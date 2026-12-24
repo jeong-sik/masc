@@ -3,7 +3,7 @@
     [Keeper_msg_async.submit]'s caller-supplied [f] is the sole owner of any
     terminal signal it emits on its own side channel while it runs (e.g.
     [process_single_turn]'s [worker_events] stream in
-    server_routes_http_keeper_stream.ml). Before this fix, a turn cut off by
+    server_keeper_chat_turn.ml). Before this fix, a turn cut off by
     an external [Eio.Cancel.Cancelled] left
     [f] mid-flight with no chance to push its own terminal event, so a
     consumer blocked on [Eio.Stream.take worker_events] hung forever even

@@ -199,7 +199,7 @@ let with_server ?(queue_runner = No_runner) f =
         | No_runner -> None
         | Unready_server_runner ->
           Some
-            { (Server_routes_http_keeper_stream.operation_runner ~state ~clock:stream_clock
+            { (Server_keeper_chat_operation_runner.operation_runner ~state ~clock:stream_clock
                  ~turn_reactions:(Server_slack_turn_reactions.start ~sw ~clock:stream_clock)) with
               ready = (fun ~keeper_name:_ -> false) }
       in

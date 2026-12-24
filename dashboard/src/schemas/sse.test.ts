@@ -167,7 +167,7 @@ describe('KeeperChatStreamEventSchema', () => {
   // The lookup fell back to an empty list, so every field the server actually
   // sends read as an unexpected one and the whole turn failed. Each case here
   // carries the exact payload lib/server/server_keeper_chat_agui_projection.ml
-  // and server_routes_http_keeper_stream.ml emit.
+  // and server_keeper_chat_turn.ml emit.
   const customEvent = (name: string, value: unknown) => ({
     type: 'CUSTOM',
     name,

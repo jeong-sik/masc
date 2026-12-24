@@ -2763,7 +2763,7 @@ type chat_stream_chunk =
   | Chunk_ignored
 
 let encode_chat_submit_request req =
-  (* Strict allowlist in [server_routes_http_keeper_stream.ml:366-434]:
+  (* Strict allowlist in [server_keeper_chat_request.ml]:
      [request_id; name; message; turn_instructions; channel; attachments;
      since_seq; admission_intent]. *)
   let channel_field =

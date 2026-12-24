@@ -140,7 +140,7 @@ let with_keeper f =
         Ok ()
       in
       let runner =
-        Server_routes_http_keeper_stream.operation_runner ~state ~clock
+        Server_keeper_chat_operation_runner.operation_runner ~state ~clock
           ~turn_reactions:(Reactions.start_with ~post ~sw ~clock)
       in
       let (_ : int) =

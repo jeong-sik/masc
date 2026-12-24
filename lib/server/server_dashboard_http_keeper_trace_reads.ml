@@ -1,8 +1,6 @@
 (* See server_dashboard_http_keeper_trace_reads.mli. *)
 
 module Http = Http_server_eio
-module Api_post = Server_dashboard_http_keeper_api_post
-module Limits = Server_dashboard_http_keeper_read_limits
 
 let handle_raw_traces_get state req reqd name =
   (* The turn record already carries a raw_trace_run_ref naming this file;
@@ -83,89 +81,4 @@ let handle_raw_trace_get state req reqd name =
              :: fields)
         | json -> json)
        reqd))
-;;
-
-let handle_trajectory_get state req reqd name =
-  if not (Keeper_config.validate_name name) then
-    Http.Response.json_value ~status:`Bad_request
-      (`Assoc
-         [("error", `String (Printf.sprintf "invalid keeper name: %s" name))])
-      reqd
-  else
-    let config = (Mcp_server.workspace_config state) in
-    (match Keeper_meta_store.read_meta config name with
-     | Error e ->
-       Api_post.respond_error ~status:`Internal_server_error reqd e
-     | Ok None ->
-       Api_post.respond_error ~status:`Not_found reqd (Printf.sprintf "keeper %S not found" name)
-     | Ok (Some m) ->
-       let trajectory_default_limit = 50 in
-       let trace_id =
-         Keeper_id.Trace_id.to_string m.runtime.trace_id
-       in
-       let limit =
-         Server_utils.int_query_param req "limit"
-           ~default:trajectory_default_limit
-         |> max 1 |> min Limits.trajectory_max_limit
-       in
-       (* Allow caller to request more result text up to a safe max.
-          Default 2000 chars is enough for the collapsed list view;
-          set result_max_len=10000 (or higher, capped at 10000) to
-          get full detail for an expanded entry. *)
-       let result_max_len =
-         Server_utils.int_query_param req "result_max_len"
-           ~default:2000
-         |> max 1 |> min 10000
-       in
-       let include_thinking =
-         Server_utils.bool_query_param req "include_thinking"
-           ~default:false
-       in
-       let tail_scan_lines =
-         let multiplier = if include_thinking then 3 else 8 in
-         max 500 (min 5000 (limit * multiplier))
-       in
-       let cache_key =
-         Printf.sprintf
-           "keeper:trajectory:%s:%s:%s:%d:%d:%b:%d"
-           (Workspace.masc_dir config)
-           name
-           trace_id
-           limit
-           result_max_len
-           include_thinking
-           tail_scan_lines
-       in
-       let payload =
-         Dashboard_cache.get_or_compute_payload cache_key ~ttl:Limits.keeper_hot_path_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-           let masc_root = Workspace.masc_dir config in
-           let trajectory_lines =
-             Trajectory.read_recent_lines ~masc_root ~keeper_name:m.name
-               ~trace_id ~max_lines:tail_scan_lines
-           in
-           (* Reasoning evidence comes only from the metadata-only
-              trajectory producer. Internal assistant history is never
-              reclassified into this surface. *)
-           let lines =
-             if include_thinking then trajectory_lines
-             else List.filter (function
-               | Trajectory.Tool_call _ -> true
-               | Trajectory.Withheld_thinking _ -> false) trajectory_lines
-           in
-           let total = List.length lines in
-           let recent =
-             if total <= limit then lines
-             else
-               let drop = total - limit in
-               List.filteri (fun i _e -> i >= drop) lines
-           in
-           `Assoc [
-             ("keeper", `String name);
-             ("trace_id", `String trace_id);
-             ("showing", `Int (List.length recent));
-             ("entries", `List (List.map
-               (Trajectory.trajectory_line_to_json ~result_max_len) recent));
-           ]))
-       in
-       Server_cached_read_http.respond ~request:req reqd payload)
 ;;

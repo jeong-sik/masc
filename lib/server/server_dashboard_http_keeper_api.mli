@@ -9,24 +9,6 @@
 module Http = Http_server_eio
 (** Alias used internally for the Eio HTTP server module. *)
 
-val keeper_metrics_response :
-  config:Workspace.config ->
-  keeper_name:string ->
-  Httpun.Request.t ->
-  [ `OK | `Bad_request | `Service_unavailable ] * Yojson.Safe.t
-(** Selected Keeper's bounded metrics tail. [limit] defaults to the Dashboard's
-    fixed 120-row window; query overrides are rejected. Only the selected
-    metrics store is read, using strict chronological physical-row coverage.
-    Successful responses include [series], [window_summary], [scanned_rows],
-    [skipped_rows] and the effective [limit]. Malformed JSON, retired schemas
-    and invalid metric records count as skipped; valid heartbeat rows belong
-    to the summary. Missing stores are empty, read failures are 503. *)
-
-val file_changes_default_window_hours : float
-val file_changes_max_window_hours : float
-(** Shared read-cost bounds for durable file-change projections. The
-    per-Keeper and file-centric routes must state and clamp the same trailing
-    window rather than silently scanning different histories. *)
 
 (** {1 Trajectory projection} *)
 

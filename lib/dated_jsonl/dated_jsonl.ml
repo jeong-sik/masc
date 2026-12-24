@@ -2789,7 +2789,6 @@ module Reader = struct
   let open_store location =
     { location; base_dir = Store.dir location; max_bytes = None }
 
-  let base_dir = base_dir
   let read_recent_result = read_recent_result
   let read_recent_lines_result = read_recent_lines_result
 end

@@ -119,25 +119,8 @@ let install ~state ~sw ~mono_clock =
       let base_path = scope.Mcp_server.config.base_path in
       let publish payload =
         if is_current () then (
-          if payload.Sse_event.Types.topic = `Activity || payload.topic = `Ide_events
-          then Server_dashboard_http_core_cache.invalidate_ide_file_activity ~base_path;
-          if payload.topic = `Activity then
+          if payload.Sse_event.Types.topic = `Activity then
             Public_activity_window.invalidate ~base_path;
-          (match payload.scope with
-           | `Keeper name ->
-               (* The composite holds the Keeper's queue depth
-                  (Keeper_composite_observer.run_state), which no row notice
-                  follows. *)
-               if payload.topic = `Keeper_row || payload.topic = `Keeper_queue then
-                 Server_dashboard_http_keeper_api_types.invalidate_keeper_composite_cache
-                   ~base_path ~name;
-               if payload.topic = `Keeper_runtime_trace then
-                 Server_dashboard_http_keeper_api_types.invalidate_keeper_runtime_traces
-                   ~base_path ~name
-           | `Workspace ->
-               if payload.topic = `Keeper_row then
-                 Server_dashboard_http_keeper_api_types.invalidate_workspace_keeper_composites ~base_path
-           | `Operation _ | `Artifact _ -> ());
           if is_current () then
             Workspace_dataset_event.announce_dashboard_observation
               ~scope:payload.scope payload.topic)

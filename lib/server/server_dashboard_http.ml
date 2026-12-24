@@ -322,7 +322,7 @@ let dashboard_schedule_prune_http_json
 
 let install_goal_projection_observer () =
   Atomic.set Workspace_hooks.on_goal_projection_mutation_fn (fun ~base_path ->
-    Server_dashboard_http_core_cache.invalidate_planning_projections ~base_path ();
+    Graphql_api.invalidate_planning_cache ~base_path ();
     Goal_projection_broadcast.changed ();
     (* The Dashboard's planning read, the goals awaiting confirmation among
        them, follows this dataset. Like [changed], it reaches the observer

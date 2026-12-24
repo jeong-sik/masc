@@ -30,58 +30,6 @@ let keeper_suffix_cache_outcome = "/cache-outcome"
 let keeper_suffix_working_context = "/working-context"
 let keeper_suffix_operator_note = "/operator-note"
 
-let cache_key_string_segment value =
-  Printf.sprintf "s%d:%s" (String.length value) value
-;;
-
-let cache_key_string_opt_segment = function
-  | Some value -> "some:" ^ cache_key_string_segment value
-  | None -> "none"
-;;
-
-let cache_key_int_opt_segment = function
-  | Some value -> "some:i:" ^ string_of_int value
-  | None -> "none"
-;;
-
-let keeper_composite_cache_prefix ~base_path =
-  Printf.sprintf "keeper:composite:%s:"
-    (cache_key_string_segment (Common.masc_dir_from_base_path ~base_path))
-;;
-
-let keeper_composite_cache_key ~base_path name =
-  keeper_composite_cache_prefix ~base_path ^ cache_key_string_segment name
-;;
-
-let invalidate_workspace_keeper_composites ~base_path =
-  Dashboard_cache.invalidate_prefix (keeper_composite_cache_prefix ~base_path)
-;;
-
-let invalidate_keeper_composite_cache ~base_path ~name =
-  Dashboard_cache.invalidate (keeper_composite_cache_key ~base_path name)
-;;
-
-let keeper_runtime_trace_cache_prefix ~base_path ~name =
-  Printf.sprintf "keeper:runtime-trace:%s:%s:"
-    (cache_key_string_segment (Common.masc_dir_from_base_path ~base_path))
-    (cache_key_string_segment name)
-;;
-
-let invalidate_keeper_runtime_traces ~base_path ~name =
-  Dashboard_cache.invalidate_prefix (keeper_runtime_trace_cache_prefix ~base_path ~name)
-;;
-
-let keeper_runtime_trace_cache_key (config : Workspace.config) name ?trace_id
-      ?turn_id ~limit ()
-  =
-  Printf.sprintf
-    "%s%s:%s:%d"
-    (keeper_runtime_trace_cache_prefix ~base_path:config.base_path ~name)
-    (cache_key_string_opt_segment trace_id)
-    (cache_key_int_opt_segment turn_id)
-    limit
-;;
-
 type keeper_post_route_kind =
   | Keeper_post_config
   | Keeper_post_secrets

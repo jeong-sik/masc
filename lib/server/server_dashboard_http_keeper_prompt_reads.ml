@@ -6,9 +6,7 @@ module Limits = Server_dashboard_http_keeper_read_limits
 
 (* Bounded process-local cache for expensive per-turn reads whose persisted
    result for one [(masc_dir, keeper, turn_ref)] is validated against the
-   latest day-file stat of its backing store(s). Kept separate from
-   [Dashboard_cache] so per-turn keys cannot evict shared fleet/dashboard hot
-   keys. *)
+   latest day-file stat of its backing store(s). *)
 module Bounded_turn_cache = struct
   type entry =
     { stamp : string

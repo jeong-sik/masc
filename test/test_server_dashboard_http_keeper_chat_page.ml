@@ -261,9 +261,8 @@ let with_history_state f =
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let base_dir = temp_base_path "chat-history-truth" in
     Unix.mkdir base_dir 0o700;
-    Dashboard_cache.invalidate_all ();
     Fun.protect
-      ~finally:(fun () -> Dashboard_cache.invalidate_all (); remove_tree base_dir)
+      ~finally:(fun () -> remove_tree base_dir)
       (fun () ->
         let state = Mcp_server.For_testing.create_state ~base_path:base_dir in
         f state (Mcp_server.workspace_config state)))
@@ -303,7 +302,7 @@ let get_history_path state target =
   status, Yojson.Safe.from_string (body lines)
 ;;
 
-(* Exercise the actual GET subroute, including status and cache disposition. *)
+(* Exercise the actual GET subroute, including its status. *)
 let get_history state name =
   get_history_path state (Printf.sprintf "/api/v1/keepers/%s/chat/history" name)
 ;;
@@ -317,18 +316,10 @@ let get_history_page ?limit state name =
   get_history_path state target
 ;;
 
-let cache_entries () =
-  match field "entries" (Dashboard_cache.stats ()) with
-  | Some (`Int count) -> count
-  | _ -> Alcotest.fail "cache stats have no entries count"
-;;
-
-let write_offline_meta ?(total_turns = 0) config name =
+let write_offline_meta config name =
   let meta = Masc_test_deps.meta_of_json_fixture
       (`Assoc [ "name", `String name; "trace_id", `String ("test-" ^ name) ])
       |> Result.get_ok in
-  let meta = { meta with runtime =
-      { meta.runtime with usage = { meta.runtime.usage with total_turns } } } in
   let path = Filename.concat (Workspace.keepers_runtime_dir config)
       (Keeper_runtime_root_entry.keeper_basename ~keeper_name:name Keeper_runtime_root_entry.Metadata) in
   mkdir_p (Filename.dirname path);
@@ -337,9 +328,8 @@ let write_offline_meta ?(total_turns = 0) config name =
     output_string oc (Keeper_meta_json.meta_to_json meta |> Yojson.Safe.to_string))
 ;;
 
-let test_unknown_names_never_register_or_cache_empty_history () =
+let test_unknown_names_are_errors_and_never_register () =
   with_history_state (fun state config ->
-    let before_cache = cache_entries () in
     let before_registry = Keeper_registry.all ~base_path:config.Workspace.base_path () |> List.length in
     for i = 1 to 40 do
       let status, body = get_history state (Printf.sprintf "unknown-history-%d" i) in
@@ -347,14 +337,13 @@ let test_unknown_names_never_register_or_cache_empty_history () =
       Alcotest.(check bool) "unknown is an error, not an empty transcript" true
         (Option.is_some (field "error" body))
     done;
-    Alcotest.(check int) "no history cache entries" before_cache (cache_entries ());
     Alcotest.(check int) "no registry entries" before_registry
       (Keeper_registry.all ~base_path:config.base_path () |> List.length);
     let name = "unknown-history-1" in
     write_lane ~base_dir:config.base_path ~keeper_name:name [ row ~content:"retained" (`At 1.) ];
     let status, body = get_history state name in
     Alcotest.(check int) "later retained history remains readable without registration" 200 status;
-    Alcotest.(check (list string)) "no negative empty cache" [ "retained" ]
+    Alcotest.(check (list string)) "the retained row is read" [ "retained" ]
       (match body with `List rows -> List.map content_of rows | _ -> Alcotest.fail "not history"))
 ;;
 
@@ -370,21 +359,8 @@ let test_known_empty_history_observes_later_chat_creation () =
     write_lane ~base_dir:config.base_path ~keeper_name:name [ row ~content:"created" (`At 2.) ];
     let status, body = get_history state name in
     Alcotest.(check int) "created history is successful" 200 status;
-    Alcotest.(check (list string)) "absent fingerprint did not pin empty history" [ "created" ]
+    Alcotest.(check (list string)) "the created row is read" [ "created" ]
       (match body with `List rows -> List.map content_of rows | _ -> Alcotest.fail "not history"))
-;;
-
-let test_counter_only_metadata_does_not_recompute_history () =
-  with_history_state (fun _state config ->
-    let name = "metadata-counter-history" in
-    let computes = ref 0 in
-    let read () = Server_keeper_chat_history_read.cached_json ~config ~keeper_name:name ~ttl:60.
-        ~render:(fun _ _ -> incr computes; `List []) |> Result.get_ok in
-    write_offline_meta ~total_turns:1 config name;
-    ignore (read ());
-    write_offline_meta ~total_turns:2 config name;
-    ignore (read ());
-    Alcotest.(check int) "counter write preserves successful transcript cache" 1 !computes)
 ;;
 
 let test_broken_metadata_alone_cannot_authorize_empty_history () =
@@ -401,7 +377,6 @@ let test_broken_metadata_alone_cannot_authorize_empty_history () =
     Alcotest.(check (option string)) "public error contains no metadata/path detail"
       (Some "Keeper history is temporarily unavailable; retry the request.")
       (match field "error" body with Some (`String text) -> Some text | _ -> None);
-    Alcotest.(check int) "invalid authority does not cache empty history" 0 (cache_entries ());
     write_lane ~base_dir:config.Workspace.base_path ~keeper_name:name
       [ row ~content:"retained archive" (`At 1.) ];
     let status, body = get_history state name in
@@ -410,7 +385,7 @@ let test_broken_metadata_alone_cannot_authorize_empty_history () =
       (match body with `List rows -> List.map content_of rows | _ -> Alcotest.fail "not history"))
 ;;
 
-let test_unreadable_history_never_becomes_cached_empty_success () =
+let test_unreadable_history_never_becomes_empty_success () =
   with_history_state (fun state config ->
     let name = "broken-history" in
     let path = chat_path ~base_dir:config.Workspace.base_path ~keeper_name:name in
@@ -418,42 +393,17 @@ let test_unreadable_history_never_becomes_cached_empty_success () =
     let status, body = get_history state name in
     Alcotest.(check int) "non-regular history unavailable" 503 status;
     Alcotest.(check bool) "read failure is explicit" true (Option.is_some (field "error" body));
-    Alcotest.(check int) "read failure not cached" 0 (cache_entries ());
     Unix.rmdir path;
     write_lane ~base_dir:config.base_path ~keeper_name:name [ row ~content:"repaired" (`At 1.) ];
     let status, body = get_history state name in
     Alcotest.(check int) "repaired history succeeds immediately" 200 status;
-    Alcotest.(check (list string)) "no failed-read empty cache" [ "repaired" ]
+    Alcotest.(check (list string)) "the repaired rows are read" [ "repaired" ]
       (match body with `List rows -> List.map content_of rows | _ -> Alcotest.fail "not history");
     let oc = open_out_gen [Open_wronly; Open_append] 0o600 path in
     output_string oc "{incomplete";
     close_out oc;
     let status, _ = get_history state name in
-    Alcotest.(check int) "incomplete tail refuses partial success" 503 status;
-    Alcotest.(check int) "old successful cache retired" 0 (cache_entries ()))
-;;
-
-let test_same_stat_atomic_replacement_invalidates_history () =
-  with_history_state (fun state config ->
-    let name = "replaced-history" in
-    write_lane ~base_dir:config.Workspace.base_path ~keeper_name:name [ row ~content:"old" (`At 1.) ];
-    let path = chat_path ~base_dir:config.base_path ~keeper_name:name in
-    Unix.utimes path 1000. 1000.;
-    let status, _ = get_history state name in
-    Alcotest.(check int) "initial history" 200 status;
-    let before = Unix.stat path in
-    let replacement = path ^ ".replacement" in
-    let oc = open_out replacement in
-    output_string oc (Yojson.Safe.to_string (row ~content:"new" (`At 1.)) ^ "\n");
-    close_out oc;
-    Unix.utimes replacement before.st_atime before.st_mtime;
-    Alcotest.(check int) "same byte length" before.st_size (Unix.stat replacement).st_size;
-    Alcotest.(check (float 0.)) "same modification time" before.st_mtime (Unix.stat replacement).st_mtime;
-    Unix.rename replacement path;
-    let status, body = get_history state name in
-    Alcotest.(check int) "replacement history" 200 status;
-    Alcotest.(check (list string)) "inode identity invalidates same-size/mtime cache" [ "new" ]
-      (match body with `List rows -> List.map content_of rows | _ -> Alcotest.fail "not history"))
+    Alcotest.(check int) "incomplete tail refuses partial success" 503 status)
 ;;
 
 let test_failed_autonomous_store_never_becomes_empty_history () =
@@ -472,41 +422,7 @@ let test_failed_autonomous_store_never_becomes_empty_history () =
     Alcotest.(check bool) "TurnRecord error is explicit" true (Option.is_some (field "error" body));
     Alcotest.(check (option string)) "public error contains no provider response or host path"
       (Some "Keeper history is temporarily unavailable; retry the request.")
-      (match field "error" body with Some (`String text) -> Some text | _ -> None);
-    Alcotest.(check int) "failed TurnRecord read not cached" 0 (cache_entries ()))
-;;
-
-let test_compute_commit_returns_body_without_retaining_stale_cache () =
-  with_history_state (fun state config ->
-    let name = "racing-history" in
-    write_offline_meta config name;
-    write_lane ~base_dir:config.Workspace.base_path ~keeper_name:name
-      [ row ~content:"already read" (`At 1.) ];
-    let committed = Atomic.make false in
-    let status, body = Server_keeper_chat_history_read.For_testing.with_after_read_hook
-        (fun () ->
-          if Atomic.compare_and_set committed false true then
-            let request_id = Keeper_chat_delivery_identity.Request_id.of_string
-                "history-compute-commit" |> Result.get_ok in
-            match Keeper_chat_store.append_user_message_once
-                ~base_dir:config.Workspace.base_path ~keeper_name:name
-                ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
-                ~content:"committed during read" () with
-            | Ok (Keeper_chat_store.Appended _) -> ()
-            | Ok (Keeper_chat_store.Already_present _) -> Alcotest.fail "writer did not append its new delivery"
-            | Error detail -> Alcotest.fail detail)
-        (fun () -> get_history state name) in
-    Alcotest.(check bool) "writer committed during the actual history computation" true (Atomic.get committed);
-    Alcotest.(check int) "strictly read body remains HTTP 200" 200 status;
-    Alcotest.(check (list string)) "current request keeps its observed body" [ "already read" ]
-      (match body with `List rows -> List.map content_of rows | _ -> Alcotest.fail "not history");
-    Alcotest.(check int) "changed compute lost cache ownership before publication" 0 (cache_entries ());
-    let status, body = get_history state name in
-    Alcotest.(check int) "next request succeeds without a retry budget" 200 status;
-    Alcotest.(check (list string)) "next request reads the newly committed row"
-      [ "already read"; "committed during read" ]
-      (match body with `List rows -> List.map content_of rows | _ -> Alcotest.fail "not history");
-    Alcotest.(check int) "stable recompute can retain its cache" 1 (cache_entries ()))
+      (match field "error" body with Some (`String text) -> Some text | _ -> None))
 ;;
 
 let test_strict_transcript_preserves_existing_role_window () =
@@ -535,7 +451,7 @@ let test_http_page_get_cache_freshness_and_limit_normalization () =
   with_history_state (fun state config ->
     let name = "page-cache-freshness" in
     let base_dir = config.Workspace.base_path in
-    (* 1. Absent keeper returns 200 empty and does not pollute Dashboard_cache *)
+    (* 1. Absent keeper returns 200 empty *)
     let st_absent, body_absent = get_history_page state name in
     Alcotest.(check int) "absent keeper page status" 200 st_absent;
     Alcotest.(check int) "absent keeper empty rows" 0 (List.length (messages_of body_absent));
@@ -558,15 +474,14 @@ let test_http_page_get_cache_freshness_and_limit_normalization () =
     Alcotest.(check int) "appended page status" 200 st3;
     Alcotest.(check (list string)) "appended row visible immediately" [ "first"; "second" ]
       (List.map content_of (messages_of body3));
-    (* 4. Arbitrary out-of-range limits normalize without flooding Dashboard_cache *)
+    (* 4. Arbitrary out-of-range limits normalize *)
     let st_hi, body_hi = get_history_page ~limit:999999 state name in
     Alcotest.(check int) "high limit status" 200 st_hi;
     Alcotest.(check int) "high limit rows" 2 (List.length (messages_of body_hi));
     let st_lo, body_lo = get_history_page ~limit:(-5) state name in
     Alcotest.(check int) "low limit status" 200 st_lo;
     Alcotest.(check (list string)) "low limit clamps to 1 newest row" [ "second" ]
-      (List.map content_of (messages_of body_lo));
-    Alcotest.(check int) "page cache stays separate from Dashboard_cache" 0 (cache_entries ()))
+      (List.map content_of (messages_of body_lo)))
 ;;
 
 (* A Keeper that only sits in fleet broadcasts has its newest hundreds of rows
@@ -703,9 +618,9 @@ let test_http_history_and_page_refresh_connector_names () =
     Alcotest.(check int) "refreshed page 200" 200 status;
     (match surface_of_history hist_after, surface_of_page page_after with
      | Some hs, Some ps ->
-       Alcotest.(check bool) "cached history invalidated & projects server_name" true
+       Alcotest.(check bool) "history projects server_name" true
          (field "server_name" hs = Some (`String "연구실"));
-       Alcotest.(check bool) "cached history invalidated & projects channel_name" true
+       Alcotest.(check bool) "history projects channel_name" true
          (field "channel_name" hs = Some (`String "general"));
        Alcotest.(check bool) "cached head page projects server_name" true
          (field "server_name" ps = Some (`String "연구실"));
@@ -730,16 +645,13 @@ let () =
       ; Alcotest.test_case "HTTP head page caches fresh reads, invalidates on append, and normalizes limits" `Quick test_http_page_get_cache_freshness_and_limit_normalization
       ; Alcotest.test_case "HTTP page hides unaddressed broadcasts and continues after them" `Quick test_http_page_hides_unaddressed_broadcasts
       ; Alcotest.test_case "HTTP cached head page refreshes secret redaction" `Quick test_http_cached_head_page_refreshes_redaction
-      ; Alcotest.test_case "HTTP cached history and head page refresh connector names" `Quick test_http_history_and_page_refresh_connector_names
+      ; Alcotest.test_case "HTTP history and head page refresh connector names" `Quick test_http_history_and_page_refresh_connector_names
       ]
     ; "legacy history truth boundary",
-      [ Alcotest.test_case "unknown names never register or cache empty success" `Quick test_unknown_names_never_register_or_cache_empty_history
+      [ Alcotest.test_case "unknown names are errors and never register" `Quick test_unknown_names_are_errors_and_never_register
       ; Alcotest.test_case "offline empty history observes later file creation" `Quick test_known_empty_history_observes_later_chat_creation
-      ; Alcotest.test_case "counter-only metadata keeps transcript cache" `Quick test_counter_only_metadata_does_not_recompute_history
       ; Alcotest.test_case "broken metadata alone cannot authorize empty history" `Quick test_broken_metadata_alone_cannot_authorize_empty_history
-      ; Alcotest.test_case "read failure never becomes cached empty success" `Quick test_unreadable_history_never_becomes_cached_empty_success
-      ; Alcotest.test_case "same-size/mtime replacement changes identity" `Quick test_same_stat_atomic_replacement_invalidates_history
+      ; Alcotest.test_case "read failure never becomes empty success" `Quick test_unreadable_history_never_becomes_empty_success
       ; Alcotest.test_case "failed autonomous storage never becomes empty history" `Quick test_failed_autonomous_store_never_becomes_empty_history
-      ; Alcotest.test_case "compute commit returns history without retaining stale cache" `Quick test_compute_commit_returns_body_without_retaining_stale_cache
       ; Alcotest.test_case "strict reads preserve role-based transcript selection" `Quick test_strict_transcript_preserves_existing_role_window
       ] ]

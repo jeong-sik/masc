@@ -51,38 +51,6 @@ val keeper_suffix_working_context : string
 (** [GET /api/v1/keepers/<name>/working-context] — the exact derived context
     snapshot and its stored-byte SHA-256 for Admin cleanup planning. *)
 
-(** {1 Dashboard cache keys} *)
-
-val cache_key_string_segment : string -> string
-(** Length-prefixed cache key segment so delimiter characters in the value
-    cannot create key collisions. *)
-
-val keeper_composite_cache_key : base_path:string -> string -> string
-(** Cache key for [/api/v1/keepers/<name>/composite]. *)
-
-val invalidate_workspace_keeper_composites : base_path:string -> unit
-(** Drop every Keeper's composite after a membership change. Individual row
-    changes can invalidate one Keeper. *)
-
-val invalidate_keeper_composite_cache : base_path:string -> name:string -> unit
-(** Drop the Keeper's composite, so the next read of
-    [/api/v1/keepers/<name>/composite] computes it from the registry. *)
-
-val keeper_runtime_trace_cache_key :
-  Workspace.config ->
-  string ->
-  ?trace_id:string ->
-  ?turn_id:int ->
-  limit:int ->
-  unit ->
-  string
-(** Cache key for [/api/v1/keepers/<name>/runtime-trace]. Optional query
-    fields are tagged so absent values cannot collide with literal payloads. *)
-
-val invalidate_keeper_runtime_traces : base_path:string -> name:string -> unit
-(** Retire all trace/turn/limit selections for this exact workspace and
-    Keeper, including any computation that began before the committed input. *)
-
 type keeper_post_route_kind =
   | Keeper_post_config
   | Keeper_post_secrets

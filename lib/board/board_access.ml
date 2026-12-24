@@ -27,7 +27,7 @@ let cache_key = function
   | Named reader -> Printf.sprintf "named:%d:%s" (String.length reader.name) reader.name
   | Workspace_member reader ->
     (* One caller's Direct posts and votes must never be served to another from
-       the dashboard cache, so the key names the actor and every Keeper whose
+       a cached page, so the key names the actor and every Keeper whose
        deliveries it may read. The Keeper list is sorted: two readers with the
        same set must share one entry. *)
     match reader.owned_keeper_ids with

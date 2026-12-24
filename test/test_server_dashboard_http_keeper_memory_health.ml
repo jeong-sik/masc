@@ -1037,59 +1037,28 @@ let test_health_uses_one_writer_binding () =
   let config_keepers_dir = Unix.realpath link in
   let runtime_keepers_dir = Masc.Workspace.keepers_runtime_dir config in
   let invalidate = Health.watch_fleet ~base_path ~config_keepers_dir ~runtime_keepers_dir in
-  let cached (key, read) =
-    Dashboard_cache.get_or_compute key ~ttl:60.0 (Pool_work.cpu ~name:__FUNCTION__ read)
-    |> keeper_obj keeper_id
-  in
-  let offline = Health.fleet_cache_key ~base_path in
   check 2 "none_in_process" (fleet ());
-  let owner = Health.fleet_cache_key ~base_path in
-  Alcotest.(check bool) "starting the table drops the offline answer" false (String.equal offline owner);
   Unix.unlink link;
   Unix.symlink b link;
   check 2 "no_writer" (row ());
   check 2 "no_writer" (fleet ());
-  Alcotest.(check string) "alias change keeps the active key" owner (Health.fleet_cache_key ~base_path);
-  let delayed = Health.fleet_request ~base_path in
   start ();
-  let next = Health.fleet_cache_key ~base_path in
-  Alcotest.(check bool) "new store before the first write" false (String.equal owner next);
-  check 1 "no_writer" (cached (Health.fleet_request ~base_path));
-  check 2 "no_writer" (cached delayed);
   check 1 "no_writer" (row ());
   check 1 "no_writer" (fleet ());
-  let empty () = Option.is_none (Dashboard_cache.peek next) in
   Alcotest.(check bool) "retired root cannot announce for B" false
     (invalidate ~keepers_dir:a ~keeper_id);
-  Alcotest.(check bool) "B still cached" false (empty ());
   Alcotest.(check bool) "a runtime change reaches the latest store" true
     (invalidate ~keepers_dir:runtime_keepers_dir ~keeper_id);
-  Alcotest.(check bool) "runtime notice drops B" true (empty ());
-  check 1 "no_writer" (cached (Health.fleet_request ~base_path));
   ignore (write_snapshot ~keepers_dir:b ~keeper_id [ fact "new commit" ]);
   Alcotest.(check bool) "subscriber follows the installed table" true
     (invalidate ~keepers_dir:b ~keeper_id);
-  Alcotest.(check bool) "new fleet is gone before publication" true (empty ());
-  check 2 "no_writer" (cached (Health.fleet_request ~base_path));
-  Eio.Switch.run (fun sw ->
-    start ~sw ();
-    Alcotest.(check bool) "even a same-path restart has a new table" false
-      (String.equal next (Health.fleet_cache_key ~base_path)));
-  let after_release () =
-    let request = Health.fleet_request ~base_path in
-    check 2 "none_in_process" (cached request);
-    fst request
-  in
-  let no_owner = after_release () in
+  check 2 "no_writer" (fleet ());
+  Eio.Switch.run (fun sw -> start ~sw ());
+  check 2 "none_in_process" (fleet ());
   Alcotest.(check bool) "offline B still follows runtime notices" true
     (invalidate ~keepers_dir:runtime_keepers_dir ~keeper_id);
-  Alcotest.(check bool) "offline B no longer cached" true
-    (Option.is_none (Dashboard_cache.peek no_owner));
-  ignore (after_release ());
   Alcotest.(check bool) "offline B can announce source writes" true
-    (invalidate ~keepers_dir:b ~keeper_id);
-  Alcotest.(check bool) "offline B source update evicts the payload" true
-    (Option.is_none (Dashboard_cache.peek no_owner))
+    (invalidate ~keepers_dir:b ~keeper_id)
 ;;
 
 let test_memory_health_reloads_only_the_changed_keeper () =

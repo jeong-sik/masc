@@ -56,29 +56,6 @@ module Response : sig
   (** Headers admitted for this request, for streaming responses constructed
       directly instead of through {!json} or {!bytes}. *)
 
-  (** [#28400] Register the dashboard timeout-envelope recognizer (installed
-      by [Dashboard_cache] at library init). Once registered, [json_value]
-      and [json_value_on_cpu] reclassify a detected envelope as 504
-      [Gateway_timeout] instead of echoing it as HTTP 200 data. No recognizer
-      registered (a build that links no dashboard producer) leaves every
-      response untouched. *)
-  val register_timeout_envelope_recognizer : (Yojson.Safe.t -> bool) -> unit
-
-  (** The installed recognizer, exposed for tests that must save/restore the
-      registration state around a check. Production code registers once at
-      library init and never reads this. *)
-  val timeout_envelope_recognizer : (Yojson.Safe.t -> bool) option ref
-
-  (** Resolve the status for a JSON value response: [Some `OK] or [None]
-      (the default) plus a registered recognizer match reclassifies the
-      response to 504 [Gateway_timeout]; any other explicit status wins.
-      Shared with the HTTP/2 JSON-value responders so both transports apply
-      the same timeout-envelope contract. *)
-  val timeout_envelope_status_override
-    :  ?status:Httpun.Status.t
-    -> Yojson.Safe.t
-    -> Httpun.Status.t
-
   (** JSON response content type used by {!json} and header-order
       regression tests. *)
   val json_content_type : string
@@ -264,15 +241,14 @@ module Response : sig
     -> Http_reqd.t
     -> unit
 
-  (** Compute and encode one JSON response in a single CPU executor job.
-      The caller's scoped headers are captured before submitting the job.
+  (** Run the work and encode its answer in one executor job of the work's
+      kind. The caller's scoped headers are captured before submitting the job.
       Only the caller fiber writes the resulting response. *)
-  val json_value_from_cpu
-    :  name:string
-    -> ?compress:bool
+  val json_value_of_work
+    :  ?compress:bool
     -> ?extra_headers:(string * string) list
     -> ?request:Httpun.Request.t
-    -> (unit -> Httpun.Status.t * Yojson.Safe.t)
+    -> (Httpun.Status.t * Yojson.Safe.t) Pool_work.t
     -> Http_reqd.t
     -> unit
 

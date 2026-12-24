@@ -9,7 +9,6 @@ module Http = Http_server_eio
 module Handlers = Server_routes_http_dashboard_handlers
 module Keeper_api_types = Server_dashboard_http_keeper_api_types
 
-let standard_cache_ttl_s = Server_dashboard_http_core_cache.standard_cache_ttl_s
 
 let execute_output_keeper ~prefix path =
   match Server_utils.extract_path_param ~prefix path with
@@ -116,16 +115,12 @@ let add_routes ~sw ~clock router =
     (Some
        { Graphql_logs_and_keeper_memory.read_fleet =
            (fun ~base_path ->
-             let cache_key, read =
-               Server_dashboard_http_keeper_memory_health.fleet_request ~base_path
-             in
-             (Dashboard_cache.get_or_compute_payload
-                ~preparation:Dashboard_cache.Http_encodings cache_key
-                ~ttl:standard_cache_ttl_s
-                (Pool_work.cpu
-                   ~name:"Graphql_logs_and_keeper_memory.keeperMemoryHealth"
-                   read))
-               .json)
+             Pool_work.submit
+               (Pool_work.cpu
+                  ~name:"Graphql_logs_and_keeper_memory.keeperMemoryHealth"
+                  (fun () ->
+                    Server_dashboard_http_keeper_memory_health
+                    .keeper_memory_health_http_json ~base_path)))
        ; read_row =
            (fun ~base_path ~keeper ->
              Pool_work.submit
@@ -272,9 +267,10 @@ let add_routes ~sw ~clock router =
             one Keeper's row moved reads that row instead of the fleet. *)
          match Option.map String.trim (Server_utils.query_param req "keeper") with
          | None ->
-           let cache_key, read = Server_dashboard_http_keeper_memory_health.fleet_request ~base_path in
-           respond_cached_read ~request:req ~reqd ~cache_key
-             ~ttl:standard_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ read)
+           Http.Response.json_value_of_work ~request:req
+             (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+                `OK, Server_dashboard_http_keeper_memory_health.keeper_memory_health_http_json ~base_path))
+             reqd
          | Some "" ->
            respond_json_value_with_cors ~status:`Bad_request req reqd
              (`Assoc [ "error", `String "keeper is empty" ])

@@ -69,7 +69,6 @@ let test_reader_takes_no_registry_entry () =
   Fs_compat.mkdir_p month;
   Fs_compat.append_lines (Filename.concat month "01.jsonl") "{\"i\":1}\n";
   let reader = D.Reader.open_store location in
-  check string "the reader names the store's directory" dir (D.Reader.base_dir reader);
   (match D.Reader.read_recent_lines_result reader 10 with
    | Ok rows ->
      check

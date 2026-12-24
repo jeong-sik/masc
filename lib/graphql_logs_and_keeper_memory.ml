@@ -1873,8 +1873,8 @@ let read_keeper_memory_health ~(auth : authorized) ~keeper :
       else
         match Atomic.get server_memory_health_reader_ref with
         | Some reader -> (
-            (* Runs directly on the caller's fiber so [Pool_work] / [Dashboard_cache]
-               never touch the main-domain switch from a worker domain. *)
+            (* The reader hands its own work to the pool, so it runs on the
+               caller's fiber. *)
             let json = reader.read_row ~base_path ~keeper:k in
             match decode_server_row_json json with
             | Error detail ->
@@ -1935,8 +1935,7 @@ let read_keeper_memory_health ~(auth : authorized) ~keeper :
   | None -> (
       match Atomic.get server_memory_health_reader_ref with
       | Some reader -> (
-          (* Runs directly on the caller's fiber so [Dashboard_cache] stale-while-revalidate
-             may safely schedule on the root switch without crossing domains. *)
+          (* As for the row: the reader hands its own work to the pool. *)
           let json = reader.read_fleet ~base_path in
           match decode_server_fleet_json json with
           | Error detail ->

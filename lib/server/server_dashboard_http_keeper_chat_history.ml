@@ -246,11 +246,6 @@ let keeper_chat_history_page_json ~broadcasts ?max_total config name ~cursor =
   render_page ~broadcasts ?max_total config name raw
 ;;
 
-let cached_keeper_chat_history_json config name =
-  Server_keeper_chat_history_read.cached_json ~config ~keeper_name:name
-    ~ttl:Limits.keeper_hot_path_cache_ttl_s ~render:(render_keeper_chat_history config name)
-;;
-
 let head_page_source_stamp ~path =
   match Keeper_chat_history_page.inspect_source ~path with
   | Error error -> Error error
@@ -261,8 +256,7 @@ let head_page_source_stamp ~path =
 
 (* Dedicated bounded cache for cursorless physical head pages. Redaction,
    trace enrichment, and audio file status are resolved on every response.
-   Kept separate from [Dashboard_cache] so page reads cannot evict shared
-   fleet/dashboard hot keys, and keyed by clamped page limit ([1, 400])
+   Keyed by clamped page limit ([1, 400])
    matching [Keeper_chat_store.load_history_page_result]. *)
 module Head_page_cache = struct
   type entry =
@@ -428,11 +422,11 @@ let history_page_error_response (error : Keeper_chat_history_page.error) =
 let respond_head_page ~broadcasts ?max_total config name request reqd =
   let extra_headers = Server_auth.admitted_cors_headers request in
   (* Project and encode the current page under one read worker admission. *)
-  Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~compress:true ~request ~extra_headers
-    (fun () ->
+  Http.Response.json_value_of_work ~compress:true ~request ~extra_headers
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
        match cached_head_page_json ~broadcasts ?max_total config name with
        | Ok page -> `OK, page
-       | Error error -> history_page_error_response error)
+       | Error error -> history_page_error_response error))
     reqd
 ;;
 
@@ -482,34 +476,26 @@ let handle_page_get state req request reqd name =
 
 let handle_get state request reqd name =
   if not (Keeper_config.validate_name name) then
-    (* Reject before touching the cache: the cache key embeds the raw
-       name, so unvalidated garbage names would mint unbounded
-       process-global cache entries (the sibling /tool-calls route
-       already validates). *)
     Server_auth.respond_json_value_with_cors ~status:`Bad_request request reqd
       (Types.error_json (Printf.sprintf "invalid keeper name: %s" name))
   else
     let config = Mcp_server.workspace_config state in
     (* The body is hundreds of KB for a tool-heavy keeper (845 KB measured)
-       and the TUI re-reads it on each chat change. Serialising it, hashing
-       it for its validator and compressing it held the main domain on every
-       read, so that runs
-       on the CPU executor. Responses in general stay on the serving fiber:
-       the executor also runs dashboard computes, and a timeout or error
-       answer must not wait behind them. *)
-    (match cached_keeper_chat_history_json config name with
-     | Ok body ->
-       Http.Response.json_value_on_cpu
-         ~status:`OK ~request
-         ~extra_headers:(Server_auth.admitted_cors_headers request)
-         body reqd
-     | Error error ->
-       let status = match error with
-         | Server_keeper_chat_history_read.Unknown_keeper -> `Not_found
-         | Server_keeper_chat_history_read.History_unavailable detail ->
-           Log.Keeper.warn "dashboard keeper chat history unavailable for %s: %s" name detail;
-           `Service_unavailable
-       in
-       Server_auth.respond_json_value_with_cors ~status request reqd
-         (Types.error_json (Server_keeper_chat_history_read.error_to_string error)))
+       and the TUI re-reads it on each chat change. Reading, serialising,
+       hashing and compressing it share one worker job, so the serving fiber
+       only writes the bytes. *)
+    Http.Response.json_value_of_work ~request
+      ~extra_headers:(Server_auth.admitted_cors_headers request)
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+         match keeper_chat_history_json config name with
+         | Ok body -> `OK, body
+         | Error error ->
+           let status = match error with
+             | Server_keeper_chat_history_read.Unknown_keeper -> `Not_found
+             | Server_keeper_chat_history_read.History_unavailable detail ->
+               Log.Keeper.warn "dashboard keeper chat history unavailable for %s: %s" name detail;
+               `Service_unavailable
+           in
+           status, Types.error_json (Server_keeper_chat_history_read.error_to_string error)))
+      reqd
 ;;

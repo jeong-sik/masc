@@ -91,5 +91,4 @@ let hex_error_to_string = function
   | Hex_character { index; found } ->
     Printf.sprintf "expected lowercase hexadecimal character at index %d, got %C" index found
 
-let consistent_of_hex_opt = D.consistent_of_hex_opt
 let to_raw_string = D.to_raw_string

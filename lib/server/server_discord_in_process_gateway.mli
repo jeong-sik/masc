@@ -15,9 +15,8 @@
        operation becomes terminal.
 
     Always-on by design: there is no toggle and no fallback transport to
-    switch to. If
-    [DISCORD_BOT_TOKEN] is unset the gateway logs a warning and
-    skips startup; the server still boots normally. *)
+    switch to. If no bot token is set, the gateway logs one INFO line and
+    does not start; the server still boots normally. *)
 
 val default_trigger_policy : unit -> Discord_gateway_client.trigger_policy
 (** Policy used when none is configured (empty/unset): the value this build's

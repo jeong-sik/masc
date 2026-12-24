@@ -1,6 +1,8 @@
 
 val fst : ('a1 * 'a2) -> 'a1
 
+val snd : ('a1 * 'a2) -> 'a2
+
 
 
 module Nat :
@@ -23,6 +25,7 @@ type ('request, 'judgment) call =
 | Judge_this of caller * 'request * int * int * 'judgment * int
 | What_came_of_it
 | Here_is_the_judgment of 'judgment * int * int
+| Does_it_still_fit of int * int * 'judgment * int
 
 type refusal =
 | Only_the_operator_asks
@@ -56,8 +59,10 @@ val after_write :
 val still_to_list :
   ('a1 -> 'a1 -> bool) -> 'a1 option -> ('a1 * 'a2) list -> ('a1 * 'a2) list
 
-val fill : int -> int -> bool -> ('a1 * int) list -> 'a1 list option
+val what_fits : int -> int -> ('a1 * int) list -> ('a1 * int) list
+
+val fill : int -> int -> bool -> ('a1 * int) list -> 'a1 list
 
 val page :
   ('a1 -> 'a1 -> bool) -> int -> int -> 'a1 option -> ('a1 * int) list -> 'a1
-  list option
+  list

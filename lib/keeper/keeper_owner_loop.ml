@@ -97,7 +97,10 @@ let step (type answer) (a : Actor.t) (command : answer Command.command)
     answered (Ok ())
   | Command.Run_maintenance_if_idle { defer_to_chat; run } ->
     handled (Slot.run_maintenance_if_idle a ~defer_to_chat ~run ~resolve)
-  | Command.Child_finished completion -> answered_and_started (Settlement.finish_child a completion)
+  | Command.Child_finished completion ->
+    Settlement.finish_child a completion ~answer;
+    Slot.start_next_turn a;
+    handled ()
   | Command.Begin_shutdown { operation_id } -> handled (Shutdown.begin_ a operation_id ~answer)
   | Command.Rollback_shutdown { operation_id } -> handled (Shutdown.rollback a operation_id ~answer)
   | Command.Restore_shutdown { operation_id } -> handled (Shutdown.restore a operation_id ~answer)

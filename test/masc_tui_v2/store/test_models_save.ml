@@ -299,6 +299,30 @@ let test_a_file_changed_outside_is_read_first () =
     (writes ~on:"r5" [ steps_of "main" (swapped settings) ])
     sent
 
+(* The account waits for the file that is read before it, and nobody hears that it was
+   read. *)
+let test_an_account_that_was_not_sent_is_not_lost () =
+  let settings = { Fixture.settings with file = changed "r5" } in
+  let account : connection =
+    { target = Of_service { service = "claude-code"; way_in = Own_login }; call = None }
+  in
+  let connects : Models_save.action =
+    Connect { connection = account; label = "Team"; suggested = None }
+  in
+  let store, sent = Models_store.ask connects (opened settings) in
+  Alcotest.check requests "the file is read first" (writes ~on:"r5" []) sent;
+  let reason = Say.literal "timed out" in
+  let store, _ = Models_store.answered (Error { reason; may_be_saved = true }) store in
+  let store, _ = read ~from:store { settings with revision = "r5"; file = Running } in
+  Alcotest.(check bool) "the account does not count as connected" true
+    (Models_save.unsaved store.save = [ connects ]);
+  let _, sent = Models_store.go_on store in
+  let connect_it : Models_request.t =
+    let changes = Connect { account; along = [] } in
+    Settings (Write { expected_revision = "r5"; changes })
+  in
+  Alcotest.check requests "and can still be sent" [ connect_it ] sent
+
 let test_a_file_that_cannot_be_used_is_read_again () =
   let settings = { Fixture.settings with file = changed "r5" } in
   let store, _ = Models_store.ask (first_later settings) (opened settings) in
@@ -841,6 +865,8 @@ let () =
             test_a_conflict_that_changed_nothing_ends;
           Alcotest.test_case "a file changed outside" `Quick
             test_a_file_changed_outside_is_read_first;
+          Alcotest.test_case "an account that was not sent" `Quick
+            test_an_account_that_was_not_sent_is_not_lost;
           Alcotest.test_case "a file that cannot be used" `Quick
             test_a_file_that_cannot_be_used_is_read_again;
           Alcotest.test_case "a file read after a save" `Quick

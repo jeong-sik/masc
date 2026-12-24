@@ -77,26 +77,21 @@ let mcp_profile_access = function
   | Server_mcp_transport_http.Seat ->
     Route_access.Permission Masc_domain.CanPlayMachine
 
-let parse_jsonrpc_call body_str =
-  try
-    match Yojson.Safe.from_string body_str with
-    | `Assoc fields ->
-      (match List.assoc_opt "method" fields with
-       | Some (`String meth) ->
-         let id_opt = List.assoc_opt "id" fields in
-         let params_opt = List.assoc_opt "params" fields in
-         let tool_name_opt =
-           match params_opt with
-           | Some (`Assoc params) ->
-             (match List.assoc_opt "name" params with
-              | Some (`String name) -> Some name
-              | Some _ | None -> None)
-           | Some _ | None -> None
-         in
-         Some (meth, id_opt, params_opt, tool_name_opt)
-       | Some _ | None -> None)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-  with Yojson.Json_error _ -> None
+let jsonrpc_call_of_body body =
+  match Mcp_request_body.field "method" body with
+  | Some (`String meth) ->
+    let id_opt = Mcp_request_body.field "id" body in
+    let params_opt = Mcp_request_body.field "params" body in
+    let tool_name_opt =
+      match params_opt with
+      | Some (`Assoc params) ->
+        (match List.assoc_opt "name" params with
+         | Some (`String name) -> Some name
+         | Some _ | None -> None)
+      | Some _ | None -> None
+    in
+    Some (meth, id_opt, params_opt, tool_name_opt)
+  | Some _ | None -> None
 
 let tool_name_of_definition = function
   | `Assoc fields ->
@@ -213,7 +208,7 @@ let mcp_transport_http_deps ~admitted ?keeper_caller ?handle_request_override ()
                     ?mcp_session_id
                     ?otel_mcp_protocol_version
                     ?otel_transport_context
-                    ~principal ?keeper_caller:call_keeper_caller ?auth_token body_str =
+                    ~principal ?keeper_caller:call_keeper_caller ?auth_token request_body =
                   let effective_keeper_caller =
                     match call_keeper_caller with
                     | Some _ as c -> c
@@ -223,7 +218,7 @@ let mcp_transport_http_deps ~admitted ?keeper_caller ?handle_request_override ()
                     ?mcp_session_id ?otel_mcp_protocol_version
                     ?otel_transport_context
                     ~sender:principal ?keeper_caller:effective_keeper_caller
-                    ?auth_token state body_str
+                    ?auth_token state request_body
                 in
                 let handle_request =
                   match handle_request_override with
@@ -233,7 +228,7 @@ let mcp_transport_http_deps ~admitted ?keeper_caller ?handle_request_override ()
                         ?mcp_session_id
                         ?otel_mcp_protocol_version
                         ?otel_transport_context
-                        ~principal ?keeper_caller:call_keeper_caller ?auth_token body_str ->
+                        ~principal ?keeper_caller:call_keeper_caller ?auth_token request_body ->
                       wrap
                         ~profile
                         ~default:(fun body ->
@@ -241,7 +236,7 @@ let mcp_transport_http_deps ~admitted ?keeper_caller ?handle_request_override ()
                             ?otel_mcp_protocol_version ?otel_transport_context
                             ~principal ?keeper_caller:call_keeper_caller
                             ?auth_token body)
-                        body_str
+                        request_body
                 in
                 Ok
                   {
@@ -349,7 +344,8 @@ let handle_unified_post_mcp
                  Http.Request.read_body_async_with_limit
                    reqd
                    ~max_bytes:Server_person_mcp.max_message_bytes
-                   ~on_body:(fun body ->
+                   ~on_body:(fun text ->
+                     let body = Mcp_request_body.parse text in
                      let respond_startup_error ~status message =
                        let startup_deps =
                          mcp_transport_http_deps
@@ -518,9 +514,9 @@ let handle_unified_post_mcp
                  Server_auth_gate_wrappers.respond_engine_starting reqd)
              else (
                let principal = principal_of_auth_gate_caller caller in
-               let handle_request_override ~profile:call_profile ~default body_str =
+               let handle_request_override ~profile:call_profile ~default request_body =
                  Server_auth_context.with_caller ~caller ~state:authz_state (fun () ->
-                   match parse_jsonrpc_call body_str with
+                   match jsonrpc_call_of_body request_body with
                    | Some ("tools/call", id_opt, params_opt, Some tool_name)
                      when call_profile = Server_mcp_transport_http.Full
                           && Server_person_mcp.is_person_tool tool_name ->
@@ -534,11 +530,11 @@ let handle_unified_post_mcp
                           person_caller
                           ~id:(Option.value ~default:`Null id_opt)
                           ~params:params_opt
-                      | None -> default body_str)
+                      | None -> default request_body)
                    | Some ("tools/list", _id_opt, _params_opt, _tool_name)
                      when call_profile = Server_mcp_transport_http.Full
                           && Option.is_some person_installation ->
-                     let response = default body_str in
+                     let response = default request_body in
                      (match caller.Auth_gate.principal, caller.Auth_gate.role with
                       | Authz_types.Principal.Human _, (Masc_domain.Admin | Masc_domain.Worker) ->
                         merge_person_tools_in_list_response response
@@ -547,7 +543,7 @@ let handle_unified_post_mcp
                         (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player) ->
                         response)
                    | Some _ | None ->
-                     default body_str)
+                     default request_body)
                in
                let deps =
                  mcp_transport_http_deps

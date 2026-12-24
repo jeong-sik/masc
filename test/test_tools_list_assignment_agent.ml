@@ -41,7 +41,8 @@ let with_workspace f =
               (Mcp_eio.handle_request ~clock ~sw
                  ~sender:(Masc_test_deps.gate_principal "worker1")
                  ~auth_token:token state
-                 {|{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}|})
+                 (Mcp_request_body.parse
+                    {|{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}|}))
           in
           f ~base_path ~token list_tools)))
 

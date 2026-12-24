@@ -115,7 +115,7 @@ let handle_request
       ?keeper_caller
       ?auth_token
       state
-      request_str
+      request_body
   =
   Mcp_server_eio_protocol.handle_request
     ~handle_call_tool_eio:
@@ -157,7 +157,7 @@ let handle_request
     ?keeper_caller
     ?auth_token
     state
-    request_str
+    request_body
 ;;
 
 (* The stdio door authenticates each request against the multi-account
@@ -166,7 +166,7 @@ let handle_request
    HTTP gives it (Auth_gate.actor_of_principal), and that name replaces any a
    [tools/call]'s arguments carry (RFC keeper-events-reach-their-readers
    D7). *)
-let stdio_admission ~zone ~auth_token ~now_ms request_str =
+let stdio_admission ~zone ~auth_token ~now_ms request_body =
   let principal =
     match auth_token with
     | None ->
@@ -275,22 +275,22 @@ let stdio_admission ~zone ~auth_token ~now_ms request_str =
       , keeper_caller
       , Mcp_actor_injection.inject_agent_name_into_body
           ~agent_name:principal.Auth.agent_name
-          request_str ))
+          request_body ))
     principal
 ;;
 
 let run_stdio ~zone ?auth_token ~sw ~env state =
-  let handle_request ~clock ~sw ~task_sw ~mcp_session_id state request_str =
+  let handle_request ~clock ~sw ~task_sw ~mcp_session_id state request_body =
     let authorization =
       stdio_admission
         ~zone
         ~auth_token
         ~now_ms:(int_of_float (Eio.Time.now clock *. 1000.0))
-        request_str
+        request_body
     in
     let rejection ~code ~message =
-      match Yojson.Safe.from_string request_str with
-      | json when Mcp_transport_protocol.is_jsonrpc_v2 json
+      match request_body with
+      | Mcp_request_body.Json json when Mcp_transport_protocol.is_jsonrpc_v2 json
                   && Mcp_transport_protocol.has_unique_jsonrpc_fields json ->
         (match Mcp_transport_protocol.jsonrpc_request_of_yojson json with
          | Ok request when Mcp_transport_protocol.is_notification request -> Some `Null
@@ -301,7 +301,7 @@ let run_stdio ~zone ?auth_token ~sw ~env state =
                (Mcp_error_code.to_wire_code code) message)
            else None
          | Error _ -> None)
-      | _ | exception Yojson.Json_error _ -> None
+      | Json _ | Malformed _ -> None
     in
     match authorization with
     | Ok (principal, keeper_caller, named_request) ->
@@ -319,7 +319,7 @@ let run_stdio ~zone ?auth_token ~sw ~env state =
             Mcp_request_admission.admit
               ~method_allowed:(fun _ -> true)
               ~endpoint:(Mcp_server_eio_types.tool_profile_to_string Full)
-              request_str
+              request_body
           with
           | Mcp_request_admission.Answer answer -> answer
           | Mcp_request_admission.Notification _ -> `Null

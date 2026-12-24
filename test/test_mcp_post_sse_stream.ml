@@ -192,7 +192,7 @@ let test_a_cancelled_call_ends_its_stream env =
 
 (* A runtime that answers every call with [answer] and keeps, newest first,
    each body the route hands it. *)
-let runtime_seeing ~sw ~workspace env (seen : string list ref)
+let runtime_seeing ~sw ~workspace env (seen : Mcp_request_body.t list ref)
   : Server_mcp_transport_http.runtime
   =
   { base_path = workspace
@@ -209,10 +209,8 @@ let runtime_seeing ~sw ~workspace env (seen : string list ref)
 
 (* The values of [key] in the arguments of a body the route handed on. *)
 let names_in body key =
-  match
-    Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "params" |> member "arguments")
-  with
-  | `Assoc fields ->
+  match Mcp_request_body.field "params" body |> Option.map (Yojson.Safe.Util.member "arguments") with
+  | Some (`Assoc fields) ->
     List.filter_map
       (fun (field, value) ->
          match value with
@@ -269,6 +267,77 @@ let test_a_call_without_a_bearer_names_its_caller env =
        | bodies -> Alcotest.failf "the executor got %d bodies, not 3" (List.length bodies)))
 ;;
 
+(* The pool's only worker is held. A short body is decoded meanwhile; one long
+   enough for the pool waits for that worker. *)
+let test_a_long_body_is_decoded_on_the_pool env =
+  Eio.Switch.run (fun sw ->
+    let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+    Domain_pool_ref.set pool;
+    Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+      let text length = Yojson.Safe.to_string (`String (String.make length 'x')) in
+      let decoded text = Option.is_some (Mcp_request_body.json (Mcp_request_body.parse text)) in
+      let started, job_started = Eio.Promise.create () in
+      let go, release_job = Eio.Promise.create () in
+      let held =
+        Eio.Fiber.fork_promise ~sw (fun () ->
+          Domain_pool.submit_cpu ~name:"holds the worker" pool (fun () ->
+            Eio.Promise.resolve job_started ();
+            Eio.Promise.await go))
+      in
+      Eio.Promise.await started;
+      Alcotest.(check bool) "a short body does not wait" true (decoded (text 1));
+      let long =
+        Eio.Fiber.fork_promise ~sw (fun () ->
+          decoded (text Safe_ops.json_parse_offload_min_bytes))
+      in
+      Eio.Fiber.yield ();
+      Alcotest.(check bool) "a long body waits for the worker" false
+        (Eio.Promise.is_resolved long);
+      Eio.Promise.resolve release_job ();
+      Alcotest.(check bool) "and is decoded there" true (Eio.Promise.await_exn long);
+      Eio.Promise.await_exn held))
+;;
+
+(* A call whose body is long enough for the pool is answered like a short
+   one. *)
+let test_a_long_body_is_answered env =
+  with_session (fun ~workspace ~session_id ->
+    let content = String.make Safe_ops.json_parse_offload_min_bytes 'x' in
+    let body =
+      Yojson.Safe.to_string
+        (`Assoc
+            [ "jsonrpc", `String "2.0"
+            ; "id", `Int 1
+            ; "method", `String "tools/call"
+            ; ( "params"
+              , `Assoc
+                  [ "name", `String streaming_tool
+                  ; "arguments", `Assoc [ "content", `String content ]
+                  ] )
+            ])
+    in
+    let seen = ref [] in
+    match
+      Eio.Switch.run (fun sw ->
+        Domain_pool_ref.set
+          (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+        Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+          let runtime = runtime_seeing ~sw ~workspace env seen in
+          with_server env ~handler:(post_handler ~workspace runtime) (fun ~port ->
+            match post_tools_call ~body env ~port ~session_id with
+            | Error detail -> Alcotest.failf "the POST did not end: %s" detail
+            | Ok response -> check_sse_response response));
+        Eio.Switch.fail sw Test_finished)
+    with
+    | () -> Alcotest.fail "the failed switch returned normally"
+    | exception Test_finished ->
+      (match !seen with
+       | [ body ] ->
+         Alcotest.(check (list string)) "the whole argument arrived" [ content ]
+           (names_in body "content")
+       | bodies -> Alcotest.failf "the executor got %d bodies, not 1" (List.length bodies)))
+;;
+
 let () =
   Alcotest.run
     "Mcp_post_sse_stream"
@@ -280,6 +349,10 @@ let () =
         ; Alcotest.test_case "a call without a bearer reaches the executor under its caller's name"
             `Quick
             (fun () -> Eio_main.run test_a_call_without_a_bearer_names_its_caller)
+        ; Alcotest.test_case "a long body is decoded on the pool" `Quick
+            (fun () -> Eio_main.run test_a_long_body_is_decoded_on_the_pool)
+        ; Alcotest.test_case "a long body is answered" `Quick
+            (fun () -> Eio_main.run test_a_long_body_is_answered)
         ] )
     ]
 ;;

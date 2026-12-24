@@ -173,7 +173,7 @@ let list_all_mcp_resource_uris ~clock ~sw state =
           ; "params", params
           ])
     in
-    let resp = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state request in
+    let resp = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request) in
     let open Yojson.Safe.Util in
     let result = resp |> member "result" in
     let uris =

@@ -136,13 +136,13 @@ val handle_request :
   ?keeper_caller:Keeper_access.caller ->
   ?auth_token:string ->
   Mcp_server.server_state ->
-  string ->
+  Mcp_request_body.t ->
   Yojson.Safe.t
 (** [handle_request ~handle_call_tool_eio
     ~handle_read_resource_eio ~clock ~sw ?profile
     ?mcp_session_id ?otel_mcp_protocol_version ?otel_transport_context
     ~sender ?auth_token
-    state request_str] parses [request_str] as JSON-RPC,
+    state request_body] reads [request_body] as JSON-RPC,
     routes the [method] to the matching internal handler
     (server/discover / initialize / tools/list / tools/call
     / resources/list / resources/read / resources/subscribe /
@@ -186,7 +186,7 @@ val run_stdio :
      task_sw:Eio.Switch.t ->
      mcp_session_id:string option ->
      Mcp_server.server_state ->
-     string ->
+     Mcp_request_body.t ->
      Yojson.Safe.t) ->
   sw:Eio.Switch.t ->
   env:< clock : 'clk Eio.Resource.t
@@ -202,8 +202,8 @@ val run_stdio :
     enablement, registry operations are only safe without concurrent access.
     Reads from [Eio.Stdenv.stdin env]
     (max 16 MiB buffer), detects {!transport_mode} from the
-    first line, then loops feeding messages through the
-    injected [handle_request] and writing the response
+    first line, then loops decoding each message once and feeding it
+    through the injected [handle_request] and writing the response
     back to [Eio.Stdenv.stdout env] in the same framing.
     Legacy requests receive the connection's session ID; stateless requests
     receive [None] so caller identity cannot carry over from an earlier call.

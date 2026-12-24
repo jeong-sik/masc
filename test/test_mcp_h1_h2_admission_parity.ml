@@ -28,6 +28,7 @@ let request ?(headers = []) ?(meth = `POST) target =
 
 let body method_ =
   Printf.sprintf {|{"jsonrpc":"2.0","id":1,"method":"%s","params":{}}|} method_
+  |> Mcp_request_body.parse
 
 let stateless_body ?(method_ = "tools/list") ?name () =
   let params_fields =
@@ -55,10 +56,11 @@ let stateless_body ?(method_ = "tools/list") ?name () =
       ("method", `String method_);
       ("params", `Assoc params_fields);
     ]
-  |> Yojson.Safe.to_string
+  |> fun json -> Mcp_request_body.Json json
 
 let initialize_body =
-  {|{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"parity-test","version":"0.1"}}}|}
+  Mcp_request_body.parse
+    {|{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"parity-test","version":"0.1"}}}|}
 
 let assert_result_ok label = function
   | Ok () -> ()
@@ -368,7 +370,8 @@ let test_failed_initialize_does_not_start_session_duration_metric () =
     Otel_dispatch_hook.http_transport_context ~protocol_version:"1.1"
   in
   let request_body =
-    {|{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}|}
+    Mcp_request_body.parse
+      {|{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}|}
   in
   let response_json =
     Mcp_transport_protocol.make_error

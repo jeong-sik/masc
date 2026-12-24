@@ -16,7 +16,7 @@ type runtime = Server_mcp_transport_http_types.runtime = {
     principal:Auth.request_principal ->
     ?keeper_caller:Keeper_access.caller ->
     ?auth_token:string ->
-    string ->
+    Mcp_request_body.t ->
     Yojson.Safe.t;
   clear_resource_subscriptions_for_session : string -> unit;
 }
@@ -64,7 +64,7 @@ val remember_protocol_version_if_initialize_succeeded :
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
   ?owner:string ->
   string ->
-  request_body:string ->
+  request_body:Mcp_request_body.t ->
   response_json:Yojson.Safe.t ->
   unit
 
@@ -91,7 +91,7 @@ val validate_mcp_session_profile :
   profile:tool_profile -> string -> (unit, string) result
 val validate_mcp_session_delete_profile :
   profile:tool_profile -> string -> (unit, string) result
-val method_from_body : string -> string option
+val method_from_body : Mcp_request_body.t -> string option
 
 (** A [tools/call] body with the admitted credential's name as its
     [_agent_name], replacing any the client sent, for every credential
@@ -99,21 +99,21 @@ val method_from_body : string -> string option
     returned as they were. *)
 val body_with_canonical_http_actor :
   principal:Auth.request_principal ->
-  string ->
-  string
+  Mcp_request_body.t ->
+  Mcp_request_body.t
 val validate_session_requirement :
-  session_was_provided:bool -> string -> (unit, string) result
+  session_was_provided:bool -> Mcp_request_body.t -> (unit, string) result
 val validate_session_known :
   session_was_provided:bool ->
   is_known:bool ->
-  string ->
+  Mcp_request_body.t ->
   (unit, string) result
 val is_known_session : string -> bool
 val ensure_sse_backing_session_for_known_transport_session :
   transport_session_id:string -> sse_session_id:string -> unit
 
-val body_tools_call_name : string -> string option
-val protocol_version_from_body : string -> string option
+val body_tools_call_name : Mcp_request_body.t -> string option
+val protocol_version_from_body : Mcp_request_body.t -> string option
 val get_session_id_query : string -> string option
 val get_header_any_case : Httpun.Headers.t -> string -> string option
 val get_cookie_value : Httpun.Request.t -> string -> string option
@@ -130,7 +130,7 @@ type protocol_version_rejection =
 
 val protocol_version_rejection_body : protocol_version_rejection -> string
 val protocol_version_rejection_body_for_request :
-  request_body:string -> protocol_version_rejection -> string
+  request_body:Mcp_request_body.t -> protocol_version_rejection -> string
 val protocol_version_rejection_code :
   protocol_version_rejection -> Mcp_error_code.t
 val protocol_version_rejection_message : protocol_version_rejection -> string
@@ -143,9 +143,9 @@ val get_protocol_version_for_session :
   ?session_id:string -> Httpun.Request.t -> string
 val classify_mcp_accept :
   Httpun.Request.t -> Mcp_transport_protocol.Http_negotiation.accept_mode
-val request_uses_stateless_protocol : Httpun.Request.t -> string -> bool
-val body_jsonrpc_id : string -> Yojson.Safe.t option
-(** The [id] of a JSON-RPC body, or [None] when absent or unparseable. Absent
+val request_uses_stateless_protocol : Httpun.Request.t -> Mcp_request_body.t -> bool
+val body_jsonrpc_id : Mcp_request_body.t -> Yojson.Safe.t option
+(** The [id] of a JSON-RPC body, or [None] when absent or malformed. Absent
     and [null] are different answers and stay so: JSON-RPC 2.0 requires a
     request to carry an id. *)
 
@@ -154,23 +154,23 @@ val profile_opens_server_stream : tool_profile -> bool
     or [subscriptions/listen]). The seat does not: both carry workspace
     traffic. *)
 
-val serves_subscriptions_listen : profile:tool_profile -> string -> bool
+val serves_subscriptions_listen : profile:tool_profile -> Mcp_request_body.t -> bool
 (** Whether the transport answers this body with a [subscriptions/listen]
     stream rather than a single response: the body is a listen request and the
     endpoint {!profile_opens_server_stream}. Otherwise the body goes to the
     dispatcher, which refuses listen where the endpoint has no stream. *)
 
-val body_jsonrpc_params : string -> Yojson.Safe.t option
-(** [params] of a JSON-RPC body, or [None] when it is absent or the body does
-    not parse. *)
+val body_jsonrpc_params : Mcp_request_body.t -> Yojson.Safe.t option
+(** [params] of a JSON-RPC body, or [None] when it is absent or the body is
+    malformed. *)
 
 val validate_2026_request_headers :
   Httpun.Request.t ->
-  string ->
+  Mcp_request_body.t ->
   (unit, Server_mcp_transport_http_headers.header_rejection) result
 val should_use_sse_for_body :
   Httpun.Request.t ->
-  string ->
+  Mcp_request_body.t ->
   Mcp_transport_protocol.Http_negotiation.accept_mode ->
   bool
 val mcp_headers : string -> string -> (string * string) list

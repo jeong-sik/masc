@@ -135,7 +135,7 @@ let test_session_task_lifecycle () =
       let state = Mcp_eio.For_testing.create_state ~base_path () in
       let session_id = "session-task-smoke" in
       let call request =
-        Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~mcp_session_id:session_id state request
+        Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~mcp_session_id:session_id state (Mcp_request_body.parse request)
       in
 
       call initialize_request |> check_protocol_success "initialize";
@@ -225,7 +225,7 @@ let test_current_task_isolation () =
       let session agent =
         let call request =
           Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw
-            ~mcp_session_id:agent state request
+            ~mcp_session_id:agent state (Mcp_request_body.parse request)
         in
         call initialize_request |> check_protocol_success "initialize";
         ignore (call initialized_notification);
@@ -308,7 +308,7 @@ let test_task_creation_failure_remains_typed_error () =
           ~sw
           ~mcp_session_id:"session-task-failure"
           state
-          request
+          (Mcp_request_body.parse request)
       in
       call initialize_request |> check_protocol_success "initialize";
       (match call initialized_notification with

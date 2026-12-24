@@ -1,7 +1,7 @@
 (** The admission of one JSON-RPC message of an MCP endpoint, before any
     method runs.
 
-    It reads the text of the message and nothing else: no server state, no
+    It reads the body of the message and nothing else: no server state, no
     credential, no session. The MCP endpoint of the single-user server
     ({!Mcp_server_eio_protocol.handle_request}) and the one of a person on the
     account server ([Server_person_mcp]) admit their messages here, so both
@@ -57,4 +57,4 @@ val protocol_error : id:Yojson.Safe.t -> Mcp_transport_protocol.request_protocol
       anything else.
 
     What passes is a {!Request}. *)
-val admit : method_allowed:(string -> bool) -> endpoint:string -> string -> t
+val admit : method_allowed:(string -> bool) -> endpoint:string -> Mcp_request_body.t -> t

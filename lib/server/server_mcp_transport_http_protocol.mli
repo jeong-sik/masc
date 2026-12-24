@@ -56,11 +56,11 @@ type deps = Server_mcp_transport_http_types.deps = {
 
 (** {1 Body parsing} *)
 
-val method_from_body : string -> string option
-(** [method_from_body body_str] extracts the JSON-RPC [method] field
+val method_from_body : Mcp_request_body.t -> string option
+(** [method_from_body body] extracts the JSON-RPC [method] field
     from a request body.  Returns [None] when:
 
-    - The body is not valid JSON ([Yojson.Json_error] is caught).
+    - The body is not valid JSON.
     - The root is not [\`Assoc].
     - The [method] field is missing or not [\`String _].
 
@@ -68,8 +68,8 @@ val method_from_body : string -> string option
     session-id-less call is permitted. *)
 
 val validate_session_requirement :
-  session_was_provided:bool -> string -> (unit, string) result
-(** [validate_session_requirement ~session_was_provided body_str]
+  session_was_provided:bool -> Mcp_request_body.t -> (unit, string) result
+(** [validate_session_requirement ~session_was_provided body]
     enforces the MCP session-id contract:
 
     - Returns [Ok ()] when [session_was_provided = true] (session
@@ -87,7 +87,7 @@ val validate_session_requirement :
 val validate_session_known :
   session_was_provided:bool ->
   is_known:bool ->
-  string ->
+  Mcp_request_body.t ->
   (unit, string) result
 (** Reject [POST /mcp] when the client echoes an
     [Mcp-Session-Id] the server has no state for. Returns
@@ -101,7 +101,7 @@ val validate_session_known :
 
 (** {1 Re-exports} *)
 
-val protocol_version_from_body : string -> string option
+val protocol_version_from_body : Mcp_request_body.t -> string option
 (** Re-export of
     {!Mcp_transport_protocol.protocol_version_from_body}. *)
 
@@ -110,20 +110,20 @@ val classify_mcp_accept :
 (** Re-export of
     {!Server_mcp_transport_http_headers.classify_mcp_accept}. *)
 
-val request_uses_stateless_protocol : Httpun.Request.t -> string -> bool
+val request_uses_stateless_protocol : Httpun.Request.t -> Mcp_request_body.t -> bool
 (** Re-export of
     {!Server_mcp_transport_http_headers.request_uses_stateless_protocol}. *)
 
 val validate_2026_request_headers :
   Httpun.Request.t ->
-  string ->
+  Mcp_request_body.t ->
   (unit, Server_mcp_transport_http_headers.header_rejection) result
 (** Re-export of
     {!Server_mcp_transport_http_headers.validate_2026_request_headers}. *)
 
 val should_use_sse_for_body :
   Httpun.Request.t ->
-  string ->
+  Mcp_request_body.t ->
   Mcp_transport_protocol.Http_negotiation.accept_mode ->
   bool
 (** Re-export of

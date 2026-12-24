@@ -28,19 +28,16 @@ let params_with_caller ~agent_name = function
   | params -> params
 ;;
 
-let inject_agent_name_into_body ~agent_name body_str =
-  match Yojson.Safe.from_string body_str with
-  | exception Yojson.Json_error _ -> body_str
-  | json ->
-    (match json, Json_util.get_string json "method" with
-     | `Assoc fields, Some "tools/call" ->
-       Yojson.Safe.to_string
-         (`Assoc
-            (List.map
-               (fun (key, value) ->
-                  if String.equal key "params"
-                  then key, params_with_caller ~agent_name value
-                  else key, value)
-               fields))
-     | _ -> body_str)
+let inject_agent_name_into_body ~agent_name (body : Mcp_request_body.t) =
+  match body, Mcp_request_body.field "method" body with
+  | Json (`Assoc fields), Some (`String "tools/call") ->
+    Mcp_request_body.Json
+      (`Assoc
+         (List.map
+            (fun (key, value) ->
+               if String.equal key "params"
+               then key, params_with_caller ~agent_name value
+               else key, value)
+            fields))
+  | (Json _ | Malformed _), _ -> body
 ;;

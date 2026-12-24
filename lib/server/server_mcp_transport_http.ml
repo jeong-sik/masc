@@ -18,7 +18,7 @@ type runtime = Server_mcp_transport_http_types.runtime = {
     principal:Auth.request_principal ->
     ?keeper_caller:Keeper_access.caller ->
     ?auth_token:string ->
-    string ->
+    Mcp_request_body.t ->
     Yojson.Safe.t;
   clear_resource_subscriptions_for_session : string -> unit;
 }
@@ -56,28 +56,18 @@ let sse_prime_event = Server_mcp_transport_http_headers.sse_prime_event
 
 let disconnect_test_hook = ref (fun _ -> ())
 
-let body_jsonrpc_id body_str =
-  try
-    match Yojson.Safe.from_string body_str with
-    | `Assoc fields -> List.assoc_opt "id" fields
-    | _ -> None
-  with Yojson.Json_error _ -> None
+let body_jsonrpc_id = Mcp_request_body.field "id"
 
 (* Extract [params.name] from a [tools/call] body for
    streaming-registry lookup. Returns [None] when the body is malformed,
    not a [tools/call], or missing [params.name]. *)
-let body_tools_call_name body_str =
-  try
-    match Yojson.Safe.from_string body_str with
-    | `Assoc fields -> (
-        match List.assoc_opt "params" fields with
-        | Some (`Assoc params) -> (
-            match List.assoc_opt "name" params with
-            | Some (`String name) -> Some name
-            | _ -> None)
-        | _ -> None)
-    | _ -> None
-  with Yojson.Json_error _ -> None
+let body_tools_call_name body =
+  match Mcp_request_body.field "params" body with
+  | Some (`Assoc params) -> (
+      match List.assoc_opt "name" params with
+      | Some (`String name) -> Some name
+      | _ -> None)
+  | _ -> None
 
 let sse_headers = Server_mcp_transport_http_headers.sse_headers
 
@@ -125,8 +115,8 @@ let stream_post_sse_json ~session_id response (json : Yojson.Safe.t) =
    response comes only when the server ends the subscription itself
    ({!Mcp_subscriptions.shut_down}), and a stream the client closes carries
    none. *)
-let body_is_subscriptions_listen body_str =
-  match body_jsonrpc_method body_str with
+let body_is_subscriptions_listen body =
+  match body_jsonrpc_method body with
   | Some ("subscriptions/listen", true) -> true
   | _ -> false
 
@@ -138,17 +128,14 @@ let profile_opens_server_stream = function
 
 (* A listen body on an endpoint without a stream is not intercepted: it goes to
    the dispatcher like any other method, and the seat's dispatcher refuses it. *)
-let serves_subscriptions_listen ~profile body_str =
-  profile_opens_server_stream profile && body_is_subscriptions_listen body_str
+let serves_subscriptions_listen ~profile body =
+  profile_opens_server_stream profile && body_is_subscriptions_listen body
 
-let body_jsonrpc_params body_str =
-  match Yojson.Safe.from_string body_str with
-  | `Assoc fields -> List.assoc_opt "params" fields
-  | _ | (exception Yojson.Json_error _) -> None
+let body_jsonrpc_params = Mcp_request_body.field "params"
 
 let serve_subscriptions_listen ~deps ~origin ~session_id ~protocol_version
-      ~clock ~body_str reqd =
-  match body_jsonrpc_id body_str with
+      ~clock ~request_body reqd =
+  match body_jsonrpc_id request_body with
   (* JSON-RPC 2.0 requires a request id and 2026-07-28 forbids a null one, so a
      listen request without one has no subscription identity to give its
      notifications. *)
@@ -174,19 +161,19 @@ let serve_subscriptions_listen ~deps ~origin ~session_id ~protocol_version
       ~filter:
         (Mcp_subscriptions.honoured_filter
            (Mcp_transport_protocol.subscription_filter_of_params
-              (body_jsonrpc_params body_str)))
+              (body_jsonrpc_params request_body)))
       ~headers:(stream_post_sse_headers ~deps ~origin ~session_id ~protocol_version)
       reqd
 
-let should_stream_post_tools_call request body_str accept_mode =
-  should_use_sse_for_body request body_str accept_mode
-  && (not (request_uses_stateless_protocol request body_str)
+let should_stream_post_tools_call request body accept_mode =
+  should_use_sse_for_body request body accept_mode
+  && (not (request_uses_stateless_protocol request body)
       || (not (Mcp_transport_protocol.request_has_continuation_fields
-                 (body_jsonrpc_params body_str))
+                 (body_jsonrpc_params body))
           && Result.is_ok
-               (Masc.Mcp_server_eio_call_request.decode (body_jsonrpc_params body_str))))
+               (Masc.Mcp_server_eio_call_request.decode (body_jsonrpc_params body))))
   &&
-  match body_jsonrpc_method body_str with
+  match body_jsonrpc_method body with
   | Some ("tools/call", true) -> (
       (* The [tools/call] request only upgrades to SSE
          framing when the named tool is on the streaming registry
@@ -194,22 +181,22 @@ let should_stream_post_tools_call request body_str accept_mode =
          the chunked-JSON default. Returns [false] when
          [params.name] is missing — a malformed body never triggers the
          streaming branch. *)
-      match body_tools_call_name body_str with
+      match body_tools_call_name body with
       | Some name -> Server_mcp_streaming_tools.is_streaming_capable name
       | None -> false)
   | _ -> false
 
 (* Every credential, a browser session too, names the caller (RFC
    keeper-events-reach-their-readers D7): a name in the arguments is replaced. *)
-let body_with_canonical_http_actor ~(principal : Auth.request_principal) body_str =
-  match body_jsonrpc_method body_str with
+let body_with_canonical_http_actor ~(principal : Auth.request_principal) body =
+  match body_jsonrpc_method body with
   | Some ("tools/call", _) ->
       Mcp_actor_injection.inject_agent_name_into_body
-        ~agent_name:principal.Auth.agent_name body_str
+        ~agent_name:principal.Auth.agent_name body
   | _ ->
       (* Only tool arguments carry a caller identity. HTTP admission and
          protocol authorization still run for every request. *)
-      body_str
+      body
 
 (* Auth-reject metric/log endpoint labels. Built on [profile_label]
    so the label vocabulary cannot drift from the session module's
@@ -316,9 +303,9 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
           (match verify_post_session_owner ~principal ~session_id with
            | Ok () -> Ok ()
            | Error failure ->
-               Http.Request.read_body_async reqd (fun request_body ->
+               Http.Request.read_body_async reqd (fun text ->
                  respond_mcp_session_forbidden
-                   ?id:(body_jsonrpc_id request_body)
+                   ?id:(body_jsonrpc_id (Mcp_request_body.parse text))
                    ~deps
                    ~endpoint:(post_endpoint_label profile)
                    request
@@ -348,7 +335,8 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
       match validate_protocol_version_continuity ~session_id request with
       | Ok () -> Ok ()
       | Error rejection ->
-          Http.Request.read_body_async reqd (fun request_body ->
+          Http.Request.read_body_async reqd (fun text ->
+            let request_body = Mcp_request_body.parse text in
             let body =
               match Server_mcp_transport_http_headers.validate_2026_request_headers
                       request request_body with
@@ -367,12 +355,13 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
             Http_reqd.respond_with_string reqd response body);
           Error ()
     in
-    Ok (Http.Request.read_body_async reqd (fun body_str ->
+    Ok (Http.Request.read_body_async reqd (fun text ->
       ignore (
-      let stateless_request = request_uses_stateless_protocol request body_str in
+      let request_body = Mcp_request_body.parse text in
+      let stateless_request = request_uses_stateless_protocol request request_body in
       let decide ~session_is_known =
         Server_mcp_request_context.decide_post_body ~request ~context
-          ~session_is_known body_str
+          ~session_is_known request_body
       in
       let* post_context =
         match
@@ -386,7 +375,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
         | Error (Server_mcp_request_context.Session_required msg) ->
             let body =
               Mcp_error_code.jsonrpc_error_body Invalid_request ~message:msg
-              |> correlate_error_body_to_request ~request_body:body_str
+              |> correlate_error_body_to_request ~request_body
             in
             let headers =
               Httpun.Headers.of_list
@@ -402,7 +391,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
             let new_session_id = Mcp_session.generate () in
             let body =
               Mcp_error_code.jsonrpc_error_body Invalid_request ~message:msg
-              |> correlate_error_body_to_request ~request_body:body_str
+              |> correlate_error_body_to_request ~request_body
             in
             let headers =
               Httpun.Headers.of_list
@@ -417,7 +406,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
         | Error (Server_mcp_request_context.Invalid_accept msg) ->
             let body =
               Mcp_error_code.jsonrpc_error_body Invalid_request ~message:msg
-              |> correlate_error_body_to_request ~request_body:body_str
+              |> correlate_error_body_to_request ~request_body
             in
             let headers =
               Httpun.Headers.of_list
@@ -429,7 +418,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
             Error ()
         | Error (Server_mcp_request_context.Header_mismatch rejection) ->
             let body =
-              Server_mcp_transport_http_headers.header_rejection_body body_str
+              Server_mcp_transport_http_headers.header_rejection_body request_body
                 rejection
             in
             let headers =
@@ -463,16 +452,16 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                             in
                             let otel_transport_context = transport_context_of_reqd reqd in
                             let response_protocol_version =
-                              match protocol_version_from_body body_str with
+                              match protocol_version_from_body request_body with
                               | Some v -> v
                               | None ->
                                   get_protocol_version_for_session ~session_id request
                             in
                             let wants_streaming_post =
-                              should_stream_post_tools_call request body_str
+                              should_stream_post_tools_call request request_body
                                 accept_mode
                             in
-                            let response_id = body_jsonrpc_id body_str in
+                            let response_id = body_jsonrpc_id request_body in
                             let inline_sse : Server_sse_response.t option ref = ref None in
                             try
                               if wants_streaming_post then (
@@ -485,7 +474,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                               let response_json =
                                 let body_with_agent =
                                   Server_timing.measure timing Mcp_identity (fun () ->
-                                    body_with_canonical_http_actor ~principal body_str)
+                                    body_with_canonical_http_actor ~principal request_body)
                                 in
                                 Server_timing.measure timing Mcp_dispatch (fun () ->
                                   runtime.handle_request ~principal
@@ -502,15 +491,15 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                 ~otel_transport_context
                                 ~owner:principal.Auth.agent_name
                                 session_id
-                                ~request_body:body_str
+                                ~request_body
                                 ~response_json;
                               let protocol_version =
                                 get_protocol_version_for_session ~session_id request
                               in
                               let wants_sse =
-                                should_use_sse_for_body request body_str accept_mode
+                                should_use_sse_for_body request request_body accept_mode
                               in
-                              if serves_subscriptions_listen ~profile body_str
+                              if serves_subscriptions_listen ~profile request_body
                                  && (match response_json with
                                      | `Assoc fields -> List.mem_assoc "result" fields
                                      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _
@@ -519,7 +508,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                 serve_subscriptions_listen ~deps ~origin
                                   ~session_id
                                   ~protocol_version:response_protocol_version
-                                  ~clock ~body_str reqd
+                                  ~clock ~request_body reqd
                               else if wants_streaming_post then
                                 match !inline_sse with
                                 | Some response ->
@@ -531,7 +520,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                               else match
                                 Server_mcp_transport_http_headers
                                 .modern_response_http_error_status
-                                  ~request ~body_str response_json
+                                  ~request ~request_body response_json
                               with
                               | Some status ->
                                 let body = Yojson.Safe.to_string response_json in

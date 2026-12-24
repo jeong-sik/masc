@@ -998,13 +998,10 @@ let request_meta_of_json = function
     | Some _ | None -> None)
   | _ -> None
 
-let request_meta_has_object body_str key =
-  match Yojson.Safe.from_string body_str with
-  | json ->
-    (match request_meta_of_json json with
-     | Some meta -> (match List.assoc_opt key meta with Some (`Assoc _) -> true | _ -> false)
-     | None -> false)
-  | exception Yojson.Json_error _ -> false
+let request_meta_has_object body key =
+  match Option.bind (Mcp_request_body.json body) request_meta_of_json with
+  | Some meta -> (match List.assoc_opt key meta with Some (`Assoc _) -> true | _ -> false)
+  | None -> false
 
 let protocol_version_from_request_meta_json = function
   | `Assoc fields -> (
@@ -1019,12 +1016,11 @@ let protocol_version_from_request_meta_json = function
       | _ -> None)
   | _ -> None
 
-let protocol_version_from_request_meta_body body_str =
-  try Yojson.Safe.from_string body_str |> protocol_version_from_request_meta_json
-  with Yojson.Json_error _ -> None
+let protocol_version_from_request_meta_body body =
+  Option.bind (Mcp_request_body.json body) protocol_version_from_request_meta_json
 
-let body_uses_stateless_protocol body_str =
-  match protocol_version_from_request_meta_body body_str with
+let body_uses_stateless_protocol body =
+  match protocol_version_from_request_meta_body body with
   | Some version -> is_stateless_protocol_version version
   | None -> false
 
@@ -1040,8 +1036,5 @@ let protocol_version_from_initialize_request_json = function
       | _ -> None)
   | _ -> None
 
-let protocol_version_from_body body_str =
-  try
-    Yojson.Safe.from_string body_str
-    |> protocol_version_from_initialize_request_json
-  with Yojson.Json_error _ -> None
+let protocol_version_from_body body =
+  Option.bind (Mcp_request_body.json body) protocol_version_from_initialize_request_json

@@ -1001,7 +1001,7 @@ let call_tool_json fixture (schema : Masc_domain.tool_schema) arguments =
     ~mcp_session_id:fixture.sid
     ~sender:matrix_principal
     ~auth_token:fixture.auth_token fixture.state
-    request
+    (Mcp_request_body.parse request)
 
 let run_case sw ~proc_mgr ~fs ~net ~mono_clock clock
     (schema : Masc_domain.tool_schema) =

@@ -14,6 +14,7 @@ module Session = Mcp_session
 
 let request_body ~method_ =
   Printf.sprintf {|{"jsonrpc":"2.0","id":1,"method":"%s","params":{}}|} method_
+  |> Mcp_request_body.parse
 
 let test_validate_session_known_unknown_id_blocks_non_handshake () =
   (* The transport pre-checks [validate_session_known] before any

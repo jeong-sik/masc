@@ -115,7 +115,7 @@ let test_where_a_model_was_found () =
 
 (* The server goes by the same rule. *)
 let test_what_two_accounts_say_of_efforts () =
-  let both says one other expected unsaid =
+  let both says one other expected is_open =
     let holds what said =
       let choice = heard add said in
       let line = line choice in
@@ -124,29 +124,28 @@ let test_what_two_accounts_say_of_efforts () =
           Alcotest.(check bool) (says ^ what) true ((efforts, thinking_switch) = expected)
       | Offered _ | Written _ -> Alcotest.fail "nobody but the accounts knows it");
       Alcotest.(check bool) (says ^ what ^ ", for a reason") true
-        (Models_choice.unsaid_efforts choice line = unsaid)
+        (Models_choice.leaves_efforts_open line = is_open)
     in
     holds "" [ (home, one); (team, other) ];
     holds ", in any order" [ (home, other); (team, one) ]
   in
   let nothing = listed () in
   let open_ = (None, false) in
-  let not_by_every = Some Models_choice.Not_by_every_account in
   both "efforts only one of them says are open"
     (listed ~efforts:[ Effort_low; Effort_high ] ())
-    nothing open_ not_by_every;
+    nothing open_ true;
   let takes_none = (Some [], false) in
   both "one that takes none leaves none to ask for" (listed ~efforts:[] ()) nothing
-    takes_none None;
+    takes_none false;
   both "so does one that is only turned on and off"
     (listed ~efforts:[] ~thinking_switch:true ())
-    nothing takes_none None;
-  both "and what neither says" nothing nothing open_ (Some Models_choice.By_nobody);
+    nothing takes_none false;
+  both "and what neither says" nothing nothing open_ true;
   both "what both say is what a step can ask for"
     (listed ~efforts:[ Effort_low ] ~thinking_switch:true ())
     (listed ~efforts:[ Effort_low; Effort_high ] ())
     (Some [ Effort_low ], false)
-    None
+    false
 
 (* {1 When every step of an order fails} *)
 

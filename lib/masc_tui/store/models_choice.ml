@@ -119,15 +119,10 @@ let said_of_effort = function
       (efforts, thinking_switch)
   | Written { service; _ } -> (service.unknown_model_efforts, false)
 
-type unsaid = By_nobody | Not_by_every_account
-
-let unsaid_efforts t line =
+let leaves_efforts_open line =
   match (service_of line).kind, said_of_effort line with
-  | Api, (None, false) ->
-      Some
-        (if some_account_says_efforts t.listings line then Not_by_every_account
-         else By_nobody)
-  | Api, ((Some _ | None), true | Some _, false) | Client, _ -> None
+  | Api, (None, false) -> true
+  | Api, ((Some _ | None), true | Some _, false) | Client, _ -> false
 
 (* What the model takes, as far as somebody says. *)
 let taken_manners t line =
@@ -197,7 +192,7 @@ let sends_an_effort settings t line =
 (* All of them were offered. With only the chosen one written down, there would
    be no other to choose the next time. *)
 let efforts_to_state settings t line =
-  if Option.is_some (unsaid_efforts t line) && sends_an_effort settings t line then
+  if leaves_efforts_open line && sends_an_effort settings t line then
     Some all_efforts
   else None
 

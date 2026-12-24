@@ -80,8 +80,6 @@ const asOffer = (listed: ListedModel): ModelOffer => ({ ...listed, takesTools: l
 const effortsOfBoth = (one: ListedModel['efforts'], other: ListedModel['efforts']): ListedModel['efforts'] =>
   one && other ? one.filter((effort) => other.includes(effort)) : (one ?? other)?.length === 0 ? [] : null
 
-const isEffortKnown = ({ efforts, isEffortKnownToSome }: ListedModel): boolean => efforts !== null || isEffortKnownToSome === true
-
 /** What two accounts say of one model, as far as both let a call go: either of them can be the one that answers. */
 function bothSay(one: ListedModel, other: ListedModel): ListedModel {
   const both = (a: boolean | null, b: boolean | null) => (a === false || b === false ? false : a === null || b === null ? null : true)
@@ -92,7 +90,6 @@ function bothSay(one: ListedModel, other: ListedModel): ListedModel {
     takesImages: both(one.takesImages, other.takesImages),
     efforts: effortsOfBoth(one.efforts, other.efforts),
     thinkingSwitch: one.thinkingSwitch && other.thinkingSwitch,
-    isEffortKnownToSome: isEffortKnown(one) || isEffortKnown(other),
   }
 }
 

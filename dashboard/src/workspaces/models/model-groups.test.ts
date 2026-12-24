@@ -28,8 +28,7 @@ it('takes of a model what both accounts let a call do, as either of them can ans
   expect(says(full, { ...full, window: 128_000, takesImages: false, efforts: ['high', 'max'], thinkingSwitch: false }))
     .toMatchObject([{ window: 128_000, takesTools: true, takesImages: false, efforts: ['high'], thinkingSwitch: false }])
   const silent = { ...full, takesTools: null, efforts: null, thinkingSwitch: false }
-  expect(says(full, silent)).toMatchObject([{ takesTools: null, efforts: null, isEffortKnownToSome: true }])
-  expect(says(silent, silent)).toMatchObject([{ efforts: null, isEffortKnownToSome: false }])
+  expect(says(full, silent)).toMatchObject([{ takesTools: null, efforts: null }])
   // The server lets no effort go to one that has only a switch, whatever the other account takes.
   expect(says(silent, { ...full, efforts: [] })).toMatchObject([{ efforts: [], thinkingSwitch: false }])
 })

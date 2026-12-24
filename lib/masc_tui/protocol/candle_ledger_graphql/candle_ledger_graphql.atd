@@ -61,7 +61,6 @@ type candle_event_kind = [
 type candle_half_life = {
   hl_mode <json name="mode"> : candle_half_life_mode;
   hl_hours <json name="halfLifeHours"> : int nullable;
-  hl_sec <json name="halfLifeSec"> : float nullable;
 }
 
 type candle_policy = {

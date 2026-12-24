@@ -447,10 +447,9 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       ledger_state = Wire_candle.Ledger_present;
       total_events = 2;
       balance_error = None;
-      policy_configuration = "default";
+      policy_configuration = Wire_candle.Configuration_enabled;
       pricing_mode = "standard";
-      disabled_reason = None;
-      half_life_sec = Some 86400.0;
+      half_life = Wire_candle.Half_life_hours 24;
       issued_milli = "200000";
       burned_milli = "12500";
       circulating_milli = "187500";

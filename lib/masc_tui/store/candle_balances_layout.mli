@@ -3,6 +3,9 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+val half_life_sec : int -> float
+(** The hours of a half-life in seconds. *)
+
 val decay : Wire_candle.candle_ledger -> (float * float) option
 (** The Candles in circulation and their half-life in seconds, when the ledger
     has both. *)

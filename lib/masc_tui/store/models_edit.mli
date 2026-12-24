@@ -41,7 +41,7 @@ type t =
   | Move_step of { at : at; by : direction }
   | Remove_step of at
   | New_order of { name : string; call : call }
-      (** Becomes the default when it {!answers_everybody}. *)
+      (** The first one becomes the default, and every Keeper goes by it. *)
   | Limit_order of { order : string; tokens : int option }
   | Remove_order of { order : string; keepers_to : string option }
       (** The Keepers that walk it go to [keepers_to], which also becomes the
@@ -83,15 +83,6 @@ type obstacle =
 val set_apart : Wire_models.t -> string list
 (** The Keepers with a choice of their own. An order for everybody takes it from them. *)
 
-val keeps_old_ways : Wire_models.t -> bool
-(** Whether there is no order, and a Keeper has its model the old way: the settings
-    file gives it as something else than an order. *)
-
-val answers_everybody : Wire_models.t -> bool
-(** Whether a new order would be the first one, with no Keeper on anything else. The
-    order becomes the default then. A Keeper that is given something else stays with
-    it, until a person moves it. *)
-
 val first_order : string
 (** What the first order is called. The settings that come with MASC call theirs the
     same. *)
@@ -103,8 +94,8 @@ val plain : service:string -> Wire_model_connections.suggestion -> spec
 (** A step that says no more than which model and how hard it reasons. *)
 
 val begun_with : Wire_models.t -> spec -> change list
-(** Makes the first order of this step, for every Keeper. Nothing unless it
-    {!answers_everybody}: an account is only connected then. *)
+(** Makes the first order of this step, for every Keeper. Nothing where there is an
+    order: an account is only connected then. *)
 
 val changes : Wire_models.t -> t -> (change list, obstacle) result
 (** Every key of a step that the change does not name goes back as it was

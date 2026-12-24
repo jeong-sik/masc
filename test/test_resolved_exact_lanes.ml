@@ -41,7 +41,7 @@ let unpublish () =
 ;;
 
 let lane ?(enabled = true) owner slot_ids : Runtime_schema.exact_output_lane_decl =
-  { owner; enabled; steps = Own []; slot_ids; max_output_tokens = None; thinking = None }
+  { owner; enabled; steps = Own []; slot_ids; max_output_tokens = None }
 ;;
 
 let librarian = Runtime_schema.Builtin Standalone_lane.Librarian

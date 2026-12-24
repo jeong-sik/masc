@@ -143,9 +143,8 @@ let strip look ~width ~airy ~parted (settings : Wire_models.t) (store : Models_s
     let ink, says =
       match store.place.row with
       | Some row -> (T.Soft, Models_about.line ~clock:look.clock settings row)
-      (* There is nothing to choose before the first account, and a key that needs a
-         choice has said this already. *)
-      | None when settings.services = [] || Option.is_some store.told -> (T.Resting, [])
+      (* A key that needs a choice has said this already. *)
+      | None when Option.is_some store.told -> (T.Resting, [])
       | None -> (T.Resting, [ Models_words.choose_again ])
     in
     List.map (Say.resolve look.lang) says
@@ -254,35 +253,10 @@ let words_alone grid ~(rect : Rect.t) look says =
   Paint.lines grid ~rect:(Rect.inset ~top:1 rect) ~theme ~bg:theme.surface_0
     (List.concat_map line says)
 
-let halted settings =
-  match Models_headline.halted settings with
-  | [] -> []
-  | _ :: _ as why ->
-      List.map (fun (it : Models_sentence.t) -> (sentence_ink it, it.says)) why
-      @ [ (T.Plain, Say.literal "") ]
-
-(* Before the first account. *)
-let no_account =
-  [
-    (T.Title, Say.make ~ko:"아직 연결한 모델 계정이 없습니다" ~en:"No model account is connected yet");
-    (T.Plain, Say.literal "");
-    ( T.Plain
-    , Say.make
-        ~ko:
-          "Claude Code나 Codex 같은 구독, 또는 API 키를 하나 연결하면 Keeper가 답할 수 있습니다."
-        ~en:
-          "Connect a subscription such as Claude Code or Codex, or an API key, and your \
-           Keepers can answer." );
-    (T.Plain, Say.literal "");
-    ( T.Accent
-    , Say.make ~ko:"a를 눌러 모델 계정을 연결하세요." ~en:"Press a to connect a model account." );
-  ]
-
 let draw_settings grid ~(rect : Rect.t) look (settings : Wire_models.t) (store : Models_store.t)
     =
   let theme = look.theme in
   let airy = rect.h >= airy_height in
-  let has_accounts = settings.services <> [] in
   let view =
     {
       settings;
@@ -294,8 +268,8 @@ let draw_settings grid ~(rect : Rect.t) look (settings : Wire_models.t) (store :
       airy;
     }
   in
-  let head = if has_accounts then headline look ~width:rect.w settings else [] in
-  let head = if airy && has_accounts then head @ [ T.line [] ] else head in
+  let head = headline look ~width:rect.w settings in
+  let head = if airy then head @ [ T.line [] ] else head in
   let head_h = List.length head in
   Paint.lines grid ~rect:(Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:head_h) ~theme
     ~bg:theme.surface_0 head;
@@ -314,11 +288,9 @@ let draw_settings grid ~(rect : Rect.t) look (settings : Wire_models.t) (store :
         height
   in
   let list = Rect.make ~x:rect.x ~y:below.y ~w:rect.w ~h:(below.h - lower) in
-  if has_accounts then
-    paint_lists grid ~rect:list look
-      ~is_focused:(look.is_focused && Option.is_none panel)
-      view store
-  else words_alone grid ~rect:list look (halted settings @ no_account)
+  paint_lists grid ~rect:list look
+    ~is_focused:(look.is_focused && Option.is_none panel)
+    view store
 
 let draw grid ~rect look (store : Models_store.t) =
   if not (Rect.is_empty rect) then begin

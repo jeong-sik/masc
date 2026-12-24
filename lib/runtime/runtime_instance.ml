@@ -160,18 +160,6 @@ let quota_scope_of_materialized
          (Runtime_quota_window.scope_of_acp_client ~driver:acp.driver ~strip_env:acp.strip_env))
 ;;
 
-(* Why a binding did not become a runtime, as a closed vocabulary rather than a
-   string. The distinction the variant makes is the one the config loader has to
-   act on: [Binding_disabled] and [Provider_disabled] are choices the operator
-   wrote down, [Execution_unbuildable] is a capability limit of the adapter, and
-   the two [*_not_declared] cases are dangling references — the binding names a
-   [\[providers.x\]] or [\[models.y\]] row that does not exist. Collapsing all
-   five into one string is what let a dangling reference be dropped as quietly as
-   a deliberate disable (masc#28403): a [local_llama_server.qwen3-6-35b-uncensored]
-   binding pointed at a model row an unquoted dot had split into
-   [models.qwen3."6-35b-uncensored"], and nothing reported the runtime's absence.
-   Deciding fatality by matching the reason string would be the same defect one
-   layer up, so the vocabulary is closed and {!Runtime.load_list} matches it. *)
 let official_native_vision_input =
   Llm_provider.Capabilities.Native_vision_input
     { carriers = [ Llm_provider.Capabilities.Inline_base64 ]
@@ -210,7 +198,7 @@ let resolve_media_capabilities
     let base_caps =
       (* Catalogued models inherit their catalog row's image/audio/output flags
          unless explicitly overridden in TOML; uncatalogued (rowless) models stay
-         fail-closed unless explicitly declared in [models.<id>.capabilities]. *)
+         fail-closed unless the capabilities of their own table say otherwise. *)
       let supports_image_input =
         match declared_image_input with
         | Some v -> v
@@ -367,10 +355,8 @@ let materialize_binding_with
     (b : binding)
   : (t, drop_reason) result
   =
-  if not b.enabled
-  then Error Binding_disabled
-  else match provider_of_id cfg b.provider_id, model_of_binding cfg b with
-  | Some provider, Some model ->
+  match provider_of_id cfg b.provider_id with
+  | Some provider ->
     if not provider.enabled
     then Error (Provider_disabled provider.id)
     else
@@ -382,7 +368,7 @@ let materialize_binding_with
        | Ok selected ->
          let execution = selected.Runtime_adapter.execution in
          let credential_admission = selected.credential_admission in
-         let model = Runtime_binding_effort.apply b model in
+         let model = b.spec in
          let declarations = Runtime_adapter.declarations construction in
          let service = service_of_provider provider in
          let client_window =
@@ -420,8 +406,7 @@ let materialize_binding_with
            (quota_scope_of_materialized ~provider ~execution ~credential_admission)
          |> Result.map_error (fun reason -> Execution_unbuildable reason)
        | Error reason -> Error (Execution_unbuildable reason)))
-  | None, _ -> Error (Provider_not_declared b.provider_id)
-  | Some _, None -> Error (Model_not_declared b.model_id)
+  | None -> Error (Provider_not_declared b.provider_id)
 ;;
 
 let materialize_binding ~construction (cfg : config) (b : binding) : (t, drop_reason) result =

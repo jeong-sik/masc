@@ -1,7 +1,5 @@
-(* #39539: a provider's bindings are a top-level table named after its id, so
-   a provider may not be called by the name of a table another reader owns.
-   Before, only eleven names were refused and [voice], [tui], [turn] or
-   [fusion] loaded as a provider whose bindings sat in that reader's table. *)
+(* The top-level tables of runtime.toml: each has a reader, and one that has
+   none is refused with the file. *)
 
 module Ns = Runtime_toml_namespace
 
@@ -13,6 +11,12 @@ protocol = "openai-compatible-http"
 endpoint = "https://example.invalid/v1"
 |}
     name
+
+let codex_account name = Printf.sprintf {|[providers.%s]
+protocol = "codex-app-server"
+command = "codex"
+account-home = "/tmp/codex-%s"
+|} name name
 
 let refused_at path errors =
   List.exists (fun (e : Runtime_toml.parse_error) -> e.path = path) errors
@@ -45,71 +49,56 @@ let test_one_password_namespace_ssot () =
     Env_config_secret_refs.read_timeout_toml_key
 ;;
 
-(* [reserved_provider_ids] is the list the dashboard receives, so it must
-   hold every table and be exactly what the loader refuses. *)
-let test_no_provider_takes_a_table_another_reader_owns () =
-  let names = Runtime_toml.reserved_provider_ids in
+(* A table with settings has its reader, so the list must hold it. One left out
+   would be refused in every file that states it. *)
+let test_every_settings_table_is_listed () =
   List.iter
-    (fun table ->
-      Alcotest.(check bool) (Ns.key table ^ " is reserved") true
-        (List.mem (Ns.key table) names))
-    Ns.all;
-  List.iter
-    (fun owned ->
-      Alcotest.(check bool) (owned ^ " is reserved") true (List.mem owned names))
-    Keeper_runtime_config.owned_namespaces;
-  Alcotest.(check bool) "the keeper settings' tables are among them" true
-    (List.mem "turn" names && List.mem "keeper_settings" names);
-  (* Each table has one owner, and the dashboard refuses a list that
-     repeats a name. *)
-  Alcotest.(check int) "no name is reserved twice" (List.length names)
-    (List.length (List.sort_uniq String.compare names));
-  List.iter
-    (fun name ->
-      match Runtime_toml.parse_string (provider_named name) with
-      | Ok _ -> Alcotest.failf "a provider called %s was accepted" name
-      | Error errors ->
-        Alcotest.(check bool)
-          (Printf.sprintf "%s is refused as a provider id" name)
-          true
-          (refused_at ("providers." ^ name) errors))
-    names
+    (fun owned -> Alcotest.(check bool) (owned ^ " is listed") true (Ns.of_key owned <> None))
+    Keeper_runtime_config.owned_namespaces
 
-(* Written out by hand. The loop above reads the same variant as the loader,
-   so it would stay green if a table dropped out of it; these are the names
-   #39539 found loading as providers. *)
-let test_the_names_that_loaded_as_providers_are_refused () =
+(* What it states would be lost without a word. *)
+let test_what_nothing_reads_is_refused () =
   List.iter
-    (fun name ->
-      match Runtime_toml.parse_string (provider_named name) with
-      | Ok _ -> Alcotest.failf "a provider called %s was accepted" name
+    (fun (label, path, saying, text) ->
+      match Runtime_toml.parse_string (text ^ provider_named "first") with
+      | Ok _ -> Alcotest.failf "%s was accepted" label
       | Error errors ->
-        Alcotest.(check bool)
-          (Printf.sprintf "%s is refused as a provider id" name)
-          true
-          (refused_at ("providers." ^ name) errors))
-    [ "voice"; "fusion"; "tui"; "slack"; "discord"; "telegram"; "imessage"
-    ; "repositories"; "browser"; "typesafeai"; "memory_os"; "keeper_settings"
-    ; "turn"; "wire_capture"; "reactive"; "vision"
+        Alcotest.(check bool) label true
+          (List.exists
+             (fun (e : Runtime_toml.parse_error) ->
+               e.path = path && String_util.contains_substring e.message saying)
+             errors))
+    [ ( "a table named after an account"
+      , "first"
+      , "no such table"
+      , "[first.sol]\nenabled = true\n" )
+    ; ( "two tables, named together"
+      , "voise, wiki"
+      , "no such table"
+      , "[voise]\nrate = 1\n[wiki]\nenabled = false\n" )
+    ; "a key in no table", "rate", "no such key", "rate = 1\n"
+    ; ( "a table under [runtime]"
+      , "runtime.profiles"
+      , "profiles"
+      , "[runtime.profiles.fast]\nsteps = []\n" )
+    ; ( "the models of an account"
+      , "providers.second.model-set"
+      , "model-set"
+      , codex_account "second" ^ "model-set = \"codex\"\n" )
+    ; ( "the effort of an account"
+      , "providers.second.effort"
+      , "effort"
+      , "[providers.second]\nprotocol = \"acp\"\ndriver = \"muse_code\"\ncommand = \"muse\"\n\
+         effort = \"high\"\n" )
     ]
 
-(* The same declaration under a name nobody reads loads, so the refusals
-   above are about the name. *)
-let test_a_name_no_reader_owns_is_a_provider () =
-  match Runtime_toml.parse_string (provider_named "codex_second") with
-  | Ok _ -> ()
-  | Error errors ->
-    Alcotest.failf "a plain provider id was refused: %s"
-      (String.concat "; "
-         (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
-
-(* A model is named in a step and under its service, and an SSH endpoint under
-   [exec.ssh.endpoints]; neither is a top-level table, so a table's name is
-   theirs to use. [vision] is a keeper-settings namespace and a model id
-   existing fixtures and scripts already declare. *)
-let test_model_and_endpoint_ids_may_share_a_table_name () =
+(* An account is a table under [providers], a model is named in a step and
+   under its service, and an SSH endpoint is one under [exec.ssh.endpoints].
+   None is a top-level table, so a table's name is theirs to use. *)
+let test_names_may_be_those_of_tables () =
   let content =
-    provider_named "first"
+    provider_named "voice"
+    ^ provider_named "first"
     ^ {|[runtime.orders.main]
 steps = [{ service = "first", model = "vision" }, { service = "first", model = "turn" }]
 
@@ -130,7 +119,7 @@ remote_root = "/srv/masc/playground"
   match Runtime_toml.parse_string content with
   | Ok _ -> ()
   | Error errors ->
-    Alcotest.failf "model or endpoint ids named after a table were refused: %s"
+    Alcotest.failf "names of accounts, models or endpoints were refused: %s"
       (String.concat "; "
          (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
 
@@ -144,27 +133,7 @@ let test_each_table_has_one_spelling () =
         (Ns.of_key (Ns.key table) = Some table))
     Ns.all;
   Alcotest.(check bool) "another name is no table" true (Ns.of_key "codex_second" = None);
-  Alcotest.(check string) "a path under a table" "runtime.lanes" (Ns.(path Runtime) "lanes")
-
-let shared_model = {|[models.sol]
-api-name = "gpt-6.1-sol"
-max-context = 272000
-tools-support = true
-streaming = true
-reasoning-effort = "high"
-|}
-
-let shared_providers = {|[providers.first]
-protocol = "codex-app-server"
-command = "codex"
-account-home = "/tmp/codex-first"
-model-set = "codex"
-[providers.second]
-protocol = "codex-app-server"
-command = "codex"
-account-home = "/tmp/codex-second"
-model-set = "codex"
-|}
+  Alcotest.(check string) "a path under a table" "runtime.orders" (Ns.(path Runtime) "orders")
 
 let parse_config text =
   match Runtime_toml.parse_string text with
@@ -172,79 +141,6 @@ let parse_config text =
   | Error errors -> Alcotest.failf "configuration refused: %s"
       (String.concat "; " (List.map (fun (e : Runtime_toml.parse_error) ->
          e.path ^ ": " ^ e.message) errors))
-
-let test_one_model_serves_two_accounts () =
-  let config = parse_config
-    (shared_model ^ shared_providers ^ {|[model_sets.codex]
-models = ["sol"]
-[runtime]
-default = "first.sol"
-[runtime.assignments]
-worker = "second.sol"
-|}) in
-  Alcotest.(check int) "the model is declared once" 1 (List.length config.models);
-  Alcotest.(check (list string)) "both accounts share its model id"
-    ["first.sol"; "second.sol"]
-    (List.sort String.compare (List.map Runtime_schema.binding_key config.bindings));
-  Alcotest.(check (list (option string))) "the account homes stay separate"
-    [Some "/tmp/codex-first"; Some "/tmp/codex-second"]
-    (List.map (fun (p : Runtime_schema.provider) -> p.account_home) config.providers);
-  Alcotest.(check bool) "the shared declaration carries High" true
-    ((List.hd config.models).reasoning_effort = Some Llm_provider.Reasoning_effort.High);
-  Alcotest.(check (option string)) "assignment resolves the second binding"
-    (Some "second.sol") (List.assoc_opt "worker" config.keeper_assignments)
-
-let test_a_model_added_to_the_set_reaches_every_account () =
-  let config = parse_config
-    (shared_model ^ shared_providers ^ {|[models.next]
-api-name = "future-sol"
-max-context = 272000
-[model_sets.codex]
-models = ["sol", "next"]
-|}) in
-  Alcotest.(check (list string)) "one list addition generates both new bindings"
-    ["first.next"; "first.sol"; "second.next"; "second.sol"]
-    (List.sort String.compare (List.map Runtime_schema.binding_key config.bindings))
-
-(* [efforts] on [[models.wide]] expands one table into ids wide-low and
-   wide-high. A binding reaches them through a set entry with efforts or a
-   plain entry naming one id; either way its model keeps the table's key, so
-   a settings screen puts the runtime under that model. *)
-let test_an_effort_model_keeps_its_table_key () =
-  let table_of (config : Runtime_schema.config) =
-    List.sort compare
-      (List.map
-         (fun (b : Runtime_schema.binding) ->
-            let model =
-              List.find
-                (fun (m : Runtime_schema.model_spec) -> String.equal m.id b.model_id)
-                config.models
-            in
-            Runtime_schema.binding_key b, model.table_id)
-         config.bindings)
-  in
-  let wide = {|[models.wide]
-api-name = "wide"
-max-context = 128000
-efforts = ["low", "high"]
-|} in
-  Alcotest.(check (list (pair string string))) "a set entry with efforts"
-    [ "first.sol", "sol"; "first.wide-high", "wide"; "first.wide-low", "wide";
-      "second.sol", "sol"; "second.wide-high", "wide"; "second.wide-low", "wide" ]
-    (table_of (parse_config (shared_model ^ shared_providers ^ wide ^ {|[model_sets.codex]
-models = ["sol", { model = "wide", efforts = ["low", "high"] }]
-|})));
-  Alcotest.(check (list (pair string string))) "a plain entry naming one expanded id"
-    [ "first.wide-low", "wide"; "second.wide-low", "wide" ]
-    (table_of (parse_config (shared_providers ^ wide ^ {|[model_sets.codex]
-models = ["wide-low"]
-|})))
-
-let codex_account name = Printf.sprintf {|[providers.%s]
-protocol = "codex-app-server"
-command = "codex"
-account-home = "/tmp/codex-%s"
-|} name name
 
 let test_a_step_runs_on_each_account_of_its_service () =
   let text = codex_account "first" ^ codex_account "second" ^ {|[runtime]
@@ -285,69 +181,6 @@ max-context = 272000
         | _ -> Alcotest.fail "the step's runtime changed execution protocol")
         [ "first.gpt-6-sol-high", "/tmp/codex-first"
         ; "second.gpt-6-sol-high", "/tmp/codex-second" ])
-
-let test_explicit_binding_overrides_a_set_default () =
-  let config = parse_config
-    (shared_model ^ shared_providers ^ {|[model_sets.codex]
-models = ["sol"]
-[second.sol]
-enabled = false
-max-concurrent = 2
-|}) in
-  Alcotest.(check int) "the override does not create a duplicate" 2
-    (List.length config.bindings);
-  let second = List.find (fun (b : Runtime_schema.binding) -> b.provider_id = "second")
-      config.bindings in
-  Alcotest.(check bool) "disable is preserved" false second.enabled;
-  Alcotest.(check (option int)) "binding-only policy is preserved" (Some 2)
-    second.max_concurrent
-
-let test_a_binding_remembers_the_table_it_was_read_from () =
-  let config = parse_config
-    (shared_model ^ shared_providers ^ {|[model_sets.codex]
-models = ["sol"]
-[second.sol]
-max-concurrent = 2
-|}) in
-  let binding_of provider =
-    List.find (fun (b : Runtime_schema.binding) -> b.provider_id = provider) config.bindings
-  in
-  let second = binding_of "second" in
-  Alcotest.(check (option string)) "an explicit table names its key" (Some "sol")
-    second.table_key;
-  Alcotest.(check (option string)) "a model set binding has no table" None
-    (binding_of "first").table_key;
-  Alcotest.(check bool) "where a binding is written is not what it does" true
-    (Runtime_schema.equal_binding second { second with table_key = None })
-
-let test_invalid_model_sets_are_refused () =
-  List.iter
-    (fun (path, text) ->
-       match Runtime_toml.parse_string text with
-       | Ok _ -> Alcotest.failf "invalid set at %s was accepted" path
-       | Error errors -> Alcotest.(check bool) path true (refused_at path errors))
-    [ "providers.first.model-set", shared_model ^ shared_providers
-    ; "providers.first.model-set", shared_model ^ {|[providers.first]
-protocol = "codex-app-server"
-command = "codex"
-model-set = 1
-|}
-    ; "model_sets.codex.models", shared_model ^ {|[model_sets.codex]
-models = ["missing"]
-|}
-    ; "model_sets.codex.models", shared_model ^ {|[model_sets.codex]
-models = ["sol", "sol"]
-|}
-    ; "model_sets.codex.models", {|[model_sets.codex]
-models = 1
-|}
-    ; "model_sets.codex.model", {|[model_sets.codex]
-model = ["sol"]
-|}
-    ; "model_sets.codex", {|[model_sets]
-codex = "sol"
-|}
-    ]
 
 let test_provider_request_path_survives_unknown_key_validation () =
   let config field = Printf.sprintf {|[providers.first]
@@ -438,32 +271,6 @@ let test_healthcheck_names_a_path_or_an_https_url () =
       , "providers.first.healthcheck.url" )
     ]
 
-let test_provider_typos_do_not_hide_behind_explicit_bindings () =
-  let config explicit field = shared_model ^ Printf.sprintf {|[providers.first]
-protocol = "codex-app-server"
-command = "codex"
-account-home = "/tmp/codex-first"
-%s = "codex"
-[models.next]
-api-name = "next-sol"
-max-context = 272000
-[model_sets.codex]
-models = ["sol", "next"]
-|} field ^ explicit in
-  List.iter (fun explicit ->
-  let config = config explicit in
-  let valid = parse_config (config "model-set") in
-  Alcotest.(check (list string)) "declared shared models augment explicit bindings"
-    ["first.next"; "first.sol"]
-    (List.sort String.compare (List.map Runtime_schema.binding_key valid.bindings));
-  List.iter (fun key ->
-    match Runtime_toml.parse_string (config key) with
-    | Ok _ -> Alcotest.failf "provider typo %s was silently accepted" key
-    | Error errors -> Alcotest.(check bool) "refusal identifies the exact provider key"
-        true (refused_at ("providers.first." ^ key) errors))
-    ["model_set"; "model-sets"])
-    [""; "[first.sol]\nenabled = true\n"]
-
 let test_unknown_provider_fields_are_refused_in_all_table_forms () =
   List.iter
     (fun (path, text) ->
@@ -504,169 +311,6 @@ max-context = 272000
         (String_util.contains_substring message path);
       Alcotest.(check bool) "diagnostic includes the misspelled field" true
         (String_util.contains_substring message "providers.first.account_home"))
-
-let test_parameterized_effort_on_models_and_bindings () =
-  let toml =
-    {|[providers.p]
-display-name = "P"
-protocol = "openai-compatible-http"
-endpoint = "https://example.invalid/v1"
-
-[models.base]
-api-name = "model-base"
-max-context = 128000
-tools-support = true
-streaming = true
-include-base = true
-efforts = ["low", "high"]
-
-[p.base]
-is-default = true
-include-base = true
-efforts = ["low", "high"]
-
-[models.single]
-api-name = "model-single"
-max-context = 128000
-tools-support = true
-streaming = true
-
-[p.single]
-effort = "xhigh"
-
-[runtime]
-default = "review"
-
-[runtime.lanes.review]
-candidates = [
-  "p.base",
-  "p.single",
-]
-|}
-  in
-  match Runtime_toml.parse_string toml with
-  | Error errs ->
-    Alcotest.failf "parameterized effort config failed: %s"
-      (String.concat "; " (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
-  | Ok cfg ->
-    let model_ids = List.map (fun (m : Runtime_schema.model_spec) -> m.id) cfg.models in
-    Alcotest.(check bool) "expanded base + low + high" true
-      (List.mem "base" model_ids && List.mem "base-low" model_ids && List.mem "base-high" model_ids);
-    let base_binding =
-      List.find (fun (b : Runtime_schema.binding) -> String.equal b.model_id "base") cfg.bindings
-    in
-    Alcotest.(check bool) "base binding preserves is-default when include-base = true" true
-      base_binding.is_default;
-    Alcotest.(check (list (pair string string))) "each effort model keeps its table key"
-      [ "base", "base"; "base-high", "base"; "base-low", "base"; "single", "single" ]
-      (List.sort compare
-         (List.map (fun (m : Runtime_schema.model_spec) -> m.id, m.table_id) cfg.models));
-    let single_binding =
-      List.find (fun (b : Runtime_schema.binding) -> String.equal b.model_id "single") cfg.bindings
-    in
-    Alcotest.(check (option string)) "binding effort override" (Some "xhigh")
-      (Option.map Llm_provider.Reasoning_effort.to_string single_binding.effort);
-    let lane = List.hd cfg.lane_decls in
-    Alcotest.(check (list string)) "lane candidate ids" [ "p.base"; "p.single" ]
-      (Runtime_schema.lane_runtime_ids lane);
-    (* Fail-closed on invalid effort *)
-    let invalid_effort =
-      {|[providers.p]
-display-name = "P"
-protocol = "openai-compatible-http"
-endpoint = "https://example.invalid/v1"
-[models.m]
-api-name = "m"
-efforts = ["bogus"]
-|}
-    in
-    (match Runtime_toml.parse_string invalid_effort with
-     | Ok _ -> Alcotest.fail "invalid effort must fail closed"
-     | Error _ -> ());
-    (* Fail-closed on unknown lane effort key *)
-    let invalid_lane_effort =
-      {|[providers.p]
-display-name = "P"
-protocol = "openai-compatible-http"
-endpoint = "https://example.invalid/v1"
-[models.m]
-api-name = "m"
-[p.m]
-[runtime.lanes.review]
-effort = "medium"
-candidates = ["p.m"]
-|}
-    in
-    (match Runtime_toml.parse_string invalid_lane_effort with
-     | Ok _ -> Alcotest.fail "un-wired lane effort key must fail closed"
-     | Error _ -> ());
-    (* Fail-closed on duplicate binding after effort expansion *)
-    let duplicate_binding =
-      {|[providers.p]
-display-name = "P"
-protocol = "openai-compatible-http"
-endpoint = "https://example.invalid/v1"
-[models.m]
-api-name = "m"
-efforts = ["low", "high"]
-[p.m]
-efforts = ["low", "high"]
-[p.m-low]
-effort = "low"
-|}
-    in
-    (match Runtime_toml.parse_string duplicate_binding with
-     | Ok _ -> Alcotest.fail "duplicate binding after effort expansion must fail closed"
-     | Error errs ->
-       Alcotest.(check bool) "reports duplicate binding" true
-         (List.exists
-            (fun (e : Runtime_toml.parse_error) ->
-               String_util.contains_substring e.message "duplicate binding")
-            errs));
-    (* Fail-closed on is-default / wizard-default with efforts when include-base is omitted *)
-    let default_without_base =
-      {|[providers.p]
-display-name = "P"
-protocol = "openai-compatible-http"
-endpoint = "https://example.invalid/v1"
-[models.m]
-api-name = "m"
-efforts = ["low", "high"]
-[p.m]
-is-default = true
-efforts = ["low", "high"]
-|}
-    in
-    (match Runtime_toml.parse_string default_without_base with
-     | Ok _ -> Alcotest.fail "is-default on efforts-expanded binding without include-base must fail closed"
-     | Error errs ->
-       Alcotest.(check bool) "reports is-default requires include-base" true
-         (List.exists
-            (fun (e : Runtime_toml.parse_error) ->
-               String_util.contains_substring e.message "include-base")
-            errs));
-    let wizard_without_base =
-      {|[providers.p]
-display-name = "P"
-protocol = "openai-compatible-http"
-endpoint = "https://example.invalid/v1"
-[models.m]
-api-name = "m"
-efforts = ["low", "high"]
-[p.m]
-wizard-default = true
-efforts = ["low", "high"]
-|}
-    in
-    (match Runtime_toml.parse_string wizard_without_base with
-     | Ok _ -> Alcotest.fail "wizard-default on efforts-expanded binding without include-base must fail closed"
-     | Error errs ->
-       Alcotest.(check bool) "reports wizard-default requires include-base" true
-         (List.exists
-            (fun (e : Runtime_toml.parse_error) ->
-               String_util.contains_substring e.message "include-base")
-            errs))
-;;
 
 let test_typed_boot_overrides_decoded_without_string_roundtrip () =
   let base_path = Filename.temp_dir "typed-ns-" "" in
@@ -785,8 +429,6 @@ let () =
             test_provider_fields_are_declared_and_healthcheck_is_retained
         ; Alcotest.test_case "healthcheck names a path or an https url" `Quick
             test_healthcheck_names_a_path_or_an_https_url
-        ; Alcotest.test_case "provider typos cannot hide behind explicit bindings" `Quick
-            test_provider_typos_do_not_hide_behind_explicit_bindings
         ; Alcotest.test_case "unknown provider fields in all table forms" `Quick
             test_unknown_provider_fields_are_refused_in_all_table_forms
         ; Alcotest.test_case "provider typo is refused by the file loader" `Quick
@@ -795,32 +437,16 @@ let () =
             test_connector_file_deadlines
         ; Alcotest.test_case "one_password namespace is owned by Runtime_toml_namespace" `Quick
             test_one_password_namespace_ssot
-        ; Alcotest.test_case "no provider takes a table another reader owns" `Quick
-            test_no_provider_takes_a_table_another_reader_owns
-        ; Alcotest.test_case "the names that loaded as providers are refused" `Quick
-            test_the_names_that_loaded_as_providers_are_refused
-        ; Alcotest.test_case "a name no reader owns is a provider" `Quick
-            test_a_name_no_reader_owns_is_a_provider
-        ; Alcotest.test_case "model and endpoint ids may share a table name" `Quick
-            test_model_and_endpoint_ids_may_share_a_table_name
+        ; Alcotest.test_case "every settings table is listed" `Quick
+            test_every_settings_table_is_listed
+        ; Alcotest.test_case "what nothing reads is refused" `Quick
+            test_what_nothing_reads_is_refused
+        ; Alcotest.test_case "names may be those of tables" `Quick
+            test_names_may_be_those_of_tables
         ; Alcotest.test_case "each table has one spelling" `Quick
             test_each_table_has_one_spelling
-        ; Alcotest.test_case "one shared model serves two accounts" `Quick
-            test_one_model_serves_two_accounts
-        ; Alcotest.test_case "a model list addition reaches every account" `Quick
-            test_a_model_added_to_the_set_reaches_every_account
-        ; Alcotest.test_case "an effort model keeps its table key" `Quick
-            test_an_effort_model_keeps_its_table_key
         ; Alcotest.test_case "a step runs on each account of its service" `Quick
             test_a_step_runs_on_each_account_of_its_service
-        ; Alcotest.test_case "explicit binding overrides a set default" `Quick
-            test_explicit_binding_overrides_a_set_default
-        ; Alcotest.test_case "a binding remembers the table it was read from" `Quick
-            test_a_binding_remembers_the_table_it_was_read_from
-        ; Alcotest.test_case "invalid model sets are refused" `Quick
-            test_invalid_model_sets_are_refused
-        ; Alcotest.test_case "parameterized effort on models and bindings" `Quick
-            test_parameterized_effort_on_models_and_bindings
         ; Alcotest.test_case "typed boot overrides decoded without string roundtrip" `Quick
             test_typed_boot_overrides_decoded_without_string_roundtrip
         ; Alcotest.test_case "a base URL that is not an origin stops the load" `Quick

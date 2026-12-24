@@ -62,8 +62,6 @@ const defaultCatalogPayload = {
       review_model: {
         model_identity: 'gemini-4-neon',
         display_label: 'gemini-4-neon high',
-        effective_effort: 'high',
-        is_antigravity: true,
         status: 'eligible',
       },
     },
@@ -75,8 +73,6 @@ const defaultCatalogPayload = {
       review_model: {
         model_identity: 'gemini-4-neon',
         display_label: 'gemini-4-neon low',
-        effective_effort: 'low',
-        is_antigravity: true,
         status: 'eligible',
       },
     },
@@ -567,7 +563,6 @@ it('fails closed when RuntimeResolvedQuery fails or lacks review_model_catalog',
   resetRelayEnvironmentForTest()
   const withoutCatalog: RuntimeResolvedPayload = {
     generated_at_iso: '2026-12-24T00:00:00Z',
-    config_path: 'config/runtime.toml',
     default_route: null,
     spare_lane: null,
     default_runtime: null,

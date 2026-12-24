@@ -180,7 +180,6 @@ let keeper path (k : G.keeper) : (keeper, string) result =
       name = k.name;
       order = k.order;
       follows_default = k.follows_default;
-      outside_orders = k.outside_orders;
       next = Option.map keeper_position k.next;
       next_after = List.map keeper_position k.next_after;
       resumes_at = k.resumes_at;

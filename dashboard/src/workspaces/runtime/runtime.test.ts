@@ -210,12 +210,10 @@ function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeRe
     provider: `Provider of ${id}`,
     provider_id: providerId,
     model: 'fixture-model',
-    model_table_id: 'fixture-model',
     effective_max_context: 200_000,
     max_context_source: 'capability',
     max_output_tokens: 16_384,
     is_local: false,
-    is_default: false,
     quota_rest: null,
     account_fact_noted_at: null,
     standing: UNVERIFIED,
@@ -647,7 +645,6 @@ describe('workspaces/runtime', () => {
       seenUrls.push(url)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml',
           default_route: 'default',
           default_runtime: null,
           // The runtimes the three rendered accounts list.
@@ -788,7 +785,6 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml',
           default_route: 'pool-a',
           default_runtime: null,
           runtimes: [
@@ -797,12 +793,10 @@ describe('workspaces/runtime', () => {
               provider: 'Claude Sub',
               provider_id: 'claude_sub',
               model: 'sonnet',
-              model_table_id: 'sonnet',
               effective_max_context: 200_000,
               max_context_source: 'capability',
               max_output_tokens: null,
               is_local: false,
-              is_default: false,
               quota_rest: { cause: 'usage_read', reset_stated: true, until: nowSec + 10_800 },
               standing: standingOf('deferred', 'window', nowSec + 10_800),
               last_success: null,
@@ -812,12 +806,10 @@ describe('workspaces/runtime', () => {
               provider: 'Codex Account B',
               provider_id: 'codex_b',
               model: 'gpt',
-              model_table_id: 'gpt',
               effective_max_context: 200_000,
               max_context_source: 'capability',
               max_output_tokens: null,
               is_local: false,
-              is_default: false,
               quota_rest: null,
               standing: UNVERIFIED,
               last_success: null,
@@ -984,7 +976,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
-        return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
+        return jsonResponse(runtimeResolvedGqlBody({ default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       const operation = graphqlOperation(url, init)
@@ -4244,7 +4236,6 @@ describe('workspaces/runtime', () => {
       requests.push({ url, operation })
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml',
           default_route: 'primary',
           default_runtime: null,
           runtimes: [{
@@ -4357,7 +4348,6 @@ describe('workspaces/runtime', () => {
       }
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: null,
           default_route: null,
           default_runtime: null,
           runtimes: [],
@@ -4430,7 +4420,6 @@ describe('workspaces/runtime', () => {
       }
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml',
           default_route: null,
           default_runtime: null,
           runtimes: [],
@@ -4498,7 +4487,6 @@ describe('workspaces/runtime', () => {
       }
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml',
           default_route: null,
           default_runtime: null,
           runtimes: [],
@@ -4548,7 +4536,6 @@ describe('workspaces/runtime', () => {
       requests.push({ url, operation })
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml',
           default_route: 'primary',
           default_runtime: null,
           runtimes: [],
@@ -4883,7 +4870,6 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml',
           default_route: 'default',
           default_runtime: null,
           runtimes: [
@@ -5005,7 +4991,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({ principal: { kind: 'human', id: 'acct-admin-1' }, role: whoamiRole })
     }
     if (isRuntimeResolvedGqlUrl(url)) {
-      return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
+      return jsonResponse(runtimeResolvedGqlBody({ default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
     }
     if (isRuntimeAccountsGqlUrl(url)) {
       return jsonResponse(runtimeAccountsForbiddenGqlBody(ACCOUNTS_REFUSAL))
@@ -5061,7 +5047,7 @@ describe('workspaces/runtime', () => {
   const hiveStatusFetch = (hiveReads: string[]) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (isRuntimeResolvedGqlUrl(url)) {
-      return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
+      return jsonResponse(runtimeResolvedGqlBody({ default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
     }
     const operation = graphqlOperation(url, init)
     if (operation === 'GraphqlHiveStatusReadQuery') {
@@ -5119,7 +5105,7 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
+          default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
@@ -5191,7 +5177,7 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
+          default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
@@ -5250,7 +5236,7 @@ describe('workspaces/runtime', () => {
       if (isRuntimeResolvedGqlUrl(url)) {
         if (resolvedDown) return jsonResponse({ error: 'runtime document busy' }, 503)
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
+          default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
@@ -5309,7 +5295,7 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
+          default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
@@ -5426,7 +5412,6 @@ describe('workspaces/runtime', () => {
         if (isRuntimeResolvedGqlUrl(url)) {
           resolvedReads += 1
           return jsonResponse(runtimeResolvedGqlBody({
-            config_path: 'runtime.toml',
             default_route: 'default',
             default_runtime: null,
             runtimes: [{
@@ -5434,12 +5419,10 @@ describe('workspaces/runtime', () => {
               provider: 'acme_coding',
               provider_id: 'acme_coding',
               model: 'acme-coder-2',
-              model_table_id: 'acme-coder-2',
               effective_max_context: 200_000,
               max_context_source: 'capability',
               max_output_tokens: 16_384,
               is_local: false,
-              is_default: false,
               quota_rest: resting() ? { cause: 'provider_quota_refused', reset_stated: true, until: restEndUnix } : null,
               standing: resting() ? standingOf('deferred', 'window', restEndUnix) : UNVERIFIED,
               last_success: null,
@@ -5510,7 +5493,6 @@ describe('workspaces/runtime', () => {
           resolvedReads += 1
           if (down) return jsonResponse({ error: 'runtime document busy' }, 503)
           return jsonResponse(runtimeResolvedGqlBody({
-            config_path: 'runtime.toml',
             default_route: 'default',
             default_runtime: null,
             runtimes: [runtimeRow('acme.coder', 'acme', {
@@ -6385,7 +6367,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
-        return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
+        return jsonResponse(runtimeResolvedGqlBody({ default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))

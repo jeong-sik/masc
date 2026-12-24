@@ -32,12 +32,10 @@ const runtimeRow = (id: string, providerId: string): RuntimeResolution => ({
   provider: providerId,
   provider_id: providerId,
   model: 'm',
-  model_table_id: 'm',
   effective_max_context: 200_000,
   max_context_source: 'capability',
   max_output_tokens: null,
   is_local: false,
-  is_default: false,
   quota_rest: null,
   account_fact_noted_at: null,
   standing: UNVERIFIED,
@@ -104,7 +102,6 @@ describe('the OpenCode Go table on the limits tab', () => {
           resolved=${{
             kind: 'ready',
             data: {
-              config_path: null,
               default_route: null,
               default_runtime: null,
               runtimes,

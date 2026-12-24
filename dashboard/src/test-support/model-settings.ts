@@ -47,6 +47,7 @@ export function makeAccount(name: string, place: number | null, over: Partial<Mo
     accountFactNotedAt: null,
     usage: [],
     maxConcurrent: null,
+    takesJobs: true,
     listsModels: false,
     ...over,
   }
@@ -67,7 +68,6 @@ export function makeKeeper(name: string, order: string | null, over: Partial<Mod
     followsDefault: false,
     next: null,
     nextAfter: [],
-    outsideOrders: false,
     resumesAt: null,
     skipped: [],
     lastAnswered: null,

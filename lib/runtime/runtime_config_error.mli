@@ -3,26 +3,24 @@
     render them without inspecting message text or depending on loader effects. *)
 
 type drop_reason =
-  | Binding_disabled
   | Provider_disabled of string
   | Provider_not_declared of string
-  | Model_not_declared of string
   | Catalog_provider_refused of
       { provider_id : string
       ; catalog_provider : string
       ; refusal : Runtime_adapter.catalog_provider_refusal
       }
       (** The binding's provider declares a [catalog-provider] the catalog
-          cannot answer for. Fatal at {!Runtime.load_list} like the
-          [*_not_declared] pair. A provider no enabled binding names is not
-          checked, as an unused [providers.x] row is not. *)
+          cannot answer for. Fatal at {!Runtime.load_list} like
+          [Provider_not_declared]. A provider no binding names is not
+          checked. *)
   | Execution_unbuildable of string
   | Passed_over
   | Account_unread of Runtime_account_fault.unread
       (** Why a binding did not become a runtime. Closed so consumers decide per
-          case instead of matching the rendered text: the [*_not_declared] pair
+          case instead of matching the rendered text: [Provider_not_declared]
           is a dangling reference (an operator typo, fatal at
-          {!Runtime.load_list}), while a disabled binding or provider is a choice the
+          {!Runtime.load_list}), while a disabled provider is a choice the
           operator wrote down and [Execution_unbuildable] is an adapter
           capability limit — both non-fatal. [Passed_over] is a step that a save
           refuses and a server that comes up goes past. [Account_unread] is a
@@ -54,7 +52,7 @@ type exact_slot_body_deadline_gap =
   ; slot_id : string
   ; provider_id : string
   }
-(** One [\[runtime.exact_output_lanes.<lane>\]] [slots] entry that names an
+(** One slot of a [\[runtime.exact_output_lanes.<lane>\]] table that is an
     HTTP runtime whose provider declares no [exact-body-timeout-s] (rule 3,
     #38779). *)
 
@@ -73,7 +71,6 @@ val exact_slot_body_deadline_gap_to_string : exact_slot_body_deadline_gap -> str
 type thinking_request_refusal =
   { runtime_id : string
   ; execution_model : string
-  ; declared_model : string
   ; reason : string
   }
 (** One [Agent_core] runtime whose model row decides its own thinking request
@@ -86,10 +83,10 @@ type exact_lane_cli_slot_seats_undeclared =
   ; slot_id : string
   ; provider_id : string
   }
-(** One runtime an exact lane walks, from its [slots] or its [steps], that is
-    an official client whose account declares no [max-concurrent]. Each call
-    starts a client process on this machine and no provider stops an
-    overflow, so an Exact lane walks a CLI slot only by its declared seats.
+(** One runtime an exact lane walks that is an official client whose account
+    declares no [max-concurrent]. Each call starts a client process on this
+    machine and no provider stops an overflow, so an Exact lane walks a CLI slot
+    only by its declared seats.
     An id that resolves to nothing is {!Reference_unresolved}, not this. *)
 
 val error_of_undeclared_seats :
@@ -98,18 +95,6 @@ val error_of_undeclared_seats :
 
 val error_of_absent_deadline : exact_slot_body_deadline_gap -> Runtime_toml.parse_error
 (** The gap at the key to add: the account's own [exact-body-timeout-s]. *)
-
-(** Why [\[runtime\].spare] names nothing an operator Keeper turn can walk.
-    The spare is looked up among the declared [\[runtime.lanes\]] first, so
-    each case below is an id no conversation lane has. *)
-type spare_lane_refusal =
-  | Spare_not_declared
-  | Spare_names_exact_lane
-      (** An exact-output lane's id. Those lanes serve one-shot exact walks,
-          never a Keeper turn. *)
-  | Spare_names_runtime
-      (** A runtime's id. Unlike [\[runtime\].default], the spare names a lane,
-          so its candidates and their order are written in one place. *)
 
 (** What the work of an internal job or a media seat needs, and the model of
     its step does not give. An order needs none of it. *)
@@ -169,14 +154,14 @@ val error_of_account_fault : string * Runtime_account_fault.t -> Runtime_toml.pa
 (** The fault of the account of that provider id, at the key to repair. *)
 
 type load_failure =
-  | Toml_unparsable of Runtime_toml.parse_error list
+  | File_unread of Runtime_toml.unread
   | Undeclared_bindings of (string * drop_reason) list
   | Orders_refused of order_refusal list
   | Default_runtime_absent
-  | Default_runtime_unresolved of resolution_failure
-  | Spare_lane_refused of
-      { lane_id : string
-      ; refusal : spare_lane_refusal
+  | Order_not_declared of
+      { named : (string * string) list
+          (** Every place in the file that names one it does not have, with the name. *)
+      ; orders : string list  (** Those of the file. *)
       }
   | Reference_unresolved of
       { site : string
@@ -190,8 +175,7 @@ type load_failure =
   | Max_context_absent of
       { runtime_id : string
       ; execution_model : string
-      ; declared_model : string
-      }
+          }
   | Client_compact_window_below_floor of
       { runtime_id : string
       ; declared_window : int
@@ -206,11 +190,6 @@ type load_failure =
           [max-concurrent] or [admission-priority-run-limit]. Admission keeps
           one allowance per account, so the configuration is refused, naming
           each runtime and its values. *)
-  | Official_client_seats_disagree of Runtime_official_client_seats.disagreement list
-      (** Official client runtimes of one provider account that declare
-          different [max-concurrent]. The account's client processes run
-          under one number, so the configuration is refused, naming each
-          runtime and its number. *)
   | Thinking_requests_inadmissible of thinking_request_refusal list
       (** Runtimes whose every turn would be refused before it is sent: a turn
           applies the row's thinking request and meets the same admission. *)
@@ -232,9 +211,12 @@ type load_failure =
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
       (** Why {!Runtime.load_list} refused a configuration. Closed, so a consumer
           decides per case instead of matching rendered text — the contract
-          {!drop_reason} keeps one level down. [Toml_unparsable] is the one case
-          whose text comes from the parser and can quote operator input; the
-          rest name ids and config keys this repository authored. *)
+          {!drop_reason} keeps one level down. [File_unread (Not_toml _)] is the
+          one case whose text comes from the parser, which can quote any line of
+          the file. The rest repeat the names it gives to accounts, services,
+          models, orders and Keepers, and some the value that is wrong. An
+          address can hold a key, so the refusals of [usage-read],
+          [healthcheck] and [request-path] repeat a host at most. *)
 
 
 val to_diagnostic_text : config_path:string -> load_failure -> string
@@ -243,14 +225,17 @@ val to_diagnostic_text : config_path:string -> load_failure -> string
     surface where parser text is unwelcome should match on the case instead. *)
 
 val to_operator_text : config_path:string -> load_failure -> string
-(** The same account with the parser's own text withheld: {!Toml_unparsable}
-    renders as a count and where that text goes, every other case identically to
-    {!to_diagnostic_text}. *)
+(** The same account with the parser's own text withheld: a file that is not
+    TOML renders as that and where the parser's text goes, every other case
+    identically to {!to_diagnostic_text}. *)
 
 
 val dangling_reference_reason : drop_reason -> string option
 (** [None] for disabled bindings/providers and adapter capability limits;
     [Some detail] for a provider or model reference that was never declared. *)
+
+val no_order : orders:string list -> string -> string
+(** Why a name that no order of the file has is refused, with those there are. *)
 
 val resolution_of :
   dropped_bindings:(string * drop_reason) list -> runtime_count:int ->

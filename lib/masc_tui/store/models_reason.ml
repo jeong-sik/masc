@@ -3,12 +3,8 @@ open Masc_tui_protocol
 open Wire_models
 open Models_sentence
 
-let on_no_order (keeper : keeper) =
-  if keeper.outside_orders then
-    urgent ~ko:"순서를 쓰지 않아 누가 답하는지 여기서는 알 수 없습니다."
-      ~en:"It is on no order, so who answers it cannot be told here."
-  else
-    urgent ~ko:"아직 모델을 정하지 않았습니다." ~en:"No model has been chosen for it yet."
+let on_no_order =
+  urgent ~ko:"아직 모델을 정하지 않았습니다." ~en:"No model has been chosen for it yet."
 
 (* Why nobody answers, and what changes that: time, where a provider said when,
    or else a person. *)
@@ -54,17 +50,7 @@ let fallback settings ~own (keeper : keeper) (next : keeper_position) =
   let { same_model; later } : Models_walk.behind =
     Models_walk.behind next keeper.next_after
   in
-  let goes_to_a_ready_one =
-    Option.fold ~none:false ~some:(Models_walk.is_ready settings) later
-  in
   match same_model, Option.bind later named with
-  (* The server does not say when the turn leaves the orders, only that no call
-     that is ready comes after that. *)
-  | _, _ when keeper.outside_orders && not goes_to_a_ready_one ->
-      [
-        calm ~ko:"안 되면 순서 밖의 모델도 부릅니다."
-          ~en:"If that fails, a model outside the orders is called too.";
-      ]
   | false, None -> []
   | true, None ->
       [
@@ -152,15 +138,6 @@ let may_not_answer settings keeper =
         urgent ~ko:"지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다."
           ~en:
             "Only accounts that did not answer last time are left, so there may be no answer.";
-      ]
-  | Outside ->
-      [
-        urgent
-          ~ko:
-            "순서에는 지난번에 답하지 못한 계정만 남았습니다. 순서 밖의 모델도 부르는데, 답할지는 이 화면이 모릅니다."
-          ~en:
-            "Only accounts that did not answer last time are left in the orders. A model \
-             outside them is called too, and this screen does not know whether it answers.";
       ]
 
 let passed_over ~clock settings ~own (keeper : keeper) =
@@ -264,23 +241,15 @@ let halted : Models_rows.halt -> Models_sentence.t = function
       urgent ~ko:"서버가 이 설정을 받지 않아서 답하지 않습니다."
         ~en:"It does not answer: the server refuses these settings."
 
-let from_outside =
-  urgent
-    ~ko:"다음 턴은 순서 밖의 모델을 먼저 부릅니다. 그 모델이 답할지는 이 화면이 모릅니다."
-    ~en:
-      "The next turn calls a model outside the orders first. This screen does not know \
-       whether that one answers."
-
 let keeper ~clock settings (keeper : keeper) =
   let now =
     match Models_rows.halt settings, keeper.order with
     | Some halt, _ -> [ halted halt ]
-    | None, None -> [ on_no_order keeper ]
+    | None, None -> [ on_no_order ]
     | None, Some own ->
         let passed = passed_over ~clock settings ~own keeper in
         let next =
           match keeper.next with
-          | None when keeper.outside_orders -> [ from_outside ]
           | None -> [ stuck ~clock keeper ~passed ]
           | Some next ->
               List.concat

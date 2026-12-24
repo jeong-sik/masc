@@ -577,10 +577,11 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    that are on this computer already, which `Enter` connects, and then every
    service. A client's login opens in the window, or the window names the
    command that signs in. A key is pasted there. When nothing comes of it, the
-   window says why and still holds what you wrote. While no Keeper is answered
-   yet, the first account makes the first order too, and every Keeper goes by it.
-   Later, when no order would call the new account, the window asks where to put
-   it. The new account is asked for one short answer right away. The window says
+   window says why and still holds what you wrote. When no order would call
+   the new account, the window asks where to put it. In a settings file without an
+   order the account makes the first one, and every Keeper goes by it. A server by its
+   address cannot do that, as its model is not known yet: press `n` to make an order
+   first. The new account is asked for one short answer right away. The window says
    what came of it and what calls the account now, and `u` takes the connection
    back. When steps call nothing but an account you take out, the window lists
    them, and `y` takes them out with it. A login that was made here stays on this

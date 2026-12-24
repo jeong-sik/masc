@@ -474,66 +474,6 @@ let test_deployment_agent_core_model_catalog_modality_priorities_resolve () =
               (caps.modality_priority = expected)))
     rows
 
-(* [reasoning-effort] is the only declared reasoning control official-client
-   runtimes have: Keeper_official_client_host.resolve_reasoning_effort rejects
-   enable_thinking outright. Asserting the parsed variant rather than "parsing
-   succeeded" is what separates a declaration that reached the model spec from
-   one that was accepted and dropped. *)
-let test_model_reasoning_effort_parses_into_the_typed_variant () =
-  let config =
-    "[models.probe]\napi-name = \"gpt-6.1-sol\"\nreasoning-effort = \"ultra\"\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Error _ -> fail "a model declaring a known reasoning-effort must parse"
-  | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       check
-         bool
-         "reasoning-effort ultra reaches the model spec as Ultra"
-         true
-         (model.Runtime_schema.reasoning_effort
-          = Some Llm_provider.Reasoning_effort.Ultra)
-     | _ -> fail "exactly one model must parse")
-
-let test_model_reasoning_effort_rejects_unknown_value_at_load () =
-  let config =
-    "[models.probe]\napi-name = \"probe\"\nreasoning-effort = \"turbo\"\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Ok _ -> fail "an unknown reasoning-effort must be rejected at load"
-  | Error errors ->
-    check
-      bool
-      "the rejection names the offending value"
-      true
-      (List.exists
-         (fun (e : Runtime_toml.parse_error) ->
-            let contains needle =
-              let n = String.length needle in
-              let rec scan i =
-                i + n <= String.length e.message
-                && (String.sub e.message i n = needle || scan (i + 1))
-              in
-              scan 0
-            in
-            contains "turbo")
-         errors)
-
-let test_model_without_reasoning_effort_leaves_it_unset () =
-  let config = "[models.probe]\napi-name = \"probe\"\n" in
-  match Runtime_toml.parse_string config with
-  | Error _ -> fail "a model without reasoning-effort must still parse"
-  | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       check
-         bool
-         "an undeclared reasoning-effort stays None rather than defaulting"
-         true
-         (model.Runtime_schema.reasoning_effort = None)
-     | _ -> fail "exactly one model must parse")
-
 (* What the one service of a text says of its one model. *)
 let described_model_spec (config : Runtime_schema.config) =
   match config.orders.services with
@@ -599,69 +539,6 @@ let test_model_accepted_reasoning_efforts_reject_unknown_value_at_load () =
             contains "turbo")
          errors)
 
-(* [reasoning-uncontrolled] is the other half of the same declaration: on a
-   wire that turns reasoning on when the request carries no control, a row
-   either names an effort or says out loud that it rides the provider's own
-   default. Saying nothing is what Provider_config refuses, so the parsed
-   value has to reach the model spec rather than being accepted and dropped. *)
-let test_model_reasoning_uncontrolled_parses_into_the_spec () =
-  let config =
-    "[models.probe]\napi-name = \"probe\"\nreasoning-uncontrolled = true\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Error _ -> fail "a model declaring reasoning-uncontrolled must parse"
-  | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       check
-         bool
-         "reasoning-uncontrolled true reaches the model spec"
-         true
-         (Runtime_schema.equal_thinking_control Uncontrolled model.thinking_control)
-     | _ -> fail "exactly one model must parse")
-
-let test_model_declaring_both_reasoning_controls_is_rejected () =
-  let config =
-    "[models.probe]\napi-name = \"probe\"\nreasoning-effort = \"low\"\n\
-     reasoning-uncontrolled = true\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Ok _ -> fail "a row declaring both reasoning controls must be refused"
-  | Error errors ->
-    check
-      bool
-      "the refusal names the reasoning-uncontrolled key"
-      true
-      (List.exists
-         (fun (e : Runtime_toml.parse_error) ->
-            e.path = "models.probe.reasoning-uncontrolled")
-         errors)
-
-let test_model_without_reasoning_uncontrolled_stays_silent () =
-  let config = "[models.probe]\napi-name = \"probe\"\n" in
-  match Runtime_toml.parse_string config with
-  | Error _ -> fail "a model without reasoning-uncontrolled must still parse"
-  | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       check
-         bool
-         "an undeclared reasoning-uncontrolled is false, not a declaration"
-         true
-         (Runtime_schema.equal_thinking_control As_supported model.thinking_control)
-     | _ -> fail "exactly one model must parse")
-
-let test_model_with_turn_timeout_fails_to_load () =
-  let config = "[models.probe]\napi-name = \"probe\"\nturn-timeout-s = 900.0\n" in
-  match Runtime_toml.parse_string config with
-  | Error errors ->
-    check bool "the unknown model key is named" true
-      (List.exists
-         (fun (error : Runtime_toml.parse_error) ->
-            String.equal error.path "models.probe.turn-timeout-s")
-         errors)
-  | Ok _ -> fail "a model row with turn-timeout-s must fail to load"
-
 (* An account of each kind, and the models the steps of a job name. *)
 let job_accounts =
   {|[providers.own]
@@ -707,75 +584,9 @@ let test_exact_lane_activity_preserves_configuration () =
   List.iter (fun (lane,body) -> match parse lane body with
     | Error _ -> () | Ok _ -> fail "invalid activity accepted")
     ["librarian_exact", "enabled=\"false\"\n" ^ steps_line [ small_step ];
-     "librarian_exact", "enabled=true\n";
      "board_attention_exact", "enabled=false\n" ^ steps_line [ small_step ];
      "hitl_auto_judge", "enabled=false\n" ^ steps_line [ small_step ]]
 ;;
-
-let test_exact_output_lane_config_is_ordered_and_rejects_duplicates () =
-  let valid =
-    "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"slot-b\", \"slot-a\"]\n"
-  in
-  (match Runtime_toml.parse_string valid with
-   | Error _ -> fail "valid exact-output lane must parse"
-   | Ok config ->
-     (match config.Runtime_schema.exact_output_lane_decls with
-      | [ lane ] ->
-        check (list string) "declaration order is preserved"
-          [ "slot-b"; "slot-a" ] lane.slot_ids
-      | _ -> fail "exactly one exact-output lane must parse"));
-  List.iter
-    (fun activity ->
-       match
-         Runtime_toml.parse_string
-           (Printf.sprintf
-              "[runtime.exact_output_lanes.librarian_exact]\n%sslots = [\"slot-a\", \"slot-a\"]\n"
-              activity)
-       with
-       | Error _ -> ()
-       | Ok _ -> fail "duplicate exact-output slots must fail config parsing")
-    [ ""; "enabled = false\n" ]
-
-(* An exact lane writes every slot in one [slots] list, in walk order, and
-   the parser keeps that order whatever the ids name: their kind comes from
-   the runtime table at load, not from the key. A [cli_slots] key is refused
-   at its own path. *)
-let test_exact_output_lane_slots_mix_kinds_in_order () =
-  let config =
-    "[runtime.exact_output_lanes.hitl_auto_judge]\n\
-     slots = [\"antigravity_acp.acp-agy-gemini-3-8-flash-high\", \"slot-a\", \
-     \"claude_subscription.claude-opus-5-5\"]\n"
-  in
-  (match Runtime_toml.parse_string config with
-   | Error _ -> fail "a mixed slot list must parse"
-   | Ok config ->
-     (match config.Runtime_schema.exact_output_lane_decls with
-      | [ lane ] ->
-        check (list string) "declaration order is preserved"
-          [ "antigravity_acp.acp-agy-gemini-3-8-flash-high"
-          ; "slot-a"
-          ; "claude_subscription.claude-opus-5-5"
-          ]
-          lane.slot_ids
-      | _ -> fail "exactly one exact-output lane must parse"));
-  (match Runtime_toml.parse_string "[runtime.exact_output_lanes.hitl_auto_judge]\nslots = []\n" with
-   | Error _ -> ()
-   | Ok _ -> fail "a lane with no slot must be rejected");
-  (match Runtime_toml.parse_string "[runtime.exact_output_lanes.hitl_auto_judge]\n" with
-   | Error _ -> ()
-   | Ok _ -> fail "a lane table that declares no slots must be rejected");
-  match
-    Runtime_toml.parse_string
-      "[runtime.exact_output_lanes.hitl_auto_judge]\n\
-       slots = [\"slot-a\"]\ncli_slots = [\"codex.codex\"]\n"
-  with
-  | Ok _ -> fail "a cli_slots key must fail config parsing"
-  | Error errors ->
-    check bool "the cli_slots key is named at its path" true
-      (List.exists
-         (fun (error : Runtime_toml.parse_error) ->
-            String.equal error.path "runtime.exact_output_lanes.hitl_auto_judge.cli_slots")
-         errors)
 
 let test_exact_output_lane_rejects_unknown_key () =
   let config =
@@ -924,9 +735,6 @@ let test_addon_exact_output_lane_tables_are_refused_where_wrong () =
     ; ( "an output name that is not one"
       , "[runtime.addon_exact_lanes.quiz.Author]\n" ^ steps_line [ small_step ]
       , "runtime.addon_exact_lanes.quiz.Author" )
-    ; ( "an enabled lane with nothing to call"
-      , "[runtime.addon_exact_lanes.quiz.author]\n"
-      , "runtime.addon_exact_lanes.quiz.author" )
     ; ( "a list of steps with none in it"
       , "[runtime.addon_exact_lanes.quiz.author]\n" ^ steps_line []
       , "runtime.addon_exact_lanes.quiz.author.steps" )
@@ -939,96 +747,6 @@ let test_addon_exact_output_lane_tables_are_refused_where_wrong () =
     ; ( "a scalar in place of the tables"
       , "[runtime]\naddon_exact_lanes = 1\n"
       , "runtime.addon_exact_lanes" ) ]
-
-(* The routing rebirth dropped the lane strategy ADT — a lane is
-   ordered by construction — but a [strategy = "ordered"] line survived in the
-   seed config and fixtures because the lane parser silently skipped keys it
-   did not read. The concrete unknown key here is that purged line, so a
-   reintroduction fails this test by name. *)
-let test_lane_rejects_unknown_key () =
-  let config =
-    "[runtime.lanes.default]\n\
-     strategy = \"ordered\"\n\
-     candidates = [\"local.sample\"]\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Error errors ->
-    check bool "unknown lane key is named" true
-      (List.exists
-         (fun (error : Runtime_toml.parse_error) ->
-            String.equal error.path "runtime.lanes.default.strategy")
-         errors)
-  | Ok _ -> fail "unknown lane key must fail config parsing"
-
-let test_lane_order_parsing_and_rejection () =
-  let lane_order_testable =
-    Alcotest.testable Runtime_lane.pp_order Runtime_lane.equal_order
-  in
-  let valid_config =
-    "[runtime.lanes.implicit_fixed]\n\
-     candidates = [\"local.a\", \"local.b\"]\n\
-     \n\
-     [runtime.lanes.explicit_fixed]\n\
-     order = \"fixed\"\n\
-     candidates = [\"local.a\", \"local.b\"]\n\
-     \n\
-     [runtime.lanes.spread_pool]\n\
-     order = \"spread_by_keeper\"\n\
-     candidates = [\"local.a\", \"local.b\"]\n"
-  in
-  (match Runtime_toml.parse_string valid_config with
-   | Error errors ->
-     failf "valid lane order config must parse: %s"
-       (String.concat "; "
-          (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
-   | Ok cfg ->
-     let find_order id =
-       match List.find_opt (fun (d : Runtime_schema.lane_decl) -> String.equal d.id id) cfg.lane_decls with
-       | Some { steps = [ step ]; _ } -> step.order
-       | Some _ -> failf "lane %S is not one step" id
-       | None -> failf "expected lane %S" id
-     in
-     check lane_order_testable "omitted order defaults to Fixed"
-       Runtime_lane.Fixed (find_order "implicit_fixed");
-     check lane_order_testable "explicit fixed order parses"
-       Runtime_lane.Fixed (find_order "explicit_fixed");
-     check lane_order_testable "spread_by_keeper order parses"
-       Runtime_lane.Spread_by_keeper (find_order "spread_pool"));
-  List.iter
-    (fun (label, order_line) ->
-       let invalid_config =
-         Printf.sprintf
-           "[runtime.lanes.pool]\n%s\ncandidates = [\"local.a\"]\n"
-           order_line
-       in
-       match Runtime_toml.parse_string invalid_config with
-       | Error errors ->
-         check bool (label ^ " names runtime.lanes.pool.order") true
-           (List.exists
-              (fun (error : Runtime_toml.parse_error) ->
-                 String.equal error.path "runtime.lanes.pool.order")
-              errors)
-       | Ok _ -> failf "%s must fail config parsing" label)
-    [ "unknown lane order string", "order = \"round_robin\""
-    ; "non-string lane order value", "order = true"
-    ]
-
-(* A misspelt [tools_support = true] is not [tools-support]; loading it as a
-   model without tool support would give the keeper no tools. *)
-let test_model_rejects_unknown_key () =
-  let config =
-    "[models.sample]\n\
-     api-name = \"sample-model\"\n\
-     tools_support = true\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Error errors ->
-    check bool "unknown model key is named" true
-      (List.exists
-         (fun (error : Runtime_toml.parse_error) ->
-            String.equal error.path "models.sample.tools_support")
-         errors)
-  | Ok _ -> fail "unknown model key must fail config parsing"
 
 (* The capability probe on 2026-08-13 sent 36 requests to the kimi_coding
    models and all 36 came back carrying thinking while nothing declared it, so
@@ -1147,7 +865,7 @@ let test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once () =
   in
   let lane_decl ?(slot_ids = []) id =
     { Runtime_schema.owner = Option.get (Runtime_schema.exact_lane_owner_of_key id)
-    ; enabled = true; steps = Own []; slot_ids; max_output_tokens = None; thinking = None }
+    ; enabled = true; steps = Own []; slot_ids; max_output_tokens = None }
   in
   match lane_ids with
   | [] | [ _ ] -> fail "this case needs at least two mandatory lanes"
@@ -1274,9 +992,10 @@ let test_release_evidence_fixture_lanes_resolve_without_environment_credentials 
      | _ -> fail "release-evidence provider must own its synthetic inline credential");
     let snapshot = snapshot_of_config ~label:"release-evidence smoke" fixture_runtime_path in
     let default_runtime_id =
-      match config.default_runtime_id with
-      | Some runtime_id -> runtime_id
-      | None -> fail "release-evidence smoke runtime.toml must declare a default runtime"
+      match config.orders.declared with
+      | [ { id; steps = [ { calls = [ { runtime_id; _ } ]; _ } ]; _ } ]
+        when config.default_runtime_id = Some id -> runtime_id
+      | _ -> fail "release-evidence smoke must declare one order of one step, its default"
     in
     let binding =
       match
@@ -1461,76 +1180,6 @@ let test_runtime_toml_rejects_unknown_runtime_key () =
       (String_util.contains_substring rendered "runtime.defualt");
     check bool "error explains unknown runtime key" true
       (String_util.contains_substring rendered "unknown [runtime] key")
-
-let test_runtime_toml_allows_runtime_profile_tables () =
-  let content =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [runtime]\n\
-     default = \"main\"\n\
-     \n\
-     [runtime.orders.main]\n\
-     steps = [{ service = \"local\", model = \"sample\" }]\n\
-     \n\
-     [runtime.services.local.models.sample]\n\
-     max-context = 1024\n\
-     tools-support = false\n\
-     \n\
-     [runtime.primary_profile]\n\
-     members = [\"local.sample\"]\n\
-     tiers = [\"primary_profile\"]\n\
-     \n\
-     [runtime.secondary_profile]\n\
-     members = [\"local.sample\"]\n\
-     tiers = [\"secondary_profile\"]\n"
-  in
-  match Runtime_toml.parse_string content with
-  | Error errs ->
-    let rendered =
-      errs
-      |> List.map (fun (err : Runtime_toml.parse_error) ->
-        Printf.sprintf "%s: %s" err.path err.message)
-      |> String.concat "\n"
-    in
-    failf "runtime TOML should allow [runtime.<profile>] tables:\n%s" rendered
-  | Ok cfg ->
-    check (option string) "default route" (Some "main")
-      cfg.Runtime_schema.default_runtime_id;
-    check int "profile tables are not provider bindings" 1
-      (List.length cfg.Runtime_schema.bindings)
-
-let test_runtime_toml_rejects_removed_media_failover () =
-  let content =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [runtime]\n\
-     default = \"main\"\n\
-     media_failover = [\"local.sample\"]\n\
-     \n\
-     [runtime.orders.main]\n\
-     steps = [{ service = \"local\", model = \"sample\" }]\n\
-     \n\
-     [runtime.services.local.models.sample]\n\
-     max-context = 1024\n\
-     tools-support = false\n"
-  in
-  match Runtime_toml.parse_string content with
-  | Ok _ -> failf "removed [runtime].media_failover should fail parse"
-  | Error errs ->
-    let rendered =
-      errs
-      |> List.map (fun (err : Runtime_toml.parse_error) ->
-        Printf.sprintf "%s: %s" err.path err.message)
-      |> String.concat "\n"
-    in
-    check bool "error mentions runtime.media_failover" true
-      (String_util.contains_substring rendered "runtime.media_failover");
-    check bool "error explains hard cut and replacement" true
-      (String_util.contains_substring rendered "media_failover was removed")
 
 let test_runtime_toml_parses_optional_media_table () =
   let content =
@@ -2242,60 +1891,8 @@ let test_runtimes_on_one_account_that_disagree_are_refused () =
        close_out oc;
        match Runtime.init_default_degraded_report ~config_path:path with
        | Ok _ -> fail "a load with two allowances on one account should be refused"
-       | Error error -> names_both "the load" (Runtime.strict_init_error_to_string error))
+       | Error error -> names_both "the load" error)
 ;;
-
-let test_runtime_toml_separates_wizard_default_from_runtime_default_marker () =
-  let content =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.other]\n\
-     api-name = \"other\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     is-default = true\n\
-     \n\
-     [local.other]\n\
-     wizard-default = true\n\
-     \n\
-     [runtime]\n\
-     default = \"local.sample\"\n"
-  in
-  match Runtime_toml.parse_string content with
-  | Error errs ->
-    let rendered =
-      errs
-      |> List.map (fun (err : Runtime_toml.parse_error) ->
-        Printf.sprintf "%s: %s" err.path err.message)
-      |> String.concat "\n"
-    in
-    failf "runtime TOML should parse wizard-default separately:\n%s" rendered
-  | Ok cfg ->
-    let binding id =
-      cfg.Runtime_schema.bindings
-      |> List.find_opt (fun (binding : Runtime_schema.binding) ->
-        String.equal (Runtime_schema.binding_key binding) id)
-      |> function
-      | Some binding -> binding
-      | None -> failf "missing binding %s" id
-    in
-    let runtime_default = binding "local.sample" in
-    let wizard_default = binding "local.other" in
-    check bool "is-default remains runtime/default marker" true
-      runtime_default.Runtime_schema.is_default;
-    check bool "is-default does not imply wizard-default" false
-      runtime_default.Runtime_schema.wizard_default;
-    check bool "wizard-default does not imply is-default" false
-      wizard_default.Runtime_schema.is_default;
-    check bool "wizard-default parsed separately" true
-      wizard_default.Runtime_schema.wizard_default
 
 let render_parse_errors errs =
   errs
@@ -2357,60 +1954,6 @@ let test_runtime_toml_rejects_a_priority_run_limit_below_one () =
           (run_limit_config ~run_limit:"0" ~max_concurrent:"max-concurrent = 2")))
 ;;
 
-(* A binding without [max-concurrent] runs outside admission, so the run
-   limit stays on the binding that has a permit queue. *)
-let test_a_priority_run_limit_reaches_only_bindings_with_max_concurrent () =
-  with_config_save_model_catalog @@ fun () ->
-  let path = Filename.temp_file "priority_run_limit_" ".toml" in
-  let oc = open_out path in
-  output_string
-    oc
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     admission-priority-run-limit = 3\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.lane]\n\
-     api-name = \"lane\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     max-concurrent = 2\n\
-     \n\
-     [local.lane]\n\
-     \n\
-     [runtime]\n\
-     default = \"local.sample\"\n";
-  close_out oc;
-  Fun.protect
-    ~finally:(fun () ->
-      try Sys.remove path with
-      | Sys_error _ -> ())
-    (fun () ->
-       match load_list_text ~config_path:path with
-       | Error msg -> failf "a run limit with one admitted binding should load: %s" msg
-       | Ok (runtimes, _default, _assignments, _media_failover, _lanes) ->
-         let allowance id =
-           match
-             List.find_opt (fun (runtime : Runtime_instance.t) -> String.equal runtime.id id)
-               runtimes
-           with
-           | None -> failf "runtime %s should load" id
-           | Some runtime ->
-             let config = agent_core_provider_config runtime in
-             ( config.Llm_provider.Provider_config.max_concurrent_requests
-             , config.admission_priority_run_limit )
-         in
-         check (pair (option int) (option int)) "the admitted binding carries the limit"
-           (Some 2, Some 3) (allowance "local.sample");
-         check (pair (option int) (option int)) "the unadmitted binding carries none"
-           (None, None) (allowance "local.lane"))
-;;
-
 let test_runtime_toml_rejects_a_priority_run_limit_no_binding_can_use () =
   check (list string) "names the provider's key"
     [ "providers.local.admission-priority-run-limit" ]
@@ -2435,34 +1978,6 @@ let test_runtime_toml_rejects_a_priority_run_limit_on_an_official_client () =
         \n\
         [runtime.services.claude-code.models.seeded]\n\
         max-context = 1024\n")
-;;
-
-(* A binding declares a closed set of keys. A misspelled key must stop the
-   load at its own path, not load as a binding without that key. *)
-let binding_with_extra line =
-  "[providers.local]\n\
-   protocol = \"openai-compatible-http\"\n\
-   endpoint = \"http://127.0.0.1:1/v1\"\n\
-   \n\
-   [models.sample]\n\
-   api-name = \"sample\"\n\
-   max-context = 1024\n\
-   \n\
-   [local.sample]\n\
-   is-default = true\n"
-  ^ line
-  ^ "\n[runtime]\ndefault = \"local.sample\"\n"
-;;
-
-let test_runtime_toml_rejects_an_unknown_binding_key () =
-  match Runtime_toml.parse_string (binding_with_extra "max-concurent = 2\n") with
-  | Ok _ -> fail "a misspelled key must not load"
-  | Error errs ->
-    check bool "the error names the misspelled key" true
-      (List.exists
-         (fun (err : Runtime_toml.parse_error) ->
-            String.equal err.path "local.sample.max-concurent")
-         errs)
 ;;
 
 (* The accepted keys are the keys the parsers read, so a step, its account and
@@ -2501,7 +2016,6 @@ price-output = 1.5
   | Ok cfg ->
     (match cfg.Runtime_schema.bindings with
      | [ (b : Runtime_schema.binding) ] ->
-       check bool "enabled" true b.enabled;
        check (option int) "max-concurrent" (Some 2) b.max_concurrent;
        check bool "disable-parallel-tool-use" true b.disable_parallel_tool_use;
        check (option int) "max-tokens" (Some 128) b.max_tokens;
@@ -2513,72 +2027,6 @@ price-output = 1.5
        check (option int) "repeat-last-n" (Some 64) b.repeat_last_n;
        check (option bool) "return-progress" (Some true) b.return_progress
      | _ -> fail "exactly one binding must parse")
-;;
-
-(* The same of a binding table, which has the markers of a default too. *)
-let test_a_binding_table_accepts_every_key_it_reads () =
-  let extra =
-    "enabled = true\n\
-     wizard-default = false\n\
-     max-concurrent = 2\n\
-     disable-parallel-tool-use = true\n\
-     max-tokens = 128\n\
-     price-input = 0.5\n\
-     price-output = 1.5\n\
-     keep-alive = \"5m\"\n\
-     num-ctx = 4096\n\
-     repeat-penalty = 1.1\n\
-     repeat-last-n = 64\n\
-     return-progress = true\n"
-  in
-  (* The Ollama options (repeat-penalty, repeat-last-n) load only on an
-     ollama-http provider, so this binding is declared on one. *)
-  let toml =
-    "[providers.local]\n\
-     protocol = \"ollama-http\"\n\
-     endpoint = \"http://127.0.0.1:11434\"\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     is-default = true\n"
-    ^ extra
-    ^ "\n[runtime]\ndefault = \"local.sample\"\n"
-  in
-  match Runtime_toml.parse_string toml with
-  | Error errs ->
-    fail
-      (String.concat "; "
-         (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
-  | Ok cfg ->
-    (match cfg.Runtime_schema.bindings with
-     | [ (b : Runtime_schema.binding) ] ->
-       check bool "enabled" true b.enabled;
-       check bool "is-default" true b.is_default;
-       check bool "wizard-default" false b.wizard_default;
-       check (option int) "max-concurrent" (Some 2) b.max_concurrent;
-       check bool "disable-parallel-tool-use" true b.disable_parallel_tool_use;
-       check (option int) "max-tokens" (Some 128) b.max_tokens;
-       check (option (float 1e-9)) "price-input" (Some 0.5) b.price_input;
-       check (option (float 1e-9)) "price-output" (Some 1.5) b.price_output;
-       check (option string) "keep-alive" (Some "5m") b.keep_alive;
-       check (option int) "num-ctx" (Some 4096) b.num_ctx;
-       check (option (float 1e-9)) "repeat-penalty" (Some 1.1) b.repeat_penalty;
-       check (option int) "repeat-last-n" (Some 64) b.repeat_last_n;
-       check (option bool) "return-progress" (Some true) b.return_progress
-     | _ -> fail "exactly one binding must parse")
-;;
-
-let test_runtime_toml_rejects_a_table_inside_a_binding () =
-  match Runtime_toml.parse_string (binding_with_extra "max-concurrent = 2\n\n[local.sample.alias]\nname = \"x\"\n") with
-  | Ok _ -> fail "a table inside a binding must not load"
-  | Error errs ->
-    check bool "the error names the nested table" true
-      (List.exists
-         (fun (err : Runtime_toml.parse_error) -> String.equal err.path "local.sample.alias")
-         errs)
 ;;
 
 let test_runtime_toml_rejects_non_positive_max_concurrent () =
@@ -2639,6 +2087,28 @@ let with_temp_runtime_toml content f =
         | _ -> ())
        )
     (fun () -> f path)
+
+(* A job without steps follows the default order. Where the default names none,
+   that is what the file is refused for, and not the job. *)
+let test_a_job_that_follows_no_order_leaves_the_refusal_to_the_default () =
+  let refusal text =
+    with_temp_runtime_toml text @@ fun path ->
+    match Runtime.load_list ~config_path:path with
+    | Error refusal -> refusal
+    | Ok _ -> failf "loaded:\n%s" text
+  in
+  List.iter
+    (fun job ->
+       (match refusal (job_accounts ^ job) with
+        | Runtime_config_error.Default_runtime_absent -> ()
+        | _ -> failf "without a default, another refusal than for the default: %s" job);
+       match refusal ("[runtime]\ndefault = \"gone\"\n" ^ job_accounts ^ job) with
+       | Runtime_config_error.Order_not_declared _ -> ()
+       | _ -> failf "with a default that is no order, another refusal than for the default: %s" job)
+    [ "[runtime.exact_output_lanes.librarian_exact]\nenabled = true\n"
+    ; "[runtime.addon_exact_lanes.quiz.author]\n"
+    ]
+;;
 
 let test_http_admission_account_parses_and_stays_out_of_person_credentials () =
   with_config_save_model_catalog @@ fun () ->
@@ -2802,7 +2272,7 @@ let test_runtime_capability_gate_uses_provider_qualified_catalog () =
     (fun () ->
        with_model_catalog_content catalog @@ fun () ->
        with_temp_runtime_toml runtime_toml (fun path ->
-         match Runtime.init_default_strict ~config_path:path with
+         match Runtime.init_default ~config_path:path with
          | Error msg ->
            failf
              "provider-qualified catalog row should satisfy strict runtime \
@@ -3222,9 +2692,8 @@ let test_runtime_toml_enabled_defaults_true () =
        |> String.concat "; ")
   | Ok cfg ->
     (match cfg.Runtime_schema.providers, cfg.Runtime_schema.bindings with
-     | [ provider ], [ binding ] ->
-       check bool "provider enabled by default" true provider.enabled;
-       check bool "binding enabled by default" true binding.enabled
+     | [ provider ], [ (_ : Runtime_schema.binding) ] ->
+       check bool "provider enabled by default" true provider.enabled
      | providers, bindings ->
        failf
          "expected one provider and one binding, got %d and %d"
@@ -3266,125 +2735,6 @@ let test_runtime_provider_disable_excludes_its_bindings () =
     | Ok (runtimes, _, _, _, _) ->
       check (list string) "materialized runtime ids" [ "active.sample" ]
         (List.map (fun (runtime : Runtime_instance.t) -> runtime.id) runtimes))
-;;
-
-let test_runtime_binding_disable_excludes_only_that_binding () =
-  let runtime_toml =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.good]\n\
-     api-name = \"good\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.disabled]\n\
-     api-name = \"disabled\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.good]\n\
-     [local.disabled]\n\
-     enabled = false\n\
-     \n\
-     [runtime]\n\
-     default = \"local.good\"\n"
-  in
-  with_temp_runtime_toml runtime_toml (fun path ->
-    match load_list_text ~config_path:path with
-    | Error msg -> failf "disabled binding should not block active runtime: %s" msg
-    | Ok (runtimes, _, _, _, _) ->
-      check (list string) "materialized runtime ids" [ "local.good" ]
-        (List.map (fun (runtime : Runtime_instance.t) -> runtime.id) runtimes));
-  let referenced_runtime_toml =
-    runtime_toml
-    ^ "\n[runtime.assignments]\nkeeper_a = \"local.disabled\"\n"
-  in
-  with_temp_runtime_toml referenced_runtime_toml (fun path ->
-    match load_list_text ~config_path:path with
-    | Ok _ -> failf "assignment to explicitly disabled runtime should be rejected"
-    | Error msg ->
-      check bool "error mentions assignment table" true
-        (String_util.contains_substring msg "[runtime.assignments].keeper_a");
-      check bool "error mentions disabled runtime id" true
-        (String_util.contains_substring msg "local.disabled");
-      check bool "error identifies configured disable" true
-        (String_util.contains_substring msg "disabled by runtime.toml"))
-;;
-
-(* verifier_exact slots are read twice: the exact registry admits them against
-   the AGENT_CORE catalog, and completion-authority judgement admits each one
-   as a configured direct runtime (Runtime.verifier_exact_slot_admission) and
-   dispatches that id alone. A slot that satisfies the catalog and names no
-   configured runtime used to load, then fail at every judgement — 113 of them
-   on 2026-09-02. *)
-let exact_lane_runtime_toml ~lane ~slot =
-  Printf.sprintf
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     exact-body-timeout-s = 120.0\n\
-     \n\
-     [runtime]\n\
-     default = \"main\"\n\
-     \n\
-     [runtime.orders.main]\n\
-     steps = [{ service = \"local\", model = \"sample\" }]\n\
-     \n\
-     [runtime.services.local.models.sample]\n\
-     max-context = 1024\n\
-     tools-support = false\n\
-     \n\
-     [runtime.exact_output_lanes.%s]\n\
-     slots = [\"local.sample\", %S]\n"
-    lane
-    slot
-;;
-
-let test_off_exact_lanes_retain_unavailable_candidates () =
-  let resolver = match Exact_output.load_resolver_snapshot
-    ~catalog:(Exact_output.Embedded_with_targets []) () with
-    | Ok value -> value | Error _ -> fail "empty resolver snapshot did not load" in
-  let admission text =
-    let config = match Runtime_toml.parse_string text with
-      | Ok value -> value | Error _ -> fail "dormant lane TOML did not parse" in
-    Runtime_exact_output_registry.check_publication ~cli_runtime_ids:[] ~required_lane_ids:[]
-      ~lanes:config.exact_output_lane_decls resolver in
-  List.iter (fun lane ->
-    let active = exact_lane_runtime_toml ~lane ~slot:"local.absent" in
-    let off = Toml_line_editor.edit_table_bool active
-      ~path:("runtime.exact_output_lanes." ^ lane) ~key:"enabled" ~value:false |> Result.get_ok in
-    with_temp_runtime_toml off (fun path ->
-      match load_list_text ~config_path:path with
-      | Ok _ -> ()
-      | Error error -> failf "off %s rejected dormant candidates: %s" lane error);
-    check bool "unavailable well-formed dormant targets remain admissible" true (Result.is_ok (admission off));
-    let malformed = exact_lane_runtime_toml ~lane ~slot:"../target"
-      |> fun text -> Toml_line_editor.edit_table_bool text
-        ~path:("runtime.exact_output_lanes." ^ lane) ~key:"enabled" ~value:false |> Result.get_ok in
-    (match admission malformed with
-     | Error (Runtime_exact_output_registry.Invalid_lane_slot {cause=Exact_output.Invalid_target_ref;_}) -> ()
-     | _ -> failf "off %s did not reject malformed target reference through publication admission" lane);
-    with_temp_runtime_toml active (fun path ->
-      match load_list_text ~config_path:path with
-      | Error _ -> ()
-      | Ok _ -> failf "enabled %s admitted a slot that names no runtime" lane))
-    ["librarian_exact"; "verifier_exact"]
-;;
-
-let test_verifier_exact_slot_must_name_a_configured_route () =
-  with_temp_runtime_toml
-    (exact_lane_runtime_toml ~lane:"verifier_exact" ~slot:"local.absent")
-    (fun path ->
-       match load_list_text ~config_path:path with
-       | Ok _ ->
-         failf "a verifier_exact slot naming no configured runtime should be rejected"
-       | Error msg ->
-         check bool "error names the lane's slots" true
-           (String_util.contains_substring
-              msg
-              "[runtime.exact_output_lanes.verifier_exact].slots");
-         check bool "error names the unresolved id" true
-           (String_util.contains_substring msg "local.absent"))
 ;;
 
 (* (#38779) An exact slot on an HTTP
@@ -3583,97 +2933,6 @@ let test_a_save_adding_a_gap_names_only_the_added_one () =
     check string "nothing is written" gap_on_disk written
 ;;
 
-(* F5: catalog degradation and gaps together. terminal_reason keeps naming
-   the catalog, and the reasons the health rollup reads name both. *)
-let test_catalog_and_gap_degradation_name_both_reasons () =
-  let degradation : Runtime.startup_degradation =
-    { report =
-        { config_path = "runtime.toml"
-        ; missing_models =
-            [ { runtime_id = "local.missing"
-              ; provider_id = "local"
-              ; provider_label = "local"
-              ; model_id = "missing"
-              }
-            ]
-        }
-    ; configured_default_runtime_id = "local.sample"
-    ; disabled_runtime_ids = [ "local.missing" ]
-    ; unavailable_assignments = []
-    }
-  in
-  let exact_slots : Runtime_config_error.exact_slot_degradation =
-    { gaps = [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; slot_id = "local.sample"; provider_id = "local" } ]
-    ; emptied_lane_ids = [ "librarian_exact" ]
-    }
-  in
-  let json =
-    Runtime.startup_degradation_to_yojson
-      ~exact_slots
-      ~exact_registry_stale:None
-      ~passed_over:[]
-      ~accounts:[]
-      (Some degradation)
-  in
-  let open Yojson.Safe.Util in
-  check string "terminal_reason keeps the catalog" "missing_agent_core_catalog_models"
-    (json |> member "terminal_reason" |> to_string);
-  check (list string) "the reasons name both causes"
-    [ "missing_agent_core_catalog_models"; "exact_slot_body_deadline_absent" ]
-    (json |> member "operator_action_reasons" |> to_list |> List.map to_string);
-  check (list string) "the emptied lane is listed" [ "librarian_exact" ]
-    (json |> member "exact_lanes_emptied_by_body_deadline_gaps" |> to_list
-     |> List.map to_string);
-  let rollup =
-    Server_health_rollup.operator_summary
-      ~sections:[ "runtime_startup_degradation", json ]
-      ~keeper_config_schema_status:"ok"
-      ~keeper_config_schema_blocking:false
-      ~keeper_config_schema_terminal_reason:""
-      ~keeper_config_operator_action_required:false
-  in
-  check bool "the health rollup names the gaps" true
-    (List.mem
-       "runtime_startup_degradation:exact_slot_body_deadline_absent"
-       rollup.Server_health_rollup.operator_action_reasons)
-;;
-
-(* masc#28403. The runtime this declares — [local.typo] — cannot exist, because
-   no [models.typo] row does. Nothing references it, which is the whole point:
-   before this was a load error the only way a dangling binding surfaced was an
-   assignment / route / lane naming it, so an unreferenced one vanished in
-   silence. A live [local_llama_server.qwen3-6-35b-uncensored] binding did
-   exactly that for an unknown length of time, and was found only by parsing the
-   TOML with a separate script. *)
-let test_binding_naming_an_undeclared_model_fails_the_load () =
-  let runtime_toml =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.good]\n\
-     api-name = \"good\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.good]\n\
-     [local.typo]\n\
-     \n\
-     [runtime]\n\
-     default = \"local.good\"\n"
-  in
-  with_temp_runtime_toml runtime_toml (fun path ->
-    match load_list_text ~config_path:path with
-    | Ok (runtimes, _, _, _, _) ->
-      failf
-        "binding naming an undeclared model must fail the load; got runtimes [%s]"
-        (String.concat "; " (List.map (fun (r : Runtime_instance.t) -> r.id) runtimes))
-    | Error msg ->
-      check bool "error names the dangling binding" true
-        (String_util.contains_substring msg "local.typo");
-      check bool "error names the missing model row" true
-        (String_util.contains_substring msg "[models.typo]"))
-;;
-
 (* The other half of masc#28403: the binding namespace is now the set of
    declared providers, not "every top-level table that is not reserved". Both
    tables below exist in the live runtime.toml and are read by other parsers;
@@ -3713,101 +2972,22 @@ let test_non_provider_namespaces_are_not_bindings () =
         (List.map (fun (runtime : Runtime_instance.t) -> runtime.id) runtimes))
 ;;
 
-(* RFC-0206 §2.1 is unchanged by the above: a binding MASC is told not to run is
-   still excluded rather than fatal. Only a dangling reference — a runtime that
-   cannot exist — is fatal, so this asserts the two classes stayed apart rather
-   than the load simply becoming stricter. *)
-let test_deliberate_disable_is_still_a_tolerated_drop () =
-  let runtime_toml =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [providers.dormant]\n\
-     enabled = false\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:2/v1\"\n\
-     \n\
-     [models.good]\n\
-     api-name = \"good\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.good]\n\
-     [local.off]\n\
-     enabled = false\n\
-     [dormant.good]\n\
-     \n\
-     [models.off]\n\
-     api-name = \"off\"\n\
-     max-context = 1024\n\
-     \n\
-     [runtime]\n\
-     default = \"local.good\"\n"
-  in
-  with_temp_runtime_toml runtime_toml (fun path ->
-    match load_list_text ~config_path:path with
-    | Error msg -> failf "deliberate disables must not fail the load: %s" msg
-    | Ok (runtimes, _, _, _, _) ->
-      check (list string) "disabled binding and disabled provider are excluded"
-        [ "local.good" ]
-        (List.map (fun (runtime : Runtime_instance.t) -> runtime.id) runtimes))
-;;
-
-(* [Provider_not_declared] is unreachable from TOML once the namespace is closed
-   — a table under an undeclared provider is no longer read as a binding at all
-   — so it is exercised at its own boundary rather than left as a variant no
-   test constructs. *)
+(* The parser makes a runtime only of an account the file has, so
+   [Provider_not_declared] is exercised at its own boundary. *)
 let test_of_binding_reports_an_undeclared_provider () =
-  let cfg =
-    { Runtime_schema.providers = []
-    ; models = []
-    ; bindings = []
-    ; default_runtime_id = None
-    ; keeper_assignments = []
-    ; media = Runtime_schema.empty_media_overrides
-    ; lane_decls = []
-    ; orders = Runtime_schema.no_orders
-    ; exact_output_lane_decls = []
-    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []
-    ; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
-    ; egress_allowlists = []
-    ; lsp_servers = []
-    }
-  in
-  let binding =
-    { Runtime_schema.provider_id = "absent"
-    ; model_id = "whatever"
-    ; table_key = Some "whatever"
-    ; enabled = true
-    ; is_default = false
-    ; wizard_default = false
-    ; antigravity_quota_pool = None
-    ; max_context = None
-    ; max_concurrent = None
-    ; disable_parallel_tool_use = false
-    ; cache_retention = None
-    ; provider_only = []
-    ; provider_ignore = []
-    ; max_tokens = None
-    ; price_input = None
-    ; price_output = None
-    ; keep_alive = None
-    ; num_ctx = None
-  ; repeat_penalty = None
-  ; repeat_last_n = None
-    ; return_progress = None
-    ; effort = None
-    ; spec = None
-    }
-  in
-  match Runtime_instance.of_binding cfg binding with
-  | Ok _ -> fail "binding with an undeclared provider must not materialize"
-  | Error (Runtime_config_error.Provider_not_declared id) ->
-    check string "reports the provider it could not find" "absent" id
-  | Error other ->
-    failf
-      "expected Provider_not_declared, got %s"
-      (Runtime_config_error.string_of_drop_reason other)
+  match
+    Runtime_toml.parse_string (run_limit_config ~run_limit:"1" ~max_concurrent:"max-concurrent = 1")
+  with
+  | Error _ -> fail "the settings must parse"
+  | Ok config ->
+    (match Runtime_instance.of_binding { config with providers = [] } (List.hd config.bindings) with
+     | Ok _ -> fail "binding with an undeclared provider must not materialize"
+     | Error (Runtime_config_error.Provider_not_declared id) ->
+       check string "reports the provider it could not find" "local" id
+     | Error other ->
+       failf
+         "expected Provider_not_declared, got %s"
+         (Runtime_config_error.string_of_drop_reason other))
 ;;
 
 let test_runtime_toml_rejects_non_boolean_enabled () =
@@ -3836,682 +3016,6 @@ let test_runtime_toml_rejects_non_boolean_enabled () =
             String.equal error.path "providers.local.enabled")
          errors)
 ;;
-
-let test_a_binding_table_rejects_non_boolean_enabled () =
-  let runtime_toml =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     enabled = 0\n\
-     \n\
-     [runtime]\n\
-     default = \"local.sample\"\n"
-  in
-  match Runtime_toml.parse_string runtime_toml with
-  | Ok _ -> failf "a non-boolean enabled field should be rejected"
-  | Error errors ->
-    check bool "binding enabled path" true
-      (List.exists
-         (fun (error : Runtime_toml.parse_error) ->
-            String.equal error.path "local.sample.enabled")
-         errors)
-;;
-
-(* One validator now decides every [runtime] field that names a routing target
-   (keeper assignments, the route ids, media_failover entries), so the properties
-   that were spread across three functions are asserted together.
-
-   Two things can break in a merge like this and neither shows up as a type error.
-   The diagnostics can collapse into one generic message, leaving the operator
-   without the field that is wrong; and the two resolution domains can collapse
-   into one, which would pass any "does the id resolve" test while admitting a
-   lane id at a site whose consumer looks only among runtimes — a config that
-   loads and then cannot route. *)
-let routing_reference_base =
-  "[providers.local]\n\
-   protocol = \"openai-compatible-http\"\n\
-   endpoint = \"http://127.0.0.1:1/v1\"\n\
-   \n\
-   [runtime]\n\
-   default = \"main\"\n\
-   \n\
-   [runtime.orders.main]\n\
-   steps = [{ service = \"local\", model = \"good\" }]\n\
-   \n\
-   [runtime.services.local.models.good]\n\
-   max-context = 1024\n\
-   tools-support = false\n"
-
-let load_error_of_runtime_toml ~what content =
-  with_temp_runtime_toml content (fun path ->
-    match load_list_text ~config_path:path with
-    | Ok _ -> failf "%s should be rejected at load" what
-    | Error msg -> msg)
-
-let test_every_routing_field_names_itself_in_its_diagnostic () =
-  let assignment =
-    load_error_of_runtime_toml
-      ~what:"an assignment to an unknown runtime"
-      (routing_reference_base ^ "\n[runtime.assignments]\nkeeper_a = \"local.typo\"\n")
-  in
-  check bool "assignment diagnostic names the keeper's table entry" true
-    (String_util.contains_substring assignment "[runtime.assignments].keeper_a = \"local.typo\"");
-  let media =
-    load_error_of_runtime_toml
-      ~what:"a [runtime.media].vision_reader nobody answers"
-      (routing_reference_base
-       ^ "\n[runtime.media]\nvision_reader = { service = \"typo\", model = \"good\" }\n")
-  in
-  check bool "media override diagnostic names the field" true
-    (String_util.contains_substring media "runtime.media.vision_reader")
-
-let test_routing_reference_domains_stay_distinct () =
-  let order =
-    "\n[runtime.orders.safe]\nsteps = [{ service = \"local\", model = \"good\" }]\n" in
-  with_temp_runtime_toml
-    (routing_reference_base ^ order ^ "\n[runtime.assignments]\nkeeper_a = \"safe\"\n")
-    (fun path ->
-       match load_list_text ~config_path:path with
-       | Error msg -> failf "an assignment naming an order must load: %s" msg
-       | Ok (_runtimes, _default, assignments, _media, _lanes) ->
-         check (option string) "assignment keeps its order target" (Some "safe")
-           (List.assoc_opt "keeper_a" assignments));
-  List.iter
-    (fun (what, id) ->
-       let media =
-         load_error_of_runtime_toml
-           ~what:("a [runtime.media].vision_reader naming " ^ what)
-           (routing_reference_base ^ order
-            ^ Printf.sprintf "\n[runtime.media]\nvision_reader = %S\n" id)
-       in
-       check bool ("media override refuses " ^ what) true
-         (String_util.contains_substring media
-            (Printf.sprintf "[runtime.media].vision_reader = %S" id)))
-    [ "an order's name", "safe"; "a runtime nobody made", "local.typo" ]
-
-let test_strict_init_rejects_assigned_runtime_absent_from_agent_core_catalog () =
-  let catalog =
-    "[[models]]\n\
-     model_id = \"chat\"\n\
-     base = \"ollama\"\n\
-     max_context_tokens = 1024\n"
-  in
-  let runtime_toml =
-    "[providers.ollama]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.good]\n\
-     api-name = \"chat\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.missing]\n\
-     api-name = \"missing-from-agent_core-catalog\"\n\
-     max-context = 1024\n\
-     \n\
-     [ollama.good]\n\
-     \n\
-     [ollama.missing]\n\
-     \n\
-     [runtime]\n\
-     default = \"ollama.good\"\n\
-     \n\
-     [runtime.assignments]\n\
-     keeper_a = \"ollama.missing\"\n"
-  in
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
-    (fun () ->
-       with_model_catalog_content catalog @@ fun () ->
-       with_temp_runtime_toml runtime_toml (fun path ->
-         match Runtime.init_default_strict ~config_path:path with
-         | Ok () ->
-           failf "strict runtime init should reject assigned uncatalogued runtime"
-         | Error msg ->
-           check bool "error mentions AGENT_CORE catalog gate" true
-             (String_util.contains_substring msg "absent from the AGENT_CORE capability catalog");
-           check bool "error mentions assigned runtime id" true
-             (String_util.contains_substring msg "ollama.missing")))
-
-let test_runtime_capability_gate_reports_missing_catalog_models () =
-  let catalog =
-    "[[models]]\n\
-     model_id = \"other-family\"\n\
-     base = \"openai_chat\"\n\
-     max_context_tokens = 1024\n"
-  in
-  let runtime_toml =
-    "[providers.custom]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"https://custom.example/v1\"\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"missing-family-123\"\n\
-     max-context = 2048\n\
-     \n\
-     [custom.sample]\n\
-     \n\
-     [runtime]\n\
-     default = \"custom.sample\"\n"
-  in
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
-    (fun () ->
-       with_model_catalog_content catalog @@ fun () ->
-       with_temp_runtime_toml runtime_toml @@ fun path ->
-       match Runtime.init_default_strict_report ~config_path:path with
-       | Ok () -> fail "missing provider-qualified catalog row should fail strict init"
-       | Error (Runtime.Runtime_config_error msg) ->
-         failf "expected missing catalog report, got config error: %s" msg
-       | Error (Runtime.Missing_catalog_models report) ->
-         check int "one missing runtime" 1 (List.length report.missing_models);
-         let missing = List.hd report.missing_models in
-         check string "runtime id" "custom.sample" missing.runtime_id;
-         check string "provider id" "custom" missing.provider_id;
-         (* The label is the declared [providers.custom] table name, not the
-            wire kind: the adapter stamps [Provider_config.provider_id], so the
-            missing-row diagnostic tells the operator which catalog
-            [provider_name] to add instead of the generic "openai_compat". *)
-         check string "provider label" "custom" missing.provider_label;
-         check string "model id" "missing-family-123" missing.model_id;
-         check bool "diagnostic names where a row is written" true
-           (String_util.contains_substring
-              (Runtime.strict_init_error_to_string
-                 (Runtime.Missing_catalog_models report))
-              "AGENT_CORE embedded catalog");
-         check bool "diagnostic reports provider label" true
-           (String_util.contains_substring
-              (Runtime.strict_init_error_to_string
-                 (Runtime.Missing_catalog_models report))
-              "provider_label=custom");
-         match Runtime.init_default_degraded_report ~config_path:path with
-         | Error (Runtime.Runtime_config_error msg) ->
-           check bool "a degraded boot has no runtime left to run" true
-             (String_util.contains_substring msg "all configured runtime models are absent")
-         | Error (Runtime.Missing_catalog_models _) | Ok _ ->
-           fail "a degraded boot came up with no model the catalog knows")
-
-let test_degraded_assignment_isolation_preserves_routing_and_recovers () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  Masc_test_deps.init_eio_clock ~sw env;
-  let server = Exact_output_fixture.start_server
-      ~sw ~net:env#net ~clock:env#clock
-      (Exact_output_fixture.Reply
-         (Exact_output_fixture.openai_response (`Assoc ["answer", `String "route reached"]))) in
-  let catalog_row id = Printf.sprintf
-    "[[models]]\nmodel_id = %S\nprovider_name = \"fixture\"\nbase = \"openai_chat\"\nmax_context_tokens = 8192\nmax_output_tokens = 1024\nsupports_tools = true\nsupports_native_streaming = false\n" id in
-  let catalog = catalog_row "good" in
-  let runtime_toml = Printf.sprintf {|[runtime]
-default = "fixture.good"
-[runtime.assignments]
-affected = "fixture.missing"
-healthy = "fixture.good"
-[providers.fixture]
-protocol = "openai-compatible-http"
-endpoint = %S
-[models.good]
-api-name = "good"
-max-context = 8192
-temperature = 0.25
-streaming = false
-[models.missing]
-api-name = "missing"
-max-context = 8192
-streaming = false
-[fixture.good]
-[fixture.missing]
-|} server.base_url in
-  let snapshot = Runtime.For_testing.snapshot () in
-  let base_path = Masc_test_deps.setup_test_workspace () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot; Masc_test_deps.cleanup_test_workspace base_path)
-    (fun () -> with_model_catalog_content catalog @@ fun () ->
-      with_temp_runtime_toml runtime_toml @@ fun path ->
-      let init () = match Runtime.init_default_degraded_report ~config_path:path with
-        | Ok outcome -> outcome
-        | Error error -> fail (Runtime.strict_init_error_to_string error) in
-      (match init () with
-       | Runtime.Initialized -> fail "missing catalog row must remain observable"
-       | Runtime.Initialized_degraded report ->
-           check (list string) "only affected assignment unavailable" ["affected"]
-             (List.map (fun (a : Runtime.unavailable_runtime_assignment) -> a.keeper_name) report.unavailable_assignments));
-      check (option string) "configured assignment is retained" (Some "fixture.missing")
-        (Runtime.runtime_id_for_keeper "affected");
-      check string "default identity is unchanged" "fixture.good" (Runtime.get_default_runtime_id ());
-      let meta keeper = match Masc_test_deps.meta_of_json_fixture
-          (`Assoc ["name", `String keeper; "trace_id", `String ("trace-" ^ keeper)]) with
-        | Ok meta -> meta | Error detail -> fail detail in
-      let assert_unavailable = function
-        | Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig { field; detail })) ->
-            check string "runtime configuration error" "runtime_id" field;
-            check bool "exact configured identity in reason" true
-              (String_util.contains_substring detail "fixture.missing")
-        | Error error -> fail (Agent_core.Error.to_string error)
-        | Ok _ -> fail "unavailable assignment dispatched" in
-      let run keeper =
-        let meta = meta keeper in
-        Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = keeper }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~runtime_id:(Keeper_meta_contract.runtime_id_of_meta meta)
-          ~keeper_name:keeper ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path) ~system_prompt:"Answer the fixture task."
-          ~goal:"Return the fixture answer." ~agent_core_tools:[] ~sw ~net:env#net () in
-      (match Runtime.resolve_assignment "fixture.missing" with
-       | `Unavailable missing -> check string "catalog identity is typed" "missing" missing.model_id
-       | `Missing | `Lane _ -> fail "configured unavailable runtime became unknown or active");
-      let view =
-        Runtime_resolved_view.load ~now:(Unix.gettimeofday ())
-          ~config:(Workspace.default_config base_path)
-      in
-      check (option string) "the runtime view keeps the unavailable assignment's requested ID"
-        (Some "fixture.missing")
-        (List.find_map
-           (fun (row : Runtime_resolved_view.assignment) ->
-              match row.resolved with
-              | Assignment_unavailable missing when row.keeper = "affected" ->
-                Some missing.runtime_id
-              | Assignment_unavailable _ | Assignment_lane _ | Assignment_missing -> None)
-           view.assignments);
-      let affected_meta = meta "affected" in
-      assert_unavailable (Keeper_unified_turn_pre_dispatch.build_runtime_execution
-          ~meta:affected_meta ~runtime_id:(Keeper_meta_contract.runtime_id_of_meta affected_meta)
-          ~deferred_runtime_lane:None);
-      assert_unavailable (run "affected");
-      check int "no provider request for unavailable assignment" 0 (Exact_output_fixture.post_count server);
-      (match Runtime.edit_config_text ~runtime_config_path:path
-          (fun source -> source ^ "\n[tui]\ntheme = \"gruvbox-dark\"\n") with
-       | Ok _ -> () | Error detail -> fail detail);
-      check (option string) "unrelated config save retains exact assignment" (Some "fixture.missing")
-        (Runtime.runtime_id_for_keeper "affected");
-      (match Runtime.resolve_assignment "fixture.missing" with
-       | `Unavailable _ -> () | `Missing | `Lane _ -> fail "config save reactivated unavailable assignment");
-      assert_unavailable (run "affected");
-      check int "unrelated save cannot permit a provider request" 0 (Exact_output_fixture.post_count server);
-      List.iter (fun keeper -> match run keeper with
-        | Ok _ -> () | Error error -> fail (Agent_core.Error.to_string error)) ["healthy"; "default-rider"];
-      check int "healthy and default Keeper both reach the real HTTP provider" 2
-        (Exact_output_fixture.post_count server);
-      (with_model_catalog_content (catalog ^ catalog_row "missing") @@ fun () ->
-      (match init () with Runtime.Initialized -> () | Runtime.Initialized_degraded _ -> fail "restored row stayed unavailable");
-      check (option string) "recovery did not rewrite the assignment" (Some "fixture.missing")
-        (Runtime.runtime_id_for_keeper "affected");
-      (match run "affected" with Ok _ -> () | Error error -> fail (Agent_core.Error.to_string error));
-      check int "same assigned Keeper now reaches provider" 3 (Exact_output_fixture.post_count server);
-      let body = List.nth (Exact_output_fixture.request_bodies server) 2 |> Yojson.Safe.from_string in
-      check string "restored route used its own model, not default" "missing"
-        Yojson.Safe.Util.(body |> member "model" |> to_string));
-      (* Prove restoration before changing this assignment into a declared lane. *)
-      with_model_catalog_content catalog @@ fun () ->
-      let shadowed_lane_toml = runtime_toml ^
-        "\n[runtime.lanes.\"fixture.missing\"]\ncandidates = [\"fixture.good\"]\n" in
-      (with_temp_runtime_toml shadowed_lane_toml @@ fun shadow_path ->
-        (match Runtime.init_default_degraded_report ~config_path:shadow_path with
-         | Ok (Runtime.Initialized_degraded report) ->
-             check (list string) "healthy declared lane is not an unavailable assignment" []
-               (List.map (fun (a : Runtime.unavailable_runtime_assignment) -> a.keeper_name)
-                  report.unavailable_assignments)
-         | Ok Runtime.Initialized -> fail "shadowed missing binding still needs a catalog report"
-         | Error error -> fail (Runtime.strict_init_error_to_string error));
-        (match Keeper_unified_turn_pre_dispatch.build_runtime_execution
-            ~meta:affected_meta ~runtime_id:"fixture.missing" ~deferred_runtime_lane:None with
-         | Ok execution ->
-             check string "pre-dispatch keeps the requested lane ID" "fixture.missing"
-               execution.runtime_id;
-             check (float 0.000001) "pre-dispatch uses the lane candidate temperature" 0.25
-               execution.temperature
-         | Error error -> fail (Agent_core.Error.to_string error));
-        check bool "the runtime view resolves the healthy shadowing lane" true
-          (List.exists
-             (fun (row : Runtime_resolved_view.assignment) ->
-                match row.resolved with
-                | Assignment_lane _ -> row.keeper = "affected"
-                | Assignment_unavailable _ | Assignment_missing -> false)
-             (Runtime_resolved_view.load ~now:(Unix.gettimeofday ())
-                ~config:(Workspace.default_config base_path)).assignments);
-        (match run "affected" with Ok _ -> () | Error error -> fail (Agent_core.Error.to_string error));
-        check int "healthy lane reaches the actual HTTP provider" 4
-          (Exact_output_fixture.post_count server);
-        let body = List.nth (Exact_output_fixture.request_bodies server) 3 |> Yojson.Safe.from_string in
-        check string "declared lane serves its healthy candidate" "good"
-          Yojson.Safe.Util.(body |> member "model" |> to_string);
-        check (float 0.000001) "actual provider sees the candidate temperature" 0.25
-          Yojson.Safe.Util.(body |> member "temperature" |> to_float)))
-
-(* task-1649: a lane whose every candidate is missing from the catalog is
-   dropped whole at load, and any routing reference to a missing runtime --
-   default, media failover, lane candidate or whole lane -- refuses the
-   degraded boot in [degrade_loaded_for_missing_catalog] (runtime.ml)
-   ([Runtime_config_error]); [server_runtime_bootstrap.ml] answers that by
-   entering [Setup_required]. The hot-reload save path
-   ([Runtime.save_config_text] / [validate_config_text]) rejects the same
-   config for the same reason. A partially-dropped lane is pinned by
-   `test_server_degraded_init_rejects_uncatalogued_lane_and_media_routes`;
-   this pins that a *fully*-dropped lane also refuses to boot and the refusal
-   names the lane under "[runtime.lanes].dropped.<lane>", not just
-   "[runtime.lanes].candidates.<lane>". *)
-let test_fully_dropped_lane_refuses_degraded_boot_and_names_the_lane () =
-  let catalog =
-    "[[models]]\n\
-     model_id = \"good\"\n\
-     provider_name = \"fixture\"\n\
-     base = \"openai_chat\"\n\
-     max_context_tokens = 8192\n\
-     max_output_tokens = 1024\n\
-     supports_tools = true\n\
-     supports_native_streaming = false\n" in
-  let runtime_toml = {|[runtime]
-default = "fixture.good"
-[runtime.assignments]
-affected = "orphaned-lane"
-[runtime.lanes.orphaned-lane]
-candidates = [ "fixture.missing-one", "fixture.missing-two" ]
-[providers.fixture]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1"
-[models.good]
-api-name = "good"
-max-context = 8192
-streaming = false
-[models.missing-one]
-api-name = "missing-one"
-max-context = 8192
-streaming = false
-[models.missing-two]
-api-name = "missing-two"
-max-context = 8192
-streaming = false
-[fixture.good]
-[fixture.missing-one]
-[fixture.missing-two]
-|} in
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
-    (fun () -> with_model_catalog_content catalog @@ fun () ->
-      with_temp_runtime_toml runtime_toml @@ fun path ->
-      match Runtime.init_default_degraded_report ~config_path:path with
-      | Ok Runtime.Initialized ->
-        fail "a lane with every candidate missing must not boot as fully catalog-known"
-      | Ok (Runtime.Initialized_degraded _) ->
-        fail "a fully-dropped lane must refuse degraded boot, not silently continue with it gone"
-      | Error (Runtime.Missing_catalog_models report) ->
-        failf
-          "expected a routing-reference config error, got a bare missing-catalog report: %s"
-          (Runtime.strict_init_error_to_string (Runtime.Missing_catalog_models report))
-      | Error (Runtime.Runtime_config_error msg) ->
-        check bool "diagnostic names the fully-dropped lane, not just its candidates" true
-          (String_util.contains_substring msg "[runtime.lanes].dropped.orphaned-lane");
-        check bool "diagnostic lists both missing candidates" true
-          (String_util.contains_substring msg "fixture.missing-one"
-           && String_util.contains_substring msg "fixture.missing-two");
-        check bool "diagnostic still refuses to erase the assignment into the default" true
-          (String_util.contains_substring msg "default fallback"))
-
-let test_server_degraded_init_rejects_uncatalogued_lane_and_media_routes () =
-  let catalog =
-    "[[models]]\n\
-     model_id = \"good\"\n\
-     provider_name = \"ollama\"\n\
-     base = \"ollama\"\n\
-     max_context_tokens = 1024\n"
-  in
-  let runtime_toml =
-    "[providers.ollama]\n\
-     protocol = \"ollama-http\"\n\
-     endpoint = \"http://127.0.0.1:11434\"\n\
-     \n\
-     [models.good]\n\
-     api-name = \"good\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.missing]\n\
-     api-name = \"missing-from-agent_core-catalog\"\n\
-     max-context = 1024\n\
-     \n\
-     [ollama.good]\n\
-     \n\
-     [ollama.missing]\n\
-     \n\
-     [runtime]\n\
-     default = \"ollama.good\"\n\
-     \n\
-     [runtime.media]\n\
-     vision_reader = \"ollama.missing\"\n\
-     \n\
-     [runtime.assignments]\n\
-     keeper_a = \"ollama.missing\"\n\
-     keeper_b = \"ollama.good\"\n\
-     \n\
-     [runtime.lanes.safe]\n\
-     candidates = [\"ollama.missing\", \"ollama.good\"]\n"
-  in
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
-    (fun () ->
-       with_model_catalog_content catalog @@ fun () ->
-       with_temp_runtime_toml runtime_toml @@ fun path ->
-       match Runtime.init_default_degraded_report ~config_path:path with
-       | Ok Runtime.Initialized -> fail "expected referenced missing runtime to fail"
-       | Ok (Runtime.Initialized_degraded _) ->
-         fail "referenced missing runtime must not degrade into fallback routing"
-       | Error (Runtime.Missing_catalog_models report) ->
-         failf
-           "expected routing-reference config error, got missing catalog report: %s"
-           (Runtime.strict_init_error_to_string (Runtime.Missing_catalog_models report))
-       | Error (Runtime.Runtime_config_error msg) ->
-         check bool "diagnostic names keeper assignment" true
-           (String_util.contains_substring msg "[runtime.assignments].keeper_a");
-         check bool "diagnostic names media override" true
-           (String_util.contains_substring msg "[runtime.media].vision_reader");
-         check bool "diagnostic names lane candidates" true
-           (String_util.contains_substring msg "[runtime.lanes].candidates.safe");
-         check bool "diagnostic rejects fallback erasure" true
-           (String_util.contains_substring msg "default fallback"))
-
-let test_server_degraded_init_disables_unreferenced_uncatalogued_runtimes () =
-  let catalog =
-    "[[models]]\n\
-     model_id = \"good\"\n\
-     provider_name = \"ollama\"\n\
-     base = \"ollama\"\n\
-     max_context_tokens = 1024\n"
-  in
-  (* [models.missing] intentionally has no max-context override. Degraded
-     startup must remove its missing catalog binding before validating the
-     surviving runtimes' effective context windows. *)
-  let runtime_toml =
-    "[providers.ollama]\n\
-     protocol = \"ollama-http\"\n\
-     endpoint = \"http://127.0.0.1:11434\"\n\
-     \n\
-     [models.good]\n\
-     api-name = \"good\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.missing]\n\
-     api-name = \"missing-from-agent_core-catalog\"\n\
-     \n\
-     [ollama.good]\n\
-     \n\
-     [ollama.missing]\n\
-     \n\
-     [runtime]\n\
-     default = \"ollama.good\"\n\
-     \n\
-     [runtime.media]\n\
-     vision_reader = \"ollama.good\"\n\
-     \n\
-     [runtime.assignments]\n\
-     keeper_b = \"ollama.good\"\n\
-     \n\
-     [runtime.lanes.safe]\n\
-     candidates = [\"ollama.good\"]\n"
-  in
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
-    (fun () ->
-       with_model_catalog_content catalog @@ fun () ->
-       with_temp_runtime_toml runtime_toml @@ fun path ->
-       match Runtime.init_default_degraded_report ~config_path:path with
-       | Error err ->
-         failf
-           "server degraded init should disable only unreferenced catalog gaps: %s"
-           (Runtime.strict_init_error_to_string err)
-       | Ok Runtime.Initialized -> fail "expected degraded startup outcome"
-       | Ok (Runtime.Initialized_degraded degradation) ->
-         check string "configured default"
-           "ollama.good"
-           degradation.configured_default_runtime_id;
-         check (list string) "active runtime ids"
-           [ "ollama.good" ]
-           (Runtime.get_runtime_ids ());
-         check (list string) "no unavailable assignment"
-           []
-           (List.map
-              (fun (entry : Runtime.unavailable_runtime_assignment) -> entry.keeper_name)
-              degradation.unavailable_assignments);
-         check (option string) "catalog-known assignment preserved"
-           (Some "ollama.good")
-           (Runtime.runtime_id_for_keeper "keeper_b");
-         check (option string) "media override keeps known vision_reader"
-           (Some "ollama.good")
-           (Runtime.media_overrides ()).vision_reader;
-         (match
-            List.find_opt
-              (fun (lane : Runtime_lane.t) -> String.equal lane.id "safe")
-              (Runtime.lanes ())
-          with
-          | None -> fail "lane should remain with its known candidate"
-          | Some lane ->
-            check (list string) "lane candidates keep known ids only"
-              [ "ollama.good" ]
-              (Runtime_lane.ordered_candidates lane));
-         check bool "runtime records startup degradation" true
-           (Runtime.startup_degraded ());
-         let json = Runtime.startup_report_to_yojson () in
-         let rendered = Yojson.Safe.to_string json in
-         check bool "json is operator-visible degraded" true
-           (String_util.contains_substring rendered "\"status\":\"degraded\"");
-         check bool "json names disabled runtime" true
-           (String_util.contains_substring rendered "ollama.missing"))
-
-let test_server_degraded_init_preserves_lane_order () =
-  let lane_order_testable =
-    Alcotest.testable Runtime_lane.pp_order Runtime_lane.equal_order
-  in
-  let catalog =
-    "[[models]]\n\
-     model_id = \"good\"\n\
-     provider_name = \"ollama\"\n\
-     base = \"ollama\"\n\
-     max_context_tokens = 1024\n"
-  in
-  let runtime_toml =
-    "[providers.ollama]\n\
-     protocol = \"ollama-http\"\n\
-     endpoint = \"http://127.0.0.1:11434\"\n\
-     \n\
-     [models.good]\n\
-     api-name = \"good\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.missing]\n\
-     api-name = \"missing-from-agent_core-catalog\"\n\
-     \n\
-     [ollama.good]\n\
-     \n\
-     [ollama.missing]\n\
-     \n\
-     [runtime]\n\
-     default = \"ollama.good\"\n\
-     \n\
-     [runtime.lanes.spread_safe]\n\
-     order = \"spread_by_keeper\"\n\
-     candidates = [\"ollama.good\"]\n"
-  in
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
-    (fun () ->
-       with_model_catalog_content catalog @@ fun () ->
-       with_temp_runtime_toml runtime_toml @@ fun path ->
-       match Runtime.init_default_degraded_report ~config_path:path with
-       | Error err ->
-         failf "degraded init should preserve valid spread lane: %s"
-           (Runtime.strict_init_error_to_string err)
-       | Ok Runtime.Initialized -> fail "expected degraded startup outcome"
-       | Ok (Runtime.Initialized_degraded _) ->
-         (match
-            List.find_opt
-              (fun (lane : Runtime_lane.t) -> String.equal lane.id "spread_safe")
-              (Runtime.lanes ())
-          with
-          | None -> fail "spread_safe lane should survive degraded startup"
-          | Some lane ->
-            check lane_order_testable "degraded startup preserves lane order"
-              Runtime_lane.Spread_by_keeper
-              (Runtime_lane.order lane)))
-
-let test_server_degraded_init_rejects_uncatalogued_default () =
-  let catalog =
-    "[[models]]\n\
-     model_id = \"good\"\n\
-     provider_name = \"ollama\"\n\
-     base = \"ollama\"\n\
-     max_context_tokens = 1024\n"
-  in
-  let runtime_toml =
-    "[providers.ollama]\n\
-     protocol = \"ollama-http\"\n\
-     endpoint = \"http://127.0.0.1:11434\"\n\
-     \n\
-     [models.good]\n\
-     api-name = \"good\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.missing]\n\
-     api-name = \"missing-from-agent_core-catalog\"\n\
-     max-context = 1024\n\
-     \n\
-     [ollama.good]\n\
-     \n\
-     [ollama.missing]\n\
-     \n\
-     [runtime]\n\
-     default = \"ollama.missing\"\n"
-  in
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
-    (fun () ->
-       with_model_catalog_content catalog @@ fun () ->
-       with_temp_runtime_toml runtime_toml @@ fun path ->
-       match Runtime.init_default_degraded_report ~config_path:path with
-       | Ok Runtime.Initialized -> fail "expected missing default catalog row"
-       | Ok (Runtime.Initialized_degraded _) ->
-         fail "a missing configured default must refuse the boot, not pick another default"
-       | Error (Runtime.Missing_catalog_models report) ->
-         failf
-           "expected default-specific config error, got missing catalog report: %s"
-           (Runtime.strict_init_error_to_string
-              (Runtime.Missing_catalog_models report))
-       | Error (Runtime.Runtime_config_error msg) ->
-         check bool "error names runtime default" true
-           (String_util.contains_substring msg "[runtime].default");
-         check bool "error names missing default runtime" true
-           (String_util.contains_substring msg "ollama.missing");
-         check bool "error rejects alternate default routing" true
-           (String_util.contains_substring msg "default fallback");
-         check bool "error says the configured default stays" true
-           (String_util.contains_substring msg "will not select a different default runtime"))
 
 let test_runtime_toml_max_concurrent_flows_to_provider_config () =
   with_fake_runtime_model_catalog @@ fun () ->
@@ -4549,7 +3053,7 @@ let test_runtime_toml_max_concurrent_flows_to_provider_config () =
         ( runtimes
         , _default
         , _assignments
-        , _media_failover
+        , _media
         , _lanes ) ->
       let expect id expected =
         match
@@ -4614,7 +3118,7 @@ let test_runtime_toml_reasoning_effort_flows_to_provider_config () =
   with_temp_runtime_toml content (fun path ->
     match load_list_text ~config_path:path with
     | Error msg -> failf "runtime TOML should materialize: %s" msg
-    | Ok (runtimes, _default, _assignments, _media_failover, _lanes) ->
+    | Ok (runtimes, _default, _assignments, _media, _lanes) ->
       let effort id =
         match
           List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes
@@ -4627,49 +3131,6 @@ let test_runtime_toml_reasoning_effort_flows_to_provider_config () =
       in
       check (option string) "declared effort reaches the provider config"
         (Some "low") (effort "local.quiet-low");
-      check (option string) "omitted effort stays absent" None
-        (effort "local.undeclared"))
-
-(* The old tables state the effort on the model's row. *)
-let test_a_model_row_effort_flows_to_provider_config () =
-  with_fake_runtime_model_catalog @@ fun () ->
-  let content =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.undeclared]\n\
-     api-name = \"undeclared\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.quiet]\n\
-     api-name = \"quiet\"\n\
-     max-context = 1024\n\
-     reasoning-effort = \"none\"\n\
-     \n\
-     [local.undeclared]\n\
-     \n\
-     [local.quiet]\n\
-     \n\
-     [runtime]\n\
-     default = \"local.undeclared\"\n"
-  in
-  with_temp_runtime_toml content (fun path ->
-    match load_list_text ~config_path:path with
-    | Error msg -> failf "runtime TOML should materialize: %s" msg
-    | Ok (runtimes, _default, _assignments, _media_failover, _lanes) ->
-      let effort id =
-        match
-          List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes
-        with
-        | None -> failf "expected runtime %s" id
-        | Some rt ->
-          Option.map
-            Llm_provider.Reasoning_effort.to_string
-            (agent_core_provider_config rt).reasoning_effort
-      in
-      check (option string) "declared effort reaches the provider config"
-        (Some "none") (effort "local.quiet");
       check (option string) "omitted effort stays absent" None
         (effort "local.undeclared"))
 
@@ -4888,46 +3349,6 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
     check bool "valid save republishes the registry" true
       (not (replaced == after_intervening));
     check_slots "the valid save" replaced ~librarian:[ libr; chat ] ~judge:[ chat ])
-
-(* A slot may name a runtime on a provider the model catalog has no row for. The
-   save goes through, and the registry leaves that slot out. *)
-let test_a_save_keeps_a_slot_the_catalog_cannot_bind () =
-  with_a_published_registry @@ fun () ->
-  let unlisted =
-    {|
-[providers.unlisted]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:9/v1"
-exact-body-timeout-s = 120.0
-
-[runtime.orders.unlisted]
-steps = [{ service = "unlisted", model = "model" }]
-
-[runtime.services.unlisted.models.model]
-max-context = 8192
-tools-support = false
-
-[runtime.services.unlisted.models.model.capabilities]
-supports-response-format-json = true
-|}
-  in
-  let content = two_order_runtime_toml ~extra:unlisted ~default:"chat" in
-  with_temp_runtime_toml (content (Printf.sprintf "steps = [%s]" chat_step)) (fun path ->
-    let named = content {|slots = ["unlisted.model"]|} in
-    (match Runtime.save_config_text ~runtime_config_path:path named with
-     | Error detail -> failf "an optional slot nobody can bind must not refuse the save: %s" detail
-     | Ok _receipt -> ());
-    check string "the save commits the file" named (Fs_compat.load_file path);
-    match
-      Runtime_exact_output_registry.resolve_lane (current_registry ()) ~lane_id:"librarian_exact"
-    with
-    | Error (Runtime_exact_output_registry.No_admitted_lane_slots { lane_id }) ->
-      check string "and leaves the lane without a slot" "librarian_exact" lane_id
-    | Error error ->
-      failf "the lane is refused for another reason: %s"
-        (Runtime_exact_output_registry.lane_resolution_error_to_string error)
-    | Ok _ -> fail "the registry admitted a slot the catalog cannot bind")
-;;
 
 let test_unknown_capability_key_rejected_at_load () =
   let content =
@@ -5449,34 +3870,6 @@ let test_runtime_max_context_missing_both_sources_rejected_at_load () =
            check bool "load error names the max-context field" true
              (String_util.contains_substring msg "max-context")))
 
-(* A binding table may take its window from the account, the model's row or the
-   catalog, and one that finds none has a refusal of its own. *)
-let test_a_binding_without_a_window_is_rejected_at_load () =
-  with_temp_runtime_toml
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.nocap]\n\
-     api-name = \"nocap\"\n\
-     \n\
-     [local.nocap]\n\
-     \n\
-     [runtime]\n\
-     default = \"local.nocap\"\n"
-    (fun path ->
-       match Runtime.load_list ~config_path:path with
-       | Error (Runtime_config_error.Max_context_absent { runtime_id; _ } as failure) ->
-         check string "the runtime without a window" "local.nocap" runtime_id;
-         check bool "load error names the max-context field" true
-           (String_util.contains_substring
-              (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-              "max-context")
-       | Error failure ->
-         failf "refused for another reason: %s"
-           (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-       | Ok _ -> fail "a binding with no window and no catalog row loaded")
-
 let test_resolved_routing_snapshot_survives_lane_reload () =
   let original = Runtime.For_testing.snapshot () in
   Fun.protect ~finally:(fun () -> Runtime.For_testing.restore original) (fun () ->
@@ -5514,11 +3907,7 @@ tools-support = false
           check bool "lookup and ordered view share the published binding" true
             (match Runtime.get_runtime_by_id runtime.id with
              | Some selected -> selected == runtime
-             | None -> false);
-          check bool "explicit and loaded verifier tables agree" true
-            (Runtime.verifier_cli_slot_admission ~runtime_id:runtime.id =
-             Runtime.verifier_cli_slot_admission_in ~runtimes:rows
-               ~lane_ids:(List.map Runtime_lane.id snapshot.rs_lanes) ~runtime_id:runtime.id)) rows;
+             | None -> false)) rows;
         check (option string) "assignment uses the same publication"
           (List.assoc_opt "reviewer" snapshot.rs_assignments)
           (Runtime.runtime_id_for_keeper "reviewer");
@@ -5534,7 +3923,7 @@ tools-support = false
         let first =
           match assignment with
           | `Lane lane -> List.hd (Runtime_lane.ordered_candidates lane)
-          | `Missing | `Unavailable _ -> fail "initial route did not resolve"
+          | `Missing -> fail "initial route did not resolve"
         in
         check string "the budget starts from the captured lane" "local.a" first;
         check bool "concurrent reload cannot substitute a different binding" true
@@ -5545,7 +3934,7 @@ tools-support = false
         check_published before;
         let candidates snapshot = match snapshot.Runtime.rs_resolve_assignment "primary" with
           | `Lane lane -> Runtime_lane.ordered_candidates lane
-          | `Missing | `Unavailable _ -> fail "declared primary lane did not resolve" in
+          | `Missing -> fail "declared primary lane did not resolve" in
         check (list string) "captured resolver retains the old lane order"
           ["local.a"; "local.b"] (candidates before);
         check (list string) "new resolver follows the reloaded lane order"
@@ -5696,7 +4085,7 @@ let test_file_credential_path_expands_home () =
 let test_acp_options_are_protocol_scoped () =
   with_temp_runtime_toml
     (codex_app_server_runtime_toml
-       ~options:"effort = \"high\""
+       ~options:"strip-env = [\"EXAMPLE\"]"
        ())
     (fun path ->
        match load_list_text ~config_path:path with
@@ -5705,7 +4094,7 @@ let test_acp_options_are_protocol_scoped () =
          check bool "diagnostic names scoped option" true
            (String_util.contains_substring
               error
-              "effort is valid only for protocol acp"))
+              "strip-env is valid only for protocol acp"))
 ;;
 
 let test_codex_app_server_rejects_declared_credentials () =
@@ -6132,25 +4521,6 @@ supports-tool-choice = true
     (scoped_account ~http) provider_context order_context service service model_context tools service
 ;;
 
-let binding_table_scoped_config ?(provider_context = "") ?(binding_context = "")
-    ?(model_context = "max-context = 272000") ?(http = false) () =
-  Printf.sprintf
-    {|[providers.scoped]
-%s
-%s
-[models.shared]
-api-name = "scoped-context-fixture"
-%s
-[models.shared.capabilities]
-supports-tool-choice = true
-[scoped.shared]
-%s
-[runtime]
-default = "scoped.shared"
-|}
-    (scoped_account ~http) provider_context model_context binding_context
-;;
-
 let parse_scoped_context text =
   match Runtime_toml.parse_string text with
   | Ok config -> config
@@ -6194,31 +4564,6 @@ let test_the_narrowest_declared_context_reaches_admission () =
     [false; true]
 ;;
 
-let test_context_declaration_precedence_and_http_agreement () =
-  List.iter (fun http ->
-    List.iter (fun (provider_context, binding_context, expected, provenance) ->
-      let runtime = scoped_context_runtime
-        (binding_table_scoped_config ~http ~provider_context ~binding_context ()) in
-      check (option (pair int string)) "resolved scoped declaration"
-        (Some (expected, provenance))
-        (Runtime_instance.resolve_max_context_of_runtime runtime
-         |> Option.map (fun (tokens, source) -> tokens, Runtime_instance.max_context_source_to_string source));
-      match runtime.execution with
-      | Runtime_execution.Agent_core sealed ->
-        let config = Masc_test_deps.api_config sealed in
-        check (option int) "HTTP admission uses the same window" (Some expected) config.max_context;
-        check (option int) "custom capability uses selected window, not model default" (Some expected)
-          (Option.bind (Llm_provider.Provider_config.capabilities_for_config_model config)
-             (fun caps -> caps.Llm_provider.Capabilities.max_context_tokens))
-      | Runtime_execution.Codex_app_server _ -> ()
-      | _ -> fail "unexpected fixture execution owner")
-      ["", "", 272000, "override";
-       "max-context = 400000", "", 400000, "provider_override";
-       "max-context = 400000", "max-context = 1000000", 1000000, "binding_override";
-       "max-context = 400000", "max-context = 128000", 128000, "binding_override"])
-    [false; true]
-;;
-
 let context_account id extra = Printf.sprintf
   "[providers.%s]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\naccount-home = \"/tmp/shared-context-account\"\n%s\n" id extra
 ;;
@@ -6247,21 +4592,6 @@ let test_same_model_context_windows_coexist () =
   let cfg = match Runtime_toml.parse_string text with
     | Ok cfg -> cfg | Error errs -> failf "coexisting config: %s" (render_parse_errors errs) in
   check string "one model definition" "gpt-6.1-sol" (described_model_spec cfg).api_name;
-  check_three_windows cfg
-;;
-
-(* The old tables: the window of the model's row, the account's over it, and the
-   binding's over both. *)
-let test_one_model_table_serves_three_context_windows () =
-  let text = String.concat "\n"
-    [context_account "standard" ""; context_account "medium" "max-context = 400000";
-     context_account "large" "max-context = 400000";
-     "[models.shared]\napi-name = \"gpt-6.1-sol\"\nmax-context = 272000";
-     "[standard.shared]\n[medium.shared]\n[large.shared]\nmax-context = 1000000";
-     "[runtime]\ndefault = \"standard.shared\""] in
-  let cfg = match Runtime_toml.parse_string text with
-    | Ok cfg -> cfg | Error errs -> failf "coexisting config: %s" (render_parse_errors errs) in
-  check int "one model definition" 1 (List.length cfg.models);
   check_three_windows cfg
 ;;
 
@@ -6664,49 +4994,6 @@ tools-support = false
   require_left_out "deepseek-anthropic.messages-tableless"
 ;;
 
-(* The fifth read. Only a binding table can leave the window out, and there the
-   anthropic preset answers one of its own (200,000), which does not count as
-   stated. *)
-let test_a_window_only_a_preset_answers_is_not_an_exact_read () =
-  let runtime_toml =
-    {|[providers.deepseek-anthropic]
-protocol = "messages-http"
-endpoint = "https://api.deepseek.com/anthropic"
-
-[models.messages-unwindowed]
-api-name = "messages-rowless-probe"
-
-[models.messages-unwindowed.capabilities]
-accepted-reasoning-efforts = ["low", "high"]
-supports-response-format-json = false
-supports-structured-output = false
-max-output-tokens = 32768
-
-[deepseek-anthropic.messages-unwindowed]
-
-[runtime]
-default = "deepseek-anthropic.messages-unwindowed"
-|}
-  in
-  let unwindowed = "deepseek-anthropic.messages-unwindowed" in
-  let previous = Llm_provider.Catalog_snapshot.current () in
-  Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
-  @@ fun () ->
-  Llm_provider.Catalog_snapshot.reset ();
-  require_provider_preset_only ~wire:Llm_provider.Provider_kind.Anthropic
-    ~provider_id:"deepseek-anthropic" ~model_id:"messages-rowless-probe";
-  with_temp_runtime_toml runtime_toml @@ fun path ->
-  let label = "unwindowed rowless model" in
-  let runtime = loaded_runtime (with_config_runtimes ~label path Fun.id) unwindowed in
-  (match Runtime_instance.resolve_max_context_of_runtime runtime with
-   | Some (200_000, Runtime_instance.Capability) -> ()
-   | Some _ | None -> fail "only the anthropic preset answers the unwindowed window, with 200,000");
-  check exact_reads "a window only the preset answers is not stated"
-    [ Runtime_exact_reads.Context_window ]
-    (unstated_exact_reads runtime);
-  require_left_out (snapshot_of_config ~label path) unwindowed
-;;
-
 type materialized_catalog_fact = Context_window | Price_row
 
 let test_runtime_selection_owns_catalog ~initially_known ~fact () =
@@ -6790,12 +5077,8 @@ let () =
             test_browser_config_publication_follows_visible_file;
           test_case "same model serves three context windows concurrently" `Quick
             test_same_model_context_windows_coexist;
-          test_case "one model table serves three context windows concurrently" `Quick
-            test_one_model_table_serves_three_context_windows;
           test_case "the narrowest declared context reaches admission" `Quick
             test_the_narrowest_declared_context_reaches_admission;
-          test_case "context declarations resolve by deployment scope" `Quick
-            test_context_declaration_precedence_and_http_agreement;
           test_case "scoped context declarations reject invalid values" `Quick
             test_context_declarations_reject_nonpositive_and_wrong_type;
           test_case "scoped declarations retain real catalog context caps" `Quick
@@ -6835,12 +5118,7 @@ let () =
           test_case
             "deployment AGENT_CORE catalog modality priority strings resolve"
             `Quick test_deployment_agent_core_model_catalog_modality_priorities_resolve;
-          test_case "exact-output lane config is ordered and rejects duplicates" `Quick
-            test_exact_output_lane_config_is_ordered_and_rejects_duplicates
-        ; test_case "off exact lanes retain unavailable candidates" `Quick test_off_exact_lanes_retain_unavailable_candidates
-        ; test_case "exact lane activity preserves settings and required lanes" `Quick test_exact_lane_activity_preserves_configuration;
-          test_case "exact-output lane slots mix kinds in order" `Quick
-            test_exact_output_lane_slots_mix_kinds_in_order;
+          test_case "exact lane activity preserves settings and required lanes" `Quick test_exact_lane_activity_preserves_configuration;
           test_case "exact-output lane rejects unknown keys" `Quick
             test_exact_output_lane_rejects_unknown_key;
           test_case "exact-output lane rejects unknown lane ids" `Quick
@@ -6853,12 +5131,8 @@ let () =
             test_curator_models_belong_to_the_actual_installation;
           test_case "add-on exact-output lane tables are refused where wrong" `Quick
             test_addon_exact_output_lane_tables_are_refused_where_wrong;
-          test_case "lane rejects unknown keys" `Quick
-            test_lane_rejects_unknown_key;
-          test_case "lane order parsing and strict rejection" `Quick
-            test_lane_order_parsing_and_rejection;
-          test_case "model rejects unknown keys" `Quick
-            test_model_rejects_unknown_key;
+          test_case "a job that follows no order leaves the refusal to the default" `Quick
+            test_a_job_that_follows_no_order_leaves_the_refusal_to_the_default;
           test_case "kimi-for-coding declares the reasoning it returns" `Quick
             test_kimi_for_coding_declares_the_reasoning_it_returns;
           test_case
@@ -6867,8 +5141,6 @@ let () =
           test_case
             "raw saves commit exact state and refuse stale editor revisions"
             `Quick test_save_config_text_commits_exact_registry_with_runtime_state;
-          test_case "a save keeps a slot the catalog cannot bind" `Quick
-            test_a_save_keeps_a_slot_the_catalog_cannot_bind;
           test_case
             "web_search TOML keys resolve through the declarative catalog"
             `Quick test_toml_catalog_resolves_web_search_keys;
@@ -6876,10 +5148,6 @@ let () =
             test_runtime_toml_reserves_web_search_namespace;
           test_case "runtime table rejects unknown keys" `Quick
             test_runtime_toml_rejects_unknown_runtime_key;
-          test_case "runtime table allows profile tables" `Quick
-            test_runtime_toml_allows_runtime_profile_tables;
-          test_case "runtime table rejects removed media_failover" `Quick
-            test_runtime_toml_rejects_removed_media_failover;
           test_case "runtime table parses optional [runtime.media]" `Quick
             test_runtime_toml_parses_optional_media_table;
           test_case
@@ -6920,32 +5188,10 @@ let () =
             `Quick test_anthropic_thinking_control_on_official_client_is_refused;
           test_case "runtime locality uses provider schema" `Quick
             test_runtime_locality_uses_provider_schema;
-          test_case
-            "runtime capability gate reports missing catalog models"
-            `Quick test_runtime_capability_gate_reports_missing_catalog_models;
-          test_case "assignment-only catalog gap isolates requests and recovers" `Quick
-            test_degraded_assignment_isolation_preserves_routing_and_recovers;
-          test_case "a fully-dropped lane refuses degraded boot and names the lane" `Quick
-            test_fully_dropped_lane_refuses_degraded_boot_and_names_the_lane;
-          test_case
-            "server degraded init still rejects unavailable lane and media routes"
-            `Quick test_server_degraded_init_rejects_uncatalogued_lane_and_media_routes;
-          test_case
-            "server degraded init disables unreferenced uncatalogued runtimes"
-            `Quick test_server_degraded_init_disables_unreferenced_uncatalogued_runtimes;
-          test_case "server degraded init preserves lane order"
-            `Quick test_server_degraded_init_preserves_lane_order;
-          test_case
-            "server degraded init rejects uncatalogued default"
-            `Quick test_server_degraded_init_rejects_uncatalogued_default;
           test_case "runtime enabled defaults true" `Quick
             test_runtime_toml_enabled_defaults_true;
           test_case "disabled provider excludes all of its bindings" `Quick
             test_runtime_provider_disable_excludes_its_bindings;
-          test_case "disabled binding is excluded and rejected when referenced" `Quick
-            test_runtime_binding_disable_excludes_only_that_binding;
-          test_case "verifier_exact slot must name a configured route" `Quick
-            test_verifier_exact_slot_must_name_a_configured_route;
           test_case "exact slot without a body deadline loads degraded" `Quick
             test_exact_slot_without_body_deadline_loads_degraded;
           test_case "exact slot with a body deadline loads" `Quick
@@ -6960,51 +5206,24 @@ let () =
             test_an_existing_gap_does_not_block_an_unrelated_save;
           test_case "a save adding a gap names only the added one" `Quick
             test_a_save_adding_a_gap_names_only_the_added_one;
-          test_case "catalog and gap degradation name both reasons" `Quick
-            test_catalog_and_gap_degradation_name_both_reasons;
-          test_case "unreferenced binding naming an undeclared model fails the load"
-            `Quick test_binding_naming_an_undeclared_model_fails_the_load;
           test_case "non-provider top-level namespaces are not bindings" `Quick
             test_non_provider_namespaces_are_not_bindings;
-          test_case "deliberate disables stay tolerated drops" `Quick
-            test_deliberate_disable_is_still_a_tolerated_drop;
           test_case "of_binding reports an undeclared provider" `Quick
             test_of_binding_reports_an_undeclared_provider;
           test_case "runtime enabled fields require booleans" `Quick
             test_runtime_toml_rejects_non_boolean_enabled;
-          test_case "a binding table's enabled requires a boolean" `Quick
-            test_a_binding_table_rejects_non_boolean_enabled;
-          test_case
-            "every routing field names itself in its diagnostic"
-            `Quick test_every_routing_field_names_itself_in_its_diagnostic;
-          test_case
-            "routing reference domains stay distinct"
-            `Quick test_routing_reference_domains_stay_distinct;
-          test_case
-            "strict init rejects assigned runtime absent from AGENT_CORE catalog"
-            `Quick test_strict_init_rejects_assigned_runtime_absent_from_agent_core_catalog;
           test_case "atomic runtime getters are consistent after init" `Quick
             test_runtime_atomic_getters_are_consistent_after_init;
           test_case "max-concurrent is optional opt-in" `Quick
             test_runtime_toml_parses_optional_max_concurrent;
-          test_case "wizard-default is separate from runtime default marker" `Quick
-            test_runtime_toml_separates_wizard_default_from_runtime_default_marker;
-          test_case "an unknown binding key is refused" `Quick
-            test_runtime_toml_rejects_an_unknown_binding_key;
-          test_case "a table inside a binding is refused" `Quick
-            test_runtime_toml_rejects_a_table_inside_a_binding;
           test_case "every binding key the parser reads is accepted" `Quick
             test_runtime_toml_accepts_every_binding_key_it_reads;
-          test_case "every key of a binding table is accepted" `Quick
-            test_a_binding_table_accepts_every_key_it_reads;
           test_case "non-positive max-concurrent is rejected" `Quick
             test_runtime_toml_rejects_non_positive_max_concurrent;
           test_case "max-concurrent flows from binding to provider config" `Quick
             test_runtime_toml_max_concurrent_flows_to_provider_config;
           test_case "effort flows from step to provider config" `Quick
             test_runtime_toml_reasoning_effort_flows_to_provider_config;
-          test_case "reasoning-effort flows from model row to provider config" `Quick
-            test_a_model_row_effort_flows_to_provider_config;
           test_case "return-progress is optional opt-in" `Quick
             test_runtime_toml_parses_optional_return_progress;
           test_case "repetition samplers are optional opt-in" `Quick
@@ -7021,8 +5240,6 @@ let () =
             test_runtime_toml_parses_the_provider_priority_run_limit;
           test_case "a priority run limit below one is rejected" `Quick
             test_runtime_toml_rejects_a_priority_run_limit_below_one;
-          test_case "a priority run limit reaches only bindings with max-concurrent" `Quick
-            test_a_priority_run_limit_reaches_only_bindings_with_max_concurrent;
           test_case "a priority run limit no binding can use is rejected" `Quick
             test_runtime_toml_rejects_a_priority_run_limit_no_binding_can_use;
           test_case "a priority run limit on an official client is rejected" `Quick
@@ -7074,9 +5291,6 @@ let () =
             "max-context: missing both sources is rejected at load"
             `Quick test_runtime_max_context_missing_both_sources_rejected_at_load;
           test_case
-            "max-context: a binding without a window is rejected at load"
-            `Quick test_a_binding_without_a_window_is_rejected_at_load;
-          test_case
             "assignments: unassigned keeper rides [runtime].default"
             `Quick test_runtime_assignment_default_rider_resolves_to_default_runtime;
           test_case "resolved routing snapshot survives lane reload" `Quick
@@ -7097,33 +5311,12 @@ let () =
             "release-evidence smoke lanes resolve with no environment credential"
             `Quick test_release_evidence_fixture_lanes_resolve_without_environment_credentials
         ; test_case
-            "reasoning-effort parses into the typed variant"
-            `Quick test_model_reasoning_effort_parses_into_the_typed_variant
-        ; test_case
-            "reasoning-effort rejects an unknown value at load"
-            `Quick test_model_reasoning_effort_rejects_unknown_value_at_load
-        ; test_case
             "accepted-reasoning-efforts parse into the typed ladder"
             `Quick test_model_accepted_reasoning_efforts_parse_into_the_typed_list
         ; test_case
             "accepted-reasoning-efforts reject an unknown value at load"
             `Quick
             test_model_accepted_reasoning_efforts_reject_unknown_value_at_load
-        ; test_case
-            "a model without reasoning-effort leaves it unset"
-            `Quick test_model_without_reasoning_effort_leaves_it_unset
-        ; test_case
-            "a model declaring reasoning-uncontrolled reaches the spec"
-            `Quick test_model_reasoning_uncontrolled_parses_into_the_spec
-        ; test_case
-            "a model without reasoning-uncontrolled is not a declaration"
-            `Quick test_model_without_reasoning_uncontrolled_stays_silent
-        ; test_case
-            "a model declaring both reasoning controls is refused"
-            `Quick test_model_declaring_both_reasoning_controls_is_rejected
-        ; test_case
-            "a model row with turn-timeout-s fails to load"
-            `Quick test_model_with_turn_timeout_fails_to_load
         ; test_case
             "load allows a lane that mixes checkpoint owners"
             `Quick test_load_allows_a_lane_that_mixes_checkpoint_owners
@@ -7133,9 +5326,6 @@ let () =
         ; test_case
             "a rowless model is an exact slot only when runtime.toml states every exact read"
             `Quick test_a_rowless_model_is_an_exact_slot_only_when_runtime_toml_states_every_exact_read
-        ; test_case
-            "a window only a preset answers is not an exact read"
-            `Quick test_a_window_only_a_preset_answers_is_not_an_exact_read
         ] )
     ; ( "lsp servers"
       , [ test_case "reads a command per language" `Quick test_lsp_servers_reads_a_command_per_language

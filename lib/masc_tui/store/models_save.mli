@@ -143,6 +143,10 @@ val answered : Wire_models.t -> (answer, failure) result -> t -> t * request lis
 val read : Wire_models.t -> t -> t * request list * action option
 (** The settings were read. With the change they have since this read. *)
 
+val read_in : t -> t * request list
+(** Reads the settings. Only a server that does not run, as it waits for its file, takes
+    in a changed one with that. *)
+
 val read_failed : t -> t
 
 val lost : reason:Say.t -> t -> t

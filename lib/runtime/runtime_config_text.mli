@@ -9,6 +9,12 @@ val edit_runtime_assignment_text :
     assignments table is written. The keeper name is one TOML key segment.
     Verifies the edited document before returning it to the caller to commit. *)
 
+val put_on_order_text :
+  string -> keeper_name:string -> order:string option -> (string, string) result
+(** {!edit_runtime_assignment_text} for a choice somebody makes: [order] has
+    to be the name of an order the same text declares, and the refusal says
+    which ones it has. [None] clears the entry. *)
+
 val update_egress_allow_text :
   string -> keeper_name:string -> allow:string list ->
   (string, Toml_line_editor.refusal) result
@@ -24,8 +30,7 @@ val remove_egress_allow_text :
 (** runtime.toml text without [keeper_name]'s egress table. The keeper then
     has no allowlist, which admits nothing rather than everything. Pure. *)
 
-(** A place in runtime.toml that can name a lane. [\[runtime.media\]] overrides
-    and [verifier_exact] slots name runtimes only and are not here. *)
+(** A place in runtime.toml that names an order. *)
 type route_reference =
   | Keeper_assignment of string  (** [\[runtime.assignments\].<keeper>] *)
   | Default_runtime  (** [\[runtime\].default] *)
@@ -71,7 +76,6 @@ val remove_own_exec_ssh_endpoint_text :
     another Keeper's declaration names the endpoint is the caller's to know:
     the registry does not hold it. Pure. *)
 
-val lane_is_declared : Runtime_schema.config -> string -> bool
 val lane_references :
   Runtime_schema.config -> (string * Fusion_policy.seat_kind * string) list ->
   lane_id:string -> route_reference list

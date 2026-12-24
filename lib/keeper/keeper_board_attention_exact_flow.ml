@@ -91,7 +91,6 @@ let registry_setup_error = function
   | Runtime_exact_output_registry.Blank_lane_slot _
   | Runtime_exact_output_registry.Duplicate_lane_slot _
   | Runtime_exact_output_registry.Invalid_lane_slot _
-  | Runtime_exact_output_registry.Lane_thinking_not_encodable _
   | Runtime_exact_output_registry.Required_lane_unavailable _
   | Runtime_exact_output_registry.Required_lane_disabled _
   | Runtime_exact_output_registry.Resolver_snapshot_rejected _

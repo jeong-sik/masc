@@ -244,7 +244,6 @@ let route_candidates ?keeper_name route =
       (match Runtime_lane.ordered_candidates_for ?keeper_name lane with
        | first :: rest -> Ok (lookup, first, rest)
        | [] -> missing route)
-    | `Unavailable model -> missing model.Runtime.runtime_id
     | `Missing -> missing route
 ;;
 

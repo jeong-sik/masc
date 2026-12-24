@@ -381,7 +381,6 @@ let keeper ?(follows_default = false) ?(skipped = []) ~order ~step (s : step) na
     name;
     order = Some order;
     follows_default;
-    outside_orders = false;
     next = Some next;
     next_after = List.filter (fun other -> other <> next) (callable order @ callable "spare");
     resumes_at = None;

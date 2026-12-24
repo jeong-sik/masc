@@ -17,7 +17,6 @@ const HOUR = 3600
 const resolved = (runtimes: readonly RuntimeResolution[] = []): OverviewRead<RuntimeResolvedPayload> => ({
   kind: 'ready',
   data: {
-    config_path: null,
     default_route: null,
     spare_lane: null,
     default_runtime: null,
@@ -33,12 +32,10 @@ const runtimeRow = (id: string, providerId: string, model: string): RuntimeResol
   provider: providerId,
   provider_id: providerId,
   model,
-  model_table_id: model,
   effective_max_context: 200_000,
   max_context_source: 'capability',
   max_output_tokens: null,
   is_local: false,
-  is_default: false,
   quota_rest: null,
   account_fact_noted_at: null,
   standing: UNVERIFIED,

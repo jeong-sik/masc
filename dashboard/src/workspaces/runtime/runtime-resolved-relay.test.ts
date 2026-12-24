@@ -18,23 +18,16 @@ function makeRelayRuntime(
     provider: 'OpenAI',
     providerId: 'openai',
     model: 'gpt-5',
-    modelTableId: 'gpt-5',
-    bindingTableKey: 'review',
     declaredReasoningEffort: 'high',
-    exactBodyDeadlineMissing: false,
     exactSlotKind: 'HTTP',
     effectiveMaxContext: 200_000,
     maxContextSource: 'binding_override',
     maxOutputTokens: 16_384,
     isLocal: false,
-    isDefault: true,
     credentialState: 'CONFIGURED',
-    credentialReady: true,
     reviewModel: {
       modelIdentity: 'gpt-5',
       displayLabel: 'gpt-5 high',
-      effectiveEffort: 'high',
-      isAntigravity: false,
       status: 'ELIGIBLE',
     },
     supportsImageInput: true,
@@ -72,7 +65,6 @@ function makeRelayInput(
   const rt = makeRelayRuntime()
   return {
     generatedAt: '2026-12-15T00:00:00Z',
-    configPath: '/ws/.masc/config/runtime.toml',
     defaultRoute: 'main',
     spareLane: null,
     defaultRuntime: rt,
@@ -95,18 +87,6 @@ function makeRelayInput(
         keeper: 'dreamer',
         assignmentSource: 'DEFAULT',
         resolved: { __typename: 'RuntimeAssignmentMissing', missing: true },
-      },
-      {
-        keeper: 'broken',
-        assignmentSource: 'EXPLICIT',
-        resolved: {
-          __typename: 'RuntimeAssignmentUnavailable',
-          runtimeId: 'bad.rt',
-          message: 'Model missing',
-          providerId: 'bad',
-          providerLabel: 'Bad',
-          modelId: 'missing-model',
-        },
       },
     ],
     media: { visionReader: 'openai.gpt-5', imageGenerator: null },
@@ -136,7 +116,6 @@ describe('runtime-resolved-relay', () => {
     if (!res.ok) return
 
     expect(res.value.generated_at_iso).toBe('2026-12-15T00:00:00Z')
-    expect(res.value.config_path).toBe('/ws/.masc/config/runtime.toml')
     expect(res.value.default_route).toBe('main')
     expect(res.value.media).toEqual({ vision_reader: 'openai.gpt-5', image_generator: null })
     expect(res.value.lanes).toEqual([
@@ -150,21 +129,6 @@ describe('runtime-resolved-relay', () => {
     expect(res.value.assignments).toEqual([
       { keeper: 'sangsu', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'main' } },
       { keeper: 'dreamer', assignment_source: 'default', resolved: { kind: 'missing', id: null } },
-      {
-        keeper: 'broken',
-        assignment_source: 'explicit',
-        resolved: {
-          kind: 'unavailable',
-          id: 'bad.rt',
-          reason: {
-            kind: 'missing_catalog_model',
-            message: 'Model missing',
-            provider_id: 'bad',
-            provider_label: 'Bad',
-            model_id: 'missing-model',
-          },
-        },
-      },
     ])
 
     const rt = res.value.runtimes[0]!
@@ -173,24 +137,17 @@ describe('runtime-resolved-relay', () => {
       provider: 'OpenAI',
       provider_id: 'openai',
       model: 'gpt-5',
-      model_table_id: 'gpt-5',
-      binding_table_key: 'review',
       declared_reasoning_effort: 'high',
-      exact_body_deadline_missing: false,
       exact_slot_kind: 'http',
       effective_max_context: 200_000,
       max_context_source: 'binding_override',
       api_max_concurrent: 4,
       max_output_tokens: 16_384,
       is_local: false,
-      is_default: true,
       credential_state: 'configured',
-      credential_ready: true,
       review_model: {
         model_identity: 'gpt-5',
         display_label: 'gpt-5 high',
-        effective_effort: 'high',
-        is_antigravity: false,
         status: 'eligible',
       },
       quota_rest: {
@@ -396,7 +353,6 @@ describe('runtime-resolved-relay', () => {
           return Response.json(
             runtimeResolvedGqlBody({
               generated_at_iso: '2026-12-15T01:00:00Z',
-              config_path: 'config/runtime.toml',
               default_route: 'default',
               runtimes: [
                 {
@@ -404,13 +360,11 @@ describe('runtime-resolved-relay', () => {
                   provider: 'Anthropic',
                   provider_id: 'anthropic',
                   model: 'claude-sonnet',
-                  model_table_id: 'claude-sonnet',
                   effective_max_context: 200_000,
                   max_context_source: 'capability',
                   api_max_concurrent: 3,
                   max_output_tokens: 8192,
                   is_local: false,
-                  is_default: true,
                   credential_state: 'configured',
                   quota_rest: null,
                   failed_attempt: {

@@ -94,11 +94,6 @@ let key_missing = function
   | Person_scoped -> false
 ;;
 
-let is_operator_ready = function
-  | Configured | Not_required | Client_managed -> true
-  | Person_scoped | Missing | Unconfigured -> false
-;;
-
 let home_unread (runtime : Runtime_instance.t) =
   match Runtime_instance.unread runtime with
   | Some (Runtime_account_fault.Home_config (_ : string)) -> true

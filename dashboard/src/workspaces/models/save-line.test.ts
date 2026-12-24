@@ -288,6 +288,20 @@ it('tells a settings file that cannot be used from a server that cannot be reach
   expect(server.sent).toEqual([{ revision: 'by-hand', changes: [] }, { revision: 'by-hand', changes: [] }])
 })
 
+it('has a changed file taken in while it reads again only by a server that waits for one', async () => {
+  const { server, line } = begin()
+  server.now = at('r1', undefined, { changedRevision: 'by-hand' })
+  await line.readAgain()
+  expect([server.held.value.changedRevision, server.sent]).toEqual(['by-hand', []])
+  server.now = at('r1', undefined, { changedRevision: 'by-hand', running: false })
+  server.next(refused)
+  await line.readAgain()
+  expect(line.notTakenIn.value).toMatchObject({ file: 'by-hand', why: { kind: 'refused' } })
+  server.saves(at('r2'))
+  await line.readAgain()
+  expect([server.sent.length, server.held.value.revision, line.notTakenIn.value]).toEqual([2, 'r2', null])
+})
+
 it('says nothing to the next session about a change of the last one', async () => {
   const { server, line } = begin()
   const land = server.holds()

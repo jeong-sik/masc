@@ -276,7 +276,7 @@ let job_of_yojson json : (job, string) result =
   let+ max_output_tokens =
     stated_or_null fields json "max_output_tokens" Fields.required_int_field
   in
-  { owner; enabled; max_output_tokens; steps; names_runtimes = false }
+  { owner; enabled; max_output_tokens; steps }
 ;;
 
 let changes_of_yojson json =
@@ -469,7 +469,7 @@ let fault_fields : Runtime_config_error.step_fault -> string * json_fields = fun
 
 let refusal_fields : refusal -> string * json_fields = function
   | Already_connected account -> "already_connected", [ "account", text account ]
-  | Order_absent order -> "order_absent", [ "order", text order ]
+  | Order_absent { order; named_by = _ } -> "order_absent", [ "order", text order ]
   | Order_exists order -> "order_exists", [ "order", text order ]
   | Order_in_use { order; references } ->
     "order_in_use", ("order", text order) :: reference_fields references
@@ -520,7 +520,12 @@ let at_its_key ({ path; message } : Runtime_toml.parse_error) = path ^ ": " ^ me
 
 let refusal_text : refusal -> string = function
   | Already_connected account -> Printf.sprintf "account %S gets in the same way" account
-  | Order_absent order -> Printf.sprintf "no order is called %S" order
+  | Order_absent { order; named_by = [] } -> Printf.sprintf "no order is called %S" order
+  | Order_absent { order; named_by = _ :: _ as routes } ->
+    Printf.sprintf
+      "no order is called %S, as named by %s"
+      order
+      (String.concat ", " (List.map Text.route_reference_to_string routes))
   | Order_exists order -> Printf.sprintf "an order called %S is there already" order
   | Order_in_use { order; references } ->
     Printf.sprintf

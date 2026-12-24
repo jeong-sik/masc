@@ -93,9 +93,8 @@ streaming = false
   in
   write config_path config_text;
   (match Runtime.init_default_degraded_report ~config_path with
-   | Ok Runtime.Initialized -> ()
-   | Ok (Runtime.Initialized_degraded _) -> fail "fixture catalog unexpectedly unavailable"
-   | Error error -> fail (Runtime.strict_init_error_to_string error));
+   | Ok () -> ()
+   | Error error -> fail error);
   let view =
     Runtime_resolved_view.load ~now:(Unix.gettimeofday ())
       ~config:(Workspace.default_config base_path)

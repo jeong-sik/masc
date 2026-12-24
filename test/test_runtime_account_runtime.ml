@@ -95,7 +95,7 @@ let the_account_is_asked_what_its_person_asks () =
       (option string)
       "its effort"
       (Some (Effort.to_string Effort.High))
-      (Option.map Effort.to_string runtime.binding.effort);
+      (Option.map Effort.to_string runtime.model.reasoning_effort);
     check (option string) "the home is the person's" (Some home) runtime.provider.account_home;
     List.iter
       (fun (why, asked) -> check string why "refused" (outcome (asked_of "claude_code" asked)))

@@ -222,15 +222,6 @@ let test_empty () =
     check int "empty batch has no runtimes" 0 (List.length runtimes);
     check int "empty batch has no drops" 0 (List.length dropped))
 
-let test_disabled_binding () =
-  let cfg = unused_http_configuration () in
-  let original = List.hd (ordered_bindings cfg) in
-  let binding = {original with Runtime_schema.enabled=false} in
-  with_rejected_http_catalog (fun () ->
-    match Runtime_instance.partition_bindings cfg [binding] with
-    | [], [_, Runtime_config_error.Binding_disabled] -> ()
-    | _ -> fail "disabled binding must retain its drop reason without HTTP lookup")
-
 let test_disabled_provider () =
   let cfg = unused_http_configuration () in
   let cfg = {cfg with Runtime_schema.providers=List.map
@@ -240,15 +231,13 @@ let test_disabled_provider () =
     | [], [_, Runtime_config_error.Provider_disabled "construction"] -> ()
     | _ -> fail "disabled provider must retain its drop reason without HTTP lookup")
 
-let test_unresolved ~provider () =
+let test_missing_provider () =
   let cfg = unused_http_configuration () in
   let original = List.hd (ordered_bindings cfg) in
-  let binding = if provider then {original with Runtime_schema.provider_id="missing-provider"}
-    else {original with Runtime_schema.model_id="missing-model"; spec=None} in
+  let binding = {original with Runtime_schema.provider_id="missing-provider"} in
   with_rejected_http_catalog (fun () ->
-    match provider, Runtime_instance.partition_bindings cfg [binding] with
-    | true, ([], [_, Runtime_config_error.Provider_not_declared "missing-provider"])
-    | false, ([], [_, Runtime_config_error.Model_not_declared "missing-model"]) -> ()
+    match Runtime_instance.partition_bindings cfg [binding] with
+    | [], [_, Runtime_config_error.Provider_not_declared "missing-provider"] -> ()
     | _ -> fail "unresolved binding must retain its typed drop without HTTP lookup")
 
 let () = run "runtime batch construction snapshot"
@@ -262,7 +251,5 @@ let () = run "runtime batch construction snapshot"
    "unused HTTP catalog", [
     test_case "native-only batch keeps native ownership" `Quick test_native_only;
     test_case "empty batch remains empty" `Quick test_empty;
-    test_case "disabled binding keeps typed drop" `Quick test_disabled_binding;
     test_case "disabled provider keeps typed drop" `Quick test_disabled_provider;
-    test_case "missing provider keeps typed drop" `Quick (test_unresolved ~provider:true);
-    test_case "missing model keeps typed drop" `Quick (test_unresolved ~provider:false)]]
+    test_case "missing provider keeps typed drop" `Quick test_missing_provider]]

@@ -88,9 +88,6 @@ let build_direct_runtime_execution
     | None ->
       (match Runtime.Routing.resolve_assignment snapshot runtime_id with
        | `Missing -> Ok (runtime_id, [])
-       | `Unavailable missing ->
-         Error (Runtime_agent_core_runner.runtime_catalog_error_to_core_error
-           ("Capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing))
        | `Lane lane ->
          let* lane = Keeper_model_choice.for_request ~keeper_name:(Some meta.name) model_choice lane in
          (match Runtime_lane.ordered_candidates_for ~keeper_name:meta.name lane with

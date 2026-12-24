@@ -40,7 +40,7 @@ let parse_string_expect_error label s =
 
 (* What the one step of [step_toml] asks of its model. *)
 let asked_of_the_model cfg =
-  match List.filter_map (fun (b : Schema.binding) -> b.spec) cfg.Schema.bindings with
+  match List.map (fun (b : Schema.binding) -> b.spec) cfg.Schema.bindings with
   | [ spec ] -> spec
   | made -> failf "one step made %d runtimes" (List.length made)
 ;;

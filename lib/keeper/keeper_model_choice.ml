@@ -82,7 +82,7 @@ let assigned ~keeper_name =
     Option.bind (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name) (fun route ->
       match Runtime.resolve_assignment_for_keeper ~keeper_name route with
       | `Lane lane -> Some lane
-      | `Missing | `Unavailable _ -> None)
+      | `Missing -> None)
   | Active_person_keeper _ | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> None
 ;;
 

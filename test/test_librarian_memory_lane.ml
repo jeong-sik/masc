@@ -249,23 +249,31 @@ let lane_decl ?(max_output_tokens = Some 8192) slot_ids
   ; steps = Own []
   ; slot_ids
   ; max_output_tokens
-  ; thinking = None
   }
 
-(* The same resolver snapshot under other declarations, with no runtime
+(* The targets of the loaded runtimes under other declarations, with no runtime
    observation beside any target. *)
-let republish registry lane =
-  match
-    Registry.publish ~cli_runtime_ids:[] ~lanes:[ lane ] (Registry.resolver_snapshot registry)
-  with
+let republish lane =
+  let catalog =
+    Runtime.exact_output_resolver_catalog
+      ~turned_off_ids:[]
+      ~exact_output_lane_decls:(Runtime.jobs ())
+      (Runtime.get_runtimes ())
+    |> require_ok "catalog"
+  in
+  let resolver =
+    Runtime.load_exact_output_resolver_snapshot catalog.Runtime.catalog_input
+    |> require_ok "resolver snapshot"
+  in
+  match Registry.publish ~cli_runtime_ids:[] ~lanes:[ lane ] resolver with
   | Ok registry -> registry
   | Error error -> failf "republish: %s" (Registry.publication_error_to_string error)
 
 let test_the_first_slot_without_a_window_names_the_lane_unknown () =
-  with_registry (runtime_toml ()) (fun ~root:_ registry ->
+  with_registry (runtime_toml ()) (fun ~root:_ _ ->
     check result "the first slot in declared order"
       (Error (Lane.Window_unknown { slot = fast }))
-      (resolve (republish registry (lane_decl [ fast; wide ]))))
+      (resolve (republish (lane_decl [ fast; wide ]))))
 
 (* A CLI slot reads the active table, as its call does. *)
 let test_a_cli_slot_without_a_runtime_leaves_no_value () =
@@ -277,14 +285,14 @@ let test_a_cli_slot_without_a_runtime_leaves_no_value () =
       (resolve registry))
 
 let test_a_lane_with_no_admitted_slot () =
-  with_registry (runtime_toml ()) (fun ~root:_ registry ->
+  with_registry (runtime_toml ()) (fun ~root:_ _ ->
     check result "every declared slot was rejected" (Error Lane.No_admitted_slots)
-      (resolve (republish registry (lane_decl [ "openrouter.absent" ]))))
+      (resolve (republish (lane_decl [ "openrouter.absent" ]))))
 
 let test_a_table_without_a_reserve () =
-  with_registry (runtime_toml ()) (fun ~root:_ registry ->
+  with_registry (runtime_toml ()) (fun ~root:_ _ ->
     check result "no max_output_tokens" (Error Lane.Reserve_undeclared)
-      (resolve (republish registry (lane_decl ~max_output_tokens:None [ fast ]))))
+      (resolve (republish (lane_decl ~max_output_tokens:None [ fast ]))))
 
 let test_the_question_side_comes_from_the_declaration () =
   let resolved = value (runtime_toml ~lane:mixed_lane ()) |> require_ok "resolved" in

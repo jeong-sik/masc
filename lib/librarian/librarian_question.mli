@@ -65,7 +65,7 @@
     unit outside the RFC 3339 range has a null time.
 
     {b The id.} [front] is half the SHA-256 of the question side (prompt,
-    the answer schema of the question's kind, output reserve, thinking) and
+    the answer schema of the question's kind, output reserve) and
     the memory and working state lines. [back] is half the SHA-256 of the
     units line, or of the [make_room:] line. A change to
     Memory alone changes [front] only, and other units under the same Memory

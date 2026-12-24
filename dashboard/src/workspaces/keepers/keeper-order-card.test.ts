@@ -103,21 +103,13 @@ it('leads to the Models screen while there is no order, and offers to read again
   expect(failed.getByRole('button', { name: '다시 읽기' })).toBeTruthy()
 })
 
-it('says why there is no order while the settings file gives the models the old way, where they are, and what answered last', async () => {
+it('says that the server refuses the settings above the way to a first order, and what answered last', async () => {
   const lastAnswered = { runtimeId: 'claude.opus', model: 'opus', effort: 'high', at: 0 }
-  serve(makeSettings({ defaultOrder: null, keepers: [makeKeeper('planner', null, { followsDefault: true, outsideOrders: true, lastAnswered })] }))
+  serve(makeSettings({ defaultOrder: null, running: false, refusal: 'no order is called "main"', keepers: [makeKeeper('planner', null, { followsDefault: true, lastAnswered })] }))
   const view = render(html`<${KeeperOrderCard} keeperName="planner" />`)
-  expect(words(await view.findByTestId('models-old-ways'))).toContain('Keeper는 지금 쓰는 모델을 그대로 씁니다.')
-  expect(view.getByRole('link', { name: 'runtime.toml 열기' }).getAttribute('href')).toBe('#/settings?section=toml')
+  expect(await view.findByText('서버가 이 설정을 받지 않아서 답하지 않습니다.')).toBeTruthy()
   expect(view.getByText(/^마지막 답: .*opus high$/)).toBeTruthy()
-  expect(view.queryByText(/아직 모델 순서가 없습니다/)).toBeNull()
-})
-
-it('does not say that a Keeper goes on with its model while the server refuses the old settings', async () => {
-  serve(makeSettings({ defaultOrder: null, running: false, refusal: 'unknown key', keepers: [makeKeeper('planner', null, { followsDefault: true, outsideOrders: true })] }))
-  const view = render(html`<${KeeperOrderCard} keeperName="planner" />`)
-  expect(words(await view.findByTestId('models-old-ways'))).not.toContain('그대로 씁니다')
-  expect(view.getByText('서버가 이 설정을 받지 않아서 답하지 않습니다.')).toBeTruthy()
+  expect(view.getByText(/아직 모델 순서가 없습니다/)).toBeTruthy()
 })
 
 it.each<[string, boolean, number]>([

@@ -10,11 +10,6 @@
 .mdl-connect :is(h3, p, ul, pre) { margin: 0; }
 .mdl-connect ul { padding: 0; list-style: none; }
 
-/* With nothing connected the same list is the screen, as wide as the window is. */
-.mdl-first-connect { display: flex; flex-direction: column; gap: var(--sp-3); max-inline-size: 760px; }
-.mdl-first-connect h2 { font-size: var(--fs-16); font-weight: 650; }
-.mdl-first-connect > p { max-inline-size: 64ch; color: var(--fg-2); line-height: 1.6; }
-
 .mdl-connect-part { display: flex; flex-direction: column; gap: var(--sp-1); }
 .mdl-connect-part h3 { color: var(--fg-3); font-size: var(--fs-12); font-weight: 400; }
 .mdl-ways { border: 1px solid var(--card-border); border-radius: var(--card-inset-radius); background: var(--card-inset-bg); overflow: clip; }

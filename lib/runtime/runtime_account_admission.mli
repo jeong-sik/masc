@@ -16,14 +16,10 @@ val by_provider_id : at_fault -> string * Runtime_account_fault.t
 (** As a refusal, a log and a report name it. *)
 
 val faults :
-  fusion_seats:(unit -> (string * Fusion_policy.seat_kind * string) list) ->
   Runtime_schema.config ->
   Runtime_instance.t list ->
   at_fault list
-(** Each account at fault once, in the order its runtimes come in.
-    [fusion_seats] are the seats of the same text
-    ({!Fusion_config.seats_a_run_calls}), read only when an account is at
-    fault. *)
+(** Each account at fault once, in the order its runtimes come in. *)
 
 val left_out :
   at_fault list -> Runtime_instance.t -> Runtime_config_error.drop_reason option

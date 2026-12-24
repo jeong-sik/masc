@@ -1,6 +1,6 @@
 /** Makes an order: press the models in the order they are called, and save. The name is filled in from the first one. */
 
-import { useId, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
+import { useId, useState, type SyntheticEvent } from 'react'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { landed } from './dragging'
@@ -13,7 +13,7 @@ import { useAreHeld, type Save } from './saving'
 import type { StepDraft } from './step-draft'
 import { StepEditor } from './step-editor'
 import { useInSight } from './use-in-sight'
-import { keepsOldWays, releasedWords } from './who-uses-edits'
+import { releasedWords } from './who-uses-edits'
 import { counted, readTokens, say, tokenWords } from './words'
 
 /** What the first order there is is called, here as in the terminal. */
@@ -63,26 +63,34 @@ function WindowField({ text, isWrong, onType }: { readonly text: string; readonl
   `
 }
 
-function EverybodyField({ count, isChosen, onChoose }: { readonly count: number; readonly isChosen: boolean; readonly onChoose: (isChosen: boolean) => void }) {
+function EverybodyField({ count, isFirst, isChosen, onChoose }: {
+  readonly count: number
+  /** The first order is everybody's: the server takes no settings without a default order. */
+  readonly isFirst: boolean
+  readonly isChosen: boolean
+  readonly onChoose: (isChosen: boolean) => void
+}) {
   const areHeld = useAreHeld()
   const released = releasedWords(useModels().stored, false)
   return html`
-    <label className="mdl-check">
-      <input
-        type="checkbox" checked=${isChosen}
-        onChange=${(event: SyntheticEvent<HTMLInputElement>) => { if (!areHeld) onChoose(event.currentTarget.checked) }}
-      />
-      ${say(`모든 Keeper ${count}명이 이 순서를 씁니다`, `Use it for ${count === 1 ? 'your Keeper' : `all ${count} Keepers`}`)}
-    </label>
+    ${isFirst
+      ? html`<p className="mdl-hint">${say('모든 Keeper가 이 순서를 씁니다.', 'Every Keeper goes by it.')}</p>`
+      : html`
+        <label className="mdl-check">
+          <input
+            type="checkbox" checked=${isChosen}
+            onChange=${(event: SyntheticEvent<HTMLInputElement>) => { if (!areHeld) onChoose(event.currentTarget.checked) }}
+          />
+          ${say(`모든 Keeper ${count}명이 이 순서를 씁니다`, `Use it for ${count === 1 ? 'your Keeper' : `all ${count} Keepers`}`)}
+        </label>
+      `}
     ${isChosen && released && html`<p className="mdl-hint">${resolveCopy(released)}</p>`}
   `
 }
 
-export function NewOrder({ keeper, onBegun, onClose, onMade }: {
+export function NewOrder({ keeper, onClose, onMade }: {
   /** The Keeper that is to have it alone. `null` when it is made for no one in particular. */
   readonly keeper: string | null
-  /** The person has pressed or written something in it. */
-  readonly onBegun: () => void
   readonly onClose: () => void
   readonly onMade: (name: string) => void
 }) {
@@ -95,15 +103,14 @@ export function NewOrder({ keeper, onBegun, onClose, onMade }: {
   }
   const [typed, setTyped] = useState('')
   const [size, setSize] = useState('')
-  /** What the person said of everybody. Until then the first order is everybody's, and a later one nobody's. */
-  const [chosen, setChosen] = useState<boolean | null>(null)
+  const [isChosen, setIsChosen] = useState(false)
   const name = typed.trim()
   const isTaken = orderNamed(stored, name) !== undefined
   const window = readTokens(size)
   const isSizeWrong = size.trim() !== '' && window === null
   const count = stored.keepers.length
-  const canTakeAll = !keepsOldWays(stored)
-  const everybody = canTakeAll && (chosen ?? stored.orders.length === 0)
+  const isFirst = stored.orders.length === 0
+  const everybody = isFirst || isChosen
   const reach = (at: number, isShared: boolean): string | null => {
     // Whom it is for is said once, under the models.
     if (keeper !== null) return null
@@ -122,10 +129,7 @@ export function NewOrder({ keeper, onBegun, onClose, onMade }: {
       : say(`Keeper ${count}명이 앞의 모델이 안 될 때 이 모델을 부릅니다.`, `Called for ${counted(count, 'Keeper')} when the ones before it fail.`)
   }
   return html`
-    <article
-      ref=${card} className="mdl-card" data-testid="models-new-order"
-      onClickCapture=${onBegun} onInputCapture=${onBegun} onKeyDownCapture=${(event: KeyboardEvent) => { if (event.key === 'Enter') onBegun() }}
-    >
+    <article ref=${card} className="mdl-card" data-testid="models-new-order">
       <${StepEditor}
         label=${say('새 순서', 'New order')}
         first=${[]}
@@ -144,7 +148,7 @@ export function NewOrder({ keeper, onBegun, onClose, onMade }: {
         `}
         foot=${keeper !== null
           ? html`<p className="mdl-hint">${say(`${keeper} Keeper만 이 순서를 씁니다. 다른 Keeper는 그대로입니다.`, `Only ${keeper} uses it. The other Keepers stay as they are.`)}</p>`
-          : count > 0 && canTakeAll && html`<${EverybodyField} count=${count} isChosen=${everybody} onChoose=${setChosen} />`}
+          : count > 0 && html`<${EverybodyField} count=${count} isFirst=${isFirst} isChosen=${everybody} onChoose=${setIsChosen} />`}
         onClose=${close}
         edit=${(drafts: readonly StepDraft[]) => {
           const form = { name: name === '' ? freeName(stored, drafts[0]?.model ?? '') : name, drafts, window }

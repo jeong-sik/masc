@@ -3,10 +3,8 @@ open Wire_models
 open Wire_models_write
 open Wire_models_answer
 
-type apart = No_model | Outside_orders
-
 type t =
-  | Without_order of apart
+  | Without_order
   | Order of string
   | Step of Models_edit.at
   | Empty_seat of media_seat
@@ -24,7 +22,7 @@ let equal (a : t) (b : t) = a = b
 type section = Orders | Accounts | Jobs
 
 let section = function
-  | Without_order _ | Order _ | Unused_orders | Context_cap
+  | Without_order | Order _ | Unused_orders | Context_cap
   | Step { owner = In_order _; _ } ->
       Orders
   | Service _ | Account _ | Described _ | Off_services -> Accounts
@@ -42,12 +40,8 @@ let walkers (settings : Wire_models.t) name =
     (fun (k : keeper) -> Option.equal String.equal k.order (Some name))
     settings.keepers
 
-let without_order (settings : Wire_models.t) apart =
-  let is_it (k : keeper) =
-    Option.is_none k.order
-    && match apart with No_model -> not k.outside_orders | Outside_orders -> k.outside_orders
-  in
-  List.filter is_it settings.keepers
+let without_order (settings : Wire_models.t) =
+  List.filter (fun (k : keeper) -> Option.is_none k.order) settings.keepers
 
 let comes_to name (k : keeper) =
   match k.next with
@@ -63,9 +57,6 @@ type halt = Not_read_yet | Not_accepted of string
 let halt (settings : Wire_models.t) =
   match settings.file with
   | Running | Unread { is_running = true; _ } -> None
-  | (Unread { is_running = false; _ } | Rejected _) when Models_edit.answers_everybody settings
-    ->
-      None
   | Unread { is_running = false; _ } -> Some Not_read_yet
   | Rejected why -> Some (Not_accepted why)
 
@@ -99,7 +90,7 @@ let jobs (settings : Wire_models.t) =
   let waits (j : job) =
     match j.steps with No_steps -> j.enabled | Own _ | Followed _ -> false
   in
-  if Models_edit.answers_everybody settings then
+  if settings.orders = [] then
     let waiting, shown = List.partition waits settings.jobs in
     { waiting; shown }
   else { waiting = []; shown = settings.jobs }
@@ -143,11 +134,8 @@ let fold line ~is_open rows = function
   | [] -> []
   | _ :: _ as items -> line :: (if is_open then List.concat_map rows items else [])
 
-let every { unused; off } (settings : Wire_models.t) =
+let list { unused; off } (settings : Wire_models.t) =
   let of_order (o : order) = Order o.name :: steps (In_order o.name) o.steps in
-  let of_apart apart =
-    if without_order settings apart = [] then None else Some (Without_order apart)
-  in
   let of_job (j : job) =
     let below =
       match j with
@@ -168,17 +156,13 @@ let every { unused; off } (settings : Wire_models.t) =
     [
       [ Context_cap ];
       List.concat_map of_order orders.used;
-      List.filter_map of_apart [ No_model; Outside_orders ];
+      (if without_order settings = [] then [] else [ Without_order ]);
       fold Unused_orders ~is_open:unused of_order orders.unused;
       List.concat_map of_service services;
       fold Off_services ~is_open:off of_service services_off;
       List.concat_map of_job (jobs settings).shown;
       List.map of_seat settings.media;
     ]
-
-(* Without an account there is nothing to change yet. *)
-let list folds (settings : Wire_models.t) =
-  match settings.services with [] -> [] | _ :: _ -> every folds settings
 
 let first part rows =
   List.find_index (fun row -> section row = part && not (equal row Context_cap)) rows
@@ -187,7 +171,7 @@ let first part rows =
 
 let step = function
   | Step at -> Some at
-  | Without_order _ | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
+  | Without_order | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
   | Account _ | Described _ | Off_services | Job _ | Follows_default _ ->
       None
 
@@ -226,7 +210,7 @@ type spot = Line of t | Number of { owner : owner; step : int }
 let at_spot ?(before = []) rows = function
   | Line (Step at) -> Option.map (fun at -> Step at) (same_step ~before rows at)
   | Line
-      (( Without_order _ | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
+      (( Without_order | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
        | Account _ | Described _ | Off_services | Job _ | Follows_default _ ) as row) ->
       List.find_opt (equal row) rows
   | Number { owner; step = number } ->
@@ -242,7 +226,7 @@ let owner_of = function
   | Order name -> Some (In_order name)
   | Empty_seat seat -> Some (In_seat seat)
   | Job job | Follows_default job -> Some (In_job job)
-  | Without_order _ | Unused_orders | Context_cap | Service _ | Account _ | Described _
+  | Without_order | Unused_orders | Context_cap | Service _ | Account _ | Described _
   | Off_services ->
       None
 

@@ -156,7 +156,8 @@ clear the override."""
 name = "runtime_id"
 type = "string"
 description = """
-Optional opaque runtime id. Writes the keeper assignment to runtime.toml."""
+Optional name of an order, X of a [runtime.orders.X] table. Writes the \
+Keeper's assignment to runtime.toml."""
 
 [[params]]
 name = "skills"

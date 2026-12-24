@@ -182,11 +182,9 @@ let job settings row (job : job) =
 
 let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
-  | Without_order _ when settings.orders = [] -> []
-  | Without_order apart ->
-      let names =
-        List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings apart)
-      in
+  | Without_order when settings.orders = [] -> []
+  | Without_order ->
+      let names = List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings) in
       [
         on ~key:Enter "Enter" ~ko:"순서 정하기" ~en:"Give them an order"
           (show (Models_panel.find_order settings ~from:None (Keepers_go names)));

@@ -149,7 +149,6 @@ const USAGE_NOW = 1_700_000_000
 const ACCOUNTS_REFUSAL = 'operator accounts refused for this session'
 
 const EMPTY_RESOLVED: RuntimeResolvedPayload = {
-  config_path: 'runtime.toml',
   default_route: 'default',
   spare_lane: null,
   default_runtime: null,
@@ -195,12 +194,10 @@ function resolvedFor(accounts: RuntimeAccountsPayload): RuntimeResolvedPayload {
       provider: scope.providers[0]?.display_name ?? id,
       provider_id: scope.providers[0]?.id ?? id,
       model: 'fixture-model',
-      model_table_id: 'fixture-model',
       effective_max_context: 200_000,
       max_context_source: 'capability',
       max_output_tokens: null,
       is_local: false,
-      is_default: false,
       quota_rest: null,
       account_fact_noted_at: null,
       standing: UNVERIFIED,

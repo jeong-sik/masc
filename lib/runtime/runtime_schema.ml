@@ -141,7 +141,6 @@ type acp_options =
   ; args : string list
   ; strip_env : string list
   ; skills_dirs : string list
-  ; effort : Llm_provider.Reasoning_effort.t option
   ; mode : string option
   ; contributor_mode : Runtime_acp_client.contributor_mode
   }
@@ -193,7 +192,7 @@ type healthcheck =
 let healthcheck_path path =
   if String.starts_with ~prefix:"/" path
   then Ok (Healthcheck_path path)
-  else Error (Printf.sprintf "healthcheck.path must be absolute, got %S" path)
+  else Error "healthcheck.path must begin with /"
 ;;
 
 (* Space, the control characters below it, and DEL. *)
@@ -328,6 +327,14 @@ let service_of_provider (provider : provider) : Runtime_service.t =
     , _ ) -> Http (catalog_provider_id provider)
 ;;
 
+let takes_jobs (provider : provider) =
+  provider.enabled
+  &&
+  match exact_slot_kind_of_api_format provider.api_format with
+  | Exact_cli -> Option.is_some provider.max_concurrent
+  | Exact_http -> Option.is_some provider.exact_body_timeout_s
+;;
+
 (** {1 Layer 2: Model — what it can do} *)
 
 (** How an OpenAI-compat backend's request body encodes "enable thinking".
@@ -436,7 +443,6 @@ let model_capabilities_default =
 module Antigravity_pool = struct
   type t = Gemini | Third_party [@@deriving show, eq, enumerate]
 
-  let key = "antigravity-quota-pool"
   let name = function Gemini -> "gemini" | Third_party -> "3p"
 end
 
@@ -448,11 +454,9 @@ type thinking_control =
   | Switched of bool
 [@@deriving show, eq]
 
-(** [models.<id>] — capability declaration. A requested model id resolves by
-    exact [api_name] equality; there is no longest-prefix matcher. *)
+(** A model as one step asks for it. *)
 type model_spec =
   { id : string
-  ; table_id : string
   ; api_name : string
   ; tools_support : bool
   ; max_context : int option
@@ -482,20 +486,15 @@ type model_spec =
         the materialized AGENT_CORE [Provider_config]. [None] leaves the caller/AGENT_CORE
         profile unchanged. *)
   ; thinking_control : thinking_control
-    (** [Uncontrolled] is [reasoning-uncontrolled = true], or a step of an
-        order that says nothing about reasoning: no control is sent and the
-        provider does what it does on its own. Only a wire that enables
-        reasoning without a control needs it said: there, a row that declares
-        neither an effort nor this is refused, because silence and a deliberate
-        provider default make the same request and nothing else tells them
-        apart. *)
+    (** [Uncontrolled] is a step that says nothing about reasoning: no control
+        is sent and the provider does what it does on its own. *)
   ; reasoning_effort : Llm_provider.Reasoning_effort.t option
        [@equal fun a b -> a = b]
     (* Reasoning_effort.t is a plain variant with no derived [equal];
        structural equality is exactly right for it, and declaring it here
        keeps the comparison inside masc rather than widening the AGENT_CORE
        module's interface for one consumer. *)
-    (** [reasoning-effort] — per-model reasoning depth. Official-client
+    (** [effort] of the step — reasoning depth. Official-client
         runtimes take no [enable_thinking]
         ({!Keeper_official_client_host.resolve_reasoning_effort} rejects it
         outright), so this is the only declared control over how much a
@@ -569,19 +568,6 @@ let cache_retention_of_string = Llm_provider.Capability_vocab.cache_retention_of
 type binding =
   { provider_id : string
   ; model_id : string
-  ; table_key : string option
-       [@equal fun _ _ -> true]
-    (** The [[<provider>.<table_key>]] table this binding was read from.
-        [efforts] there expand [model_id] ([wide] into [wide-low]); the key
-        stays. [None] for a binding a model set made, which has no table.
-        It says where the binding is written, not what it does, so equality
-        leaves it out: a reload that moves a binding into its own table
-        keeps the runtime's backpressure. *)
-  ; enabled : bool
-    (** Whether this provider x model binding may be materialized. Omitted
-        [enabled] in TOML defaults to [true]. *)
-  ; is_default : bool
-  ; wizard_default : bool
   ; antigravity_quota_pool : Antigravity_pool.t option
   ; max_context : int option
     (** Context override for this provider/model binding, before provider and model defaults. *)
@@ -618,18 +604,16 @@ type binding =
     (** Ollama [options.repeat_last_n]: how many recent tokens
         [repeat_penalty] looks back over. *)
   ; return_progress : bool option
-  ; effort : Llm_provider.Reasoning_effort.t option
-  ; spec : model_spec option
-    (** The model a step of an order made this binding for. [None] for a
-        binding table, whose model is the row [model_id] names. *)
+  ; spec : model_spec
+    (** The model the step asks for, with what the step sends it. *)
   }
 [@@deriving show, eq]
 
 (** {1 Lanes}
 
-    Lanes are ordered failover candidate lists declared in [runtime.lanes.<id>].
-    The declaration carries opaque runtime ids; resolution to materialized
-    runtimes happens in [Runtime] so this module stays dependency-free. *)
+    What a walk calls, in order. The declaration carries opaque runtime ids;
+    resolution to materialized runtimes happens in [Runtime] so this module
+    stays dependency-free. *)
 
 type lane_decl =
   { id : string
@@ -771,6 +755,10 @@ let accounts_of_step ~services (step : order_step) : service_accounts =
     |> Option.fold ~none:Nobody ~some:(fun (service : service) -> service.accounts)
 ;;
 
+let order_names (orders : orders) =
+  List.map (fun (order : order) -> order.id) orders.declared
+;;
+
 (* An order walks as a lane does: one lane step for each of its steps. *)
 let lane_of_order (order : order) : lane_decl =
   { id = order.id
@@ -832,8 +820,6 @@ let exact_lane_table_path = function
 let exact_lane_table_name owner =
   String.concat "." (List.map Toml_line_editor.render_key (exact_lane_table_path owner))
 
-let exact_lane_slots_key = "slots"
-
 (** What [\[runtime.media\]] names a model for. *)
 type media_seat =
   | Reads_images
@@ -865,9 +851,6 @@ type exact_output_lane_decl =
   ; steps : job_steps
   ; slot_ids : string list
   ; max_output_tokens : int option
-  ; thinking : bool option
-    (* [Some flag] sends [enable_thinking = flag] on every HTTP slot of this
-       lane; [None] keeps each slot's own catalog default. *)
   }
 [@@deriving show, eq]
 
@@ -877,20 +860,16 @@ let unstated_job lane =
   ; steps = Own []
   ; slot_ids = []
   ; max_output_tokens = None
-  ; thinking = None
   }
 ;;
 
-type named_models =
-  | Steps of answered_step list
-  | Runtime_ids of string list
-  | No_model
+let steps_of_job (job : exact_output_lane_decl) =
+  match job.steps with
+  | Own steps | Follows_default { steps; _ } -> steps
+;;
 
-let models_of_job (job : exact_output_lane_decl) =
-  match job.steps, job.slot_ids with
-  | (Own (_ :: _ as steps) | Follows_default { steps; _ }), _ -> Steps steps
-  | Own [], (_ :: _ as ids) -> Runtime_ids ids
-  | Own [], [] -> No_model
+let names_no_model (job : exact_output_lane_decl) =
+  List.is_empty (steps_of_job job) && List.is_empty job.slot_ids
 ;;
 
 let follows_default (job : exact_output_lane_decl) =
@@ -977,49 +956,35 @@ let runtime_of_seat (media : media_overrides) = function
   | Makes_images -> media.image_generator
 ;;
 
-let models_of_seat (media : media_overrides) seat =
-  let step =
-    List.find_map
-      (fun (known, step) -> if equal_media_seat known seat then Some step else None)
-      media.steps
-  in
-  match step, runtime_of_seat media seat with
-  | Some step, (Some _ | None) -> Steps [ step ]
-  | None, Some id -> Runtime_ids [ id ]
-  | None, None -> No_model
+let step_of_seat (media : media_overrides) seat =
+  List.find_map
+    (fun (known, step) -> if equal_media_seat known seat then Some step else None)
+    media.steps
 ;;
 
 type config =
   { providers : provider list
-  ; models : model_spec list
   ; bindings : binding list
   ; default_runtime_id : string option
   ; spare_lane_id : string option
   ; keeper_assignments : (string * string) list
-    (** [\[runtime.assignments\]] — keeper name → a declared [\[runtime.lanes\]]
-        name or a runtime id ["provider.model"]. A lane name is resolved first,
-        so a lane whose name is also a runtime id still wins.
-        It assigns the operator's Keepers; a person's Keeper takes the runtime
-        the authorization records give it, and keeper TOML carries no runtime
-        selector. An operator Keeper absent from this table routes to the default
-        runtime; an assignment naming neither a lane nor a runtime is rejected at
-        load ({!Runtime.load_list}), mirroring [\[runtime\].default] validation. The
-        id is an opaque binding key here — only the AGENT_CORE adapter parses it into
-        provider/model/spec. *)
+    (** [\[runtime.assignments\]] — keeper name → the name of its order. It
+        assigns the operator's Keepers; a person's Keeper takes the runtime the
+        authorization records give it, and keeper TOML carries no runtime
+        selector. An operator Keeper absent from this table goes by the default
+        order; a name no order has is rejected at load ({!Runtime.load_list}),
+        as in [\[runtime\].default]. *)
   ; media : media_overrides
     (** Optional [\[runtime.media\]] overrides ([vision_reader], [image_generator]).
-        Each present id must resolve to a configured runtime at load. *)
+        Each holds a step. *)
   ; media_readers : media_reader_decl list
   ; orders : orders
   ; lane_decls : lane_decl list
-    (** [\[runtime.lanes.<id>\]] — ordered failover candidate lists — and the
-        lane each order of [orders] walks as.
-        Declarations are resolved against materialized runtimes at load time;
-        an unknown candidate id is rejected like [\[runtime\].default]. *)
+    (** The lane each order of [orders] walks as. *)
   ; exact_output_lane_decls : exact_output_lane_decl list
-    (** Raw ordered AGENT_CORE target references from
-        [\[runtime.exact_output_lanes.<id>\]]. MASC does not interpret them as
-        provider/model runtime bindings. *)
+    (** The internal jobs: [\[runtime.exact_output_lanes.<id>\]] and
+        [\[runtime.addon_exact_lanes\]], and the jobs of MASC the file says
+        nothing of. *)
   ; exec_ssh_endpoints : Exec_ssh_endpoint.t list
     (** [\[exec.ssh.endpoints.<name>\]] — SSH remote execution endpoint
         registry (Phase 1 SSH lane, spec §4.2). Keeper TOML [remote_endpoint]
@@ -1086,16 +1051,6 @@ let provider_of_id (cfg : config) (id : string) : provider option =
   List.find_opt (fun (p : provider) -> String.equal p.id id) cfg.providers
 ;;
 
-let model_of_id (cfg : config) (id : string) : model_spec option =
-  List.find_opt (fun (m : model_spec) -> String.equal m.id id) cfg.models
-;;
-
-let model_of_binding (cfg : config) (binding : binding) : model_spec option =
-  match binding.spec with
-  | Some _ as spec -> spec
-  | None -> model_of_id cfg binding.model_id
-;;
-
 let exec_ssh_endpoint (cfg : config) (name : string) : Exec_ssh_endpoint.t option =
   List.find_opt
     (fun (endpoint : Exec_ssh_endpoint.t) -> String.equal endpoint.name name)
@@ -1113,15 +1068,20 @@ let binding_key (b : binding) : string =
 ;;
 
 let alone (config : config) provider binding : config =
+  let runtime_id = binding_key binding in
   { config with
     providers = [ provider ]
   ; bindings = [ binding ]
-  ; default_runtime_id = Some (binding_key binding)
+  ; default_runtime_id = Some runtime_id
   ; spare_lane_id = None
   ; keeper_assignments = []
   ; media = empty_media_overrides
   ; orders = no_orders
-  ; lane_decls = []
+  ; lane_decls =
+      [ { id = runtime_id
+        ; steps = [ { Runtime_lane.runtime_ids = [ runtime_id ]; order = Runtime_lane.Fixed } ]
+        }
+      ]
   ; exact_output_lane_decls = []
   }
 ;;

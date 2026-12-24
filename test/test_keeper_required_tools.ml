@@ -83,57 +83,13 @@ tools-support = true
 streaming = false
 %s|} unsupported.base_url supported.base_url (more ~native_command));
   (match Runtime.init_default_degraded_report ~config_path with
-   | Ok Runtime.Initialized -> ()
-   | Ok (Runtime.Initialized_degraded _) -> fail "fixture must resolve every candidate"
-   | Error e -> fail (Runtime.strict_init_error_to_string e));
+   | Ok () -> ()
+   | Error e -> fail e);
   let tool = Agent_core.Tool.create
     ~descriptor:(Agent_core.Tool.ordinary_descriptor Agent_core.Tool_contract.Concurrent)
     ~name:"fixture_tool" ~description:"Offered callable tool." ~parameters:[]
     (fun _ -> Ok {Agent_core.Types.content="fixture result"; content_blocks = None; _meta = None}) in
   f { env; sw; root; unsupported; supported; native_marker; tool }
-
-(* Only [models] and a binding table can say that the model of an official
-   client takes no tools. *)
-let test_a_client_whose_model_takes_no_tools_is_passed_over () =
-  let more ~native_command = Printf.sprintf {|[providers.native]
-protocol = "claude-code"
-command = %S
-[models.no_tools]
-api-name = "tool-fixture"
-max-context = 200000
-tools-support = false
-[native.no_tools]
-[runtime.lanes.client_without_tools_fixture]
-candidates = ["native.no_tools", "good.tool-fixture"]
-|} native_command in
-  with_candidates ~more
-  @@ fun { env; sw; root; supported; native_marker; tool; unsupported = _ } ->
-  let errors = ref [] in
-  (match
-     Keeper_turn_driver.run_named
-       ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "client-without-tools" })
-       ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
-       ~runtime_id:"client_without_tools_fixture" ~keeper_name:"client-without-tools"
-       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
-       ~system_prompt:"Tool requirement dispatch fixture." ~goal:"Answer the request."
-       ~tools:[ tool ] ~agent_core_tools:[ tool ] ~tool_requirement:Required.Required
-       ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
-         errors := (runtime_id, dispatch, error) :: !errors)
-       ~sw ~net:env#net ()
-   with
-   | Ok result -> check string "the next candidate answers" good result.selected_runtime_id
-   | Error error -> fail (Agent_core.Error.to_string error));
-  (match !errors with
-   | [ (runtime_id, dispatch, error) ] ->
-     check string "the client is the one passed over" "native.no_tools" runtime_id;
-     check bool "it is refused before dispatch" true
-       (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
-     check bool "the refusal is about its model, not its binding" true
-       (Option.map (fun (failure : Required.failure) -> failure.reason) (Required.of_core_error error)
-        = Some Required.Model_tools_disabled)
-   | errors -> failf "expected one refusal, got %d" (List.length errors));
-  check bool "the client never launched" false (Sys.file_exists native_marker);
-  check int "the next candidate received one request" 1 (Exact_output_fixture.post_count supported)
 
 let test_required_candidate_delivery () =
   with_candidates
@@ -538,9 +494,8 @@ explicit-read-keeper = "native_fallback_fixture"
 explicit-full-keeper = "native_fallback_fixture"
 |} codex_command account supported.base_url claude spare);
     match Runtime.init_default_degraded_report ~config_path with
-    | Ok Runtime.Initialized -> ()
-    | Ok (Runtime.Initialized_degraded _) -> fail "fixture must resolve every candidate"
-    | Error e -> fail (Runtime.strict_init_error_to_string e)
+    | Ok () -> ()
+    | Error e -> fail e
   in
   install "";
   let tool = Agent_core.Tool.create
@@ -792,7 +747,6 @@ explicit-full-keeper = "native_fallback_fixture"
 let () = Alcotest.run "Required tool delivery across runtime candidates"
   ["actual-dispatch",[
     test_case "skip unsupported bindings before dispatch" `Quick test_required_candidate_delivery;
-    test_case "skip a client whose model takes no tools" `Quick test_a_client_whose_model_takes_no_tools_is_passed_over;
     test_case "a person's chat waits ahead of a Keeper's own work" `Quick test_a_persons_chat_waits_ahead_of_keeper_work;
     test_case "selected media and tool policy survives registry replacement" `Quick test_frozen_runtime_media_survives_registry_replacement;
     test_case "skip unclosed native candidate when accounts exist" `Quick test_unclosed_native_candidate_skipped_when_accounts_present]]

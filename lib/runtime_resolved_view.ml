@@ -18,8 +18,6 @@ type review_model_status =
 type review_model =
   { model_identity : string
   ; display_label : string
-  ; effective_effort : string option
-  ; is_antigravity : bool
   ; status : review_model_status
   }
 
@@ -38,25 +36,20 @@ type runtime =
   ; provider : string
   ; provider_id : string
   ; model : string
-  ; model_table_id : string
-  ; binding_table_key : string option
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; exact_slot_kind : exact_slot_kind
   ; is_local : bool
   ; credential_state : Runtime_credential_state.t
-  ; credential_ready : bool
   ; review_model : review_model
   ; supports_image_input : bool
   ; supports_image_output : bool
-  ; exact_body_deadline_missing : bool
   ; standing : Runtime_standing.standing
   ; last_answered : Runtime_candidate_backpressure.answered option
   ; admission : Runtime_admission.t option
   ; effective_max_context : int
   ; max_context_source : Runtime_instance.max_context_source
   ; max_output_tokens : int option
-  ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
@@ -85,7 +78,6 @@ type exact_lanes =
 
 type assignment_resolution =
   | Assignment_lane of string
-  | Assignment_unavailable of Runtime.missing_catalog_model
   | Assignment_missing
 
 type assignment =
@@ -95,8 +87,7 @@ type assignment =
   }
 
 type 'registry projection =
-  { config_path : string option
-  ; default_route : string option
+  { default_route : string option
   ; spare_lane : string option
   ; default_runtime : runtime option
   ; runtimes : runtime list
@@ -217,35 +208,26 @@ let review_model_of_runtime
       ~antigravity_rows
       (rt : Runtime_instance.t)
     : review_model =
-  let is_antigravity, provider_effort =
+  let is_antigravity =
     match rt.provider.acp with
-    | Some { Runtime_schema.driver = Runtime_acp_client.Antigravity; effort; _ } ->
-      true, effort
+    | Some { Runtime_schema.driver = Runtime_acp_client.Antigravity; _ } -> true
     | Some
         { Runtime_schema.driver =
             Runtime_acp_client.Kimi_code
             | Runtime_acp_client.Mistral_vibe
             | Runtime_acp_client.Muse_code
             | Runtime_acp_client.Grok_build
-        ; effort
         ; _
-        } -> false, effort
-    | None -> false, None
+        }
+    | None -> false
   in
-  let declared_effort =
-    Runtime_acp_client.resolve_effective_effort
-      ?model_effort:rt.model.reasoning_effort
-      ?provider_effort
-      ()
-  in
+  let declared_effort = rt.model.reasoning_effort in
   let trimmed = String.trim rt.model.api_name in
   let lower = String.lowercase_ascii trimmed in
   if is_unspecified_model rt.model.api_name
   then
     { model_identity = lower
     ; display_label = format_display_label ~base:trimmed ~effort:declared_effort
-    ; effective_effort = Option.map Effort.to_string declared_effort
-    ; is_antigravity
     ; status = Review_model_unspecified
     }
   else if is_antigravity
@@ -261,8 +243,6 @@ let review_model_of_runtime
        | None ->
          { model_identity = base
          ; display_label = format_display_label ~base ~effort:effective
-         ; effective_effort = Option.map Effort.to_string effective
-         ; is_antigravity = true
          ; status = Review_model_unsupported
          }
        | Some entry ->
@@ -278,15 +258,11 @@ let review_model_of_runtime
          in
          { model_identity = base
          ; display_label = format_display_label ~base ~effort:effective
-         ; effective_effort = Option.map Effort.to_string effective
-         ; is_antigravity = true
          ; status
          })
     | None ->
       { model_identity = lower
       ; display_label = format_display_label ~base:trimmed ~effort:declared_effort
-      ; effective_effort = Option.map Effort.to_string declared_effort
-      ; is_antigravity = true
       ; status = Review_model_unsupported
       })
   else (
@@ -307,8 +283,6 @@ let review_model_of_runtime
     in
     { model_identity
     ; display_label = format_display_label ~base:base_label ~effort:effective
-    ; effective_effort = Option.map Effort.to_string effective
-    ; is_antigravity = false
     ; status = Review_eligible
     })
 ;;
@@ -334,8 +308,6 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
   ; provider = rt.provider.display_name
   ; provider_id = rt.provider.id
   ; model = rt.model.api_name
-  ; model_table_id = rt.model.table_id
-  ; binding_table_key = rt.binding.table_key
   ; declared_reasoning_effort =
       Option.map Llm_provider.Reasoning_effort.to_string rt.model.reasoning_effort
   ; transport =
@@ -345,20 +317,17 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
   ; exact_slot_kind = Runtime_schema.exact_slot_kind_of_api_format rt.provider.api_format
   ; is_local = Runtime_instance.is_local_runtime rt
   ; credential_state
-  ; credential_ready = Runtime_credential_state.is_operator_ready credential_state
   ; review_model = review_model_of_runtime ~catalog ~antigravity_rows rt
   ; supports_image_input =
       Llm_provider.Capabilities.supports_image_input_of_media media_caps
   ; supports_image_output =
       Llm_provider.Capabilities.supports_image_output_of_media media_caps
-  ; exact_body_deadline_missing = Runtime.exact_slot_lacks_body_deadline rt
   ; standing = evidence.standing
   ; last_answered = evidence.last_answered
   ; admission = admission_of rt
   ; effective_max_context
   ; max_context_source
   ; max_output_tokens = Runtime_instance.max_output_tokens_of_runtime rt
-  ; is_default = rt.binding.is_default
   ; quota_rest = evidence.quota_rest
   ; account_fact_noted_at = evidence.account_fact_noted_at
   ; failed_attempt = evidence.failed_attempt
@@ -395,7 +364,6 @@ let assignment_of (snapshot : Runtime.dashboard_runtime_resolved_snapshot) keepe
     | Some id ->
         (match snapshot.rs_resolve_assignment id with
          | `Lane lane -> Assignment_lane (Runtime_lane.id lane)
-         | `Unavailable missing -> Assignment_unavailable missing
          | `Missing -> Assignment_missing)
     | None -> Assignment_missing
   in
@@ -430,8 +398,7 @@ let project ~now ~(config : Workspace.config) ~admission_of ~registry =
       | None -> read entry)
       snapshot.rs_default_runtime
   in
-  { config_path = snapshot.rs_config_path
-  ; default_route = snapshot.rs_default_route
+  { default_route = snapshot.rs_default_route
   ; spare_lane = Option.map Runtime_lane.id snapshot.rs_spare_lane
   ; default_runtime
   ; runtimes

@@ -58,13 +58,19 @@ val table_fields :
   path:string -> what:string -> Otoml.t -> ((string * Otoml.t) list, parse_error list) result
 (** The fields of a table, written as a section or inline. *)
 
+val fields_or :
+  otherwise:string
+  -> path:string
+  -> Otoml.t
+  -> ((string * Otoml.t) list, parse_error list) result
+(** {!table_fields} with [otherwise] for what is no table. *)
+
 val only_keys :
   path:string -> string list -> (string * Otoml.t) list -> (unit, parse_error list) result
 (** Refuse every field but the ones listed. *)
 
 val single_row : path:string -> 'a list -> ('a, parse_error list) result
-(** The one row a model or binding table reads as when it lists no
-    [efforts]. *)
+(** The row of a list that holds one. *)
 
 type editor_transport = Runtime_protocol.editor_transport = Endpoint | Command
 
@@ -91,15 +97,10 @@ val transport_of_provider :
 
 module Ns = Runtime_toml_namespace
 
-val obsolete_top_level_namespaces : string list
-
-val reserved_provider_ids : string list
-
-val is_reserved : string -> bool
-
 val validate_runtime_id_component :
-  allow_dot:bool ->
   kind:string -> path:string -> string -> (unit, parse_error list) result
 
-val validate_provider_id :
-  path:string -> string -> (unit, parse_error list) result
+val unread_names : Otoml.t -> parse_error list
+(** What stands at the top of the file and nothing reads: the tables in one
+    refusal that says to remove them, and where an account or a model in them
+    goes, and the keys in another. *)

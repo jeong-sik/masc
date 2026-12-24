@@ -145,7 +145,7 @@ let may_get_in line =
       | Client_missing | Used_up | Timed_out | Tools_unused | Not_started -> false)
   | Some (Answered _ | Cannot_be_asked _ | Unread _) | None -> false
 
-type follow_up = Nothing_left | First_order | Into_order of string
+type follow_up = Nothing_left | Into_order of string
 
 let follow_up settings t =
   match t.since with
@@ -153,5 +153,5 @@ let follow_up settings t =
   | Connected { places = { orders = []; _ }; _ } -> (
       let { Models_rows.used; unused } = Models_rows.orders settings in
       match used @ unused with
-      | [] -> First_order
+      | [] -> Nothing_left
       | first :: _ -> Into_order first.name)

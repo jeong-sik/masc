@@ -44,7 +44,6 @@ let split_dotted_key_segments = Config_schema_projection.split_dotted_key_segmen
 let split_table_key = Config_schema_projection.split_table_key
 let is_secret_key = Config_schema_projection.is_secret_key
 let redact_value_secrets = Config_schema_projection.redact_value_secrets
-let collect_provider_ids_union = Config_schema_projection.collect_provider_ids_union
 let group_file_has_header = Config_schema_projection.group_file_has_header
 let classify_runtime_key_reload_scope = Config_schema_projection.classify_runtime_key_reload_scope
 let parse_target = Config_schema_projection.parse_target
@@ -577,7 +576,7 @@ let apply_patch_op ~target text op =
         closed (Toml_line_editor.edit_table_multiline_array text ~path:table ~key ~values:xs))
 ;;
 
-let reload_scope_for_ops ?known_provider_ids ~target ops =
+let reload_scope_for_ops ~target ops =
   List.fold_left
     (fun acc op ->
        let table, key =
@@ -590,8 +589,7 @@ let reload_scope_for_ops ?known_provider_ids ~target ops =
          | Target_runtime ->
            (match Registry.find_by_toml_key full_key with
             | Some (_ : Registry.setting) -> Restart_required
-            | None ->
-              classify_runtime_key_reload_scope ?known_provider_ids full_key)
+            | None -> classify_runtime_key_reload_scope full_key)
          | Target_group _ ->
            (* A group file is read again when a member's next system prompt is built. *)
            Next_turn
@@ -1342,7 +1340,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                ; _
                                } ->
                              Error
-                               "keeper runtime assignment must be a string runtime/lane ID"))
+                               "a Keeper's assignment must be the name of an order"))
                      (Ok None)
                      assignment_ops
                in
@@ -1375,14 +1373,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                        | rt_before ->
                          let rt_before_sha = Env.sha256_hex rt_before in
                          let* rt_after =
-                           Toml_line_editor.edit_table_scalar
+                           Runtime_config_text.put_on_order_text
                              rt_before
-                             ~path:"runtime.assignments"
-                             ~key:keeper_name
-                             ~value:assign_val
-                           |> Result.map_error (fun refusal ->
-                             "runtime assignment edit refused: "
-                             ^ Toml_line_editor.refusal_message refusal)
+                             ~keeper_name
+                             ~order:assign_val
                          in
                          let* () =
                            Runtime.validate_config_text
@@ -1461,15 +1455,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                      | false, false -> file_diff ^ "\n" ^ rt_diff
                    in
                    let diff_hunks = file_hunks @ rt_hunks in
-                   let known_provider_ids =
-                     match target with
-                     | Target_runtime ->
-                       Some (collect_provider_ids_union [ disk_preimage; after_text ])
-                     | Target_keeper _ | Target_keeper_create | Target_group _ -> None
-                   in
-                   let r_scope =
-                     reload_scope_for_ops ?known_provider_ids ~target ops
-                   in
+                   let r_scope = reload_scope_for_ops ~target ops in
                      if dry_run
                      then
                        Ok
@@ -1600,16 +1586,13 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                                    "runtime.toml changed concurrently during keeper assignment patch; reload and retry"
                                                else (
                                                  match
-                                                   Toml_line_editor.edit_table_scalar
+                                                   Runtime_config_text.put_on_order_text
                                                      cur_rt
-                                                     ~path:"runtime.assignments"
-                                                     ~key:keeper_name
-                                                     ~value:assign_val
+                                                     ~keeper_name
+                                                     ~order:assign_val
                                                  with
-                                                 | Error refusal ->
-                                                   error_result
-                                                     Env.Validation_failed
-                                                     (Toml_line_editor.refusal_message refusal)
+                                                 | Error detail ->
+                                                   error_result Env.Validation_failed detail
                                                  | Ok rt_after ->
                                                  match write_keeper () with
                                                  | Error _ as err -> err

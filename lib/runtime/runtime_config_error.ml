@@ -1,8 +1,6 @@
 type drop_reason =
-  | Binding_disabled
   | Provider_disabled of string (* provider id *)
   | Provider_not_declared of string (* provider id the binding names *)
-  | Model_not_declared of string (* model id the binding names *)
   | Catalog_provider_refused of
       { provider_id : string
       ; catalog_provider : string
@@ -13,10 +11,8 @@ type drop_reason =
   | Account_unread of Runtime_account_fault.unread
 
 let string_of_drop_reason = function
-  | Binding_disabled -> "binding is disabled by runtime.toml"
   | Provider_disabled id -> Printf.sprintf "provider %S is disabled by runtime.toml" id
   | Provider_not_declared id -> Printf.sprintf "provider not found: %s" id
-  | Model_not_declared id -> Printf.sprintf "model not found: %s" id
   | Execution_unbuildable reason -> reason
   | Passed_over -> "the step that asks for it cannot run"
   | Account_unread why -> Runtime_account_fault.unread_to_string why
@@ -60,7 +56,6 @@ type exact_slot_degradation =
 type thinking_request_refusal =
   { runtime_id : string
   ; execution_model : string
-  ; declared_model : string
   ; reason : string
   }
 
@@ -76,11 +71,6 @@ type exact_lane_cli_slot_seats_undeclared =
   ; slot_id : string
   ; provider_id : string
   }
-
-type spare_lane_refusal =
-  | Spare_not_declared
-  | Spare_names_exact_lane
-  | Spare_names_runtime
 
 type unfit =
   | Answer_form_unstated of string list
@@ -117,18 +107,19 @@ type order_refusal =
 
 (* The ways loading runtime.toml fails, closed so a consumer decides per case
    instead of matching rendered text — the contract [drop_reason] already keeps
-   one level down. [Toml_unparsable] is the single case whose text comes from
-   the parser and can quote what the operator wrote; every other case names ids
-   and config keys this repository authored. *)
+   one level down. [File_unread (Not_toml _)] is the single case whose text comes
+   from the parser, which can quote any line of the file. The others repeat the
+   names it gives to accounts, services, models, orders and Keepers, and some
+   the value that is wrong. An address can hold a key, so the refusals of
+   [usage-read], [healthcheck] and [request-path] repeat a host at most. *)
 type load_failure =
-  | Toml_unparsable of Runtime_toml.parse_error list
+  | File_unread of Runtime_toml.unread
   | Undeclared_bindings of (string * drop_reason) list
   | Orders_refused of order_refusal list
   | Default_runtime_absent
-  | Default_runtime_unresolved of resolution_failure
-  | Spare_lane_refused of
-      { lane_id : string
-      ; refusal : spare_lane_refusal
+  | Order_not_declared of
+      { named : (string * string) list
+      ; orders : string list
       }
   | Reference_unresolved of
       { site : string
@@ -142,8 +133,7 @@ type load_failure =
   | Max_context_absent of
       { runtime_id : string
       ; execution_model : string
-      ; declared_model : string
-      }
+          }
   | Client_compact_window_below_floor of
       { runtime_id : string
       ; declared_window : int
@@ -151,7 +141,6 @@ type load_failure =
       }
   | Admission_allowances_disagree of
       Llm_provider.Provider_admission.allowance_disagreement list
-  | Official_client_seats_disagree of Runtime_official_client_seats.disagreement list
   | Thinking_requests_inadmissible of thinking_request_refusal list
   | Exact_slot_body_deadlines_absent of exact_slot_body_deadline_gap list
   | Accounts_unusable of (string * Runtime_account_fault.t) list
@@ -163,22 +152,19 @@ type load_failure =
    id happens to be referenced by an assignment, route, or lane. Reporting it
    here — at load, over the whole binding list — is what makes the absence
    visible without a reference to hang the message on (masc#28403).
-   [Binding_disabled], [Provider_disabled], [Execution_unbuildable],
-   [Passed_over] and [Account_unread] stay non-fatal: a binding MASC cannot run
+   [Provider_disabled], [Execution_unbuildable], [Passed_over] and
+   [Account_unread] stay non-fatal: a binding MASC cannot run
    is excluded rather than fatal. *)
 let dangling_reference_reason = function
   | Provider_not_declared id ->
     Some (Printf.sprintf "names provider %S, which has no [providers.%s] row" id id)
-  | Model_not_declared id ->
-    Some (Printf.sprintf "names model %S, which has no [models.%s] row" id id)
   (* A catalog-provider the catalog cannot answer for is the same typo one table
      over: the operator named a row, and dropping the binding would leave the
      account as absent as a missing [providers.x] row would. A stated kind
      beside it is the same choice made twice, and the loader refuses it rather
      than dropping the binding the operator just opted in. *)
   | Catalog_provider_refused _ as reason -> Some (string_of_drop_reason reason)
-  | Binding_disabled | Provider_disabled _ | Execution_unbuildable _ | Passed_over
-  | Account_unread _ -> None
+  | Provider_disabled _ | Execution_unbuildable _ | Passed_over | Account_unread _ -> None
 ;;
 
 let resolution_of ~(dropped_bindings : (string * drop_reason) list)
@@ -198,6 +184,18 @@ let resolution_suffix (resolution : resolution_failure) : string =
       (string_of_drop_reason reason)
   | None -> Printf.sprintf " not found among %d runtimes" resolution.runtime_count
 ;;
+
+let is_no_order = function
+  | "" -> "no order is named"
+  | name -> Printf.sprintf "no order is called %S" name
+;;
+
+let orders_there_are = function
+  | [] -> "the file declares none"
+  | _ :: _ as orders -> "the orders are " ^ String.concat ", " orders
+;;
+
+let no_order ~orders name = is_no_order name ^ "; " ^ orders_there_are orders
 
 (* What an account connected by its service is written with
    (config/model-services.toml): nobody has measured the endpoint of this one. *)
@@ -393,7 +391,8 @@ let lines_of_errors errors =
 ;;
 
 let to_diagnostic_text ~(config_path : string) : load_failure -> string = function
-  | Toml_unparsable errors ->
+  | File_unread unread ->
+    let errors = Runtime_toml.errors_of_unread unread in
     Printf.sprintf
       "runtime config parse failed (%s): %d error(s):\n%s"
       config_path
@@ -409,8 +408,8 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
         dropped
     in
     Printf.sprintf
-      "%s: %d binding(s) reference a provider or model that is not declared, \
-       so the runtime they define does not exist:\n%s"
+      "%s: %d binding(s) name a provider that is not declared or that no catalog \
+       describes, so the runtime they define does not exist:\n%s"
       config_path
       (List.length dangling)
       (String.concat "\n" dangling)
@@ -421,35 +420,15 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (lines_of_errors (List.map error_of_order_refusal refusals))
   | Default_runtime_absent ->
     Printf.sprintf
-      "%s: [runtime].default is required (no default runtime configured; \
-       silent fallback removed)"
+      "%s: [runtime].default is required. It names the order of \
+       [runtime.orders] that answers a Keeper with none of its own"
       config_path
-  | Default_runtime_unresolved resolution ->
-    (* The entry names a route: a declared lane or a runtime. The shared
-       suffix counts runtimes alone, so the lane half is said here rather than
-       leaving the reader to think only a runtime was ever allowed. *)
+  | Order_not_declared { named; orders } ->
+    let at (site, name) = site ^ ": " ^ is_no_order name in
     Printf.sprintf
-      "%s: [runtime].default = %S%s, and no [runtime.lanes] table declares it"
+      "%s: %s"
       config_path
-      resolution.unresolved_id
-      (resolution_suffix resolution)
-  | Spare_lane_refused { lane_id; refusal = Spare_not_declared } ->
-    Printf.sprintf
-      "%s: [runtime].spare = %S, and no [runtime.lanes] table declares it"
-      config_path
-      lane_id
-  | Spare_lane_refused { lane_id; refusal = Spare_names_exact_lane } ->
-    Printf.sprintf
-      "%s: [runtime].spare = %S names an exact-output lane; operator Keeper \
-       turns walk the spare, so name a [runtime.lanes] lane"
-      config_path
-      lane_id
-  | Spare_lane_refused { lane_id; refusal = Spare_names_runtime } ->
-    Printf.sprintf
-      "%s: [runtime].spare = %S names a runtime, not a lane; declare a \
-       [runtime.lanes.<id>] table that lists it and name that lane"
-      config_path
-      lane_id
+      (String.concat "; " (List.map at named @ [ orders_there_are orders ]))
   | Reference_unresolved { site; shape; resolution } ->
     let named =
       match shape with
@@ -459,27 +438,26 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
     Printf.sprintf "%s: %s%s" config_path named (resolution_suffix resolution)
   | Lane_candidate_unresolved { lane_id; resolution } ->
     Printf.sprintf
-      "%s: [runtime.lanes.%s] candidate %S%s"
+      "%s: [runtime.orders.%s] calls %S%s"
       config_path
       lane_id
       resolution.unresolved_id
       (resolution_suffix resolution)
-  | Max_context_absent { runtime_id; execution_model; declared_model } ->
+  | Max_context_absent { runtime_id; execution_model } ->
     Printf.sprintf
-      "%s: runtime %S (model=%s) has no binding/provider max-context or [models.%s].max-context default \
-       and no AGENT_CORE capability catalog max-context; set a scoped declaration or add \
-       the model to the capability catalog (no silent default — \
+      "%s: runtime %S (model=%s) has no max-context from its account or from the model's table \
+       under [runtime.services], and no AGENT_CORE capability catalog max-context; state it at \
+       one of them or add the model to the capability catalog (no silent default — \
        RFC-0206 §2.1)"
       config_path
       runtime_id
       execution_model
-      declared_model
   | Client_compact_window_below_floor { runtime_id; declared_window; client_floor } ->
     Printf.sprintf
       "%s: runtime %S resolves to max-context = %d, and its Claude Code client \
        takes no --autocompact window below %d tokens. Declare at least \
-       %d where this runtime's max-context comes from (binding, provider or \
-       model table)"
+       %d where this runtime's max-context comes from (the order, the account or \
+       the model's table under [runtime.services])"
       config_path
       runtime_id
       declared_window
@@ -488,17 +466,16 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
   | Thinking_requests_inadmissible refusals ->
     let refusal_line (refusal : thinking_request_refusal) =
       Printf.sprintf
-        "- runtime %S (model=%s, [models.%s]): %s"
+        "- runtime %S (model=%s): %s"
         refusal.runtime_id
         refusal.execution_model
-        refusal.declared_model
         refusal.reason
     in
     Printf.sprintf
-      "%s: these runtimes ask for a thinking setting in their model row that \
-       request admission refuses, so every turn on them would fail before it \
-       is sent. Change the row's thinking-support, reasoning-effort or \
-       capabilities table so the request it builds can be carried:\n%s"
+      "%s: these runtimes ask for a thinking setting that request admission \
+       refuses, so every turn on them would fail before it is sent. Change what \
+       the step asks, or the thinking-support or capabilities of the model's \
+       table under [runtime.services]:\n%s"
       config_path
       (String.concat "\n" (List.map refusal_line refusals))
   | Admission_allowances_disagree disagreements ->
@@ -537,22 +514,6 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
                  owners)
          |> String.concat "\n")
        |> String.concat "\n")
-  | Official_client_seats_disagree disagreements ->
-    Printf.sprintf
-      "%s: official client runtimes of one provider account declare different \
-       %s. The account's client processes run under one number, so give every \
-       runtime on it the same value:\n%s"
-      config_path
-      max_concurrent_key
-      (disagreements
-       |> List.map (fun (disagreement : Runtime_official_client_seats.disagreement) ->
-         Printf.sprintf "  provider %s:" disagreement.account
-         :: List.map
-              (fun (runtime_id, number) ->
-                 Printf.sprintf "    %s: %s = %d" runtime_id max_concurrent_key number)
-              disagreement.declarations
-         |> String.concat "\n")
-       |> String.concat "\n")
   | Exact_slot_body_deadlines_absent gaps ->
     Printf.sprintf
       "%s: this change adds %d exact-output slot(s) on a provider that declares \
@@ -589,23 +550,21 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
    belongs instead of falling into a default. *)
 let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   match failure with
-  | Toml_unparsable errors ->
+  | File_unread (Not_toml _) ->
     Printf.sprintf
-      "%s: %d parse error(s) in the file itself. A server that starts with it writes \
-       the parser's own report to its log."
+      "%s: the file is not TOML. A server that starts with it writes the parser's own \
+       report to its log."
       config_path
-      (List.length errors)
+  | File_unread (Refused _)
   | Undeclared_bindings _
   | Orders_refused _
   | Default_runtime_absent
-  | Default_runtime_unresolved _
-  | Spare_lane_refused _
+  | Order_not_declared _
   | Reference_unresolved _
   | Lane_candidate_unresolved _
   | Max_context_absent _
   | Client_compact_window_below_floor _
   | Admission_allowances_disagree _
-  | Official_client_seats_disagree _
   | Thinking_requests_inadmissible _
   | Exact_slot_body_deadlines_absent _
   | Accounts_unusable _

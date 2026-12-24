@@ -134,6 +134,16 @@ export function accountsFor(settings: ModelSettings, service: string, named: rea
   return named.flatMap((name) => found.accounts.find((account) => account.name === name) ?? [])
 }
 
+/**
+ * The accounts an internal job calls for a step: those it names, or of its service those that take jobs. The server goes
+ * past the others there, while one takes them.
+ */
+export function accountsOfJob(settings: ModelSettings, service: string, named: readonly string[] | null | undefined): readonly ModelAccount[] {
+  const on = accountsFor(settings, service, named).filter(({ enabled }) => enabled)
+  const able = on.filter(({ takesJobs }) => takesJobs)
+  return named || able.length === 0 ? on : able
+}
+
 /** The call at a place the server names, such as the one that answers now. */
 export function callAt(steps: readonly ModelStep[], at: { readonly step: number; readonly account: string } | null | undefined): ModelCall | undefined {
   return at ? steps[at.step]?.calls.find((call) => call.account === at.account) : undefined
@@ -174,17 +184,14 @@ export function followersOf(settings: ModelSettings, order: string): readonly Mo
 /** Why the server answers no Keeper and does no job: it refuses the settings, or has not read them yet. */
 export type Halt = { readonly kind: 'refused'; readonly why: string } | { readonly kind: 'unread' }
 
-/** `null` while the server runs some settings, and before anything is given a model: the page asks for that instead. */
-export function haltOf({ running, refusal, orders, keepers }: ModelSettings): Halt | null {
-  if (running || (orders.length === 0 && !keepers.some(({ outsideOrders }) => outsideOrders))) return null
+/** `null` while the server runs some settings. */
+export function haltOf({ running, refusal }: ModelSettings): Halt | null {
+  if (running) return null
   return typeof refusal === 'string' ? { kind: 'refused', why: refusal } : { kind: 'unread' }
 }
 
-/** Whether a Keeper walks an order. Of one that still has a model or a list set the old way, the server does not say who answers it. */
+/** Whether a Keeper walks an order. One that does not has no model: its settings name no order, or one that is not there. */
 export const walksAnOrder = (keeper: ModelKeeper): boolean => typeof keeper.order === 'string'
 
-/** Whether a Keeper has no model at all, neither from an order nor set the old way. */
-export const hasNoModel = (keeper: ModelKeeper): boolean => !walksAnOrder(keeper) && !keeper.outsideOrders
-
-/** Nobody is called for its next turn, not even something that is no order. */
-export const isStuck = (keeper: ModelKeeper): boolean => walksAnOrder(keeper) && !keeper.next && !keeper.outsideOrders
+/** Nobody is called for its next turn. */
+export const isStuck = (keeper: ModelKeeper): boolean => walksAnOrder(keeper) && !keeper.next

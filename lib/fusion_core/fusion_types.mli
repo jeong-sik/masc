@@ -51,9 +51,6 @@ type panel_failure =
   | Unknown_route of string
       (** 자리에 적힌 경로 이름이 lane 도 런타임도 아니다 ([Runtime.resolve_assignment]
           가 [`Missing]). payload 는 적힌 이름이다. 후보를 하나도 시도하지 않았다. *)
-  | Route_unavailable of string
-      (** 경로가 가리키는 런타임의 카탈로그 행이 없다 ([`Unavailable]). payload 는
-          [Runtime.missing_catalog_model_to_string] 이다. *)
 [@@deriving to_yojson, show, eq]
 
 val panel_failure_of_yojson : Yojson.Safe.t -> (panel_failure, string) result
@@ -319,8 +316,6 @@ type judge_failure =
   | Unknown_route of string
       (** 심판 자리의 경로 이름이 lane 도 런타임도 아니다. {!panel_failure} 의 같은
           갈래와 같은 뜻이다. *)
-  | Route_unavailable of string
-      (** 심판 자리의 경로가 가리키는 런타임의 카탈로그 행이 없다. *)
 [@@deriving yojson, show, eq]
 
 (** 로그와 증거 파일에 쓰는 사람-가독 문자열. *)
@@ -381,7 +376,7 @@ type seat_attempt =
 
 type seat_route =
   { seat : seat
-  ; route : string  (** 자리에 적힌 경로 이름 (lane 이름 또는 런타임 id) *)
+  ; route : string  (** 자리에 적힌 순서 이름 *)
   ; answered_by : string option
       (** 답을 낸 후보 런타임 id. 모든 후보가 실패했거나 경로를 못 풀었으면 [None]. *)
   ; failed_attempts : seat_attempt list

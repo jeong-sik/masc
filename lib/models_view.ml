@@ -86,14 +86,12 @@ type turn_start =
   { order : string
   ; next : place option
   ; next_after : place list
-  ; leaves_orders : bool
   ; resumes_at : float option
   ; skipped : skip list
   }
 
 type given =
   | Order of turn_start
-  | Outside_orders
   | Nothing
 
 type keeper =
@@ -385,15 +383,6 @@ let is_required : Runtime_schema.exact_lane_owner -> bool = function
   | Addon _ -> false
 ;;
 
-(* A job or a seat that lists runtime ids is left out. A change writes steps
-   alone, so a screen that changed one could not put the ids back. *)
-let steps_shown (models : Runtime_schema.named_models) =
-  match models with
-  | Steps steps -> Some steps
-  | No_model -> Some []
-  | Runtime_ids _ -> None
-;;
-
 let waits_for_a_limit (job : Runtime_schema.exact_output_lane_decl) =
   match job.owner with
   | Builtin lane -> Standalone_lane.states_output_limit lane && Option.is_none job.max_output_tokens
@@ -480,11 +469,10 @@ let jobs_of (settings : Runtime_schema.config) =
 ;;
 
 let job_lacks settings ~called =
-  List.filter_map
+  List.map
     (fun (job : Runtime_schema.exact_output_lane_decl) ->
        let called = List.assoc_opt (Runtime_schema.exact_lane_key job.owner) called in
-       steps_shown (Runtime_schema.models_of_job job)
-       |> Option.map (fun steps -> job, lack_of settings job ~steps ~called))
+       job, lack_of settings job ~steps:(Runtime_schema.steps_of_job job) ~called)
     (jobs_of settings)
 ;;
 
@@ -497,10 +485,9 @@ let job_views ~now ~step_of readings settings =
     | Ok called -> called
     | Error (_ : string) -> []
   in
-  List.filter_map
+  List.map
     (fun job ->
-       steps_shown (Runtime_schema.models_of_job job)
-       |> Option.map (job_view ~now ~step_of ~called readings settings job))
+       job_view ~now ~step_of ~called readings settings job (Runtime_schema.steps_of_job job))
     (jobs_of settings)
 ;;
 
@@ -514,15 +501,14 @@ let without_uncalled runtime_id (step : step) =
 ;;
 
 let seat_views ~step_of (media : Runtime_schema.media_overrides) =
-  List.filter_map
+  List.map
     (fun seat ->
-       steps_shown (Runtime_schema.models_of_seat media seat)
-       |> Option.map (fun steps ->
-         { seat
-         ; step =
-             List.nth_opt (List.mapi (step_of ~place:(Runtime_schema.Seat seat)) steps) 0
-             |> Option.map (without_uncalled (Runtime_schema.runtime_of_seat media seat))
-         }))
+       { seat
+       ; step =
+           Runtime_schema.step_of_seat media seat
+           |> Option.map (step_of ~place:(Runtime_schema.Seat seat) 0)
+           |> Option.map (without_uncalled (Runtime_schema.runtime_of_seat media seat))
+       })
     Runtime_schema.all_of_media_seat
 ;;
 
@@ -565,12 +551,12 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
         ~spill
         order
     with
-    | Error (Assignment_missing | Catalog_unavailable _) -> [], []
+    | Error Assignment_missing -> [], []
     | Ok walk ->
       ( walk.order
       , (match snapshot.Runtime.rs_resolve_assignment order with
          | `Lane lane -> Runtime_lane.walk_ids (Runtime.lane_walk ~keeper_name ~spill lane)
-         | `Unavailable _ | `Missing -> walk.declared) )
+         | `Missing -> walk.declared) )
   in
   let _, declared = walk ~now in
   let answerers, resumes_at =
@@ -589,7 +575,6 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
   { order
   ; next = Option.bind next place
   ; next_after = List.filter_map place (List.drop 1 answerers)
-  ; leaves_orders = List.exists (fun id -> Option.is_none (place id)) answerers
   ; resumes_at
   ; skipped =
       List.filter_map
@@ -610,10 +595,9 @@ let keeper_view ~now ~base_path ~snapshot ~target_of ~spare ~readings ~positions
        | Runtime_dispatch_lanes.Explicit -> false)
   ; given =
       (match target with
-       | None -> Nothing
        | Some order when List.mem_assoc order positions ->
          Order (turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name:name order)
-       | Some (_ : string) -> Outside_orders)
+       | Some _ | None -> Nothing)
   ; last_answered = last_answer ~readings ~base_path ~keeper_name:name
   }
 ;;
@@ -734,7 +718,7 @@ let load ~now ~(config : Workspace.config) =
         goes_on_to_spare = not (List.is_empty walk.spare)
       ; spare_unreached = unreached readings ~walked:(Runtime_lane.walk_ids walk) places
       }
-    | Some _, (`Unavailable _ | `Missing) | None, (`Lane _ | `Unavailable _ | `Missing) -> order
+    | Some _, `Missing | None, (`Lane _ | `Missing) -> order
   in
   (* A server that waits for settings gives nobody a route. These have them. *)
   let assignments, target_of =

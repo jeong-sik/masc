@@ -65,21 +65,12 @@ function decodeEnvBinding(fullKey: string, name: unknown, precedence: unknown): 
   return { name, precedence: known }
 }
 
-/** What a runtime field belongs to, as the server's `entity` object names
- *  it. A binding is the `[<provider>.<model>]` table. */
-const WIRE_ENTITY_KINDS_WITH_ID = ['provider', 'model', 'lane', 'exact_lane', 'addon_lane', 'ssh_pool', 'section'] as const
-export type ConfigEntity =
-  | { readonly kind: (typeof WIRE_ENTITY_KINDS_WITH_ID)[number]; readonly id: string }
-  | {
-      readonly kind: 'binding'
-      readonly provider: string
-      readonly model: string
-      /** The `[models.X]` table of the models the runtime built from this
-       *  binding table; with `efforts`, those of its expanded ids. Null when
-       *  the server could not parse the runtime config or the table names
-       *  no declared model. */
-      readonly model_table: string | null
-    }
+/** What a runtime field belongs to, as the server's `entity` object names it. */
+const WIRE_ENTITY_KINDS = ['provider', 'exact_lane', 'addon_lane', 'ssh_pool', 'section'] as const
+export interface ConfigEntity {
+  readonly kind: (typeof WIRE_ENTITY_KINDS)[number]
+  readonly id: string
+}
 
 /** A runtime field's entity and the entity's title. Fields from Keeper
  *  files and explicit connector fields have none. */
@@ -90,12 +81,7 @@ export interface ConfigEntityMeta {
 
 function decodeEntity(fullKey: string, raw: unknown): ConfigEntity {
   if (isRecord(raw)) {
-    if (raw.kind === 'binding' && typeof raw.provider === 'string' && raw.provider
-        && typeof raw.model === 'string' && raw.model
-        && (raw.model_table === null || (typeof raw.model_table === 'string' && raw.model_table))) {
-      return { kind: 'binding', provider: raw.provider, model: raw.model, model_table: raw.model_table }
-    }
-    const kind = WIRE_ENTITY_KINDS_WITH_ID.find((value) => value === raw.kind)
+    const kind = WIRE_ENTITY_KINDS.find((value) => value === raw.kind)
     if (kind !== undefined && typeof raw.id === 'string' && raw.id) return { kind, id: raw.id }
   }
   throw new Error(`Configuration field ${fullKey} has unknown entity ${JSON.stringify(raw)}`)

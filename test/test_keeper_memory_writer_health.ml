@@ -250,7 +250,6 @@ let declared : Masc.Librarian_machine.declared =
               ; room = `Assoc [ "type", `String "object" ]
               }
           ; max_output_tokens = 4096
-          ; thinking = None
           }
       ; slots =
           [ { id = slot_id

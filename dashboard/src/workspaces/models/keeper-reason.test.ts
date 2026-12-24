@@ -47,15 +47,6 @@ it('says what puts a step right that the server goes past for its settings, on i
   expect(shown(html`<${Chain} chain=${{ kind: 'order', name: 'main' }} answersNow=${null} isAwaited=${true} />`)).toContain(`1번: ${refusal}`)
 })
 
-it('does not say that nobody answers a Keeper that calls something outside the orders', () => {
-  const settings = makeSettings({
-    orders: [makeOrder('main', [makeStep('codex', 'resting', { calls: [on] })])], keepers: [makeKeeper('planner', 'main', { outsideOrders: true })],
-  })
-  const { container } = render(html`<${ModelsContext.Provider} value=${makeView(settings)}><${KeeperReason} name="planner" /><//>`)
-  expect(container.textContent).toContain('순서 밖의 모델을 먼저 부릅니다')
-  expect(container.querySelector('[data-tone="bad"]')).toBeNull()
-})
-
 it('names those of the spare order too when nobody answers, with the ones that take too little context', () => {
   expect(passedOver(null)).toEqual(['resting', 'unfit', 'turned off', 'later', 'spare unfit', 'spare narrow'])
 })

@@ -123,6 +123,8 @@ export interface SaveLine {
   readonly already: ReadonlySignal<Already | null>
   /** The last change that was not saved, when no form says so itself. It is over when what it was about is changed again, or something else is saved. */
   readonly unsaved: ReadonlySignal<Unsaved | null>
+  /** Why the server did not take in a settings file that was changed outside MASC, with the revision of that file. */
+  readonly notTakenIn: ReadonlySignal<{ readonly file: string; readonly why: NotSaved } | null>
   /**
    * `isHeard` says whether the form it was made in is still open when the answer comes, and `last` is what that form was
    * told of the save before.
@@ -135,6 +137,8 @@ export interface SaveLine {
   takeBack(isAgreed?: boolean): Promise<Outcome>
   /** Takes in a settings file that was changed outside MASC. */
   readFile(): Promise<Outcome>
+  /** Reads the settings. Only a server that does not run, as it waits for its file, takes a changed one in with that. */
+  readAgain(): Promise<Outcome>
   /**
    * Sends an account to connect, or a key for one, once nothing else is out. Only `send` has what it sends, as that can
    * be a key. It reads off the settings what to send, and is called again when they have moved on. When no answer
@@ -171,6 +175,7 @@ export function createSaveLine(server: LineServer): SaveLine {
   const undo = signal<Undo | null>(null)
   const already = signal<Already | null>(null)
   const unsaved = signal<Unsaved | null>(null)
+  const notTakenIn = signal<{ readonly file: string; readonly why: NotSaved } | null>(null)
   let lastId = 0
   /** Aborted when a session ends. What was out then is nobody's any more. */
   let session = new AbortController()
@@ -267,11 +272,19 @@ export function createSaveLine(server: LineServer): SaveLine {
     }
   }
 
-  async function takeInFile(sessionSignal: AbortSignal): Promise<Written> {
+  /** `isDue` says of the settings, as they are read here, whether the server is to take in their file. */
+  async function rereadWithFile(sessionSignal: AbortSignal, isDue: (settings: ModelSettings) => boolean): Promise<Written> {
     const settings = await server.reread()
     if (settings === null || sessionSignal.aborted) return failed()
-    if (typeof settings.changedRevision !== 'string') return { kind: 'saved', saved: null }
-    const answer = await server.save(settings.changedRevision, [])
+    const { changedRevision: file } = settings
+    if (typeof file !== 'string' || !isDue(settings)) return { kind: 'saved', saved: null }
+    const written = await takeInFile(file)
+    if (!sessionSignal.aborted) notTakenIn.value = written.kind === 'saved' ? null : { file, why: written }
+    return written
+  }
+
+  async function takeInFile(file: string): Promise<Written> {
+    const answer = await server.save(file, [])
     const read = await server.reread()
     switch (answer.kind) {
       case 'refused':
@@ -330,6 +343,7 @@ export function createSaveLine(server: LineServer): SaveLine {
     undo,
     already,
     unsaved,
+    notTakenIn,
     save(edit, isHeard = () => false, last = null) {
       const parts = partsOf(edit)
       const draw = (settings: ModelSettings): Writing | null => {
@@ -377,7 +391,8 @@ export function createSaveLine(server: LineServer): SaveLine {
         undo.value = { ...last, outcome: written, warnings: written.kind === 'saved' ? written.saved?.warnings ?? [] : [] }
       })
     },
-    readFile: () => alone({ kind: 'read_file' }, takeInFile, () => {}),
+    readFile: () => alone({ kind: 'read_file' }, (sessionSignal) => rereadWithFile(sessionSignal, () => true), () => {}),
+    readAgain: () => alone({ kind: 'read_file' }, (sessionSignal) => rereadWithFile(sessionSignal, ({ running }) => !running), () => {}),
     async sendUndrawn<T, R>(send: (settings: ModelSettings) => Promise<UndrawnAnswer<T, R>>, seen: (settings: ModelSettings) => T | null = () => null) {
       const mine = session.signal
       while (!mine.aborted && now.peek() !== null) await running
@@ -400,6 +415,7 @@ export function createSaveLine(server: LineServer): SaveLine {
       undo.value = null
       already.value = null
       unsaved.value = null
+      notTakenIn.value = null
       ending.abort()
     },
   }

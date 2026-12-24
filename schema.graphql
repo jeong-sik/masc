@@ -5347,6 +5347,7 @@ type ModelAccount {
   accountFactNotedAt: Float
   usage: [ModelUsage!]!
   maxConcurrent: Int
+  takesJobs: Boolean!
   listsModels: Boolean!
 }
 
@@ -5433,7 +5434,6 @@ type ModelKeeper {
   name: String!
   order: String
   followsDefault: Boolean!
-  outsideOrders: Boolean!
   next: ModelKeeperPosition
   nextAfter: [ModelKeeperPosition!]!
   resumesAt: Float
@@ -7265,19 +7265,11 @@ type RuntimeAssignmentMissing {
   missing: Boolean!
 }
 
-union RuntimeAssignmentResolution = RuntimeAssignmentLane | RuntimeAssignmentMissing | RuntimeAssignmentUnavailable
+union RuntimeAssignmentResolution = RuntimeAssignmentLane | RuntimeAssignmentMissing
 
 enum RuntimeAssignmentSource {
   EXPLICIT
   DEFAULT
-}
-
-type RuntimeAssignmentUnavailable {
-  runtimeId: String!
-  message: String!
-  providerId: String!
-  providerLabel: String!
-  modelId: String!
 }
 
 enum RuntimeAttemptFailure {
@@ -7291,7 +7283,6 @@ type RuntimeConfigRaw {
   path: String!
   sourceRevision: String!
   sourceText: String!
-  matchesLoadedConfig: Boolean!
 }
 
 type RuntimeConsoleSinkMetrics {
@@ -7592,7 +7583,6 @@ enum RuntimeQuotaRestCause {
 
 type RuntimeResolved {
   generatedAt: String!
-  configPath: String
   defaultRoute: String
   spareLane: String
   defaultRuntime: RuntimeResolvedRuntime
@@ -7616,15 +7606,11 @@ type RuntimeResolvedRuntime {
   provider: String!
   providerId: String!
   model: String!
-  modelTableId: String!
-  bindingTableKey: String
   declaredReasoningEffort: String
   transport: RuntimeTransport!
   exactSlotKind: ExactSlotKind!
-  exactBodyDeadlineMissing: Boolean!
   isLocal: Boolean!
   credentialState: RuntimeCredentialState!
-  credentialReady: Boolean!
   reviewModel: RuntimeReviewModel!
   supportsImageInput: Boolean!
   supportsImageOutput: Boolean!
@@ -7634,7 +7620,6 @@ type RuntimeResolvedRuntime {
   effectiveMaxContext: Int!
   maxContextSource: String!
   maxOutputTokens: Int
-  isDefault: Boolean!
   lastAnsweredAt: Float
   quotaRest: RuntimeQuotaRest
   failedAttempt: RuntimeFailedAttempt
@@ -7643,8 +7628,6 @@ type RuntimeResolvedRuntime {
 type RuntimeReviewModel {
   modelIdentity: String!
   displayLabel: String!
-  effectiveEffort: String
-  isAntigravity: Boolean!
   status: RuntimeReviewModelStatus!
 }
 

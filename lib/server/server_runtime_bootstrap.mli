@@ -90,8 +90,8 @@ val check_exact_output_registry : unit -> unit
 
 (** Why one of [Standalone_lane.required_ids] is unusable in the resolved
     [runtime.toml], whose default is no order it could follow: it has no
-    [\[runtime.exact_output_lanes.<id>\]] table, or the table declares neither
-    [slots] nor [steps]. *)
+    [\[runtime.exact_output_lanes.<id>\]] table, or the table declares no
+    [steps]. *)
 type mandatory_exact_output_lane_violation =
   | Mandatory_lane_missing of { lane_id : string }
   | Mandatory_lane_without_slots of { lane_id : string }

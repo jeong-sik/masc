@@ -299,7 +299,6 @@ let runtime_declared_spec_json (rt : Runtime_instance.t) =
           [ "provider_id", `String rt.binding.provider_id
           ; "model_id", `String rt.binding.model_id
           ; "max_context", Json_util.int_opt_to_json rt.binding.max_context
-          ; "is_default", `Bool rt.binding.is_default
           ; "max_concurrent", Json_util.int_opt_to_json rt.binding.max_concurrent
           ; "disable_parallel_tool_use", `Bool rt.binding.disable_parallel_tool_use
           ; ( "cache_retention"

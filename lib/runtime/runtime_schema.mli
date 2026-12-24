@@ -35,8 +35,7 @@ type exact_slot_kind =
 
 val exact_slot_kind_of_api_format : api_format -> exact_slot_kind
 (** How an exact-output lane calls a slot that names a runtime of this format.
-    One [slots] list holds both kinds in walk order; the kind is read from the
-    runtime the id names, never from where the id is written. *)
+    A job walks both kinds in the order of its steps. *)
 
 type transport =
   | Http of string
@@ -110,7 +109,6 @@ type acp_options =
   ; args : string list
   ; strip_env : string list
   ; skills_dirs : string list
-  ; effort : Llm_provider.Reasoning_effort.t option
   ; mode : string option
   ; contributor_mode : Runtime_acp_client.contributor_mode
         (** [contributor-mode] — [Contributor_off] when the key is absent.
@@ -272,6 +270,13 @@ val catalog_provider_id : provider -> string
 val service_of_provider : provider -> Runtime_service.t
 (** The service an account answers for. *)
 
+val takes_jobs : provider -> bool
+(** Whether the account is on and does internal jobs. Each call of a client
+    starts a process here, so its account says how many run at once; an HTTP
+    account says how long a whole request may take. A job whose step names no
+    account goes past those that do not say it, and one that names such an
+    account is refused. *)
+
 (** {1 Layer 2: Model} *)
 
 (** Re-exported from AGENT_CORE so thinking-control capability drift is
@@ -361,7 +366,7 @@ type model_capabilities =
 [@@deriving show, eq]
 
 (** Every field [None]: nothing was stated. Used when
-    [\[models.<id>.capabilities\]] is absent.
+    the model has no capabilities table.
 
     [None] is not [Some false]. A consumer resolves it to the value its own
     layer holds — the provider wire's preset for the capability fields, and
@@ -378,7 +383,6 @@ val model_capabilities_default : model_capabilities
 module Antigravity_pool : sig
   type t = Gemini | Third_party [@@deriving show, eq, enumerate]
 
-  val key : string
   val name : t -> string
 end
 
@@ -388,17 +392,12 @@ type thinking_control =
   | As_supported  (** Ask for what [thinking_support] says; it says nothing, ask nothing. *)
   | Uncontrolled
       (** Ask for nothing and take the provider's own default:
-          [reasoning-uncontrolled = true], or a step of an order that says
-          nothing about reasoning. *)
+          a step that says nothing about reasoning. *)
   | Switched of bool  (** A step of an order turns it on or off. *)
 [@@deriving show, eq]
 
 type model_spec =
   { id : string
-  ; table_id : string
-    (** The [[models.<table_id>]] table this model comes from. [efforts]
-        there expands one table into several ids ([base-low], [base-high]);
-        each keeps the table's key. Equal to [id] when nothing expanded it. *)
   ; api_name : string
   ; tools_support : bool
   ; max_context : int option
@@ -425,7 +424,7 @@ type model_spec =
   ; compaction_keep_ratio : float option
   ; agent_compaction_threshold : float option
   ; explicit_context_cache_ttl_s : int option
-    (** [models.<id>.explicit-context-cache-ttl-s] — positive TTL in seconds for
+    (** [explicit-context-cache-ttl-s] of a step — positive TTL in seconds for
         Gemini/Vertex explicit [cachedContents] resources, overriding the
         provider setting. Refused on non-Gemini protocols or models that do not
         declare [Gemini_explicit_cached_content] (such as Gemini 4). *)
@@ -465,23 +464,10 @@ val cache_retention_of_string : string -> cache_retention option
 type binding =
   { provider_id : string
   ; model_id : string
-  ; table_key : string option
-       [@equal fun _ _ -> true]
-    (** The [[<provider>.<table_key>]] table this binding was read from.
-        [efforts] there expand [model_id] ([wide] into [wide-low]); the key
-        stays. [None] for a binding a model set made, which has no table.
-        It says where the binding is written, not what it does, so equality
-        leaves it out: a reload that moves a binding into its own table
-        keeps the runtime's backpressure. *)
-  ; enabled : bool
-    (** Whether this provider x model binding may be materialized. Omitted
-        [enabled] in TOML defaults to [true]. *)
-  ; is_default : bool
-  ; wizard_default : bool
   ; antigravity_quota_pool : Antigravity_pool.t option
-    (** The Antigravity binding's effective group for this explicit API
-        model. A workspace declaration applies to its Antigravity aliases
-        before the bundled group. Other drivers never carry a pool. *)
+    (** The pool that this model of an Antigravity account spends, from the
+        services this repository ships. [None] for a model they put in none and
+        for every other client. *)
   ; max_context : int option
     (** Context override for this provider/model binding, before provider and model defaults. *)
   ; max_concurrent : int option
@@ -536,23 +522,15 @@ type binding =
   ; repeat_penalty : float option
   ; repeat_last_n : int option
   ; return_progress : bool option
-  ; effort : Llm_provider.Reasoning_effort.t option
-    (** Binding-scoped reasoning effort override ([effort = "low" | "medium" | "high" | "xhigh" | "max" | ...]).
-        Overrides [model_spec.reasoning_effort] when set, allowing one model
-        declaration to serve multiple effort levels without duplicating
-        [[models.<m>-<effort>]] triples. *)
-  ; spec : model_spec option
-    (** The model a step of an order made this binding for. [None] for a
-        binding table, whose model is the row [model_id] names. Read it
-        through {!model_of_binding}. *)
+  ; spec : model_spec
+    (** The model the step asks for, with what the step sends it. *)
   }
 [@@deriving show, eq]
 
 (** {1 Lanes}
 
-    Ordered failover candidate lists declared in [runtime.lanes.<id>].
-    Declarations carry opaque runtime ids; [Runtime] resolves them to
-    materialized runtimes at load time. *)
+    What a walk calls, in order. Declarations carry opaque runtime ids;
+    [Runtime] resolves them to materialized runtimes at load time. *)
 
 type lane_decl =
   { id : string
@@ -682,6 +660,9 @@ val accounts_of_step : services:service list -> order_step -> service_accounts
 (** Which accounts are to answer a step: the ones it names itself, or else
     those of its service. *)
 
+val order_names : orders -> string list
+(** What the file calls its orders, as it lists them. *)
+
 val lane_of_order : order -> lane_decl
 (** The lane a walk of the order takes: one lane step for each of its steps. *)
 
@@ -729,10 +710,6 @@ val exact_lane_table_name : exact_lane_owner -> string
     {!Toml_line_editor.render_key}, so a declaration id that is not a bare key
     is quoted. *)
 
-val exact_lane_slots_key : string
-(** ["slots"]: the one key of an exact lane table that lists its slots, in
-    walk order (RFC exact-lane-walks-one-slot-list). *)
-
 (** What [\[runtime.media\]] names a model for. *)
 type media_seat =
   | Reads_images
@@ -755,8 +732,8 @@ type step_place =
 (** Whose steps a job goes by. *)
 type job_steps =
   | Own of answered_step list
-        (** [steps] of its table, as an order lists its own. Empty when the
-            table lists [slots]. *)
+        (** [steps] of its table, as an order lists its own. Empty for a table
+            that is off and lists none, in a file without a default order. *)
   | Follows_default of order
         (** The table names no model, or MASC has a job the file has no table
             for: it goes by the order [\[runtime\].default] names. *)
@@ -770,7 +747,7 @@ type exact_output_lane_decl =
             already acquired immutable run snapshots are unaffected. *)
   ; steps : job_steps
   ; slot_ids : string list
-        (** [slots], or the calls of [steps] — the ids the lane walks, in walk
+        (** The calls of [steps] — the ids the lane walks, in walk
             order. An id names a runtime of either kind
             ({!exact_slot_kind_of_api_format}). A call to an account that is off
             or takes no job is left out when nobody named the account for the
@@ -783,12 +760,6 @@ type exact_output_lane_decl =
             provider's default applies (or, on a wire that requires the
             field, the catalog maximum). The catalog's [max_output_tokens]
             is a validation bound and is never sent in its place. *)
-  ; thinking : bool option
-        (** [thinking] — [Some flag] sends [enable_thinking = flag] on every
-            HTTP slot of the lane. [None] leaves each slot's catalog default
-            (the model's [thinking-support]). Every slot of an enabled lane must be
-            able to carry the setting; registry publication refuses the lane
-            and names the slot otherwise ([Lane_thinking_not_encodable]). *)
   }
 [@@deriving show, eq]
 
@@ -796,17 +767,11 @@ val unstated_job : Standalone_lane.t -> exact_output_lane_decl
 (** A job of MASC as a file without a word on it leaves it: on, and with no
     model named. *)
 
-(** What the file names to answer a job or a media seat. Steps come to runtime
-    ids as well, so the ids alone do not say which of the two it lists. *)
-type named_models =
-  | Steps of answered_step list
-  | Runtime_ids of string list
-  | No_model
+val steps_of_job : exact_output_lane_decl -> answered_step list
+(** Its own, or those of the default order it follows ({!follows_default}). *)
 
-val models_of_job : exact_output_lane_decl -> named_models
-(** [Steps] are its own, or those of the default order it follows
-    ({!follows_default}). What a job without a step comes to is decided here
-    alone: [No_model], and the job does not run. *)
+val names_no_model : exact_output_lane_decl -> bool
+(** Whether nothing names a model for the job, which then does not run. *)
 
 val follows_default : exact_output_lane_decl -> bool
 
@@ -880,52 +845,46 @@ type media_overrides =
   { vision_reader : string option
   ; image_generator : string option
   ; steps : (media_seat * answered_step) list
-    (** The seats written as a step. The field of such a seat holds the runtime
-        of the first account of the step that is on. *)
+    (** The step of each seat. The field of the seat holds the runtime of the
+        first account of the step that is on. *)
   }
 [@@deriving show, eq]
 
 val empty_media_overrides : media_overrides
 
 val runtime_of_seat : media_overrides -> media_seat -> string option
-(** The runtime the seat calls: the one it names, or the first of its step. *)
+(** The runtime the seat calls: the first of its step. *)
 
-val models_of_seat : media_overrides -> media_seat -> named_models
-(** One step or one runtime id. MASC finds a model for a seat of [No_model] by
-    itself. *)
+val step_of_seat : media_overrides -> media_seat -> answered_step option
+(** MASC finds a model for a seat without one by itself. *)
 
 type config =
   { providers : provider list
-  ; models : model_spec list
   ; bindings : binding list
   ; default_runtime_id : string option
   ; spare_lane_id : string option
-    (** [\[runtime\].spare] — a declared [\[runtime.lanes\]] lane whose
-        candidates an operator Keeper turn walks after its own assignment's.
-        Absent, no turn walks past its assignment. An id no conversation lane
-        has is rejected at load. *)
+    (** [\[runtime\].spare] — the order an operator Keeper turn walks after its
+        own. Absent, no turn walks past its assignment. A name no order has is
+        rejected at load. *)
   ; keeper_assignments : (string * string) list
-    (** [\[runtime.assignments\]] — keeper name → runtime id ["provider.model"].
-        It assigns the operator's Keepers. A person's Keeper takes the runtime
-        the authorization records give it and never reads this table. An
-        operator Keeper absent from it routes to the default runtime; an
-        assignment to an unknown id is rejected at load. The id is an opaque
-        binding key (only the AGENT_CORE adapter parses it into provider/model/spec). *)
+    (** [\[runtime.assignments\]] — keeper name → the name of its order. It
+        assigns the operator's Keepers. A person's Keeper takes the runtime the
+        authorization records give it and never reads this table. An operator
+        Keeper absent from it goes by the default order; a name no order has is
+        rejected at load. *)
   ; media : media_overrides
     (** Optional [\[runtime.media\]] overrides ([vision_reader], [image_generator]).
-        Each present id must resolve to a configured runtime at load. *)
+        Each holds a step. *)
   ; media_readers : media_reader_decl list
     (** [\[\[media_readers\]\]] — complete declarations in source order.
         Absence and an explicit empty list both mean no declared readers. *)
   ; orders : orders
   ; lane_decls : lane_decl list
-    (** [\[runtime.lanes.<id>\]] — ordered failover candidate lists — and the
-        lane each order of [orders] walks as.
-        Declarations are resolved against materialized runtimes at load time;
-        an unknown candidate id is rejected like [\[runtime\].default]. *)
+    (** The lane each order of [orders] walks as. *)
   ; exact_output_lane_decls : exact_output_lane_decl list
-    (** Raw ordered AGENT_CORE target references from
-        [\[runtime.exact_output_lanes.<id>\]]. *)
+    (** The internal jobs: [\[runtime.exact_output_lanes.<id>\]] and
+        [\[runtime.addon_exact_lanes\]], and the jobs of MASC the file says
+        nothing of. *)
   ; exec_ssh_endpoints : Exec_ssh_endpoint.t list
     (** [\[exec.ssh.endpoints.<name>\]] — SSH remote execution endpoint
         registry (Phase 1 SSH lane, spec §4.2). Keeper TOML [remote_endpoint]
@@ -967,19 +926,14 @@ val same_question : order_step -> order_step -> bool
     states say who answers it, not what it asks. *)
 
 val steps_by_place : config -> (step_place * answered_step list) list
-(** Every step of the file, by the place that lists it. A job that lists
-    [slots] or follows the default order has none of its own. *)
+(** Every step of the file, by the place that lists it. A job that follows the
+    default order has none of its own. *)
 
 val is_job_turned_off : exact_output_lane_decl list -> step_place -> bool
 (** Whether the place is a job that is off. It calls nobody, so a step of it that
     cannot run is in nobody's way. *)
 
 val provider_of_id : config -> string -> provider option
-val model_of_id : config -> string -> model_spec option
-
-val model_of_binding : config -> binding -> model_spec option
-(** The model a binding runs: the one its step stated, else the [\[models\]]
-    row it names. *)
 
 (** Registry lookup by [\[exec.ssh.endpoints.<name>\]] key. *)
 val exec_ssh_endpoint : config -> string -> Exec_ssh_endpoint.t option
@@ -991,5 +945,6 @@ val exec_ssh_endpoint_note : config -> string -> string option
 val binding_key : binding -> string
 
 val alone : config -> provider -> binding -> config
-(** The settings with one account and its one runtime, which is the default,
-    and without the orders, the lanes and every other route. *)
+(** The settings with one account and its one runtime. The default is a lane of
+    that runtime alone, called by its id. No file states an order for it, so
+    [orders] is empty, and no other route is left. *)

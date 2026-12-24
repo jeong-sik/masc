@@ -166,7 +166,7 @@ let execute_exact ?(on_receipt=(fun _ -> ())) ~net ~clock flow =
 let judge ~work ~sw ~net () =
   Fusion_judge.run ~base_dir:work ~sw ~net
     ~judge_system_prompt:"Return the requested synthesis."
-    ~judge_model:"openai.gpt-4o" ~question:"controlled endpoint concurrency"
+    ~judge_model:"main" ~question:"controlled endpoint concurrency"
     ~panel:[] ~web_tools:false ()
 
 let assert_released config =
@@ -286,7 +286,7 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
      (match failure with
       | Fusion_types.Provider_error _ -> ()
       | Timeout | Empty_response _ | Empty_result | Build_error _ | Parse_error _
-      | Panels_unavailable _ | Unknown_route _ | Route_unavailable _ ->
+      | Panels_unavailable _ | Unknown_route _ ->
         fail "actual Fusion 429 must remain a provider failure"));
   assert_released config;
   judge ~work ~sw ~net () |> get_ok "Fusion succeeds after 429" |> ignore;

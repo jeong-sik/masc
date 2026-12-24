@@ -72,9 +72,8 @@ tools-support = false
 streaming = false
 |} refused.base_url accepted.base_url);
   (match Runtime.init_default_degraded_report ~config_path with
-   | Ok Runtime.Initialized -> ()
-   | Ok (Runtime.Initialized_degraded _) -> fail "fixture catalog unavailable"
-   | Error error -> fail (Runtime.strict_init_error_to_string error));
+   | Ok () -> ()
+   | Error error -> fail error);
   let config = Workspace.default_config base_path in
   body ~sw ~net:env#net ~config ~base_path ~refused ~accepted
 

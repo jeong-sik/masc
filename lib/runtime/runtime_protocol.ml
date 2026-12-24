@@ -60,7 +60,6 @@ let acp_editor =
         ; "args"
         ; "strip-env"
         ; "skills-dirs"
-        ; "effort"
         ; "mode"
         ; "contributor-mode"
         ]

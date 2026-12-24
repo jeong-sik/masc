@@ -32,21 +32,8 @@ Related documents, so this one does not repeat them:
   [guides/minimax-responses.md](guides/minimax-responses.md)
 - Environment variables the server reads at boot: [ENV-CONTRACT.md](ENV-CONTRACT.md)
 
-An unknown key in any of these tables refuses the file. A table of another name under
-`[runtime]`, such as `[runtime.order.main]`, is passed over without a word. The server
-also reads files that say which model answers in `[models]`, `[<account>.<model>]` and
-`[runtime.lanes]` tables. Their keys, and what refuses them, are in
-[this page as of 0.89.0](https://github.com/jeong-sik/masc/blob/v0.89.0/docs/RUNTIME-TOML-REFERENCE.md).
-That page leaves out two:
-
-- `efforts`, in `[models.<id>]` or `[<account>.<model>]`, makes one entry for each level
-  it lists, named `<id>-<level>`. With `include-base = true` the plain `<id>` stays too.
-  Beside `reasoning-effort` or `reasoning-uncontrolled = true` it is refused.
-- `model-set` gives an account the models of a `[model_sets.<name>]` table. The
-  [config/runtime.toml](https://github.com/jeong-sik/masc/blob/v0.88.0/config/runtime.toml)
-  of 0.88.0 has one.
-
-The readers are
+An unknown key in any of these tables refuses the file, and so does a table that
+nothing reads: a top-level one, or one under `[runtime]`. The readers are
 `lib/runtime/runtime_toml_providers.ml` (§2), `runtime_toml_services.ml` (§3),
 `runtime_toml_orders.ml` (§4 to §6) and `runtime_toml.ml` (§5, §6); the ranges of
 numbers are in `runtime_number_key.ml`, and what each protocol can carry in
@@ -79,8 +66,7 @@ Everywhere else a written `kind` is refused — see §9.
 
 One table is one account: one login, one key or one server. The id is the
 operator's to choose, out of letters, digits, `-` and `_`, and the other tables name
-the account by it. Two logins at one service are two tables. An id that is also a
-top-level table of this file (`runtime`, `exec`, `voice`, …) is refused (#39539).
+the account by it. Two logins at one service are two tables.
 
 ### Required
 
@@ -136,7 +122,6 @@ accounts that have a Gemini key. Without it, the account is a service of its own
 | `args`, `strip-env` | string arrays | empty | `acp` only: arguments of the client, and environment variables taken from it |
 | `skills-dirs` | array of absolute paths | empty | `acp` only: skill folders the client also gets |
 | `mode` | string | not sent | `acp` only: the session mode asked of the client |
-| `effort` | a level, as in a step (§4) | not sent | `acp` only: the effort of the steps that state none |
 | `contributor-mode` | `on`\|`off` | `off` | `muse_code` only |
 
 `connect-timeout-s` and `exact-body-timeout-s` are written with a decimal point:
@@ -801,7 +786,7 @@ max-context = 400000
 | --- | --- | --- | --- |
 | `service` | string | **required** | the service that answers (§2) |
 | `model` | string | **required** | the model id the service takes |
-| `effort` | `none`\|`minimal`\|`low`\|`medium`\|`high`\|`xhigh`\|`max`\|`ultra` | the `effort` of an `acp` account that states one (§2); at any other, nothing is sent and the service does what it does on its own | how hard to reason; one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
+| `effort` | `none`\|`minimal`\|`low`\|`medium`\|`high`\|`xhigh`\|`max`\|`ultra` | nothing is sent and the service does what it does on its own | how hard to reason; one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
 | `thinking` | bool | nothing is sent | HTTP only: the switch by itself, for a model without levels. Refused beside an `effort` that says the opposite |
 | `accounts` | array of account ids | the accounts of the service (§3) | who answers this step alone, in this order and from the first one. An empty array is refused |
 
@@ -860,7 +845,7 @@ nothing at a service that does not read them.
 | --- | --- | --- |
 | `default` | order name | **required**: the order of a Keeper without an assignment, and of an internal job without steps (§6) |
 | `spare` | order name | the order a Keeper of the operator goes on to after every step of its own. Calls its own order has made, and steps with a smaller window than the narrowest of its own order, are left out. A person's Keeper, a fork or patch walk and a one-shot walk do not go on to it. Without it no turn goes past its own order |
-| `max-context` | positive int | the widest window a step uses, in an order, in an internal job (§6) or in a media seat, and a model on a person's own account. The `max-context` of an order takes its place for the steps of that order, and nothing does for a person's account. Refused in a file without steps |
+| `max-context` | positive int | the widest window a step uses, in an order, in an internal job (§6) or in a media seat, and a model on a person's own account. The `max-context` of an order takes its place for the steps of that order, and nothing does for a person's account |
 
 ```toml
 [runtime]
@@ -1066,8 +1051,8 @@ A refused save leaves the file as it was. A server that refuses the accounts or 
 orders of the file comes up without Keepers and says why (`Model setup required: …`);
 the owner can still change the settings. The first save that is accepted starts the
 Keepers at once: one on the Models screen, one with `masc models connect`, or one of the
-whole file. When the file was corrected in an editor instead, choose **Read it now** on
-the Models screen, run `masc setup` once, or restart the server.
+whole file. When the file was corrected in an editor instead, have the Models screen
+read it (`r` in the terminal), run `masc setup` once, or restart the server.
 
 A file that cannot be opened, that is no TOML, or that has a wrong value in another
 setting ends the server while it starts (`runtime.toml load failed: …`). A server that
@@ -1077,15 +1062,15 @@ finds no file writes the one MASC ships with and starts on that.
 
 | Written | Refused because |
 | --- | --- |
+| a top-level table, or a table or a key of `[runtime]`, that nothing reads | the message says where an account, a model that answers and a model no catalog describes are written |
 | an unknown key in a table of §2 to §6 | only declared names are accepted |
-| account id naming a top-level table of this file | reserved name (#39539) |
 | `kind` on a catalogued account | the catalog row owns that fact |
 | `kind` on `ollama-http`/`gemini-http`/`vertex-gemini` | the protocol already fixes the dialect |
 | `kind` on an official client | it speaks no HTTP dialect |
 | `messages-http` with neither a catalog row nor a `kind` | nothing says which dialect it speaks |
 | `catalog-provider` naming no catalog row, beside the account's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked for an account that is on and that a step calls |
 | credentials on `codex-app-server` or `vertex-gemini`; `env`/`inline` credentials on `claude-code` or `acp` | the client or Google's default credentials own the login (§2) |
-| missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `effort`, `mode`, `contributor-mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
+| missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
 | `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex |
 | `healthcheck.path` not starting with `/` | must be absolute |
 | `healthcheck.url` that is not an absolute `https://` URL, or holds whitespace | the probe sends the account's key, and the installer hands curl the string as written |
@@ -1101,15 +1086,11 @@ finds no file writes the one MASC ships with and starts on that.
 | `effort` and `thinking` that say the opposite; `thinking` at an official client | one of the two would win without a word; a client takes levels only |
 | a step value its place or its service cannot carry | the request has no field for it (§4) |
 | an order without a name or without steps, or with no step that an account that is on answers | nobody to call |
-| no `[runtime].default`; a `default`, a `spare` or an assignment whose name nothing has | a Keeper without an order has nobody to call |
-| `[runtime].max-context` in a file without steps | there is no window to narrow |
+| no `[runtime].default` | a Keeper without an order has nobody to call |
+| a `default`, a `spare` or an assignment that names no order of the file | the message says where the name is and which orders there are, or that there is none |
 | an unknown job name; `enabled = false` on `hitl_auto_judge` or `board_attention_exact`; `librarian_memory` on without `max_output_tokens` | §6 |
-| `slots` or `thinking` beside `steps` in a job's table, or `thinking` in one that follows the default order | a step names its model and says how it thinks |
 | an official client in a step of a job that is on, whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the job cannot bound the client processes it starts (§6) |
 | the step of a media seat that no account that is on answers | nobody to call |
-| `efforts` beside `reasoning-effort` in `[models.<id>]` | `efforts cannot be declared alongside reasoning-effort on the same model` |
-| `is-default = true` or `wizard-default = true` beside `efforts` in `[<account>.<model>]`, without `include-base = true` | `is-default cannot be set on an efforts-expanded binding unless include-base = true`, and the same for `wizard-default` |
-| a `model-set` that names no `[model_sets.<name>]` table | `unknown model set "<name>"` |
 
 **By a save, for what it changes**
 
@@ -1124,7 +1105,7 @@ finds no file writes the one MASC ships with and starts on that.
 | a window under 100000 at Claude Code | the client takes no less |
 | a model that cannot do the job, or that nothing says reads or makes images | §5, §6 |
 | `steps` of a job that is on that no account that is on answers | nobody to call |
-| a Fusion seat whose name nothing in the file has | each run of that preset would fail there |
+| a Fusion seat that names no order of the file | each run of that preset would fail there |
 | an HTTP account without `exact-body-timeout-s` in a step of a job | nothing bounds the request (`Missing_deadline`, #36979, #38573) |
 | a call to an account whose `credentials` name a file that is missing, relative, open to others, or no raw key | nothing could call the account (§2) |
 
@@ -1176,7 +1157,7 @@ This example does not install it or establish a working DOCX route.
 Omitting the section or writing `media_readers = []` declares no readers. An
 array of inline tables is equivalent to the array-of-tables form. A singleton
 table such as `[media_readers.docx]`, unknown keys/kinds/adapters, wrong field
-types and duplicate IDs are refused. `media_readers` is a reserved provider ID.
+types and duplicate IDs are refused.
 
 Different IDs may declare the same kind and MIME. Every row remains present;
 list order confers no priority. A later request owner must pin an explicit

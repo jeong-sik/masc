@@ -53,9 +53,9 @@ val ask_account :
   model:string ->
   effort:Llm_provider.Reasoning_effort.t option ->
   thinking:bool option ->
-  (Runtime_schema.binding * Runtime_schema.model_spec, parse_error list) result
-(** The runtime a step comes to at one account, for a step that no file holds,
-    and the model it asks for. The table of the service and the cap of [orders]
+  (Runtime_schema.binding, parse_error list) result
+(** The runtime a step comes to at one account, for a step that no file holds.
+    The table of the service and the cap of [orders]
     hold as they do for a step of the file, and an error is one such a step would
     be refused for. *)
 
@@ -71,14 +71,12 @@ type expansion =
 
 val expand :
   providers:Runtime_schema.provider list ->
-  declared_bindings:Runtime_schema.binding list ->
   default:string option ->
   jobs:Runtime_schema.exact_output_lane_decl list ->
-  media:Runtime_schema.media_overrides ->
   Otoml.t ->
   (expansion, parse_error list) result
-(** Read the steps of the document. [jobs] and [media] come back with the steps
-    of each job and seat that lists them, and the rest as given. A step whose
+(** Read the steps of the document. [jobs] come back with the steps of each that
+    lists them, and the rest as given. A step whose
     service has no account yet keeps its place with no runtime. An order or a
     media seat is refused when no account that is on answers any of its steps.
     A job is not: a save refuses it afterwards, and a server that comes up goes
@@ -89,7 +87,8 @@ val expand :
     does every job of MASC missing from [jobs]
     ({!Runtime_schema.Follows_default}). One that has to state an output limit
     ({!Standalone_lane.states_output_limit}) stays missing. When [default] is
-    something else, a job that is on and names no model is refused. *)
+    something else, a job that names no model has no steps: such a file can be
+    read and corrected, and the load refuses it for its default. *)
 
 val nobody_answers : Runtime_service.t list -> string
 (** Why a place whose steps ask these services is refused when no account that

@@ -117,14 +117,6 @@ function toGqlRuntime(
   }
 
   const credentialState = upperEnum(r.credentialState ?? r.credential_state, 'CONFIGURED')
-  const credentialReady =
-    typeof r.credentialReady === 'boolean'
-      ? r.credentialReady
-      : typeof r.credential_ready === 'boolean'
-        ? r.credential_ready
-        : credentialState === 'CONFIGURED'
-          || credentialState === 'NOT_REQUIRED'
-          || credentialState === 'CLIENT_MANAGED'
   const model = String(r.model ?? '')
   const declaredReasoningEffort = (r.declaredReasoningEffort ?? r.declared_reasoning_effort ?? null) as string | null
   const reviewRaw =
@@ -138,16 +130,12 @@ function toGqlRuntime(
   const defaultReviewModel = {
     modelIdentity: lowerModel,
     displayLabel: declaredReasoningEffort ? `${trimmedModel} ${declaredReasoningEffort}` : trimmedModel,
-    effectiveEffort: declaredReasoningEffort,
-    isAntigravity: false,
     status: !trimmedModel || lowerModel === 'default' || lowerModel === 'auto' ? 'MODEL_UNSPECIFIED' : 'ELIGIBLE',
   }
   const reviewModel = reviewRaw
     ? {
         modelIdentity: String(reviewRaw.modelIdentity ?? reviewRaw.model_identity ?? defaultReviewModel.modelIdentity),
         displayLabel: String(reviewRaw.displayLabel ?? reviewRaw.display_label ?? defaultReviewModel.displayLabel),
-        effectiveEffort: (reviewRaw.effectiveEffort ?? reviewRaw.effective_effort ?? null) as string | null,
-        isAntigravity: Boolean(reviewRaw.isAntigravity ?? reviewRaw.is_antigravity ?? false),
         status: upperEnum(reviewRaw.status, defaultReviewModel.status),
       }
     : defaultReviewModel
@@ -157,23 +145,16 @@ function toGqlRuntime(
     provider: String(r.provider ?? ''),
     providerId: String(r.providerId ?? r.provider_id ?? r.provider ?? ''),
     model,
-    // Like the other fields, a fixture that leaves the table out gets the
-    // common case: a model no `efforts` list expands is its own table. A test
-    // about expanded ids sets it.
-    modelTableId: String(r.modelTableId ?? r.model_table_id ?? r.model ?? ''),
-    bindingTableKey: r.bindingTableKey ?? r.binding_table_key ?? null,
-    // The common case again: an Agent Core runtime is an HTTP slot. A test
-    // about official clients sets `exact_slot_kind: 'cli'`.
+    // Like the other fields, a fixture that leaves the kind out gets the
+    // common case: an Agent Core runtime is an HTTP slot. A test about
+    // official clients sets `exact_slot_kind: 'cli'`.
     exactSlotKind: upperEnum(r.exactSlotKind ?? r.exact_slot_kind, 'HTTP'),
     declaredReasoningEffort,
-    exactBodyDeadlineMissing: (r.exactBodyDeadlineMissing ?? r.exact_body_deadline_missing) !== false,
     effectiveMaxContext: Number(r.effectiveMaxContext ?? r.effective_max_context ?? 128_000),
     maxContextSource: String(r.maxContextSource ?? r.max_context_source ?? 'capability'),
     maxOutputTokens: r.maxOutputTokens ?? r.max_output_tokens ?? null,
     isLocal: Boolean(r.isLocal ?? r.is_local ?? false),
-    isDefault: Boolean(r.isDefault ?? r.is_default ?? false),
     credentialState,
-    credentialReady,
     reviewModel,
     supportsImageInput,
     supportsImageOutput,
@@ -257,16 +238,6 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
     let resolved: Record<string, unknown>
     if (res.__typename) {
       resolved = res
-    } else if (res.kind === 'unavailable') {
-      const reason = asRecord(res.reason)
-      resolved = {
-        __typename: 'RuntimeAssignmentUnavailable',
-        runtimeId: String(res.id ?? ''),
-        message: String(reason.message ?? 'unavailable'),
-        providerId: String(reason.provider_id ?? ''),
-        providerLabel: String(reason.provider_label ?? ''),
-        modelId: String(reason.model_id ?? ''),
-      }
     } else if (res.kind === 'missing') {
       resolved = { __typename: 'RuntimeAssignmentMissing', missing: true }
     } else {
@@ -305,7 +276,6 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
         generatedAt: String(
           fixture.generatedAt ?? fixture.generated_at_iso ?? fixture.generated_at ?? '2026-12-01T00:00:00Z',
         ),
-        configPath: (fixture.configPath ?? fixture.config_path ?? 'config/runtime.toml') as string | null,
         defaultRoute: (fixture.defaultRoute ?? fixture.default_route ?? null) as string | null,
         spareLane: (fixture.spareLane ?? fixture.spare_lane ?? null) as string | null,
         defaultRuntime,

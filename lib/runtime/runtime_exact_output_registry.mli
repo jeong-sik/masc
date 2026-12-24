@@ -25,14 +25,6 @@ type publication_error =
       ; slot_id : string
       ; cause : Agent_core.Exact_output.target_ref_error
       }
-  | Lane_thinking_not_encodable of
-      { lane_id : string
-      ; slot_id : string
-      ; thinking : bool
-      ; rejection : Llm_provider.Complete_common.thinking_control_request_rejection
-      }
-      (** The lane declares [thinking] and this admitted slot's model cannot
-          carry it, so every request on the slot would be refused. *)
   | Required_lane_unavailable of { lane_id : string }
   | Required_lane_disabled of { lane_id : string }
   | Resolver_snapshot_rejected of Agent_core.Exact_output.resolver_snapshot_error
@@ -47,25 +39,6 @@ type rejected_slot =
   ; position : int
   ; slot_id : string
   }
-
-type rejected_slot_diagnosis =
-  | Declared_target_binding_rejected
-      (** The overlay declares a target with this id, but its provider
-          binding was rejected at resolver load; the binding report names
-          the cause and the slot itself needs no change. *)
-  | Configured_runtime_only of
-      { provider_id : string
-      ; api_name : string
-      }
-      (** The id names a runtime.toml runtime and no overlay target shares
-          it. What to do depends on how the lane dispatches: a lane that
-          dispatches by configured runtime id (verifier_exact) needs a
-          same-id overlay target added; a lane that dispatches by admitted
-          target needs the target id in the slot instead. *)
-  | Unknown_to_both_registries
-      (** Neither a declared exact target nor an enabled configured runtime:
-          the catalog moved on, the runtime is disabled, or the id is
-          mistyped. *)
 
 type prepared_replacement
 
@@ -187,11 +160,11 @@ val publish
     [required_lane_ids] whole, so a replacement requires an excused lane again
     unless it excuses it too.
     Disabled declarations retain their candidates and may be empty. An enabled
-    one that names neither slots nor steps is an [Empty_lane]. One whose steps
+    one that names no model is an [Empty_lane]. One whose steps
     no account answers has no slot; it is published, and {!resolve_lane} finds
     nothing to run in it. Blank
-    and duplicate candidates are still rejected; live target and thinking
-    capability admission apply only when enabled. A required lane cannot be disabled,
+    and duplicate candidates are still rejected; live target
+    admission applies only when enabled. A required lane cannot be disabled,
     even through [excused_lane_ids].
     Returns [Publication_busy] while a replacement reservation is active. *)
 
@@ -278,9 +251,6 @@ val rejected_target_bindings
 (** Declared targets the resolver snapshot of [t] excluded because their
     provider or model has no catalog row. *)
 
-val resolver_snapshot : t -> Agent_core.Exact_output.resolver_snapshot
-(** The resolver snapshot [t] admitted its lanes against. *)
-
 val declared_lanes : t -> Runtime_schema.exact_output_lane_decl list
 (** Every lane table runtime.toml declares, built-in and add-on, in file
     order, before admission dropped anything. *)
@@ -293,18 +263,6 @@ val declared_lane
     anything. A caller that reports a slot's position needs this: the admitted
     lists alone cannot say which line of the file a slot came from once a
     sibling was rejected. *)
-
-val diagnose_rejected_slot
-  :  Agent_core.Exact_output.resolver_snapshot
-  -> rejected_slot
-  -> configured_runtime:(string -> (string * string) option)
-  -> rejected_slot_diagnosis
-(** Why a slot was rejected, for the boot report. A target the overlay
-    declares but whose binding the resolver rejected is named first, read
-    from the resolver snapshot the slot was admitted against; otherwise [configured_runtime]
-    decides, answering with the runtime's [(provider_id, api_name)] when the
-    id is an enabled runtime.toml runtime. The caller supplies that lookup
-    because this module sits below [Runtime]. *)
 
 val catalog_absent_assignments :
   Agent_core.Exact_output.resolver_snapshot ->
@@ -338,15 +296,6 @@ val binding_component_to_string
 val lane_resolution_error_to_string : lane_resolution_error -> string
 
 module For_testing : sig
-  val classify_rejected_slot
-    :  rejected_slot
-    -> declared_target_rejected:(string -> bool)
-    -> configured_runtime:(string -> (string * string) option)
-    -> rejected_slot_diagnosis
-  (** The pure classification behind {!diagnose_rejected_slot}, with both
-      lookups injected so the precedence can be pinned without a snapshot
-      that carries a rejected binding. *)
-
   type reservation
   type reservation_error = Reservation_inactive
 

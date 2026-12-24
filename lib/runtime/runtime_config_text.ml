@@ -35,14 +35,15 @@ let find_structural_index pred lines =
   loop 0 (lines, Toml_line_editor.structural_lines lines)
 ;;
 
+let parse_errors_text errors =
+  String.concat "; "
+    (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors)
+;;
 
 let edit_runtime_assignment_text content ~keeper_name ~runtime_id =
   let read_assignments source =
     let* document = Otoml.Parser.from_string_result source in
-    Runtime_toml.parse_keeper_assignments document
-    |> Result.map_error (fun errors ->
-      String.concat "; "
-        (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
+    Runtime_toml.parse_keeper_assignments document |> Result.map_error parse_errors_text
   in
   let edit =
     let* text = Toml_line_editor.edit_nested_scalar content
@@ -59,6 +60,21 @@ let edit_runtime_assignment_text content ~keeper_name ~runtime_id =
     else Error "the runtime loader reads different assignments after this edit"
   in
   Result.map_error (Printf.sprintf "keeper %S assignment: %s" keeper_name) edit
+;;
+
+(* The account and model of a step make a runtime id too, and it is not taken
+   here: it changes with the step, and the Keeper would be left on a name the
+   file no longer has. *)
+let put_on_order_text content ~keeper_name ~order =
+  let declared name =
+    let* (config : Runtime_schema.config) =
+      Runtime_toml.parse_string content |> Result.map_error parse_errors_text
+    in
+    let orders = Runtime_schema.order_names config.orders in
+    if List.mem name orders then Ok () else Error (Runtime_config_error.no_order ~orders name)
+  in
+  let* () = Option.fold ~none:(Ok ()) ~some:declared order in
+  edit_runtime_assignment_text content ~keeper_name ~runtime_id:order
 ;;
 
 (* [\[egress.keepers.<name>\]] as text, so a keeper's allowlist can be written
@@ -151,13 +167,11 @@ let remove_egress_allow_text content ~keeper_name =
   Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;
 
-(* A place in runtime.toml that names a lane. [resolve_assignment] reads a lane
-   before a runtime of the same id, and each of these is resolved that way: a
-   keeper's route is its assignment or, without one, the default, an operator
-   Keeper's turn walks the spare after its route, and a Fusion run resolves
-   each seat when it reaches it. [\[runtime.media\]] overrides and
-   [verifier_exact] slots name runtimes only and never reach a lane, so they
-   are not here. *)
+(* A place in runtime.toml that names an order: a keeper's route is its
+   assignment or, without one, the default, an operator Keeper's turn walks the
+   spare after its route, and a Fusion run finds each seat's order when it
+   reaches it. A job and a media seat hold their own steps, so they are not
+   here. *)
 type route_reference =
   | Keeper_assignment of string
   | Default_runtime
@@ -246,13 +260,7 @@ let remove_own_exec_ssh_endpoint_text content (config : Runtime_schema.config) ~
         | Toml_line_editor.Table_removal_refused refusal -> Error refusal))
 ;;
 
-let lane_is_declared (config : Runtime_schema.config) lane_id =
-  List.exists
-    (fun (decl : Runtime_schema.lane_decl) -> String.equal decl.id lane_id)
-    config.lane_decls
-;;
-
-(* Every place the config names a lane, with the route it names. The Fusion
+(* Every place the config names an order, with the name. The Fusion
    seats come from [Fusion_config.seat_routes_of_toml], which reads them
    without validating the presets. *)
 let route_references (config : Runtime_schema.config) seats =

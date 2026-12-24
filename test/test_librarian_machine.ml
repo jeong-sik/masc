@@ -150,7 +150,6 @@ let declared ?(prompt = "memory prompt") ?(resolved = not_held) ?(unadmitted = [
               ; room = `Assoc [ "type", `String "object" ]
               }
           ; max_output_tokens = 4096
-          ; thinking = None
           }
       ; slots = cli
       ; unadmitted

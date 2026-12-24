@@ -200,8 +200,6 @@ export type RuntimeReviewModelStatus =
 export interface RuntimeReviewModel {
   readonly model_identity: string
   readonly display_label: string
-  readonly effective_effort: string | null
-  readonly is_antigravity: boolean
   readonly status: RuntimeReviewModelStatus
 }
 
@@ -222,20 +220,12 @@ export interface RuntimeResolution {
   /** The `[providers.<id>]` key; operator accounts name providers by this id. */
   readonly provider_id: string
   readonly model: string
-  /** The `[models.<id>]` table this runtime's model comes from, before
-   *  `efforts` expand it. */
-  readonly model_table_id: string
-  /** Explicit provider binding before effort expansion. An order can create
-   *  a runtime without an editable binding. Never derive this from the ID. */
-  readonly binding_table_key?: string | null
   readonly effective_max_context: number
   readonly max_context_source: string
   readonly api_max_concurrent?: number | null
   readonly max_output_tokens: number | null
   readonly is_local: boolean
-  readonly is_default: boolean
   readonly credential_state?: RuntimeCredentialState
-  readonly credential_ready?: boolean
   readonly review_model?: RuntimeReviewModel
   readonly quota_rest: RuntimeQuotaRest | null
   readonly capabilities?: RuntimeCapabilities | null
@@ -254,7 +244,6 @@ export interface RuntimeResolution {
   /** Absent when the payload did not say; a lane then shows no kind for it. */
   readonly exact_slot_kind?: ExactSlotKind
   readonly declared_reasoning_effort?: string | null
-  readonly exact_body_deadline_missing?: boolean
 }
 
 /** How this process admits sends on a runtime that calls a provider API. */
@@ -338,7 +327,6 @@ export interface RuntimeAssignment {
 
 export interface RuntimeResolvedPayload {
   readonly generated_at_iso?: string
-  readonly config_path: string | null
   readonly default_route: string | null
   /** [runtime].spare: the lane an operator Keeper's walk goes on into after its own candidates. */
   readonly spare_lane: string | null

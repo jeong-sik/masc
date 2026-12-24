@@ -23,9 +23,6 @@ type admitted_lane =
     (* The lane's declared output budget, carried verbatim. [None] means the
        declaration named none, and the lane's requests carry no [max_tokens]
        of their own. *)
-  ; thinking : bool option
-    (* The lane's thinking choice, carried verbatim. [None] leaves each slot's
-       catalog [enable_thinking] as it is. *)
   }
 
 type rejected_slot =
@@ -33,33 +30,6 @@ type rejected_slot =
   ; position : int
   ; slot_id : string
   }
-
-type rejected_slot_diagnosis =
-  | Declared_target_binding_rejected
-  | Configured_runtime_only of
-      { provider_id : string
-      ; api_name : string
-      }
-  | Unknown_to_both_registries
-
-(* An exact lane admits overlay [[targets]] ids; a runtime.toml runtime id
-   is invisible to it even when both name the same model, and the two
-   registries share a naming scheme, so an operator can write the wrong one
-   and read "absent from the frozen catalog" as the catalog having moved on
-   (verifier_exact, 2026-09-02). A declared target whose provider binding was
-   rejected also lands here, since the resolver drops it from the admitted
-   set; that case is named first so it is not mistaken for a runtime id that
-   happens to share the string. The runtime lookup is injected because the
-   registry sits below [Runtime]; the binding verdict comes from the
-   snapshot the registry already holds. *)
-let classify_rejected_slot (slot : rejected_slot) ~declared_target_rejected ~configured_runtime =
-  if declared_target_rejected slot.slot_id
-  then Declared_target_binding_rejected
-  else (
-    match configured_runtime slot.slot_id with
-    | Some (provider_id, api_name) -> Configured_runtime_only { provider_id; api_name }
-    | None -> Unknown_to_both_registries)
-;;
 
 type runtime_observation =
   { candidate : Runtime_candidate_backpressure.candidate
@@ -112,12 +82,6 @@ type publication_error =
       ; position : int
       ; slot_id : string
       ; cause : Exact_output.target_ref_error
-      }
-  | Lane_thinking_not_encodable of
-      { lane_id : string
-      ; slot_id : string
-      ; thinking : bool
-      ; rejection : Llm_provider.Complete_common.thinking_control_request_rejection
       }
   | Required_lane_unavailable of { lane_id : string }
   | Required_lane_disabled of { lane_id : string }
@@ -358,45 +322,11 @@ let admit_lane_slots resolver_snapshot admitted_by_id ~cli_runtime_ids
                 rejected_slots
                 rest))
   in
-  match Runtime_schema.models_of_job lane with
-  | No_model when lane.enabled -> Error (Empty_lane { lane_id })
+  if lane.enabled && Runtime_schema.names_no_model lane
+  then Error (Empty_lane { lane_id })
   (* Steps no account answers come to no slot. That lane is published with
      nothing to run, as one whose every slot is rejected is. *)
-  | No_model | Steps _ | Runtime_ids _ ->
-    loop 1 String_set.empty admitted_by_id [] [] lane.slot_ids
-;;
-
-(* A lane's [thinking] is refused here, where the lane is published, when a
-   slot's model cannot carry it: a reasoning-effort ladder without [none]
-   cannot turn thinking off, and a row with no thinking control cannot turn it
-   on. Admitting it would publish a lane that refuses every request it makes. *)
-let validate_lane_thinking (lane : Runtime_schema.exact_output_lane_decl) slots =
-  match lane.thinking with
-  | None -> Ok ()
-  | Some thinking ->
-    let rec loop = function
-      | [] -> Ok ()
-      | Admitted_cli (_ : string) :: rest -> loop rest
-      | Admitted_http (slot : admitted_slot) :: rest ->
-        let projected =
-          Exact_output.projection_target
-            (Exact_output.admitted_target_with_enable_thinking
-               slot.admitted_target
-               thinking)
-        in
-        (match
-           Llm_provider.Complete_common.thinking_control_request_rejection
-             ?anthropic_thinking_control:projected.anthropic_thinking_control
-             ~caps:projected.capabilities
-             projected.config
-         with
-         | None -> loop rest
-         | Some rejection ->
-           Error
-             (Lane_thinking_not_encodable
-                { lane_id = Runtime_schema.exact_lane_key lane.owner; slot_id = slot.slot_id; thinking; rejection }))
-    in
-    loop slots
+  else loop 1 String_set.empty admitted_by_id [] [] lane.slot_ids
 ;;
 
 let admit_lanes ~admitted_by_id ~cli_runtime_ids resolver_snapshot lanes =
@@ -410,7 +340,6 @@ let admit_lanes ~admitted_by_id ~cli_runtime_ids resolver_snapshot lanes =
         let* slots, admitted_by_id, lane_rejected_slots =
           admit_lane_slots resolver_snapshot admitted_by_id ~cli_runtime_ids lane
         in
-        let* () = if lane.enabled then validate_lane_thinking lane slots else Ok () in
         loop
           (position + 1)
           (String_set.add lane_id seen)
@@ -419,7 +348,6 @@ let admit_lanes ~admitted_by_id ~cli_runtime_ids resolver_snapshot lanes =
            ; enabled = lane.enabled
            ; slots
            ; max_output_tokens = lane.max_output_tokens
-           ; thinking = lane.thinking
            }
            :: admitted_lanes)
           (List.rev_append lane_rejected_slots rejected_slots)
@@ -711,8 +639,6 @@ let rejected_target_bindings registry =
   Exact_output.resolver_rejected_target_bindings registry.resolver_snapshot
 ;;
 
-let resolver_snapshot registry = registry.resolver_snapshot
-
 let declared_lanes registry = registry.declared_lanes
 
 let declared_lane registry ~lane_id =
@@ -720,17 +646,6 @@ let declared_lane registry ~lane_id =
     (fun (lane : Runtime_schema.exact_output_lane_decl) ->
        String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
     registry.declared_lanes
-;;
-
-let diagnose_rejected_slot resolver_snapshot (slot : rejected_slot) ~configured_runtime =
-  let rejected_bindings =
-    Exact_output.resolver_rejected_target_bindings resolver_snapshot
-    |> List.map (fun (binding : Exact_output.rejected_target_binding) -> binding.target_ref)
-  in
-  classify_rejected_slot
-    slot
-    ~declared_target_rejected:(fun slot_id -> List.mem slot_id rejected_bindings)
-    ~configured_runtime
 ;;
 
 (* Keeper assignments whose target left the frozen catalog. These do not
@@ -773,14 +688,6 @@ let resolve_lane registry ~lane_id =
                    slot.admitted_target
                    max_tokens
                | None -> slot.admitted_target
-             in
-             let admitted_target =
-               match lane.thinking with
-               | Some enable_thinking ->
-                 Exact_output.admitted_target_with_enable_thinking
-                   admitted_target
-                   enable_thinking
-               | None -> admitted_target
              in
              Http
                ({ slot_id = slot.slot_id; admitted_target;
@@ -856,28 +763,6 @@ let publication_error_to_string = function
       position
       slot_id
       detail
-  | Lane_thinking_not_encodable { lane_id; slot_id; thinking; rejection } ->
-    let detail =
-      match rejection with
-      | Llm_provider.Complete_common.Enable_not_declared ->
-        "the model declares no thinking control"
-      | Llm_provider.Complete_common.Enable_not_encodable ->
-        "the model's thinking control cannot turn thinking on"
-      | Llm_provider.Complete_common.Disable_not_encodable ->
-        "the model's thinking control cannot turn thinking off"
-      | Llm_provider.Complete_common.Disable_outside_effort_ladder _ ->
-        "the model's reasoning-effort ladder has no none, so thinking cannot be \
-         turned off"
-      | Llm_provider.Complete_common.Request_control_invalid _ ->
-        "the model's request control refuses the setting"
-    in
-    Printf.sprintf
-      "exact-output lane %S cannot send thinking = %b on slot %S: %s; remove \
-       thinking from the lane or the slot from its slots"
-      lane_id
-      thinking
-      slot_id
-      detail
   | Required_lane_disabled { lane_id } ->
     Printf.sprintf "required exact-output lane %S cannot be disabled" lane_id
   | Required_lane_unavailable { lane_id } ->
@@ -906,7 +791,6 @@ let reservation_error_to_string = function
 ;;
 
 module For_testing = struct
-  let classify_rejected_slot = classify_rejected_slot
   type nonrec reservation = reservation
   type nonrec reservation_error = reservation_error = Reservation_inactive
 

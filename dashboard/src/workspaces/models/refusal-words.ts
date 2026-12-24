@@ -3,7 +3,7 @@
 import type { BilingualCopy } from '../../lib/copy'
 import { serviceNamed, type ModelSettings } from './model-types'
 import type { Refusal } from './refusals'
-import { accountName, counted, fusionWords, jobWords, seatWords, tokenWords } from './words'
+import { accountName, CANNOT_JUDGE, counted, fusionWords, jobWords, seatWords, tokenWords } from './words'
 
 const list = (names: readonly string[]): string => names.join(', ')
 
@@ -101,7 +101,7 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
     case 'service_does_no_jobs':
       return { ko: '이 서비스는 내부 작업에 쓸 수 없습니다.', en: 'This service is not for internal jobs.' }
     case 'cannot_judge':
-      return { ko: '이 모델은 이 일을 할 수 없습니다.', en: 'This model cannot do this job.' }
+      return CANNOT_JUDGE
     // Of images the server refuses a model that nobody has said it of, too.
     case 'reads_no_images':
       return {

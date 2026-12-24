@@ -9,7 +9,7 @@ let order_of (row : Models_rows.t option) =
   match row with
   | Some (Order name | Step { owner = In_order name; _ }) -> Some name
   | Some
-      ( Without_order _
+      ( Without_order
       | Step { owner = In_job _ | In_seat _; _ }
       | Empty_seat _ | Unused_orders | Context_cap | Service _ | Account _ | Described _
       | Off_services | Job _ | Follows_default _ )
@@ -37,6 +37,8 @@ let undo (store : Models_store.t) =
         (if again then on "u" ~ko:"다시 바꾸기" ~en:"Change again" back
          else on "u" ~ko:"되돌리기" ~en:"Undo" back);
       ]
+
+let read_in = on "r" ~ko:"다시 읽기" ~en:"Read again" Models_store.read_in
 
 (* A change that was not saved is answered before anything else. *)
 let stopped (store : Models_store.t) (settings : Wire_models.t) =
@@ -80,7 +82,9 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
       match settings.file with
       | Unread { is_running = true; _ } -> read ~ko:"다시 읽기" ~en:"Read again"
       | Unread { is_running = false; _ } -> read ~ko:"지금 읽기" ~en:"Read it now"
-      | Running | Rejected _ -> [])
+      (* The person corrects the file, and has the server read it. *)
+      | Rejected _ -> [ read_in ]
+      | Running -> if Models_store.could_not_read store then [ read_in ] else [])
   | Sending _ | Rereading _ | Settling _ -> []
 
 let connect =
@@ -122,9 +126,13 @@ let all (store : Models_store.t) =
   match Models_store.over store, Observed.to_option store.settings with
   | Some (settings, panel), _ ->
       { on_line = Models_panel_keys.bindings store settings panel; on_screen = [] }
-  | None, None -> { on_line = []; on_screen = [] }
-  | None, Some ({ services = []; _ } as settings) ->
-      { on_line = stopped store settings @ [ connect ]; on_screen = undo store }
+  | None, None ->
+      let on_line =
+        match store.settings with
+        | Failed _ -> [ read_in ]
+        | Value _ | Loading _ | Absent | Unreported -> []
+      in
+      { on_line; on_screen = [] }
   | None, Some settings ->
       let line =
         match store.place.row with
@@ -201,7 +209,9 @@ let press ~page event (store : Models_store.t) =
   match Models_store.over store, Observed.to_option store.settings with
   | Some (settings, panel), _ -> in_panel ~page event panel settings quiet
   | None, Some _ -> on_lines ~page event quiet
-  | None, None -> None
+  | None, None ->
+      let act = bound quiet (Keymap.replay_ime_event event) in
+      Option.map (fun act -> act quiet) act
 
 let scroll by (store : Models_store.t) =
   match Models_store.over store with

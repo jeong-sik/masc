@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<36964c0afb6ad86f2838abca3b07fd1a>>
+ * @generated SignedSource<<db36d2af3d4ef1a8d9be05ff2cceb37c>>
  * @lightSyntaxTransform
  */
 
@@ -31,25 +31,20 @@ export type RuntimeResolvedRuntime_runtime$data = {
       readonly queueLength: number;
     } | null | undefined;
   } | null | undefined;
-  readonly bindingTableKey: string | null | undefined;
-  readonly credentialReady: boolean;
   readonly credentialState: RuntimeCredentialState;
   readonly declaredReasoningEffort: string | null | undefined;
   readonly effectiveMaxContext: number;
-  readonly exactBodyDeadlineMissing: boolean;
   readonly exactSlotKind: ExactSlotKind;
   readonly failedAttempt: {
     readonly failure: RuntimeAttemptFailure;
     readonly notedAt: number;
     readonly recordedBy: string;
   } | null | undefined;
-  readonly isDefault: boolean;
   readonly isLocal: boolean;
   readonly lastAnsweredAt: number | null | undefined;
   readonly maxContextSource: string;
   readonly maxOutputTokens: number | null | undefined;
   readonly model: string;
-  readonly modelTableId: string;
   readonly provider: string;
   readonly providerId: string;
   readonly quotaRest: {
@@ -59,8 +54,6 @@ export type RuntimeResolvedRuntime_runtime$data = {
   } | null | undefined;
   readonly reviewModel: {
     readonly displayLabel: string;
-    readonly effectiveEffort: string | null | undefined;
-    readonly isAntigravity: boolean;
     readonly modelIdentity: string;
     readonly status: RuntimeReviewModelStatus;
   };
@@ -87,6 +80,6 @@ const node: ReaderInlineDataFragment = {
   "name": "RuntimeResolvedRuntime_runtime"
 };
 
-(node as any).hash = "114916b684b8159bca3c1d3f870d272b";
+(node as any).hash = "383cc2c023df5cc3fab9f8fc3cc7a0c8";
 
 export default node;

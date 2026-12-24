@@ -111,9 +111,8 @@ let with_settings ?(text = settings_text) f =
        Fs_compat.mkdir_p (Filename.dirname config_path);
        write config_path text;
        (match Runtime.init_default_degraded_report ~config_path with
-        | Ok Runtime.Initialized -> ()
-        | Ok (Initialized_degraded _) -> fail "the server left out a model of the settings"
-        | Error error -> failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error));
+        | Ok () -> ()
+        | Error error -> failf "the server did not come up: %s" error);
        f ~config ~config_path)
 ;;
 
@@ -146,7 +145,9 @@ steps = [
 ]
 
 [runtime.exact_output_lanes.librarian_memory]
-slots = ["second.claude-opus-5-6-high"]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high", accounts = ["second"] },
+]
 max_output_tokens = 4000
 
 [runtime.addon_exact_lanes.quiz.grade]
@@ -179,11 +180,11 @@ let query =
             failedAttempt { failure recordedBy } } }
         answersNow { step account runtimeId } }
       services { name label kind start undecided
-        accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent listsModels
+        accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent takesJobs listsModels
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
         offers { model window efforts thinkingSwitch takesTools takesImages makesImages described }
         unknownModelEfforts }
-      keepers { name order followsDefault outsideOrders resumesAt
+      keepers { name order followsDefault resumesAt
         next { order step account runtimeId }
         nextAfter { order step account runtimeId }
         skipped { order step account standing { state cause } }
@@ -651,53 +652,6 @@ judge = "backup"
   check (list string) "and the seat of another order is not told" [ "trio.judge" ] (seats "backup")
 ;;
 
-let test_a_keeper_on_no_order_says_nothing_of_who_answers () =
-  with_settings
-    ~text:(with_part {|assigned = "backup"|} (Printf.sprintf "assigned = %S" own))
-  @@ fun ~config ~config_path:_ ->
-  let settings = settings config in
-  let assigned = keeper_of settings "assigned" in
-  check
-    (list json)
-    "it has no order, though the spare order calls the same runtime"
-    [ `Bool true; `Null; `Null; `List []; `Null; `List [] ]
-    (List.map
-       (fun field -> member field assigned)
-       [ "outsideOrders"; "order"; "next"; "nextAfter"; "resumesAt"; "skipped" ]);
-  check json "one on an order is not outside them" (`Bool false)
-    (keeper_of settings "follower" |> member "outsideOrders")
-;;
-
-let test_a_spare_that_is_no_order_is_called_outside_them () =
-  with_settings
-    ~text:
-      (with_part {|spare = "backup"|} {|spare = "old"|}
-       ^ Printf.sprintf "\n[runtime.lanes.old]\ncandidates = [%S]\n" own)
-  @@ fun ~config ~config_path:_ ->
-  let answers () =
-    let follower = keeper_of (settings config) "follower" in
-    List.map (fun field -> member field follower) [ "order"; "outsideOrders"; "next"; "nextAfter" ]
-  in
-  check
-    (list json)
-    "after its own accounts, one that these orders do not have"
-    [ `String "main"
-    ; `Bool true
-    ; place "main" "first" first
-    ; `List [ place "main" "second" second ]
-    ]
-    (answers ());
-  let accounts = [ first; second ] in
-  List.iter refuse_credential accounts;
-  Fun.protect ~finally:(fun () -> List.iter forgive accounts)
-  @@ fun () ->
-  check
-    (list json)
-    "with none of its own, that one alone"
-    [ `String "main"; `Bool true; `Null; `List [] ]
-    (answers ())
-;;
-
 let test_the_last_answer_names_the_model_while_the_settings_have_it () =
   with_settings
   @@ fun ~config ~config_path:_ ->
@@ -788,6 +742,13 @@ let test_what_the_file_says_of_accounts_and_models () =
        , account |> member "place" |> to_int_option
        , account |> member "billing" |> to_string )));
   let own_service = settings |> member "services" |> named "own" in
+  check
+    (list (pair string bool))
+    "an account does internal jobs once the file says how many calls it takes"
+    [ "first", false; "second", true; "resting", false; "apart", false; "own", false ]
+    (List.concat_map (fun service -> service |> member "accounts" |> to_list) [ claude; own_service ]
+     |> List.map (fun account ->
+       account |> member "name" |> to_string, account |> member "takesJobs" |> to_bool));
   let scopes =
     claude |> member "accounts" |> to_list
     |> List.map (fun account -> account |> member "scopeId" |> to_string)
@@ -1056,18 +1017,6 @@ steps = [{ service = "codex", model = "gpt-6.2-sol" }]
   | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
 ;;
 
-(* A limit alone would not make it run. *)
-let test_a_job_with_no_order_to_follow_asks_for_a_model () =
-  with_settings ~text:(with_part {|default = "main"|} (Printf.sprintf "default = %S" own))
-  @@ fun ~config ~config_path:_ ->
-  let settings = settings config in
-  check (list json) "one that needs a limit, and one that does not"
-    [ `String "MODEL"; `String "MODEL" ]
-    (List.map
-       (fun name -> job_of settings name |> member "lacks")
-       [ "librarian_memory"; "librarian_exact" ])
-;;
-
 let test_the_jobs_of_masc_and_of_its_add_ons () =
   with_jobs
   @@ fun config ->
@@ -1075,12 +1024,13 @@ let test_the_jobs_of_masc_and_of_its_add_ons () =
   check
     (list (pair string (pair (triple bool bool bool) int)))
     "whether MASC needs it, whether it is on, whether it follows the default order, how many steps \
-     it has; not the one of runtime ids"
+     it has"
     [ "librarian_exact", ((false, false, false), 1)
     ; "hitl_auto_judge", ((true, true, false), 2)
     ; "board_attention_exact", ((true, true, false), 1)
     ; "verifier_exact", ((false, true, true), 1)
     ; "candle_appraiser", ((false, true, true), 1)
+    ; "librarian_memory", ((false, true, false), 1)
     ; "workspace_memory_curator", ((false, true, true), 1)
     ; "quiz/grade", ((false, true, false), 2)
     ]
@@ -1134,9 +1084,7 @@ let test_the_media_seats () =
       , Some ([ first; "resting.claude-opus-5-6-high" ], true) )
     ; "MAKES_IMAGES", None
     ]
-    (seats {|{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }|});
-  check (list seat) "one that names a runtime id is not here" [ "MAKES_IMAGES", None ]
-    (seats (Printf.sprintf "%S" own))
+    (seats {|{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }|})
 ;;
 
 let revision text =
@@ -1159,7 +1107,8 @@ let test_a_file_changed_outside_says_so () =
   check json "while it runs the other one" (`Bool true) (member "running" after)
 ;;
 
-let test_a_server_that_waits_names_a_file_it_would_load () =
+(* The server refused its file and waits for another. *)
+let with_a_server_that_waits f =
   with_settings
   @@ fun ~config ~config_path ->
   let started = Runtime_startup_state.get () in
@@ -1168,6 +1117,12 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
   Runtime.enter_setup_required
     ~reason:(Runtime_startup_state.Config_invalid { detail = "what was wrong at boot" })
     ();
+  f ~config ~config_path
+;;
+
+let test_a_server_that_waits_names_a_file_it_would_load () =
+  with_a_server_that_waits
+  @@ fun ~config ~config_path ->
   let shown text =
     write config_path text;
     settings config
@@ -1178,7 +1133,7 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
          let keeper = keeper_of settings name in
          List.map
            (fun field -> member field keeper)
-           [ "order"; "followsDefault"; "outsideOrders"; "next"; "nextAfter"; "skipped" ])
+           [ "order"; "followsDefault"; "next"; "nextAfter"; "skipped" ])
       [ "assigned"; "follower" ]
   in
   let nothing_to_follow =
@@ -1204,8 +1159,8 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
   check
     (list (list json))
     "the Keepers have what the file gives them, and one has nothing"
-    [ [ `String "backup"; `Bool false; `Bool false; `Null; `List []; `List [] ]
-    ; [ `Null; `Bool true; `Bool false; `Null; `List []; `List [] ]
+    [ [ `String "backup"; `Bool false; `Null; `List []; `List [] ]
+    ; [ `Null; `Bool true; `Null; `List []; `List [] ]
     ]
     (given refused);
   let corrected = shown settings_text in
@@ -1216,8 +1171,88 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
   check
     (list json)
     "the other one is on an order again, and nobody answers yet"
-    [ `String "main"; `Bool false; `Bool false; `Null; `List []; `List [] ]
+    [ `String "main"; `Bool false; `Null; `List []; `List [] ]
     (List.nth (given corrected) 1)
+;;
+
+(* A person took the order out of the shipped file, or wrote its name wrong. The
+   screen opens on the file all the same, and one save on it is enough. *)
+let test_one_save_repairs_the_default_of_the_shipped_file () =
+  let shipped =
+    match Embedded_config.read "runtime.toml" with
+    | Some text -> text
+    | None -> fail "this build embeds no runtime.toml"
+  in
+  let without_its_order =
+    match Astring.String.cut ~sep:"[runtime.orders.main]\n" shipped with
+    | None -> fail "the shipped file has no order called main"
+    | Some (before, order) ->
+      (match Astring.String.cut ~sep:"\n]\n" order with
+       | None -> fail "the steps of the shipped order do not end on a line of their own"
+       | Some (_, after) -> before ^ after)
+  in
+  let step : Runtime_schema.order_step =
+    { service = Runtime_service.of_name "claude-code"
+    ; model = "claude-opus-5-6"
+    ; effort = None
+    ; thinking = None
+    ; accounts = None
+    ; request = []
+    }
+  in
+  List.iter
+    (fun (label, text, names, refusal, changes) ->
+       with_a_server_that_waits
+       @@ fun ~config ~config_path ->
+       Fun.protect
+         ~finally:(fun () ->
+           ignore (Runtime_exact_output_registry.unpublish () : (unit, _) result))
+       @@ fun () ->
+       let names_of settings =
+         settings |> member "orders" |> to_list
+         |> List.map (fun order -> order |> member "name" |> to_string)
+       in
+       write config_path text;
+       let refused = settings config in
+       check (list string) (label ^ ": the orders there are") names (names_of refused);
+       check string (label ^ ": the default is what is wrong") refusal
+         (refused |> member "refusal" |> to_string);
+       (* A limit alone does not make a job run. *)
+       check (list json) (label ^ ": a job with a limit, and one without")
+         [ `String "MODEL"; `String "MODEL" ]
+         (List.map
+            (fun name -> job_of refused name |> member "lacks")
+            [ "librarian_memory"; "librarian_exact" ]);
+       (match
+          Runtime.edit_models
+            ~runtime_config_path:config_path
+            ~expected_source_revision:(revision text)
+            changes
+        with
+        | Ok (_ : Runtime.models_edit) -> ()
+        | Error (Runtime.Models_refused refusals) ->
+          failf "%s: the save was refused: %s" label
+            (String.concat "; " (List.map Runtime_models_wire.refusal_text refusals))
+        | Error (Models_edit_failed detail) -> failf "%s: the save failed: %s" label detail
+        | Error (Models_source_conflict _) -> failf "%s: the file on disk is another" label);
+       let repaired = settings config in
+       check json (label ^ ": nothing is wrong any longer") `Null (member "refusal" repaired);
+       check json (label ^ ": every Keeper has an order") (`String "main")
+         (member "defaultOrder" repaired);
+       check (list string) (label ^ ": and it is the only one") [ "main" ] (names_of repaired))
+    [ ( "no order"
+      , without_its_order
+      , []
+      , {|runtime.toml: [runtime].default: no order is called "main"; the file declares none|}
+      , [ Runtime_models_edit.Set_order { id = "main"; steps = [ step ]; max_context = None }
+        ; Runtime_models_edit.Set_default "main"
+        ] )
+    ; ( "a name written wrong"
+      , with_part ~text:shipped {|default = "main"|} {|default = "mian"|}
+      , [ "main" ]
+      , {|runtime.toml: [runtime].default: no order is called "mian"; the orders are main|}
+      , [ Runtime_models_edit.Set_default "main" ] )
+    ]
 ;;
 
 let test_only_the_operator_reads_it () =
@@ -1590,14 +1625,6 @@ let () =
             `Quick
             test_an_order_names_only_the_fusion_seats_on_it
         ; test_case
-            "a Keeper on no order says nothing of who answers"
-            `Quick
-            test_a_keeper_on_no_order_says_nothing_of_who_answers
-        ; test_case
-            "a spare that is no order is called outside them"
-            `Quick
-            test_a_spare_that_is_no_order_is_called_outside_them
-        ; test_case
             "the last answer names the model while the settings have it"
             `Quick
             test_the_last_answer_names_the_model_while_the_settings_have_it
@@ -1630,10 +1657,6 @@ let () =
         ; test_case "a job nobody of the default order can do" `Quick
             test_a_job_nobody_of_the_default_order_can_do
         ; test_case
-            "a job with no order to follow asks for a model"
-            `Quick
-            test_a_job_with_no_order_to_follow_asks_for_a_model
-        ; test_case
             "a review takes its accounts as listed"
             `Quick
             test_a_review_takes_its_accounts_as_listed
@@ -1650,6 +1673,10 @@ let () =
             "a server that waits names a file it would load"
             `Quick
             test_a_server_that_waits_names_a_file_it_would_load
+        ; test_case
+            "one save repairs the default of the shipped file"
+            `Quick
+            test_one_save_repairs_the_default_of_the_shipped_file
         ; test_case "only the operator reads it" `Quick test_only_the_operator_reads_it
         ] )
     ; ( "modelConnections"

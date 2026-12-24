@@ -34,12 +34,6 @@ type review_model =
   ; display_label : string
         (** Server-projected display label for this runtime's model and
             effective effort. *)
-  ; effective_effort : string option
-        (** Effective reasoning effort resolved from any catalog effort suffix
-            on the model ID, the model binding's effort, or the ACP provider's
-            default effort ({!Runtime_acp_client.resolve_effective_effort}). *)
-  ; is_antigravity : bool
-        (** Whether this runtime uses the Antigravity ACP driver. *)
   ; status : review_model_status
   }
 
@@ -61,32 +55,20 @@ type runtime =
   ; provider : string
   ; provider_id : string
   ; model : string
-  ; model_table_id : string
-        (** The [[models.<id>]] table this runtime's model comes from,
-            before [efforts] expand it. A settings screen puts the runtime
-            under that model by this. *)
-  ; binding_table_key : string option
-        (** The editable binding under this provider, before effort expansion.
-            Order and model-set bindings have no individual table. *)
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; exact_slot_kind : exact_slot_kind
   ; is_local : bool
   ; credential_state : Runtime_credential_state.t
-  ; credential_ready : bool
-        (** Whether an operator lane can call this runtime without a person's
-            per-turn credential ({!Runtime_credential_state.is_operator_ready}). *)
   ; review_model : review_model
   ; supports_image_input : bool
   ; supports_image_output : bool
-  ; exact_body_deadline_missing : bool
   ; standing : Runtime_standing.standing
   ; last_answered : Runtime_candidate_backpressure.answered option
   ; admission : Runtime_admission.t option
   ; effective_max_context : int
   ; max_context_source : Runtime_instance.max_context_source
   ; max_output_tokens : int option
-  ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
@@ -119,7 +101,6 @@ type exact_lanes =
 
 type assignment_resolution =
   | Assignment_lane of string
-  | Assignment_unavailable of Runtime.missing_catalog_model
   | Assignment_missing
 
 type assignment =
@@ -129,8 +110,7 @@ type assignment =
   }
 
 type 'registry projection =
-  { config_path : string option
-  ; default_route : string option
+  { default_route : string option
   ; spare_lane : string option
       (** [\[runtime\].spare]: the lane an operator Keeper's walk goes on
           into after its own candidates. *)

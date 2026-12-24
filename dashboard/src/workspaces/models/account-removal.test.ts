@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BilingualCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { makeAccount, makeCall, makeExample, makeJob, makeKeeper, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
+import { makeAccount, makeCall, makeExample, makeJob, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
 import type { ProviderCredentialSource } from '../runtime/types'
 import { disconnectAccount, moveAccount, setAccount } from './account-edits'
 import type { ModelSettings } from './model-types'
@@ -180,16 +180,4 @@ it('does not ask whether to take back what was done to an account that is gone b
     expect(screen.getByTestId('models-undo').textContent).toContain('「home」 계정은 이미 연결이 끊겨 있습니다.')
     expect(screen.queryByRole('button', { name: /되돌리기/ })).toBeNull()
   }
-})
-
-it('does not say that nothing calls an account while a Keeper is on no order', async () => {
-  const idle = { orders: [makeOrder('main', [glm])] }
-  act(() => { server.held.value = server.now = at('r1', idle) })
-  const form = await opened()
-  const says = () => screen.getByTestId('models-account-removal').textContent
-  const nobody = says()
-  await press(form.getByRole('button', { name: '그대로 두기' }))
-  act(() => { server.held.value = server.now = at('r1', { ...idle, keepers: [makeKeeper('writer', null, { outsideOrders: true })] }) })
-  await opened()
-  expect(says()).not.toBe(nobody)
 })

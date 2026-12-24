@@ -215,8 +215,7 @@ let panel_failure_detail ~runtime_id (failure : Fusion_types.panel_failure) : st
     Printf.sprintf "invalid max_output_tokens %d" n
   | Fusion_types.Invalid_timeout_s s -> Printf.sprintf "invalid timeout_s %g" s
   | Fusion_types.Unknown_route route ->
-    Printf.sprintf "route %s does not resolve to a loaded lane or runtime" route
-  | Fusion_types.Route_unavailable detail -> detail
+    Printf.sprintf "no order is called %S" route
 
 (** [Keeper_tool_descriptor]에서 날것의 web tool descriptor를 찾아
     [Agent_core.Tool.t]로 변환한다. 패널/심판이 web_search/web_fetch를

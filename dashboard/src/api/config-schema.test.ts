@@ -183,14 +183,14 @@ describe('fetchConfigSchemaApi field entity', () => {
 
   it('reads the entity a runtime field belongs to, and none for other fields', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'project', 'inherited', {
-      entity: { kind: 'binding', provider: 'zai', model: 'glm-5-low', model_table: 'glm-5' },
+      entity: { kind: 'provider', id: 'zai' },
       entity_title: 'Z.AI',
       sub_group: null,
     })))
     const res = await fetchConfigSchemaApi('runtime')
     if (!res.ok) throw new Error(res.error.message)
     expect(res.value.categories[0]!.fields[0]!.entity).toEqual({
-      entity: { kind: 'binding', provider: 'zai', model: 'glm-5-low', model_table: 'glm-5' },
+      entity: { kind: 'provider', id: 'zai' },
       title: 'Z.AI',
     })
     vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'keeper', 'inherited')))
@@ -199,15 +199,13 @@ describe('fetchConfigSchemaApi field entity', () => {
     expect(none.value.categories[0]!.fields[0]!.entity).toBeNull()
   })
 
-  // A screen groups models and providers by this, so an entity it cannot
-  // place fails the schema instead of landing in a catch-all group.
+  // Settings leaves out what the Models screen edits by this, so an entity it
+  // cannot place fails the schema instead of landing in a catch-all group.
   it('rejects an unknown entity kind or an entity without its title', async () => {
     for (const extra of [
       { entity: { kind: 'custom_bucket', id: 'x' }, entity_title: 'X' },
-      { entity: { kind: 'model' }, entity_title: 'X' },
-      { entity: { kind: 'model', id: 'glm-5' } },
-      { entity: { kind: 'binding', provider: 'zai', model: 'glm-5' }, entity_title: 'Z.AI' },
-      { entity: { kind: 'binding', provider: 'zai', model: 'glm-5', model_table: '' }, entity_title: 'Z.AI' },
+      { entity: { kind: 'provider' }, entity_title: 'X' },
+      { entity: { kind: 'provider', id: 'zai' } },
     ]) {
       vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'project', 'inherited', extra)))
       const res = await fetchConfigSchemaApi('runtime')

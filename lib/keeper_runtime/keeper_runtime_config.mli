@@ -161,8 +161,7 @@ val validate_turn_timeouts : string -> (unit, string) result
 val owned_namespaces : string list
 (** The top-level runtime.toml tables the keeper runtime settings live in:
     [keeper_settings] and the first segment of every registry key ([turn],
-    [wire_capture], [web_search], ...). No provider may take one of these
-    names, since a provider's bindings are a top-level table too. *)
+    [wire_capture], [web_search], ...). *)
 val validation_report_is_valid : validation_report -> bool
 val validation_warnings : validation_report -> string list
 (** ["<key>: <detail>"] for each [Warning]. {!load_and_apply} logs them. *)

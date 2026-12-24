@@ -67,14 +67,11 @@ describe('where a setting is listed', () => {
     expect(placed(
       category('runtime_providers', [
         field('providers.example.endpoint', { kind: 'provider', id: 'example' }),
-        field('models.example-1.effort', { kind: 'model', id: 'example-1' }),
-        field('example.example-1.max_concurrent', { kind: 'binding', provider: 'example', model: 'example-1', model_table: 'example-1' }),
-        field('model_sets.example', { kind: 'section', id: 'model_sets' }),
         field('runtime.default', { kind: 'section', id: 'runtime:default' }),
         field('runtime.assignments.example', { kind: 'section', id: 'runtime:assignments' }),
-        field('runtime.lanes.example.candidates', { kind: 'lane', id: 'example' }),
-        field('runtime.exact_output_lanes.example.slots', { kind: 'exact_lane', id: 'example' }),
-        field('runtime.addon_exact_lanes.example.slots', { kind: 'addon_lane', id: 'example' }),
+        field('runtime.orders.example.steps', { kind: 'section', id: 'runtime:default' }),
+        field('runtime.exact_output_lanes.example.steps', { kind: 'exact_lane', id: 'example' }),
+        field('runtime.addon_exact_lanes.example.steps', { kind: 'addon_lane', id: 'example' }),
       ]),
       category('economy_connectors', [field('slack.enabled'), field('slack.trigger_policy'), field('slack.ack_timeout_sec'), field('imessage.reply_mode')]),
     )).toEqual([['connectors', 'Slack 연결 시간', true, ['slack.ack_timeout_sec']]])

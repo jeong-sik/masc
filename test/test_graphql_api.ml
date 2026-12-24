@@ -2668,105 +2668,6 @@ let runtime_resolved_toml =
    [runtime.services.codex.models.sol]\n\
    max-context = 400000\n"
 
-let test_runtime_raw_matches_loaded_config () =
-  with_workspace @@ fun ~base_path ~config ->
-  Masc_test_deps.with_workspace base_path @@ fun () ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved)
-    (fun () ->
-      let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-      mkdir_p root;
-      let config_path = Filename.concat root Config_dir_resolver.runtime_toml_filename in
-      let source model =
-        runtime_resolved_toml
-        ^ Printf.sprintf {|
-[providers.rr_http]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:9/v1"
-[models.reader]
-api-name = %S
-max-context = 32000
-[rr_http.reader]
-|} model
-      in
-      let original = source "first" in
-      write_raw config_path original;
-      ok_or_fail "load fixture" (Runtime.init_default ~config_path);
-      let open Yojson.Safe.Util in
-      let resolved = exec_ok ~config
-        {|{ runtimeResolved { runtimes { runtimeId exactBodyDeadlineMissing } } }|}
-      in
-      let missing =
-        resolved |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
-        |> List.filter_map (fun row ->
-          if row |> member "exactBodyDeadlineMissing" |> to_bool
-          then Some (row |> member "runtimeId" |> to_string)
-          else None)
-      in
-      Alcotest.(check (list string)) "only the HTTP slot lacks a body deadline"
-        [ "rr_http.reader" ] missing;
-      let matches () =
-        let raw = exec_ok ~config {|{ runtimeConfigRaw { matchesLoadedConfig } }|} in
-        raw |> member "data" |> member "runtimeConfigRaw" |> member "matchesLoadedConfig" |> to_bool
-      in
-      Alcotest.(check bool) "active source" true (matches ());
-      write_raw config_path ("# comment only\n" ^ original);
-      Alcotest.(check bool) "same declarations" true (matches ());
-      write_raw config_path (source "second");
-      Alcotest.(check bool) "same slot with a pending model change" false (matches ());
-      write_raw config_path "[runtime\n";
-      Alcotest.(check bool) "unreadable source" false (matches ()))
-
-let test_runtime_binding_tables () =
-  with_workspace @@ fun ~base_path ~config ->
-  Masc_test_deps.with_workspace base_path @@ fun () ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
-  let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-  mkdir_p root;
-  let config_path = Filename.concat root Config_dir_resolver.runtime_toml_filename in
-  let source = runtime_resolved_toml ^ {|
-[models.panel-high]
-api-name = "panel"
-max-context = 200000
-[models.panel-max]
-api-name = "panel"
-max-context = 200000
-|} in
-  let shared = source ^ {|
-[rr_claude.panel]
-efforts = ["high", "max"]
-max-concurrent = 3
-|} in
-  write_raw config_path shared;
-  ok_or_fail "load separate models with a shared binding" (Runtime.init_default ~config_path);
-  let open Yojson.Safe.Util in
-  let rows = exec_ok ~config
-    {|{ runtimeResolved { runtimes { runtimeId modelTableId bindingTableKey } } }|}
-    |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list in
-  let row id = List.find (fun r -> member "runtimeId" r |> to_string = id) rows in
-  List.iter (fun id ->
-    let r = row ("rr_claude." ^ id) in
-    Alcotest.(check string) "independent model table" id (member "modelTableId" r |> to_string);
-    Alcotest.(check string) "shared binding" "panel" (member "bindingTableKey" r |> to_string))
-    ["panel-high"; "panel-max"];
-  Alcotest.(check bool) "an order does not own an editable binding" true
-    (member "bindingTableKey" (row "rr_codex.sol") = `Null);
-  let matches () =
-    exec_ok ~config {|{ runtimeConfigRaw { matchesLoadedConfig } }|}
-    |> member "data" |> member "runtimeConfigRaw" |> member "matchesLoadedConfig" |> to_bool
-  in
-  Alcotest.(check bool) "the shared table is current" true (matches ());
-  write_raw config_path (source ^ {|
-[rr_claude.panel-high]
-effort = "high"
-max-concurrent = 3
-[rr_claude.panel-max]
-effort = "max"
-max-concurrent = 3
-|});
-  Alcotest.(check bool) "moving the bindings changes the editing target" false (matches ())
-
 let test_runtime_resolved_review_model_catalog () =
   with_workspace @@ fun ~base_path ~config ->
   let saved = Runtime.For_testing.snapshot () in
@@ -2785,11 +2686,10 @@ command = "/usr/bin/true"
 protocol = "acp"
 driver = "antigravity"
 command = "/usr/bin/true"
-effort = "low"
 
 [providers.http_missing]
 protocol = "messages-http"
-kind = "anthropic"
+catalog-provider = "claude"
 endpoint = "https://api.anthropic.com"
 credentials = { type = "env", key = "MASC_TEST_MISSING_REVIEW_KEY_XYZ" }
 
@@ -2801,8 +2701,9 @@ steps = [
   { service = "antigravity", model = "gemini-4-carbon-xhigh", accounts = ["agy_rev"] },
   { service = "antigravity", model = "gemini-4-other", accounts = ["agy_rev"] },
   { service = "antigravity", model = "default", accounts = ["agy_rev"] },
-  { service = "antigravity", model = "gemini-4-neon", accounts = ["agy_low"] },
-  { service = "antigravity", model = "gemini-4-carbon-high", accounts = ["agy_low"] },
+  { service = "antigravity", model = "gemini-4-neon", effort = "low", accounts = ["agy_low"] },
+  { service = "antigravity", model = "gemini-4-carbon-high", effort = "low", accounts = ["agy_low"] },
+  { service = "claude", model = "claude-opus-5-6", accounts = ["http_missing"] },
 ]
 
 [runtime.services.antigravity.models.gemini-4-neon-high]
@@ -2828,12 +2729,6 @@ max-context = 1048576
 
 [runtime.services.antigravity.models.gemini-4-carbon-high]
 max-context = 1048576
-
-[models.opus]
-api-name = "claude-opus-5-6"
-max-context = 1000000
-
-[http_missing.opus]
 |};
   ok_or_fail "load review catalog fixture" (Runtime.init_default ~config_path);
   let open Yojson.Safe.Util in
@@ -2843,12 +2738,9 @@ max-context = 1000000
           runtimeResolved {
             runtimes {
               runtimeId
-              credentialReady
               reviewModel {
                 modelIdentity
                 displayLabel
-                effectiveEffort
-                isAntigravity
                 status
               }
             }
@@ -2863,34 +2755,31 @@ max-context = 1000000
   in
   let runtimes = resolved |> member "runtimes" |> to_list in
   let row id = List.find (fun r -> member "runtimeId" r |> to_string = id) runtimes in
-  let check_rm id ~ready ~identity ~label ~effort ~agy ~status =
+  let check_rm id ~identity ~label ~status =
     let r = row id in
-    Alcotest.(check bool) (id ^ " credentialReady") ready (r |> member "credentialReady" |> to_bool);
     let rm = member "reviewModel" r in
     Alcotest.(check string) (id ^ " modelIdentity") identity (rm |> member "modelIdentity" |> to_string);
     Alcotest.(check string) (id ^ " displayLabel") label (rm |> member "displayLabel" |> to_string);
-    Alcotest.(check (option string)) (id ^ " effectiveEffort") effort (rm |> member "effectiveEffort" |> to_string_option);
-    Alcotest.(check bool) (id ^ " isAntigravity") agy (rm |> member "isAntigravity" |> to_bool);
     Alcotest.(check string) (id ^ " status") status (rm |> member "status" |> to_string)
   in
-  check_rm "agy_rev.gemini-4-neon-high" ~ready:true ~identity:"gemini-4-neon"
-    ~label:"gemini-4-neon high" ~effort:(Some "high") ~agy:true ~status:"ELIGIBLE";
-  check_rm "agy_rev.gemini-4-hydrogen-xhigh" ~ready:true ~identity:"gemini-4-hydrogen"
-    ~label:"gemini-4-hydrogen xhigh" ~effort:(Some "xhigh") ~agy:true ~status:"ELIGIBLE";
-  check_rm "agy_rev.gemini-4-argon-high" ~ready:true ~identity:"gemini-4-argon"
-    ~label:"gemini-4-argon high" ~effort:(Some "high") ~agy:true ~status:"ELIGIBLE";
-  check_rm "agy_rev.gemini-4-carbon-xhigh" ~ready:true ~identity:"gemini-4-carbon"
-    ~label:"gemini-4-carbon xhigh" ~effort:(Some "xhigh") ~agy:true ~status:"EFFORT_INVALID";
-  check_rm "agy_rev.gemini-4-other" ~ready:true ~identity:"gemini-4-other"
-    ~label:"gemini-4-other" ~effort:None ~agy:true ~status:"MODEL_UNSUPPORTED";
-  check_rm "agy_rev.default" ~ready:true ~identity:"default"
-    ~label:"default" ~effort:None ~agy:true ~status:"MODEL_UNSPECIFIED";
-  check_rm "agy_low.gemini-4-neon" ~ready:true ~identity:"gemini-4-neon"
-    ~label:"gemini-4-neon low" ~effort:(Some "low") ~agy:true ~status:"ELIGIBLE";
-  check_rm "agy_low.gemini-4-carbon-high" ~ready:true ~identity:"gemini-4-carbon"
-    ~label:"gemini-4-carbon high" ~effort:(Some "high") ~agy:true ~status:"EFFORT_INVALID";
-  check_rm "http_missing.opus" ~ready:false ~identity:"claude-opus-5-6"
-    ~label:"claude-opus-5-6" ~effort:None ~agy:false ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-neon-high" ~identity:"gemini-4-neon"
+    ~label:"gemini-4-neon high" ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-hydrogen-xhigh" ~identity:"gemini-4-hydrogen"
+    ~label:"gemini-4-hydrogen xhigh" ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-argon-high" ~identity:"gemini-4-argon"
+    ~label:"gemini-4-argon high" ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-carbon-xhigh" ~identity:"gemini-4-carbon"
+    ~label:"gemini-4-carbon xhigh" ~status:"EFFORT_INVALID";
+  check_rm "agy_rev.gemini-4-other" ~identity:"gemini-4-other"
+    ~label:"gemini-4-other" ~status:"MODEL_UNSUPPORTED";
+  check_rm "agy_rev.default" ~identity:"default"
+    ~label:"default" ~status:"MODEL_UNSPECIFIED";
+  check_rm "agy_low.gemini-4-neon-low" ~identity:"gemini-4-neon"
+    ~label:"gemini-4-neon low" ~status:"ELIGIBLE";
+  check_rm "agy_low.gemini-4-carbon-high-low" ~identity:"gemini-4-carbon"
+    ~label:"gemini-4-carbon high" ~status:"EFFORT_INVALID";
+  check_rm "http_missing.claude-opus-5-6" ~identity:"claude-opus-5-6"
+    ~label:"claude-opus-5-6" ~status:"ELIGIBLE";
   let catalog = member "reviewModelCatalog" resolved in
   let family_ids =
     catalog |> member "families" |> to_list
@@ -2949,7 +2838,6 @@ let test_runtime_resolved_query () =
         {|{
             runtimeResolved {
               generatedAt
-              configPath
               defaultRoute
               defaultRuntime { runtimeId }
               runtimes {
@@ -2960,15 +2848,11 @@ let test_runtime_resolved_query () =
                 declaredReasoningEffort
                 transport
                 exactSlotKind
-                exactBodyDeadlineMissing
                 isLocal
                 credentialState
-                credentialReady
                 reviewModel {
                   modelIdentity
                   displayLabel
-                  effectiveEffort
-                  isAntigravity
                   status
                 }
                 supportsImageInput
@@ -2978,7 +2862,6 @@ let test_runtime_resolved_query () =
                 effectiveMaxContext
                 maxContextSource
                 maxOutputTokens
-                isDefault
                 lastAnsweredAt
                 accountFactNotedAt
                 quotaRest { cause resetStated until }
@@ -3006,13 +2889,6 @@ let test_runtime_resolved_query () =
                   __typename
                   ... on RuntimeAssignmentLane { laneId }
                   ... on RuntimeAssignmentMissing { missing }
-                  ... on RuntimeAssignmentUnavailable {
-                    runtimeId
-                    message
-                    providerId
-                    providerLabel
-                    modelId
-                  }
                 }
               }
             }
@@ -3048,14 +2924,9 @@ let test_runtime_resolved_query () =
             (row |> member "transport" |> to_string);
           Alcotest.(check string) (r.runtime_id ^ " exactSlotKind: an official client is a CLI slot") "CLI"
             (row |> member "exactSlotKind" |> to_string);
-          Alcotest.(check bool) (r.runtime_id ^ " CLI slots need no HTTP deadline")
-            false (row |> member "exactBodyDeadlineMissing" |> to_bool);
           Alcotest.(check string) (r.runtime_id ^ " credentialState")
             (credential_state_name r.credential_state)
             (row |> member "credentialState" |> to_string);
-          Alcotest.(check bool) (r.runtime_id ^ " credentialReady")
-            r.credential_ready
-            (row |> member "credentialReady" |> to_bool);
           Alcotest.(check string) (r.runtime_id ^ " reviewModel.modelIdentity")
             r.review_model.model_identity
             (row |> member "reviewModel" |> member "modelIdentity" |> to_string);
@@ -3070,9 +2941,6 @@ let test_runtime_resolved_query () =
           Alcotest.(check (option int)) (r.runtime_id ^ " maxOutputTokens")
             r.max_output_tokens
             (row |> member "maxOutputTokens" |> to_int_option);
-          Alcotest.(check bool) (r.runtime_id ^ " isDefault")
-            r.is_default
-            (row |> member "isDefault" |> to_bool);
           Alcotest.(check bool) (r.runtime_id ^ " standing names a state") true
             (List.mem
                (row |> member "standing" |> member "state" |> to_string)
@@ -3182,47 +3050,6 @@ let test_runtime_resolved_query () =
              then Some (l |> member "order" |> to_string)
              else None)
            lanes))
-
-(* [is-default] is a key of a binding table, and [isDefault] is what it says. *)
-let test_runtime_resolved_is_default () =
-  with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore saved)
-    (fun () ->
-      let config_path = Filename.concat base_path "runtime.toml" in
-      write_raw config_path
-        "[providers.rr_claude]\n\
-         protocol = \"claude-code\"\n\
-         command = \"/usr/bin/true\"\n\
-         \n\
-         [models.sonnet]\n\
-         api-name = \"sonnet\"\n\
-         max-context = 200000\n\
-         \n\
-         [models.opus]\n\
-         api-name = \"opus\"\n\
-         max-context = 200000\n\
-         \n\
-         [rr_claude.sonnet]\n\
-         is-default = true\n\
-         \n\
-         [rr_claude.opus]\n\
-         \n\
-         [runtime]\n\
-         default = \"rr_claude.sonnet\"\n";
-      (match Runtime.init_default ~config_path with
-       | Ok () -> ()
-       | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail);
-      let open Yojson.Safe.Util in
-      Alcotest.(check (list (pair string bool))) "the marked binding alone is the default"
-        [ "rr_claude.opus", false; "rr_claude.sonnet", true ]
-        (exec_ok ~config ~allow_mutations:false
-           "{ runtimeResolved { runtimes { runtimeId isDefault } } }"
-         |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
-         |> List.map (fun row ->
-              row |> member "runtimeId" |> to_string, row |> member "isDefault" |> to_bool)
-         |> List.sort compare))
 
 (* A folder where the database file should be: the read fails, and does not
    answer as a workspace that has no World Memory yet. *)
@@ -13286,13 +13113,11 @@ let test_preset_detail_query_union_and_cache () =
                   }
                 ]
           ; max_output_tokens = Some 2048
-          ; names_runtimes = false
           }
         ; { owner = Runtime_schema.Builtin Standalone_lane.Verifier
           ; enabled = false
           ; steps = None
           ; max_output_tokens = None
-          ; names_runtimes = false
           }
         ]
     }
@@ -14000,13 +13825,7 @@ let () =
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
             `Quick test_runtime_resolved_query
-        ; test_case "the binding marked is-default is the default"
-            `Quick test_runtime_resolved_is_default
-        ; test_case "raw declarations match the active catalogue before editing"
-            `Quick test_runtime_raw_matches_loaded_config
-        ; test_case "model tables and editable binding tables have separate identities"
-            `Quick test_runtime_binding_tables
-        ; test_case "review model identity, labels, effort eligibility and readiness come from server catalog SSOT"
+        ; test_case "review model identity, labels and effort eligibility come from server catalog SSOT"
             `Quick test_runtime_resolved_review_model_catalog
         ] )
     ; ( "worldMemory"

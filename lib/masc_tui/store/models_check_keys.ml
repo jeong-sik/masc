@@ -36,11 +36,6 @@ let put_in settings (check : Models_check.t) (purpose : Models_choice.purpose) :
 let next settings (check : Models_check.t) =
   match Models_check.follow_up settings check with
   | Nothing_left -> []
-  | First_order ->
-      [
-        on ~key:Enter "Enter" ~ko:"첫 순서 만들기" ~en:"Make the first order"
-          (put_in settings check (First_of None));
-      ]
   | Into_order order ->
       [
         on ~key:Enter "Enter" ~ko:"순서에 넣기" ~en:"Put it in an order"

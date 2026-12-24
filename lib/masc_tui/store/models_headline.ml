@@ -33,13 +33,13 @@ let everybody (settings : Wire_models.t) =
   let on_order = List.filter (fun (k : keeper) -> Option.is_some k.order) settings.keepers in
   let counted is_one = List.length (List.filter is_one on_order) in
   let count = List.length on_order in
-  let apart which = List.length (Models_rows.without_order settings which) in
-  let outside = apart Outside_orders in
   (* Before the first order nobody has a model, and the list says that there is
      none. *)
-  let without_model = if settings.orders = [] then 0 else apart No_model in
+  let without_model =
+    if settings.orders = [] then 0 else List.length (Models_rows.without_order settings)
+  in
   let comes_to which = counted (fun k -> Models_walk.outlook settings k = which) in
-  let stuck = comes_to Stuck and unsure = comes_to Retried and beyond = comes_to Outside in
+  let stuck = comes_to Stuck and unsure = comes_to Retried in
   let passed_on =
     List.length
       (List.filter
@@ -70,37 +70,18 @@ let everybody (settings : Wire_models.t) =
     |> List.length
   in
   let keepers = plural count "Keeper" "Keepers" in
-  let { ko = lead; en = tail } : Say.t =
-    if count = List.length settings.keepers then Say.literal ""
-    else Say.make ~ko:"순서를 쓰는 " ~en:" on an order"
-  in
   let runs = Option.is_none (Models_rows.halt settings) in
-  let unknown =
-    if outside = 0 || not runs then []
-    else
-      [
-        urgent
-          ~ko:
-            (Printf.sprintf "Keeper %d명은 순서를 쓰지 않아 누가 답하는지 여기서는 알 수 없습니다."
-               outside)
-          ~en:
-            (plural outside "1 Keeper is on no order, so who answers it cannot be told here."
-               (Printf.sprintf
-                  "%d Keepers are on no order, so who answers them cannot be told here."
-                  outside));
-      ]
-  in
   let all =
-    if count = 0 || stuck > 0 || unsure > 0 || beyond > 0 || not runs then []
+    if count = 0 || stuck > 0 || unsure > 0 || not runs then []
     else
       [
         calm
           ~ko:
-            (if count = 1 then lead ^ "Keeper가 답할 수 있습니다."
-             else Printf.sprintf "%sKeeper %d명 모두 답할 수 있습니다." lead count)
+            (if count = 1 then "Keeper가 답할 수 있습니다."
+             else Printf.sprintf "Keeper %d명 모두 답할 수 있습니다." count)
           ~en:
-            (if count = 1 then Printf.sprintf "Your Keeper%s can answer." tail
-             else Printf.sprintf "All %d Keepers%s can answer." count tail);
+            (if count = 1 then "Your Keeper can answer."
+             else Printf.sprintf "All %d Keepers can answer." count);
       ]
   in
   let cannot =
@@ -109,9 +90,8 @@ let everybody (settings : Wire_models.t) =
       [
         urgent
           ~ko:
-            (Printf.sprintf "%sKeeper %d명 가운데 %d명은 지금 답할 수 없습니다." lead count stuck)
-          ~en:
-            (Printf.sprintf "%d of %d %s%s cannot answer right now." stuck count keepers tail);
+            (Printf.sprintf "Keeper %d명 가운데 %d명은 지금 답할 수 없습니다." count stuck)
+          ~en:(Printf.sprintf "%d of %d %s cannot answer right now." stuck count keepers);
       ]
   in
   let no_model =
@@ -132,29 +112,13 @@ let everybody (settings : Wire_models.t) =
         urgent
           ~ko:
             (Printf.sprintf
-               "%sKeeper %d명 가운데 %d명은 지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다."
-               lead count unsure)
+               "Keeper %d명 가운데 %d명은 지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다."
+               count unsure)
           ~en:
             (Printf.sprintf
-               "Only accounts that did not answer last time are left for %d of %d %s%s, so \
+               "Only accounts that did not answer last time are left for %d of %d %s, so \
                 there may be no answer."
-               unsure count keepers tail);
-      ]
-  in
-  let not_told =
-    if beyond = 0 || not runs then []
-    else
-      [
-        urgent
-          ~ko:
-            (Printf.sprintf
-               "%sKeeper %d명 가운데 %d명은 순서 밖의 모델까지 불러야 하는데, 그 모델이 답할지는 이 화면이 모릅니다."
-               lead count beyond)
-          ~en:
-            (Printf.sprintf
-               "For %d of %d %s%s it is up to a model outside the orders, and this screen \
-                does not know whether that one answers."
-               beyond count keepers tail);
+               unsure count keepers);
       ]
   in
   let later =
@@ -242,8 +206,8 @@ let everybody (settings : Wire_models.t) =
   in
   List.concat
     [
-      halted settings; unknown; all; cannot; no_model; may_not; not_told; later; absent; login;
-      key; keyless; refused; to_change;
+      halted settings; all; cannot; no_model; may_not; later; absent; login; key; keyless;
+      refused; to_change;
     ]
 
 let stuck ~clock settings (order : order) =

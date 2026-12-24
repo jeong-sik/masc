@@ -147,35 +147,6 @@ streaming = false
     account
 ;;
 
-(* A client whose model takes no tools refuses a walk. No order can call it,
-   so its lanes are written as the older tables are. A lane calls runtimes an
-   order or a table made, so [busy] and [waiting] have an order each. An order
-   names a service, and both Codex are accounts of one, so the old one's lane
-   is written this way too. *)
-let lanes_that_refuse_toml =
-  {|[models.no_tools]
-api-name = "tool-fixture"
-max-context = 200000
-tools-support = false
-[claude.no_tools]
-[runtime.lanes.refuses]
-candidates = ["claude.no_tools"]
-[runtime.lanes.refuses_then_answers]
-candidates = ["claude.no_tools", "good.tool-fixture"]
-[runtime.lanes.busy_then_refuses]
-candidates = ["busy.tool-fixture", "claude.no_tools"]
-[runtime.lanes.waits_and_refuses]
-candidates = ["waiting.tool-fixture", "claude.no_tools"]
-[models.old_client]
-api-name = "tool-fixture"
-max-context = 200000
-tools-support = true
-[old_codex.old_client]
-[runtime.lanes.old_codex_then_judge]
-candidates = ["old_codex.old_client", "judge.tool-fixture"]
-|}
-;;
-
 let runtime_toml ~servers ~codex ~old_codex ~claude =
   String.concat "" (List.map server_toml servers)
   ^ Printf.sprintf
@@ -209,15 +180,32 @@ accounts = ["codex"]
 max-context = 200000
 [runtime.services.claude-code.models.tool-fixture]
 max-context = 200000
-[runtime.orders.busy_alone]
-steps = [{ service = "busy", model = "tool-fixture" }]
-[runtime.orders.waiting_alone]
-steps = [{ service = "waiting", model = "tool-fixture" }]
+[runtime.orders.refuses]
+steps = [{ service = "codex", model = "tool-fixture", accounts = ["old_codex"] }]
+[runtime.orders.refuses_then_answers]
+steps = [
+  { service = "codex", model = "tool-fixture", accounts = ["old_codex"] },
+  { service = "good", model = "tool-fixture" },
+]
+[runtime.orders.busy_then_refuses]
+steps = [
+  { service = "busy", model = "tool-fixture" },
+  { service = "codex", model = "tool-fixture", accounts = ["old_codex"] },
+]
+[runtime.orders.waits_and_refuses]
+steps = [
+  { service = "waiting", model = "tool-fixture" },
+  { service = "codex", model = "tool-fixture", accounts = ["old_codex"] },
+]
+[runtime.orders.old_codex_then_judge]
+steps = [
+  { service = "codex", model = "tool-fixture", accounts = ["old_codex"] },
+  { service = "judge", model = "tool-fixture" },
+]
 |}
       codex
       old_codex
       claude
-  ^ lanes_that_refuse_toml
 ;;
 
 let model_row provider =
@@ -333,9 +321,8 @@ let with_lanes f =
                        ; "spare", spare.base_url
                        ]);
                 (match Runtime.init_default_degraded_report ~config_path with
-                 | Ok Runtime.Initialized -> ()
-                 | Ok (Runtime.Initialized_degraded _) -> fail "a lane candidate did not load"
-                 | Error error -> fail (Runtime.strict_init_error_to_string error));
+                 | Ok () -> ()
+                 | Error error -> fail error);
                 let base_path = Filename.concat root "workspace" in
                 Unix.mkdir base_path 0o700;
                 let pool = Run.For_testing.pool ~max_concurrent:1 in
@@ -382,14 +369,21 @@ let with_lanes f =
                   }))))
 ;;
 
-(* A client that cannot take the search does not start. The provider after it
-   gets the search and nothing else, without the parameters that open result
+let isolated_thread lanes =
+  `Assoc [ "home", `String lanes.codex_account; "isolated", `Bool true ]
+;;
+
+let asked_label = list (testable Yojson.Safe.pp Yojson.Safe.equal)
+
+(* A client that keeps its own tools gets no turn. The provider after it gets
+   the search and nothing else, without the parameters that open result
    pages. *)
 let test_the_declared_search_reaches_the_model_that_answers () =
   with_lanes (fun lanes ->
     check string "the second candidate answered" ("answered " ^ answer)
       (lanes.outcome_on "refuses_then_answers");
-    check bool "the passed-over client did not start" false (lanes.client_started ());
+    check asked_label "the passed-over client was sent no turn" [ isolated_thread lanes ]
+      (lanes.codex_asked ());
     match Fixture.request_bodies lanes.good with
     | [ body ] ->
       let open Yojson.Safe.Util in
@@ -412,9 +406,9 @@ let test_the_declared_search_reaches_the_model_that_answers () =
 
 let test_a_lane_that_refuses_throughout_is_refused () =
   with_lanes (fun lanes ->
-    check string "its one model cannot take the search" "failed runtime_refused"
-      (lanes.outcome_on "refuses");
-    check bool "the client did not start" false (lanes.client_started ()))
+    check string "its one candidate refused" "failed runtime_refused" (lanes.outcome_on "refuses");
+    check asked_label "a thread was asked for and no turn was sent" [ isolated_thread lanes ]
+      (lanes.codex_asked ()))
 ;;
 
 (* The last candidate refuses in both, and its error is the one the lane
@@ -467,12 +461,6 @@ let test_a_claude_code_reviewer_starts_with_its_verdict_tool () =
       (lanes.reviewed_on "claude_judges");
     check bool "the client started" true (lanes.client_started ()))
 ;;
-
-let isolated_thread lanes =
-  `Assoc [ "home", `String lanes.codex_account; "isolated", `Bool true ]
-;;
-
-let asked_label = list (testable Yojson.Safe.pp Yojson.Safe.equal)
 
 (* Codex reviews in the account's own home, on a thread it is asked to hold to
    MASC's tools. *)

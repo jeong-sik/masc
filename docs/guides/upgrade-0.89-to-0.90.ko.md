@@ -1,24 +1,33 @@
 # 0.89.0에서 0.90.0으로 올리기
 
-위에서 아래로 한 번만 따라 하면 됩니다. 0.89.0의 기본 `runtime.toml`은 고치지 않아도
-0.90.0에서 읽힙니다. 쓰지 않게 된 키 열한 개가 들어 있어 시작할 때마다 경고가
-나올 뿐입니다. 그 줄을 지우는 명령은 3단계에 있습니다.
+위에서 아래로 한 번만 따라 하면 됩니다.
 
-**0.49.0이나 그보다 오래된 버전에서부터 쓰던 작업 공간이면 꼭 고쳐야 하는 키가 있을 수
-있습니다.** 올릴 때 `runtime.toml`은 바뀌지 않으므로 그때의 키가 남아 있습니다. 3-1의 명령이
-함께 고칩니다.
+**`runtime.toml`에 옛 모델 표가 있으면 설치하기 전에 손으로 새로 적어야 합니다.** 0.90.0은
+모델을 [계정과 순서](models.md)로만 읽고, 옛 표가 하나라도 있으면 파일 전체를 거절합니다.
+서버는 뜨지만 Keeper는 하나도 시작하지 않습니다. 업그레이드는 `runtime.toml`을 바꾸지 않고, 바꿔
+주는 명령도 없습니다.
+
+- **0.88.0이나 그 전에 만든 작업 공간**에는 옛 표가 있습니다. 그때의 기본 파일이 옛 표로 적혀
+  있었습니다.
+- **0.89.0에서 만든 작업 공간**의 기본 파일에는 옛 표가 없습니다. 하지만 0.89.0의 화면에서 계정이나
+  레인을 더했으면 생겼을 수 있습니다.
+
+1단계의 명령이 새로 적을 것이 있는지 알려 줍니다.
 
 0.88.0에서 바로 올리지 않습니다. 먼저
 [0.88.0에서 0.89.0으로 올리기](upgrade-0.88-to-0.89.ko.md)를 끝냅니다.
 
 | 단계 | 서버 | 하는 일 |
 |---|---|---|
-| [1](#1-옛-서버가-도는-동안) | 0.89.0이 도는 중 | masc 밖의 앱과 감시 도구, 고칠 파일, 신호 다리를 찾고 기다리는 일을 끝냅니다 |
+| [1](#1-옛-서버가-도는-동안) | 0.89.0이 도는 중 | masc 밖의 앱과 감시 도구, 고칠 파일, 신호 다리를 찾습니다. 옛 모델 표가 있으면 사본에 새로 적습니다. 기다리는 일을 끝냅니다 |
 | [2](#2-멈추고-백업하기) | 멈춤 | 전체를 백업합니다 |
-| [3](#3-설정-고치기) | 멈춤 | 설정 파일을 고칩니다 |
+| [3](#3-설정-고치기) | 멈춤 | 새로 적은 사본을 제자리에 놓고, 다른 설정 파일을 고칩니다 |
 | [4](#4-검사하고-설치하기) | 멈춤 | 모두 통과할 때까지 검사하고, 그다음 설치합니다 |
 | [5](#5-시작한-뒤) | 0.90.0이 도는 중 | 시작을 확인하고 남은 설정을 마칩니다 |
-| [모델 설정](#모델-설정), [프롬프트 프리셋](#프롬프트-프리셋) | 0.90.0이 도는 중 | 모델을 화면에서 고치고 싶거나 저장해 둔 프리셋이 있을 때만 합니다 |
+| [프롬프트 프리셋](#프롬프트-프리셋) | 0.90.0이 도는 중 | 저장해 둔 프리셋이 있을 때만 합니다 |
+
+**`runtime.toml`은 백업한 뒤에만 바꿉니다.** 먼저 바꾸면 백업에 새 파일이 담기고, 돌아갈 옛
+파일이 없습니다.
 
 괄호 안 번호는 근거가 되는 변경의 PR 번호입니다. 자세한 설명은 `CHANGELOG.md`의
 0.90.0 절에 같은 번호로 있습니다.
@@ -52,7 +61,7 @@ find "$M/" -name playground -prune -o -type l -exec ls -ld {} +
 - **작업 공간의 실제 경로와 서버를 켜는 사용자는 바꾸지 않습니다.** 서버는 그 경로로
   `~/.config/masc/`의 계정 기록을 찾습니다. 바꾸면 시작하지 않습니다.
 
-새 검사 도구는 설치하지 않고 따로 받습니다. 지금 설치된 0.89.0 도구는 없어진 키를
+새 검사 도구는 설치하지 않고 따로 받습니다. 지금 설치된 0.89.0 도구는 옛 모델 표를
 정상으로 읽으므로 이 검사에 쓸 수 없습니다. `PLATFORM`은 `linux-x64`,
 `linux-arm64`, `macos-arm64` 가운데 하나입니다.
 
@@ -78,7 +87,7 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 
 ## 1. 옛 서버가 도는 동안
 
-**서버: 0.89.0이 도는 중.** 이 단계의 명령은 읽기만 합니다.
+**서버: 0.89.0이 도는 중.** 이 단계의 명령은 서버가 읽는 파일을 바꾸지 않습니다.
 
 ### 1-1. masc 밖의 앱과 감시 도구
 
@@ -86,7 +95,7 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 없으면 여기서 멈추고 0.89.0에 머뭅니다. 없으면 1-2로 갑니다.
 
 **GraphQL을 직접 읽는 앱.** 다음 이름이 없어집니다
-(#62204, #62215, #62224, #62225, #62416, #62506). 쿼리나 필터에 이 이름을 쓰는 앱은 요청 전체가
+(#62204, #62215, #62224, #62225, #62416, #62506, #62527, #62528, #62529, #62530). 쿼리나 필터에 이 이름을 쓰는 앱은 요청 전체가
 거절됩니다.
 
 | 없어지는 것 | 대신 읽을 것 |
@@ -102,6 +111,9 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 | `volumeGcSummary`, `keeperCleanupSummary`, `DashboardToolInventoryEntry.registeredSchema` | 없습니다. Keeper마다 한 저장소 정리는 새 `Query.keeperCleanup`에 있습니다 |
 | `Query.runtimeDefaults` | `Query.modelSettings` |
 | `Query.cacheStats`, 이름이 `DashboardCache`로 시작하는 타입 | 없습니다. 이 칸이 보여 주던 응답 캐시가 없어졌습니다 |
+| `RuntimeResolvedRuntime.isDefault` | `RuntimeResolved.defaultRuntime` |
+| `RuntimeResolved.configPath` | `RuntimeConfigRaw.path` |
+| `RuntimeResolvedRuntime.modelTableId`, `bindingTableKey`, `exactBodyDeadlineMissing`, `RuntimeConfigRaw.matchesLoadedConfig`, `ModelKeeper.outsideOrders`, 타입 `RuntimeAssignmentUnavailable` | 없습니다 |
 | `SetupInventory.defaultRuntimeId`, 그리고 `SetupIntegration`에서 `id`와 `configuredRuntimeIds`를 뺀 모든 칸 | `Query.modelSettings` |
 | `KeeperMemoryHealthRow.changesSinceStart`, 타입 `KeeperMemoryChangesSinceStart`, `KeeperMemoryPassChanges` | 없습니다. 0.89.0에서도 늘 0이었습니다 |
 
@@ -195,6 +207,9 @@ grep -rnE \
   -e 'MASC_KEEPER_MEMORY_OS_(RECALL|LIBRARIAN)' \
   -e '(execution_snapshot|operator_snapshot|operator_digest|project_snapshot|transport_health_snapshot|workspace_message_delivery_changed|x-masc-execution-publication-epoch)' \
   -e 'masc_(dashboard_execution_render_phase_seconds|dashboard_snapshot_latency_seconds|dashboard_metric_all_zeros|keeper_lifecycle_malformed_total|telemetry_unified_source_read_failures_total|tool_assignment_telemetry_failures_total|operator_snapshot_stale_served_total|telemetry_summary_cache_rescans_total|cache_(hits_total|misses_total|stuck_evictions_total|stuck_elapsed_seconds))' \
+  -e '(runtimeResolved|modelTableId|bindingTableKey|exactBodyDeadlineMissing|matchesLoadedConfig|outsideOrders|RuntimeAssignmentUnavailable)' \
+  -e '(missing_catalog_model|disabled_runtime_ids|unavailable_assignments|configured_default_runtime_id)' \
+  -e 'masc_keeper_(up|runtime_assign)([^a-zA-Z_-]|$)' \
   -e '(SYSTEM_LOG|preservedLaneSettings|skippedLanes|MASC_PORT|--print-port|disconnect_account)' \
   -e '(tasks/result|tasks/list)' \
   -e '(dashboardGate|DashboardGatePendingApproval)([^a-zA-Z/_-]|$)' \
@@ -223,6 +238,12 @@ grep -rnE \
   0이던 칸입니다.
 - `dashboardShell`, `dashboardTools`, `setupInventory`는 이름은 남고 안의 칸이 줄었습니다. 위
   표의 칸을 묻는지 봅니다.
+- `runtimeResolved`도 이름은 남고 안의 칸이 줄었습니다. 위 표의 칸을 묻는지 봅니다.
+- `/health?full=1`의 `runtime_startup_degradation`에서 `missing_catalog_model_count`,
+  `missing_catalog_models`, `disabled_runtime_ids`, `unavailable_assignments`,
+  `configured_default_runtime_id`가 빠집니다 (#62530).
+- MCP 도구 `masc_keeper_up`과 `masc_keeper_runtime_assign`의 `runtime_id`는 순서 이름만 받습니다.
+  `<계정>.<모델>`을 보내던 스크립트는 그 모델을 부르는 순서의 이름으로 바꿉니다 (#62526).
 - `dashboardGate`가 나오거나 `/api/v1/dashboard/gate`를 읽었으면, 승인 요청의 입력을 원문으로
   쓰는지 봅니다. 쓴다면 위의 설명대로 고칩니다 (#62451).
 - 모델 설정을 바꾸거나 읽던 스크립트는 아래처럼 고칩니다 (#62416). 대신 쓸 주소와
@@ -230,7 +251,7 @@ grep -rnE \
 
   | 쓰던 것 | 대신 쓸 것 |
   |---|---|
-  | `runtime/config/assignment`, `runtime/config/routing` | `POST /api/v1/runtime/models`. `[runtime.orders]`에 적습니다. `[runtime.lanes.<이름>]`으로 적힌 레인은 `POST /api/v1/runtime/config/raw`로 파일의 글을 고칩니다 |
+  | `runtime/config/assignment`, `runtime/config/routing` | `POST /api/v1/runtime/models`. `[runtime.orders]`에 적습니다 |
   | `runtime/config/fusion` | `POST /api/v1/runtime/config/raw`로 `[fusion]`을 고칩니다 |
   | `setup/host-accounts/add`, `models`, `unused/check`, `unused/add`, `setup/host-providers/add`, `models` | `POST /api/v1/runtime/models/accounts` |
   | `setup/host-accounts/unused/remove` | `POST /api/v1/runtime/models/logins/remove` |
@@ -284,14 +305,13 @@ grep -rnE \
 
 ```sh
 # [찾기-1]
+echo '== 1-3 옛 모델 표'
+"$NEW" validate-runtime-config --base-path "$BASE"
 echo '== 3-1 runtime.toml의 없어진 키'
 grep -nE '(^|[^A-Za-z0-9_])(listener_retry_interval_sec|refresh_interval_sec|execution_timeout_sec|execution_trust_timeout_sec|shell_timeout_sec|shell_light_timeout_sec|shell_prewarm_inner_timeout_sec|shell_prewarm_outer_timeout_sec|cache_stale_grace_factor|cache_background_revalidate)[[:space:]"]*=' \
   "$M/config/runtime.toml"
 awk '/^[[:space:]]*\[/ { operator = /^[[:space:]]*\[operator\]/ }
   operator && /^[[:space:]]*cache_ttl_sec[[:space:]]*=/ { print FNR ":" $0 }' "$M/config/runtime.toml"
-echo '== 3-1 runtime.toml에서 꼭 고칠 키'
-grep -niE '^[^#]*(max-prompt-bytes|supports-reasoning-budget|no[-_]thinking[-_]control)' \
-  "$M/config/runtime.toml"
 echo '== 3-2 TRPG 테이블 선언'
 if [ -d "$M/config/lane-addons" ]; then
   find -L "$M/config/lane-addons" -type f -name '*.toml' \
@@ -338,7 +358,7 @@ if [ -d "$M/config/lane-addons" ]; then
   find -L "$M/config/lane-addons" -type f -name '*.toml' \
     -exec grep -nE '^[[:space:]]*manifest_path[[:space:]]*=.*music-studio' /dev/null {} +
 fi
-echo '== 5-2 없어진 프롬프트에 저장한 글'
+echo '== 5-3 없어진 프롬프트에 저장한 글'
 GONE='^(keeper\.(recall\.(status|body)\..*|world\.autonomous_trigger\.since_last)|librarian\.(working_context_input|turn_inputs|continuity|admission_policy|retirement_policy|absorb_.*))$'
 if [ -e "$M/prompt_overrides.json" ]; then
   jq -r --arg gone "$GONE" '.overrides[].key | select(test($gone))' "$M/prompt_overrides.json" ||
@@ -347,10 +367,14 @@ fi
 echo '== 끝'
 ```
 
-- 「3-1 runtime.toml의 없어진 키」에는 대개 열한 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던
-  키입니다.
-- **「3-1 runtime.toml에서 꼭 고칠 키」에 나온 것이 있으면 3-1을 건너뛸 수 없습니다.**
-- 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「3-7」, 「5-2」는 나온 것만 해당합니다. 적어 두세요. 3-4는
+- **「1-3」에 `runtime.toml refused`가 나오면 [1-3](#1-3-모델-설정을-사본에-새로-적기)을 건너뛸 수
+  없습니다.** 0.90.0의 검사 도구가 지금 파일을 읽고 한 말입니다. `runtime.toml accepted`가 나오면
+  모델 설정은 고칠 것이 없습니다.
+- 「1-3」에 `accepted`도 `refused`도 없으면 검사 도구가 돌지 않은 것입니다. 앞에 나온 오류를 풀고
+  다시 실행합니다.
+- 「3-1」에는 대개 열한 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던 키입니다. 「1-3」에 나오는
+  `no longer used`도 이 키를 말합니다.
+- 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「3-7」, 「5-3」은 나온 것만 해당합니다. 적어 두세요. 3-4는
   서버를 멈춘 뒤에 봅니다.
 - `== 끝`이 나오지 않거나, `Permission denied`나 「읽지 못했습니다」가 나오면 확인하지
   못한 것입니다. 풀고 다시 실행합니다.
@@ -364,18 +388,300 @@ echo '== 끝'
 `MASC_DASHBOARD_SHELL_PREWARM_OUTER_TIMEOUT_SEC`, `MASC_OPERATOR_CACHE_TTL`,
 `MASC_OPERATOR_CACHE_STALE_GRACE_FACTOR`, `MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE`.
 
-### 1-3. 다른 서버로 설정을 옮길 계획이 있을 때
+### 1-3. 모델 설정을 사본에 새로 적기
+
+[찾기-1]의 「1-3」에 `runtime.toml refused`가 나왔을 때만 합니다. `runtime.toml`에 아래 가운데
+하나라도 있으면 0.90.0은 파일 전체를 거절합니다 (#62528).
+
+- `[models]`, `[model_sets]`, `[<계정>.<모델>]`, `[runtime.lanes]` 표
+- 내부 작업의 `slots`와 `thinking`, 계정의 `model-set`과 `effort`
+- `[runtime]`의 `default`와 `spare`, `[runtime.assignments]`에 순서가 아닌 이름
+- `[slack_guests]`처럼 아무도 읽지 않는 표
+- `[runtime.services.<서비스>.models."<모델>".capabilities]`에 `supports-reasoning-budget`이나
+  `thinking-control-format = "no-thinking-control"` (#62300)
+
+옛 모델 표는 세 경우에 생깁니다.
+
+- **0.88.0이나 그 전 버전으로 작업 공간을 만들었을 때.** 그때의 기본 파일이 옛 표로 적혀
+  있었습니다.
+- **0.89.0의 설정 화면에서 계정이나 서비스를 더했을 때.** 0.89.0을 새로 설치한 사람도
+  그렇습니다. `[models.<모델>]`과 `[<계정>.<모델>]`이 생겼습니다.
+- **0.89.0의 대시보드나 TUI의 `/lane`으로 레인을 저장했을 때.** 새로 설치한 사람도 그렇습니다.
+  Keeper의 레인은 `[runtime.lanes.<이름>]`에, 내부 작업의 레인은 `slots`에 적혔습니다.
+
+Keeper를 모두 순서로 옮겼어도 옛 표는 파일에 남아 있습니다. `[providers.<계정>]` 표는 그대로
+읽습니다.
+
+**아직 `runtime.toml`을 고치지 않습니다.** 사본에 적어 두고, 백업한 뒤 [3-1](#3-1-runtimetoml)에서
+제자리에 놓습니다. 사본을 고치는 동안에는 서버가 돌아도 됩니다. 그동안 화면에서 설정을 바꾸지
+않습니다. 바꾼 것이 사본에 들어가지 않습니다.
+
+```sh
+# [옮기기-1]
+F="$(realpath "$M/config/runtime.toml")" &&
+cp -p "$F" "$F.new"
+```
+
+사본은 `runtime.toml` 옆의 `runtime.toml.new`입니다. 이 블록을 다시 실행하면 사본에 적은 것이
+사라집니다.
+
+거절한 까닭은 `refused` 뒤에 나옵니다. 옛 표가 있는 파일은 이렇게 나옵니다. 실제로는 한 줄이고,
+여기서는 `…`로 줄였습니다.
+
+```text
+runtime.toml refused path=…: runtime config parse failed (…):
+  slack_guests, models, claude_code, glm-coding: MASC reads no such table, so remove it. If it holds …;
+  runtime.lanes: unknown [runtime] key "lanes"; expected default, spare, …;
+  runtime.exact_output_lanes.librarian_exact.slots: unknown […] key "slots"; expected …
+```
+
+- **`slack_guests`만 나오면** 사본에서 그 표를 지웁니다. 0.88.0의 기본 파일에 있던 표이고, 대신
+  적을 것은 없습니다. 같은 줄에 나오는 계정과 모델 적는 법은 이 표와 상관없습니다.
+- **`capabilities`만 나오면** 사본에서 `supports-reasoning-budget` 줄을 지우고
+  `"no-thinking-control"`을 `"none"`으로 바꿉니다.
+- **Fusion 자리만 나오면** 사본에서 파일에 있는 순서의 이름으로 바꿉니다. 서버는 이런 파일로도
+  Keeper를 시작하고 로그에 경고를 남깁니다. 그 프리셋은 돌릴 때마다 실패합니다.
+
+  ```text
+  [fusion.presets.trio].judge: no order is called "fusion-judge"; the orders are main
+  ```
+
+- **옛 표나 키가 나오면** 아래 두 길 가운데 하나로 사본을 새로 적습니다.
+
+  | 길 | 이럴 때 |
+  |---|---|
+  | [손으로 옮겨 적기](#손으로-옮겨-적기) | 레인을 직접 만들었거나 Keeper마다 모델이 다릅니다 |
+  | [기본 파일에서 다시 시작하기](#기본-파일에서-다시-시작하기) | 모델 설정을 거의 고치지 않았습니다 |
+
+까닭은 한 번에 모두 나오지 않습니다. 예를 들어 Fusion 자리는 옛 표를 다 고친 뒤에 나옵니다. 남은
+것은 [사본을 검사할 때](#사본을-미리-검사하기) 나옵니다.
+
+#### 손으로 옮겨 적기
+
+`runtime.toml.new`를 편집기로 열어 아래 차례로 고칩니다. 모델과 상관없는 표는 그대로 둡니다.
+
+1. **계정은 그대로 둡니다.** `[providers.<계정>]` 표와 이름을 바꾸지 않습니다. 사람들이 자기
+   로그인을 연결해 쓰는 서버에서는 그 연결이 이 이름을 씁니다.
+2. **서비스의 이름을 찾습니다.** 순서에 적는 모델 하나를 칸(step)이라고 합니다. 칸에는 계정이
+   아니라 서비스를 적습니다.
+
+   | 계정의 `protocol` | 서비스 |
+   |---|---|
+   | `claude-code` | `claude-code` |
+   | `codex-app-server` | `codex` |
+   | `acp` | 그 계정의 `driver`. 예: `kimi_code` |
+   | 그 밖 | 그 계정의 `catalog-provider`. 없으면 계정 이름 |
+
+3. **옛 표를 하나씩 새로 적고 지웁니다.**
+
+   | 옛 표와 키 | 새로 적는 곳 |
+   |---|---|
+   | `[runtime.lanes.<이름>]`의 `candidates` | `[runtime.orders.<이름>]`의 `steps`. 이름은 그대로 써도 됩니다 |
+   | `candidates`에 같은 모델이 계정마다 있음 | 칸 하나와 `[runtime.services.<서비스>]`의 `accounts` |
+   | 여러 계정 가운데 하나만 부르던 후보, 배정, 작업 | 칸의 `accounts = ["<계정>"]`. 적지 않으면 첫 계정부터 차례로 부릅니다 |
+   | 레인의 `order = "spread_by_keeper"` | `[runtime.services.<서비스>]`의 `start = "by_keeper"`. 한 서비스의 계정끼리만 나눕니다 |
+   | `[models.<모델>]`의 `api-name` | 칸의 `model`. `api-name`이 없으면 표 이름의 `<모델>`을 적습니다 |
+   | `reasoning-effort`, `efforts`로 생긴 `<모델>-high` | 칸의 `effort = "high"` |
+   | `thinking-support`로 생각을 켜거나 끔 | API 서비스 칸의 `thinking` |
+   | `temperature`, `top-p`, `max-tokens`, `keep-alive`, `num-ctx`처럼 요청에 싣는 값 | API 서비스를 부르는 순서에서 칸의 같은 이름 키. 공식 클라이언트의 칸과 `verifier_exact` 밖의 작업은 받지 않으니 뺍니다 |
+   | 카탈로그보다 줄여 적은 `max-context` | `[runtime.orders.<순서>]`의 `max-context` |
+   | `[<계정>.<모델>]`의 `max-concurrent` | `[providers.<계정>]`의 `max-concurrent`. 그 계정의 모델을 모두 합친 수입니다 |
+   | 내부 작업과 Add-on 작업의 `slots`, `thinking` | 그 표의 `steps`. 적지 않으면 기본 순서를 따릅니다. Add-on 작업의 표는 비어도 남깁니다 |
+   | `[runtime.media]`의 런타임 이름 | 칸 하나. 예: `vision_reader = { service = "codex", model = "gpt-6.2-sol" }` |
+   | `acp` 계정의 `effort` | 칸의 `effort` |
+   | `[models]`, `[<계정>.<모델>]`, `[model_sets]`의 나머지, 계정의 `model-set`, `[slack_guests]` | 적지 않습니다 |
+
+   모델의 크기, 도구, 가격은 서버에 든 카탈로그가 압니다. 카탈로그에 없는 모델만
+   [서비스의 모델 표](models.md#a-model-the-catalog-does-not-know)로 옮깁니다. 이때
+   `max-prompt-bytes`와 `supports-reasoning-budget`은 빼고, `thinking-control-format`의
+   `"no-thinking-control"`은 `"none"`으로 적습니다 (#62300). 옛 키의 뜻은
+   [0.89.0의 참고서](https://github.com/jeong-sik/masc/blob/v0.89.0/docs/RUNTIME-TOML-REFERENCE.md)에
+   있습니다.
+
+4. **이름을 부르는 곳을 봅니다.** `[runtime]`의 `default`와 `spare`, `[runtime.assignments]`,
+   `[fusion.presets]`의 자리에는 순서 이름만 적습니다. 레인 이름을 그대로 순서 이름으로 썼다면
+   고치지 않아도 됩니다. 0.89.0에서 이미 만든 순서가 있으면 그 이름을 적고 레인은 지웁니다.
+   `<계정>.<모델>`을 적은 곳은 칸이 하나인 순서를 만들어 그 이름을 적습니다. 그 서비스에 계정이
+   둘 이상이면 칸에 `accounts = ["<계정>"]`도 적습니다. Fusion 자리는
+   `panel`, `judge`, `[[fusion.presets.<프리셋>.judges]]`의 `model`입니다. 0.88.0의 기본
+   파일은 여기에 `<계정>.<모델>`과 레인 `fusion-judge`를 적었습니다.
+5. **빠진 것을 더합니다.**
+   - 칸이 부르는 서비스에 켜진 계정이 둘 이상이면 `[runtime.services.<서비스>]`의
+     `accounts`에 부를 차례를 적습니다. **칸에 `accounts`가 없으면 그 계정을 모두 부릅니다.** 두 번째
+     계정만 쓰던 Keeper도 첫 계정으로 답하게 되고, 검사는 이것을 거절하지 않습니다.
+   - 내부 작업이 부르는 계정에는 공식 클라이언트면 `max-concurrent`, API면
+     `exact-body-timeout-s`가 있어야 합니다.
+   - 표가 없는 내부 작업은 기본 순서로 돕니다. 「Candle 보상」과 「함께 쓰는 기억 정리」를
+     쓰지 않으면 `[runtime.exact_output_lanes.candle_appraiser]`와
+     `[runtime.exact_output_lanes.workspace_memory_curator]`에 `enabled = false`를 적습니다.
+
+모델에 관한 부분만 보면 이렇게 바뀝니다. 옮기기 전입니다.
+
+```text
+[providers.claude_code]
+protocol = "claude-code"
+command = "claude"
+
+[models.claude-code-opus-5-5]
+api-name = "claude-opus-5-5"
+max-context = 1000000
+tools-support = true
+efforts = ["low", "medium", "high", "xhigh", "max"]
+
+[claude_code.claude-code-opus-5-5]
+max-concurrent = 2
+
+[providers.glm-coding]
+protocol = "openai-compatible-http"
+endpoint = "https://api.z.ai/api/coding/paas/v4"
+exact-body-timeout-s = 1200.0
+
+[providers.glm-coding.credentials]
+type = "env"
+key = "ZAI_API_KEY"
+
+[models.glm-5-4]
+api-name = "glm-5.4"
+max-context = 1000000
+tools-support = true
+
+[glm-coding.glm-5-4]
+max-concurrent = 4
+
+[runtime]
+default = "coding"
+
+[runtime.lanes.coding]
+candidates = ["claude_code.claude-code-opus-5-5-high", "glm-coding.glm-5-4"]
+
+[runtime.exact_output_lanes.librarian_exact]
+slots = ["glm-coding.glm-5-4"]
+max_output_tokens = 8192
+
+[runtime.assignments]
+scout = "glm-coding.glm-5-4"
+```
+
+옮긴 뒤입니다. `scout`는 모델 하나를 바로 불렀으므로 칸이 하나인 순서 `glm`을 만들었습니다.
+
+```toml
+[providers.claude_code]
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 2
+
+[providers.glm-coding]
+protocol = "openai-compatible-http"
+endpoint = "https://api.z.ai/api/coding/paas/v4"
+exact-body-timeout-s = 1200.0
+max-concurrent = 4
+
+[providers.glm-coding.credentials]
+type = "env"
+key = "ZAI_API_KEY"
+
+[runtime]
+default = "coding"
+
+[runtime.orders.coding]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-5", effort = "high" },
+  { service = "glm-coding", model = "glm-5.4" },
+]
+
+[runtime.orders.glm]
+steps = [{ service = "glm-coding", model = "glm-5.4" }]
+
+[runtime.exact_output_lanes.librarian_exact]
+steps = [{ service = "glm-coding", model = "glm-5.4" }]
+max_output_tokens = 8192
+
+[runtime.exact_output_lanes.candle_appraiser]
+enabled = false
+
+[runtime.exact_output_lanes.workspace_memory_curator]
+enabled = false
+
+[runtime.assignments]
+scout = "glm"
+```
+
+다 적었으면 [사본을 미리 검사합니다](#사본을-미리-검사하기).
+
+#### 기본 파일에서 다시 시작하기
+
+0.90.0의 기본 파일을 사본으로 쓰고, 모델은 서버를 시작한 뒤에 화면에서 고칩니다. 이 컴퓨터에
+있는 로그인은 그대로 씁니다.
+
+1. 기본 파일을 받아 `runtime.toml.new`에 씁니다. `runtime.toml`은 아직 그대로입니다.
+
+   `FROM`에는 작업 공간을 처음 만든 버전의 태그를 적습니다. 모르면 `v0.88.0`으로 둡니다. 마지막
+   줄이 지금 파일과 `FROM`의 기본 파일이 다른 곳을 표 이름과 함께 보여 줍니다. `FROM`이 실제와
+   다르면 그 버전들 사이에 바뀐 기본값도 섞여 나옵니다.
+
+   ```sh
+   # [새로-1]
+   FROM=v0.88.0
+   RAW=https://raw.githubusercontent.com/jeong-sik/masc
+   F="$(realpath "$M/config/runtime.toml")" &&
+   curl -fsSL -o "$TOOLS/runtime-new.toml" "$RAW/$TAG/config/runtime.toml" &&
+   curl -fsSL -o "$TOOLS/runtime-from.toml" "$RAW/$FROM/config/runtime.toml" &&
+   cp -p "$F" "$F.new" &&
+   cat "$TOOLS/runtime-new.toml" > "$F.new" &&
+   diff -U0 -F '^\[' "$TOOLS/runtime-from.toml" "$F"
+   ```
+
+   이 블록을 다시 실행하면 사본에 옮겨 적은 것이 사라집니다.
+
+2. `+`로 시작하는 줄이 쓰던 값입니다. 그 가운데 **모델과 상관없는 것**을 사본의 같은
+   표에 옮겨 적습니다. 빠뜨리면 기본값으로 돌아갑니다. `[voice]`나 `[[media_readers]]`처럼
+   기본 파일에 없던 표는 통째로 옮깁니다. `[slack_guests]`는 옮기지 않습니다. 모델을 정하는
+   표(`[providers]`, `[models]`, `[model_sets]`, `[runtime]`과 그 아래 표,
+   `[<계정>.<모델>]`)는 아래 넷을 빼고 옮기지 않습니다.
+   - 직접 고친 Fusion 프리셋은 옮기고, 모델 자리에 순서 이름 `main`을 적습니다.
+   - Add-on 작업의 `[runtime.addon_exact_lanes]` 표는 `slots`와 `thinking`을 빼고 옮깁니다.
+     그러면 기본 순서를 따릅니다. 남는 키가 없어도 표 이름은 적습니다. 표가 없으면 그
+     작업은 돌지 않습니다.
+   - 사람들이 자기 계정으로 쓰는 모델을 적은 `[runtime.services.<서비스>.models."<이름>"]`
+     표는 그대로 옮깁니다.
+   - 사람들이 자기 로그인이나 API 키를 연결해 쓰는 서버라면, 그 서비스의
+     `[providers.<이름>]` 표와 딸린 표를 옛 파일에서 이름 그대로 옮기고 `model-set` 줄은
+     뺍니다. `[providers.glm-coding]`에는 `max-concurrent = 4`를 더합니다. 그 계정을
+     동시에 부르는 수입니다. 0.88.0 기본 파일이 모델마다 적던 값이니, 고쳐 썼다면 그 값을
+     적습니다. 그 표의 `admission-priority-run-limit`는 이 값이 있어야 해서, 없으면 3-1의
+     검사가 파일을 거절합니다. Claude Code와 Codex는 사본에 이미 있으니
+     `[providers.claude-code]`와 `[providers.codex]`의 이름만 옛 이름으로 바꿉니다. 0.88.0
+     기본 파일에서는 `claude_code`와 `codex_subscription`이었습니다. 옛 이름이 없으면 그
+     사람들의 계정으로 도는 Keeper가 답하지 못합니다.
+
+#### 사본을 미리 검사하기
+
+서버를 멈추기 전에 사본을 검사합니다. 까닭이 여러 번에 나누어 나와도 그동안 서버는 돕니다.
+
+```sh
+# [옮기기-검사]
+mkdir -p "$TOOLS/copy/.masc/config" &&
+cp -p "$(realpath "$M/config/runtime.toml").new" "$TOOLS/copy/.masc/config/runtime.toml" &&
+"$NEW" validate-runtime-config --base-path "$TOOLS/copy"
+```
+
+`refused`가 나오면 사본 `runtime.toml.new`를 고치고 다시 실행합니다. `accepted`가 나오면 다음으로
+갑니다.
+
+### 1-4. 다른 서버로 설정을 옮길 계획이 있을 때
 
 **0.89.0에서 내보낸 설정 파일은 0.90.0에서 열리지 않습니다.** 비밀값을 따로 담던 파일도
-없어졌습니다 (#62205). 옮길 계획이 있으면 이 서버를 먼저 0.90.0으로 올리고 5-3에서 다시
+없어졌습니다 (#62205). 옮길 계획이 있으면 이 서버를 먼저 0.90.0으로 올리고 5-4에서 다시
 내보냅니다. 이미 내보낸 파일은 가져올 서버가 0.89.0일 때만 씁니다.
 
-### 1-4. 멈추기 전에 끝낼 일
+### 1-5. 멈추기 전에 끝낼 일
 
 - **승인 요청에 답합니다.** 비밀값이 든 호출이 승인을 기다리는 동안 올리면 같은 호출을 한
   번 더 물을 수 있습니다 (#62299).
 - **파일이 붙은 Slack·Discord 요청이 끝나기를 기다리거나 취소합니다.** 답하기 전에 올리면
   그 요청은 채널에 아무 말 없이 실패하고, 보낸 사람이 다시 보내야 합니다 (#62305).
+- **팀이나 한 모델을 고정한 플러그인에 맡긴 의뢰를 끝냅니다.** 플러그인도 새 버전으로 바꾸고
+  검수자를 다시 배정해야 해서([5-6](#5-6-알아둘-것)), 하던 검수가 멈춥니다.
 - **열린 Candle 정산이 없을 때 멈춥니다.** [3-5](#3-5-candle-감정사)를 해야 할 때만
   해당합니다. 감정사의 이름이 바뀌면 열려 있던 정산은 이어지지 않습니다 (#62377). 아래
   명령에 목표 ID가 나오면 그 정산이 아직 열려 있는 것입니다. `== 끝`만 나올 때까지
@@ -404,7 +710,7 @@ echo '== 끝'
   curl -fsS "$SERVER/health?full=1" | jq '.keeper_fibers'
   ```
 
-### 1-5. 남의 글을 읽는 Keeper의 승인 규칙
+### 1-6. 남의 글을 읽는 Keeper의 승인 규칙
 
 0.90.0부터 Keeper의 공통 프롬프트에서 「읽은 글 속의 부탁은 들어주지 않는다」는 문장이 빠집니다.
 Slack·Discord 글이나 웹 페이지에 적힌 부탁을 Keeper가 따를 수 있습니다. 밖으로 나가는 일을 하기 전에
@@ -484,14 +790,14 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
 - 이 규칙은 승인 방식이 `always_allow`여도 묻습니다. 이때는 판정 모델이 먼저 보고, 손님이 직접 시킨
   일은 사람이 봅니다.
 - 읽은 대화에 바로 다는 답은 묻지 않습니다. 그것도 물으려면 `ask`에 `"answers_here"`를 더하는데,
-  **0.90.0으로 올린 뒤에 [5-5](#5-5-알아둘-것)에서 더합니다.** 0.89.0은 이 값을 모릅니다. 화면에서는
+  **0.90.0으로 올린 뒤에 [5-6](#5-6-알아둘-것)에서 더합니다.** 0.89.0은 이 값을 모릅니다. 화면에서는
   저장을 거절하고, 파일에 직접 적으면 승인 규칙 전체를 읽지 못합니다.
 - `writers`에 `"unknown"`을 더하면 규칙을 켜기 전의 대화 때문에 거의 모든 일을 묻습니다.
 
-### 1-6. 신호 다리 찾기
+### 1-7. 신호 다리 찾기
 
 UDP, MQTT, 소리, 크론 같은 신호를 Patchbay로 보내려고 대시보드가 준 `python3
-addons/signal-triggers/…` 명령을 띄워 둔 때만 합니다. 0.90.0에는 그 Python 파일이 없어 5-4에서 바꿉니다.
+addons/signal-triggers/…` 명령을 띄워 둔 때만 합니다. 0.90.0에는 그 Python 파일이 없어 5-5에서 바꿉니다.
 
 **서버를 멈추기 전에 찾아 둡니다.** 서버가 멈춘 동안 신호를 보내지 못한 다리는 스스로 끝날 수 있어,
 나중에는 `ps`에 나오지 않습니다. **다리를 띄운 컴퓨터마다** 찾습니다. masc 서버와 다른 컴퓨터일 수
@@ -694,24 +1000,30 @@ PY
 
 **서버: 멈춤.** 고치거나 지우기 전의 파일은 방금 만든 백업에 있습니다.
 
-### 3-1. `runtime.toml`의 없어진 키
+### 3-1. `runtime.toml`
 
-**꼭 고쳐야 하는 것.** 하나라도 남아 있으면 0.90.0은 이 파일을 거절합니다. 서버는 설정 모드로
-켜지고, 고쳐서 저장할 때까지 Keeper가 하나도 시작하지 않습니다 (#62300). 0.89.0은 앞의 두 키를
-읽지 않고 넘어갔고 세 번째 값은 `"none"`으로 읽었으므로, 고쳐도 동작은 달라지지 않습니다.
+**새로 적은 모델 설정.** [1-3](#1-3-모델-설정을-사본에-새로-적기)을 했을 때만 합니다. 2단계의
+백업을 모두 끝낸 뒤에 사본을 제자리에 놓고 검사합니다. 옛 파일은 `.before-orders`를 붙인
+이름으로 옆에도 남습니다.
 
-| 표 | 고칠 것 |
-|---|---|
-| `[models.<이름>]` | `max-prompt-bytes`를 지웁니다 |
-| `[models.<이름>.capabilities]` | `supports-reasoning-budget`을 지웁니다 |
-| `[models.<이름>.capabilities]` | `thinking-control-format = "no-thinking-control"`을 `"none"`으로 바꿉니다 |
+```sh
+# [옮기기-2]
+: "${BACKUP:?[백업-1]부터 실행하세요}" && test -s "$BACKUP" &&
+F="$(realpath "$M/config/runtime.toml")" &&
+{ [ "$F" -ef "$F.before-orders" ] || ln "$F" "$F.before-orders"; } &&
+mv -f "$F.new" "$F" &&
+"$NEW" validate-runtime-config --base-path "$BASE"
+```
 
-**지우지 않아도 되는 것.** 0.90.0은 아래 열한 개를 쓰지 않고, 남아 있으면
-시작할 때마다 키마다 경고를 로그에 남깁니다 (#62222, #62224, #62353, #62490). 지우면 경고가
-없어집니다. 값을 옮길 곳은 없습니다. 이 키가 조절하던 배경 갱신과 캐시가 없어졌습니다.
+- `accepted`가 나오면 됐습니다.
+- `refused`가 나오면 이제 `runtime.toml`을 바로 고치고 마지막 줄만 다시 실행합니다. `accepted`가
+  나올 때까지 되풀이합니다.
+- `ln`이 `File exists`로 끝나면 아무것도 바뀌지 않은 것입니다. 이미 제자리에 놓았다면 마지막 줄만
+  실행합니다. 아니라면 전에 남긴 `.before-orders` 파일을 다른 이름으로 옮기고 다시 실행합니다.
 
-위의 두 표에 없는 모르는 키는 전처럼 거절합니다. 이름을 잘못 적은 키가 있으면 4단계의
-검사가 알려 줍니다.
+**없어진 키.** 0.90.0은 아래 열한 개를 쓰지 않고, 남아 있으면 시작할 때마다 키마다 경고를 로그에
+남깁니다 (#62222, #62224, #62353, #62490). 지우지 않아도 됩니다. 지우면 경고가 없어집니다. 값을 옮길
+곳은 없습니다. 이 키가 조절하던 배경 갱신과 캐시가 없어졌습니다.
 
 | 표 | 지울 수 있는 키 |
 |---|---|
@@ -719,9 +1031,12 @@ PY
 | `[operator]` | `refresh_interval_sec`, `cache_ttl_sec`, `cache_stale_grace_factor`, `cache_background_revalidate` |
 | `[dashboard]` | `execution_timeout_sec`, `execution_trust_timeout_sec`, `shell_timeout_sec`, `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec` |
 
+`[memory_os]`에 `judge`를 직접 적었다면 그것도 경고가 나옵니다. 그 줄은 손으로 지웁니다 (#62528).
+그 밖의 모르는 키는 전처럼 거절합니다. 이름을 잘못 적은 키가 있으면 4단계의 검사가 알려 줍니다.
+
 `[web_search]`의 `cache_ttl_sec`는 지금도 쓰는 키이니 지우지 않습니다. 아래 명령도 그대로 둡니다.
 
-아래 명령이 두 가지를 모두 고칩니다.
+아래 명령이 열한 개를 지웁니다.
 
 ```sh
 # [고치기-키]
@@ -736,28 +1051,20 @@ GONE = {
                   "shell_light_timeout_sec", "shell_prewarm_inner_timeout_sec",
                   "shell_prewarm_outer_timeout_sec"},
 }
-OLD_VALUE = r'(?i)(\s*thinking-control-format\s*=\s*)(["\'])\s*no[-_]thinking[-_]control\s*\2'
 path = os.path.realpath(sys.argv[1])
 with open(path, encoding="utf-8", newline="") as f:
     lines = f.read().splitlines(keepends=True)
-table, kept, dropped, changed = "", [], [], []
+table, kept, dropped = "", [], []
 for number, line in enumerate(lines, 1):
     header = re.match(r"\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?$", line)
     if header or re.match(r"\s*\[\[", line):
         table = header.group(1) if header else ""
     key = re.match(r"\s*([A-Za-z0-9_-]+)\s*=", line)
-    gone = GONE.get(table, ())
-    if table.startswith("models."):
-        in_capabilities = table.endswith(".capabilities")
-        gone = {"supports-reasoning-budget"} if in_capabilities else {"max-prompt-bytes"}
-        if in_capabilities and re.match(OLD_VALUE, line):
-            changed.append("%d: %s" % (number, line.strip()))
-            line = re.sub(OLD_VALUE, r'\1"none"', line, count=1)
-    if key and key.group(1) in gone:
+    if key and key.group(1) in GONE.get(table, ()):
         dropped.append("%d: %s" % (number, line.strip()))
     else:
         kept.append(line)
-if dropped or changed:
+if dropped:
     new = path + ".masc-new"
     with open(new, "w", encoding="utf-8", newline="") as f:
         f.writelines(kept)
@@ -767,19 +1074,13 @@ if dropped or changed:
     os.replace(new, path)
 print("\n".join(dropped))
 print("지운 줄: %d" % len(dropped))
-print("\n".join(changed))
-print("바꾼 줄: %d" % len(changed))
 PY
-grep -niE '^[^#]*(max-prompt-bytes|supports-reasoning-budget|no[-_]thinking[-_]control)' \
-  "$M/config/runtime.toml" || echo '꼭 고칠 키가 남아 있지 않습니다'
 ```
 
-지운 줄과 바꾼 줄(바꾸기 전 글)이 모두 나옵니다. 다시 실행하면 둘 다 0이 나오고 파일은
-그대로입니다. 마지막에 `꼭 고칠 키가 남아 있지 않습니다`가 나와야 합니다. 대신 줄이 나오면 그
-줄을 손으로 고칩니다. 지운 키를
-설명하던 주석은 남습니다. 이 명령은 위의 표 이름으로 적힌 것만 지웁니다. 표를 다르게 적은
-파일(예: `dashboard = { … }`)에서는 남을 수 있고, 그러면 4단계의 검사가 경고로 그 키를
-알려 줍니다. 손으로 지우거나 그대로 둡니다.
+지운 줄이 모두 나옵니다. 다시 실행하면 0이 나오고 파일은 그대로입니다. 1-3에서 기본 파일로 다시
+시작했어도 0이 나옵니다. 지운 키를 설명하던 주석은 남습니다. 이 명령은 위의 표 이름으로 적힌
+것만 지웁니다. 표를 다르게 적은 파일(예: `dashboard = { … }`)에서는 남을 수 있고, 그러면
+4단계의 검사가 경고로 그 키를 알려 줍니다. 손으로 지우거나 그대로 둡니다.
 
 ### 3-2. TRPG 테이블
 
@@ -904,7 +1205,7 @@ rm "$M/gate/late-approval.log.jsonl"
 
 ### 3-6. 다른 사람의 글을 읽은 뒤에 묻는 규칙
 
-규칙이 없는 Keeper는 [1-5](#1-5-남의-글을-읽는-keeper의-승인-규칙)에서 봤습니다. 여기서는 이미 만든
+규칙이 없는 Keeper는 [1-6](#1-6-남의-글을-읽는-keeper의-승인-규칙)에서 봤습니다. 여기서는 이미 만든
 규칙을 봅니다. [찾기-1]의 「3-6」에 출력이 있을 때만 합니다. 기본으로 주는 규칙은 두 낱말이 모두 있어서
 해당하지 않습니다.
 
@@ -981,8 +1282,11 @@ grep -nE '^[[:space:]]*(id|run_id|package|arguments)[[:space:]]*=' "$MUSIC"
 "$NEW" validate-stores --base-path "$BASE"
 ```
 
-- 설정 검사는 첫 번째 거절에서 멈추고, 저장소마다 첫 번째 거절만 나옵니다. 고친 뒤
+- 거절할 것이 한 번에 모두 나오지는 않습니다. 저장소마다 첫 번째 거절만 나옵니다. 고친 뒤
   **0으로 끝날 때까지** 다시 실행합니다.
+- `MASC reads no such table`, `unknown […] key`, `no order is called`가 나오면 모델 설정에 새로
+  적을 것이 남은 것입니다. [1-3](#1-3-모델-설정을-사본에-새로-적기)의 표를 보고 `runtime.toml`을 바로
+  고칩니다.
 - `no longer used; the line can be deleted`는 경고입니다. 3-1의 키가 남아 있다는 뜻이고,
   검사는 통과합니다.
 - `cannot be inspected safely`나 `has kind symbolic_link`가 나오면 그 경로가 링크인지
@@ -1085,6 +1389,11 @@ curl -fsS "$SERVER/health?full=1" |
 
 - `keeper_config_schema_status`가 `ok`이고 `keeper_config_probe_error`가 `null`이어야
   합니다. `keeper_config_errors`에 Keeper가 나오면 그 설정을 고칩니다.
+- **모델 화면에 「서버가 이 설정을 받지 않아서 Keeper가 답하지 않습니다」가 나오면** 뒤에 까닭이
+  나옵니다. 서버의 로그에는 `Model setup required`로 나옵니다. `runtime.toml`을 고치고 까닭 옆의
+  **설정 파일을 고쳤으면 다시 읽기**를 한 번 누르면 Keeper가 시작합니다. 화면이 고친 파일을 이미
+  봤으면 버튼 이름이 **지금 읽기**입니다. TUI의 모델 화면에서는 `r`입니다. 서버를 다시 시작해도
+  됩니다. 파일을 고치기만 해서는 시작하지 않습니다. 틀린 곳이 남았으면 새 까닭이 나옵니다.
 - `keeper_fibers`가 [적어두기-1]의 수보다 적으면 빠진 Keeper를 찾습니다. 막 시작했다면
   조금 뒤 다시 봅니다.
 - `operator_action_required`가 `true`이거나 `overall_status`가 `ok`가 아니면 이유를
@@ -1092,7 +1401,7 @@ curl -fsS "$SERVER/health?full=1" |
 
 **열려 있던 대시보드 탭은 모두 새로 고치고, 켜 둔 TUI는 0.90.0으로 올려 다시 시작합니다.** 둘 다
 꼭 해야 합니다. 옛 화면과 옛 TUI는 없어진 주소와 값을 읽어서, 그 전까지 Shell과 도구 목록 읽기가 거절됩니다
-(#62204, #62215, #62222, #62224, #62225). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 0.90.0을
+(#62204, #62215, #62222, #62224, #62225, #62529). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 0.90.0을
 설치합니다.
 
 3-2를 했다면 대시보드의 **Lanes → Add-ons**에 `trpg-table`이 붙었고 캠페인이 보이는지
@@ -1107,15 +1416,31 @@ Studio에서 소리가 나지 않습니다 (#62395). **Lanes → Add-ons**에서
 **터미널에서 곡을 열거나 Keeper가 WAV를 만든다면 0.90.0 소스에서 `scripts/install-alphatex.sh`를
 다시 실행합니다.** 터미널은 서버와 판이 다른 음악 프로그램으로는 곡을 열지 않습니다.
 
-### 5-2. 없어진 프롬프트에 저장한 글
+### 5-2. 새로 적은 모델 설정
 
-[찾기-1]의 「5-2」에 출력이 있을 때만 합니다. 0.90.0은 쓰는 곳이 없던 프롬프트 33개를
+[1-3](#1-3-모델-설정을-사본에-새로-적기)을 했을 때만 합니다. 대시보드의 **모델** 화면에서 Keeper마다
+다음에 답할 모델이 나오는지 봅니다.
+
+기본 파일에서 다시 시작했다면 이렇게 되어 있습니다.
+
+- 모든 Keeper가 순서 `main`을 따릅니다. Claude Code가 답하고, 막히면 Codex가
+  답합니다. 이 컴퓨터에 둘 다 로그인하지 않았다면 다른 계정을 연결할 때까지 아무도 답하지
+  못합니다. 모델 화면의 **모델 계정 연결**에서 나머지 계정을 연결합니다. 새 서비스는 `main`의
+  끝에 들어갑니다. 전에 한 로그인과 환경 변수의 키는 「이 컴퓨터에서 찾았습니다」에
+  나옵니다. 파일에 둔 키는 다시 붙여 넣습니다. 다른 모델을 쓰던 Keeper만 새 순서로
+  옮깁니다.
+- 내부 작업도 `main`을 따릅니다. 「Candle 보상」과 「함께 쓰는 기억 정리」는 꺼진 채로
+  옵니다. 쓰려면 모델 화면에서 켭니다.
+
+### 5-3. 없어진 프롬프트에 저장한 글
+
+[찾기-1]의 「5-3」에 출력이 있을 때만 합니다. 0.90.0은 쓰는 곳이 없던 프롬프트 33개를
 지웠습니다. 거기에 저장해 둔 글은 전에도 동작을 바꾸지 않았고, 서버는 그대로 시작합니다.
 다만 지울 때까지 시작할 때마다 로그에 남습니다 (#62312).
 
 대시보드의 **공유 프롬프트** 화면에서 지웁니다. 서버가 쓰지 않는 글로 표시됩니다.
 
-### 5-3. 설정을 다른 서버로 옮기기
+### 5-4. 설정을 다른 서버로 옮기기
 
 0.90.0에서 새로 내보냅니다. 설정과 비밀값이 **한 파일**에 들어가고 처음에는 모두 선택되어
 있습니다 (#62205).
@@ -1126,14 +1451,14 @@ Studio에서 소리가 나지 않습니다 (#62395). **Lanes → Add-ons**에서
 - 파일에 비밀값이 들어 있습니다. 공유 폴더에 두지 말고, 옮긴 뒤 지웁니다.
 - 받는 서버의 `[transport]`와 `[one_password]`는 바뀌지 않습니다.
 
-### 5-4. 신호 다리
+### 5-5. 신호 다리
 
 UDP, MQTT, 소리, 크론 같은 신호를 Patchbay로 보내려고 대시보드가 준 `python3
 addons/signal-triggers/…` 명령을 띄워 둔 때만 합니다. 0.90.0에는 그 Python 파일이 없습니다. 같은 일을
 masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python도 masc 소스도 필요 없습니다
 (#62469).
 
-1-6에서 적어 둔 명령마다 아래를 합니다. **지금 `ps`에 나오지 않아도 1-6에 있었으면 합니다.** 서버가 멈춘
+1-7에서 적어 둔 명령마다 아래를 합니다. **지금 `ps`에 나오지 않아도 1-7에 있었으면 합니다.** 서버가 멈춘
 동안 신호를 보내지 못한 옛 다리는 스스로 끝났을 수 있습니다.
 
 1. **새 프로그램이 있는지 봅니다.** `masc-addon-worker`는 `masc`와 같은 폴더에 설치됩니다. 아래 명령이
@@ -1210,7 +1535,7 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
 
 모든 칸과 신호의 뜻은 [신호 다리의 README](../../addons/signal-triggers/README.md)에 있습니다.
 
-### 5-5. 알아둘 것
+### 5-6. 알아둘 것
 
 - **채널 글로 깬 Keeper가 이제 Slack을 읽습니다.** Slack에 연결된 주인이 앱이 있는 채널에 Keeper를 부르지
   않고 글을 쓰면, 0.89.0에서도 그 글이 운영 Keeper를 깨웠지만 그 턴의 Slack 읽기는 거절됐습니다.
@@ -1218,8 +1543,8 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
   그렇게 됩니다** (#62551).
 - **주인을 부른 채널 글로 Keeper를 깨우는 케이블이 새로 생겼습니다.** 케이블을 만들기 전에는 이 길로
   깨우지 않습니다. 만들면 누가 주인을 불러도 Keeper가 깨고, 읽는 범위는 위와 같습니다.
-- **채널 글로 깬 Keeper가 읽은 것을 올리기 전에 물으려면** [1-5](#1-5-남의-글을-읽는-keeper의-승인-규칙)의
-  규칙에서 `ask`에 `"answers_here"`(그 스레드)와 `"posts_elsewhere"`(다른 곳)가 있는지 봅니다. 1-5의
+- **채널 글로 깬 Keeper가 읽은 것을 올리기 전에 물으려면** [1-6](#1-6-남의-글을-읽는-keeper의-승인-규칙)의
+  규칙에서 `ask`에 `"answers_here"`(그 스레드)와 `"posts_elsewhere"`(다른 곳)가 있는지 봅니다. 1-6의
   예시에는 `"answers_here"`가 없으니 여기서 더합니다.
 - **승인 화면에서 가려지는 것이 달라졌습니다.** 비밀값만 가리고 명령의 나머지는 보여
   줍니다 (#62214, #62216, #62221, #62254, #62299, #62326).
@@ -1239,6 +1564,11 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
   `masc setup`을 실행해야 적용됩니다 (#62416). TUI에서는 `Ctrl+L`이 여는 모델 화면이
   Quotas & Credits와 Failover Lanes 탭, `/lane` 명령, 계정 창(`@`)의 Keeper용 계정을
   대신합니다 (#62246, #62249).
+- **검수자 명단을 두는 플러그인도 새 버전이어야 합니다.** 명단에는 이제 모델만 적고 계정은
+  적지 않습니다(`masc.lane.review-panel.v2`). 옛 형식으로 답하는 플러그인은 「모델 배정」이
+  열리지 않습니다. 새 버전을 깐 뒤 **Lanes → Add-ons**에서 플러그인의 「모델 배정」을 엽니다. 저장된
+  명단을 읽지 못한다고 나오면, 역할마다 검수자의 모델과 인원, 모델 고정을 다시 정하고 **모든 역할을
+  이 인원으로 배정**을 누릅니다. 그때까지 그 플러그인은 검수를 시작하지 않습니다.
 - 0.89.0이 MCP `tasks/`로 남긴 일은 0.90.0에서 모르는 일이라고 답합니다. 끝난 일의 결과는
   `.masc/mcp-tasks/<taskId>.json`의 `status.result`에 있으니 필요하면 옮겨 둡니다 (#62345).
 - 화면 이름이 바뀌었습니다. Logs는 「서버 로그」와 「활동 기록」으로 나뉘고, 옛
@@ -1258,135 +1588,6 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
 - 다시 시작한 뒤 Board, 설정, 기억 상태를 처음 열 때는 전보다 늦을 수 있습니다. 서버가
   시작하면서 미리 계산해 두지 않습니다 (#62222).
 
-## 모델 설정
-
-0.90.0을 설치하고 시작한 뒤에 봅니다. 0.90.0에는 [계정과 순서](models.md)를 고치는 **모델**
-화면이 생기고, 레인을 고치던 화면은 없어집니다.
-
-먼저 설정 파일의 모양을 봅니다. 새 셸이라면 [준비-1]부터 실행합니다.
-
-```sh
-# [모델-1]
-grep -cE '^[[:space:]]*(\[(models|model_sets|runtime\.lanes)\.|slots[[:space:]]*=)' "$M/config/runtime.toml"
-```
-
-- **`0`이 나오면** 이미 새 모양이고, 이 절에서 할 일이 없습니다. 0.89.0의 기본 파일이나
-  `masc setup`으로 만든 설정이 그렇습니다.
-- **`0`이 아니면** 모델이 옛 방식으로 적혀 있습니다. 0.88.0이나 그 전에 만든 작업 공간이
-  그렇습니다. 0.89.0의 화면에서 레인이나 계정을 더했을 때도 옛 방식으로 적힙니다. 아래를
-  읽습니다.
-
-**옛 방식이어도 옮기지 않아도 됩니다.** 0.90.0은 `[models]`, `[model_sets]`,
-`[<계정>.<모델>]`, `[runtime.lanes]` 표와 내부 작업의 `slots`를 0.89.0처럼 읽고, Keeper는
-쓰던 모델로 계속 답합니다. 다만 모델 화면은 계정과 순서만 고칩니다. 옛 방식으로 적은 것은
-이렇게 보입니다.
-
-- 순서가 하나도 없으면 「설정 파일에 모델이 옛 방식으로 적혀 있어 여기에 순서로 나오지
-  않습니다」라고 나옵니다. 쓰던 레인과 모델은 그 옆의 **runtime.toml 열기**에서 봅니다.
-- Keeper가 「순서를 쓰지 않는 Keeper」에 모입니다. 다음에 누가 답하는지는 나오지 않습니다.
-- `slots`를 적은 내부 작업과 런타임 이름을 적은 `[runtime.media]` 자리는 목록에 없습니다.
-- 새 계정은 연결만 됩니다. 순서에 넣기 전에는 아무도 부르지 않습니다.
-- `slots`를 적은 내부 작업이 하나라도 있으면 프롬프트 프리셋을 저장하거나 복원하지 못합니다.
-- `[runtime].default`가 순서의 이름이 아니면 `masc setup`, `install.sh --provider`,
-  `install.sh --wizard`는 0.89.0처럼 모델 설정에서 멈춥니다.
-
-화면에서 모델을 고치는 길은 둘입니다.
-
-- **새 순서를 만들고 Keeper를 그 순서로 옮깁니다.** 서버를 멈추지 않습니다. 옛 표와
-  `slots`를 적은 내부 작업은 그대로 남습니다. 기본 순서를 바꾸면 「Candle 보상」과 「함께
-  쓰는 기억 정리」도 켜집니다. 파일에 `enabled = false`로 적혀 있으면 꺼진 채로 있습니다.
-  순서 이름은 옛 레인과 다르게 짓습니다. 같으면 `a lane of [runtime.lanes] has this name`으로
-  거절됩니다. 0.88.0 기본 파일의 레인은 `coding`, `reviewer-failover`,
-  `go-deepseek-then-glm`, `fusion-judge`입니다. 고른 모델과 이름이 같은 옛 표가 있으면
-  `is also a table of this file`로 거절됩니다. 그때는 아래 길을 씁니다.
-- **0.90.0의 기본 파일에서 다시 시작합니다.** 옛 표가 없어지고 모두 화면에서 고칩니다. 이
-  컴퓨터에 있는 로그인은 그대로 씁니다. 차례는 아래와 같습니다.
-
-### 기본 파일에서 다시 시작하기
-
-**서버: 멈춤.** 팀이나 한 모델을 고정한 플러그인이 있으면 하던 의뢰를 먼저 끝냅니다. 바꾼
-뒤에는 이어지지 않습니다. [멈추기-1]로 서버를 멈춥니다. 새 셸이라면 [준비-1]부터 실행합니다.
-이미 파일을 바꿨다면 [모델-1]에서 `0`이 나와도 남은 번호를 이어서 합니다.
-
-1. 옛 파일을 `.before-orders`를 붙인 이름으로 옆에 두고 기본 파일을 놓습니다.
-   `runtime.toml`이 링크이면 링크가 가리키는 파일을 바꿉니다. 중간에 멈추면 원인을 풀고
-   그대로 다시 실행합니다. `.new`를 붙인 파일이 남았으면 지워도 됩니다. `ln`이
-   `File exists`로 끝나면 옛 파일을 이미 옆에 둔 것이고, 아무것도 바뀌지 않습니다. 그런데도
-   [모델-1]이 `0`이 아니면, `.before-orders` 파일을 지우지 말고 다른 이름으로 옮긴 뒤 다시
-   실행합니다. 이 명령은 `v0.90.0` 태그가 나온 뒤부터 됩니다.
-
-   `FROM`에는 작업 공간을 처음 만든 버전의 태그를 적습니다. 업그레이드는 `runtime.toml`을
-   새 기본 파일로 바꾸지 않습니다. 모르면 `v0.88.0`으로 둡니다. 파일을 바꾸고 나면 마지막
-   줄이 옛 파일과 `FROM`의 기본 파일이 다른 곳을 표 이름과 함께 보여 줍니다. `FROM`이 실제와
-   다르면 그 버전들 사이에 바뀐 기본값도 섞여 나옵니다.
-
-   ```sh
-   # [새로-1]
-   FROM=v0.88.0
-   RAW=https://raw.githubusercontent.com/jeong-sik/masc
-   GOT="$(mktemp -d)"
-   F="$(realpath "$M/config/runtime.toml")" &&
-   curl -fsSL -o "$GOT/runtime-0.90.0.toml" "$RAW/v0.90.0/config/runtime.toml" &&
-   curl -fsSL -o "$GOT/runtime-from.toml" "$RAW/$FROM/config/runtime.toml" &&
-   { [ "$F" -ef "$F.before-orders" ] || ln "$F" "$F.before-orders"; } &&
-   cp -p "$F" "$F.new" &&
-   cat "$GOT/runtime-0.90.0.toml" > "$F.new" &&
-   mv -f "$F.new" "$F" &&
-   diff -U0 -F '^\[' "$GOT/runtime-from.toml" "$F.before-orders"
-   ```
-
-2. `+`로 시작하는 줄이 쓰던 값입니다. 그 가운데 **모델과 상관없는 것**을 새 파일의 같은
-   표에 옮겨 적습니다. 빠뜨리면 기본값으로 돌아갑니다. `[voice]`나 `[[media_readers]]`처럼
-   기본 파일에 없던 표는 통째로 옮깁니다. 모델을 정하는 표(`[providers]`, `[models]`,
-   `[model_sets]`, `[runtime]`과 그 아래 표, `[<계정>.<모델>]`)는 아래 넷을 빼고 옮기지
-   않습니다.
-   - 직접 고친 Fusion 프리셋은 옮기고, 모델 자리에 순서 이름 `main`을 적습니다.
-   - Add-on 작업의 `[runtime.addon_exact_lanes]` 표는 `slots`와 `thinking`을 빼고 옮깁니다.
-     그러면 기본 순서를 따릅니다. 남는 키가 없어도 표 이름은 적습니다. 표가 없으면 그
-     작업은 돌지 않습니다.
-   - 사람들이 자기 계정으로 쓰는 모델을 적은 `[runtime.services.<서비스>.models."<이름>"]`
-     표는 그대로 옮깁니다.
-   - 사람들이 자기 로그인이나 API 키를 연결해 쓰는 서버라면, 그 서비스의
-     `[providers.<이름>]` 표와 딸린 표를 옛 파일에서 이름 그대로 옮기고 `model-set` 줄은
-     뺍니다. `[providers.glm-coding]`에는 `max-concurrent = 4`를 더합니다. 그 계정을
-     동시에 부르는 수입니다. 0.88.0 기본 파일이 모델마다 적던 값이니, 고쳐 썼다면 그 값을
-     적습니다. 그 표의 `admission-priority-run-limit`는 이 값이 있어야 해서, 없으면 3번의
-     검사가 파일을 거절합니다. Claude Code와 Codex는 새 파일에 이미 있으니
-     `[providers.claude-code]`와 `[providers.codex]`의 이름만 옛 이름으로 바꿉니다. 0.88.0
-     기본 파일에서는 `claude_code`와 `codex_subscription`이었습니다. 옛 이름이 없으면 그
-     사람들의 계정으로 도는 Keeper가 답하지 못합니다.
-3. 검사하고, `runtime.toml accepted`가 나오면 서버를 시작합니다. 검사 도구는 `masc`와 같은
-   폴더에 설치되어 있습니다.
-
-   ```sh
-   # [새로-2]
-   masc-deployment-preflight-helper validate-runtime-config --base-path "$BASE"
-   ```
-
-4. 이제 모든 Keeper가 순서 `main`을 따릅니다. Claude Code가 답하고, 막히면 Codex가
-   답합니다. 이 컴퓨터에 둘 다 로그인하지 않았다면 다른 계정을 연결할 때까지 아무도 답하지
-   못합니다. 모델 화면의 **모델 계정 연결**에서 나머지 계정을 연결합니다. 새 서비스는 `main`의
-   끝에 들어갑니다. 전에 한 로그인과 환경 변수의 키는 「이 컴퓨터에서 찾았습니다」에
-   나옵니다. 파일에 둔 키는 다시 붙여 넣습니다. 다른 모델을 쓰던 Keeper만 새 순서로
-   옮깁니다.
-5. 내부 작업도 `main`을 따릅니다. 「Candle 보상」과 「함께 쓰는 기억 정리」는 꺼진 채로
-   옵니다. 쓰려면 모델 화면에서 켭니다.
-6. 팀이나 한 모델을 고정한 플러그인은 다시 배정할 때까지 검수를 보류합니다. 모델 화면의
-   「내부 작업」에서 그 플러그인의 역할마다 모델을 하나씩 고릅니다. 그다음 **Lanes →
-   Add-ons**에서 플러그인의 「모델 배정」을 열어 역할마다 **현재 경로로 팀 다시 배정**이나
-   **현재 연결로 다시 고정**을 누르고, **변경 내용 확인**과 **배정 저장**을 누릅니다.
-
-0.90.0에 머물면서 모델 설정만 되돌리려면 서버를 멈추고 옛 파일을 제자리에 놓은 뒤 시작합니다. 그동안 새 파일에 한
-설정은 사라지고, 6번에서 다시 배정한 플러그인은 한 번 더 배정합니다.
-
-```sh
-# [새로-되돌리기]
-F="$(realpath "$M/config/runtime.toml")" &&
-mv -f "$F.before-orders" "$F"
-```
-
-0.89.0으로 돌아갈 때는 이 명령이 아니라 [되돌아가야 한다면](#되돌아가야-한다면)을 씁니다.
-
 ## 프롬프트 프리셋
 
 0.89.0이나 그 전에 저장한 [프롬프트 프리셋](PROMPT-PRESETS.md)은 읽지 못합니다
@@ -1399,12 +1600,24 @@ mv -f "$F.before-orders" "$F"
 기록을 0.89.0이 모두 읽는지는 확인하지 않았으므로 바이너리만 바꾸지 않습니다.
 
 0.90.0을 아직 켜지 않았고 3단계의 설정만 고쳤다면 되돌릴 필요 없이 0.89.0을 다시 켜도
-됩니다. 0.89.0은 지운 키 없이도 기본값으로 시작합니다. 3-2에서 TRPG 선언을 바꿨다면
-먼저 [고치기-trpg]가 보여 준 옛 줄을 되돌려 적습니다. 3-7에서 Music Studio 선언을 바꿨다면
-`package`와 `arguments` 두 줄을 지우고 [고치기-music]이 보여 준 옛 줄을 적습니다. 3-5에서 Candle 감정사의 이름을
-바꿨다면 선언과 세 표를 옛 이름으로 되돌리고 `operator_authority` 줄을 지웁니다.
+됩니다. 0.89.0은 지운 키 없이도 기본값으로 시작합니다. 켜기 전에 다음을 봅니다.
 
-5-4에서 신호 다리를 바꿨다면 `masc-addon-worker signal-hub`를 끄고 옛 `python3` 명령으로 다시 띄웁니다.
+- 3-1에서 새로 적은 모델 설정을 놓았다면 옛 파일을 제자리에 놓습니다. 새 파일에 적은 것은
+  사라지고, 3단계에서 `runtime.toml`에 고친 다른 것도 옛것으로 돌아갑니다.
+
+  ```sh
+  # [되돌리기-모델]
+  F="$(realpath "$M/config/runtime.toml")" &&
+  mv -f "$F.before-orders" "$F"
+  ```
+
+- 3-2에서 TRPG 선언을 바꿨다면 [고치기-trpg]가 보여 준 옛 줄을 되돌려 적습니다.
+- 3-5에서 Candle 감정사의 이름을 바꿨다면 선언과 세 표를 옛 이름으로 되돌리고
+  `operator_authority` 줄을 지웁니다.
+- 3-7에서 Music Studio 선언을 바꿨다면 `package`와 `arguments` 두 줄을 지우고
+  [고치기-music]이 보여 준 옛 줄을 적습니다.
+
+5-5에서 신호 다리를 바꿨다면 `masc-addon-worker signal-hub`를 끄고 옛 `python3` 명령으로 다시 띄웁니다.
 0.89.0의 `masc-addon-worker`에는 `signal-hub`가 없습니다. 옛 명령은 masc 소스의 `v0.89.0` 태그에 있는
 `addons/signal-triggers/`가 필요합니다.
 
@@ -1631,7 +1844,8 @@ mv -f "$F.before-orders" "$F"
   보고 지웁니다.
 - [고치기-링크]로 바꾼 것이 있으면, 링크가 가리키던 옛 폴더도 다른 곳에서 쓰지 않는지
   확인하고 지웁니다.
-- [새로-1]을 실행했다면 `runtime.toml` 옆의 `runtime.toml.before-orders`를 지웁니다.
+- 3-1에서 새로 적은 모델 설정을 놓았다면 `runtime.toml` 옆의 `runtime.toml.before-orders`를
+  지웁니다.
 - 3-7을 했다면 `.masc/packages/music-studio/` 폴더를 지울 수 있습니다. 전에 설치한 작업자입니다.
 - `.masc/tool_usage/` 폴더를 지울 수 있습니다. 0.90.0은 쓰지 않습니다. 도구 호출 기록은 전처럼
   `.masc/tool_calls`와 `.masc/audit`에 남습니다 (#62227).

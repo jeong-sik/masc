@@ -57,6 +57,14 @@ let connected = function
   | Known (Listed { connected; _ }) | Own_server { connected } -> connected
   | Known (Here _) -> 0
 
+(* The server saves no file without an order, and there is no model to begin one. *)
+let needs_an_order =
+  Say.make
+    ~ko:"설정 파일에 순서가 없어서 계정만 연결할 수는 없습니다. 「새 순서」부터 만드세요."
+    ~en:
+      "The settings file has no order, so an account alone cannot be connected. Make a new \
+       order first."
+
 let will_be_called (settings : Wire_models.t) suggested service =
   let callers = List.map (fun (order : order) -> order.name) (callers settings service) in
   match callers, settings.orders, suggested with
@@ -66,9 +74,6 @@ let will_be_called (settings : Wire_models.t) suggested service =
         ~en:
           (Printf.sprintf "After this, %s will call it too."
              (String.concat ", " (List.map (Printf.sprintf "“%s”") orders)))
-  | [], [], (Some _ | None) when not (Models_edit.answers_everybody settings) ->
-      Say.make ~ko:"연결만 합니다. Keeper는 지금 쓰는 모델을 그대로 씁니다."
-        ~en:"It is only connected. Your Keepers go on with the models they use now."
   | [], [], Some model ->
       let model = Models_words.model (Models_edit.plain ~service model) in
       Say.make
@@ -76,9 +81,7 @@ let will_be_called (settings : Wire_models.t) suggested service =
           (Printf.sprintf "첫 순서를 %s 모델로 만듭니다. 모든 Keeper가 이 순서를 씁니다." model.ko)
         ~en:
           (Printf.sprintf "%s starts the first order, and every Keeper goes by it." model.en)
-  | [], [], None ->
-      Say.make ~ko:"연결한 뒤에 이 계정으로 첫 순서를 만듭니다."
-        ~en:"After this you make the first order with it."
+  | [], [], None -> needs_an_order
   | [], _ :: _, _ ->
       Say.make ~ko:"새 계정을 부르는 순서는 아직 없습니다. 연결한 뒤 순서에 넣으세요."
         ~en:"No order would call the new account yet. Put it in one after this."
@@ -130,7 +133,7 @@ let misdirected settings = function
       [ not_at_its_command settings service ]
   | Known (Listed _ | Here _) | Own_server _ -> []
 
-let about settings item (next : next) =
+let about (settings : Wire_models.t) item (next : next) =
   let called () =
     Option.to_list
       (Option.map (will_be_called settings (suggested_by next)) (service_of item))
@@ -150,12 +153,11 @@ let about settings item (next : next) =
         ~en:"No order would call the new account yet, so you choose one first."
       :: same_login settings item
   | Page (Own _) ->
-      [
-        Say.make ~ko:"직접 띄운 모델 서버를 주소로 연결합니다. OpenAI API처럼 답하는 서버여야 합니다."
-          ~en:
-            "A model server you run, connected by its address. It has to answer like the \
-             OpenAI API.";
-      ]
+      Say.make ~ko:"직접 띄운 모델 서버를 주소로 연결합니다. OpenAI API처럼 답하는 서버여야 합니다."
+        ~en:
+          "A model server you run, connected by its address. It has to answer like the OpenAI \
+           API."
+      :: (if settings.orders = [] then [ needs_an_order ] else [])
   | Not_here { label; page = _ } ->
       [
         Say.make

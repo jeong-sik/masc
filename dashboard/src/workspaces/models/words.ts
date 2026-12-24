@@ -39,6 +39,12 @@ export function effortWords(effort: string | null): BilingualCopy {
 /** The effort that turns thinking off. */
 export const NO_EFFORT = 'none'
 
+export const EFFORT_NOT_TAKEN: BilingualCopy = {
+  ko: '이 모델이 받지 않는 강도입니다. 다른 것을 고르세요.',
+  en: 'This model does not take this effort. Choose another one.',
+}
+export const CANNOT_JUDGE: BilingualCopy = { ko: '이 모델은 이 일을 할 수 없습니다.', en: 'This model cannot do this job.' }
+
 /** What is said after a model's name: how hard it thinks, when the step sets that. */
 export function modelManner({ effort, thinking }: { readonly effort?: string | null; readonly thinking?: boolean | null }): BilingualCopy | null {
   if (effort === NO_EFFORT || thinking === false) return { ko: '생각 끔', en: 'thinking off' }

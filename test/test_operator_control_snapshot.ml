@@ -142,8 +142,6 @@ let init_runtime_default_for_snapshot base_dir =
   let path = Filename.concat base_dir "runtime.toml" in
   let content =
     {|
-version = 1
-
 [runtime]
 default = "main"
 

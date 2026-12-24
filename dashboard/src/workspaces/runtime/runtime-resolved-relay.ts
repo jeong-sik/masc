@@ -32,23 +32,16 @@ const runtimeResolvedRuntimeFragment = graphql`
     provider
     providerId
     model
-    modelTableId
-    bindingTableKey
     declaredReasoningEffort
     exactSlotKind
-    exactBodyDeadlineMissing
     effectiveMaxContext
     maxContextSource
     maxOutputTokens
     isLocal
-    isDefault
     credentialState
-    credentialReady
     reviewModel {
       modelIdentity
       displayLabel
-      effectiveEffort
-      isAntigravity
       status
     }
     supportsImageInput
@@ -91,7 +84,6 @@ const runtimeResolvedQuery = graphql`
   query RuntimeResolvedQuery {
     runtimeResolved {
       generatedAt
-      configPath
       defaultRoute
       spareLane
       defaultRuntime {
@@ -128,13 +120,6 @@ const runtimeResolvedQuery = graphql`
           }
           ... on RuntimeAssignmentMissing {
             missing
-          }
-          ... on RuntimeAssignmentUnavailable {
-            runtimeId
-            message
-            providerId
-            providerLabel
-            modelId
           }
         }
       }
@@ -433,10 +418,7 @@ function mapRuntimeResolution(
     provider: raw.provider,
     provider_id: raw.providerId,
     model: raw.model,
-    model_table_id: raw.modelTableId,
-    binding_table_key: raw.bindingTableKey,
     declared_reasoning_effort: raw.declaredReasoningEffort,
-    exact_body_deadline_missing: raw.exactBodyDeadlineMissing,
     effective_max_context: requireFiniteNumber(raw.effectiveMaxContext, 'effectiveMaxContext'),
     max_context_source: mapMaxContextSource(raw.maxContextSource),
     api_max_concurrent: admission ? admission.declared_max : null,
@@ -445,14 +427,10 @@ function mapRuntimeResolution(
         ? null
         : requireFiniteNumber(raw.maxOutputTokens, 'maxOutputTokens'),
     is_local: raw.isLocal,
-    is_default: raw.isDefault,
     credential_state: mapCredentialState(raw.credentialState),
-    credential_ready: raw.credentialReady,
     review_model: {
       model_identity: raw.reviewModel.modelIdentity,
       display_label: raw.reviewModel.displayLabel,
-      effective_effort: raw.reviewModel.effectiveEffort ?? null,
-      is_antigravity: raw.reviewModel.isAntigravity,
       status: mapReviewModelStatus(raw.reviewModel.status),
     },
     quota_rest: mapQuotaRest(raw.quotaRest),
@@ -550,19 +528,6 @@ function mapAssignment(
     case 'RuntimeAssignmentMissing':
       resolved = { kind: 'missing', id: null }
       break
-    case 'RuntimeAssignmentUnavailable':
-      resolved = {
-        kind: 'unavailable',
-        id: raw.resolved.runtimeId,
-        reason: {
-          kind: 'missing_catalog_model',
-          message: raw.resolved.message,
-          provider_id: raw.resolved.providerId,
-          provider_label: raw.resolved.providerLabel,
-          model_id: raw.resolved.modelId,
-        },
-      }
-      break
     default: {
       const _: '%other' = raw.resolved.__typename
       throw new Error(`Query.runtimeResolved: unknown RuntimeAssignmentResolution: ${String(_)}`)
@@ -577,7 +542,6 @@ function mapAssignment(
 
 export interface RelayRuntimeResolvedInput {
   readonly generatedAt: string
-  readonly configPath: string | null | undefined
   readonly defaultRoute: string | null | undefined
   readonly spareLane: string | null | undefined
   readonly defaultRuntime: RelayRuntimeResolvedRuntime | null | undefined
@@ -625,7 +589,6 @@ export function mapRelayRuntimeResolved(
     }
     return ok({
       generated_at_iso: raw.generatedAt,
-      config_path: raw.configPath ?? null,
       default_route: raw.defaultRoute ?? null,
       spare_lane: raw.spareLane ?? null,
       default_runtime: defaultRuntime,
@@ -672,7 +635,6 @@ export async function fetchRuntimeResolvedRelay(
   )
   return mapRelayRuntimeResolved({
     generatedAt: payload.generatedAt,
-    configPath: payload.configPath,
     defaultRoute: payload.defaultRoute,
     spareLane: payload.spareLane,
     defaultRuntime,

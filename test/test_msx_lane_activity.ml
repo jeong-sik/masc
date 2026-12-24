@@ -39,7 +39,7 @@ let test_configuration () =
   List.iter (fun text -> check bool "malformed activity is rejected" true (Result.is_error (parse text)))
     ["machines=false"; "[machines.other]\nenabled=false"; "[machines.msx]\nenabled='false'";
      "[machines.dos]\nunknown=true"; "[machines]\nmsx=1"];
-  check bool "machines is reserved as a configuration namespace" true
+  check bool "machines is a table of the settings" true
     (Runtime_toml_namespace.of_key "machines" = Some Machines)
 let test_off_retains () = with_machine @@ fun directory ->
   let before = require (Msx_lane.capture_with_identity ()) in

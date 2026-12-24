@@ -192,6 +192,9 @@ val with_keeper_assignment_transaction :
 val keeper_assignment_revision :
   keeper_assignment_transaction -> keeper_assignment_revision
 
+val keeper_assignment_orders : keeper_assignment_transaction -> string list
+(** The orders the file declares, which is what an assignment can name. *)
+
 val keeper_assignment_transaction_path : keeper_assignment_transaction -> string option
 
 val commit_keeper_assignment :
@@ -200,8 +203,10 @@ val commit_keeper_assignment :
   runtime_id:string option ->
   (keeper_assignment_write, string) result
 (** Compose the assignment and optional egress allowlist into one source
-    commit. [runtime_id=None] clears the assignment; omitted [egress_allow]
-    preserves the allowlist. The receipt describes the final source revision.
+    commit. [runtime_id=Some name] puts the Keeper on the order the file calls
+    [name]; a change to a name no order has is refused. [runtime_id=None]
+    clears the assignment; omitted [egress_allow] preserves the allowlist. The
+    receipt describes the final source revision.
     [Assignment_unchanged] means neither setting changed the source bytes. *)
 
 val restore_keeper_assignment_transaction :
@@ -258,68 +263,6 @@ module Assignment_for_testing : sig
     (keeper_assignment_write, string) result
 end
 
-type missing_catalog_model = Runtime_config_projection.missing_catalog_model =
-  { runtime_id : string
-  ; provider_id : string
-  ; provider_label : string
-  ; model_id : string
-  }
-(** Runtime binding whose concrete provider/model pair is absent from the AGENT_CORE
-    capability catalog. [provider_label] is the exact AGENT_CORE capability namespace
-    used for lookup. *)
-
-val missing_catalog_model_to_string : missing_catalog_model -> string
-(** Exact configured runtime/provider/model identity for unavailable-route diagnostics. *)
-
-type missing_catalog_report =
-  { config_path : string
-  ; missing_models : missing_catalog_model list
-  }
-
-type unavailable_runtime_assignment = Runtime_config_projection.unavailable_runtime_assignment =
-  { keeper_name : string
-  ; runtime_id : string
-  }
-
-type startup_degradation =
-  { report : missing_catalog_report
-  ; configured_default_runtime_id : string
-  ; disabled_runtime_ids : string list
-  ; unavailable_assignments : unavailable_runtime_assignment list
-  }
-(** Operator-visible startup degradation. Missing-catalog runtime bindings are
-    removed from the active runtime set so requests never dispatch through AGENT_CORE
-    [provider_default]. The server may continue only when at least one
-    catalog-known default remains and no default/lane/media route references a
-    disabled runtime. Explicit Keeper assignments retain their configured IDs;
-    only affected Keepers resolve to [Unavailable] and cannot dispatch. *)
-
-type init_default_outcome =
-  | Initialized
-  | Initialized_degraded of startup_degradation
-
-type strict_init_error =
-  | Runtime_config_error of string
-  | Missing_catalog_models of missing_catalog_report
-
-val strict_init_error_to_string : strict_init_error -> string
-val startup_degradation_to_string : startup_degradation -> string
-val startup_degradation_to_yojson :
-  exact_slots:exact_slot_degradation ->
-  exact_registry_stale:exact_output_registry_stale option ->
-  passed_over:Runtime_config_error.order_refusal list ->
-  accounts:Runtime_account_admission.at_fault list ->
-  startup_degradation option ->
-  Yojson.Safe.t
-(** The one startup report health, the runtime inventory and the dashboard
-    read. Catalog-missing bindings, exact slots without a body deadline, the
-    accounts and the steps the server goes past and the service tables nobody
-    reads each make it [degraded]; the gaps, the lanes they empty, the accounts,
-    the steps and the tables are listed in every shape, and
-    [status_reasons]/[operator_action_reasons] name every cause present. An
-    account at fault that nobody calls is listed with [called = false] and is no
-    cause. *)
-
 val load_list :
   config_path:string
   -> ( t list
@@ -332,12 +275,9 @@ val load_list :
 (** [load_list ~config_path] parses runtime.toml into [(runtimes, default,
     keeper_assignments, media_overrides, lanes)].
     Fails ([Error]) if
-    [\[runtime\].default] is missing / unresolved, if any
-    [\[runtime.assignments\]] target names neither a declared lane nor a
-    configured runtime, if any
-    [\[runtime.media\]] override does not resolve, or if any
-    [\[runtime.lanes.<id>\]] candidate does not resolve (mirrors default
-    validation — no silent fallback for a typo'd id). *)
+    [\[runtime\].default] is missing, if it, [\[runtime\].spare] or any
+    [\[runtime.assignments\]] target names no order, or if the runtime a step
+    calls could not be built (no silent fallback for a typo'd name). *)
 
 (** The runtimes of a typed configuration, materialized and validated as
     {!load_list} does those of a file. Nothing is published: the global
@@ -352,10 +292,21 @@ val runtimes_of_config : config -> (t list, load_failure) result
     {!get_default_runtime_id} instead. *)
 
 val init_default : config_path:string -> (unit, string) result
-(** Parse + routing validation + populate the singletons. Does NOT apply
-    the AGENT_CORE capability-catalog gate (use {!init_default_strict} for fail-closed
-    callers or {!init_default_degraded_observation} for server boot). Safe for tests
-    with arbitrary-model runtime fixtures. *)
+(** Parse, validate and populate the singletons. It refuses a file that names an
+    account, a step or a job that cannot run. A server comes up past those
+    ({!init_default_degraded_observation}). *)
+
+val init_default_degraded_observation : config_observation -> (unit, string) result
+(** Server bootstrap entry point. The server goes past the accounts, the steps
+    and the jobs that cannot run, and {!startup_report_to_yojson} names them.
+    What the rest of the file cannot do without is refused.
+
+    It reads one immutable source observation, so Runtime and sibling consumers
+    use the same exact bytes without a second filesystem read. *)
+
+val init_default_degraded_report : config_path:string -> (unit, string) result
+(** {!init_default_degraded_observation} of a file it reads itself. Tests start
+    with it. *)
 
 val exact_output_targets
   :  t list
@@ -403,38 +354,33 @@ val exact_output_resolver_catalog :
     required set. *)
 
 val report_exact_output_registry
-  :  runtimes:t list
-  -> turned_off_ids:string list
+  :  turned_off_ids:string list
   -> gaps:exact_slot_body_deadline_gap list
   -> Runtime_exact_output_registry.t
   -> unit
 (** Log what [registry] left out: targets whose binding has no catalog row,
-    rejected lane slots (a slot rule 3 left out is counted, not diagnosed
-    again), [verifier_exact] slots that cannot judge, and the optional lanes
-    with nothing admitted. A rejected slot's binding is read from [runtimes],
-    its rule-3 gap from [gaps] and whether it is turned off from
-    [turned_off_ids], all the ones [registry] was built from.
+    rejected lane slots (a slot rule 3 left out is counted, not named again),
+    [verifier_exact] slots that cannot judge, and the optional lanes with
+    nothing admitted. A rejected slot's rule-3 gap is read from [gaps] and
+    whether it is turned off from [turned_off_ids], both the ones [registry]
+    was built from.
     Boot runs it after publishing and
     every config commit that replaces the registry runs it when what it
-    reports changed (a kept registry's rejected slots are listed, not
-    diagnosed, because it was built from an earlier text). The rule-3 slots
+    reports changed (a kept registry's rejected slots are listed without a
+    reason, because it was built from an earlier text). The rule-3 slots
     and lanes themselves are named by {!warn_exact_slot_degradation}. *)
 
 val rejected_exact_slot_refusals
-  :  runtimes:t list
-  -> turned_off_ids:string list
+  :  turned_off_ids:string list
   -> gaps:exact_slot_body_deadline_gap list
-  -> Agent_core.Exact_output.resolver_snapshot
   -> Runtime_exact_output_registry.rejected_slot list
   -> string list
-(** One sentence per slot that a publication against [resolver_snapshot] goes
-    without: its lane, position and id, why it is left out, and what to
-    write. They are the words {!report_exact_output_registry} logs. A slot
+(** One sentence per slot that a publication goes without: its lane, position
+    and id, and why it is left out. They are the words {!report_exact_output_registry} logs. A slot
     in {!turned_off_ids} has no sentence: it is
     dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2 Q5). A slot
-    in [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it. A
-    slot's binding is read from [runtimes]; [runtimes], [turned_off_ids] and
-    [gaps] are the ones the snapshot was built from. The deployment preflight refuses a
+    in [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it.
+    [turned_off_ids] and [gaps] are the ones the registry was built from. The deployment preflight refuses a
     runtime.toml with these, after it has refused any rule-3 gap with
     {!exact_slot_degradation}'s own list, so there a rule-3 slot does not
     reach this function. *)
@@ -478,34 +424,6 @@ val publish_exact_output_registry :
     [excused_lane_ids] (the lanes left empty by gaps or turned-off
     slots); that validation happens
     before the global publication changes. *)
-
-val init_default_strict : config_path:string -> (unit, string) result
-(** Fail-closed startup entry point: {!init_default} plus the capability check
-    on the materialized runtime list. Rejects ([Error]) a binding whose model
-    the AGENT_CORE catalog does not carry and whose runtime block declares no
-    capabilities of its own. *)
-
-val init_default_strict_report :
-  config_path:string -> (unit, strict_init_error) result
-(** Typed form of {!init_default_strict}. Useful when callers need missing
-    catalog models without string-matching the fatal error message. *)
-
-val init_default_degraded_observation :
-  config_observation -> (init_default_outcome, strict_init_error) result
-(** Server bootstrap entry point. Applies the strict AGENT_CORE catalog gate, but when
-    catalog-membership rows fail it can remove uncatalogued runtimes from the
-    active set and continue in an operator-visible degraded mode. Explicit
-    Keeper assignments retain their IDs and resolve to [Unavailable]. Parse
-    errors, all-missing runtime sets, and missing default/lane/media routes
-    remain fatal; no configured route is replaced by an implicit fallback.
-
-    It reads one immutable source observation, so Runtime and sibling consumers
-    use the same exact bytes without a second filesystem read. *)
-
-val init_default_degraded_report :
-  config_path:string -> (init_default_outcome, strict_init_error) result
-(** {!init_default_degraded_observation} of a file it reads itself. Tests start
-    with it. *)
 
 module For_testing : sig
   type snapshot
@@ -566,8 +484,6 @@ val get_default_route_and_runtimes : unit -> string option * t option * t list
     one read of the loaded state. [None] means no default is initialized, or
     the process is in multi-account mode where default fallback is disabled. *)
 val get_runtime_ids : unit -> string list
-val startup_degradation : unit -> startup_degradation option
-val startup_degraded : unit -> bool
 
 val exact_output_registry_stale : unit -> exact_output_registry_stale option
 (** [Some] from a config commit that kept the exact-output registry until a
@@ -581,8 +497,7 @@ val exact_slot_degradation : unit -> exact_slot_degradation
 val exact_slot_lacks_body_deadline : t -> bool
 (** Whether this runtime, named as an HTTP slot of an exact-output lane, is a
     rule-3 gap: a configured HTTP runtime whose provider declares no
-    [exact-body-timeout-s]. The save refusal and the
-    runtime listing both read this predicate. *)
+    [exact-body-timeout-s]. *)
 
 val exact_slot_body_deadline_gaps : unit -> exact_slot_body_deadline_gap list
 (** The exact slots the loaded file declares on a provider without
@@ -600,7 +515,14 @@ val accounts_passed_over : unit -> Runtime_account_admission.at_fault list
     that is called are in {!get_runtimes}. *)
 
 val startup_report_to_yojson : unit -> Yojson.Safe.t
-(** {!startup_degradation_to_yojson} of the file this server runs on. *)
+(** The one startup report health, the runtime inventory and the dashboard
+    read. Exact slots without a body deadline, the accounts and the steps the
+    server goes past and the service tables nobody reads each make it
+    [degraded]; the gaps, the lanes they empty, the accounts, the steps and the
+    tables are listed in every shape, and
+    [status_reasons]/[operator_action_reasons] name every cause present. An
+    account at fault that nobody calls is listed with [called = false] and is no
+    cause. *)
 
 val jobs : unit -> Runtime_schema.exact_output_lane_decl list
 (** The internal jobs of the loaded file. A job does not call the runtimes of a
@@ -623,8 +545,8 @@ val declared_runtimes_and_media : unit -> t list * Runtime_schema.media_override
 val runtime_id_for_keeper : string -> string option
 (** [runtime_id_for_keeper keeper_name] is the route [keeper_name] is assigned.
     In single-user mode it reads [\[runtime.assignments\]] in runtime.toml —
-    a declared lane name or a runtime id — or [None] when no explicit assignment
-    exists (caller falls back to {!get_default_route}).
+    the name of an order — or [None] when no explicit assignment exists (caller
+    falls back to {!get_default_route}).
     In multi-account mode it reads {!Authz_keeper_state.find_by_engine_name} for
     [keeper_name] and returns its explicitly assigned Runtime id, or [None] when
     the authorization zone is uncertain, no such Keeper exists, or the Keeper
@@ -636,16 +558,16 @@ val runtime_id_for_keeper : string -> string option
     assignment is not sourced from keeper TOML. *)
 
 val keeper_assignments : unit -> (string * string) list
-(** The [keeper_name -> runtime_id] rows of [\[runtime.assignments\]] that have
-    an effect: a row naming a person's Keeper is left out. The list is validated during {!init_default};
-    a catalog-unavailable assignment retains its exact configured runtime ID.
+(** The [keeper_name -> order] rows of [\[runtime.assignments\]] that have an
+    effect: a row naming a person's Keeper is left out. The list is validated
+    during {!init_default}.
     Dashboard/operator surfaces use this to expose assignment blast radius
     without parsing TOML independently. *)
 
 type dashboard_runtime_resolved_snapshot =
   { rs_default_route : string option
   ; rs_spare_lane : Runtime_lane.t option
-      (** [\[runtime\].spare], resolved to the declared lane it names. *)
+      (** [\[runtime\].spare], resolved to the order it names. *)
   ; rs_default_runtime : t option
   ; rs_runtimes : t list
   ; rs_assignments : (string * string) list
@@ -658,8 +580,7 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_order_refusals : Runtime_config_error.order_refusal list
       (** {!steps_passed_over}, and what would keep a job that is off from
           running. *)
-  ; rs_resolve_assignment : string ->
-      [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+  ; rs_resolve_assignment : string -> [ `Lane of Runtime_lane.t | `Missing ]
   }
 
 val dashboard_runtime_resolved_snapshot : unit -> dashboard_runtime_resolved_snapshot
@@ -712,16 +633,6 @@ val verifier_cli_slot_admission : runtime_id:string -> (unit, string) result
 (** Admit the exact official-client binding with required tool support, without
     expanding any same-named Keeper lane. Lane-only IDs, Agent Core runtimes,
     and clients whose model takes no tools are refused. *)
-
-val verifier_cli_slot_admission_in
-  :  runtimes:t list
-  -> lane_ids:string list
-  -> runtime_id:string
-  -> (unit, string) result
-(** {!verifier_cli_slot_admission} over an explicit runtime table, for the
-    runtime-file writer, which judges the table it just parsed rather than the
-    loaded one. Both entry points must reach the same verdict: a slot one
-    spelling admits and another refuses is what #37179 was. *)
 
 type verifier_slot_rejection =
   { position : int
@@ -783,8 +694,7 @@ val media_overrides : unit -> Runtime_schema.media_overrides
     configured runtimes' capabilities. *)
 
 val lanes : unit -> Runtime_lane.t list
-(** [\[runtime.lanes.<id>\]] ordered failover candidate lists. Each lane carries
-    an ordered list of runtime ids validated at load. *)
+(** The orders of the file, each as the runtimes it calls, validated at load. *)
 
 val browser_configuration : unit -> Browser_configuration.t option
 (** Published Browser configuration. [None] means the runtime configuration
@@ -828,12 +738,10 @@ val lsp_servers : unit -> Lsp_process_manager.language -> string * string list
     starts a language's server, the operator's where one was written for that
     language. Pass it as [~servers] to the language-server pool and spawn. *)
 
-val resolve_assignment :
-  string -> [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
-(** Resolve a keeper assignment to a lane. The id names a declared lane or a
-    runtime, and a lane of that name is taken first; an id naming a bare runtime
-    resolves to a lane holding that runtime alone. A lane walks exactly the
-    candidates it declares.
+val resolve_assignment : string -> [ `Lane of Runtime_lane.t | `Missing ]
+(** Resolve the route of a turn to a lane: the name of an order, or the id of
+    the runtime that answers a turn already under way, which comes to a lane
+    holding that runtime alone. An order of that name is taken first.
     In multi-account mode, IDs registered as person runtimes resolve ONLY via
     the person side-table (never falling back to the host table); non-person
     IDs resolve via host lanes/runtimes. *)
@@ -842,9 +750,7 @@ module Routing : sig
   type snapshot
 
   val capture : unit -> snapshot
-  val resolve_assignment :
-    snapshot -> string ->
-    [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+  val resolve_assignment : snapshot -> string -> [ `Lane of Runtime_lane.t | `Missing ]
   val get_runtime_by_id : snapshot -> string -> t option
 end
 (** One publication of runtime.toml for a route and all the bindings
@@ -852,16 +758,12 @@ end
     checked on each lookup. A deferred walk already has concrete ids. *)
 
 val resolve_assignment_for_keeper :
-  keeper_name:string ->
-  string ->
-  [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+  keeper_name:string -> string -> [ `Lane of Runtime_lane.t | `Missing ]
 (** Owner-scoped assignment resolution: in multi-account mode, a Person Keeper
     resolves ONLY person runtimes (never host lanes), an Operator Keeper
     resolves ONLY host lanes/runtimes (never person runtimes), and unregistered
-    keepers or uncertain zones return [`Missing].
-    [`Unavailable] preserves the configured identity when its capability catalog
-    entry is absent. [`Missing] means the id was not configured. Neither selects
-    the default in place of the requested runtime. *)
+    keepers or uncertain zones return [`Missing]. That never selects the default
+    in place of the requested runtime. *)
 
 (** Whether a walk goes on into [\[runtime\].spare] after its assignment's
     candidates. Only an operator Keeper's turn does; a person's Keeper turn, a
@@ -886,9 +788,9 @@ val spill_of_keeper : keeper_name:string -> spill
 val lane_walk : ?keeper_name:string -> spill:spill -> Runtime_lane.t -> Runtime_lane.walk
 
 val entry_runtime_id_of_route : ?keeper_name:string -> string -> string option
-(** The concrete binding id a route opens first: the declared lane's entry
-    candidate, or the runtime itself when the route names one. [None] when the
-    route names neither. Callers needing a materialized runtime resolve the
+(** The concrete binding id a route opens first: the entry candidate of the
+    order, or the runtime itself for a route that is one's id. [None] when it is
+    neither. Callers needing a materialized runtime resolve the
     route here first — {!get_runtime_by_id} knows nothing about lanes and
     answers [None] for a lane name. *)
 
@@ -947,11 +849,10 @@ val pricing_of_runtime_id : string -> float option * float option
     absence rather than a fabricated Claude default. *)
 
 val get_default_route : unit -> string
-(** [\[runtime\].default] as the file writes it: a declared lane's id or a
-    runtime's. A keeper with no assignment is routed by this, resolved through
-    {!resolve_assignment} like any assignment, so the default walks a lane's
-    candidates whenever it names one. {!get_default_runtime_id} answers with
-    the runtime that route enters on. Raises when no runtime is loaded, like
+(** [\[runtime\].default] as the file writes it: the name of an order. A keeper
+    with no assignment is routed by this, resolved through
+    {!resolve_assignment} like any assignment. {!get_default_runtime_id} answers
+    with the runtime that order enters on. Raises when no runtime is loaded, like
     {!get_default_runtime_id}, or in multi-account mode where default-route
     fallback is disabled. *)
 
@@ -1003,13 +904,11 @@ val save_config_text :
     The first text that loads ends the wait of a server whose boot had none it
     could use ({!enter_setup_required}).
 
-    Refused when the text leaves a Fusion preset seat, enabled or not, naming
-    a route a run cannot resolve in the text, unless that seat (same preset,
-    kind and trimmed route) already did not resolve in the file on disk: every
-    run of the preset would fail there, with [unknown_route] when no lane or
-    runtime has the name and [route_unavailable] when it names a runtime the
-    model catalog cannot serve. So removing or renaming an order here is
-    refused while a seat names it. *)
+    Refused when the text leaves a Fusion preset seat, enabled or not, on a
+    name no order of the text has, unless that seat (same preset, kind and
+    trimmed name) was already so in the file on disk: every run of the preset
+    would fail there with [unknown_route]. So removing or renaming an order here
+    is refused while a seat names it. *)
 
 type key_files =
   | Are_here  (** An account whose key file is missing refuses the save. *)
@@ -1202,6 +1101,13 @@ val validate_config_text :
     [Error msg] with the reason otherwise. The reason names the file as
     [called], its path when left out: an HTTP answer carries no path.
     [key_files] is {!Are_here} when left out. *)
+
+val fusion_seats_on_no_order : string -> (string list, string) result
+(** What is wrong with each Fusion seat of a runtime.toml text that names no
+    order of it, one message a seat, whether or not [\[fusion\]] is on. Every
+    run of its preset fails there. A save judges only the seats it adds, so
+    {!validate_config_text} takes a text whose seats were broken on disk
+    already. *)
 
 val preview_config_text :
   ?runtime_config_path:string -> string -> (string list, string) result

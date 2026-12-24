@@ -324,22 +324,10 @@ type field_value =
       ; source : string
       }
 
-(* What a runtime field belongs to, read from its TOML table. A binding is
-    the [[<provider>.<model>]] table that makes a provider serve a model. A
-    section is any other table, named by its id. *)
+(* What a runtime field belongs to, read from its TOML table. A section is any
+    table with no kind of its own, named by its id. *)
 type entity =
   | Provider of string
-  | Model of string
-  | Binding of
-      { provider : string
-      ; model : string
-      ; model_table : string option
-        (** The [[models.<table>]] the runtime builds [model] from: itself,
-            or the table whose [efforts] expand into it ([base] for
-            [base-low]). [None] when the file's runtime config does not
-            parse or names no such model. *)
-      }
-  | Lane of string
   | Exact_lane of string
   | Addon_lane of string
   | Ssh_pool of string
@@ -457,16 +445,12 @@ let registry_default_value (row : Registry.setting) : (field_value, string) resu
   typed_display row (Registry.default_display row)
 ;;
 
-(* Exhaustive mapping over every declared top-level table in [runtime.toml].
-   Provider binding tables ([<provider_id>.<model_id>]) are not namespace
-   entries and fall through to [Cat_runtime_providers]. *)
+(* Exhaustive mapping over every top-level table of [runtime.toml]. *)
 let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category = function
   | Runtime_toml_namespace.Runtime
   | Runtime_toml_namespace.Fusion -> Cat_routing_failover
   | Runtime_toml_namespace.Providers
-  | Runtime_toml_namespace.Models
   | Runtime_toml_namespace.Media_readers
-  | Runtime_toml_namespace.Model_sets
   | Runtime_toml_namespace.Official_clients -> Cat_runtime_providers
   | Runtime_toml_namespace.Exec
   | Runtime_toml_namespace.Egress
@@ -567,15 +551,7 @@ let is_restart_only_runtime_key ~segs_norm ~leaf_norm =
   any_seg_is_restart || leaf_is_restart
 ;;
 
-let known_provider_mem (ids : (string, unit) Hashtbl.t) (top_lc : string) : bool =
-  Hashtbl.mem ids top_lc
-  || Hashtbl.fold
-       (fun k () acc -> acc || String.equal (String.lowercase_ascii k) top_lc)
-       ids
-       false
-;;
-
-let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : reload_scope =
+let classify_runtime_key_reload_scope (full_key : string) : reload_scope =
   let segs = split_dotted_key_segments full_key |> List.map strip_toml_quotes in
   let segs_norm =
     List.map (fun s -> normalize_key_separators (String.lowercase_ascii (String.trim s))) segs
@@ -591,20 +567,9 @@ let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : 
   | ("keeper_readers" | "fusion") :: _ -> Hot_reload
   | _ when is_restart_only_runtime_key ~segs_norm ~leaf_norm -> Restart_required
   | _ ->
-    let top_raw =
-      match segs with
-      | top :: _ -> top
-      | [] -> ""
-    in
-    let top_lc = String.lowercase_ascii (String.trim top_raw) in
-    let is_known_provider_binding =
-      match known_provider_ids with
-      | Some ids -> known_provider_mem ids top_lc
-      | None -> false
-    in
     let is_hot_reload_section =
       match segs_norm with
-      | ("providers" | "models" | "runtime" | "media_readers"
+      | ("providers" | "runtime" | "media_readers"
         | "browser" | "machines" | "typesafeai") :: _ -> true
       | "lsp" :: "servers" :: _ -> true
       (* The TUI applies its own settings as they are saved. *)
@@ -618,7 +583,7 @@ let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : 
            ; ( "enabled" | "reply_mode" | "poll_interval_sec"
              | "chat_db_path" | "self_chat_guid" | "cursor_path" )
            ] -> true
-         | _ -> is_known_provider_binding)
+         | _ -> false)
     in
     if is_hot_reload_section then Hot_reload else Restart_required
 ;;
@@ -668,11 +633,9 @@ let human_leaf_label_en ~table ~key : string =
   | _, ("supports-image-input" | "supports_image_input") -> "Vision"
   | _, ("supports-prompt-caching" | "supports_prompt_caching") -> "Prompt Caching"
   | _, "streaming" -> "Streaming"
-  | _, ("cache-retention" | "cache_retention") -> "Cache Retention"
   | _, ("explicit-context-cache-ttl-s" | "explicit_context_cache_ttl_s") ->
     "Explicit Cache TTL (s)"
   | _, "store" -> "Server Response Store"
-  | _, "efforts" -> "Effort Variants"
   | _, ("display-name" | "display_name") -> "Display Name"
   | _, "protocol" -> "Protocol"
   | _, "endpoint" -> "Endpoint URL"
@@ -693,15 +656,12 @@ let human_leaf_label_en ~table ~key : string =
   | "imessage", "self_chat_guid" -> "Self-Chat GUID"
   | "imessage", "cursor_path" -> "Cursor Path"
   | _, "enabled" -> "Enabled"
-  | _, ("api-name" | "api_name" | "model") -> "API Model ID"
+  | _, "model" -> "API Model ID"
   | _, ("max-context" | "max_context" | "context-window" | "context_window") ->
     "Max Context"
   | _, ("max-output-tokens" | "max_output_tokens") -> "Max Output Tokens"
   | _, "temperature" -> "Temperature"
-  | _, ("reasoning-effort" | "reasoning_effort") -> "Reasoning Effort"
-  | "runtime", "default" -> "Default Runtime"
-  | "runtime.media", "vision_reader" -> "Vision Reader Override"
-  | "runtime.media", "image_generator" -> "Image Generator Override"
+  | "runtime", "default" -> "Default Order"
   | _, ("candidates" | "order" | "members") -> "Failover Order"
   | _, "host" -> "Host"
   | _, "port" -> "Port"
@@ -716,8 +676,8 @@ let human_leaf_label_en ~table ~key : string =
   | _ -> title_case_leaf key
 ;;
 
-let collect_provider_catalog (doc : (string * Keeper_toml_loader.toml_value) list) =
-  let ids : (string, unit) Hashtbl.t = Hashtbl.create 32 in
+(* The names the file gives its accounts, by account. *)
+let provider_display_names_of (doc : (string * Keeper_toml_loader.toml_value) list) =
   let names : (string, string) Hashtbl.t = Hashtbl.create 32 in
   List.iter
     (fun (full_key, v) ->
@@ -728,7 +688,6 @@ let collect_provider_catalog (doc : (string * Keeper_toml_loader.toml_value) lis
          let pid_lc = String.lowercase_ascii pid in
          if not (String.equal pid_lc "")
          then (
-           Hashtbl.replace ids pid_lc ();
            match rest, v with
            | [ leaf ], Keeper_toml_loader.Toml_string s ->
              let l = String.lowercase_ascii (strip_toml_quotes leaf) in
@@ -752,60 +711,10 @@ let collect_provider_catalog (doc : (string * Keeper_toml_loader.toml_value) lis
                | Keeper_toml_loader.Toml_local_time _ ) ) -> ())
        | _ -> ())
     doc;
-  ids, names
+  names
 ;;
 
-let collect_provider_ids_union (texts : string list) : (string, unit) Hashtbl.t =
-  let union : (string, unit) Hashtbl.t = Hashtbl.create 32 in
-  List.iter
-    (fun text ->
-       if not (String.equal (String.trim text) "")
-       then (
-         match Keeper_toml_loader.parse_toml text with
-         | Ok doc ->
-           let ids, _ = collect_provider_catalog doc in
-           Hashtbl.iter
-             (fun pid () -> Hashtbl.replace union (String.lowercase_ascii pid) ())
-             ids
-         | Error _ -> ()))
-    texts;
-  union
-;;
-
-(* Each binding table ([[<provider>.<key>]]) the runtime reads from the
-   file, mapped to the [[models.X]] table of the models its bindings serve.
-   [efforts] in a binding table expand its key ([foo] into [foo-low]), and
-   those models may come from another table than the key names, so the map
-   follows the bindings the runtime built. A table whose bindings reach
-   several model tables maps to the table of its first binding. A table
-   whose bindings name no declared model maps nothing, and neither does a
-   file whose runtime config does not parse. *)
-let model_tables_of_text (raw_text : string) : (string * string, string) Hashtbl.t =
-  let tables = Hashtbl.create 64 in
-  (match Runtime_toml.parse_string raw_text with
-   | Error (_ : Runtime_toml.parse_error list) -> ()
-   | Ok (cfg : Runtime_schema.config) ->
-     let model_table = Hashtbl.create 64 in
-     List.iter
-       (fun (spec : Runtime_schema.model_spec) -> Hashtbl.replace model_table spec.id spec.table_id)
-       cfg.models;
-     List.iter
-       (fun (binding : Runtime_schema.binding) ->
-          match binding.table_key, Hashtbl.find_opt model_table binding.model_id with
-          | Some key, Some table ->
-            let source = binding.provider_id, key in
-            if not (Hashtbl.mem tables source) then Hashtbl.add tables source table
-          (* A model set or an order's step made this binding; no table of the
-             file names it. *)
-          | None, (Some _ | None)
-          (* A binding to an undeclared model serves no model table; loading
-             refuses that file (validate_no_dangling_bindings). *)
-          | Some _, None -> ())
-       cfg.bindings);
-  tables
-;;
-
-let classify_entity_metadata ~known_provider_ids ~provider_display_names ~model_tables ~table ~key =
+let classify_entity_metadata ~provider_display_names ~table ~key =
   let segs = split_dotted_key_segments table |> List.map strip_toml_quotes in
   let provider_title pid =
     match Hashtbl.find_opt provider_display_names (String.lowercase_ascii pid) with
@@ -821,23 +730,6 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~model_
         | sub_name :: _ -> Some (String.lowercase_ascii sub_name)
       in
       Provider pid, provider_title pid, sub
-    | pid :: mid :: _
-      when known_provider_mem known_provider_ids (String.lowercase_ascii pid)
-           && not (String.equal mid "") ->
-      ( Binding { provider = pid; model = mid; model_table = Hashtbl.find_opt model_tables (pid, mid) }
-      , provider_title pid
-      , None )
-    | pid :: _ when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->
-      Provider pid, provider_title pid, None
-    | "models" :: mid :: rest when not (String.equal mid "") ->
-      let sub =
-        match rest with
-        | [] -> None
-        | sub_name :: _ -> Some (String.lowercase_ascii sub_name)
-      in
-      Model mid, mid, sub
-    | "runtime" :: "lanes" :: lid :: _ when not (String.equal lid "") ->
-      Lane lid, lid, None
     | "runtime" :: "exact_output_lanes" :: lid :: _ when not (String.equal lid "") ->
       Exact_lane lid, "Exact: " ^ lid, None
     | "runtime" :: "addon_exact_lanes" :: lid :: _ when not (String.equal lid "") ->
@@ -933,8 +825,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
     (match doc_res with
      | Error detail -> Error (Validation_failed ("runtime.toml parse failed: " ^ detail))
      | Ok doc ->
-       let known_provider_ids, provider_display_names = collect_provider_catalog doc in
-       let model_tables = model_tables_of_text raw_text in
+       let provider_display_names = provider_display_names_of doc in
        let written_values = index_toml_doc doc in
        let file_value_state full_key shipped =
          match Hashtbl.find_opt written_values full_key, shipped with
@@ -956,10 +847,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
        in
        let make_runtime_field ?env ~table ~key ~full_key ~kind ~current_value
            ~default_value ~provenance ~reload_scope ~secret ~writable ~description () =
-         let meta =
-           classify_entity_metadata ~known_provider_ids ~provider_display_names ~model_tables
-             ~table ~key
-         in
+         let meta = classify_entity_metadata ~provider_display_names ~table ~key in
          let shipped = Hashtbl.find_opt shipped_values full_key in
          { table
          ; key
@@ -992,39 +880,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
             ~provenance:
               (if Option.is_some runtime_default_val then Prov_project else Prov_default)
             ~reload_scope:Hot_reload ~secret:false ~writable:true
-            ~description:"Default runtime or failover lane for unassigned Keepers" ());
-       let vision_reader_val = List.assoc_opt "runtime.media.vision_reader" doc in
-       push
-         Cat_routing_failover
-         (make_runtime_field ~table:"runtime.media" ~key:"vision_reader"
-            ~full_key:"runtime.media.vision_reader" ~kind:Config_field_kind.Line
-            ~current_value:
-              (match vision_reader_val with
-               | Some v -> toml_value_to_field_value ~secret:false v
-               | None -> Val_null)
-            ~default_value:Val_null
-            ~provenance:
-              (if Option.is_some vision_reader_val then Prov_project else Prov_default)
-            ~reload_scope:Hot_reload ~secret:false ~writable:true
-            ~description:
-              "Optional vision-reader runtime override when the active runtime cannot inspect images natively"
-            ());
-       let image_generator_val = List.assoc_opt "runtime.media.image_generator" doc in
-       push
-         Cat_routing_failover
-         (make_runtime_field ~table:"runtime.media" ~key:"image_generator"
-            ~full_key:"runtime.media.image_generator" ~kind:Config_field_kind.Line
-            ~current_value:
-              (match image_generator_val with
-               | Some v -> toml_value_to_field_value ~secret:false v
-               | None -> Val_null)
-            ~default_value:Val_null
-            ~provenance:
-              (if Option.is_some image_generator_val then Prov_project else Prov_default)
-            ~reload_scope:Hot_reload ~secret:false ~writable:true
-            ~description:
-              "Optional image-generator runtime override when the active runtime does not generate images natively"
-            ());
+            ~description:"The order of the Keepers with no order of their own" ());
        (* 1b. Explicit connector runtime fields in Cat_economy_connectors.
           [Shipped_default] reads the default from this build's
           config/runtime.toml, the file [value_state] compares a written value
@@ -1268,8 +1124,6 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
        List.iter
          (fun k -> Hashtbl.replace known_keys k ())
          [ "runtime.default"
-         ; "runtime.media.vision_reader"
-         ; "runtime.media.image_generator"
          ; "slack.enabled"
          ; "slack.trigger_policy"
          ; "discord.enabled"
@@ -1286,8 +1140,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          (fun row ->
             Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))
          Registry.all;
-       (* The table a provider, model or binding number sits in. A binding
-          is [[<provider>.<model>]] under a provider the file declares. *)
+       (* Which of the tables with numbers a table of the file is. *)
        let number_table table : Runtime_number_key.table option =
          match List.map strip_toml_quotes (split_dotted_key_segments table) with
          | [ "providers"; _ ] -> Some Provider
@@ -1295,15 +1148,14 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
            Some Provider_usage_read
          | [ "providers"; _; sub ] when String.equal sub Runtime_number_key.shared_dispatch_table
            -> Some Provider_shared_dispatch
-         | [ "models"; _ ] -> Some Model
-         | [ "models"; _; sub ] when String.equal sub Runtime_number_key.capabilities_table ->
-           Some Model_capabilities
-         | [ pid; _ ] when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->
-           Some Binding
+         | [ "runtime"; "services"; _; "models"; _ ] -> Some Service_model
+         | [ "runtime"; "services"; _; "models"; _; sub ]
+           when String.equal sub Runtime_number_key.capabilities_table ->
+           Some Service_model_capabilities
          | _ -> None
        in
-       (* A number the runtime parser reads in a provider, model or binding
-          table, as Runtime_number_key declares it. *)
+       (* A number the runtime parser reads in one of them, as
+          Runtime_number_key declares it. *)
        let declared_number ~table ~key =
          Option.bind (number_table table) (fun number_table ->
            Runtime_number_key.in_table number_table (strip_toml_quotes key))
@@ -1321,12 +1173,6 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ]
        in
        let ttl_kind = Runtime_number_key.(kind Explicit_context_cache_ttl_s) in
-       let cache_retention_kind =
-         Config_field_kind.enum_of_choices_or_invalid "cache_retention"
-           (List.map
-              Runtime_schema.cache_retention_to_string
-              Runtime_schema.all_of_cache_retention)
-       in
        List.iter
          (fun (full_key, toml_v) ->
             if not (Hashtbl.mem known_keys full_key)
@@ -1372,14 +1218,9 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                   if fits then Some (Runtime_number_key.kind number) else None)
               in
               let cat = category_of_runtime_key full_key in
-              let is_cache_retention =
-                String.equal (String.lowercase_ascii (strip_toml_quotes key)) "cache-retention"
-              in
               let kind =
                 if sec
                 then Config_field_kind.Secret
-                else if is_cache_retention
-                then cache_retention_kind
                 else (
                   match declared_kind with
                   | Some kind -> kind
@@ -1410,9 +1251,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                   | Keeper_toml_loader.Toml_local_date _
                   | Keeper_toml_loader.Toml_local_time _ -> Config_field_kind.Structured))
               in
-              let reload_scope =
-                classify_runtime_key_reload_scope ~known_provider_ids full_key
-              in
+              let reload_scope = classify_runtime_key_reload_scope full_key in
               push
                 cat
                 (make_runtime_field ~table ~key ~full_key ~kind
@@ -1421,48 +1260,21 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                    ~writable:(kind_is_writable kind)
                    ~description:("Declared runtime.toml key " ^ full_key) ())))
          doc;
-       (* 4. Optional descriptors for declared providers, models, and bindings *)
+       (* 4. Optional descriptors for declared providers *)
        let seen_providers : (string, unit) Hashtbl.t = Hashtbl.create 16 in
-       let seen_models : (string, unit) Hashtbl.t = Hashtbl.create 16 in
-       let seen_bindings : (string * string, unit) Hashtbl.t = Hashtbl.create 32 in
        let provider_order = ref [] in
-       let model_order = ref [] in
-       let binding_order = ref [] in
        let add_provider pid =
          if (not (String.equal pid "")) && not (Hashtbl.mem seen_providers pid)
          then (
            Hashtbl.replace seen_providers pid ();
            provider_order := pid :: !provider_order)
        in
-       let add_model mid =
-         if (not (String.equal mid "")) && not (Hashtbl.mem seen_models mid)
-         then (
-           Hashtbl.replace seen_models mid ();
-           model_order := mid :: !model_order)
-       in
-       let add_binding pid mid =
-         let pair = pid, mid in
-         if (not (String.equal pid ""))
-            && (not (String.equal mid ""))
-            && not (Hashtbl.mem seen_bindings pair)
-         then (
-           Hashtbl.replace seen_bindings pair ();
-           binding_order := pair :: !binding_order)
-       in
-       (* Only tables the file writes take optional keys. A parsed config
-          also holds the ids its [efforts] expand into, which no table
-          declares; writing a key under one declares that id a second time,
-          and the runtime parser refuses the duplicate. *)
        List.iter
          (fun (full_key, _) ->
             let table, _ = split_table_key full_key in
             let segs = split_dotted_key_segments table |> List.map strip_toml_quotes in
             match segs with
             | "providers" :: pid :: _ -> add_provider pid
-            | "models" :: mid :: _ -> add_model mid
-            | [ pid; mid ]
-              when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->
-              add_binding pid mid
             | _ -> ())
          doc;
        let push_optional_descriptor ~table ~key ~kind ~description () =
@@ -1487,31 +1299,6 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:ttl_kind
               ~description:"Provider-level explicit context cache TTL in seconds" ())
          (List.rev !provider_order);
-       List.iter
-         (fun mid ->
-            let table = "models." ^ Toml_line_editor.render_key mid in
-            push_optional_descriptor ~table
-              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:ttl_kind
-              ~description:"Model-level explicit context cache TTL in seconds" ();
-            push_optional_descriptor ~table ~key:"efforts"
-              ~kind:Config_field_kind.String_list
-              ~description:
-                "Parameterized reasoning effort variants expanded into <id>@<effort> runtimes"
-              ())
-         (List.rev !model_order);
-       List.iter
-         (fun (pid, mid) ->
-            let table =
-              Toml_line_editor.render_key pid ^ "." ^ Toml_line_editor.render_key mid
-            in
-            push_optional_descriptor ~table ~key:"cache-retention"
-              ~kind:cache_retention_kind
-              ~description:"Prompt cache retention tier (5m | 1h | in_memory | 24h)" ();
-            push_optional_descriptor ~table ~key:"efforts"
-              ~kind:Config_field_kind.String_list
-              ~description:"Parameterized reasoning effort variants for this provider binding"
-              ())
-         (List.rev !binding_order);
        let categories =
          List.map
            (fun category ->
@@ -1578,39 +1365,15 @@ let read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt =
            | None -> None)
         | None, _ | Some _, Error _ -> None
       in
-      let runtime_choices =
+      let orders =
         match Runtime_toml.parse_string raw with
         | Error _ -> []
-        | Ok cfg ->
-          let lane_ids =
-            List.map (fun (l : Runtime_schema.lane_decl) -> l.id) cfg.lane_decls
-          in
-          let binding_ids =
-            List.filter_map
-              (fun (b : Runtime_schema.binding) ->
-                 if b.enabled then Some (Runtime_schema.binding_key b) else None)
-              cfg.bindings
-          in
-          let base = lane_ids @ binding_ids in
-          let with_assigned =
-            match assigned_runtime_opt with
-            | Some cur when not (List.mem cur base) -> cur :: base
-            | Some _ | None -> base
-          in
-          let seen = Hashtbl.create 32 in
-          List.filter
-            (fun id ->
-               if Hashtbl.mem seen id
-               then false
-               else (
-                 Hashtbl.replace seen id ();
-                 true))
-            with_assigned
+        | Ok (cfg : Runtime_schema.config) -> Runtime_schema.order_names cfg.orders
       in
-      assigned_runtime_opt, runtime_choices)
+      assigned_runtime_opt, orders)
 ;;
 
-let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices ~sandbox_image_kind =
+let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_image_kind =
   let lookup full_key = List.assoc_opt full_key doc in
   let prov_of full_key =
     if is_create
@@ -1650,7 +1413,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
     let written = (not is_create) && Option.is_some assigned_runtime_opt in
     let prov = if written then Prov_project else Prov_default in
     let kind =
-      match Config_field_kind.runtime_target_of_choices runtime_choices with
+      match Config_field_kind.runtime_target_of_choices orders with
       | Some k -> k
       | None -> Config_field_kind.Line
     in
@@ -1672,7 +1435,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ; secret = false
       ; writable = true
       ; description =
-          "Assigned runtime or failover lane stored in runtime.toml [runtime.assignments]"
+          "The order this Keeper's turns follow, stored in runtime.toml [runtime.assignments]"
       ; meta = None
       } )
   in
@@ -1845,7 +1608,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
     let file_sha256 = Auth.sha256_hash raw_text in
     let by_cat : (config_category, field_spec list) Hashtbl.t = Hashtbl.create 8 in
     List.iter (fun c -> Hashtbl.replace by_cat c []) all_config_categories;
-    let assigned_runtime_opt, runtime_choices =
+    let assigned_runtime_opt, orders =
       read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt
     in
     (* A new Keeper picks its image from the names this binary ships, the
@@ -1873,8 +1636,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
            | None -> []
          in
          Hashtbl.replace by_cat cat (spec :: prev))
-      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices
-         ~sandbox_image_kind);
+      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_image_kind);
     let categories =
       List.map
         (fun category ->
@@ -2039,18 +1801,6 @@ let field_value_to_json = function
 
 let entity_to_json = function
   | Provider id -> `Assoc [ "kind", `String "provider"; "id", `String id ]
-  | Model id -> `Assoc [ "kind", `String "model"; "id", `String id ]
-  | Binding { provider; model; model_table } ->
-    `Assoc
-      [ "kind", `String "binding"
-      ; "provider", `String provider
-      ; "model", `String model
-      ; ( "model_table"
-        , match model_table with
-          | Some table -> `String table
-          | None -> `Null )
-      ]
-  | Lane id -> `Assoc [ "kind", `String "lane"; "id", `String id ]
   | Exact_lane id -> `Assoc [ "kind", `String "exact_lane"; "id", `String id ]
   | Addon_lane id -> `Assoc [ "kind", `String "addon_lane"; "id", `String id ]
   | Ssh_pool id -> `Assoc [ "kind", `String "ssh_pool"; "id", `String id ]

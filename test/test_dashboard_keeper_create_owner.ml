@@ -42,14 +42,16 @@ let owner_label fx name =
   | Some (Authz_keeper_state.Person _) -> "person"
 ;;
 
-let set_keeper key value =
+let set table key value : Yojson.Safe.t =
   `Assoc
     [ "op", `String "set_string"
-    ; "table", `String "keeper"
+    ; "table", `String table
     ; "key", `String key
     ; "value", `String value
     ]
 ;;
+
+let set_keeper key value = set "keeper" key value
 
 (* What the dashboard's create dialog sends for a Keeper that boots. *)
 let bootable = [ set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" "base" ]
@@ -311,6 +313,56 @@ let test_a_new_keeper_picks_a_shipped_image () =
     | _ -> Alcotest.fail "an existing Keeper's image field is not a line")
 ;;
 
+(* The step of [main] makes the runtime [alpha.one], and its name goes away
+   when the step changes: a Keeper is offered the order and put on that only. *)
+let one_order =
+  {|
+[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "alpha", model = "one" }]
+
+[runtime.services.alpha.models.one]
+max-context = 64000
+tools-support = true
+
+[providers.alpha]
+protocol = "openai-compatible-http"
+endpoint = "https://alpha.invalid/v1"
+|}
+;;
+
+let test_a_new_keeper_is_put_on_an_order_only () =
+  with_fixture (fun ~config fx ->
+    let runtime_path =
+      Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.Workspace.base_path
+    in
+    Fs_compat.mkdir_p (Filename.dirname runtime_path);
+    Out_channel.with_open_bin runtime_path (fun oc -> Out_channel.output_string oc one_order);
+    (match
+       (keeper_field
+          ~config
+          Config_schema_projection.Target_keeper_create
+          "runtime.assignments.runtime")
+         .kind
+     with
+     | Shared_types.Config_field_kind.Runtime_target { first; rest } ->
+       Alcotest.(check (list string)) "the orders are offered" [ "main" ] (first :: rest)
+     | _ -> Alcotest.fail "the field is not a list of orders");
+    let preview order =
+      status_of
+        (create
+           ~changes:(set "runtime.assignments" "runtime" order :: bootable)
+           ~config
+           ~caller:(Some (admin_caller fx))
+           ~dry_run:true
+           "on-an-order")
+    in
+    Alcotest.(check int) "an order is taken" 200 (preview "main");
+    Alcotest.(check int) "the runtime of its step is not" 422 (preview "alpha.one"))
+;;
+
 let path_exists path =
   try
     ignore (Unix.lstat path : Unix.stats);
@@ -414,6 +466,10 @@ let () =
             "the settings show a switch the file sets"
             `Quick
             test_a_switch_the_file_sets_is_shown
+        ; Alcotest.test_case
+            "a new Keeper is put on an order only"
+            `Quick
+            test_a_new_keeper_is_put_on_an_order_only
         ] )
     ; ( "snapshots"
       , [ Alcotest.test_case

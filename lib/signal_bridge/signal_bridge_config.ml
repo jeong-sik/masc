@@ -1,5 +1,6 @@
 module Json = Signal_triggers.Json
 module Kind = Signal_triggers.Kind
+module Mqtt = Signal_triggers.Mqtt
 module Protocol = Signal_triggers.Protocol
 module Secret = Signal_triggers.Secret
 module Source = Signal_bridge_source
@@ -28,6 +29,9 @@ type written = {
   interval_sec : float option;
   allow_remote_bind : bool;
   allow_unauthenticated_local : bool;
+  user_env : string option;
+  password_env : string option;
+  tls : bool;
 }
 
 let refuse format = Printf.ksprintf Result.error format
@@ -43,9 +47,9 @@ let is_env_name text =
 
 (* The operator may have written the secret in the place of the name, so the
    name is not repeated. *)
-let from_env env setting name =
+let from_env ?(read = Text.strip) env setting name =
   if not (is_env_name name) then refuse "%s does not name an environment variable" setting
-  else match Option.map Text.strip (env name) with
+  else match Option.map read (env name) with
     | None | Some "" -> refuse "the environment variable that %s names is empty" setting
     | Some value -> Ok value
 
@@ -54,6 +58,18 @@ let token_from_env env setting name =
   let* token = from_env env setting name in
   if String.for_all (fun letter -> letter > ' ' && letter < '\127') token then Ok token
   else refuse "the token that %s names holds a character other than visible ASCII" setting
+
+(* A broker compares every letter of a name and a password. A password goes with
+   a name (MQTT 3.1.2.9). *)
+let login env ~user_env ~password_env =
+  let as_written = from_env ~read:Fun.id env in
+  match user_env, password_env with
+  | None, None -> Ok Mqtt.Anonymous
+  | None, Some _ -> Error "password_env needs user_env"
+  | Some user, None -> Result.map (fun user -> Mqtt.User user) (as_written "user_env" user)
+  | Some user, Some password ->
+    let* user = as_written "user_env" user in
+    Result.map (fun password -> Mqtt.User_and_password (user, password)) (as_written "password_env" password)
 
 let route ~env written =
   let read =
@@ -68,8 +84,9 @@ let route ~env written =
     let* token = match written.inbound_token_env with
       | None -> Ok None
       | Some name -> Result.map Option.some (token_from_env env "inbound_token_env" name) in
+    let* login = login env ~user_env:written.user_env ~password_env:written.password_env in
     let* source = Source.read kind
-        { arg = written.arg; token; every = written.interval_sec;
+        { arg = written.arg; token; every = written.interval_sec; login; tls = written.tls;
           reach = (if written.allow_remote_bind then Any_address else This_computer);
           no_token = written.allow_unauthenticated_local } in
     Ok { id = written.id; kind; source; url; secret } in
@@ -80,7 +97,7 @@ let route ~env written =
 let longest_text = 1_048_576
 let most_routes = 64
 let names = [ "id"; "kind"; "url"; "protocol"; "secret_env"; "arg"; "inbound_token_env"; "interval_sec";
-              "allow_remote_bind"; "allow_unauthenticated_local" ]
+              "allow_remote_bind"; "allow_unauthenticated_local"; "user_env"; "password_env"; "tls" ]
 
 let written at (value : Yojson.Safe.t) = match value with
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> refuse "route %d is not an object" at
@@ -90,12 +107,15 @@ let written at (value : Yojson.Safe.t) = match value with
       | Some (`String text), _ -> Ok text
       | None, Some default -> Ok default
       | (None | Some _), _ -> wrong name "a text" in
+    let variable name = match List.assoc_opt name fields with
+      | None | Some `Null -> Ok None
+      | Some _ -> Result.map Option.some (text name) in
     let truth name = match List.assoc_opt name fields with
       | None -> Ok false
       | Some (`Bool value) -> Ok value
       | Some _ -> wrong name "true or false" in
     (match List.find_opt (fun (name, _) -> not (List.mem name names)) fields with
-     | Some (("secret" | "inbound_token") as name, _) ->
+     | Some (("secret" | "inbound_token" | "user" | "password") as name, _) ->
        refuse "route %d: name the environment variable in %s_env, not the %s itself" at name name
      | Some (name, _) -> refuse "route %d: there is no setting %S" at name
      | None ->
@@ -105,9 +125,7 @@ let written at (value : Yojson.Safe.t) = match value with
        let* protocol = text ~default:"masc_v1" "protocol" in
        let* secret_env = text "secret_env" in
        let* arg = text ~default:"" "arg" in
-       let* inbound_token_env = match List.assoc_opt "inbound_token_env" fields with
-         | None | Some `Null -> Ok None
-         | Some _ -> Result.map Option.some (text "inbound_token_env") in
+       let* inbound_token_env = variable "inbound_token_env" in
        let* interval_sec = match List.assoc_opt "interval_sec" fields with
          | None | Some `Null -> Ok None
          | Some (`Int seconds) -> Ok (Some (float_of_int seconds))
@@ -115,8 +133,11 @@ let written at (value : Yojson.Safe.t) = match value with
          | Some _ -> wrong "interval_sec" "a number" in
        let* allow_remote_bind = truth "allow_remote_bind" in
        let* allow_unauthenticated_local = truth "allow_unauthenticated_local" in
+       let* user_env = variable "user_env" in
+       let* password_env = variable "password_env" in
+       let* tls = truth "tls" in
        Ok { id; kind; url; protocol; secret_env; arg; inbound_token_env; interval_sec; allow_remote_bind;
-            allow_unauthenticated_local })
+            allow_unauthenticated_local; user_env; password_env; tls })
 
 let of_text ~env text =
   if String.length text > longest_text then refuse "a configuration holds at most %d bytes" longest_text

@@ -13,6 +13,7 @@ let ( let* ) = Result.bind
 
 type door = With_token of { token : string; reach : Address.reach } | Anyone_on_this_computer
 type serial = { device : string; baud : int }
+type broker = { address : Address.t; tls : bool; login : Mqtt.login }
 
 type t =
   | Udp of Address.reach * Address.t
@@ -23,7 +24,7 @@ type t =
   | Unix_socket of string
   | Websocket of door * Address.t
   | Call_poke of door * Address.t
-  | Mqtt of Address.t * Mqtt.subscription
+  | Mqtt of broker * Mqtt.subscription
   | Sse of { url : Web.url; token : string option }
   | Audio_freq of { rate : int; detector : Tone.detector }
   | Serial_uart of serial
@@ -44,6 +45,8 @@ type given = {
   every : float option;
   reach : Address.reach;
   no_token : bool;
+  login : Mqtt.login;
+  tls : bool;
 }
 
 let refuse format = Printf.ksprintf Result.error format
@@ -86,11 +89,11 @@ let topic text = match Topic.filter text with
   | Error Topic.Filter_not_utf8 -> Error "a topic filter must be UTF-8"
   | Error Topic.Filter_too_long -> Error "a topic filter is too long"
 
-let mqtt arg =
+let mqtt given arg =
   let broker, topics = match Text.split arg with
     | [] -> "127.0.0.1:1883", []
     | broker :: topics -> broker, topics in
-  let* broker = Address.of_string broker in
+  let* address = Address.of_string broker in
   let first, others = match topics with
     | [] -> "home/#", []
     | first :: others -> first, others in
@@ -99,7 +102,7 @@ let mqtt arg =
       let* topics = topics in
       Result.map (fun topic -> topic :: topics) (topic text)) others (Ok []) in
   match Mqtt.subscription first others with
-  | Some subscription -> Ok (Mqtt (broker, subscription))
+  | Some subscription -> Ok (Mqtt ({ address; tls = given.tls; login = given.login }, subscription))
   | None -> Error "these topic filters are too long for one subscription"
 
 (* -- Tones. -- *)
@@ -196,13 +199,15 @@ let door given = match given.token, given.no_token with
   | None, true -> Ok Anyone_on_this_computer
   | None, false -> Error "it needs inbound_token_env, or allow_unauthenticated_local for this computer alone"
 
-type setting = Token | Interval | Remote_bind | No_token
+type setting = Token | Interval | Remote_bind | No_token | Login | Over_tls
 
 let setting_name = function
   | Token -> "inbound_token_env"
   | Interval -> "interval_sec"
   | Remote_bind -> "allow_remote_bind"
   | No_token -> "allow_unauthenticated_local"
+  | Login -> "user_env"
+  | Over_tls -> "tls"
 
 let settings (kind : Kind.t) = match kind with
   | Udp | Osc | Tcp | Midi | Port_knock -> [ Remote_bind ]
@@ -210,14 +215,17 @@ let settings (kind : Kind.t) = match kind with
   | Sse -> [ Token ]
   | Http_poll -> [ Token; Interval ]
   | Git_watch | Process_watch | Power_battery -> [ Interval ]
-  | Unix_socket | Mqtt | Audio_freq | Serial_uart | Stdin_pipe | Cron_pulse | Bluetooth | Thunderbolt_usb
+  | Mqtt -> [ Login; Over_tls ]
+  | Unix_socket | Audio_freq | Serial_uart | Stdin_pipe | Cron_pulse | Bluetooth | Thunderbolt_usb
   | Fs_watch | Net_presence -> []
 
 let given_settings given =
   List.filter_map (fun (setting, is_given) -> if is_given then Some setting else None)
     [ Token, Option.is_some given.token; Interval, Option.is_some given.every;
       Remote_bind, (match given.reach with Address.Any_address -> true | Address.This_computer -> false);
-      No_token, given.no_token ]
+      No_token, given.no_token;
+      Login, (match given.login with Mqtt.Anonymous -> false | Mqtt.User _ | Mqtt.User_and_password _ -> true);
+      Over_tls, given.tls ]
 
 (* An operator who gives a token believes that it is asked for. *)
 let only_its_own (kind : Kind.t) given =
@@ -242,7 +250,7 @@ let read (kind : Kind.t) given =
   | Unix_socket -> Ok (Unix_socket (or_else "./.masc/signal-trigger.sock" arg))
   | Websocket -> behind "127.0.0.1:9103" (fun door address -> Websocket (door, address))
   | Call_poke -> behind "127.0.0.1:9102" (fun door address -> Call_poke (door, address))
-  | Mqtt -> mqtt arg
+  | Mqtt -> mqtt given arg
   | Sse ->
     Result.map (fun url -> Sse { url; token = given.token }) (Web.url (or_else "http://127.0.0.1:8080/events" arg))
   | Audio_freq -> audio arg

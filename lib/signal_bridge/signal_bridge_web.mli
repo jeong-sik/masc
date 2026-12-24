@@ -14,8 +14,14 @@ type t
 val create : Eio_unix.Stdenv.base -> t
 (** Reads the certificates that this computer trusts. *)
 
-val connect : t -> sw:Eio.Switch.t -> url -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
+type connection = [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
+
+val connect : t -> sw:Eio.Switch.t -> url -> connection
 (** To the host of the URL, over TLS when it is an [https] one. *)
+
+val secured : t -> host:string -> connection -> connection
+(** TLS over an open connection, once the other side shows a trusted
+    certificate of this host. It raises when it does not. *)
 
 type answer = { status : int; headers : Http.Header.t; body : Eio.Flow.source_ty Eio.Resource.t }
 

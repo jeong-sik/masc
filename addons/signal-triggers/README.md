@@ -31,6 +31,8 @@ routes, or an object with that list as `"routes"`.
 | `interval_sec` | Seconds between two looks, for `git_watch`, `http_poll`, `process_watch` and `power_battery`. |
 | `allow_remote_bind` | `true` lets other computers reach a listener. Without it only an address of this computer is accepted. |
 | `allow_unauthenticated_local` | `true` lets any program on this computer ring `websocket` or `call_poke` without a token. |
+| `user_env`, `password_env` | The variables with the name and the password that the broker of `mqtt` asks for. A password needs a name. |
+| `tls` | `true` reaches the broker of `mqtt` over TLS. It has to show a certificate that this computer trusts. |
 
 A setting that the kind does not use is refused.
 
@@ -57,7 +59,11 @@ A setting that the kind does not use is refused.
 | `power_battery` | The charge, in percent, that counts as low | `20` |
 
 Sound needs `rec` (sox), `arecord` or `ffmpeg`. Bluetooth needs `system_profiler` or `bluetoothctl`,
-Thunderbolt and USB `system_profiler` or `lsusb`.
+Thunderbolt and USB `system_profiler` or `lsusb`, and the name of the Wi-Fi on Linux `nmcli`.
+
+A `stdin_pipe` pattern is a Perl one without groups with a name, flags such as `(?i)`, looking ahead and
+referring back. It reads bytes: a letter other than ASCII stands for itself, but `.` and `[…]` take one
+byte of it.
 
 From `osc` only messages to an address below `/masc/` ring.
 
@@ -82,5 +88,5 @@ masc-addon-worker signal-send udp 127.0.0.1:9100 '{"hello":"udp"}'
 ```
 
 `tcp` and `unix` work the same way. `osc HOST:PORT ADDRESS VALUE…`, `midi HOST:PORT note_on 1 60 127`
-and `mqtt HOST:PORT TOPIC TEXT` send one message of theirs. `websocket ws://HOST:PORT TEXT` takes the
+and `mqtt HOST:PORT TOPIC TEXT` send one message of theirs, to a broker without a login or TLS. `websocket ws://HOST:PORT TEXT` takes the
 token from `MASC_SIGNAL_HTTP_TOKEN`.

@@ -15,6 +15,7 @@ val of_text : env:(string -> string option) -> string -> (route list, string) re
 (** A JSON array of routes, or an object with [routes]: 1 to 64, each with its
     own id, and one at most on the standard input. A route names its [id],
     [kind], [url] and [secret_env], and may name [protocol], [arg],
-    [inbound_token_env], [interval_sec], [allow_remote_bind] and
-    [allow_unauthenticated_local]. A secret stands in the environment variable
-    that the route names, never in the route. *)
+    [inbound_token_env], [interval_sec], [allow_remote_bind],
+    [allow_unauthenticated_local], [user_env], [password_env] and [tls]. A
+    secret stands in the environment variable that the route names, never in
+    the route. *)

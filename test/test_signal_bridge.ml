@@ -193,6 +193,25 @@ let test_mqtt env () =
           check "the first connection" (`String "home/door", `Int 1) (signal ());
           check "the next one" (`String "home/door", `Int 2) (signal ())))
 
+let user = "keeper"
+let password = " the door's key "
+
+let test_a_login_to_a_broker env () =
+  let first_words more =
+    Eio.Switch.run (fun sw ->
+        let heard = Eio.Stream.create 100 in
+        let broker = serve ~sw env (fun _ reader ->
+            Buf_read.ensure reader 1;
+            Eio.Stream.add heard (Buf_read.take (Buf_read.buffered_bytes reader) reader)) in
+        let more = more @ [ "user_env", `String "MASC_TEST_USER"; "password_env", `String "MASC_TEST_PASSWORD" ] in
+        running env [ route 1 "mqtt" (Printf.sprintf "127.0.0.1:%d" broker) ~more ] (fun () ->
+            Eio.Stream.take heard)) in
+  let written text = Printf.sprintf "\000%c%s" (Char.chr (String.length text)) text in
+  Alcotest.(check bool) "the name and the password, as they are" true
+    (String.ends_with ~suffix:(written user ^ written password) (first_words []));
+  (* A TLS record with a handshake in it, and nothing of MQTT. *)
+  Alcotest.(check string) "TLS comes first" "\x16\x03" (String.sub (first_words [ "tls", `Bool true ]) 0 2)
+
 let test_sse env () =
   Eio.Switch.run (fun sw ->
       let came, port = masc ~sw env in
@@ -429,6 +448,10 @@ let test_configuration () =
   check "the secret itself" false [ route ~more:{|,"secret":"abc"|} () ];
   check "a secret that is not set" false [ route ~more:{|,"inbound_token_env":"NOTHING"|} () ];
   check "a token that nobody asks for" false [ route ~more:{|,"inbound_token_env":"TOKEN"|} () ];
+  check "a password without a name" false [ route ~kind:"mqtt" ~more:{|,"password_env":"SECRET"|} () ];
+  check "a password with one" true [ route ~kind:"mqtt" ~more:{|,"user_env":"TOKEN","password_env":"SECRET"|} () ];
+  check "a name that nobody asks for" false [ route ~more:{|,"user_env":"TOKEN"|} () ];
+  check "TLS that nobody speaks" false [ route ~more:{|,"tls":true|} () ];
   check "a call without a token" false [ route ~kind:"call_poke" () ];
   check "a call with one" true [ route ~kind:"call_poke" ~more:{|,"inbound_token_env":"TOKEN"|} () ];
   check "a call without one, on purpose" true
@@ -476,6 +499,8 @@ let () =
   Unix.putenv "MASC_TEST_SECRET" secret;
   Unix.putenv "MASC_TEST_TOKEN" token;
   Unix.putenv "MASC_SIGNAL_HTTP_TOKEN" token;
+  Unix.putenv "MASC_TEST_USER" user;
+  Unix.putenv "MASC_TEST_PASSWORD" password;
   Eio_main.run (fun env ->
       let case name test = Alcotest.test_case name `Quick test in
       Alcotest.run "signal_bridge"
@@ -483,7 +508,9 @@ let () =
                              case "an open door stays on this computer" (test_an_open_door_stays_here env) ];
           "signals", [ case "ports and sockets" (test_ports env); case "a call" (test_call env);
                        case "a message that masc refuses" (test_a_message_that_masc_refuses env);
-                       case "MQTT comes back" (test_mqtt env); case "events and a redirect" (test_sse env) ];
+                       case "MQTT comes back" (test_mqtt env);
+                       case "a login to a broker" (test_a_login_to_a_broker env);
+                       case "events and a redirect" (test_sse env) ];
           "watching", [ case "a page" (test_http env); case "a commit" (test_git env);
                         case "no repository" (test_no_repository env);
                         case "a silent device" (test_a_silent_device_does_not_hold_the_bridge env);

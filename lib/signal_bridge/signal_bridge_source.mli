@@ -9,6 +9,7 @@ type door =
   | Anyone_on_this_computer
 
 type serial = { device : string; baud : int }
+type broker = { address : Address.t; tls : bool; login : Signal_triggers.Mqtt.login }
 
 type t =
   | Udp of Address.reach * Address.t
@@ -19,7 +20,7 @@ type t =
   | Unix_socket of string
   | Websocket of door * Address.t
   | Call_poke of door * Address.t
-  | Mqtt of Address.t * Signal_triggers.Mqtt.subscription
+  | Mqtt of broker * Signal_triggers.Mqtt.subscription
   | Sse of { url : Web.url; token : string option }
   | Audio_freq of { rate : int; detector : Signal_triggers.Tone.detector }
   | Serial_uart of serial
@@ -40,6 +41,8 @@ type given = {
   every : float option;  (** Seconds between two looks. *)
   reach : Address.reach;
   no_token : bool;  (** Let anyone on this computer ring without a token. *)
+  login : Signal_triggers.Mqtt.login;  (** Who this route is to the broker. *)
+  tls : bool;  (** Reach the broker over TLS. *)
 }
 
 val read : Signal_triggers.Kind.t -> given -> (t, string) result

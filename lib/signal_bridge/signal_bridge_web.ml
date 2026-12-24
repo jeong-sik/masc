@@ -86,17 +86,19 @@ let host_header url =
 
 type answer = { status : int; headers : Http.Header.t; body : Eio.Flow.source_ty Eio.Resource.t }
 
+let secured t ~host (plain : connection) : connection = match t.trust with
+  | Error why -> failwith ("no certificate to trust: " ^ why)
+  | Ok trust ->
+    let ip = Result.to_option (Ipaddr.of_string host) in
+    let host = match ip with
+      | Some _ -> None
+      | None -> Some (Domain_name.host_exn (Domain_name.of_string_exn host)) in
+    (Tls_eio.client_of_flow trust ?host ?ip plain :> connection)
+
 let connect_to t ~sw url ips : connection =
   let plain = Address.first ips (fun ip -> Eio.Net.connect ~sw (Eio.Stdenv.net t.env) (`Tcp (ip, url.port))) in
-  if not url.secure then (plain :> connection)
-  else match t.trust with
-    | Error why -> failwith ("no certificate to trust: " ^ why)
-    | Ok trust ->
-      let ip = Result.to_option (Ipaddr.of_string url.host) in
-      let host = match ip with
-        | Some _ -> None
-        | None -> Some (Domain_name.host_exn (Domain_name.of_string_exn url.host)) in
-      (Tls_eio.client_of_flow trust ?host ?ip plain :> connection)
+  let plain = (plain :> connection) in
+  if url.secure then secured t ~host:url.host plain else plain
 
 let call t ~sw url ips ?body ~headers meth =
   let from = { Metered.flow = connect_to t ~sw url ips; ahead = 0; ended = false } in

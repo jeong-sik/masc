@@ -1164,6 +1164,28 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
 1. [멈추기-1]로 서버를 멈춥니다. 새 셸이라면 [준비-1]부터 실행합니다. 2-1에서
    `BACKUP`을 바꿨다면 아래에서도 바꿉니다.
 
+   **먼저 백업 목록을 봅니다.** 이 안내의 [백업-2]는 한동안 새 셸에서 실행하면 `.masc`가
+   아니라 그때 있던 폴더를 살폈습니다. 그렇게 만든 목록으로 되돌리면 masc와 상관없는
+   파일이 옛 내용으로 바뀝니다 (#62349).
+
+   ```sh
+   # [되돌리기-확인]
+   BACKUP="$BASE/masc-0.88.0-backup.tar"
+   echo '== 백업 목록'
+   cat "${BACKUP%.tar}-linked.txt"
+   echo '== .masc 안의 링크'
+   find "${M:?[준비-1]부터 실행하세요}/" -name playground -prune -o -type l -exec ls -ld {} +
+   ```
+
+   - **목록에 masc와 상관없는 경로가 있으면** 되돌리지 말고, 목록 파일에서 그 줄을 먼저
+     지웁니다. [되돌리기-1]은 목록에 남은 경로만 되돌립니다.
+   - **목록 파일이 없다고 나오면** [백업-2]가 그때 있던 폴더에 `-linked.txt`를 만든 것입니다.
+     그 파일은 쓰지 않습니다. 빈 목록을 `: > "${BACKUP%.tar}-linked.txt"`로 만듭니다.
+   - **`.masc` 밖을 가리키는 링크가 있는데 그 대상이 목록에 없으면** 그 내용은 백업되지
+     않았습니다. 되돌려도 0.89.0이 쓴 그대로 남아 0.88.0이 읽지 못할 수 있습니다. 따로
+     백업한 것이 없으면 되돌리지 말고 0.89.0에 머뭅니다. 목록에 있는 폴더의 안을 가리키는
+     것은 백업된 것입니다.
+
    ```sh
    # [되돌리기-1]
    BACKUP="$BASE/masc-0.88.0-backup.tar"
@@ -1199,7 +1221,7 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      mkdir "$R"
      tar -C "$R" -xpf "$BACKUP"
      while IFS= read -r p || [ -n "$p" ]; do aside "$p"; done < "$LINKED"
-     if [ -s "$LINKED" ]; then tar -C / -xpf "${BACKUP%.tar}-linked.tar"; fi
+     if [ -s "$LINKED" ]; then sed 's#^/##' "$LINKED" | tar -C / -xpf "${BACKUP%.tar}-linked.tar" -T -; fi
      aside "$BASE/masc-0.88.0-aside"
      rm "$DOING"
      echo "되돌렸습니다: $R"

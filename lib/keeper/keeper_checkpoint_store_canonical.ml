@@ -107,11 +107,16 @@ let known_canonical ~canonical_path
    by file, so the save that follows writes the missing ones again instead
    of naming them once more. An object missing behind the last segment
    cannot be written again in its place, so that segment is reported absent
-   and the save does not keep it. *)
+   and the save does not keep it.
+
+   The check looks at every object and reads, hashes and decodes every
+   segment, so it is one pool job. On the saving fiber it held the main
+   domain for 23 to 53 ms at a Keeper's first save after a server start. *)
 let absent_objects ~session_dir (known : known_canonical) =
   match known.known_objects with
   | Objects_seen -> []
   | Objects_unchecked ->
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
     let head = known.known_head in
     let missing digests =
       List.filter

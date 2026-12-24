@@ -318,6 +318,38 @@ let test_valid_save_runs_a_single_pool_job () =
     0 (pool_jobs_named history_list_suffix - history_list_before)
 ;;
 
+(* A head this process only parsed is checked object by object before the save
+   that follows it. The check is a pool job of its own, and a head this process
+   wrote needs none. *)
+let test_an_unseen_head_is_checked_on_the_pool () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let session_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
+  let session_id = "unseen-head-save" in
+  let save ~turn_count ~marker =
+    save_ok ~session_dir (make_checkpoint ~session_id ~turn_count ~marker) marker
+  in
+  let suffix = "absent_objects" in
+  save ~turn_count:1 ~marker:"seed";
+  let before = pool_jobs_named suffix in
+  save ~turn_count:2 ~marker:"written here";
+  check int "a head this process wrote is not checked" 0 (pool_jobs_named suffix - before);
+  (* The same head in other bytes: the summary no longer names the file. *)
+  let canonical_path = Filename.concat session_dir (session_id ^ ".json") in
+  Fs_compat.load_file canonical_path
+  |> Yojson.Safe.from_string
+  |> Yojson.Safe.pretty_to_string
+  |> Fs_compat.save_file canonical_path;
+  save ~turn_count:3 ~marker:"parsed here";
+  check int "a head this process only parsed is checked in one pool job"
+    1 (pool_jobs_named suffix - before)
+;;
+
 let test_mid_turn_turn_continues_does_not_churn_history_snapshots () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -3884,6 +3916,8 @@ let () =
             test_transcript_is_validated_on_the_pool;
           test_case "a valid steady-state save uses one pool job" `Quick
             test_valid_save_runs_a_single_pool_job;
+          test_case "an unseen head is checked on the pool" `Quick
+            test_an_unseen_head_is_checked_on_the_pool;
           test_case "mid-turn Turn_continues saves do not churn history snapshots" `Quick
             test_mid_turn_turn_continues_does_not_churn_history_snapshots;
           test_case "structurally invalid still beats stale watermark" `Quick

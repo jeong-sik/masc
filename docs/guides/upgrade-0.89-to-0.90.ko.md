@@ -292,8 +292,9 @@ grep -rnE \
 - `runtimeResolved`도 이름은 남고 안의 칸이 줄었습니다. 위 표의 칸을 묻는지 봅니다.
 - `/health?full=1`의 `runtime_startup_degradation`에서 `missing_catalog_model_count`,
   `missing_catalog_models`, `disabled_runtime_ids`, `unavailable_assignments`,
-  `configured_default_runtime_id`가 빠집니다. 시작할 때 모델 카탈로그에 없는 런타임을 알려 주던 칸이고, 늘
-  비어 있었습니다 (#62530).
+  `configured_default_runtime_id`가 빠집니다. 0.89.0은 모델 카탈로그에 없어서 쓰지 못하는 모델을 여기에
+  적었습니다. 0.90.0은 그런 단계를 건너뛰거나 설정 파일을 거절합니다. 이 칸으로 경보를 울렸다면, 건너뛴 단계를
+  적는 같은 자리의 `steps_passed_over`를 보게 고칩니다 (#62530).
 - MCP 도구 `masc_keeper_up`과 `masc_keeper_runtime_assign`의 `runtime_id`는 순서 이름만 받습니다.
   `<계정>.<모델>`을 보내던 스크립트는 그 모델을 부르는 순서의 이름으로 바꿉니다. 대시보드의 배정 요청도
   같습니다. 거절하는 답에 지금 있는 순서의 이름이 나옵니다 (#62526).
@@ -451,7 +452,7 @@ for folder, _, names in os.walk(sys.argv[1], followlinks=True):
             print("%s: %s%s → %s" % (path, package, kind, step))
 PY
 echo '== 5-3 없어진 프롬프트에 저장한 글'
-GONE='^(keeper\.(recall\.(status|body)\..*|world\.autonomous_trigger\.since_last)|librarian\.(working_context_input|turn_inputs|continuity|admission_policy|retirement_policy|absorb_.*))$'
+GONE='^(agent_core\.handoff\..*|keeper\.(recall\.(status|body)\..*|world\.(autonomous_trigger\.since_last|recent_work\.preview))|librarian\.(working_context_input|turn_inputs|continuity|admission_policy|retirement_policy|absorb_.*))$'
 if [ -e "$M/prompt_overrides.json" ]; then
   jq -r --arg gone "$GONE" '.overrides[].key | select(test($gone))' "$M/prompt_overrides.json" ||
     echo '읽지 못했습니다'
@@ -1749,9 +1750,11 @@ Studio에서 소리가 나지 않고 까닭이 나옵니다 (#62395). **Lanes �
 ### 5-3. 없어진 프롬프트에 저장한 글
 
 [찾기-1]의 「5-3」에 출력이 있을 때만 합니다. 0.90.0은 쓰는 곳이 없던 프롬프트 33개를
-지웠습니다. `keeper.md`에서 기억 조회의 상태와 내용을 적던 줄과, `librarian.md`의 continuity, admission,
-retirement, absorb 글입니다. 설정 화면에서는 `librarian.continuity`를 고칠 수 있었습니다. 저장해 둔 글은 전에도 동작을 바꾸지 않았고, 서버는 그대로 시작합니다.
-다만 지울 때까지 시작할 때마다 로그에 남습니다 (#62312).
+지웠습니다. `keeper.md`에서 기억 조회의 상태와 내용을 적던 줄과 `world.autonomous_trigger.since_last`,
+`librarian.md`의 `working_context_input`, `turn_inputs`, continuity, admission, retirement, absorb 글입니다. 설정 화면에서는 `librarian.continuity`를 고칠 수 있었습니다. 저장해 둔 글은 전에도 동작을 바꾸지 않았고, 서버는 그대로 시작합니다.
+다만 지울 때까지 시작할 때마다 로그에 남습니다 (#62312). `agent_core.handoff.description`과
+`agent_core.handoff.prompt_param_description`(#62265), 대시보드의 미리보기에만 쓰던
+`keeper.world.recent_work.preview`(#62503)도 없어졌고, 할 일은 같습니다.
 
 대시보드의 **공유 프롬프트** 화면에서 지웁니다. 서버가 쓰지 않는 글로 표시됩니다. 프리셋은 지운 뒤에
 저장합니다. 이 글이 든 프리셋은 지금 설정과 같다고 나오지 않습니다.

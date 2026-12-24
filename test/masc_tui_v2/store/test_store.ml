@@ -22133,7 +22133,6 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
           };
         ];
       resolution = Wire_approvals.Ask_open;
-      viewer_can_answer = true;
     }
   in
   let m_addons1, _ =

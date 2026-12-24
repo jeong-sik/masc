@@ -1127,9 +1127,9 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
               (* Whether a journal may still be appended is the chat operation
                  registry's answer: a queued or running row is a live turn.
                  A terminal row, no row, or a keeper the inventory no longer
-                 holds (nothing can run its turns) is settled. Every other
-                 registry outcome is transient and leaves the file for the
-                 next pass. *)
+                 holds (nothing can run its turns) is settled, and a row that
+                 a stop or a restart failed says so. Every other registry
+                 outcome is transient and leaves the file for the next pass. *)
               let liveness ~keeper_name ~operation_id =
                 match Keeper_owner.Chat_operation.Operation_id.of_string operation_id with
                 | Error _ ->
@@ -1153,8 +1153,33 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
                    | Ok
                        (Some
                           { Keeper_owner.Chat_operation.state =
+                              Keeper_owner.Chat_operation.Failed
+                                { failure =
+                                    { kind = Keeper_owner.Chat_operation.Interrupted_by_restart
+                                    ; _
+                                    }
+                                ; _
+                                }
+                          ; _
+                          }) -> Keeper_chat_journal_audit.Turn_interrupted
+                   | Ok
+                       (Some
+                          { Keeper_owner.Chat_operation.state =
                               ( Keeper_owner.Chat_operation.Succeeded _
-                              | Keeper_owner.Chat_operation.Failed _
+                              | Keeper_owner.Chat_operation.Failed
+                                  { failure =
+                                      { kind =
+                                          ( Keeper_owner.Chat_operation.Turn_cancelled
+                                          | Keeper_owner.Chat_operation.Turn_exception
+                                          | Keeper_owner.Chat_operation.Store_unavailable
+                                          | Keeper_owner.Chat_operation.No_queued_operation
+                                          | Keeper_owner.Chat_operation.Invalid_input
+                                          | Keeper_owner.Chat_operation.Turn_invariant
+                                          | Keeper_owner.Chat_operation.Delivery_failed )
+                                      ; _
+                                      }
+                                  ; _
+                                  }
                               | Keeper_owner.Chat_operation.Cancelled _ )
                           ; _
                           })
@@ -1185,8 +1210,17 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
               chat_journal_audited := audited;
               List.iter
                 (fun (keeper, operation_id, verdict) ->
+                   let line () =
+                     Printf.sprintf
+                       "chat-journal-audit keeper=%s op=%s verdict=%s"
+                       keeper
+                       operation_id
+                       (Keeper_chat_journal_audit.show_verdict verdict)
+                   in
                    match verdict with
                    | Keeper_chat_journal_audit.Match -> ()
+                   | Keeper_chat_journal_audit.Results_cut_by_stop _ ->
+                     Log.Keeper.info "%s" (line ())
                    | (Keeper_chat_journal_audit.Journal_missing | Keeper_chat_journal_audit.Journal_truncated | Keeper_chat_journal_audit.Mismatch _ | Keeper_chat_journal_audit.Journal_unreadable _ | Keeper_chat_journal_audit.Journal_corrupt _ | Keeper_chat_journal_audit.Journal_unsupported_version _ | Keeper_chat_journal_audit.Store_unreadable _ | Keeper_chat_journal_audit.Liveness_unknown _) as verdict -> Otel_metric_store.inc_counter
                        Keeper_metrics.(to_string ChatJournalAuditMismatches)
                        ~labels:
@@ -1194,11 +1228,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
                          ; "verdict", Keeper_chat_journal_audit.verdict_label verdict
                          ]
                        ();
-                     Log.Keeper.error
-                       "chat-journal-audit keeper=%s op=%s verdict=%s"
-                       keeper
-                       operation_id
-                       (Keeper_chat_journal_audit.show_verdict verdict))
+                     Log.Keeper.error "%s" (line ()))
                 results
             with
             | Eio.Cancel.Cancelled _ as e -> raise e

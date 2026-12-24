@@ -16,6 +16,7 @@ type mismatch_kind =
 
 type verdict =
   | Match
+  | Results_cut_by_stop of string list
   | Mismatch of mismatch_kind list
   | Journal_missing
   | Journal_unreadable of string
@@ -31,6 +32,7 @@ type verdict =
    unbounded. The full detail stays in the log line. *)
 let verdict_label = function
   | Match -> "match"
+  | Results_cut_by_stop _ -> "results_cut_by_stop"
   | Mismatch _ -> "mismatch"
   | Journal_missing -> "journal_missing"
   | Journal_unreadable _ -> "journal_unreadable"
@@ -44,6 +46,7 @@ let verdict_label = function
 type operation_liveness =
   | Turn_running
   | Turn_settled
+  | Turn_interrupted
   | Registry_unanswered of string
 
 module Audited = Set.Make (struct
@@ -304,11 +307,18 @@ let assistant_text_mismatch ~entries ~reply_details rows =
      | None, [] -> not (String.equal (String.trim details.reply) ""))
 ;;
 
+type tool_rows =
+  | Same_executions
+  | Rows_beyond_journal of string list
+  | Different_executions
+
 (* Rule 4: the sorted execution_id multisets of Tool_result_ready events and
    joined tool rows must be equal. A multiset, not subset-both-ways: a
    duplicated execution_id (the dual-write bug class this auditor exists to
-   catch) must not pass silently. *)
-let tool_rows_mismatch entries rows =
+   catch) must not pass silently. A row for every journaled result and more
+   rows, each for an execution of its own, is told apart, because a stop
+   leaves exactly that. *)
+let compare_tool_rows entries rows =
   let sorted_execution_ids ids =
     ids |> List.map Ids.Execution_id.to_string |> List.sort String.compare
   in
@@ -351,10 +361,19 @@ let tool_rows_mismatch entries rows =
     List.filter_map (fun (row : Store.chat_message) -> row.execution_id) rows
     |> sorted_execution_ids
   in
-  not (List.equal String.equal journal_ids store_ids)
+  if List.equal String.equal journal_ids store_ids
+  then Same_executions
+  else (
+    let journaled, beyond =
+      List.partition (fun id -> List.mem id journal_ids) store_ids
+    in
+    if List.equal String.equal journal_ids journaled
+       && List.equal String.equal beyond (List.sort_uniq String.compare beyond)
+    then Rows_beyond_journal beyond
+    else Different_executions)
 ;;
 
-let compare entries rows =
+let compare ?(interrupted = false) entries rows =
   match entries with
   | [] -> Journal_truncated
   | _ ->
@@ -369,6 +388,12 @@ let compare entries rows =
     (match last_terminal entries with
      | None -> Journal_truncated
      | Some terminal ->
+       let cut_by_stop, tool_rows_mismatch =
+         match compare_tool_rows entries joined with
+         | Same_executions -> [], []
+         | Rows_beyond_journal executions when interrupted -> executions, []
+         | Rows_beyond_journal _ | Different_executions -> [], [ Tool_rows ]
+       in
        let mismatches =
          (if seqs_are_contiguous entries then [] else [ Seq_gap ])
          @
@@ -384,11 +409,12 @@ let compare entries rows =
                      joined
               then [ Assistant_text ]
               else [])
-           @ if tool_rows_mismatch entries joined then [ Tool_rows ] else []
+           @ tool_rows_mismatch
        in
-       (match mismatches with
-        | [] -> Match
-        | _ :: _ -> Mismatch mismatches))
+       (match mismatches, cut_by_stop with
+        | [], [] -> Match
+        | [], _ :: _ -> Results_cut_by_stop cut_by_stop
+        | _ :: _, _ -> Mismatch mismatches))
 ;;
 
 (** {1 IO shell} *)
@@ -577,8 +603,8 @@ let join_rows ~operation_id entries all =
 (* Shared core: journal entries already read, store rows already loaded. The
    sweep calls this once per journal file against a per-keeper row list loaded
    once per pass. *)
-let audit_entries ~operation_id ~entries ~rows =
-  compare entries (join_rows ~operation_id entries rows)
+let audit_entries ~interrupted ~operation_id ~entries ~rows =
+  compare ~interrupted entries (join_rows ~operation_id entries rows)
 ;;
 
 (* [Store.load_all] converts a read failure into [[]] after reporting it, so
@@ -605,13 +631,13 @@ let store_unreadable_detail ~base_dir ~keeper_name =
 (* A terminal-event journal against an empty store load reports
    [Store_unreadable] when the store file is visibly non-empty; without a
    terminal event the [Journal_truncated] verdict stands on its own. *)
-let audit_loaded ~base_dir ~keeper_name ~operation_id ~rows entries =
+let audit_loaded ~interrupted ~base_dir ~keeper_name ~operation_id ~rows entries =
   match last_terminal entries, rows with
   | Some _, [] ->
     (match store_unreadable_detail ~base_dir ~keeper_name with
      | Some detail -> Store_unreadable detail
-     | None -> audit_entries ~operation_id ~entries ~rows)
-  | _ -> audit_entries ~operation_id ~entries ~rows
+     | None -> audit_entries ~interrupted ~operation_id ~entries ~rows)
+  | _ -> audit_entries ~interrupted ~operation_id ~entries ~rows
 ;;
 
 (* Read-only: [read_journal_path_result] creates nothing on disk, unlike
@@ -626,7 +652,7 @@ let audit_operation ~base_dir ~keeper_name ~operation_id =
   | Error (Journal.Journal_unsupported_version version) -> Journal_unsupported_version version
   | Ok entries ->
     let rows = Store.load_all ~base_dir ~keeper_name in
-    audit_loaded ~base_dir ~keeper_name ~operation_id ~rows entries
+    audit_loaded ~interrupted:false ~base_dir ~keeper_name ~operation_id ~rows entries
 ;;
 
 let stem_is_canonical stem =
@@ -642,10 +668,15 @@ type sweep_step =
   | Report of verdict
 
 let sweep_file ~base_dir ~keeper_name ~operation_id ~path ~liveness ~rows =
+  let interrupted =
+    match liveness with
+    | Turn_interrupted -> true
+    | Turn_running | Turn_settled | Registry_unanswered _ -> false
+  in
   match liveness with
   | Turn_running -> Leave
   | Registry_unanswered detail -> Report (Liveness_unknown detail)
-  | Turn_settled ->
+  | Turn_settled | Turn_interrupted ->
     (try
        match Journal.read_journal_path_result path with
        | Error Journal.Journal_missing ->
@@ -659,6 +690,7 @@ let sweep_file ~base_dir ~keeper_name ~operation_id ~path ~liveness ~rows =
        | Ok entries ->
          Report
            (audit_loaded
+              ~interrupted
               ~base_dir
               ~keeper_name
               ~operation_id
@@ -753,6 +785,7 @@ let audit_answered ~base_dir ~audited answered =
            stores, (keeper_name, operation_id, verdict) :: results, audited
          | Report
              (( Match
+              | Results_cut_by_stop _
               | Mismatch _
               | Journal_missing
               | Journal_unreadable _

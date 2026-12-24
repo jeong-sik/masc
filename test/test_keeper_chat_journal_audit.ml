@@ -709,7 +709,7 @@ let test_sweep_reports_unanswered_registry_and_retries () =
            true
            (match verdict with
             | Audit.Liveness_unknown _ -> false
-            | Audit.Match | Audit.Mismatch _ | Audit.Journal_missing
+            | Audit.Match | Audit.Results_cut_by_stop _ | Audit.Mismatch _ | Audit.Journal_missing
             | Audit.Journal_unreadable _ | Audit.Journal_truncated
             | Audit.Journal_corrupt _ | Audit.Journal_unsupported_version _ | Audit.Store_unreadable _ -> true)
        | other, _ ->

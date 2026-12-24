@@ -97,8 +97,8 @@ Theorem the_token_stays_with_its_origin first nexts one :
 Proof.
   intros I C. refine (chain_keeps (fun one => carries one = true ->
     origin_of (at_place one) = origin_of (at_place first)) _ nexts first _ one I C); cbn beta.
-  - intros now next later H F C. destruct (follow_spec now next later F) as [_ [A [_ [_ T]]]].
-    destruct (T C) as [C' O]. rewrite A, <- O. exact (H C').
+  - intros now next later H F Taken. destruct (follow_spec now next later F) as [_ [A [_ [_ T]]]].
+    destruct (T Taken) as [Had O]. rewrite A, <- O. exact (H Had).
   - intros _. reflexivity.
 Qed.
 

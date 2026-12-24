@@ -116,7 +116,9 @@ val write_backlog_result :
     SSOT did not commit. It applies the same single-commit-point stamping
     contract: [version] becomes the input snapshot's version plus one and
     [last_updated] becomes the commit time. A [max_int] input revision is
-    rejected before either primary or recovery is written. Failures after a
+    rejected before either primary or recovery is written, and so is a snapshot
+    {!Masc_domain.backlog_of_yojson} refuses, such as a claimed Task whose
+    assignee is blank: once written, no Task could be read. Failures after a
     primary commit are returned in the corresponding [Ok] fields and logged
     explicitly. A validated FileSystem snapshot can serve the next primary
     read when its written inode version still matches the path. Memory reads

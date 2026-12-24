@@ -352,8 +352,7 @@ let notify_committed config file_version =
 
 let announce_committed config = notify_committed config None
 
-let encode_backlog backlog =
-  let json = backlog_to_yojson backlog in
+let encode_backlog json =
   match encode_json_compact_with_value json with
   | Ok (encoded, repaired) -> encoded, Some repaired
   | Error _nonfinite_float ->
@@ -362,22 +361,25 @@ let encode_backlog backlog =
        backlog reader support these spellings; the compact writer does not. *)
     encode_json_pretty json, None
 
-let decoded_for_commit config backlog repaired =
-  match config.backend, repaired with
-  | FileSystem _, Some json ->
-    (* A retained handoff can hold arbitrary Yojson, including an Intlit
-       whose wire spelling the reader interprets differently. For the typed
-       schema the repaired projection is the value the JSON reader sees.
-       Apply the strict domain decoder as well: an unadmitted snapshot must
-       still go through the ordinary primary/recovery read. *)
-    let has_opaque_handoff (task : task) =
-      match task.handoff_context with
-      | Some (Handoff_unreadable _) -> true
-      | Some (Handoff_decoded _) | None -> false
-    in
-    if List.exists has_opaque_handoff backlog.tasks then None
-    else Result.to_option (Result.map decoded_backlog (backlog_of_yojson json))
-  | Memory _, _ | FileSystem _, None -> None
+(* The next read runs this same decoder over the document. One row it
+   refuses makes the whole backlog unreadable, so its refusal here is the
+   refusal of the write. [Ok (Some _)] is the snapshot that read would build. *)
+let read_back config backlog ~json ~repaired =
+  let has_opaque_handoff (task : task) =
+    match task.handoff_context with
+    | Some (Handoff_unreadable _) -> true
+    | Some (Handoff_decoded _) | None -> false
+  in
+  backlog_of_yojson (Option.value repaired ~default:json)
+  |> Result.map (fun decoded ->
+    match config.backend, repaired with
+    | FileSystem _, Some _ ->
+      (* A retained handoff can hold arbitrary Yojson, including an Intlit
+         whose wire spelling the reader interprets differently. For the typed
+         schema the repaired projection is the value the JSON reader sees. *)
+      if List.exists has_opaque_handoff backlog.tasks then None
+      else Some (decoded_backlog decoded)
+    | Memory _, _ | FileSystem _, None -> None)
 
 (* Preparation may yield to the encoder. Only the returned write is run
    under the publication fences. Its successful result is the settlement
@@ -395,12 +397,21 @@ let prepare_backlog_write ?after_primary_commit ?after_commit config backlog =
   (* [last_updated] is stamped inside the job, after any wait for a pool
      worker, so the stamp is taken next to the primary write rather than
      when the job was queued. *)
-  let encoded, decoded =
+  let prepared =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       let committed = { backlog with version = committed_revision; last_updated = now_iso () } in
-      let encoded, repaired = encode_backlog committed in
-      encoded, decoded_for_commit config committed repaired)
+      let json = backlog_to_yojson committed in
+      let encoded, repaired = encode_backlog json in
+      Result.map (fun decoded -> encoded, decoded)
+        (read_back config committed ~json ~repaired))
   in
+  match prepared with
+  | Error detail ->
+    fun () -> Error
+      (Printf.sprintf
+         "[write_backlog] revision %d not written, the backlog reader would refuse it: %s"
+         committed_revision detail)
+  | Ok (encoded, decoded) ->
   (* The recovery copy is written inside the same fence as the primary. A
      recovery write made after the fence is released could land after a
      writer that took the lease over has committed a newer primary and
@@ -509,7 +520,7 @@ let repair_backlog_copies_result config backlog =
   let recovery_path = backlog_recovery_path config in
   let encoded =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      fst (encode_backlog backlog))
+      fst (encode_backlog (backlog_to_yojson backlog)))
   in
   let write path = match write_encoded_json_commit_result config path encoded with
     | Error message -> Error message

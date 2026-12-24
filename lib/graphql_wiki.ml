@@ -179,15 +179,15 @@ let make_bundle (type ctx)
   let wiki_source_arg_typ = Arg.enum "WikiSource" ~values:wiki_source_enum_values
 
   let wiki_search_tier_name = function
-    | Wiki_search.Whole_query -> "WHOLE_QUERY"
-    | Wiki_search.Every_term -> "EVERY_TERM"
+    | Wiki_rank.Whole_query -> "WHOLE_QUERY"
+    | Wiki_rank.Every_term -> "EVERY_TERM"
 
   let wiki_search_tier_typ =
     Schema.enum "WikiSearchTier"
       ~values:
         (List.map
            (fun v -> Schema.enum_value (wiki_search_tier_name v) ~value:v)
-           Wiki_search.all_of_tier)
+           Wiki_rank.all_of_tier)
 
   let wiki_search_snippet_typ =
     Schema.obj "WikiSearchSnippet"

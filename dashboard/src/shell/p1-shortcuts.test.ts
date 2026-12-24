@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuickPeekDrawer } from '../components/primitives/quick-peek-drawer'
 import { activeWorkspaceId, authSession, resetAuthStateForTests } from '../core/auth'
-import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
+import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import { App, cycleWorkspaceSubtab, focusCurrentSearchInput } from '../app'
 import { resetRouterForTests, currentRoute } from '../routes/router'
 import { useKeyboardListNav } from '../lib/use-keyboard-list-nav'
@@ -77,7 +77,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
         because: 'verify',
         askedAt: 1_700_000_000,
         timeoutSec: 600,
-        workspaceId: ws, pushedToOperator: null,
+        workspaceId: ws, pushedToOperator: null, viewerCanAnswer: true,
         revision: 'r1',
       },
     ]
@@ -224,64 +224,44 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(fireEvent.keyDown(origin, { key: 'Enter', repeat: true })).toBe(true)
   })
 
-  it('blocks FastApprovalStrip [Y]/[N] hotkeys and buttons for Worker and Player sessions, while allowing Admin', async () => {
-    pendingApprovals.value = [
-      {
-        approvalId: 'apr-rbac-1',
-        keeper: 'sangsu',
-        toolCallId: 'tc-1',
-        tool: 'bash',
-        args: '{}',
-        question: 'Run command?',
-        because: 'policy',
-        askedAt: 1_700_000_000,
-        timeoutSec: 600,
-        workspaceId: activeWorkspaceId.peek(), pushedToOperator: null,
-        revision: '1',
-      },
-    ]
-
-    // 1. Worker cannot approve via strip or [Y] hotkey
-    authSession.value = makeSignedInSession({
-      role: 'worker',
-      workspaceId: activeWorkspaceId.peek(),
-    })
-    const { container, unmount } = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
-    expect(container.querySelector('[data-testid="fast-approval-admin-locked"]')).not.toBeNull()
-    expect(container.querySelectorAll('button')).toHaveLength(1) // Inbox [J] only, no Approve/Deny
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true }))
+  it('answers a held call by button and [Y]/[N] only where the server lets the session, whatever its role', async () => {
+    const wait = {
+      approvalId: 'apr-rbac-1',
+      keeper: 'sangsu',
+      toolCallId: 'tc-1',
+      tool: 'bash',
+      args: '{}',
+      question: 'Run command?',
+      because: 'policy',
+      askedAt: 1_700_000_000,
+      timeoutSec: 600,
+      workspaceId: activeWorkspaceId.peek(), pushedToOperator: null, viewerCanAnswer: false,
+      revision: '1',
+    }
+    const locked = '[data-testid="fast-approval-locked"]'
+    const press = (key: string) => act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
       await Promise.resolve()
     })
+
+    pendingApprovals.value = [wait]
+    authSession.value = makeSignedInSession({ role: 'admin', workspaceId: activeWorkspaceId.peek() })
+    const refused = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
+    expect(refused.container.querySelector(locked)).not.toBeNull()
+    expect(refused.container.querySelectorAll('button')).toHaveLength(1) // Inbox [J] only, no Approve/Deny
+    await press('y')
+    await press('n')
     expect(submitMock).not.toHaveBeenCalled()
-    unmount()
+    refused.unmount()
 
-    // 2. Player cannot approve via strip or [N] hotkey
-    authSession.value = makePlayerSession()
-    const playerView = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
-    expect(playerView.container.querySelector('[data-testid="fast-approval-admin-locked"]')).not.toBeNull()
-    expect(playerView.container.querySelectorAll('button')).toHaveLength(1)
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }))
-      await Promise.resolve()
-    })
-    expect(submitMock).not.toHaveBeenCalled()
-    playerView.unmount()
-
-    // 3. Admin approves via unified cookie + CSRF session
-    authSession.value = makeSignedInSession({
-      role: 'admin',
-      workspaceId: activeWorkspaceId.peek(),
-    })
-    const adminView = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
-    expect(adminView.container.querySelector('[data-testid="fast-approval-admin-locked"]')).toBeNull()
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true }))
-      await Promise.resolve()
-    })
+    pendingApprovals.value = [{ ...wait, viewerCanAnswer: true }]
+    authSession.value = makeSignedInSession({ role: 'worker', workspaceId: activeWorkspaceId.peek() })
+    const owner = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
+    expect(owner.container.querySelector(locked)).toBeNull()
+    await press('y')
     expect(submitMock).toHaveBeenCalledTimes(1)
     expect(submitMock.mock.calls[0]![1]).toBe('approve')
-    adminView.unmount()
+    owner.unmount()
   })
 
   it('hides authenticated Command Palette diagnostic actions when signed out', () => {

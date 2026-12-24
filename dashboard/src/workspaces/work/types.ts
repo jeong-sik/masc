@@ -959,6 +959,8 @@ export interface ToolApprovalWait {
   readonly askedAt: number | null
   readonly timeoutSec: number | null
   readonly revision: string
+  /** Whether the server lets this session answer it: an Admin for an Operator Keeper, only the owner for a Person's Keeper. */
+  readonly viewerCanAnswer: boolean
 }
 
 export type ToolApprovalTimeout =
@@ -1007,6 +1009,8 @@ export interface KeeperAskItem {
   readonly returnsTo: KeeperAskReturnsTo
   readonly questions: readonly AskQuestionItem[]
   readonly revision: string
+  /** Whether the server lets this session answer it: an Admin for an Operator Keeper, only the owner for a Person's Keeper. */
+  readonly viewerCanAnswer: boolean
 }
 
 export interface GatePendingItem {

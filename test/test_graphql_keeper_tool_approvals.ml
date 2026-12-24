@@ -104,7 +104,7 @@ let names_missing_judge json =
 
 let list_query =
   "{ keeperToolApprovals { id approvalId keeperName tool question because askedAt \
-   timeoutSec } }"
+   timeoutSec viewerCanAnswer } }"
 
 let mine = { keeper = "keeper.mine"; approval_id = "ap-mine"; workspace = None }
 let other = { keeper = "keeper.other"; approval_id = "ap-other"; workspace = None }
@@ -316,9 +316,10 @@ let body_of response =
 let operator_keeper = "keeper.operator"
 let person_keeper = "keeper.person"
 
-(* An Admin session reads the Operator Keeper's waits and not a person's; the
-   person who owns the other Keeper reads that one's. A Player session reads
-   neither. Each caller reaches the field through the route's own judge. *)
+(* An Admin session reads and answers the Operator Keeper's waits and not a
+   person's; the person who owns the other Keeper reads and answers that one's.
+   A Player session reads neither. Each caller reaches the fields through the
+   route's own judge. *)
 let test_the_route_builds_the_judge_from_the_caller () =
   let dir = temp_dir () in
   Fun.protect
@@ -382,16 +383,18 @@ let test_the_route_builds_the_judge_from_the_caller () =
                         in
                         List.map
                           (fun row ->
-                            Yojson.Safe.Util.(row |> member "keeperName" |> to_string))
+                            Yojson.Safe.Util.
+                              ( row |> member "keeperName" |> to_string
+                              , row |> member "viewerCanAnswer" |> to_bool ))
                           rows
                       in
-                      Alcotest.(check (list string))
-                        "an Admin session reads the Operator Keeper and not the person's"
-                        [ operator_keeper ]
+                      Alcotest.(check (list (pair string bool)))
+                        "an Admin session reads and answers the Operator Keeper and not the person's"
+                        [ operator_keeper, true ]
                         (keepers_seen (Masc_test_rbac_fixture.admin_headers fx));
-                      Alcotest.(check (list string))
-                        "the owner reads their own Keeper's wait only"
-                        [ person_keeper ]
+                      Alcotest.(check (list (pair string bool)))
+                        "the owner reads and answers their own Keeper's wait only"
+                        [ person_keeper, true ]
                         (keepers_seen (Masc_test_rbac_fixture.worker_headers fx));
                       let player =
                         graphql_response

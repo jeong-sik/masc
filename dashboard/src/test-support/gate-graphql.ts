@@ -50,6 +50,7 @@ export function gqlKeeperAsk(overrides: Record<string, unknown> = {}): Record<st
       },
     ],
     resolution: { __typename: 'KeeperAskOpen', open: true },
+    viewerCanAnswer: true,
     ...overrides,
   }
 }
@@ -108,6 +109,7 @@ export function gqlKeeperAskFromRest(raw: Record<string, unknown>): Record<strin
     context: typeof raw.context === 'string' ? raw.context : null,
     questions,
     resolution,
+    viewerCanAnswer: true,
   }
 }
 

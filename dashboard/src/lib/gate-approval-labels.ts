@@ -78,3 +78,9 @@ export function judgeModelText(lane: GateJudgeLane): string {
     ? `${lane.slots[0]}${lane.slots.length > 1 ? ` 외 ${lane.slots.length - 1}개` : ''}`
     : `읽지 못했습니다: ${lane.reason}`
 }
+
+/** Why a session has no buttons on a tool approval or a question whose `viewerCanAnswer` is false. */
+export const KEEPER_ANSWER_LOCKED = '이 Keeper에 답할 권한이 없습니다. 개인 Keeper는 주인만, 운영 Keeper는 관리자만 답할 수 있습니다.'
+
+/** The same for a Gate request, a Goal confirmation and a failed schedule. */
+export const ADMIN_DECISION_LOCKED = '이 결정은 관리자만 할 수 있습니다.'

@@ -2770,6 +2770,7 @@ type KeeperAsk implements Node {
   questions: [KeeperAskQuestion!]!
   resolution: KeeperAskResolution!
   pushedToOperator: Boolean
+  viewerCanAnswer: Boolean!
 }
 
 type KeeperAskAnswered {
@@ -4274,6 +4275,7 @@ type KeeperToolApproval implements Node {
   askedAt: Float!
   timeoutSec: Float
   pushedToOperator: Boolean
+  viewerCanAnswer: Boolean!
 }
 
 enum KeeperToolApprovalMode {

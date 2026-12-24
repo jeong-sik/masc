@@ -30,7 +30,7 @@ import { SERVER_BOOTING_CODE } from '../../core/server-boot'
 import { apiMutate, type ApiError } from '../../core/transport'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration } from '../../lib/format-time'
-import { gateDecisionLabel } from '../../lib/gate-approval-labels'
+import { ADMIN_DECISION_LOCKED, gateDecisionLabel, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { isImeComposing } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { err, ok, type Result } from '../../lib/result'
@@ -251,7 +251,10 @@ export function KeeperChatApprovals(props: {
 }) {
   const rows = chatApprovalsOf(props.keeperName, pendingApprovals.value, pendingGateApprovals.value)
   const mobile = isMobileViewport.value
-  const canDecide = canAccessAdmin(authSession.value)
+  const isAdmin = canAccessAdmin(authSession.value)
+  // The routes ask different rights: a held tool call that of the Keeper, which the server says per row, a Gate
+  // request an Admin.
+  const canDecide = (row: ChatApproval) => (row.kind === 'tool' ? row.item.viewerCanAnswer : isAdmin)
   const observed = resourceCache.observeKeepingLastValue<ReadonlyMap<string, GateRequest>>(GATE_REQUESTS_KEY).value
   const requests = observed.kind === 'value' ? observed.data : null
   const readFailure = observed.kind === 'failed' ? observed.error : observed.kind === 'value' ? observed.refreshError : null
@@ -323,7 +326,7 @@ export function KeeperChatApprovals(props: {
 
   const replaced = (row: ChatApproval) => (shownRevisions[row.id] ?? revisionOf(row)) !== revisionOf(row)
   const decide = async (row: ChatApproval, decision: Decision): Promise<boolean> => {
-    if (!canDecide || revisionOf(row) === null || replaced(row)) return false
+    if (!canDecide(row) || revisionOf(row) === null || replaced(row)) return false
     if (sendingRef.current.has(row.id)) return false
     sendingRef.current.add(row.id)
     setSending(new Set(sendingRef.current))
@@ -354,10 +357,6 @@ export function KeeperChatApprovals(props: {
       pushShellToast(typed.message, 'warning')
       return false
     }
-    if (!canDecide) {
-      pushShellToast('승인 결정은 관리자 세션에서만 할 수 있습니다.', 'warning')
-      return false
-    }
     if (rows.length === 0) {
       pushShellToast('이 Keeper가 기다리는 승인이 없습니다.', 'warning')
       return false
@@ -369,6 +368,10 @@ export function KeeperChatApprovals(props: {
     const row = rows.find((each) => each.id === target)
     if (row === undefined) {
       pushShellToast('입력하는 동안 맨 위 요청이 바뀌어 보내지 않았습니다. 명령을 지우고 다시 입력하세요.', 'warning')
+      return false
+    }
+    if (!canDecide(row)) {
+      pushShellToast(row.kind === 'tool' ? KEEPER_ANSWER_LOCKED : ADMIN_DECISION_LOCKED, 'warning')
       return false
     }
     if (revisionOf(row) === null) {
@@ -438,7 +441,7 @@ export function KeeperChatApprovals(props: {
                       ${row.askedAt !== null && html`<${WaitedFor} askedAt=${row.askedAt} />`}
                     </div>
                     <div className="ap-fast-actions">
-                      ${canDecide ? html`
+                      ${canDecide(row) ? html`
                         <button
                           type="button"
                           className="btn-primary ap-fast-btn"
@@ -458,7 +461,7 @@ export function KeeperChatApprovals(props: {
                         >
                           거절${hint && html` <kbd className="ap-kbd">/거절</kbd>`}
                         </button>
-                      ` : html`<span className="ap-fast-question">관리자 전용</span>`}
+                      ` : html`<span className="ap-fast-question">${row.kind === 'tool' ? KEEPER_ANSWER_LOCKED : ADMIN_DECISION_LOCKED}</span>`}
                     </div>
                   </div>
                   ${reasonFor === row.id && html`

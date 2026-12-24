@@ -111,7 +111,7 @@ function heldCall(over: Partial<PendingApprovalItem> = {}): PendingApprovalItem 
     because: '',
     askedAt: 1_700_000_000,
     timeoutSec: 300,
-    workspaceId: 'default', pushedToOperator: null,
+    workspaceId: 'default', pushedToOperator: null, viewerCanAnswer: true,
     revision: 'ap-1:1',
     ...over,
   }

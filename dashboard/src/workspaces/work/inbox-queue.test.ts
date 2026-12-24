@@ -15,7 +15,7 @@ const approval = (askedAt: number | null, timeoutSec: number | null = null): Too
   because: null,
   askedAt,
   timeoutSec,
-  revision: 'r1',
+  revision: 'r1', viewerCanAnswer: true,
 })
 
 const toolEntry = (key: string, sinceMs: number | null, timeoutSec: number | null = null): InboxEntry => ({

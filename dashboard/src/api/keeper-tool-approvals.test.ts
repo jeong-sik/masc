@@ -45,6 +45,7 @@ describe('readKeeperToolApprovals', () => {
           askedAt: 1700000100.5,
           timeoutSec: 120,
           pushedToOperator: true,
+          viewerCanAnswer: false,
         },
       ]),
     })
@@ -63,6 +64,7 @@ describe('readKeeperToolApprovals', () => {
         timeoutSec: 120,
         revision: 'ap-7:1700000100.5',
         pushedToOperator: true,
+        viewerCanAnswer: false,
       },
     ])
   })

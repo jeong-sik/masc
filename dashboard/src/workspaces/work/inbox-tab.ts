@@ -4,7 +4,8 @@
  * - What waits for the operator on the dashboard, longest wait first: Tool Approvals, Keeper Asks,
  *   Channel Gate, Goal Confirmations and failed schedule dispatches, with the 24h decisions log (`DataTable`).
  *   The TUI builds its own queue (`Attention`): approvals come first there and it has no schedule failures.
- * - Role-gated under unified RBAC (`canAccessMemberWorkspace` for inbox reads & asks, `canAccessAdmin` for tool approvals & goal confirmations).
+ * - `canAccessMemberWorkspace` opens the inbox. Who may answer a tool approval or a Keeper's question is each row's
+ *   `viewerCanAnswer`, which the server decides per Keeper; Gate requests and Goal confirmations are Admin only.
  * - Strict `decodeGoalConfirmation()` + per-effect `AbortController` race guard.
  * - Full Keeper Ask draft clearing (text clear + deselecting last multi-choice cleanly clears the question draft).
  * - EVERY Approve / Deny / Answer / Confirm mutation strictly wrapped in `TargetLockedAction`.
@@ -78,7 +79,14 @@ import {
   setExternalGateMode,
   setGateMode,
 } from '../../api/dashboard-gate'
-import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel, judgeModelText } from '../../lib/gate-approval-labels'
+import {
+  ADMIN_DECISION_LOCKED,
+  approvalPhaseView,
+  decisionSourceBadge,
+  gateDecisionLabel,
+  judgeModelText,
+  KEEPER_ANSWER_LOCKED,
+} from '../../lib/gate-approval-labels'
 import { orderByWait, QueueWait, waitingSinceAskedAt, waitingSinceGateRead } from './inbox-queue'
 import { formatDuration, formatRelativeTime } from '../../lib/format-time'
 import type {
@@ -155,6 +163,7 @@ async function readToolApprovalWaits(signal: AbortSignal): Promise<Result<ToolAp
       askedAt: row.askedAt,
       timeoutSec: row.timeoutSec,
       revision: row.revision,
+      viewerCanAnswer: row.viewerCanAnswer,
     })
   }
   return ok(waits)
@@ -185,6 +194,7 @@ async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<Keep
         })),
       })),
       revision: ask.revision,
+      viewerCanAnswer: ask.viewerCanAnswer,
     })
   }
   return ok(out)
@@ -777,8 +787,17 @@ function renderSourceSyncPill(sources: readonly { label: string; observation: Ob
   `
 }
 
-function canDecideInboxSource(_source: InboxSource, session: AuthSession): boolean {
-  return canAccessAdmin(session)
+/** Whether [session] may decide [entry], as the route its decision posts to does. */
+function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
+  switch (entry.kind) {
+    case 'tool_approval':
+    case 'keeper_ask':
+      return entry.item.viewerCanAnswer
+    case 'channel_gate':
+    case 'goal_confirmation':
+    case 'schedule_failure':
+      return canAccessAdmin(session)
+  }
 }
 
 function matchesSearchText(fields: readonly (string | null | undefined)[], normalizedSearch: string): boolean {
@@ -1224,9 +1243,8 @@ export function InboxTab(props: WorkspaceViewProps) {
     return () => goalConfAbortRef.current?.abort()
   }, [selectedGoal?.id, goalsObs, filter === 'audit', loadGoalConf, canDecideAdmin])
 
-  const canDecide = (source: InboxSource) => {
-    const cur = authSession.peek()
-    if (!canDecideInboxSource(source, cur)) return false
+  const isAdminNow = () => canAccessAdmin(authSession.peek())
+  const canSend = (source: InboxSource) => {
     if (busy || !isEpochCurrent(epoch)) return false
     const observation = resourceCache.peek(inboxReads[source].key)
     if (!observation || !isCurrent(observation)) return false
@@ -1235,7 +1253,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
 
   const handleToolApproval = async (item: ToolApprovalWait, decision: 'approve' | 'deny') => {
-    if (!canDecide('tool_approval')) return
+    if (!item.viewerCanAnswer || !canSend('tool_approval')) return
     setBusy(true)
     setFeedback(null)
     const res = await apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', {
@@ -1266,7 +1284,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
 
   const handleGateResolve = async (item: GatePendingItem, decision: 'approve' | 'reject') => {
-    if (!canDecide('channel_gate')) return
+    if (!isAdminNow() || !canSend('channel_gate')) return
     if (decision === 'reject' && !gateRejectReason.trim()) {
       setFeedback({ kind: 'err', message: 'Gate 거절(reject) 시 사유를 입력하세요.' })
       return
@@ -1306,7 +1324,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
 
   const handleGateRetryAutoJudge = async (item: GatePendingItem) => {
-    if (!canDecide('channel_gate')) return
+    if (!isAdminNow() || !canSend('channel_gate')) return
     if (!isBlockedDisposition(item.disposition) || !item.inputHash || !item.exactAttempt) return
     setBusy(true)
     setFeedback(null)
@@ -1411,7 +1429,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
 
   const handleAnswerAsk = async (ask: KeeperAskItem) => {
-    if (!canDecide('keeper_ask')) return
+    if (!ask.viewerCanAnswer || !canSend('keeper_ask')) return
     const answered = answersOf(ask.questions, askDrafts[ask.askId] ?? EMPTY_ASK_DRAFT)
     if (answered.kind === 'missing') {
       setFeedback({ kind: 'err', message: `미응답 질문이 ${answered.count}개 있습니다.` })
@@ -1478,7 +1496,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
 
   const handleConfirmGoal = async (ev: GoalConfirmationEvidence) => {
-    if (!canDecide('goal_confirmation') || selectedGoalRead?.kind !== 'value'
+    if (!isAdminNow() || !canSend('goal_confirmation') || selectedGoalRead?.kind !== 'value'
       || resourceCache.peek(inboxReads.goal_confirmation.key) !== selectedGoalRead.planning) return
     setBusy(true)
     setFeedback(null)
@@ -1538,10 +1556,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   ], [])
 
   const wsId = activeWorkspaceId.value
-  const selectedCanDecide = selectedEntry === null
-    ? canDecideAdmin
-    : canDecideInboxSource(selectedEntry.kind, session)
-  const actionDisabled = !selectedCanDecide || busy || (selectedEntry !== null && !current[selectedEntry.kind])
+  const actionDisabled = (selectedEntry !== null && !canDecideInboxEntry(selectedEntry, session)) || busy || (selectedEntry !== null && !current[selectedEntry.kind])
   const refreshVisibleSources = () => {
     if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve()
     if (filter === 'all') return loadInbox('manual')
@@ -1606,8 +1621,8 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const accessNotice = !canReadMember
     ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-member-locked" role="status">워크스페이스 구성원(Admin/Worker)만 HITL Inbox를 조회할 수 있습니다.</div>`
-    : !canDecideAdmin
-      ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-admin-locked" role="status">HITL 승인·거절·답변·확정 결정은 관리자 전용입니다.</div>`
+    : selectedEntry !== null && !canDecideInboxEntry(selectedEntry, session)
+      ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-answer-locked" role="status">${selectedEntry.kind === 'tool_approval' || selectedEntry.kind === 'keeper_ask' ? KEEPER_ANSWER_LOCKED : ADMIN_DECISION_LOCKED}</div>`
       : null
 
   useEffect(() => {

@@ -4,7 +4,9 @@
 // several messages costs one request, and shares one in-flight request between
 // callers that ask for the same URL at once.
 
-import { post } from './core'
+import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
+import { currentSessionEpoch } from '../core/auth'
+import { apiReadOnce } from '../core/transport'
 
 export interface LinkPreview {
   /** The URL the message showed. */
@@ -72,22 +74,22 @@ function cached(entry: CacheEntry | undefined, now: number): LinkPreview | null 
 export function loadLinkPreview(url: string): Promise<LinkPreview | null> {
   const hit = cached(cache.get(url), Date.now())
   if (hit !== undefined) return Promise.resolve(hit)
-  const pending = inFlight.get(url)
+  // A session change ends its requests, so a later caller does not join them.
+  const flight = `${currentSessionEpoch()} ${url}`
+  const pending = inFlight.get(flight)
   if (pending) return pending
 
-  const request: Promise<LinkPreview | null> = post<unknown>(LINK_PREVIEW_PATH, { urls: [url] })
-    .then(raw => {
-      const preview = parseLinkPreview(raw, url)
-      cache.set(url, { at: Date.now(), preview })
-      return preview
-    })
-    .catch(() => {
-      cache.set(url, { at: Date.now(), preview: null })
-      return null
-    })
-    .finally(() => {
-      inFlight.delete(url)
-    })
-  inFlight.set(url, request)
+  const request = apiReadOnce<unknown>(
+    { method: 'POST', path: LINK_PREVIEW_PATH, body: { urls: [url] } },
+    { timeoutMs: DEFAULT_POST_TIMEOUT_MS },
+  ).then(answer => {
+    const preview = answer.ok ? parseLinkPreview(answer.value, url) : null
+    // An ended request says nothing about the page.
+    if (answer.ok || answer.error.kind !== 'epoch_stale') cache.set(url, { at: Date.now(), preview })
+    return preview
+  }).finally(() => {
+    inFlight.delete(flight)
+  })
+  inFlight.set(flight, request)
   return request
 }

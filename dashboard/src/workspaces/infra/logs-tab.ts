@@ -448,7 +448,6 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
       void (async () => {
         try {
           const res = await fetchWithTimeout(streamUrl, {
-            method: 'GET',
             credentials: 'same-origin',
             headers,
             signal,

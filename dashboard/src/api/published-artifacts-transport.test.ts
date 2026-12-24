@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { authSession } from '../core/auth'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { makePublishedArtifactDocumentGqlEnvelope, makePublishedArtifactsListingGqlEnvelope } from '../test-support/published-artifacts-graphql'
-import { fetchPublicArtifact, fetchPublishedArtifact, fetchPublishedArtifacts, fetchWorkspacePublishedArtifact, publishArtifact, setPublishedArtifactShared } from './published-artifacts'
+import { fetchPublishedArtifact, fetchPublishedArtifactsGql, fetchWorkspacePublishedArtifact, publishArtifact, setPublishedArtifactShared } from './published-artifacts'
 import { ApiRequestError } from './core'
 
 const workspace = { basePath: '/workspace', mascRoot: '/runtime' }
@@ -19,8 +19,8 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 it('recovers a 409 receipt and its replay through the real transport parser', async () => {
   const fetchMock = vi.fn()
-    .mockImplementationOnce(async () => new Response(JSON.stringify(conflict), { status: 409 }))
-    .mockImplementationOnce(async () => new Response(JSON.stringify(conflict), { status: 409 }))
+    .mockImplementationOnce(async () => Response.json(conflict, { status: 409 }))
+    .mockImplementationOnce(async () => Response.json(conflict, { status: 409 }))
   vi.stubGlobal('fetch', fetchMock)
   expect(await setPublishedArtifactShared(operation, workspace)).toEqual(conflict)
   expect(await setPublishedArtifactShared(operation, workspace)).toEqual(conflict)
@@ -29,7 +29,7 @@ it('recovers a 409 receipt and its replay through the real transport parser', as
 })
 
 it('accepts an applied receipt from a separate publication', async () => {
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify(applied), { status: 200 }))
+  const fetchMock = vi.fn(async () => Response.json(applied))
   vi.stubGlobal('fetch', fetchMock)
   expect(await setPublishedArtifactShared(successfulOperation, workspace)).toEqual(applied)
   expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -41,14 +41,14 @@ it.each([
   [409, { ...applied, id: operation.id, receipt: { ...applied.receipt, operation_id: operation.operationId } }], [200, conflict],
   [503, { code: 'artifact_share_commit_uncertain', attempted_receipt: applied.receipt }],
 ] as const)('never treats status %i or a mismatched receipt as confirmation', async (status, response) => {
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify(response), { status }))
+  const fetchMock = vi.fn(async () => Response.json(response, { status }))
   vi.stubGlobal('fetch', fetchMock)
   await expect(setPublishedArtifactShared(operation, workspace)).rejects.toThrow()
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
 
-it.each([['share', 200, 30_000], ['share', 409, 30_000], ['publication', 200, 30_000], ['workspace read', 200, 35_000], ['public read', 200, 35_000]] as const)(
+it.each([['share', 200, 30_000], ['share', 409, 30_000], ['publication', 200, 30_000], ['workspace read', 200, 35_000]] as const)(
   'does not wait forever for a stalled %s response body after status %i', async (kind, status, timeoutMs) => {
     vi.useFakeTimers()
     let bodyStarted!: () => void
@@ -75,18 +75,16 @@ it.each([['share', 200, 30_000], ['share', 409, 30_000], ['publication', 200, 30
     vi.stubGlobal('fetch', fetchMock)
     const request = kind === 'share' ? setPublishedArtifactShared(operation, workspace)
       : kind === 'publication' ? publishArtifact({ title: 'title', summary: '', format: 'markdown', content: 'body' }, workspace)
-      : kind === 'workspace read' ? fetchWorkspacePublishedArtifact(operation.id, undefined, workspace)
-        : fetchPublicArtifact(operation.id, undefined)
-    const result = request.catch(error => error)
+      : fetchWorkspacePublishedArtifact(operation.id, undefined, workspace)
+    const result = request.catch((error: unknown) => error)
     await started
     await vi.advanceTimersByTimeAsync(timeoutMs)
-    expect(await result).toBeInstanceOf(ApiRequestError)
-    expect(await result).toMatchObject({ timeout: true, status: undefined })
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    if (kind === 'public read') {
-      expect(fetchMock.mock.calls[0]![1].credentials).toBe('omit')
-      expect(fetchMock.mock.calls[0]![1].headers).toEqual({})
+    if (kind === 'publication') expect(await result).toMatchObject({ kind: 'timeout', status: null })
+    else {
+      expect(await result).toBeInstanceOf(ApiRequestError)
+      expect(await result).toMatchObject({ timeout: true, status: undefined })
     }
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   },
 )
 
@@ -128,9 +126,11 @@ it.each(['document', 'catalog'] as const)('reads the new %s after publication de
     created_at: '2026-12-15T00:00:00Z', task_id: null, goal_id: null,
     body: { _blob: { sha256: String(revision).repeat(64) } },
   })
-  const readRevision = async () => view === 'document'
-    ? (await fetchPublishedArtifact(id, undefined)).artifact.revision
-    : (await fetchPublishedArtifacts()).artifacts[0]!.revision
+  const readRevision = async () => {
+    if (view === 'document') return (await fetchPublishedArtifact(id, undefined)).artifact.revision
+    const listing = await fetchPublishedArtifactsGql()
+    return listing.ok ? listing.value.publishedArtifacts[0]!.latestRevision.revision : listing.error
+  }
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
   let reads = 0

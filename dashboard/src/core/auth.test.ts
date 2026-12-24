@@ -1,11 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  getStoredToken,
-  setStoredToken,
-  subscribeStoredTokenChanges,
-} from '../api/core'
-import {
   activeWorkspaceId,
   authSession,
   bootstrapAuthSession,
@@ -385,7 +380,6 @@ describe('core/auth', () => {
     expect(canAccessAdmin(session)).toBe(false)
     expect(canAccessMemberWorkspace(session)).toBe(false)
     expect(getActiveCsrfToken()).toBeNull()
-    expect(getStoredToken()).toBeNull()
     expect(calls).toEqual([
       { url: '/health', method: 'GET', credentials: 'same-origin' },
       { url: '/auth/session', method: 'GET', credentials: 'same-origin' },
@@ -461,7 +455,6 @@ describe('core/auth', () => {
     }
     expect(activeWorkspaceId.value).toBe('ws-initial')
     expect(getActiveCsrfToken()).toBe('csrf-1')
-    expect(getStoredToken()).toBeNull()
     expect(sessionStorage.getItem('masc_bearer_token')).toBeNull()
     expect(localStorage.getItem('masc_bearer_token')).toBeNull()
     expect(calls).toEqual([
@@ -750,39 +743,6 @@ describe('core/auth', () => {
     })
     expect(getActiveCsrfToken()).toBeNull()
     expect(currentSessionEpoch()).toBe(epochBeforeBadRecheck + 1)
-  })
-
-  it('purges corrupted sessionStorage tokens in O(1) without mutual getStoredToken/clearStoredToken recursion', () => {
-    sessionStorage.setItem('masc_bearer_token', '잘못된한글토큰')
-    sessionStorage.setItem('masc_bearer_token_meta', JSON.stringify({ source: 'manual' }))
-    const onChange = vi.fn()
-    const unsub = subscribeStoredTokenChanges(onChange)
-    const getItemSpy = vi.spyOn(sessionStorage, 'getItem')
-    const removeItemSpy = vi.spyOn(sessionStorage, 'removeItem')
-
-    try {
-      expect(getStoredToken()).toBeNull()
-      expect(getItemSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
-      expect(getItemSpy.mock.calls.length).toBeLessThanOrEqual(4)
-      expect(removeItemSpy).toHaveBeenCalledWith('masc_bearer_token')
-      expect(removeItemSpy).toHaveBeenCalledWith('masc_bearer_token_meta')
-      expect(onChange).toHaveBeenCalledTimes(1)
-      expect(onChange).toHaveBeenCalledWith({ token: null, meta: null })
-      expect(sessionStorage.getItem('masc_bearer_token')).toBeNull()
-      expect(sessionStorage.getItem('masc_bearer_token_meta')).toBeNull()
-
-      sessionStorage.setItem('masc_bearer_token', '또다른비ASCII')
-      getItemSpy.mockClear()
-      setStoredToken('clean-ascii-token', { source: 'manual' })
-      expect(getItemSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
-      expect(getItemSpy.mock.calls.length).toBeLessThanOrEqual(4)
-      expect(getStoredToken()).toBe('clean-ascii-token')
-      expect(onChange).toHaveBeenLastCalledWith({ token: 'clean-ascii-token', meta: { source: 'manual' } })
-    } finally {
-      unsub()
-      getItemSpy.mockRestore()
-      removeItemSpy.mockRestore()
-    }
   })
 
   it('launches /health, /auth/session, and /api/v1/auth/whoami concurrently for returning signed-in browsers', async () => {

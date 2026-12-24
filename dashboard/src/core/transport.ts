@@ -302,11 +302,10 @@ export function classifyHttpError(status: number, body: unknown): ApiError {
       if (typeof body.error.code === 'string') code = body.error.code
       if (typeof body.error.message === 'string') message = body.error.message
       if (typeof body.error.field === 'string') field = body.error.field
-    } else if (typeof body.error === 'string') {
-      message = body.error
-      if (typeof body.code === 'string') code = body.code
-    } else if (typeof body.message === 'string') {
-      message = body.message
+    } else {
+      // Beside a `message`, `error` is a short title ("Too Many Requests").
+      if (typeof body.message === 'string') message = body.message
+      else if (typeof body.error === 'string') message = body.error
       if (typeof body.code === 'string') code = body.code
     }
   }

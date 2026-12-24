@@ -1,13 +1,12 @@
 import { graphql } from 'relay-runtime'
-import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { fetchRelaySnapshot } from '../core/relay-environment'
 import { apiMutate, type ApiError } from '../core/transport'
 import { PUBLISHED_ARTIFACT_ID_RE } from '../lib/keeper-media'
 import type { PublishedArtifactDetailQuery } from '../__generated__/PublishedArtifactDetailQuery.graphql'
 import type { PublishedArtifactsListQuery } from '../__generated__/PublishedArtifactsListQuery.graphql'
-import { err, isOk, ok, type Result } from '../lib/result'
+import { err, ok, type Result } from '../lib/result'
 import { Schema } from '../lib/wire-schema'
-import { ApiRequestError, DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, get, getPublic, post } from './core'
+import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, post, valueOrThrow } from './core'
 
 export const publishedArtifactsListQuery = graphql`
   query PublishedArtifactsListQuery {
@@ -132,10 +131,6 @@ export const ArtifactPublicationSchema = Schema.Struct({
   artifact: PublishedArtifactSchema,
   revision_url: Schema.String,
 })
-const ListSchema = Schema.Struct({
-  artifacts: Schema.Array(PublishedArtifactSchema),
-  diagnostics: Schema.Array(Schema.Struct({ id: Schema.String, error: Schema.String })),
-})
 const DocumentSchema = Schema.Struct({
   artifact: PublishedArtifactSchema, content: Schema.String, revisions: Schema.Array(ArtifactRevisionSchema),
   media_refs: Schema.optional(Schema.Array(Schema.String)),
@@ -165,7 +160,6 @@ export type ArtifactShareOperation = { id: string; operationId: string; expected
 export type ArtifactShareResult = typeof ArtifactShareSchema.Type
 export type PublishedArtifact = typeof PublishedArtifactSchema.Type
 export type ArtifactDocument = typeof DocumentSchema.Type
-export type ArtifactList = typeof ListSchema.Type
 export type ArtifactPublication = typeof ArtifactPublicationSchema.Type
 export type ArtifactDraft = {
   title: string; summary: string; format: 'markdown' | 'html'; content: string;
@@ -174,26 +168,11 @@ export type ArtifactDraft = {
 export type ArtifactPublicationRequest = ArtifactDraft & (
   { id?: never; expected_revision?: never } | { id: string; expected_revision: number }
 )
-const ArtifactWorkspaceSchema = Schema.Struct({ paths: Schema.Struct({
-  effective_base_path: Schema.String.pipe(Schema.nonEmptyString()),
-  effective_masc_root: Schema.String.pipe(Schema.nonEmptyString()),
-}) })
 export type ArtifactWorkspace = { readonly basePath: string; readonly mascRoot: string }
 export class ArtifactWorkspaceReadUnattested extends Error {
   constructor(readonly document: ArtifactDocument) {
     super('문서 조회의 작업 공간 확인 응답이 없어 공유 상태를 사용할 수 없습니다.')
   }
-}
-
-export async function captureArtifactWorkspace(expectedBasePath: string, signal?: AbortSignal,
-  opts?: { reportCredentialRefusal?: boolean }): Promise<ArtifactWorkspace> {
-  const health = await get<unknown>('/health', { ...(signal ? { signal } : {}), consumeWithinTimeout: true,
-    reportCredentialRefusal: opts?.reportCredentialRefusal })
-  const { paths } = Schema.decodeUnknownSync(ArtifactWorkspaceSchema)(health)
-  if (paths.effective_base_path !== expectedBasePath) {
-    throw new Error('서버의 작업 공간이 원고를 작성한 작업 공간과 다릅니다. 원고를 보관하고 연결을 확인해 주세요.')
-  }
-  return { basePath: paths.effective_base_path, mascRoot: paths.effective_masc_root }
 }
 
 export function artifactWorkspaceHeaders(workspace: ArtifactWorkspace): Record<string, string> {
@@ -202,16 +181,6 @@ export function artifactWorkspaceHeaders(workspace: ArtifactWorkspace): Record<s
 export function artifactWorkspaceBody(workspace: ArtifactWorkspace) {
   return { base_path: workspace.basePath, masc_root: workspace.mascRoot }
 }
-export function artifactWorkspaceQuery(workspace: ArtifactWorkspace): URLSearchParams {
-  return new URLSearchParams({ expected_base_path: workspace.basePath, expected_masc_root: workspace.mascRoot })
-}
-
-// A member-session request returns a Result. A refused one throws the
-// transport's error unchanged, as the unbound request path does.
-function memberValue<A>(result: Result<A, ApiError>): A {
-  if (isOk(result)) return result.value
-  throw result.error
-}
 
 // A publication is sent once. Callers retain the returned identity before
 // readback; a failed response/readback must never trigger an automatic retry.
@@ -219,10 +188,9 @@ export async function publishArtifact(request: ArtifactPublicationRequest, works
   const path = '/api/v1/published-artifacts'
   const body = { ...request, expected_workspace: artifactWorkspaceBody(workspace) }
   const headers = artifactWorkspaceHeaders(workspace)
-  const raw = canAccessMemberWorkspace(authSession.peek())
-    ? memberValue(await apiMutate<unknown>('POST', path, body, { headers, timeoutMs: DEFAULT_POST_TIMEOUT_MS }))
-    : await post<unknown>(path, body, headers, DEFAULT_POST_TIMEOUT_MS, undefined, true)
-  const result = Schema.decodeUnknownSync(ArtifactPublicationSchema)(raw)
+  const sent = await apiMutate<unknown>('POST', path, body, { headers, timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+  if (!sent.ok) throw sent.error
+  const result = Schema.decodeUnknownSync(ArtifactPublicationSchema)(sent.value)
   if (request.id !== undefined && (result.artifact.id !== request.id
     || result.artifact.revision !== request.expected_revision + 1)) {
     throw new Error('저장 응답의 문서 또는 버전이 요청과 다릅니다. 적용 여부를 확인해 주세요.')
@@ -239,7 +207,7 @@ export async function setPublishedArtifactShared(operation: ArtifactShareOperati
       expected_version: operation.expectedVersion,
       expected_artifact_revision: operation.expectedArtifactRevision, expected_artifact_sha256: operation.expectedArtifactSha256,
       expected_workspace: { base_path: workspace.basePath, masc_root: workspace.mascRoot },
-    }, artifactWorkspaceHeaders(workspace), DEFAULT_POST_TIMEOUT_MS, undefined, true)
+    }, { headers: artifactWorkspaceHeaders(workspace) })
   } catch (error) {
     if (typeof error !== 'object' || error === null || !('status' in error)
       || error.status !== 409 || !('responseData' in error)) throw error
@@ -277,21 +245,6 @@ export type RelayPublishedArtifactDocument = Extract<
   PublishedArtifactDetailQuery['response']['publishedArtifact'],
   { readonly __typename: 'PublishedArtifactDocument' }
 >
-
-function unwrapTransport<T>(method: 'GET' | 'POST', path: string, res: Result<T, ApiError>): T {
-  if (res.ok) return res.value
-  if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') {
-    throw new DOMException(res.error.message, 'AbortError')
-  }
-  throw new ApiRequestError({
-    method,
-    path,
-    status: res.error.status ?? undefined,
-    errorCode: res.error.code ?? undefined,
-    detail: res.error.message,
-    timeout: res.error.kind === 'timeout',
-  })
-}
 
 export function mapPublishedArtifactFormat(format: RelayPublishedArtifactFormat): 'markdown' | 'html' {
   switch (format) {
@@ -485,19 +438,6 @@ export async function fetchPublishedArtifactGql(
   }
 }
 
-export async function fetchPublishedArtifacts(signal?: AbortSignal): Promise<ArtifactList> {
-  const listing = unwrapTransport('GET', '/graphql', await fetchPublishedArtifactsGql(signal))
-  return Schema.decodeUnknownSync(ListSchema)({
-    artifacts: listing.publishedArtifacts.map((row) => mapArtifactToWire(row, row.latestRevision)),
-    diagnostics: listing.diagnostics.map((d) => ({ id: d.file, error: d.error })),
-  })
-}
-
-function artifactRequestPath(id: string, revision: string | undefined): string {
-  const query = revision === undefined ? '' : `?revision=${encodeURIComponent(revision)}`
-  return `/api/v1/published-artifacts/${encodeURIComponent(id)}${query}`
-}
-
 function decodeArtifactDocument(id: string, revision: string | undefined, raw: unknown): ArtifactDocument {
   const doc = Schema.decodeUnknownSync(DocumentSchema)(raw)
   if (doc.artifact.id !== id || (revision !== undefined && String(doc.artifact.revision) !== revision)) {
@@ -506,16 +446,16 @@ function decodeArtifactDocument(id: string, revision: string | undefined, raw: u
   return doc
 }
 
-export async function fetchPublishedArtifact(id: string, revision: string | undefined, signal?: AbortSignal, workspace?: ArtifactWorkspace,
-  consumeWithinTimeout = false): Promise<ArtifactDocument> {
-  const doc = unwrapTransport(
+export async function fetchPublishedArtifact(id: string, revision: string | undefined, signal?: AbortSignal, workspace?: ArtifactWorkspace): Promise<ArtifactDocument> {
+  const doc = valueOrThrow(
     'GET',
     '/graphql',
     await fetchPublishedArtifactGql(id, revision, {
       signal,
       workspace,
-      ...(consumeWithinTimeout || signal ? { timeoutMs: DEFAULT_GET_TIMEOUT_MS } : {}),
+      timeoutMs: DEFAULT_GET_TIMEOUT_MS,
     }),
+    DEFAULT_GET_TIMEOUT_MS,
   )
   return decodeArtifactDocument(id, revision, mapDocumentToWire(doc))
 }
@@ -524,7 +464,7 @@ export async function fetchPublishedArtifact(id: string, revision: string | unde
 // GraphQL `workspaceMatched` proves the origin checked the pair even if a proxy
 // drops ingress headers; ordinary document viewing can still use the unbound API.
 export async function fetchWorkspacePublishedArtifact(id: string, revision: string | undefined, workspace: ArtifactWorkspace, signal?: AbortSignal): Promise<ArtifactDocument> {
-  const doc = unwrapTransport(
+  const doc = valueOrThrow(
     'GET',
     '/graphql',
     await fetchPublishedArtifactGql(id, revision, {
@@ -532,15 +472,11 @@ export async function fetchWorkspacePublishedArtifact(id: string, revision: stri
       workspace,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
     }),
+    DEFAULT_GET_TIMEOUT_MS,
   )
   const document = decodeArtifactDocument(id, revision, mapDocumentToWire(doc))
   if (doc.workspaceMatched !== true) {
     throw new ArtifactWorkspaceReadUnattested(document)
   }
   return document
-}
-
-export async function fetchPublicArtifact(id: string, revision: string | undefined, signal?: AbortSignal): Promise<ArtifactDocument> {
-  const raw = await getPublic<unknown>(artifactRequestPath(id, revision), { signal })
-  return decodeArtifactDocument(id, revision, raw)
 }

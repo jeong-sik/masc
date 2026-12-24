@@ -83,7 +83,9 @@ type snapshot = {
     installation. An explicit list selects only unique declared names, in the
     package's canonical order, without supplying schemas or provider settings.
     [declaration.package.exact_outputs] is the effective selection. These two
-    choices are independent. [enabled] is
+    choices are independent. [arguments] follow the package's own command, so
+    an installation with its own port or path needs no copy of the package; a
+    changed value is a changed revision. [enabled] is
     desired worker activity, separate from this payload revision. During the
     accepting deployment stage an absent key retains the current enabled behavior.
 

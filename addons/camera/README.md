@@ -34,21 +34,12 @@
 
 ### 포트를 바꾸거나 서명 연결을 쓸 때
 
-서버가 싣는 패키지 폴더는 고칠 수 없습니다. 바이트가 다르면 서버가 선언을 거절합니다.
-기본 포트 19473을 이미 쓰고 있거나 아래 서명 연결을 쓰려면 패키지 사본을 만듭니다.
+기본 포트 19473을 이미 쓰고 있으면 설치 선언의 `package` 아래에 다른 포트를 적습니다.
+패키지는 그대로 두므로 masc를 새로 깔면 카메라도 새 판으로 돕니다.
 
-```sh
-BASE=/absolute/path/to/workspace
-COPY="$BASE/.masc/packages/camera-studio"
-install -d -m 700 "$COPY"
-install -m 600 addons/camera/lane.toml "$COPY/"
-command -v masc-addon-worker
+```toml
+arguments = ["--port", "19500"]
 ```
-
-사본의 `command` 첫 항목을 마지막 명령이 보여 준 절대 경로로 바꿉니다.
-사본은 masc 옆이 아니라 서버의 `PATH`에서 실행 파일을 찾기 때문입니다.
-포트는 `--port` 값만 바꿉니다. 선언에서는 `package` 줄을 지우고
-`manifest_path = "<사본>/lane.toml"`을 적습니다.
 
 ## Patchbay로 연결
 
@@ -90,16 +81,21 @@ Patchbay 케이블은 호스트의 여섯 필드 액션을 그대로 받습니�
 1. 호스트의 해당 설치와 입력 바인딩만 사용하는 전용 키를 만듭니다. 기존 키를 덮어쓰지 마세요.
 
    ```sh
+   BASE=/absolute/path/to/workspace
    KEY_DIR="$BASE/.masc/secrets/lane-webhooks/camera/changes"
    install -d -m 700 "$KEY_DIR"
    (umask 077; set -C; python3 -c 'import secrets,sys;sys.stdout.write(secrets.token_hex(32))' > "$KEY_DIR/signing")
    ```
 
-2. 위에서 만든 패키지 사본의 `lane.toml`에서 `command`에
-   `"--masc-port", "8935", "--webhook-key", "/absolute/path/to/workspace/.masc/secrets/lane-webhooks/camera/changes/signing"`
-   을 추가하세요. 실제 MASC HTTP 포트와 절대 경로를 사용합니다. 설치 ID와 바인딩 ID는
-   키 경로의 마지막 두 디렉터리 이름입니다. 키 자체는 명령이나 선언에 적지 마세요.
-3. **설치 선언**에 다음 표를 추가합니다. 패키지 명령과 함께 적용합니다.
+2. **설치 선언**의 `package` 아래에 워커가 쓸 포트와 키 파일을 적습니다. 실제 MASC HTTP 포트와
+   절대 경로를 사용합니다. 설치 ID와 바인딩 ID는 키 경로의 마지막 두 디렉터리 이름입니다.
+   키 자체는 선언에 적지 마세요.
+
+   ```toml
+   arguments = ["--masc-port", "8935", "--webhook-key", "/absolute/path/to/workspace/.masc/secrets/lane-webhooks/camera/changes/signing"]
+   ```
+
+3. 같은 선언에 다음 표를 추가합니다. 2번과 한 번에 저장합니다.
 
    ```toml
    [[webhooks]]

@@ -5,6 +5,38 @@ type error = Invalid_manifest of string | Io_failure of string
 type execution_kind = Container_runtime of runtime | Host_runtime
 let error_to_string = function Invalid_manifest detail | Io_failure detail -> detail
 
+(* The words the host starts a worker with: the package's own, and those with
+   what a declaration adds. *)
+let check_command ~execution ~state_storage command =
+  let* () =
+    let whole = List.length (List.filter (String.equal state_directory_placeholder) command) in
+    match execution, state_storage with
+    | Host_process _, Persistent ->
+        (* The host chooses the directory, so the package can only receive it
+           as an argument. A persistent package without one would keep its
+           state wherever the worker happens to write. *)
+        if whole = 1 && state_directory_arguments command = 1 then Ok ()
+        else Error (Printf.sprintf
+          "a persistent host_process command requires exactly one %s argument after the executable"
+          state_directory_placeholder)
+    | Host_process _, Ephemeral | Container _, (Ephemeral | Persistent) ->
+        if whole = 0 then Ok ()
+        else Error (Printf.sprintf "%s is replaced only in the command of a persistent host_process package"
+          state_directory_placeholder) in
+  let* () = match command with
+    | executable :: _ when String.equal executable max_reply_bytes_placeholder ->
+        Error (Printf.sprintf "%s is replaced only in the arguments after the executable"
+          max_reply_bytes_placeholder)
+    | _ :: _ | [] -> Ok () in
+  if command = [] || List.exists (fun arg -> String.trim arg = "" || String.contains arg '\000') command
+  then Error "command requires non-blank argv entries without NUL"
+  else Ok ()
+
+let with_arguments (package : package) arguments =
+  let command = package.command @ arguments in
+  let+ () = check_command ~execution:package.execution ~state_storage:package.state_storage command in
+  { package with command }
+
 let execution_kind document = match Otoml.find_opt document Fun.id ["runtime"] with
   | None -> Ok (Container_runtime Docker)
   | Some (Otoml.TomlString "host_process") -> Ok Host_runtime
@@ -483,29 +515,8 @@ let inspect ~path =
             | Some _ -> Error "browser service must omit MCP actions" in
           (match exported_tools,tool_invocation with [],(Direct|Host_context) | (_::_),Host_context -> Ok ()
            | (_::_),Direct -> Error "browser service exports require host_context invocation") in
-    let* () =
-      let whole = List.length (List.filter (String.equal state_directory_placeholder) command) in
-      match execution, state_storage with
-      | Host_process _, Persistent ->
-          (* The host chooses the directory, so the package can only receive it
-             as an argument. A persistent package without one would keep its
-             state wherever the worker happens to write. *)
-          if whole = 1 && state_directory_arguments command = 1 then Ok ()
-          else Error (Printf.sprintf
-            "a persistent host_process command requires exactly one %s argument after the executable"
-            state_directory_placeholder)
-      | Host_process _, Ephemeral | Container _, (Ephemeral | Persistent) ->
-          if whole = 0 then Ok ()
-          else Error (Printf.sprintf "%s is replaced only in the command of a persistent host_process package"
-            state_directory_placeholder) in
-    let* () = match command with
-      | executable :: _ when String.equal executable max_reply_bytes_placeholder ->
-          Error (Printf.sprintf "%s is replaced only in the arguments after the executable"
-            max_reply_bytes_placeholder)
-      | _ :: _ | [] -> Ok () in
-    if command = [] || List.exists (fun arg -> String.trim arg = "" || String.contains arg '\000') command
-    then Error "command requires non-blank argv entries without NUL"
-    else if contributions = [] then Error "at least one contribution is required"
+    let* () = check_command ~execution ~state_storage command in
+    if contributions = [] then Error "at least one contribution is required"
     else
       let package = { id; revision; title; ui_category; contributions = List.rev contributions; execution; worker_service; command;
         directory = Filename.dirname path; skills_directory; action_tool; state_storage;

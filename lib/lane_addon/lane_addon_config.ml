@@ -105,6 +105,11 @@ let text fields key =
   | Some (Otoml.TomlInteger _ | (Otoml.TomlFloat _ | (Otoml.TomlBoolean _ | (Otoml.TomlOffsetDateTime _ | (Otoml.TomlLocalDateTime _ | (Otoml.TomlLocalDate _ | (Otoml.TomlLocalTime _ | (Otoml.TomlArray _ | (Otoml.TomlTable _ | (Otoml.TomlInlineTable _ | Otoml.TomlTableArray _))))))))))
   | None | Some (TomlString _) -> Error (key ^ " requires a non-blank string")
 
+let strings_of_toml key value =
+  match Otoml.get_array Otoml.get_string value with
+  | strings -> Ok strings
+  | exception Otoml.Type_error _ -> Error (key ^ " requires an array of strings")
+
 let resolve_snapshot_paths ~directory = function
   | `Assoc fields ->
       let resolve = function
@@ -218,7 +223,7 @@ let enabled_of_fields fields =
     | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "enabled requires a boolean"
 
 let specification ~manifest_scope ~source_path fields =
-  let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
+  let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "arguments"; "binding"; "tool_hooks"; "exact_outputs";
     "max_exact_in_flight"; "operator_authority"; "webhooks"] in
   let* () = match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
     | None -> Ok () | Some (key, _) -> Error ("unknown declaration field: " ^ key) in
@@ -268,6 +273,12 @@ let bind_package ~source_path ~source_revision ~id fields
     | Carried _, Lane_addon_types.Host_process host ->
         Ok { package with execution =
                Lane_addon_types.Host_process { host with command_lookup = Lane_addon_types.Beside_masc } } in
+  let* package = match List.assoc_opt "arguments" fields with
+    | None -> Ok package
+    | Some value ->
+        let* arguments = strings_of_toml "arguments" value in
+        Lane_addon_manifest.with_arguments package arguments
+        |> Result.map_error (fun message -> "arguments: " ^ message) in
   let* package = match List.assoc_opt "tool_hooks" fields with
     | None -> Ok package
     | Some value ->

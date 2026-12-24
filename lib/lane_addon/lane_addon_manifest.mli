@@ -23,6 +23,10 @@ val load : path:string -> (Lane_addon_types.package, error) result
 (** A package is runtime data. Its canonical manifest directory owns relative
     package files; no embedded configuration or domain dispatch is required. *)
 
+val with_arguments : Lane_addon_types.package -> string list -> (Lane_addon_types.package, string) result
+(** The package with these words after its own command. The whole command has
+    to pass the checks that a manifest's command passes. *)
+
 val observe_in_workspace :
   workspace:string -> string -> string option * Lane_addon_package_files.t list
 (** Resolve with the same confinement as {!resolve_in_workspace} and retain

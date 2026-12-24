@@ -217,7 +217,7 @@ class PanelInOcaml(unittest.TestCase):
 def count(done: dict[str, int], request: Request, wanted: dict[str, object]) -> None:
     """How often each request had each of its answers."""
     kind = str(request[0])
-    if kind in ("run", "post", "delivered", "note song"):
+    if kind in ("run", "post", "claim", "delivered", "note song"):
         return
     said = wanted.get("ok", "refused")
     if isinstance(said, bool) or said == "refused":
@@ -445,16 +445,20 @@ class Work:
         host, thread = self.rng.choice(HOSTS[channel]), self.thread(channel)
         requests, name, question, reply = self.exchange(channel, host, thread)
         programme = self.programme(channel)
-        early = self.now() - self.rng.choice((0.0, 0.0, 0.0, 15.0))
-        if self.rng.random() < 0.15:
-            requests.append(self.set(reply, status="skipped"))
+        early = self.now() - self.rng.choice((0.0, 0.0, 0.0, 5.0, 15.0))
+        if self.rng.random() < 0.3:
+            requests.append(self.set(self.rng.choice((question, reply)), status="skipped"))
         if self.rng.random() < 0.3:
             requests.append(self.piece(*self.rng.choice((("voice", channel, host), ("spot", channel, "station"))),
                                        thread)[0])
         return [*requests, ["floor", channel, programme],
                 ["hands back", channel, self.rng.choice((thread, thread, thread, "else")), name,
                  self.rng.choice((None, reply, question)), early],
-                ["callout", channel, self.rng.choice((None, host)), None], self.repeated(channel, thread, host)]
+                ["callout", channel, self.rng.choice((None, host)), None],
+                *(["said before", channel, thread,
+                   [host, requests[1][3], requests[1][4], "", None, self.programmes[channel], None, None, told]]
+                  for told in ([], [question, reply])),
+                self.repeated(channel, thread, host)]
 
     def set_back(self) -> list[Request]:
         """The clock is set back over an answer that was heard."""
@@ -518,12 +522,14 @@ class Work:
         host, thread = rng.choice(HOSTS[channel]), self.thread(channel)
         requests, name, question = self.question(channel, host, thread)
         reply_request, reply = self.piece("voice", channel, str(requests[1][3]), thread, panel=True)
-        requests += [reply_request, ["decide", name, ["answers", reply, None, False], self.now()]]
+        answer: list[Request] = [reply_request, ["decide", name, ["answers", reply, None, False], self.now()]]
         later, _, piece = self.question(channel, host, thread)
+        # The guest can answer after the presenter prepared the next line.
+        requests += [*answer, *later] if rng.random() < 0.6 else [*later, *answer]
         end = rng.choice(("cancelled", "failed", "skipped"))
         harm = rng.choice(([], [self.set(question, status=end)], [self.set(reply, status=end)]))
         far = rng.choice((0.0, 0.0, 0.0, WEEK))
-        return [*requests, *later, *harm, *(["context", each, self.now() + far] for each in (question, reply, piece)),
+        return [*requests, *harm, *(["context", each, self.now() + far] for each in (question, reply, piece)),
                 *(["reply may air", reply, starting, self.now() + far] for starting in (False, True))]
 
     def early(self) -> list[Request]:
@@ -619,7 +625,7 @@ class Work:
                 ["leave floor", channel, self.programmes[channel]]]
 
     def closes(self, channel: str) -> list[Request]:
-        return [["close the talk", channel, "channel_closed", self.now()],
+        return [*(["close the talk", channel, "channel_closed", self.now()] for _ in range(2)),
                 self.remember(f"stopped_at:{channel}", repr(self.now()))]
 
     def step(self) -> list[Request]:

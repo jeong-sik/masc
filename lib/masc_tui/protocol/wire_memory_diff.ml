@@ -176,13 +176,21 @@ type world_change_history = {
 
 type world_revision_op =
   | World_op_added
+  | World_op_updated
   | World_op_retracted
+  | World_op_edge_added
+  | World_op_index_upserted
+  | World_op_digest_committed
   | World_op_other of string
 
 let classify_world_revision_op op =
   match String.lowercase_ascii (String.trim op) with
   | "added" -> World_op_added
+  | "updated" -> World_op_updated
   | "retracted" -> World_op_retracted
+  | "edge_added" -> World_op_edge_added
+  | "index_upserted" -> World_op_index_upserted
+  | "digest_committed" -> World_op_digest_committed
   | other -> World_op_other other
 
 type world_revision_tick = {
@@ -190,7 +198,7 @@ type world_revision_tick = {
   batch_id : string;
   fact_id : string;
   recorded_at : string;
-  op : string;
+  op : world_revision_op;
 }
 
 type world_change_entry = {
@@ -443,7 +451,7 @@ let decode_world_revision_tick json =
   let* fact_id = required_nonblank_string json "fact_id" in
   let* recorded_at = required_string_field json "recorded_at" in
   let* op = required_nonblank_string json "op" in
-  Ok { rev; batch_id; fact_id; recorded_at; op }
+  Ok { rev; batch_id; fact_id; recorded_at; op = classify_world_revision_op op }
 
 let decode_world_change_entry json =
   let* claim_id = optional_nonblank_string json "claim_id" in

@@ -368,9 +368,9 @@ let memory_flow_input_of_diff (diff : Wire_memory_diff.memory_diff)
       }
   | Wire_memory_diff.World_diff { counts; history; unparseable_timestamps; revisions; _ } ->
       let recognized (row : Wire_memory_diff.world_revision_tick) =
-        match Wire_memory_diff.classify_world_revision_op row.op with
-        | World_op_added | World_op_retracted
-        | World_op_other ("updated" | "edge_added" | "index_upserted" | "digest_committed") -> true
+        match row.op with
+        | World_op_added | World_op_updated | World_op_retracted
+        | World_op_edge_added | World_op_index_upserted | World_op_digest_committed -> true
         | World_op_other _ -> false
       in
       let revs =
@@ -382,10 +382,11 @@ let memory_flow_input_of_diff (diff : Wire_memory_diff.memory_diff)
               Result.value ~default:0. (Wire_common.parse_rfc3339_unix r.recorded_at)
             in
             let added, removed =
-              match Wire_memory_diff.classify_world_revision_op r.op with
-              | Wire_memory_diff.World_op_added -> (1, 0)
-              | Wire_memory_diff.World_op_retracted -> (0, 1)
-              | Wire_memory_diff.World_op_other _ -> (0, 0)
+              match r.op with
+              | World_op_added -> (1, 0)
+              | World_op_retracted -> (0, 1)
+              | World_op_updated | World_op_edge_added | World_op_index_upserted
+              | World_op_digest_committed | World_op_other _ -> (0, 0)
             in
             { Masc_tui_ui.Memory_flow.rev = r.rev; at_unix; added; removed })
           revisions

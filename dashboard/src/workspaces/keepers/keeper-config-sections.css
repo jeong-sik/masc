@@ -173,31 +173,48 @@
   align-items: start;
 }
 
-.kp-config-connections > .kp-card {
+/* A Person Keeper has one side of it. */
+.kp-config-connections:not(.kp-grid-2) {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.kp-connect-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.kp-connect-side > h3 {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.kp-config-connections .kp-card {
   gap: var(--sp-2);
 }
 
-.kp-config-connections > .kp-card > .kp-roster-sub {
+/* Notes here are sentences, not identifiers. */
+.kp-config-connections .kp-roster-sub {
+  margin: 0;
   font-family: inherit;
   font-size: var(--fs-12);
   line-height: var(--lh-body);
   color: var(--fg-3);
+  white-space: normal;
 }
 
-.kp-messenger-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.kp-secret-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
   gap: var(--sp-2);
 }
 
-.kp-messenger-empty p {
-  margin: 0;
-}
-
-.kp-messenger-footer {
-  justify-content: flex-end;
-  padding-top: var(--sp-1);
+.kp-secret-fields .ap-field {
+  min-width: 0;
 }
 
 .kp-slack-bot,
@@ -212,17 +229,6 @@
   gap: var(--sp-2);
 }
 
-/* Inside the messenger card the section follows the connector list. */
-.kp-slack-bot:not(:first-child) {
-  padding-top: var(--sp-2);
-  border-top: 1px solid var(--line-1);
-}
-
-.kp-slack-bot h4 {
-  margin: 0;
-  font-size: var(--fs-13);
-}
-
 .kp-slack-bot p {
   margin: 0;
 }
@@ -232,7 +238,10 @@
 }
 
 .kp-slack-bot-steps {
+  display: grid;
+  gap: var(--sp-1);
   margin: 0;
+  list-style: decimal;
   padding-left: var(--sp-4);
   font-size: var(--fs-12);
   color: var(--fg-3);

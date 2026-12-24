@@ -122,6 +122,25 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(view.container.querySelectorAll('[data-action="revoke"]')).toHaveLength(2)
   })
 
+  it('stays out of the way while the Keeper has no bot, and shows the people an earlier bot left', async () => {
+    let former = 0
+    const { sent } = guestServer({ list: () => jsonResp({
+      owner: { state: 'unregistered' }, grants: [], invitations: [], guest_path: { state: 'not_wired' }, former_guest_count: former,
+      former_guests: former === 0 ? [] : [{ grant_id: 'old-a', team_id: 'T0AAA', slack_user_id: 'U0OLD' }],
+    }) })
+    const without = render(html`<${SlackGuestsCard} keeperName="sangsu" noBot=${true} />`)
+    await waitFor(() => expect(sent).toHaveLength(1))
+    await act(async () => {})
+    expect(without.container.textContent).toBe('')
+    without.rerender(html`<${SlackGuestsCard} keeperName="sangsu" noBot=${false} />`)
+    expect(button(without.container, 'take-owner-code')).not.toBeNull()
+    without.unmount()
+
+    former = 1
+    const left = render(html`<${SlackGuestsCard} keeperName="sangsu" noBot=${true} />`)
+    expect((await left.findByTestId('slack-former-guest')).textContent).toContain('U0OLD')
+  })
+
   it('lists the people to invite again and takes one off the list', async () => {
     const { sent } = guestServer({ list: () => jsonResp({
       owner: OWNER, grants: [], invitations: [], guest_path: { state: 'open' }, former_guest_count: 1,

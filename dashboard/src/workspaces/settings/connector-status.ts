@@ -11,6 +11,13 @@ export function configInvalidReason(row: GateConnectorRow): string | null {
   return config?.state === 'invalid' ? config.reason : null
 }
 
+/** The server lists no Slack app while Slack is off or its folder cannot be read. Only a full list says that a
+ *  Keeper missing from it has no bot. */
+export function everySlackAppListed(row: GateConnectorRow): boolean {
+  const apps = row.gateway?.slackApps ?? null
+  return apps !== null && apps.folder_error === null && !isConnectorDisabled(row) && configInvalidReason(row) === null
+}
+
 export function botTokenPresent(row: GateConnectorRow): boolean {
   if (row.credential_source !== undefined) return row.credential_source !== 'none'
   return Boolean(row.gateway?.bot_token_present ?? row.bot_token_present)

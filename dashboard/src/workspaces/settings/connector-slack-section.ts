@@ -8,7 +8,7 @@
 // Step 3: Live trigger policy editor (ConnectorPolicyEditor)
 
 import {
-  configInvalidReason as slackConfigInvalidReason, isConnectorDisabled as isSlackDisabled, slackConnectionSummary,
+  configInvalidReason as slackConfigInvalidReason, everySlackAppListed, isConnectorDisabled as isSlackDisabled, slackConnectionSummary,
 } from './connector-status'
 import { useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
@@ -22,7 +22,8 @@ import {
   MANIFEST_COPY_NOTICE_MS,
   SLACK_AGENT_MANIFEST_JSON,
 } from '../runtime/slack-agent-manifest'
-import { slackAppMeta, slackAppMissingScopesNote, slackAppPhaseView, slackOwnerRegistration, slackOwnerSetup } from '../runtime/slack-app-meta'
+import { SLACK_SIGN_IN_SETUP, slackAppMeta, slackAppMissingScopesNote, slackAppPhaseView } from '../runtime/slack-app-meta'
+import { SLACK_LINK_CALLBACK_PATH } from '../account/slack-links-wire'
 import { keeperSlackBotPath, ROUTE } from '../../routes/paths'
 import { type ConnectorSectionProps } from './connectors-shared'
 
@@ -57,9 +58,7 @@ export function SlackConnectorSection({
   const slackDisabled = isSlackDisabled(row)
   const configInvalidReason = slackConfigInvalidReason(row)
   const connectorUnavailable = slackDisabled || configInvalidReason !== null
-  // The server lists no app while Slack is off or its folder cannot be read.
-  // A Keeper missing from the list then may well have a bot.
-  const everyAppListed = slackApps !== null && slackApps.folder_error === null && !connectorUnavailable
+  const everyAppListed = everySlackAppListed(row)
   const keepersWithoutBot = keeperNames.filter((name) => !keeperApps.some((app) => app.keeper_name === name))
   const botKeeper = keepersWithoutBot.find((name) => name === (pickedKeeper ?? preselectedKeeper?.trim())) ?? ''
   const power = useConnectorSwitch({ row, canAdmin, testPrefix: 'slack', onMutated })
@@ -143,7 +142,7 @@ export function SlackConnectorSection({
 
         <details className="ap-disclosure" data-testid="slack-setup-guide" open=${canAdmin && everyAppListed && keeperApps.length === 0}>
           <summary className="ap-disclosure-trigger">
-            <span>Slack 앱 연결과 주인 인증</span>
+            <span>Slack 앱 만들고 연결하는 방법</span>
           </summary>
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">
@@ -158,13 +157,35 @@ export function SlackConnectorSection({
               <li>
                 아래 <strong>2. Keeper별 전용 봇</strong>에서 Keeper를 골라 두 토큰을 넣으세요. 같은 앱에서 만든 토큰이어야 합니다.
               </li>
-              ${slackOwnerSetup()}
-              ${slackOwnerRegistration()}
+              <li>
+                <strong>개인 Keeper는 소유자</strong>가, <strong>운영 Keeper는 관리 권한이 있는 Admin</strong>이
+                ${' '}Keeper 설정 → 외부 연결 · 시크릿 → 「Slack에서 말 걸 수 있는 사람」에서 주인을 등록합니다.
+                ${' '}처음 등록한 주인은 앱을 바꿔도 유지됩니다.
+              </li>
             </ol>
             <p className="conn-muted">
               손님이 요청한 작업의 도구 승인은 등록된 주인이 대시보드나 TUI에서 처리합니다.
               ${' '}Slack 승인 버튼은 주인이 운영 Keeper에 직접 보낸 DM에만 표시될 수 있습니다.
             </p>
+          </div>
+        </details>
+
+        <details className="ap-disclosure" data-testid="slack-sign-in-guide">
+          <summary className="ap-disclosure-trigger">
+            <span>${SLACK_SIGN_IN_SETUP}</span>
+          </summary>
+          <div className="ap-disclosure-body">
+            <ol className="conn-step-list">
+              <li className="kp-wrap-text">
+                Slack 앱의 <strong>Redirect URLs</strong>에 이 주소를 넣으세요. HTTPS 포트가 443이 아니면 포트도 붙입니다.
+                <code className="block text-xs">${`https://<MASC에 접속하는 주소>${SLACK_LINK_CALLBACK_PATH}`}</code>
+              </li>
+              <li className="kp-wrap-text">
+                계정 서버의 <code>slack_apps</code>에 이 앱의 OAuth 설정을 추가하고, <code>redirect_uri</code>에 같은 주소를 적으세요.
+                ${' '}<code>transport.http_base_url</code>을 설정했다면 같은 호스트와 포트를 씁니다.
+              </li>
+              <li>서버를 다시 시작하세요.</li>
+            </ol>
           </div>
         </details>
       </div>

@@ -119,8 +119,8 @@ describe('OAuthServiceList search', () => {
   it('finds a service when every typed word matches its name or one of its keywords', () => {
     const view = render(html`<${OAuthServiceList} providers=${providers} />`)
     const ui = within(view.container)
-    fireEvent.click(ui.getByRole('button', { name: /미연결 서비스/ }))
-    const search = ui.getByRole('searchbox', { name: '미연결 서비스 검색' })
+    fireEvent.click(ui.getByRole('button', { name: /서비스 추가/ }))
+    const search = ui.getByRole('searchbox', { name: '추가할 서비스 검색' })
     const shown = () => ui.queryAllByRole('group').map(row => row.getAttribute('aria-label'))
 
     fireEvent.input(search, { target: { value: '구글 캘린더' } })

@@ -102,8 +102,6 @@ describe('KeeperMessengerCard', () => {
       expect(within(card).getByText('연결됨 2/4').getAttribute('data-tone')).toBe('ok')
     })
 
-    expect(card.textContent).toContain('팀원이 Slack·Discord 채팅방에서 sangsu를 불러 직접 대화하는 연결입니다.')
-
     const slackRow = within(card).getByRole('group', { name: 'Slack' })
     expect(within(slackRow).getByText('연결됨').getAttribute('data-tone')).toBe('ok')
     expect(slackRow.textContent).toContain('전용 봇 연결됨 · DM·스레드 스트리밍 지원')
@@ -130,7 +128,6 @@ describe('KeeperMessengerCard', () => {
 
     expect(within(card).getByRole('link', { name: '외부 연결 열기 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?keeper=sangsu')
-    expect(within(card).getByTestId('keeper-slack-bot-section')).toBeTruthy()
 
     // Re-mounting within cache TTL reuses the cached bindings with zero duplicate requests.
     view.unmount()
@@ -196,7 +193,6 @@ describe('KeeperMessengerCard', () => {
     })
     expect(within(card).getAllByRole('link').map((link) => [link.textContent?.trim(), link.getAttribute('href')]))
       .toEqual([['외부 연결 열기 →', '#/settings/connectors?keeper=sol']])
-    expect(within(card).queryByTestId('keeper-slack-bot-section')).toBeNull()
     expect(vi.mocked(fetchGateConnectorsGql)).not.toHaveBeenCalled()
   })
 
@@ -238,8 +234,8 @@ describe('KeeperMessengerCard', () => {
       expect(within(card).getByTestId('keeper-messenger-empty')).toBeTruthy()
     })
 
-    const pill = within(card).getByText('미연결')
-    expect(pill.getAttribute('data-tone')).toBeNull()
+    // The sentence says it, so no mark beside the heading says it again.
+    expect(card.querySelector('.kp-pill')).toBeNull()
     expect(within(card).getByTestId('keeper-messenger-empty').textContent).toContain('외부 연결에서 잇습니다')
     // One way to the page that connects a messenger.
     expect(within(card).getAllByRole('link').map((link) => [link.textContent?.trim(), link.getAttribute('href')]))
@@ -260,7 +256,6 @@ describe('KeeperMessengerCard', () => {
     })
     expect(within(card).getByTestId('keeper-messenger-notice').getAttribute('role')).toBe('alert')
     expect(within(card).getByText('조회 실패').getAttribute('data-tone')).toBe('warn')
-    expect(within(card).queryByText('미연결')).toBeNull()
     expect(within(card).queryByTestId('keeper-messenger-empty')).toBeNull()
 
     // Retry yields an unreadable Slack connector alongside a readable Discord binding.
@@ -293,7 +288,6 @@ describe('KeeperMessengerCard', () => {
         .toContain('Slack 연결 읽기 실패: permission denied')
     })
     expect(within(card).getByText('확인 필요').getAttribute('data-tone')).toBe('warn')
-    expect(within(card).queryByText('미연결')).toBeNull()
     expect(within(card).queryByTestId('keeper-messenger-empty')).toBeNull()
   })
 
@@ -363,8 +357,10 @@ describe('KeeperMessengerCard', () => {
       .toBe('#/keepers?view=connectors&tools=sangsu')
     expect(within(messengerCard).getByRole('link', { name: 'Slack 활동 보기' }).getAttribute('href'))
       .toBe('#/keepers?view=connectors&service=slack&keeper=sangsu')
-    expect(oauthCard.textContent)
-      .toContain('sangsu가 작업 중 GitHub·Slack 등 외부 서비스를 도구로 호출할 때 쓰는 계정 연결입니다.')
+    // The two sides say who calls this Keeper and what it uses, so the cards do not explain it again.
+    const inbound = within(connections as HTMLElement).getByRole('region', { name: '이 Keeper를 부르는 곳' })
+    const outbound = within(connections as HTMLElement).getByRole('region', { name: '이 Keeper가 쓰는 서비스' })
+    expect(inbound.contains(messengerCard) && outbound.contains(oauthCard)).toBe(true)
     expect(within(messengerCard).getByRole('link', { name: '관리 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=slack&keeper=sangsu')
   })

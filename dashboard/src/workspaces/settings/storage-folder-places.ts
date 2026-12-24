@@ -100,7 +100,7 @@ function PlaceForm({ preset, initialName, subfolderOnly, busy, blocked, connecti
             : `점(.)으로 시작하거나 / \\ : 가 들어간 이름, ${SUBFOLDER_MAX_BYTES}바이트가 넘는 이름은 쓸 수 없습니다.`}</small>
         </label>
       </div>
-      <p className="storage-note">연결할 경로: <code dir="auto">${path}</code></p>
+      ${!(subfolderOnly && trimmedSubfolder === '') && html`<p className="storage-note">연결할 경로: <code dir="auto">${path}</code></p>`}
       <div className="storage-actions">
         <button type="button" className="btn-ghost" disabled=${busy} onClick=${onClose}>취소</button>
         <button type="submit" className="btn-primary" disabled=${!ready}>
@@ -120,12 +120,14 @@ interface FolderPlacesProps {
   readonly blocked: boolean
   readonly connectingId: string | null
   readonly onConnect: (input: PresetRegistrationInput) => Promise<boolean>
+  /** A form opens: what an earlier press came to is no longer the news. */
+  readonly onOpen: () => void
   /** What the last press in this row came to. */
   readonly resultOf: (presetId: string) => ReactNode
 }
 
 /** One row for each place on the server's computer that a shared folder can be made in. */
-export function FolderPlaces({ presets, listed, verifiedNames, busy, blocked, connectingId, onConnect, resultOf }: FolderPlacesProps) {
+export function FolderPlaces({ presets, listed, verifiedNames, busy, blocked, connectingId, onConnect, onOpen, resultOf }: FolderPlacesProps) {
   const [openId, setOpenId] = useState<string | null>(null)
   const missingApps = listed ? DESKTOP_APPS.filter(app => !presets.some(preset => preset.provider === app)) : []
   return html`
@@ -137,7 +139,10 @@ export function FolderPlaces({ presets, listed, verifiedNames, busy, blocked, co
       const formButton = (text: string) => html`
         <button type="button" className="btn-ghost" disabled=${blocked} aria-expanded=${open}
           aria-label=${`${name} ${text}`}
-          onClick=${() => setOpenId(open ? null : preset.presetId)}>${text}</button>
+          onClick=${() => {
+            if (!open) onOpen()
+            setOpenId(open ? null : preset.presetId)
+          }}>${text}</button>
       `
       return html`
         <li key=${preset.presetId} className="storage-place" data-preset-id=${preset.presetId}>

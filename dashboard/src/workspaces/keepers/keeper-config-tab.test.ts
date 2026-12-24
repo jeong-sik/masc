@@ -365,7 +365,6 @@ describe('Keeper connections', () => {
     })
     const name = view.getByLabelText('시크릿 이름') as HTMLInputElement
     const value = view.getByLabelText('시크릿 값') as HTMLInputElement
-    fireEvent.click(name.closest('details')!.querySelector('summary')!)
     fireEvent.input(name, { target: { value: 'EXAMPLE_KEY' } })
     fireEvent.input(value, { target: { value: 'draft' } })
     const save = view.getByRole('button', { name: '시크릿 저장' })
@@ -618,7 +617,7 @@ describe('Keeper connections', () => {
     const popup = { closed: false, close: vi.fn(), location: { href: '' } }
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
     const { view, writes } = setupAccounts(() => [{ ...slack, attached: false, accounts: [], login_kept_here: true, several_accounts: true }])
-    fireEvent.click(await view.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
     fireEvent.click(view.getByRole('button', { name: 'Slack 여러 Keeper로 로그인' }))
     fireEvent.click(await view.findByRole('checkbox', { name: /beta/ }))
     fireEvent.click(view.getByRole('button', { name: '로그인' }))
@@ -668,7 +667,7 @@ describe('Keeper connections', () => {
       apps: [{ account: 'default', app_state: { kind: 'none' } }],
       apps_problem: 'Permission denied',
     }])
-    fireEvent.click(await view.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
     fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
     const alert = view.getByText(/다른 계정의 앱 목록을 읽지 못했습니다/).closest('[role=alert]')
     expect(alert?.textContent).toContain('Permission denied')
@@ -698,7 +697,7 @@ describe('Keeper connections', () => {
       { ...slack, apps: [{ account: 'work', app_state: { kind: 'on_file' } }] },
       { ...slack, provider: 'linear', provider_label: 'Linear' },
     ])
-    fireEvent.click(await view.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
     expect(view.queryByRole('button', { name: 'Linear 계정 추가' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: 'Slack 계정 추가' }))
     const form = within(view.getByRole('form', { name: 'Slack 계정 추가' }))
@@ -711,7 +710,7 @@ describe('Keeper connections', () => {
   it('lists a service held only under another account as connected, not as one to connect', async () => {
     const { view } = setupAccounts(() => [{ ...slack, accounts: [{ account: 'work', tool_count: 2, discovered_at: 1 }] }])
     expect(await view.findByRole('list', { name: 'Slack 계정' })).toBeTruthy()
-    expect(view.queryByRole('button', { name: /미연결 서비스/ })).toBeNull()
+    expect(view.queryByRole('button', { name: /서비스 추가/ })).toBeNull()
     expect(view.queryByRole('button', { name: 'Slack 연결' })).toBeNull()
     expect(view.getByRole('button', { name: 'Slack 계정 추가' })).toBeTruthy()
   })
@@ -840,7 +839,7 @@ describe('Keeper connections', () => {
     let answer!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { answer = resolve })
     const view = setup(url => url.endsWith('/oauth/client') ? reply : json({ providers: [slack] }))
-    fireEvent.click(await view.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
     const opener = view.getByRole('button', { name: 'Slack 앱 설정' })
     fireEvent.click(opener)
     const client = view.getByLabelText('OAuth Client ID')

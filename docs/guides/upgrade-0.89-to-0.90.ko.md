@@ -494,7 +494,7 @@ addons/signal-triggers/…` 명령을 띄워 둔 때만 합니다. 0.90.0에는 
 SCRIPTS=/path/to/scripts-and-services
 BRIDGE='(signal-triggers|(^|[^A-Za-z0-9_.-])(hub|bridge)\.py)'
 echo '== 도는 다리'
-ps -axww -o pid,args | grep -E "$BRIDGE" | grep -v grep |
+ps -axww -o pid,args | grep -E "$BRIDGE" | grep -vE 'grep|masc-addon-worker' |
   sed -E -e 's/(--(secret|mqtt-password|http-call-token|sse-token)[ =])[^ ]+/\1…/g' \
     -e 's/([A-Z_]*(SECRET|PASSWORD|TOKEN)=)[^ ]+/\1…/g'
 echo '== 다시 켤 때 띄우는 곳'
@@ -504,7 +504,8 @@ echo '== 끝'
 ```
 
 - 나온 명령줄과, 그 다리가 쓰는 웹훅 키가 어디 있는지 적어 둡니다. `--config`에 쓰는 파일이 있으면 그
-  파일의 자리도 적습니다.
+  파일의 자리도 적습니다. `--config -`이면 연결이 명령줄에 나오지 않으니, 그때 붙여 넣은 연결 목록도 적어
+  둡니다.
 - 이름이 같은 다른 프로그램의 `hub.py`나 `bridge.py`가 섞일 수 있습니다. masc의 것만 적습니다.
 - 다른 사용자의 `crontab`은 보지 않습니다. 그 사용자로 한 번 더 실행합니다.
 - 「도는 다리」는 알려진 옵션과 환경 변수의 비밀값을 가리지만 모두 가리지는 못합니다. 「다시 켤 때 띄우는

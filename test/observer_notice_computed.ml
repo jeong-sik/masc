@@ -156,7 +156,7 @@ let deliver_cable_line { config; _ } ~event_id keeper =
   in
   let before = held () in
   check int (keeper ^ " is woken by the one cable") 1
-    (List.length (Patchbay_runtime.emit_trigger ~config ~now:(Time_compat.now ()) envelope));
+    (List.length (Patchbay_routing.emit_trigger ~config ~now:(Time_compat.now ()) envelope));
   check int (keeper ^ "'s queue holds the cable's row") (before + 1) (held ())
 
 (* A successful turn settles the one row it was given. *)

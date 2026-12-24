@@ -552,7 +552,7 @@ let test_fork_delivery_protects_one_source () =
         Config_boot_overrides.set flag "false";
         let status expected =
           check bool "the queue reflects actual turn authority" true
-            (Patchbay_runtime.keeper_status ~base_path keeper = expected) in
+            (Patchbay_group_rosters.keeper_status ~base_path keeper = expected) in
         let entry = Keeper_registry.get ~base_path keeper |> Option.get in
         Keeper_wake_flag.set entry.fiber_wakeup false;
         status Patchbay_engine.Member_idle;
@@ -973,7 +973,7 @@ let test_a_row_that_opens_no_turn_asks_for_no_cycle () =
       [ "follow-up", Loop.pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false
       ; "tick", Loop.pending_at_tick_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false
       ; ( "busy"
-        , match Patchbay_runtime.keeper_status ~base_path keeper_name with
+        , match Patchbay_group_rosters.keeper_status ~base_path keeper_name with
           | Patchbay_engine.Member_busy -> true
           | Patchbay_engine.Member_idle -> false
           | Patchbay_engine.Member_stopped -> fail "the Keeper of this case runs" )

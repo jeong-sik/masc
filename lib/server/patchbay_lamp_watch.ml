@@ -1,7 +1,7 @@
 module Input = Server_observation_input
 
-(* [Patchbay_runtime.keeper_status] reads the Keeper's registry entry, its
-   shutdown fence and its event queue, and [Patchbay_runtime.cable_turns] the
+(* [Patchbay_group_rosters.keeper_status] reads the Keeper's registry entry, its
+   shutdown fence and its event queue, and [Patchbay_keeper_delivery.cable_turns] the
    entry's turn observation. A turn's start and finish change that observation
    and send only [Composite]
    ([Keeper_registry_setup.mark_turn_started], [Keeper_registry.mark_turn_finished]). *)
@@ -74,11 +74,11 @@ let equal_roster (a : Patchbay_engine.group_roster)
 
 type lamps = {
   rosters : Patchbay_engine.group_roster list;
-  cable_turns : (string * Patchbay_runtime.cable_turn) list;
+  cable_turns : (string * Patchbay_keeper_delivery.cable_turn) list;
 }
 
-let equal_cable_turn (name_a, (a : Patchbay_runtime.cable_turn))
-    (name_b, (b : Patchbay_runtime.cable_turn)) =
+let equal_cable_turn (name_a, (a : Patchbay_keeper_delivery.cable_turn))
+    (name_b, (b : Patchbay_keeper_delivery.cable_turn)) =
   String.equal name_a name_b
   && Float.equal a.turn_started_at b.turn_started_at
   && List.equal String.equal a.event_ids b.event_ids
@@ -129,8 +129,8 @@ let install ~state ~sw ~clock =
               .path
           in
           {
-            rosters = Patchbay_runtime.load_rosters ~base_path ~config_root;
-            cable_turns = Patchbay_runtime.cable_turns ~base_path;
+            rosters = Patchbay_group_rosters.load_rosters ~base_path ~config_root;
+            cable_turns = Patchbay_keeper_delivery.cable_turns ~base_path;
           })
         ~announce:(fun () ->
           if is_current () then

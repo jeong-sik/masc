@@ -978,7 +978,7 @@ let test_a_clock_that_replies_ends_at_a_persons_keeper () =
   (match (tick_ok config ~now:201.0).dispatches with
    | [ { status = Schedule_runner.Dispatch_failed; error = Some detail; _ } ] ->
      check string "the failure is the patchbay's refusal"
-       (Patchbay_runtime.schedule_tick_refusal_to_string Patchbay_runtime.Reply_has_no_row)
+       (Patchbay_kept_sources.schedule_tick_refusal_to_string Patchbay_kept_sources.Reply_has_no_row)
        detail
    | _ -> fail "the occurrence was not refused");
   check int "no row is left for the Keeper" 0 (List.length (queued_for_radio_keeper config));

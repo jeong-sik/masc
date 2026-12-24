@@ -161,7 +161,7 @@ type unresolved_keeper_view = {
 }
 
 (* Why a guest's message opens no turn of the Keeper
-   ({!Patchbay_runtime.connector_path_shut}). *)
+   ({!Patchbay_connector_gate.connector_path_shut}). *)
 type shut_guest_path_reason =
   | Shut_not_wired
   | Shut_turned_off
@@ -723,7 +723,7 @@ let project_group ~base_path ~member_names (group : Keeper_group_config.t) :
            {
              member_name = name;
              member_status =
-               member_status_of (Patchbay_runtime.keeper_status ~base_path name);
+               member_status_of (Patchbay_group_rosters.keeper_status ~base_path name);
            })
   in
   {
@@ -894,7 +894,7 @@ let no_passages =
   }
 
 (* The rows of [keeper_name]'s queue a cable can have added, by the event id
-   the passage record names each with ({!Patchbay_runtime.cable_event_id}).
+   the passage record names each with ({!Patchbay_keeper_delivery.cable_event_id}).
    Only a row some passage line names is counted, and a schedule no cable
    wakes for has no such line. A row stays in the queue until the turn that
    took it ends, so the running turn's rows are among them. *)
@@ -905,11 +905,11 @@ let pending_patchbay_rows ~base_path keeper_name =
       let turn =
         Option.bind
           (Keeper_registry.get ~base_path keeper_name)
-          Patchbay_runtime.cable_turn
+          Patchbay_keeper_delivery.cable_turn
       in
       let turn_started_at event_id =
         match turn with
-        | Some (turn : Patchbay_runtime.cable_turn)
+        | Some (turn : Patchbay_keeper_delivery.cable_turn)
           when List.exists (String.equal event_id) turn.event_ids ->
             Some turn.turn_started_at
         | Some _ | None -> None
@@ -925,7 +925,7 @@ let pending_patchbay_rows ~base_path keeper_name =
                    arrived_at = stimulus.arrived_at;
                    turn_started_at = turn_started_at event_id;
                  })
-               (Patchbay_runtime.cable_event_id stimulus.payload))
+               (Patchbay_keeper_delivery.cable_event_id stimulus.payload))
            (Keeper_event_queue.to_list queue))
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn -> Error (Printexc.to_string exn)
@@ -1558,9 +1558,9 @@ let shut_guest_path_of ~patches keeper_name =
   let view shut_reason shut_patch_id =
     { shut_keeper_name = keeper_name; shut_reason; shut_patch_id }
   in
-  Patchbay_runtime.connector_path_shut ~keeper_name patches
+  Patchbay_connector_gate.connector_path_shut ~keeper_name patches
   |> Option.map (function
-       | Patchbay_runtime.Connector_path_not_wired -> view Shut_not_wired None
+       | Patchbay_connector_gate.Connector_path_not_wired -> view Shut_not_wired None
        | Connector_path_unread -> view Shut_not_vouched None
        | Connector_path_off { patch_id } -> view Shut_turned_off (Some patch_id)
        | Connector_path_not_vouched { patch_id; reason } ->
@@ -2050,7 +2050,7 @@ let settled_draft ~caller ~existing (draft : Patchbay_toml.patch_doc) =
   | Some caller -> (
       match
         Patchbay_toml.authorize_write
-          ~receiver:Patchbay_runtime.keeper_receiver ~caller ~existing
+          ~receiver:Patchbay_keeper_delivery.keeper_receiver ~caller ~existing
           ~candidate:draft
       with
       | Ok (settled : Patchbay_toml.patch_doc) ->
@@ -3634,7 +3634,7 @@ let make_fields (type ctx)
             let doc = doc_of source in
             Result.is_ok
               (Patchbay_toml.authorize_write
-                 ~receiver:Patchbay_runtime.keeper_receiver ~caller
+                 ~receiver:Patchbay_keeper_delivery.keeper_receiver ~caller
                  ~existing:(Some doc) ~candidate:doc))
   in
   let authority_typ : (ctx, [ `PatchbayPatchAuthority ]) Schema.abstract_typ =

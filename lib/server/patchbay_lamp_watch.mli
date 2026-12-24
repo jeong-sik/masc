@@ -42,7 +42,7 @@ val follow_wake_flags :
 type lamps = {
   rosters : Patchbay_engine.group_roster list;
       (** Each group's members with their lamps. *)
-  cable_turns : (string * Patchbay_runtime.cable_turn) list;
+  cable_turns : (string * Patchbay_keeper_delivery.cable_turn) list;
       (** The running turns that took a row a cable can have added. *)
 }
 

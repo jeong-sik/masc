@@ -2236,8 +2236,8 @@ let find_owner_mention ~config ~(app : gateway_app) ~conversation ~event_team_id
   | Some (owner : Slack_sender_access.registered_owner)
     when Connector_laws.calls_owner String.equal owner.user_id post ->
     let+ cable =
-      Patchbay_runtime.owner_mention_cable ~config ~keeper_name ~channel_id
-      |> Result.map_error (fun (_ : Patchbay_runtime.connector_path_shut) ->
+      Patchbay_connector_gate.owner_mention_cable ~config ~keeper_name ~channel_id
+      |> Result.map_error (fun (_ : Patchbay_connector_gate.connector_path_shut) ->
         Gw.Retryable_refusal "cannot read which cable brings a post that calls the owner")
     in
     Option.bind cable (fun (brought_by : Patchbay_connector_path.owner_mention) ->
@@ -2273,7 +2273,7 @@ let finish_owner_mention ~config ~base_dir ~(app : gateway_app) ~team_id ~event_
     in
     let row_id = original.event_id in
     let passed =
-      Patchbay_runtime.record_owner_mention ~config ~keeper_name:app.keeper_name ~channel_id
+      Patchbay_connector_gate.record_owner_mention ~config ~keeper_name:app.keeper_name ~channel_id
         ~event_id:row_id brought_by
     in
     (match delivered with
@@ -2356,7 +2356,7 @@ let handle_ambient ~(app : gateway_app) ~ingress ~dispatch_for_delivery ?user_di
      (match mention with
       | None -> ignored
       | Some ({ owner; brought_by } as mention) ->
-        (match Patchbay_runtime.owner_mention_withheld ~config brought_by with
+        (match Patchbay_connector_gate.owner_mention_withheld ~config brought_by with
          | Some reason ->
            (* The gate is shut. The record names the message by the id it
               would have, and nothing of the message is kept. *)
@@ -2364,7 +2364,7 @@ let handle_ambient ~(app : gateway_app) ~ingress ~dispatch_for_delivery ?user_di
              slack_attention_key ~channel_id ~ts
              |> Keeper_external_attention.event_id_of_dedupe_key
            in
-           Patchbay_runtime.record_owner_mention ~config ~keeper_name ~channel_id ~event_id
+           Patchbay_connector_gate.record_owner_mention ~config ~keeper_name ~channel_id ~event_id
              brought_by (Patchbay_passage.Not_delivered reason);
            ignored
          | None ->

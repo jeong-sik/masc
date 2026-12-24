@@ -63,7 +63,7 @@ let send_and_check_notice ~spent send =
 
 let guest_path_open () =
   Result.is_ok
-    (Patchbay_runtime.follow_connector_message ~writer:Guest
+    (Patchbay_connector_gate.follow_connector_message ~writer:Guest
        ~config:(Workspace.default_config (Env_config_core.base_path ()))
        ~keeper_name:Rig.keeper ~arrived:[])
 ;;

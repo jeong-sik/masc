@@ -37,7 +37,7 @@ related: ["patchbay-stages-first-class-modules-across-bays"]
 |---|---|---|---|
 | Task outbox | `Workspace_patchbay_task_outbox.drain` 이 backlog 의 `Patchbay_task_input.head` 를 읽는다 | `accept` 가 `Error` 면 `let*` 로 끝난다 | 새 행, 유지 보수 회차, 서버 시작 |
 | 웹훅 수신 저장소 | `Lane_webhook_ingress_store.drain` 이 `accepted=0 ORDER BY sequence LIMIT 1` 을 읽는다 | `accept` 가 `Error` 이고 그 행이 아직 맨 앞이면 `Error` 로 끝난다 | 새 행, 유지 보수 회차, 서버 시작 |
-| Goal 장부 | `Patchbay_goal_producer.ring` 이 `Patchbay_runtime.emit_kept` 를 부른다 | `Error` 면 커서가 그 자리에 선다 | 새 장부 행(`patchbay_goal_producer.ml:531-535`), 유지 보수의 `goal_events` 단계 |
+| Goal 장부 | `Patchbay_goal_producer.ring` 이 `Patchbay_kept_sources.emit_kept` 를 부른다 | `Error` 면 커서가 그 자리에 선다 | 새 장부 행(`patchbay_goal_producer.ml:531-535`), 유지 보수의 `goal_events` 단계 |
 
 - 유지 보수는 60초를 쉰 뒤(`server_bootstrap_maintenance.ml:14`) 열 가지 넘는 단계를 차례로 돈다. 저장소 걷기(`patchbay_sources`)는 마지막 단계다(`:869-894`).
   - 단계마다 시간 제한은 없다. 그래서 유지 보수 사이는 60초가 가장 짧고, 앞 단계가 오래 걸리면 더 길어진다.
@@ -49,7 +49,7 @@ related: ["patchbay-stages-first-class-modules-across-bays"]
 
 ### 1.2 행이 남는 까닭
 
-`Patchbay_runtime.kept_pass` 와 `after_pass` 가 정한다.
+`Patchbay_routing.kept_pass` 와 `after_pass` 가 정한다.
 
 1. 재시도 거절: Keeper 큐 저장 실패(큐가 가득 참 포함), 반응 장부 엄격 읽기 실패, Keeper 신원 확인 실패, 웹훅 본문 허락 실패.
 2. 패치 파일이나 폴더를 읽지 못했다. 어느 케이블이 들어 있을지 모르니 아무것도 보내지 않는다.

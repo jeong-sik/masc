@@ -534,24 +534,26 @@ module Reasoning_source = struct
     (* Inspect the original value. Tool payload normalization supplies only
        the duplicate-key witness here; identity bytes are never repaired. *)
     let _, duplicates = Json_object_keys.deduplicate json in
-    match duplicates, json with
-    | [], `Assoc fields ->
+    match
+      ( duplicates
+      , Json_decode_fields.object_fields
+          ~context:"reasoning source"
+          ~required:
+            [ "provider_kind"; "provider_instance_id"; "canonical_model_id"; "replay_contract" ]
+          json )
+    with
+    | [], Ok fields ->
       (match
-         ( values_for "provider_kind" fields
-         , values_for "provider_instance_id" fields
-         , values_for "canonical_model_id" fields
-         , values_for "replay_contract" fields )
+         ( List.assoc "provider_kind" fields
+         , List.assoc "provider_instance_id" fields
+         , List.assoc "canonical_model_id" fields )
        with
-       | ( [ `String provider_raw ]
-         , [ `String provider_instance_id ]
-         , [ `String canonical_model_id ]
-         , [ replay_contract_json ] )
-         when List.length fields = 4
-              && provider_instance_id_is_canonical provider_instance_id ->
+       | `String provider_raw, `String provider_instance_id, `String canonical_model_id
+         when provider_instance_id_is_canonical provider_instance_id ->
          (match Provider_kind.of_string provider_raw with
           | Some provider_kind
             when String.equal provider_raw (Provider_kind.to_string provider_kind) ->
-            (match Reasoning_replay_contract.of_yojson replay_contract_json with
+            (match Reasoning_replay_contract.of_yojson (List.assoc "replay_contract" fields) with
              | Error _ -> None
              | Ok replay_contract ->
                (match
@@ -565,8 +567,7 @@ module Reasoning_source = struct
                 | Error _ -> None))
           | Some _ | None -> None)
        | _ -> None)
-    | _ :: _, _
-    | [], (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) -> None
+    | _ :: _, _ | [], Error _ -> None
   ;;
 
   let entry source = key, to_json source
@@ -634,19 +635,20 @@ module Reasoning_prefix = struct
       ]
   ;;
 
-  let of_json = function
-    | `Assoc fields ->
-      (match
-         ( Reasoning_source.values_for "request_digest" fields
-         , Reasoning_source.values_for "message_digest" fields )
-       with
-       | [ `String request_digest ], [ `String message_digest ]
-         when List.length fields = 2
-              && digest_is_canonical request_digest
-              && digest_is_canonical message_digest ->
+  let of_json json =
+    match
+      Json_decode_fields.object_fields
+        ~context:"reasoning prefix"
+        ~required:[ "request_digest"; "message_digest" ]
+        json
+    with
+    | Error _ -> None
+    | Ok fields ->
+      (match List.assoc "request_digest" fields, List.assoc "message_digest" fields with
+       | `String request_digest, `String message_digest
+         when digest_is_canonical request_digest && digest_is_canonical message_digest ->
          Some { request_digest; message_digest }
        | _ -> None)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
   ;;
 
   let entry prefix = key, to_json prefix

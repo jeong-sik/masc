@@ -346,10 +346,11 @@ type decode_error =
       { at : string
       ; field : string
       }
-  | Unknown_field of
-      { at : string
-      ; field : string
-      }
+  | Invalid_object of
+      (Json_decode_fields.decode_error
+      [@printer
+        fun fmt error ->
+          Format.pp_print_string fmt (Json_decode_fields.decode_error_to_string error)])
   | Duplicate_field of
       { at : string
       ; field : string
@@ -405,7 +406,7 @@ let decode_error_to_string = function
   | Wrong_json_kind { at; expected } ->
     Printf.sprintf "%s must be %s" at (json_expectation_to_string expected)
   | Missing_field { at; field } -> Printf.sprintf "%s has no field %s" at field
-  | Unknown_field { at; field } -> Printf.sprintf "%s has unknown field %s" at field
+  | Invalid_object error -> Json_decode_fields.decode_error_to_string error
   | Duplicate_field { at; field } -> Printf.sprintf "%s has field %s twice" at field
   | Unknown_block_type { at; block_type } ->
     Printf.sprintf "%s has unknown block type %S" at block_type
@@ -461,16 +462,8 @@ let unique_object ~at (json : Yojson.Safe.t) =
 
 (* [fields] hold exactly [required] plus any of [optional]. *)
 let exact_fields ~at ~required ~optional fields =
-  match
-    List.find_opt
-      (fun (field, _) -> not (List.mem field required || List.mem field optional))
-      fields
-  with
-  | Some (field, _) -> Error (Unknown_field { at; field })
-  | None ->
-    (match List.find_opt (fun field -> not (List.mem_assoc field fields)) required with
-     | Some field -> Error (Missing_field { at; field })
-     | None -> Ok ())
+  Json_decode_fields.Typed.object_members ~context:at ~required ~optional fields
+  |> Result.map_error (fun error -> Invalid_object error)
 ;;
 
 let required ~at field fields =

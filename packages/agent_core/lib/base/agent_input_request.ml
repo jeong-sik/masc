@@ -32,10 +32,8 @@ let pending_to_json pending =
     ]
 
 open Result.Syntax
-let object_fields expected = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare expected ->
-    Ok fields
-  | _ -> Error "input wait must contain exactly its canonical fields"
+let object_fields required json =
+  Json_decode_fields.object_fields ~context:"input wait" ~required json
 let string = function `String x -> Ok x | _ -> Error "input wait string required"
 let identifier json =
   let* x = string json in

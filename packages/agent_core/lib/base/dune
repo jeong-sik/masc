@@ -11,6 +11,7 @@
   llm_provider
   masc.agent_core.digest
   base64
+  masc.json_field
   yojson
   eio
   mtime

@@ -74,6 +74,7 @@
   tls-eio
   ca-certs
    masc.agent_core.digest
+  masc.json_field
   cstruct
   mirage-crypto-rng
   mirage-crypto-rng.unix

@@ -60,6 +60,7 @@
   ca-certs
   mtime.clock.os
    masc.agent_core.digest
+  masc.json_field
   dune-build-info
   cstruct
   optint

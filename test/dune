@@ -1887,7 +1887,6 @@
   test_pulse
   test_transport_metrics
   test_adaptive_cache_ttl
-  test_keeper_telemetry_consumer
   test_runtime_event_bus
   test_trajectory
   test_trajectory_durability
@@ -2016,7 +2015,6 @@
   test_pulse
   test_transport_metrics
   test_adaptive_cache_ttl
-  test_keeper_telemetry_consumer
   test_runtime_event_bus
   test_trajectory
   test_trajectory_durability

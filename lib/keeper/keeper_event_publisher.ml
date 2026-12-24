@@ -155,13 +155,10 @@ let publish_audit_event ~id ~ts ~actor ~kind ?target ~summary ~severity
 
 (** {1 Runtime Execution Telemetry Events} *)
 
-(** Publish a telemetry event when runtime execution parameters are
-    successfully built during keeper pre-dispatch. The
-    [keeper_telemetry_consumer] observes [Custom("telemetry_event", _)]
-    on the bus and increments [masc_keeper_telemetry_events_consumed_total].
-    Before this publisher existed, the Ok path of
-    [build_runtime_execution] never emitted a telemetry event, so the
-    counter stayed at zero despite successful turn setups. *)
+(** Publish a [telemetry_event] on the MASC bus when runtime execution
+    parameters are successfully built during keeper pre-dispatch.
+    {!Keeper_event_bridge} stores it under [.masc/agent-core-events/] and
+    relays it to dashboard subscribers. *)
 let publish_runtime_execution_built
     ~keeper_name
     ~runtime_id

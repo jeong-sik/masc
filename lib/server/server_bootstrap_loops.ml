@@ -1653,9 +1653,6 @@ let start_keeper_loops_owned
   (* Admission waits go on the MASC bus once its relay is subscribed, so
      every reported wait reaches agent-core-events. *)
   Provider_admission_events.install ~sw masc_event_bus;
-  (* Telemetry feedback loop: observe Agent Core per-turn signals without
-     deserializing provider/model-bearing payloads. *)
-  Keeper_telemetry_consumer.spawn_subscriber ~sw ~clock ~bus:event_bus;
   (* Replay durable completion receipts only after the MASC event bus has its
      SSE/metrics subscribers and lifecycle hooks are installed. Otherwise a
      boot-time [Supervisor_cleaned] publish can return successfully while every

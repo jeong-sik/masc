@@ -5,7 +5,7 @@ val keeper_endpoint_removal_to_string :
 
 val commit_keeper_assignment :
   ?egress_allow:string list ->
-  Runtime_config_projection.keeper_assignment_transaction ->
+  Runtime_config_file.keeper_assignment_transaction ->
   runtime_id:string option ->
   (Runtime_config_projection.keeper_assignment_write, string) result
 (** Compose the assignment and optional egress allowlist into one source
@@ -16,7 +16,7 @@ val commit_keeper_assignment :
     [Assignment_unchanged] means neither setting changed the source bytes. *)
 
 val restore_keeper_assignment_transaction :
-  Runtime_config_projection.keeper_assignment_transaction -> (Runtime_config_projection.keeper_assignment_write, string) result
+  Runtime_config_file.keeper_assignment_transaction -> (Runtime_config_projection.keeper_assignment_write, string) result
 (** Restore the exact [runtime.toml] source bytes captured when the
     transaction began. The caller must still be inside the transaction
     callback, so no other admitted runtime writer can interleave. *)
@@ -25,7 +25,7 @@ val commit_keeper_removal :
   own_endpoint:string option ->
   release_endpoint:
     (Exec_ssh_endpoint.t -> remaining:Exec_ssh_endpoint.t list -> (unit, string) result) ->
-  Runtime_config_projection.keeper_assignment_transaction -> (Runtime_config_projection.keeper_removal, string) result
+  Runtime_config_file.keeper_assignment_transaction -> (Runtime_config_projection.keeper_removal, string) result
 (** Remove this exact Keeper's runtime assignment and egress override in one
     source commit, preserving other Keepers' settings. [own_endpoint] is the
     SSH endpoint the Keeper's declaration names and no other Keeper's does;
@@ -48,7 +48,7 @@ val observe_keeper_assignment :
   ?runtime_config_path:string ->
   keeper_name:string ->
   unit ->
-  (Runtime_config_projection.keeper_assignment_revision Runtime_config_projection.config_lock_receipt, string) result
+  (Runtime_config_projection.keeper_assignment_revision Runtime_config_file.config_lock_receipt, string) result
 
 module Assignment_for_testing : sig
   val commit_with_replace_file :
@@ -56,7 +56,7 @@ module Assignment_for_testing : sig
       (string ->
        string ->
        (unit, Fs_compat.atomic_replace_failure) result) ->
-    Runtime_config_projection.keeper_assignment_transaction ->
+    Runtime_config_file.keeper_assignment_transaction ->
     runtime_id:string option ->
     (Runtime_config_projection.keeper_assignment_write, string) result
 
@@ -65,6 +65,6 @@ module Assignment_for_testing : sig
       (string ->
        string ->
        (unit, Fs_compat.atomic_replace_failure) result) ->
-    Runtime_config_projection.keeper_assignment_transaction ->
+    Runtime_config_file.keeper_assignment_transaction ->
     (Runtime_config_projection.keeper_assignment_write, string) result
 end

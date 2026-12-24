@@ -1969,7 +1969,7 @@ let test_retained_journal_protects_all_config_writers () =
           Runtime_keeper_assignment.commit_keeper_removal ~own_endpoint:None
             ~release_endpoint:(fun _ ~remaining:_ -> Ok ()) transaction)
         |> function Error detail -> Error detail
-           | Ok receipt -> Result.map ignore receipt.Runtime_config_projection.value)
+           | Ok receipt -> Result.map ignore receipt.Runtime_config_file.value)
     ; "setup activation", (fun () -> Runtime_config_file.with_config_lock ~runtime_config_path
         (fun () -> incr calls; Ok ()))
     ; "manifest", (fun () -> Runtime_config_file.with_manifest_config_lock ~runtime_config_path ~manifest_path

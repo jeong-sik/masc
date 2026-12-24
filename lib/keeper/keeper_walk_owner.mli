@@ -43,7 +43,7 @@ type fork_owner = { forked_keeper : string }
 
 (** The walk [walk_id] that the patch [patch_id] declares, run once with the
     persona, lane and accounts of the operator Keeper [host]. Made only inside
-    {!run_patch_walk}, so the tools a patch walk carries are always the
+    {!Keeper_turn_driver.run_patch_walk}, so the tools a patch walk carries are always the
     closures of its declaration. *)
 type patch_walk_owner =
   { patch_id : string
@@ -64,9 +64,9 @@ type walk_owner =
           a-patch-cable-runs-a-named-keeper-walk §3.4). Like [Fork_walk] it
           asks for its accounts as its host's turn, keeps to the host's own
           assignment, records no failed-attempt mark and runs with
-          [Native_none]. Unlike it, {!run_named} keeps the [tools] and
+          [Native_none]. Unlike it, {!Keeper_turn_driver.run_named} keeps the [tools] and
           [agent_core_tools] it is given: the lookup closures of the walk's
-          declaration. {!run_named} refuses it on any input but
+          declaration. {!Keeper_turn_driver.run_named} refuses it on any input but
           [Keeper_request_source.Sessionless Patch_walk], and refuses that
           input to every other owner. *)
   | One_shot_walk
@@ -77,7 +77,7 @@ type walk_owner =
 val spill_of_walk_owner : walk_owner -> Runtime.spill
 
 val delivers_masc_tools : walk_owner -> Keeper_masc_tools.t -> bool
-(** Whether {!run_named} hands this walk the tools it was given, which were
+(** Whether {!Keeper_turn_driver.run_named} hands this walk the tools it was given, which were
     built for that set. A person's Keeper turn gets them only when the set is
     [Board_reads] and the request's scope has [read_state]. A turn that a
     guest of its owner opened has no scope and gets none. *)

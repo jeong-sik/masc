@@ -81,7 +81,7 @@ val rejected_exact_slot_refusals
     in [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it.
     [turned_off_ids] and [gaps] are the ones the registry was built from. The deployment preflight refuses a
     runtime.toml with these, after it has refused any rule-3 gap with
-    {!exact_slot_degradation}'s own list, so there a rule-3 slot does not
+    {!Runtime_config_error.exact_slot_degradation}'s own list, so there a rule-3 slot does not
     reach this function. *)
 
 val warn_exact_slot_degradation : exact_slot_degradation -> unit

@@ -5,7 +5,7 @@ open Runtime_instance
 
 type config_source_revision = private Config_source_revision of string
 
-type config_commit_order = Config_commit_order of int64
+type config_commit_order = private Config_commit_order of int64
 
 type config_observation = private
   { path : string
@@ -54,7 +54,7 @@ type exact_output_registry_stale =
         (** The first commit that kept it; later kept commits do not move it. *)
   }
 
-type config_commit_receipt =
+type config_commit_receipt = private
   { observation : config_observation
   ; durability : config_durability
   ; order : config_commit_order
@@ -108,26 +108,25 @@ type keeper_removal =
   ; endpoint_removal : keeper_endpoint_removal
   }
 
-type keeper_assignment_transaction =
-  | Missing_runtime_config of { keeper_name : string }
-  | Present_runtime_config of
-      { path : string
-      ; source_text : string
-      ; keeper_name : string
-      ; orders : string list
-      ; revision : keeper_assignment_revision
-      }
-
-type 'a config_lock_receipt =
-  { value : 'a
-  ; warnings : config_lock_warning list
-  }
-
 val config_source_revision_to_string : config_source_revision -> string
 
 val config_commit_order_to_string : config_commit_order -> string
 
 val compare_config_commit_order : config_commit_order -> config_commit_order -> int
+
+val committed_receipt :
+  observation:config_observation ->
+  durability:config_durability ->
+  exact_output_registry:exact_output_registry_application ->
+  config_commit_receipt
+(** The receipt of a commit that just became visible, with the next number of
+    this process's commits. Ask it once per commit, under the file's lock. *)
+
+val attach_lock_warnings :
+  config_lock_warning list ->
+  config_commit_receipt ->
+  config_commit_receipt
+(** Attach the owning lock's observed release warnings to its completed commit. *)
 
 val config_lock_warning_code : config_lock_warning -> string
 (** The [code] the wire names the warning by. *)

@@ -7,7 +7,7 @@ type browser_service = private {instance_id:string;owner:Lane_addon_tool_export.
     run under, and the source its package serves. [installation] is the existing
     configured-declaration or manual-instance identity. It selects a durable
     binding; it does not replace the current instance/export-owner authority.
-    [caller_opened] says {!open_ego_space} started it for a caller, who opens
+    [caller_opened] says {!Lane_addon_ego_space.open_ego_space} started it for a caller, who opens
     its Space again by that Space's name; the operator installed the others. *)
 
 type browser_reading = { services : browser_service list; unready : Lane_addon_unready.t list }
@@ -46,7 +46,7 @@ val browser_export_reading :
   config:Workspace.config -> access:Lane_addon_sources.access ->
   Lane_addon_exports.tool_export list
 (** The exports of the browser services the caller may read. They are not
-    public tools: {!tool_export_snapshot} leaves them out, so several browser
+    public tools: {!Lane_addon_exports.tool_export_snapshot} leaves them out, so several browser
     installations may export one name. The browser host calls one by the
     identity of the service it chose. *)
 

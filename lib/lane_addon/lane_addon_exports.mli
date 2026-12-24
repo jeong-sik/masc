@@ -25,7 +25,7 @@ val tool_export_snapshot : config:Workspace.config -> access:Lane_addon_sources.
     Visibility follows verified caller authority; an installation the caller
     cannot read is in no list. Public tools only: the exports and unready
     installations of MCP tool packages. Browser services are read with
-    {!browser_service_reading}. *)
+    {!Lane_addon_browser_service.browser_service_reading}. *)
 
 val webhook_exports : config:Workspace.config -> access:Lane_addon_sources.access ->
   reserved:string list -> route:Lane_addon_tool_export.webhook_route ->

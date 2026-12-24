@@ -26,6 +26,8 @@ val prepare_sampling_handler :
 val browser_source_table :
   Browser_configuration.t option -> backend:Browser_lane.Backend.t ->
   'a Browser_configuration.source -> ('a, string) result
+(** The table a browser worker starts its source from: [Error] when no
+    runtime.toml was loaded or it has no table for that source. *)
 
 val backend :
   store:Lane_addon_store.t -> artifact_store:Tool_blob_store.t -> unit ->

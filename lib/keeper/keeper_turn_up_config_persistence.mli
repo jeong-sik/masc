@@ -117,7 +117,7 @@ val persist_with_publication :
   config:Workspace.config ->
   parsed:Keeper_turn_up_args.parsed_args ->
   meta:Keeper_meta_contract.keeper_meta ->
-  publish:(Runtime_config_projection.keeper_assignment_transaction -> outcome -> 'a publication) ->
+  publish:(Runtime_config_file.keeper_assignment_transaction -> outcome -> 'a publication) ->
   unit ->
   ('a receipt, error) result
 (** The callback participates only in the runtime assignment transaction.
@@ -210,7 +210,7 @@ module For_testing : sig
     config:Workspace.config ->
     parsed:Keeper_turn_up_args.parsed_args ->
     meta:Keeper_meta_contract.keeper_meta ->
-    publish:(Runtime_config_projection.keeper_assignment_transaction -> outcome -> 'a publication) ->
+    publish:(Runtime_config_file.keeper_assignment_transaction -> outcome -> 'a publication) ->
     unit ->
     ('a receipt, error) result
 
@@ -250,7 +250,7 @@ module For_testing : sig
     parsed:Keeper_turn_up_args.parsed_args ->
     meta:Keeper_meta_contract.keeper_meta ->
     publish:
-      (Runtime_config_projection.keeper_assignment_transaction -> outcome -> 'a publication) ->
+      (Runtime_config_file.keeper_assignment_transaction -> outcome -> 'a publication) ->
     unit ->
     ('a receipt, error) result
 end

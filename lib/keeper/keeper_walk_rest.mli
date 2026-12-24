@@ -55,7 +55,7 @@ type walk_rest =
       }
 
 (** The rest of the walk a turn resuming a deferred suffix dispatches
-    ({!resumed_runtime_lane}). A resting suffix path does not hold the turn
+    ({!Keeper_walk_order.resumed_runtime_lane}). A resting suffix path does not hold the turn
     while a lane candidate that was not told to rest can take it. *)
 val deferred_lane_rest :
   ?keeper_name:string -> spill:Runtime.spill -> now:float -> Keeper_walk_order.deferred_runtime_lane -> walk_rest
@@ -66,7 +66,7 @@ val resolved_lane_walk_rest :
   ?keeper_name:string -> spill:Runtime.spill -> now:float -> Runtime_lane.t -> walk_rest option
 
 (** A fresh walk of an assignment, ordered as a turn without a deferred suffix
-    orders it: {!assignment_walk_order}'s head and its rest. When [keeper_name]
+    orders it: {!Keeper_walk_order.assignment_walk_order}'s head and its rest. When [keeper_name]
     is supplied, a [spread_by_keeper] lane rotates to that Keeper's entry
     candidate before checking rest. With [Operator_keeper_spill] the spare
     candidates {!Runtime.lane_walk} admits follow the lane's, as they do in
@@ -83,7 +83,7 @@ val assignment_next_dated_release : now:float -> spill:Runtime.spill -> string -
     shared by the heartbeat cycle and the chat lane's deferred retry.
     A deferred suffix dispatches now when the head of its resumed walk
     serves, else waits as {!deferred_lane_rest} says. A suffix that opens no
-    turn ({!deferred_lane_opens_a_turn}) returns [None] while that head serves.
+    turn ({!Keeper_walk_order.deferred_lane_opens_a_turn}) returns [None] while that head serves.
     Without a suffix a multi-candidate assignment uses its fresh walk's rest:
     a serving head returns [None] (ordinary cadence), while a resting head
     waits for that walk's release. A walk of one candidate, with no spare

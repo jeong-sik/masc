@@ -43,7 +43,7 @@ val purge_project :
     only on 2.1.288 or later, with the environment of a turn and no settings
     layer. [timeout_s] bounds the two together. [cwd] is where the CLI starts
     and the directory capability its stdout file is opened through, as for
-    {!probe_subscription}. *)
+    {!Runtime_claude_auth_status.probe_subscription}. *)
 
 val with_system_prompt_file : string option -> (string option -> 'a) -> 'a
 (** [with_system_prompt_file (Some contents) use] writes [contents] to a new
@@ -96,7 +96,7 @@ val run_turn :
     and selected-model access are established by the actual turn.
 
     The client reads the notations of [prompt] itself, whatever
-    [config.native] grants ({!prompt_notations}). A [Native_none] turn starts
+    [config.native] grants ({!Runtime_claude_command.prompt_notations}). A [Native_none] turn starts
     the client with [@path] mentions off, so the model gets the path, not the
     file or the listing. On an account where
     {!Runtime_account_access.authorize_native_for_account} refuses

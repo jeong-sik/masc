@@ -13,7 +13,7 @@ let runtime_config_atomic_failure
   then
     let detail = Fs_compat.atomic_replace_failure_to_string failure in
     Ok
-      (Runtime_config_file.committed_receipt
+      (Runtime_config_projection.committed_receipt
          ~observation
          ~durability:(Durability_unconfirmed { detail })
          ~exact_output_registry)
@@ -155,7 +155,7 @@ let commit_config_text_locked_attempt
        let exact_output_registry = publish () in
        Ok
          (committed
-            (Runtime_config_file.committed_receipt ~observation ~durability:Durable ~exact_output_registry))
+            (Runtime_config_projection.committed_receipt ~observation ~durability:Durable ~exact_output_registry))
      | Error (failure : Fs_compat.atomic_replace_failure) ->
        (match failure.stage with
         | Fs_compat.Before_rename ->
@@ -196,7 +196,7 @@ let commit_config_text_locked_attempt
      | Ok (Runtime_exact_output_registry.Committed `Durable) ->
        Ok
          (committed
-            (Runtime_config_file.committed_receipt ~observation ~durability:Durable ~exact_output_registry))
+            (Runtime_config_projection.committed_receipt ~observation ~durability:Durable ~exact_output_registry))
      | Ok
          (Runtime_exact_output_registry.Committed
            (`Durability_unconfirmed failure)) ->
@@ -256,8 +256,8 @@ let save_config_text_with_replace_file
     Runtime_config_file.with_runtime_config_write_lock path (fun () ->
       commit_runtime_config_text ~replace_file ~path content)
   in
-  let* receipt = locked.value in
-  Ok (Runtime_config_file.attach_lock_warnings locked.warnings receipt)
+  let* receipt = locked.Runtime_config_file.value in
+  Ok (Runtime_config_projection.attach_lock_warnings locked.Runtime_config_file.warnings receipt)
 ;;
 
 let save_config_text ?runtime_config_path content =
@@ -299,13 +299,13 @@ let save_config_text_if_current
           commit_runtime_config_text ?key_files ~path content |> Result.map_error failed)
     |> Result.map_error failed
   in
-  match locked.value with
-  | Ok receipt -> Ok (Runtime_config_file.attach_lock_warnings locked.warnings receipt)
+  match locked.Runtime_config_file.value with
+  | Ok receipt -> Ok (Runtime_config_projection.attach_lock_warnings locked.Runtime_config_file.warnings receipt)
   | Error error ->
     List.iter
       (function Config_lock_release_unconfirmed detail ->
         Log.Misc.warn "runtime source edit lock release unconfirmed: %s" detail)
-      locked.warnings;
+      locked.Runtime_config_file.warnings;
     Error error
 ;;
 
@@ -324,8 +324,8 @@ let edit_config_text ?runtime_config_path edit =
       let catalog = Llm_provider.Catalog_snapshot.observe () in
       commit_runtime_config_text ~catalog ~path (edit content))
   in
-  let* receipt = locked.value in
-  Ok (Runtime_config_file.attach_lock_warnings locked.warnings receipt)
+  let* receipt = locked.Runtime_config_file.value in
+  Ok (Runtime_config_projection.attach_lock_warnings locked.Runtime_config_file.warnings receipt)
 ;;
 
 type config_edit =
@@ -347,11 +347,11 @@ let edit_config_text_if_changed ?runtime_config_path edit =
       else
         Result.map (fun receipt -> `Committed receipt) (commit_runtime_config_text ~catalog ~path edited))
   in
-  let* outcome = locked.value in
+  let* outcome = locked.Runtime_config_file.value in
   match outcome with
   | `Unchanged observation ->
-    Ok (Config_text_unchanged { observation; lock_warnings = locked.warnings })
-  | `Committed receipt -> Ok (Config_text_committed (Runtime_config_file.attach_lock_warnings locked.warnings receipt))
+    Ok (Config_text_unchanged { observation; lock_warnings = locked.Runtime_config_file.warnings })
+  | `Committed receipt -> Ok (Config_text_committed (Runtime_config_projection.attach_lock_warnings locked.Runtime_config_file.warnings receipt))
 ;;
 
 let prepare_config_text ?runtime_config_path ?called ?order_names ?key_files content =
@@ -446,7 +446,7 @@ module For_testing = struct
     Runtime_config_file.with_runtime_config_write_lock_using
       ~require_resolved:(Keeper_config_journal.For_testing.require_resolved_with_sync_parent ~sync_parent)
       File_lock_eio.with_durable_lock_observed runtime_config_path action
-    |> Result.map (fun receipt -> receipt.value)
+    |> Result.map (fun receipt -> receipt.Runtime_config_file.value)
   ;;
   let save_config_text_with_sync_parent
       ?runtime_config_path

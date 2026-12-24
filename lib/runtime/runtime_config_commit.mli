@@ -31,7 +31,7 @@ val save_config_text :
   ?runtime_config_path:string -> string -> (Runtime_config_projection.config_commit_receipt, string) result
 (** Validate raw runtime.toml and prepare its exact-output replacement without
     changing the active registry: a resolver snapshot built from the catalog
-    {!exact_output_resolver_catalog} names for the runtimes this text loads,
+    {!Runtime_exact_output_publication.exact_output_resolver_catalog} names for the runtimes this text loads,
     with every lane admitted against it, so a changed binding field such as
     [exact-body-timeout-s] is what the replacement carries. A text the
     registry cannot be rebuilt from is refused before the write when the file
@@ -50,7 +50,7 @@ val save_config_text :
     ({!install_first_registry}).
 
     The first text that loads ends the wait of a server whose boot had none it
-    could use ({!enter_setup_required}).
+    could use ({!Runtime.enter_setup_required}).
 
     Refused when the text leaves a Fusion preset seat, enabled or not, on a
     name no order of the text has, unless that seat (same preset, kind and
@@ -70,7 +70,7 @@ val save_config_text_if_current :
     write lock. A conflict returns the current immutable observation without
     writing the file or changing runtime/registry state. A matching revision
     uses {!save_config_text}'s validation, durability and application contract.
-    [key_files] is {!Are_here} when left out.
+    [key_files] is {!Runtime_config_check.Are_here} when left out.
     Invalid revisions and read/validation/write failures are [Config_edit_failed]. *)
 
 (** How a server makes the exact-output registry while none is published, as
@@ -114,7 +114,7 @@ val commit_config_text_locked :
   (Runtime_config_projection.config_commit_receipt, Runtime_config_projection.config_commit_error) result
 (** Validate and commit runtime.toml, then republish the live runtime
     registry, for a caller that already holds the config write lock:
-    {!with_config_lock} took the durable lock and resolved the keeper
+    {!Runtime_config_file.with_config_lock} took the durable lock and resolved the keeper
     journal. Everything else is {!save_config_text}'s -- the same validation,
     the same atomic replace, the same receipt. Callers outside the lock use
     {!save_config_text}; replacing the file without this commit leaves the
@@ -170,7 +170,7 @@ val validate_config_text :
     enforces. Returns [Ok ()] when the text would be accepted for save;
     [Error msg] with the reason otherwise. The reason names the file as
     [called], its path when left out: an HTTP answer carries no path.
-    [key_files] is {!Are_here} when left out. *)
+    [key_files] is {!Runtime_config_check.Are_here} when left out. *)
 
 val preview_config_text :
   ?runtime_config_path:string -> string -> (string list, string) result
@@ -191,6 +191,8 @@ val commit_runtime_config_text :
   ?replace_file:(string -> string -> (unit, Fs_compat.atomic_replace_failure) Result.t) ->
   ?key_files:Runtime_config_check.key_files -> path:string -> string ->
   (Runtime_config_projection.config_commit_receipt, string) result
+(** The commit of {!save_config_text} without its lock: the caller already
+    holds the config write lock of [path]. *)
 
 val prepare_config_text :
   ?runtime_config_path:string -> ?called:string -> ?order_names:(string * string) list ->

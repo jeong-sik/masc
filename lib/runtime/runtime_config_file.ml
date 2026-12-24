@@ -4,6 +4,21 @@ open Runtime_config_error
 open Runtime_config_text
 open Result.Syntax
 
+type keeper_assignment_transaction =
+  | Missing_runtime_config of { keeper_name : string }
+  | Present_runtime_config of
+      { path : string
+      ; source_text : string
+      ; keeper_name : string
+      ; orders : string list
+      ; revision : keeper_assignment_revision
+      }
+
+type 'a config_lock_receipt =
+  { value : 'a
+  ; warnings : config_lock_warning list
+  }
+
 let config_path () : string option =
   Config_dir_resolver.log_warnings ~context:"Runtime" ();
   let resolution = Config_dir_resolver.resolve () in
@@ -157,26 +172,6 @@ let runtime_parse_errors_to_string errs =
   |> String.concat "; "
 ;;
 
-let runtime_config_commit_order = ref Int64.zero
-let runtime_config_commit_order_mu = Stdlib.Mutex.create ()
-
-let committed_receipt ~observation ~durability ~exact_output_registry =
-  let order =
-    (* Process-global publication order spans every runtime.toml authority.
-       The file lock is path-scoped, so distinct config paths can commit on
-       different domains and must synchronize this shared sequence here. *)
-    Stdlib.Mutex.protect runtime_config_commit_order_mu (fun () ->
-      runtime_config_commit_order := Int64.succ !runtime_config_commit_order;
-      !runtime_config_commit_order)
-  in
-  { observation
-  ; durability
-  ; order = Config_commit_order order
-  ; lock_warnings = []
-  ; exact_output_registry
-  }
-;;
-
 let with_runtime_config_lock_using observe path f =
   let lock_path = path ^ ".lock" in
   match observe ~lock_path f with
@@ -210,10 +205,6 @@ let with_runtime_config_write_lock_using
 let with_runtime_config_write_lock path f =
   with_runtime_config_write_lock_using
     File_lock_eio.with_durable_lock_observed path f
-;;
-
-let attach_lock_warnings warnings receipt =
-  { receipt with lock_warnings = receipt.lock_warnings @ warnings }
 ;;
 
 let with_config_lock_observed ~runtime_config_path action =

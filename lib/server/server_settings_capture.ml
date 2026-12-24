@@ -770,7 +770,7 @@ let with_setting_locks ~base_path ~config_root body =
         Prompt_registry.with_override_snapshot body))
     |> Result.map_error (fun detail -> Lock_failed detail)
   in
-  let* { Runtime_config_projection.value; warnings } =
+  let* { Runtime_config_file.value; warnings } =
     held.value |> Result.map_error (fun detail -> Lock_failed detail)
   in
   let* value = value in

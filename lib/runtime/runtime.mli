@@ -372,6 +372,9 @@ val enter_setup_required : reason:Runtime_startup_state.reason -> unit -> unit
 val skills_table : string
 
 val exact_output_registry_stale_ref : Runtime_config_projection.exact_output_registry_stale option Atomic.t
+(** What {!exact_output_registry_stale} reads. {!Runtime_exact_output_publication}
+    sets it for each commit, under the config write lock, and
+    {!publish_exact_output_registry} clears it. *)
 
 module Admission_accounts : Map.S with type key = string
 
@@ -437,10 +440,19 @@ type loaded_state =
   }
 
 val publish_loaded_state : loaded_state -> unit
+(** Replaces the runtimes, orders and settings that this process serves, and
+    wakes those who wait for a change. {!set_loaded} and a test that restores
+    its snapshot call it. *)
 
 val note_config_text_visible : unit -> unit
 
-val set_loaded : observation:Runtime_config_projection.config_observation -> exact_output_lane_decls:Runtime_schema.exact_output_lane_decl list -> Runtime_config_load.materialized_config -> unit
+val set_loaded :
+  observation:Runtime_config_projection.config_observation ->
+  exact_output_lane_decls:Runtime_schema.exact_output_lane_decl list ->
+  Runtime_config_load.materialized_config -> unit
+(** Makes one loaded runtime.toml text the one this process serves. Boot calls
+    it, and {!Runtime_config_commit} once the replaced file is visible, under
+    the config write lock. *)
 
 val binding_observations : include_http:bool -> Runtime_instance.t list -> (string * Runtime_exact_output_registry.runtime_observation) list
 

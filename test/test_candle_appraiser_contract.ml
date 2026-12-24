@@ -257,7 +257,7 @@ let test_a_question_that_one_slot_took_is_asked_again () =
   (match ask "one-slot-took-it" Candle_payout_laws.Pulse with
    | Ok answer -> check string "the answer is used" F.cli_primary_runtime answer.trace.slot_id
    | Error error -> fail (Candle_appraisal.error_to_string error));
-  client := Error (Fusion_official_client.Claude_failure (Runtime_claude_code.Context_window_exceeded
+  client := Error (Fusion_official_client.Claude_failure (Runtime_claude_error.Context_window_exceeded
     {message="fixture overflow";tool_effect_attempted=false;response_emitted=false}));
   waits "another question is handed over" (ask "both-refused" Candle_payout_laws.Event);
   check string "both slots refuse it" "input_refused" (serve ());

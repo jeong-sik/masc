@@ -407,7 +407,7 @@ let assign path ~keeper_name ~runtime_id =
     Runtime_config_file.with_keeper_assignment_transaction ~runtime_config_path:path ~keeper_name
       (fun transaction -> Runtime_keeper_assignment.commit_keeper_assignment transaction ~runtime_id)
   with
-  | Ok locked -> locked.Runtime_config_projection.value
+  | Ok locked -> locked.Runtime_config_file.value
   | Error detail -> Error detail
 ;;
 
@@ -1432,7 +1432,7 @@ let test_missing_runtime_config_is_typed_without_fabricated_revision () =
   with
   | Error detail -> Alcotest.failf "missing observation failed: %s" detail
   | Ok receipt ->
-    (match receipt.Runtime_config_projection.value with
+    (match receipt.Runtime_config_file.value with
      | Runtime_config_projection.Runtime_config_missing ->
        Alcotest.(check bool) "runtime.toml remains absent" false (Sys.file_exists path)
      | Runtime_config_projection.Runtime_config_present _ ->

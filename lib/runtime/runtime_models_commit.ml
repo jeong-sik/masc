@@ -184,14 +184,14 @@ let commit_models_plan ?replace_file ?runtime_config_path ~expected_source_revis
       , made ))
     |> Result.map_error failed
   in
-  match locked.value with
+  match locked.Runtime_config_file.value with
   | Ok (edit, made) ->
-    Ok ({ edit with receipt = Runtime_config_file.attach_lock_warnings locked.warnings edit.receipt }, made)
+    Ok ({ edit with receipt = Runtime_config_projection.attach_lock_warnings locked.Runtime_config_file.warnings edit.receipt }, made)
   | Error error ->
     List.iter
       (function Config_lock_release_unconfirmed detail ->
         Log.Misc.warn "model settings edit lock release unconfirmed: %s" detail)
-      locked.warnings;
+      locked.Runtime_config_file.warnings;
     Error error
 ;;
 

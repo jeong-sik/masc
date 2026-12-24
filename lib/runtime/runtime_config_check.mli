@@ -10,7 +10,7 @@ val fusion_seats_on_no_order : string -> (string list, string) result
 (** What is wrong with each Fusion seat of a runtime.toml text that names no
     order of it, one message a seat, whether or not [\[fusion\]] is on. Every
     run of its preset fails there. A save judges only the seats it adds, so
-    {!validate_config_text} takes a text whose seats were broken on disk
+    {!Runtime_config_commit.validate_config_text} takes a text whose seats were broken on disk
     already. *)
 
 val judged_orders : Runtime_schema.config -> Runtime_order_admission.judgement

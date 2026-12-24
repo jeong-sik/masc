@@ -14,7 +14,7 @@ val autocompact_window : int -> (autocompact_window, string) result
 
 type config =
   { cli_path : string
-    (** The client command. {!probe_subscription} and {!run_turn} look for it at
+    (** The client command. {!Runtime_claude_auth_status.probe_subscription} and {!Runtime_claude_code.run_turn} look for it at
         each start ({!Runtime_official_cli_install.spawn_path}). *)
   ; cwd : string
   ; model : string option
@@ -74,7 +74,7 @@ val default_config : cwd:string -> config
 (** What the client does by itself with two notations of a prompt before the
     request: an [@path] attaches the file or the listing of the directory it
     names, as the user of the server process can read it, and a leading
-    [/name] runs a command or a skill of the client. {!run_turn} decides it
+    [/name] runs a command or a skill of the client. {!Runtime_claude_code.run_turn} decides it
     from the account and [config.native]. *)
 type prompt_notations =
   | Mentions_and_commands

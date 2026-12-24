@@ -3,7 +3,7 @@
 val login_environment : account_home:string -> (string array, Runtime_claude_error.error) result
 (** The environment of the login CLI on [account_home], which the login
     creates the account in. It starts no CLI itself, and no turn or probe runs
-    on it: those take an {!authorized_account}. *)
+    on it: those take an {!Runtime_claude_account.authorized_account}. *)
 
 val probe_subscription :
   mgr:_ Eio.Process.mgr ->

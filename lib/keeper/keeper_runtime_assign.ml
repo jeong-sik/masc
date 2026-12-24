@@ -91,7 +91,7 @@ let assign ~runtime_config_path ~keeper_name ~runtime_id =
   with
   | Error reason -> Not_read { runtime_id; reason }
   | Ok locked ->
-    with_lock_warnings (List.map lock_warning locked.Runtime_config_projection.warnings) locked.value
+    with_lock_warnings (List.map lock_warning locked.Runtime_config_file.warnings) locked.value
 ;;
 
 let string_or_null = function

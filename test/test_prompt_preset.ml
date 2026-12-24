@@ -1448,7 +1448,7 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
       | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
       | _ -> fail "report part must be an object" in
     let warnings = [Runtime_config_projection.Config_lock_release_unconfirmed "fixture unlock observation"] in
-    let warned = Runtime_config_file.attach_lock_warnings warnings receipt in
+    let warned = Runtime_config_projection.attach_lock_warnings warnings receipt in
     let decoded_warned =
       or_fail (Runtime_config_projection.Config_commit_wire.of_yojson (Runtime_config_projection.config_commit_receipt_to_yojson warned)) in
     check bool "lock warning projection retains original detail" true

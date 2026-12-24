@@ -31,10 +31,10 @@ val edit_models :
   expected_source_revision:string ->
   Runtime_models_edit.change list ->
   (models_edit, models_edit_error) result
-(** Make every change or none, and commit the text as {!save_config_text}
+(** Make every change or none, and commit the text as {!Runtime_config_commit.save_config_text}
     does. Read, comparison and commit share the config write lock. No change
     at all loads the file as it is now, so an edit made by hand takes effect.
-    [replace_file] is as in {!commit_config_text_locked}. A caller learns from
+    [replace_file] is as in {!Runtime_config_commit.commit_config_text_locked}. A caller learns from
     it whether the file was replaced, also when this raises. *)
 
 val connect_accounts :

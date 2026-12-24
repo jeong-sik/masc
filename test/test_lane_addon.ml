@@ -2071,7 +2071,7 @@ sources = []
       List.length (exports ()) = expected) in
   enable true "show"; settle 2;
   let frozen = exports () in
-  let tool name = List.find (fun (e:Runtime.tool_export) -> e.tool.name=name) frozen in
+  let tool name = List.find (fun (e:Lane_addon_exports.tool_export) -> e.tool.name=name) frozen in
   let snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"fixture has no Skill sources" in
   let surface tools =
     Keeper_capability_surface.create_with_descriptors
@@ -2509,7 +2509,7 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
   let exports () = (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports in
   await (Eio.Stdenv.clock env) (fun () -> List.length (exports ()) = List.length names);
   let call name arguments =
-    let export = List.find (fun (export : Runtime.tool_export) -> export.tool.name=name) (exports ()) in
+    let export = List.find (fun (export : Lane_addon_exports.tool_export) -> export.tool.name=name) (exports ()) in
     Machine_addon_host.call ~principal:(Lane_addon_call_context.Host_actor "fixture")
       ~config ~access ~reserved:[] ~export ~arguments in
   List.iter (fun name -> check bool "enabled machine can execute" true (Result.is_ok (call name (`Assoc []))))
@@ -2561,7 +2561,7 @@ let test_machine_export_host_admission () = with_fixture (fun env _sw config dir
     let exports () = (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports in
     await clock (fun () -> List.length (exports ()) = 4);
     let call ~principal name arguments =
-      let export = List.find (fun (export : Runtime.tool_export) -> export.tool.name = name) (exports ()) in
+      let export = List.find (fun (export : Lane_addon_exports.tool_export) -> export.tool.name = name) (exports ()) in
       Machine_addon_host.call ~principal ~config ~access ~reserved:[] ~export ~arguments in
     let principal = Lane_addon_call_context.Authenticated_agent "fixture-operator" in
     let denied = call ~principal "masc_dos_pass" (`Assoc ["to", `String "not-invited"]) in
@@ -2620,21 +2620,21 @@ let test_machine_notices_keep_effect_order () =
    as refreshing, and a call held inside the worker while [inside] looks. *)
 type export_bench = {
   call : string -> Yojson.Safe.t ->
-    (Mcp_protocol.Mcp_types.tool_result, Runtime.tool_call_error) result;
+    (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result;
   refreshing : unit -> bool;
   settled : unit -> bool;
   while_held : string -> Yojson.Safe.t -> (unit -> unit) ->
-    (Mcp_protocol.Mcp_types.tool_result, Runtime.tool_call_error) result;
+    (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result;
   await_exports : int -> unit;
 }
 
 let export_bench env sw config state ~id ~observed =
   let clock = Eio.Stdenv.clock env in
   let access = Lane_addon_sources.Operator_configuration in
-  let exports () = List.filter (fun (export : Runtime.tool_export) -> export.instance_id = id)
+  let exports () = List.filter (fun (export : Lane_addon_exports.tool_export) -> export.instance_id = id)
     (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports in
   let call name arguments =
-    let export = List.find (fun (export : Runtime.tool_export) -> export.tool.name = name) (exports ()) in
+    let export = List.find (fun (export : Lane_addon_exports.tool_export) -> export.tool.name = name) (exports ()) in
     Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export ~arguments in
   let refreshing () = match Lane_addon_exports.observation_for_export ~config ~access ~name:observed with
     | Ok (Some snapshot) -> snapshot.refreshing
@@ -2850,7 +2850,7 @@ let test_a_consumer_refused_during_a_call_captures_again () =
   let observed = producer_observes () in
   let exports = Lane_addon_exports.tool_export_snapshot ~config
     ~access:Lane_addon_sources.Operator_configuration ~reserved:[] in
-  let write = List.find (fun (export : Runtime.tool_export) ->
+  let write = List.find (fun (export : Lane_addon_exports.tool_export) ->
     export.instance_id = producer && export.tool.name = declared_write) exports.exports in
   let entered, signal_entered = Eio.Promise.create () in
   let never, _ = Eio.Promise.create () in

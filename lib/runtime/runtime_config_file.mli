@@ -1,24 +1,43 @@
 (** The runtime.toml file: where it is, its text and revision, its lock, the receipt of a commit, and one Keeper's assignment as the file has it. *)
 
+type keeper_assignment_transaction = private
+  | Missing_runtime_config of { keeper_name : string }
+  | Present_runtime_config of
+      { path : string
+      ; source_text : string
+      ; keeper_name : string
+      ; orders : string list
+      ; revision : Runtime_config_projection.keeper_assignment_revision
+      }
+(** One Keeper's assignment as the file has it, read and held under the locks of
+    {!with_keeper_assignment_transaction}. *)
+
+type 'a config_lock_receipt = private
+  { value : 'a
+  ; warnings : Runtime_config_projection.config_lock_warning list
+  }
+(** What an action under the file's lock returned, and whether the lock's
+    release was confirmed. *)
+
 val with_keeper_assignment_transaction :
   ?runtime_config_path:string ->
   keeper_name:string ->
-  (Runtime_config_projection.keeper_assignment_transaction -> 'a) ->
-  ('a Runtime_config_projection.config_lock_receipt, string) result
+  (keeper_assignment_transaction -> 'a) ->
+  ('a config_lock_receipt, string) result
 (** Hold the process-wide and durable [runtime.toml] locks while observing and
     acting on one Keeper assignment. Callers that also hold a Keeper manifest
     lock must always acquire that manifest lock first. An unresolved journal
     rejects the callback before it observes or mutates the assignment. *)
 
 val keeper_assignment_revision :
-  Runtime_config_projection.keeper_assignment_transaction -> Runtime_config_projection.keeper_assignment_revision
+  keeper_assignment_transaction -> Runtime_config_projection.keeper_assignment_revision
 
 val keeper_assignment_orders :
-  Runtime_config_projection.keeper_assignment_transaction -> string list
+  keeper_assignment_transaction -> string list
 (** The orders the file declares, which is what an assignment can name. *)
 
 val keeper_assignment_transaction_path :
-  Runtime_config_projection.keeper_assignment_transaction -> string option
+  keeper_assignment_transaction -> string option
 
 val config_path : unit -> string option
 (** Path to the runtime config TOML, or [None] if unresolved. Delegates to
@@ -42,15 +61,9 @@ val with_config_lock :
     The action must not recursively invoke a config writer. *)
 
 val with_config_lock_observed : runtime_config_path:string -> (unit -> 'a) ->
-  ('a Runtime_config_projection.config_lock_receipt, string) result
+  ('a config_lock_receipt, string) result
 (** The same writer admission, retaining completed action values and lock-release
     warnings separately. The action must not recursively invoke a config writer. *)
-
-val attach_lock_warnings :
-  Runtime_config_projection.config_lock_warning list ->
-  Runtime_config_projection.config_commit_receipt ->
-  Runtime_config_projection.config_commit_receipt
-(** Attach the owning lock's observed release warnings to its completed commit. *)
 
 val with_manifest_config_lock :
   runtime_config_path:string -> manifest_path:string ->
@@ -67,28 +80,22 @@ val forget_config_observation_cache : string -> unit
 
 val runtime_parse_errors_to_string : Runtime_toml.parse_error list -> string
 
-val committed_receipt :
-  observation:Runtime_config_projection.config_observation ->
-  durability:Runtime_config_projection.config_durability ->
-  exact_output_registry:Runtime_config_projection.exact_output_registry_application ->
-  Runtime_config_projection.config_commit_receipt
-
 val with_runtime_config_lock_using :
   (lock_path:string -> 'a -> 'b File_lock_eio.durable_lock_observation) -> string -> 'a ->
-  ('b Runtime_config_projection.config_lock_receipt, string) result
+  ('b config_lock_receipt, string) result
 
 val with_runtime_config_write_lock_using :
   ?require_resolved:(runtime_config_path:string -> (unit, string) result) ->
   (lock_path:string -> (unit -> ('a, string) result) -> ('b, string) result File_lock_eio.durable_lock_observation) ->
-  string -> (unit -> 'a) -> ('b Runtime_config_projection.config_lock_receipt, string) result
+  string -> (unit -> 'a) -> ('b config_lock_receipt, string) result
 
 val with_runtime_config_write_lock :
-  string -> (unit -> 'a) -> ('a Runtime_config_projection.config_lock_receipt, string) result
+  string -> (unit -> 'a) -> ('a config_lock_receipt, string) result
 
 val with_keeper_assignment_transaction_using :
-  with_lock:(string -> (unit -> ('a, string) result) -> (('a, string) result Runtime_config_projection.config_lock_receipt, string) result) ->
+  with_lock:(string -> (unit -> ('a, string) result) -> (('a, string) result config_lock_receipt, string) result) ->
   ?runtime_config_path:string -> keeper_name:string ->
-  (Runtime_config_projection.keeper_assignment_transaction -> 'a) ->
-  ('a Runtime_config_projection.config_lock_receipt, string) result
+  (keeper_assignment_transaction -> 'a) ->
+  ('a config_lock_receipt, string) result
 
 val closed_edit : ('a, Toml_line_editor.refusal) result -> ('a, string) result

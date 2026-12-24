@@ -1,27 +1,8 @@
 (** Runs one Keeper turn on its assigned lane, whichever runtime answers it.
 
-    Owns one Keeper turn over the MASC runtime boundary. Exposes the logical
-    entry points and the typed MASC/AGENT_CORE error helpers; provider- and
+    Owns one Keeper turn over the MASC runtime boundary and exposes its logical
+    entry points. Its errors are {!Keeper_internal_error}'s; provider- and
     model-shaped runner helpers stay behind the modules it calls. *)
-
-(** {1 MASC/AGENT_CORE structured errors}
-
-    Re-exported from {!Keeper_internal_error}. The manifest aliases keep the
-    facade's public types identical to the internal-error SSOT instead of
-    copying fresh nominal types into this interface. *)
-
-(* [struct include ... end] strengthens every type to an alias of the SSOT's,
-   which is what the hand-written [with type] list did one type at a time. It
-   is written this way because [fenced_cause] and [masc_internal_error] are
-   one recursive group: a [with type] on either member sees the
-   other as the copy this include made, so the manifest is refused. *)
-include module type of struct
-  include Keeper_internal_error
-end
-
-(** {1 Turn pipeline records} *)
-
-(** {1 Named runtime execution} *)
 
 type output_contract = Provider_default | Tool_verdict
 (** [Tool_verdict] leaves final prose unconstrained: API response_format is

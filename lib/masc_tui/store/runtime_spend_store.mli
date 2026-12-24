@@ -108,7 +108,7 @@ val velocity_series_24h : Runtime_state.t -> velocity_series_kind
 (** Chronological 24h dual-inverted throughput series for [Efficiency & Spend]:
     prefers real hourly input/output tokens when present, falling back cleanly
     to hourly calls & USD spend from [models_metrics], then hourly tool calls &
-    p95 latency from {!daily_tool_usage}. *)
+    p95 latency from {!Runtime_tools_store.daily_tool_usage}. *)
 
 val sync_keeper_companies : Wire_keepers_roster.keeper_summary list -> Runtime_state.t -> Runtime_state.t
 (** Sync keeper -> resolved company lookup table from the authoritative fleet

@@ -6,7 +6,7 @@ val filter_visible_declarations :
   Lane_addon_config.declaration list
 (** Filter declarative add-on definitions by caller read visibility, reusing the
     same desired-visibility resolution and [can_read] gate as
-    {!reconcile_configuration}. [Operator_configuration] sees every declaration;
+    {!Lane_addon_configuration_pass.reconcile_configuration}. [Operator_configuration] sees every declaration;
     non-operator callers see only declarations whose resolved desired visibility
     admits them (unresolved upstream dependencies or cycles fail closed). *)
 

@@ -1266,7 +1266,7 @@ let judge_runtime_config ~base_path path =
 ;;
 
 (* The path is the one boot locks for this BasePath, read by
-   [Runtime.config_path]'s rules. A relative BasePath is made absolute first:
+   [Runtime_config_file.config_path]'s rules. A relative BasePath is made absolute first:
    the resolver anchors a relative one at itself. *)
 let validate_runtime_config base_path allow_empty_workspace =
   match Unix.realpath base_path with

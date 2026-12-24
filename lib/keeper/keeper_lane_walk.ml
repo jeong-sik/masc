@@ -1,8 +1,6 @@
 open Keeper_internal_error
 open Result.Syntax
 
-open Keeper_internal_error
-
 type runtime_attempt_candidate =
   | Resolved_runtime of Runtime_instance.t
   | Missing_runtime of string

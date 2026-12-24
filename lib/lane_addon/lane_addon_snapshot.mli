@@ -24,7 +24,7 @@ val read_retained_image
 (** The bytes of one picture ({!Lane_addon_store.png_blob_reference_of_uri})
     that a row of observation [seq], past ones included, names as evidence.
     [access] must read the instance as it does for [Slice], and
-    {!authorize_retained_read} must admit [?keeper_caller]. Under
+    {!Lane_addon_retained_binding.authorize_retained_read} must admit [?keeper_caller]. Under
     [Multi_account_zone] an omitted [?keeper_caller] reads only [Shared]
     instances. [max_bytes] bounds the picture. *)
 

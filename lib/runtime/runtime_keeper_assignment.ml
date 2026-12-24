@@ -18,11 +18,11 @@ let normalized_assignment = function
 let commit_keeper_assignment_using ?egress_allow ~commit_text transaction ~runtime_id =
   let* requested = normalized_assignment runtime_id in
   match transaction with
-  | Missing_runtime_config _ ->
+  | Runtime_config_file.Missing_runtime_config _ ->
     (match requested, egress_allow with
      | Assignment_missing, None -> Ok (Assignment_unchanged Runtime_config_missing)
      | Assignment_present _, _ | Assignment_missing, Some _ -> Error Runtime_config_file.runtime_config_path_missing_message)
-  | Present_runtime_config transaction ->
+  | Runtime_config_file.Present_runtime_config transaction ->
   let current_assignment =
     match transaction.revision with
     | Runtime_config_present { assignment; _ } -> assignment
@@ -106,14 +106,14 @@ let remove_own_endpoint ~path ~release_endpoint content = function
 
 let commit_keeper_removal ~own_endpoint ~release_endpoint transaction =
   match transaction with
-  | Missing_runtime_config _ ->
+  | Runtime_config_file.Missing_runtime_config _ ->
     let endpoint_removal =
       match own_endpoint with
       | None -> Keeper_endpoint_not_named
       | Some endpoint -> Keeper_endpoint_undeclared endpoint
     in
     Ok { assignment_write = Assignment_unchanged Runtime_config_missing; endpoint_removal }
-  | Present_runtime_config transaction ->
+  | Runtime_config_file.Present_runtime_config transaction ->
     let* unassigned =
       edit_runtime_assignment_text transaction.source_text
         ~keeper_name:transaction.keeper_name ~runtime_id:None
@@ -141,8 +141,8 @@ let commit_keeper_removal ~own_endpoint ~release_endpoint transaction =
 
 let restore_keeper_assignment_transaction_using ~commit_text transaction =
   match transaction with
-  | Missing_runtime_config _ -> Ok (Assignment_unchanged Runtime_config_missing)
-  | Present_runtime_config transaction ->
+  | Runtime_config_file.Missing_runtime_config _ -> Ok (Assignment_unchanged Runtime_config_missing)
+  | Runtime_config_file.Present_runtime_config transaction ->
   let* current = Runtime_config_file.load_file_result transaction.path in
   if String.equal current transaction.source_text
   then Ok (Assignment_unchanged transaction.revision)

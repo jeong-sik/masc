@@ -1,6 +1,6 @@
 (** Deletes what Claude Code stored on disk for one project folder. *)
 
-(** What {!purge_project} did with the copy Claude Code keeps of a project. *)
+(** What {!Runtime_claude_code.purge_project} did with the copy Claude Code keeps of a project. *)
 type project_purge =
   | Project_purged  (** [claude purge --yes] exited 0. *)
   | Project_not_purged of string

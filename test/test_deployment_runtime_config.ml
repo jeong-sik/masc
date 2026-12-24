@@ -228,6 +228,22 @@ path = "/nowhere/no-such-key"
 |});
   ignore (passes "an account nobody calls is no reason to refuse" (run_helper exe root [])))
 
+(* Boot goes on with such a seat and a save finds it on disk already, but every
+   run of its preset fails. *)
+let test_fusion_seat_on_no_order_refused exe () = with_workspace (fun root ->
+  write_runtime_config root
+    (seed ()
+     ^ {|
+[fusion.presets.stray]
+panel = ["main"]
+judge = "claude-code.claude-opus-5-6"
+panel_system_prompt = "Answer."
+judge_system_prompt = "Judge."
+|});
+  let output = refuses "a Fusion seat no order answers is refused" (run_helper exe root []) in
+  reports output
+    {|[fusion.presets.stray].judge: no order is called "claude-code.claude-opus-5-6"; the orders are main|})
+
 (* Boot writes this build's runtime.toml where it is missing unless seeding is
    off, so absence alone refuses nothing. *)
 let test_absent_is_seeded_by_boot exe () = with_workspace (fun root ->
@@ -446,6 +462,8 @@ let () =
       test_case "a step boot goes past is refused" `Quick (test_passed_over_step_refused exe);
       test_case "an account boot goes past is refused" `Quick
         (test_passed_over_account_refused exe);
+      test_case "a Fusion seat on no order is refused" `Quick
+        (test_fusion_seat_on_no_order_refused exe);
       test_case "boot seeds a missing runtime.toml" `Quick
         (test_absent_is_seeded_by_boot exe);
       test_case "an unseeded absent runtime.toml needs an empty workspace" `Quick

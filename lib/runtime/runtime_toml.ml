@@ -235,9 +235,9 @@ let parse_exact_output_lanes (toml : Otoml.t)
          "[runtime.exact_output_lanes] must be a table of lane tables")
 ;;
 
-(* [runtime.addon_exact_lanes.<declaration id>.<output>]: the operator binds
-   slots to a Lane Add-on installation's named exact output. Each table takes
-   the keys and rules of a built-in lane table. Declarations load after this
+(* [runtime.addon_exact_lanes.<declaration id>.<output>]: the steps of a named
+   exact output of a Lane Add-on installation. Each table takes the keys and
+   rules of a built-in lane table. Declarations load after this
    file, so a pair no installation declares still loads; nothing is checked
    against them here. *)
 let parse_addon_exact_output_lanes (toml : Otoml.t)

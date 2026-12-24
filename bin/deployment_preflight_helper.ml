@@ -1243,6 +1243,13 @@ let judge_runtime_config ~base_path path =
         (Keeper_runtime_config.validation_warnings report);
       let* () = Runtime.validate_config_text ~runtime_config_path:path source_text in
       let* (_ : Fusion_policy.t) = Masc.Fusion_config_loader.load ~base_path in
+      (* Boot warns of such a seat, and a save finds it on disk already. *)
+      let* seats = Runtime.fusion_seats_on_no_order source_text in
+      let* () =
+        match seats with
+        | [] -> Ok ()
+        | _ :: _ -> Error (String.concat "; " seats)
+      in
       let* () =
         match Runtime.init_default_degraded_observation observation with
         | Error error -> Error (Runtime.strict_init_error_to_string error)

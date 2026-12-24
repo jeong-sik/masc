@@ -2592,20 +2592,41 @@ let order_names_of ((loaded : materialized_config), _, _) =
   Runtime_schema.order_names loaded.source_config.orders
 ;;
 
-(* The Fusion seats of [toml] on a name no order of the config [validated] has. *)
-let unknown_fusion_seats validated toml =
-  let orders = order_names_of validated in
-  Result.map
-    (List.filter (fun (_, _, route) -> not (List.mem (String.trim route) orders)))
-    (Fusion_config.seat_routes_of_toml toml)
-;;
-
 (* Two seats are the same seat when a run would read them the same: same
    preset, same kind, same trimmed route. *)
 let same_seat (preset, seat, route) (preset', seat', route') =
   String.equal preset preset'
   && Fusion_policy.equal_seat_kind seat seat'
   && String.equal (String.trim route) (String.trim route')
+;;
+
+(* The Fusion seats of [toml] on a name that is none of [orders], each once. *)
+let unknown_fusion_seats ~orders toml =
+  let add found ((_, _, route) as seat) =
+    if List.mem (String.trim route) orders || List.exists (same_seat seat) found
+    then found
+    else seat :: found
+  in
+  Fusion_config.seat_routes_of_toml toml
+  |> Result.map (fun seats -> List.rev (List.fold_left add [] seats))
+;;
+
+let unknown_seat_to_string ~orders (preset, seat, route) =
+  Printf.sprintf
+    "%s: %s"
+    (route_reference_to_string (Fusion_seat { preset; seat }))
+    (no_order ~orders route)
+;;
+
+let fusion_seats_on_no_order content =
+  let* toml = lane_edit_toml content in
+  let* (config : Runtime_schema.config) =
+    Runtime_toml.parse_string content |> Result.map_error runtime_parse_errors_to_string
+  in
+  let orders = Runtime_schema.order_names config.orders in
+  unknown_fusion_seats ~orders toml
+  |> Result.map (List.map (unknown_seat_to_string ~orders))
+  |> Result.map_error Fusion_config.config_error_message
 ;;
 
 (* A save must not leave a Fusion seat on a name no order has: every run of that
@@ -2633,7 +2654,8 @@ let validate_fusion_seats ~config_path ~validated content =
       (fun detail -> "runtime config parse failed: " ^ detail)
       (Otoml.Parser.from_string_result content)
   in
-  match unknown_fusion_seats validated toml with
+  let orders = order_names_of validated in
+  match unknown_fusion_seats ~orders toml with
   | Error _ | Ok [] -> Ok ()
   | Ok unresolved ->
     let on_disk =
@@ -2645,29 +2667,15 @@ let validate_fusion_seats ~config_path ~validated content =
            , parse_and_validate_config_text ~config_path text )
          with
          | Ok previous_toml, Ok previous ->
-           Result.value (unknown_fusion_seats previous previous_toml) ~default:[]
+           Result.value
+             (unknown_fusion_seats ~orders:(order_names_of previous) previous_toml)
+             ~default:[]
          | Error _, _ | _, Error _ -> [])
     in
-    let newly =
-      List.fold_left
-        (fun found seat ->
-           if List.exists (same_seat seat) (on_disk @ found) then found else found @ [ seat ])
-        []
-        unresolved
-    in
-    (match newly with
+    (match List.filter (fun seat -> not (List.exists (same_seat seat) on_disk)) unresolved with
      | [] -> Ok ()
-     | _ :: _ ->
-       Error
-         (String.concat
-            "; "
-            (List.map
-               (fun (preset, seat, route) ->
-                  Printf.sprintf
-                    "%s: %s"
-                    (route_reference_to_string (Fusion_seat { preset; seat }))
-                    (no_order ~orders:(order_names_of validated) route))
-               newly)))
+     | _ :: _ as newly ->
+       Error (String.concat "; " (List.map (unknown_seat_to_string ~orders) newly)))
 ;;
 
 (* The save precondition, shared by the writer and the preview endpoint, so a

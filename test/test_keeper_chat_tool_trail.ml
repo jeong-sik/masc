@@ -386,7 +386,21 @@ let test_executed_calls_of_two_runs () =
     (List.map
        (fun (call : Masc.Keeper_chat_types.tool_call) ->
           call.call_name, call.args, Option.map Ids.Execution_id.to_string call.execution_id)
-       (Trail.executed_calls t))
+       (Trail.executed_calls t));
+  (* A provider id that two calls opened with names neither. *)
+  Alcotest.(check (list (option string)))
+    "the execution that a provider id names"
+    [ None; None; None ]
+    (List.map
+       (fun call_id ->
+          Option.map Ids.Execution_id.to_string (Trail.execution_of_provider_call t ~call_id))
+       [ "c1"; "c2"; "c3" ]);
+  Alcotest.(check (option string))
+    "an id that one call opened with names its execution"
+    (Some "exec-1")
+    (Option.map Ids.Execution_id.to_string
+       (Trail.execution_of_provider_call ~call_id:"c1"
+          (trail_of [ started "run-1"; tool_start "c1" "Read"; tool_end "c1"; ran "c1" "exec-1" ])))
 ;;
 
 (* --- result digest ------------------------------------------------------- *)

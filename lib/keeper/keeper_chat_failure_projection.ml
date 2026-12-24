@@ -84,27 +84,31 @@ let prepare (operation : Operation.t) =
                     Keeper_request_failure.sanitize_person_text
                       ("Keeper request failed: " ^ message) }))
 
+let journal_trail ~base_path ~keeper_name ~operation_id =
+  match Journal.read_journal_path_result
+      (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id) with
+  | Ok entries ->
+    let trail = Keeper_chat_tool_trail.create () in
+    List.iter (fun (entry : Journal.journaled_event) ->
+      Keeper_chat_tool_trail.on_event trail entry.event) entries;
+    Ok trail
+  | Error Journal.Journal_missing -> Ok (Keeper_chat_tool_trail.create ())
+  | Error (Journal.Journal_unreadable detail | Journal.Journal_corrupt detail) -> Error detail
+  | Error (Journal.Journal_unsupported_version mismatch) ->
+    Error (Journal.version_mismatch_to_string mismatch)
+
 (* The calls of the request that ran. A turn that ended wrote their rows
    itself. A turn whose process died left them only in the journal, which holds
    each result that reached it. The turn accepts a result and then queues its
    event, so a process that dies in between leaves that result out. *)
 let ran_tool_calls ~base_path ~keeper_name (failed : failed) =
-  let unreadable detail =
+  match journal_trail ~base_path ~keeper_name ~operation_id:failed.operation_id with
+  | Ok trail -> Keeper_chat_tool_trail.executed_calls trail
+  | Error detail ->
     Log.Keeper.error ~keeper_name
       "failed operation %s: its journal cannot be read, so tool calls that have no row get none: %s"
       failed.operation_id detail;
-    [] in
-  match Journal.read_journal_path_result
-      (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id:failed.operation_id) with
-  | Ok entries ->
-    let trail = Keeper_chat_tool_trail.create () in
-    List.iter (fun (entry : Journal.journaled_event) ->
-      Keeper_chat_tool_trail.on_event trail entry.event) entries;
-    Keeper_chat_tool_trail.executed_calls trail
-  | Error Journal.Journal_missing -> []
-  | Error (Journal.Journal_unreadable detail | Journal.Journal_corrupt detail) -> unreadable detail
-  | Error (Journal.Journal_unsupported_version mismatch) ->
-    unreadable (Journal.version_mismatch_to_string mismatch)
+    []
 
 let record_terminal ~base_path ~keeper_name (failed : failed) =
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name

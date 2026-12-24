@@ -35,6 +35,7 @@ val tool_delivery_key :
 (** Same resolver for append ownership and post-append publication. *)
 
 val committed_tool_events :
+  base_dir:string -> keeper_name:string ->
   operation_id:Keeper_chat_delivery_identity.Request_id.t ->
   run:run ->
   Keeper_chat_store.tool_call list ->
@@ -51,5 +52,12 @@ val persist : base_dir:string -> keeper_name:string ->
   ?blocks:Keeper_chat_store.chat_block list -> ?turn_ref:Ids.Turn_ref.t ->
   ?reply_capture:Keeper_reply_capture.t ->
   ?stream_lifecycle:Keeper_chat_store.stream_lifecycle_event list -> unit -> (unit, string) result
-(** A supplied capture receipt belongs to [Reply] and must match [turn_ref].
+(** A [Reopened] run restores the calls of the turn that was cut, without the
+    executions of their results. [persist] takes those from the journal of the
+    operation and leaves out a call whose execution already has a row, so a
+    call has one row whether the cut run, this run or the settlement of a
+    failure writes it. A restored call whose provider id the journal holds more
+    than once stays without an execution.
+
+    A supplied capture receipt belongs to [Reply] and must match [turn_ref].
     Invalid combinations fail before any transcript rows are written. *)

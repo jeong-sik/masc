@@ -967,12 +967,7 @@ let test_a_request_that_runs_again_keeps_its_rows_and_answer () =
        ; restarted 1, Runs.Runtime_deferred, "exec-second"
        ; restarted 2, Runs.Reply "the answer", "exec-third" ])
 
-(* The first run saved its row and went back to the queue. The process died in
-   the second, which saved nothing and left its native call open. The third
-   opens that call again: its rows and its answer must not meet the row of the
-   first. *)
-let test_a_reopened_call_keeps_its_rows_and_answer () =
-  let module Runs = Server_keeper_operation_transcript in
+let open_native_call () =
   let seed_checkpoint =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "reopened-call" |> Result.get_ok)
@@ -982,18 +977,104 @@ let test_a_reopened_call_keeps_its_rows_and_answer () =
     Agent_core.Agent.execution_locator_of_yojson
       (`Assoc [ "version", `Int 1; "run_id", `String "execution-run-reopened-call" ])
     |> Result.get_ok in
-  let call =
-    Keeper_native_call.create ~call_id:"019a0010-1000-7000-8000-000000000040"
-      ~runtime_id:"native.primary"
-      ~operation_digest:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "input")
-      ~api:Keeper_native_call.Continue_from_checkpoint ~seed_checkpoint ~locator
-    |> Result.get_ok in
+  Keeper_native_call.create ~call_id:"019a0010-1000-7000-8000-000000000040"
+    ~runtime_id:"native.primary"
+    ~operation_digest:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "input")
+    ~api:Keeper_native_call.Continue_from_checkpoint ~seed_checkpoint ~locator
+  |> Result.get_ok
+
+(* The first run saved its row and went back to the queue. The process died in
+   the second, which saved nothing and left its native call open. The third
+   opens that call again: its rows and its answer must not meet the row of the
+   first. *)
+let test_a_reopened_call_keeps_its_rows_and_answer () =
+  let module Runs = Server_keeper_operation_transcript in
+  let call = open_native_call () in
   let claimed native_call = Runs.run_of_claim ~pending:None ~native_call in
   check (list string) "both runs keep their rows and the answer is saved"
     [ "exec-first"; "exec-reopened"; "the answer" ]
     (left_by_runs
        [ claimed Keeper_native_call.No_native_call, Runs.Runtime_deferred, "exec-first"
        ; claimed (Keeper_native_call.Active call), Runs.Reply "the answer", "exec-reopened" ])
+
+(* The process died after a tool answered, and the next start opened the native
+   call again. That run restores the call of the cut turn without its execution,
+   runs one more, and a person stops it. The settlement reads the journal, which
+   names the execution of the restored call. *)
+let rows_of_a_stopped_reopened_run ~opened ~first_run_saved =
+  with_workspace @@ fun base_path ->
+  let module Runs = Server_keeper_operation_transcript in
+  let module Transcript = Keeper_chat_store in
+  let module Projection = Keeper_chat_failure_projection in
+  let keeper_name = "reopened-then-stopped" and operation = "op-reopened-then-stopped" in
+  let operation_id = Keeper_chat_delivery_identity.Request_id.of_string operation |> Result.get_ok in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:operation () in
+  let events =
+    Events.Run_started { run_id = "run-cut"; thread_id = "keeper:" ^ keeper_name }
+    :: List.concat
+         (List.mapi
+            (fun block_index (call_id, execution) ->
+              let occurrence : Events.tool_stream_occurrence =
+                { stream_scope = 0; provider_message_id = Some "msg_1"; block_index } in
+              let tool_call_id = Some call_id in
+              [ Events.Tool_call_start { occurrence; tool_call_id; tool_call_name = "Read" }
+              ; Events.Tool_call_args_snapshot { occurrence; tool_call_id; snapshot = "{}" }
+              ; Events.Tool_call_end { occurrence; tool_call_id }
+              ; Events.Tool_result_ready
+                  { occurrence; tool_call_id; is_error = Some false
+                  ; execution_id = Ids.Execution_id.of_string execution }
+              ])
+            opened) in
+  List.iteri (fun seq event -> append_event journal ~seq ~ts:1. event) events;
+  let call call_id execution =
+    { Transcript.call_id; call_name = "Read"; args = "{}"
+    ; execution_id = Option.map Ids.Execution_id.of_string execution } in
+  let save run tool_calls =
+    match Runs.persist ~base_dir:base_path ~keeper_name ~operation_id ~run
+        ~settlement:Runs.Runtime_deferred ~tool_calls () with
+    | Ok () -> ()
+    | Error detail -> fail detail in
+  if first_run_saved then
+    save Runs.First_run
+      (List.map (fun (call_id, execution) -> call call_id (Some execution)) opened);
+  let reopened =
+    Runs.run_of_claim ~pending:None ~native_call:(Keeper_native_call.Active (open_native_call ())) in
+  let calls = [ call "call-cut" None; call "call-new" (Some "exec-new") ] in
+  save reopened calls;
+  (* The same write again, as a stop after a saved answer makes it. *)
+  save reopened calls;
+  let committed =
+    match Runs.committed_tool_events ~base_dir:base_path ~keeper_name ~operation_id ~run:reopened
+        calls with
+    | Ok events ->
+      List.map (function
+        | Events.Tool_transcript_committed { execution_id; _ } ->
+          Ids.Execution_id.to_string execution_id
+        | _ -> fail "a commit event of another kind") events
+    | Error detail -> fail detail in
+  (match Projection.persist ~base_path ~keeper_name
+      (failed_operation keeper_name (op_id operation)) with
+   | Ok (Projection.Projected { transcript = Ok (); journal = Ok _ }) -> ()
+   | Ok _ | Error _ -> fail "the stopped run was not settled");
+  let rows =
+    Transcript.load ~base_dir:base_path ~keeper_name
+    |> List.map (fun (row : Transcript.chat_message) ->
+      match row.role with
+      | Tool -> Option.fold ~none:"no execution" ~some:Ids.Execution_id.to_string row.execution_id
+      | Request_failure -> "failed"
+      | User | Assistant | System -> fail "the stopped run wrote an unexpected row") in
+  committed, rows
+
+let test_a_stopped_reopened_run_writes_each_call_once () =
+  let check_rows name ~committed ~rows found =
+    check (pair (list string) (list string)) name (committed, rows) found in
+  let opened = [ "call-cut", "exec-cut" ] in
+  check_rows "the restored call has the execution of its result, and one row"
+    ~committed:[ "exec-cut"; "exec-new" ] ~rows:[ "exec-cut"; "exec-new"; "failed" ]
+    (rows_of_a_stopped_reopened_run ~opened ~first_run_saved:false);
+  check_rows "a call that the cut run saved gets no second row"
+    ~committed:[ "exec-new" ] ~rows:[ "exec-cut"; "exec-new"; "failed" ]
+    (rows_of_a_stopped_reopened_run ~opened ~first_run_saved:true)
 
 (* Retention removes the journal of an old failure. A start leaves it removed: a
    new file with one error line would read as a request whose tool rows are
@@ -2176,6 +2257,8 @@ let () =
             test_a_request_that_runs_again_keeps_its_rows_and_answer
         ; test_case "a reopened call keeps its rows and its answer" `Quick
             test_a_reopened_call_keeps_its_rows_and_answer
+        ; test_case "a stopped reopened run writes each call once" `Quick
+            test_a_stopped_reopened_run_writes_each_call_once
         ; test_case "a start leaves a pruned journal removed" `Quick
             test_a_start_leaves_a_pruned_journal_removed
         ; test_case "record_terminal_error writes once" `Quick

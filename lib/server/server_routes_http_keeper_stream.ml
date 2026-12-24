@@ -2136,7 +2136,8 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
     let* run = operation_run in
     let* operation_id = queue_operation_id () in
     let* events =
-      Server_keeper_operation_transcript.committed_tool_events ~operation_id ~run tool_calls
+      Server_keeper_operation_transcript.committed_tool_events ~base_dir:base_path
+        ~keeper_name:payload.name ~operation_id ~run tool_calls
     in
     List.iter (fun event -> push_worker_event (Stream_chat_event event)) events;
     Ok ()

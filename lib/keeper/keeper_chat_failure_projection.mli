@@ -16,6 +16,14 @@ type 'journal outcome =
       }
 
 val error_to_string : error -> string
+
+val journal_trail :
+  base_path:string -> keeper_name:string -> operation_id:string ->
+  (Keeper_chat_tool_trail.t, string) result
+(** The tool calls that the journal of a request holds, over all its runs. A
+    request without a journal has none. The error says why a journal that is
+    there cannot be read. *)
+
 val persist :
   base_path:string -> keeper_name:string -> Keeper_chat_operation.t ->
   (journaled outcome, error) result

@@ -140,6 +140,14 @@ val find_indexed_settled_failure :
 val has_indexed_execution : provenance_index -> Ids.Execution_id.t -> (bool, string) result
 (** Whether a tool row of any delivery names this execution. *)
 
+val has_indexed_execution_elsewhere :
+  provenance_index ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  Ids.Execution_id.t ->
+  (bool, string) result
+(** Whether a delivery other than [delivery_key] holds a row of this
+    execution. *)
+
 val free_tool_ordinals :
   provenance_index ->
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->

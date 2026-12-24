@@ -210,6 +210,26 @@ let owed_tool_calls index settling (tool_calls : tool_call list) =
     (List.map (fun (call : tool_call) -> call, call.execution_id) tool_calls)
 ;;
 
+let tool_calls_without_row_elsewhere ~base_dir ~keeper_name ~delivery_key
+    (tool_calls : tool_call list) =
+  let open Result.Syntax in
+  if List.for_all (fun (call : tool_call) -> Option.is_none call.execution_id) tool_calls
+  then Ok tool_calls
+  else
+    read_index ~base_dir ~keeper_name (fun index ->
+      List.fold_right
+        (fun (call : tool_call) kept ->
+           let* kept = kept in
+           match call.execution_id with
+           | None -> Ok (call :: kept)
+           | Some execution_id ->
+             let+ elsewhere =
+               has_indexed_execution_elsewhere index ~delivery_key execution_id
+             in
+             if elsewhere then kept else call :: kept)
+        tool_calls (Ok []))
+;;
+
 let settle_failure ~redaction index settling
     { Settled_failure.delivery_key; content; failure_kind; turn_ref; route; tool_calls } =
   let open Result.Syntax in

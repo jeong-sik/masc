@@ -54,14 +54,54 @@ let tool_delivery_key ~operation_id ~run =
         [ Keeper_turn_outcome.to_label Keeper_turn_outcome.Input_restart
         ; string_of_int restart.attempt ]
 
-let committed_tool_events ~operation_id ~run tool_calls =
-  Result.map
-    (fun delivery_key ->
-      List.map
-        (fun ({ execution_id; ordinal } : Keeper_chat_store.tool_ownership) ->
-          Keeper_chat_events.Tool_transcript_committed { delivery_key; execution_id; ordinal })
-        (Keeper_chat_store.tool_ownerships tool_calls))
-    (tool_delivery_key ~operation_id ~run)
+(* A reopened run restores the calls of the turn that was cut without the
+   executions of their results. The journal has them from the run that got the
+   results. *)
+let name_restored_executions ~base_dir ~keeper_name ~operation_id tool_calls =
+  let operation_id = Keeper_chat_delivery_identity.Request_id.to_string operation_id in
+  let names_one_call call_id =
+    String.trim call_id <> ""
+    && List.length
+         (List.filter
+            (fun (call : Keeper_chat_store.tool_call) -> String.equal call.call_id call_id)
+            tool_calls)
+       = 1 in
+  match Keeper_chat_failure_projection.journal_trail ~base_path:base_dir ~keeper_name ~operation_id with
+  | Ok trail ->
+    List.map
+      (fun (call : Keeper_chat_store.tool_call) ->
+        match call.execution_id with
+        | None when names_one_call call.call_id ->
+          { call with
+            execution_id =
+              Keeper_chat_tool_trail.execution_of_provider_call trail ~call_id:call.call_id }
+        | None | Some _ -> call)
+      tool_calls
+  | Error detail ->
+    Log.Keeper.error ~keeper_name
+      "reopened operation %s: its journal cannot be read, so its restored tool calls keep no execution: %s"
+      operation_id detail;
+    tool_calls
+
+(* The calls whose rows this run writes. A call of the cut turn can have its row
+   already, from the run that was cut. *)
+let row_calls ~base_dir ~keeper_name ~operation_id ~run tool_calls =
+  match run with
+  | First_run | Resumed _ | Restarted _ -> Ok tool_calls
+  | Reopened _ ->
+    let open Result.Syntax in
+    let* delivery_key = tool_delivery_key ~operation_id ~run in
+    name_restored_executions ~base_dir ~keeper_name ~operation_id tool_calls
+    |> Keeper_chat_store.tool_calls_without_row_elsewhere ~base_dir ~keeper_name ~delivery_key
+
+let committed_tool_events ~base_dir ~keeper_name ~operation_id ~run tool_calls =
+  let open Result.Syntax in
+  let* delivery_key = tool_delivery_key ~operation_id ~run in
+  let+ tool_calls = row_calls ~base_dir ~keeper_name ~operation_id ~run tool_calls in
+  List.map
+    (fun ({ execution_id; ordinal } : Keeper_chat_store.tool_ownership) ->
+      Keeper_chat_events.Tool_transcript_committed { delivery_key; execution_id; ordinal })
+    (Keeper_chat_store.tool_ownerships tool_calls)
 
 let persist ~base_dir ~keeper_name ~operation_id ~run ~settlement
     ~tool_calls ?surface ?conversation_id ?blocks ?turn_ref ?reply_capture ?stream_lifecycle () =
@@ -78,6 +118,7 @@ let persist ~base_dir ~keeper_name ~operation_id ~run ~settlement
   in
   let delivery_key = Keeper_chat_delivery_identity.Operation operation_id in
   let* tool_delivery_key = tool_delivery_key ~operation_id ~run in
+  let* tool_calls = row_calls ~base_dir ~keeper_name ~operation_id ~run tool_calls in
   let tools_only () = match tool_calls with
     | [] -> Ok ()
     | _ -> Keeper_chat_store.append_tool_calls_once ~base_dir ~keeper_name

@@ -77,6 +77,11 @@ val append_request_failure_once :
   ?stream_lifecycle:stream_lifecycle_event list -> unit ->
   (append_once_result, string) result
 
+val tool_calls_without_row_elsewhere :
+  base_dir:string -> keeper_name:string ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  tool_call list -> (tool_call list, string) result
+
 val append_settled_failure_once :
   base_dir:string -> keeper_name:string ->
   delivery_key:Keeper_chat_delivery_identity.delivery_key -> content:string ->

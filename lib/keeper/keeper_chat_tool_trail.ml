@@ -161,6 +161,16 @@ let executed_calls t =
     (calls t)
 ;;
 
+let execution_of_provider_call t ~call_id =
+  match
+    List.filter
+      (fun call -> Option.equal String.equal call.provider_call_id (Some call_id))
+      t.rev_order
+  with
+  | [ call ] -> call.execution_id
+  | [] | _ :: _ :: _ -> None
+;;
+
 (* --- Subject: the one argument a reader identifies a call by --------------- *)
 
 (* Ordered, not keyed by tool name: the same key means the same thing across

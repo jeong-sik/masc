@@ -46,6 +46,12 @@ val executed_calls : t -> Keeper_chat_types.tool_call list
     they opened. On a trail made by {!create} they are the tool rows of the
     turn; a trail made by {!for_channel} has no arguments to give them. *)
 
+val execution_of_provider_call : t -> call_id:string -> Ids.Execution_id.t option
+(** The execution of the one call that opened with this provider id. [None]
+    when that call has no result, and when no call or more than one opened with
+    the id: a provider may repeat its ids, and then the id does not say which
+    call is meant. *)
+
 val render : ?max_rows:int -> t -> string option
 (** The turn's calls as one text block, or [None] when the turn called no tools.
 

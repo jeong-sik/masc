@@ -529,6 +529,16 @@ let has_indexed_execution index execution_id =
   Result.map Option.is_some (index.executions.find execution_id)
 ;;
 
+let has_indexed_execution_elsewhere index ~delivery_key execution_id =
+  let open Result.Syntax in
+  let+ row = index.executions.find execution_id in
+  match row with
+  | None -> false
+  | Some (Unique_execution owner) ->
+    not (Keeper_chat_delivery_identity.delivery_key_equal owner.delivery_key delivery_key)
+  | Some Reused_execution -> true
+;;
+
 let free_tool_ordinals index ~delivery_key calls =
   let rec number ordinal = function
     | [] -> Ok []

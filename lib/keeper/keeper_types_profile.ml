@@ -640,7 +640,11 @@ let keeper_toml_unknown_keys_in_dir dir =
     |> List.filter_map (fun f ->
          keeper_toml_unknown_keys_of_path (Filename.concat dir f))
 
+(* [/health?full=1] asks both questions of every Keeper file. Listing the
+   directory, which also holds the Keepers' running state, and reading and
+   parsing the files is one pool job for each. *)
 let keeper_toml_config_errors_result () =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   try keeper_toml_config_errors_in_dir_result (Config_dir_resolver.keepers_dir ()) with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -651,6 +655,7 @@ let keeper_toml_config_errors_result () =
       }
 
 let keeper_toml_unknown_keys () =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   keeper_toml_unknown_keys_in_dir (Config_dir_resolver.keepers_dir ())
 
 (* Read every source named as a Keeper on each capture; reuse only exact

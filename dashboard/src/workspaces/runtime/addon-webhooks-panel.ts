@@ -243,11 +243,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
 
   const bindings = inventory?.bindings ?? null
 
-  const totalCount = bindings?.length ?? 0
-  const incomingCount = bindings !== null
-    ? bindings.filter((b) => b.direction === 'inbound').length
-    : 0
-  const outgoingCount = totalCount - incomingCount
+  const incomingCount = bindings?.filter((b) => b.direction === 'inbound').length ?? 0
   const unreadyCount = bindings !== null
     ? bindings.filter((b) => b.credentialStatus !== 'ready').length
     : 0
@@ -456,9 +452,9 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
       `}
       <div className="rack-webhooks-head">
         <div>
-          <bdi className="mono">${props.fileName}</bdi> 기준 · 수신 ${incomingCount} · 발신 ${outgoingCount}
+          <bdi className="mono">${props.fileName}</bdi> 기준${bindings !== null && ` · 수신 ${incomingCount} · 발신 ${bindings.length - incomingCount}`}
           ${allowDynamicPorts && html` · <span className="rack-wh-chip">멀티포트 Patchbay 지원</span>`}
-          ${bindings !== null && totalCount > 0 && (unreadyCount === 0
+          ${bindings !== null && bindings.length > 0 && (unreadyCount === 0
             ? html` · <span className="rack-wh-pill" data-tone="ok">모든 키 준비됨</span>`
             : html` · <span className="rack-wh-pill" data-tone="err">키 점검 필요 ${unreadyCount}건</span>`)}
         </div>

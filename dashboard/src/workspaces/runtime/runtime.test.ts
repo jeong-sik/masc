@@ -2297,7 +2297,12 @@ describe('workspaces/runtime', () => {
    * holds. `applied` is the text the server last read: the list speaks of that, and a save does not change it.
    * The card reads the file when it is drawn, so `reads` has that read before any the switch or the editor makes.
    */
-  const mountDeclarationCard = async (initialText: string, readFails = false, options: { ports?: unknown[]; settings?: boolean } = {}) => {
+  const mountDeclarationCard = async (initialText: string, readFails = false, options: {
+    ports?: { id: string; direction: 'inbound' | 'outbound'; port: string }[]
+    /** Reading the Webhook connections answers 500. */
+    webhooksFail?: boolean
+    settings?: boolean
+  } = {}) => {
     const quizPath = '/cfg/lane-addons/quiz.toml'
     const otherPath = '/cfg/lane-addons/other.toml'
     const otherText = 'id = "other"\n'
@@ -2319,6 +2324,21 @@ describe('workspaces/runtime', () => {
         binding: null,
       }
     }
+    /** What `GET /api/v1/lane-addons/webhooks` says of the connections that `ports` names. */
+    const webhookInventoryOf = (path: string, text: string) => ({
+      installation_id: 'quiz', run_id: 'default', package_id: 'quiz', manifest_path: null,
+      file_name: path.slice(path.lastIndexOf('/') + 1), source_path: path, source_revision: revisionOf(text),
+      enabled: true, operator_authority: true, forbids_binding_sources: false, forbids_binding_records: false,
+      available_outputs: [], available_actions: [],
+      bindings: (options.ports ?? []).map(({ id, direction, port }) => ({
+        id, identity: { kind: 'installation' }, direction, port,
+        destination: direction === 'outbound' ? 'https://example.com/hook' : null,
+        endpoint_path: direction === 'inbound' ? `/api/v1/lane-webhooks/quiz/${id}` : null,
+        patchbay_jack: direction === 'inbound' ? `addon:default/quiz.out.${port}` : `addon:default/quiz.in.act:${port}`,
+        protocol: 'standard_v1', secret_name: `${id}_key`, timestamp_tolerance_seconds: 300, deliver_when: {},
+        credential_status: 'ready', can_provision: true,
+      })),
+    })
     const server = {
       text: initialText,
       applied: initialText,
@@ -2383,6 +2403,10 @@ describe('workspaces/runtime', () => {
         server.text = String(body.source_text)
         return jsonResponse({ document: documentOf(quizPath, server.text), write: { state, durability: 'durable', detail: null }, application: 'pending_reconciliation' })
       }
+      if (url.startsWith('/api/v1/lane-addons/webhooks')) {
+        if (options.webhooksFail) return jsonResponse({ error: 'webhooks are unreadable' }, 500)
+        return jsonResponse({ complete: true, declarations: [webhookInventoryOf(quizPath, server.text)] })
+      }
       if (isLaneAddonsRelayUrl(url) && server.listFails) return jsonResponse({ error: 'unavailable' }, 500)
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: {
@@ -2421,7 +2445,7 @@ describe('workspaces/runtime', () => {
   const declarationOn = 'id = "quiz"\nenabled = true\nrun_id = "quiz"\n'
   const declarationOff = 'id = "quiz"\nenabled = false\nrun_id = "quiz"\n'
 
-  it('identifies Webhook settings by the saved ports and opens the right declaration without writing', async () => {
+  it('identifies Webhook settings by the saved ports, lists what the server says of them and writes nothing', async () => {
     const text = declarationOn + '[[webhooks]]\nid = "alerts"\n'
     const { card, button, reads, saves, pick } = await mountDeclarationCard(text, false, { ports: [
       { id: 'alerts', direction: 'inbound', port: 'received' },
@@ -2429,7 +2453,7 @@ describe('workspaces/runtime', () => {
     ] })
     await vi.waitFor(() => expect(card().querySelector('h3')?.textContent).toBe('Webhook 설정'))
     expect(card().textContent).toContain('quiz.toml 기준')
-    expect(card().textContent).toContain('수신 1')
+    await vi.waitFor(() => expect(card().textContent).toContain('수신 1'))
     expect(card().textContent).toContain('발신 1')
     expect(card().textContent).toMatch(/alerts\s*출력\s*received/)
     expect(card().textContent).toMatch(/report\s*동작\s*send/)
@@ -2442,6 +2466,16 @@ describe('workspaces/runtime', () => {
     await pick('other')
     expect(card().querySelector('h3')?.textContent).toBe('플러그인 사용 설정')
     expect(card().textContent).not.toContain('alerts')
+  })
+
+  it('says nothing of how many Webhook connections there are when it could not read them', async () => {
+    const { card } = await mountDeclarationCard(declarationOn, false, {
+      ports: [{ id: 'alerts', direction: 'inbound', port: 'received' }],
+      webhooksFail: true,
+    })
+    await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('Webhook 상태 조회 실패'))
+    expect(card().textContent).toContain('quiz.toml 기준')
+    expect(card().textContent).not.toMatch(/(수신|발신) \d/)
   })
 
   it.each(['other', undefined])('keeps a settings link off a replaced declaration with installation ID %s', async (id) => {

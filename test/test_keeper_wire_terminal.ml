@@ -970,7 +970,7 @@ let open_native_call () =
     |> Result.get_ok in
   Keeper_native_call.create ~call_id:"019a0010-1000-7000-8000-000000000040"
     ~runtime_id:"native.primary"
-    ~operation_digest:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "input")
+    ~operation_digest:Agent_core_sha256.(to_hex (digest_string "input"))
     ~api:Keeper_native_call.Continue_from_checkpoint ~seed_checkpoint ~locator
   |> Result.get_ok
 

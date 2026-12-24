@@ -536,8 +536,10 @@ let decode_direct_input_response args =
   let* turn_count=match List.assoc "turn_count" reference with
     | `Int value -> Ok value | _ -> Error "input response checkpoint turn required" in
   let* sha256=text (List.assoc "sha256" reference) in
+  let invalid _ = "input response checkpoint reference is invalid" in
+  let* sha256=Agent_core_sha256.of_hex sha256 |> Result.map_error invalid in
   let* checkpoint=Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count ~sha256
-    |> Result.map_error (fun _ -> "input response checkpoint reference is invalid") in
+    |> Result.map_error invalid in
   let* pending=Agent_core.Agent_input_request.pending_of_json (List.assoc "pending_input" args) in
   let* observed=Keeper_semantic_execution.input_wait ~checkpoint ~pending in
   let* response=match List.assoc "response" args with

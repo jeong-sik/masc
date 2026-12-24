@@ -146,7 +146,7 @@ let gate_roots (records : Keeper_retained_checkpoint_sweep.owner_records) =
           let session = Keeper_id.Trace_id.to_string reference.trace_id in
           let where =
             Printf.sprintf "Gate preparation trace=%s turn=%d sha256=%s" session
-              reference.turn_count reference.sha256
+              reference.turn_count (Agent_core_sha256.to_hex reference.sha256)
           in
           let others = Option.value ~default:[] (String_map.find_opt session by_session) in
           String_map.add session ({ where; bytes } :: others) by_session)

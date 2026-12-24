@@ -741,7 +741,7 @@ let test_owned_input_wait ?response fixture () =
         check bool "canonical fallback is readable before retained fault" true
           ((Keeper_checkpoint_store.exact_snapshot_checkpoint readable).pending_input=Some pending);
         let retained = Filename.concat (Filename.concat session_dir Keeper_checkpoint_store.retained_dirname)
-            (reference.sha256 ^ ".json") in
+            (Agent_core_sha256.to_hex reference.sha256 ^ ".json") in
         (match fixture with
          | Owned_wait -> (match response with
              | None -> Fs_compat.save_file

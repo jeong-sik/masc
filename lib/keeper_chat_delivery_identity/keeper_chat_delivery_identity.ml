@@ -133,7 +133,8 @@ let delivery_key_to_yojson = function
     `Assoc ["kind", `String "operation_checkpoint";
       "operation_id", `String (Request_id.to_string operation_id);
       "trace_id", `String (Keeper_id.Trace_id.to_string checkpoint.trace_id);
-      "turn_count", `Int checkpoint.turn_count; "sha256", `String checkpoint.sha256]
+      "turn_count", `Int checkpoint.turn_count;
+      "sha256", `String (Agent_core_sha256.to_hex checkpoint.sha256)]
   | Operation_native {operation_id; continuation_id} ->
     `Assoc ["kind", `String "operation_native";
       "operation_id", `String (Request_id.to_string operation_id);
@@ -188,8 +189,10 @@ let delivery_key_of_yojson = function
        let* turn_count = match List.assoc_opt "turn_count" fields with
          | Some (`Int value) -> Ok value | _ -> Error "checkpoint turn count must be an integer" in
        let* sha256 = string_field "sha256" fields in
+       let invalid _ = "invalid checkpoint delivery identity" in
+       let* sha256 = Agent_core_sha256.of_hex sha256 |> Result.map_error invalid in
        let* checkpoint = Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count ~sha256
-         |> Result.map_error (fun _ -> "invalid checkpoint delivery identity") in
+         |> Result.map_error invalid in
        Ok (Operation_checkpoint {operation_id; checkpoint})
      | "operation_native" ->
        let* () = validate_fields ~context:"native operation delivery identity"
@@ -267,7 +270,7 @@ let delivery_key_equal left right =
 let delivery_key_compare left right =
   let request id = Request_id.to_string id in
   let checkpoint (value : Keeper_checkpoint_ref.t) =
-    Keeper_id.Trace_id.to_string value.trace_id, value.turn_count, value.sha256
+    Keeper_id.Trace_id.to_string value.trace_id, value.turn_count
   in
   let rank = function
     | Operation _ -> 0 | Operation_checkpoint _ -> 1 | Operation_native _ -> 2
@@ -282,9 +285,14 @@ let delivery_key_compare left right =
   | Operator_reply left, Operator_reply right ->
     String.compare (request left) (request right)
   | Operation_checkpoint left, Operation_checkpoint right ->
-    Stdlib.compare
-      (request left.operation_id, checkpoint left.checkpoint)
-      (request right.operation_id, checkpoint right.checkpoint)
+    let order =
+      Stdlib.compare
+        (request left.operation_id, checkpoint left.checkpoint)
+        (request right.operation_id, checkpoint right.checkpoint)
+    in
+    if order <> 0
+    then order
+    else Agent_core_sha256.compare left.checkpoint.sha256 right.checkpoint.sha256
   | Operation_native left, Operation_native right ->
     Stdlib.compare
       (request left.operation_id, request left.continuation_id)

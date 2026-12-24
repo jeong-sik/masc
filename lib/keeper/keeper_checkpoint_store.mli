@@ -967,8 +967,8 @@ type backup_error =
   | Backup_canonical_unreadable of checkpoint_load_error
   | Backup_canonical_absent
   | Backup_content_changed of
-      { expected : string
-      ; actual : string
+      { expected : Agent_core_sha256.t
+      ; actual : Agent_core_sha256.t
       }
       (** The canonical's content digest is [actual], not the source the
           caller read. *)
@@ -1001,7 +1001,7 @@ val back_up_canonical :
   session_id:string ->
   ownership_root:string ->
   backup_dir:string ->
-  content:string ->
+  content:Agent_core_sha256.t ->
   (canonical_backup, backup_error) result
 
 (** The session subdirectory holding retained artifacts, each named

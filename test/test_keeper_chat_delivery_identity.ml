@@ -226,7 +226,7 @@ let test_delivery_key_order_respects_identity () =
   let checkpoint trace turn digest =
     let trace_id = Keeper_id.Trace_id.of_string trace |> expect_ok in
     Keeper_checkpoint_ref.of_persisted ~trace_id
-      ~turn_count:turn ~sha256:(String.make 64 digest) |> Result.get_ok
+      ~turn_count:turn ~sha256:(Agent_core_sha256.digest_string digest) |> Result.get_ok
   in
   let keys =
     List.concat_map (fun id ->
@@ -239,8 +239,8 @@ let test_delivery_key_order_respects_identity () =
       ; Identity.Operation_native { operation_id; continuation_id = request "first" }
       ; Identity.Operation_native { operation_id; continuation_id = request "second" }
       ] @ List.map (fun checkpoint -> Identity.Operation_checkpoint { operation_id; checkpoint })
-        [ checkpoint "trace-a" 1 'a'; checkpoint "trace-b" 1 'a'
-        ; checkpoint "trace-a" 2 'a'; checkpoint "trace-a" 1 'b' ])
+        [ checkpoint "trace-a" 1 "a"; checkpoint "trace-b" 1 "a"
+        ; checkpoint "trace-a" 2 "a"; checkpoint "trace-a" 1 "b" ])
       [ "delivery-a"; "delivery-b" ]
   in
   List.iter (fun left -> List.iter (fun right ->

@@ -42,29 +42,6 @@ let test_typed_rejections () =
      | Ok _ | Error _ -> false)
 ;;
 
-let test_persisted_roundtrip_is_canonical () =
-  let expected = create {|{"messages":["before"]}|} in
-  let restore sha256 =
-    Keeper_checkpoint_ref.of_persisted
-      ~trace_id
-      ~turn_count:expected.turn_count
-      ~sha256
-  in
-  (match restore expected.sha256 with
-   | Ok restored ->
-     Alcotest.(check bool)
-       "restored identity"
-       true
-       (Keeper_checkpoint_ref.equal expected restored)
-   | Error _ -> Alcotest.fail "canonical persisted identity was rejected");
-  List.iter
-    (fun sha256 ->
-       match restore sha256 with
-       | Error (Keeper_checkpoint_ref.Invalid_sha256 _) -> ()
-       | Ok _ | Error _ -> Alcotest.fail "non-canonical digest was accepted")
-    [ String.uppercase_ascii expected.sha256; String.sub expected.sha256 0 62; " " ^ expected.sha256 ]
-;;
-
 (* The digest is fed in bounded slices. Sizes cover the empty string, one
    byte, and a 4 MiB string and one byte either side of it: an exact multiple
    of any power-of-two slice up to 4 MiB, and a short last slice both ways. The
@@ -78,11 +55,11 @@ let test_sliced_digest_equals_one_shot_digest () =
        Alcotest.(check string)
          (Printf.sprintf "%d bytes" size)
          Agent_core_sha256.(to_hex (digest_string bytes))
-         (Keeper_checkpoint_ref.sha256_of_canonical_bytes bytes);
+         (Agent_core_sha256.to_hex (Keeper_checkpoint_ref.sha256_of_canonical_bytes bytes));
        Alcotest.(check string)
          (Printf.sprintf "a reference over %d bytes carries that digest" size)
-         (Keeper_checkpoint_ref.sha256_of_canonical_bytes bytes)
-         (create bytes).sha256)
+         Agent_core_sha256.(to_hex (digest_string bytes))
+         (Agent_core_sha256.to_hex (create bytes).sha256))
     [ 0; 1; four_mib - 1; four_mib; four_mib + 1 ]
 ;;
 
@@ -92,10 +69,6 @@ let () =
     [ ( "identity"
       , [ Alcotest.test_case "exact bytes" `Quick test_exact_bytes_identity
         ; Alcotest.test_case "typed rejections" `Quick test_typed_rejections
-        ; Alcotest.test_case
-            "persisted canonical roundtrip"
-            `Quick
-            test_persisted_roundtrip_is_canonical
         ; Alcotest.test_case
             "sliced digest equals the one-shot digest"
             `Quick

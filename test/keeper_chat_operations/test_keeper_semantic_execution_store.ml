@@ -745,7 +745,8 @@ let test_preparation_wait_preserves_official_checkpoint ?(agent_core=false) ?ret
         | Execution.Official_client original -> Execution.Official_client {original with turn_id="unrelated-turn"}
         | Agent_core reference ->
           let changed = Keeper_checkpoint_ref.of_persisted ~trace_id:reference.trace_id
-              ~turn_count:(reference.turn_count + 1) ~sha256:(hash "unrelated checkpoint") in
+              ~turn_count:(reference.turn_count + 1)
+              ~sha256:(Agent_core_sha256.digest_string "unrelated checkpoint") in
           Execution.Agent_core (match changed with Ok value -> value | Error _ -> fail "changed checkpoint fixture") in
       assert_execution_error (Keeper_chat_preparation_wait.wait_direct_preparation store ~now:6. ~operation_id
         ~execution_digest:operation.execution_digest ~observed:changed ~detail:"missing managed guidance");

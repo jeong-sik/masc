@@ -43,7 +43,7 @@ let retained_files session_dir =
     |> List.sort String.compare
   | exception Sys_error _ -> []
 
-let sha (reference : Keeper_checkpoint_ref.t) = reference.sha256
+let sha (reference : Keeper_checkpoint_ref.t) = Agent_core_sha256.to_hex reference.sha256
 
 let rec mkdir_p path =
   if not (Sys.file_exists path) then (mkdir_p (Filename.dirname path); Unix.mkdir path 0o700)

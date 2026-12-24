@@ -789,7 +789,7 @@ let test_owned_superseded_input_checkpoint_clears_canonical () =
     |> Result.map_error Keeper_checkpoint_store.checkpoint_ref_create_error_to_string
     |> require_ok
   in
-  Fs_compat.save_file (Filename.concat accepted_dir (v13_sha ^ ".json")) v13_bytes;
+  Fs_compat.save_file (Filename.concat accepted_dir (Agent_core_sha256.to_hex v13_sha ^ ".json")) v13_bytes;
   run_owned ~config ~meta (fun () ->
     let writer =
       Keeper_owner_registry.begin_input_checkpoint

@@ -68,5 +68,5 @@
 (test
  (name test_keeper_direct_input_wait)
  (modules test_keeper_direct_input_wait)
- (libraries alcotest masc.agent_core masc.keeper_chat_operations masc.keeper_execution_scope
+ (libraries alcotest masc.agent_core masc.agent_core.digest masc.keeper_chat_operations masc.keeper_execution_scope
   masc.keeper_checkpoint_ref masc.keeper_registry unix yojson))

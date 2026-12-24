@@ -24,7 +24,7 @@ let checkpoint_ref_of_content content (checkpoint : Agent_core.Checkpoint.t) =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id
       ~turn_count:checkpoint.turn_count
-      ~sha256:(Agent_core_sha256.to_hex content)
+      ~sha256:content
     |> Result.map_error (fun error -> Ref_create_failed error)
 
 let exact_snapshot_of_checkpoint ~expected_session_id ~content checkpoint =

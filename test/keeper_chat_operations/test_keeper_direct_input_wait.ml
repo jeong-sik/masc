@@ -558,7 +558,7 @@ let test_branch_resumed_retry_and_gate_allow_new_input () = with_path @@ fun pat
   let retry=Semantic.runtime_retry ~not_before:None ~checkpoint:response_candidate
     ~assignment_id:"branch-runtime" ~failed_runtime_id:"old-runtime" ~next_runtime_id:"native.primary" ~later_runtime_ids:[] |> value in
   let obligation=Semantic.gate_obligation ~approval_id:"branch-gate" ~tool_name:"tool_execute"
-    ~input_hash:response_candidate.sha256 |> value in
+    ~input_hash:(Agent_core_sha256.to_hex response_candidate.sha256) |> value in
   let gate=Semantic.gate_wait ~checkpoint:response_candidate ~obligations:[obligation] |> value in
   let resolution={Semantic.obligation;decision=Semantic.Gate_approved} in
   let resumed_retry=transition (Semantic.Suspend_runtime_retry retry) running
@@ -586,7 +586,7 @@ let test_branch_strict_codec () = with_path @@ fun path -> with_store path @@ fu
   let foreign=Keeper_checkpoint_ref.of_persisted ~trace_id:(Keeper_id.Trace_id.of_string "foreign-branch-trace" |> value)
     ~turn_count:4 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "foreign") |> Result.get_ok in
   let checkpoint_json reference = `Assoc ["trace_id",`String (Keeper_id.Trace_id.to_string reference.Keeper_checkpoint_ref.trace_id);
-    "turn_count",`Int reference.turn_count;"sha256",`String reference.sha256] in
+    "turn_count",`Int reference.turn_count;"sha256",`String (Agent_core_sha256.to_hex reference.sha256)] in
   let with_branch branch=replace "input_branch" branch encoded in
   List.iter (fun json -> rejected (Semantic.of_json json)) [
     `Assoc (List.remove_assoc "input_branch" (fields encoded));

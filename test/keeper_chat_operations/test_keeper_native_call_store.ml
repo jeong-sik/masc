@@ -588,7 +588,7 @@ let test_unknown_effect_receipt_lets_the_operation_fail_but_not_complete () = wi
    | Native.No_native_call | Native.Active _ | Native.Terminal_unacknowledged _ ->
      fail "the unknown-effect receipt was not preserved")
 
-let shas = List.map (fun (reference : Keeper_checkpoint_ref.t) -> reference.sha256)
+let shas = List.map (fun (reference : Keeper_checkpoint_ref.t) -> Agent_core_sha256.to_hex reference.sha256)
 let released label expected store =
   check (list string) label (shas expected)
     (Keeper_chat_operation_store.take_released_checkpoints store |> List.map Keeper_chat_operation_store.released_reference |> shas)

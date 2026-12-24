@@ -42,7 +42,8 @@ let with_open path f =
   Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> store_ok) (fun () -> f store)
 let retained root ~session (reference : Keeper_checkpoint_ref.t) =
   List.fold_left Filename.concat (Masc.Keeper_fs.session_store_path_for_runtime_root root)
-    (session @ [Masc.Keeper_checkpoint_store.retained_dirname; reference.sha256 ^ ".json"])
+    (session @ [Masc.Keeper_checkpoint_store.retained_dirname;
+                Agent_core_sha256.to_hex reference.sha256 ^ ".json"])
 
 let claimed_direct store name =
   let operation_id = Operation.Operation_id.of_string name |> string_ok in

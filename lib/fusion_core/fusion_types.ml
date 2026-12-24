@@ -23,7 +23,6 @@ type panel_failure =
   | Invalid_max_output_tokens of int
   | Invalid_timeout_s of float
   | Unknown_route of string
-  | Route_unavailable of string
 [@@deriving to_yojson, show, eq]
 
 let panel_failure_of_yojson = function
@@ -37,7 +36,6 @@ let panel_failure_of_yojson = function
     Ok (Invalid_max_output_tokens value)
   | `List [ `String "Invalid_timeout_s"; `Float value ] -> Ok (Invalid_timeout_s value)
   | `List [ `String "Unknown_route"; `String route ] -> Ok (Unknown_route route)
-  | `List [ `String "Route_unavailable"; `String detail ] -> Ok (Route_unavailable detail)
   | json ->
     Error
       (Printf.sprintf
@@ -306,7 +304,6 @@ type judge_failure =
   | Parse_error of string
   | Panels_unavailable of skip_reason
   | Unknown_route of string
-  | Route_unavailable of string
 [@@deriving yojson, show, eq]
 
 let judge_failure_text = function
@@ -318,7 +315,6 @@ let judge_failure_text = function
   | Parse_error detail -> detail
   | Panels_unavailable reason -> render_skip_reason reason
   | Unknown_route route -> Printf.sprintf "the judge is on %S, and no order has that name" route
-  | Route_unavailable detail -> detail
 
 let judge_failure_tag = function
   | Timeout -> "timeout"
@@ -329,7 +325,6 @@ let judge_failure_tag = function
   | Parse_error _ -> "parse_error"
   | Panels_unavailable _ -> "panels_unavailable"
   | Unknown_route _ -> "unknown_route"
-  | Route_unavailable _ -> "route_unavailable"
 
 type judge_error_node =
   { failed_role : judge_role

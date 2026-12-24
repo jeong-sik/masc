@@ -90,6 +90,7 @@ let scope_of runtime_id =
 
 let cause_name = function
   | Server_runtime_alerts.Credential_rejected -> "credential_rejected"
+  | Payment_refused -> "payment_refused"
   | Every_request_refused -> "every_request_refused"
   | Key_unreadable -> "key_unreadable"
   | Home_unusable -> "home_unusable"
@@ -251,14 +252,35 @@ let test_a_reasonless_refusal_holds_no_account_by_itself () =
     (accounts_needing_a_person ~config)
 ;;
 
-let test_a_payment_refusal_raises_no_alert () =
+let test_a_payment_refusal_holds_its_account_until_an_answer () =
   with_runtime @@ fun ~config ->
   let scope = scope_of own_id in
-  Runtime_quota_window.note_observed_exhausted ~scope ~source:Payment_refused;
-  check accounts "a payment refusal" [] (accounts_needing_a_person ~config);
-  Runtime_quota_window.note_succeeded ~scope;
-  Runtime_quota_window.note_observed_exhausted ~scope ~source:Payment_refused;
-  check accounts "the same refusal after an answer" [] (accounts_needing_a_person ~config)
+  let held = [ Runtime_quota_window.scope_id scope, ([ own_id ], "payment_refused") ] in
+  let refused at source = Runtime_quota_window.note_observed_exhausted_at ~now:at ~scope ~source in
+  refused 1. Provider_quota_refused;
+  check accounts "a spent limit opens again by itself" [] (accounts_needing_a_person ~config);
+  refused 2. Payment_refused;
+  check bool "the rest of the refusal is long over" false
+    (Runtime_quota_window.is_exhausted ~scope ~now:(Unix.gettimeofday ()));
+  check accounts "and the account still waits for a person" held (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.note_refused ~scope ~at:3. Every_request_refused;
+  check accounts "a refused smallest request says less" held (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.note_refused ~scope ~at:4. Credential_rejected;
+  check accounts "a refused credential comes first"
+    [ Runtime_quota_window.scope_id scope, ([ own_id ], "credential_rejected") ]
+    (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.note_answered_at ~answered_at:5. ~scope;
+  Runtime_quota_window.note_succeeded_at ~answered_at:5. ~scope;
+  check accounts "an answer releases it" [] (accounts_needing_a_person ~config);
+  refused 4.5 Payment_refused;
+  check accounts "a refusal from before the answer, reported late" []
+    (accounts_needing_a_person ~config);
+  refused 6. Payment_refused;
+  check accounts "a refusal after the answer" held (accounts_needing_a_person ~config);
+  Runtime_quota_window.note_exhausted ~scope ~source:Payment_refused ~resets_at:7.;
+  check accounts "a stated release clears it" [] (accounts_needing_a_person ~config);
+  refused 8. Payment_refused;
+  check accounts "a refusal after that release" held (accounts_needing_a_person ~config)
 ;;
 
 (* Two Claude Code sign-ins, one Codex sign-in and one inline API key. *)
@@ -845,8 +867,8 @@ let () =
             test_a_hold_ends_the_same_whatever_order_the_reports_arrive_in
         ; test_case "a reasonless refusal holds no account by itself" `Quick
             test_a_reasonless_refusal_holds_no_account_by_itself
-        ; test_case "a payment refusal raises no alert" `Quick
-            test_a_payment_refusal_raises_no_alert
+        ; test_case "a payment refusal holds its account until an answer" `Quick
+            test_a_payment_refusal_holds_its_account_until_an_answer
         ; test_case "an alert outlives the program of its account" `Quick
             test_an_alert_outlives_the_program_of_its_account
         ; test_case "a server outside the Mac login says so in place of its accounts" `Quick

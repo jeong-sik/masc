@@ -73,6 +73,7 @@ const STATUSES_AFTER_REJECTION: ReadonlySet<string> = new Set<TaskStatus>([
 /** Why an account needs a person, as `GET /api/v1/runtime/alerts` names it. */
 export type RuntimeAccountCause =
   | 'credential_rejected'
+  | 'payment_refused'
   | 'every_request_refused'
   | 'key_unreadable'
   | 'home_unusable'
@@ -167,6 +168,7 @@ function runtimeAlertSubject(alert: RuntimeAlertRow): string {
 
 const RUNTIME_ACCOUNT_CAUSE_TEXT: Readonly<Record<RuntimeAccountCause, string>> = {
   credential_rejected: 'provider가 자격 증명을 거절했습니다. 키나 로그인을 확인하세요.',
+  payment_refused: '결제가 안 돼 거절됐습니다. 이 서비스의 결제 수단이나 크레딧을 확인하세요.',
   every_request_refused: '가장 작은 요청까지 거절됐습니다. 결제나 사용 한도를 확인하세요.',
   key_unreadable: '이 계정에 쓸 키가 없습니다. 설정에 키 자리를 적거나, 적힌 키 파일이나 환경 변수를 고치세요. 모델 설정을 저장하거나 서버를 다시 켜면 돌아옵니다. 환경 변수는 서버를 다시 켜야 합니다.',
   home_unusable: 'Codex 홈의 config.toml 을 쓸 수 없습니다. 까닭은 서버 로그에 있습니다. 고친 뒤 모델 설정을 저장하거나 서버를 다시 켜야 돌아옵니다.',

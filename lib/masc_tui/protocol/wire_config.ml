@@ -813,7 +813,6 @@ type patch_response = {
   snapshot_id : string option;
   snapshot_path : string option;
   reload_scope : reload_scope;
-  unified_diff : string;
   diff_hunks : diff_hunk list;
   validation_warnings : string list;
 }
@@ -828,7 +827,7 @@ let is_keeper_preview ~name ~target (response : patch_response) =
       String.equal selected name
       && response.dry_run && not response.applied
       && String.equal response.target (keeper_config_file name)
-      && (response.diff_hunks <> [] || not (String.equal (String.trim response.unified_diff) ""))
+      && response.diff_hunks <> []
   | Target_runtime | Target_keeper_create -> false
 
 let encode_target = function
@@ -926,7 +925,6 @@ let decode_patch_response json =
   let* reload_scope =
     decode_enum ~field:"reload_scope" Shared_types.Config_reload_scope.of_string body
   in
-  let* unified_diff = required_string_field body "unified_diff" in
   let* hunk_items = required_list_field body "diff_hunks" in
   let* diff_hunks = decode_list "diff_hunks" decode_diff_hunk hunk_items in
   let* validation_warnings =
@@ -943,7 +941,6 @@ let decode_patch_response json =
       snapshot_id;
       snapshot_path;
       reload_scope;
-      unified_diff;
       diff_hunks;
       validation_warnings;
     }

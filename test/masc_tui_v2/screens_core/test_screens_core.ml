@@ -845,9 +845,21 @@ let populated_model ~cols ~rows ~lang =
       snapshot_id = Some "snap-20261121-01";
       snapshot_path = None;
       reload_scope = Wire_config.Restart_required;
-      unified_diff =
-        "--- runtime.toml\n+++ runtime.toml\n@@ -1,2 +1,2 @@\n-stream_idle_timeout_sec = 120\n+stream_idle_timeout_sec = 180\n";
-      diff_hunks = [];
+      diff_hunks =
+        [
+          {
+            old_start = 1;
+            old_count = 1;
+            new_start = 1;
+            new_count = 1;
+            header = "@@ -1,1 +1,1 @@";
+            lines =
+              [
+                "-stream_idle_timeout_sec = 120";
+                "+stream_idle_timeout_sec = 180";
+              ];
+          };
+        ];
       validation_warnings = [];
     }
   in
@@ -1227,7 +1239,6 @@ let test_all_7_overlays () =
                 snapshot_id = Some "snap-9999";
                 snapshot_path = None;
                 reload_scope = Wire_config.Hot_reload;
-                unified_diff = "";
                 diff_hunks = [];
                 validation_warnings = [];
               }

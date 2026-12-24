@@ -1579,7 +1579,6 @@ let suites =
                   snapshot_id = Some "snap-1";
                   snapshot_path = None;
                   reload_scope = Wire_config.Next_turn;
-                  unified_diff = "";
                   diff_hunks = [];
                   validation_warnings = [];
                 }
@@ -1679,7 +1678,6 @@ let suites =
                   snapshot_id = None;
                   snapshot_path = None;
                   reload_scope = Wire_config.Next_turn;
-                  unified_diff = "";
                   diff_hunks = [];
                   validation_warnings = [];
                 }

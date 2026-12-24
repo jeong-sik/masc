@@ -212,6 +212,7 @@ interface CreateDeclarationDraft {
   readonly lastManifestPath: string
   readonly lastManifestBaseId: string | null
   readonly lastPackageName: string
+  readonly packageNames: readonly string[]
   readonly sourceText: string
   readonly idEditedByHand: boolean
   readonly fileNameEditedByHand: boolean
@@ -1117,6 +1118,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       lastManifestPath: options.kind === 'manifest_path' ? options.manifestPath : '',
       lastManifestBaseId: options.kind === 'manifest_path' ? options.baseId : null,
       lastPackageName: carriedPackage,
+      packageNames: [...new Set([...CARRIED_PACKAGES, carriedPackage])],
       sourceText: buildInitialDeclarationToml({ id, runId, source }),
       idEditedByHand: false,
       fileNameEditedByHand: false,
@@ -1659,7 +1661,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         })
                       }}
                     >
-                      ${[...new Set([...CARRIED_PACKAGES, createDraft.source.packageName])].map((pkg) => html`<option key=${pkg} value=${pkg}>${pkg}</option>`)}
+                      ${createDraft.packageNames.map((pkg) => html`<option key=${pkg} value=${pkg}>${pkg}</option>`)}
                     </select>
                   </label>
                 `

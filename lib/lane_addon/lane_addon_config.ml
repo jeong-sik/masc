@@ -257,12 +257,25 @@ let specification ~manifest_scope ~source_path fields =
   in
   Ok {reference; enabled; max_exact_in_flight; authority; run_id; package_source}
 
+(* A copy stays at the build that wrote it, so a declaration of a package this
+   server carries follows the server only by naming the package (add-on OCaml
+   RFC #60623 §3.1). *)
+let refuse_a_copy package_source package =
+  match package_source, Lane_addon_carried.same_package package with
+  | Carried _, (None | Some _) | Manifest_path, None -> Ok ()
+  | Manifest_path, Some carried ->
+      let name = Lane_addon_carried.name carried in
+      Error (Printf.sprintf
+        "manifest_path names a copy of the %s package, which this server carries. Write package = %S and operator_authority = true in its place, and what this computer needs in arguments"
+        name name)
+
 let bind_package ~source_path ~source_revision ~id fields
     {reference = _; enabled; max_exact_in_flight; authority; run_id; package_source}
     (observed : Lane_addon_manifest.observation) =
   let directory = Filename.dirname source_path in
   let manifest_path = observed.manifest_path and files = observed.files in
   let package = observed.package in
+  let* () = refuse_a_copy package_source package in
   (* The worker of a carried package is the one this server's install
      provides: it starts only from the file beside the MASC executable (RFC
      server-carries-its-machine-addon-packages 3.4). *)

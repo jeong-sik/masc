@@ -79,11 +79,9 @@ first one ([installing with TOML](../../docs/guides/lane-addon-toml.md#서버가
 ## Moving an installation from the container
 
 Earlier servers ran this package in a container. The state of a container cannot
-move to a host process, so the installation gets another id and starts empty. A
-declaration with `package` has to move together with the server. One whose
-`manifest_path` leads to a copy of the package keeps its own image and can move
-later. One that leads into a source checkout changes with the checkout, and the
-server then asks for `operator_authority`.
+move to a host process, so the installation gets another id and starts empty. It
+has to move together with the server: the server refuses a declaration whose
+`manifest_path` leads to a copy of this package.
 
 1. Wait until no payout is open: in the Candle ledger, a `paid`, `unattributed` or
    `payout_failed` row follows the last `payout_owed` row of every goal. That the old
@@ -98,12 +96,13 @@ server then asks for `operator_authority`.
 
 A payout that was open stays open under the new id: the server refuses with
 `Original Add-on request is bound to another installation, tool or captured input`.
-It goes on once the old declaration and tables are back. The same holds on the way
-back: wait until no payout is open that began under the new id.
+It goes on once the earlier masc is back with the old declaration and tables. The
+same holds on the way back: wait until no payout is open that began under the new id.
 
 The old volume stays, and what was paid stays in the Candle ledger. To go back,
-restore the old declaration and tables. If the old declaration named `package`,
-also install the earlier masc.
+stop the server, restore the old declaration and tables, and install the earlier
+masc before you start it. This version does not start the old declaration, whether
+it names `package` or a copy with `manifest_path`.
 
 The container had no network and a read-only root. A host process runs as the user
 who runs masc. This worker opens no connection and writes only in its state folder,

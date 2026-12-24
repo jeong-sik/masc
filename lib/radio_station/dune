@@ -14,6 +14,7 @@
   masc.addon_records
   masc.iana_zone
   masc.otoml_strings
+  masc.radio_catalog_laws
   masc.radio_schedule_laws
   masc.result_list
   otoml

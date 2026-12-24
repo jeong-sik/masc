@@ -3,14 +3,16 @@
 type t
 
 type writing
-(** An open transaction. Only it can change the file, so a change that belongs
-    with others cannot be kept alone. *)
+(** An open transaction, which {!change} needs, so that a change that belongs with
+    others is not kept alone. After its {!transaction} it changes nothing. *)
 
 val open_ : state:string -> (t, string) result
 (** Opens the file, or makes the folder and the file for this user alone. A
     file with tables must have every table, column, index and trigger of
-    [schema.sql] as it is there. Tables and columns of earlier radios may be
-    there too, if a new row can leave them out. Nothing is upgraded. *)
+    [schema.sql] as it is there; the [CHECK], [UNIQUE] and [REFERENCES] of a table
+    are not compared. Tables and columns of earlier radios may be there too, if a
+    new row can leave them out. Nothing is upgraded, and a file that is refused is
+    not changed. *)
 
 val close : t -> unit
 
@@ -19,7 +21,11 @@ val transaction : t -> (writing -> ('a, string) result) -> ('a, string) result
     when the function ends in [Ok]. *)
 
 (** {1 Questions}
-    A question of [t] inside a transaction sees what the transaction wrote. *)
+    A question of [t] inside a transaction sees what the transaction wrote. The
+    SQL of a question must not change the file. *)
+
+val reading : writing -> t
+(** The file, for the questions of a transaction itself. *)
 
 val rows :
   t -> string -> Addon_database.value list -> (Addon_database.row -> ('a, string) result) -> ('a list, string) result

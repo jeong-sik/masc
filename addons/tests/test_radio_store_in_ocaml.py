@@ -67,6 +67,16 @@ def rows(path: Path) -> dict[str, list[str]]:
         db.close()
 
 
+def ask(state: Path, requests: list[Request]) -> list[dict[str, object]]:
+    """What the OCaml station answers after it did all of this to one folder."""
+    lines = "".join(json.dumps(request, ensure_ascii=False) + "\n" for request in requests)
+    done = subprocess.run([PROGRAM, str(state)], input=lines, capture_output=True, text=True,
+                          timeout=ANSWER_SECONDS, check=False)
+    if done.returncode != 0:
+        raise AssertionError(done.stderr)
+    return [json.loads(line) for line in done.stdout.splitlines()]
+
+
 def channel(rng: random.Random) -> Request:
     """A channel to open on the air. One in ten breaks a rule."""
     start, end = rng.choice(((0, 24), (0, 24), (6, 12), (20, 24)))
@@ -154,20 +164,13 @@ class StoreInOcaml(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
 
-    def ask(self, state: Path, requests: list[Request]) -> list[dict[str, object]]:
-        lines = "".join(json.dumps(request, ensure_ascii=False) + "\n" for request in requests)
-        done = subprocess.run([PROGRAM, str(state)], input=lines, capture_output=True, text=True,
-                              timeout=ANSWER_SECONDS, check=False)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return [json.loads(line) for line in done.stdout.splitlines()]
-
     def test_each_side_takes_the_file_the_other_made(self) -> None:
         ours, theirs = self.folder / "ocaml", self.folder / "python"
-        self.ask(ours, [])
+        ask(ours, [])
         RadioStore(theirs).close()
         made = shape(theirs / "radio.sqlite3")
         self.assertEqual(shape(ours / "radio.sqlite3"), made)
-        self.ask(theirs, [])
+        ask(theirs, [])
         RadioStore(ours).close()
         self.assertEqual(shape(ours / "radio.sqlite3"), made)
         self.assertEqual(rows(ours / "radio.sqlite3"), rows(theirs / "radio.sqlite3"))
@@ -203,7 +206,7 @@ class StoreInOcaml(unittest.TestCase):
             store = RadioStore(theirs)
             expected = [answer(store, request) for request in requests]
             store.close()
-            for request, wanted, said in zip(requests, expected, self.ask(ours, requests), strict=True):
+            for request, wanted, said in zip(requests, expected, ask(ours, requests), strict=True):
                 if request[0] == "station" and "ok" in wanted:
                     revisions.add((named(wanted), named(said)))
                 with self.subTest(folder=number, request=request, python=wanted.get("refused"),

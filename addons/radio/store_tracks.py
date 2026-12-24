@@ -479,26 +479,27 @@ class TracksStoreMixin(StoreSession):
             if tok not in fillers and (len(tok) >= 2 or not tok.isascii())
         ] or raw_tokens
         min_hits = max(1, (len(tokens) + 1) // 2)
-        scored: list[tuple[int, dict]] = []
+        # The whole query first, then every word, then the more words the better.
+        scored: list[tuple[tuple[int, int], dict]] = []
         for tr in tracks:
             raw_hay = f"{tr['artist']} {tr['title']} {tr['channel']} {' '.join(tr['tags'])}"
             hay = normalize_text(raw_hay)
             hay_words = {normalize_text(w) for w in raw_hay.split() if normalize_text(w)}
             if needle in hay:
-                scored.append((100, tr))
+                scored.append(((2, 0), tr))
             elif tokens and all(
                 (tok in hay_words) if (tok.isascii() and len(tok) <= 3) else (tok in hay)
                 for tok in tokens
             ):
-                scored.append((80, tr))
+                scored.append(((1, 0), tr))
             elif tokens:
                 hits = sum(
                     1 for tok in tokens
                     if ((tok in hay_words) if (tok.isascii() and len(tok) <= 3) else (tok in hay))
                 )
                 if hits >= min_hits:
-                    scored.append((hits * 20, tr))
-        scored.sort(key=lambda pair: (-pair[0], -pair[1]["added_at"]))
+                    scored.append(((0, hits), tr))
+        scored.sort(key=lambda pair: (pair[0], pair[1]["added_at"]), reverse=True)
         return [tr for _, tr in scored]
 
     def count_tracks(self) -> int:

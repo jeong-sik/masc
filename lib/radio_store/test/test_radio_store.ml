@@ -57,6 +57,24 @@ let test_files_of_other_stations ~state ~file =
   Alcotest.(check string) "a column that a new row would leave out"
     "radio.sqlite3 is not of this station: meta.who needs a value that this station does not know" (refused state)
 
+let journal file =
+  let db = Sqlite3.db_open file in
+  let mode = ok (Result.bind (Db.rows db "PRAGMA journal_mode" [] (fun row -> Db.text_at row 0)) Db.only) in
+  ignore (Sqlite3.db_close db : bool);
+  mode
+
+let test_a_refused_file_stays_as_it_was ~state ~file =
+  using state ignore;
+  change_file file "PRAGMA journal_mode = DELETE; DROP INDEX idx_segments_queue";
+  ignore (refused state : string);
+  Alcotest.(check string) "its journal" "delete" (journal file)
+
+let test_a_transaction_that_is_over ~state ~file:_ =
+  using state (fun db ->
+    let kept = ok (Database.transaction db Result.ok) in
+    Alcotest.(check bool) "refused" true (Result.is_error (Database.set_meta kept "mode" "off"));
+    Alcotest.(check (option string)) "unchanged" (Some "live") (ok (Database.meta db "mode")))
+
 let test_nothing_of_a_failed_change_is_kept ~state ~file:_ =
   using state (fun db ->
     let failed = Database.transaction db (fun writing ->
@@ -115,5 +133,7 @@ let () =
   let case name test = Alcotest.test_case name `Quick (in_folder test) in
   Alcotest.run "radio store"
     [ "file", [ case "a first start" test_a_first_start; case "files of other stations" test_files_of_other_stations;
-                case "a failed change" test_nothing_of_a_failed_change_is_kept ];
+                case "a refused file" test_a_refused_file_stays_as_it_was;
+                case "a failed change" test_nothing_of_a_failed_change_is_kept;
+                case "a transaction that is over" test_a_transaction_that_is_over ];
       "channels", [ case "added on the air" test_added_on_the_air ] ]

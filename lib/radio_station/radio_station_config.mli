@@ -31,8 +31,8 @@ type speech = {
 type studio_port = { binding : string; label : string; direction : string option }
 
 type recording = {
-  tracks : string list;  (** Catalog ids of the same recording. *)
-  local_sha256 : (string * string) list;  (** The contents each local file must have. *)
+  tracks : Radio_station_track.t list;  (** The same recording. *)
+  local_sha256 : (Radio_station_track.t * string) list;  (** The contents each local file must have. *)
 }
 
 type listener_limits = { period : int; tabs : int }

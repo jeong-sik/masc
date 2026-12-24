@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted radio song catalog decision laws
+;; (proofs/radio_catalog).
+
+(library
+ (name masc_radio_catalog_laws)
+ (public_name masc.radio_catalog_laws)
+ (wrapped false))

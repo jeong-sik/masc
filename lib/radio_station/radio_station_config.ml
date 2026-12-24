@@ -1,5 +1,6 @@
 module Laws = Radio_schedule_laws
 module Text = Radio_station_text
+module Track = Radio_station_track
 
 type delivery = Scripted | Ad_lib
 
@@ -29,8 +30,8 @@ type speech = {
 type studio_port = { binding : string; label : string; direction : string option }
 
 type recording = {
-  tracks : string list;
-  local_sha256 : (string * string) list;
+  tracks : Track.t list;
+  local_sha256 : (Track.t * string) list;
 }
 
 type listener_limits = { period : int; tabs : int }
@@ -372,19 +373,21 @@ let studio table =
 let recording position entry =
   let* entry = table (Printf.sprintf "recordings[%d]" position) entry in
   let* () = only [ "tracks"; "local_sha256" ] entry in
-  let* tracks = texts Text.catalog_id entry "tracks" in
+  let* tracks = texts Track.of_string entry "tracks" in
   let* pins = inside entry "local_sha256" in
-  let* local_sha256 = entries Result.ok (fun place value -> read_text place Text.sha256 value) pins in
-  let sorted names = List.sort_uniq String.compare names in
+  let* local_sha256 = entries Track.of_string (fun place value -> read_text place Text.sha256 value) pins in
+  let sorted tracks = List.sort_uniq String.compare (List.map Track.to_string tracks) in
+  let is_local track = Radio_catalog_laws.(same_source (Track.source track) Local) in
   if List.compare_length_with tracks 2 < 0 then error "%s needs at least two tracks" entry.place
-  else if sorted (List.map fst local_sha256) <> sorted (List.filter Text.is_local_file tracks) then
+  else if sorted (List.map fst local_sha256) <> sorted (List.filter is_local tracks) then
     error "%s.local_sha256 must name each local file among its tracks, and nothing else" entry.place
   else Ok { tracks; local_sha256 }
 
 let recordings document =
   let* entries = items document "recordings" in
   let* recordings = Masc_result_list.mapi recording entries in
-  match Addon_records.Json.repeated (List.concat_map (fun recording -> recording.tracks) recordings) with
+  let tracks = List.concat_map (fun recording -> List.map Track.to_string recording.tracks) recordings in
+  match Addon_records.Json.repeated tracks with
   | Some track -> error "%s is in recordings twice" track
   | None -> Ok recordings
 

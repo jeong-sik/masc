@@ -1,7 +1,6 @@
 module Config = Radio_station.Config
 module Database = Radio_store_database
 module Db = Addon_database
-module Json = Addon_records.Json
 module Laws = Radio_schedule_laws
 module Lineup = Radio_station.Lineup
 
@@ -11,20 +10,14 @@ let ( let* ) = Result.bind
    reader for both. An empty column is a key that is left out. *)
 
 let text row column = Result.map (fun value -> Some (Otoml.TomlString value)) (Db.text_at row column)
-let text_or_null row column = Result.map (Option.map (fun value -> Otoml.TomlString value)) (Db.text_or_null_at row column)
+let text_or_null row column =
+  Result.map (Option.map (fun value -> Otoml.TomlString value)) (Db.text_or_null_at row column)
 let whole row column = Result.map (fun value -> Some (Otoml.TomlInteger value)) (Db.number_at row column)
 let flag row column = Result.map (fun value -> Some (Otoml.TomlBoolean (value <> 0))) (Db.number_at row column)
 
 let names row column =
-  let* written = Db.text_at row column in
-  let* names = Json.of_string written in
-  let not_names = Error "a channel's panel is not a list of names" in
-  let name = function
-    | `String name -> Ok (Otoml.TomlString name)
-    | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> not_names in
-  match names with
-  | `List names -> Result.map (fun names -> Some (Otoml.TomlArray names)) (Masc_result_list.map name names)
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> not_names
+  Result.map (fun names -> Some (Otoml.TomlArray (List.map (fun name -> Otoml.TomlString name) names)))
+    (Radio_store_column.texts_at row column)
 
 (* The columns of a table, each with its key and how it is read. *)
 let selected columns = String.concat ", " (List.map (fun (column, _, _) -> column) columns)
@@ -48,12 +41,6 @@ let programme_columns =
     "music_editor", "music_editor", text_or_null; "review_panel_sources", "review_panel_sources", flag;
     "format", "format", text ]
 
-let written names =
-  Result.map (fun text -> Db.text text)
-    (Result.map_error Json.describe
-       (Json.dumps ~sort_keys:false ~separators:Json.Spaced ~allow_nan:false
-          (`List (List.map (fun name -> `String name) names))))
-
 let number_of flag = Db.number (Bool.to_int flag)
 
 let pop_ups db =
@@ -64,7 +51,7 @@ let pop_ups db =
       Lineup.pop_up entry)
 
 let open_pop_up db (channel : Lineup.pop_up) ~at =
-  let* panelists = written channel.panelists in
+  let* panelists = Radio_store_column.texts channel.panelists in
   Result.map ignore
     (Database.change db
        "INSERT INTO dynamic_channels(id, name, frequency, description, host, title, start_hour, end_hour, concept, \
@@ -106,7 +93,7 @@ let set_timetable db id timetable ~at =
   let* (_ : int) = clear_timetable db id in
   Masc_result_list.iter (fun (show : Config.programme Laws.show) ->
     let about = show.sh_about in
-    let* panelists = written show.sh_panel in
+    let* panelists = Radio_store_column.texts show.sh_panel in
     Result.map ignore
       (Database.change db
          "INSERT INTO channel_slots(channel_id, slot_index, start_hour, end_hour, title, host, credit, concept, \

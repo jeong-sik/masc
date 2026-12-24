@@ -1,6 +1,10 @@
 (** What listeners ask a channel for, from the moment that they ask until a
     piece plays for it or a presenter settles it. [Radio_requests_laws] says
-    what may still be done to one. *)
+    what may still be done to one.
+
+    A piece is the answer to a request only when the request names it. The
+    Python station also looks in the scripts for pieces that an old worker
+    queued without that; nothing here does. *)
 
 module Laws = Radio_requests_laws
 

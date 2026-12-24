@@ -73,7 +73,8 @@ proofs/radio_schedule	MascRadioSchedule	RadioScheduleLaws.v	radio_schedule_laws	
 proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	17
 proofs/radio_signals	MascRadioSignals	RadioSignalsLaws.v	radio_signals_laws	lib/radio_signals_laws	12
 proofs/radio_panel	MascRadioPanel	RadioPanelLaws.v	radio_panel_laws	lib/radio_panel_laws	13
-proofs/radio_requests	MascRadioRequests	RadioRequestsLaws.v	radio_requests_laws	lib/radio_requests_laws	10
+proofs/radio_requests	MascRadioRequests	RadioRequestsLaws.v	radio_requests_laws	lib/radio_requests_laws	13
+proofs/radio_news	MascRadioNews	RadioNewsLaws.v	radio_news_laws	lib/radio_news_laws	14
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	20
 proofs/tail_window	MascTailWindow	TailWindowLaws.v	tail_window_laws	lib/runtime	7
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23

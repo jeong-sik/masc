@@ -5,6 +5,9 @@ val parts : float -> int
     parts of a second, so nothing is rounded. Seconds of 2{^40} and more, from
     the year 36812 on, do not fit into an [int]. *)
 
+val instant : int -> float
+(** The instant that {!parts} counted. *)
+
 val second : float -> int
 (** The whole second that an instant is in. A shift starts and ends on one, so
     it has started, or is over, at the instant exactly when it is at this

@@ -248,6 +248,16 @@ let stripped text =
 
 let is_blank text = String.equal (stripped text) ""
 
+let words text =
+  let size = String.length text in
+  let rec from start index found =
+    let ended () = if index > start then String.sub text start (index - start) :: found else found in
+    if index >= size then List.rev (ended ())
+    else match space_at text index with
+      | Some width -> from (index + width) (index + width) (ended ())
+      | None -> from start (index + Uchar.utf_decode_length (String.get_utf_8_uchar text index)) found in
+  from 0 0 []
+
 let contains text ~sub =
   let size = String.length sub and limit = String.length text - String.length sub in
   let rec matches index offset =

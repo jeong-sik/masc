@@ -147,6 +147,31 @@ Proof.
   destruct H as [Hp Hc]. apply negb_true_iff in Hc. split; assumption.
 Qed.
 
+Lemma free_when : forall r,
+  pending r = true -> rq_coming r = false -> free r = true.
+Proof. intros r Hp Hc. unfold free. rewrite Hp, Hc. reflexivity. Qed.
+
+Lemma answers : forall piece r,
+  answered_by piece r = true <-> rq_reply r = Some piece.
+Proof.
+  intros piece r. unfold answered_by.
+  destruct (rq_reply r) as [reply |]; split; intros H.
+  - apply String.eqb_eq in H. subst reply. reflexivity.
+  - injection H as H. subst reply. apply String.eqb_refl.
+  - discriminate H.
+  - discriminate H.
+Qed.
+
+Lemma no_other_song : forall a b,
+  (forall one other, a = Some one -> b = Some other -> one = other) ->
+  other_song a b = false.
+Proof.
+  intros a b H. unfold other_song.
+  destruct a as [one |]; [| reflexivity].
+  destruct b as [other |]; [| reflexivity].
+  rewrite (H one other eq_refl eq_refl). rewrite String.eqb_refl. reflexivity.
+Qed.
+
 (** Nothing changes a request that was played, answered or turned down. *)
 Theorem a_settled_request_stays :
   forall channel song how plays piece r,
@@ -174,22 +199,38 @@ Proof.
     split; discriminate || reflexivity.
 Qed.
 
+(** A piece is refused only for one of these reasons. *)
 Theorem a_piece_fits_its_request :
   forall channel song r,
-    refuses channel song r = None ->
+    refuses channel song r = None <->
     rq_channel r = channel /\ pending r = true /\ rq_coming r = false
     /\ (forall one other,
           song = Some one -> rq_song r = Some other -> one = other).
 Proof.
-  intros channel song r H. unfold refuses in H.
-  destruct (String.eqb (rq_channel r) channel) eqn:Hc; [| discriminate H].
-  destruct (other_song song (rq_song r)) eqn:Hs; [discriminate H |].
-  destruct (free r) eqn:Hf; [| discriminate H].
-  apply String.eqb_eq in Hc. apply free_is_pending in Hf.
-  destruct Hf as [Hp Hq].
-  split; [exact Hc |]. split; [exact Hp |]. split; [exact Hq |].
-  intros one other H1 H2. rewrite H1, H2 in Hs. unfold other_song in Hs.
-  apply negb_false_iff in Hs. apply String.eqb_eq in Hs. exact Hs.
+  intros channel song r. unfold refuses. split.
+  - intros H.
+    destruct (String.eqb (rq_channel r) channel) eqn:Hc; [| discriminate H].
+    destruct (other_song song (rq_song r)) eqn:Hs; [discriminate H |].
+    destruct (free r) eqn:Hf; [| discriminate H].
+    apply String.eqb_eq in Hc. apply free_is_pending in Hf.
+    destruct Hf as [Hp Hq].
+    split; [exact Hc |]. split; [exact Hp |]. split; [exact Hq |].
+    intros one other H1 H2. rewrite H1, H2 in Hs. unfold other_song in Hs.
+    apply negb_false_iff in Hs. apply String.eqb_eq in Hs. exact Hs.
+  - intros [Hc [Hp [Hq Hs]]].
+    rewrite (free_when r Hp Hq), (no_other_song song (rq_song r) Hs).
+    rewrite Hc, String.eqb_refl. reflexivity.
+Qed.
+
+(** One that no piece answers yet ends as the presenter says. *)
+Theorem a_request_ends_as_the_presenter_says :
+  forall r,
+    pending r = true -> rq_coming r = false ->
+    settles Answered_in_words r = Some Replied
+    /\ settles Turned_down r = Some Dismissed.
+Proof.
+  intros r Hp Hc. unfold settles. rewrite (free_when r Hp Hc).
+  split; reflexivity.
 Qed.
 
 (** Every open request has an answer in the queue or is counted as waiting. *)
@@ -200,38 +241,63 @@ Proof.
   destruct (rq_coming r); [left | right]; reflexivity.
 Qed.
 
+(** Those of this programme, and an older one while its answer waits. *)
 Theorem who_waits_holds_airtime :
-  forall since r, unanswered since r = true -> holds_airtime since r = true.
+  forall since r,
+    holds_airtime since r = true <->
+    unanswered since r = true \/ (pending r = true /\ rq_coming r = true).
 Proof.
-  intros since r H. unfold unanswered in H.
-  apply andb_true_iff in H. destruct H as [H Hr].
-  apply andb_true_iff in H. destruct H as [Hp _].
-  unfold holds_airtime. rewrite Hp, Hr. reflexivity.
+  intros since r. unfold holds_airtime, unanswered.
+  destruct (pending r), (rq_coming r), (recent since r); simpl;
+    split; intros H;
+    first [ discriminate H | reflexivity | left; reflexivity
+          | right; split; reflexivity
+          | destruct H as [H | [H1 H2]]; discriminate ].
 Qed.
 
 Theorem a_request_ends_when_its_answer_starts :
   forall plays piece r to,
-    aired plays piece r = Some to ->
-    rq_reply r = Some piece /\ undecided to = false
-    /\ (to = Played <-> plays = true).
+    aired plays piece r = Some to <->
+    pending r = true /\ rq_reply r = Some piece
+    /\ to = (if plays then Played else Replied).
 Proof.
-  intros plays piece r to H. unfold aired in H.
-  destruct (pending r && answered_by piece r) eqn:Ha; [| discriminate H].
-  apply andb_true_iff in Ha. destruct Ha as [_ Ha].
-  unfold answered_by in Ha.
-  destruct (rq_reply r) as [reply |]; [| discriminate Ha].
-  apply String.eqb_eq in Ha. subst reply.
-  injection H as H. subst to.
-  split; [reflexivity |].
-  destruct plays; split; try reflexivity; split; intros H; try reflexivity;
-    discriminate H.
+  intros plays piece r to. unfold aired. split.
+  - intros H.
+    destruct (pending r && answered_by piece r) eqn:Ha; [| discriminate H].
+    apply andb_true_iff in Ha. destruct Ha as [Hp Ha]. apply answers in Ha.
+    injection H as H.
+    split; [exact Hp |]. split; [exact Ha |]. symmetry. exact H.
+  - intros [Hp [Ha Ht]].
+    rewrite Hp, (proj2 (answers piece r) Ha), Ht. reflexivity.
 Qed.
 
-(** One more fits when there is room, so the open ones never pass the limit. *)
-Theorem the_inbox_has_a_limit :
-  forall most waiting, has_room most waiting = true -> S waiting <= most.
+Theorem a_piece_carries_the_request_that_it_answers :
+  forall channel piece songs_only r,
+    carries channel piece songs_only r = true <->
+    pending r = true /\ rq_channel r = channel /\ rq_reply r = Some piece
+    /\ (songs_only = true -> rq_song r <> None).
 Proof.
-  intros most waiting H. unfold has_room in H. apply Nat.ltb_lt in H. lia.
+  intros channel piece songs_only r. unfold carries. split.
+  - intros H. apply andb_true_iff in H. destruct H as [H Hs].
+    apply andb_true_iff in H. destruct H as [H Ha].
+    apply andb_true_iff in H. destruct H as [Hp Hc].
+    apply String.eqb_eq in Hc. apply answers in Ha.
+    split; [exact Hp |]. split; [exact Hc |]. split; [exact Ha |].
+    intros Ho Hn. rewrite Ho, Hn in Hs. discriminate Hs.
+  - intros [Hp [Hc [Ha Hs]]].
+    rewrite Hp, Hc, String.eqb_refl, (proj2 (answers piece r) Ha). simpl.
+    destruct (rq_song r) as [song |] eqn:Er; [reflexivity |].
+    destruct songs_only; [| reflexivity].
+    exfalso. first [exact (Hs eq_refl eq_refl) | exact (Hs eq_refl Er)].
+Qed.
+
+(** One more fits exactly while the open ones stay within the limit. *)
+Theorem the_inbox_has_a_limit :
+  forall most waiting, has_room most waiting = true <-> S waiting <= most.
+Proof.
+  intros most waiting. unfold has_room. split; intros H.
+  - apply Nat.ltb_lt in H. lia.
+  - apply Nat.ltb_lt. lia.
 Qed.
 
 Lemma older_means : forall a b,
@@ -286,6 +352,15 @@ Proof.
     cbv iota; intros H1 H2;
     solve [reflexivity | discriminate H1 | discriminate H2
           | exact (older_trans a b c H1 H2)].
+Qed.
+
+Theorem what_is_on_its_way_is_read_last :
+  forall since a b,
+    on_its_way a = false -> on_its_way b = true ->
+    before since a b = true /\ before since b a = false.
+Proof.
+  intros since a b Ha Hb. unfold before. rewrite Ha, Hb.
+  split; reflexivity.
 Qed.
 
 Theorem this_programme_is_read_first :

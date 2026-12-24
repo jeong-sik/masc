@@ -1,0 +1,43 @@
+(** One piece of a channel's playout: words, a song or a spot, from the moment
+    that it is queued. *)
+
+module Laws = Radio_panel_laws
+
+type kept = {
+  piece : Laws.piece;
+  speaker_name : string option;
+  title : string option;
+  file : string option;  (** Its sound. *)
+  track : string option;  (** The song of the catalog that it plays. *)
+  duration : float;  (** In seconds: as it was played, once it started. *)
+  created_at : float;
+  started_at : float option;
+  ends_at : float option;
+}
+
+val sort_to_string : Laws.sort -> string
+val status_to_string : Laws.status -> string
+
+val oldest : now:float -> int
+(** What waited since before this instant is not played any more: its sound is
+    kept for a week. It is in the parts that the laws compare. *)
+
+(** {1 Rows} *)
+
+val columns : string -> string
+(** What a query has to ask of the table with this name. *)
+
+val width : int
+
+val read : Addon_database.row -> int -> (kept option, string) result
+(** From this column on. [None] when a join found no piece. *)
+
+(** {1 Questions} *)
+
+val find : Radio_store_database.t -> string -> (kept option, string) result
+
+val heard_in :
+  Radio_store_database.t -> channel:string -> thread:string -> words_only:bool -> most:int ->
+  (kept list, string) result
+(** The last pieces of a conversation that play or were heard to the end, the
+    oldest first. *)

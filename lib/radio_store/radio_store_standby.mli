@@ -35,10 +35,10 @@ val settle : Radio_store_database.writing -> string -> outcome -> at:float -> (b
 val expire : Radio_store_database.writing -> ?channel:string -> now:float -> unit -> (int, string) result
 
 val call_off :
-  Radio_store_database.writing -> channel:string -> ?primary:string -> reason:string -> at:float -> unit ->
-  (int, string) result
-(** Every offer of the channel that nobody has answered, or only those for one
-    presenter. *)
+  Radio_store_database.writing -> ?channel:string -> ?primary:string -> ?relief:string -> reason:string ->
+  at:float -> unit -> (int, string) result
+(** Every offer that nobody has answered, or only those of one channel, for one
+    presenter or to one. *)
 
 (** {1 Questions} *)
 

@@ -1,0 +1,775 @@
+(** The conversations of a radio station between a presenter and a guest.
+
+    A presenter asks one guest on the air. The guest answers once or declines,
+    or the time for it runs out. The question and the answer are pieces of the
+    playout, which wait, play and are dropped on their own. This says which
+    question can still be answered, which answer may go on the air, what was
+    heard, and who has the floor. Instants, places in the playout and turns are
+    numbers that are only compared with each other. *)
+
+From Stdlib Require Import String List Bool Arith Lia.
+Import ListNotations.
+
+(** ---- Names that can be missing ---- *)
+
+Definition named (known : option string) (name : string) : bool :=
+  match known with
+  | Some it => String.eqb it name
+  | None => false
+  end.
+
+Definition both_named (a b : option string) : bool :=
+  match b with
+  | Some name => named a name
+  | None => false
+  end.
+
+(** Also when both are missing. *)
+Definition alike (a b : option string) : bool :=
+  match a with
+  | Some _ => both_named a b
+  | None => negb (match b with Some _ => true | None => false end)
+  end.
+
+(** ---- Pieces ---- *)
+
+Inductive sort :=
+| Voice
+| Track
+| Spot.
+
+Inductive status :=
+| Queued
+| Playing
+| Finished
+| Skipped
+| Failed
+| Cancelled.
+
+Record piece := {
+  pc_id : string;
+  pc_channel : string;
+  pc_sort : sort;
+  pc_status : status;
+  pc_panel : bool;            (* a guest says it *)
+  pc_speaker : option string;
+  pc_thread : option string;
+  pc_programme : option string;
+  pc_words : option string;
+  pc_recorded : bool;         (* it has a sound file *)
+  pc_song : bool;             (* it plays a song of the catalog *)
+  pc_admitted : nat;          (* its place among all pieces ever queued *)
+  pc_created : nat;
+  pc_started : option nat;
+  pc_ends : option nat;
+  pc_order : nat              (* its place among all pieces ever started *)
+}.
+
+Definition queued (p : piece) : bool :=
+  match pc_status p with
+  | Queued => true
+  | _ => false
+  end.
+
+Definition finished (p : piece) : bool :=
+  match pc_status p with
+  | Finished => true
+  | _ => false
+  end.
+
+Definition cancelled (p : piece) : bool :=
+  match pc_status p with
+  | Cancelled => true
+  | _ => false
+  end.
+
+Definition on_air (p : piece) : bool :=
+  match pc_status p with
+  | Playing | Finished => true
+  | Queued | Skipped | Failed | Cancelled => false
+  end.
+
+Definition dropped (p : piece) : bool :=
+  match pc_status p with
+  | Skipped | Failed | Cancelled => true
+  | Queued | Playing | Finished => false
+  end.
+
+Definition began (p : piece) : bool :=
+  match pc_started p with
+  | Some _ => true
+  | None => false
+  end.
+
+Definition voice (p : piece) : bool :=
+  match pc_sort p with
+  | Voice => true
+  | Track | Spot => false
+  end.
+
+Definition reached (now : nat) (instant : option nat) : bool :=
+  match instant with
+  | Some t => t <=? now
+  | None => false
+  end.
+
+(** A piece that waited since before [oldest] is not played any more. *)
+Definition too_old (oldest : nat) (p : piece) : bool :=
+  queued p && (pc_created p <? oldest).
+
+(** It was dropped after it had waited too long. *)
+Definition never_played (oldest : nat) (p : piece) : bool :=
+  cancelled p && negb (began p) && (pc_created p <? oldest).
+
+(** ---- Questions ---- *)
+
+Inductive state :=
+| Open
+| Answered
+| Declined
+| Withdrawn
+| Expired.
+
+Record ask := {
+  ak_id : string;
+  ak_channel : string;
+  ak_thread : string;
+  ak_host : string;
+  ak_guest : string;
+  ak_prompt : string;
+  ak_turn : nat;
+  ak_question : option string;
+  ak_reply : option string;
+  ak_callout : option string;   (* another guest whom the answer names *)
+  ak_state : state;
+  ak_created : nat;
+  ak_updated : nat
+}.
+
+(** A question with the pieces that it names, as far as they are there. *)
+Record exchange := {
+  ex_ask : ask;
+  ex_question : option piece;
+  ex_reply : option piece
+}.
+
+(** The words of a presenter that can invite a guest, with who and where. *)
+Definition invites (p : piece) : option (string * string) :=
+  match pc_speaker p with
+  | Some host =>
+      match pc_thread p with
+      | Some thread =>
+          if voice p && negb (pc_panel p) then Some (host, thread) else None
+      | None => None
+      end
+  | None => None
+  end.
+
+Definition later (a b : nat) : nat := if a <=? b then b else a.
+
+Fixpoint highest (turns : list nat) : nat :=
+  match turns with
+  | [] => 0
+  | turn :: rest => later turn (highest rest)
+  end.
+
+Definition next_turn (turns : list nat) : nat := S (highest turns).
+
+Definition undecided (s : state) : bool :=
+  match s with
+  | Open => true
+  | Answered | Declined | Withdrawn | Expired => false
+  end.
+
+Definition decides (to from : state) : bool :=
+  undecided from && negb (undecided to).
+
+Definition said_by (a : ask) (who : string) (p : piece) : bool :=
+  String.eqb (pc_channel p) (ak_channel a) && named (pc_thread p) (ak_thread a)
+  && named (pc_speaker p) who && voice p.
+
+Definition question (e : exchange) : option piece :=
+  match ex_question e with
+  | Some p =>
+      if said_by (ex_ask e) (ak_host (ex_ask e)) p && negb (pc_panel p)
+      then Some p
+      else None
+  | None => None
+  end.
+
+Definition reply (e : exchange) : option piece :=
+  match ex_reply e with
+  | Some p =>
+      if said_by (ex_ask e) (ak_guest (ex_ask e)) p && pc_panel p
+      then Some p
+      else None
+  | None => None
+  end.
+
+(** Whether a guest may still decide. A question that waits has no deadline.
+    One that was asked at [cutoff] or before is too late. *)
+Definition usable (cutoff : nat) (e : exchange) : bool :=
+  undecided (ak_state (ex_ask e))
+  && match question e with
+     | Some q => queued q || (on_air q && began q
+                              && negb (reached cutoff (pc_started q)))
+     | None => false
+     end.
+
+Definition overdue (cutoff : nat) (e : exchange) : bool :=
+  undecided (ak_state (ex_ask e))
+  && match question e with
+     | Some q => on_air q && reached cutoff (pc_started q)
+     | None => false
+     end.
+
+(** Whether the channel is kept free for the answer. [introduces]: the question
+    is said over a song, which was announced with it. [may_wait]: the caller
+    still means to play it, if it waits. *)
+Definition reserves (cutoff : nat) (programme : string)
+  (introduces may_wait : bool) (e : exchange) : bool :=
+  usable cutoff e && negb introduces
+  && match question e with
+     | Some q =>
+         named (pc_programme q) programme && (negb (queued q) || may_wait)
+     | None => false
+     end.
+
+(** ---- Answers ---- *)
+
+(** An answer can wait behind its question and is never heard without it.
+    [starting]: it would go on the air now. *)
+Definition may_air (starting : bool) (oldest : nat) (e : exchange) : bool :=
+  match ak_state (ex_ask e) with
+  | Answered =>
+      match reply e with
+      | Some _ =>
+          match question e with
+          | Some q =>
+              if queued q
+              then negb starting && (oldest <=? pc_created q)
+              else on_air q && began q
+          | None => false
+          end
+      | None => false
+      end
+  | _ => false
+  end.
+
+(** An earlier exchange without which a later line makes no sense. *)
+Definition breaks (oldest : nat) (line : piece) (e : exchange) : bool :=
+  match ex_question e with
+  | Some q =>
+      String.eqb (ak_channel (ex_ask e)) (pc_channel line)
+      && named (pc_thread line) (ak_thread (ex_ask e))
+      && (pc_admitted q <? pc_admitted line)
+      && alike (pc_programme q) (pc_programme line)
+      && (dropped q
+          || (negb (began q)
+              && ((pc_created q <? oldest)
+                  || negb (match ak_state (ex_ask e) with
+                           | Open | Answered => true
+                           | Declined | Withdrawn | Expired => false
+                           end)))
+          || match ex_reply e with
+             | Some r => (pc_admitted r <? pc_admitted line)
+                         && (dropped r || too_old oldest r)
+             | None => false
+             end)
+  | None => false
+  end.
+
+Definition context_holds (oldest : nat) (line : piece)
+  (earlier : list exchange) : bool :=
+  negb (existsb (breaks oldest line) earlier).
+
+(** Whether another prepared answer can still build on this piece. *)
+Definition stands (oldest : nat) (p : piece) : bool :=
+  negb (dropped p) && negb (too_old oldest p).
+
+Definition belongs (channel : string) (programme : option string) (p : piece)
+  : bool :=
+  String.eqb (pc_channel p) channel && both_named (pc_programme p) programme.
+
+(** The guest who speaks, or spoke last and hands back to the presenter. *)
+Definition has_the_floor (channel programme : string) (e : exchange) : bool :=
+  match ak_state (ex_ask e) with
+  | Answered =>
+      match reply e with
+      | Some r => belongs channel (Some programme) r && on_air r
+      | None => false
+      end
+  | _ => false
+  end.
+
+(** Whether the presenter may turn from this very answer to a song. [floor]
+    names the answer that has the floor, [wanted] the one that the caller means,
+    and [talked_later] that the clock was set back over later words. *)
+Definition hands_back (now : nat) (channel thread : string)
+  (floor wanted : option string) (talked_later : bool) (e : exchange) : bool :=
+  String.eqb (ak_channel (ex_ask e)) channel
+  && String.eqb (ak_thread (ex_ask e)) thread
+  && both_named floor (ak_reply (ex_ask e))
+  && match wanted with
+     | Some id => named (ak_reply (ex_ask e)) id
+     | None => true
+     end
+  && negb talked_later
+  && match ex_question e with
+     | Some q => reached now (pc_ends q)
+     | None => false
+     end
+  && match ex_reply e with
+     | Some r => finished r && reached now (pc_ends r)
+     | None => false
+     end.
+
+(** ---- What was heard ---- *)
+
+Definition follows (q r : piece) : bool :=
+  match pc_started q with
+  | Some asked =>
+      match pc_started r with
+      | Some told =>
+          (pc_order q <? pc_order r)
+          || ((pc_order q =? pc_order r) && (asked <=? told))
+      | None => false
+      end
+  | None => false
+  end.
+
+(** The question and the answer, when both were heard to the end. *)
+Definition heard (e : exchange) : option (piece * piece) :=
+  match ak_state (ex_ask e) with
+  | Answered =>
+      match question e with
+      | Some q =>
+          match reply e with
+          | Some r =>
+              if finished q && finished r
+                 && alike (pc_programme q) (pc_programme r) && follows q r
+              then Some (q, r)
+              else None
+          | None => None
+          end
+      | None => None
+      end
+  | _ => None
+  end.
+
+Definition quotable (p : piece) : bool :=
+  pc_recorded p && match pc_words p with Some _ => true | None => false end.
+
+Definition listed (ids : list string) (p : piece) : bool :=
+  existsb (String.eqb (pc_id p)) ids.
+
+(** An exchange to quote, unless the reader has all of it already. *)
+Definition quoted (told : list string) (e : exchange)
+  : option (piece * piece) :=
+  match heard e with
+  | Some (q, r) =>
+      if quotable q && quotable r && negb (listed told q && listed told r)
+      then Some (q, r)
+      else None
+  | None => None
+  end.
+
+(** What a presenter is about to ask, or what a guest is about to say. *)
+Record draft := {
+  df_host : string;
+  df_guest : string;
+  df_prompt : option string;
+  df_words : string;
+  df_answer : option string;
+  df_programme : option string;
+  df_ask : option string;     (* the one question to look at *)
+  df_before : option nat;     (* only the turns before this one *)
+  df_told : list string
+}.
+
+Definition repeats (d : draft) (e : exchange) : bool :=
+  String.eqb (ak_host (ex_ask e)) (df_host d)
+  && String.eqb (ak_guest (ex_ask e)) (df_guest d)
+  && match df_before d with
+     | Some turn => ak_turn (ex_ask e) <? turn
+     | None => true
+     end
+  && match quoted (df_told d) e with
+     | Some (q, r) =>
+         both_named (pc_programme r) (pc_programme q)
+         && (named (df_prompt d) (ak_prompt (ex_ask e))
+             || named (pc_words q) (df_words d)
+             || both_named (pc_words r) (df_answer d))
+         && match df_ask d with
+            | Some id => String.eqb (ak_id (ex_ask e)) id
+            | None => both_named (pc_programme q) (df_programme d)
+            end
+     | None => false
+     end.
+
+(** Of a conversation, its last turn first. *)
+Definition said_before (d : draft) (conversation : list exchange)
+  : option exchange :=
+  find (repeats d) conversation.
+
+(** The answer that a turn ended with, when the next question was made. *)
+Definition ended_by (now turn : nat) (host programme : string) (e : exchange)
+  : bool :=
+  String.eqb (ak_host (ex_ask e)) host && (ak_turn (ex_ask e) =? turn)
+  && match heard e with
+     | Some (q, r) =>
+         named (pc_programme q) programme && named (pc_programme r) programme
+         && reached now (pc_ends r)
+     | None => false
+     end.
+
+Definition took_part (invitation : string) (e : exchange) : bool :=
+  String.eqb (ak_id (ex_ask e)) invitation
+  || match ak_state (ex_ask e) with
+     | Answered =>
+         match ex_reply e with
+         | Some r =>
+             String.eqb (pc_channel r) (ak_channel (ex_ask e)) && began r
+         | None => false
+         end
+     | _ => false
+     end.
+
+Definition within (from until : nat) (instant : option nat) : bool :=
+  match instant with
+  | Some t => (from <=? t) && (t <=? until)
+  | None => false
+  end.
+
+(** Whether the question takes the conversation up again after a song, which
+    began since the last answer. [thread]: what its introduction was about. *)
+Definition returns_after (since : nat) (programme : string) (song intro : piece)
+  (thread : option string) (a : ask) : bool :=
+  match pc_sort song with
+  | Track => pc_song song
+  | Voice | Spot => false
+  end
+  && String.eqb (pc_channel song) (ak_channel a) && on_air song
+  && named (pc_programme song) programme && named (pc_speaker song) (ak_host a)
+  && voice intro && negb (pc_panel intro) && finished intro
+  && String.eqb (pc_channel intro) (pc_channel song)
+  && named (pc_programme intro) programme
+  && named (pc_speaker intro) (ak_host a)
+  && alike (pc_thread intro) (pc_thread song) && named thread (ak_thread a)
+  && match pc_started intro with
+     | Some t => since <=? t
+     | None => false
+     end
+  && match pc_started song with
+     | Some t => reached t (pc_ends intro)
+     | None => false
+     end
+  && within since (ak_created a) (pc_started song).
+
+(** ---- What the presenter has to know ---- *)
+
+Inductive decision :=
+| Accepts
+| Passes.
+
+(** A question that is still to be heard. Its channel was last closed after the
+    piece [closed], and its playout stopped at [stopped]. *)
+Definition ahead (programme : string) (oldest closed : nat)
+  (stopped : option nat) (q : piece) : bool :=
+  named (pc_programme q) programme && (oldest <=? pc_created q)
+  && match stopped with
+     | Some t => t <? pc_created q
+     | None => true
+     end
+  && negb (began q) && (closed <? pc_admitted q).
+
+(** What a guest decided before the question was heard. *)
+Definition decided_early (host programme : string) (oldest closed : nat)
+  (stopped : option nat) (e : exchange) : option decision :=
+  match question e with
+  | Some q =>
+      if String.eqb (ak_host (ex_ask e)) host
+         && ahead programme oldest closed stopped q
+      then
+        match ak_state (ex_ask e) with
+        | Answered =>
+            match reply e with
+            | Some r =>
+                if queued q && queued r && named (pc_programme r) programme
+                then Some Accepts
+                else None
+            | None => None
+            end
+        | Declined => if queued q || cancelled q then Some Passes else None
+        | _ => None
+        end
+      else None
+  | None => None
+  end.
+
+(** An answer that names another guest, and what came after it. *)
+Record callout := {
+  co_ask : ask;
+  co_next_turn : bool;    (* its conversation went on *)
+  co_asked_since : bool;  (* somebody was asked on its channel *)
+  co_moved_on : bool      (* the presenter spoke, or a song came *)
+}.
+
+Definition calls (host : option string) (since : option nat) (c : callout)
+  : bool :=
+  negb (co_next_turn c)
+  && match ak_state (co_ask c) with
+     | Answered =>
+         match ak_callout (co_ask c) with
+         | Some _ => true
+         | None => false
+         end
+     | _ => false
+     end
+  && match host with
+     | Some name => String.eqb (ak_host (co_ask c)) name
+     | None => true
+     end
+  && match since with
+     | Some t => t <=? ak_updated (co_ask c)
+     | None => true
+     end.
+
+(** Of the callouts of a channel, the last one first. *)
+Definition called (host : option string) (since : option nat)
+  (callouts : list callout) : option callout :=
+  match find (calls host since) callouts with
+  | Some c =>
+      if co_asked_since c || co_moved_on c then None else Some c
+  | None => None
+  end.
+
+(** What an invitation says of its question. *)
+Record letter := {
+  lt_channel : option string;
+  lt_thread : option string;
+  lt_guest : option string;
+  lt_host : option string
+}.
+
+(** Whether the invitation is the one to this guest, for this question. *)
+Definition addressed (guest : string) (l : letter) (a : ask) : bool :=
+  String.eqb (ak_guest a) guest && named (lt_guest l) guest
+  && named (lt_host l) (ak_host a) && named (lt_channel l) (ak_channel a)
+  && named (lt_thread l) (ak_thread a).
+
+(** ---- What this gives ---- *)
+
+Theorem a_decision_is_final :
+  forall to from, decides to from = true -> from = Open /\ to <> Open.
+Proof.
+  intros to from H.
+  destruct from; try discriminate H.
+  destruct to; try discriminate H; split; first [reflexivity | discriminate].
+Qed.
+
+Lemma highest_is_highest :
+  forall turns turn, In turn turns -> turn <= highest turns.
+Proof.
+  intros turns turn. induction turns as [| head rest IH]; intros H;
+    [destruct H |].
+  cbn [highest]. unfold later.
+  destruct (head <=? highest rest) eqn:E.
+  - destruct H as [H | H]; [| exact (IH H)].
+    subst turn. apply Nat.leb_le. exact E.
+  - apply Nat.leb_gt in E.
+    destruct H as [H | H]; [subst turn; apply le_n |].
+    apply IH in H. lia.
+Qed.
+
+Theorem a_new_turn_comes_last :
+  forall turns turn, In turn turns -> turn < next_turn turns.
+Proof.
+  intros turns turn H. apply highest_is_highest in H. unfold next_turn. lia.
+Qed.
+
+Theorem an_overdue_question_takes_no_answer :
+  forall cutoff e, overdue cutoff e = true -> usable cutoff e = false.
+Proof.
+  intros cutoff e H. unfold overdue in H. unfold usable.
+  apply andb_true_iff in H. destruct H as [_ H].
+  destruct (question e) as [q |]; [| discriminate H].
+  apply andb_true_iff in H. destruct H as [Ha Hr].
+  assert (queued q = false) as Hq.
+  { unfold on_air in Ha. unfold queued.
+    destruct (pc_status q); first [reflexivity | discriminate Ha]. }
+  rewrite Hq, Hr. cbn [negb orb]. rewrite !andb_false_r. reflexivity.
+Qed.
+
+Theorem an_answer_waits_for_its_question :
+  forall oldest e,
+    may_air true oldest e = true ->
+    exists q, question e = Some q /\ on_air q = true /\ began q = true.
+Proof.
+  intros oldest e H. unfold may_air in H.
+  destruct (ak_state (ex_ask e)); try discriminate H.
+  destruct (reply e); [| discriminate H].
+  destruct (question e) as [q |]; [| discriminate H].
+  destruct (queued q); [discriminate H |].
+  apply andb_true_iff in H. exists q. split; [reflexivity | exact H].
+Qed.
+
+Theorem only_an_answer_goes_on_the_air :
+  forall starting oldest e,
+    may_air starting oldest e = true -> ak_state (ex_ask e) = Answered.
+Proof.
+  intros starting oldest e H. unfold may_air in H.
+  destruct (ak_state (ex_ask e)); try discriminate H. reflexivity.
+Qed.
+
+Theorem a_dropped_question_ends_its_conversation :
+  forall oldest line earlier e q,
+    In e earlier -> ex_question e = Some q -> dropped q = true ->
+    ak_channel (ex_ask e) = pc_channel line ->
+    named (pc_thread line) (ak_thread (ex_ask e)) = true ->
+    pc_admitted q < pc_admitted line ->
+    alike (pc_programme q) (pc_programme line) = true ->
+    context_holds oldest line earlier = false.
+Proof.
+  intros oldest line earlier e q Hin Hq Hd Hc Ht Hl Hp.
+  unfold context_holds. apply negb_false_iff. apply existsb_exists.
+  exists e. split; [exact Hin |]. unfold breaks.
+  apply Nat.ltb_lt in Hl.
+  rewrite Hq. cbn beta iota.
+  rewrite Hc, String.eqb_refl, Ht, Hl, Hp, Hd. reflexivity.
+Qed.
+
+Theorem what_came_later_breaks_nothing :
+  forall oldest line earlier,
+    (forall e q, In e earlier -> ex_question e = Some q ->
+                 pc_admitted line <= pc_admitted q) ->
+    context_holds oldest line earlier = true.
+Proof.
+  intros oldest line earlier H. unfold context_holds. apply negb_true_iff.
+  destruct (existsb (breaks oldest line) earlier) eqn:E; [| reflexivity].
+  apply existsb_exists in E. destruct E as [e [Hin Hb]]. unfold breaks in Hb.
+  destruct (ex_question e) as [q |] eqn:Eq; [| discriminate Hb].
+  specialize (H e q Hin Eq). apply Nat.ltb_ge in H.
+  rewrite H, andb_false_r in Hb. discriminate Hb.
+Qed.
+
+Lemma heard_means :
+  forall e q r,
+    heard e = Some (q, r) ->
+    ak_state (ex_ask e) = Answered
+    /\ question e = Some q /\ reply e = Some r
+    /\ finished q = true /\ finished r = true.
+Proof.
+  intros e q r. unfold heard.
+  destruct (ak_state (ex_ask e)); try discriminate.
+  destruct (question e) as [a |]; [| discriminate].
+  destruct (reply e) as [b |]; [| discriminate].
+  destruct (finished a) eqn:Ea; [| discriminate].
+  destruct (finished b) eqn:Eb; [| discriminate].
+  destruct (alike (pc_programme a) (pc_programme b)); [| discriminate].
+  destruct (follows a b); [| discriminate].
+  cbn [andb]. intros H. injection H as Ha Hb. subst a b.
+  repeat split; assumption.
+Qed.
+
+Theorem only_what_was_heard_is_quoted :
+  forall told e q r,
+    quoted told e = Some (q, r) ->
+    ak_state (ex_ask e) = Answered
+    /\ question e = Some q /\ reply e = Some r
+    /\ finished q = true /\ finished r = true.
+Proof.
+  intros told e q r. unfold quoted.
+  destruct (heard e) as [[a b] |] eqn:Eh; [| discriminate].
+  destruct (quotable a && quotable b && negb (listed told a && listed told b));
+    [| discriminate].
+  intros H. injection H as Ha Hb. subst a b. apply heard_means. exact Eh.
+Qed.
+
+Theorem a_repeat_was_heard_before :
+  forall d conversation e,
+    said_before d conversation = Some e ->
+    In e conversation
+    /\ (exists q r, quoted (df_told d) e = Some (q, r))
+    /\ (forall turn, df_before d = Some turn -> ak_turn (ex_ask e) < turn).
+Proof.
+  intros d conversation e H. unfold said_before in H.
+  apply find_some in H. destruct H as [Hin H]. split; [exact Hin |].
+  unfold repeats in H. apply andb_true_iff in H. destruct H as [H Hq].
+  apply andb_true_iff in H. destruct H as [_ Hb]. split.
+  - destruct (quoted (df_told d) e) as [[q r] |]; [| discriminate Hq].
+    exists q, r. reflexivity.
+  - intros turn Ht. rewrite Ht in Hb. apply Nat.ltb_lt. exact Hb.
+Qed.
+
+Theorem only_an_answer_has_the_floor :
+  forall channel programme e,
+    has_the_floor channel programme e = true ->
+    ak_state (ex_ask e) = Answered
+    /\ exists r, reply e = Some r /\ on_air r = true.
+Proof.
+  intros channel programme e H. unfold has_the_floor in H.
+  destruct (ak_state (ex_ask e)); try discriminate H.
+  split; [reflexivity |].
+  destruct (reply e) as [r |]; [| discriminate H].
+  apply andb_true_iff in H. destruct H as [_ H].
+  exists r. split; [reflexivity | exact H].
+Qed.
+
+Theorem an_early_decision_is_the_guests :
+  forall host programme oldest closed stopped e d,
+    decided_early host programme oldest closed stopped e = Some d ->
+    ak_state (ex_ask e) = match d with
+                          | Accepts => Answered
+                          | Passes => Declined
+                          end
+    /\ exists q, question e = Some q /\ began q = false
+                 /\ closed < pc_admitted q.
+Proof.
+  intros host programme oldest closed stopped e d. unfold decided_early.
+  destruct (question e) as [q |]; [| discriminate].
+  destruct (String.eqb (ak_host (ex_ask e)) host); [| discriminate].
+  destruct (ahead programme oldest closed stopped q) eqn:Ea; [| discriminate].
+  unfold ahead in Ea. apply andb_true_iff in Ea. destruct Ea as [Ea Hc].
+  apply andb_true_iff in Ea. destruct Ea as [_ Hb].
+  apply negb_true_iff in Hb. apply Nat.ltb_lt in Hc. cbn [andb].
+  intros H. split.
+  - destruct (ak_state (ex_ask e)); try discriminate H.
+    + destruct (reply e) as [r |]; [| discriminate H].
+      destruct (queued q && queued r && named (pc_programme r) programme);
+        [| discriminate H].
+      injection H as H. subst d. reflexivity.
+    + destruct (queued q || cancelled q); [| discriminate H].
+      injection H as H. subst d. reflexivity.
+  - exists q. split; [reflexivity |]. split; assumption.
+Qed.
+
+Theorem a_callout_ends_when_the_talk_goes_on :
+  forall host since callouts c,
+    called host since callouts = Some c ->
+    co_next_turn c = false /\ co_asked_since c = false
+    /\ co_moved_on c = false.
+Proof.
+  intros host since callouts c. unfold called.
+  destruct (find (calls host since) callouts) as [found |] eqn:Ef;
+    [| discriminate].
+  destruct (co_asked_since found) eqn:Ea; [discriminate |].
+  destruct (co_moved_on found) eqn:Em; [discriminate |].
+  intros H. injection H as H. subst found.
+  apply find_some in Ef. destruct Ef as [_ Ef]. unfold calls in Ef.
+  destruct (co_next_turn c); [discriminate Ef |].
+  repeat split; assumption.
+Qed.
+
+Theorem a_song_comes_between_answer_and_question :
+  forall since programme song intro thread a,
+    returns_after since programme song intro thread a = true ->
+    exists t, pc_started song = Some t /\ since <= t /\ t <= ak_created a.
+Proof.
+  intros since programme song intro thread a H. unfold returns_after in H.
+  apply andb_true_iff in H. destruct H as [_ H]. unfold within in H.
+  destruct (pc_started song) as [t |]; [| discriminate H].
+  apply andb_true_iff in H. destruct H as [Hs Hc].
+  apply Nat.leb_le in Hs. apply Nat.leb_le in Hc.
+  exists t. split; [reflexivity |]. split; assumption.
+Qed.

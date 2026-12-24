@@ -115,8 +115,6 @@ let columns =
    return_binding, live_retry_base, reserved"
 
 let after_the_columns = 13
-let flag value = Db.number (Bool.to_int value)
-let flag_at row column = Result.map (fun value -> value <> 0) (Db.number_at row column)
 
 let kind_at row column =
   let* text = Db.text_at row column in
@@ -135,7 +133,7 @@ let read row =
   let* stopped = Db.text_or_null_at row 9 in
   let* back = Db.text_or_null_at row 10 in
   let* sg_live_from = Db.number_or_null_at row 11 in
-  let* sg_unsent = flag_at row 12 in
+  let* sg_unsent = Column.flag_at row 12 in
   let sg_state = match delivered_at, stopped with
     | Some _, _ -> Laws.Delivered
     | None, Some reason -> Laws.Stopped (stop_of_string reason)
@@ -151,7 +149,7 @@ let found db where values =
 let rows_with db extra where values =
   Database.rows db (Printf.sprintf "SELECT %s, %s FROM signals WHERE %s" columns extra where) values (fun row ->
       let* kept = read row in
-      let* holds = flag_at row after_the_columns in
+      let* holds = Column.flag_at row after_the_columns in
       Ok (kept, holds))
 
 let find db id = Result.map (fun signals -> List.nth_opt signals 0) (found db "id = ?" [ Db.text id ])
@@ -165,6 +163,6 @@ let save db kept =
        "UPDATE signals SET attempts = ?, next_attempt_at = ?, delivered_at = ?, receipt_id = ?, terminal_error = ?, \
         live_retry_base = ?, reserved = ? WHERE id = ?"
        [ Db.number kept.signal.sg_attempts; Db.real kept.next_attempt_at;
-         Option.fold ~none:Sqlite3.Data.NULL ~some:Db.real kept.delivered_at; Db.text_or_null kept.receipt;
-         Db.text_or_null kept.stopped; Db.number_or_null kept.signal.sg_live_from; flag kept.signal.sg_unsent;
+         Column.real_or_null kept.delivered_at; Db.text_or_null kept.receipt;
+         Db.text_or_null kept.stopped; Db.number_or_null kept.signal.sg_live_from; Column.flag kept.signal.sg_unsent;
          Db.text kept.id ])

@@ -58,7 +58,10 @@ type failure =
   | Refused of string  (** MASC will not take it. *)
   | Lost of { reconnected : bool; never_left : int option }
       (** Nobody knows. [reconnected]: MASC came back meanwhile. [never_left]
-          is the count of attempts before one that did not reach MASC. *)
+          is for an attempt that did not reach MASC, and only when nobody could
+          have the signal before it: the count of attempts until then. After an
+          earlier attempt that may have arrived it is [None], or a guest is
+          asked twice. *)
 
 val failed : Radio_store_database.writing -> string -> failure -> at:float -> (unit, string) result
 
@@ -83,6 +86,10 @@ val presenter_speaks :
 (** Ends the calls for them, and the offers to the standby roster. *)
 
 val withdraw : Radio_store_database.writing -> Laws.kind -> ask:string -> reason:string -> (unit, string) result
+
+val withdraw_talk : Radio_store_database.writing -> channel:string -> reason:string -> (unit, string) result
+(** Every question and every decision on a channel that a guest or a presenter
+    was still to hear of. *)
 
 (** {1 Questions} *)
 

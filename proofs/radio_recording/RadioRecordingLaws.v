@@ -2449,6 +2449,75 @@ Definition settle_services (seconds : nat) (a b : candidate) : pair_choice :=
     (has_isrc a && has_isrc b && negb (same_isrc (c_isrc a) (c_isrc b)))
     (editions (c_title a)) (editions (c_title b)).
 
+(** ---- The same song in another upload ---- *)
+
+(** A station that does not play a song again soon has to know it in another
+    upload. The words in brackets at an end of the title may say what the upload
+    is: "[Official Video]", "(Lyrics English / 한국어)", "(가사)". Those before
+    the last bracket and all others belong to the song's name: "(Live)",
+    "(feat. IU)". *)
+Definition english_language : phrase :=
+  any_word ["english"; "spanish"; "korean"; "japanese"]%string.
+Definition own_language : phrase :=
+  any_word ["español"; "한국어"; "한글"; "영어"; "일본어"]%string.
+Definition language : phrase := Either english_language own_language.
+
+Definition loosely (a b : phrase) : phrase := Both a (Both (maybe gap) b).
+Definition and_perhaps (p : phrase) : phrase :=
+  Both language (maybe (Both (maybe gap) (loosely (sign "/") p))).
+
+(** "English / Spanish / Korean": four at most. *)
+Definition languages : phrase :=
+  and_perhaps (and_perhaps (and_perhaps language)).
+
+Definition after_gap (p : phrase) : phrase := maybe (Both gap p).
+Definition lyrics_shown : phrase :=
+  Both (after_gap (word "video")) (after_gap languages).
+Definition lyrics_label : phrase :=
+  Both (any_word ["lyric"; "lyrics"]%string) lyrics_shown.
+
+Definition whole_video : phrase :=
+  Either (spaced (word "music") (word "video")) music_video.
+Definition sound_label : phrase :=
+  any_word ["audio"; "visualiser"; "visualizer"]%string.
+Definition sound_or_video : phrase := Either sound_label whole_video.
+
+Definition korean_lyrics : phrase := any_word ["가사"; "자막"]%string.
+Definition korean_language : phrase := any_word ["한글"; "한국어"]%string.
+Definition joined_lyrics : phrase :=
+  any_word ["한글가사"; "한글자막"; "한국어가사"; "한국어자막"]%string.
+Definition apart_or_joined : phrase :=
+  Either (spaced korean_language korean_lyrics) joined_lyrics.
+Definition korean_label : phrase := Either korean_lyrics apart_or_joined.
+
+Definition perhaps_official (p : phrase) : phrase :=
+  Either p (spaced (word "official") p).
+Definition official_video : phrase := spaced (word "official") (word "video").
+Definition known_label : phrase := Either sound_or_video lyrics_label.
+Definition english_label : phrase :=
+  Either official_video (perhaps_official known_label).
+Definition video_label : phrase := Either english_label korean_label.
+
+Definition bracketed (opening closing : string) (p : phrase) : phrase :=
+  loosely (sign opening) (loosely p (sign closing)).
+Definition upload_tag : phrase :=
+  Either (bracketed "[" "]" video_label) (bracketed "(" ")" video_label).
+Definition last_tag : phrase :=
+  Both upload_tag (after_gap (spaced (word "subtitulado") language)).
+
+Definition past_tag (t : text) : text :=
+  match read upload_tag t Some with
+  | Some rest => rest
+  | None => t
+  end.
+
+(** Without the tag at each end, unless nothing would be left of the title. *)
+Definition untagged (t : text) : option text :=
+  let rest := trim (past_tag (cut last_tag t)) in
+  if nonempty rest && (length rest <? length t) then Some rest else None.
+
+Definition untagged_title (t : text) : text := all_steps untagged t.
+
 (** ---- What the reading promises ---- *)
 
 Lemma code_char_stays :
@@ -3119,4 +3188,116 @@ Proof.
     apply trimmed_says_something. rewrite Hl. discriminate. }
   unfold mended. destruct (choose_pure_noise_repair _ _ _ _ _ _); cbn [snd];
     [discriminate | exact Hsong | exact Hsong].
+Qed.
+
+Lemma an_untagged_title_is_shorter :
+  forall t next,
+    untagged t = Some next -> nonempty next = true /\ length next < length t.
+Proof.
+  intros t next H. unfold untagged in H. cbv zeta in H.
+  destruct (nonempty (trim (past_tag (cut last_tag t)))
+            && (length (trim (past_tag (cut last_tag t))) <? length t)) eqn:E;
+    [|discriminate H].
+  injection H as H. subst next.
+  apply andb_true_iff in E. destruct E as [Hname Hshort].
+  split; [exact Hname | apply Nat.ltb_lt; exact Hshort].
+Qed.
+
+Lemma steps_end_when_none_is_left :
+  forall step,
+    (forall t next, step t = Some next -> length next < length t) ->
+    forall most t, length t <= most -> step (steps step most t) = None.
+Proof.
+  intros step Hstep most. induction most as [|more IH]; intros t Hmost; cbn [steps].
+  - destruct (step t) as [next|] eqn:H; [|reflexivity].
+    apply Hstep in H. lia.
+  - destruct (step t) as [next|] eqn:H; cbv beta iota; [|exact H].
+    apply IH. apply Hstep in H. lia.
+Qed.
+
+(** No tag is left at an end, so a title that is kept can be read again. *)
+Theorem an_untagged_title_stays :
+  forall t, untagged_title (untagged_title t) = untagged_title t.
+Proof.
+  intro t.
+  assert (H : untagged (untagged_title t) = None).
+  { unfold untagged_title, all_steps. apply steps_end_when_none_is_left; [|apply le_n].
+    intros u next Hu. exact (proj2 (an_untagged_title_is_shorter u next Hu)). }
+  change (steps untagged (length (untagged_title t)) (untagged_title t) = untagged_title t).
+  destruct (length (untagged_title t)) as [|n]; cbn [steps]; [reflexivity|].
+  rewrite H. reflexivity.
+Qed.
+
+Theorem a_title_is_never_lost :
+  forall t, nonempty t = true -> nonempty (untagged_title t) = true.
+Proof.
+  intro t. unfold untagged_title, all_steps. generalize (length t) as most.
+  intro most. revert t. induction most as [|more IH]; intros t Ht; cbn [steps]; [exact Ht|].
+  destruct (untagged t) as [next|] eqn:H; [|exact Ht].
+  apply IH. exact (proj1 (an_untagged_title_is_shorter t next H)).
+Qed.
+
+Lemma trim_takes_the_ends :
+  forall t, exists before after, t = before ++ trim t ++ after.
+Proof.
+  intro t. unfold trim.
+  destruct (skip_blank_drops_the_front t) as [before H].
+  destruct (skip_blank_drops_the_front (backwards (skip_blank t))) as [after G].
+  exists before, (rev after).
+  rewrite (backwards_rev (skip_blank (backwards (skip_blank t)))), <- rev_app_distr, <- G,
+    backwards_rev, rev_involutive.
+  exact H.
+Qed.
+
+Lemma past_tag_drops_the_front :
+  forall t, exists front, t = front ++ past_tag t.
+Proof.
+  intro t. unfold past_tag. destruct (read upload_tag t Some) as [rest|] eqn:H.
+  - destruct (read_sound _ _ _ _ _ H) as [x [y [Ht [_ Hy]]]].
+    injection Hy as Hy. subst y. exists x. exact Ht.
+  - exists []. reflexivity.
+Qed.
+
+Lemma an_untagged_step_is_inside :
+  forall t next, untagged t = Some next -> exists before after, t = before ++ next ++ after.
+Proof.
+  intros t next H. unfold untagged in H. cbv zeta in H.
+  destruct (nonempty (trim (past_tag (cut last_tag t)))
+            && (length (trim (past_tag (cut last_tag t))) <? length t)); [|discriminate H].
+  injection H as H.
+  destruct (cut_drops_only_the_phrase last_tag t) as [dropped [Ht _]].
+  destruct (past_tag_drops_the_front (cut last_tag t)) as [front Hc].
+  destruct (trim_takes_the_ends (past_tag (cut last_tag t))) as [before [after Hr]].
+  rewrite H in Hr.
+  exists (front ++ before), (after ++ dropped).
+  transitivity (cut last_tag t ++ dropped); [exact Ht|].
+  transitivity ((front ++ past_tag (cut last_tag t)) ++ dropped); [rewrite <- Hc; reflexivity|].
+  transitivity ((front ++ (before ++ next ++ after)) ++ dropped); [rewrite <- Hr; reflexivity|].
+  rewrite <- !app_assoc. reflexivity.
+Qed.
+
+Lemma steps_stay_inside :
+  forall step,
+    (forall t next, step t = Some next -> exists before after, t = before ++ next ++ after) ->
+    forall most t, exists before after, t = before ++ steps step most t ++ after.
+Proof.
+  intros step Hstep most. induction most as [|more IH]; intro t; cbn [steps].
+  - exists [], []. cbn [app]. rewrite app_nil_r. reflexivity.
+  - destruct (step t) as [next|] eqn:H.
+    + destruct (Hstep _ _ H) as [before [after Ht]].
+      destruct (IH next) as [first [last Hnext]].
+      exists (before ++ first), (last ++ after).
+      transitivity (before ++ next ++ after); [exact Ht|].
+      transitivity (before ++ (first ++ steps step more next ++ last) ++ after);
+        [rewrite <- Hnext; reflexivity|].
+      rewrite <- !app_assoc. reflexivity.
+    + exists [], []. cbn [app]. rewrite app_nil_r. reflexivity.
+Qed.
+
+(** Nothing inside a title changes: only its ends go. *)
+Theorem an_untagged_title_is_part_of_it :
+  forall t, exists before after, t = before ++ untagged_title t ++ after.
+Proof.
+  intro t. unfold untagged_title, all_steps.
+  exact (steps_stay_inside untagged an_untagged_step_is_inside (length t) t).
 Qed.

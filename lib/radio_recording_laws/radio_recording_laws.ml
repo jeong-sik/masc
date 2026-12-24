@@ -2270,3 +2270,151 @@ let settle_services seconds a b =
     ((&&) ((&&) (has_isrc a) (has_isrc b))
       (negb (same_isrc a.c_isrc b.c_isrc)))
     (editions a.c_title) (editions b.c_title)
+
+(** val english_language : phrase **)
+
+let english_language =
+  any_word ("english" :: ("spanish" :: ("korean" :: ("japanese" :: []))))
+
+(** val own_language : phrase **)
+
+let own_language =
+  any_word
+    ("espa\195\177ol" :: ("\237\149\156\234\181\173\236\150\180" :: ("\237\149\156\234\184\128" :: ("\236\152\129\236\150\180" :: ("\236\157\188\235\179\184\236\150\180" :: [])))))
+
+(** val language : phrase **)
+
+let language =
+  Either (english_language, own_language)
+
+(** val loosely : phrase -> phrase -> phrase **)
+
+let loosely a b =
+  Both (a, (Both ((maybe gap), b)))
+
+(** val and_perhaps : phrase -> phrase **)
+
+let and_perhaps p =
+  Both (language, (maybe (Both ((maybe gap), (loosely (sign "/") p)))))
+
+(** val languages : phrase **)
+
+let languages =
+  and_perhaps (and_perhaps (and_perhaps language))
+
+(** val after_gap : phrase -> phrase **)
+
+let after_gap p =
+  maybe (Both (gap, p))
+
+(** val lyrics_shown : phrase **)
+
+let lyrics_shown =
+  Both ((after_gap (word "video")), (after_gap languages))
+
+(** val lyrics_label : phrase **)
+
+let lyrics_label =
+  Both ((any_word ("lyric" :: ("lyrics" :: []))), lyrics_shown)
+
+(** val whole_video : phrase **)
+
+let whole_video =
+  Either ((spaced (word "music") (word "video")), music_video)
+
+(** val sound_label : phrase **)
+
+let sound_label =
+  any_word ("audio" :: ("visualiser" :: ("visualizer" :: [])))
+
+(** val sound_or_video : phrase **)
+
+let sound_or_video =
+  Either (sound_label, whole_video)
+
+(** val korean_lyrics : phrase **)
+
+let korean_lyrics =
+  any_word ("\234\176\128\236\130\172" :: ("\236\158\144\235\167\137" :: []))
+
+(** val korean_language : phrase **)
+
+let korean_language =
+  any_word
+    ("\237\149\156\234\184\128" :: ("\237\149\156\234\181\173\236\150\180" :: []))
+
+(** val joined_lyrics : phrase **)
+
+let joined_lyrics =
+  any_word
+    ("\237\149\156\234\184\128\234\176\128\236\130\172" :: ("\237\149\156\234\184\128\236\158\144\235\167\137" :: ("\237\149\156\234\181\173\236\150\180\234\176\128\236\130\172" :: ("\237\149\156\234\181\173\236\150\180\236\158\144\235\167\137" :: []))))
+
+(** val apart_or_joined : phrase **)
+
+let apart_or_joined =
+  Either ((spaced korean_language korean_lyrics), joined_lyrics)
+
+(** val korean_label : phrase **)
+
+let korean_label =
+  Either (korean_lyrics, apart_or_joined)
+
+(** val perhaps_official : phrase -> phrase **)
+
+let perhaps_official p =
+  Either (p, (spaced (word "official") p))
+
+(** val official_video : phrase **)
+
+let official_video =
+  spaced (word "official") (word "video")
+
+(** val known_label : phrase **)
+
+let known_label =
+  Either (sound_or_video, lyrics_label)
+
+(** val english_label : phrase **)
+
+let english_label =
+  Either (official_video, (perhaps_official known_label))
+
+(** val video_label : phrase **)
+
+let video_label =
+  Either (english_label, korean_label)
+
+(** val bracketed : string -> string -> phrase -> phrase **)
+
+let bracketed opening closing p =
+  loosely (sign opening) (loosely p (sign closing))
+
+(** val upload_tag : phrase **)
+
+let upload_tag =
+  Either ((bracketed "[" "]" video_label), (bracketed "(" ")" video_label))
+
+(** val last_tag : phrase **)
+
+let last_tag =
+  Both (upload_tag, (after_gap (spaced (word "subtitulado") language)))
+
+(** val past_tag : text -> text **)
+
+let past_tag t =
+  match read upload_tag t (fun x -> Some x) with
+  | Some rest -> rest
+  | None -> t
+
+(** val untagged : text -> text option **)
+
+let untagged t =
+  let rest = trim (past_tag (cut last_tag t)) in
+  if (&&) (nonempty rest) ((<) (length rest) (length t))
+  then Some rest
+  else None
+
+(** val untagged_title : text -> text **)
+
+let untagged_title t =
+  all_steps untagged t

@@ -502,6 +502,7 @@ let relief_from roster told boundary offers =
             (existsb (fun o ->
               (&&)
                 ((&&) (existsb ((=) o.of_host) roster) (passed_by boundary o))
-                (passed_after told o)) offers)
+                (passed_after told o))
+              offers)
        then Nobody_comes
        else Unanswered

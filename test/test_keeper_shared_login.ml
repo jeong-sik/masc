@@ -440,12 +440,13 @@ let test_a_replaced_login_is_not_taken_up () =
       Pending.change (Pending.for_base_path base_path) ~provider_id ~account
         ~decide:(fun ~renewing:_ ->
           Ok
-            { Pending.relinked = []
-            ; replaces_shared_login = true
+            { Pending.taken_off = []
+            ; joining = []
             ; write =
                 (fun () ->
                   Shared.save ~base_path ~provider_id ~account
                     { login with Shared.access_token = "another-user" })
+            ; replaced_shared_login = Result.is_ok
             })
       |> Result.join |> ok);
   List.iter
@@ -598,23 +599,83 @@ let test_a_copy_that_a_stopped_change_left_is_not_used () =
   check (list string) "nobody came to it" [] (users ~base_path);
   let deleted = ok (Sharing.delete ~base_path ~provider:(provider ()) ~account) in
   check bool "deleting it names no login to revoke: alpha still uses that one" true
-    (deleted.Sharing.login = Ok None && deleted.Sharing.former_users = []);
+    (deleted.Sharing.outcome = Sharing.Deleted (Ok None) && deleted.Sharing.former_users = []);
   check (option string) "and alpha has its login" (Some "its-own-refresh")
     (its_own_refresh ~base_path "alpha");
   left_behind ();
   ignore (ok (share ~base_path (Sharing.The_login_of "alpha") [ "beta" ]));
   check (list string) "sharing again starts over" [ "alpha"; "beta" ] (users ~base_path);
   check bool "with the login that alpha has" true
-    ((shared_now ~base_path).Shared.refresh_token = Some "its-own-refresh")
+    ((shared_now ~base_path).Shared.refresh_token = Some "its-own-refresh");
+  left_behind ();
+  make_unreadable (Shared.uses_dir ~base_path ~keeper:"omega");
+  ignore
+    (refusal "a copy, or not: who uses it is not known"
+       (share ~base_path Sharing.The_shared_login [ "gamma" ]));
+  check bool "so nobody came to it" true
+    (Shared.used_by ~base_path ~keeper:"gamma" ~provider_id ~account = Ok false)
+;;
+
+(* The process stopped after the first record and before the mark went. The
+   login has moved, and stays one that can be joined and revoked. *)
+let test_a_mark_left_on_a_moved_login_does_not_lose_it () =
+  let after_everybody_left leave =
+    with_base_path
+    @@ fun base_path ->
+    share_with ~base_path [ "alpha" ];
+    ok (Shared.save ~base_path ~provider_id ~account { login with Shared.moving = true });
+    leave ~base_path;
+    check (list string) "nobody uses it" [] (users ~base_path);
+    check bool "the login is there, and no copy" true (shared_now ~base_path = login);
+    let joined = ok (share ~base_path Sharing.The_shared_login [ "beta" ]) in
+    check (list string) "another Keeper can join it" [ "beta" ] joined.Sharing.users
+  in
+  after_everybody_left (fun ~base_path -> ignore (ok (take_off ~base_path "alpha")));
+  after_everybody_left (fun ~base_path ->
+    ok (Shared.end_moves_of ~base_path ~keeper:"alpha");
+    ok (Shared.clear_use ~base_path ~keeper:"alpha" ~provider_id ~account))
+;;
+
+let without_readable_secrets ~base_path keeper =
+  match Projection.keeper_secret_purge_target ~base_path ~keeper_name:keeper with
+  | Projection.Workspace_keeper_root root -> make_unreadable root
+  | Projection.Shared_base_scope -> Alcotest.failf "%s is an ordinary Keeper" keeper
+;;
+
+(* gamma asked for a new token before the change, and the change stopped before
+   it reached gamma. The service has spent the refresh token that gamma has. *)
+let test_a_keeper_that_was_not_reached_keeps_its_renewal () =
+  with_base_path
+  @@ fun base_path ->
+  log_in_alone ~base_path "alpha";
+  log_in_alone ~expires_at:"100" ~base_path "gamma";
+  without_readable_secrets ~base_path "beta";
+  let asked, first_request = Eio.Promise.create () in
+  let answer, let_it_answer = Eio.Promise.create () in
+  let token_post ~url:_ ~headers:_ ~body:_ =
+    Eio.Promise.resolve first_request ();
+    Eio.Promise.await answer;
+    renewed_answer
+  in
+  let gamma_called_with = ref (Error "no call was made") in
+  let chosen = [ "beta"; "gamma" ] in
+  Eio.Fiber.both
+    (fun () -> gamma_called_with := token_for ~token_post ~base_path "gamma")
+    (fun () ->
+      Eio.Promise.await asked;
+      let joined = ok (share ~base_path (Sharing.The_login_of "alpha") chosen) in
+      check (list string) "gamma was not reached" [ "gamma" ] (Sharing.not_joined joined chosen);
+      Eio.Promise.resolve let_it_answer ());
+  check token "gamma's call is made with its new token" (Ok "new-access") !gamma_called_with;
+  check (option string) "and the token for the next renewal is kept" (Some "new-refresh")
+    (its_own_refresh ~base_path "gamma")
 ;;
 
 let test_a_change_that_stops_says_who_was_not_added () =
   with_base_path
   @@ fun base_path ->
   log_in_alone ~base_path "alpha";
-  (match Projection.keeper_secret_purge_target ~base_path ~keeper_name:"beta" with
-   | Projection.Workspace_keeper_root root -> make_unreadable root
-   | Projection.Shared_base_scope -> Alcotest.fail "beta is an ordinary Keeper");
+  without_readable_secrets ~base_path "beta";
   let chosen = [ "beta"; "gamma" ] in
   let joined = ok (share ~base_path (Sharing.The_login_of "alpha") chosen) in
   check bool "it says that it stopped" true (Option.is_some joined.Sharing.stopped);
@@ -750,7 +811,8 @@ let test_a_deleted_login_reaches_nobody_later () =
   let beta = Pending.capture_attachment table ~keeper:"beta" ~provider_id ~account in
   let deleted = ok (Sharing.delete ~base_path ~provider:(provider ()) ~account) in
   check (list string) "it names who used it" [ "alpha"; "beta" ] deleted.Sharing.former_users;
-  check bool "and what to revoke" true (deleted.Sharing.login = Ok (Some login));
+  check bool "and what to revoke" true
+    (deleted.Sharing.outcome = Sharing.Deleted (Ok (Some login)));
   check bool "no Keeper goes on with it" false (Pending.login_goes_on beta);
   check bool "the tool lists are gone" true
     (Sharing.tools_of ~base_path ~provider:(provider ()) ~account [ "alpha"; "beta" ] = None);
@@ -761,6 +823,46 @@ let test_a_deleted_login_reaches_nobody_later () =
   ignore (ok (Sharing.delete ~base_path ~provider:(provider ()) ~account));
   check bool "one that nobody uses can be deleted, and then there is none" true
     (Result.is_error (Sharing.delete ~base_path ~provider:(provider ()) ~account))
+;;
+
+(* alpha is taken off, and beta cannot be. beta asked for a new token before. *)
+let test_a_deletion_that_stops_leaves_the_login_to_the_rest () =
+  with_base_path
+  @@ fun base_path ->
+  share_with ~base_path [ "alpha"; "beta" ];
+  write_its_own ~base_path "alpha";
+  let asked, first_request = Eio.Promise.create () in
+  let answer, let_it_answer = Eio.Promise.create () in
+  let token_post ~url:_ ~headers:_ ~body:_ =
+    Eio.Promise.resolve first_request ();
+    Eio.Promise.await answer;
+    renewed_answer
+  in
+  let delete () = ok (Sharing.delete ~base_path ~provider:(provider ()) ~account) in
+  Eio.Fiber.both
+    (fun () -> ignore (token_for ~token_post ~base_path "beta"))
+    (fun () ->
+      Eio.Promise.await asked;
+      without_readable_secrets ~base_path "beta";
+      let deleted = delete () in
+      check (list string) "it names the Keeper that it took off" [ "alpha" ]
+        deleted.Sharing.former_users;
+      (match deleted.Sharing.outcome with
+       | Sharing.Still_there { users; why = _ } ->
+         check (list string) "and the one that still uses the login" [ "beta" ] users
+       | Sharing.Deleted _ -> Alcotest.fail "the login was deleted under beta");
+      Eio.Promise.resolve let_it_answer ());
+  check (option string) "the answer to the renewal is kept" (Some "new-refresh")
+    (shared_now ~base_path).Shared.refresh_token;
+  (match Projection.keeper_secret_purge_target ~base_path ~keeper_name:"beta" with
+   | Projection.Workspace_keeper_root root -> Unix.unlink root
+   | Projection.Shared_base_scope -> Alcotest.fail "beta is an ordinary Keeper");
+  let deleted = delete () in
+  check (list string) "deleting it again goes on" [ "beta" ] deleted.Sharing.former_users;
+  check bool "and names the login as it is now" true
+    (match deleted.Sharing.outcome with
+     | Sharing.Deleted (Ok (Some login)) -> login.Shared.refresh_token = Some "new-refresh"
+     | Sharing.Deleted (Ok None | Error _) | Sharing.Still_there _ -> false)
 ;;
 
 let () =
@@ -796,6 +898,10 @@ let () =
         ; test_case "sharing waits for a renewal" `Quick test_sharing_waits_for_a_renewal
         ; test_case "a copy that a stopped change left is not used" `Quick
             test_a_copy_that_a_stopped_change_left_is_not_used
+        ; test_case "a mark left on a moved login does not lose it" `Quick
+            test_a_mark_left_on_a_moved_login_does_not_lose_it
+        ; test_case "a Keeper that was not reached keeps its renewal" `Quick
+            test_a_keeper_that_was_not_reached_keeps_its_renewal
         ; test_case "a change that stops says who was not added" `Quick
             test_a_change_that_stops_says_who_was_not_added
         ] )
@@ -810,6 +916,8 @@ let () =
     ; ( "deleting"
       , [ test_case "a deleted login reaches nobody later" `Quick
             test_a_deleted_login_reaches_nobody_later
+        ; test_case "a deletion that stops leaves the login to the rest" `Quick
+            test_a_deletion_that_stops_leaves_the_login_to_the_rest
         ] )
     ]
 ;;

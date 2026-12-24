@@ -64,12 +64,20 @@ val share :
     renewal of it that is not answered yet is waited for: a copy of the refresh
     token it spent would be dead. *)
 
+type outcome =
+  | Deleted of (Keeper_shared_login.t option, string) result
+      (** What was deleted, only for asking the service to revoke it. It must
+          never be serialized. [Ok None] when it was a copy whose owner still
+          uses the login. *)
+  | Still_there of
+      { why : string
+      ; users : string list  (** The Keepers that use it as before. *)
+      }
+      (** The change ended before the login was deleted. {!delete} again goes on. *)
+
 type deleted =
-  { former_users : string list
-  ; login : (Keeper_shared_login.t option, string) result
-        (** What was deleted, only for asking the service to revoke it. It must
-            never be serialized. [Ok None] when it was a copy whose owner still
-            uses the login. *)
+  { former_users : string list  (** The Keepers that this change took off. *)
+  ; outcome : outcome
   }
 
 val delete :

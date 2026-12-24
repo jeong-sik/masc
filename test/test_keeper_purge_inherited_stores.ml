@@ -551,7 +551,41 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
       | Ok () -> ()
       | Error detail -> failf "write_use: %s" detail)
     [ purged; kept ];
+  (* One that only the purged Keeper uses, with the mark of a move whose last
+     write did not happen. *)
+  let left_provider_id = "a-login-that-stays" in
+  let expect_ok what = function
+    | Ok value -> value
+    | Error detail -> failf "%s: %s" what detail
+  in
+  expect_ok "save"
+    (Keeper_shared_login.save ~base_path ~provider_id:left_provider_id ~account:shared_account
+       { Keeper_shared_login.access_token = "shared-access"
+       ; expires_at = None
+       ; refresh_token = Some "shared-refresh"
+       ; client =
+           { Keeper_oauth_client_store.binding =
+               Keeper_oauth_client_store.Bound_to_registered
+                 { Keeper_oauth_client_store.Registered.client_id = "shared-client"
+                 ; client_secret = None
+                 ; secret_expires_at = None
+                 }
+           ; issuer = None
+           }
+       ; moving = true
+       });
+  expect_ok "write_use"
+    (Keeper_shared_login.write_use ~base_path ~keeper:purged ~provider_id:left_provider_id
+       ~account:shared_account);
   purge_exn config purged;
+  check bool "a login that nobody uses now is still one that can be joined and revoked" true
+    (match
+       expect_ok "load"
+         (Keeper_shared_login.load ~base_path ~provider_id:left_provider_id
+            ~account:shared_account)
+     with
+     | Some login -> not login.Keeper_shared_login.moving
+     | None -> false);
   check bool "only the other Keeper uses the shared login now" true
     (Keeper_shared_login.users ~base_path ~provider_id:shared_provider_id ~account:shared_account
      = Ok [ kept ]);

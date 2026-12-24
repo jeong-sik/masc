@@ -408,6 +408,15 @@ let test_the_routes_share_a_login_and_delete_it () =
     (match member answer "error" with
      | Some (`String reason) -> Str.string_match (Str.regexp ".*nobody") reason 0
      | Some _ | None -> false);
+  let definitions = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p definitions;
+  Out_channel.with_open_bin (Filename.concat definitions "somebodys.toml") (fun file ->
+    Out_channel.output_string file "[keeper]\nowned_by_person = true\n");
+  make_keeper "somebodys";
+  check int "a person's own Keeper gets no login of the operator's" 400
+    (fst (share [ "second"; "somebodys" ]));
+  check bool "and with one such name nobody gets it" true
+    (Keeper_shared_login.users ~base_path ~provider_id ~account = Ok []);
   check int "keepers that are not names are refused" 400
     (fst (post "share" [ "keeper", `String keeper; "keepers", `String "second" ]));
   let status, answer = share [ "second" ] in

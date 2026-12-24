@@ -463,27 +463,47 @@ let retire_link t ((keeper, provider_id, account) as key) =
   set_credential t (Held_by keeper, provider_id, account) (fresh_credential ())
 
 type 'a change = {
-  relinked : string list;
-  replaces_shared_login : bool;
+  taken_off : string list;
+  joining : string list;
   write : unit -> 'a;
+  replaced_shared_login : 'a -> bool;
 }
 
 let make_change ?(kept = fun (_ : entry) -> false) t ~provider_id ~account change =
   let shared = Held_by_all, provider_id, account in
-  let shown = if change.replaces_shared_login then shown_to t shared else [] in
-  List.iter (fun keeper -> retire_link t (keeper, provider_id, account)) change.relinked;
-  supersede_open_entries t ~concerns:(fun (entry : entry) ->
-    not (kept entry)
-    && List.exists (String.equal entry.keeper) change.relinked
-    && String.equal entry.provider_id provider_id
-    && Keeper_oauth_account.equal entry.account account);
-  if change.replaces_shared_login then set_credential t shared (fresh_credential ());
-  Fun.protect change.write ~finally:(fun () ->
+  let shown = shown_to t shared in
+  let cut keepers =
+    List.iter (fun keeper -> retire_link t (keeper, provider_id, account)) keepers;
+    supersede_open_entries t ~concerns:(fun (entry : entry) ->
+      not (kept entry)
+      && List.exists (String.equal entry.keeper) keepers
+      && String.equal entry.provider_id provider_id
+      && Keeper_oauth_account.equal entry.account account) in
+  let settle ~replaced =
+    (* One that did not get its record still has its own login, and that login
+       may be on its way to being renewed: the answer must find it here. *)
+    let came =
+      List.filter
+        (fun keeper ->
+          match place_on_disk t (keeper, provider_id, account) with
+          | Shared_login | Unreadable_place _ -> true
+          | Its_own -> false)
+        change.joining
+    in
+    cut came;
+    if replaced then set_credential t shared (fresh_credential ());
     (* Look at the records again now, so that the next change of the shared
-       login is told to the Keepers that came to use it here. *)
+       login is told to the Keepers that still use it. *)
     List.iter (fun keeper -> ignore (link_for t (keeper, provider_id, account) : link))
-      change.relinked;
-    notify_all t (change.relinked @ shown))
+      change.taken_off;
+    notify_all t (change.taken_off @ came @ (if replaced then shown else [])) in
+  cut change.taken_off;
+  match change.write () with
+  | written -> settle ~replaced:(change.replaced_shared_login written); written
+  | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      settle ~replaced:true;
+      Printexc.raise_with_backtrace exn backtrace
 
 let change t ~provider_id ~account ~decide =
   with_lock t (fun () ->
@@ -495,7 +515,12 @@ let change t ~provider_id ~account ~decide =
 let retire_scope t ~keeper ~provider_id ~account ~local_delete =
   Result.join
     (change t ~provider_id ~account ~decide:(fun ~renewing:_ ->
-       Ok {relinked=[keeper]; replaces_shared_login=false; write=local_delete}))
+       Ok
+         { taken_off = [ keeper ]
+         ; joining = []
+         ; write = local_delete
+         ; replaced_shared_login = (fun (_ : (_, _) result) -> false)
+         }))
 
 let retire_keeper t ~keeper ~local_delete =
   with_lock t (fun () ->

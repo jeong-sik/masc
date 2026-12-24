@@ -190,11 +190,12 @@ let store_finished ~base_path ~may_use ~provider ~(finished : Session.finished) 
     ; moving = false
     }
   in
-  let shared ~relinked ~already steps =
+  let shared ~joining ~already steps =
     Pending.A_shared_login
-      { Pending.relinked
-      ; replaces_shared_login = true
+      { Pending.taken_off = []
+      ; joining
       ; write = (fun () -> carry_out ~base_path ~provider ~account ~login ~already steps)
+      ; replaced_shared_login = Result.is_ok
       }
   in
   let+ answer, users =
@@ -202,10 +203,10 @@ let store_finished ~base_path ~may_use ~provider ~(finished : Session.finished) 
   in
   match answer with
   | Laws.Start_a_shared_one ->
-    shared ~relinked:(keeper :: others) ~already:[] (Laws.share_steps keeper others)
+    shared ~joining:(keeper :: others) ~already:[] (Laws.share_steps keeper others)
   | Laws.Replace_the_shared_one ->
     let joining = without users others in
-    shared ~relinked:joining ~already:users (Laws.replace_steps joining)
+    shared ~joining ~already:users (Laws.replace_steps joining)
   | Laws.Store_its_own | Laws.Do_not_log_in _ -> Pending.Its_own_login its_own
 ;;
 
@@ -289,20 +290,22 @@ let rec share ~base_path ~may_use ~source ~(provider : Provider.t) ~account ~kee
     | Laws.Share_its_own, Ok (Some (owner, login)), (Ok _ | Error _), (None | Some _) ->
       let others = without [ owner ] chosen in
       Ok
-        { Pending.relinked = owner :: others
-        ; replaces_shared_login = true
+        { Pending.taken_off = []
+        ; joining = owner :: others
         ; write = (fun () -> move ~base_path ~provider ~account ~owner ~others login)
+        ; replaced_shared_login = Result.is_ok
         }
     | Laws.Join_the_shared, (Ok _ | Error _), Ok (Some login), (None | Some _) ->
       let users = users_known facts in
       let joining = without users chosen in
       Ok
-        { Pending.relinked = joining
-        ; replaces_shared_login = false
+        { Pending.taken_off = []
+        ; joining
         ; write =
             (fun () ->
               carry_out ~base_path ~provider ~account ~login ~already:users
                 (Laws.join_steps joining))
+        ; replaced_shared_login = (fun (_ : (joined, string) result) -> false)
         }
     | Laws.Wait_for_the_renewal, (Ok _ | Error _), (Ok _ | Error _), None
     | Laws.Share_its_own, (Ok None | Error _), (Ok _ | Error _), (None | Some _) ->
@@ -323,31 +326,47 @@ let rec share ~base_path ~may_use ~source ~(provider : Provider.t) ~account ~kee
 
 (* ── deleting ──────────────────────────────────────────────────────── *)
 
+type outcome =
+  | Deleted of (Shared.t option, string) result
+  | Still_there of
+      { why : string
+      ; users : string list
+      }
+
 type deleted =
   { former_users : string list
-  ; login : (Shared.t option, string) result
+  ; outcome : outcome
   }
 
 let delete ~base_path ~(provider : Provider.t) ~account =
   let provider_id = provider.id in
   let take_off_and_delete users login () =
-    let perform step =
-      let* () =
-        Files.perform ~base_path ~provider ~account
-          ~write_login:(fun () -> Error "deleting a login writes none") step
-      in
-      match step with
-      | Laws.Clear_use keeper ->
-        Result.map ignore
-          (Tools.forget_catalog_file ~base_path ~keeper_name:keeper ~provider_id ~account)
-      | Laws.Write_login | Laws.Write_use _ | Laws.Clear_own _ | Laws.Clear_login -> Ok ()
+    let perform =
+      Files.perform ~base_path ~provider ~account
+        ~write_login:(fun () -> Error "deleting a login writes none")
+    in
+    let ended off outcome = { former_users = List.rev off; outcome } in
+    let stopped off why = ended off (Still_there { why; users = without off users }) in
+    let rec go off = function
+      | [] -> ended off (Deleted login)
+      | step :: rest ->
+        (match perform step, step with
+         | Error why, (Laws.Write_login | Laws.Write_use _ | Laws.Clear_own _ | Laws.Clear_use _
+                      | Laws.Clear_login) -> stopped off why
+         | Ok (), Laws.Clear_use keeper ->
+           let off = keeper :: off in
+           (match Tools.forget_catalog_file ~base_path ~keeper_name:keeper ~provider_id ~account with
+            | Ok (_ : bool) -> go off rest
+            | Error why -> stopped off why)
+         | Ok (), (Laws.Write_login | Laws.Write_use _ | Laws.Clear_own _ | Laws.Clear_login) ->
+           go off rest)
     in
     let+ () =
-      List.fold_left
-        (fun done_so_far step -> let* () = done_so_far in perform step)
-        (Ok ()) (Laws.delete_steps users)
+      match users with
+      | [] -> Ok ()
+      | _ :: _ -> Shared.end_move ~base_path ~provider_id ~account
     in
-    { former_users = users; login }
+    go [] (Laws.delete_steps users)
   in
   Pending.change (Pending.for_base_path base_path) ~provider_id ~account ~decide:(fun ~renewing:_ ->
     let users = Shared.users ~base_path ~provider_id ~account in
@@ -361,9 +380,13 @@ let delete ~base_path ~(provider : Provider.t) ~account =
            provider.label)
     | Ok former, (Ok _ | Error _) ->
       Ok
-        { Pending.relinked = former
-        ; replaces_shared_login = true
+        { Pending.taken_off = former
+        ; joining = []
         ; write = take_off_and_delete former (Shared.moved_here ~users stored)
+        ; replaced_shared_login =
+            (function
+             | Ok { outcome = Deleted _; _ } -> true
+             | Ok { outcome = Still_there _; _ } | Error _ -> false)
         })
   |> Result.join
 ;;

@@ -1584,37 +1584,51 @@ let test_a_superseded_publication_writes_nothing () =
   Alcotest.(check int) "only the admitted publication wrote its four entries" 4 !writes
 
 (* The login that is being finished is not a consent that its own change
-   cancels. One that another chosen Keeper has open is. *)
+   cancels. One that another Keeper has open is, once that Keeper came. *)
 let test_a_shared_login_does_not_cancel_itself () =
+  let base_path = Filename.temp_dir "masc-shared-consent-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let provider = load_or_fail atlassian_toml in
   let provider_id = provider.Keeper_oauth_provider.id in
-  let table = Keeper_oauth_pending.create ~base_path:"isolated-oauth-test" () in
+  let table = Keeper_oauth_pending.create ~base_path () in
   let held = in_flight_for provider and other = in_flight_for ~keeper:"another" provider in
   let state = held.pending.Keeper_oauth_flow.state in
   let account = Keeper_oauth_account.default in
   let attempt = remember_held table ~now:0. ~ttl_sec:600. held in
   let other_attempt = remember_held table ~now:0. ~ttl_sec:600. other in
   ignore (Keeper_oauth_pending.take table ~now:1. ~state);
-  let relinked = [ "oauth-fixture"; "another" ] in
+  let joining = [ "oauth-fixture"; "another" ] in
+  let status keeper attempt_id =
+    Keeper_oauth_pending.status table ~now:2. ~attempt_id ~keeper ~provider_id ~account
+  in
   let publish write =
     Keeper_oauth_pending.publish_login table ~state ~decide:(fun () ->
       Ok
         (Keeper_oauth_pending.A_shared_login
-           { relinked; replaces_shared_login = true; write }))
+           { taken_off = []; joining; write; replaced_shared_login = Result.is_ok }))
   in
   check Alcotest.bool "a login that was not written is not published" true
     (publish (fun () -> Error "disk full") = Keeper_oauth_pending.Publication_failed "disk full");
-  (match publish (fun () -> Ok relinked) with
+  check Alcotest.bool "and the other Keeper can still finish the login it has open" true
+    (match status "another" other_attempt with
+     | Some (Keeper_oauth_pending.Awaiting_consent _) -> true
+     | Some _ | None -> false);
+  let write_records () =
+    List.fold_left
+      (fun so_far keeper ->
+        Result.bind so_far (fun () ->
+          Keeper_shared_login.write_use ~base_path ~keeper ~provider_id ~account))
+      (Ok ()) joining
+    |> Result.map (fun () -> joining)
+  in
+  (match publish write_records with
    | Keeper_oauth_pending.Published (_, written) ->
-     check Alcotest.(option (list string)) "what was written is returned" (Some relinked) written
+     check Alcotest.(option (list string)) "what was written is returned" (Some joining) written
    | Keeper_oauth_pending.Publication_superseded | Keeper_oauth_pending.Publication_failed _ ->
      Alcotest.fail "the login cancelled itself");
   check Alcotest.bool "its outcome is recorded" true
     (Keeper_oauth_pending.finish table ~state (Ok (Keeper_oauth_pending.Tools_discovered 2))
      = Keeper_oauth_pending.Recorded);
-  let status keeper attempt_id =
-    Keeper_oauth_pending.status table ~now:2. ~attempt_id ~keeper ~provider_id ~account
-  in
   check Alcotest.bool "and read back" true
     (status "oauth-fixture" attempt
      = Some (Keeper_oauth_pending.Completed (Keeper_oauth_pending.Tools_discovered 2)));

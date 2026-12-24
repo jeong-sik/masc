@@ -135,9 +135,9 @@ let single_param params name =
   | _ :: _ :: _ -> Error name
 ;;
 
-(* Who else uses the login, and whether that is everybody it was to be. *)
+(* Who else uses the login, and who was to and does not. *)
 let about_sharing = function
-  | None -> [], true
+  | None -> []
   | Some { Server_keeper_oauth.users; not_added; stopped; without_tools } ->
     let names = String.concat ", " in
     let used =
@@ -161,10 +161,7 @@ let about_sharing = function
         (fun (keeper, reason) -> Printf.sprintf "%s got no tool list: %s." keeper reason)
         without_tools
     in
-    ( used @ missing @ toolless
-    , match missing, toolless with
-      | [], [] -> true
-      | _ :: _, _ | _, _ :: _ -> false )
+    used @ missing @ toolless
 ;;
 
 let handle_callback ~clock request reqd =
@@ -221,11 +218,13 @@ let handle_callback ~clock request reqd =
             ~state:state_value ~code ~now:(Unix.gettimeofday ()) ()
         with
         | Ok attached ->
-          let shared, shared_as_asked = about_sharing attached.Server_keeper_oauth.shared in
+          let shared = about_sharing attached.Server_keeper_oauth.shared in
+          (* masc cannot tell which user signed in. A login that others use too
+             may be another user's now, so the page stays to say who they are. *)
           let auto_close =
             Option.is_none attached.Server_keeper_oauth.warning
             && Result.is_ok attached.Server_keeper_oauth.tool_discovery
-            && shared_as_asked
+            && List.is_empty shared
           in
           respond_page reqd ~title:"masc"
             ~completion:

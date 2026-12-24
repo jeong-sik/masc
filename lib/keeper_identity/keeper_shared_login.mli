@@ -57,7 +57,20 @@ val accounts :
 val moved_here :
   users:(string list, string) result -> (t option, string) result -> (t option, string) result
 (** What {!load} found, without a copy that a stopped change left behind:
-    [moving], and nobody uses it. A new login may take its place. *)
+    [moving], and nobody uses it. A new login may take its place. When who uses
+    it cannot be read, a [moving] login is an [Error]: it may be such a copy. *)
+
+val end_move :
+  base_path:string ->
+  provider_id:string ->
+  account:Keeper_oauth_account.t ->
+  (unit, string) result
+(** Drop [moving] from a login that a Keeper uses. Run it before the Keeper's
+    record goes: with nobody left, the mark would make a login that the service
+    still takes look like a copy, and nobody could join or revoke it. *)
+
+val end_moves_of : base_path:string -> keeper:string -> (unit, string) result
+(** {!end_move} for every login that the Keeper uses. *)
 
 val login_files : base_path:string -> string list
 (** The files of every shared login of the workspace, for the code that hides

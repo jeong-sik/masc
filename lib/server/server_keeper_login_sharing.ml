@@ -87,9 +87,11 @@ let share ?transports ~clock ~(config : Workspace.config) ~source ~provider_id ~
 ;;
 
 let revoked ?transports ~clock ~config ~provider ~now = function
-  | Error problem -> Oauth.Revoke_not_sent problem
-  | Ok None -> Oauth.Revoke_not_sent "there was no login here that nobody else uses"
-  | Ok (Some (login : Keeper_shared_login.t)) ->
+  | Sharing.Still_there _ -> Oauth.Revoke_not_sent "the login was not deleted"
+  | Sharing.Deleted (Error problem) -> Oauth.Revoke_not_sent problem
+  | Sharing.Deleted (Ok None) ->
+    Oauth.Revoke_not_sent "there was no login here that nobody else uses"
+  | Sharing.Deleted (Ok (Some (login : Keeper_shared_login.t))) ->
     Oauth.revoke_login ?transports ~clock ~config ~provider ~refresh_token:login.refresh_token
       ~client:(Ok (Some login.client.Keeper_oauth_client_store.binding))
       ~client_issuer:login.client.Keeper_oauth_client_store.issuer ~now ()
@@ -102,7 +104,7 @@ let delete ?transports ~clock ~(config : Workspace.config) ~provider_id ~account
   Oauth.forget_drive_quota ~base_path ~provider ~account deleted.former_users;
   let revocation =
     if revoke
-    then revoked ?transports ~clock ~config ~provider ~now deleted.login
+    then revoked ?transports ~clock ~config ~provider ~now deleted.outcome
     else Oauth.Revoke_not_asked
   in
   let about =
@@ -119,7 +121,7 @@ let delete ?transports ~clock ~(config : Workspace.config) ~provider_id ~account
         let receipt =
           `Assoc
             (("keeper", `String keeper)
-             :: ("deleted", `Assoc [ "shared_login", `Bool true ])
+             :: ("deleted", `Assoc [ "use_of_shared_login", `Bool true ])
              :: about)
         in
         match
@@ -130,9 +132,16 @@ let delete ?transports ~clock ~(config : Workspace.config) ~provider_id ~account
         | Error problem -> Some (`String (keeper ^ ": " ^ problem)))
       deleted.former_users
   in
+  let left =
+    match deleted.outcome with
+    | Sharing.Deleted _ -> []
+    | Sharing.Still_there { why; users } ->
+      [ "stopped", `String why; "still_used_by", Json_util.json_string_list users ]
+  in
   `Assoc
     (("keepers", Json_util.json_string_list deleted.former_users)
      :: about
+     @ left
      @ match receipt_problems with
        | [] -> []
        | _ :: _ -> [ "receipt_problems", `List receipt_problems ])

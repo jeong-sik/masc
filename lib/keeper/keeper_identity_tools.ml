@@ -295,6 +295,11 @@ let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account ~revo
       | Error problem -> Error problem, None
     in
     let* () =
+      if left_a_shared_login
+      then Keeper_shared_login.end_move ~base_path ~provider_id ~account
+      else Ok ()
+    in
+    let* () =
       List.fold_left
         (fun done_so_far step ->
           let* () = done_so_far in
@@ -314,13 +319,14 @@ let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account ~revo
       match Login_sharing_laws.to_take_off revoke shared with
       | Login_sharing_laws.Others_use_it ->
         Error
-          "other keepers use this login too, so it is not revoked from one of them; delete the \
+          "this is a shared login, and taking one keeper off it does not revoke it; delete the \
            shared login to revoke it"
       | Login_sharing_laws.Only_here | Login_sharing_laws.Ask_the_service ->
         Ok
-          { Keeper_oauth_pending.relinked = [ keeper_name ]
-          ; replaces_shared_login = false
+          { Keeper_oauth_pending.taken_off = [ keeper_name ]
+          ; joining = []
           ; write = take_off ~left_a_shared_login:shared
+          ; replaced_shared_login = (fun (_ : (_, _) result) -> false)
           })
   |> Result.join
 ;;

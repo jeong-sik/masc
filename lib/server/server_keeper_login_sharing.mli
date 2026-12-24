@@ -28,5 +28,7 @@ val delete :
   unit ->
   (Yojson.Safe.t, string) result
 (** Take every Keeper off the login and delete it; with [revoke], then ask the
-    service to revoke it. Every Keeper that used it gets a receipt where
-    {!Server_keeper_oauth.disconnect} leaves one. *)
+    service to revoke it. Every Keeper that was taken off gets a receipt where
+    {!Server_keeper_oauth.disconnect} leaves one, and is in the [keepers] of the
+    answer. A deletion that ended early says why in [stopped] and who has the
+    login as before in [still_used_by]; nothing is revoked then. *)

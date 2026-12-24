@@ -66,24 +66,39 @@ let to_json login =
      @ if login.moving then [ "moving", `Bool true ] else [])
 ;;
 
-let load ~base_path ~provider_id ~account =
-  let path = login_path ~base_path ~provider_id ~account in
+let load_at path =
   let* fields = Store.read_json ~allowed:fields_of_a_login path in
   match fields with
   | None -> Ok None
   | Some fields -> Result.map Option.some (of_fields ~path fields)
 ;;
 
+let load ~base_path ~provider_id ~account = load_at (login_path ~base_path ~provider_id ~account)
+
 let moved_here ~users found =
   match found, users with
   | Ok (Some { moving = true; _ }), Ok [] -> Ok None
-  | Ok (Some { moving = true; _ }), (Ok (_ :: _) | Error _)
+  | Ok (Some { moving = true; _ }), Error problem -> Error problem
+  | Ok (Some { moving = true; _ }), Ok (_ :: _)
   | (Ok (Some { moving = false; _ } | None) | Error _), (Ok _ | Error _) -> found
 ;;
 
-let save ~base_path ~provider_id ~account login =
-  Store.write_whole (login_path ~base_path ~provider_id ~account)
-    (Yojson.Safe.to_string (to_json login))
+let save_at path login = Store.write_whole path (Yojson.Safe.to_string (to_json login))
+
+let save ~base_path ~provider_id ~account =
+  save_at (login_path ~base_path ~provider_id ~account)
+;;
+
+(* A login that does not read cannot be told from a copy, and is not taken
+   for one, so it needs no change here. *)
+let end_move_at path =
+  match load_at path with
+  | Ok (Some ({ moving = true; _ } as login)) -> save_at path { login with moving = false }
+  | Ok (Some { moving = false; _ } | None) | Error _ -> Ok ()
+;;
+
+let end_move ~base_path ~provider_id ~account =
+  end_move_at (login_path ~base_path ~provider_id ~account)
 ;;
 
 let delete ~base_path ~provider_id ~account =
@@ -94,21 +109,34 @@ let accounts ~base_path ~provider_id =
   Account.filed ~dir:(logins_dir ~base_path) ~file:(provider_id ^ file_suffix)
 ;;
 
-let login_files ~base_path =
+(* What {!filed_under} files in [dir], as paths from there. A folder that does
+   not list has none. *)
+let filed_in dir =
   let names folder = Result.value (Account.entries folder) ~default:[] in
-  let files_in folder =
-    List.filter_map
+  let files = List.filter (fun name -> Filename.check_suffix name file_suffix) in
+  let here = names dir in
+  files here
+  @ List.concat_map
       (fun name ->
-        if Filename.check_suffix name file_suffix then Some (Filename.concat folder name) else None)
-      (names folder)
-  in
+        if Result.is_ok (Account.of_string name)
+        then List.map (Filename.concat name) (files (names (Filename.concat dir name)))
+        else [])
+      here
+;;
+
+let login_files ~base_path =
   let dir = logins_dir ~base_path in
-  let folders =
-    List.filter_map
-      (fun name -> if Result.is_ok (Account.of_string name) then Some (Filename.concat dir name) else None)
-      (names dir)
-  in
-  List.concat_map files_in (dir :: folders)
+  List.map (Filename.concat dir) (filed_in dir)
+;;
+
+(* A record is filed as the login it is about. *)
+let end_moves_of ~base_path ~keeper =
+  List.fold_left
+    (fun so_far filed ->
+      let* () = so_far in
+      end_move_at (Filename.concat (logins_dir ~base_path) filed))
+    (Ok ())
+    (filed_in (uses_dir ~base_path ~keeper))
 ;;
 
 let rec strings_in : Yojson.Safe.t -> string list = function

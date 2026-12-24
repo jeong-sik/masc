@@ -861,10 +861,25 @@ operator's Keepers can be chosen. Every request below needs an admin token.
   `{"provider":"<service id>","account":"<name>"}`. It takes every Keeper off
   and deletes the login. Add `"revoke":true` to ask the service to revoke it.
 
-In the answer, `keepers` are the ones that use the login now, and `not_added`
-the chosen ones that could not be added. Fix the reason and add them with
-`share`.
+The answer of `share`:
 
+- `keepers` use the login now, and `added` came to it by this request.
+- `not_added` were chosen and could not be added; `stopped` says why. They keep
+  the login they had. Fix the reason and add them with `share`.
+- `without_tools` were added and got no tool list. With `tools_problem`, nobody
+  got one. A refresh on that Keeper fetches it.
+
+In the answer of `logins/delete`, `keepers` are the ones that were taken
+**off**. If it stops before the last one, the login is not deleted: `stopped`
+says why, and `still_used_by` names the Keepers that use it as before. Send the
+request again to go on.
+
+- One chosen Keeper that is not the operator's, or that is not there, refuses
+  the whole request. When that happens while you are at the service's page, the
+  login is not stored, and you have to log in again.
+- masc does not know which account you logged in to. Logging in again with
+  another account moves every Keeper of the login to it. The page at the end of
+  a login names them and does not close by itself.
 - A shared login of the same name for the same service is a refusal: writing
   over it would move its Keepers to another account. Add to that login, or log
   in under another name.

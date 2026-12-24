@@ -82,10 +82,7 @@ let replay_of_gate_input input =
       match field "provider_authority_sha256" fields with
       | [] -> Ok None
       | [ `String value ]
-        when String.length value = 64
-             && String.for_all
-                  (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
-                  value -> Ok (Some value)
+        when String_util.is_lowercase_sha256_hex value -> Ok (Some value)
       | [ _ ] -> Error "approved identity_call provider_authority_sha256 is invalid"
       | _ -> Error "approved identity_call repeats provider_authority_sha256"
     in

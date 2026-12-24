@@ -110,14 +110,17 @@ val all : t list
     [Quiet] (reason = ["<exemplar>"], recovered = false). Used by
     [test/test_mcp_error_code.ml] to assert wire-code uniqueness. *)
 
+val error_body :
+  ?id:Yojson.Safe.t -> ?data:Yojson.Safe.t -> code:t -> string -> Yojson.Safe.t
+(** A JSON-RPC 2.0 error response. [id] is null unless given (§5.1), and there
+    is no [data] member unless given. *)
+
 val jsonrpc_error_body : t -> message:string -> string
-(** [jsonrpc_error_body t ~message] returns a complete JSON-RPC 2.0 error
-    response string with [id:null].  Replaces scattered [Printf.sprintf]
-    templates that baked raw integer literals into JSON bodies. *)
+(** {!error_body} with a null id, as text. *)
 
 val jsonrpc_error_body_with_id :
   t -> id:Yojson.Safe.t -> message:string -> string
-(** Same body as {!jsonrpc_error_body} with the caller's [id] instead of null.
+(** {!error_body} with the caller's [id], as text.
     For a rejection raised after the request id has been read, which JSON-RPC
     2.0 §5 requires to echo it -- see {!allows_null_request_id}. *)
 

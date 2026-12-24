@@ -66,7 +66,7 @@ let write_request json =
   let* expected = match List.assoc_opt "mode" fields, List.assoc_opt "expected_source_revision" fields with
     | Some (`String "create"), None -> Ok Create
     | Some (`String "save"), Some (`String revision)
-        when String.length revision=64 && String.for_all (function '0'..'9'|'a'..'f' -> true|_ -> false) revision -> Ok (Save revision)
+        when String_util.is_lowercase_sha256_hex revision -> Ok (Save revision)
     | _ -> reject Invalid_request "mode=create forbids a revision; mode=save requires expected_source_revision as a lowercase SHA-256" in
   Ok {file_name;source_text;expected}
 let protect f = try f () with

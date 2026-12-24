@@ -1440,11 +1440,6 @@ let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
          "att_<64hex>" attachment id (see keeper_generate_image.ml:861). *)
       let* _sha256 = Attachment_store.parse_id raw_att_id in
       let cover_url = Attachment_store.url_of_id raw_att_id in
-      let* () =
-        if String.starts_with ~prefix:"/api/v1/attachments/att_" cover_url then
-          Ok ()
-        else Error "invalid generated attachment url"
-      in
       let runtime_id =
         match Option.bind (json_field "runtime_id" fields) json_string_opt with
         | Some s when not (String.equal (String.trim s) "") -> s
@@ -1892,7 +1887,7 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
       match gen.generate ~base_path:config.base_path ~prompt with
       | Ok (cover_url, runtime_id) ->
           if
-            String.starts_with ~prefix:"/api/v1/attachments/" cover_url
+            String.starts_with ~prefix:Attachment_store.url_prefix cover_url
             && not (String.equal (String.trim runtime_id) "")
           then Generate_cover_ok { cover_url; runtime_id }
           else Generate_cover_unavailable "invalid generated attachment url"

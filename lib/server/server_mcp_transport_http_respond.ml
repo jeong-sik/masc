@@ -5,36 +5,13 @@ let mcp_headers = Server_mcp_transport_http_headers.mcp_headers
 
 let json_headers = Server_mcp_transport_http_headers.json_headers
 
-(* Typed SSOT for transport-boundary error envelopes. *)
-
-(** Pure-JSON body builder shared by [respond_mcp_error] and
-    SSE batch builders. Splitting it out makes the wire shape diffable
-    and testable without instantiating an [Http_reqd.t]. *)
-let error_body ?(id = `Null) ?data ~(code : Mcp_error_code.t) msg :
-    Yojson.Safe.t =
-  let error_fields =
-    let base =
-      [
-        ("code", `Int (Mcp_error_code.to_wire_code code));
-        ("message", `String msg);
-      ]
-    in
-    match data with Some d -> base @ [ ("data", d) ] | None -> base
-  in
-  `Assoc
-    [
-      ("jsonrpc", `String "2.0");
-      ("id", id);
-      ("error", `Assoc error_fields);
-    ]
-
 let respond_mcp_error ?(extra_headers = []) ?data ?id
     ~(deps : Server_mcp_transport_http_types.deps) request reqd
     ~session_id ~protocol_version ~(code : Mcp_error_code.t) msg =
   let origin = deps.get_origin request in
   let id_for_body = Option.value ~default:`Null id in
   let body =
-    Yojson.Safe.to_string (error_body ~id:id_for_body ?data ~code msg)
+    Yojson.Safe.to_string (Mcp_error_code.error_body ~id:id_for_body ?data ~code msg)
   in
   let per_code_headers : (string * string) list =
     match code with
@@ -141,7 +118,7 @@ let respond_mcp_session_forbidden ?id
   in
   let body =
     Yojson.Safe.to_string
-      (error_body ~id:id_for_body ?data
+      (Mcp_error_code.error_body ~id:id_for_body ?data
          ~code:Mcp_error_code.Insufficient_scope failure.message)
   in
   let headers =
@@ -164,18 +141,8 @@ let respond_mcp_session_forbidden ?id
 let respond_not_ready ~(deps : Server_mcp_transport_http_types.deps) request reqd =
   let origin = deps.get_origin request in
   let body =
-    Yojson.Safe.to_string
-      (`Assoc
-        [
-          ("jsonrpc", `String "2.0");
-          ("error",
-           `Assoc
-             [
-               ("code", `Int (-32002));
-               ("message", `String "Server is starting up, not ready yet");
-             ]);
-          ("id", `Null);
-        ])
+    Mcp_error_code.(
+      jsonrpc_error_body Not_ready ~message:(to_wire_message_default Not_ready))
   in
   let headers =
     Httpun.Headers.of_list
@@ -199,7 +166,7 @@ let respond_sse_register_error ~(deps : Server_mcp_transport_http_types.deps)
     ~origin ~protocol_version reqd msg =
   let new_session_id = Mcp_session.generate () in
   let body =
-    Yojson.Safe.to_string (error_body ~code:Mcp_error_code.Invalid_request msg)
+    Yojson.Safe.to_string (Mcp_error_code.error_body ~code:Mcp_error_code.Invalid_request msg)
   in
   let headers =
     Httpun.Headers.of_list

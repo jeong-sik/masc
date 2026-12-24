@@ -703,10 +703,6 @@ val validate_reasoning_effort_request_typed
 
 val validate_reasoning_effort_request : t -> (unit, string) result
 
-(** Whether the provider config points at a local loopback endpoint.
-    This is the SSOT for locality checks derived from runtime configuration. *)
-val is_local : t -> bool
-
 (** Return only the auth-specific headers for a config.
     Callers merge this into [config.headers] at HTTP request time so that
     [Provider_config.t.headers] never carries sensitive tokens like API keys.

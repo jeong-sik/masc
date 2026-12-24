@@ -692,9 +692,8 @@ let test_a_wire_that_cannot_stop_thinking_drops_instead_of_retrying () =
    them. *)
 let test_the_retry_gate_reads_this_candidate_s_ladder () =
   let router_caps =
-    match Llm_provider.Capabilities.capabilities_for_provider_label "openrouter" with
-    | Some caps -> caps
-    | None -> Alcotest.fail "the router base is no longer reachable by label"
+    Llm_provider.Capability_profile.capabilities_of_preset
+      Llm_provider.Capability_preset.Openrouter
   in
   let candidate caps =
     Llm_provider.Provider_config.make

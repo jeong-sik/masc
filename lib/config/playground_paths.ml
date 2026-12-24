@@ -13,6 +13,9 @@
 
 let dirname = "playground"
 
+(* A Docker Keeper's bundle sits one directory deeper. *)
+let docker_dirname = "docker"
+
 (** Shared prefix for all keeper playgrounds, relative to the
     server's [base_path].  Built from {!Common.masc_dirname} so the
     literal ["".masc""] lives in a single place
@@ -53,6 +56,10 @@ let sanitize_keeper_name (name : string) : string =
 (** Relative path [".masc/playground/<safe_name>/"] (trailing slash). *)
 let bundle_root (name : string) : string =
   Printf.sprintf "%s/%s/" all_playgrounds_prefix (sanitize_keeper_name name)
+
+let docker_bundle_root name =
+  Printf.sprintf "%s/%s/%s/" all_playgrounds_prefix docker_dirname
+    (sanitize_keeper_name name)
 
 type playground_file_path =
   { keeper_name : string
@@ -97,11 +104,13 @@ let parse_playground_file_path ~base_path ~abs_path =
       match String.split_on_char '/' rel with
       (* Pattern position cannot call a function, so the segment is bound and
          compared against the SSOT in a guard rather than written inline. *)
-      | dir :: "playground" :: "docker" :: keeper_name :: segments
-        when String.equal dir Common.masc_dirname ->
+      | dir :: playground :: docker :: keeper_name :: segments
+        when String.equal dir Common.masc_dirname
+             && String.equal playground dirname
+             && String.equal docker docker_dirname ->
         safe_relative keeper_name segments
-      | dir :: "playground" :: keeper_name :: segments
-        when String.equal dir Common.masc_dirname ->
+      | dir :: playground :: keeper_name :: segments
+        when String.equal dir Common.masc_dirname && String.equal playground dirname ->
         safe_relative keeper_name segments
       | _ -> None
 ;;

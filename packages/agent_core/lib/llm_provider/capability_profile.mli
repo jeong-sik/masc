@@ -382,24 +382,6 @@ val provider_l_capabilities : capabilities
 
 val sampling_parameter_to_string : sampling_parameter -> string
 
-(** Lookup capabilities for a provider label string.
-
-    Recognized labels (case-insensitive, whitespace trimmed):
-    [anthropic] / [claude], [openai_compat] / [openai],
-    [gemini], [ollama], [glm] / [zhipu], [kimi],
-    [xai], [mistral], [cohere], [mimo], [nvidia].
-
-    Labels decode through {!Capability_preset} before resolution. Provider ids
-    and wire kinds are not capability declarations.
-
-    Returns [None] for labels outside this set. Intended for adapter
-    layers that track provider kind as a string (e.g. config loaders,
-    metrics exporters) and want a single SSOT for provider-level
-    capability flags.
-
-    @since 0.170.9 *)
-val capabilities_for_provider_label : string -> capabilities option
-
 val capabilities_of_preset : Capability_preset.t -> capabilities
 (** Resolve an already decoded preset without provider identity, labels,
     catalog lookup or a permissive fallback. *)

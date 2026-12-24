@@ -139,8 +139,7 @@ let is_cursor_filename name =
   Filename.check_suffix name ".json"
   &&
   let stem = Filename.chop_suffix name ".json" in
-  String.length stem = 64
-  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) stem
+  String_util.is_lowercase_sha256_hex stem
 let prune_unreferenced_cursors config rows =
   let sub_dir = Filename.concat (root config) "subscriptions" in
   match Unix.lstat sub_dir with
@@ -198,8 +197,7 @@ let cursor_payload s bytes =
   let* instance_id = get "instance_id" text value in let* sequence = get "sequence" integer value in
   let* () = if sequence>0 then Ok () else Error "cursor requires an acknowledged positive sequence" in
   let* digest = get "output_sha256" text value in
-  let* () = if String.length digest=64 && String.for_all
-    (function '0'..'9' | 'a'..'f' -> true | _ -> false) digest
+  let* () = if String_util.is_lowercase_sha256_hex digest
     then Ok () else Error "cursor output SHA-256 is invalid" in
   Ok {instance_id;sequence;receipt=value}
 let same_file a b = a.Unix.st_dev=b.Unix.st_dev && a.Unix.st_ino=b.Unix.st_ino

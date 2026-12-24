@@ -967,7 +967,7 @@ module Make (Gate : GATE) = struct
   ;;
 
   (* The post and its mention lookup require the same authority.
-     Questions and reads always require a verified direct sender. *)
+     Questions always require a verified direct sender. *)
   let slack_post_check = function
     | None -> Slack_sender_access.authorize_action
     | Some _ -> Slack_sender_access.authorize_reply

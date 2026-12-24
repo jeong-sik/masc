@@ -725,15 +725,13 @@ let unread_account p_eqb fact pr i =
      | Workspace -> false
      | Unknown_writer -> false)
 
-(** val needs_person :
-    ('a1 -> 'a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2) record_state ->
-    ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool **)
+(** val needs_person : 'a3 rules_state -> ('a1, 'a2) record_state -> bool **)
 
-let needs_person p_eqb rules record fact pr =
+let needs_person rules record =
   match rules with
   | Rules_read _ ->
     (match record with
-     | Recorded ids -> existsb (unread_account p_eqb fact pr) ids
+     | Recorded _ -> false
      | Unrecorded -> true)
   | Rules_unread ->
     (match record with
@@ -766,11 +764,11 @@ let unread_account_asks p_eqb k_eqb k rules record fact pr e =
 
 let answered_by p_eqb k_eqb mgr judge_on k rules record fact pr e =
   if unread_account_asks p_eqb k_eqb k rules record fact pr e
-  then Asks_person
+  then if judge_on then Asks_judge else Asks_person
   else (match decide p_eqb k_eqb mgr k rules record fact pr e with
         | Run -> No_question
         | Ask ->
-          if needs_person p_eqb rules record fact pr
+          if needs_person rules record
           then Asks_person
           else if judge_on then Asks_judge else Asks_person)
 

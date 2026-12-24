@@ -394,39 +394,15 @@ Section Session.
         [rewrite orb_true_r in Stands; discriminate Stands | eexists; reflexivity].
     Qed.
 
-    (** Whether an account could be read does not depend on whose turn it is. *)
-    Lemma unread_in_every_turn g pr :
-      T.unread_account p_eqb (accounts g) (opened_by g) who = true ->
-      T.unread_account p_eqb (accounts g) pr who = true.
-    Proof.
-      unfold T.unread_account. intros H.
-      apply andb_true_iff in H. destruct H as [_ Unread]. rewrite Unread, andb_true_r.
-      destruct who as [[team |] user | | | | | | | |]; try discriminate Unread;
-        cbn [T.same_as]; [| reflexivity].
-      destruct (accounts g team user) as [? ? | | |]; try discriminate Unread.
-      destruct pr; reflexivity.
-    Qed.
-
-    (** Two times when a question does not go to the judge model: the turn is
-        closed to it ([judge_on]), or the writer's account could not be read. *)
+    (** No question of a turn that is closed to the judge model
+        ([judge_on]) goes to it. *)
     Lemma the_judge_is_not_asked w g pr :
-      In who (writers w) ->
-      judge_on g = false \/
-      T.unread_account p_eqb (accounts g) (opened_by g) who = true ->
-      asked w g pr <> T.Asks_judge.
+      judge_on g = false -> asked w g pr <> T.Asks_judge.
     Proof.
-      intros Held Left Answer. unfold asked in Answer.
+      intros Off Answer. unfold asked in Answer.
       destruct (proj1 (T.the_judge_answers_exactly_readable_state
-                         _ _ _ _ _ _ _ _ _ _) Answer)
-        as [On [_ [rows [ids [_ [Ids AllRead]]]]]].
-      injection Ids as Ids. subst ids.
-      destruct Left as [Off | Unread].
-      - rewrite Off in On. discriminate On.
-      - assert (Found : existsb (T.unread_account p_eqb (accounts g) pr)
-                          (writers w) = true).
-        { apply existsb_exists. exists who.
-          split; [exact Held | exact (unread_in_every_turn g pr Unread)]. }
-        rewrite Found in AllRead. discriminate AllRead.
+                         _ _ _ _ _ _ _ _ _ _) Answer) as [On _].
+      rewrite Off in On. discriminate On.
     Qed.
 
     Lemma a_watched_call_asks w g :
@@ -435,7 +411,7 @@ Section Session.
     Proof.
       intros Held About.
       assert (Named :
-        asked w g (opened_by g) = T.Asks_person \/
+        asked w g (opened_by g) <> T.No_question \/
         T.decide p_eqb k_eqb (managers g) keeper (rules g)
           (T.Recorded (writers w)) (accounts g) (opened_by g)
           T.Writes_outside = T.Ask).
@@ -444,11 +420,12 @@ Section Session.
         - destruct About as [row [Row [Owner [Effect About]]]].
           destruct About as [Unread | [standing [Stands Writer]]].
           + left.
-            exact (@T.an_unread_account_is_left_to_a_person P S K p_eqb k_eqb
-                     k_exact (managers g) (judge_on g) keeper rows row
-                     (writers w) who
-                     (accounts g) (opened_by g) T.Writes_outside Held Unread Row
-                     Owner (proj2 (T.mem_effect_In _ _) Effect) eq_refl).
+            rewrite (@T.an_unread_account_is_asked_about P S K p_eqb k_eqb
+                       k_exact (managers g) (judge_on g) keeper rows row
+                       (writers w) who
+                       (accounts g) (opened_by g) T.Writes_outside Held Unread Row
+                       Owner (proj2 (T.mem_effect_In _ _) Effect) eq_refl).
+            destruct (judge_on g); discriminate.
           + right.
             assert (Seen : In standing
                       (T.standings p_eqb (managers g) (accounts g) (opened_by g)
@@ -469,7 +446,7 @@ Section Session.
           destruct (T.standings p_eqb (managers g) (accounts g) (opened_by g)
                       (writers w));
             [contradiction Seen | reflexivity]. }
-      destruct Named as [E | Asks]; [rewrite E; discriminate |].
+      destruct Named as [Asked | Asks]; [exact Asked |].
       intros Answer. unfold asked in Answer.
       apply T.no_question_iff_run in Answer. destruct Answer as [Runs _].
       rewrite Asks in Runs. discriminate Runs.
@@ -694,9 +671,10 @@ Theorem a_guest_asked_action_runs_once_after_an_approval :
 Proof. repeat split. Qed.
 
 (** The same rule with the account unread: the rule names guests only, and the
-    call still waits for a person. In a turn that somebody else opened, the
-    guest's words and a stranger's can be left to the judge model, when the
-    operator's mode lets it answer. *)
+    call still waits for an answer. In a turn that somebody else opened, that
+    question, one about the guest's words and one about a stranger's can be
+    left to the judge model, when the operator's mode lets it answer. In the
+    guest's own turn a person answers. *)
 Example who_may_let_a_call_run :
   let writer : T.identity nat nat := T.Slack_account (Some 1) 7 in
   let runs_after judge guests standing account by_whom :=
@@ -711,8 +689,10 @@ Example who_may_let_a_call_run :
         [ Approves (Approval by_whom 0 5 6 (T.mk_grant [writer] T.Nobody))
         ; Calls g 5 6 true ] in
     match kept w 5 with Some _ => true | None => false end in
-  runs_after true false T.Guest T.Not_read Judge = false /\
+  runs_after true false T.Guest T.Not_read Judge = true /\
   runs_after true false T.Guest T.Not_read A_person = true /\
+  runs_after true true T.Guest T.Not_read Judge = false /\
+  runs_after false false T.Guest T.Not_read Judge = false /\
   runs_after true true T.Guest T.Admitted_guest Judge = false /\
   runs_after true false T.Guest T.Admitted_guest Judge = true /\
   runs_after true false T.Stranger T.No_grant Judge = true /\

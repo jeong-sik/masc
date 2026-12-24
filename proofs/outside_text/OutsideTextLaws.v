@@ -961,13 +961,12 @@ Section Model.
     | Web_domain _ | Addon_output _ _ | Workspace | Unknown_writer => false
     end.
 
-  (** An account that could not be read, and rows or a record that could not
-      be read leave the question to a person. *)
-  Definition needs_person (rules : rules_state K) (record : record_state P S)
-      (fact : S -> S -> account_fact P) (pr : principal P) : bool :=
+  (** Rows or a record that could not be read leave the question to a person.
+      An account that could not be read does not: its text is one more
+      source, and the judge model is told only the kinds of the sources. *)
+  Definition needs_person (rules : rules_state K) (record : record_state P S) : bool :=
     match rules, record with
-    | Rules_read _, Recorded ids =>
-        existsb (unread_account fact pr) ids
+    | Rules_read _, Recorded _ => false
     | Rules_read _, Unrecorded => true
     | Rules_unread, Recorded _ => true
     | Rules_unread, Unrecorded => true
@@ -992,12 +991,13 @@ Section Model.
   Definition answered_by (judge_on : bool) (k : K) (rules : rules_state K)
       (record : record_state P S) (fact : S -> S -> account_fact P)
       (pr : principal P) (e : effect_kind) : answerer :=
-    if unread_account_asks k rules record fact pr e then Asks_person
+    if unread_account_asks k rules record fact pr e then
+      if judge_on then Asks_judge else Asks_person
     else
       match decide k rules record fact pr e with
       | Run => No_question
       | Ask =>
-          if needs_person rules record fact pr then Asks_person
+          if needs_person rules record then Asks_person
           else if judge_on then Asks_judge else Asks_person
       end.
 
@@ -1031,20 +1031,21 @@ Section Model.
   Proof.
     intros j k rules record fact pr e. unfold answered_by.
     destruct (unread_account_asks k rules record fact pr e).
-    - split; [discriminate | intros [_ H]; discriminate H].
+    - destruct j; (split; [discriminate | intros [_ H]; discriminate H]).
     - destruct (decide k rules record fact pr e).
       + split; [intros _; split; reflexivity | reflexivity].
-      + destruct (needs_person rules record fact pr), j;
+      + destruct (needs_person rules record), j;
           (split; [discriminate | intros [H _]; discriminate H]).
   Qed.
 
   (** L18. An account that could not be read never opens an effect the
-      Keeper's rows name: a person answers, whatever the operator's mode. *)
-  Theorem an_unread_account_is_left_to_a_person :
+      Keeper's rows name. Who answers is settled as for any other writer. *)
+  Theorem an_unread_account_is_asked_about :
     forall j k rs r ids i fact pr e,
       In i ids -> unread_account fact pr i = true ->
       In r rs -> rule_keeper r = k -> rule_asks e r = true -> askable e = true ->
-      answered_by j k (Rules_read rs) (Recorded ids) fact pr e = Asks_person.
+      answered_by j k (Rules_read rs) (Recorded ids) fact pr e =
+        if j then Asks_judge else Asks_person.
   Proof.
     intros j k rs r ids i fact pr e Hi Hu Hr Hk Ha Ho.
     unfold answered_by, unread_account_asks. rewrite Ho.
@@ -1065,30 +1066,38 @@ Section Model.
   Proof.
     intros k rules record fact pr e Ha. unfold answered_by. rewrite Ha.
     destruct (unread_account_asks k rules record fact pr e); [reflexivity|].
-    destruct (needs_person rules record fact pr); reflexivity.
+    destruct (needs_person rules record); reflexivity.
   Qed.
 
   (** L18. The judge answers exactly the questions of a turn it may answer in
-      whose rows, record and accounts were all read. Whose words the session
-      holds, a guest's or a stranger's, does not change who answers. *)
+      whose rows and record were read. Whose words the session holds, a
+      guest's, a stranger's or an account's that could not be read, does not
+      change who answers. *)
   Theorem the_judge_answers_exactly_readable_state :
     forall j k rules record fact pr e,
       answered_by j k rules record fact pr e = Asks_judge
-      <-> j = true /\ decide k rules record fact pr e = Ask /\
-          exists rs ids, rules = Rules_read rs /\ record = Recorded ids /\
-            existsb (unread_account fact pr) ids = false.
+      <-> j = true /\ answered_by j k rules record fact pr e <> No_question /\
+          exists rs ids, rules = Rules_read rs /\ record = Recorded ids.
   Proof.
-    intros j k rules record fact pr e. split.
-    - intro H. unfold answered_by in H.
-      destruct (unread_account_asks k rules record fact pr e); [discriminate H|].
-      destruct (decide k rules record fact pr e); [discriminate H|].
-      destruct (needs_person rules record fact pr) eqn:En; [discriminate H|].
-      destruct j; [|discriminate H]. split; [reflexivity|]. split; [reflexivity|].
-      destruct rules as [rs|], record as [ids|]; simpl in En; try discriminate En.
-      exists rs, ids. split; [reflexivity|]. split; [reflexivity | exact En].
-    - intros [Hj [Ha [rs [ids [Hr [Hi Eu]]]]]]. subst j rules record.
-      unfold answered_by. rewrite Ha. unfold unread_account_asks, needs_person.
-      rewrite Eu, andb_false_l, andb_false_r. reflexivity.
+    intros j k rules record fact pr e. unfold answered_by.
+    destruct rules as [rs|], record as [ids|]; cbn [needs_person];
+      [|unfold unread_account_asks; rewrite andb_false_r..].
+    - destruct (unread_account_asks k (Rules_read rs) (Recorded ids) fact pr e);
+        [|destruct (decide k (Rules_read rs) (Recorded ids) fact pr e)];
+        destruct j;
+        (split;
+         [ intro H; first
+             [ discriminate H
+             | split; [reflexivity|]; split; [discriminate|];
+               exists rs, ids; split; reflexivity ]
+         | intros [Hj [Hn _]];
+           first [discriminate Hj | reflexivity | contradiction (Hn eq_refl)] ]).
+    - destruct (decide k (Rules_read rs) Unrecorded fact pr e);
+        (split; [discriminate | intros [_ [_ [? [? [_ H]]]]]; discriminate H]).
+    - destruct (decide k Rules_unread (Recorded ids) fact pr e);
+        (split; [discriminate | intros [_ [_ [? [? [H _]]]]]; discriminate H]).
+    - destruct (decide k Rules_unread Unrecorded fact pr e);
+        (split; [discriminate | intros [_ [_ [? [? [H _]]]]]; discriminate H]).
   Qed.
 
   (** L18. A writer that enters after the question was put can only make the
@@ -1101,20 +1110,17 @@ Section Model.
   Proof.
     intros j k rules ids ids' fact pr e Hi. unfold answered_by.
     destruct (unread_account_asks k rules (Recorded ids) fact pr e) eqn:Eu.
-    - assert (unread_account_asks k rules (Recorded ids') fact pr e = true) as ->; [|exact I].
+    - assert (unread_account_asks k rules (Recorded ids') fact pr e = true) as ->;
+        [|destruct j; exact I].
       unfold unread_account_asks in *. apply andb_prop in Eu. destruct Eu as [Eo Eu].
       rewrite Eo. destruct rules as [rs|]; [|discriminate Eu].
       apply andb_prop in Eu. destruct Eu as [Ea Er].
       rewrite (unread_account_incl fact pr ids ids' Hi Ea), Er. reflexivity.
     - destruct (decide k rules (Recorded ids) fact pr e) eqn:Ed; [exact I|].
-      destruct (unread_account_asks k rules (Recorded ids') fact pr e);
-        [destruct (needs_person rules (Recorded ids) fact pr), j; exact I|].
       rewrite (more_writers_only_add_asks k rules ids ids' fact pr e Hi Ed).
-      destruct (needs_person rules (Recorded ids) fact pr) eqn:En.
-      + assert (needs_person rules (Recorded ids') fact pr = true) as ->; [|exact I].
-        destruct rules as [rs|]; simpl in *; [|reflexivity].
-        exact (unread_account_incl fact pr ids ids' Hi En).
-      + destruct (needs_person rules (Recorded ids') fact pr), j; exact I.
+      destruct rules as [rs|]; cbn [needs_person].
+      + destruct (unread_account_asks k (Rules_read rs) (Recorded ids') fact pr e), j; exact I.
+      + unfold unread_account_asks. rewrite andb_false_r. exact I.
   Qed.
 
   (** L18. More rows can only make the answerer stricter. *)
@@ -1126,19 +1132,17 @@ Section Model.
   Proof.
     intros j k rs rs' record fact pr e Hi. unfold answered_by.
     destruct (unread_account_asks k (Rules_read rs) record fact pr e) eqn:Eu.
-    - assert (unread_account_asks k (Rules_read rs') record fact pr e = true) as ->; [|exact I].
+    - assert (unread_account_asks k (Rules_read rs') record fact pr e = true) as ->;
+        [|destruct j; exact I].
       unfold unread_account_asks in *. apply andb_prop in Eu. destruct Eu as [Eo Eu].
       rewrite Eo. destruct record as [ids|]; [|discriminate Eu].
       apply andb_prop in Eu. destruct Eu as [Ea Er].
       rewrite Ea, (rule_asks_incl k rs rs' e Hi Er). reflexivity.
     - destruct (decide k (Rules_read rs) record fact pr e) eqn:Ed; [exact I|].
-      assert (needs_person (Rules_read rs) record fact pr
-              = needs_person (Rules_read rs') record fact pr) as ->
-        by (destruct record; reflexivity).
-      destruct (unread_account_asks k (Rules_read rs') record fact pr e);
-        [destruct (needs_person (Rules_read rs') record fact pr), j; exact I|].
       rewrite (more_rows_only_add_asks k rs rs' record fact pr e Hi Ed).
-      destruct (needs_person (Rules_read rs') record fact pr), j; exact I.
+      destruct record as [ids|]; cbn [needs_person].
+      + destruct (unread_account_asks k (Rules_read rs') (Recorded ids) fact pr e), j; exact I.
+      + unfold unread_account_asks. rewrite andb_false_r. exact I.
   Qed.
 
   (** ** The session record *)

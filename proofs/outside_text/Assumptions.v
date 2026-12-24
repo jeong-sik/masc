@@ -127,7 +127,7 @@ Print Assumptions a_late_answer_cannot_take_a_waiter.
 Print Assumptions verification_preserves_the_question.
 
 Print Assumptions no_question_iff_run.
-Print Assumptions an_unread_account_is_left_to_a_person.
+Print Assumptions an_unread_account_is_asked_about.
 Print Assumptions a_turn_closed_to_the_judge_is_left_to_a_person.
 Print Assumptions the_judge_answers_exactly_readable_state.
 Print Assumptions more_writers_never_relax_the_answerer.

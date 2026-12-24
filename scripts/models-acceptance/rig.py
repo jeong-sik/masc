@@ -28,6 +28,7 @@ class Tools:
     out: Path
     provider: Provider
     tui: Path | None = None
+    fonts: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

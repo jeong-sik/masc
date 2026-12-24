@@ -136,6 +136,20 @@ jobs:
           tar -C "$root" -c . | timeout 60 docker import - masc-acceptance-base:latest
           python3 -m venv .venv
           timeout 120 .venv/bin/pip install pyte==0.8.2
+          # The dashboard names Pretendard, which a runner does not have. Only the picture is drawn in it.
+          mkdir -p picture-fonts/fonts
+          (cd picture-fonts/fonts
+           for weight in Regular Medium SemiBold Bold; do
+             curl -fsSL --retry 3 --max-time 60 -O "https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/public/static/Pretendard-$weight.otf"
+           done
+           sha256sum --check <<'SUMS'
+          3ffbacde6ab8411f1d2db54bb9b1f0b3ee2a738932033722cf0388c06aed1c93  Pretendard-Regular.otf
+          d39e50e4bb52b4993b6a4eeb821a171254745bd824446af01e1f616b89fface0  Pretendard-Medium.otf
+          c89bc43027dc7cde5726e96223376f8eec09302b2fc1f8147fd5b57cfc376118  Pretendard-SemiBold.otf
+          2e91915fab54df71cc9598ebf608b2bdb54c6fe3c066ac61dff0bc44fca71cc7  Pretendard-Bold.otf
+          SUMS
+          )
+          XDG_DATA_HOME="$PWD/picture-fonts" fc-list | grep -c Pretendard
           ls -la build/bin
           build/bin/main_eio.exe build-commit || echo 'the build names no commit'
           cat build/assets/dashboard/.build-identity.json
@@ -150,7 +164,7 @@ jobs:
           scripts/models-acceptance/isolated.sh "$RUNNER_TEMP/certificates" \
             "$PWD/.venv/bin/python3" scripts/models-acceptance/run.py \
             --server "$PWD/build/bin/main_eio.exe" --dashboard "$PWD/build/assets/dashboard" \
-            "${tui[@]}" --out "$RUNNER_TEMP/measure" --parts "$PARTS" \
+            "${tui[@]}" --fonts "$PWD/picture-fonts" --out "$RUNNER_TEMP/measure" --parts "$PARTS" \
             --certificate "$RUNNER_TEMP/certificates/services.crt"
 
       # A run that is cut off or fails still leaves what it had measured by then.
@@ -162,6 +176,7 @@ jobs:
           path: |
             ${{ runner.temp }}/measure/*.json
             ${{ runner.temp }}/measure/*/screen.png
+            ${{ runner.temp }}/measure/picture/models-*.png
             ${{ runner.temp }}/measure/*/screen.txt
           if-no-files-found: ignore
           retention-days: 7

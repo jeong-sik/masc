@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import browser
 import screens
 import world as worlds
 from hands import Hand, seconds_of
@@ -23,7 +24,7 @@ from rig import (
     say,
     settings,
 )
-from tasks import TASKS, Task, Verdict, Want, meet_the_accounts
+from tasks import PAST_EVERY_ACCOUNT, TASKS, Task, Verdict, Want, meet_the_accounts
 
 # --- The screens of before ----------------------------------------------------------------------------------------
 
@@ -150,7 +151,8 @@ def do(tools: Tools, screen: str, at: int, task: Task, perform: screens.Do) -> R
         say(f"       {verdict.because[:3000]}")
         for save in hand.saves:
             say(f"       save {', '.join(save.changes)} -> {save.status} in {save.ms} ms "
-                f"{save.code or ''} {list(save.refusals) or ''} {list(save.warnings) or ''}".rstrip())
+                f"{save.code or ''} {list(save.refusals) or ''} {list(save.warnings) or ''}".rstrip()
+                + (f" keys left: {', '.join(save.keys_left)}" if save.keys_left else ""))
         for problem in dict.fromkeys(hand.problems):
             say(f"       console: {problem}")
         say("       the screen read:")
@@ -241,6 +243,22 @@ def every_task(tools: Tools, screen: str) -> None:
     failed = [row.task.title for row in rows if not row.done]
     if failed or broken:
         raise RuntimeError(f"not done: {failed}; the tool broke at: {broken}")
+
+
+def picture(tools: Tools) -> None:
+    """The Models screen for the README, in both languages, once every account has answered, rested or been refused."""
+    if tools.fonts is None:
+        raise RuntimeError("the picture is drawn in the font of the dashboard: --fonts")
+    with fresh(tools, "picture") as running:
+        meet_the_accounts(running, PAST_EVERY_ACCOUNT)
+        for language in ("en", "ko"):
+            hand = browser.perform(running.server, "picture", {}, running.world.root / f"models-{language}.png",
+                                   language=language, scale=2, fonts=tools.fonts)
+            if hand.error:
+                raise RuntimeError(hand.error)
+            say(f"  {language}: {hand.said}")
+            for line in hand.seen.splitlines():
+                say(f"         | {line}")
 
 
 def dashboard(tools: Tools) -> None:

@@ -176,7 +176,7 @@ def connected(running: Running, asked: Mapping[str, object], keeper: str) -> Non
 
 PARTS: Mapping[str, Callable[[Tools], None]] = {
     "boot": boot, "connections": connections, "check": check, "efforts": efforts, "turn": turn, "restart": restart, "connect": connect,
-    "dashboard": measure.dashboard, "tui": measure.tui, "faults": faults.planted,
+    "dashboard": measure.dashboard, "tui": measure.tui, "faults": faults.planted, "picture": measure.picture,
 }
 
 
@@ -185,6 +185,7 @@ def main() -> int:
     parser.add_argument("--server", type=Path, required=True)
     parser.add_argument("--dashboard", type=Path, required=True, help="the built assets/dashboard")
     parser.add_argument("--tui", type=Path, help="masc_tui, when it was built")
+    parser.add_argument("--fonts", type=Path, help="a folder whose fonts/ holds the font the dashboard names, for the picture")
     parser.add_argument("--out", type=Path, required=True, help="a folder that does not exist yet")
     parser.add_argument("--parts", default="all")
     parser.add_argument("--certificate", type=Path, help="certificate chain for the real host names, with its key beside it as .key")
@@ -193,7 +194,8 @@ def main() -> int:
     provider = Provider()
     provider.serve((args.certificate, args.certificate.with_suffix(".key")) if args.certificate else None)
     tools = Tools(server=args.server.resolve(), assets=args.dashboard.resolve(), out=args.out.resolve(),
-                  provider=provider, tui=args.tui.resolve() if args.tui else None)
+                  provider=provider, tui=args.tui.resolve() if args.tui else None,
+                  fonts=args.fonts.resolve() if args.fonts else None)
     names = list(PARTS) if args.parts == "all" else args.parts.split(",")
     failed: list[str] = []
     for name in names:

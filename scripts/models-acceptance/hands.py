@@ -38,6 +38,8 @@ class Save:
     code: str | None = None
     refusals: tuple[Mapping[str, object], ...] = ()
     warnings: tuple[str, ...] = ()
+    # The accounts that are gone while their key is still in its file.
+    keys_left: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

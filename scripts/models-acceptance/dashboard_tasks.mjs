@@ -1,6 +1,6 @@
 // One task on the dashboard's Models screen, done with a real pointer and real keys, and counted.
 //
-// usage: node dashboard_tasks.mjs < ask.json    ask: {origin, cookie: {name, value}, task, want, shot, timezone}
+// usage: node dashboard_tasks.mjs < ask.json    ask: {origin, cookie: {name, value}, task, want, shot, timezone, language, scale}
 // Writes one line of JSON: what was pressed, what the screen said, and how the server answered each save.
 // Whether the task is done is not decided here: tasks.py reads the settings file and the calls that went out.
 //
@@ -14,11 +14,14 @@ const SAVE_MS = 20_000
 const OPEN_MS = 45_000
 const ANSWER_MS = 90_000
 const SETTLE_MS = 400
+const PICTURE_FOOT_PX = 20
 const SAVE_PATH = '/api/v1/runtime/models'
+const LOCALES = { ko: 'ko-KR', en: 'en-US' }
+const MENU = { ko: '모델', en: 'Models' }
 
 let text = ''
 for await (const part of process.stdin) text += part
-const { origin, cookie, task, want, shot, timezone } = JSON.parse(text)
+const { origin, cookie, task, want, shot, timezone, language, scale } = JSON.parse(text)
 
 const hand = { clicks: 0, drags: 0, fields: 0, letters: 0, scrolls: 0, ops: [] }
 const saves = []
@@ -28,12 +31,12 @@ const sending = new Map()
 
 const browser = await chromium.launch({ executablePath: process.env.ACCEPTANCE_CHROMIUM || undefined })
 const context = await browser.newContext({
-  viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1, colorScheme: 'dark', locale: 'ko-KR', timezoneId: timezone,
+  viewport: { width: 1440, height: 1000 }, deviceScaleFactor: scale, colorScheme: 'dark', locale: LOCALES[language], timezoneId: timezone,
 })
 if (cookie) await context.addCookies([{ ...cookie, domain: '127.0.0.1', path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }])
 const page = await context.newPage()
 page.setDefaultTimeout(ACTION_MS)
-await page.addInitScript(() => { localStorage.setItem('masc:user-prefs:v1', JSON.stringify({ theme: 'dark' })) })
+await page.addInitScript((prefs) => { localStorage.setItem('masc:user-prefs:v1', JSON.stringify(prefs)) }, { theme: 'dark', language })
 page.on('console', (message) => { if (message.type() === 'error') problems.push(message.text().slice(0, 300)) })
 page.on('pageerror', (error) => problems.push(`uncaught: ${error.message.slice(0, 300)}`))
 const isSave = (request) => request.method() === 'POST' && new URL(request.url()).pathname === SAVE_PATH
@@ -47,7 +50,7 @@ page.on('response', async (response) => {
   saves.push({
     status: response.status(), ms: Math.round(performance.now() - began),
     changes: request.postDataJSON().changes.map((change) => change.change),
-    code: answer?.code ?? null, refusals: answer?.refusals ?? [], warnings: answer?.warnings ?? [],
+    code: answer?.code ?? null, refusals: answer?.refusals ?? [], warnings: answer?.warnings ?? [], keys_left: answer?.keys_left ?? [],
   })
   sending.delete(request)
 })
@@ -123,7 +126,7 @@ async function save(act) {
   await page.waitForTimeout(SETTLE_MS)
 }
 async function menu() {
-  await click(page.locator('nav').getByText('모델', { exact: true }).first())
+  await click(page.locator('nav').getByText(MENU[language], { exact: true }).first())
   // A settings file of 0.88.0 has no order, and the screen says so in their place.
   await page.getByTestId('models-order').or(page.getByTestId('models-old-ways')).first().waitFor({ timeout: OPEN_MS })
   await page.waitForTimeout(SETTLE_MS)
@@ -138,7 +141,7 @@ async function typeUnlisted({ model, service }) {
 
 /** Opens the connect window and the row of a service in it. */
 async function unfold(service) {
-  await click(button('계정 연결'))
+  await click(button('모델 계정 연결'))
   const row = connectable(service)
   // The server looks for what this computer has before it lists anything.
   await row.waitFor({ timeout: OPEN_MS })
@@ -264,7 +267,7 @@ const tasks = {
   },
   replace: async ({ from, to }) => {
     await menu()
-    await click(button('모델 바꾸기'))
+    await click(button('모든 곳에서 모델 바꾸기'))
     await click(dialog.getByTestId('models-replace-from').filter({ has: page.getByText(from, { exact: true }) }))
     await click(option(to, dialog))
     const places = await read(dialog.locator('.mdl-places li'))
@@ -375,6 +378,17 @@ const tasks = {
     return { size, note: (await read(page.locator('.mdl-pop'))).join(' ') }
   },
 
+  /** Nothing is done here: the picture ends where the orders and the accounts do. */
+  picture: async () => {
+    await menu()
+    await page.mouse.move(0, 0)
+    const ends = await page.locator('[data-testid="models-order"], .mdl-service-list > *').evaluateAll((found) =>
+      Math.max(...found.map((element) => element.getBoundingClientRect().bottom)))
+    await page.setViewportSize({ width: 1440, height: Math.ceil(ends) + PICTURE_FOOT_PX })
+    await page.waitForTimeout(SETTLE_MS)
+    return { mails: await read(page.getByText('@')), console: problems }
+  },
+
   // The four planted faults, as far as the screen lets a person go.
   'fault-service': async ({ order: name, service, model }) => {
     await menu()
@@ -401,7 +415,7 @@ const tasks = {
   },
   'fault-effort': async ({ from, to }) => {
     await menu()
-    await click(button('모델 바꾸기'))
+    await click(button('모든 곳에서 모델 바꾸기'))
     await click(dialog.getByTestId('models-replace-from').filter({ has: page.getByText(from, { exact: true }) }))
     await click(option(to, dialog))
     return {
@@ -418,7 +432,7 @@ try {
   const act = tasks[task]
   if (!act) throw new Error(`no task is called ${task}`)
   await page.goto(`${origin}/dashboard/#/keepers`)
-  await page.locator('nav').getByText('모델', { exact: true }).first().waitFor({ timeout: OPEN_MS })
+  await page.locator('nav').getByText(MENU[language], { exact: true }).first().waitFor({ timeout: OPEN_MS })
   await page.waitForTimeout(1_500)
   page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) routes.add(new URL(frame.url()).hash) })
   const began = performance.now()

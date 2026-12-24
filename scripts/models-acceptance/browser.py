@@ -17,12 +17,15 @@ TIMEOUT_S = 240
 KEPT = ("PATH", "HOME", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "ACCEPTANCE_CHROMIUM")
 
 
-def perform(server: Server, task: str, want: Mapping[str, object], shot: Path) -> Hand:
+def perform(server: Server, task: str, want: Mapping[str, object], shot: Path, *, language: str = "ko", scale: int = 1,
+            fonts: Path | None = None) -> Hand:
+    """`fonts` is a folder whose fonts/ the browser finds too. The tasks do without: another font moves what is in view."""
     ask = {"origin": server.origin, "cookie": {"name": SESSION_COOKIE, "value": server.session},
-           "task": task, "want": dict(want), "shot": str(shot), "timezone": TIMEZONE}
+           "task": task, "want": dict(want), "shot": str(shot), "timezone": TIMEZONE, "language": language, "scale": scale}
     done = subprocess.run(["node", str(SCRIPT)], input=json.dumps(ask), text=True, capture_output=True,
                           timeout=TIMEOUT_S, check=False,
-                          env={name: os.environ[name] for name in KEPT if name in os.environ})
+                          env={name: os.environ[name] for name in KEPT if name in os.environ}
+                          | ({"XDG_DATA_HOME": str(fonts)} if fonts else {}))
     if done.returncode != 0:
         raise RuntimeError(f"dashboard_tasks.mjs ended with {done.returncode}: {done.stderr[-1500:]}")
     told = json.loads(done.stdout.splitlines()[-1])
@@ -30,5 +33,6 @@ def perform(server: Server, task: str, want: Mapping[str, object], shot: Path) -
         clicks=told["clicks"], fields=told["fields"], letters=told["letters"], ops=tuple(told["ops"]),
         drags=told["drags"], scrolls=told["scrolls"], screens=told["screens"], said=told["said"] or {},
         saves=tuple(Save(status=save["status"], ms=save["ms"], changes=tuple(save["changes"]), code=save["code"],
-                         refusals=tuple(save["refusals"]), warnings=tuple(save["warnings"])) for save in told["saves"]),
+                         refusals=tuple(save["refusals"]), warnings=tuple(save["warnings"]),
+                         keys_left=tuple(save["keys_left"])) for save in told["saves"]),
         error=told["error"], problems=tuple(told["problems"]), seen=told["seen"])

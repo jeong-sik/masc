@@ -112,6 +112,10 @@ when that coverage is needed; it does not grant merge permission.
 When a restack starts two runs for one merge commit, the first runs those
 suites. The second shows `targeted-ocaml` skipped, and the summary of its
 `select-ocaml-suites` job links the first run.
+A suite is selected when its own source changed or when it uses a changed module.
+A constructor with the module's name is no use of it, and a change under
+`test/deps`, the fixtures suites share, selects no suite by itself: `type-check`
+compiles every suite that uses them.
 An empty `suite` runs the full root `@runtest`; named suites run on the targeted
 path. Both paths install the native media tools, the presentation verification
 inputs and pnpm. Only targeted runs install the Codex CLI: in run 50627606397 a

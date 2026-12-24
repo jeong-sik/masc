@@ -18,8 +18,8 @@ const SELECTION_LABELS = {
 type SelectionUse = keyof typeof SELECTION_LABELS
 type AutomaticWorldFact = CapturedWorldFact & { readonly selectionUse: SelectionUse | undefined }
 
-const WORLD_MEMORY_LABEL = '답변 당시 월드 메모리'
-const WORLD_RECALL_LABEL = '답변에 자동 포함된 월드 메모리'
+const WORLD_MEMORY_LABEL = '답변 당시 공유 기억'
+const WORLD_RECALL_LABEL = '답변에 자동 포함된 공유 기억'
 
 function decodeWorldFact(value: unknown): CapturedWorldFact | null {
   if (!isRecord(value) || typeof value.claim !== 'string' || !value.claim.trim()) return null
@@ -132,7 +132,7 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
 
   switch (read.kind) {
     case 'loading':
-      return html`<p className="kpt-formation-note" role="status">월드 메모리 기록을 확인하는 중…</p>`
+      return html`<p className="kpt-formation-note" role="status">공유 기억 기록을 확인하는 중…</p>`
     case 'unavailable':
       return html`
         <p className="kpt-formation-note" role="status">답변 당시 기록을 확인할 수 없습니다.</p>

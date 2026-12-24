@@ -127,11 +127,11 @@ let test_dashboard_decoder_lists_every_block_id () =
   let source =
     In_channel.with_open_text "../dashboard/src/api/dashboard-turn-records.ts" In_channel.input_all
   in
-  let opening = "export const TURN_PROMPT_BLOCK_IDS = [" in
+  let opening = "export const PROMPT_BLOCK_IDS = [" in
   let start =
     match Astring.String.find_sub ~sub:opening source with
     | Some index -> index + String.length opening
-    | None -> fail "the Dashboard source no longer declares TURN_PROMPT_BLOCK_IDS"
+    | None -> fail "the Dashboard source no longer declares PROMPT_BLOCK_IDS"
   in
   let listed =
     match Astring.String.find_sub ~start ~sub:"] as const" source with

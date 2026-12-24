@@ -7,7 +7,7 @@
  */
 
 import { DEFAULT_GET_TIMEOUT_MS } from '../../../config/constants'
-import { cancelSetupLogin, sendSetupLoginInput, setupLoginBasePath, type SetupLoginInputPayload } from '../../../core/setup-login-stream'
+import { cancelSetupLogin, parseHttpsUrl, sendSetupLoginInput, setupLoginBasePath, type SetupLoginInputPayload } from '../../../core/setup-login-stream'
 import { apiGet } from '../../../core/transport'
 import { resolveCopy } from '../../../lib/copy'
 import { isRecord } from '../../../lib/type-guards'
@@ -45,16 +45,6 @@ export type SignInRead = SignInEvent | SaidEnd
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
 
-function httpsUrl(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' ? url.href : null
-  } catch {
-    return null
-  }
-}
-
 /** One event of the stream. `null` for an event that says nothing here, or that this build cannot read. */
 export function readSignInEvent(name: string, data: string): SignInRead | null {
   let raw: unknown
@@ -70,7 +60,7 @@ export function readSignInEvent(name: string, data: string): SignInRead | null {
       return id === null ? null : { kind: 'started', id }
     }
     case 'auth_url': {
-      const url = httpsUrl(raw.url)
+      const url = parseHttpsUrl(raw.url)
       return url === null ? null : { kind: 'page', url }
     }
     case 'device_code': {

@@ -471,10 +471,11 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         requestedHintUrls.push(String(input))
         return sseResponse([
           { event: 'started', data: { login_id: 'login-hint', integration_id: 'codex_subscription', status: 'running' } },
-          { event: 'output', data: { stream: 'stdout', text: 'Status HTTP-4000 see https://ignored.example/raw\n' } },
-          { event: 'screen', data: { text: 'Noise ABCD-1234\n' } },
-          { event: 'auth_url', data: { url: 'https://auth.openai.com/authorize?state=h1' } },
-          { event: 'device_code', data: { user_code: 'HINT-4321', verification_uri: 'https://auth.openai.com/device' } },
+          // The program's line can arrive in two pieces; the server reads the address from the whole line.
+          { event: 'output', data: { stream: 'stdout', text: 'Open https://auth.openai.com/dev' } },
+          { event: 'output', data: { stream: 'stdout', text: 'ice and enter code HINT-4321\n' } },
+          { event: 'auth_url', data: { login_id: 'login-hint', url: 'https://auth.openai.com/device' } },
+          { event: 'device_code', data: { login_id: 'login-hint', code: 'HINT-4321', verification_uri: 'https://auth.openai.com/device' } },
           { event: 'complete', data: { login_id: 'login-hint', integration_id: 'codex_subscription', status: 'complete' } },
         ])
       }) as unknown as typeof fetch,
@@ -484,7 +485,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       },
     })
     expect(requestedHintUrls).toEqual(['/api/v1/setup/accounts/login'])
-    expect(hintUrls).toEqual(['https://auth.openai.com/authorize?state=h1', 'https://auth.openai.com/device'])
+    expect(hintUrls).toEqual(['https://auth.openai.com/device'])
     expect(hintCodes).toEqual(['HINT-4321'])
     expect(hintRes.completed).toBe(true)
 

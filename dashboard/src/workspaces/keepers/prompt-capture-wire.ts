@@ -8,27 +8,8 @@
  * decoding loudly instead of falling back to generic strings or defaults.
  */
 
+import { PROMPT_BLOCK_IDS, type PromptBlockId } from '../../api/dashboard-turn-records'
 import { Schema } from '../../lib/wire-schema'
-
-/** `Prompt_block_id.to_string`, in declaration order. */
-export const PROMPT_BLOCK_IDS = [
-  'keeper_instructions',
-  'dynamic_context',
-  'active_goals',
-  'direct_input_source',
-  'completion_authority',
-  'goals_awaiting_proof',
-  'constitution_amendments',
-  'temporal_summary',
-  'memory_os_recall',
-  'librarian_working_context',
-  'recalled_memory',
-  'recalled_memory_status',
-  'operator_note',
-  'skill_compositions',
-  'arrived_stimuli',
-  'meter',
-] as const
 
 export const PROMPT_CAPTURE_SCHEMA = 'masc.prompt-capture.v1' as const
 export const PROMPT_CAPTURE_INDEX_SCHEMA = 'masc.prompt-capture-index.v1' as const
@@ -39,7 +20,6 @@ export const BLOCK_DESTINATIONS = ['system_prompt', 'extra_context'] as const
 const PromptBlockIdSchema = Schema.Literal(...PROMPT_BLOCK_IDS)
 const BlockDestinationSchema = Schema.Literal(...BLOCK_DESTINATIONS)
 
-export type PromptBlockId = (typeof PROMPT_BLOCK_IDS)[number]
 export type BlockDestination = (typeof BLOCK_DESTINATIONS)[number]
 
 // `Keeper_context_assembly.system_prompt_receipt_to_json`: where each byte of

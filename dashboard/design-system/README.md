@@ -48,7 +48,7 @@
 ## Tone & bilingual copy
 
 - **Terse, diagnostic, factual**: Surface exact IDs, counts, and honest `Observed` states (`없음` / `미보고` / `0`). Never fabricate defaults or hide errors.
-- **Bilingual KO/EN parity**: Shared UI chrome, settings categories, feedback states, diff statuses, and prompt block labels live in `SPEC.md` §7, `dashboard/src/lib/copy.ts`, and `lib/masc_tui/core/say.ml`.
+- **Korean and English**: Navigation, settings categories and feedback states are written once in `dashboard/src/lib/copy.ts` (`SPEC.md` §7). The TUI writes its own words at each screen (`Say.make`).
 - **No emoji in status chrome**: Use width-1 geometric glyphs (`lib/masc_tui/core/glyph.mli`) in TUI and Lucide icons (12–16px, paired with accessible text) or mono badges in Dashboard.
 
 ---

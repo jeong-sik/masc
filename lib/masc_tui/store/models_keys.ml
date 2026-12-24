@@ -22,12 +22,16 @@ let order_of (row : Models_rows.t option) =
 let undo (store : Models_store.t) =
   match store.save.undo, store.save.progress with
   | None, _
-  | Some _, (Settling { action = Take_back; _ } | Stopped { action = Take_back; _ }) ->
+  | ( Some _
+    , ( Settling { action = Take_back; _ }
+      | Stopped { action = Take_back; _ }
+      | Unanswered { sent = { action = Take_back; _ }; _ } ) ) ->
       []
   | ( Some { again; _ }
     , ( Quiet | Sending _ | Rereading _
       | Settling { action = Change _ | Connect _ | Read_file; _ }
-      | Stopped { action = Change _ | Connect _ | Read_file; _ } ) ) ->
+      | Stopped { action = Change _ | Connect _ | Read_file; _ }
+      | Unanswered { sent = { action = Change _ | Connect _ | Read_file; _ }; _ } ) ) ->
       let back = Models_store.ask Take_back in
       [
         (if again then on "u" ~ko:"다시 바꾸기" ~en:"Change again" back
@@ -36,31 +40,41 @@ let undo (store : Models_store.t) =
 
 (* A change that was not saved is answered before anything else. *)
 let stopped (store : Models_store.t) (settings : Wire_models.t) =
+  let close = on ~key:Escape "Esc" ~ko:"닫기" ~en:"Close" Models_store.let_go in
+  let or_not key ~ko ~en =
+    [
+      on key ~ko ~en Models_store.go_on;
+      on ~key:Escape "Esc" ~ko:"그만두기" ~en:"Discard" Models_store.let_go;
+    ]
+  in
+  let again (action : Models_save.action) =
+    match action with
+    | Read_file -> or_not "r" ~ko:"다시 읽기" ~en:"Read again"
+    | Change _ -> or_not "s" ~ko:"다시 저장" ~en:"Save again"
+    | Take_back -> or_not "s" ~ko:"다시 되돌리기" ~en:"Take it back again"
+    (* The window it was sent from is where it is sent again. *)
+    | Connect _ -> [ close ]
+  in
   match store.save.progress with
-  | Stopped { action; why } -> (
-      let close = on ~key:Escape "Esc" ~ko:"닫기" ~en:"Close" Models_store.let_go in
-      let or_not key ~ko ~en =
-        [
-          on key ~ko ~en Models_store.go_on;
-          on ~key:Escape "Esc" ~ko:"그만두기" ~en:"Discard" Models_store.let_go;
-        ]
-      in
-      match action, why with
+  | Unanswered { sent = { action; _ }; since; reason = _ } -> (
+      match action, since with
       (* The settings are on their way, and say what became of it. *)
-      | (Change _ | Take_back | Read_file), Unknown { since = Not_read; _ } ->
+      | (Change _ | Take_back | Read_file), Not_read ->
           if Models_store.could_not_read store then
             [ on "r" ~ko:"다시 읽기" ~en:"Read again" Models_store.go_on; close ]
           else [ close ]
-      | Read_file, _ -> or_not "r" ~ko:"다시 읽기" ~en:"Read again"
+      | Connect _, Not_read
+      | (Change _ | Connect _ | Take_back | Read_file), (As_before | Moved_on) ->
+          again action)
+  | Stopped { action; why } -> (
+      match action, why with
       | (Change _ | Take_back), (Refused _ | Obstacle _) -> [ close ]
       | Change _, (Overtaken | File_changed) -> or_not "s" ~ko:"저장" ~en:"Save"
       | Take_back, (Overtaken | File_changed) -> or_not "s" ~ko:"되돌리기" ~en:"Take it back"
-      | Change _, (Not_saved _ | Unknown { since = As_before | Moved_on; _ }) ->
-          or_not "s" ~ko:"다시 저장" ~en:"Save again"
-      | Take_back, (Not_saved _ | Unknown { since = As_before | Moved_on; _ }) ->
-          or_not "s" ~ko:"다시 되돌리기" ~en:"Take it back again"
-      (* The window it was sent from is where it is sent again. *)
-      | Connect _, _ -> [ close ])
+      | (Change _ | Take_back), Not_saved _
+      | ( (Read_file | Connect _)
+        , (Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _) ) ->
+          again action)
   | Quiet -> (
       let read ~ko ~en = [ on "r" ~ko ~en (Models_store.ask Read_file) ] in
       match settings.file with

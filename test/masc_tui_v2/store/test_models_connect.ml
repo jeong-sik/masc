@@ -861,13 +861,19 @@ let test_only_what_was_read_goes_along () =
   let main = nobody_answers (In_order "main") (Some 2) in
   let newer = { Fixture.settings with revision = "r9" } in
   let glm = account ~service:"glm-coding" "glm-home" in
-  let store = refused [ main ] (fst (press (letters "d" @ [ enter ]) (on glm))) in
+  let asked, _ = press (letters "d" @ [ enter ]) (on glm) in
+  let store = refused [ main ] asked in
   let changed, sent = read newer store in
   Alcotest.check requests "nothing goes out by itself" [] sent;
   let asks_anew = takes_out ~on:"r9" "glm-home" ~with_steps:[] in
   Alcotest.check requests "on newer settings the server is asked again what would go"
     asks_anew
     (snd (press [ enter ] changed));
+  let late = refused [ main ] (fst (read newer asked)) in
+  Alcotest.(check bool) "steps of the settings of before are not asked about" true
+    (match open_now late with Disconnect { cost = Not_asked; _ } -> true | _ -> false);
+  Alcotest.check requests "nor when they are named after newer ones were read" asks_anew
+    (snd (press [ enter ] late));
   let store, sent = press (letters "y") store in
   let main_too = In_an_order { order = "main"; step = 2 } in
   Alcotest.check requests "somebody agrees"

@@ -33,9 +33,10 @@ val has_narrowed :
 (** The same in words, once the change is saved. Whoever types a size and saves at once
     has not read {!narrows}. An order is left out when the change is the size itself. *)
 
-val narrowed_by_an_account : before:Wire_models.t -> Wire_models.t -> Say.t list
-(** The same once an account is connected. It can answer for steps that nobody that was
-    on answered for, so orders nobody chose it for can read less too. *)
+val says_narrowed : before:Wire_models.t -> Wire_models.t -> Say.t list
+(** The same of every order, once an account is connected or a save is taken back. The
+    account can answer for steps that nobody that was on answered for, so orders nobody
+    chose it for can read less too. *)
 
 type fact =
   | Size

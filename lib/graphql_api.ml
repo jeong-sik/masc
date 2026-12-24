@@ -15394,7 +15394,8 @@ let board_post_memories_field =
         (match live.reads_keeper with
          | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
          | Some reads_keeper ->
-             Domain_pool_ref.submit_io_or_inline
+             (* Decodes the memory snapshot of every Keeper the caller may read. *)
+             Domain_pool_ref.submit_cpu_or_inline
                ~name:"Graphql_api.board_post_memories" (fun () ->
                  Graphql_board_post_memories.read ~base_path ~reads_keeper ~reader)
              |> Result.map_error Gql_field_error.failed))

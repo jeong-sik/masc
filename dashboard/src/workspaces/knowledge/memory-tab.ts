@@ -67,7 +67,7 @@ import {
   type WorldMemoryEdge,
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
-import { BoardPostMemories } from './board-post-memories'
+import { BoardPostMemories, loadBoardPostMemories } from './board-post-memories'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import {
@@ -769,7 +769,11 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
   const refresh = () => {
     setDirectRequestRefreshVersion((version) => version + 1)
-    return Promise.all([loadWorld('manual'), loadMemoryDiff(timeWindow.peek(), 'manual')])
+    return Promise.all([
+      loadWorld('manual'),
+      loadMemoryDiff(timeWindow.peek(), 'manual'),
+      visibleSection === 'posts' ? loadBoardPostMemories('manual') : undefined,
+    ])
   }
 
   const executeRecoveryAct = async (

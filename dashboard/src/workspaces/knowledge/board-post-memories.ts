@@ -8,17 +8,12 @@ import type {
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { sessionEpoch } from '../../core/auth'
-import {
-  extractObserverTopics,
-  subscribeObserverFrames,
-  subscribeObserverReconnect,
-  subscribeObserverResync,
-} from '../../core/observer'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { formatDateTimeKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
+import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { boardMemorySourceHref } from './memory-graph-model'
 
 const query = graphql`
@@ -45,18 +40,19 @@ type Group = BoardPostMemories['groups'][number]
 
 const KEY = 'kn:memory:board-posts'
 
-/** The Board sends one notice for each post, comment and vote. Notices that
- *  come within this time are answered by one read, as in the Board tab. */
-const BOARD_NOTICE_WAIT_MS = 450
+// The answer changes with a Keeper's memory, and with a post: one that is
+// deleted or made Direct must leave the screen.
+const TOPICS: readonly string[] = ['memory', 'board']
+const NOTICES: ReadonlySet<string> = new Set(TOPICS)
 
-function load(reason: 'mount' | 'manual' | 'sse') {
+export function loadBoardPostMemories(reason: 'mount' | 'manual' | 'sse') {
   return resourceCache.fetch<BoardPostMemories>(
     KEY,
     async (signal) => {
       const res = await fetchRelayQuery<BoardPostMemoriesQuery>(query, {}, { signal })
       return res.ok ? ok(res.value.boardPostMemories) : res
     },
-    { topics: ['memory', 'board'], reason },
+    { topics: TOPICS, reason },
   )
 }
 
@@ -100,37 +96,18 @@ function PostGroup({ group }: { readonly group: Group }) {
 export function BoardPostMemories() {
   const epoch = sessionEpoch.value
   const read = resourceCache.observe<BoardPostMemories>(KEY).value
-  useEffect(() => { void load('mount') }, [epoch])
-  // The answer holds post titles and what was read from the posts, so it is
-  // read again when a post may have been deleted. The notice does not say what
-  // changed on the Board.
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const unsubFrames = subscribeObserverFrames((frame) => {
-      if (timer !== null || !extractObserverTopics(frame).includes('board')) return
-      timer = setTimeout(() => {
-        timer = null
-        void load('sse')
-      }, BOARD_NOTICE_WAIT_MS)
-    })
-    const unsubReconnect = subscribeObserverReconnect(() => { void load('sse') })
-    const unsubResync = subscribeObserverResync((reason) => {
-      resourceCache.invalidateKey(KEY)
-      if (reason === 'observer_resync_required') void load('sse')
-    })
-    return () => {
-      unsubFrames()
-      unsubReconnect()
-      unsubResync()
-      if (timer !== null) clearTimeout(timer)
-    }
-  }, [epoch])
+  useEffect(() => { void loadBoardPostMemories('mount') }, [epoch])
+  useStreamRefresh(NOTICES, () => {
+    // After a gap the notice itself may be missing, so nothing marked the entry.
+    resourceCache.invalidateKey(KEY)
+    void loadBoardPostMemories('sse')
+  })
 
   if (read.kind === 'failed') {
     return html`
       <div className="kn-notice kn-notice--err" role="alert">
         같은 글에서 나온 기억을 읽지 못했습니다. ${read.error.message}
-        <button type="button" className="btn-ghost btn-sm" onClick=${() => { void load('manual') }}>다시 읽기</button>
+        <button type="button" className="btn-ghost btn-sm" onClick=${() => { void loadBoardPostMemories('manual') }}>다시 읽기</button>
       </div>
     `
   }

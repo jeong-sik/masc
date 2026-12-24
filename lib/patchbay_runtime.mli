@@ -155,8 +155,10 @@ val emit_trigger :
   Patchbay_engine.dispatched_effect list
 (** Routes [envelope] across the active enabled patches, runs the effects,
     and announces a refresh when there were any. Nothing is read or written
-    for the engine itself, and [[]] comes back at once when no patch is
-    enabled.
+    for the engine itself. Every pass reads the patch files, in a pool job
+    when the calling fiber can wait for one. The groups and the Keepers are
+    read only for an event that some enabled patch's cable leaves a port for;
+    any other event answers [[]] after the patches.
 
     A patch folder or file that could not be read is not an empty rack,
     since any cable may be in it. This pass routes through the patches it

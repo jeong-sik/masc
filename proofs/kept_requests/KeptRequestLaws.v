@@ -550,7 +550,7 @@ Definition each_fits (limit empty : nat) (waiting : waiting_list) : Prop :=
   forall one size, In (one, size) waiting -> empty + size <= limit.
 
 Lemma a_page_is_the_beginning :
-  forall limit waiting used is_first these,
+  forall limit (waiting : waiting_list) used is_first these,
     fill limit used is_first waiting = Some these ->
     exists read rest, waiting = read ++ rest /\ map fst read = these.
 Proof.
@@ -564,7 +564,7 @@ Proof.
 Qed.
 
 Lemma later_requests_wait_for_the_next_page :
-  forall limit waiting used, exists these, fill limit used false waiting = Some these.
+  forall limit (waiting : waiting_list) used, exists these, fill limit used false waiting = Some these.
 Proof.
   intros limit waiting. induction waiting as [|(one, size) others IH]; intros used; cbn [fill].
   - exists []. reflexivity.
@@ -573,7 +573,7 @@ Proof.
 Qed.
 
 Lemma a_page_is_not_empty :
-  forall limit empty one size others,
+  forall limit empty (one : name) size others,
     empty + size <= limit -> exists more, fill limit empty true ((one, size) :: others) = Some (one :: more).
 Proof.
   intros limit empty one size others H. cbn [fill]. rewrite Nat.add_0_r.
@@ -669,7 +669,7 @@ Theorem a_page_fits_its_reply :
       /\ empty + list_sum (map snd read) + pred (length read) <= limit.
 Proof.
   intros limit empty after waiting these B. unfold page. generalize (still_to_list before after waiting) as items.
-  assert (G : forall items used is_first those, used <= limit -> fill limit used is_first items = Some those ->
+  assert (G : forall (items : waiting_list) used is_first those, used <= limit -> fill limit used is_first items = Some those ->
     exists read rest, items = read ++ rest /\ map fst read = those
       /\ used + list_sum (map snd read) + (if is_first then pred (length read) else length read) <= limit).
   { induction items as [|(one, size) others IH]; intros used is_first those U H; cbn [fill] in H.
@@ -679,7 +679,7 @@ Proof.
         injection H as <-. destruct (IH _ _ _ T F) as (read & rest & E & M & Z). cbv beta iota in Z.
         exists ((one, size) :: read), rest. split; [rewrite E; reflexivity|]. split; [cbn [map fst]; f_equal; exact M|].
         change (list_sum (map snd ((one, size) :: read))) with (size + list_sum (map snd read)).
-        cbn [length]. destruct is_first; lia.
+        cbn [length]. destruct is_first; cbv iota in *; lia.
       + destruct is_first; [discriminate H|]. injection H as <-. exists [], ((one, size) :: others).
         repeat split. cbn. lia. }
   intros items H. exact (G items empty true these B H).

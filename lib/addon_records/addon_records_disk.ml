@@ -70,3 +70,15 @@ let write_all descriptor text =
       | written -> loop (at + written)
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop at in
   loop 0
+
+let write_file ~fsync path text =
+  using path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
+    ~missing:(fun () -> Error (io "open" path Unix.ENOENT))
+    (fun descriptor -> write_all descriptor text; Ok (fsync descriptor))
+
+let replace ~fsync ~temporary path text =
+  let* () = write_file ~fsync temporary text in
+  let* () = match Unix.rename temporary path with
+    | () -> Ok ()
+    | exception Unix.Unix_error (error, _, _) -> Error (io "rename" temporary error) in
+  sync_entry ~fsync (Filename.dirname path)

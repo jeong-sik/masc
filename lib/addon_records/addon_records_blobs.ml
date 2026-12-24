@@ -15,11 +15,6 @@ let path blobs digest =
 
 let not_kept digest = `Log_error ("the log names " ^ digest ^ " and it is not kept")
 
-let write_file ~fsync path text =
-  Disk.using path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
-    ~missing:(fun () -> Error (Disk.io "open" path Unix.ENOENT))
-    (fun descriptor -> Disk.write_all descriptor text; Ok (fsync descriptor))
-
 (* The file's first [limit] bytes, or all of them; a negative limit reads
    all, as Python's read(-1) does. *)
 let with_contents ?limit file ~missing use =
@@ -50,11 +45,7 @@ let write ?writes blobs digest value =
     let temporary = Filename.concat blobs.directory (digest ^ ".tmp") in
     Addon_records_writes.perform writes (fun ~fsync ->
       let* () = Disk.make_directory ~fsync blobs.directory in
-      let* () = write_file ~fsync temporary text in
-      let* () = match Unix.rename temporary target with
-        | () -> Ok ()
-        | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "rename" temporary error) in
-      Disk.sync_entry ~fsync blobs.directory) in
+      Disk.replace ~fsync ~temporary target text) in
   with_contents target ~missing:create (fun previous ->
     if not (same_body text previous) then
       Error (`Log_error ("a different body is already kept under " ^ digest))

@@ -13,6 +13,19 @@ module type Error = sig
   val protocol : stage:string -> detail:string -> t
 end
 
+(* Where a value sits in a message. It is written out for a refusal only: a
+   message holds many values, and nearly every one of them is accepted. *)
+type place =
+  | Root of string
+  | Member of place * string
+  | Item of place * int
+
+let rec place_to_string = function
+  | Root path -> path
+  | Member (place, name) -> place_to_string place ^ "." ^ name
+  | Item (place, index) -> Printf.sprintf "%s[%d]" (place_to_string place) index
+;;
+
 module Make (E : Error) = struct
   let protocol_error stage detail = Error (E.protocol ~stage ~detail)
   let ( let* ) result f = Result.bind result f
@@ -39,23 +52,18 @@ module Make (E : Error) = struct
     | Some seconds -> with_idle_timeout clock seconds f
   ;;
 
-  let rec validate_unique_object_keys ~stage ~path = function
+  let rec validate_unique_keys_at ~stage place = function
     | `Assoc fields ->
       let rec loop seen = function
         | [] -> Ok ()
         | (name, value) :: rest ->
-          if List.mem name seen
+          if List.exists (String.equal name) seen
           then
             protocol_error
               stage
-              (Printf.sprintf "duplicate object key %S at %s" name path)
+              (Printf.sprintf "duplicate object key %S at %s" name (place_to_string place))
           else
-            let* () =
-              validate_unique_object_keys
-                ~stage
-                ~path:(path ^ "." ^ name)
-                value
-            in
+            let* () = validate_unique_keys_at ~stage (Member (place, name)) value in
             loop (name :: seen) rest
       in
       loop [] fields
@@ -63,16 +71,15 @@ module Make (E : Error) = struct
       let rec loop index = function
         | [] -> Ok ()
         | value :: rest ->
-          let* () =
-            validate_unique_object_keys
-              ~stage
-              ~path:(Printf.sprintf "%s[%d]" path index)
-              value
-          in
+          let* () = validate_unique_keys_at ~stage (Item (place, index)) value in
           loop (index + 1) rest
       in
       loop 0 values
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> Ok ()
+  ;;
+
+  let validate_unique_object_keys ~stage ~path json =
+    validate_unique_keys_at ~stage (Root path) json
   ;;
 
   let assoc_at stage = function

@@ -74,12 +74,12 @@ let write_raw path content =
 (* A case that tests who calls names its caller; the rest run as the
    operator. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?keeper_costs ?runtime_probe ?tool_series ?models_metrics
+    ?keeper_costs ?tool_series ?models_metrics
     ?allow_mutations ?reads_keeper ?board_reader ?reads_attachment ?variables_json
     ?operation_name query =
   let response =
     Masc_test_graphql.handle_query ~config ~caller ?keeper_costs
-      ?runtime_probe ?tool_series ?models_metrics ?allow_mutations
+      ?tool_series ?models_metrics ?allow_mutations
       ?reads_keeper ?board_reader ?reads_attachment ?variables_json
       ?operation_name ~query ()
   in

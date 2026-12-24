@@ -768,11 +768,10 @@ let apply_dataset_notice (m : Model.t)
      model_metrics and a telemetry observation from every such notice, and
      [apply_observation_changed] turns the slot stale on either.
      [machine_live] says a machine has a new frame, and the machine view
-     takes its frames from its own stream. The two Play notices,
-     the runtime alerts notice and the runtime probe notice name data
-     this client draws on no screen. *)
+     takes its frames from its own stream. The two Play notices and the
+     runtime alerts notice name data this client draws on no screen. *)
   | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room
-  | `Runtime_alerts | `Runtime_probe ->
+  | `Runtime_alerts ->
       (m, [])
 
 let apply_tui_dataset (m : Model.t) = function
@@ -816,7 +815,7 @@ let apply_observation_changed ~now (m : Model.t)
     (payload : Sse_event.Types.dashboard_observation_changed_payload) =
   let e = m.epoch in
   match payload.topic with
-  | `Logs | `Runtime_probe -> (m, [])
+  | `Logs -> (m, [])
   (* A source the Shell reads changed. *)
   | `Shell -> (m, [ get_cmd e Cmd.Get_dashboard_shell ])
   | `Runtime_resolved -> refresh_scene (reread_runtime_resolved m)

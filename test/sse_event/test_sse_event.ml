@@ -160,7 +160,6 @@ let dataset_names : (Dataset.kind * string) list =
   ; `Provider_standing, "provider_standing"
   ; `Runtime_alerts, "runtime_alerts"
   ; `Keeper_costs, "keeper_costs"
-  ; `Runtime_probe, "runtime_probe"
   ; `Runtime_metrics, "runtime_metrics"
   ; `Machine_live, "machine_live"
   ; `Memory_health, "memory_health"
@@ -194,7 +193,6 @@ let _ : Dataset.kind -> unit = function
   | `Provider_standing
   | `Runtime_alerts
   | `Keeper_costs
-  | `Runtime_probe
   | `Runtime_metrics
   | `Machine_live
   | `Memory_health

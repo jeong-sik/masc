@@ -38,10 +38,6 @@ let producer_vocabulary =
     (* keeper_reaction_ledger: the fleet summary reader turns an
        unrecognized word into unavailable, so this one is decided. *)
   ; "empty", Some Health_status.Ok
-    (* server_dashboard_http_runtime_info, likewise typed now. *)
-  ; "reachable", Some Health_status.Ok
-  ; "no_http_runtimes", Some Health_status.Idle
-  ; "unreachable", Some Health_status.Unavailable
     (* schedule_runner_status *)
   ; "stale", Some Health_status.Stale
   ]

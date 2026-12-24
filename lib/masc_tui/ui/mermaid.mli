@@ -24,15 +24,14 @@
     flow, without their id, as Mermaid draws them. A state id is
     one token of letters, digits, [_] or non-ASCII text. A [note left of] or
     [note right of] a state, on one line or running to [end note], is read
-    but its text is not drawn; callers can show the source alongside the drawing.
+    but its text is not drawn.
     [sequenceDiagram] draws participants, lifelines, messages with their
     text, notes and the framed blocks. A diagram of any other kind, or a
     line this grammar cannot read, comes back as a {!failure} naming the
     kind or the line, and the caller shows the source under that name. Nothing is guessed. [subgraph] blocks are
     drawn as titled bounding boxes around their members;
     [classDef], [class], [style] and [click] statements, and [linkStyle] in
-    a flowchart, are accepted and do not change the text canvas. The rendering
-    status reports those accepted but undrawn statements.
+    a flowchart, are accepted and do not change the text canvas.
 
     Layout is layered: back edges are turned around so the rest is a DAG,
     layers come from the longest path, an edge across several layers gets a
@@ -187,36 +186,6 @@ type failure =
           better, and always [None] for a sequence diagram, which has one
           shape. Nothing is redrawn: which way a graph reads is the author's. *)
 
-type label_source_range = {
-  start_byte : int;
-  end_byte : int;
-}
-
-type mapped_label = {
-  label_text : string;
-  source_ranges : label_source_range array;
-}
-
-type label_identity =
-  | Node_label of node_id
-  | Edge_label of int
-  | Group_label of int
-  | Participant_label of string
-  | Event_label of int
-  | Event_kind of int
-
-type sourced_label = {
-  identity : label_identity;
-  text : string;
-  ranges : label_source_range array;
-}
-
-type missing_label = { identity : label_identity; text : string }
-
-type source_mapping =
-  | Complete of sourced_label list
-  | Incomplete of { mapped : sourced_label list; missing : missing_label list }
-
 val direction_word : direction -> string
 (** The header word for a direction, so a message can name one as the source
     writes it. [TD] for {!Top_down}, which a header may also spell [TB]. *)
@@ -227,43 +196,9 @@ val parse : string -> (diagram, failure) result
 
 val render : cols:int -> string -> (string list, failure) result
 (** {!parse}, then lay out and draw. Each row is at most [cols] cells and
-    carries no trailing spaces; rows are not padded. Use {!render_with_status}
-    when the caller needs to preserve accepted but undrawn content. *)
+    carries no trailing spaces; rows are not padded. *)
 
 val render_adaptive : cols:int -> string -> (string list, failure) result
 (** Like {!render}, but when a horizontal graph ([Left_right] or [Right_left])
     fails with {!Too_wide}, automatically retries vertically in {!Top_down}
     orientation before returning a failure. *)
-
-type source_placement = Before_diagram | After_diagram
-type undrawn_source = { source_start : int; source_end : int; placement : source_placement }
-(** A half-open byte range in the input source, for content not drawn. *)
-
-type rendered_with_status = {
-  rows : string list;
-  undrawn_sources : undrawn_source list;
-}
-
-val render_with_status : cols:int -> string -> (rendered_with_status, failure) result
-(** Like {!render}, also reporting source ranges accepted but not drawn and
-    their safe position beside the drawing. If no position preserves source
-    reading order, the renderer requests the source fallback. It also requests
-    source when a label break would otherwise be normalized to a space. *)
-
-
-type semantic_position = { identity : label_identity; byte : int }
-
-type rendered_with_sources = {
-  rendered_rows : string list;
-  rendered_positions : semantic_position option array array;
-  labels : source_mapping;
-  undrawn_sources : undrawn_source list;
-}
-
-val render_with_source_labels : cols:int -> string -> (rendered_with_sources, failure) result
-(** The same drawing and refusal as {!render}, with a semantic label identity
-    and byte offset for every surviving label byte in each row. Generated
-    borders, padding and arrow heads carry [None]. Overwrites, nested drawing
-    placement and trailing-space removal apply to both glyphs and positions.
-    Compose positions through [labels] to recover original input ranges;
-    [Incomplete] must be handled explicitly, never as generated decoration. *)

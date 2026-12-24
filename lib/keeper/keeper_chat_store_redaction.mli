@@ -8,7 +8,8 @@
     lifecycle of a message. The other [redact_] functions do the same for one
     kind of value: a string, an attachment, a tool call, the JSON of a trace,
     a table cell, a trace step and a block. In the arguments of a tool call and
-    of a trace step the secrets a command is given are masked as well
+    of a trace step, and in the [call_summary] of an approval, the secrets a
+    command is given are masked as well
     ({!Command_secret_mask}). A tool row that is already stored keeps what it
     holds: [redact_message] does not apply that mask to its [content].
     [persisted_attachment] is not a redaction: it measures the dimensions of

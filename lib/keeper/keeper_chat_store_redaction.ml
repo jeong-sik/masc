@@ -351,7 +351,11 @@ let redact_approval_lifecycle redaction lifecycle =
   in
   { lifecycle with
     tool_name = Option.map (redact_string redaction) lifecycle.tool_name
-  ; call_summary = Option.map (redact_string redaction) lifecycle.call_summary
+  ; call_summary =
+      (* For Execute it is the first line of the command. *)
+      Option.map
+        (fun line -> redact_string redaction line |> Command_secret_mask.redact_command)
+        lifecycle.call_summary
   ; artifact_ref
   }
 

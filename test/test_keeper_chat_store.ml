@@ -4695,6 +4695,53 @@ let test_approval_lifecycle_redacts_and_compares_artifact_preview () =
        | Ok _ -> Alcotest.fail "conflicting artifact preview reused the replay slot"))
 ;;
 
+(* The line of an Execute approval is the command. The values are fake: only their
+   place in it says that they are secrets. The known one goes whole, though a [;]
+   ends the word it starts. *)
+let test_the_approval_row_masks_the_secrets_of_its_command () =
+  let base_dir = temp_base_path "keeper-chat-approval-command-secret" in
+  Fun.protect
+    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    (fun () ->
+      let keeper_name = "keeper-chat-approval-command-secret" in
+      let value = "not-a-real-value" in
+      let known = "known;fake.value" in
+      let root = secret_root_default ~base_dir ~keeper_name in
+      write_file (Filename.concat (Filename.concat root "env") "APPROVAL_SECRET") known;
+      let command shown_value shown_known =
+        Printf.sprintf
+          "DB_PASSWORD=%s tool --password %s --token %s -d '{\"password\":\"%s\"}' && echo after"
+          shown_value shown_value shown_known shown_value
+      in
+      let approval_id = "appr_command_secret" in
+      let row phase call_summary : K.approval_lifecycle =
+        { approval_id; tool_name = Some "Execute"; phase; artifact_ref = None; call_summary }
+      in
+      let append lifecycle =
+        match K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle with
+        | Ok (K.Appended _) -> ()
+        | Ok (K.Already_present _) | Error _ -> Alcotest.fail "the row was not appended"
+      in
+      append
+        (row Keeper_approval_lifecycle.Approval_requested (Some (command value known)));
+      let shown = Some (command "[REDACTED]" "[REDACTED]") in
+      let copied = K.approval_request_call_summary ~base_dir ~keeper_name ~approval_id
+      in
+      Alcotest.(check (option string)) "the line a later row copies" shown copied;
+      append (row Keeper_approval_lifecycle.Approval_resolved_approved copied);
+      let raw = read_file (chat_path ~base_dir ~keeper_name) in
+      Alcotest.(check bool) "the value is not in the file" false
+        (String_util.contains_substring raw value);
+      Alcotest.(check bool) "nor is a part of the known one" false
+        (String_util.contains_substring raw "fake.value");
+      Alcotest.(check (list (option string))) "each row shows the rest of the command"
+        [ shown; shown ]
+        (List.filter_map
+           (fun (m : K.chat_message) ->
+              Option.map (fun lifecycle -> lifecycle.K.call_summary) m.approval_lifecycle)
+           (K.load_all ~base_dir ~keeper_name)))
+;;
+
 let test_approval_replay_reconciliation_appends_one_typed_correction () =
   let base_dir = temp_base_path "keeper-chat-approval-replay-correction" in
   Fun.protect
@@ -5251,6 +5298,10 @@ let () =
             "artifact previews are redacted and compared"
             `Quick
             test_approval_lifecycle_redacts_and_compares_artifact_preview
+        ; Alcotest.test_case
+            "an approval row masks the secrets of its command"
+            `Quick
+            test_the_approval_row_masks_the_secrets_of_its_command
         ; Alcotest.test_case
             "stale replay receipt gets one typed correction"
             `Quick

@@ -93,13 +93,11 @@ let write_whole path contents =
       raise exn)
 ;;
 
-(* An object whose keys are all in [allowed]. A key outside it is a refusal:
-   a hand-edited "clientSecret" read past would make a confidential client a
-   public one. Only a path that does not exist is no file. One that cannot be
+(* Only a path that does not exist is no file. One that cannot be
    reached -- a directory on the way that is a file, or that this user may
    not enter -- is an error: reading it as no app would log an account in
    with the default account's app. *)
-let read_json ~allowed path =
+let read_document path =
   match In_channel.with_open_bin path In_channel.input_all with
   | exception Sys_error message ->
     (match Unix.stat path with
@@ -110,11 +108,26 @@ let read_json ~allowed path =
   | contents ->
     (match Yojson.Safe.from_string contents with
      | exception Yojson.Json_error detail -> Error (Printf.sprintf "%s: %s" path detail)
-     | `Assoc fields ->
-       (match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
-        | Some (key, _) -> Error (Printf.sprintf "%s: unknown field %S" path key)
-        | None -> Ok (Some fields))
-     | _ -> Error (Printf.sprintf "%s: not an object" path))
+     | json -> Ok (Some json))
+;;
+
+(* An object whose keys are all in [allowed]. A key outside it is a refusal:
+   a hand-edited "clientSecret" read past would make a confidential client a
+   public one. *)
+let object_fields ~allowed ~path = function
+  | `Assoc fields ->
+    (match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
+     | Some (key, _) -> Error (Printf.sprintf "%s: unknown field %S" path key)
+     | None -> Ok fields)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error (Printf.sprintf "%s: not an object" path)
+;;
+
+let read_json ~allowed path =
+  let* json = read_document path in
+  match json with
+  | None -> Ok None
+  | Some json -> Result.map Option.some (object_fields ~allowed ~path json)
 ;;
 
 (* Strict field readers. An absent optional field is [None]; a present field
@@ -264,58 +277,62 @@ let binding_to_json ?issuer binding =
        @ issuer_member)
 ;;
 
-let load_binding_record ~path =
-  let* fields =
-    read_json
-      ~allowed:[ "kind"; "client_id"; "client_secret"; "secret_expires_at"; "app_account"; "issuer" ]
-      path
-  in
-  match fields with
-  | None -> Ok None
-  | Some fields ->
-    let* client_id = required_string ~path fields "client_id" in
-    let* issuer = optional_string ~path fields "issuer" in
-    (match List.assoc_opt "kind" fields with
-     | Some (`String kind) when String.equal kind kind_app ->
-       let* app_account =
-         match List.assoc_opt "app_account" fields with
-         | None -> Ok Keeper_oauth_account.default
-         | Some (`String name) ->
-           (match Keeper_oauth_account.of_string name with
-            | Error problem -> Error (Printf.sprintf "%s: app_account: %s" path problem)
-            | Ok account when Keeper_oauth_account.is_default account ->
-              Error
-                (Printf.sprintf "%s: app_account is written only for an account other than default"
-                   path)
-            | Ok account -> Ok account)
-         | Some _ -> Error (Printf.sprintf "%s: app_account must be a string" path)
-       in
-       Ok (Some { binding = Bound_to_app { client_id; app_account }; issuer })
-     | Some (`String kind) when String.equal kind kind_metadata_document ->
-       let only_metadata_fields =
-         List.for_all
-           (fun (key, _) ->
-             String.equal key "kind" || String.equal key "client_id" || String.equal key "issuer")
-           fields
-       in
-       if not only_metadata_fields
-       then
-         Error
-           (Printf.sprintf "%s: a public metadata client only stores its kind, id and optional issuer"
-              path)
-       else Ok (Some { binding = Bound_to_metadata_document { client_id }; issuer })
-     | Some (`String kind) when String.equal kind kind_registered ->
-       let* client_secret = optional_string ~path fields "client_secret" in
-       let* secret_expires_at = optional_float ~path fields "secret_expires_at" in
-       Ok
-         (Some
-            { binding =
-                Bound_to_registered { Registered.client_id; client_secret; secret_expires_at }
-            ; issuer
-            })
-     | Some _ | None ->
+let stored_binding_to_json stored = binding_to_json ?issuer:stored.issuer stored.binding
+
+let binding_fields =
+  [ "kind"; "client_id"; "client_secret"; "secret_expires_at"; "app_account"; "issuer" ]
+;;
+
+let stored_binding_of_json ~path json =
+  let* fields = object_fields ~allowed:binding_fields ~path json in
+  let* client_id = required_string ~path fields "client_id" in
+  let* issuer = optional_string ~path fields "issuer" in
+  (match List.assoc_opt "kind" fields with
+   | Some (`String kind) when String.equal kind kind_app ->
+     let* app_account =
+       match List.assoc_opt "app_account" fields with
+       | None -> Ok Keeper_oauth_account.default
+       | Some (`String name) ->
+         (match Keeper_oauth_account.of_string name with
+          | Error problem -> Error (Printf.sprintf "%s: app_account: %s" path problem)
+          | Ok account when Keeper_oauth_account.is_default account ->
+            Error
+              (Printf.sprintf "%s: app_account is written only for an account other than default"
+                 path)
+          | Ok account -> Ok account)
+       | Some _ -> Error (Printf.sprintf "%s: app_account must be a string" path)
+     in
+     Ok { binding = Bound_to_app { client_id; app_account }; issuer }
+   | Some (`String kind) when String.equal kind kind_metadata_document ->
+     let only_metadata_fields =
+       List.for_all
+         (fun (key, _) ->
+           String.equal key "kind" || String.equal key "client_id" || String.equal key "issuer")
+         fields
+     in
+     if not only_metadata_fields
+     then
        Error
-         (Printf.sprintf "%s: kind must be %S, %S or %S" path kind_app kind_metadata_document kind_registered))
+         (Printf.sprintf "%s: a public metadata client only stores its kind, id and optional issuer"
+            path)
+     else Ok { binding = Bound_to_metadata_document { client_id }; issuer }
+   | Some (`String kind) when String.equal kind kind_registered ->
+     let* client_secret = optional_string ~path fields "client_secret" in
+     let* secret_expires_at = optional_float ~path fields "secret_expires_at" in
+     Ok
+       { binding = Bound_to_registered { Registered.client_id; client_secret; secret_expires_at }
+       ; issuer
+       }
+   | Some _ | None ->
+     Error
+       (Printf.sprintf "%s: kind must be %S, %S or %S" path kind_app kind_metadata_document kind_registered))
+;;
+
+let load_binding_record ~path =
+  let* json = read_document path in
+  match json with
+  | None -> Ok None
+  | Some json -> Result.map Option.some (stored_binding_of_json ~path json)
 ;;
 
 let load_binding ~path =
@@ -326,12 +343,14 @@ let save_binding ?issuer ~path binding =
   write_whole path (Yojson.Safe.to_string (binding_to_json ?issuer binding))
 ;;
 
-let delete_binding ~path =
+let remove_file path =
   guard_io (fun () ->
     (try Sys.remove path with
      | Sys_error _ when not (Sys.file_exists path) -> ());
     Ok ())
 ;;
+
+let delete_binding ~path = remove_file path
 
 (* ── per-provider CIMD rejection tracking ────────────────────────────── *)
 

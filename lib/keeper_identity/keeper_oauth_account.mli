@@ -50,6 +50,11 @@ val entries : string -> (string list, string) result
     directory, or cannot be reached (a parent that denies the search). The
     reason names no path, because it reaches a dashboard. *)
 
+val presence : string -> (bool, string) result
+(** Whether anything is at a path. [Ok false] is only a missing entry: a file
+    behind a directory that denies the search is an [Error], not "nothing
+    filed". *)
+
 val filed : dir:string -> file:string -> (t list, string) result
 (** The accounts with [file] in their {!within} directory of [dir]: {!default}
     first when [dir/file] is there, then the others by name. An entry of [dir]

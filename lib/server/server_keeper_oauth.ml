@@ -925,9 +925,9 @@ let read_google_drive_quota_cache ~base_path ~keeper ~account ~now =
   match cached with
   | None -> None
   | Some entry ->
-    (* Check [attachment_current] outside [google_drive_quota_cache_mu]: it
+    (* Check [login_goes_on] outside [google_drive_quota_cache_mu]: it
        acquires a [Cross_context_mutex] that may suspend the Eio fiber. *)
-    if Keeper_oauth_pending.attachment_current entry.attachment
+    if Keeper_oauth_pending.login_goes_on entry.attachment
        && Float.is_finite entry.quota.observed_at
        && now >= entry.quota.observed_at
        && now -. entry.quota.observed_at < google_drive_quota_cache_ttl_sec
@@ -942,7 +942,7 @@ let read_google_drive_quota_cache ~base_path ~keeper ~account ~now =
 ;;
 
 let write_google_drive_quota_cache ~base_path ~keeper ~account ~now ~attachment quota =
-  if Keeper_oauth_pending.attachment_current attachment
+  if Keeper_oauth_pending.login_goes_on attachment
   then (
     let key = google_drive_quota_cache_key ~base_path ~keeper ~account in
     let entry = { quota; attachment } in
@@ -964,7 +964,7 @@ let write_google_drive_quota_cache ~base_path ~keeper ~account ~now ~attachment 
       Hashtbl.replace google_drive_quota_cache key entry);
     (* Re-check outside the lock so an entry superseded during insertion does
        not linger; physical equality preserves any newer write. *)
-    if not (Keeper_oauth_pending.attachment_current attachment)
+    if not (Keeper_oauth_pending.login_goes_on attachment)
     then
       Stdlib.Mutex.protect google_drive_quota_cache_mu (fun () ->
         match Hashtbl.find_opt google_drive_quota_cache key with
@@ -1530,7 +1530,7 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
   let* () = Provider.accepts_account provider account in
   let keeper_name = keeper in
   let* detached =
-    Keeper_identity_tools.detach_local ~base_path ~keeper_name ~provider ~account
+    Keeper_identity_tools.detach_local ~base_path ~keeper_name ~provider ~account ~revoke
   in
   if String.equal provider.Provider.id google_drive_provider_id
   then invalidate_google_drive_quota_cache ~base_path ~keeper:keeper_name ~account;
@@ -1561,6 +1561,7 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
         , `Assoc
             [ "refresh_token", `Bool had_refresh_token
             ; "tool_catalog", `Bool tools_removed
+            ; "use_of_shared_login", `Bool detached.Keeper_identity_tools.left_a_shared_login
             ] )
       ; ( "cleared_env"
         , let places = Provider.places provider ~account in

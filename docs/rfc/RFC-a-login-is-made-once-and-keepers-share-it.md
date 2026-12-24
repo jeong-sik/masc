@@ -133,18 +133,16 @@ type shared_login =
 Keeper 가 그 로그인을 쓴다는 기록은 `identity/uses/<keeper>/[<name>/]<provider_id>.json` 이다. 두 자리 모두 지금 앱과 도구 목록을 두는 모양과 같다. 이름이 `default` 면 `<name>/` 이 없다. 토큰은 들어 있지 않다.
 로그인 파일에 Keeper 목록을 적지 않는다. 토큰을 갱신할 때마다 그 파일이 다시 쓰여서, 상관없는 두 변경이 한 파일에서 만나기 때문이다.
 
-Keeper 의 한 계정이 어디서 토큰을 얻는지는 타입 하나로 답한다.
+Keeper 의 한 계정이 어디서 토큰을 얻는지는 타입 하나로 답한다. 호출을 시작할 때 붙드는 연결(`attachment`)이 이 값을 들고 있어서, 한 자리에서 읽은 토큰을 갱신해 다른 자리에 쓰는 일이 없다.
 
 ```ocaml
-type credential_source_of_account =
-  | Not_attached
-  | Own                                  (* 지금처럼 Keeper 비밀값에 있다 *)
-  | Shared of (shared_login, shared_problem) result
-
-and shared_problem =
-  | Login_missing                        (* 쓴다는 기록만 있다 *)
-  | Login_unreadable of string
+type place =
+  | Its_own                              (* 지금처럼 Keeper 비밀값에 있다 *)
+  | Shared_login                         (* 쓴다는 기록이 있다 *)
+  | Unreadable_place of string           (* 기록이 있는지 볼 수 없다 *)
 ```
+
+이 문서에서는 앞의 둘을 `Own` 과 `Shared` 로 줄여 쓴다. 기록이 있는지 볼 수 없으면 부르지 않는다. `Own` 으로 보면 옛 계정이 되살아난다.
 
 한 Keeper 의 같은 서비스, 같은 이름은 `Own` 과 `Shared` 중 하나다. 쓴다는 기록이 있으면 `Shared` 다. 바꾸다 멈춰서 옛 토큰이 남아 있어도 읽지 않는다. 뺄 때는 기록과 남은 옛 토큰을 함께 지운다. 그래야 옛 계정이 되살아나지 않는다.
 
@@ -167,7 +165,7 @@ Keeper 가 부르는 계정 이름은 로그인 이름과 같다. 이름을 잇�
 - 기다린 Keeper 는 새 토큰을 받아 자기 연결에 다시 묶는다. 그사이 빠진 Keeper 의 호출은 여기서 끊긴다.
 - **다른 Keeper 의 갱신은 실패가 아니다.** 지금은 호출을 준비하는 사이에 다른 호출이 갱신하면 「밀려났다」며 실패할 수 있다(`renew_if_needed`, `force_refresh_once`). 같이 쓰면 이런 일이 Keeper 여섯 사이로 넓어진다. 두 곳은 `renewed_since` 로 새 토큰을 다시 잡는다. 새로 로그인한 경우는 다시 잡지 않는다. 다른 실제 계정일 수 있다.
 - 이미 열린 MCP 세션은 옛 토큰을 들고 있다. 운영자 입력을 기다리는 호출(`current_host_bearer`)은 같은 로그인의 갱신이면 그 세션으로 계속한다. 갱신하자마자 옛 access token 을 끊는 서비스에서는 이 호출이 지금처럼 「결과 모름」으로 끝난다. 같은 함수를 쓰는 도구 목록 확인과 감시는 지금처럼 끊는다.
-- 상태가 바뀌면 쓰는 Keeper 마다 알린다. 알림은 잠금 안에서 돌아서 디스크를 읽으면 안 된다. 쓰는 Keeper 목록은 잠금을 잡기 전에 읽어 넘긴다.
+- 상태가 바뀌면 쓰는 Keeper 마다 알린다. 알림은 잠금 안에서 돌아서 디스크를 읽으면 안 된다. 그래서 이 표가 한 번이라도 본 Keeper 에게 보낸다. 화면이 계정을 읽을 때 표에 들어오므로, 표에 없는 Keeper 를 보고 있는 화면은 없다.
 
 ### 3.5 요청
 

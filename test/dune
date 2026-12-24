@@ -4087,6 +4087,9 @@
 ; One Keeper holding several accounts of one service.
 (include stanzas/test_keeper_oauth_accounts.inc)
 
+; One login of a service that several Keepers use.
+(include stanzas/test_keeper_shared_login.inc)
+
 ; A Keeper's offering and calls when it holds several accounts of one service.
 (include stanzas/test_keeper_identity_account_calls.inc)
 

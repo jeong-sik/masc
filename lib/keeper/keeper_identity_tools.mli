@@ -117,16 +117,22 @@ type local_detachment = private {
       (** Authorization server issuer recorded beside [client] when present
           (SEP-2352), so revocation refuses a mismatched issuer. *)
   tools_removed : bool;
+  left_a_shared_login : bool;
+      (** The Keeper used a login that others may still use. That login is where
+          it was; only this Keeper's use of it is gone. *)
 }
 val detach_local :
   base_path:string ->
   keeper_name:string ->
   provider:Keeper_oauth_provider.t ->
   account:Keeper_oauth_account.t ->
+  revoke:bool ->
   (local_detachment, string) result
 (** Retire the scope before reading the refresh token and removing local
     credential entries, the client record and the catalog, under the existing
-    publication owner. An error
+    publication owner. [revoke] says that the caller will ask the service to
+    revoke the login; for a login that other Keepers use too that is an [Error],
+    before anything is deleted. Any other error
     can follow earlier deletions. The returned token is solely for the server's
     best-effort revocation outside the lock; it must never be serialized. *)
 
@@ -705,7 +711,12 @@ val renew_if_needed :
     A stored expiry that is missing or unreadable renews nothing: replacing
     a working credential on a guess costs the refresh token and gains
     nothing. A provider that rotates its refresh token has the new one
-    written down; one that does not keeps what is on disk. *)
+    written down; one that does not keeps what is on disk.
+
+    A login that was renewed after [attachment] was captured, by this Keeper or
+    by one that shares it, is not a failure: the answer holds the new token and
+    the attachment it belongs to. One renewal of a login is asked for at a
+    time, and once it is sent, cancelling the caller does not lose the answer. *)
 
 val with_fresh_bearer_token :
   transports:transports ->
@@ -721,9 +732,10 @@ val with_fresh_bearer_token :
     after a forced refresh if [f] reports [`Unauthorized].
 
     Returns the result alongside the {!Keeper_oauth_pending.attachment} token
-    that remained current when [f] completed; if a concurrent disconnect,
+    whose login still went on when [f] completed; if a concurrent disconnect,
     re-login, or keeper purge superseded that attachment while [f] ran, returns
-    [Error] so callers never cache or return stale cross-account data.
+    [Error] so callers never cache or return stale cross-account data. A renewal
+    alone does not: it is the same account.
 
     The bearer token is passed only to [f] and never returned to the caller.
     Providers whose credential lives on a remote Keeper endpoint are refused. *)

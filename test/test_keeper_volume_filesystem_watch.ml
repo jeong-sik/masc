@@ -29,7 +29,7 @@ let fakes reads =
   let queue = ref reads in
   let inspect ~volume =
     incr inspected;
-    Ok (inspect_json ~volume)
+    Ok (Some (inspect_json ~volume))
   in
   let read_image ~path:_ =
     match !queue with
@@ -80,7 +80,7 @@ let test_an_inspect_failure_is_kept_as_such () =
 
 let test_an_unparsed_inspect_is_typed () =
   let volume = "watch-inspect-unparsed" in
-  let inspect ~volume:_ = Ok (`List []) in
+  let inspect ~volume:_ = Ok (Some (`List [])) in
   let read_image ~path:_ = fail "no image to read" in
   let _, observation = observe ~inspect ~read_image ~volume in
   check

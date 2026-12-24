@@ -16,6 +16,9 @@ type volume =
   }
 
 type failure =
+  | Volume_absent
+      (** The host has no volume of this name, as before the Keeper's first
+          guest boot. *)
   | Inspect_refused of string
       (** [container volume inspect] failed or printed no JSON. *)
   | Inspect_unparsed of Keeper_volume_filesystem.inspect_failure
@@ -78,7 +81,7 @@ val selected_work_volume :
 
 val observe :
   now:float ->
-  inspect:(volume:string -> (Yojson.Safe.t, string) result) ->
+  inspect:(volume:string -> (Yojson.Safe.t option, string) result) ->
   read_image:
     (path:string ->
      (Keeper_volume_filesystem.state, Keeper_volume_filesystem.read_failure) result) ->
@@ -86,13 +89,18 @@ val observe :
   observation option * observation
 (** Read the volume's image, record the read as the latest, and return the
     previous latest beside it. The image path from the last good read is
-    reused; [inspect] runs for the first read and after a failed one. *)
+    reused; [inspect] runs for the first read and after a failed one, and
+    answers [None] when the host has no such volume. *)
 
 val latest : volume:string -> observation option
 
 val source : observation -> string option
 (** The image path the observation read or failed to read; [None] when the
-    volume inspect itself failed. *)
+    volume is absent or its inspect failed. *)
 
 val observation_fields : observation -> (string * Yojson.Safe.t) list
+(** [filesystem] holds the state read, with the state [absent] for a volume
+    the host does not have. [observation_failed] holds the reason when the
+    state is unknown. *)
+
 val failure_to_string : failure -> string

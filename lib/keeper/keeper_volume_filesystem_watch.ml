@@ -11,6 +11,7 @@ type volume =
   }
 
 type failure =
+  | Volume_absent
   | Inspect_refused of string
   | Inspect_unparsed of Fs.inspect_failure
   | Image_unreadable of
@@ -142,11 +143,15 @@ let latest ~volume = Volume_map.find_opt volume (Atomic.get latest_by_volume)
 let image_source ~inspect ~volume =
   match latest ~volume with
   | Some { result = Ok { source; _ }; _ } -> Ok source
-  | Some { result = Error (Inspect_refused _ | Inspect_unparsed _ | Image_unreadable _); _ }
+  | Some
+      { result = Error (Volume_absent | Inspect_refused _ | Inspect_unparsed _ | Image_unreadable _)
+      ; _
+      }
   | None ->
     (match inspect ~volume with
      | Error detail -> Error (Inspect_refused detail)
-     | Ok json ->
+     | Ok None -> Error Volume_absent
+     | Ok (Some json) ->
        (match Fs.image_of_inspect json with
         | Ok image -> Ok image.source
         | Error failure -> Error (Inspect_unparsed failure)))
@@ -168,27 +173,29 @@ let observe ~now ~inspect ~read_image ~volume =
 let source (observation : observation) =
   match observation.result with
   | Ok { source; _ } | Error (Image_unreadable { source; _ }) -> Some source
-  | Error (Inspect_refused _ | Inspect_unparsed _) -> None
+  | Error (Volume_absent | Inspect_refused _ | Inspect_unparsed _) -> None
 ;;
 
 let failure_to_string = function
+  | Volume_absent -> "the host has no volume of this name"
   | Inspect_refused detail -> "volume inspect refused: " ^ detail
   | Inspect_unparsed failure -> Fs.inspect_failure_to_string failure
   | Image_unreadable { failure; _ } -> Fs.read_failure_to_string failure
 ;;
 
 let observation_fields observation =
+  let filesystem, observation_failed =
+    match observation.result with
+    | Ok { state; _ } -> Fs.state_to_yojson state, `Null
+    | Error Volume_absent -> `Assoc [ "state", `String "absent" ], `Null
+    | Error ((Inspect_refused _ | Inspect_unparsed _ | Image_unreadable _) as failure) ->
+      `Null, `String (failure_to_string failure)
+  in
   [ "volume", `String observation.volume
   ; "observed_at", `Float observation.observed_at
   ; "image", Json_encode.string_opt (source observation)
-  ; ( "filesystem"
-    , match observation.result with
-      | Ok { state; _ } -> Fs.state_to_yojson state
-      | Error (Inspect_refused _ | Inspect_unparsed _ | Image_unreadable _) -> `Null )
-  ; ( "observation_failed"
-    , match observation.result with
-      | Ok _ -> `Null
-      | Error failure -> `String (failure_to_string failure) )
+  ; "filesystem", filesystem
+  ; "observation_failed", observation_failed
   ]
 ;;
 

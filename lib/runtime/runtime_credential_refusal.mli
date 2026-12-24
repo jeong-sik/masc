@@ -77,8 +77,7 @@ val probe_refused : scope:Runtime_quota_window.scope -> at:float -> refusal * fl
 (** Promote that same observation to [Every_request_refused] only if it
     still holds when the probe finishes. *)
 
-(** A refusal only a person can clear (RFC
-    a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told, 제안 2 가). *)
+(** A refusal only a person can clear. *)
 type for_person =
   | Rejected_credential  (** a [Credential_rejected] was kept *)
   | Refused_smallest_request

@@ -142,8 +142,7 @@ let with_walk_seat walk_owner ~runtime ~has_remaining_candidates ~on_busy f =
 (* Only an operator Keeper's own turn goes on into the spare lane. A person's
    Keeper runs only on its owner's runtimes, a fork walk and a patch walk are
    walks of their own that record no failed attempt, and a one-shot walk
-   belongs to no Keeper
-   (RFC a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told). *)
+   belongs to no Keeper. *)
 let spill_of_walk_owner = function
   | Fleet_keeper_turn _ -> Runtime.Operator_keeper_spill
   | Person_keeper_turn _ | Person_keeper_guest_turn _ | Fork_walk _ | Patch_walk _

@@ -850,7 +850,7 @@ nothing at a service that does not read them.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `default` | order name | **required**: the order of a Keeper without an assignment, and of an internal job without steps (§6) |
-| `spare` | order name | the order a Keeper of the operator goes on to after every step of its own. Calls its own order has made, and steps with a smaller window than the narrowest of its own order, are left out. A person's Keeper, a fork or patch walk and a one-shot walk do not go on to it. Without it no turn goes past its own order |
+| `spare` | order name | the order a Keeper of the operator goes on to after every step of its own. Calls its own order has made, and steps with a smaller window than the narrowest of its own order, are left out. A person's Keeper, a fork or patch walk and a one-shot walk do not go on to it. Without it no turn goes past its own order: MASC never adds other models by itself, which could bring back a paid or a removed one |
 | `max-context` | positive int | the widest window a step uses, in an order, in an internal job (§6) or in a media seat, and a model on a person's own account. The `max-context` of an order takes its place for the steps of that order, and nothing does for a person's account |
 
 ```toml

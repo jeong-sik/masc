@@ -1,6 +1,4 @@
-(* The operator alerts (RFC
-   a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told, 제안 2,
-   단계 2): an account only a person can clear, an assignment whose walk has
+(* The operator alerts: an account only a person can clear, an assignment whose walk has
    no candidate it may call, and the notice the server sends when that list
    changes. *)
 

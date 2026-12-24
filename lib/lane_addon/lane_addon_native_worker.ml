@@ -198,6 +198,7 @@ let start ~sw ~clock ~grace_seconds ~installation_id ~admission ~launcher ~contr
             match Fun.protect ~finally:(fun () -> close_quietly stderr_w) (fun () ->
               Agent_core.Mcp.connect ~sw:process_sw ~mgr ~command:launcher
                 ~args:arguments ?cwd ?env ~max_response_bytes:contract.max_reply_bytes
+                ~offload:Protocol.message_offload
                 ~stderr:(stderr_w :> Eio.Flow.sink_ty Eio.Resource.t) ()) with
             | Error error -> failure := Some (Start_failed (Agent_core.Error.to_string error))
             | Ok connected ->

@@ -34,6 +34,9 @@ type t = {
 }
 open Result.Syntax
 
+let message_offload = { Agent_core.Mcp.offload = (fun work ->
+  Systhread_host.run ~label:"addon-worker-message" work) }
+
 let compare_tool_hook a b =
   match a, b with
   | Validate_input, Validate_input | Validate_output, Validate_output -> 0

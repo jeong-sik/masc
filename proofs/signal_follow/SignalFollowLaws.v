@@ -219,7 +219,7 @@ Proof.
     destruct (forallb (same_text token) (first :: rest)) eqn:F.
     + split; [intros _|intros _; reflexivity].
       split; [reflexivity|]. split; [reflexivity|]. split; [discriminate|].
-      exact (proj1 E F).
+      apply (proj1 E). congruence.
     + split; [discriminate|]. intros [_ [_ [_ H]]]. pose proof (proj2 E H) as G. congruence.
 Qed.
 

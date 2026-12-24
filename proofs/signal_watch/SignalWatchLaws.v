@@ -247,7 +247,7 @@ Proof.
     destruct (same_key wanted k') eqn:E.
     + apply same_key_iff in E. subst k'. destruct (takes wanted) eqn:W.
       * cbn beta iota. rewrite (find_head wanted wanted v'), same_key_refl. reflexivity.
-      * rewrite W in I. exact I.
+      * exact I.
     + destruct (takes k'); cbn beta iota; [rewrite (find_head wanted k' v'), E|]; exact I.
   - induction now as [|[k' v'] now IHn]; intros T A;
       pose proof (proj1 (StronglySorted_inv T)) as T'.
@@ -255,7 +255,7 @@ Proof.
       rewrite settled_gone, (find_head wanted k v told).
       destruct (same_key wanted k) eqn:E.
       * apply same_key_iff in E. subst k. destruct (takes wanted) eqn:W.
-        -- rewrite W in I. exact I.
+        -- exact I.
         -- cbn beta iota. rewrite (find_head wanted wanted v), same_key_refl. reflexivity.
       * destruct (takes k); cbn beta iota; [|rewrite (find_head wanted k v), E]; exact I.
     + pose proof (proj1 (StronglySorted_inv A)) as A'.
@@ -266,14 +266,14 @@ Proof.
       * pose proof (IHt ((k', v') :: now) T' A) as I.
         rewrite (find_head wanted k v told). destruct (same_key wanted k) eqn:E.
         -- apply same_key_iff in E. subst k. destruct (takes wanted) eqn:W.
-           ++ rewrite W in I. exact I.
+           ++ exact I.
            ++ cbn beta iota. rewrite (find_head wanted wanted v), same_key_refl. reflexivity.
         -- destruct (takes k); cbn beta iota; [|rewrite (find_head wanted k v), E]; exact I.
       * pose proof (IHn T A') as I.
         rewrite (find_head wanted k' v' now). destruct (same_key wanted k') eqn:E.
         -- apply same_key_iff in E. subst k'. destruct (takes wanted) eqn:W.
            ++ cbn beta iota. rewrite (find_head wanted wanted v'), same_key_refl. reflexivity.
-           ++ rewrite W in I. exact I.
+           ++ exact I.
         -- destruct (takes k'); cbn beta iota; [rewrite (find_head wanted k' v'), E|]; exact I.
 Qed.
 
@@ -394,8 +394,8 @@ Proof.
   destruct (about wanted one) eqn:E.
   - pose proof E as N. unfold about in N. apply same_key_iff in N. rewrite <- N.
     destruct (takes wanted) eqn:W; cbn beta iota.
-    + rewrite told_head, E, IH, W. reflexivity.
-    + rewrite IH, W. reflexivity.
+    + rewrite told_head, E, IH, ?W. reflexivity.
+    + rewrite IH, ?W. reflexivity.
   - destruct (takes (named one)); cbn beta iota; [rewrite told_head, E|]; exact IH.
 Qed.
 

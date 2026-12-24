@@ -234,6 +234,9 @@ type configuration_reading = {
   superseded : Lane_addon_superseded.count option;
       (** RFC-0497 section 4.1 over the bindings this reconciliation read;
           [None] when it could not read them. *)
+  cleanup_failed : string list;
+      (** The enabled declarations that have no worker because this process
+          could not clean up an earlier one. *)
 }
 
 type cleanup_publication = {
@@ -270,6 +273,7 @@ type manager = { store : Lane_addon_store.t; base_path : string; artifact_store 
   fleet_operations : ((string * string), unit) Hashtbl.t;
   fleet_recipients : (((string * string) * string), unit) Hashtbl.t; mutable fleet_nudge : unit -> unit; mutable configuration_status : configuration_reading option;
   mutable configuration_nudge : unit -> unit;
+  installations_changed : Eio.Condition.t;
   mutable configuration_visibility : (string * Lane_addon_visibility.visibility) list;
   mutable swept : runtime list;
   sweep_retries : (runtime, sweep_retry list) Hashtbl.t;

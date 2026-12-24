@@ -49,6 +49,13 @@ val nudge_configuration : config:Workspace.config -> unit
 (** Request an immediate configuration reconciliation pass on the workspace's
     existing maintenance owner, e.g. after a Keeper owner provisions a webhook
     credential. Safe no-op if configuration maintenance is not running. *)
+val await_declared_tool : config:Workspace.config -> name:string -> unit
+(** Returns once {!Lane_addon_exports.tool_export_snapshot} can answer for the exported tool
+    [name]: this process has read the declarations, and no enabled installation
+    whose package exports the tool is starting, being replaced, or waiting for
+    the cleanup of an earlier worker. An installation that failed is not waited
+    for, nor is one whose earlier worker could not be cleaned up. The caller's
+    cancellation reaches the wait. *)
 
 (** One native instance this server detached while stopping. [settlement] is
     [Ok ()] once its cleanup settled Detached, or the reason it did not. *)

@@ -22,6 +22,7 @@ let resolve ~config ~reserved =
 let available ~config () =
   Result.map (fun _ -> ())
     (resolve ~config ~reserved:(Unified_tool_registry.reserved_tool_names ()))
+let await_decided ~config = Lane_addon_configuration_pass.await_declared_tool ~config ~name:tool_name
 let declaration_change_probe ~config () =
   let current () =
     resolve ~config ~reserved:(Unified_tool_registry.reserved_tool_names ())

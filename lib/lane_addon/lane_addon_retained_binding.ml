@@ -66,6 +66,9 @@ let lifecycle_of_fields fields = match List.assoc_opt "lifecycle" fields with
 let record_is_detached fields = match lifecycle_of_fields fields with
   | Ok (Lifecycle.Detached _) -> true
   | Ok (Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Failed _ | Lifecycle.Detaching _) | Error _ -> false
+let record_is_failed fields = match lifecycle_of_fields fields with
+  | Ok (Lifecycle.Failed _) -> true
+  | Ok (Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _ | Lifecycle.Detached _) | Error _ -> false
 (* Cleanup authority is persisted before creating a container or starting a
    native payload. An observation of a resource does not grant authority. *)
 let authority_of_fields fields = match List.assoc_opt "execution_authority" fields with

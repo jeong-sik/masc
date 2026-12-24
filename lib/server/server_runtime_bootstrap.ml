@@ -1810,7 +1810,12 @@ let start_post_ready_owner_lanes
      and stdio must install the system-LLM authority before maintenance can
      observe or resume AwaitingVerification work. *)
   Candle_status.install_appraiser_check (Server_candle_appraiser.available ~config:(Mcp_server.workspace_config state));
-  Candle_status.report_at_start ~base_path:(Mcp_server.workspace_config state).base_path;
+  (* The appraiser is an Add-on, and the Add-ons attach after this point. *)
+  Server_bootstrap_loops_fiber.fork_logged_fiber ~sw
+    ~on_error:(Server_bootstrap_loops_fiber.log_server_fiber_crash "candle start report")
+    (fun () ->
+       Server_candle_appraiser.await_decided ~config:(Mcp_server.workspace_config state);
+       Candle_status.report_at_start ~base_path:(Mcp_server.workspace_config state).base_path);
   Server_candle_broadcast.start_shop_receipts ~sw
     ~base_path:(Mcp_server.workspace_config state).base_path;
   let start_authority () =

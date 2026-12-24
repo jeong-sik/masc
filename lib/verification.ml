@@ -259,7 +259,7 @@ let save_request base_path req =
     let path = request_path base_path req.id in
     let* () =
       forgetting_after ~base_path path (fun () ->
-        (Fs_compat.save_file_atomic path (Yojson.Safe.pretty_to_string json), Touched))
+        (Fs_compat.save_file_atomic path (Yojson.Safe.to_string json), Touched))
     in
     Workspace_dataset_event.announce Workspace_dataset_event.Verification_requests;
     Ok req.id

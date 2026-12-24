@@ -441,6 +441,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
             blocked=${blocked}
             connectingId=${connectingId}
             onConnect=${connectPreset}
+            onOpen=${() => setReceipt(null)}
             resultOf=${receiptAt}
           />
           <${S3BucketPlace}

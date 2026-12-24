@@ -10,8 +10,7 @@
  * - The Keeper's active schedules (`KeeperSchedulesCard`), which live in the schedule ledger, not the TOML
  * - The Keeper's Slack guests (`SlackGuestsCard`), for the person who may change the Keeper: the owner of a
  *   Person Keeper, an Admin for an Operator Keeper
- * - The Keeper's own Slack bot (`KeeperSlackBotSection`), for an Admin: inside the messenger card of an
- *   Operator Keeper, on its own card for a Person Keeper
+ * - The Keeper's own Slack bot, for an Admin (`KeeperSlackCards`)
  */
 
 import { KEEPER_GROUP_COPY, KEEPER_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
@@ -23,7 +22,7 @@ import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFo
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { authSession, canAccessAdmin, canAccessMemberWorkspace, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   disconnectKeeperOAuth,
   refreshKeeperIdentityTools,
@@ -57,8 +56,7 @@ import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
 import { KeeperOrderCard } from './keeper-order-card'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
-import { KeeperSlackBotSection } from './keeper-slack-bot-section'
-import { SlackGuestsCard } from './slack-guests-card'
+import { KeeperSlackCards } from './keeper-slack-cards'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import { GoogleDriveQuotaLines } from './google-drive-quota'
 import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf, readiedAccountsOf } from './keeper-identity-accounts'
@@ -125,7 +123,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
 function PersonKeeperConfigTab(props: KeeperConfigTabProps) {
   const routeSection = props.route.query.section
   const connections = isConnectionsSection(routeSection)
-  const canManagePersonWebhooks = canAccessKeeperPrivateContent(props.ownership, authSession.value)
+  const canManage = canAccessKeeperPrivateContent(props.ownership, authSession.value)
   return html`
     <div className="kp-scroll-pane" data-keeper-tab="config">
       ${!connections ? html`
@@ -138,19 +136,12 @@ function PersonKeeperConfigTab(props: KeeperConfigTabProps) {
           </p>
         </section>
       ` : html`
-        ${canManagePersonWebhooks && html`
-          <${KeeperWebhooksCard} key=${props.keeperName} keeperName=${props.keeperName} canManage=${true} />
-          <${SlackGuestsCard} key=${`slack-guests-${props.keeperName}`} keeperName=${props.keeperName} />
-        `}
-        ${canAccessAdmin(authSession.value) && html`
-          <section className="kp-card" aria-label="Slack 전용 봇" data-testid="keeper-config-person-slack-bot">
-            <${KeeperSlackBotSection}
-              key=${`slack-bot-${props.keeperName}`}
-              keeperName=${props.keeperName}
-              routeSection=${routeSection}
-            />
-          </section>
-        `}
+        <div className="kp-config-connections">
+          <${KeeperSlackCards} keeperName=${props.keeperName} canManagePeople=${canManage} routeSection=${routeSection} />
+          ${canManage && html`
+            <${KeeperWebhooksCard} key=${props.keeperName} keeperName=${props.keeperName} canManage=${true} />
+          `}
+        </div>
       `}
     </div>
   `
@@ -202,6 +193,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const [addingAccountFor, setAddingAccountFor] = useState<string | null>(null)
   const addAccountOpener = useRef<HTMLButtonElement | null>(null)
   const addAccountFormId = useId()
+  const connectId = useId()
   /** The account chip whose refresh or detach is under way. */
   const [accountBusy, setAccountBusy] = useState<string | null>(null)
   /** The own login that is being offered to other Keepers. */
@@ -704,402 +696,400 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       `}
 
       ${connections && html`
-      <!-- Messenger, OAuth Identity, Secrets & Webhooks Section -->
       <div className="kp-grid-2 kp-config-connections">
-        ${canReadOAuth && html`
-          <${KeeperMessengerCard} keeperName=${keeperName} routeSection=${routeSection} />
-        `}
-        ${canAccessKeeperPrivateContent(ownership, session) && html`
-          <${SlackGuestsCard} key=${`slack-guests-${keeperName}`} keeperName=${keeperName} />
-        `}
+        <section className="kp-connect-side" aria-labelledby=${`${connectId}-in`}>
+          <h3 id=${`${connectId}-in`}>이 Keeper를 부르는 곳</h3>
+          ${canReadOAuth && html`<${KeeperMessengerCard} keeperName=${keeperName} />`}
+          <${KeeperSlackCards} keeperName=${keeperName} canManagePeople=${canAccessKeeperPrivateContent(ownership, session)} routeSection=${routeSection} />
+          <${KeeperWebhooksCard}
+            key=${keeperName}
+            keeperName=${keeperName}
+            canManage=${canAccessKeeperPrivateContent(ownership, session)}
+          />
+        </section>
 
-        <section className="kp-card" aria-label="OAuth 연결 계정 및 도구">
-          <div className="kp-card-head">
-            <h3 ref=${oauthFocus.heading} tabIndex=${-1}>OAuth 연결</h3>
-            <div className="kp-pill-row">
-              ${!adminLocked && html`<a className="btn-ghost btn-sm"
-                href=${'#' + connectorTimelinePath({ kind: 'tools', keeper: keeperName })}>도구 호출 기록</a>`}
-              ${canReadOAuth && providers && html`
-                <span className="kp-pill">연결됨 ${providers.filter(heldUnderAnyAccount).length}</span>
-              `}
-            </div>
-          </div>
-          <p className="kp-roster-sub kp-wrap-text">
-            ${keeperName}가 작업 중 GitHub·Slack 등 외부 서비스를 도구로 호출할 때 쓰는 계정 연결입니다.
-          </p>
-          ${!canReadOAuth
-            ? html`
-                <div className="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
-                  로그인한 멤버만 연결을 볼 수 있습니다.
-                </div>
-              `
-            : html`
-          ${!canMutateOAuth && html`
-            <div className="kp-roster-sub" data-testid="keeper-oauth-admin-locked" role="status">
-              관리자만 연결을 변경할 수 있습니다.
-            </div>
-          `}
-          ${providerReadError && html`
-            <div className="kp-lifecycle-bar">
-              <span className="ap-error" role="alert">
-                ${providers ? '마지막 연결 목록 · 갱신 실패' : '연결 조회 실패'} · ${providerReadError}
-              </span>
-              <${RefreshButton} label="연결 다시 읽기" onRefresh=${loadProviders} />
-            </div>
-          `}
-          ${oauthError && html`<div className="ap-error" role="alert">${oauthError}</div>`}
-          ${canMutateOAuth && activeOAuthFlow && html`
-            <div className="kp-block-card kp-block-card--tool" data-testid="keeper-config-oauth-flow" role="status">
-              <div className="kp-card-head">
-                <strong>${activeOAuthFlow.providerLabel} · ${activeOAuthFlow.phase}</strong>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick=${() => {
-                    oauthFlowRef.current?.cancel()
-                    setActiveOAuthFlow(null)
-                  }}
-                >
-                  닫기
-                </button>
-              </div>
-              <div className="kp-roster-sub">${activeOAuthFlow.message}</div>
+        <section className="kp-connect-side" aria-labelledby=${`${connectId}-out`}>
+          <h3 id=${`${connectId}-out`}>이 Keeper가 쓰는 서비스</h3>
+          <section className="kp-card" aria-label="OAuth 연결 계정 및 도구">
+            <div className="kp-card-head">
+              <h3 ref=${oauthFocus.heading} tabIndex=${-1}>OAuth 연결</h3>
               <div className="kp-pill-row">
-                ${activeOAuthFlow.authorizeUrl && html`
-                  <a
-                    className="btn-primary"
-                    href=${activeOAuthFlow.authorizeUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    OAuth 인증 페이지 열기 ↗
-                  </a>
+                ${!adminLocked && html`<a className="btn-ghost btn-sm"
+                  href=${'#' + connectorTimelinePath({ kind: 'tools', keeper: keeperName })}>도구 호출 기록</a>`}
+                ${canReadOAuth && providers?.some(heldUnderAnyAccount) && html`
+                  <span className="kp-pill">연결됨 ${providers.filter(heldUnderAnyAccount).length}</span>
                 `}
-                ${activeOAuthFlow.phase === 'awaiting_user' && activeOAuthFlow.registerInstead && html`
+              </div>
+            </div>
+            ${!canReadOAuth
+              ? html`
+                  <div className="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
+                    로그인한 멤버만 연결을 볼 수 있습니다.
+                  </div>
+                `
+              : html`
+            ${!canMutateOAuth && html`
+              <div className="kp-roster-sub" data-testid="keeper-oauth-admin-locked" role="status">
+                관리자만 연결을 변경할 수 있습니다.
+              </div>
+            `}
+            ${providerReadError && html`
+              <div className="kp-lifecycle-bar">
+                <span className="ap-error" role="alert">
+                  ${providers ? '마지막 연결 목록 · 갱신 실패' : '연결 조회 실패'} · ${providerReadError}
+                </span>
+                <${RefreshButton} label="연결 다시 읽기" onRefresh=${loadProviders} />
+              </div>
+            `}
+            ${oauthError && html`<div className="ap-error" role="alert">${oauthError}</div>`}
+            ${canMutateOAuth && activeOAuthFlow && html`
+              <div className="kp-block-card kp-block-card--tool" data-testid="keeper-config-oauth-flow" role="status">
+                <div className="kp-card-head">
+                  <strong>${activeOAuthFlow.providerLabel} · ${activeOAuthFlow.phase}</strong>
                   <button
                     type="button"
                     className="btn-ghost"
-                    data-testid="keeper-config-oauth-register-instead"
                     onClick=${() => {
-                      const registerInstead = activeOAuthFlow.registerInstead
-                      if (!registerInstead) return
                       oauthFlowRef.current?.cancel()
-                      oauthFlowRef.current = registerInstead()
+                      setActiveOAuthFlow(null)
                     }}
                   >
-                    앱을 등록해 다시 로그인
+                    닫기
                   </button>
-                `}
-                ${activeOAuthFlow.deviceCode && html`
-                  <span className="kp-pill" data-tone="brass">${activeOAuthFlow.deviceCode}</span>
-                `}
+                </div>
+                <div className="kp-roster-sub">${activeOAuthFlow.message}</div>
+                <div className="kp-pill-row">
+                  ${activeOAuthFlow.authorizeUrl && html`
+                    <a
+                      className="btn-primary"
+                      href=${activeOAuthFlow.authorizeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      OAuth 인증 페이지 열기 ↗
+                    </a>
+                  `}
+                  ${activeOAuthFlow.phase === 'awaiting_user' && activeOAuthFlow.registerInstead && html`
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      data-testid="keeper-config-oauth-register-instead"
+                      onClick=${() => {
+                        const registerInstead = activeOAuthFlow.registerInstead
+                        if (!registerInstead) return
+                        oauthFlowRef.current?.cancel()
+                        oauthFlowRef.current = registerInstead()
+                      }}
+                    >
+                      앱을 등록해 다시 로그인
+                    </button>
+                  `}
+                  ${activeOAuthFlow.deviceCode && html`
+                    <span className="kp-pill" data-tone="brass">${activeOAuthFlow.deviceCode}</span>
+                  `}
+                </div>
               </div>
-            </div>
-          `}
-          ${canMutateOAuth && clientDrawer && html`
-            <${OAuthClientForm}
-              draft=${clientDrawer}
-              busy=${clientBusy}
-              focus=${oauthFocus}
-              onClose=${() => setClientDrawer(null)}
-              onEdit=${setClientDrawer}
-              onSubmit=${async (ev: SyntheticEvent) => {
-                ev.preventDefault()
-                const cur = authSession.peek()
-                if (!canAdminOperatorKeeper(ownership, cur) || clientBusy || !clientDrawer.clientId.trim()) return
-                const targetKeeper = keeperName
-                const startEpoch = currentSessionEpoch()
-                const submittedLabel = clientDrawer.providerLabel
-                setClientBusy(true)
-                const res = await saveKeeperOAuthClient({
-                  provider: clientDrawer.provider,
-                  account: clientDrawer.account,
-                  clientId: clientDrawer.clientId,
-                  clientSecret: clientDrawer.clientSecret,
-                  scopes: clientDrawer.scopes,
-                })
-                if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-                setClientBusy(false)
-                if (!res.ok) {
-                  setOauthError(`앱 등록 실패: ${res.error.message}`)
-                  return
-                }
-                setOauthError(null)
-                pushShellToast(`${submittedLabel} OAuth 앱 등록 완료`, 'success')
-                oauthFocus.restoreAfterSave()
-                setClientDrawer(null)
-                void loadProviders()
-              }}
-            />
-          `}
-          ${providers === null
-            ? !providerReadError && html`<div className="kp-empty" role="status">연결 확인 중…</div>`
-            : providers.length === 0
-              ? html`<div className="kp-empty">연결 가능한 서비스가 없습니다.</div>`
-              : html`
-                <${OAuthServiceList}
-                  providers=${providers}
-                  preferredProvider=${preferredProvider}
-                  renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => html`
-                    <div className="ap-service-actions">
-                      ${prov.provider !== 'github' && html`
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          disabled=${clientDrawer !== null}
-                          aria-label=${`${prov.provider_label} 앱 설정`}
-                          onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-                            oauthFocus.opener.current = event.currentTarget
-                            setClientDrawer({
-                              provider: prov.provider,
-                              providerLabel: prov.provider_label,
-                              clientGroup: prov.client_group,
-                              account: DEFAULT_ACCOUNT,
-                              accountChoices: accountChoicesOf(prov),
-                              accountsProblem: prov.apps_problem,
-                              ...emptyOAuthClientFields(prov.client_group),
-                              callbackUrl: prov.callback_problem
-                                ? null
-                                : (prov.callback_url ?? oauthCallbackUrl),
-                              callbackProblem: prov.callback_problem ?? null,
-                              setup: prov.client_setup ?? null,
-                            })
-                          }}
-                        >
-                          앱 설정
-                        </button>
-                      `}
-                      ${heldUnderAnyAccount(prov)
-                        ? html`
-                            <button
-                              type="button"
-                              className="btn-ghost"
-                              disabled=${prov.switch_problem != null}
-                              aria-label=${`${prov.provider_label} ${prov.enabled === false ? '켜기' : '끄기'}`}
-                              onClick=${async () => {
-                                const cur = authSession.peek()
-                                if (!canAdminOperatorKeeper(ownership, cur)) return
-                                const targetKeeper = keeperName
-                                const startEpoch = currentSessionEpoch()
-                                const next = !(prov.enabled ?? true)
-                                const res = await setKeeperIdentitySwitch(targetKeeper, prov.provider, next)
-                                if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-                                if (res.ok) {
-                                  setOauthError(null)
-                                  pushShellToast(`${prov.provider_label} ${next ? '활성화' : '비활성화'}`, 'success')
-                                } else {
-                                  setOauthError(res.error.message)
-                                }
-                                void loadProviders()
-                              }}
-                            >
-                              ${prov.enabled === false ? '켜기' : '끄기'}
-                            </button>
-                            ${!hasOtherAccounts(prov) && html`
-                              ${prov.accounts.some(entry => entry.loginEndedAt !== undefined) && html`
-                                <button
-                                  type="button"
-                                  className="btn-primary"
-                                  aria-label=${`${prov.provider_label} 다시 로그인`}
-                                  onClick=${() => startLogin(prov)}
-                                >
-                                  다시 로그인
-                                </button>
-                              `}
+            `}
+            ${canMutateOAuth && clientDrawer && html`
+              <${OAuthClientForm}
+                draft=${clientDrawer}
+                busy=${clientBusy}
+                focus=${oauthFocus}
+                onClose=${() => setClientDrawer(null)}
+                onEdit=${setClientDrawer}
+                onSubmit=${async (ev: SyntheticEvent) => {
+                  ev.preventDefault()
+                  const cur = authSession.peek()
+                  if (!canAdminOperatorKeeper(ownership, cur) || clientBusy || !clientDrawer.clientId.trim()) return
+                  const targetKeeper = keeperName
+                  const startEpoch = currentSessionEpoch()
+                  const submittedLabel = clientDrawer.providerLabel
+                  setClientBusy(true)
+                  const res = await saveKeeperOAuthClient({
+                    provider: clientDrawer.provider,
+                    account: clientDrawer.account,
+                    clientId: clientDrawer.clientId,
+                    clientSecret: clientDrawer.clientSecret,
+                    scopes: clientDrawer.scopes,
+                  })
+                  if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
+                  setClientBusy(false)
+                  if (!res.ok) {
+                    setOauthError(`앱 등록 실패: ${res.error.message}`)
+                    return
+                  }
+                  setOauthError(null)
+                  pushShellToast(`${submittedLabel} OAuth 앱 등록 완료`, 'success')
+                  oauthFocus.restoreAfterSave()
+                  setClientDrawer(null)
+                  void loadProviders()
+                }}
+              />
+            `}
+            ${providers === null
+              ? !providerReadError && html`<div className="kp-empty" role="status">연결 확인 중…</div>`
+              : providers.length === 0
+                ? html`<div className="kp-empty">연결 가능한 서비스가 없습니다.</div>`
+                : html`
+                  <${OAuthServiceList}
+                    providers=${providers}
+                    preferredProvider=${preferredProvider}
+                    renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => html`
+                      <div className="ap-service-actions">
+                        ${prov.provider !== 'github' && html`
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            disabled=${clientDrawer !== null}
+                            aria-label=${`${prov.provider_label} 앱 설정`}
+                            onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+                              oauthFocus.opener.current = event.currentTarget
+                              setClientDrawer({
+                                provider: prov.provider,
+                                providerLabel: prov.provider_label,
+                                clientGroup: prov.client_group,
+                                account: DEFAULT_ACCOUNT,
+                                accountChoices: accountChoicesOf(prov),
+                                accountsProblem: prov.apps_problem,
+                                ...emptyOAuthClientFields(prov.client_group),
+                                callbackUrl: prov.callback_problem
+                                  ? null
+                                  : (prov.callback_url ?? oauthCallbackUrl),
+                                callbackProblem: prov.callback_problem ?? null,
+                                setup: prov.client_setup ?? null,
+                              })
+                            }}
+                          >
+                            앱 설정
+                          </button>
+                        `}
+                        ${heldUnderAnyAccount(prov)
+                          ? html`
                               <button
                                 type="button"
                                 className="btn-ghost"
-                                aria-label=${`${prov.provider_label} 도구 갱신`}
-                                onClick=${() => void refreshIdentity(prov)}
+                                disabled=${prov.switch_problem != null}
+                                aria-label=${`${prov.provider_label} ${prov.enabled === false ? '켜기' : '끄기'}`}
+                                onClick=${async () => {
+                                  const cur = authSession.peek()
+                                  if (!canAdminOperatorKeeper(ownership, cur)) return
+                                  const targetKeeper = keeperName
+                                  const startEpoch = currentSessionEpoch()
+                                  const next = !(prov.enabled ?? true)
+                                  const res = await setKeeperIdentitySwitch(targetKeeper, prov.provider, next)
+                                  if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
+                                  if (res.ok) {
+                                    setOauthError(null)
+                                    pushShellToast(`${prov.provider_label} ${next ? '활성화' : '비활성화'}`, 'success')
+                                  } else {
+                                    setOauthError(res.error.message)
+                                  }
+                                  void loadProviders()
+                                }}
                               >
-                                갱신
+                                ${prov.enabled === false ? '켜기' : '끄기'}
                               </button>
-                              ${canShareOwnLogin(prov, DEFAULT_ACCOUNT) && html`
+                              ${!hasOtherAccounts(prov) && html`
+                                ${prov.accounts.some(entry => entry.loginEndedAt !== undefined) && html`
+                                  <button
+                                    type="button"
+                                    className="btn-primary"
+                                    aria-label=${`${prov.provider_label} 다시 로그인`}
+                                    onClick=${() => startLogin(prov)}
+                                  >
+                                    다시 로그인
+                                  </button>
+                                `}
                                 <button
                                   type="button"
                                   className="btn-ghost"
-                                  aria-label=${`${prov.provider_label} 로그인 같이 쓰기`}
-                                  onClick=${() => setSharingOwn({ provider: prov.provider, account: DEFAULT_ACCOUNT })}
+                                  aria-label=${`${prov.provider_label} 도구 갱신`}
+                                  onClick=${() => void refreshIdentity(prov)}
                                 >
-                                  같이 쓰기
+                                  갱신
+                                </button>
+                                ${canShareOwnLogin(prov, DEFAULT_ACCOUNT) && html`
+                                  <button
+                                    type="button"
+                                    className="btn-ghost"
+                                    aria-label=${`${prov.provider_label} 로그인 같이 쓰기`}
+                                    onClick=${() => setSharingOwn({ provider: prov.provider, account: DEFAULT_ACCOUNT })}
+                                  >
+                                    같이 쓰기
+                                  </button>
+                                `}
+                                <button
+                                  type="button"
+                                  className="kp-btn-danger"
+                                  aria-label=${`${prov.provider_label} 연결 해제`}
+                                  onClick=${() => void detachIdentity(prov)}
+                                >
+                                  해제
                                 </button>
                               `}
-                              <button
-                                type="button"
-                                className="kp-btn-danger"
-                                aria-label=${`${prov.provider_label} 연결 해제`}
-                                onClick=${() => void detachIdentity(prov)}
-                              >
-                                해제
-                              </button>
+                            `
+                          : html`
+                              <${OAuthConnectButton} providerLabel=${prov.provider_label} showKeeperLabel=${!!prov.mcp_url}
+                                names=${prov.registration_client_names ?? []} apps=${prov.apps}
+                                onLogin=${(name?: string) => startLogin(prov, undefined, name)} />
                             `}
-                          `
-                        : html`
-                            <${OAuthConnectButton} providerLabel=${prov.provider_label} showKeeperLabel=${!!prov.mcp_url}
-                              names=${prov.registration_client_names ?? []} apps=${prov.apps}
-                              onLogin=${(name?: string) => startLogin(prov, undefined, name)} />
-                          `}
-                      ${accountFormWord(prov) !== null && html`
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          aria-label=${`${prov.provider_label} ${accountFormWord(prov)}`}
-                          aria-expanded=${addingAccountFor === prov.provider}
-                          aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
-                          onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-                            addAccountOpener.current = event.currentTarget
-                            setAddingAccountFor(addingAccountFor === prov.provider ? null : prov.provider)
-                          }}
-                        >
-                          ${accountFormWord(prov)}
-                        </button>
+                        ${accountFormWord(prov) !== null && html`
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            aria-label=${`${prov.provider_label} ${accountFormWord(prov)}`}
+                            aria-expanded=${addingAccountFor === prov.provider}
+                            aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
+                            onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+                              addAccountOpener.current = event.currentTarget
+                              setAddingAccountFor(addingAccountFor === prov.provider ? null : prov.provider)
+                            }}
+                          >
+                            ${accountFormWord(prov)}
+                          </button>
+                        `}
+                      </div>
+                    ` : undefined}
+                    renderDetail=${(prov: KeeperAttachedProvider) => html`
+                      ${hasOtherAccounts(prov) && html`
+                        <${IdentityAccountChips}
+                          providerLabel=${prov.provider_label}
+                          accounts=${prov.accounts}
+                          apps=${prov.apps}
+                          appsProblem=${prov.apps_problem}
+                          sharedBy=${sharedBy(prov)}
+                          actions=${canMutateOAuth
+                            ? {
+                                busy: accountBusy,
+                                onRefresh: (account: string) => void refreshIdentity(prov, account),
+                                onDetach: (account: string) => void detachIdentity(prov, account),
+                                onLogin: (account: string) => startLogin(prov, account),
+                                onShare: (account: string) => offerSharing(prov, account),
+                              }
+                            : undefined}
+                        />
                       `}
-                    </div>
-                  ` : undefined}
-                  renderDetail=${(prov: KeeperAttachedProvider) => html`
-                    ${hasOtherAccounts(prov) && html`
-                      <${IdentityAccountChips}
-                        providerLabel=${prov.provider_label}
-                        accounts=${prov.accounts}
-                        apps=${prov.apps}
-                        appsProblem=${prov.apps_problem}
-                        sharedBy=${sharedBy(prov)}
-                        actions=${canMutateOAuth
-                          ? {
-                              busy: accountBusy,
-                              onRefresh: (account: string) => void refreshIdentity(prov, account),
-                              onDetach: (account: string) => void detachIdentity(prov, account),
-                              onLogin: (account: string) => startLogin(prov, account),
-                              onShare: (account: string) => offerSharing(prov, account),
-                            }
-                          : undefined}
+                      <${SharedLogins}
+                        key=${`${keeperName}:${prov.provider}`}
+                        prov=${prov}
+                        keeper=${keeperName}
+                        canChange=${canMutateOAuth}
+                        mayChange=${() => canAdminOperatorKeeper(ownership, authSession.peek())}
+                        sharingOwn=${sharingOwn?.provider === prov.provider ? sharingOwn.account : null}
+                        onCloseSharingOwn=${() => setSharingOwn(null)}
+                        onProblem=${setOauthError}
+                        onChanged=${() => void loadProviders()}
                       />
+                      ${canMutateOAuth && prov.login_kept_here && ownAccountsOf(prov).length > 0 && html`
+                        <${RevokeChoice}
+                          providerLabel=${prov.provider_label}
+                          limit=${ownAccountsOf(prov).length < heldAccountsOf(prov).length
+                            ? '같이 쓰는 로그인에는 적용되지 않습니다. 그 로그인을 지울 때 고르세요.'
+                            : undefined}
+                          checked=${revokeToo.has(prov.provider)}
+                          onChange=${(checked: boolean) => setRevokeToo(current => {
+                            const next = new Set(current)
+                            if (checked) next.add(prov.provider)
+                            else next.delete(prov.provider)
+                            return next
+                          })}
+                        />
+                      `}
+                      ${canMutateOAuth && canManageWorkspaceContent(session) && prov.provider === 'googledrive' && html`
+                        <${GoogleDriveQuotaLines} keeper=${keeperName} accounts=${prov.accounts} />
+                      `}
+                      ${canMutateOAuth && addingAccountFor === prov.provider && html`
+                        <${AddIdentityAccount}
+                          id=${addAccountFormId}
+                          providerLabel=${prov.provider_label}
+                          held=${heldAccountsOf(prov)}
+                          heldProblem=${prov.accounts_problem}
+                          apps=${prov.apps}
+                          appsProblem=${prov.apps_problem}
+                          registrationNames=${prov.registration_client_names}
+                          sharedBy=${sharedBy(prov)}
+                          sharing=${prov.login_kept_here
+                            ? { provider: prov.provider, keeper: keeperName, startWith: heldUnderAnyAccount(prov) ? undefined : DEFAULT_ACCOUNT }
+                            : undefined}
+                          onLogin=${(account: string, name?: string, shareWith?: readonly string[]) => {
+                            setAddingAccountFor(null)
+                            // The form goes; its button is where the operator was.
+                            addAccountOpener.current?.focus()
+                            startLogin(prov, account, name, shareWith)
+                          }}
+                          onCancel=${() => {
+                            setAddingAccountFor(null)
+                            addAccountOpener.current?.focus()
+                          }}
+                        />
+                      `}
                     `}
-                    <${SharedLogins}
-                      key=${`${keeperName}:${prov.provider}`}
-                      prov=${prov}
-                      keeper=${keeperName}
-                      canChange=${canMutateOAuth}
-                      mayChange=${() => canAdminOperatorKeeper(ownership, authSession.peek())}
-                      sharingOwn=${sharingOwn?.provider === prov.provider ? sharingOwn.account : null}
-                      onCloseSharingOwn=${() => setSharingOwn(null)}
-                      onProblem=${setOauthError}
-                      onChanged=${() => void loadProviders()}
-                    />
-                    ${canMutateOAuth && prov.login_kept_here && ownAccountsOf(prov).length > 0 && html`
-                      <${RevokeChoice}
-                        providerLabel=${prov.provider_label}
-                        limit=${ownAccountsOf(prov).length < heldAccountsOf(prov).length
-                          ? '같이 쓰는 로그인에는 적용되지 않습니다. 그 로그인을 지울 때 고르세요.'
-                          : undefined}
-                        checked=${revokeToo.has(prov.provider)}
-                        onChange=${(checked: boolean) => setRevokeToo(current => {
-                          const next = new Set(current)
-                          if (checked) next.add(prov.provider)
-                          else next.delete(prov.provider)
-                          return next
-                        })}
-                      />
-                    `}
-                    ${canMutateOAuth && canManageWorkspaceContent(session) && prov.provider === 'googledrive' && html`
-                      <${GoogleDriveQuotaLines} keeper=${keeperName} accounts=${prov.accounts} />
-                    `}
-                    ${canMutateOAuth && addingAccountFor === prov.provider && html`
-                      <${AddIdentityAccount}
-                        id=${addAccountFormId}
-                        providerLabel=${prov.provider_label}
-                        held=${heldAccountsOf(prov)}
-                        heldProblem=${prov.accounts_problem}
-                        apps=${prov.apps}
-                        appsProblem=${prov.apps_problem}
-                        registrationNames=${prov.registration_client_names}
-                        sharedBy=${sharedBy(prov)}
-                        sharing=${prov.login_kept_here
-                          ? { provider: prov.provider, keeper: keeperName, startWith: heldUnderAnyAccount(prov) ? undefined : DEFAULT_ACCOUNT }
-                          : undefined}
-                        onLogin=${(account: string, name?: string, shareWith?: readonly string[]) => {
-                          setAddingAccountFor(null)
-                          // The form goes; its button is where the operator was.
-                          addAccountOpener.current?.focus()
-                          startLogin(prov, account, name, shareWith)
-                        }}
-                        onCancel=${() => {
-                          setAddingAccountFor(null)
-                          addAccountOpener.current?.focus()
-                        }}
-                      />
-                    `}
-                  `}
-                />
-              `}
-              `}
-        </section>
+                  />
+                `}
+                `}
+          </section>
 
-        <section className="kp-card" aria-label="Keeper 시크릿 환경변수">
-          ${!canMutateSecrets
-            ? html`
-                <div className="kp-empty" data-testid="keeper-secrets-admin-locked" role="status">
-                  Keeper 시크릿 환경변수 관리는 관리자 전용입니다.
-                </div>
-              `
-            : html`
-                <div className="kp-card-head">
-                  <h3>시크릿</h3>
-                  <span className="kp-pill">쓰기 전용</span>
-                </div>
-                <details className="ap-disclosure">
-                  <summary className="ap-disclosure-trigger">
-                    환경변수 관리
-                  </summary>
-                  <div className="ap-disclosure-body">
-                    <p className="ap-card-sub">저장한 값은 다시 표시되지 않습니다.</p>
-                    <select
-                      className="kp-input"
-                      disabled=${secretBusy}
-                      aria-label="시크릿 범위"
-                      value=${secretScope}
-                      onChange=${(e: SyntheticEvent) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
-                    >
-                      <option value="keeper">이 Keeper (${keeperName})</option>
-                      <option value="shared">워크스페이스 공용</option>
-                    </select>
-                    <input
-                      type="text"
-                      className="kp-input"
-                      placeholder="ENV_VAR_NAME"
-                      readOnly=${secretBusy}
-                      aria-label="시크릿 이름"
-                      value=${secretName}
-                      onInput=${(e: SyntheticEvent) => setSecretName((e.currentTarget as HTMLInputElement).value)}
-                    />
-                    <input
-                      type="password"
-                      className="kp-input"
-                      placeholder="시크릿 값" autoComplete="new-password"
-                      readOnly=${secretBusy}
-                      aria-label="시크릿 값"
-                      value=${secretValue}
-                      onInput=${(e: SyntheticEvent) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
-                    />
-                    <div className="kp-lifecycle-bar">
-                      <button type="button" className="btn-primary" aria-disabled=${secretBusy} onClick=${() => void changeSecret('set_env')}>
-                        ${secretAction === 'set_env' ? '저장 중…' : '시크릿 저장'}
-                      </button>
-                      <button type="button" className="kp-btn-danger" aria-disabled=${secretBusy} onClick=${() => void changeSecret('delete_env')}>
-                        ${secretAction === 'delete_env' ? '삭제 중…' : '시크릿 삭제'}
-                      </button>
-                    </div>
+          <section className="kp-card" aria-label="Keeper 시크릿 환경변수">
+            ${!canMutateSecrets
+              ? html`
+                  <div className="kp-empty" data-testid="keeper-secrets-admin-locked" role="status">
+                    Keeper 시크릿 환경변수 관리는 관리자 전용입니다.
                   </div>
-                </details>
-                ${secretError && html`<div className="ap-error" role="alert">${secretError}</div>`}
-              `}
+                `
+              : html`
+                  <div className="kp-card-head"><h3>시크릿</h3></div>
+                  <p className="kp-roster-sub kp-wrap-text">환경변수로 넣어 줍니다. 저장한 값은 다시 표시되지 않습니다.</p>
+                  <div className="kp-secret-fields">
+                    <label className="ap-field">
+                      <span>이름</span>
+                      <input
+                        type="text"
+                        className="kp-input mono"
+                        placeholder="ENV_VAR_NAME"
+                        readOnly=${secretBusy}
+                        aria-label="시크릿 이름"
+                        value=${secretName}
+                        onInput=${(e: SyntheticEvent) => setSecretName((e.currentTarget as HTMLInputElement).value)}
+                      />
+                    </label>
+                    <label className="ap-field">
+                      <span>값</span>
+                      <input
+                        type="password"
+                        className="kp-input"
+                        autoComplete="new-password"
+                        readOnly=${secretBusy}
+                        aria-label="시크릿 값"
+                        value=${secretValue}
+                        onInput=${(e: SyntheticEvent) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
+                      />
+                    </label>
+                    <label className="ap-field">
+                      <span>쓸 Keeper</span>
+                      <select
+                        className="kp-input"
+                        disabled=${secretBusy}
+                        aria-label="시크릿 범위"
+                        value=${secretScope}
+                        onChange=${(e: SyntheticEvent) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
+                      >
+                        <option value="keeper">이 Keeper만</option>
+                        <option value="shared">모든 Keeper</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="kp-lifecycle-bar">
+                    <button type="button" className="btn-primary" aria-disabled=${secretBusy} onClick=${() => void changeSecret('set_env')}>
+                      ${secretAction === 'set_env' ? '저장 중…' : '시크릿 저장'}
+                    </button>
+                    <button type="button" className="kp-btn-danger" aria-disabled=${secretBusy} onClick=${() => void changeSecret('delete_env')}>
+                      ${secretAction === 'delete_env' ? '삭제 중…' : '시크릿 삭제'}
+                    </button>
+                  </div>
+                  ${secretError && html`<div className="ap-error" role="alert">${secretError}</div>`}
+                `}
+          </section>
         </section>
-
-        <${KeeperWebhooksCard}
-          key=${keeperName}
-          keeperName=${keeperName}
-          canManage=${canAccessKeeperPrivateContent(ownership, session)}
-        />
       </div>
       `}
     </div>

@@ -4090,8 +4090,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(cfg.container.querySelector('[role="alert"]')).toBeNull()
 
     expect(cfg.queryByRole('button', { name: 'Slack 연결' })).toBeNull()
-    fireEvent.click(cfg.getByRole('button', { name: /미연결 서비스/ }))
-    const search = cfg.getByRole('searchbox', { name: '미연결 서비스 검색' })
+    fireEvent.click(cfg.getByRole('button', { name: /서비스 추가/ }))
+    const search = cfg.getByRole('searchbox', { name: '추가할 서비스 검색' })
     fireEvent.input(search, { target: { value: 'missing' } })
     expect(cfg.queryByRole('button', { name: 'Slack 연결' })).toBeNull()
     expect(cfg.getByRole('button', { name: 'GitHub 끄기' })).toBeTruthy()

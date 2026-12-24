@@ -128,7 +128,7 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
             setQuery('')
           }}
         >
-          미연결 서비스 (${available.length})
+          서비스 추가 (${available.length})
         </button>
         <div id=${id} hidden=${!expanded} onKeyDown=${onKeyDown}>
           ${expanded && html`
@@ -137,7 +137,7 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
                 ref=${search}
                 type="search"
                 className="ap-input"
-                aria-label="미연결 서비스 검색"
+                aria-label="추가할 서비스 검색"
                 placeholder="서비스 이름 또는 ID"
                 value=${query}
                 onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)}

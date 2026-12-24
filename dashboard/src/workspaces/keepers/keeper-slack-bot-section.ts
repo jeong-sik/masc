@@ -3,8 +3,7 @@
  *
  * One Keeper's own Slack app: its state, the form that registers it or
  * replaces its tokens, and the two-step removal. Every route here is Admin-only, so
- * the config tab renders this section for an Admin only: inside the messenger
- * card of an Operator Keeper, on a card of its own for a Person Keeper.
+ * the config tab renders this section for an Admin only (`KeeperSlackCards`).
  */
 
 import { useEffect, useRef, useState, type ReactElement } from 'react'
@@ -144,8 +143,8 @@ function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSection
 
   return html`
     <div className="kp-slack-bot" data-testid="keeper-slack-bot-section">
-      <div className="kp-slack-bot-head">
-        <h4 ref=${headingRef} tabIndex=${-1}>Slack 전용 봇</h4>
+      <div className="kp-card-head">
+        <h3 ref=${headingRef} tabIndex=${-1}>Slack 전용 봇</h3>
       </div>
       ${state}
       ${refreshError !== null && html`

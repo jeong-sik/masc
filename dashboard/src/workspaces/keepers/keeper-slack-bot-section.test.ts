@@ -12,6 +12,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
+import { KeeperSlackCards } from './keeper-slack-cards'
 import { SLACK_AGENT_BOT_SCOPES } from '../runtime/slack-agent-manifest'
 
 const { mockPushShellToast } = vi.hoisted(() => ({
@@ -271,7 +272,6 @@ describe('KeeperSlackBotSection', () => {
     const view = render(html`<${KeeperSlackBotSection} keeperName="sol" />`)
 
     expect((await view.findByTestId('keeper-slack-bot-unavailable')).textContent).toContain('꺼져 있어')
-    // The messenger card around it has 「외부 연결 열기 →」 of its own.
     expect(view.getByRole('link', { name: 'Slack 연결 설정 열기 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=slack&keeper=sol')
     expect(action(view, 'open-form').disabled).toBe(true)
@@ -319,13 +319,27 @@ describe('KeeperSlackBotSection', () => {
     openKeeperSettings('mina', 'connections')
 
     await admin.findByTestId('keeper-slack-bot-app')
-    expect(admin.getByTestId('keeper-config-person-slack-bot')).toBeTruthy()
+    expect(admin.getByTestId('keeper-slack-bot-card')).toBeTruthy()
     admin.unmount()
 
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-worker-2', csrfToken: 'csrf-worker' })
     const worker = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="mina" ownership=${ownership} onMutated=${() => {}} />`)
-    expect(worker.queryByTestId('keeper-config-person-slack-bot')).toBeNull()
+    expect(worker.queryByTestId('keeper-slack-bot-card')).toBeNull()
     openKeeperSettings('mina')
     expect(worker.getByTestId('keeper-config-person-notice')).toBeTruthy()
+  })
+
+  it('tells an Admin who may not manage the people that the owner does it, once there is a bot', async () => {
+    const words = '주인 등록과 초대는 이 Keeper의 소유자가 합니다.'
+    answerConnector(slackRow([keeperApp('mina')]))
+    const others = render(html`<${KeeperSlackCards} keeperName="mina" canManagePeople=${false} />`)
+    expect(await others.findByText(words)).toBeTruthy()
+    others.unmount()
+    resourceCache.clearAll()
+
+    answerConnector(slackRow([]))
+    const none = render(html`<${KeeperSlackCards} keeperName="mina" canManagePeople=${false} />`)
+    expect(await none.findByText(/등록된 전용 봇이 없습니다/)).toBeTruthy()
+    expect(none.queryByText(words)).toBeNull()
   })
 })

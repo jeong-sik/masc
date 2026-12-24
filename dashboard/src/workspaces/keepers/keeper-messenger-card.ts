@@ -5,8 +5,6 @@
  * conversations directly to this Keeper, reusing the shared
  * `KeeperChannelBindingsQuery` resource cache (`useKeeperChannelBindings`) so
  * no duplicate network request is issued when the Keepers workspace is open.
- *
- * An Admin also manages the Keeper's own Slack bot here (`KeeperSlackBotSection`).
  */
 
 import type { ReactElement } from 'react'
@@ -27,13 +25,10 @@ import {
   useKeeperChannelBindings,
   type KeeperChannel,
 } from './keeper-channel-bindings'
-import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 import './keeper-config-sections.css'
 
 export interface KeeperMessengerCardProps {
   readonly keeperName: string
-  /** The `section` named by the address the Keepers screen is drawn for, for the Slack bot section. */
-  readonly routeSection: string | undefined
 }
 
 function describeChannelBinding(ch: KeeperChannel): string {
@@ -48,7 +43,7 @@ function describeChannelBinding(ch: KeeperChannel): string {
   return parts.length > 0 ? parts.join(' · ') : '채팅방 연결됨'
 }
 
-export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessengerCardProps): ReactElement {
+export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): ReactElement {
   const session = authSession.value
   const canRead = canAccessMemberWorkspace(session)
   const canAdmin = canAccessAdmin(session)
@@ -97,7 +92,7 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
         if (unreadConnectors.length > 0) {
           return html`<span className="kp-pill" data-tone="warn">확인 필요</span>`
         }
-        return html`<span className="kp-pill">미연결</span>`
+        return null
     }
   })()
 
@@ -105,11 +100,11 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
     <section className="kp-card" aria-label="메신저 연결" data-testid="keeper-messenger-card">
       <div className="kp-card-head">
         <h3>메신저 연결</h3>
-        ${headerPill}
+        <div className="kp-pill-row">
+          ${headerPill}
+          ${canRead && html`<a className="btn-ghost btn-sm" href=${allConnectorsHref}>${openScreenLabel(ROUTE.settingsConnectors)} →</a>`}
+        </div>
       </div>
-      <p className="kp-roster-sub kp-wrap-text">
-        팀원이 Slack·Discord 채팅방에서 ${keeperName}를 불러 직접 대화하는 연결입니다.
-      </p>
 
       ${!canRead
         ? html`
@@ -186,22 +181,12 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
             `}
 
             ${read.kind === 'value' && channels.length === 0 && unreadConnectors.length === 0 && html`
-              <div className="kp-empty kp-messenger-empty" data-testid="keeper-messenger-empty">
-                <p>
-                  ${canAdmin
-                    ? '아직 연결된 메신저가 없습니다. 메신저와 대화방은 외부 연결에서 잇습니다.'
-                    : '아직 연결된 메신저가 없습니다. 메신저 연결 추가·변경은 관리자가 설정할 수 있습니다.'}
-                </p>
-              </div>
+              <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-messenger-empty">
+                ${canAdmin
+                  ? '연결된 메신저가 없습니다. 메신저와 대화방은 외부 연결에서 잇습니다.'
+                  : '연결된 메신저가 없습니다. 메신저와 대화방은 관리자가 잇습니다.'}
+              </p>
             `}
-
-            ${canAdmin && html`<${KeeperSlackBotSection} key=${keeperName} keeperName=${keeperName} routeSection=${routeSection} />`}
-
-            <div className="kp-lifecycle-bar kp-messenger-footer">
-              <a className="btn-ghost btn-sm" href=${allConnectorsHref}>
-                ${openScreenLabel(ROUTE.settingsConnectors)} →
-              </a>
-            </div>
           `}
     </section>
   `

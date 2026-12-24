@@ -14,7 +14,6 @@ import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
 import { isValidSlackToken, slackTokenCheckMessage } from '../runtime/gate-slack-token-check'
 import { MANIFEST_COPY_NOTICE_MS, SLACK_AGENT_MANIFEST_JSON } from '../runtime/slack-agent-manifest'
-import { slackOwnerRegistration, slackOwnerSetup } from '../runtime/slack-app-meta'
 import { slackConnectorChanged } from './keeper-slack-bot-read'
 
 export const SLACK_APPS_PATH = '/api/v1/gate/connector/slack/apps'
@@ -127,8 +126,6 @@ export function KeeperSlackBotForm({ keeperName, replacing, onSaved, onClose }: 
         <li>
           Socket Mode 의 앱 연결 토큰(<code>xapp-</code>)과, 워크스페이스에 설치한 뒤 받은 봇 토큰(<code>xoxb-</code>)을 아래에 넣으세요.
         </li>
-        ${slackOwnerSetup()}
-        ${slackOwnerRegistration()}
       </ol>
       <label htmlFor=${`${idPrefix}-xapp`}>앱 연결 토큰 (<code>xapp-...</code>)</label>
       <input id=${`${idPrefix}-xapp`} type="password" autoComplete="off" className="kp-input mono"
@@ -138,9 +135,7 @@ export function KeeperSlackBotForm({ keeperName, replacing, onSaved, onClose }: 
       <input id=${`${idPrefix}-xoxb`} type="password" autoComplete="off" className="kp-input mono"
         data-testid="keeper-slack-bot-token" placeholder="xoxb-..." value=${botToken} disabled=${saving}
         onChange=${(event: { currentTarget: HTMLInputElement }) => setBotToken(event.currentTarget.value)} />
-      <p className="kp-roster-sub kp-wrap-text">
-        토큰은 서버에만 보호 저장(0600)되며 다시 표시되지 않습니다.
-      </p>
+      <p className="kp-roster-sub kp-wrap-text">토큰은 서버에만 저장하고 다시 보여 주지 않습니다.</p>
       ${error !== null && html`
         <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="keeper-slack-bot-form-error">
           ${error}

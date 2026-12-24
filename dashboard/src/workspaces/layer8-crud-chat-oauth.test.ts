@@ -800,7 +800,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     // Guided Custom OAuth App drawer shows callback URL and POSTs /api/v1/keepers/oauth/client
     const ui = within(container)
     openKeeperSettings('sangsu', 'connections')
-    fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
     fireEvent.click(await ui.findByRole('button', { name: 'Slack 앱 설정' }))
     const clientForm = await ui.findByRole('form', { name: 'Slack 앱 설정' })
     expect(clientForm.textContent).toContain('http://127.0.0.1:8935/oauth/callback')
@@ -895,7 +895,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
 
     async function checkCallbackPrecedence() {
       const ui = within(container)
-      fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+      fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
       for (const [label, expected] of [['Slack', httpsCb], ['Calendly', missingHttpsProblem], ['Linear', localCb]]) {
         const name = `${label} 앱 설정`
         const open = await ui.findByRole('button', { name })
@@ -943,7 +943,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     async function connect() {
       requests.length = 0
       const ui = within(container)
-      fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+      fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
       const figma = within(await ui.findByRole('group', { name: 'Figma' }))
       const apply = figma.getByRole('link', { name: 'Figma 클라이언트 등록 신청' })
       expect(new URL(apply.getAttribute('href')!).hostname).toBe('form.asana.com')
@@ -1020,7 +1020,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
 
     async function checkGuides() {
       const ui = within(container)
-      fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+      fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
       for (const label of ['Google Calendar', 'Linear', 'Plain']) {
         const name = `${label} 앱 설정`
         fireEvent.click(await ui.findByRole('button', { name }))
@@ -1083,7 +1083,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     const ui = within(container)
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     openKeeperSettings('sangsu', 'connections')
-    fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
     // Re-entering the same ID with an untouched scope field must leave any
     // limits on the saved app intact, even without a JSON file.
     fireEvent.click(await ui.findByRole('button', { name: 'Gmail 앱 설정' }))
@@ -1169,7 +1169,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     const { rerender } = render(screen('alpha'), { container })
     const ui = within(container)
     openKeeperSettings('alpha', 'connections')
-    fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
     fireEvent.click(await ui.findByRole('button', { name: 'provider-alpha 연결' }))
     await vi.waitFor(() => expect(ui.queryByTestId('keeper-config-oauth-flow')).not.toBeNull())
 
@@ -1179,7 +1179,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     expect(ui.queryByTestId('keeper-config-oauth-flow')).toBeNull()
 
     rerender(screen('gamma'))
-    fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
     await ui.findByRole('button', { name: 'provider-gamma 연결' })
     await act(async () => { finishBeta!(jsonResponse({ providers: [provider('late-provider-beta')] })) })
     expect(ui.queryByRole('button', { name: 'provider-gamma 연결' })).not.toBeNull()

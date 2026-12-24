@@ -5,7 +5,7 @@ import { type ReactElement, useCallback, useEffect, useRef, useState } from 'rea
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { followReads } from '../../core/observer-notice'
 import type { ApiError } from '../../core/transport'
-import { patchbayPath } from '../../routes/paths'
+import { patchbayPath, settingsConnectorsPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   listSlackGuests,
@@ -24,6 +24,8 @@ import { SLACK_GUEST_WORDS as words, slackGuestFailureWords, guestChangeFailure,
 
 export interface SlackGuestsCardProps {
   readonly keeperName: string
+  /** The Keeper is known to have no Slack bot, so nobody can be registered yet. */
+  readonly noBot?: boolean
 }
 
 type Read =
@@ -64,11 +66,11 @@ function stillPending(guests: SlackGuests, code: SlackGuestCode | null): boolean
       && invitation.issuedAtMs === ref.issuedAtMs && invitation.expiresAtMs === ref.expiresAtMs)
 }
 
-export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElement {
-  return html`<${OwnerPanel} key=${JSON.stringify([sessionEpoch.value, keeperName])} keeperName=${keeperName} />`
+export function SlackGuestsCard({ keeperName, noBot }: SlackGuestsCardProps): ReactElement {
+  return html`<${OwnerPanel} key=${JSON.stringify([sessionEpoch.value, keeperName])} keeperName=${keeperName} noBot=${noBot} />`
 }
 
-function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
+function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactElement | null {
   const [read, setRead] = useState<Read>({ kind: 'loading' })
   const [busy, setBusy] = useState<Busy | null>(null)
   const [confirming, setConfirming] = useState<Removal | null>(null)
@@ -367,6 +369,10 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     </li>
   `
 
+  // The bot card above says the first step. People left from an earlier bot still show, to be removed.
+  if (noBot && (read.kind === 'loading'
+    || (guests !== null && guests.owner.state === 'unregistered' && guests.formerGuestCount === 0 && guests.invitations.length === 0))) return null
+
   const status = guests ? slackGuestStatus(guests) : null
   const path = guests?.guestPath?.state
   const pathShut = path !== undefined && path !== 'open' && path !== 'not_wired'
@@ -419,7 +425,9 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
         `}
         <details className="ap-advanced">
           <summary>${words.ownerMore}</summary>
-          <p className="kp-roster-sub kp-wrap-text">${words.ownerCodeLead}</p>
+          <p className="kp-roster-sub kp-wrap-text">
+            ${words.ownerCodeLead}${' '}<a href=${`#${settingsConnectorsPath({ connector: 'slack' })}`}>${words.ownerSignInSetup}</a>
+          </p>
         </details>
       `}
 

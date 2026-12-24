@@ -1,4 +1,4 @@
-/* The Slack guests card: who is answered, first and largest. */
+/* The Slack guests card: who is answered comes first. */
 .sg-status {
   display: grid;
   justify-items: start;
@@ -11,15 +11,14 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  font-size: var(--fs-20);
-  line-height: 1.35;
+  font-size: var(--fs-14);
 }
 
 .sg-now::before {
   content: "";
   flex: none;
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: var(--radius-circle);
   background: var(--color-status-ok);
 }
@@ -28,14 +27,8 @@
 
 .sg-team { color: var(--color-fg-muted); }
 
-/* The flex gaps of the card space its text, and its notes read as sentences, not as identifiers. */
+/* The flex gaps of the card space its text. */
 .sg-guests :is(p, h4, ol) { margin: 0; }
-
-.sg-guests .kp-roster-sub {
-  font-family: inherit;
-  font-size: var(--fs-12);
-  line-height: var(--lh-body);
-}
 
 .sg-guests .ap-advanced { margin-top: 0; }
 

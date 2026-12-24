@@ -552,8 +552,7 @@ describe('SlackConnectorSection', () => {
     )
 
     expect(view.getByTestId('slack-status-pill').textContent?.trim()).toBe('연결됨')
-    const setup = view.getByTestId('slack-setup-guide')
-    expect(setup.textContent).toContain('https://<host>/auth/slack/link/callback')
+    expect(view.getByTestId('slack-sign-in-guide').textContent).toContain('/auth/slack/link/callback')
 
     fireEvent.click(view.getByTestId('slack-copy-manifest-btn'))
     await waitFor(() => expect(mockCopyToClipboard).toHaveBeenCalledWith(SLACK_AGENT_MANIFEST_JSON))

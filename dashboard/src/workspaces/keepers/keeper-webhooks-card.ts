@@ -210,7 +210,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
         <div style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
           ${showQuickConnect && html`
             <a
-              className="btn-primary"
+              className="btn-ghost"
               data-testid="keeper-webhooks-quick-connect"
               href=${`#${patchbayTriggersPath('wizard', null, keeperName)}`}
             >+ 웹훅 연결</a>

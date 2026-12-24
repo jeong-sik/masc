@@ -71,7 +71,7 @@ Socket Mode 를 켜기 때문에 이 앱이 이벤트를 받는 데는 공개 �
 Admin 만 할 수 있다.
 
 1. 대시보드에서 그 Keeper 의 설정 탭(`#/keepers/<keeper>/config?section=slack-bot`)을 연다.
-   Operator Keeper 는 「메신저 연결」 카드 안에, Person Keeper 는 「Slack 전용 봇」 카드에 칸이 있다.
+   「Slack 전용 봇」 카드에 칸이 있다.
 2. 「전용 봇 등록」을 누르고 두 토큰을 넣는다.
 3. 저장하면 재시작 없이 붙는다.
 

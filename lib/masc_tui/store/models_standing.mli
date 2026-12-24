@@ -32,6 +32,12 @@ val wants : service -> account -> help option
 (** What an account has to get from a person before anything answers on it. [None]
     when it answers, rests, or is refused for something else. *)
 
+val has_no_program : account -> bool
+(** The program of its client is not on the computer the server runs on. *)
+
+val not_here : service -> Say.t
+(** Says so of the client itself. *)
+
 val is_unsure : step option -> runtime_id:string -> bool
 (** Of the call the server says is next: its account did not answer last time.
     Whether it answers now, nobody knows, so it is only tried again. *)

@@ -728,6 +728,28 @@ let test_another_login () =
   Alcotest.(check bool) "and the reason is said" true
     (store.panel = None && Option.is_some store.told)
 
+let test_a_program_that_is_not_here () =
+  let missing : Wire_runtime_standing.t =
+    { state = Blocked_account; cause = Some Cause_program_missing; until = None }
+  in
+  let without_it (service : service) =
+    let accounts =
+      List.map (fun (a : account) -> { a with standing = Some missing }) service.accounts
+    in
+    if String.equal service.name "claude-code" then { service with accounts } else service
+  in
+  let settings =
+    { Fixture.settings with services = List.map without_it Fixture.settings.services }
+  in
+  let said settings = List.length (Models_headline.everybody settings) in
+  Alcotest.(check int) "it is said once, not of each of its accounts"
+    (said Fixture.settings + 1) (said settings);
+  let home = account ~service:"claude-code" "claude-home" in
+  let store, sent = press (letters "l") (Models_store.stand_on (Line home) (opened settings)) in
+  Alcotest.check requests "nobody is signed in to it" [ Connections ] sent;
+  Alcotest.(check bool) "the window that knows how to install it opens" true
+    (store.panel = Some (Connect Reading))
+
 (* A client that keeps one login would sign the other account out. *)
 let test_a_client_with_one_login () =
   let one_login : Wire_model_connections.connectable -> Wire_model_connections.connectable =
@@ -1206,6 +1228,7 @@ let () =
           case "an account that is another one by now"
             test_an_account_that_is_another_one_by_now;
           case "a login or a key" test_only_a_login_is_renewed;
+          case "a program that is not here" test_a_program_that_is_not_here;
           case "no key or a refused one" test_no_key_is_not_a_refused_key;
         ] );
       ( "asking",

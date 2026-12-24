@@ -21,9 +21,13 @@ let key_is_elsewhere =
       "This account uses an environment variable or a key instead of a login. Change it in \
        the environment of the MASC server or in its settings file."
 
+(* Nobody signs in to a program that is not there. The window that connects an
+   account opens its install guide. *)
 let again (service : service) (account : account) =
   let sign_in act = on "l" ~ko:"다시 로그인" ~en:"Sign in again" act in
   match service.kind, account.login_command, account.billing with
+  | Client, _, _ when Models_standing.has_no_program account ->
+      on "l" ~ko:"설치 방법 보기" ~en:"How to install it" look
   | Api, _, _ -> on "l" ~ko:"키 바꾸기" ~en:"Replace its key" (replace_key account.name)
   | Client, Some command, _ ->
       let entry = Models_entry.command command (Again account.name) in

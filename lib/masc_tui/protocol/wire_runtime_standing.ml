@@ -9,6 +9,7 @@ type cause =
   | Cause_connection
   | Cause_request
   | Cause_key_missing
+  | Cause_program_missing
 
 type until_by = Until_by_provider | Until_by_masc
 

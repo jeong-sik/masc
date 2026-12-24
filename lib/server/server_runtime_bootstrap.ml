@@ -165,7 +165,6 @@ let publish_exact_output_registry () =
   | Error detail -> raise (exact_output_registry_refused detail)
   | Ok registry ->
     Runtime.report_exact_output_registry
-      ~runtimes
       ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
       ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
       registry;
@@ -204,10 +203,8 @@ let exact_slots_left_out ~runtimes ~turned_off_ids ~lanes =
          (Runtime_exact_output_registry.publication_error_to_string error))
   | Ok rejected ->
     Runtime.rejected_exact_slot_refusals
-      ~runtimes
       ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
       ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
-      resolver_snapshot
       rejected
 ;;
 

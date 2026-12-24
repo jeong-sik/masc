@@ -2537,21 +2537,12 @@ type rejected_exact_slot_cause =
           one of a step or an account this server came up past, which the load
           has named. Named but not counted as config debt. *)
   | Left_out_for_deadline of exact_slot_body_deadline_gap
-  | Model_reads_unstated of
-      { runtime : t
-      ; unstated : Runtime_exact_reads.t * Runtime_exact_reads.t list
-      }
-  | Diagnosed of Runtime_exact_output_registry.rejected_slot_diagnosis
+  | No_target  (** The model catalog has no target for the slot. *)
 
-let rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot rejected_slots =
+let rejected_exact_slot_causes ~turned_off_ids ~gaps rejected_slots =
   (* A slot left out for rule 3 is rejected too, because its target was never
-     handed to the resolver. Diagnosing it would call it a subscription CLI or
-     a typo. A slot's binding and gaps are the ones the snapshot was built
-     from: [runtimes] and [gaps] come with it, not from whatever table is
-     loaded now. *)
-  let runtime_of_slot slot_id =
-    List.find_opt (fun (rt : t) -> String.equal rt.id slot_id) runtimes
-  in
+     handed to the resolver. [gaps] are the ones the registry was built with,
+     not those of whatever table is loaded now. *)
   let deadline_gap_of (slot : Runtime_exact_output_registry.rejected_slot) =
     List.find_opt
       (fun (gap : exact_slot_body_deadline_gap) ->
@@ -2559,49 +2550,12 @@ let rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot
          && String.equal gap.slot_id slot.slot_id)
       gaps
   in
-  (* A slot whose binding names a model the catalog has no row for, under a
-     provider it has a row for, is left out by the resolver ([Target_model])
-     while runtime.toml leaves one of the five reads [Runtime_exact_reads]
-     names unstated. The diagnosis would call it a binding that
-     resolved to no catalog row; it is named with the keys to write instead. *)
-  let model_row_missing =
-    List.filter_map
-      (fun (binding : Agent_core.Exact_output.rejected_target_binding) ->
-         match binding.component with
-         | Agent_core.Exact_output.Target_model -> Some binding.target_ref
-         | Agent_core.Exact_output.Target_provider -> None)
-      (Agent_core.Exact_output.resolver_rejected_target_bindings resolver_snapshot)
-  in
-  let unstated_reads_of (slot : Runtime_exact_output_registry.rejected_slot) =
-    if List.mem slot.slot_id model_row_missing
-    then
-      Option.bind (runtime_of_slot slot.slot_id) (fun (rt : t) ->
-        match Runtime_exact_reads.parse rt with
-        | Ok (_ : Runtime_exact_reads.stated) -> None
-        | Error unstated -> Some (Model_reads_unstated { runtime = rt; unstated }))
-    else None
-  in
-  let configured_runtime slot_id =
-    Option.map
-      (fun (rt : t) ->
-         rt.provider.Runtime_schema.id, rt.model.Runtime_schema.api_name)
-      (runtime_of_slot slot_id)
-  in
   List.map
     (fun (slot : Runtime_exact_output_registry.rejected_slot) ->
        match List.mem slot.slot_id turned_off_ids, deadline_gap_of slot with
        | true, (Some _ | None) -> slot, Turned_off
        | false, Some gap -> slot, Left_out_for_deadline gap
-       | false, None ->
-         (match unstated_reads_of slot with
-          | Some cause -> slot, cause
-          | None ->
-            ( slot
-            , Diagnosed
-                (Runtime_exact_output_registry.diagnose_rejected_slot
-                   resolver_snapshot
-                   slot
-                   ~configured_runtime) )))
+       | false, None -> slot, No_target)
     rejected_slots
 ;;
 
@@ -2613,72 +2567,28 @@ let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot
       slot.position
       slot.slot_id
   | Left_out_for_deadline gap -> exact_slot_deadline_gap_text gap
-  | Model_reads_unstated { runtime = rt; unstated = first, rest } ->
+  | No_target ->
     Printf.sprintf
-      "lane %S slot %d (%S) ignored because model %S has no AGENT_CORE catalog row under provider %S and runtime.toml model %S states no %s; a provider preset does not stand in for the window, effort ladder, JSON mode, native schema or output ceiling of a model it has no row for, so write each one"
-      slot.lane_id
-      slot.position
-      slot.slot_id
-      rt.model.Runtime_schema.api_name
-      rt.provider.Runtime_schema.id
-      rt.model.Runtime_schema.id
-      (String.concat ", " (List.map Runtime_exact_reads.key (first :: rest)))
-  | Diagnosed Runtime_exact_output_registry.Declared_target_binding_rejected ->
-    Printf.sprintf
-      "lane %S slot %d (%S) ignored because the binding it names resolved to no AGENT_CORE catalog row; an endpoint the install wizard created can never match one, so name the catalog row its provider speaks as with %s, point the slot at a binding the catalog knows, or add the row"
-      slot.lane_id
-      slot.position
-      slot.slot_id
-      Runtime_schema.catalog_provider_key
-  | Diagnosed (Runtime_exact_output_registry.Configured_runtime_only { provider_id; api_name })
-    when String.equal slot.lane_id (Standalone_lane.to_id Standalone_lane.Verifier) ->
-    (* verifier_exact admits slots here, and judgement then admits each
-       id as a configured direct runtime
-       (verifier_exact_slot_admission) and dispatches that id
-       alone, so its ids must exist in both registries; #32653 measured
-       the catalog-id form failing at dispatch 27 times on 2026-08-29. *)
-    Printf.sprintf
-      "lane %S slot %d (%S) names a binding (provider %S, api-name %S) that is not an exact-output target; this lane dispatches by runtime id, so an HTTP slot must resolve as both a runtime and a target; give the catalog a target for model %S"
-      slot.lane_id
-      slot.position
-      slot.slot_id
-      provider_id
-      api_name
-      api_name
-  | Diagnosed (Runtime_exact_output_registry.Configured_runtime_only { provider_id; api_name }) ->
-    Printf.sprintf
-      "lane %S slot %d (%S) names a binding (provider %S, api-name %S) that is not an exact-output target; this lane dispatches by admitted target, so name a catalog target for model %S"
-      slot.lane_id
-      slot.position
-      slot.slot_id
-      provider_id
-      api_name
-      api_name
-  | Diagnosed Runtime_exact_output_registry.Unknown_to_both_registries ->
-    Printf.sprintf
-      "lane %S slot %d (%S) ignored because neither a binding nor a catalog target carries that id; it was removed or the id is mistyped"
+      "lane %S slot %d (%S) ignored because the model catalog has no target for it"
       slot.lane_id
       slot.position
       slot.slot_id
 ;;
 
-let rejected_exact_slot_refusals ~runtimes ~turned_off_ids ~gaps resolver_snapshot rejected_slots =
+let rejected_exact_slot_refusals ~turned_off_ids ~gaps rejected_slots =
   List.filter_map
     (fun (slot, cause) ->
        match cause with
        | Turned_off -> None
-       | Left_out_for_deadline _ | Model_reads_unstated _ | Diagnosed _ ->
-         Some (rejected_exact_slot_text slot cause))
-    (rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot rejected_slots)
+       | Left_out_for_deadline _ | No_target -> Some (rejected_exact_slot_text slot cause))
+    (rejected_exact_slot_causes ~turned_off_ids ~gaps rejected_slots)
 ;;
 
-let warn_rejected_exact_output_slots ~runtimes ~turned_off_ids ~gaps registry =
+let warn_rejected_exact_output_slots ~turned_off_ids ~gaps registry =
   let causes =
     rejected_exact_slot_causes
-      ~runtimes
       ~turned_off_ids
       ~gaps
-      (Runtime_exact_output_registry.resolver_snapshot registry)
       (Runtime_exact_output_registry.rejected_slots registry)
   in
   List.iter
@@ -2688,7 +2598,7 @@ let warn_rejected_exact_output_slots ~runtimes ~turned_off_ids ~gaps registry =
          (* Already named, one WARN per slot, by [warn_exact_slot_degradation];
             counted in the summary. *)
          ()
-       | Turned_off | Model_reads_unstated _ | Diagnosed _ ->
+       | Turned_off | No_target ->
          Log.Server.warn "exact_output: %s" (rejected_exact_slot_text slot cause))
     causes;
   (* One consolidated line at ERROR, because per-slot WARNs read as
@@ -2702,7 +2612,7 @@ let warn_rejected_exact_output_slots ~runtimes ~turned_off_ids ~gaps registry =
       (fun (_, cause) ->
          match cause with
          | Turned_off -> false
-         | Left_out_for_deadline _ | Model_reads_unstated _ | Diagnosed _ -> true)
+         | Left_out_for_deadline _ | No_target -> true)
       causes
   in
   (match debt with
@@ -2718,34 +2628,16 @@ let warn_rejected_exact_output_slots ~runtimes ~turned_off_ids ~gaps registry =
        List.length (List.filter (fun (_, cause) -> predicate cause) debt)
      in
      Log.Server.error
-       "exact_output: %d slot(s) ignored across %d lane(s) (%s): %d naming no enabled binding, %d naming a binding that does no exact output, %d whose binding resolved to no catalog row, %d whose model has no catalog row and leaves an exact read unstated, %d whose provider declares no %s — fix runtime.toml"
+       "exact_output: %d slot(s) ignored across %d lane(s) (%s): %d without a target in the model catalog, %d whose provider declares no %s — fix runtime.toml"
        (List.length debt)
        (List.length lanes)
        (String.concat ", " lanes)
        (count (function
-          | Diagnosed Runtime_exact_output_registry.Unknown_to_both_registries -> true
-          | Diagnosed
-              ( Runtime_exact_output_registry.Configured_runtime_only _
-              | Runtime_exact_output_registry.Declared_target_binding_rejected )
-          | Turned_off | Left_out_for_deadline _ | Model_reads_unstated _ -> false))
-       (count (function
-          | Diagnosed (Runtime_exact_output_registry.Configured_runtime_only _) -> true
-          | Diagnosed
-              ( Runtime_exact_output_registry.Unknown_to_both_registries
-              | Runtime_exact_output_registry.Declared_target_binding_rejected )
-          | Turned_off | Left_out_for_deadline _ | Model_reads_unstated _ -> false))
-       (count (function
-          | Diagnosed Runtime_exact_output_registry.Declared_target_binding_rejected -> true
-          | Diagnosed
-              ( Runtime_exact_output_registry.Unknown_to_both_registries
-              | Runtime_exact_output_registry.Configured_runtime_only _ )
-          | Turned_off | Left_out_for_deadline _ | Model_reads_unstated _ -> false))
-       (count (function
-          | Model_reads_unstated _ -> true
-          | Turned_off | Left_out_for_deadline _ | Diagnosed _ -> false))
+          | No_target -> true
+          | Turned_off | Left_out_for_deadline _ -> false))
        (count (function
           | Left_out_for_deadline _ -> true
-          | Turned_off | Model_reads_unstated _ | Diagnosed _ -> false))
+          | Turned_off | No_target -> false))
        Runtime_schema.exact_body_timeout_s_key)
 ;;
 
@@ -2812,11 +2704,11 @@ let warn_lane_without_a_target registry ~(lane : exact_lane) ~feature =
 
 (* What boot logs after it publishes a registry, logged again after every
    config commit that replaces it, so a saved slot the new registry drops is
-   named where an operator reads the boot report. [runtimes] and [gaps] are
-   the ones the registry was built from. *)
-let report_exact_output_registry ~runtimes ~turned_off_ids ~gaps registry =
+   named where an operator reads the boot report. [gaps] are the ones the
+   registry was built from. *)
+let report_exact_output_registry ~turned_off_ids ~gaps registry =
   warn_rejected_exact_output_bindings registry;
-  warn_rejected_exact_output_slots ~runtimes ~turned_off_ids ~gaps registry;
+  warn_rejected_exact_output_slots ~turned_off_ids ~gaps registry;
   report_verifier_exact_lane_admission ();
   warn_lane_without_a_target registry ~lane:Librarian ~feature:"librarian";
   warn_lane_without_a_target registry ~lane:Verifier ~feature:"completion authority";
@@ -2937,15 +2829,15 @@ let exact_output_registry_application_to_string = function
 
 (* After a commit that replaced the registry: what the committed text leaves
    out under rule 3 ([exact_slot_degradation], just recorded by
-   [set_loaded]), then what the registry built from the committed text's
-   [runtimes] leaves out. A kept registry is reported by
+   [set_loaded]), then what the registry built from the committed text
+   leaves out. A kept registry is reported by
    [report_kept_registry] instead. *)
-let report_published_after_commit ~path ~runtimes ~turned_off_ids =
+let report_published_after_commit ~path ~turned_off_ids =
   let degradation = exact_slot_degradation () in
   warn_exact_slot_degradation degradation;
   match Runtime_exact_output_registry.current () with
   | Ok registry ->
-    report_exact_output_registry ~runtimes ~turned_off_ids ~gaps:degradation.gaps registry
+    report_exact_output_registry ~turned_off_ids ~gaps:degradation.gaps registry
   | Error error ->
     Log.Misc.warn
       "exact_output: registry after committing %s cannot be reported: %s"
@@ -2954,9 +2846,8 @@ let report_published_after_commit ~path ~runtimes ~turned_off_ids =
 ;;
 
 (* The registry a kept commit leaves serving was built from an earlier text,
-   so its rejected slots are listed, not diagnosed: the diagnosis reads the
-   committed text's runtimes and gaps, which that registry was not built
-   from. *)
+   so its rejected slots are listed without a reason: a reason is read from the
+   committed text's gaps, which that registry was not built from. *)
 let report_kept_registry ~path =
   warn_exact_slot_degradation (exact_slot_degradation ());
   match Runtime_exact_output_registry.current () with
@@ -2984,10 +2875,10 @@ let report_kept_registry ~path =
       (Runtime_exact_output_registry.publication_error_to_string error)
 ;;
 
-let report_exact_output_commit ~path ~runtimes ~turned_off_ids application =
+let report_exact_output_commit ~path ~turned_off_ids application =
   match application with
   | Exact_output_registry_replaced ->
-    report_published_after_commit ~path ~runtimes ~turned_off_ids
+    report_published_after_commit ~path ~turned_off_ids
   | Exact_output_registry_unpublished _ ->
     (* A server that cannot build one has warned why, and processes that never
        publish one (the TUI) commit too. *)
@@ -3042,9 +2933,8 @@ let exact_output_report_view () =
 
 (* After a commit's write is visible: record whether the registry now serving
    is stale, then report when anything the reports are about changed. A kept
-   registry stays stale since the first commit that kept it. [runtimes] are
-   the committed text's, which a replaced registry was built from. *)
-let record_exact_output_commit ~path ~runtimes ~turned_off_ids ~previous_view (receipt : config_commit_receipt) =
+   registry stays stale since the first commit that kept it. *)
+let record_exact_output_commit ~path ~turned_off_ids ~previous_view (receipt : config_commit_receipt) =
   let application = receipt.exact_output_registry in
   Atomic.set
     exact_output_registry_stale_ref
@@ -3058,7 +2948,7 @@ let record_exact_output_commit ~path ~runtimes ~turned_off_ids ~previous_view (r
        Some { stale_reason = reason; stale_since_commit }
      | Exact_output_registry_replaced | Exact_output_registry_unpublished _ -> None);
   if exact_output_report_view () <> previous_view
-  then report_exact_output_commit ~path ~runtimes ~turned_off_ids application
+  then report_exact_output_commit ~path ~turned_off_ids application
   else
     Log.Misc.debug
       "exact_output: %s committed; registry %s; nothing it leaves out changed"
@@ -3137,7 +3027,7 @@ let commit_config_text_locked_attempt
   let committed receipt =
     let receipt =
       record_exact_output_commit
-        ~path ~runtimes:loaded.runtimes ~turned_off_ids:loaded.turned_off_ids ~previous_view receipt
+        ~path ~turned_off_ids:loaded.turned_off_ids ~previous_view receipt
     in
     if Runtime_startup_state.requires_setup () then Runtime_startup_state.set Available;
     receipt
@@ -3419,10 +3309,8 @@ let preview_config_text ?runtime_config_path content =
        | None -> []
        | Some registry ->
          rejected_exact_slot_refusals
-           ~runtimes:loaded.runtimes
            ~turned_off_ids:loaded.turned_off_ids
            ~gaps
-           (Runtime_exact_output_registry.resolver_snapshot registry)
            (Runtime_exact_output_registry.rejected_slots registry))
     | Commit_with_registry
         { application = (Exact_output_registry_kept _ | Exact_output_registry_unpublished _) as application

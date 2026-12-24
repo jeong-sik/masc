@@ -354,38 +354,33 @@ val exact_output_resolver_catalog :
     required set. *)
 
 val report_exact_output_registry
-  :  runtimes:t list
-  -> turned_off_ids:string list
+  :  turned_off_ids:string list
   -> gaps:exact_slot_body_deadline_gap list
   -> Runtime_exact_output_registry.t
   -> unit
 (** Log what [registry] left out: targets whose binding has no catalog row,
-    rejected lane slots (a slot rule 3 left out is counted, not diagnosed
-    again), [verifier_exact] slots that cannot judge, and the optional lanes
-    with nothing admitted. A rejected slot's binding is read from [runtimes],
-    its rule-3 gap from [gaps] and whether it is turned off from
-    [turned_off_ids], all the ones [registry] was built from.
+    rejected lane slots (a slot rule 3 left out is counted, not named again),
+    [verifier_exact] slots that cannot judge, and the optional lanes with
+    nothing admitted. A rejected slot's rule-3 gap is read from [gaps] and
+    whether it is turned off from [turned_off_ids], both the ones [registry]
+    was built from.
     Boot runs it after publishing and
     every config commit that replaces the registry runs it when what it
-    reports changed (a kept registry's rejected slots are listed, not
-    diagnosed, because it was built from an earlier text). The rule-3 slots
+    reports changed (a kept registry's rejected slots are listed without a
+    reason, because it was built from an earlier text). The rule-3 slots
     and lanes themselves are named by {!warn_exact_slot_degradation}. *)
 
 val rejected_exact_slot_refusals
-  :  runtimes:t list
-  -> turned_off_ids:string list
+  :  turned_off_ids:string list
   -> gaps:exact_slot_body_deadline_gap list
-  -> Agent_core.Exact_output.resolver_snapshot
   -> Runtime_exact_output_registry.rejected_slot list
   -> string list
-(** One sentence per slot that a publication against [resolver_snapshot] goes
-    without: its lane, position and id, why it is left out, and what to
-    write. They are the words {!report_exact_output_registry} logs. A slot
+(** One sentence per slot that a publication goes without: its lane, position
+    and id, and why it is left out. They are the words {!report_exact_output_registry} logs. A slot
     in {!turned_off_ids} has no sentence: it is
     dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2 Q5). A slot
-    in [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it. A
-    slot's binding is read from [runtimes]; [runtimes], [turned_off_ids] and
-    [gaps] are the ones the snapshot was built from. The deployment preflight refuses a
+    in [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it.
+    [turned_off_ids] and [gaps] are the ones the registry was built from. The deployment preflight refuses a
     runtime.toml with these, after it has refused any rule-3 gap with
     {!exact_slot_degradation}'s own list, so there a rule-3 slot does not
     reach this function. *)

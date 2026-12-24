@@ -8,6 +8,7 @@ type source = {
   complete : bool;
   detail : string option;
   observations : (string * Yojson.Safe.t) list list;
+  snapshot : Yojson.Safe.t option;
 }
 
 let ( let* ) = Result.bind
@@ -51,7 +52,7 @@ let rec finite = function
 
 let json_string = function Some text -> `String text | None -> `Null
 
-let lowercase_sha256 digest =
+let is_sha256 digest =
   String.length digest = 64
   && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) digest
 
@@ -59,7 +60,7 @@ let evidence_item item =
   let* fields = object_value "evidence item" item in
   let* sha256 = optional "sha256" (field fields "sha256") in
   let* () = match sha256 with
-    | Some digest when not (lowercase_sha256 digest) ->
+    | Some digest when not (is_sha256 digest) ->
       Error "sha256 must be a lowercase SHA-256 digest or null"
     | Some _ | None -> Ok () in
   let* uri = nonempty "evidence.uri" (field fields "uri") in
@@ -84,14 +85,21 @@ let sources_of_json = function
       let* complete = boolean "complete" (field fields "complete") in
       let* detail = optional "detail" (field fields "detail") in
       let* observations = Masc_result_list.map (object_value "observation") observations in
-      Ok { source_id; incarnation; cursor; complete; detail; observations }) items
+      let* snapshot = match field fields "snapshot_evidence" with
+        | `Null -> Ok None
+        | (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `String _) as kept ->
+          Result.map Option.some (evidence_item kept) in
+      Ok { source_id; incarnation; cursor; complete; detail; observations; snapshot }) items
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
     Error "sources must be an array"
 
-let coverage source =
+let coverage ?(missing = []) source =
+  let detail = match Option.to_list source.detail @ missing with
+    | [] -> None
+    | details -> Some (String.concat "; " details) in
   `Assoc [ "source_id", `String source.source_id; "incarnation", `String source.incarnation;
-           "cursor", json_string source.cursor; "complete", `Bool source.complete;
-           "detail", json_string source.detail ]
+           "cursor", json_string source.cursor;
+           "complete", `Bool (source.complete && List.is_empty missing); "detail", json_string detail ]
 
 (* Python's [json.dumps] with [ensure_ascii]: the two-character escapes it
    names, [\u00XX] for the other control characters and DEL, and a UTF-16
@@ -137,7 +145,11 @@ let stable_id parts =
 
 let source_keys = [ "source_id"; "incarnation"; "source_event_id" ]
 
-let row source observation ~lane ~subject ~title ~fields =
+type kind = Event | Value
+
+let kind_name = function Event -> "event" | Value -> "value"
+
+let row ?(kind = Event) source observation ~lane ~subject ~title ~fields =
   let* event_id = nonempty "observation.id" (field observation "id") in
   let* id = stable_id [ source.source_id; source.incarnation; event_id ] in
   let* observed_at = number "observed_at" (field observation "observed_at") in
@@ -148,7 +160,7 @@ let row source observation ~lane ~subject ~title ~fields =
     Error "row fields must have distinct names other than source_id, incarnation and source_event_id"
   else
     Ok (`Assoc [
-      "id", `String id; "lane_id", `String lane; "kind", `String "event"; "title", `String title;
+      "id", `String id; "lane_id", `String lane; "kind", `String (kind_name kind); "title", `String title;
       "observed_at", `Float observed_at; "subject_id", `String subject; "clock", `Null;
       "actor", json_string actor;
       "fields", `Assoc (("source_id", `String source.source_id)

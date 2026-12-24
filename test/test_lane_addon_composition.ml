@@ -682,24 +682,9 @@ let test_native_msx_history_crosses_worker_freeze_and_detach () =
       check string "full original history remains readable after Detach and Lane-store removal"
         expected (reconstruct before.input_count reference []))))
 
-let phrase_observer ~binding ~sources =
-  let tests = match Sys.getenv_opt "DUNE_SOURCEROOT" with
-    | Some root -> Filename.concat root "addons/tests"
-    | None -> Filename.concat (Filename.dirname Sys.executable_name) "../addons/tests" in
-  let script = {|import json, sys
-sys.path.insert(0, sys.argv[1])
-from protocol_case import ProtocolCase
-print(json.dumps(ProtocolCase().call("vst-phrase", json.loads(sys.argv[2]), json.loads(sys.argv[3]))))
-|} in
-  Eio_unix.run_in_systhread (fun () ->
-    let channel = Unix.open_process_args_in "python3"
-      [|"python3"; "-c"; script; tests; Yojson.Safe.to_string binding; Yojson.Safe.to_string sources|] in
-    let bytes = match In_channel.input_all channel with
-      | bytes -> bytes
-      | exception exn -> ignore (Unix.close_process_in channel); raise exn in
-    match Unix.close_process_in channel with
-    | Unix.WEXITED 0 -> unwrap (Types.output_of_json (Yojson.Safe.from_string bytes))
-    | _ -> fail "vst-phrase observer stdio process failed")
+let phrase_observer ~binding:_ ~sources =
+  let sources = unwrap (Addon_worker.sources_of_json sources) in
+  unwrap (Types.output_of_json (unwrap (Vst_phrase_worker.observe sources)))
 
 (* One rendered vst-phrase state in the snapshot_file envelope. The tool result
    and the Lane source both carry these exact bytes. The indentation and final

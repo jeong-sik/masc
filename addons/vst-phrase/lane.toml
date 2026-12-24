@@ -1,18 +1,15 @@
 id = "vst-phrase"
-revision = "0.1.1"
+revision = "0.2.0"
 title = "Native MIDI phrase playback"
 ui_category = "voice_media"
+runtime = "host_process"
 contributions = ["observe"]
-image = "masc-lane-vst-phrase:0.1.1"
-command = ["python3", "server.py"]
+command = ["masc-addon-worker", "vst-phrase"]
 
 [world.outputs.phrase]
 lanes = ["phrase"]
 
 [resources]
-cpus = 0.5
-memory_bytes = 134217728
-pids = 16
 max_reply_bytes = 4194304
 
 [interface]

@@ -33,6 +33,7 @@ import type {
   PulseShellSnapshot,
 } from './types'
 import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
+import { formatDueAt } from '../keepers/keeper-status-sentence'
 import { TURN_SLOT_SECONDS } from '../keepers/turn-context'
 
 export interface CompactNumber {
@@ -418,7 +419,7 @@ export function buildAttentionQueue(params: {
       })
     } else if (isKeeperPathResting(k)) {
       const rest = k.runtime_path_rest!
-      const detail = `모델 휴식 (${rest.runtime_id ?? k.runtime_id ?? '미확인'})${rest.release_at ? ` · 해제 ${rest.release_at}` : ''}${rest.release_basis ? ` · ${rest.release_basis}` : ''}`
+      const detail = `모델 휴식 (${rest.runtime_id ?? k.runtime_id ?? '미확인'})${rest.release_at ? ` · 해제 ${formatDueAt(rest.release_at)}` : ''}${rest.release_basis ? ` · ${rest.release_basis}` : ''}`
       items.push({
         id: `keeper-rest:${k.name}`,
         kind: 'keeper_failure',

@@ -18,7 +18,9 @@ resolved. Before merging, the integrator reads the review and comment text and
 checks the change or explanation that addresses each outstanding concern.
 
 Every pull request runs `pr-type-check.yml`, and main requires its `changes`,
-`type-check` and `rocq-proofs` checks. `changes` classifies the changed paths,
+`type-check` and `rocq-proofs` checks. A push to a same-repository pull request
+stops the unfinished runs of its older heads; two runs of one head both finish.
+`changes` classifies the changed paths,
 checks the changelog fragments the pull request changes, rejects merge commits
 and unpinned committed secrets, and when `radio_web` is true runs the radio
 add-on's receiver, installer and CLI web tests (`test_radio_web.py`,

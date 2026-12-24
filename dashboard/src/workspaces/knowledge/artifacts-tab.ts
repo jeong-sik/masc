@@ -67,9 +67,11 @@ import {
   readArtifactFoundationTheme,
   readDashboardStyleNonce,
 } from '../../lib/artifact-html-foundation'
+import { isAbortError } from '../../lib/async-state'
 import { formatRelativeTime } from '../../lib/format-time'
 import { isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
+import { err, ok, type Result } from '../../lib/result'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { containsWorkspaceMediaRef } from '../../lib/keeper-media'
 
@@ -203,7 +205,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const importFileInputRef = useRef<HTMLInputElement | null>(null)
   const autoOpenedDraftKeyRef = useRef<string | null>(null)
 
-  const [checksList, setChecksList] = useState<ArtifactCheckList | null>(null)
+  // What the last read of the checks answered, or why it did not. `null` until one ended.
+  const [checksList, setChecksList] = useState<Result<ArtifactCheckList, string> | null>(null)
   const [togglingCheckId, setTogglingCheckId] = useState<string | null>(null)
 
   const [doc, setDoc] = useState<ArtifactDocumentData | null>(null)
@@ -286,9 +289,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     try {
       const listing = await fetchArtifactChecks(ctrl.signal)
       if (!mountedRef.current || ctrl.signal.aborted) return
-      setChecksList(listing)
-    } catch {
-      // Checks listing is optional in read-only or degraded test environments; never block artifact viewing.
+      setChecksList(ok(listing))
+    } catch (e) {
+      if (!mountedRef.current || ctrl.signal.aborted || isAbortError(e)) return
+      setChecksList(err(`확인 기록을 읽지 못했습니다. (${e instanceof Error ? e.message : String(e)})`))
     }
   }, [])
 
@@ -467,12 +471,18 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const resolveCheckState = useCallback((item: PublishedArtifactItem): ArtifactCheckState | null => {
     if (!checksList || !item.sha256) return null
-    return resolveArtifactCheck(item, checksList)
+    return checksList.ok
+      ? resolveArtifactCheck(item, checksList.value)
+      : { kind: 'unknown', message: checksList.error }
   }, [checksList])
+  const checksUnread = checksList === null ? null
+    : !checksList.ok ? checksList.error
+      : checksList.value.diagnostics.length > 0 ? `확인 기록 ${checksList.value.diagnostics.length}개를 읽지 못했습니다.`
+        : null
 
   const toggleCheck = useCallback(async (item: PublishedArtifactItem) => {
-    if (!canManageWorkspaceContent(authSession.peek()) || !checksList || !item.sha256) return
-    const state = resolveArtifactCheck(item, checksList)
+    if (!canManageWorkspaceContent(authSession.peek()) || !checksList?.ok || !item.sha256) return
+    const state = resolveArtifactCheck(item, checksList.value)
     if (state.kind !== 'known') {
       pushShellToast(state.message, 'warning')
       return
@@ -483,9 +493,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       const updated = await setArtifactCheck(item, state.check, nextChecked)
       if (!mountedRef.current) return
       setChecksList((prev) => {
-        if (!prev) return prev
-        const rest = prev.checks.filter((c) => !(c.id === updated.id && c.revision === updated.revision))
-        return { ...prev, checks: [...rest, updated] }
+        if (!prev?.ok) return prev
+        const rest = prev.value.checks.filter((c) => !(c.id === updated.id && c.revision === updated.revision))
+        return ok({ ...prev.value, checks: [...rest, updated] })
       })
       pushShellToast(updated.checked ? '문서를 확인 완료로 표시했습니다.' : '문서 확인 표시를 해제했습니다.', 'success')
     } catch (e) {
@@ -921,6 +931,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       ${diagnostics.length > 0 && html`
         <div className="kn-notice kn-notice--warn kn-inset">
           읽기 진단 경고 ${diagnostics.length}건
+        </div>
+      `}
+      ${checksUnread && html`
+        <div className="kn-notice kn-notice--warn kn-inset" role="status">
+          ${checksUnread} 어느 문서를 확인했는지 지금은 알 수 없습니다.
         </div>
       `}
 

@@ -319,6 +319,38 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     })
   })
 
+  it('gives the reason the checks could not be read and offers no toggle meanwhile', async () => {
+    const mdId = `artifact-${'5'.repeat(32)}`
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input, init) => {
+      const url = String(input)
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
+          artifacts: [makeArtifactSummary(mdId, 'Markdown Spec', 'markdown')],
+          diagnostics: [],
+        })))
+      }
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === mdId) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+          artifact: makeArtifactSummary(mdId, 'Markdown Spec', 'markdown'),
+          content: '# Markdown Spec\n\nBody text\n',
+          revisions: [],
+        })))
+      }
+      if (graphqlOperation(url, init) === 'PublishedArtifactChecksQuery') {
+        return Promise.resolve(jsonResponse({ errors: [{ message: 'checks store locked' }] }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    }))
+
+    const view = render(html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+
+    await view.findByText(/checks store locked/)
+    await view.findByTestId('artifact-open-draft-btn')
+    expect(view.queryByTestId('artifact-check-toggle')).toBeNull()
+  })
+
   it('opens draft editor without render loop and preserves unsaved edits across tab switches and other screens', async () => {
     const artA = 'artifact-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     const artB = 'artifact-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'

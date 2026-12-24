@@ -34,159 +34,30 @@ let open_file_peek_in_code (m : Model.t) (peek : Nav.file_peek) =
           { epoch = next.epoch; req = Cmd.Get_workspace_file { scope; path = peek.path } };
       ] )
 
-let find_writable_runtime_field (schema : Wire_config.config_schema) =
-  List.find_map
-    (fun (sec : Wire_config.schema_section) ->
-      List.find_map
-        (fun (f : Wire_config.schema_field) ->
-          let is_runtime_key =
-            String.equal f.key "runtime"
-            || String.equal f.key "runtime_id"
-            || String.equal f.key "model"
-            || String.equal f.key "default_route"
-          in
-          let is_string_like =
-            match f.kind with
-            | Wire_config.Field_string | Wire_config.Field_enum _ -> true
-            | Wire_config.Field_bool
-            | Wire_config.Field_int _
-            | Wire_config.Field_float _
-            | Wire_config.Field_text
-            | Wire_config.Field_string_list
-            | Wire_config.Field_structured
-            | Wire_config.Field_secret ->
-                false
-          in
-          if f.writable && is_runtime_key && is_string_like then Some f
-          else None)
-        sec.fields)
-    schema.sections
+(* The Keeper whose chat or details are on the screen. *)
+let keeper_on_screen (m : Model.t) =
+  if
+    Option.is_none (Model.active_inspector m)
+    && Nav.equal_workspace m.nav.workspace Nav.Keepers
+    && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
+  then Model.selected_keeper_name m
+  else None
 
-let apply_model_selection ~now ~runtime_id (m : Model.t) =
-  let m0 = { m with nav = { m.nav with overlay = None } } in
-  let target_keeper =
-    match Model.active_inspector m0 with
-    | Some _ -> None
-    | None ->
-        if
-          Nav.equal_workspace m0.nav.workspace Nav.Keepers
-          && (m0.nav.pane_index >= 1 || Model.is_zoomed_active m0)
-        then Model.selected_keeper_name m0
-        else None
-  in
-  let direct_keeper_assignment =
-    match target_keeper, Observed.to_option m0.runtime.runtime_config_raw with
-    | Some keeper, Some meta ->
-        let previous_runtime_id = List.assoc_opt keeper meta.assignments in
-        let next =
-          Model.with_toast ~now ~level:Model.Toast_info
-            (Say.make
-               ~ko:(Printf.sprintf "%s 런타임 변경 요청: %s" keeper runtime_id)
-               ~en:(Printf.sprintf "Assigning runtime for %s -> %s" keeper runtime_id))
-            m0
-        in
-        Some
-          ( next
-          , [
-              Cmd.Http_post
-                {
-                  epoch = next.epoch;
-                  req =
-                    Cmd.Post_runtime_assignment
-                      {
-                        keeper_name = keeper;
-                        runtime_id = Some runtime_id;
-                        source_revision = Some meta.source_revision;
-                        previous_runtime_id;
-                      };
-                };
-            ] )
-    | Some _, None | None, (Some _ | None) -> None
-  in
-  let staged_keeper_dry_run =
-    match direct_keeper_assignment with
-    | Some _ as direct -> direct
-    | None -> (
-        match target_keeper, Observed.to_option m0.config.schema with
-    | Some keeper, Some schema
-      when Config_store.equal_config_target schema.target
-             (Wire_config.Target_keeper keeper) -> (
-        match find_writable_runtime_field schema with
-        | None -> None
-        | Some fld -> (
-            let config =
-              m0.config
-              |> Config_store.set_target (Wire_config.Target_keeper keeper)
-              |> Config_store.set_tab Nav.Settings_keepers_companies
-              |> Config_store.stage_patch ~full_key:fld.full_key
-                   (Wire_config.Set_scalar
-                      { table = fld.table; key = fld.key; value = runtime_id })
-            in
-            match Config_store.build_patch_request ~dry_run:true config with
-            | Error _ -> None
-            | Ok req ->
-                let config = Config_store.mark_dry_run_loading config in
-                let nav =
-                  {
-                    m0.nav with
-                    overlay =
-                      Some (Nav.Settings Nav.Settings_keepers_companies);
-                    filter_focused = false;
-                  }
-                in
-                let next =
-                  { m0 with nav; config }
-                  |> Model.with_toast ~now ~level:Model.Toast_info
-                       (Say.make
-                          ~ko:
-                            (Printf.sprintf
-                               "%s 런타임 변경 미리보기: %s (Ctrl+S 저장)"
-                               keeper runtime_id)
-                          ~en:
-                            (Printf.sprintf
-                               "Dry-run runtime switch for %s -> %s (Ctrl+S to \
-                                save)"
-                               keeper runtime_id))
-                in
-                Some
-                  ( next
-                  , [
-                      Cmd.Http_post
-                        { epoch = next.epoch; req = Cmd.Post_config_patch req };
-                    ] )))
-    | Some _, (Some _ | None) | None, (Some _ | None) -> None)
-  in
-  match staged_keeper_dry_run with
-  | Some res -> res
-  | None ->
-      let config =
-        m0.config
-        |> Config_store.set_target Wire_config.Target_runtime
-        |> Config_store.set_tab Nav.Settings_providers_models
-        |> Config_store.set_search_query runtime_id
-      in
-      let next, view_cmds =
-        Update_nav.open_overlay { m0 with config }
-          (Nav.Settings Nav.Settings_providers_models)
-      in
-      let cmds =
-        match view_cmds with
-        | [] ->
-            [
-              Cmd.Http_get
-                {
-                  epoch = next.epoch;
-                  req = Cmd.Get_config_schema Wire_config.Target_runtime;
-                };
-            ]
-        | _ -> view_cmds
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make
-             ~ko:("설정에서 런타임 확인/변경: " ^ runtime_id)
-             ~en:("Inspect/edit runtime in Settings: " ^ runtime_id))
-          next
-      , cmds )
+let open_models (m : Model.t) =
+  let m = { m with nav = { m.nav with overlay = None } } in
+  if Model.models_in_front m && Option.is_none (Model.active_inspector m) then (m, [])
+  else
+    let open_list models =
+      match keeper_on_screen m with
+      | Some name -> Models_store.show (Models_panel.find_keeper name) models
+      | None -> models
+    in
+    let runtime =
+      m.runtime
+      |> Runtime_store.set_tab Nav.Runtime_models
+      |> Runtime_store.map_models open_list
+    in
+    Update_nav.jump_to_workspace ~return_from:m { m with runtime } Nav.Runtime
 
 let schema_has_field_key (config : Config_store.t) key =
   match Observed.to_option config.schema with

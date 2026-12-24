@@ -255,7 +255,6 @@ val set_active_filter_query : string -> Model.t -> Model.t * Cmd.t list
 
 val palette_filtered_commands : Model.t -> Keymap.palette_command list
 val palette_filtered_keepers : Model.t -> Wire_fleet.keeper_summary list
-val palette_filtered_models : Model.t -> Wire_runtime.runtime_option list
 
 val resolve_target_keeper : Model.t -> string option
 
@@ -406,7 +405,6 @@ val exact_run_inspector_lines :
   width:int -> Model.t -> run_id:string -> styled_line list
 val file_peek_display_lines :
   width:int -> wrapped:bool -> string -> (int option * string) list
-val runtime_preview_warning_lines : width:int -> Runtime_store.t -> string list
 val runtime_pp_detail_lines : width:int -> Model.t -> styled_line list
 val artifact_json_wrapped_lines : width:int -> string -> string list
 val log_detail_visible_tree_lines :

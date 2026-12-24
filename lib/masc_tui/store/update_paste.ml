@@ -55,7 +55,6 @@ let apply_paste ~now (m : Model.t) text =
                   | Nav.Goal_confirmation_proof
                   | Nav.Memory_act_form
                   | Nav.Wiki_edit_form
-                  | Nav.Runtime_assign_form
                   | Nav.Setup_account_key_form
                   | Nav.Setup_login_start_form
                   | Nav.Ma_provider_login_form
@@ -81,14 +80,9 @@ let apply_paste ~now (m : Model.t) text =
                   | Nav.Prompt_override_form _
                   | Nav.Preset_create_form
                   | Nav.Runtime_param_set_form _
-                  | Nav.Default_route_edit
-                  | Nav.Lane_rename_form _
                   | Nav.Addon_decl_form _
                   | Nav.Addon_act_form _
                   | Nav.Browser_interact_form _
-                  | Nav.Runtime_lane_create
-                  | Nav.Runtime_lane_edit _
-                  | Nav.Runtime_lane_delete _
                   | Nav.Task_create_form
                   | Nav.Task_transition_form _
                   | Nav.Task_link_goal _
@@ -178,6 +172,9 @@ let apply_paste ~now (m : Model.t) text =
         | Nav.System_gate Nav.Media_viewer ) ->
         (m, [])
     | None ->
+        match Update_models.paste (Update_key_text.strip_newlines text) m with
+        | Here next -> (next, [])
+        | Not_here ->
         if m.nav.filter_focused then
           let prev_q = Update_nav.current_filter_query m in
           let q = prev_q ^ Update_key_text.strip_newlines text in

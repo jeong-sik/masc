@@ -124,7 +124,6 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
-            | Nav.Runtime_assign_form
             | Nav.Setup_account_key_form
             | Nav.Setup_login_start_form
             | Nav.Ma_provider_login_form
@@ -150,14 +149,9 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Prompt_override_form _
             | Nav.Preset_create_form
             | Nav.Runtime_param_set_form _
-            | Nav.Default_route_edit
-            | Nav.Lane_rename_form _
             | Nav.Addon_decl_form _
             | Nav.Addon_act_form _
             | Nav.Browser_interact_form _
-            | Nav.Runtime_lane_create
-            | Nav.Runtime_lane_edit _
-            | Nav.Runtime_lane_delete _
             | Nav.Task_create_form
             | Nav.Task_transition_form _
             | Nav.Task_link_goal _
@@ -488,19 +482,15 @@ let copy_selected ~now (m : Model.t) =
                     Option.map
                       (fun (c : Wire_runtime.connector_row) -> c.connector_id)
                       (Runtime_store.selected_connector m.runtime)
-                | Nav.Runtime_quotas_credits ->
-                    Option.map
-                      (fun (a : Wire_runtime.account_usage) -> a.scope_id)
-                      (Runtime_store.selected_credit_account
-                         ~now_unix:m.freshness.last_wall_unix m.runtime)
+                | Nav.Runtime_models -> None
                 | Nav.Runtime_efficiency_spend ->
                     Option.map
                       (fun (r : Runtime_store.keeper_spend_row) -> r.keeper)
                       (Runtime_store.selected_keeper_spend_row m.runtime)
-                | Nav.Runtime_failover_lanes ->
+                | Nav.Runtime_job_runs ->
                     Option.map
-                      (fun (l : Wire_runtime.failover_lane) -> l.id)
-                      (Runtime_store.selected_lane m.runtime)))))
+                      (fun (run : Wire_runtime.exact_lane_run) -> run.run_id)
+                      (Runtime_store.selected_job_run m.runtime)))))
   in
   match text_opt with
   | Some txt ->
@@ -817,10 +807,10 @@ let open_external ~now (m : Model.t) =
                            ~en:"Focus Browser Tabs (Tab → Space) to open a tab URL with [o]")
                         m
                     , [] )
-              | Nav.Runtime_quotas_credits ->
+              | Nav.Runtime_models ->
                   open_url_or_notice m.runtime.setup_login_auth_url
               | Nav.Runtime_efficiency_spend
-              | Nav.Runtime_failover_lanes
+              | Nav.Runtime_job_runs
               | Nav.Runtime_tools_usage
               | Nav.Runtime_connectors ->
                   (m, []))

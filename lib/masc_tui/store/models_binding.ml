@@ -1,0 +1,59 @@
+open Masc_tui_core
+open Masc_tui_keymap
+open Masc_tui_protocol
+open Wire_models
+
+type act = Models_store.t -> Models_store.t * Models_save.request list
+type key = Enter | Escape | Tab | Back_tab | Left | Right | Letter of string
+type t = { hint : (string * Say.t) option; keys : (key * act) list }
+
+let pair shown ~ko ~en keys = { hint = Some (shown, Say.make ~ko ~en); keys }
+
+let on ?key shown ~ko ~en act =
+  pair shown ~ko ~en [ (Option.value key ~default:(Letter shown), act) ]
+
+let read (event : Keymap.Input.key_event) =
+  if event.mods.ctrl || event.mods.alt then None
+  else
+    match event.key with
+    | Char letter -> Some (Letter letter)
+    | Enter -> Some Enter
+    | Escape -> Some Escape
+    | Tab -> Some (if event.mods.shift then Back_tab else Tab)
+    | Left -> Some Left
+    | Right -> Some Right
+    | Backspace | Delete | Insert | Up | Down | Home | End | Page_up | Page_down
+    | Function _ ->
+        None
+
+let find bindings key = List.find_map (fun binding -> List.assoc_opt key binding.keys) bindings
+
+let quiet change t = (change t, [])
+let show panel = quiet (Models_store.show panel)
+let tell says = quiet (Models_store.tell says)
+let save edit = Models_store.ask (Change edit)
+let refuses letter says = { hint = None; keys = [ (Letter letter, tell says) ] }
+
+let remove_order (settings : Wire_models.t) name =
+  let order = List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders in
+  let is_default = Option.equal String.equal settings.default_order (Some name) in
+  match order with
+  | Some { fusion_seats = _ :: _ as seats; _ } ->
+      let seats = String.concat ", " seats in
+      tell
+        (Say.make
+           ~ko:
+             (Printf.sprintf
+                "Fusion의 %s 자리가 이 순서를 씁니다. Fusion 설정에서 먼저 바꾸세요." seats)
+           ~en:
+             (Printf.sprintf
+                "Fusion uses this order for %s. Change that in the Fusion settings first."
+                seats))
+  | Some _ when List.length settings.orders = 1 ->
+      tell
+        (Say.make
+           ~ko:"하나뿐인 순서라 지울 수 없습니다. 새 순서를 먼저 만드세요."
+           ~en:"This is the only order. Make another one first.")
+  | Some _ when is_default || Models_rows.walkers settings name <> [] ->
+      show (Models_panel.find_order settings ~from:None (Users_go name))
+  | Some _ | None -> save (Remove_order { order = name; keepers_to = None })

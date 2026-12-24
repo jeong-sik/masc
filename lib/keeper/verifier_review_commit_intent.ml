@@ -42,22 +42,22 @@ let decode ~original ~judgment ~authority (change:P.change) =
   let verification_id = V.verification_id original in
   let open Yojson.Safe.Util in
   try
-    let fields=to_assoc change.after in
-    let* ()=if List.sort String.compare (List.map fst fields)=
-      ["authority_actor";"notes";"original_digest";"producer";"review";"schema";
-       "started_at";"task_id";"verification_id"]
-      && member "schema" change.after=`String "verifier_domain_commit/v1"
-      && member "original_digest" change.after=`String original_digest
-      && member "verification_id" change.after=`String verification_id
-      && member "task_id" change.after=`String task_id
-      && member "producer" change.after=`String (Verifier_review_original.review_request original).AR.agent_name
-      && member "authority_actor" change.after=`String (Masc_domain.completion_authority_actor authority)
-      && Yojson.Safe.equal (member "review" change.after) (O.result_to_json result)
+    let* fields=Json_decode_fields.object_fields ~context:"domain commit intent"
+        ~required:["schema";"original_digest";"verification_id";"task_id";"producer";
+          "authority_actor";"review";"notes";"started_at"] change.after in
+    let field key=List.assoc key fields in
+    let* ()=if field "schema"=`String "verifier_domain_commit/v1"
+      && field "original_digest"=`String original_digest
+      && field "verification_id"=`String verification_id
+      && field "task_id"=`String task_id
+      && field "producer"=`String (Verifier_review_original.review_request original).AR.agent_name
+      && field "authority_actor"=`String (Masc_domain.completion_authority_actor authority)
+      && Yojson.Safe.equal (field "review") (O.result_to_json result)
       then Ok () else Error "domain commit intent differs from its immutable original" in
-    let* ()=if member "notes" change.after=`String notes then Ok ()
+    let* ()=if field "notes"=`String notes then Ok ()
       else Error "original commit notes differ from retained host judgment" in
-    let started_at=member "started_at" change.after |> to_string in
-    let* result=O.result_of_json (member "review" change.after) in
+    let started_at=field "started_at" |> to_string in
+    let* result=O.result_of_json (field "review") in
     let* status=before_status ~original change.before in
     let* ()=match status with
       | Masc_domain.AwaitingVerification awaiting when awaiting.started_at=started_at -> Ok ()

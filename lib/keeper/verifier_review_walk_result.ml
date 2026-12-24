@@ -65,25 +65,26 @@ let failure_of_label label =
   List.find_opt (fun failure -> String.equal (failure_label failure) label) all_of_failure
 
 let candidate_of_json json =
-  let malformed = Error "walk result candidate is malformed" in
-  match json with
-  | `Assoc fields
-    when List.sort String.compare (List.map fst fields)
-         = [ "certainty"; "error_category"; "failure"; "runtime_id" ] ->
-    (match
-       ( List.assoc "runtime_id" fields
-       , List.assoc "certainty" fields
-       , List.assoc "error_category" fields
-       , List.assoc "failure" fields )
-     with
-     | `String runtime_id, `String certainty, `String error_category, `String failure
-       when String.trim runtime_id <> "" && String.trim error_category <> "" ->
-       (match certainty_of_label certainty, failure_of_label failure with
-        | Some certainty, Some failure -> Ok { runtime_id; certainty; error_category; failure }
-        | None, (Some _ | None) | Some _, None ->
-          Error "walk result candidate has an unknown certainty or failure")
-     | _, _, _, _ -> malformed)
-  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> malformed
+  let open Result.Syntax in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"walk result candidate"
+      ~required:[ "runtime_id"; "certainty"; "error_category"; "failure" ]
+      json
+  in
+  match
+    ( List.assoc "runtime_id" fields
+    , List.assoc "certainty" fields
+    , List.assoc "error_category" fields
+    , List.assoc "failure" fields )
+  with
+  | `String runtime_id, `String certainty, `String error_category, `String failure
+    when String.trim runtime_id <> "" && String.trim error_category <> "" ->
+    (match certainty_of_label certainty, failure_of_label failure with
+     | Some certainty, Some failure -> Ok { runtime_id; certainty; error_category; failure }
+     | None, (Some _ | None) | Some _, None ->
+       Error "walk result candidate has an unknown certainty or failure")
+  | _, _, _, _ -> Error "walk result candidate is malformed"
 
 type observed =
   | Cancellation
@@ -96,28 +97,25 @@ let observed_of_json json =
   if Yojson.Safe.equal json cancelled
   then Ok Cancellation
   else (
-    match json with
-    | `Assoc fields ->
-      (match
-         ( List.sort String.compare (List.map fst fields)
-         , List.assoc_opt "schema" fields
-         , List.assoc_opt "candidate_failures" fields
-         , List.assoc_opt "result" fields )
-       with
-       | ( [ "candidate_failures"; "result"; "schema" ]
-         , Some (`String found)
-         , Some (`List candidates)
-         , Some result )
-         when String.equal found schema ->
+    match
+      Json_decode_fields.object_fields
+        ~context:"walk result"
+        ~required:[ "schema"; "candidate_failures"; "result" ]
+        json
+    with
+    | Error _ -> untyped
+    | Ok fields ->
+      (match List.assoc "schema" fields, List.assoc "candidate_failures" fields with
+       | `String found, `List candidates when String.equal found schema ->
          List.fold_left
            (fun decoded candidate ->
               Result.bind decoded (fun decoded ->
                 Result.map (fun candidate -> candidate :: decoded) (candidate_of_json candidate)))
            (Ok [])
            candidates
-         |> Result.map (fun candidates -> Typed (List.rev candidates, result))
-       | _, _, _, _ -> untyped)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> untyped)
+         |> Result.map (fun candidates ->
+           Typed (List.rev candidates, List.assoc "result" fields))
+       | _, _ -> untyped))
 
 let read progress =
   let module P = Lane_addon_request_progress in

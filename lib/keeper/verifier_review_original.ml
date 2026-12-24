@@ -6,26 +6,9 @@ open Result.Syntax
 
 let schema = "verifier_review_original/v4"
 
-(* Strict JSON decoding helpers. A decoder that reads a required key with a
-   bare [List.assoc] leaks [Not_found] out of the [result] on a missing key,
-   and one that ignores unknown or duplicate fields is not the strict inverse
-   the interface documents. [require_fields] rejects both; [field] then reads a
-   key that is known to be present exactly once. *)
-
-let require_fields ~what ~expected fields =
-  let seen = List.map fst fields in
-  let has_dup = List.length seen <> List.length (List.sort_uniq String.compare seen) in
-  if has_dup
-  then Error (Printf.sprintf "%s has duplicate fields" what)
-  else (
-    let seen_sorted = List.sort String.compare seen in
-    let expected_sorted = List.sort String.compare expected in
-    if seen_sorted <> expected_sorted
-    then
-      Error
-        (Printf.sprintf "%s has an unexpected field set (want [%s])" what
-           (String.concat "; " expected_sorted))
-    else Ok ())
+(* Every object below is closed ([Json_decode_fields.object_fields]): a decoder
+   that ignored an unknown or repeated field would not be the strict inverse
+   the interface documents. *)
 
 let field key fields : (Yojson.Safe.t, string) result =
   match List.assoc_opt key fields with
@@ -221,20 +204,18 @@ let evidence_image_of_json (json : Yojson.Safe.t) : (AR.evidence_image, string) 
     | `Int value when value >= 0 -> Ok value
     | _ -> Error (Printf.sprintf "evidence_image %s must be a non-negative integer" key)
   in
-  match json with
-  | `Assoc fields ->
-    let* () =
-      require_fields ~what:"evidence_image"
-        ~expected:[ "image_reference"; "image_sha256"; "image_bytes"; "image_media_type"; "image_body_base64" ]
-        fields
-    in
-    let* image_reference = text "image_reference" fields in
-    let* image_sha256 = text "image_sha256" fields in
-    let* image_bytes = int "image_bytes" fields in
-    let* image_media_type = text "image_media_type" fields in
-    let* image_body_base64 = text "image_body_base64" fields in
-    Ok AR.{ image_reference; image_sha256; image_bytes; image_media_type; image_body_base64 }
-  | _ -> Error "evidence_image must be an object"
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"evidence_image"
+      ~required:[ "image_reference"; "image_sha256"; "image_bytes"; "image_media_type"; "image_body_base64" ]
+      json
+  in
+  let* image_reference = text "image_reference" fields in
+  let* image_sha256 = text "image_sha256" fields in
+  let* image_bytes = int "image_bytes" fields in
+  let* image_media_type = text "image_media_type" fields in
+  let* image_body_base64 = text "image_body_base64" fields in
+  Ok AR.{ image_reference; image_sha256; image_bytes; image_media_type; image_body_base64 }
 ;;
 
 let review_request_to_json (req : AR.review_request) : Yojson.Safe.t =
@@ -282,27 +263,25 @@ let review_request_of_json (json : Yojson.Safe.t) : (AR.review_request, string) 
       go [] values
     | _ -> Error (Printf.sprintf "review_request %s must be a list" key)
   in
-  match json with
-  | `Assoc fields ->
-    let* () =
-      require_fields ~what:"review_request"
-        ~expected:[ "task_title"; "task_description"; "completion_notes"; "agent_name"; "task_id"; "evidence_refs"; "evidence_images" ]
-        fields
-    in
-    (* [build_prompt] renders task_description and completion_notes without
-       any non-blank check, and the runtime can legitimately carry an empty
-       completion_notes; decode accepts the same blank strings prepare accepts
-       so a stored original always reads back. Only the identity fields
-       (task_title, agent_name, task_id) require non-blank. *)
-    let* task_title = text "task_title" fields in
-    let* task_description = field_string "task_description" fields in
-    let* completion_notes = field_string "completion_notes" fields in
-    let* agent_name = text "agent_name" fields in
-    let* task_id = text "task_id" fields in
-    let* evidence_refs = string_list "evidence_refs" fields in
-    let* evidence_images = image_list "evidence_images" fields in
-    Ok AR.{ task_title; task_description; completion_notes; agent_name; task_id; evidence_refs; evidence_images }
-  | _ -> Error "review_request must be an object"
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"review_request"
+      ~required:[ "task_title"; "task_description"; "completion_notes"; "agent_name"; "task_id"; "evidence_refs"; "evidence_images" ]
+      json
+  in
+  (* [build_prompt] renders task_description and completion_notes without
+     any non-blank check, and the runtime can legitimately carry an empty
+     completion_notes; decode accepts the same blank strings prepare accepts
+     so a stored original always reads back. Only the identity fields
+     (task_title, agent_name, task_id) require non-blank. *)
+  let* task_title = text "task_title" fields in
+  let* task_description = field_string "task_description" fields in
+  let* completion_notes = field_string "completion_notes" fields in
+  let* agent_name = text "agent_name" fields in
+  let* task_id = text "task_id" fields in
+  let* evidence_refs = string_list "evidence_refs" fields in
+  let* evidence_images = image_list "evidence_images" fields in
+  Ok AR.{ task_title; task_description; completion_notes; agent_name; task_id; evidence_refs; evidence_images }
 ;;
 
 let evidence_posture_to_json (posture : AR.evidence_posture) : Yojson.Safe.t =
@@ -329,25 +308,23 @@ let confirmation_to_json ({ baseline; new_flaws } : Flaw_rejection_chain.confirm
     ]
 ;;
 
-let confirmation_of_json = function
-  | `Assoc fields ->
-    let* () =
-      require_fields
-        ~what:"verdict_question confirmation"
-        ~expected:[ baseline_field; new_flaws_field ]
-        fields
-    in
-    let* baseline = Result.bind (field baseline_field fields) Rejection_flaws.of_yojson in
-    let* new_flaws =
-      let* value = field new_flaws_field fields in
-      match value with
-      | `List [] -> Ok []
-      | `List (_ :: _) -> Result.map Rejection_flaws.to_list (Rejection_flaws.of_yojson value)
-      | _ -> Error "verdict_question confirmation new_flaws must be a list"
-    in
-    Flaw_rejection_chain.confirmation_of ~baseline ~new_flaws
-    |> Result.map_error (fun detail -> "verdict_question confirmation: " ^ detail)
-  | _ -> Error "verdict_question confirmation must be an object"
+let confirmation_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"verdict_question confirmation"
+      ~required:[ baseline_field; new_flaws_field ]
+      json
+  in
+  let* baseline = Result.bind (field baseline_field fields) Rejection_flaws.of_yojson in
+  let* new_flaws =
+    let* value = field new_flaws_field fields in
+    match value with
+    | `List [] -> Ok []
+    | `List (_ :: _) -> Result.map Rejection_flaws.to_list (Rejection_flaws.of_yojson value)
+    | _ -> Error "verdict_question confirmation new_flaws must be a list"
+  in
+  Flaw_rejection_chain.confirmation_of ~baseline ~new_flaws
+  |> Result.map_error (fun detail -> "verdict_question confirmation: " ^ detail)
 ;;
 
 let verdict_question_to_json (question : AR.verdict_question) : Yojson.Safe.t =
@@ -385,44 +362,37 @@ let verdict_question_of_json (json : Yojson.Safe.t) : (AR.verdict_question, stri
       go [] values
     | _ -> Error (Printf.sprintf "verdict_question %s must be a list" key)
   in
-  match json with
-  | `Assoc fields ->
-    let question_fields =
-      [ "completion_contract"; "required_evidence"; "evidence_posture"; "few_shot_block" ]
-    in
-    let* () =
-      require_fields ~what:"verdict_question"
-        ~expected:
-          (if List.mem_assoc confirmation_field fields
-           then confirmation_field :: question_fields
-           else question_fields)
-        fields
-    in
-    let* completion_contract =
-      let* value = field "completion_contract" fields in
-      match value with
-      | `Null -> Ok None
-      | `List _ -> string_list "completion_contract" [ ("completion_contract", value) ] |> Result.map Option.some
-      | _ -> Error "verdict_question completion_contract must be null or a list of strings"
-    in
-    let* required_evidence = string_list "required_evidence" fields in
-    let* evidence_posture =
-      let* value = field "evidence_posture" fields in
-      evidence_posture_of_json value
-    in
-    let* few_shot_block =
-      let* value = field "few_shot_block" fields in
-      match value with
-      | `String value -> Ok value
-      | _ -> Error "verdict_question few_shot_block must be text"
-    in
-    let* confirmation =
-      match List.assoc_opt confirmation_field fields with
-      | None -> Ok None
-      | Some value -> Result.map Option.some (confirmation_of_json value)
-    in
-    Ok AR.{ completion_contract; required_evidence; evidence_posture; few_shot_block; confirmation }
-  | _ -> Error "verdict_question must be an object"
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"verdict_question"
+      ~required:[ "completion_contract"; "required_evidence"; "evidence_posture"; "few_shot_block" ]
+      ~optional:[ confirmation_field ]
+      json
+  in
+  let* completion_contract =
+    let* value = field "completion_contract" fields in
+    match value with
+    | `Null -> Ok None
+    | `List _ -> string_list "completion_contract" [ ("completion_contract", value) ] |> Result.map Option.some
+    | _ -> Error "verdict_question completion_contract must be null or a list of strings"
+  in
+  let* required_evidence = string_list "required_evidence" fields in
+  let* evidence_posture =
+    let* value = field "evidence_posture" fields in
+    evidence_posture_of_json value
+  in
+  let* few_shot_block =
+    let* value = field "few_shot_block" fields in
+    match value with
+    | `String value -> Ok value
+    | _ -> Error "verdict_question few_shot_block must be text"
+  in
+  let* confirmation =
+    match List.assoc_opt confirmation_field fields with
+    | None -> Ok None
+    | Some value -> Result.map Option.some (confirmation_of_json value)
+  in
+  Ok AR.{ completion_contract; required_evidence; evidence_posture; few_shot_block; confirmation }
 ;;
 
 let lookup_root_to_json (root : AR.lookup_root) : Yojson.Safe.t =
@@ -475,23 +445,6 @@ let lookup_schemas_of_json (json : Yojson.Safe.t) : (string list, string) result
   | _ -> Error "lookup_schemas must be a list"
 ;;
 
-let field_names =
-  [ "attempt"
-  ; "authority_binding"
-  ; "generator_runtime"
-  ; "lookup_root"
-  ; "lookup_schemas"
-  ; "output_contract"
-  ; "question"
-  ; "question_binding"
-  ; "review_request"
-  ; "schema"
-  ; "system_instructions"
-  ; "system_prompt"
-  ; "verification_id"
-  ]
-;;
-
 let content_to_json t =
   `Assoc
     [ "schema", `String schema
@@ -527,80 +480,89 @@ let prepare ~generator_runtime ~verification_id ~attempt ~question ~lookup req =
 ;;
 
 let of_json json =
-  match json with
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    let has_dup = List.length names <> List.length (List.sort_uniq String.compare names) in
-    let names_sorted = List.sort String.compare names in
-    if has_dup
-    then Error "verifier review original has duplicate fields"
-    else if names_sorted <> field_names
-    then Error "verifier review original has an unexpected field set"
-    else (
-      let text key =
-        let* value = field key fields in
-        match value with
-        | `String value when String.trim value <> "" -> Ok value
-        | _ -> Error (Printf.sprintf "verifier review original %s must be non-blank text" key)
-      in
-      let* version = text "schema" in
-      let* () =
-        if String.equal version schema
-        then Ok ()
-        else Error "verifier review original has an unknown schema"
-      in
-      let* verification_id = text "verification_id" in
-      let digest_field key what =
-        let* value = text key in
-        if String_util.is_lowercase_sha256_hex value then Ok value
-        else Error (Printf.sprintf "verifier review original %s digest is invalid" what) in
-      let* question_binding = digest_field "question_binding" "question" in
-      let* authority_binding = digest_field "authority_binding" "authority" in
-      let* system_prompt = text "system_prompt" in
-      let* system_instructions = text "system_instructions" in
-      let* output_contract = text "output_contract" in
-      let* attempt =
-        let* value = field "attempt" fields in
-        match value with
-        | `Int value when value >= 0 -> Ok value
-        | _ -> Error "verifier review original attempt must be a non-negative integer"
-      in
-      let* generator_runtime =
-        let* value = field "generator_runtime" fields in
-        match value with
-        | `Null -> Ok None
-        | `String runtime when String.trim runtime <> "" -> Ok (Some runtime)
-        | _ -> Error "verifier review original generator_runtime must be null or non-blank text"
-      in
-      let* review_request_json = field "review_request" fields in
-      let* question_json = field "question" fields in
-      let* lookup_root_json = field "lookup_root" fields in
-      let* lookup_schemas_json = field "lookup_schemas" fields in
-      let* review_request = review_request_of_json review_request_json in
-      let* question = verdict_question_of_json question_json in
-      let* lookup_root = lookup_root_of_json lookup_root_json in
-      let* lookup_schemas = lookup_schemas_of_json lookup_schemas_json in
-      if not (compatible_tools lookup_root lookup_schemas)
-      then Error "incompatible tools for evidence-only review"
-      else if lookup_schemas = []
-      then Error "verifier review original lookup_schemas must not be empty"
-      else
-        Ok
-          (seal
-             { verification_id
-             ; attempt
-             ; review_request
-             ; generator_runtime
-             ; question
-             ; question_binding
-             ; lookup_root
-             ; lookup_schemas
-             ; authority_binding
-             ; system_prompt
-             ; system_instructions
-             ; output_contract
-             }))
-  | _ -> Error "verifier review original must be an object"
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"verifier review original"
+      ~required:
+        [ "schema"
+        ; "verification_id"
+        ; "attempt"
+        ; "generator_runtime"
+        ; "review_request"
+        ; "question"
+        ; "question_binding"
+        ; "lookup_root"
+        ; "lookup_schemas"
+        ; "authority_binding"
+        ; "system_instructions"
+        ; "system_prompt"
+        ; "output_contract"
+        ]
+      json
+  in
+  let text key =
+    let* value = field key fields in
+    match value with
+    | `String value when String.trim value <> "" -> Ok value
+    | _ -> Error (Printf.sprintf "verifier review original %s must be non-blank text" key)
+  in
+  let* version = text "schema" in
+  let* () =
+    if String.equal version schema
+    then Ok ()
+    else Error "verifier review original has an unknown schema"
+  in
+  let* verification_id = text "verification_id" in
+  let digest_field key what =
+    let* value = text key in
+    if String_util.is_lowercase_sha256_hex value then Ok value
+    else Error (Printf.sprintf "verifier review original %s digest is invalid" what) in
+  let* question_binding = digest_field "question_binding" "question" in
+  let* authority_binding = digest_field "authority_binding" "authority" in
+  let* system_prompt = text "system_prompt" in
+  let* system_instructions = text "system_instructions" in
+  let* output_contract = text "output_contract" in
+  let* attempt =
+    let* value = field "attempt" fields in
+    match value with
+    | `Int value when value >= 0 -> Ok value
+    | _ -> Error "verifier review original attempt must be a non-negative integer"
+  in
+  let* generator_runtime =
+    let* value = field "generator_runtime" fields in
+    match value with
+    | `Null -> Ok None
+    | `String runtime when String.trim runtime <> "" -> Ok (Some runtime)
+    | _ -> Error "verifier review original generator_runtime must be null or non-blank text"
+  in
+  let* review_request_json = field "review_request" fields in
+  let* question_json = field "question" fields in
+  let* lookup_root_json = field "lookup_root" fields in
+  let* lookup_schemas_json = field "lookup_schemas" fields in
+  let* review_request = review_request_of_json review_request_json in
+  let* question = verdict_question_of_json question_json in
+  let* lookup_root = lookup_root_of_json lookup_root_json in
+  let* lookup_schemas = lookup_schemas_of_json lookup_schemas_json in
+  if not (compatible_tools lookup_root lookup_schemas)
+  then Error "incompatible tools for evidence-only review"
+  else if lookup_schemas = []
+  then Error "verifier review original lookup_schemas must not be empty"
+  else
+    Ok
+      (seal
+         { verification_id
+         ; attempt
+         ; review_request
+         ; generator_runtime
+         ; question
+         ; question_binding
+         ; lookup_root
+         ; lookup_schemas
+         ; authority_binding
+         ; system_prompt
+         ; system_instructions
+         ; output_contract
+         })
 ;;
 
 let digest t = t.digest

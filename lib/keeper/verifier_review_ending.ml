@@ -33,20 +33,23 @@ let observation ~runtime_id ending =
       ; "ending", `String label
       ]
 
-let of_observation = function
-  | `Assoc fields ->
-    let text key =
-      match List.assoc_opt key fields with
-      | Some (`String value) -> Some value
-      | Some _ | None -> None
-    in
-    (match List.sort String.compare (List.map fst fields), text "fact", text "runtime_id" with
-     | [ "fact"; "runtime_id" ], Some fact, Some runtime_id
+let of_observation json =
+  match
+    Json_decode_fields.object_fields
+      ~context:"review ending observation"
+      ~required:[ "fact"; "runtime_id" ]
+      ~optional:[ "ending" ]
+      json
+  with
+  | Error _ -> None
+  | Ok fields ->
+    (match
+       List.assoc "fact" fields, List.assoc "runtime_id" fields, List.assoc_opt "ending" fields
+     with
+     | `String fact, `String runtime_id, None
        when String.equal fact cancelled_fact && String.trim runtime_id <> "" ->
        Some (runtime_id, Cancelled)
-     | [ "ending"; "fact"; "runtime_id" ], Some fact, Some runtime_id
+     | `String fact, `String runtime_id, Some (`String ending)
        when String.equal fact ended_without_verdict_fact && String.trim runtime_id <> "" ->
-       Option.bind (text "ending") of_label
-       |> Option.map (fun ending -> runtime_id, ending)
+       of_label ending |> Option.map (fun ending -> runtime_id, ending)
      | _, _, _ -> None)
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None

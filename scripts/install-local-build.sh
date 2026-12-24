@@ -161,8 +161,8 @@ case "$(uname -s)" in
     case "$major" in
       ''|*[!0-9]*) echo "install-local-build: cannot read macOS version" >&2; exit 2 ;;
     esac
-    if [ "$major" -lt 15 ]; then
-      echo "install-local-build: macOS 15.0 or later is required (found $os_version)." >&2
+    if [ "$major" -lt 26 ]; then
+      echo "install-local-build: macOS 26.0 or later is required (found $os_version)." >&2
       exit 2
     fi
     ;;

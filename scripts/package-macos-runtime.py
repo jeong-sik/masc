@@ -357,7 +357,7 @@ def package(dist, stage, platform, commit, lock_path, ocaml_notices):
         subprocess.run(['/usr/bin/sandbox-exec', '-p', profile, *command], env=clean, check=True)
     freeze_python_bytecode(stage)
     provenance = {'schema': 'masc.macos-runtime.v1', 'source_commit': commit, 'platform': platform,
-                  'minimum_macos': '14.0' if platform == 'macos-arm64' else '15.0',
+                  'minimum_macos': '26.0',
                   'python': dict(pinned, release=lock['release'], upstream=lock['upstream']),
                   'ca_bundle': dict(ca_pinned),
                   'libraries': [{'name': name, 'upstream_sha256': sha(source)} for name, source in sorted(sources.items())]}

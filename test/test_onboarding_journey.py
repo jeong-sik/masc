@@ -550,7 +550,7 @@ class Journey(StepByStep):
                     path.write_text('#!/bin/sh\n' + body + '\n')
                     path.chmod(0o700)
                 command('uname', 'case "$1" in -m) echo arm64 ;; *) echo Darwin ;; esac')
-                command('sw_vers', 'echo 15.0')
+                command('sw_vers', 'echo 26.0')
                 marker = root / 'package-manager-called'
                 calls = root / 'pdf-command-calls'
                 payload = '#!/bin/sh\n[ "$1" = -v ] || exit 95\nprintf "%s\\n" "$0" >> ' + shlex.quote(str(calls)) + '\necho "fixture PDF command started"\n'

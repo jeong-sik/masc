@@ -55,7 +55,7 @@ Apple Silicon Mac에서 릴리스를 받아 첫 Keeper 대화를 확인하는 �
 
 | 틱 | 일어나는 일 | 멈추는 조건 |
 |---|---|---|
-| N | `curl`로 설치기를 받아 Bash로 실행합니다. 터미널에서는 새 작업 공간으로 `~/MASC`를 제안합니다. 실행 파일은 기본 `~/.local/bin`, 설정과 데이터는 선택한 경로의 `.masc`에 둡니다. Rosetta 셸에서도 Apple Silicon 자산을 선택합니다. | 네트워크, 쓰기 권한, Apple Silicon 및 macOS 15 이상 조건. |
+| N | `curl`로 설치기를 받아 Bash로 실행합니다. 터미널에서는 새 작업 공간으로 `~/MASC`를 제안합니다. 실행 파일은 기본 `~/.local/bin`, 설정과 데이터는 선택한 경로의 `.masc`에 둡니다. Rosetta 셸에서도 Apple Silicon 자산을 선택합니다. | 네트워크, 쓰기 권한, Apple Silicon 및 macOS 26 이상 조건. |
 | N+1 | 릴리스 태그와 `SHA256SUMS`를 읽고 번들 런타임 압축 파일의 해시를 검증합니다. 이후 설치에는 번들 Python을 씁니다. | 체크섬 누락·불일치, 압축 해제 실패, Python 기동 실패. Homebrew, Xcode 명령줄 도구, 시스템 Python, opam, OCaml, Node.js는 필요하지 않습니다. |
 | N+2 | 서버·TUI·보조 실행 파일·대시보드를 검증해 배치합니다. 작업 공간을 사전점검하고 기본 설정을 준비합니다. `masc --version`을 확인한 뒤 설치를 확정합니다. | 필수 배포 파일 누락, 기존 상태를 읽을 수 없음, 설정 쓰기 또는 실행 파일 검사 실패. |
 | N+3 | `masc setup`에서 Enter를 누르면 이 컴퓨터에서 찾은 로그인과 API 키가 연결됩니다. 없으면 서비스를 골라 로그인하거나 키를 붙여 넣습니다. setup은 계정마다 짧은 질문을 한 번씩 합니다. | 답하는 계정이 하나도 없을 때: 로그인, 거절된 키, 네트워크. **Later**를 골라도 설치한 파일은 남습니다. |
@@ -68,7 +68,7 @@ Apple Silicon Mac에서 릴리스를 받아 첫 Keeper 대화를 확인하는 �
 |---|---|---|
 | Linux x86-64 | `linux-x64` | Ubuntu 24.04 runner + 새 Ubuntu 24.04 container |
 | Linux ARM64 | `linux-arm64` | Ubuntu 24.04 ARM runner + 새 Ubuntu 24.04 container |
-| macOS 15 이상, Apple Silicon | `macos-arm64` | macOS 15 ARM runner |
+| macOS 26 이상, Apple Silicon | `macos-arm64` | macOS 26 ARM runner |
 
 인텔 Mac은 지원하지 않습니다. 설치할 버전의 릴리스 후보 검증 결과와 배포 자산을 확인하세요.
 

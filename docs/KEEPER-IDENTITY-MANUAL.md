@@ -837,6 +837,60 @@ with.
 masc does not learn which real account a browser signed in as: the name is
 the operator's word for it.
 
+## One login for several Keepers
+
+Each Keeper has its own login. Logging in again on one Keeper leaves the ended
+login of another Keeper ended, even for the same account. When several Keepers
+use one login, you log in once, and once again when it ends. Only the
+operator's Keepers can be chosen. Every request below needs an admin token.
+
+- **Share a login that was made already.** Send
+  `POST /api/v1/keepers/oauth/share` with
+  `{"keeper":"<the Keeper that logged in>","provider":"<service id>","account":"<name>","keepers":["<Keeper to add>"]}`.
+  No browser opens. A chosen Keeper that had its own login of that name loses
+  it and uses this one. Without `keeper`, the request adds `keepers` to a login
+  that is shared already.
+- **Log in for several.** Add `"keepers":["<Keeper to add>"]` to the body of
+  `POST /api/v1/keepers/<keeper>/oauth-login`.
+- **Log in again.** Log in under the same name on any Keeper that uses it. The
+  login changes for all of them.
+- **Take one Keeper off.** This is a detach; the others keep the login. With
+  `"revoke":true` it is refused, because a revocation would end the login for
+  the others.
+- **Delete the login.** Send `POST /api/v1/keepers/oauth/logins/delete` with
+  `{"provider":"<service id>","account":"<name>"}`. It takes every Keeper off
+  and deletes the login. Add `"revoke":true` to ask the service to revoke it.
+
+The answer of `share`:
+
+- `keepers` use the login now, and `added` came to it by this request.
+- `not_added` were chosen and could not be added; `stopped` says why. They keep
+  the login they had. Fix the reason and add them with `share`.
+- `without_tools` were added and got no tool list. With `tools_problem`, nobody
+  got one. A refresh on that Keeper fetches it.
+
+In the answer of `logins/delete`, `keepers` are the ones that were taken
+**off**. If it stops before the last one, the login is not deleted: `stopped`
+says why, and `still_used_by` names the Keepers that use it as before. Send the
+request again to go on.
+
+- One chosen Keeper that is not the operator's, or that is not there, refuses
+  the whole request. When that happens while you are at the service's page, the
+  login is not stored, and you have to log in again.
+- masc does not know which account you logged in to. Logging in again with
+  another account moves every Keeper of the login to it. The page at the end of
+  a login names them and does not close by itself.
+- A shared login of the same name for the same service is a refusal: writing
+  over it would move its Keepers to another account. Add to that login, or log
+  in under another name.
+- "Always allow" stays with each Keeper. An approval records only the account
+  name, so an old one for that name covers the login that replaced it.
+- The tokens of a shared login are not among a Keeper's secrets, so its shell
+  does not have them. A Keeper that uses a token in its shell needs its own
+  login.
+- The login stays when the last Keeper is taken off. Delete it when nobody
+  needs it.
+
 ## Detaching a service
 
 Send `POST /api/v1/keepers/oauth/disconnect` with an admin token and the body
@@ -910,6 +964,7 @@ The message names the cause.
 | app you made (id / secret / scopes) | `.masc/identity/apps/<client_group>.json` -- shared by the whole masc |
 | client a login used | `.masc/identity/clients/<keeper>/<service>.json` -- stores the client and bound authorization server `issuer`; renewal and detach verify the issuer before sending credentials |
 | CIMD fallback marker | `.masc/identity/cimd-rejected/<service>.json` -- remembers that the current CIMD URL returned `invalid_client` so the next login skips to DCR (cleared on disconnect) |
+| a login that several Keepers use | `.masc/identity/logins/<service>.json` -- tokens, expiry and client; which Keepers use it is in `.masc/identity/uses/<keeper>/<service>.json` |
 | tool catalog | `.masc/identity/catalogs/<keeper>/<service>.json` |
 | detach receipt | `.masc/identity/disconnects/<keeper>/<service>.json` |
 | another account's | the same with `<account>/` before `<service>.json`; its env entries end in `__<ACCOUNT>` and its refresh token file in `.<account>` |

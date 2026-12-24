@@ -174,6 +174,7 @@ let finished ~provider ~account ~tag =
       Keeper_oauth_session.Renewable
         { expires_at = Some 100.; refresh_token = tag ^ "-refresh" }
   ; client = Store.Registered (registered (tag ^ "-client"))
+  ; others = []
   }
 ;;
 

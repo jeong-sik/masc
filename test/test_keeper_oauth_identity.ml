@@ -1305,6 +1305,19 @@ let test_rfc9207_callback_iss_verification () =
 
 (* ── the exchanges waiting for a browser ─────────────────────────────── *)
 
+(* The four writes of a login that one Keeper keeps for itself. *)
+let publish_its_own table ~state ~write =
+  match
+    Keeper_oauth_pending.publish_login table ~state ~decide:(fun () ->
+      Ok (Keeper_oauth_pending.Its_own_login write))
+  with
+  | Keeper_oauth_pending.Published (attachment, (_ : unit option)) ->
+    Keeper_oauth_pending.Published attachment
+  | Keeper_oauth_pending.Publication_superseded -> Keeper_oauth_pending.Publication_superseded
+  | Keeper_oauth_pending.Publication_failed detail ->
+    Keeper_oauth_pending.Publication_failed detail
+;;
+
 let in_flight_for ?(keeper="oauth-fixture") provider : Keeper_oauth_pending.in_flight =
   { pending = begin_for ~keeper provider
   ; discovered = discovered_atlassian ()
@@ -1316,6 +1329,7 @@ let in_flight_for ?(keeper="oauth-fixture") provider : Keeper_oauth_pending.in_f
         }
   ; token_auth_method = Keeper_oauth_provider.Public_client
   ; allow_missing_callback_iss = false
+  ; others = []
   }
 
 let admit_scope table provider =
@@ -1375,7 +1389,7 @@ let test_attempt_changes_reach_the_change_observer () =
       ignore (Keeper_oauth_pending.take table ~now:2. ~state);
       check Alcotest.int "a replayed callback reports nothing" 2 (reports ());
       ignore
-        (Keeper_oauth_pending.publish_credentials table ~state ~write:(function
+        (publish_its_own table ~state ~write:(function
            | Keeper_oauth_pending.Client -> Error "fixture storage failure"
            | Keeper_oauth_pending.Refresh_token | Keeper_oauth_pending.Access_token
            | Keeper_oauth_pending.Expiry -> Ok ()));
@@ -1555,7 +1569,7 @@ let test_a_superseded_publication_writes_nothing () =
     (Keeper_oauth_pending.take table ~now:1. ~state <> None);
   let writes = ref 0 in
   check Alcotest.bool "an admitted publication runs its writes" true
-    (match Keeper_oauth_pending.publish_credentials table ~state
+    (match publish_its_own table ~state
        ~write:(fun _ -> incr writes; Ok ()) with
      | Published _ -> true
      | Publication_superseded | Publication_failed _ -> false);
@@ -1565,9 +1579,61 @@ let test_a_superseded_publication_writes_nothing () =
     | Error Keeper_oauth_pending.Newer_start_admitted ->
         Alcotest.fail "the newer start was refused" in
   check Alcotest.bool "a superseded publication runs no write" true
-    (Keeper_oauth_pending.publish_credentials table ~state ~write:(fun _ -> incr writes; Ok ())
+    (publish_its_own table ~state ~write:(fun _ -> incr writes; Ok ())
      = Keeper_oauth_pending.Publication_superseded);
   Alcotest.(check int) "only the admitted publication wrote its four entries" 4 !writes
+
+(* The login that is being finished is not a consent that its own change
+   cancels. One that another Keeper has open is, once that Keeper came. *)
+let test_a_shared_login_does_not_cancel_itself () =
+  let base_path = Filename.temp_dir "masc-shared-consent-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let provider = load_or_fail atlassian_toml in
+  let provider_id = provider.Keeper_oauth_provider.id in
+  let table = Keeper_oauth_pending.create ~base_path () in
+  let held = in_flight_for provider and other = in_flight_for ~keeper:"another" provider in
+  let state = held.pending.Keeper_oauth_flow.state in
+  let account = Keeper_oauth_account.default in
+  let attempt = remember_held table ~now:0. ~ttl_sec:600. held in
+  let other_attempt = remember_held table ~now:0. ~ttl_sec:600. other in
+  ignore (Keeper_oauth_pending.take table ~now:1. ~state);
+  let joining = [ "oauth-fixture"; "another" ] in
+  let status keeper attempt_id =
+    Keeper_oauth_pending.status table ~now:2. ~attempt_id ~keeper ~provider_id ~account
+  in
+  let publish write =
+    Keeper_oauth_pending.publish_login table ~state ~decide:(fun () ->
+      Ok
+        (Keeper_oauth_pending.A_shared_login
+           { taken_off = []; joining; write; shared_login = Replaced_if Result.is_ok }))
+  in
+  check Alcotest.bool "a login that was not written is not published" true
+    (publish (fun () -> Error "disk full") = Keeper_oauth_pending.Publication_failed "disk full");
+  check Alcotest.bool "and the other Keeper can still finish the login it has open" true
+    (match status "another" other_attempt with
+     | Some (Keeper_oauth_pending.Awaiting_consent _) -> true
+     | Some _ | None -> false);
+  let write_records () =
+    List.fold_left
+      (fun so_far keeper ->
+        Result.bind so_far (fun () ->
+          Keeper_shared_login.write_use ~base_path ~keeper ~provider_id ~account))
+      (Ok ()) joining
+    |> Result.map (fun () -> joining)
+  in
+  (match publish write_records with
+   | Keeper_oauth_pending.Published (_, written) ->
+     check Alcotest.(option (list string)) "what was written is returned" (Some joining) written
+   | Keeper_oauth_pending.Publication_superseded | Keeper_oauth_pending.Publication_failed _ ->
+     Alcotest.fail "the login cancelled itself");
+  check Alcotest.bool "its outcome is recorded" true
+    (Keeper_oauth_pending.finish table ~state (Ok (Keeper_oauth_pending.Tools_discovered 2))
+     = Keeper_oauth_pending.Recorded);
+  check Alcotest.bool "and read back" true
+    (status "oauth-fixture" attempt
+     = Some (Keeper_oauth_pending.Completed (Keeper_oauth_pending.Tools_discovered 2)));
+  check Alcotest.bool "the other Keeper's open consent is cancelled" true
+    (status "another" other_attempt = Some Keeper_oauth_pending.Superseded)
 
 (* A call refused with an old token goes again only as the same login. *)
 let test_renewed_since_follows_a_renewal_and_not_a_new_login () =
@@ -1593,7 +1659,7 @@ let test_renewed_since_follows_a_renewal_and_not_a_new_login () =
   check Alcotest.bool "the callback was admitted" true
     (Keeper_oauth_pending.take table ~now:1. ~state <> None);
   check Alcotest.bool "the new login is published" true
-    (match Keeper_oauth_pending.publish_credentials table ~state ~write:(fun _ -> Ok ()) with
+    (match publish_its_own table ~state ~write:(fun _ -> Ok ()) with
      | Published _ -> true
      | Publication_superseded | Publication_failed _ -> false);
   check Alcotest.bool "a new login may be another user" false (renewed before_login);
@@ -1613,7 +1679,7 @@ let test_incomplete_publication_preserves_progress () =
     let state = held.pending.Keeper_oauth_flow.state in
     ignore (Keeper_oauth_pending.take table ~now:1. ~state);
     let writes = ref [] in
-    let result = Keeper_oauth_pending.publish_credentials table ~state
+    let result = publish_its_own table ~state
       ~write:(fun stage -> writes := !writes @ [stage];
         if stage=interrupted then Error "fixture storage failure" else Ok ()) in
     check Alcotest.bool "failure returned" true
@@ -1631,7 +1697,7 @@ let test_incomplete_publication_preserves_progress () =
     ignore (Keeper_oauth_pending.finish table ~state (Error ()));
     check Alcotest.bool "outer failure cannot erase publication progress" true (status ()=before);
     check Alcotest.bool "a replay cannot start writes again" true
-      (Keeper_oauth_pending.publish_credentials table ~state
+      (publish_its_own table ~state
         ~write:(fun _ -> Alcotest.fail "a replay reached storage")
        = Keeper_oauth_pending.Publication_superseded))
     Keeper_oauth_pending.[Refresh_token, []; Client, [Refresh_token];
@@ -1646,7 +1712,7 @@ let test_publication_exception_preserves_progress_and_unlocks () =
   let state = held.pending.Keeper_oauth_flow.state in
   ignore (Keeper_oauth_pending.take table ~now:1. ~state);
   let interrupted = ref false in
-  (try ignore (Keeper_oauth_pending.publish_credentials table ~state
+  (try ignore (publish_its_own table ~state
       ~write:(function
         | Refresh_token | Client -> Ok ()
         | Access_token -> raise Exit
@@ -1679,7 +1745,7 @@ let test_disconnect_retires_callback_and_slow_start_authority () =
     check Alcotest.bool "the verifier cannot be redeemed after detach" true
       (Keeper_oauth_pending.take table ~now:2. ~state = None);
     check Alcotest.bool "late callback cannot write credentials" true
-      (Keeper_oauth_pending.publish_credentials table ~state
+      (publish_its_own table ~state
         ~write:(fun _ -> Alcotest.fail "retired callback wrote credentials")
        = Publication_superseded);
     check Alcotest.bool "late success is not an attached result" true
@@ -1734,7 +1800,7 @@ let test_retire_keeper_retires_all_scopes_entries_and_slow_starts () =
           check Alcotest.bool "verifier cannot be redeemed after retire_keeper" true
             (Keeper_oauth_pending.take table ~now:2. ~state = None);
           check Alcotest.bool "late callback cannot write credentials after retire_keeper" true
-            (Keeper_oauth_pending.publish_credentials table ~state
+            (publish_its_own table ~state
                ~write:(fun _ -> Alcotest.fail "retired callback wrote credentials")
              = Keeper_oauth_pending.Publication_superseded);
           check Alcotest.bool "late finish is not admitted after retire_keeper" true
@@ -4149,6 +4215,8 @@ let () =
             test_a_start_for_another_scope_does_not_refuse_an_earlier_one;
           Alcotest.test_case "a superseded publication writes nothing" `Quick
             test_a_superseded_publication_writes_nothing;
+          Alcotest.test_case "a shared login does not cancel itself" `Quick
+            test_a_shared_login_does_not_cancel_itself;
           Alcotest.test_case "a refused call goes again only as the same login" `Quick
             test_renewed_since_follows_a_renewal_and_not_a_new_login;
           Alcotest.test_case "incomplete publication preserves step progress" `Quick

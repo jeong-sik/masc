@@ -16,6 +16,10 @@ type t =
   ; refresh_token : string option
   ; client : Keeper_oauth_client_store.stored_binding
         (** The client the login used: only that one may renew it. *)
+  ; moving : bool
+        (** This is a copy of a login that a Keeper still has in its own secrets.
+            Until a Keeper has a record, the login has not moved here: its owner
+            renews it, and a second user would renew it from two places. *)
   }
 
 val identity_dirname : string
@@ -50,8 +54,31 @@ val accounts :
   base_path:string -> provider_id:string -> (Keeper_oauth_account.t list, string) result
 (** The names under which a service has a shared login. *)
 
-val every_login : base_path:string -> ((t, string) result list, string) result
-(** Every shared login of the workspace, for the code that hides their values. *)
+val moved_here :
+  users:(string list, string) result -> (t option, string) result -> (t option, string) result
+(** What {!load} found, without a copy that a stopped change left behind:
+    [moving], and nobody uses it. A new login may take its place. When who uses
+    it cannot be read, a [moving] login is an [Error]: it may be such a copy. *)
+
+val end_move :
+  base_path:string ->
+  provider_id:string ->
+  account:Keeper_oauth_account.t ->
+  (unit, string) result
+(** Drop [moving] from a login that a Keeper uses. Run it before the Keeper's
+    record goes: with nobody left, the mark would make a login that the service
+    still takes look like a copy, and nobody could join or revoke it. *)
+
+val end_moves_of : base_path:string -> keeper:string -> (unit, string) result
+(** {!end_move} for every login that the Keeper uses. *)
+
+val login_files : base_path:string -> string list
+(** The files of every shared login of the workspace, for the code that hides
+    their values. A folder that does not list has none. *)
+
+val secret_values : string -> string list
+(** The tokens and the client secret in the text of such a file. A text that
+    does not read as a login gives every string in it, or the text itself. *)
 
 (** {1 Which Keepers use it} *)
 

@@ -65,6 +65,56 @@ let access_token ~(provider : Provider.t) attachment =
   | Pending.Unreadable_place problem -> Error (place_unread problem)
 ;;
 
+let token_now ~base_path ~keeper_name ~(provider : Provider.t) ~account =
+  access_token ~provider
+    (Pending.capture_attachment (Pending.for_base_path base_path) ~keeper:keeper_name
+       ~provider_id:provider.id ~account)
+;;
+
+let moment_of_text value = float_of_string_opt (String.trim value)
+
+let its_own_login ~base_path ~keeper_name ~(provider : Provider.t) ~account =
+  let places = Provider.places provider ~account in
+  let { Provider.token_env; expiry_env; refresh_file } = places in
+  let* entries =
+    Secrets.env_entries_named ~base_path ~keeper_name ~names:[ token_env; expiry_env ]
+  in
+  let written name =
+    match List.assoc_opt name entries with
+    | Some value when String.trim value <> "" -> Some value
+    | Some _ | None -> None
+  in
+  match written token_env with
+  | None -> Ok None
+  | Some access_token ->
+    let* refresh_token =
+      Secrets.read_file_entry ~base_path ~keeper_name ~scope:Secrets.Keeper_secret
+        ~container_path:refresh_file
+    in
+    let* client =
+      Store.load_binding_record
+        ~path:(client_binding_path ~base_path ~keeper_name ~provider_id:provider.id ~account)
+    in
+    let+ client =
+      Option.to_result client
+        ~none:
+          (Printf.sprintf
+             "there is no record of the client that %s's login used, so it could not be renewed; \
+              log in again"
+             keeper_name)
+    in
+    Some
+      { Shared.access_token
+      ; expires_at = Option.bind (written expiry_env) moment_of_text
+      ; refresh_token =
+          (match refresh_token with
+           | Some token when String.trim token <> "" -> Some (String.trim token)
+           | Some _ | None -> None)
+      ; client
+      ; moving = false
+      }
+;;
+
 let expires_at ~(provider : Provider.t) attachment =
   let scope = Pending.attachment_scope attachment in
   match Pending.attachment_place attachment with
@@ -74,7 +124,7 @@ let expires_at ~(provider : Provider.t) attachment =
          ~name:(Provider.places provider ~account:scope.account).Provider.expiry_env
      with
      | Error _ -> None
-     | Ok value -> float_of_string_opt (String.trim value))
+     | Ok value -> moment_of_text value)
   | Pending.Shared_login ->
     (match shared_login ~provider scope with
      | Error _ -> None
@@ -107,6 +157,25 @@ let client ~(provider : Provider.t) attachment =
     let+ login = shared_login ~provider scope in
     Some login.Shared.client
   | Pending.Unreadable_place problem -> Error (place_unread problem)
+;;
+
+let one_login_for_all ~(provider : Provider.t) attachment =
+  let scope = Pending.attachment_scope attachment in
+  match Pending.attachment_place attachment with
+  | Pending.Its_own | Pending.Unreadable_place _ -> None
+  | Pending.Shared_login ->
+    (match
+       Shared.users ~base_path:scope.base_path ~provider_id:provider.id ~account:scope.account
+     with
+     | Ok ([] | [ _ ]) | Error _ -> None
+     | Ok (_ :: _ :: _ as users) ->
+       Some
+         (Printf.sprintf
+            "%d keepers share this login (%S of %s); the operator logs in to it once, on any of \
+             them, and it works again for all"
+            (List.length users)
+            (Keeper_oauth_account.to_string scope.account)
+            provider.label))
 ;;
 
 let store_its_own ~(provider : Provider.t) (scope : Pending.scope)
@@ -152,6 +221,7 @@ let store_renewed ~(provider : Provider.t) attachment (tokens : Keeper_oauth_flo
           (match tokens.refresh_token with
            | Some _ as rotated -> rotated
            | None -> login.Shared.refresh_token)
+      ; moving = false
       }
   | Pending.Unreadable_place problem -> Error (place_unread problem)
 ;;

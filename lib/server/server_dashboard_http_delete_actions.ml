@@ -550,12 +550,15 @@ let purge_keeper_identity_and_secrets config keeper_name =
         keeper_name;
       []
   in
-  let paths = secret_paths @ [ clients_dir; catalogs_dir ] in
+  let uses_dir = Keeper_shared_login.uses_dir ~base_path ~keeper:keeper_name in
+  let paths = secret_paths @ [ uses_dir; clients_dir; catalogs_dir ] in
   match
     Keeper_oauth_pending.retire_keeper
       (Keeper_oauth_pending.for_base_path base_path)
       ~keeper:keeper_name
-      ~local_delete:(fun () -> remove_paths_strict paths)
+      ~local_delete:(fun () ->
+        Result.bind (Keeper_shared_login.end_moves_of ~base_path ~keeper:keeper_name) (fun () ->
+          remove_paths_strict paths))
   with
   | Error _ as error -> error
   | Ok () ->

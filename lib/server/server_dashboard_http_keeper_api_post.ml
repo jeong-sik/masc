@@ -248,6 +248,7 @@ let handle_keeper_oauth_login_post ~clock state req reqd body_str =
       let start () =
         let open Result.Syntax in
         let* account = Server_keeper_oauth.account_in_body args in
+        let* others = Server_keeper_oauth.keepers_in_body args in
         let* registration_client_name =
           match Json_util.assoc_member_opt "oauth" args with
           | None -> Ok None
@@ -257,6 +258,7 @@ let handle_keeper_oauth_login_post ~clock state req reqd body_str =
         Server_keeper_oauth.start
           ?request_authority
           ?registration_client_name
+          ~others
           ~clock
           ~config
           ~keeper:name

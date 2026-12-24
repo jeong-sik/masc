@@ -33,6 +33,8 @@ type in_flight = {
       (** Declared token endpoint authentication preference captured at start. *)
   allow_missing_callback_iss : bool;
       (** Declared RFC 9207 callback compatibility flag captured at start. *)
+  others : string list;
+      (** The other Keepers that are to use the login once it is finished. *)
 }
 
 type t
@@ -156,12 +158,16 @@ val login_ended_at :
   t -> keeper:string -> provider_id:string -> account:Keeper_oauth_account.t -> float option
 (** When {!note_login_ended} first said so of the credential held now. *)
 
+val shared_login_ended_at :
+  t -> provider_id:string -> account:Keeper_oauth_account.t -> float option
+(** {!login_ended_at} of the login that Keepers share under this name. *)
+
 val install_change_observer : (base_path:string -> keeper:string -> unit) -> unit
 (** Called with the table's [base_path] and the Keeper whose attempts a status
     reader would now see differently: {!remember} held a new attempt,
     {!take} admitted a callback, {!finish} recorded an outcome,
     {!note_login_ended} marked a credential,
-    {!publish_credentials} was interrupted, or {!change}/{!retire_keeper} ran.
+    {!publish_login} was interrupted, or {!change}/{!retire_keeper} ran.
     A credential that several Keepers share is reported for each of them that
     this table has met. It gets no provider, state, verifier, code or URL. Expiry is a deadline, not a
     change, and is not reported; a read, a refused start, a repeated
@@ -174,15 +180,27 @@ val install_change_observer : (base_path:string -> keeper:string -> unit) -> uni
 
 (** {1 Changing where Keepers get their tokens} *)
 
+type 'a shared_login =
+  | Left_alone
+      (** This change does not write it. A renewal of it that is on its way is
+          still stored, whatever happens to the change. *)
+  | Replaced_if of ('a -> bool)
+      (** Whether the shared login is another one now, or gone. Calls that hold
+          the old one do not take the new one up: it may be another user. A
+          [write] that raises is taken to have replaced it. *)
+
 type 'a change = {
-  relinked : string list;
-      (** Keepers whose token comes from another place from here on, or from
-          none. Their pending starts, open consents, calls and publications for
-          this account are invalidated, and their own credential with them. *)
-  replaces_shared_login : bool;
-      (** The shared login is another one, or gone. Calls that hold the old one
-          do not take the new one up: it may be another user. *)
+  taken_off : string list;
+      (** Keepers that lose the login they have here. Their pending starts, open
+          consents, calls and publications for this account are invalidated, and
+          their own credential with them, even if [write] fails. *)
+  joining : string list;
+      (** Keepers that are to use the shared login. The same is invalidated for
+          each of them whose record [write] wrote. One that it did not reach
+          goes on with what it has, also when a renewal of that is on its way:
+          to drop the answer would end a login that nobody replaced. *)
   write : unit -> 'a;
+  shared_login : 'a shared_login;
 }
 
 val change :
@@ -193,8 +211,7 @@ val change :
 (** Decide and write under one lock, so nothing decided on has changed by the
     time it is written. An [Error] of [decide] leaves everything as it was.
     [renewing keeper] is the renewal of that Keeper's own credential that is not
-    answered yet; wait for it outside this function. What is invalidated is so
-    before [write] runs, even if it fails.
+    answered yet; wait for it outside this function.
 
     [decide] and [write], like every publication and deletion callback, must be
     short local I/O and must not call back into this table or the network. This
@@ -285,17 +302,31 @@ val status :
     Terminal metadata, including incomplete publication progress, is retired
     when the next attempt for the same scope is remembered. It is not a
     persistent credential journal and does not survive a server restart. *)
-val publish_credentials :
-  t -> state:string ->
-  write:(credential_write -> (unit, string) result) ->
-  attachment publication
-(** Run refresh-token, client, access-token and expiry writes in order, only for an
-    admitted callback. The table remains locked through the writes and failure
-    recording; a newer start cannot interleave its publication. An error records
-    [Credential_publication_incomplete] before returning it. An exception records
-    the same progress and is re-raised unchanged, including cancellation.
-    [Publication_superseded] means superseded or never admitted, and no write runs. [write] must
-    be short, must not call this table and must not perform network discovery. *)
+
+type 'a storing =
+  | Its_own_login of (credential_write -> (unit, string) result)
+      (** Runs the refresh-token, client, access-token and expiry writes in
+          order. An error records [Credential_publication_incomplete] before it
+          is returned. An exception records the same progress and is re-raised
+          unchanged, including cancellation. *)
+  | A_shared_login of ('a, string) result change
+      (** As {!change}, except that the login being finished here stays admitted
+          when its Keeper is one of the [joining]. The [write] returns an
+          [Error] only when the login itself was not written. *)
+
+val publish_login :
+  t -> state:string -> decide:(unit -> ('a storing, string) result) ->
+  (attachment * 'a option) publication
+(** Store the tokens of an admitted callback. Where they go is decided here and
+    not when the login began: another login may have taken the name meanwhile.
+    An [Error] of [decide] writes nothing and is a [Publication_failed].
+
+    The table remains locked through the decision, the writes and the failure
+    recording; a newer start cannot interleave its publication.
+    [Publication_superseded] means superseded or never admitted, and neither
+    [decide] nor a write runs. Both must be short, must not call this table and
+    must not perform network discovery. The ['a] is what the [write] of a shared
+    login returned. *)
 
 type settlement = Recorded | Not_admitted
 val finish : t -> state:string -> (completion, unit) result -> settlement

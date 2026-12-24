@@ -104,11 +104,14 @@ let add_lines value acc =
    are not: a host line ([github.com:]) as a value would mask that text in
    every SSH remote ([git@github.com:owner/repo]). [Whole_and_toml_strings]
    is a TOML file of secrets (a Slack app file): its text and every string
-   value in it are values. *)
+   value in it are values. [Whole_and_login_values] is a shared login: its text,
+   its tokens and its client's secret are values, and the address of its
+   service is not. *)
 type extraction =
   | Whole_and_lines
   | Whole_and_mapping_scalars
   | Whole_and_toml_strings
+  | Whole_and_login_values
 
 type source =
   { source_path : string
@@ -231,6 +234,14 @@ let install_secret_file_sources ~base_path acc =
     acc
     (Install_secret_store.redaction_files ~base_path)
 
+(* A login that several Keepers use is in no Keeper's secrets. Every Keeper's
+   output is masked for all of them, as for the Slack app files above. *)
+let shared_login_file_sources ~base_path acc =
+  List.fold_left
+    (fun acc path -> regular_file_source Whole_and_login_values path acc)
+    acc
+    (Keeper_shared_login.login_files ~base_path)
+
 let env_sources env_root acc =
   if not (path_exists env_root) then acc
   else
@@ -277,6 +288,7 @@ let sources ~additional_secret_files ~base_path ~keeper_name =
   |> slack_app_file_sources ~base_path
   |> connector_credential_file_sources ~base_path
   |> install_secret_file_sources ~base_path
+  |> shared_login_file_sources ~base_path
   |> fun acc ->
   List.fold_left
     (fun acc path -> regular_file_source Whole_and_mapping_scalars path acc)
@@ -292,7 +304,10 @@ let values_of_source ~(redact_identity_scalars : bool) { source_path; extraction
        | Whole_and_lines -> add_lines value acc
        | Whole_and_mapping_scalars ->
            add_mapping_scalar_values ~redact_identity_scalars value acc
-       | Whole_and_toml_strings -> add_toml_string_values value acc)
+       | Whole_and_toml_strings -> add_toml_string_values value acc
+       | Whole_and_login_values ->
+           List.fold_left (fun acc value -> add_value value acc) acc
+             (Keeper_shared_login.secret_values value))
 
 (* Tool-call arguments are JSON text wherever an operator reads them: a
    provider streams them as JSON and the approval gate prints the parsed

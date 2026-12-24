@@ -135,6 +135,35 @@ let single_param params name =
   | _ :: _ :: _ -> Error name
 ;;
 
+(* Who else uses the login, and who was to and does not. *)
+let about_sharing = function
+  | None -> []
+  | Some { Server_keeper_oauth.users; not_added; stopped; without_tools } ->
+    let names = String.concat ", " in
+    let used =
+      match users with
+      | [] -> []
+      | _ :: _ -> [ Printf.sprintf "%s also use%s this login."
+                      (names users) (match users with [ _ ] -> "s" | _ -> "") ]
+    in
+    let missing =
+      match not_added, stopped with
+      | [], None -> []
+      | [], Some reason -> [ Printf.sprintf "The change stopped early: %s." reason ]
+      | _ :: _, _ ->
+        [ Printf.sprintf "Not added: %s%s. Add them from the Keeper's settings; no new login is needed."
+            (names not_added)
+            (Option.fold ~none:"" ~some:(Printf.sprintf " (%s)") stopped)
+        ]
+    in
+    let toolless =
+      List.map
+        (fun (keeper, reason) -> Printf.sprintf "%s got no tool list: %s." keeper reason)
+        without_tools
+    in
+    used @ missing @ toolless
+;;
+
 let handle_callback ~clock request reqd =
   let params = query_params_of_request request in
   let single name = single_param params name in
@@ -189,9 +218,13 @@ let handle_callback ~clock request reqd =
             ~state:state_value ~code ~now:(Unix.gettimeofday ()) ()
         with
         | Ok attached ->
+          let shared = about_sharing attached.Server_keeper_oauth.shared in
+          (* masc cannot tell which user signed in. A login that others use too
+             may be another user's now, so the page stays to say who they are. *)
           let auto_close =
             Option.is_none attached.Server_keeper_oauth.warning
             && Result.is_ok attached.Server_keeper_oauth.tool_discovery
+            && List.is_empty shared
           in
           respond_page reqd ~title:"masc"
             ~completion:
@@ -232,9 +265,8 @@ let handle_callback ~clock request reqd =
                (* Ahead of the outcome, because this is the page the operator
                   reads before closing the tab and what it says happens later
                   is the part they cannot come back to find. *)
-               match attached.Server_keeper_oauth.warning with
-               | None -> outcome
-               | Some warning -> warning ^ " " ^ outcome)
+               String.concat " "
+                 (Option.to_list attached.Server_keeper_oauth.warning @ shared @ [ outcome ]))
         | Error message ->
           respond_page ~status:`Bad_request reqd ~title:"masc"
             ~heading:"That login could not be finished" ~detail:message)
@@ -360,41 +392,82 @@ let handle_set_client = (fun state _agent_name req reqd ->
           Http.Response.json_value ~compress:true ~request:req payload reqd))
 ;;
 
+let answer_json_object req reqd run =
+  Http.Request.read_body_async reqd (fun body_str ->
+    let answer =
+      match Yojson.Safe.from_string body_str with
+      | exception Yojson.Json_error detail -> Error detail
+      | `Assoc _ as body -> run body
+      | _ -> Error "the request body is not an object"
+    in
+    match answer with
+    | Error message ->
+      Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
+        (`Assoc [ "error", `String message ])
+        reqd
+    | Ok payload -> Http.Response.json_value ~compress:true ~request:req payload reqd)
+;;
+
+let string_field body key =
+  match Json_util.assoc_member_opt key body with
+  | Some (`String value) -> Some value
+  | Some _ | None -> None
+;;
+
+(* Neither a yes nor a no is refused: read as "no", it would leave a token
+   alive that the operator asked to have revoked. *)
+let revoke_in_body body =
+  Result.map (Option.value ~default:false) (Json_util.optional_bool body "revoke")
+;;
+
 (* Detaching one Keeper from one provider. The same authority as attaching
    one: it deletes a credential the login route wrote, and an operator token
    the TUI carries is the one allowed to begin that flow. Not scoped to the
    install -- the token belongs to the Keeper the request names. *)
 let handle_disconnect ~clock state _agent_name req reqd =
-      let config = Mcp_server.workspace_config state in
-      Http.Request.read_body_async reqd (fun body_str ->
-        let answer =
-          match Yojson.Safe.from_string body_str with
-          | exception Yojson.Json_error detail -> Error detail
-          | `Assoc pairs as body ->
-            let field key =
-              match List.assoc_opt key pairs with
-              | Some (`String value) -> Some value
-              | Some _ | None -> None
-            in
-            (match field "keeper", field "provider" with
-             | Some keeper, Some provider_id ->
-               Result.bind (Server_keeper_oauth.account_in_body body) (fun account ->
-                 (* Neither a yes nor a no is refused: read as "no", it would leave
-                    a token alive that the operator asked to have revoked. *)
-                 Result.bind (Json_util.optional_bool body "revoke") (fun revoke ->
-                   Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id ~account
-                     ~revoke:(Option.value revoke ~default:false)
-                     ~now:(Time_compat.now ()) ()))
-             | _ -> Error "keeper and provider are required")
-          | _ -> Error "the request body is not an object"
-        in
-        match answer with
-        | Error message ->
-          Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
-            (`Assoc [ "error", `String message ])
-            reqd
-        | Ok payload ->
-          Http.Response.json_value ~compress:true ~request:req payload reqd)
+  let config = Mcp_server.workspace_config state in
+  answer_json_object req reqd (fun body ->
+    match string_field body "keeper", string_field body "provider" with
+    | Some keeper, Some provider_id ->
+      Result.bind (Server_keeper_oauth.account_in_body body) (fun account ->
+        Result.bind (revoke_in_body body) (fun revoke ->
+          Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id ~account ~revoke
+            ~now:(Time_compat.now ()) ()))
+    | _ -> Error "keeper and provider are required")
+;;
+
+(* Giving a login that was made already to more Keepers. The same authority as
+   making one; which Keepers may get it is asked for each of them. *)
+let handle_share ~clock state _agent_name req reqd =
+  let config = Mcp_server.workspace_config state in
+  answer_json_object req reqd (fun body ->
+    let open Result.Syntax in
+    let* provider_id =
+      Option.to_result (string_field body "provider") ~none:"provider is required"
+    in
+    let* account = Server_keeper_oauth.account_in_body body in
+    let* keepers = Server_keeper_oauth.keepers_in_body body in
+    let* source =
+      match Json_util.assoc_member_opt "keeper" body with
+      | None -> Ok Keeper_login_sharing.The_shared_login
+      | Some (`String keeper) -> Ok (Keeper_login_sharing.The_login_of keeper)
+      | Some _ -> Error "keeper must be a string"
+    in
+    Server_keeper_login_sharing.share ~clock ~config ~source ~provider_id ~account ~keepers
+      ~now:(Time_compat.now ()) ())
+;;
+
+let handle_delete_login ~clock state _agent_name req reqd =
+  let config = Mcp_server.workspace_config state in
+  answer_json_object req reqd (fun body ->
+    let open Result.Syntax in
+    let* provider_id =
+      Option.to_result (string_field body "provider") ~none:"provider is required"
+    in
+    let* account = Server_keeper_oauth.account_in_body body in
+    let* revoke = revoke_in_body body in
+    Server_keeper_login_sharing.delete ~clock ~config ~provider_id ~account ~revoke
+      ~now:(Time_compat.now ()) ())
 ;;
 
 (* The operator's report that the provider's own page refused masc's client
@@ -498,6 +571,10 @@ let add_routes ~clock router =
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/google-drive-quota" (handle_google_drive_quota ~clock)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/attempt-status" handle_attempt_status
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/client" handle_set_client
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/share"
+       (handle_share ~clock)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/logins/delete"
+       (handle_delete_login ~clock)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/disconnect" (handle_disconnect ~clock)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/client-document-refused" handle_client_document_refused
 ;;

@@ -128,6 +128,7 @@ let start
       ~client_name
       ~redirect_uri
       ~keeper
+      ?(others = [])
       ~account
       ~pending
       ~now
@@ -187,6 +188,7 @@ let start
            ; client
            ; token_auth_method = provider.Provider.oauth.token_endpoint_auth_method
            ; allow_missing_callback_iss = provider.Provider.oauth.allow_missing_callback_iss
+           ; others
            })
     in
     Ok
@@ -247,7 +249,13 @@ type finished = {
   access_token : string;
   expiry : expiry;
   client : Store.login_client;
+  others : string list;
 }
+
+let renewal_parts = function
+  | Never -> None, None
+  | Renewable { expires_at; refresh_token } -> Some refresh_token, expires_at
+  | Expiring_without_renewal expires_at -> None, Some expires_at
 
 let finish ~post ?iss ~pending ~state ~code ~now () =
   match Pending.take pending ~now ~state with
@@ -298,4 +306,5 @@ let finish ~post ?iss ~pending ~state ~code ~now () =
       ; access_token = tokens.Flow.access_token
       ; expiry
       ; client = in_flight.Pending.client
+      ; others = in_flight.Pending.others
       }

@@ -12,6 +12,9 @@ module Provider = Keeper_oauth_provider
 module Pending = Keeper_oauth_pending
 module Store = Keeper_oauth_client_store
 module Shared = Keeper_shared_login
+module Session = Keeper_oauth_session
+module Sharing = Masc.Keeper_login_sharing
+module Files = Masc.Keeper_login_files
 module Identity_tools = Masc.Keeper_identity_tools
 module Projection = Masc.Keeper_secret_projection
 
@@ -69,6 +72,7 @@ let login =
   ; expires_at = Some now
   ; refresh_token = Some "shared-refresh"
   ; client
+  ; moving = false
   }
 ;;
 
@@ -95,6 +99,26 @@ let write_its_own ~base_path keeper =
   ok
     (Projection.set_file_entry ~base_path ~keeper_name:keeper ~scope
        ~container_path:places.Provider.refresh_file ~value:"its-own-refresh")
+;;
+
+let its_own_access ~base_path keeper =
+  let name = (Provider.places (provider ()) ~account).Provider.token_env in
+  List.assoc_opt name
+    (ok (Projection.env_entries_named ~base_path ~keeper_name:keeper ~names:[ name ]))
+;;
+
+(* As a login leaves it: the client beside the tokens. *)
+let log_in_alone ?expires_at ~base_path keeper =
+  write_its_own ~base_path keeper;
+  Option.iter
+    (fun value ->
+      ok
+        (Projection.set_env_entry ~base_path ~keeper_name:keeper ~scope:Projection.Keeper_secret
+           ~name:(Provider.places (provider ()) ~account).Provider.expiry_env ~value))
+    expires_at;
+  ok
+    (Store.save_binding ?issuer:client.Store.issuer client.Store.binding
+       ~path:(Files.client_binding_path ~base_path ~keeper_name:keeper ~provider_id ~account))
 ;;
 
 let its_own_refresh ~base_path keeper =
@@ -153,6 +177,11 @@ let refused name = function
   | Error _ -> ()
 ;;
 
+let mentions name needle text =
+  check bool (name ^ ": " ^ text) true
+    (Re.execp (Re.compile (Re.str needle)) text)
+;;
+
 let capture ~base_path keeper =
   Pending.capture_attachment (Pending.for_base_path base_path) ~keeper ~provider_id ~account
 ;;
@@ -180,12 +209,47 @@ let test_a_login_and_its_users_read_back () =
   ok (Shared.save ~base_path ~provider_id ~account:work { login with Shared.access_token = "w" });
   check (list string) "both names are listed" [ "default"; "work" ]
     (List.map Account.to_string (ok (Shared.accounts ~base_path ~provider_id)));
-  check int "and both logins are found for hiding their values" 2
-    (List.length (ok (Shared.every_login ~base_path)));
+  let hidden =
+    List.concat_map
+      (fun path -> Shared.secret_values (In_channel.with_open_bin path In_channel.input_all))
+      (Shared.login_files ~base_path)
+  in
+  check (list string) "and the values to hide are found, without the names beside them"
+    [ "shared-access"; "shared-refresh"; "w" ]
+    (List.sort_uniq String.compare hidden);
   ok (Shared.clear_use ~base_path ~keeper:"beta" ~provider_id ~account);
   ok (Shared.clear_use ~base_path ~keeper:"beta" ~provider_id ~account);
   check (list string) "a cleared record is gone, and clearing twice is no error" [ "Alpha One" ]
     (users account)
+;;
+
+(* The tokens are in no Keeper's secrets, so a Keeper that does not use the
+   login must not print them either. *)
+let test_its_values_are_masked_for_every_keeper () =
+  with_base_path
+  @@ fun base_path ->
+  let client =
+    { client with
+      Store.binding =
+        Store.Bound_to_registered
+          { Store.Registered.client_id = "shared-client"
+          ; client_secret = Some "shared-client-secret"
+          ; secret_expires_at = None
+          }
+    }
+  in
+  ok (Shared.save ~base_path ~provider_id ~account { login with Shared.client });
+  let masked text =
+    Masc.Keeper_secret_redaction.redact_text
+      (Masc.Keeper_secret_redaction.snapshot ~base_path ~keeper_name:"another")
+      text
+  in
+  List.iter
+    (fun value ->
+      check bool (value ^ " is masked") false (Re.execp (Re.compile (Re.str value)) (masked value)))
+    [ "shared-access"; "shared-refresh"; "shared-client-secret" ];
+  check string "the address of the service is not" "https://auth.example.com"
+    (masked "https://auth.example.com")
 ;;
 
 (* A path that cannot be looked at, whoever runs the test. *)
@@ -325,9 +389,13 @@ let test_an_ended_login_shows_on_every_keeper () =
     Pending.login_ended_at (Pending.for_base_path base_path) ~keeper ~provider_id ~account
   in
   check bool "before a refusal nothing says so" true (ended "alpha" = None && ended "beta" = None);
-  refused "a refused renewal"
-    (token_for ~base_path "alpha" ~token_post:(fun ~url:_ ~headers:_ ~body:_ ->
-       Ok (400, {|{"error":"invalid_grant"}|})));
+  (match
+     token_for ~base_path "alpha" ~token_post:(fun ~url:_ ~headers:_ ~body:_ ->
+       Ok (400, {|{"error":"invalid_grant"}|}))
+   with
+   | Ok token -> Alcotest.failf "a refused renewal: a call was made with %s" token
+   | Error message ->
+     mentions "the Keeper can say that one login is enough" "2 keepers share this login" message);
   check (option (float 0.)) "the Keeper that asked" (Some now) (ended "alpha");
   check (option (float 0.)) "and the one that did not" (Some now) (ended "beta")
 ;;
@@ -372,12 +440,13 @@ let test_a_replaced_login_is_not_taken_up () =
       Pending.change (Pending.for_base_path base_path) ~provider_id ~account
         ~decide:(fun ~renewing:_ ->
           Ok
-            { Pending.relinked = []
-            ; replaces_shared_login = true
+            { Pending.taken_off = []
+            ; joining = []
             ; write =
                 (fun () ->
                   Shared.save ~base_path ~provider_id ~account
                     { login with Shared.access_token = "another-user" })
+            ; shared_login = Pending.Replaced_if Result.is_ok
             })
       |> Result.join |> ok);
   List.iter
@@ -390,6 +459,34 @@ let test_a_replaced_login_is_not_taken_up () =
     (List.sort String.compare !heard)
 ;;
 
+(* An exception in the middle says nothing about a login that was not to be
+   written: its renewal may be on its way. *)
+let test_a_change_that_raises_leaves_a_login_it_does_not_write () =
+  with_base_path
+  @@ fun base_path ->
+  share_with ~base_path [ "alpha"; "beta" ];
+  let raising shared_login =
+    match
+      Pending.change (Pending.for_base_path base_path) ~provider_id ~account
+        ~decide:(fun ~renewing:_ ->
+          Ok
+            { Pending.taken_off = [ "alpha" ]
+            ; joining = []
+            ; write = (fun () -> raise Exit)
+            ; shared_login
+            })
+    with
+    | exception Exit -> ()
+    | Ok () | Error () -> Alcotest.fail "the exception was swallowed"
+  in
+  let beta = capture ~base_path "beta" in
+  raising Pending.Left_alone;
+  check bool "beta goes on with it" true (Pending.attachment_current beta);
+  raising (Pending.Replaced_if (fun () -> false));
+  check bool "one that was to be written may be another one now" false
+    (Pending.login_goes_on beta)
+;;
+
 let test_a_refused_change_changes_nothing () =
   with_base_path
   @@ fun base_path ->
@@ -400,10 +497,408 @@ let test_a_refused_change_changes_nothing () =
   check bool "and the connection is current" true (Pending.attachment_current alpha)
 ;;
 
+(* ---- sharing ---- *)
+
+let users ~base_path = ok (Shared.users ~base_path ~provider_id ~account)
+let anyone (_ : string) = Ok ()
+
+let share ?(may_use = anyone) ~base_path source keepers =
+  Sharing.share ~base_path ~may_use ~source ~provider:(provider ()) ~account ~keepers
+;;
+
+let refusal name = function
+  | Ok (_ : Sharing.joined) -> Alcotest.failf "%s: it was not refused" name
+  | Error reason -> reason
+;;
+
+let test_a_keepers_own_login_becomes_the_shared_one () =
+  with_base_path
+  @@ fun base_path ->
+  log_in_alone ~base_path "alpha";
+  log_in_alone ~base_path "beta";
+  let beta = capture ~base_path "beta" in
+  let joined = ok (share ~base_path (Sharing.The_login_of "alpha") [ "beta"; "gamma"; "beta" ]) in
+  check (list string) "all three use it" [ "alpha"; "beta"; "gamma" ] joined.Sharing.users;
+  check (list string) "as their records say" joined.Sharing.users (users ~base_path);
+  check (list string) "and all of them came to it now" [ "alpha"; "beta"; "gamma" ]
+    joined.Sharing.came;
+  check bool "the shared login is the first Keeper's, with its client, and has moved" true
+    (shared_now ~base_path
+     = { Shared.access_token = "its-own-access"
+       ; expires_at = None
+       ; refresh_token = Some "its-own-refresh"
+       ; client
+       ; moving = false
+       });
+  List.iter
+    (fun keeper ->
+      check bool (keeper ^ " has no copy of its own left") true
+        (its_own_access ~base_path keeper = None && its_own_refresh ~base_path keeper = None);
+      check token (keeper ^ " calls with the shared one") (Ok "its-own-access")
+        (token_for ~base_path keeper))
+    [ "alpha"; "beta"; "gamma" ];
+  check bool "what beta had open with its other account does not go on" false
+    (Pending.login_goes_on beta);
+  let alpha = capture ~base_path "alpha" in
+  let joined = ok (share ~base_path Sharing.The_shared_login [ "delta"; "alpha" ]) in
+  check (list string) "one more joins" [ "delta" ] joined.Sharing.came;
+  check bool "and who used it already is not disturbed" true (Pending.attachment_current alpha)
+;;
+
+let test_a_refused_sharing_changes_nothing () =
+  with_base_path
+  @@ fun base_path ->
+  let unchanged name =
+    check bool (name ^ ": nothing is shared") true
+      (Shared.load ~base_path ~provider_id ~account = Ok None && users ~base_path = []);
+    check (option string) (name ^ ": alpha has its login") (Some "its-own-refresh")
+      (its_own_refresh ~base_path "alpha")
+  in
+  mentions "nothing to share" "log in first"
+    (refusal "no login" (share ~base_path (Sharing.The_login_of "alpha") [ "beta" ]));
+  write_its_own ~base_path "alpha";
+  mentions "a login without its client could not be renewed" "client"
+    (refusal "no client" (share ~base_path (Sharing.The_login_of "alpha") [ "beta" ]));
+  unchanged "no client";
+  log_in_alone ~base_path "alpha";
+  let current = capture ~base_path "alpha" in
+  let may_use = function
+    | "beta" -> Error "somebody's own keeper"
+    | _ -> Ok ()
+  in
+  let reason =
+    refusal "not the operator's" (share ~may_use ~base_path (Sharing.The_login_of "alpha") [ "beta" ])
+  in
+  mentions "it names the Keeper" "beta" reason;
+  mentions "and says why" "somebody's own keeper" reason;
+  unchanged "not the operator's";
+  mentions "nobody joins a login that is not there" "log in"
+    (refusal "no shared login" (share ~base_path Sharing.The_shared_login [ "beta" ]));
+  unchanged "no shared login";
+  check bool "and what alpha has open goes on" true (Pending.attachment_current current);
+  share_with ~base_path [ "beta" ];
+  mentions "another login has the name" "beta"
+    (refusal "name taken" (share ~base_path (Sharing.The_login_of "alpha") [ "gamma" ]));
+  check bool "that login is as it was" true (shared_now ~base_path = login);
+  check (list string) "with the Keepers it had" [ "beta" ] (users ~base_path)
+;;
+
+let test_sharing_waits_for_a_renewal () =
+  with_base_path
+  @@ fun base_path ->
+  log_in_alone ~expires_at:"100" ~base_path "alpha";
+  let asked, first_request = Eio.Promise.create () in
+  let answer, let_it_answer = Eio.Promise.create () in
+  let token_post ~url:_ ~headers:_ ~body:_ =
+    Eio.Promise.resolve first_request ();
+    Eio.Promise.await answer;
+    renewed_answer
+  in
+  let joined = ref None in
+  Eio.Fiber.all
+    [ (fun () -> ignore (token_for ~token_post ~base_path "alpha"))
+    ; (fun () ->
+        Eio.Promise.await asked;
+        joined := Some (ok (share ~base_path (Sharing.The_login_of "alpha") [ "beta" ])))
+    ; (fun () ->
+        Eio.Promise.await asked;
+        Eio.Fiber.yield ();
+        Eio.Fiber.yield ();
+        check bool "nothing is shared while the service has not answered" true
+          (!joined = None && Shared.load ~base_path ~provider_id ~account = Ok None);
+        Eio.Promise.resolve let_it_answer ())
+    ];
+  check (list string) "both use it" [ "alpha"; "beta" ] (users ~base_path);
+  check (option string) "and it holds the token that the service still takes" (Some "new-refresh")
+    (shared_now ~base_path).Shared.refresh_token
+;;
+
+(* The process stopped after the copy and before the first record: alpha
+   renews the login by itself, so nobody else may. *)
+let test_a_copy_that_a_stopped_change_left_is_not_used () =
+  with_base_path
+  @@ fun base_path ->
+  log_in_alone ~base_path "alpha";
+  let left_behind () =
+    ok (Shared.save ~base_path ~provider_id ~account { login with Shared.moving = true })
+  in
+  left_behind ();
+  ignore (refusal "joining the copy" (share ~base_path Sharing.The_shared_login [ "beta" ]));
+  check (list string) "nobody came to it" [] (users ~base_path);
+  let deleted = ok (Sharing.delete ~base_path ~provider:(provider ()) ~account) in
+  check bool "deleting it names no login to revoke: alpha still uses that one" true
+    (deleted.Sharing.outcome = Sharing.Deleted (Ok None) && deleted.Sharing.former_users = []);
+  check (option string) "and alpha has its login" (Some "its-own-refresh")
+    (its_own_refresh ~base_path "alpha");
+  left_behind ();
+  ignore (ok (share ~base_path (Sharing.The_login_of "alpha") [ "beta" ]));
+  check (list string) "sharing again starts over" [ "alpha"; "beta" ] (users ~base_path);
+  check bool "with the login that alpha has" true
+    ((shared_now ~base_path).Shared.refresh_token = Some "its-own-refresh");
+  left_behind ();
+  make_unreadable (Shared.uses_dir ~base_path ~keeper:"omega");
+  ignore
+    (refusal "a copy, or not: who uses it is not known"
+       (share ~base_path Sharing.The_shared_login [ "gamma" ]));
+  check bool "so nobody came to it" true
+    (Shared.used_by ~base_path ~keeper:"gamma" ~provider_id ~account = Ok false)
+;;
+
+(* The process stopped after the first record and before the mark went. The
+   login has moved, and stays one that can be joined and revoked. *)
+let test_a_mark_left_on_a_moved_login_does_not_lose_it () =
+  let after_everybody_left leave =
+    with_base_path
+    @@ fun base_path ->
+    share_with ~base_path [ "alpha" ];
+    ok (Shared.save ~base_path ~provider_id ~account { login with Shared.moving = true });
+    leave ~base_path;
+    check (list string) "nobody uses it" [] (users ~base_path);
+    check bool "the login is there, and no copy" true (shared_now ~base_path = login);
+    let joined = ok (share ~base_path Sharing.The_shared_login [ "beta" ]) in
+    check (list string) "another Keeper can join it" [ "beta" ] joined.Sharing.users
+  in
+  after_everybody_left (fun ~base_path -> ignore (ok (take_off ~base_path "alpha")));
+  after_everybody_left (fun ~base_path ->
+    ok (Shared.end_moves_of ~base_path ~keeper:"alpha");
+    ok (Shared.clear_use ~base_path ~keeper:"alpha" ~provider_id ~account))
+;;
+
+let without_readable_secrets ~base_path keeper =
+  match Projection.keeper_secret_purge_target ~base_path ~keeper_name:keeper with
+  | Projection.Workspace_keeper_root root -> make_unreadable root
+  | Projection.Shared_base_scope -> Alcotest.failf "%s is an ordinary Keeper" keeper
+;;
+
+(* gamma asked for a new token before the change, and the change stopped before
+   it reached gamma. The service has spent the refresh token that gamma has. *)
+let test_a_keeper_that_was_not_reached_keeps_its_renewal () =
+  with_base_path
+  @@ fun base_path ->
+  log_in_alone ~base_path "alpha";
+  log_in_alone ~expires_at:"100" ~base_path "gamma";
+  without_readable_secrets ~base_path "beta";
+  let asked, first_request = Eio.Promise.create () in
+  let answer, let_it_answer = Eio.Promise.create () in
+  let token_post ~url:_ ~headers:_ ~body:_ =
+    Eio.Promise.resolve first_request ();
+    Eio.Promise.await answer;
+    renewed_answer
+  in
+  let gamma_called_with = ref (Error "no call was made") in
+  let chosen = [ "beta"; "gamma" ] in
+  Eio.Fiber.both
+    (fun () -> gamma_called_with := token_for ~token_post ~base_path "gamma")
+    (fun () ->
+      Eio.Promise.await asked;
+      let joined = ok (share ~base_path (Sharing.The_login_of "alpha") chosen) in
+      check (list string) "gamma was not reached" [ "gamma" ] (Sharing.not_joined joined chosen);
+      Eio.Promise.resolve let_it_answer ());
+  check token "gamma's call is made with its new token" (Ok "new-access") !gamma_called_with;
+  check (option string) "and the token for the next renewal is kept" (Some "new-refresh")
+    (its_own_refresh ~base_path "gamma")
+;;
+
+let test_a_change_that_stops_says_who_was_not_added () =
+  with_base_path
+  @@ fun base_path ->
+  log_in_alone ~base_path "alpha";
+  without_readable_secrets ~base_path "beta";
+  let chosen = [ "beta"; "gamma" ] in
+  let joined = ok (share ~base_path (Sharing.The_login_of "alpha") chosen) in
+  check bool "it says that it stopped" true (Option.is_some joined.Sharing.stopped);
+  check (list string) "beta's record was written before its old copy failed to go"
+    [ "alpha"; "beta" ] joined.Sharing.users;
+  check (list string) "gamma was not reached" [ "gamma" ] (Sharing.not_joined joined chosen);
+  check (list string) "and the files say the same" [ "alpha"; "beta" ] (users ~base_path)
+;;
+
+(* ---- signing in for several ---- *)
+
+let finished ?(others = []) ?(access_token = "signed-in") keeper =
+  { Session.keeper
+  ; provider_id
+  ; account
+  ; issuer = "https://auth.example.com"
+  ; access_token
+  ; expiry = Session.Renewable { expires_at = Some 900.; refresh_token = "signed-in-refresh" }
+  ; client =
+      Store.Registered
+        { Store.Registered.client_id = "shared-client"
+        ; client_secret = None
+        ; secret_expires_at = None
+        }
+  ; others
+  }
+;;
+
+type stored =
+  | Its_own
+  | For_several of Sharing.joined
+
+let store ?(may_use = anyone) ~base_path finished =
+  let alone = ref false in
+  let decide ~renewing:_ =
+    match
+      Sharing.store_finished ~base_path ~may_use ~provider:(provider ()) ~finished
+        ~its_own:(fun _ -> Ok ())
+    with
+    | Error reason -> Error reason
+    | Ok (Pending.A_shared_login change) -> Ok change
+    | Ok (Pending.Its_own_login _) ->
+      alone := true;
+      Error "its own"
+  in
+  match Pending.change (Pending.for_base_path base_path) ~provider_id ~account ~decide with
+  | Ok written -> Result.map (fun joined -> For_several joined) written
+  | Error _ when !alone -> Ok Its_own
+  | Error reason -> Error reason
+;;
+
+let several name = function
+  | Ok (For_several joined) -> joined
+  | Ok Its_own -> Alcotest.failf "%s: it was stored for one Keeper" name
+  | Error problem -> Alcotest.failf "%s: %s" name problem
+;;
+
+let before ~base_path keeper others =
+  Sharing.before_login ~base_path ~may_use:anyone ~keeper ~provider:(provider ()) ~account ~others
+;;
+
+let test_a_login_for_several_is_shared_at_once () =
+  with_base_path
+  @@ fun base_path ->
+  check bool "a login for one Keeper stays its own" true
+    (store ~base_path (finished "alpha") = Ok Its_own);
+  check bool "naming the Keeper itself is still for one" true
+    (store ~base_path (finished "alpha" ~others:[ "alpha" ]) = Ok Its_own);
+  check bool "with others it may start" true (before ~base_path "alpha" [ "beta" ] = Ok ());
+  let joined = several "new" (store ~base_path (finished "alpha" ~others:[ "beta" ])) in
+  check (list string) "both use it" [ "alpha"; "beta" ] joined.Sharing.users;
+  check bool "with what the service gave and the client that got it" true
+    (shared_now ~base_path
+     = { Shared.access_token = "signed-in"
+       ; expires_at = Some 900.
+       ; refresh_token = Some "signed-in-refresh"
+       ; client
+       ; moving = false
+       })
+;;
+
+let test_a_new_login_replaces_the_shared_one_for_everybody () =
+  with_base_path
+  @@ fun base_path ->
+  share_with ~base_path [ "alpha"; "beta" ];
+  let beta = capture ~base_path "beta" in
+  let joined =
+    several "again" (store ~base_path (finished "alpha" ~others:[ "gamma" ] ~access_token:"again"))
+  in
+  check (list string) "the Keepers that had it, and the new one" [ "alpha"; "beta"; "gamma" ]
+    joined.Sharing.users;
+  check (list string) "only the new one came" [ "gamma" ] joined.Sharing.came;
+  check token "beta calls with the new login" (Ok "again") (token_for ~base_path "beta");
+  check bool "but what it had open does not take it up" false (Pending.login_goes_on beta)
+;;
+
+let test_a_login_does_not_take_the_name_of_another () =
+  with_base_path
+  @@ fun base_path ->
+  share_with ~base_path [ "alpha" ];
+  check bool "it is refused before anybody signs in" true
+    (Result.is_error (before ~base_path "beta" [ "gamma" ]));
+  check bool "and again when the login is stored" true
+    (Result.is_error (store ~base_path (finished "beta" ~others:[ "gamma" ])));
+  check bool "alpha's login is as it was" true (shared_now ~base_path = login);
+  let may_use = function
+    | "alpha" -> Error "somebody's own keeper"
+    | _ -> Ok ()
+  in
+  check bool "who may not change a Keeper does not replace its shared login" true
+    (Result.is_error (store ~may_use ~base_path (finished "alpha")));
+  check bool "and nothing changed" true (shared_now ~base_path = login)
+;;
+
+(* ---- deleting ---- *)
+
+let test_a_deleted_login_reaches_nobody_later () =
+  with_base_path
+  @@ fun base_path ->
+  share_with ~base_path [ "alpha"; "beta" ];
+  write_its_own ~base_path "alpha";
+  let table = Pending.for_base_path base_path in
+  let catalog =
+    { Identity_tools.provider_id; provider_label = "Fixture"; discovered_at = 1.; tools = [] }
+  in
+  check bool "both get the tool list, and a Keeper that does not use the login gets none" true
+    (List.map fst
+       (Sharing.give_tools ~base_path ~account ~catalog [ "alpha"; "beta"; "gamma" ])
+     = [ "gamma" ]);
+  check bool "it can be found again" true
+    (Sharing.tools_of ~base_path ~provider:(provider ()) ~account [ "gamma"; "beta" ]
+     = Some catalog);
+  let beta = Pending.capture_attachment table ~keeper:"beta" ~provider_id ~account in
+  let deleted = ok (Sharing.delete ~base_path ~provider:(provider ()) ~account) in
+  check (list string) "it names who used it" [ "alpha"; "beta" ] deleted.Sharing.former_users;
+  check bool "and what to revoke" true
+    (deleted.Sharing.outcome = Sharing.Deleted (Ok (Some login)));
+  check bool "no Keeper goes on with it" false (Pending.login_goes_on beta);
+  check bool "the tool lists are gone" true
+    (Sharing.tools_of ~base_path ~provider:(provider ()) ~account [ "alpha"; "beta" ] = None);
+  check (option string) "a token left from before does not come back" None
+    (its_own_refresh ~base_path "alpha");
+  ok (Shared.save ~base_path ~provider_id ~account login);
+  check (list string) "a later login of this name is nobody's" [] (users ~base_path);
+  ignore (ok (Sharing.delete ~base_path ~provider:(provider ()) ~account));
+  check bool "one that nobody uses can be deleted, and then there is none" true
+    (Result.is_error (Sharing.delete ~base_path ~provider:(provider ()) ~account))
+;;
+
+(* alpha is taken off, and beta cannot be. beta asked for a new token before. *)
+let test_a_deletion_that_stops_leaves_the_login_to_the_rest () =
+  with_base_path
+  @@ fun base_path ->
+  share_with ~base_path [ "alpha"; "beta" ];
+  write_its_own ~base_path "alpha";
+  let asked, first_request = Eio.Promise.create () in
+  let answer, let_it_answer = Eio.Promise.create () in
+  let token_post ~url:_ ~headers:_ ~body:_ =
+    Eio.Promise.resolve first_request ();
+    Eio.Promise.await answer;
+    renewed_answer
+  in
+  let delete () = ok (Sharing.delete ~base_path ~provider:(provider ()) ~account) in
+  Eio.Fiber.both
+    (fun () -> ignore (token_for ~token_post ~base_path "beta"))
+    (fun () ->
+      Eio.Promise.await asked;
+      without_readable_secrets ~base_path "beta";
+      let deleted = delete () in
+      check (list string) "it names the Keeper that it took off" [ "alpha" ]
+        deleted.Sharing.former_users;
+      (match deleted.Sharing.outcome with
+       | Sharing.Still_there { users; why = _ } ->
+         check (list string) "and the one that still uses the login" [ "beta" ] users
+       | Sharing.Deleted _ -> Alcotest.fail "the login was deleted under beta");
+      Eio.Promise.resolve let_it_answer ());
+  check (option string) "the answer to the renewal is kept" (Some "new-refresh")
+    (shared_now ~base_path).Shared.refresh_token;
+  (match Projection.keeper_secret_purge_target ~base_path ~keeper_name:"beta" with
+   | Projection.Workspace_keeper_root root -> Unix.unlink root
+   | Projection.Shared_base_scope -> Alcotest.fail "beta is an ordinary Keeper");
+  let deleted = delete () in
+  check (list string) "deleting it again goes on" [ "beta" ] deleted.Sharing.former_users;
+  check bool "and names the login as it is now" true
+    (match deleted.Sharing.outcome with
+     | Sharing.Deleted (Ok (Some login)) -> login.Shared.refresh_token = Some "new-refresh"
+     | Sharing.Deleted (Ok None | Error _) | Sharing.Still_there _ -> false)
+;;
+
 let () =
   Alcotest.run "keeper_shared_login"
     [ ( "files"
       , [ test_case "a login and its users read back" `Quick test_a_login_and_its_users_read_back
+        ; test_case "its values are masked for every Keeper" `Quick
+            test_its_values_are_masked_for_every_keeper
         ; test_case "an unreadable record is not the Keeper's own" `Quick
             test_a_record_that_cannot_be_read_is_not_its_own
         ; test_case "the record decides which token is used" `Quick
@@ -422,7 +917,37 @@ let () =
       , [ test_case "taking one Keeper off leaves the login" `Quick
             test_taking_one_keeper_off_leaves_the_login
         ; test_case "a replaced login is not taken up" `Quick test_a_replaced_login_is_not_taken_up
+        ; test_case "a change that raises leaves a login it does not write" `Quick
+            test_a_change_that_raises_leaves_a_login_it_does_not_write
         ; test_case "a refused change changes nothing" `Quick test_a_refused_change_changes_nothing
+        ] )
+    ; ( "sharing"
+      , [ test_case "a Keeper's own login becomes the shared one" `Quick
+            test_a_keepers_own_login_becomes_the_shared_one
+        ; test_case "a refused sharing changes nothing" `Quick test_a_refused_sharing_changes_nothing
+        ; test_case "sharing waits for a renewal" `Quick test_sharing_waits_for_a_renewal
+        ; test_case "a copy that a stopped change left is not used" `Quick
+            test_a_copy_that_a_stopped_change_left_is_not_used
+        ; test_case "a mark left on a moved login does not lose it" `Quick
+            test_a_mark_left_on_a_moved_login_does_not_lose_it
+        ; test_case "a Keeper that was not reached keeps its renewal" `Quick
+            test_a_keeper_that_was_not_reached_keeps_its_renewal
+        ; test_case "a change that stops says who was not added" `Quick
+            test_a_change_that_stops_says_who_was_not_added
+        ] )
+    ; ( "signing in for several"
+      , [ test_case "a login for several is shared at once" `Quick
+            test_a_login_for_several_is_shared_at_once
+        ; test_case "a new login replaces the shared one for everybody" `Quick
+            test_a_new_login_replaces_the_shared_one_for_everybody
+        ; test_case "a login does not take the name of another" `Quick
+            test_a_login_does_not_take_the_name_of_another
+        ] )
+    ; ( "deleting"
+      , [ test_case "a deleted login reaches nobody later" `Quick
+            test_a_deleted_login_reaches_nobody_later
+        ; test_case "a deletion that stops leaves the login to the rest" `Quick
+            test_a_deletion_that_stops_leaves_the_login_to_the_rest
         ] )
     ]
 ;;

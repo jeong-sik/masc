@@ -77,6 +77,9 @@ val start :
   client_name:string ->
   redirect_uri:string ->
   keeper:string ->
+  ?others:string list ->
+      (** Other Keepers that are to use the login too. Only carried to
+          {!finished}: whether they may is the caller's question, at both ends. *)
   account:Keeper_oauth_account.t ->
       (** Which of the Keeper's accounts at this provider the login is for. A
           newer start supersedes an older one only for the same account. *)
@@ -149,7 +152,11 @@ type finished = {
   client : Keeper_oauth_client_store.login_client;
       (** The client that redeemed the code. Its tokens are bound to it, so
           the caller records it beside them. *)
+  others : string list;  (** As {!start} was given them. *)
 }
+
+val renewal_parts : expiry -> string option * float option
+(** The refresh token and the moment the access token expires. *)
 
 val finish :
   post:Keeper_oauth_flow.post ->

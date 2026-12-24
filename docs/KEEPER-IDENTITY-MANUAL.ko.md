@@ -752,6 +752,53 @@ Google 은 어느 계정으로 들어갈지 묻습니다. `default` 말고 다�
 
 masc 는 브라우저가 실제로 어느 계정으로 들어갔는지 모릅니다. 이름은 운영자가 붙인 것입니다.
 
+## 로그인 하나를 여러 Keeper 가 같이 쓰기
+
+로그인은 Keeper 마다 따로입니다. 한 Keeper 에서 다시 로그인해도 같은 계정을 쓰는 다른
+Keeper 의 끊긴 로그인은 그대로 끊겨 있습니다. 로그인 하나를 여럿이 같이 쓰면 한 번만
+로그인하고, 끊겼을 때도 한 번만 다시 하면 모두 풀립니다. 운영자의 Keeper 만 고를 수
+있습니다. 아래 요청에는 모두 admin 토큰이 필요합니다.
+
+- **이미 한 로그인을 같이 쓰기.** `POST /api/v1/keepers/oauth/share` 에
+  `{"keeper":"<로그인한 Keeper>","provider":"<서비스 id>","account":"<이름>","keepers":["<같이 쓸 Keeper>"]}`
+  를 보냅니다. 브라우저는 열리지 않습니다. 고른 Keeper 가 같은 이름의 로그인을 따로 갖고
+  있었으면 그 로그인은 지워지고 이것으로 바뀝니다. `keeper` 를 빼면 이미 같이 쓰는 로그인에
+  `keepers` 를 더합니다.
+- **새로 로그인하면서 같이 쓰기.** `POST /api/v1/keepers/<keeper>/oauth-login` 본문에
+  `"keepers":["<같이 쓸 Keeper>"]` 를 더합니다.
+- **다시 로그인하기.** 같이 쓰는 Keeper 아무나에서 같은 이름으로 로그인합니다. 쓰는 Keeper
+  모두의 로그인이 바뀝니다.
+- **한 Keeper 만 빼기.** 떼어내기와 같습니다. 나머지 Keeper 의 로그인은 그대로입니다. 여기에
+  `"revoke":true` 를 보내면 거절합니다. 폐기하면 나머지도 끊기기 때문입니다.
+- **로그인을 지우기.** `POST /api/v1/keepers/oauth/logins/delete` 에
+  `{"provider":"<서비스 id>","account":"<이름>"}` 을 보냅니다. 쓰던 Keeper 를 모두 떼고 로그인을
+  지웁니다. 서비스에 폐기도 부탁하려면 `"revoke":true` 를 더합니다.
+
+`share` 의 답:
+
+- `keepers` 는 지금 그 로그인을 쓰는 Keeper, `added` 는 이번에 붙은 Keeper 입니다.
+- `not_added` 는 골랐지만 붙지 못한 Keeper 이고, 이유는 `stopped` 에 있습니다. 이 Keeper 는 전에
+  쓰던 로그인을 그대로 씁니다. 이유를 고친 뒤 `share` 로 다시 더합니다.
+- `without_tools` 는 붙었지만 도구 목록을 못 받은 Keeper 입니다. `tools_problem` 이 있으면 아무도
+  목록을 받지 못했습니다. 그 Keeper 에서 갱신하면 다시 받습니다.
+
+`logins/delete` 의 답에서 `keepers` 는 이번에 **뗀** Keeper 입니다. 다 떼지 못하고 멈추면 로그인을
+지우지 않습니다. `stopped` 에 이유가, `still_used_by` 에 그대로 쓰는 Keeper 가 있습니다. 다시 보내면
+이어서 합니다.
+
+- 고른 Keeper 하나라도 운영자의 것이 아니거나 없는 이름이면 요청 전체를 거절합니다. 브라우저에서
+  로그인하는 사이에 그렇게 돼도 그 로그인은 저장하지 않습니다. 다시 로그인해야 합니다.
+- masc 는 어느 계정으로 로그인했는지 모릅니다. 다른 계정으로 다시 로그인하면 같이 쓰는 Keeper 가
+  모두 그 계정으로 바뀝니다. 로그인을 마친 화면은 같이 쓰는 Keeper 를 보여 주고 저절로 닫히지
+  않습니다.
+- 같은 서비스에 같은 이름의 같이 쓰는 로그인이 이미 있으면 거절합니다. 덮어쓰면 그것을 쓰던
+  Keeper 가 다른 계정으로 넘어갑니다. 그 로그인에 더하거나 다른 이름으로 로그인하세요.
+- 「늘 허용」은 Keeper 마다 따로입니다. 승인에는 계정 이름만 남으므로, 같은 이름으로 받은
+  옛 「늘 허용」은 바뀐 로그인에도 맞습니다.
+- 같이 쓰는 로그인의 토큰은 Keeper 비밀값에 없습니다. Keeper 의 셸에서도 보이지 않습니다.
+  셸에서 토큰을 직접 쓰는 Keeper 는 따로 로그인하세요.
+- 마지막 Keeper 를 빼도 로그인은 남습니다. 필요 없으면 지우세요.
+
 ## 서비스 떼어내기
 
 admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본문은
@@ -822,6 +869,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | 직접 만든 앱 (id / secret / 권한) | `.masc/identity/apps/<client_group>.json` — masc 전체 공용 |
 | 로그인이 쓴 클라이언트 | `.masc/identity/clients/<keeper>/<서비스>.json` — 클라이언트와 바인딩된 인증 서버 `issuer`를 함께 기록하며, 갱신·폐기 전에 `issuer` 일치를 검증합니다 |
 | CIMD 폴백 기록 | `.masc/identity/cimd-rejected/<서비스>.json` — 현재 CIMD URL이 `invalid_client`로 거절되었음을 기록해 다음 로그인에서 자동으로 DCR로 전환합니다 (연결 해제 시 초기화) |
+| 여러 Keeper 가 같이 쓰는 로그인 | `.masc/identity/logins/<서비스>.json` — 토큰·만료 시각·클라이언트. 어느 Keeper 가 쓰는지는 `.masc/identity/uses/<keeper>/<서비스>.json` 에 있습니다 |
 | 도구 목록 | `.masc/identity/catalogs/<keeper>/<서비스>.json` |
 | 떼어내기 영수증 | `.masc/identity/disconnects/<keeper>/<서비스>.json` |
 | 다른 계정의 것 | 위와 같되 `<서비스>.json` 앞에 `<계정>/` 이 붙습니다. 환경 항목 이름 끝에 `__<계정 대문자>`, refresh token 파일 끝에 `.<계정>` 이 붙습니다 |

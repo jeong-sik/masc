@@ -155,6 +155,18 @@ let optional_string ~path name fields =
   | Some _ -> Error (Wrong_type { path = member_path path name; expected = "a string or null" })
 ;;
 
+(* Named here because {!own_limit} reads them back. *)
+let claude_five_hour_extra_key = "five_hour_overage_included"
+let claude_seven_day_extra_key = "seven_day_overage_included"
+let openrouter_key_credit_label = "API key credit limit"
+let kimi_plan_label = "usage (provider resetTime)"
+let codex_credit_label = "credit balance"
+let account_credit_label = "account credit balance"
+let account_balance_label = "account balance"
+let ollama_included_credit_label = "included credit period"
+let ollama_purchased_credit_label = "purchased credit balance"
+let ollama_session_label = "session"
+
 (* Claude Code names the windows by key.  Only the two keys observed on the
    wire have names here; anything else keeps the provider's own label. *)
 let claude_window_kind = function
@@ -345,7 +357,7 @@ let codex_decimal_number raw =
 let codex_credit_retraction ~limit_id =
   { limit_id
   ; model_group = None
-  ; kind = Provider_label "credit balance"
+  ; kind = Provider_label codex_credit_label
   ; role = Counts_other_use
   ; utilization = Credit_retracted
   ; resets_at = None
@@ -370,7 +382,7 @@ let codex_credit_window ~path ~limit_id fields =
         (Some
            { limit_id
            ; model_group = None
-           ; kind = Provider_label "credit balance"
+           ; kind = Provider_label codex_credit_label
            ; role = Counts_other_use
            ; utilization = Credit_unlimited
            ; resets_at = None
@@ -391,7 +403,7 @@ let codex_credit_window ~path ~limit_id fields =
              (Some
                 { limit_id
                 ; model_group = None
-                ; kind = Provider_label "credit balance"
+                ; kind = Provider_label codex_credit_label
                 ; role = Counts_other_use
                 ; utilization = Credit_balance { currency = "credits"; total = None; remaining }
                 ; resets_at = None
@@ -673,7 +685,7 @@ let openrouter_credit_window ~path fields =
       (Some
          { limit_id = None
          ; model_group = None
-         ; kind = Provider_label "API key credit limit"
+         ; kind = Provider_label openrouter_key_credit_label
          ; role = Gates_model_calls
          ; utilization =
              Usd
@@ -771,7 +783,7 @@ let decode_openrouter_credits json =
     ; windows =
         [ { limit_id = None
           ; model_group = None
-          ; kind = Provider_label "account credit balance"
+          ; kind = Provider_label account_credit_label
           ; role = Counts_other_use
           ; utilization
           ; resets_at = None
@@ -1088,7 +1100,7 @@ let decode_kimi_coding_usages json =
            refuses model calls with a 403 when it is spent. *)
         kimi_count_window
           ~path
-          ~kind:(Provider_label "usage (provider resetTime)")
+          ~kind:(Provider_label kimi_plan_label)
           ~role:Gates_model_calls
           plan_fields
       in
@@ -1159,7 +1171,7 @@ let ollama_included_credit ~path ~role fields =
   Ok
     { limit_id = None
     ; model_group = None
-    ; kind = Provider_label "included credit period"
+    ; kind = Provider_label ollama_included_credit_label
     ; role
     ; utilization
     ; resets_at = Some resets_at
@@ -1173,7 +1185,7 @@ let ollama_purchased_credit ~path remaining =
   Ok
     { limit_id = None
     ; model_group = None
-    ; kind = Provider_label "purchased credit balance"
+    ; kind = Provider_label ollama_purchased_credit_label
     ; role = Counts_other_use
     ; utilization
     ; resets_at = None
@@ -1208,7 +1220,7 @@ let decode_ollama_balance json =
       let* session =
         ollama_balance_window
           ~path:included_path
-          ~kind:(Provider_label "session")
+          ~kind:(Provider_label ollama_session_label)
           ~role
           "session"
           included_fields
@@ -1261,7 +1273,7 @@ let deepseek_balance_info ~is_available ~path json =
   Ok
     { limit_id = Some currency
     ; model_group = None
-    ; kind = Provider_label "account credit balance"
+    ; kind = Provider_label account_credit_label
     ; role = Gates_model_calls
     ; utilization
     ; resets_at = None
@@ -1294,7 +1306,7 @@ let decode_deepseek_balance json =
     then
       [ { limit_id = None
         ; model_group = None
-        ; kind = Provider_label "account balance"
+        ; kind = Provider_label account_balance_label
         ; role = Gates_model_calls
         ; utilization = Percent 100
         ; resets_at = None
@@ -1707,4 +1719,34 @@ let state ~scope =
 let recorded_scopes () =
   Stdlib.Mutex.protect mu (fun () ->
     Scopes.fold (fun scope entry acc -> if entry.listed then scope :: acc else acc) table [])
+;;
+
+type own_limit =
+  | Five_hour_extra
+  | Seven_day_extra
+  | Month
+  | Whole_plan
+  | Current
+  | Key_credit
+  | Session
+  | Included_credit
+  | Purchased_credit
+  | Balance
+
+let own_limit label =
+  List.assoc_opt
+    label
+    [ claude_five_hour_extra_key, Five_hour_extra
+    ; claude_seven_day_extra_key, Seven_day_extra
+    ; opencode_go_monthly_label, Month
+    ; kimi_plan_label, Whole_plan
+    ; muse_current_window_key, Current
+    ; openrouter_key_credit_label, Key_credit
+    ; ollama_session_label, Session
+    ; ollama_included_credit_label, Included_credit
+    ; ollama_purchased_credit_label, Purchased_credit
+    ; codex_credit_label, Balance
+    ; account_credit_label, Balance
+    ; account_balance_label, Balance
+    ]
 ;;

@@ -94,7 +94,17 @@ type usage_window =
   | Five_hour
   | Seven_day
   | Minutes of int
-  | Other_window
+  | Five_hour_extra
+  | Seven_day_extra
+  | Month
+  | Whole_plan
+  | Current
+  | Key_credit
+  | Session
+  | Included_credit
+  | Purchased_credit
+  | Balance
+  | Other_window  (** Only the label says what it is. *)
 
 type usage = {
   window : usage_window;

@@ -851,6 +851,38 @@ let test_a_limit_is_named_only_beside_another_one () =
     (names (now -. 1.) [ window "calls" Gates_model_calls ended; window "one-model" Gates_model_calls open_still ])
 ;;
 
+let test_a_limit_masc_knows_needs_no_word_of_the_provider () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let now = Unix.gettimeofday () in
+  let window label : Runtime_provider_usage_window.window =
+    { limit_id = None
+    ; model_group = None
+    ; kind = Provider_label label
+    ; role = Gates_model_calls
+    ; utilization = Percent 40
+    ; resets_at = Some (int_of_float now + 3600)
+    }
+  in
+  Runtime_provider_usage_window.record
+    ~scope:(scope first)
+    ~observed_at:now
+    { source = Zai_quota_limit_read; windows = List.map window [ "monthly"; "a new one" ] };
+  check
+    (slist (pair string (option string)) compare)
+    "a kind for the one, and the word itself for the other"
+    [ "MONTH", None; "OTHER", Some "a new one" ]
+    (settings config
+     |> member "services"
+     |> named "claude-code"
+     |> member "accounts"
+     |> named "first"
+     |> member "usage"
+     |> to_list
+     |> List.map (fun line ->
+       line |> member "window" |> to_string, line |> member "label" |> to_string_option))
+;;
+
 let test_an_account_says_how_to_sign_in_again () =
   let set = Masc_test_deps.with_process_env in
   set "HOME" (Some (temp_dir ()))
@@ -1694,6 +1726,10 @@ let () =
             "a limit is named only beside another one"
             `Quick
             test_a_limit_is_named_only_beside_another_one
+        ; test_case
+            "a limit masc knows needs no word of the provider"
+            `Quick
+            test_a_limit_masc_knows_needs_no_word_of_the_provider
         ; test_case
             "an account says how to sign in again"
             `Quick

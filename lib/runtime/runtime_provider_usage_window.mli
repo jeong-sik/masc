@@ -480,3 +480,21 @@ val state : scope:Runtime_quota_window.scope -> scope_state
 val recorded_scopes : unit -> Runtime_quota_window.scope list
 (** Every scope that reported, including complete reports without windows,
     so a projection can show one that is no longer configured. *)
+
+(** The limits that a {!Provider_label} stands for and that the screens have
+    words for. *)
+type own_limit =
+  | Five_hour_extra  (** Claude Code: what goes on past the five hours. *)
+  | Seven_day_extra
+  | Month  (** OpenCode Go. *)
+  | Whole_plan  (** Kimi: the count of the plan, beside its shorter limits. *)
+  | Current  (** Muse: a window whose length the answer does not state. *)
+  | Key_credit  (** OpenRouter: the credit an API key may spend. *)
+  | Session  (** Ollama, a legacy plan. *)
+  | Included_credit  (** Ollama: what a credit plan includes each period. *)
+  | Purchased_credit  (** Ollama. *)
+  | Balance  (** The money an account has left. *)
+
+val own_limit : string -> own_limit option
+(** Which limit a {!Provider_label} is. [None] for a word of the provider that
+    masc has no words for. *)

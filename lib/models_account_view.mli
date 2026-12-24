@@ -17,11 +17,19 @@ type amount =
       ; currency : string
       }
 
+(** What a limit runs over. *)
+type window =
+  | Five_hours
+  | Seven_days
+  | Minutes of int
+  | Own of Runtime_provider_usage_window.own_limit
+  | Unknown  (** Only the label says what it is. *)
+
 type usage =
-  { window : Runtime_provider_usage_window.window_kind
+  { window : window
   ; label : string option
-    (** What the provider calls the limit. [None] when the window alone says
-        it. *)
+    (** The provider's own word: for a limit masc has no words for, and
+        to tell apart two that bear on calls. [None] when the window alone says it. *)
   ; amount : amount
   ; resets_at : int option
   ; observed_at : float

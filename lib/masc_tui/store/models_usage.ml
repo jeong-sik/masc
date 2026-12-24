@@ -13,7 +13,7 @@ let is_nearly_full used = used >= nearly_full
 let percent used = Float.to_int (Float.round (used *. 100.0))
 
 (* [None] for one that is known by its label alone. *)
-let length = function
+let length : usage_window -> Say.t option = function
   | Five_hour -> Some (Say.make ~ko:"5시간" ~en:"5 hours")
   | Seven_day -> Some (Say.make ~ko:"주간" ~en:"Week")
   | Minutes minutes when minutes mod minutes_per_hour = 0 ->
@@ -21,6 +21,16 @@ let length = function
       Some (Say.make ~ko:(Printf.sprintf "%d시간" hours) ~en:(Printf.sprintf "%d hours" hours))
   | Minutes minutes ->
       Some (Say.make ~ko:(Printf.sprintf "%d분" minutes) ~en:(Printf.sprintf "%d min" minutes))
+  | Five_hour_extra -> Some (Say.make ~ko:"5시간 추가 한도" ~en:"5-hour extra allowance")
+  | Seven_day_extra -> Some (Say.make ~ko:"7일 추가 한도" ~en:"7-day extra allowance")
+  | Month -> Some (Say.make ~ko:"월간" ~en:"Month")
+  | Whole_plan -> Some (Say.make ~ko:"구독 전체" ~en:"Whole plan")
+  | Current -> Some (Say.make ~ko:"현재 구간" ~en:"Current window")
+  | Key_credit -> Some (Say.make ~ko:"키 한도" ~en:"Key limit")
+  | Session -> Some (Say.make ~ko:"세션 한도" ~en:"Session limit")
+  | Included_credit -> Some (Say.make ~ko:"포함된 크레딧" ~en:"Included credit")
+  | Purchased_credit -> Some (Say.make ~ko:"구매한 크레딧" ~en:"Purchased credit")
+  | Balance -> Some (Say.make ~ko:"잔액" ~en:"Balance")
   | Other_window -> None
 
 (* The server labels a window where an account has several limits: two of them can be

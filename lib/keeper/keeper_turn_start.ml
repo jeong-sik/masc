@@ -135,11 +135,12 @@ let first_composer ~keeper_name ~runtime_id ~model_choice =
 (* Where the first request's range opens against the last request on
    [runtime_id]. *)
 let agent_core_lane ~runtime_id (reads : Forecast.range_reads)
-      ({ carried; ledger_front } : Forecast.first_request) =
+      ({ start_atom; ledger_front; carried = (_ : Forecast.carried Lazy.t) } :
+        Forecast.first_request) =
   Keeper_turn_system.Agent_core
     { runtime_id
     ; front =
-        Keeper_turn_system.front ~digest_at:reads.digest_at ~first_atom:carried.first_atom
+        Keeper_turn_system.front ~digest_at:reads.digest_at ~first_atom:start_atom
           ~previous:ledger_front
     }
 ;;

@@ -236,7 +236,10 @@ val read_range :
     for a tail. The seed is not read yet. *)
 
 type first_request =
-  { carried : carried
+  { start_atom : int
+        (** [first_atom] of [carried], known without measuring a message. *)
+  ; carried : carried Lazy.t
+        (** Forcing it encodes every message of the range to count its bytes. *)
   ; ledger_front : Keeper_carried_front.seed option
         (** The front of the last request on this (keeper, runtime, trace)
             while the history still holds that ledger; [None] when there is

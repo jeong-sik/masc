@@ -247,7 +247,10 @@ let in_messages (reads : Forecast.range_reads) (request : Forecast.first_request
     | Some message -> Printf.sprintf "message %d" message
     | None -> "the end"
   in
-  let carried = request.carried in
+  check bool "where the range opens is known before a message is measured" false
+    (Lazy.is_val request.carried);
+  let carried = Lazy.force request.carried in
+  check int "the measured range opens at the same atom" request.start_atom carried.first_atom;
   let origin =
     match carried.origin with
     | Front.Carried source -> "carried from " ^ Front.source_to_string source

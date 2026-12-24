@@ -141,8 +141,8 @@ let measure (message : Agent_core.Types.message) =
     (Yojson.Safe.to_string (Keeper_context_core.message_to_json message))
 ;;
 
-let carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~accepted
-      ~turn_start ~this_turn_start ~counted_tokens ~atom_count ~digest_at ~first_message messages =
+let range_start ~past_max_context ~held_window ~continuity ~front ~accepted ~turn_start
+      ~this_turn_start ~digest_at =
   let { Keeper_carried_range.start; outlived_seed = _; moved_at_max_context = _ } =
     Keeper_carried_range.choose_range_start
       ~past_max_context
@@ -154,6 +154,11 @@ let carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~ac
       ~turn_boundary:turn_start
       ~this_turn_start
   in
+  start
+;;
+
+(* Encodes every pinned and carried message to count its bytes. *)
+let carry_from ~measure ~held_window ~counted_tokens ~atom_count ~first_message start messages =
   (* The ledger's count is read for a range its own front opened; any other
      start shows none, the front the size signal moved to among them. *)
   let counted_tokens =
@@ -207,8 +212,11 @@ let carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~ac
 let carry ?past_max_context ?held_window ~measure ~continuity ~front ~accepted ~turn_start
       ~this_turn_start ~counted_tokens messages =
   let atom_count, digest_at = Runtime_model_input_tail_window.atom_opening_index messages in
-  carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~accepted
-    ~turn_start ~this_turn_start ~counted_tokens ~atom_count ~digest_at ~first_message:0 messages
+  let start =
+    range_start ~past_max_context ~held_window ~continuity ~front ~accepted ~turn_start
+      ~this_turn_start ~digest_at
+  in
+  carry_from ~measure ~held_window ~counted_tokens ~atom_count ~first_message:0 start messages
 ;;
 
 (* The request in travel order. The system prompt and the tool array are
@@ -505,7 +513,8 @@ let read_range ~config ~keeper_name ~trace_id ~first_message history =
 ;;
 
 type first_request =
-  { carried : carried
+  { start_atom : int
+  ; carried : carried Lazy.t
   ; ledger_front : Keeper_carried_front.seed option
   }
 
@@ -583,21 +592,25 @@ let compose ~runtime_id reads ~holding =
     | Keeper_turn_continuity.Covered _ -> Lazy.force seed
     | Keeper_turn_continuity.No_read_end -> None
   in
-  { carried =
-      carry_indexed
-        ~measure:(Keeper_context_core.message_measurer ())
-        ~past_max_context
-        ~held_window
-        ~continuity:(Some reads.continuity)
-        ~front
-        ~accepted
-        ~turn_start:reads.turn_start
-        ~this_turn_start:reads.this_turn_start
-        ~counted_tokens
-        ~atom_count:reads.atom_count
-        ~digest_at:reads.digest_at
-        ~first_message:(Runtime_model_input_tail_window.openings_first_message reads.openings)
-        reads.messages
+  let start =
+    range_start ~past_max_context ~held_window ~continuity:(Some reads.continuity) ~front
+      ~accepted ~turn_start:reads.turn_start ~this_turn_start:reads.this_turn_start
+      ~digest_at:reads.digest_at
+  in
+  { start_atom =
+      Keeper_carried_range.range_first_atom ~atom_count:reads.atom_count start
+  ; (* Private to the synchronous reader of this value, as [seed_read] is. A
+       turn that starts asks only where its range opens. *)
+    carried =
+      lazy
+        (carry_from
+           ~measure:(Keeper_context_core.message_measurer ())
+           ~held_window
+           ~counted_tokens
+           ~atom_count:reads.atom_count
+           ~first_message:(Runtime_model_input_tail_window.openings_first_message reads.openings)
+           start
+           reads.messages)
   ; ledger_front
   }
 ;;
@@ -739,7 +752,8 @@ let candidate
   let carried =
     match lane with
     | Error _ -> None
-    | Ok () -> Some (first_request ~keeper_name ~trace_id ~runtime_id reads).carried
+    | Ok () ->
+      Some (Lazy.force (first_request ~keeper_name ~trace_id ~runtime_id reads).carried)
   in
   let assembly =
     match parts, carried with

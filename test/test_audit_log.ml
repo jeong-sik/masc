@@ -97,44 +97,6 @@ let test_runtime_config_write_event_projection () =
   check string "target" "/x/config/runtime.toml" (field "target");
   check string "severity" "warn" (field "severity")
 
-let test_runtime_config_write_assignment_projection () =
-  let field =
-    runtime_config_write_event ~agent_id:"dashboard"
-      [
-        ("path", `String "/x/config/runtime.toml");
-        ("operation", `String "assignment");
-        ("keeper_name", `String "verifier");
-        ("runtime_id", `String "ollama_cloud.deepseek-v4-flash");
-        ("cleared", `Bool false);
-        ("bytes", `Int 18783);
-        ("lines", `Int 464);
-      ]
-  in
-  check string "summary"
-    "runtime.toml assignment updated: verifier -> ollama_cloud.deepseek-v4-flash"
-    (field "summary");
-  check string "target" "/x/config/runtime.toml" (field "target");
-  check string "severity" "warn" (field "severity")
-
-let test_runtime_config_write_routing_list_projection () =
-  let field =
-    runtime_config_write_event ~agent_id:"dashboard"
-      [
-        ("path", `String "/x/config/runtime.toml");
-        ("operation", `String "routing");
-        ("lane", `String "media_failover");
-        ("runtime_ids", `List [ `String "rt-a"; `String "rt-b" ]);
-        ("cleared", `Bool false);
-        ("bytes", `Int 18783);
-        ("lines", `Int 464);
-      ]
-  in
-  check string "summary"
-    "runtime.toml routing updated: media_failover -> [rt-a, rt-b]"
-    (field "summary");
-  check string "target" "/x/config/runtime.toml" (field "target");
-  check string "severity" "warn" (field "severity")
-
 let () =
   run "Audit_log"
     [
@@ -147,9 +109,5 @@ let () =
         [
           test_case "runtime_config_write event projection" `Quick
             test_runtime_config_write_event_projection;
-          test_case "runtime_config_write assignment projection" `Quick
-            test_runtime_config_write_assignment_projection;
-          test_case "runtime_config_write routing list projection" `Quick
-            test_runtime_config_write_routing_list_projection;
         ] );
     ]

@@ -37,28 +37,6 @@ def _swap_fixture(text, old, new, *, what):
     return text.replace(old, new)
 
 
-from setup_cli_fixtures import (
-    CLAUDE_CODE_WINDOW_FLOOR,
-    PROBE_FALLBACK_WINDOW,
-    probe_fixture_toml,
-)
-
-
-class FixtureWindowFloor(unittest.TestCase):
-    """Bin-free: the runtime.toml the binary fixtures replay must keep the
-    claude-code window at or above the client's floor. RC3 run 44937662942
-    failed both binary cases at exactly this gap (max-context = 32768), which
-    no PR-stage check caught because every other case here needs --binary."""
-
-    def test_probe_fixture_claude_code_declares_the_window_floor(self):
-        toml = probe_fixture_toml('claude-code', '/fixture/client', '/fixture/home')
-        self.assertIn(f'max-context = {CLAUDE_CODE_WINDOW_FLOOR}\n', toml)
-
-    def test_probe_fixture_codex_keeps_its_own_window(self):
-        toml = probe_fixture_toml('codex-app-server', '/fixture/client', '/fixture/home')
-        self.assertIn(f'max-context = {PROBE_FALLBACK_WINDOW}\n', toml)
-
-
 BINARY = None
 ANNOUNCER = None
 
@@ -181,7 +159,6 @@ class Lines:
         return self.queue.get(timeout=timeout)
 
 
-@unittest.skipUnless(BINARY, 'pass --binary for native setup checks')
 class Setup(unittest.TestCase):
     def test_account_login_runs_the_client_with_the_login_environment(self):
         # The installer's sign-in for a declared account home: the child gets
@@ -243,47 +220,6 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(list(Path(tmp).iterdir()), [])
-
-    def test_runtime_probe_uses_declared_account_instead_of_ambient_login(self):
-        assert BINARY is not None
-        for protocol, home_key in [('claude-code', 'CLAUDE_CONFIG_DIR'),
-                                   ('codex-app-server', 'CODEX_HOME')]:
-            with self.subTest(protocol=protocol), tempfile.TemporaryDirectory() as tmp:
-                base = Path(tmp)
-                config = base / '.masc/config'
-                config.mkdir(parents=True)
-                selected = base / 'selected-account'
-                selected.mkdir()
-                ambient = base / 'ambient-account'
-                ambient.mkdir()
-                receipt = base / 'observed-home'
-                client = base / 'client'
-                client.write_text(
-                    f'#!{sys.executable}\n'
-                    'import json, os, sys\n'
-                    f'open({str(receipt)!r}, "w").write(os.environ.get({home_key!r}, ""))\n'
-                    'if "auth" in sys.argv:\n'
-                    ' print(json.dumps(dict(loggedIn=True, authMethod="claude.ai", '
-                    'apiProvider="firstParty")))\n'
-                    'else:\n'
-                    ' for line in sys.stdin:\n'
-                    '  request = json.loads(line)\n'
-                    '  if "id" not in request: continue\n'
-                    '  result = ({"userAgent":"fixture"} if request["method"] == "initialize" '
-                    'else {"account":{"type":"chatgpt","planType":"plus"}})\n'
-                    '  print(json.dumps({"id":request["id"], "result":result}), flush=True)\n')
-                client.chmod(0o755)
-                (config / 'runtime.toml').write_text(
-                    probe_fixture_toml(protocol, client, selected))
-                env = {'PATH': os.environ['PATH'], 'HOME': str(ambient),
-                       'XDG_CONFIG_HOME': str(base / 'xdg'), home_key: str(ambient)}
-                result = subprocess.run(
-                    [BINARY, 'runtime-probe', '--base-path', str(base),
-                     'probe_fixture.probe_fixture'], env=env,
-                    capture_output=True, text=True, timeout=30)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('configured authentication=', result.stdout)
-                self.assertEqual(receipt.read_text(), str(selected))
 
     def test_a_fresh_workspace_calls_claude_code_first(self):
         # A new workspace needs no change of a person who has Claude Code and
@@ -510,52 +446,6 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertIs(receipt['termination_requested'], False)
                 self.assertIn(f'--port {announced}', receipt['error'])
                 self.assertFalse((workspace / '.masc/auth/local-operator.session').exists())
-                self.assertTrue(holder.alive())
-
-    def test_runtime_resume_sends_nothing_to_an_owner_that_announces_nothing(self):
-        # What answers on the port is not the server, whatever it says: the
-        # kernel names no server there, so the operator session stays home.
-        assert BINARY is not None
-        with tempfile.TemporaryDirectory(prefix='masc-resume-silent-') as tmp:
-            root = Path(tmp)
-            workspace = root / 'workspace'
-            (workspace / '.masc/auth').mkdir(parents=True)
-            session = workspace / '.masc/auth/local-operator.session'
-            session.write_text('sess-fixture.' + 'a' * 64 + '\n')
-            session.chmod(0o600)
-            env = {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
-            with Recorder() as standin, Announcement(workspace, standin.port, 'none', env) as holder:
-                resumed = subprocess.run([BINARY, 'runtime-resume', '--base-path', str(workspace),
-                                          '--port', str(standin.port)],
-                                         env=env, capture_output=True, text=True, timeout=60,
-                                         stdin=subprocess.DEVNULL)
-                self.assertEqual(resumed.returncode, 1, resumed.stdout + resumed.stderr)
-                self.assertIn(f'pid {holder.pid}', resumed.stderr)
-                self.assertEqual(standin.requests, [])
-
-    def test_runtime_resume_sends_nothing_to_a_server_that_withdrew_its_announcement(self):
-        # A server that shuts down keeps the lease and withdraws its
-        # announcement. Here it does so after it answered ready: the kernel is
-        # asked again right before the operator session would go out, and the
-        # cookie stays home.
-        assert BINARY is not None
-        with tempfile.TemporaryDirectory(prefix='masc-resume-withdrawn-') as tmp:
-            root = Path(tmp)
-            workspace = root / 'workspace'
-            (workspace / '.masc/auth').mkdir(parents=True)
-            session = workspace / '.masc/auth/local-operator.session'
-            session.write_text('sess-fixture.' + 'a' * 64 + '\n')
-            session.chmod(0o600)
-            env = {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
-            with Recorder() as standin, Announcement(workspace, standin.port, 'account', env) as holder:
-                standin.before['/health/ready'] = holder.withdraw
-                resumed = subprocess.run([BINARY, 'runtime-resume', '--base-path', str(workspace),
-                                          '--port', str(standin.port)],
-                                         env=env, capture_output=True, text=True, timeout=60,
-                                         stdin=subprocess.DEVNULL)
-                self.assertEqual(resumed.returncode, 1, resumed.stdout + resumed.stderr)
-                self.assertIn(f'(pid {holder.pid}) withdrew its announcement', resumed.stderr)
-                self.assertEqual(standin.requests, [('GET', '/health/ready', None)])
                 self.assertTrue(holder.alive())
 
     def restart_refused(self, workspace, port, env):
@@ -876,19 +766,19 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 # Refused as usage: nothing was seeded on the way out.
                 self.assertFalse((base/'.masc').exists(), 'a usage error must not seed a workspace')
 
-    def scenario(self, foreign=False, missing_key=False, stale_token=False, linked_root=False, unsupported_sandbox=False, reject_resume=False,
+    def scenario(self, foreign=False, missing_key=False, stale_token=False, linked_root=False, unsupported_sandbox=False, refuse_load=False,
                  holder_kind='account', withdraw_at=None, while_waiting=None, own_server=False,
-                 config_directory='workspace', stall_resume=False):
+                 reads_another_directory=False):
         # holder_kind: what the lease holder behind the stand-in announces.
-        # withdraw_at: 'ready' or 'resume', the answer before which that
+        # withdraw_at: 'ready' or 'load', the answer before which that
         # holder withdraws its announcement, as a server that shuts down does.
         # while_waiting: 'withdraws' or 'leaves'. The stand-in is not ready,
         # and at the first readiness read the holder withdraws its
         # announcement, or ends.
         # own_server: nothing holds the workspace and the port is free, so
         # setup starts the real server and waits for the kernel to name it.
-        # config_directory: 'different' or 'unreported', how a server that
-        # was already running answers the config root setup checked.
+        # reads_another_directory: the server that was already running reads
+        # another file than the one setup checked.
         with tempfile.TemporaryDirectory(prefix='masc-setup-') as tmp:
             root = Path(tmp).resolve()
             base = root / 'workspace'
@@ -954,7 +844,8 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             def keeper_declarations():
                 return {path.name: path.read_bytes() for path in (config / 'keepers').glob('*.toml')}
             declared = keeper_declarations()
-            expected_resume = {'expected_config_directory': str(base.resolve() / '.masc/config')}
+            revision = 'fixture-revision'
+            loaded = ('/api/v1/runtime/models', {'expected_revision': revision, 'changes': []})
             fixture_key = 'a' * 64
             revoked_session = 'sess-revoked.' + 'c' * 64
             fresh_session = 'sess-fresh.' + 'b' * 64
@@ -974,7 +865,6 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             link_requests = []
             accepted_auth = []
             model_requests = []
-            release_resume = threading.Event()
             held = {}
             def withdraw_before(answer):
                 if withdraw_at == answer and 'withdrawn' not in held:
@@ -995,7 +885,26 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                     held['holder'].leave()
                             self.send({'ready': False}, status=503)
                             return
+                    if self.path == '/api/v1/runtime/config/raw':
+                        if self.signed_in():
+                            read = root / 'other-config' if reads_another_directory else config
+                            self.send({'source_text': runtime.read_text(), 'source_revision': revision,
+                                       'path': str(read / 'runtime.toml')})
+                        return
                     self.send({'server': 'masc', 'version': '0.0.0', 'ready': True})
+                def signed_in(self):
+                    session_file = base / '.masc/auth/local-operator.session'
+                    expected = session_file.read_text().strip() if session_file.exists() else ''
+                    cookie_header = self.headers.get('Cookie') or ''
+                    csrf_header = self.headers.get('X-Masc-Csrf-Token') or ''
+                    if (not expected or expected == revoked_session
+                            or cookie_header != '__Host-masc_session=' + expected
+                            or not csrf_header):
+                        self.send_response(401)
+                        self.end_headers()
+                        return False
+                    accepted_auth.append((self.path, cookie_header, csrf_header))
+                    return True
                 def do_POST(self):
                     if self.path == '/v1/chat/completions':
                         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -1058,38 +967,16 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                         else:
                             self.send({'code': 'fixture-link-code'})
                         return
-                    session_file = base / '.masc/auth/local-operator.session'
-                    expected = session_file.read_text().strip() if session_file.exists() else ''
-                    cookie_header = self.headers.get('Cookie') or ''
-                    csrf_header = self.headers.get('X-Masc-Csrf-Token') or ''
-                    if (not expected or expected == revoked_session
-                            or cookie_header != '__Host-masc_session=' + expected
-                            or not csrf_header):
-                        self.send_response(401)
-                        self.end_headers()
+                    if not self.signed_in():
                         return
-                    body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                    posted.append((self.path, body))
-                    accepted_auth.append((self.path, cookie_header, csrf_header))
-                    if self.path == '/api/v1/runtime/setup/resume':
-                        withdraw_before('resume')
-                        if stall_resume:
-                            # Hold the already received request without replying until
-                            # the CLI exits or its outer test guard terminates it.
-                            release_resume.wait()
-                        elif reject_resume:
-                            self.send({'error': 'fixture resume unavailable'}, status=503)
-                        elif body != expected_resume:
-                            self.send({'error': 'setup omitted its configuration directory'}, status=400)
-                        elif config_directory == 'different':
-                            self.send({'error': 'The running server reads its settings from a different '
-                                                'configuration directory.'}, status=409)
+                    posted.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
+                    if self.path == '/api/v1/runtime/models':
+                        withdraw_before('load')
+                        if refuse_load:
+                            self.send({'error': 'fixture settings refused'}, status=503)
                         else:
-                            answer = {'exact_output_authority_available': False,
-                                      'model_setup': {'status': 'available', 'reason': None, 'message': None}}
-                            if config_directory != 'unreported':
-                                answer['config_directory_confirmed'] = True
-                            self.send(answer)
+                            self.send({'ok': True, 'revision': revision, 'undo': [],
+                                       'warnings': ['fixture job has no model']})
                     else:
                         self.send({'error': 'unexpected setup request'}, status=404)
                 def send(self, body, status=200):
@@ -1192,7 +1079,6 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                             patchbay = run('dashboard', '--port', str(server.server_port), '--page', 'patchbay')
                     holder_alive = held['holder'].alive() if 'holder' in held else None
                 finally:
-                    release_resume.set()
                     holding.close()
                     server.shutdown()
                     thread.join()
@@ -1254,11 +1140,11 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertEqual(posted, [])
                 self.assertFalse((base / '.masc/auth/local-operator.session').exists())
                 self.assertIn(f"(pid {held['holder'].pid}) withdrew its announcement", result.stderr)
-            elif withdraw_at == 'resume':
-                # And again once the model settings went out: a server on its
-                # way out is not the one the Patchbay opens on.
+            elif withdraw_at == 'load':
+                # And again once the server loaded the model settings: a server
+                # on its way out is not the one the Patchbay opens on.
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume)])
+                self.assertEqual(posted, [loaded])
                 self.assertIn(f"(pid {held['holder'].pid}) withdrew its announcement", result.stderr)
             elif foreign or missing_key or unsupported_sandbox:
                 # A model that fails its check exits 3, the status the wizard
@@ -1270,29 +1156,21 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertFalse((base / '.masc/auth/local-operator.session').exists())
                 self.assertIn('MASC_SETUP_TEST_KEY' if missing_key else 'microsandbox: ' if unsupported_sandbox
                               else f'Port {server.server_port} is in use by a process that does not hold', result.stderr)
-            elif config_directory != 'workspace':
+            elif reads_another_directory:
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume)])
+                self.assertEqual(posted, [])
                 self.assertIs(holder_alive, True)
-                expected = ('reads its settings from a different configuration directory'
-                            if config_directory == 'different'
-                            else 'did not confirm it reads the configuration directory')
-                self.assertIn(expected, result.stderr)
-            elif reject_resume:
+                self.assertIn('reads its settings from a different configuration directory', result.stderr)
+            elif refuse_load:
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume)])
-                self.assertIn('Saved model settings could not be activated.', result.stderr)
-                self.assertIn('fixture resume unavailable', result.stderr)
-                self.assertIn('Activating saved model settings', result.stderr)
-            elif stall_resume:
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIs(holder_alive, True)
-                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume)])
-                self.assertIn('did not confirm model activation', result.stderr)
+                self.assertEqual(posted, [loaded])
+                self.assertIn('fixture settings refused', result.stderr)
+                self.assertIn('Loading the saved model settings', result.stderr)
             else:
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 # The model settings were the last thing sent: no Keeper boot.
-                self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume)])
+                self.assertEqual(posted, [loaded])
+                self.assertIn('fixture job has no model', result.stdout)
                 # Setup left the server running, and points at the Patchbay.
                 self.assertIs(holder_alive, True)
                 self.assertIn('masc dashboard --page patchbay', result.stdout)
@@ -1325,16 +1203,11 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertEqual(len(handed), 1)
                 self.assertIn(link, Path(handed[0]).read_text())
 
-    def test_reused_server_must_confirm_the_config_directory_setup_checked(self):
-        for directory in ('different', 'unreported'):
-            with self.subTest(directory=directory):
-                self.scenario(config_directory=directory)
+    def test_a_running_server_that_reads_another_file_stops_setup(self):
+        self.scenario(reads_another_directory=True)
 
-    def test_resume_refusal_stops_setup_before_the_patchbay(self):
-        self.scenario(reject_resume=True)
-
-    def test_unanswered_model_activation_stops_setup_before_the_patchbay(self):
-        self.scenario(stall_resume=True)
+    def test_settings_the_server_refuses_stop_setup_before_the_patchbay(self):
+        self.scenario(refuse_load=True)
 
     def test_a_sandbox_this_computer_cannot_run_stops_setup_before_the_server(self):
         self.scenario(unsupported_sandbox=True)
@@ -1348,8 +1221,8 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
     def test_a_server_that_withdrew_its_announcement_is_not_signed_in_to(self):
         self.scenario(withdraw_at='ready')
 
-    def test_a_server_that_withdrew_during_model_activation_is_not_the_patchbay_s(self):
-        self.scenario(withdraw_at='resume')
+    def test_a_server_that_withdrew_as_it_loaded_the_settings_is_not_the_patchbay_s(self):
+        self.scenario(withdraw_at='load')
 
     def test_a_server_that_leaves_while_setup_waits_for_it_ends_the_wait(self):
         self.scenario(while_waiting='leaves')
@@ -1375,24 +1248,9 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--binary')
-    parser.add_argument('--announcer')
-    parser.add_argument(
-        '--bin-free', action='store_true',
-        help='run only the binary-free cases; the --binary Setup class is skipped')
+    parser.add_argument('--binary', required=True)
+    parser.add_argument('--announcer', required=True)
     args, remaining = parser.parse_known_args()
-    if args.binary is None and not args.bin_free:
-        parser.error(
-            'pass --binary <path> --announcer <path> for the full class, '
-            'or --bin-free to run only the binary-free cases')
-    if args.bin_free and args.binary is not None:
-        parser.error('--bin-free and --binary are mutually exclusive')
-    if args.binary is not None:
-        assert args.announcer is not None, '--announcer goes with --binary'
-        BINARY = str(Path(args.binary).resolve())
-        ANNOUNCER = str(Path(args.announcer).resolve())
-        Setup.__unittest_skip__ = False
-    else:
-        print('[bin-free] --binary not given: the Setup class is skipped, '
-              'binary-free cases only')
+    BINARY = str(Path(args.binary).resolve())
+    ANNOUNCER = str(Path(args.announcer).resolve())
     unittest.main(argv=[__file__, *remaining])

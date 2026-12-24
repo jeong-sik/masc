@@ -1135,6 +1135,8 @@ let validate_stores_cmd =
 
    The model catalog is checked first, as boot does. Then, in order, the first
    refusal wins:
+   - the [\[skills\]] table. Nothing after it refuses one: a save judges the
+     table only when it changes it, and boot starts without Skills;
    - the Keeper setting schema, which the save checks and which boot refuses to
      start on ([Server_runtime_bootstrap.apply_runtime_toml]);
    - [Runtime.validate_config_text], the rest of the save check. Its checks

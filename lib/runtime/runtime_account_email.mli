@@ -32,9 +32,6 @@ type missing =
 
 val missing_to_string : missing -> string
 
-val missing_to_wire : missing -> string
-(** The spelling of each {!missing} case in the setup inventory. *)
-
 val of_codex_auth : string -> (t, missing) result
 val of_claude_account : string -> (t, missing) result
 val of_google_oauth : string -> (t, missing) result
@@ -115,20 +112,3 @@ val read_home : Runtime_account_home_layout.client -> account_home:string -> (ac
     would read, as {!of_provider} finds it: Codex's [auth.json] in the home,
     Claude Code's account file there. A named home is given none of the
     server's CLI credentials, so it is never [Environment_credential]. *)
-
-val account_json : (account, missing) result -> Yojson.Safe.t
-(** [{"state": "read", "email", "plan"}], or [{"state": "not_read", "cause"}]
-    with [cause] from {!missing_to_wire}. *)
-
-val row_json : integration_id:string -> (account, missing) result -> Yojson.Safe.t
-(** One setup-inventory row: [{"integration_id", "state": "read", "email", "plan"}],
-    or [{"integration_id", "state": "not_read", "cause"}] with [cause] from
-    {!missing_to_wire}. *)
-
-val providers_json : Runtime_schema.provider list -> Yojson.Safe.t
-(** {!row_json} for every account from {!observe_providers}, using {!read_account}.
-    A later invocation re-resolves and rereads sources, so sign-in changes and
-    previous failures are not hidden by a process-wide cache. *)
-
-val inventory_json : Runtime_schema.config -> Yojson.Safe.t
-(** {!providers_json} of every declared provider. *)

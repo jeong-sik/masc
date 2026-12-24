@@ -513,6 +513,51 @@ let last_check ~base_path ~port =
     1
 ;;
 
+(* --- The server setup leaves running --- *)
+
+(* Setup checked the file under [config_root]. The server loads it by a save
+   with no change, and what waited for a model starts with that save. *)
+let load_saved ~config_root ~base_path ~port =
+  let checked = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
+  let loaded =
+    Remote.with_client (fun ~clock ->
+      let* target = Remote.find ~clock ~base_path ~port in
+      let* server =
+        match target with
+        | Remote.Running_server server -> Ok server
+        | No_server -> Error "No server runs this workspace, so nothing read the saved settings."
+      in
+      let* { Remote.text = _; revision; path } = Remote.fetch ~clock server in
+      let* () =
+        if Fs_compat.same_path path checked
+        then Ok ()
+        else
+          Error
+            "The running server reads its settings from a different configuration directory. \
+             Stop it with masc stop and run setup again."
+      in
+      let* status, answer =
+        Remote.post_json
+          ~clock
+          server
+          ~path:Routes.models_path
+          (`Assoc [ "expected_revision", text revision; "changes", `List [] ])
+        |> Result.map_error Remote.send_error_message
+      in
+      if status = Httpun.Status.to_code `OK
+      then Ok (Json_util.get_string_list (Yojson.Safe.from_string answer) "warnings")
+      else Error (Remote.refusal ~action:"the saved model settings" ~status answer))
+  in
+  match loaded with
+  | Ok warnings ->
+    print_endline "The running workspace has loaded your saved model settings.";
+    List.iter print_endline warnings;
+    0
+  | Error why ->
+    prerr_endline why;
+    1
+;;
+
 let cmd ~base_path ~port =
   let subcommand name doc run =
     Cmdliner.Cmd.v

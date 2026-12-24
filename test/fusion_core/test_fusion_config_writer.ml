@@ -209,37 +209,6 @@ let test_new_preset_joins_the_fusion_section () =
   | _ -> fail "both the new preset and the voice note must be present"
 ;;
 
-let test_delete_takes_the_attached_note () =
-  let text = ok_or_fail (Fusion_config_writer.delete_preset fixture ~name:"quorum") in
-  let after = policy_of text in
-  check bool "the preset is gone" true (Option.is_none (Fusion_policy.find_preset after "quorum"));
-  check bool "its attached note is gone" false (Option.is_some (index_of_line text "# quorum note"));
-  check bool "its judges' note is gone" false (Option.is_some (index_of_line text "# lens A note"));
-  check bool "the next section's note stays" true (Option.is_some (index_of_line text "# voice note"));
-  check preset_t "the other preset is untouched" (preset_of (policy_of fixture) "trio")
-    (preset_of after "trio")
-;;
-
-let test_rename_moves_headers () =
-  let text =
-    ok_or_fail (Fusion_config_writer.rename_preset fixture ~from:"quorum" ~target:"panel-of-three")
-  in
-  let after = policy_of text in
-  let before = preset_of (policy_of fixture) "quorum" in
-  check preset_t "the body is unchanged under the new name"
-    { before with Fusion_policy.name = "panel-of-three" }
-    (preset_of after "panel-of-three");
-  check bool "the note stays above the header" true
-    (line_follows text ~first:"# quorum note" ~then_:"[fusion.presets.panel-of-three]")
-;;
-
-let test_rename_onto_an_existing_preset_is_refused () =
-  match Fusion_config_writer.rename_preset fixture ~from:"trio" ~target:"quorum" with
-  | Error (Fusion_config_writer.Preset_exists "quorum") -> ()
-  | Error error -> failf "unexpected error: %s" (Fusion_config_writer.error_message error)
-  | Ok _ -> fail "renaming onto an existing preset must be refused"
-;;
-
 let test_scattered_preset_is_unaddressable () =
   let scattered =
     {|[fusion.presets.split]
@@ -279,14 +248,6 @@ system_prompt = "Lens."
   | Error (Fusion_config_writer.Unaddressable_preset "split") -> ()
   | Error error -> failf "unexpected error: %s" (Fusion_config_writer.error_message error)
   | Ok _ -> fail "a preset whose judges sit below another table must not be edited by lines"
-;;
-
-let test_settings_are_written () =
-  let text =
-    ok_or_fail
-      (Fusion_config_writer.set_settings fixture { Fusion_config_writer.enabled = false })
-  in
-  check bool "enabled" false (policy_of text).Fusion_policy.enabled
 ;;
 
 (* An unchanged preset is written back byte for byte, whatever order its keys
@@ -439,14 +400,10 @@ judge_system_prompt = "J."
   in
   let trio = preset_of (policy_of text) "trio" in
   check int "the dotted key is part of the preset" 2 trio.min_answered;
-  (match upsert text { trio with Fusion_policy.judge = "j.two" } with
-   | Error (Fusion_config_writer.Unaddressable_preset "trio") -> ()
-   | Error error -> failf "unexpected error: %s" (Fusion_config_writer.error_message error)
-   | Ok _ -> fail "a preset with a key outside its table must not be edited by lines");
-  match Fusion_config_writer.delete_preset text ~name:"trio" with
+  match upsert text { trio with Fusion_policy.judge = "j.two" } with
   | Error (Fusion_config_writer.Unaddressable_preset "trio") -> ()
   | Error error -> failf "unexpected error: %s" (Fusion_config_writer.error_message error)
-  | Ok _ -> fail "deleting the table would leave the dotted key behind"
+  | Ok _ -> fail "a preset with a key outside its table must not be edited by lines"
 ;;
 
 (* An entry whose label is not a string does not load; the writer must not
@@ -590,25 +547,15 @@ panels = [ { panel = ["p.one"], panel_system_prompt = "P." } ]
 |}
 ;;
 
-(* [fusion] without its own header cannot take a key by lines: a second
-   [\[fusion\]] would name it twice. *)
-let test_settings_need_a_fusion_header () =
-  let settings = { Fusion_config_writer.enabled = true } in
+(* A preset table beside a [fusion] that is not a table would name it twice. *)
+let test_a_fusion_that_is_not_a_table_is_unaddressable () =
+  let trio = preset_of (policy_of fixture) "trio" in
   let refuses label text =
-    match Fusion_config_writer.set_settings text settings with
+    match upsert text trio with
     | Error Fusion_config_writer.Unaddressable_settings -> ()
     | Error error -> failf "%s: unexpected error: %s" label (Fusion_config_writer.error_message error)
     | Ok _ -> failf "%s: must not write a second [fusion]" label
   in
-  refuses "root dotted keys"
-    {|fusion.enabled = true
-
-[fusion.presets.a]
-panel = ["p.one"]
-judge = "j.meta"
-panel_system_prompt = "P."
-judge_system_prompt = "Meta."
-|};
   refuses "inline table" {|fusion = { enabled = true }
 |};
   refuses "scalar" "fusion = 1\n"
@@ -645,90 +592,10 @@ let test_line_endings_and_the_final_newline_are_kept () =
 
 let test_unreadable_text_is_an_error () =
   let text = "[fusion.presets.trio]\njudge = \"a\"\njudge = \"b\"\n" in
-  match Fusion_config_writer.delete_preset text ~name:"trio" with
+  match upsert text (preset_of (policy_of fixture) "trio") with
   | Error (Fusion_config_writer.Unreadable _) -> ()
   | Error error -> failf "unexpected error: %s" (Fusion_config_writer.error_message error)
   | Ok _ -> fail "a file with a duplicate key must not be edited"
-;;
-
-let test_rename_keeps_a_header_comment () =
-  let text =
-    String.concat "\n"
-      [ "[fusion.presets.quorum]  # the three-seat panel"
-      ; {|panel = ["p.one", "p.two"]|}
-      ; {|judge = "j.one"|}
-      ; {|panel_system_prompt = "A."|}
-      ; {|judge_system_prompt = "J."|}
-      ; ""
-      ; "[[fusion.presets.quorum.judges]] # lens"
-      ; {|model = "j.a"|}
-      ; {|system_prompt = "Lens."|}
-      ; ""
-      ]
-  in
-  let renamed = ok_or_fail (Fusion_config_writer.rename_preset text ~from:"quorum" ~target:"q") in
-  check bool "the table header keeps its comment" true
-    (Option.is_some (index_of_line renamed "[fusion.presets.q]  # the three-seat panel"));
-  check bool "the entry header keeps its comment" true
-    (Option.is_some (index_of_line renamed "[[fusion.presets.q.judges]] # lens"))
-;;
-
-(* A key [\[fusion\]] lacks goes after its last key, not below the blank line
-   and the note that belong to the next table. *)
-let test_a_new_setting_joins_the_table () =
-  let text =
-    {|[fusion]
-note = "kept"
-
-# trio preset note
-[fusion.presets.trio]
-panel = ["p.one", "p.two"]
-judge = "j.one"
-panel_system_prompt = "A."
-judge_system_prompt = "J."
-|}
-  in
-  let settings = { Fusion_config_writer.enabled = true } in
-  let written = ok_or_fail (Fusion_config_writer.set_settings text settings) in
-  check bool "the new key reads back" true (policy_of written).Fusion_policy.enabled;
-  check bool "the new key follows the last key" true
-    (line_follows written ~first:{|note = "kept"|} ~then_:"enabled = true");
-  check bool "the next table keeps its note" true
-    (line_follows written ~first:"# trio preset note" ~then_:"[fusion.presets.trio]");
-  let unchanged = ok_or_fail (Fusion_config_writer.set_settings written settings) in
-  check string "settings equal to the file leave it byte-identical" written unchanged
-;;
-
-let test_deleting_the_last_preset_leaves_no_blank_at_the_end () =
-  let text =
-    {|[fusion]
-enabled = true
-
-[fusion.presets.trio]
-panel = ["p.one"]
-judge = "j.one"
-panel_system_prompt = "A."
-judge_system_prompt = "J."
-
-[fusion.presets.last]
-panel = ["p.one"]
-judge = "j.one"
-panel_system_prompt = "A."
-judge_system_prompt = "J."
-|}
-  in
-  let deleted = ok_or_fail (Fusion_config_writer.delete_preset text ~name:"last") in
-  check string "the file ends where the previous preset ends"
-    {|[fusion]
-enabled = true
-
-[fusion.presets.trio]
-panel = ["p.one"]
-judge = "j.one"
-panel_system_prompt = "A."
-judge_system_prompt = "J."
-|}
-    deleted
 ;;
 
 (* The shipped seed carries long notes and wrapped prompts inside its presets.
@@ -778,23 +645,11 @@ let () =
             test_a_comment_belongs_to_the_key_it_touches
         ; test_case "inline entry arrays in the body are unaddressable" `Quick
             test_inline_entry_arrays_in_the_body_are_unaddressable
+        ; test_case "a [fusion] that is not a table is unaddressable" `Quick
+            test_a_fusion_that_is_not_a_table_is_unaddressable
         ; test_case "line endings and the final newline are kept" `Quick
             test_line_endings_and_the_final_newline_are_kept
         ; test_case "unreadable text is an error" `Quick test_unreadable_text_is_an_error
-        ] )
-    ; ( "delete and rename"
-      , [ test_case "delete takes the attached note" `Quick test_delete_takes_the_attached_note
-        ; test_case "rename moves headers" `Quick test_rename_moves_headers
-        ; test_case "rename onto an existing preset is refused" `Quick
-            test_rename_onto_an_existing_preset_is_refused
-        ; test_case "rename keeps a header comment" `Quick test_rename_keeps_a_header_comment
-        ; test_case "deleting the last preset leaves no blank at the end" `Quick
-            test_deleting_the_last_preset_leaves_no_blank_at_the_end
-        ] )
-    ; ( "settings"
-      , [ test_case "settings are written" `Quick test_settings_are_written
-        ; test_case "a new setting joins the table" `Quick test_a_new_setting_joins_the_table
-        ; test_case "settings need a [fusion] header" `Quick test_settings_need_a_fusion_header
         ] )
     ; ( "seed"
       , [ test_case "seed runtime.toml round-trips" `Quick test_seed_runtime_toml_round_trips ] )

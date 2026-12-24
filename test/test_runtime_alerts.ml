@@ -484,9 +484,16 @@ let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_kee
     (change_name (expect_told "every account of the order rests"));
   Runtime_candidate_backpressure.notify_rest_recorded ();
   expect_quiet "the same list read again";
-  (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:"elsewhere_e" () with
-   | Ok (_ : Runtime.config_commit_receipt) -> ()
-   | Error detail -> failf "moving the default: %s" detail);
+  (match
+     Runtime.edit_models ~runtime_config_path:path
+       ~expected_source_revision:
+         (Runtime.config_source_revision_to_string
+            (Runtime.config_observation ~path runtime_toml).source_revision)
+       [ Runtime_models_edit.Set_default "elsewhere_e" ]
+   with
+   | Ok (_ : Runtime.models_edit) -> ()
+   | Error (Runtime.Models_refused _ | Models_source_conflict _ | Models_edit_failed _) ->
+     fail "the default did not move");
   expect_notice "the commit that moves the Keeper";
   check string "the operator is told it cleared" "cleared: assignment main [alpha]"
     (change_name (expect_told "the commit that moves the Keeper"));
@@ -554,7 +561,7 @@ let test_verifier_lane_blocked_when_observed_exhausted () =
   Fun.protect
     ~finally:(fun () ->
       Completion_authority_agent.clear_verifier_lane_blocked ();
-      ignore (Runtime.unpublish_exact_output_registry ());
+      ignore (Runtime_exact_output_registry.unpublish ());
       Runtime.For_testing.restore saved;
       Fs_compat.remove_tree base_path)
     (fun () ->

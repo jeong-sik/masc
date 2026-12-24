@@ -912,8 +912,7 @@ let test_rejected_slot_diagnosis_names_a_runtime_id () =
 (* [verifier_exact] dispatches each slot as a judge, so a cli slot naming a
    model that takes no tools is unusable there. Such a slot used to load
    and then fail every review with Evaluator_unavailable, one per attempt,
-   because the first rejected id failed the whole lane — and first-run setup
-   in v0.35.15-20 wrote exactly such a slot. *)
+   because the first rejected id failed the whole lane. *)
 let mixed_client_config =
   {|[providers.official]
 protocol = "claude-code"
@@ -953,7 +952,7 @@ let target_only_catalog_slot = "http.target-only"
 let judging_client = "official.verifier"
 let client_without_tools = "official.no_tools"
 
-let with_mixed_verifier_clients ?(config = mixed_client_config) f =
+let with_mixed_verifier_clients f =
   let saved = Runtime.For_testing.snapshot () in
   let path = Filename.temp_file "verifier-mixed-clients-" ".toml" in
   Fun.protect
@@ -961,11 +960,11 @@ let with_mixed_verifier_clients ?(config = mixed_client_config) f =
       Runtime.For_testing.restore saved;
       Sys.remove path)
     (fun () ->
-       Out_channel.with_open_bin path (fun out -> output_string out config);
+       Out_channel.with_open_bin path (fun out -> output_string out mixed_client_config);
        (match Runtime.init_default ~config_path:path with
         | Ok () -> ()
         | Error detail -> Alcotest.fail detail);
-       f path)
+       f ())
 ;;
 
 (* [official_clients] are written after [slot_ids] in the lane's one list and
@@ -1020,7 +1019,7 @@ let admitted_cli_slots lane =
 
 let test_rejected_cli_slot_leaves_the_lane_usable () =
   with_mixed_verifier_clients
-  @@ fun _path ->
+  @@ fun () ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot ]
     ~official_clients:[ client_without_tools; judging_client ];
@@ -1050,22 +1049,27 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
     Yojson.Safe.Util.(lane |> member "configuration_state" |> to_string)
 ;;
 
-let test_readiness_names_the_cli_slot_that_cannot_judge () =
+(* The declared slots that cannot judge, of a lane where another one can. *)
+let rejections_beside_a_judge () =
+  match Runtime.verifier_exact_lane_resolution () with
+  | Error detail -> Alcotest.failf "the lane does not resolve: %s" detail
+  | Ok { Runtime.admitted_slots = []; _ } -> Alcotest.fail "the lane has no judge"
+  | Ok { Runtime.admitted_slots = _ :: _; slot_rejections } -> slot_rejections
+;;
+
+let test_the_cli_slot_that_cannot_judge_is_named () =
   with_mixed_verifier_clients
-  @@ fun _path ->
+  @@ fun () ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot ]
     ~official_clients:[ client_without_tools; judging_client ];
   Alcotest.(check bool) "retained CLI kind cannot admit an HTTP runtime" true
     (Result.is_error (Runtime.verifier_exact_slot_admission
       ~candidate_kind:Types_core.Cli_slot ~runtime_id:judging_catalog_slot));
-  match Runtime.verifier_exact_lane_readiness () with
-  | Error detail ->
-    Alcotest.failf "readiness refused a lane that still has a judge: %s" detail
-  | Ok [] -> Alcotest.fail "readiness hid the cli slot the lane cannot judge through"
-  | Ok [ rejection ] ->
+  match rejections_beside_a_judge () with
+  | [ rejection ] ->
     Alcotest.(check string)
-      "readiness names the slot"
+      "the slot is named"
       client_without_tools
       rejection.Runtime.slot_id;
     Alcotest.(check int)
@@ -1078,13 +1082,13 @@ let test_readiness_names_the_cli_slot_that_cannot_judge () =
       (String_util.contains_substring
          rejection.Runtime.detail
          "tools-support")
-  | Ok rejections ->
+  | rejections ->
     Alcotest.failf "expected one rejection, got %d" (List.length rejections)
 ;;
 
 let test_lane_with_no_judge_refuses_before_dispatch () =
   with_mixed_verifier_clients
-  @@ fun _path ->
+  @@ fun () ->
   publish_verifier_lane ~slot_ids:[] ~official_clients:[ client_without_tools ];
   (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
    | Ok slots ->
@@ -1096,9 +1100,6 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
        "the refusal names the slot that cannot judge"
        true
        (String_util.contains_substring detail client_without_tools));
-  (match Runtime.verifier_exact_lane_readiness () with
-   | Ok _ -> Alcotest.fail "readiness accepted a lane with no judge"
-   | Error _ -> ());
   let lane = verifier_lane_projection () in
   Alcotest.(check (list string))
     "no cli slot survives"
@@ -1126,101 +1127,27 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
      | `Intlit _ -> false)
 ;;
 
-(* First-run setup used to write the chosen client into every lane that takes
-   a cli tail. For a client that cannot judge that wrote a verifier_exact the
-   operator could not repair from inside MASC. *)
-let setup_config =
-  mixed_client_config
-  ^ Printf.sprintf
-      "[runtime.exact_output_lanes.verifier_exact]\nslots = [%S, %S]\n"
-      judging_client
-      client_without_tools
-;;
-
-let test_setup_never_writes_a_verifier_slot_that_cannot_judge () =
-  with_mixed_verifier_clients ~config:setup_config
-  @@ fun path ->
-  (match
-     Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:client_without_tools ()
-   with
-   | Ok _ -> ()
-   | Error detail -> Alcotest.failf "first-run setup failed: %s" detail);
-  match Runtime_toml.parse_file path with
-  | Error _ -> Alcotest.fail "the config setup wrote must still parse"
-  | Ok (config : Runtime_schema.config) ->
-    (match
-       List.find_opt
-         (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-            String.equal (Runtime_schema.exact_lane_key lane.owner) (Standalone_lane.to_id Standalone_lane.Verifier))
-         config.exact_output_lane_decls
-     with
-     | None -> Alcotest.fail "setup dropped the verifier_exact lane declaration"
-     | Some lane ->
-       Alcotest.(check (list string))
-         "the declared slots keep only what can judge"
-         [ judging_client ]
-         lane.slot_ids)
-;;
-
-(* [--setup-lanes] also runs against an operator's existing config, not only a
-   fresh install. The live shape declares a
-   working Claude Code cli slot; selecting a runtime that cannot judge must not
-   delete it. *)
-let setup_config_with_declared_cli_slots =
-  mixed_client_config
-  ^ Printf.sprintf
-      "[runtime.exact_output_lanes.verifier_exact]\nslots = [%S, %S]\n"
-      client_without_tools
-      judging_client
-;;
-
-let test_setup_keeps_a_declared_cli_slot_that_can_judge () =
-  with_mixed_verifier_clients ~config:setup_config_with_declared_cli_slots
-  @@ fun path ->
-  (match
-     Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:client_without_tools ()
-   with
-   | Ok _ -> ()
-   | Error detail -> Alcotest.failf "first-run setup failed: %s" detail);
-  match Runtime_toml.parse_file path with
-  | Error _ -> Alcotest.fail "the config setup wrote must still parse"
-  | Ok (config : Runtime_schema.config) ->
-    (match
-       List.find_opt
-         (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-            String.equal (Runtime_schema.exact_lane_key lane.owner) (Standalone_lane.to_id Standalone_lane.Verifier))
-         config.exact_output_lane_decls
-     with
-     | None -> Alcotest.fail "setup erased a verifier lane that still had a judge"
-     | Some lane ->
-       Alcotest.(check (list string))
-         "the declared cli slot that can judge survives; the other does not"
-         [ judging_client ]
-         lane.slot_ids)
-;;
-
 (* The registry numbers every slot by its place in the DECLARED list, so a
    catalog slot it rejected still occupies its position. A projection that
    counted only the admitted ones would print a position that names a
    different line of runtime.toml than the boot report does. *)
 let test_positions_count_catalog_slots_the_registry_rejected () =
   with_mixed_verifier_clients
-  @@ fun _path ->
+  @@ fun () ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot; "verifier-missing" ]
     ~official_clients:[ client_without_tools; judging_client ];
-  (match Runtime.verifier_exact_lane_readiness () with
-   | Error detail -> Alcotest.failf "readiness refused a lane that still has a judge: %s" detail
-   | Ok [ rejection ] ->
+  (match rejections_beside_a_judge () with
+   | [ rejection ] ->
      Alcotest.(check string)
-       "readiness names the slot"
+       "the slot is named"
        client_without_tools
        rejection.Runtime.slot_id;
      Alcotest.(check int)
        "the rejected catalog slot still holds its position"
        3
        rejection.Runtime.position
-   | Ok rejections ->
+   | rejections ->
      Alcotest.failf "expected one rejection, got %d" (List.length rejections));
   let lane = verifier_lane_projection () in
   Alcotest.(check (list string))
@@ -1232,11 +1159,11 @@ let test_positions_count_catalog_slots_the_registry_rejected () =
 (* 2026-09-02: an operator wrote an id the frozen catalog knew but the runtime
    table did not. Judgement dispatches a catalog slot by runtime id, so every
    review walked that slot, was refused at dispatch, and posted to the Board —
-   113 times. Readiness and dispatch both knew; the lane walker did not, so it
-   kept handing the id out (#37382). *)
+   113 times. Dispatch knew; the lane walker did not, so it kept handing the id
+   out (#37382). *)
 let test_catalog_slot_without_a_runtime_is_dropped () =
   with_mixed_verifier_clients
-  @@ fun _path ->
+  @@ fun () ->
   publish_verifier_lane
     ~slot_ids:[ target_only_catalog_slot; judging_catalog_slot ]
     ~official_clients:[];
@@ -1247,24 +1174,20 @@ let test_catalog_slot_without_a_runtime_is_dropped () =
        "the slot that names no runtime is not handed out"
        [ judging_catalog_slot ]
        slots);
-  match Runtime.verifier_exact_lane_readiness () with
-  | Error detail -> Alcotest.failf "readiness refused a lane that still has a judge: %s" detail
-  | Ok [ rejection ] ->
+  match rejections_beside_a_judge () with
+  | [ rejection ] ->
     Alcotest.(check string)
-      "readiness names the slot"
+      "the slot is named"
       target_only_catalog_slot
       rejection.Runtime.slot_id;
     Alcotest.(check int) "it holds its declared position" 1 rejection.Runtime.position
-  | Ok rejections ->
+  | rejections ->
     Alcotest.failf "expected one rejection, got %d" (List.length rejections)
 ;;
 
-(* The split this issue is about: the lane walker and readiness used to apply
-   different predicates to a catalog slot, so the authority started on a lane
-   that refused every review. Both must now refuse the same lane. *)
-let test_lane_walker_and_readiness_refuse_the_same_lane () =
+let test_a_lane_of_only_a_slot_without_a_runtime_is_refused () =
   with_mixed_verifier_clients
-  @@ fun _path ->
+  @@ fun () ->
   publish_verifier_lane ~slot_ids:[ target_only_catalog_slot ] ~official_clients:[];
   (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
    | Ok slots ->
@@ -1275,10 +1198,7 @@ let test_lane_walker_and_readiness_refuse_the_same_lane () =
      Alcotest.(check bool)
        "the refusal names the slot"
        true
-       (String_util.contains_substring detail target_only_catalog_slot));
-  match Runtime.verifier_exact_lane_readiness () with
-  | Error _ -> ()
-  | Ok _ -> Alcotest.fail "readiness accepted a lane the walker refused"
+       (String_util.contains_substring detail target_only_catalog_slot))
 ;;
 
 let () =
@@ -1368,9 +1288,9 @@ let () =
             `Quick
             test_rejected_cli_slot_leaves_the_lane_usable
         ; Alcotest.test_case
-            "readiness names the cli slot that cannot judge"
+            "the cli slot that cannot judge is named"
             `Quick
-            test_readiness_names_the_cli_slot_that_cannot_judge
+            test_the_cli_slot_that_cannot_judge_is_named
         ; Alcotest.test_case
             "a lane with no judge refuses before dispatch"
             `Quick
@@ -1380,21 +1300,13 @@ let () =
             `Quick
             test_catalog_slot_without_a_runtime_is_dropped
         ; Alcotest.test_case
-            "the lane walker and readiness refuse the same lane"
+            "a lane of only a slot without a runtime is refused"
             `Quick
-            test_lane_walker_and_readiness_refuse_the_same_lane
+            test_a_lane_of_only_a_slot_without_a_runtime_is_refused
         ; Alcotest.test_case
             "positions count catalog slots the registry rejected"
             `Quick
             test_positions_count_catalog_slots_the_registry_rejected
-        ; Alcotest.test_case
-            "first-run setup never writes a verifier slot that cannot judge"
-            `Quick
-            test_setup_never_writes_a_verifier_slot_that_cannot_judge
-        ; Alcotest.test_case
-            "setup keeps a declared cli slot that can judge"
-            `Quick
-            test_setup_keeps_a_declared_cli_slot_that_can_judge
         ] )
     ]
 ;;

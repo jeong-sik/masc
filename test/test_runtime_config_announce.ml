@@ -47,7 +47,7 @@ let test_committed_text_announces_and_publications_do_not () =
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
-    Runtime.unpublish_exact_output_registry () |> ignore;
+    Runtime_exact_output_registry.unpublish () |> ignore;
     Runtime.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     Llm_provider.Catalog_snapshot.publish previous_catalog;

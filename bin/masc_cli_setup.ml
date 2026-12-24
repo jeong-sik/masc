@@ -1,5 +1,5 @@
 (** Local first-run orchestration. The existing init, image builder, login,
-    model resume and dashboard handlers remain the owners of their respective
+    model settings and dashboard handlers remain the owners of their respective
     state changes. Setup creates no Keeper: it ends on the Patchbay, where the
     operator creates the first one. *)
 exception Setup_error of string
@@ -238,8 +238,8 @@ let prepare_server ~base_path ~port ~owned =
             (match Upgrade.replacement_readiness ~run_dir ~base_path ~port with
              | Ok Upgrade.Replacement_can_start ->
                (* Setup binds the loopback peer whatever [transport] host
-                  says: every step after this one (sign-in, model resume,
-                  the dashboard link) dials 127.0.0.1. *)
+                  says: every step after this one (sign-in, the model
+                  settings, the dashboard link) dials 127.0.0.1. *)
                (match Masc_server_lifecycle.start
                         ~masc_bin:Sys.executable_name ~flags:[] ~base_path
                         ~host:Host_address.loopback_peer ~port
@@ -412,7 +412,7 @@ let prepare_sandbox ~config_root ~prepare_image sandbox =
        fail (Sandbox.backend_id backend ^ ": " ^ Sandbox.state_message state))
 
 let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_runtime ~login
-    ~resume_models ~open_patchbay ~open_browser ~sandbox =
+    ~load_models ~open_patchbay ~open_browser ~sandbox =
   let owned = ref None in
   Fun.protect
     ~finally:(fun () ->
@@ -429,7 +429,7 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_run
         (* The workspace's own config root: the one setup initialized, the
            one whose runtime.toml the model check reads, and the one the
            image catalog is written under. The server must read the same root
-           before it resumes the model settings ([resume_models]). *)
+           before it loads the model settings ([load_models]). *)
         let config_root =
           Config_dir_resolver.base_path_config_root ~cwd:(Sys.getcwd ()) base_path
         in
@@ -438,8 +438,7 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_run
         let server = prepare_server ~base_path ~port ~owned in
         confirm_or_fail server;
         require_ok "Local operator sign-in" login;
-        require_ok "Activating saved model settings"
-          (fun () -> resume_models ~expected_config_directory:config_root);
+        require_ok "Loading the saved model settings" (fun () -> load_models ~config_root);
         confirm_or_fail server;
         (* The server stays for the dashboard; masc stop ends it. *)
         owned := None;

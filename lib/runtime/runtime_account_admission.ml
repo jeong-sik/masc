@@ -33,10 +33,14 @@ let called_ids ~fusion_seats (config : config) =
   let is_order id =
     List.exists (fun (lane : lane_decl) -> String.equal lane.id id) config.lane_decls
   in
+  let routes =
+    List.map snd config.keeper_assignments
+    @ Option.to_list config.default_runtime_id
+    @ Option.to_list config.spare_lane_id
+    @ List.map (fun (_, _, route) -> String.trim route) fusion_seats
+  in
   List.concat_map lane_runtime_ids config.lane_decls
-  @ List.filter_map
-      (fun (_, route) -> if is_order route then None else Some route)
-      (Runtime_config_text.route_references config fusion_seats)
+  @ List.filter (fun route -> not (is_order route)) routes
   @ List.filter_map (runtime_of_seat config.media) all_of_media_seat
   @ List.concat_map
       (fun (job : exact_output_lane_decl) -> if job.enabled then job.slot_ids else [])

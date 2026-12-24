@@ -1220,6 +1220,62 @@ let test_a_commit_row_the_tool_created_is_woken_and_still_dispatchable () =
     (Result.is_ok (Schedule_payload_projection.dispatch_view_detailed woken))
 ;;
 
+(* --- The server's GitHub account --- *)
+
+let declare_github_token_file config =
+  let base_path = config.Workspace.base_path in
+  let token_file = Filename.concat base_path "github-reader-token" in
+  Out_channel.with_open_text token_file (fun channel -> output_string channel "gho_reader");
+  Unix.chmod token_file 0o600;
+  let runtime_toml = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  Fs_compat.mkdir_p (Filename.dirname runtime_toml);
+  Out_channel.with_open_text runtime_toml (fun channel ->
+    Printf.fprintf channel "[repositories]\ngithub_token_file = %S\n" token_file)
+;;
+
+(* The Keeper hears at the call that no read can end its wait. Told ok, it would
+   be woken by the next pass, seconds after it asked to sleep. *)
+let test_a_watch_no_read_can_end_is_refused () =
+  with_config
+  @@ fun config ->
+  let previous = Atomic.get Workspace_hooks.schedule_github_reader_fn in
+  Server_github_run_reader.install ();
+  Fun.protect ~finally:(fun () ->
+    Atomic.set Workspace_hooks.schedule_github_reader_fn previous)
+  @@ fun () ->
+  let run_watch = Watch.watch_field, `String run_url in
+  let commit_watch = Checks.watch_field, `String commit_url in
+  let create extra =
+    dispatch config ~name:create_name (create_fields ~message:"check" ~extra ())
+  in
+  let update extra =
+    dispatch
+      config
+      ~name:update_name
+      ([ "schedule_id", `String "watched"
+       ; "keeper_name", `String wake_keeper
+       ; "message", `String "again"
+       ]
+       @ extra)
+  in
+  let refused label (field, _ as watch) call =
+    check_refused (label ^ " " ^ field) ~mentioning:[ field; "github_token_file" ] (call [ watch ])
+  in
+  List.iter
+    (fun watch ->
+      refused "create" watch create;
+      check bool "nothing stored" true
+        (Option.is_none (Schedule_store.get_schedule config ~schedule_id:"watched")))
+    [ run_watch; commit_watch ];
+  check_success "a wake that waits for nothing" (create []);
+  List.iter (fun watch -> refused "update" watch update) [ run_watch; commit_watch ];
+  check string "the stored row is as it was" "check" (message_of (stored_exn config "watched"));
+  declare_github_token_file config;
+  check_success "once a token file is declared" (update [ run_watch ]);
+  check string "the run is waited for" run_url
+    (describe_watch (watch_of_row (stored_exn config "watched")))
+;;
+
 let () =
   run
     "schedule_tool_run_watch"
@@ -1291,6 +1347,10 @@ let () =
         ; test_case "schemas declare the param and keep it out of a Lane action" `Quick test_commit_schemas_declare_the_param_and_keep_it_out_of_a_lane_action
         ; test_case "the payload contract checks the watch" `Quick test_commit_payload_contract_checks_the_watch
         ; test_case "a row the tool created is woken and still dispatchable" `Quick test_a_commit_row_the_tool_created_is_woken_and_still_dispatchable
+        ] )
+    ; ( "the server's GitHub account"
+      , [ test_case "a watch no read can end is refused" `Quick
+            test_a_watch_no_read_can_end_is_refused
         ] )
     ]
 ;;

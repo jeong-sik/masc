@@ -652,6 +652,24 @@ let validate_watch_recurrence ~payload ~recurrence =
           first occurrence")
 ;;
 
+(* The server reads the run with its own GitHub account. Without one, the next
+   pass would give the watch up and wake the Keeper at once, right after the
+   call that asked to wait. An account taken away later still ends the watch
+   that way. *)
+let validate_watch_reader ctx ~watch =
+  match watch with
+  | None -> Ok ()
+  | Some field ->
+    (Atomic.get Workspace_hooks.schedule_github_reader_fn) ctx.config
+    |> Result.map_error (fun reason ->
+      Printf.sprintf
+        "%s: the server cannot read GitHub runs (%s). Leave %s out: the wake then comes at \
+         the due time, and you check GitHub yourself."
+        field
+        reason
+        field)
+;;
+
 (* A receipt is keyed by its schedule's receipt key. A recurring schedule would
    write every occurrence's receipt under the same call id. *)
 let validate_receipt_recurrence ~payload ~recurrence =
@@ -1350,6 +1368,7 @@ let handle_write
     in
     let* () = plain (validate_receipt_recurrence ~payload ~recurrence) in
     let* watch = plain (validate_watch_recurrence ~payload ~recurrence) in
+    let* () = plain (validate_watch_reader ctx ~watch) in
     (* Attaching a watch depends on the recurrence that was just validated.
        A concurrent edit must not replace that row with a recurring schedule
        while Keep_timing/Keep_recurrence keeps its latest timing below. *)

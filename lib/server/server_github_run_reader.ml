@@ -82,14 +82,14 @@ let interpret_checks ~now_s target response =
 ;;
 
 (* Why the reader cannot be used. A declaration that is absent stays absent
-   until someone declares it, and its text reaches the Keeper's wake message,
-   so it names no Keeper or file. A declaration or a token that could not be
+   until someone declares it, and its text reaches a Keeper, so it names the
+   setting and no Keeper or path. A declaration or a token that could not be
    read can come from a file being written or a descriptor limit; asking again
    can pass, and the detail goes to the server log only. *)
 let failure_of_reader (reader : Facts.reader) : Watch.read_failure =
   match reader with
   | Facts.Reader_not_declared ->
-    Watch.Reader_unavailable "no GitHub token file is declared for the server"
+    Watch.Reader_unavailable "runtime.toml declares no [repositories] github_token_file"
   | Facts.Reader_declaration_invalid reason ->
     Watch.Reader_not_ready ("the declaration is invalid or unreadable: " ^ reason)
   | Facts.Reader_token_unreadable error ->
@@ -98,14 +98,28 @@ let failure_of_reader (reader : Facts.reader) : Watch.read_failure =
   | Facts.Reader_ready -> Watch.Reader_not_ready "the reader is ready but its read was refused"
 ;;
 
+let failure_of_rest : Pulls.rest_failure -> Watch.read_failure = function
+  | Pulls.Reader_not_ready reader -> failure_of_reader reader
+  | Pulls.Reader_host_not_github host ->
+    Watch.Reader_unavailable
+      (Printf.sprintf "the token file is for %s, and run reads go to github.com only" host)
+  | Pulls.Rest_transport_failed message -> Watch.Transport_failed message
+;;
+
+let install () =
+  Atomic.set Workspace_hooks.schedule_github_reader_fn (fun config ->
+    match Pulls.rest_reader ~config with
+    | Ok () -> Ok ()
+    | Error failure ->
+      let failure = failure_of_rest failure in
+      if Watch.read_failure_is_permanent failure
+      then Error (Watch.read_failure_to_string failure)
+      else Ok ())
+;;
+
 let read_path ~now ~http_get ~config ~path ~interpret =
   match Pulls.rest_get ~http_get ~config ~path with
-  | Error (Pulls.Reader_not_ready reader) -> Error (failure_of_reader reader)
-  | Error (Pulls.Reader_host_not_github host) ->
-    Error
-      (Watch.Reader_unavailable
-         (Printf.sprintf "the token file is for %s, and run reads go to github.com only" host))
-  | Error (Pulls.Rest_transport_failed message) -> Error (Watch.Transport_failed message)
+  | Error failure -> Error (failure_of_rest failure)
   | Ok response -> interpret ~now_s:(now ()) response
 ;;
 

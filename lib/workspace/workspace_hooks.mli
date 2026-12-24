@@ -72,6 +72,14 @@ val keeper_skill_update_fn :
     keeper dependency. *)
 val schedule_wake_target_registered_fn :
   (Workspace_utils_backend_setup.config -> string -> (bool, string) result) Atomic.t
+
+(** Whether the server has an account that can read the GitHub run or commit a
+    schedule waits for. [Error] says why no read can succeed until runtime.toml
+    changes; a reader that is only not ready this time is [Ok]. Default allows
+    every watch; the server installs its reader at boot
+    ([Server_github_run_reader.install]). *)
+val schedule_github_reader_fn :
+  (Workspace_utils_backend_setup.config -> (unit, string) result) Atomic.t
 val hebbian_on_task_done_fn : (Workspace_utils_backend_setup.config ->
             assignee:string -> active_agents:string list -> unit)
            Atomic.t

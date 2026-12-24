@@ -85,6 +85,12 @@ let schedule_wake_target_registered_fn
   : (Workspace_utils_backend_setup.config -> string -> (bool, string) result) Atomic.t
   = Atomic.make (fun _config _keeper_name -> Ok true)
 
+(* The GitHub account belongs to the server library, above Tool_schedule. The
+   default allows for the same reason as the wake target's. *)
+let schedule_github_reader_fn
+  : (Workspace_utils_backend_setup.config -> (unit, string) result) Atomic.t
+  = Atomic.make (fun _config -> Ok ())
+
 (** Hebbian learning: strengthen collaboration on task completion. *)
 let hebbian_on_task_done_fn
   : (Workspace_utils_backend_setup.config ->

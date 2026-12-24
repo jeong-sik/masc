@@ -84,8 +84,8 @@ type read_failure =
   | Response_unreadable of string
   | Reader_unavailable of string
       (** No reader account is declared, or the declared one cannot read a
-          github.com run. The text reaches the Keeper's wake message, so it
-          names no file, Keeper or token. *)
+          github.com run. The text reaches a Keeper, so it says what is wrong
+          with the declaration and names no path, Keeper or token. *)
   | Reader_not_ready of string
       (** The reader's declaration or token could not be read this time. The
           cause can be a file that is being written or a descriptor limit, so

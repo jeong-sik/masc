@@ -4145,7 +4145,7 @@ let unreadable_coverage ~access faults =
       [{ source_id = "unreadable-retained-bindings"; incarnation = "unreadable-retained-bindings";
          cursor = None; complete = false;
          detail = Some (Printf.sprintf "%d retained bindings cannot be read" (List.length faults)) }]
-(* The answer, and the installations whose records it read. *)
+(* The answer, and the installations it shows. *)
 let slice m ~access args =
   let optional_text key = match List.assoc_opt key args with
     | None -> Ok None | Some _ -> Result.map Option.some (text args key) in
@@ -4229,8 +4229,13 @@ let slice m ~access args =
                   complete = detached && expected_seq > 0;
                   detail = Some (if detached then "detached; retained range only"
                     else "previous process; current observation and cleanup state are unknown") } in
-          read (output :: acc) (status :: statuses)
-            (name_installation ~instance_id:id binding.binding_owner :: installations) rest in
+          (* The query closes the coverage with its own receipt, so one entry
+             and no row is a record that shows nothing of its installation. *)
+          let installations = match output.rows, output.coverage with
+            | [], ([] | [_]) -> installations
+            | _ :: _, _ | [], _ :: _ :: _ ->
+                name_installation ~instance_id:id binding.binding_owner :: installations in
+          read (output :: acc) (status :: statuses) installations rest in
   let* outputs, statuses, installations = runtime_result (read [] [] [] selected) in
   (* Each instance response is bounded by its own declared resource envelope.
      File parsing and filtering happened outside the owner domain. *)

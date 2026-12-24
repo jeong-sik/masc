@@ -167,6 +167,7 @@ let make_backend ?observe_step () =
           match package.id with
           | "hang" -> Eio.Promise.await released; Error "observer stopped"
           | "error" -> Error "observation unavailable"
+          | "rows-only" -> Ok {fake_output with coverage=[]}
           | _ -> Ok fake_output);
         stop = (fun () ->
           let count = 1 + Option.value ~default:0 (Hashtbl.find_opt state.stops instance_id) in
@@ -1425,8 +1426,17 @@ let test_a_lane_read_names_the_installation_it_shows () =
     names_it "a running installation";
     check (Alcotest.list string) "a listing holds no Add-on text" [unknown]
       (read "masc_lane_inspect" []);
-    detach config id;
-    await_phase clock config id "detached";
+    let rows_only = attach config dir "rows-only" in
+    await clock (fun () -> int "observation_seq" (instance config rows_only) = 1);
+    let before_the_row instance =
+      read "masc_lane_slice" ["instance_id",`String instance;"until",`Float 0.5] in
+    check (Alcotest.list string) "a range without its rows shows nothing of an installation"
+      [unknown] (before_the_row rows_only);
+    check (Alcotest.list string) "the coverage it reported is its text"
+      [unknown;shown "masc_lane_slice"] (before_the_row id);
+    List.iter (fun instance ->
+      detach config instance;
+      await_phase clock config instance "detached") [rows_only;id];
     Runtime.For_testing.reset ();
     names_it "its records after a restart")
 

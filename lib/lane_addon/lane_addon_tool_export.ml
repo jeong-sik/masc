@@ -69,18 +69,29 @@ let create ~owner ~tool =
 type conflict_reason = Reserved_host_name | Multiple_installations
 type conflict = { name : string; instances : string list; reason : conflict_reason }
 type snapshot = { exports : t list; conflicts : conflict list }
+
+module Names = Map.Make (String)
+module Name_set = Set.Make (String)
+
+(* Asked for every tool list and every Add-on call, on the domain that owns
+   the installations. The exports are grouped by name once and the host's
+   names, several hundred of them, are gone over once, instead of both lists
+   for each name. *)
 let isolate ~reserved exports =
-  let names = List.map (fun (export : t) -> export.tool.name) exports
-    |> List.sort_uniq String.compare in
-  let conflicts = List.filter_map (fun name ->
-    let same = List.filter (fun (export : t) -> String.equal export.tool.name name) exports in
-    let instances = List.map (fun (export : t) -> export.instance_id) same in
-    if List.mem name reserved then Some {name;instances;reason=Reserved_host_name}
-    else if List.length same > 1 then Some {name;instances;reason=Multiple_installations}
-    else None) names in
-  {exports=List.filter (fun (export : t) ->
-     not (List.exists (fun conflict -> String.equal conflict.name export.tool.name) conflicts)) exports;
-   conflicts}
+  let by_name = List.fold_right (fun (export : t) by_name ->
+    Names.update export.tool.name (fun same ->
+      Some (export :: Option.value same ~default:[])) by_name) exports Names.empty in
+  let taken = List.fold_left (fun taken name ->
+    if Names.mem name by_name then Name_set.add name taken else taken) Name_set.empty reserved in
+  let conflicts = Names.filter_map (fun name same ->
+    let conflict reason =
+      Some {name;instances=List.map (fun (export : t) -> export.instance_id) same;reason} in
+    if Name_set.mem name taken then conflict Reserved_host_name
+    else match same with
+      | [] | [_] -> None
+      | _ :: _ :: _ -> conflict Multiple_installations) by_name in
+  {exports=List.filter (fun (export : t) -> not (Names.mem export.tool.name conflicts)) exports;
+   conflicts=List.map snd (Names.bindings conflicts)}
 type webhook_route =
   { webhook_run : string
   ; webhook_installation : string

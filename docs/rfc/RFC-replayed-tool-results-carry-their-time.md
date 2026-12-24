@@ -39,7 +39,7 @@ related: ["tool-results-age-out-of-context", "official-client-conversation-in-ma
   - `Invalid` 는 값이 유한한 JSON float 가 아닌 키 하나다. 키를 쓰는 함수가 `entry` 하나라서 정상 경로에서는 나오지 않는다. 정수 초도 `Invalid` 다. `entry` 가 쓰는 모양이 아니다.
 - 뜻은 「이 Tool 메시지의 결과가 대화에 붙은 시각」이다. 실시간 턴에서는 묶음(batch)의 모든 결과가 끝난 뒤다.
 - 붙이는 함수는 하나다. `~appended_at` 을 필수 인자로 받는다. 지금 실행 결과를 히스토리에 붙이는 production 자리는 둘이다.
-  - `packages/agent_core/lib/pipeline/pipeline.ml:572` (`stage_execute`): 파이프라인 시계(`Pipeline_common.timestamp_now ?clock`)로 찍는다.
+  - `packages/agent_core/lib/pipeline/pipeline.ml:572` (`stage_execute`): 파이프라인 시계(`Pipeline_common.timestamp_now ?clock`)로 찍는다. 재시작 뒤에 이어서 끝낸 묶음은 다르다. 일지에 남아 있던 결과가 하나라도 있으면 찍지 않는다. 메시지 하나에 시각은 하나뿐이고, 일지의 결과는 그 시각보다 먼저 나왔다.
   - `packages/agent_core/lib/pipeline/pipeline_terminal_resume.ml:22`: 일지(journal)에 남은 결과를 다시 붙이는 자리다. `Agent_tools.tool_execution_result`(`agent_tools.mli:116-125`)에는 완료 시각이 없다. 다시 붙이는 시각을 쓰면 결과가 실제보다 젊어 보인다. 그래서 이 자리는 찍지 않고 `Absent` 로 둔다.
 - Agent Core 가 provider 로 보내는 요청에는 이 키를 싣지 않는다. L2 시험이 이를 고정한다.
 - L2 는 v4 코덱에서도 이 키를 뺀다(`Input_speaker` 옆). 층이 따로 병합돼도 모델은 날것의 unix 초를 받지 않는다. 키가 붙은 메시지의 인코딩 글도 키가 없을 때와 같다.

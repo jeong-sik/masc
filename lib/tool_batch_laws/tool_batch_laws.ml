@@ -781,3 +781,43 @@ let batch_values = function
 let plan_values = function
 | Plan_admitted batches -> Stdlib.List.concat_map batch_values batches
 | Rejected_terminal_mix values -> values
+
+module Recovery =
+ struct
+  type step =
+  | Run_batch
+  | Replay
+
+  (** val every_result_from : int list -> int -> 'a1 list -> bool **)
+
+  let rec every_result_from settled place = function
+  | [] -> true
+  | _ :: rest ->
+    if Stdlib.List.exists ((=) place) settled
+    then every_result_from settled (Stdlib.Int.succ place) rest
+    else false
+
+  (** val next_step : 'a1 list -> int list -> step **)
+
+  let next_step calls settled =
+    if every_result_from settled 0 calls then Replay else Run_batch
+
+  (** val refuse_alone :
+      ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1) -> 'a1 -> 'a1 **)
+
+  let refuse_alone started terminal refuse call =
+    if started call then call else if terminal call then refuse call else call
+
+  (** val readmit :
+      bool -> ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1) -> 'a1 list ->
+      'a1 list **)
+
+  let readmit begun started terminal refuse calls =
+    if begun
+    then (match terminal_admission terminal calls with
+          | Ordinary_calls _ -> calls
+          | Isolated_terminal _ -> calls
+          | Refused_mix _ ->
+            Stdlib.List.map (refuse_alone started terminal refuse) calls)
+    else calls
+ end

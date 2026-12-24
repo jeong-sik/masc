@@ -75,6 +75,7 @@ A passing model-only test does not prove the shipped path, and an extracted func
 - **INV-TOOL-001:** Final response ToolUse admission is executable only at `StopToolUse`; provisional normal completion is reconciled before that decision.
 - **INV-TOOL-002:** Resource-conflict predecessors preserve their order and coordinates regardless of concurrent execution.
 - **INV-TOOL-003:** Non-executable canonical admission, stream occurrence inventory and the next provider request agree about removed ToolUse.
+- **INV-TOOL-004:** After a restart a batch is finished only when every ToolUse of its response has a durable result. Otherwise the recorded results are returned and each ToolUse that was not started runs. If its tool must be called alone in the new process, only that ToolUse is refused. The run ends with an error, and the ToolUses that were not started do not run, when a started ToolUse cannot be settled: a terminal tool, a ToolUse of a run that is resumed without proof that the old process has exited, or one whose child run holds a started ToolUse without a result. A checkpoint that holds only some of the results of the response is refused.
 
 ## Failure Modes
 

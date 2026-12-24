@@ -2,7 +2,7 @@
     converts provider Tool_contract values to these closed types and executes
     the returned plan without changing its durable wave coordinates. *)
 
-From Stdlib Require Import List Bool PeanoNat Lia.
+From Stdlib Require Import List Bool PeanoNat Lia Permutation.
 Import ListNotations.
 
 Inductive execution_mode : Type := Concurrent | Serial.
@@ -1706,3 +1706,433 @@ Proof.
   - destruct scheduled as [|only [|next rest]]; reflexivity.
   - reflexivity.
 Qed.
+
+(** A process that ended in the middle of a batch leaves the response in the
+    checkpoint without the results of its calls. The journal has the results
+    that came back. The next process has to know whether the batch is
+    finished. *)
+Module Recovery.
+  Inductive step :=
+  | Run_batch
+  | Replay.
+
+  (** [settled] has the place of every call whose result is in the journal.
+      The walk goes over the calls of the response. A call that was never
+      opened has no row in the journal, so a walk over the rows misses it. *)
+  Fixpoint every_result_from {C : Type}
+      (settled : list nat) (place : nat) (calls : list C) : bool :=
+    match calls with
+    | [] => true
+    | _ :: rest =>
+        if existsb (Nat.eqb place) settled
+        then every_result_from settled (S place) rest
+        else false
+    end.
+
+  (** [Run_batch] gives all calls to the executor. It returns the recorded
+      result of a settled call and runs a call that waits. [Replay] runs
+      nothing: only the checkpoint of the results is missing. *)
+  Definition next_step {C : Type} (calls : list C) (settled : list nat) : step :=
+    if every_result_from settled 0 calls then Replay else Run_batch.
+
+  Lemma every_result_from_true :
+    forall C settled (calls : list C) place,
+      every_result_from settled place calls = true ->
+      forall offset, offset < length calls -> In (place + offset) settled.
+  Proof.
+    intros C settled calls. induction calls as [|call rest IH];
+      intros place H offset Hoffset; cbn [every_result_from length] in *; [lia|].
+    destruct (existsb (Nat.eqb place) settled) eqn:Found; [|discriminate].
+    destruct offset as [|offset].
+    - apply existsb_exists in Found as [found [Hin Heq]].
+      apply Nat.eqb_eq in Heq. subst found. rewrite Nat.add_0_r. exact Hin.
+    - rewrite Nat.add_succ_r, <- Nat.add_succ_l. apply IH; [exact H|lia].
+  Qed.
+
+  Lemma every_result_from_false :
+    forall C settled (calls : list C) place,
+      every_result_from settled place calls = false ->
+      exists offset, offset < length calls /\ ~ In (place + offset) settled.
+  Proof.
+    intros C settled calls. induction calls as [|call rest IH];
+      intros place H; cbn [every_result_from length] in *; [discriminate|].
+    destruct (existsb (Nat.eqb place) settled) eqn:Found.
+    - destruct (IH _ H) as [offset [Hoffset Hout]].
+      exists (S offset). rewrite Nat.add_succ_r, <- Nat.add_succ_l. split; [lia|exact Hout].
+    - exists 0. rewrite Nat.add_0_r. split; [lia|]. intro Hin.
+      rewrite (proj2 (existsb_exists _ _)) in Found; [discriminate|].
+      exists place. split; [exact Hin|apply Nat.eqb_refl].
+  Qed.
+
+  Theorem the_batch_runs_on_exactly_while_a_result_is_missing :
+    forall C (calls : list C) settled,
+      next_step calls settled = Run_batch <->
+      exists place, place < length calls /\ ~ In place settled.
+  Proof.
+    intros C calls settled. unfold next_step.
+    destruct (every_result_from settled 0 calls) eqn:H; split; try discriminate.
+    - intros [place [Hplace Hout]]. exfalso. apply Hout.
+      exact (every_result_from_true C settled calls 0 H place Hplace).
+    - intros _. exact (every_result_from_false C settled calls 0 H).
+    - reflexivity.
+  Qed.
+
+  Theorem a_replay_has_every_result :
+    forall C (calls : list C) settled,
+      next_step calls settled = Replay <->
+      forall place, place < length calls -> In place settled.
+  Proof.
+    intros C calls settled. unfold next_step.
+    destruct (every_result_from settled 0 calls) eqn:H; split; try discriminate.
+    - intros _. exact (every_result_from_true C settled calls 0 H).
+    - reflexivity.
+    - intro Hall. destruct (every_result_from_false C settled calls 0 H) as [place [Hplace Hout]].
+      exfalso. exact (Hout (Hall place Hplace)).
+  Qed.
+
+  (** A call of a response is in the journal only when an earlier process
+      admitted the response. The tools of this process can differ: a call that
+      waits may now name a tool that must be called alone. A refusal of the
+      whole response would tell the model that a call with a recorded result
+      never ran. So only the call that waits is refused. A call that was
+      started or has a result stays as it is. *)
+  Definition refuse_alone {A : Type}
+      (started terminal : A -> bool) (refuse : A -> A) (call : A) : A :=
+    if started call then call else if terminal call then refuse call else call.
+
+  (** The calls to plan. [begun] says that the journal has a call of this
+      response, or that it could not be read. Otherwise the response is
+      planned as it is, and a mix that never ran is refused whole. *)
+  Definition readmit {A : Type} (begun : bool)
+      (started terminal : A -> bool) (refuse : A -> A) (calls : list A) : list A :=
+    if begun
+    then match terminal_admission terminal calls with
+         | Refused_mix _ => map (refuse_alone started terminal refuse) calls
+         | Ordinary_calls _ | Isolated_terminal _ => calls
+         end
+    else calls.
+
+  (** The host marks a refused call as ordinary, because the turn goes on
+      after it. A started terminal call has no sibling: a response with both
+      was never admitted. *)
+  Theorem a_begun_batch_is_not_refused :
+    forall A started terminal refuse (calls rest : list A),
+      (forall call, terminal (refuse call) = false) ->
+      (forall call, In call calls ->
+         started call = true -> terminal call = true -> calls = [call]) ->
+      terminal_admission terminal (readmit true started terminal refuse calls) <>
+        Refused_mix rest.
+  Proof.
+    intros A started terminal refuse calls rest Hrefuse Halone Hmix.
+    unfold readmit in Hmix. revert Hmix.
+    destruct (terminal_admission terminal calls) as [ordinary|only|mix] eqn:Hfirst;
+      intro Hmix; cbn beta iota in Hmix.
+    1, 2: congruence.
+    assert (Hordinary : terminal_count terminal
+      (map (refuse_alone started terminal refuse) calls) = 0).
+    { assert (Hcalls : forall call, In call calls ->
+        terminal (refuse_alone started terminal refuse call) = false).
+      { intros call Hin. unfold refuse_alone.
+        destruct (started call) eqn:Hstarted; destruct (terminal call) eqn:Hterminal;
+          try reflexivity; try exact Hterminal; [|apply Hrefuse].
+        exfalso. pose proof (Halone call Hin Hstarted Hterminal) as Hsingle.
+        rewrite Hsingle in Hfirst. unfold terminal_admission in Hfirst.
+        cbn [terminal_count] in Hfirst. rewrite Hterminal in Hfirst. discriminate. }
+      clear Hmix Hfirst Halone. induction calls as [|call others IH]; [reflexivity|].
+      cbn [map terminal_count]. rewrite (Hcalls call (or_introl eq_refl)).
+      apply IH. intros other Hin. exact (Hcalls other (or_intror Hin)). }
+    unfold terminal_admission in Hmix. rewrite Hordinary in Hmix. discriminate.
+  Qed.
+
+  Theorem only_a_waiting_call_is_refused_alone :
+    forall A begun started terminal refuse (calls : list A) place call,
+      nth_error calls place = Some call ->
+      nth_error (readmit begun started terminal refuse calls) place = Some call \/
+      (nth_error (readmit begun started terminal refuse calls) place = Some (refuse call) /\
+       started call = false /\ terminal call = true).
+  Proof.
+    intros A begun started terminal refuse calls place call Hcall. unfold readmit.
+    destruct begun; [|left; exact Hcall].
+    destruct (terminal_admission terminal calls); [left; exact Hcall..|].
+    rewrite nth_error_map, Hcall. cbn [option_map]. unfold refuse_alone.
+    destruct (started call); [left; reflexivity|].
+    destruct (terminal call); [right|left; reflexivity].
+    repeat split.
+  Qed.
+
+  (** Call 0 has a result. Call 1 waits, and its tool must be called alone in
+      this process. Planned as it is, the response is refused with both calls.
+      It goes on instead, and only call 1 is refused. *)
+  Example a_recorded_result_survives_a_changed_tool :
+    let started := Nat.eqb 0 in
+    let terminal := Nat.eqb 1 in
+    let refuse := fun _ => 2 in
+    terminal_admission terminal [0; 1] = Refused_mix [0; 1] /\
+    terminal_admission terminal (readmit true started terminal refuse [0; 1]) =
+      Ordinary_calls [0; 2].
+  Proof. split; reflexivity. Qed.
+
+  Section Batch.
+    Context {R : Type}.
+
+    (** How far one call of the response is, by the journal. A call that
+        waits has no attempt there. It was never opened, or it was opened and
+        not started. *)
+    Inductive progress :=
+    | Waiting
+    | Started
+    | Settled (result : R).
+
+    Fixpoint settled_from (place : nat) (journal : list progress) : list nat :=
+      match journal with
+      | [] => []
+      | Settled _ :: rest => place :: settled_from (S place) rest
+      | Waiting :: rest | Started :: rest => settled_from (S place) rest
+      end.
+
+    Definition settled (journal : list progress) : list nat := settled_from 0 journal.
+
+    Definition verdict (journal : list progress) : step := next_step journal (settled journal).
+
+    (** What a process does with one call. The last list names the call that
+        is handled: its handler starts, or it is refused without a start. A
+        started call never starts again. Its result is what the handler
+        returned, or the note that the process that ran it ended. *)
+    Inductive moves : list progress -> list progress -> list nat -> Prop :=
+    | Starts : forall before after,
+        moves (before ++ Waiting :: after) (before ++ Started :: after) [length before]
+    | Refuses : forall before after result,
+        moves (before ++ Waiting :: after) (before ++ Settled result :: after) [length before]
+    | Settles : forall before after result,
+        moves (before ++ Started :: after) (before ++ Settled result :: after) [].
+
+    (** Every history of a batch of [count] calls, with the calls in any
+        order. A process can end after any move. The next one reads the same
+        journal and goes on only when the verdict is [Run_batch]. *)
+    Inductive history (count : nat) : list progress -> list nat -> Prop :=
+    | Collected : history count (repeat Waiting count) []
+    | Goes_on : forall journal handled journal' new,
+        history count journal handled ->
+        verdict journal = Run_batch ->
+        moves journal journal' new ->
+        history count journal' (handled ++ new).
+
+    Lemma other_calls_stay :
+      forall before after (old new : progress) place,
+        place <> length before ->
+        nth_error (before ++ old :: after) place = nth_error (before ++ new :: after) place.
+    Proof.
+      intros before after old new place H.
+      destruct (Nat.lt_ge_cases place (length before)) as [Hlt|Hge].
+      - rewrite !nth_error_app1 by assumption. reflexivity.
+      - rewrite !nth_error_app2 by assumption.
+        destruct (place - length before) eqn:E; [lia|reflexivity].
+    Qed.
+
+    Lemma the_moved_call :
+      forall before after (call : progress),
+        nth_error (before ++ call :: after) (length before) = Some call.
+    Proof.
+      intros. rewrite nth_error_app2 by reflexivity. rewrite Nat.sub_diag. reflexivity.
+    Qed.
+
+    Lemma handled_calls_do_not_wait :
+      forall count journal handled,
+        history count journal handled ->
+        length journal = count /\ NoDup handled /\
+        forall place, In place handled <->
+          place < count /\ nth_error journal place <> Some Waiting.
+    Proof.
+      intros count journal handled H.
+      assert (one_more : forall before after call handled,
+        length (before ++ Waiting :: after) = count ->
+        NoDup handled ->
+        (forall place, In place handled <->
+           place < count /\ nth_error (before ++ Waiting :: after) place <> Some Waiting) ->
+        call <> Waiting ->
+        length (before ++ call :: after) = count /\
+        NoDup (handled ++ [length before]) /\
+        forall place, In place (handled ++ [length before]) <->
+          place < count /\ nth_error (before ++ call :: after) place <> Some Waiting).
+      { clear. intros before after call handled Hlength Hunique Hhandled Hcall.
+        rewrite length_app in Hlength |- *. cbn [length] in Hlength |- *.
+        split; [exact Hlength|]. split.
+        - apply (Permutation_NoDup (Permutation_cons_append handled (length before))).
+          constructor; [|exact Hunique]. intro Hin. apply Hhandled in Hin as [_ Hin].
+          apply Hin. apply the_moved_call.
+        - intro place. rewrite in_app_iff. cbn [In].
+          destruct (Nat.eq_dec place (length before)) as [->|Hother].
+          + rewrite the_moved_call. split; [intros _; split; [lia|congruence]|].
+            intros _. right. left. reflexivity.
+          + rewrite Hhandled, (other_calls_stay before after Waiting call place Hother).
+            split; [|tauto]. intros [H|[H|[]]]; [exact H|congruence]. }
+      induction H as [|journal handled journal' new _ [Hlength [Hunique Hhandled]] _ Hmove].
+      - split; [apply repeat_length|]. split; [constructor|].
+        intro place. split; [intros []|]. intros [Hplace Hnot]. apply Hnot.
+        apply nth_error_repeat. exact Hplace.
+      - destruct Hmove as [before after|before after result|before after result].
+        + apply one_more; [assumption..|discriminate].
+        + apply one_more; [assumption..|discriminate].
+        + rewrite app_nil_r. rewrite length_app in Hlength |- *. cbn [length] in Hlength |- *.
+          split; [exact Hlength|]. split; [exact Hunique|]. intro place. rewrite Hhandled.
+          destruct (Nat.eq_dec place (length before)) as [->|Hother].
+          * rewrite !the_moved_call. split; intros [H _]; (split; [exact H|discriminate]).
+          * rewrite (other_calls_stay before after Started (Settled result) place Hother).
+            reflexivity.
+    Qed.
+
+    Lemma in_settled_from :
+      forall journal first place,
+        In place (settled_from first journal) <->
+        exists offset result,
+          place = first + offset /\ nth_error journal offset = Some (Settled result).
+    Proof.
+      intro journal. induction journal as [|call rest IH]; intros first place.
+      - split; [intros []|]. intros [[|offset] [result [_ H]]]; discriminate H.
+      - assert (later : In place (settled_from (S first) rest) <->
+          exists offset result, place = first + S offset /\
+            nth_error rest offset = Some (Settled result)).
+        { rewrite IH. split; intros [offset [result [-> H]]]; exists offset, result;
+            (split; [lia|exact H]). }
+        destruct call as [| |result]; cbn [settled_from In]; rewrite later; split.
+        1, 3: intros [offset [result [Hplace H]]]; exists (S offset), result; split; assumption.
+        1, 2: intros [[|offset] [result [Hplace H]]]; [discriminate H|];
+          exists offset, result; split; assumption.
+        + intros [->|[offset [other [Hplace H]]]].
+          * exists 0, result. split; [lia|reflexivity].
+          * exists (S offset), other. split; assumption.
+        + intros [[|offset] [other [Hplace H]]]; [left; lia|].
+          right. exists offset, other. split; assumption.
+    Qed.
+
+    Lemma every_place_settled :
+      forall journal first,
+        (forall offset, offset < length journal ->
+           exists result, nth_error journal offset = Some (Settled result)) ->
+        settled_from first journal = seq first (length journal).
+    Proof.
+      intro journal. induction journal as [|call rest IH]; intros first H; [reflexivity|].
+      destruct (H 0) as [result Hcall]; [cbn [length]; lia|].
+      injection Hcall as ->. cbn [settled_from length seq]. f_equal. apply IH.
+      intros offset Hoffset. apply (H (S offset)). cbn [length]. lia.
+    Qed.
+
+    (** No history handles a call twice. The batch is taken for finished only
+        when every call of the response was handled. The journal then has one
+        result for each call, in the order of the calls. In every other
+        history a result is missing. *)
+    Theorem every_call_is_handled_exactly_once :
+      forall count journal handled,
+        history count journal handled ->
+        NoDup handled /\
+        match verdict journal with
+        | Replay => settled journal = seq 0 count /\ Permutation handled (seq 0 count)
+        | Run_batch => exists place, place < count /\ ~ In place (settled journal)
+        end.
+    Proof.
+      intros count journal handled H.
+      destruct (handled_calls_do_not_wait _ _ _ H) as [Hlength [Hunique Hhandled]].
+      split; [exact Hunique|]. destruct (verdict journal) eqn:Hverdict.
+      - apply the_batch_runs_on_exactly_while_a_result_is_missing in Hverdict.
+        rewrite Hlength in Hverdict. exact Hverdict.
+      - assert (Hsettled : forall offset, offset < length journal ->
+          exists result, nth_error journal offset = Some (Settled result)).
+        { intros offset Hoffset.
+          pose proof (proj1 (a_replay_has_every_result _ _ _) Hverdict offset Hoffset) as Hin.
+          apply in_settled_from in Hin as [place [result [Hplace Hcall]]].
+          cbn [Nat.add] in Hplace. subst place. exists result. exact Hcall. }
+        rewrite <- Hlength. split; [apply every_place_settled; exact Hsettled|].
+        apply NoDup_Permutation; [exact Hunique|apply seq_NoDup|].
+        intro place. rewrite Hhandled, in_seq, Hlength. split; [lia|].
+        intros [_ Hplace]. cbn [Nat.add] in Hplace. split; [exact Hplace|].
+        rewrite <- Hlength in Hplace. destruct (Hsettled place Hplace) as [result ->]. discriminate.
+    Qed.
+
+    Fixpoint work (journal : list progress) : nat :=
+      match journal with
+      | [] => 0
+      | Waiting :: rest => 2 + work rest
+      | Started :: rest => 1 + work rest
+      | Settled _ :: rest => work rest
+      end.
+
+    Lemma work_app :
+      forall before after, work (before ++ after) = work before + work after.
+    Proof.
+      intros before after. induction before as [|[| |result] rest IH];
+        cbn [app work]; rewrite ?IH; reflexivity.
+    Qed.
+
+    (** The batch can be finished from every point of a history. [Settles]
+        gives a started call a result: what its handler returned, or the note
+        that its process ended. The host cannot write that note for a terminal
+        tool, for a run that is resumed without proof that the old process has
+        exited, or for a call whose child run holds a started call without a
+        result. Such a run ends with an error, and no history goes on from
+        there. *)
+    Theorem an_unfinished_batch_can_still_finish :
+      forall (result : R) count journal handled,
+        history count journal handled ->
+        exists journal' more,
+          history count journal' (handled ++ more) /\ verdict journal' = Replay.
+    Proof.
+      intros result count journal handled H.
+      assert (finish : forall left journal handled,
+        work journal <= left -> history count journal handled ->
+        exists journal' more,
+          history count journal' (handled ++ more) /\ verdict journal' = Replay).
+      2: exact (finish (work journal) journal handled (Nat.le_refl _) H).
+      clear journal handled H. intro left. induction left as [|left IH];
+        intros journal handled Hwork H; destruct (verdict journal) eqn:Hverdict.
+      2, 4: exists journal, []; rewrite app_nil_r; split; assumption.
+      all: pose proof Hverdict as Hmissing;
+        apply the_batch_runs_on_exactly_while_a_result_is_missing in Hmissing
+          as [place [Hplace Hout]];
+        destruct (nth_error journal place) as [call|] eqn:Hcall;
+        [|apply nth_error_None in Hcall; lia];
+        destruct (nth_error_split journal place Hcall) as [before [after [-> <-]]];
+        rewrite work_app in Hwork; destruct call as [| |old]; cbn [work] in Hwork; try lia.
+      1, 4: exfalso; apply Hout, in_settled_from; exists (length before), old;
+        split; [reflexivity|exact Hcall].
+      - destruct (IH (before ++ Started :: after) (handled ++ [length before]))
+          as [last [more [Hlast Hdone]]].
+        + rewrite work_app. cbn [work]. lia.
+        + exact (Goes_on _ _ _ _ _ H Hverdict (Starts before after)).
+        + exists last, ([length before] ++ more). rewrite app_assoc. split; assumption.
+      - destruct (IH (before ++ Settled result :: after) (handled ++ []))
+          as [last [more [Hlast Hdone]]].
+        + rewrite work_app. cbn [work]. lia.
+        + exact (Goes_on _ _ _ _ _ H Hverdict (Settles before after result)).
+        + exists last, more. rewrite app_nil_r in Hlast. split; assumption.
+    Qed.
+  End Batch.
+
+  (** The first of two calls returned, and the process ended before it opened
+      the second. The next process runs the second call and no other. *)
+  Example the_second_call_runs_in_the_next_process :
+    history 2 [Settled 7; Waiting] [0] /\
+    verdict [Settled 7; Waiting] = Run_batch /\
+    history 2 [Settled 7; Settled 8] [0; 1] /\
+    verdict [Settled 7; Settled 8] = Replay.
+  Proof.
+    assert (stopped : history 2 [Settled 7; Waiting] [0]).
+    { apply (Goes_on 2 [Started; Waiting] [0] _ []); [|reflexivity|apply (Settles [])].
+      apply (Goes_on 2 [Waiting; Waiting] [] _ [0]); [|reflexivity|apply (Starts [])].
+      apply (Collected 2). }
+    split; [exact stopped|]. split; [reflexivity|]. split; [|reflexivity].
+    apply (Goes_on 2 [Settled 7; Started] [0; 1] _ []);
+      [|reflexivity|apply (Settles [Settled 7])].
+    apply (Goes_on 2 [Settled 7; Waiting] [0] _ [1]);
+      [exact stopped|reflexivity|apply (Starts [Settled 7])].
+  Qed.
+
+  (** The rows of the journal are not the calls of the response. Asked about
+      the opened calls only, the same choice takes this batch for finished,
+      and nobody ever runs its second call. *)
+  Example the_opened_calls_are_not_the_batch :
+    let journal := [Settled 7; Waiting] in
+    let opened := filter (fun call =>
+      match call with Waiting => false | Started | Settled _ => true end) journal in
+    next_step opened (settled journal) = Replay /\ next_step journal (settled journal) = Run_batch.
+  Proof. split; reflexivity. Qed.
+End Recovery.

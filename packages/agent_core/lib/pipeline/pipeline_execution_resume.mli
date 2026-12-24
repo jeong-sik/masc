@@ -21,8 +21,11 @@ val frontier_ordinal : frontier -> int
     already-settled turn boundary is replayed ([tools_settled] for a completed
     tool turn, [terminal] receiving the exact persisted canonical response), and no
     resume runs [fresh]. [tools_settled_before_checkpoint] repairs only the
-    crash window where invocation results settled before the Agent checkpoint;
-    its invocation and result authority comes exclusively from the journal.
+    crash window where every call of the response settled before the Agent
+    checkpoint; its invocation and result authority comes exclusively from the
+    journal. While a call has no durable result the batch goes on in [execute].
+    [has_recorded_result] says that the journal already has the result of
+    another call of that batch.
     [all_pre_tool_use_blocked] continues an exact checkpoint whose ToolUse and
     ToolResult identities match while the journal contains zero invocation
     nodes; that typed path never enters terminal recovery. [execute] and
@@ -57,6 +60,7 @@ val dispatch
        (turn:int
         -> response:Types.api_response
         -> admission:Execution_provider_response_snapshot.admission
+        -> has_recorded_result:bool
         -> Llm_provider.Types.content_block Nonempty.t
         -> ('a, Error.t) result)
   -> tools_settled_before_checkpoint:

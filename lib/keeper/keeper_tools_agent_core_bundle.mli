@@ -30,6 +30,11 @@ val make_tool_bundle_for_capability_surface
   -> ?execution_scope:Keeper_execution_scope_id.t
      (** The chat execution this turn serves. [keeper_receipt_wait] reads it to
          tell a request another execution already waits for. *)
+  -> ?accepted_receipt_waits:string list
+     (** What the journal of a resumed native call already holds
+         ({!Keeper_direct_native_continuation.accepted_receipt_waits}). The
+         terminal state starts with these waits, so the turn ends on them as it
+         would have in the process that accepted them. *)
   -> capability_surface:Keeper_capability_surface.t
   -> unit
   -> (Keeper_tools_agent_core.tool_bundle, Tool_bridge.schema_error) result

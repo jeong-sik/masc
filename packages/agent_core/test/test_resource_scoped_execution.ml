@@ -491,7 +491,7 @@ let test_unattempted_sibling_preserves_original_wave () =
     | Ok runtime -> runtime
     | Error error -> fail (Internal.Execution_runtime.create_error_to_string error) in
   let codec = Internal.Execution_codec_executor.of_runtime runtime in
-  List.iter (fun scoped ->
+  List.iter (fun (scoped, right_must_be_alone_now) ->
     let native_path = Filename.temp_file "unattempted-sibling-" ".dir" in
     Sys.remove native_path;
     let dir = Eio.Path.(Eio.Stdenv.fs env / native_path) in
@@ -553,58 +553,62 @@ let test_unattempted_sibling_preserves_original_wave () =
         ((Scope.invocation_progress right |> require) = Scope.Invocation_unattempted);
       let left = make ~current:true "left" and right_tool = make ~current:true "right" in
       let in_provider action = Internal.Execution_context.with_provider_attempt provider action in
-      let terminal_right = Tool.create ~descriptor:(Tool.terminal_descriptor Tool_contract.Effect_outcome_unknown)
-          ~name:"right" ~description:"changed completion must refuse" ~parameters:[]
-          (fun _ -> fail "changed terminal contract executed") in
-      (match in_provider (fun () -> execute env ~turn_count:0 [ left; terminal_right ] calls) with
-       | Ok report ->
-         check int "Terminal mix returns each rejected occurrence" 2 (List.length report.completed_results);
-         check bool "current Terminal mix refuses every call" true
-           (List.for_all (fun (row : Agent_tools.tool_execution_result) ->
-             match row.outcome with
-             | Tool_failed { failure_kind=Validation_error; _ } -> true
-             | Tool_failed {failure_kind=(Recoverable_tool_error | Non_retryable_tool_error
-                 | Reported_tool_error | Unattributed_tool_error
-                 | Writer_exited_tool_error); _}
-             | Tool_succeeded -> false) report.completed_results)
-       | Error _ -> fail "current Terminal mix lost its typed rejection");
-      List.iter (fun changed_right ->
-        let changed = [ call "left"; changed_right ] in
-        match in_provider (fun () -> execute env ~turn_count:0 [ left; right_tool ] changed) with
-        | Error { Agent_tools.cause=Agent_tools.Durability_failure _; _ } -> ()
-        | Ok _ | Error _ -> fail "changed unattempted occurrence reused old authority")
-        [ ToolUse {id="changed-right";name="right";input=`Assoc []}
-        ; ToolUse {id="occurrence-right";name="other-right";input=`Assoc []}
-        ; ToolUse {id="occurrence-right";name="right";input=`Assoc ["changed",`Bool true]} ];
-      check int "rejections never perform the unattempted effect" 0 (count "right");
-      preparations := [];
-      let hooks = { Hooks.empty with pre_tool_use=Some (function
-        | Hooks.PreToolUse { invocation; tool_name; input; _ } ->
-          hooks_seen := tool_name :: !hooks_seen;
-          check string "only unattempted sibling re-enters current Gate" "right" tool_name;
-          check bool "Gate sees original wave and exact input" true
-            (Tool_contract.Invocation.schedule invocation = Tool_contract.Invocation.schedule right_invocation
-             && Yojson.Safe.equal input (`Assoc []));
-          Hooks.Continue
-        | _ -> fail "unexpected pre-tool event") } in
-      let resumed = in_provider (fun () -> execute env ~turn_count:0 ~hooks [ left; right_tool ] calls) |> results in
-      check (list string) "resumption preserves both original results"
-        [ "left original result"; "right original result" ] (contents resumed);
-      check int "completed sibling has no duplicate effect" 1 (count "left");
-      check int "unattempted sibling performs exactly one fresh effect" 1 (count "right");
-      check (list string) "only fresh sibling is authorized" [ "right" ] !hooks_seen;
-      check (list string) "unattempted scoped sibling is freshly prepared"
-        (if scoped then [ "right" ] else []) !preparations;
-      List.iter2 (fun (row : Agent_tools.tool_execution_result) original ->
-        check string "same original occurrence" (Tool_contract.Invocation.tool_use_id original)
-          (Tool_contract.Invocation.tool_use_id row.invocation);
-        check bool "original concurrent wave identity is preserved" true
-          (Tool_contract.Invocation.schedule row.invocation = Tool_contract.Invocation.schedule original))
-        resumed [ left_invocation; right_invocation ];
-      check bool "all original invocations now have canonical durable results" true
-        (Scope.provider_invocations_settled provider |> require)) with
+      let check_original_occurrences rows =
+        List.iter2 (fun (row : Agent_tools.tool_execution_result) original ->
+          check string "same original occurrence" (Tool_contract.Invocation.tool_use_id original)
+            (Tool_contract.Invocation.tool_use_id row.invocation);
+          check bool "original concurrent wave identity is preserved" true
+            (Tool_contract.Invocation.schedule row.invocation = Tool_contract.Invocation.schedule original))
+          rows [ left_invocation; right_invocation ];
+        check bool "all original invocations now have canonical durable results" true
+          (Scope.provider_invocations_settled provider |> require) in
+      if right_must_be_alone_now then (
+        let terminal_right = Tool.create ~descriptor:(Tool.terminal_descriptor Tool_contract.Effect_outcome_unknown)
+            ~name:"right" ~description:"changed completion must refuse" ~parameters:[]
+            (fun _ -> fail "changed terminal contract executed") in
+        let hooks = { Hooks.empty with pre_tool_use=Some (fun _ ->
+          fail "a call that is refused alone asked the current Gate") } in
+        let rows = in_provider (fun () ->
+          execute env ~turn_count:0 ~hooks [ left; terminal_right ] calls) |> results in
+        (match List.map (fun (row : Agent_tools.tool_execution_result) -> row.content, row.outcome) rows with
+         | [ "left original result", Tool_succeeded
+           ; _, Tool_failed { failure_kind=Validation_error; _ } ] -> ()
+         | [] | _ :: _ -> fail "the recorded result was lost or the waiting call was not refused");
+        check int "completed sibling has no duplicate effect" 1 (count "left");
+        check int "the refused call performs no effect" 0 (count "right");
+        check_original_occurrences rows)
+      else (
+        List.iter (fun changed_right ->
+          let changed = [ call "left"; changed_right ] in
+          match in_provider (fun () -> execute env ~turn_count:0 [ left; right_tool ] changed) with
+          | Error { Agent_tools.cause=Agent_tools.Durability_failure _; _ } -> ()
+          | Ok _ | Error _ -> fail "changed unattempted occurrence reused old authority")
+          [ ToolUse {id="changed-right";name="right";input=`Assoc []}
+          ; ToolUse {id="occurrence-right";name="other-right";input=`Assoc []}
+          ; ToolUse {id="occurrence-right";name="right";input=`Assoc ["changed",`Bool true]} ];
+        check int "rejections never perform the unattempted effect" 0 (count "right");
+        preparations := [];
+        let hooks = { Hooks.empty with pre_tool_use=Some (function
+          | Hooks.PreToolUse { invocation; tool_name; input; _ } ->
+            hooks_seen := tool_name :: !hooks_seen;
+            check string "only unattempted sibling re-enters current Gate" "right" tool_name;
+            check bool "Gate sees original wave and exact input" true
+              (Tool_contract.Invocation.schedule invocation = Tool_contract.Invocation.schedule right_invocation
+               && Yojson.Safe.equal input (`Assoc []));
+            Hooks.Continue
+          | _ -> fail "unexpected pre-tool event") } in
+        let resumed = in_provider (fun () -> execute env ~turn_count:0 ~hooks [ left; right_tool ] calls) |> results in
+        check (list string) "resumption preserves both original results"
+          [ "left original result"; "right original result" ] (contents resumed);
+        check int "completed sibling has no duplicate effect" 1 (count "left");
+        check int "unattempted sibling performs exactly one fresh effect" 1 (count "right");
+        check (list string) "only fresh sibling is authorized" [ "right" ] !hooks_seen;
+        check (list string) "unattempted scoped sibling is freshly prepared"
+          (if scoped then [ "right" ] else []) !preparations;
+        check_original_occurrences resumed)) with
     | Ok () -> ()
-    | Error error -> fail (Writer.scope_failure_to_string error)) [true; false]
+    | Error error -> fail (Writer.scope_failure_to_string error))
+    [true, false; true, true; false, false; false, true]
 ;;
 
 let test_shared_reads_and_private_writes_keep_writer_order () =

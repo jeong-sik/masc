@@ -358,40 +358,49 @@ let run
                  (Error.Internal "durable execution resume lost its provider authority")
              | Some provider ->
                Execution_context.with_provider_attempt provider (fun () ->
-                 let* settled = Pipeline_execution_scope.invocations_settled execution in
-                 if not settled
-                 then execute ~response ~admission tool_blocks
-                 else
-                   let* persisted =
-                     Pipeline_execution_scope.settled_invocations_with_results execution
+                 let* persisted =
+                   Pipeline_execution_scope.settled_invocations_with_results execution
+                 in
+                 let settled_places =
+                   List.map
+                     (fun (settled : Execution_agent_scope.settled_invocation) ->
+                        Tool_contract.Invocation.planned_index settled.authority.invocation)
+                     persisted
+                 in
+                 (* The calls of the response decide. A call that was never
+                    opened has no invocation to ask about. The executor does
+                    not repeat a call that has a result or was started. *)
+                 match
+                   Tool_batch_laws.Recovery.next_step
+                     (Nonempty.to_list tool_blocks)
+                     settled_places
+                 with
+                 | Tool_batch_laws.Recovery.Run_batch ->
+                   execute
+                     ~response
+                     ~admission
+                     ~has_recorded_result:(not (List.is_empty persisted))
+                     tool_blocks
+                 | Tool_batch_laws.Recovery.Replay ->
+                   let invocations =
+                     List.map
+                       (fun (settled : Execution_agent_scope.settled_invocation) ->
+                          settled.authority)
+                       persisted
                    in
-                   match persisted with
-                   | [] ->
-                     (* A pre-execution hook can produce a model-visible result
-                         without opening an invocation. With no persisted result
-                         authority, safely re-run admission rather than inventing
-                         a result. *)
-                     execute ~response ~admission tool_blocks
-                   | persisted ->
-                     let invocations =
-                       List.map
-                         (fun (settled : Execution_agent_scope.settled_invocation) ->
-                            settled.authority)
-                         persisted
-                     in
-                     let tool_results =
-                       List.map
-                         (fun (settled : Execution_agent_scope.settled_invocation) ->
-                            settled.result)
-                         persisted
-                     in
-                     settled_before_checkpoint
-                       ~response
-                       ~admission
-                       ~turn
-                       ~invocations
-                       ~tool_results
-                       tool_blocks)))
+                   let tool_results =
+                     List.map
+                       (fun (settled : Execution_agent_scope.settled_invocation) ->
+                          settled.result)
+                       persisted
+                   in
+                   settled_before_checkpoint
+                     ~response
+                     ~admission
+                     ~turn
+                     ~invocations
+                     ~tool_results
+                     tool_blocks)))
        | Some tool_results when tool_result_ids tool_results = expected_ids ->
          let* tool_results = wire_blocks agent tool_results in
          let* settled = Pipeline_execution_scope.invocations_settled execution in

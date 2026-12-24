@@ -49,4 +49,6 @@ Extraction "tool_batch_laws.ml"
   batch_values
   plan_values
   count_offset
-  compute_batch_sizes.
+  compute_batch_sizes
+  Recovery.next_step
+  Recovery.readmit.

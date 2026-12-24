@@ -108,21 +108,28 @@ let settle_existing_block
   |> Result.map (fun () -> result)
 ;;
 
+(* What a call that is answered without an attempt gives to its batch. *)
+let unattempted_outcome ?settle_blocked ~index result =
+  let result =
+    match settle_blocked with
+    | None -> result
+    | Some settle -> settle result
+  in
+  { Agent_tool_execution_types.index
+  ; completed_result = Some result
+  ; completion = Agent_tool_execution_types.Continue_after_batch
+  ; failure = None
+  }
+;;
+
 let scheduled_settlement ?settle_blocked ~index ~invocation ~tool_name ~input = function
   | Admit -> Run_admitted
   | Block reason ->
-    let result = blocked_tool_result ~invocation ~tool_name ~input ~content:reason in
-    let result =
-      match settle_blocked with
-      | None -> result
-      | Some settle -> settle result
-    in
     Return_outcome
-      { index
-      ; completed_result = Some result
-      ; completion = Agent_tool_execution_types.Continue_after_batch
-      ; failure = None
-      }
+      (unattempted_outcome
+         ?settle_blocked
+         ~index
+         (blocked_tool_result ~invocation ~tool_name ~input ~content:reason))
   | Reject { stage; detail } ->
     Return_outcome
       { index

@@ -260,6 +260,7 @@ let make_tool_bundle_for_capability_surface
       ?(checkpoint_owner = fun () -> None)
       ?(tool_result_inline_ceiling_bytes = fun () -> Common.max_tool_result_wire_bytes)
       ?execution_scope
+      ?(accepted_receipt_waits = [])
       ~capability_surface
       ()
   : (tool_bundle, Tool_bridge.schema_error) result
@@ -400,6 +401,8 @@ let make_tool_bundle_for_capability_surface
      durable resolution wakes a later turn. An already-applied connector replay
      seeds this same state from its producer-owned receipt, so finalization does
      not mistake the post-effect continuation for another visible reply. A
+     resumed native call returns the recorded result of a wait without running
+     its handler, so the waits its journal holds are marked below. A
      terminal completion supersedes a defer in the same batch; a proven terminal
      failure dominates every state regardless of callback order. Failure is
      sticky so its first detail remains authoritative. *)
@@ -475,6 +478,11 @@ let make_tool_bundle_for_capability_surface
     in
     transition ()
   in
+  List.iter
+    (fun request_id ->
+       mark_terminal_effect_completed
+         (Keeper_tool_execution.Receipt_wait_requested { first = request_id; later = [] }))
+    accepted_receipt_waits;
   let mark_terminal_effect_failed failure =
     let rec transition () =
       match Atomic.get terminal_effect_state with

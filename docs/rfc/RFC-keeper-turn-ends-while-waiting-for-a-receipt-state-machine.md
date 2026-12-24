@@ -264,6 +264,7 @@ type viewer =
 - **[제안]** 영수증이 쓰이면 `notify` 가 소유 작업에 알리고, waiting 이 ready 가 돼요.
 - **[제안]** 재개한 작업은 이 영수증을 보통 영수증처럼 받아요. 무엇을 할지는 모델이 정해요.
 - **[사실]** 재시작 때 running 이던 작업은 continuation 이 없으면 `Failed` 예요. continuation 이 있으면 `Queued` 로 돌아가요(2.8).
+- **[사실]** wait 도구가 성공한 뒤 턴이 끝나기 전에 프로세스가 죽을 수 있어요. 이어 하는 실행은 그 도구를 다시 부르지 않고, 기록된 결과에서 기다릴 request 를 읽어요(`Keeper_tool_receipt_wait.accepted_waits`). 같은 응답의 남은 호출을 마치면 턴이 그 기다림으로 끝나요.
 - **[제안]** `Failed` 가 된 작업의 소유는 `Settle`(또는 origin 이 `Interrupted_execution` 인 `Require_reconciliation`)이 풀어요. `Queued` 로 돌아간 작업은 소유 항목이 그대로 남아요. Wait 의 소유 기록과 체크포인트 defer 를 한 transaction 으로 하면 둘 사이에 재시작이 끼어들 틈이 없어요(6절 3단계).
 - 모델: `Restart`, `RecoverUnfinished`. `orphan-wait-reachable` 이 「waiting 인데 worker 가 죽은 상태」에 이르는 길이 있다는 것을 보여요(반례 5단계). 이 상태에서 `WaitingHasSource` 는 지켜져요.
 

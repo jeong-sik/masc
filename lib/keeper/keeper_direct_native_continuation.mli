@@ -73,6 +73,11 @@ val restored_context : resumed -> Agent_core.Context.t
     preserves an explicitly supplied context, including setup mutations. *)
 val initial_messages : resumed -> Agent_core.Types.message list
 val input : resumed -> input
+val accepted_receipt_waits : resumed -> string list
+(** The ids of the receipts this call's [keeper_receipt_wait] calls were
+    accepted for, read from its settled results. An accepted wait ends the run
+    at the end of its tool batch, so a call that is still open was cut before
+    that point, and the run that goes on still has to end there. *)
 
 type prepared
 

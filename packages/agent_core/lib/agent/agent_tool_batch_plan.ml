@@ -1,12 +1,22 @@
 (** Translate producer contracts at the edge. The extracted planner owns
     admission, dependency edges, wave sizes and execution partitions. *)
 
+let is_terminal ~completion call =
+  match completion call with
+  | Tool_contract.Continue_after_success -> false
+  | Tool_contract.Terminal_after_success _ -> true
+;;
+
 let admit ~completion scheduled =
-  Tool_batch_laws.terminal_admission
-    (fun call ->
-       match completion call with
-       | Tool_contract.Continue_after_success -> false
-       | Tool_contract.Terminal_after_success _ -> true)
+  Tool_batch_laws.terminal_admission (is_terminal ~completion) scheduled
+;;
+
+let readmit ~begun ~started ~completion ~refuse scheduled =
+  Tool_batch_laws.Recovery.readmit
+    begun
+    started
+    (is_terminal ~completion)
+    refuse
     scheduled
 ;;
 

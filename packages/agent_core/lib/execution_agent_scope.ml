@@ -714,10 +714,9 @@ let provider_invocations_settled provider =
            Error (Resume_topology_mismatch "provider child changed node kind"))
     in
     (match invocation_nodes with
-     (* All ToolUses were PreToolUse-blocked: blocked_tool_results exist but no
-        Tool_invocation nodes were opened (agent_tools.ml Continue-only). With
-        result_ids already asserted == expected_ids by the sole caller, an empty
-        invocation set is vacuously fully-settled, not unsettled. *)
+     (* A refused terminal mix has a result for every ToolUse and opens no
+        invocation. A call that was not opened yet leaves no node either, so
+        [true] does not say that the batch is finished. *)
      | [] -> Ok true
      | nodes -> all_settled nodes)
 ;;
@@ -794,8 +793,7 @@ let provider_settled_invocations provider =
              }
            in
            rebind_all ({ authority; result } :: acc) rest
-         | Journal.Tool_invocation_state { result = None; _ } ->
-           Error (Resume_topology_mismatch "tool invocation is not settled")
+         | Journal.Tool_invocation_state { result = None; _ } -> rebind_all acc rest
          | Journal.Agent_run_state
          | Journal.Agent_turn_state
          | Journal.Provider_attempt_state _

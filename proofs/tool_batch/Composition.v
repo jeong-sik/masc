@@ -78,3 +78,88 @@ Proof.
   unfold plan_response, B.create. rewrite B.plan_resources_exact by assumption.
   reflexivity.
 Qed.
+
+(** A restart reads the recorded response again. The journal has the results
+    of some of its calls. *)
+Inductive resumed (A R : Type) : Type :=
+| Results_replayed
+| Batch_planned (plan : B.plan A R).
+
+Arguments Results_replayed {A R}.
+Arguments Batch_planned {A R} _.
+
+(** [begun], [started] and [settled] come from the journal. [terminal],
+    [resource_scopes] and [execution_mode_of] come from the tools of this
+    process. They can differ from the tools that the first process had. *)
+Definition resume_response {A R : Type}
+    (stop : D.response_stop_class)
+    (conflict : R -> R -> bool)
+    (begun : bool) (started terminal : A -> bool) (refuse : A -> A)
+    (resource_scopes : A -> option (list R))
+    (execution_mode_of : A -> B.execution_mode)
+    (calls : list A) (settled : list nat) : option (resumed A R) :=
+  match plan_response stop conflict terminal resource_scopes execution_mode_of
+          (B.Recovery.readmit begun started terminal refuse calls) with
+  | None => None
+  | Some plan =>
+      Some
+        (match B.Recovery.next_step calls settled with
+         | B.Recovery.Run_batch => Batch_planned plan
+         | B.Recovery.Replay => Results_replayed
+         end)
+  end.
+
+(** No call of the response is lost on the way, and no recorded result is
+    taken back. Either all results are in the journal, or the new plan has
+    every call at the place it has in the response. A call that is refused by
+    itself has no result there. A plan that refuses every call is possible
+    only while the journal has no call of the response. *)
+Theorem a_resumed_call_has_its_result_or_its_place_in_the_plan :
+  forall A R stop conflict begun started terminal refuse resource_scopes execution_mode_of
+    (calls : list A) settled,
+    D.tool_execution_admitted stop = true ->
+    (forall place, In place settled ->
+       exists call, nth_error calls place = Some call /\ started call = true) ->
+    (forall call, In call calls ->
+       started call = true -> terminal call = true -> calls = [call]) ->
+    (forall call, terminal (refuse call) = false) ->
+    exists outcome,
+      @resume_response A R stop conflict begun started terminal refuse
+        resource_scopes execution_mode_of calls settled = Some outcome /\
+      forall place call,
+        nth_error calls place = Some call ->
+        match outcome with
+        | Results_replayed => In place settled
+        | Batch_planned (B.Rejected_terminal_mix _) => begun = false
+        | Batch_planned (B.Plan_admitted batches) =>
+            nth_error (B.plan_values (B.Plan_admitted batches)) place = Some call \/
+            (nth_error (B.plan_values (B.Plan_admitted batches)) place = Some (refuse call) /\
+             ~ In place settled)
+        end.
+Proof.
+  intros A R stop conflict begun started terminal refuse resource_scopes execution_mode_of
+    calls settled Hstop Hjournal Halone Hrefuse.
+  unfold resume_response, plan_response. rewrite Hstop.
+  destruct (B.Recovery.next_step calls settled) eqn:Hnext;
+    eexists; (split; [reflexivity|]); intros place call Hcall; cbn beta iota.
+  - pose proof (B.create_values_preserved A R conflict terminal resource_scopes
+      execution_mode_of (B.Recovery.readmit begun started terminal refuse calls)) as Hvalues.
+    destruct (B.create conflict terminal resource_scopes execution_mode_of
+      (B.Recovery.readmit begun started terminal refuse calls))
+      as [batches|rejected] eqn:Hplan.
+    + rewrite Hvalues.
+      destruct (B.Recovery.only_a_waiting_call_is_refused_alone A begun started terminal refuse
+        calls place call Hcall) as [Hkept|[Hrefused [Hwaits _]]]; [left; exact Hkept|].
+      right. split; [exact Hrefused|]. intro Hin.
+      destruct (Hjournal place Hin) as [recorded [Hrecorded Hstarted]].
+      rewrite Hcall in Hrecorded. injection Hrecorded as <-. congruence.
+    + destruct begun; [exfalso|reflexivity].
+      unfold B.create, B.plan_admission, B.plan_using in Hplan.
+      destruct (B.terminal_admission terminal
+        (B.Recovery.readmit true started terminal refuse calls)) eqn:Hadmission;
+        try discriminate Hplan.
+      exact (B.Recovery.a_begun_batch_is_not_refused A started terminal refuse calls _
+        Hrefuse Halone Hadmission).
+  - apply (proj1 (B.Recovery.a_replay_has_every_result _ calls settled) Hnext).
+    apply nth_error_Some. rewrite Hcall. discriminate.
+Qed.

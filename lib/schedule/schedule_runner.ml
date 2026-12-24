@@ -456,6 +456,15 @@ let current_occurrence_keys (state : Schedule_store.state) =
     keys
 ;;
 
+(* A signal's row and its seen key are two files. A tick cancelled between
+   them would leave a row that the next tick writes again, so a tick that has
+   begun to write goes on until the keys are on disk. *)
+let protect_signal_commit f =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Cancel.protect f
+  | Eio_guard.Non_eio -> f ()
+;;
+
 let append_new_signals config ~(state : Schedule_store.state) candidates =
   Workspace_utils.mkdir_p (schedules_dir config);
   Workspace_utils.with_file_lock config (signal_seen_path config) (fun () ->
@@ -509,7 +518,7 @@ let append_new_signals config ~(state : Schedule_store.state) candidates =
               (signal :: emitted_rev)
               rest)
     in
-    loop seen_set (List.rev kept) [] candidates)
+    protect_signal_commit (fun () -> loop seen_set (List.rev kept) [] candidates))
   |> function
   | Ok emitted -> Ok emitted
   | Error msg -> Error (Signal_store_error msg)

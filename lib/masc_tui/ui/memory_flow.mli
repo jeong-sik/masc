@@ -54,7 +54,8 @@ val toggle_mode : chart_mode -> chart_mode
 val mode_label : chart_mode -> Say.t
 
 val chart_height_for : avail_h:int -> int
-(** Exact vertical row reservation shared by renderers and [Update_nav]:
+(** Exact vertical row reservation shared by the renderers and the
+    modules that say how far a pane scrolls:
     returns [7] when [avail_h >= 15], [2] when [avail_h >= 6], else [0]. *)
 
 val draw :

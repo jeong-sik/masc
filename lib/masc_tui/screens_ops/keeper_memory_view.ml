@@ -91,7 +91,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
       let content = Card.pad_inner ~pad_x rect in
       if not (Rect.is_empty content) then begin
         let lines =
-          Update_nav.keeper_memory_subview_lines ~width:content.w ~name
+          Memory_detail_lines.keeper_memory_subview_lines ~width:content.w ~name
             model.knowledge
         in
         let line_count = List.length lines in
@@ -115,7 +115,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
         in
         let y = ref content.y and bot = Rect.bottom content in
         List.iter
-          (fun (ln : Update_nav.styled_line) ->
+          (fun (ln : Detail_text.styled_line) ->
             if !y < bot then begin
               let put st =
                 ignore
@@ -123,10 +123,10 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
                      ~max_w:content.w ~style:st ln.text)
               in
               (match ln.tone with
-              | Update_nav.Line_section ->
+              | Detail_text.Line_section ->
                   Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:content
                     ~y:!y ~theme
-              | Update_nav.Line_selected ->
+              | Detail_text.Line_selected ->
                   let row_rect =
                     Rect.make ~x:content.x ~y:!y ~w:content.w ~h:1
                   in
@@ -137,16 +137,16 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
                          ~bg:sel_bg ())
                     ();
                   put (Typography.anchor ~bg:sel_bg theme)
-              | Update_nav.Line_accent ->
+              | Detail_text.Line_accent ->
                   put
                     (Typography.status ~bg ~bold:true theme Theme.Status_active)
-              | Update_nav.Line_error ->
+              | Detail_text.Line_error ->
                   put (Typography.status ~bg theme Theme.Status_critical)
-              | Update_nav.Line_warn ->
+              | Detail_text.Line_warn ->
                   put (Typography.status ~bg theme Theme.Status_attention)
-              | Update_nav.Line_ok ->
+              | Detail_text.Line_ok ->
                   put (Typography.status ~bg theme Theme.Status_ok)
-              | Update_nav.Line_plain -> put (Typography.structure ~bg theme));
+              | Detail_text.Line_plain -> put (Typography.structure ~bg theme));
               incr y
             end)
           (Store_scroll.drop skip lines)

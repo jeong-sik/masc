@@ -173,7 +173,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             | `Document, `Markdown
               when is_json && not (String.equal (String.trim raw_body) "") ->
                 Some
-                  (Update_nav.artifact_json_wrapped_lines
+                  (Inspector_lines.artifact_json_wrapped_lines
                      ~width:(Int.max 1 content.w) raw_body)
             | `Document, (`Html | `Markdown) | `Raw_source, (`Html | `Markdown) ->
                 None
@@ -248,10 +248,10 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               ~h:(Int.max 0 (bot - !y))
           in
           if not (Rect.is_empty doc_r) then begin
-            let rev_lines : (Update_nav.line_tone * string) list =
+            let rev_lines : (Detail_text.line_tone * string) list =
               match detail_opt with
               | Some d when d.revisions <> [] ->
-                  ( Update_nav.Line_section
+                  ( Detail_text.Line_section
                   , Say.resolve lang
                         (Say.make ~ko:"리비전 이력 (< / >)"
                            ~en:"Revision History (< / >)") )
@@ -261,7 +261,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                            if Int.equal r.revision eff_art.revision then "● "
                            else "  "
                          in
-                         ( Update_nav.Line_plain
+                         ( Detail_text.Line_plain
                          , Printf.sprintf "%sr%d · %s · %s · %s" cur r.revision
                              r.title r.author (H.short_hash ~len:8 r.sha256) ))
                        d.revisions
@@ -270,7 +270,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                   else (
                     match Observed.to_option k.artifacts with
                     | Some items when List.length items > 1 ->
-                        ( Update_nav.Line_section
+                        ( Detail_text.Line_section
                         , Say.resolve lang
                               (Say.make ~ko:"발행 아티팩트 목록"
                                  ~en:"Published Artifacts") )
@@ -279,7 +279,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                                let cur =
                                  if String.equal it.id a.id then "● " else "  "
                                in
-                               ( Update_nav.Line_plain
+                               ( Detail_text.Line_plain
                                , Printf.sprintf "%sr%d · %s · %s" cur
                                    it.revision
                                    (if String.trim it.title <> "" then it.title
@@ -304,19 +304,19 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                       Cell_grid.fill_rect ~clip:doc_r grid ~rect:row_rect
                         ~style:clear_style ();
                       (match tone with
-                       | Update_nav.Line_section ->
+                       | Detail_text.Line_section ->
                            Card.draw_hairline ~pad_x:0 ~bg ~label:ln grid
                              ~rect:doc_r ~y:!dy ~theme
-                       | Update_nav.Line_accent ->
+                       | Detail_text.Line_accent ->
                            ignore
                              (H.put_clipped ~grid ~clip:doc_r ~x:doc_r.x ~y:!dy
                                 ~max_w:doc_r.w ~style:(H.accent_style ~theme ())
                                 ln)
-                       | Update_nav.Line_plain
-                       | Update_nav.Line_selected
-                       | Update_nav.Line_ok
-                       | Update_nav.Line_warn
-                       | Update_nav.Line_error ->
+                       | Detail_text.Line_plain
+                       | Detail_text.Line_selected
+                       | Detail_text.Line_ok
+                       | Detail_text.Line_warn
+                       | Detail_text.Line_error ->
                            ignore
                              (H.put_clipped ~grid ~clip:doc_r ~x:doc_r.x ~y:!dy
                                 ~max_w:doc_r.w

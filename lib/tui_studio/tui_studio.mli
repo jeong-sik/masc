@@ -4,8 +4,8 @@
     Standalone TUI session state store mirroring `/music` terms
     (`Phrase`, `Arrangement`, `Take`, `Region`, `Audition`, and `alphaTex`)
     from `docs/spec/00-glossary.md` without reusing `/music` runtime types.
-    Keeps TUI state/update decoupled into a pure Elm store instead of bloating
-    `lib/masc_tui/store/update_nav.ml`. *)
+    The state and its update live here, not in the TUI's own store
+    (`lib/masc_tui/store/`). *)
 
 type input_mode =
   | Mode_normal

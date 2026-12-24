@@ -65,7 +65,7 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
                   let sidebar_scroll =
                     Store_scroll.clamp_scroll ~max_scroll (start + step)
                   in
-                  let m_focused = Update_nav.enter_sidebar_focus m in
+                  let m_focused = Nav_sidebar.enter_sidebar_focus m in
                   let next_cursor =
                     if sidebar_scroll >= max_scroll then
                       let rec last_item acc = function
@@ -114,19 +114,19 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
                             };
                         }
                       in
-                      Update_nav.navigate_menu_target ~keep_sidebar_focus:false
+                      Nav_open.navigate_menu_target ~keep_sidebar_focus:false
                         m_sel item.target
                   | Some (Model.Sidebar_section _) | None ->
-                      (Update_nav.enter_sidebar_focus m, [])
-              else (Update_nav.enter_sidebar_focus m, [])
+                      (Nav_sidebar.enter_sidebar_focus m, [])
+              else (Nav_sidebar.enter_sidebar_focus m, [])
           | Some _ | None ->
               if Model.sidebar_drawer_open m then
-                (Update_nav.exit_sidebar_focus m, [])
+                (Nav_sidebar.exit_sidebar_focus m, [])
               else
                 let body_r = Model.body_rect m in
                 if Rect.contains body_r ~x:gx ~y:gy then
                   let m0 =
-                    let exited = Update_nav.exit_sidebar_focus m in
+                    let exited = Nav_sidebar.exit_sidebar_focus m in
                     {
                       exited with
                       nav = { exited.nav with filter_focused = false };
@@ -152,13 +152,13 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
                         else if gx < body_r.x + (body_r.w / 2) then 0
                         else Int.min (panes - 1) 1
                   in
-                  ( Update_nav.clamp_for_pane
+                  ( Nav_clamp.clamp_for_pane
                       { m0 with nav = { m0.nav with pane_index = next_pane } }
                   , [] )
                 else
                   match Model.composer_rect m with
                   | Some cr when Rect.contains cr ~x:gx ~y:gy ->
-                      let m0 = Update_nav.exit_sidebar_focus m in
+                      let m0 = Nav_sidebar.exit_sidebar_focus m in
                       ( {
                           m0 with
                           nav = { m0.nav with filter_focused = false };
@@ -214,7 +214,7 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
           ({ m with nav = { m.nav with sidebar_scroll } }, [])
         else
           let m_target =
-            if Model.sidebar_has_focus m then Update_nav.exit_sidebar_focus m
+            if Model.sidebar_has_focus m then Nav_sidebar.exit_sidebar_focus m
             else m
           in
           let m_base = cancel_edit m_target in

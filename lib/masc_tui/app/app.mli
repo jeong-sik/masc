@@ -31,7 +31,7 @@ end
 
 val poll_frame_output :
   presenter:Presenter.t -> work_selection:Work_task_presentation.t ref ->
-  presented_run_next:(Masc_tui_core.Epoch.t * Update_nav.queue_run_next) option ref ->
+  presented_run_next:(Masc_tui_core.Epoch.t * Chat_submit.queue_run_next) option ref ->
   scheduler:Frame_scheduler.t ref -> unit -> bool
 (** Read stdout backpressure, then consume any write loss before using a frame
     receipt. A lost write invalidates both receipts and schedules a full repaint. *)

@@ -1310,7 +1310,7 @@ let test_palette_high_selection_and_sync () =
       palette = { mode = Model.Palette_commands; query = ""; selected = 0 };
     }
   in
-  let entries = Update_nav.palette_entries m_pal_base in
+  let entries = Palette_search.palette_entries m_pal_base in
   Alcotest.(check bool) "unified palette has > 25 entries across all sections"
     true (List.length entries > 25);
   let entry15 =
@@ -1364,7 +1364,7 @@ let test_palette_high_selection_and_sync () =
                 "palette_oob (%dx%d): expected clamped last entry %S:\n%s"
                 cols rows prefix_last (grid_all_text g_oob))))
     [ (140, 40); (90, 28) ];
-  (* Palette_keepers stays in sync with Update_nav *)
+  (* Palette_keepers stays in sync with Palette_search *)
   let m_keep =
     {
       base with
@@ -1372,7 +1372,7 @@ let test_palette_high_selection_and_sync () =
       palette = { mode = Model.Palette_keepers; query = ""; selected = 6 };
     }
   in
-  let keepers = Update_nav.palette_filtered_keepers m_keep in
+  let keepers = Palette_search.palette_filtered_keepers m_keep in
   let expected_keeper = (List.nth keepers 6).name in
   let g_keep, _ = render_full ~model:m_keep ~cols:140 ~rows:40 in
   match find_focused_row_containing ~needle:expected_keeper g_keep with
@@ -2075,8 +2075,8 @@ let test_memory_health_os_read_errors () =
       Update.step ~now:Clock.Mono.zero { model with knowledge }
         (Msg.Http_reply { epoch = model.epoch; reply })
     in
-    Update_nav.keeper_memory_subview_lines ~width:120 ~name:keeper model.knowledge
-    |> List.map (fun (l : Update_nav.styled_line) -> l.text)
+    Memory_detail_lines.keeper_memory_subview_lines ~width:120 ~name:keeper model.knowledge
+    |> List.map (fun (l : Detail_text.styled_line) -> l.text)
     |> String.concat "\n"
   in
   let wire = Yojson.Safe.from_string {|{
@@ -2469,7 +2469,7 @@ let () =
         [
           Alcotest.test_case "all 7 universal overlays at 140x40, 90x28, 60x18 KO & EN"
             `Quick test_all_7_overlays;
-          Alcotest.test_case "palette high selection >12 and Update_nav parity"
+          Alcotest.test_case "palette high selection >12 and Palette_search parity"
             `Quick test_palette_high_selection_and_sync;
           Alcotest.test_case "incident prefixed JSON and truncated/plain-text secret redaction"
             `Quick test_incident_prefixed_and_truncated_redaction;

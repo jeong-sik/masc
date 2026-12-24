@@ -443,7 +443,7 @@ let copy_selected ~now (m : Model.t) =
                         match Observed.to_option m.runtime.tool_quality with
                         | Some tq ->
                             let idx =
-                              Update_nav.clamp_index
+                              Palette_search.clamp_index
                                 (List.length tq.by_tool)
                                 m.runtime.selected_index
                             in
@@ -648,7 +648,7 @@ let open_external ~now (m : Model.t) =
               | Nav.Infra_sandboxes -> (
                   match Model.selected_sandbox_keeper m with
                   | Some name ->
-                      Update_nav.jump_to_keeper ~preserve_return:true
+                      Nav_jump.jump_to_keeper ~preserve_return:true
                         ~tab:Nav.Keeper_work_sandbox m name
                   | None -> (m, []))
               | Nav.Infra_code
@@ -730,7 +730,7 @@ let open_external ~now (m : Model.t) =
                     |> Infra_store.set_tab Nav.Infra_sandboxes
                     |> Infra_store.select_sandbox_by_keeper ~fleet:m.fleet name
                   in
-                  Update_nav.jump_to_workspace ~pane_index:1 ~return_from:m
+                  Nav_jump.jump_to_workspace ~pane_index:1 ~return_from:m
                     { m with infra } Nav.Infra
               | Nav.Keeper_trace, Some name
                 when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
@@ -750,7 +750,7 @@ let open_external ~now (m : Model.t) =
                         | None -> 1
                       in
                       let m, cmds =
-                        Update_nav.open_inspector m
+                        Nav_open.open_inspector m
                           (Nav.File_inspector
                              { keeper = name; path = target.path; line })
                       in

@@ -303,7 +303,7 @@ let open_modal () =
     Model.initial ~auth_session:Rbac.admin_session ~cols:140
       ~rows:40 ()
   in
-  let m, _ = Update_nav.open_inline_modal base (Nav.Gate_reject "gate-1") in
+  let m, _ = Nav_forms.open_inline_modal base (Nav.Gate_reject "gate-1") in
   (match m.nav.overlay, m.inline_modal with
    | Some (Nav.Inline_action (Nav.Gate_reject _)), Some _ -> ()
    | _ -> Alcotest.fail "the Gate_reject form did not open");

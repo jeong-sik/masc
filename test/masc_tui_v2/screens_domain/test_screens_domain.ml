@@ -2781,7 +2781,7 @@ let test_layer3_repos_prs_git_drift () =
   Alcotest.(check int) "an undisplayed pull leaves the final diff line reachable"
     (diff_end compact) (diff_end two_pulls)
 
-(* [Update_nav] measures the Wiki card with the layout [Screen_knowledge]
+(* [Knowledge_scroll_limits] measures the Wiki card with the layout [Screen_knowledge]
    draws. Checked zoomed (stacked body), split on a wide screen (TOC rail),
    and with only the index summary loaded:
    - the max scroll is where the drawn card stops moving: one line more
@@ -2914,7 +2914,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
       (draw { m with knowledge = { m.knowledge with detail_scroll_offset = n } })
   in
   let check_max_scroll label (m : Model.t) =
-    let s = Update_nav.knowledge_detail_max_scroll m in
+    let s = Knowledge_scroll_limits.knowledge_detail_max_scroll m in
     Alcotest.(check bool) (label ^ ": the card scrolls") true (s > 0);
     Alcotest.(check bool)
       (label ^ ": one line past the max scroll draws the same frame") true
@@ -2939,7 +2939,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
       Alcotest.(check bool) (label ^ ": the page card is the wiki detail") true
         (Model.is_wiki_detail_active m);
       check_max_scroll label m;
-      let picked, _ = Update_nav.step_wiki_link ~now:now_mono ~delta:1 m in
+      let picked, _ = Wiki_links.step_wiki_link ~now:now_mono ~delta:1 m in
       Alcotest.(check (option string)) (label ^ ": > picks the link")
         (Some "page-b.md")
         (Knowledge_documents_store.selected_wiki_link ~slug:"page-a" picked.knowledge);
@@ -3421,7 +3421,7 @@ let test_studio_navigation_renders_workbench () =
       ~lang:Say.Lang_en ()
   in
   let target = Nav.Menu_knowledge Nav.Knowledge_studio in
-  let model, _ = Update_nav.navigate_menu_target initial target in
+  let model, _ = Nav_open.navigate_menu_target initial target in
   Alcotest.(check bool) "Studio is the active Knowledge tab" true
     (Nav.equal_workspace model.nav.workspace Nav.Knowledge
      && Nav.equal_knowledge_tab model.knowledge.active_tab Nav.Knowledge_studio);

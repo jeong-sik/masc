@@ -28,7 +28,7 @@ let confirm_pending_txs_from_history ~now ~keeper
 
 let discord_reply ~(request : Wire_discord_reply.request) ~(workspace : Wire_common.expected_workspace)
     (result : (Wire_discord_reply.state, Msg.http_error) result) (m : Model.t) =
-  if Update_nav.expected_workspace_of m <> Some workspace then (m, [])
+  if Model.expected_workspace_of m <> Some workspace then (m, [])
   else
     let result =
       match result, request with
@@ -59,7 +59,7 @@ let discord_reply ~(request : Wire_discord_reply.request) ~(workspace : Wire_com
                    owner = workspace && Wire_discord_reply.equal_target target shown)
                  (Discord_reply_store.target_of_form modal.kind) ->
                let fields =
-                 Update_nav.discord_reply_fields attempt (Model.inline_modal_for modal.kind)
+                 Discord_reply_draft.discord_reply_fields attempt (Model.inline_modal_for modal.kind)
                in
                (* The fields are rebuilt, so the focus goes back to the text. *)
                let modal =

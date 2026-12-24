@@ -6,12 +6,8 @@
     [Rbac_policy.decide_inline_action] for the form's kind: a refusal closes
     the form and shows the reason as a warning toast.
 
-    The module opens {!Update_nav} and sits above it. The helpers that only
-    this function reads are here too and are not exported.
-
-    Warning 44 is on in the implementation: if {!Update_nav} comes to export a
-    value with the name of one this code already uses from elsewhere, the build
-    stops instead of the name changing its meaning. *)
+    The helpers that only this function reads are here too and are not
+    exported. *)
 
 open Masc_tui_core
 

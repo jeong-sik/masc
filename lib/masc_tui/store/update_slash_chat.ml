@@ -6,14 +6,14 @@ let discord_reply ~now (m : Model.t) =
   let warn ~ko ~en =
     (Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m, [])
   in
-  (match (viewed_keeper_name m, Update_nav.expected_workspace_of m) with
+  (match (viewed_keeper_name m, Model.expected_workspace_of m) with
    | Some keeper, Some workspace when Model.is_in_keeper_chat m ->
-       let sources = Update_nav.discord_sources_in_history ~keeper m in
+       let sources = Palette_search.discord_sources_in_history ~keeper m in
        if sources = [] then
          warn ~ko:"불러온 채팅에 답장할 수 있는 Discord 원본이 없습니다"
            ~en:"No replyable Discord messages in loaded history"
        else
-         Update_nav.open_palette m
+         Palette_search.open_palette m
            (Model.Palette_discord_replies { epoch = m.epoch; workspace; sources })
    | Some _, None when Model.is_in_keeper_chat m ->
        warn ~ko:"워크스페이스를 확인하는 중입니다" ~en:"Waiting for workspace identity"
@@ -35,7 +35,7 @@ let attach ~now (m : Model.t) (raw_path : string) =
     , [] )
   else
     let keeper =
-      Option.value (Update_nav.resolve_target_keeper m)
+      Option.value (Model.resolve_target_keeper m)
         ~default:(Drafts.target_keeper_key m.drafts)
     in
     let drafts =
@@ -113,7 +113,7 @@ let detach ~now (m : Model.t) (which : [ `Last | `All | `Index of int ]) =
 
 let paste_image ~now (m : Model.t) =
   let keeper =
-    Option.value (Update_nav.resolve_target_keeper m)
+    Option.value (Model.resolve_target_keeper m)
       ~default:(Drafts.target_keeper_key m.drafts)
   in
   let drafts =
@@ -160,7 +160,7 @@ let play ~now (m : Model.t) (arg_opt : string option) =
     match
       match viewed_keeper_name m with
       | Some k -> Some k
-      | None -> Update_nav.resolve_target_keeper m
+      | None -> Model.resolve_target_keeper m
     with
     | None -> []
     | Some keeper ->
@@ -261,7 +261,7 @@ let page ~now (m : Model.t) ~(page : int) ~(target : string option) =
     match
       match viewed_keeper_name m with
       | Some k -> Some k
-      | None -> Update_nav.resolve_target_keeper m
+      | None -> Model.resolve_target_keeper m
     with
     | None -> []
     | Some keeper ->
@@ -353,9 +353,9 @@ let clear ~now (m : Model.t) =
   let (cleared, cmds), msg =
     if
       draft_was_empty
-      && not (String.equal (Update_nav.current_filter_query base) "")
+      && not (String.equal (Nav_filter.current_filter_query base) "")
     then
-      ( Update_nav.set_active_filter_query "" base
+      ( Nav_filter.set_active_filter_query "" base
       , Say.make ~ko:"현재 초안 및 화면 필터가 초기화되었습니다"
           ~en:"Cleared draft and active filter" )
     else

@@ -1735,8 +1735,8 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         in
         let enter_hint =
           match model.nav.overlay with
-          | None -> Update_nav.enter_hint model
-          | Some _ -> Update_nav.Enter_hint_dive
+          | None -> Nav_enter.enter_hint model
+          | Some _ -> Nav_enter.Enter_hint_dive
         in
         let relabel (h : Keymap.footer_hint) ~ko ~en =
           { h with label = Say.resolve model.lang (Say.make ~ko ~en) }
@@ -1887,15 +1887,15 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               Some h
             else
               match enter_hint with
-              | Update_nav.Enter_hint_hidden -> None
-              | Update_nav.Enter_hint_dive -> Some h
-              | Update_nav.Enter_hint_memory_reading ->
+              | Nav_enter.Enter_hint_hidden -> None
+              | Nav_enter.Enter_hint_dive -> Some h
+              | Nav_enter.Enter_hint_memory_reading ->
                   Some (relabel h ~ko:"전문" ~en:"Read")
-              | Update_nav.Enter_hint_machine_stream ->
+              | Nav_enter.Enter_hint_machine_stream ->
                   Some (relabel h ~ko:"실시간 관전" ~en:"Watch stream")
-              | Update_nav.Enter_hint_edit_field ->
+              | Nav_enter.Enter_hint_edit_field ->
                   Some (relabel h ~ko:"편집" ~en:"Edit")
-              | Update_nav.Enter_hint_confirm_field ->
+              | Nav_enter.Enter_hint_confirm_field ->
                   Some (relabel h ~ko:"확인" ~en:"Confirm"))
           raw
     in

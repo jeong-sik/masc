@@ -112,7 +112,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
       | Keymap.Input.Enter when norm.mods.ctrl || norm.mods.alt ->
           let modal', _confirmed = Model.ask_modal_confirm_free_text modal in
           Some
-            (Update_nav.submit_ask_modal ~now { m with ask_modal = Some modal' })
+            (Attention_answers.submit_ask_modal ~now { m with ask_modal = Some modal' })
       | Keymap.Input.Enter ->
           Some (Update_actions.execute_action ~now m Keymap.Confirm_selected)
       | Keymap.Input.Backspace ->
@@ -211,7 +211,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
   | Some modal -> (
       match norm.key with
       | Keymap.Input.Enter when norm.mods.ctrl || norm.mods.alt ->
-          Some (Update_nav.submit_ask_modal ~now m)
+          Some (Attention_answers.submit_ask_modal ~now m)
       | Keymap.Input.Char _
       | Keymap.Input.Enter
       | Keymap.Input.Tab
@@ -300,7 +300,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
               | Some _ | None -> Some (m, []))
           | Keymap.Input.Char "C" when Update_key_text.is_printable_key norm ->
               Some
-                (Update_nav.jump_to_keeper ~preserve_return:true
+                (Nav_jump.jump_to_keeper ~preserve_return:true
                    ~tab:Nav.Keeper_chat m modal.ask.keeper)
           | Keymap.Input.Char "[" when Update_key_text.is_printable_key norm ->
               Some

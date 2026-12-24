@@ -2069,7 +2069,7 @@ let test_removed_pipeline_goal_requires_selection () =
   let removed = receive original [b] in
   Alcotest.(check (option string)) "replacement is unselected" None (selected removed);
   Alcotest.(check int) "a sends no POST for a replacement" 0 (List.length (posts removed));
-  let clamped = Update_nav.clamp_for_pane removed in
+  let clamped = Nav_clamp.clamp_for_pane removed in
   Alcotest.(check int) "a pane clamp keeps the cleared selection index" (-1)
     clamped.work.selected_index;
   Alcotest.(check (option string)) "a pane clamp leaves the Goal unselected"
@@ -2508,7 +2508,7 @@ let test_journeys_tab_multipane_dives_safety () =
 
   (* J19: Gate_reject modal submit closes immediately (never hangs) *)
   record_case ();
-  let m_gr, _ = Update_nav.open_inline_modal base (Nav.Gate_reject "gate-1") in
+  let m_gr, _ = Nav_forms.open_inline_modal base (Nav.Gate_reject "gate-1") in
   let m_gr_typed, _ = type_str m_gr "unsafe deploy" in
   let m_gr_done, cmds_gr = step m_gr_typed (mk_key Keymap.Input.Enter) in
   Alcotest.(check bool) "J19 Gate_reject closes immediately (no hang)" true
@@ -2546,7 +2546,7 @@ let test_journeys_tab_multipane_dives_safety () =
   (* J21: /btw -> answer -> Esc clears Drafts.btw -> reusable *)
   record_case ();
   let m_btw_ans =
-    let m_o, _ = Update_nav.open_inline_modal base Nav.Btw_query in
+    let m_o, _ = Nav_forms.open_inline_modal base Nav.Btw_query in
     let d1, rid =
       Drafts.start_btw ~now:t0 ~keeper:"alpha" ~prompt:"q1" m_o.drafts
     in
@@ -2640,7 +2640,7 @@ let test_journeys_tab_multipane_dives_safety () =
 
   (* J25: Inline_action Up/Down/Tab cycle fields while Home/End/Left/Right do NOT hijack active_field + Queue_context '['/']' *)
   record_case ();
-  let m_sf, _ = Update_nav.open_inline_modal base Nav.Schedule_form in
+  let m_sf, _ = Nav_forms.open_inline_modal base Nav.Schedule_form in
   let m_sf_dn, _ = step m_sf (mk_key Keymap.Input.Down) in
   Alcotest.(check bool) "J25 Inline_action Down advances to field 1" true
     (match m_sf_dn.inline_modal with
@@ -2954,7 +2954,7 @@ let test_journeys_tab_multipane_dives_safety () =
   let m_z_art2, _ = step m_z_tab (char_key "z") in
   Alcotest.(check bool) "R6 'z' on Knowledge_artifacts toggles zoomed = true" true
     m_z_art2.nav.zoomed;
-  let m_z_dive, _ = Update_nav.open_inspector m_z_kw1 (Nav.Tool_inspector "masc_status") in
+  let m_z_dive, _ = Nav_open.open_inspector m_z_kw1 (Nav.Tool_inspector "masc_status") in
   Alcotest.(check bool) "R6 open_inspector resets zoomed = false" false
     m_z_dive.nav.zoomed;
   let m_z_filtered =
@@ -2996,7 +2996,7 @@ let test_journeys_tab_multipane_dives_safety () =
         work = Work_store.set_tab Nav.Work_inbox base.work;
       }
     in
-    fst (Update_nav.set_active_filter_query "zzz-no-match" m0)
+    fst (Nav_filter.set_active_filter_query "zzz-no-match" m0)
   in
   Alcotest.(check int) "R8 Work_inbox filtered-empty => focusable_pane_count = 1" 1
     (Model.focusable_pane_count m_inb_empty);
@@ -3118,7 +3118,7 @@ let test_journeys_tab_multipane_dives_safety () =
 
   (* R10: Cross-dive isolation on 'o' (Open_external) & 'y' (Copy_selected) + Wiki slug parity *)
   record_case ();
-  let m_dive_bleed, _ = Update_nav.jump_to_goal ~zoomed:true m_ir0 "goal-1" in
+  let m_dive_bleed, _ = Nav_jump.jump_to_goal ~zoomed:true m_ir0 "goal-1" in
   let _, cmds_o = step m_dive_bleed (char_key "o") in
   Alcotest.(check bool) "R10 'o' inside zoomed Goal NEVER opens hidden Infra repo URL"
     false
@@ -3200,7 +3200,7 @@ let test_journeys_tab_multipane_dives_safety () =
 
   (* R12: apply_paste submitting guard + Server_offline clears inline_modal *)
   record_case ();
-  let m_mod, _ = Update_nav.open_inline_modal base (Nav.Gate_reject "gate-1") in
+  let m_mod, _ = Nav_forms.open_inline_modal base (Nav.Gate_reject "gate-1") in
   let m_mod_sub =
     {
       m_mod with
@@ -4631,7 +4631,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         | Some { publication = None; _ } -> true
         | Some _ | None -> false);
   let unfocused, _ =
-    Update_nav.dive_selected
+    Nav_enter.dive_selected
       { m_ab_base with nav = { m_ab_base.nav with filter_focused = true } }
   in
   Alcotest.(check bool) "Enter's action requires focus on the Addons pane" true
@@ -5485,13 +5485,13 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       assert_scroll_exact ~label:dname ~get_off md0)
     dives_to_scroll;
   let m_work_goal_z, _ =
-    Update_nav.jump_to_goal ~zoomed:true m_dives_base "goal-1"
+    Nav_jump.jump_to_goal ~zoomed:true m_dives_base "goal-1"
   in
   assert_scroll_exact ~label:"Work > Goals zoomed (Linked Tasks)"
     ~get_off:(fun (m : Model.t) -> m.work.goal_dive_task_index)
     m_work_goal_z;
   let m_work_task_z, _ =
-    Update_nav.jump_to_task ~zoomed:true m_dives_base "task-01"
+    Nav_jump.jump_to_task ~zoomed:true m_dives_base "task-01"
   in
   assert_scroll_exact ~label:"Work > Tasks zoomed (Description)"
     ~get_off:(fun (m : Model.t) -> m.work.task_dive_desc_scroll)
@@ -5686,12 +5686,12 @@ let test_pillar3_keeper_chat_korean_ime () =
      | _ -> false)
 
 let enter_hint_name = function
-  | Update_nav.Enter_hint_hidden -> "hidden"
-  | Update_nav.Enter_hint_dive -> "dive"
-  | Update_nav.Enter_hint_memory_reading -> "memory reading"
-  | Update_nav.Enter_hint_edit_field -> "edit field"
-  | Update_nav.Enter_hint_confirm_field -> "confirm field"
-  | Update_nav.Enter_hint_machine_stream -> "Watch stream"
+  | Nav_enter.Enter_hint_hidden -> "hidden"
+  | Nav_enter.Enter_hint_dive -> "dive"
+  | Nav_enter.Enter_hint_memory_reading -> "memory reading"
+  | Nav_enter.Enter_hint_edit_field -> "edit field"
+  | Nav_enter.Enter_hint_confirm_field -> "confirm field"
+  | Nav_enter.Enter_hint_machine_stream -> "Watch stream"
 
 let test_enter_hint_follows_enter_plan () =
   let m_base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
@@ -5740,8 +5740,8 @@ let test_enter_hint_follows_enter_plan () =
       Alcotest.(check string)
         (label ^ ": footer drops Enter")
         "hidden"
-        (enter_hint_name (Update_nav.enter_hint m));
-      let m', cmds = Update_nav.dive_selected m in
+        (enter_hint_name (Nav_enter.enter_hint m));
+      let m', cmds = Nav_enter.dive_selected m in
       Alcotest.(check bool)
         (label ^ ": Enter opens no inspector")
         true
@@ -5757,8 +5757,8 @@ let test_enter_hint_follows_enter_plan () =
     }
   in
   Alcotest.(check string) "Infra/Logs (populated): footer offers Enter" "dive"
-    (enter_hint_name (Update_nav.enter_hint infra_logs_populated));
-  let infra_logs_dived, _ = Update_nav.dive_selected infra_logs_populated in
+    (enter_hint_name (Nav_enter.enter_hint infra_logs_populated));
+  let infra_logs_dived, _ = Nav_enter.dive_selected infra_logs_populated in
   Alcotest.(check bool) "Infra/Logs (populated): Enter zooms log detail in place"
     true
     (infra_logs_dived.nav.zoomed && Option.is_none infra_logs_dived.nav.inspector);
@@ -5766,8 +5766,8 @@ let test_enter_hint_follows_enter_plan () =
     { m_base with nav = { m_base.nav with workspace = Nav.Keepers } }
   in
   Alcotest.(check string) "Keepers: footer offers Enter" "dive"
-    (enter_hint_name (Update_nav.enter_hint keepers));
-  let dived, _ = Update_nav.dive_selected keepers in
+    (enter_hint_name (Nav_enter.enter_hint keepers));
+  let dived, _ = Nav_enter.dive_selected keepers in
   Alcotest.(check bool) "Keepers: Enter toggles Focus Mode (zoomed=true, inspector=None)"
     true (dived.nav.zoomed && Option.is_none dived.nav.inspector);
   (* Keeper config takes Enter before the keymap and edits a field, both in
@@ -5788,7 +5788,7 @@ let test_enter_hint_follows_enter_plan () =
   in
   Alcotest.(check string) "Keeper config dive: Enter edits a field"
     "edit field"
-    (enter_hint_name (Update_nav.enter_hint config_dive));
+    (enter_hint_name (Nav_enter.enter_hint config_dive));
   let config_pane =
     {
       keepers with
@@ -5798,7 +5798,7 @@ let test_enter_hint_follows_enter_plan () =
   in
   Alcotest.(check string) "Keepers config pane: Enter edits a field"
     "edit field"
-    (enter_hint_name (Update_nav.enter_hint config_pane))
+    (enter_hint_name (Nav_enter.enter_hint config_pane))
 
 (* ---------- Wave 2: Automated 100% Menu Reachability Matrix & Zero-Collision Proof ---------- *)
 
@@ -6379,7 +6379,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
         };
     }
   in
-  let m_tdive_check, _ = Update_nav.jump_to_task ~zoomed:true base "task-9" in
+  let m_tdive_check, _ = Nav_jump.jump_to_task ~zoomed:true base "task-9" in
   List.iter
     (fun (label, m_src, k_ev) ->
       let m_o, _ = step m_src k_ev in
@@ -6393,7 +6393,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
     ];
   let open_overrule hash_val =
     let m_ho, _ =
-      Update_nav.open_inline_modal base (Nav.Harness_overrule hash_val)
+      Nav_forms.open_inline_modal base (Nav.Harness_overrule hash_val)
     in
     {
       m_ho with
@@ -6622,13 +6622,13 @@ let test_wave2_100pct_menu_reachability_matrix () =
   (* 5j. Compact-viewport Menu_keeper_tab activation zooms Keepers Focus Mode (P2) *)
   let m_cmp_kp = populated_model ~cols:90 ~rows:28 ~lang:Say.Lang_en () in
   let m_cmp_preview, _ =
-    Update_nav.navigate_menu_target ~keep_sidebar_focus:true m_cmp_kp
+    Nav_open.navigate_menu_target ~keep_sidebar_focus:true m_cmp_kp
       (Nav.Menu_keeper_tab Nav.Keeper_trace)
   in
   Alcotest.(check bool) "Compact live preview does NOT zoom prematurely"
     true ((not m_cmp_preview.nav.zoomed) && Option.is_none (Model.active_inspector m_cmp_preview));
   let m_cmp_act, _ =
-    Update_nav.navigate_menu_target ~keep_sidebar_focus:false m_cmp_kp
+    Nav_open.navigate_menu_target ~keep_sidebar_focus:false m_cmp_kp
       (Nav.Menu_keeper_tab Nav.Keeper_trace)
   in
   Alcotest.(check bool) "Compact Menu_keeper_tab activation enters Keepers Focus Mode Keeper_trace"
@@ -8787,14 +8787,14 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     (Option.is_none m_filt_d.nav.overlay
      && Nav.equal_work_tab m_filt_d.work.active_tab Nav.Work_tasks);
 
-  let m_pal, _ = Update_nav.open_palette base Model.Palette_commands in
+  let m_pal, _ = Palette_search.open_palette base Model.Palette_commands in
   let m_pal_d, _ = type_str m_pal "7890[]" in
   Alcotest.(check string) "Palette types literal 7890[]" "7890[]"
     m_pal_d.palette.query;
   Alcotest.(check bool) "Palette stays Palette on 7890[]" true
     (Option.equal Nav.equal_overlay m_pal_d.nav.overlay (Some Nav.Palette));
 
-  let m_inl, _ = Update_nav.open_inline_modal base (Nav.Gate_reject "g-1") in
+  let m_inl, _ = Nav_forms.open_inline_modal base (Nav.Gate_reject "g-1") in
   let m_inl_d, _ = type_str m_inl "7890[]" in
   Alcotest.(check bool) "Inline modal stays open and types 7890[]" true
     (Option.equal Nav.equal_overlay m_inl_d.nav.overlay
@@ -9038,19 +9038,19 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
   let row_names (m : Model.t) =
     List.map
       (function
-        | Update_nav.Identity_oauth { accounts = Update_nav.Default_only; _ } -> "service"
-        | Update_nav.Identity_oauth
-            { accounts = Update_nav.Account_rows_follow { default_held = true }; _ } ->
+        | Keeper_identity_rows.Identity_oauth { accounts = Keeper_identity_rows.Default_only; _ } -> "service"
+        | Keeper_identity_rows.Identity_oauth
+            { accounts = Keeper_identity_rows.Account_rows_follow { default_held = true }; _ } ->
             "service:per-account"
-        | Update_nav.Identity_oauth
-            { accounts = Update_nav.Account_rows_follow { default_held = false }; _ } ->
+        | Keeper_identity_rows.Identity_oauth
+            { accounts = Keeper_identity_rows.Account_rows_follow { default_held = false }; _ } ->
             "service:per-account:no-default"
-        | Update_nav.Identity_oauth { accounts = Update_nav.Accounts_unlisted _; _ } ->
+        | Keeper_identity_rows.Identity_oauth { accounts = Keeper_identity_rows.Accounts_unlisted _; _ } ->
             "service:unlisted"
-        | Update_nav.Identity_oauth_account { account; _ } ->
+        | Keeper_identity_rows.Identity_oauth_account { account; _ } ->
             Wire_keeper_oauth.oauth_account_name account
-        | Update_nav.Identity_github -> "github")
-      (Update_nav.keeper_identity_entries m ~name:"alpha")
+        | Keeper_identity_rows.Identity_github -> "github")
+      (Keeper_identity_rows.keeper_identity_entries m ~name:"alpha")
   in
   let m_two =
     with_accounts (Wire_keeper_oauth.Accounts_listed [ held "default" 1; held "work" 3 ])
@@ -9068,8 +9068,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
       | _ :: rest -> index (i + 1) rest
     in
     let rows =
-      List.map Update_nav.identity_row_of_entry
-        (Update_nav.keeper_identity_entries m ~name:"alpha")
+      List.map Keeper_identity_rows.identity_row_of_entry
+        (Keeper_identity_rows.keeper_identity_entries m ~name:"alpha")
     in
     let current =
       Option.value ~default:0
@@ -9178,23 +9178,23 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
   let keys (m : Model.t) =
     List.map
       (function
-        | Update_nav.Identity_oauth { provider; _ } -> provider
-        | Update_nav.Identity_oauth_account { provider; account; _ } ->
+        | Keeper_identity_rows.Identity_oauth { provider; _ } -> provider
+        | Keeper_identity_rows.Identity_oauth_account { provider; account; _ } ->
             provider ^ ":" ^ Wire_keeper_oauth.oauth_account_name account
-        | Update_nav.Identity_github -> "github")
-      (Update_nav.keeper_identity_entries m ~name:"alpha")
+        | Keeper_identity_rows.Identity_github -> "github")
+      (Keeper_identity_rows.keeper_identity_entries m ~name:"alpha")
   in
   let selected_key (m : Model.t) =
-    match Update_nav.selected_identity_entry m ~name:"alpha" with
-    | Some (Update_nav.Identity_oauth { provider; _ }) -> provider
-    | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
+    match Keeper_identity_rows.selected_identity_entry m ~name:"alpha" with
+    | Some (Keeper_identity_rows.Identity_oauth { provider; _ }) -> provider
+    | Some (Keeper_identity_rows.Identity_oauth_account { provider; account; _ }) ->
         provider ^ ":" ^ Wire_keeper_oauth.oauth_account_name account
-    | Some Update_nav.Identity_github -> "github"
+    | Some Keeper_identity_rows.Identity_github -> "github"
     | None -> "none"
   in
   let pick key (m : Model.t) =
     let rows =
-      List.map Update_nav.identity_row_of_entry (Update_nav.keeper_identity_entries m ~name:"alpha")
+      List.map Keeper_identity_rows.identity_row_of_entry (Keeper_identity_rows.keeper_identity_entries m ~name:"alpha")
     in
     let rec index i = function
       | [] -> Alcotest.failf "no %s row in [%s]" key (String.concat "; " (keys m))
@@ -9243,8 +9243,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
       m_zoom_gone.keeper_context
   in
   let rows =
-    List.map Update_nav.identity_row_of_entry
-      (Update_nav.keeper_identity_entries m_zoom_gone ~name:"alpha")
+    List.map Keeper_identity_rows.identity_row_of_entry
+      (Keeper_identity_rows.keeper_identity_entries m_zoom_gone ~name:"alpha")
   in
   let offset_after_down kc =
     (Keeper_context_store.get_keeper ~keeper:"alpha"
@@ -9346,11 +9346,11 @@ let test_keeper_lifecycle_keymap_matrix () =
   Alcotest.(check bool) "precondition: Y on Ask opens Ask_answer modal" true
     (Option.equal Nav.equal_overlay m_ask.nav.overlay (Some Nav.Ask_answer));
   let m_goal_drop, _ =
-    Update_nav.open_inline_modal m_k (Nav.Goal_drop "goal-1")
+    Nav_forms.open_inline_modal m_k (Nav.Goal_drop "goal-1")
   in
   let m_comp = { m_k with drafts = Drafts.set_focus true m_k.drafts } in
   let m_filt = { m_k with nav = { m_k.nav with filter_focused = true } } in
-  let m_sb = Update_nav.enter_sidebar_focus m_k in
+  let m_sb = Nav_sidebar.enter_sidebar_focus m_k in
   let m_set_edit =
     {
       m_k with
@@ -9366,7 +9366,7 @@ let test_keeper_lifecycle_keymap_matrix () =
   in
   let m_kcfg_edit =
     let m_dive, _ =
-      Update_nav.jump_to_keeper ~preserve_return:false ~zoomed:true
+      Nav_jump.jump_to_keeper ~preserve_return:false ~zoomed:true
         ~tab:Nav.Keeper_config m_k "alpha"
     in
     {
@@ -9410,7 +9410,7 @@ let test_p1_shortcut_and_classifier_regressions () =
 
   (* 1. [d] on Keeper_memory & Knowledge_memory switches to View_diff (never Keeper_purge_confirm). *)
   let m_kmem, _ =
-    Update_nav.jump_to_keeper ~zoomed:true ~tab:Nav.Keeper_memory m0 "alpha"
+    Nav_jump.jump_to_keeper ~zoomed:true ~tab:Nav.Keeper_memory m0 "alpha"
   in
   let m_kmem_d, _ = step m_kmem (char_key "d") in
   Alcotest.(check bool) "[d] on Keeper_memory switches to View_diff" true
@@ -9461,7 +9461,7 @@ let test_p1_shortcut_and_classifier_regressions () =
   Alcotest.(check bool) "[Y] on Artifacts with Ask active opens Ask_answer modal"
     true (Option.equal Nav.equal_overlay m_art_y.nav.overlay (Some Nav.Ask_answer));
 
-  let m_goal_ask, _ = Update_nav.jump_to_goal ~zoomed:true m_art_ask "goal-1" in
+  let m_goal_ask, _ = Nav_jump.jump_to_goal ~zoomed:true m_art_ask "goal-1" in
   let m_goal_j, _ = step m_goal_ask (char_key ~shift:true "J") in
   Alcotest.(check bool) "[J] on zoomed Goal with Ask active teleports instead of scrolling"
     true
@@ -9494,7 +9494,7 @@ let test_p1_shortcut_and_classifier_regressions () =
     }
   in
   let m_wiki, _ =
-    Update_nav.jump_to_knowledge_wiki ~zoomed:true m0_wiki "handbook"
+    Nav_jump.jump_to_knowledge_wiki ~zoomed:true m0_wiki "handbook"
   in
   let _, wiki_cmds =
     Update_actions.execute_action ~now:t0 m_wiki Keymap.Open_external_editor
@@ -9694,7 +9694,7 @@ let test_batch_d_toast_tag_ime_and_keymap_ssot () =
        (Some (Nav.System_gate Nav.Media_viewer)));
 
   let m_kmem, _ =
-    Update_nav.jump_to_keeper ~zoomed:true ~tab:Nav.Keeper_memory m0 "alpha"
+    Nav_jump.jump_to_keeper ~zoomed:true ~tab:Nav.Keeper_memory m0 "alpha"
   in
   let m_kmem_diff =
     {
@@ -9713,7 +9713,7 @@ let test_batch_d_toast_tag_ime_and_keymap_ssot () =
     true (Option.is_none m_kmem_pin.keeper_stop_armed);
 
   let m_chat, _ =
-    Update_nav.jump_to_keeper ~zoomed:true ~tab:Nav.Keeper_chat m0 "alpha"
+    Nav_jump.jump_to_keeper ~zoomed:true ~tab:Nav.Keeper_chat m0 "alpha"
   in
   let m_chat_unfocused =
     { m_chat with drafts = Drafts.set_focus false m_chat.drafts }
@@ -9793,7 +9793,7 @@ let test_batch_f2_live_contextual_hotkeys_preserved () =
     }
   in
   let m_wiki, _ =
-    Update_nav.jump_to_knowledge_wiki ~zoomed:true m0_wiki "handbook"
+    Nav_jump.jump_to_knowledge_wiki ~zoomed:true m0_wiki "handbook"
   in
   let _, wiki_cmds = step m_wiki (char_key ~ctrl:true "e") in
   Alcotest.(check bool) "Ctrl+E on zoomed Knowledge > Wiki emits Edit_wiki_page" true
@@ -9824,44 +9824,44 @@ let test_batch_f2_live_contextual_hotkeys_preserved () =
      && Nav.equal_keeper_tab m_inbox_c.fleet.keeper_dive_tab Nav.Keeper_chat)
 
 let test_r2_pr6_styled_lines_zoom_and_dispatch () =
-  let is_tone expected (ln : Update_nav.styled_line) =
+  let is_tone expected (ln : Detail_text.styled_line) =
     match (expected, ln.tone) with
-    | Update_nav.Line_plain, Update_nav.Line_plain
-    | Update_nav.Line_selected, Update_nav.Line_selected
-    | Update_nav.Line_section, Update_nav.Line_section
-    | Update_nav.Line_ok, Update_nav.Line_ok
-    | Update_nav.Line_warn, Update_nav.Line_warn
-    | Update_nav.Line_error, Update_nav.Line_error
-    | Update_nav.Line_accent, Update_nav.Line_accent ->
+    | Detail_text.Line_plain, Detail_text.Line_plain
+    | Detail_text.Line_selected, Detail_text.Line_selected
+    | Detail_text.Line_section, Detail_text.Line_section
+    | Detail_text.Line_ok, Detail_text.Line_ok
+    | Detail_text.Line_warn, Detail_text.Line_warn
+    | Detail_text.Line_error, Detail_text.Line_error
+    | Detail_text.Line_accent, Detail_text.Line_accent ->
         true
-    | ( Update_nav.Line_plain
-      , ( Update_nav.Line_selected | Update_nav.Line_section
-        | Update_nav.Line_ok | Update_nav.Line_warn | Update_nav.Line_error
-        | Update_nav.Line_accent ) )
-    | ( Update_nav.Line_selected
-      , ( Update_nav.Line_plain | Update_nav.Line_section
-        | Update_nav.Line_ok | Update_nav.Line_warn | Update_nav.Line_error
-        | Update_nav.Line_accent ) )
-    | ( Update_nav.Line_section
-      , ( Update_nav.Line_plain | Update_nav.Line_selected
-        | Update_nav.Line_ok | Update_nav.Line_warn | Update_nav.Line_error
-        | Update_nav.Line_accent ) )
-    | ( Update_nav.Line_ok
-      , ( Update_nav.Line_plain | Update_nav.Line_selected
-        | Update_nav.Line_section | Update_nav.Line_warn
-        | Update_nav.Line_error | Update_nav.Line_accent ) )
-    | ( Update_nav.Line_warn
-      , ( Update_nav.Line_plain | Update_nav.Line_selected
-        | Update_nav.Line_section | Update_nav.Line_ok | Update_nav.Line_error
-        | Update_nav.Line_accent ) )
-    | ( Update_nav.Line_error
-      , ( Update_nav.Line_plain | Update_nav.Line_selected
-        | Update_nav.Line_section | Update_nav.Line_ok | Update_nav.Line_warn
-        | Update_nav.Line_accent ) )
-    | ( Update_nav.Line_accent
-      , ( Update_nav.Line_plain | Update_nav.Line_selected
-        | Update_nav.Line_section | Update_nav.Line_ok | Update_nav.Line_warn
-        | Update_nav.Line_error ) ) ->
+    | ( Detail_text.Line_plain
+      , ( Detail_text.Line_selected | Detail_text.Line_section
+        | Detail_text.Line_ok | Detail_text.Line_warn | Detail_text.Line_error
+        | Detail_text.Line_accent ) )
+    | ( Detail_text.Line_selected
+      , ( Detail_text.Line_plain | Detail_text.Line_section
+        | Detail_text.Line_ok | Detail_text.Line_warn | Detail_text.Line_error
+        | Detail_text.Line_accent ) )
+    | ( Detail_text.Line_section
+      , ( Detail_text.Line_plain | Detail_text.Line_selected
+        | Detail_text.Line_ok | Detail_text.Line_warn | Detail_text.Line_error
+        | Detail_text.Line_accent ) )
+    | ( Detail_text.Line_ok
+      , ( Detail_text.Line_plain | Detail_text.Line_selected
+        | Detail_text.Line_section | Detail_text.Line_warn
+        | Detail_text.Line_error | Detail_text.Line_accent ) )
+    | ( Detail_text.Line_warn
+      , ( Detail_text.Line_plain | Detail_text.Line_selected
+        | Detail_text.Line_section | Detail_text.Line_ok | Detail_text.Line_error
+        | Detail_text.Line_accent ) )
+    | ( Detail_text.Line_error
+      , ( Detail_text.Line_plain | Detail_text.Line_selected
+        | Detail_text.Line_section | Detail_text.Line_ok | Detail_text.Line_warn
+        | Detail_text.Line_accent ) )
+    | ( Detail_text.Line_accent
+      , ( Detail_text.Line_plain | Detail_text.Line_selected
+        | Detail_text.Line_section | Detail_text.Line_ok | Detail_text.Line_warn
+        | Detail_text.Line_error ) ) ->
         false
   in
   (* 1. keeper_logs_lines emits typed tones and prevents untrusted "──" spoofing *)
@@ -9889,28 +9889,28 @@ let test_r2_pr6_styled_lines_zoom_and_dispatch () =
          }
   in
   let ks_logs = Keeper_context_store.get_keeper ~keeper:"alpha" kc_logs in
-  let log_lines = Update_nav.keeper_logs_lines ~width:60 ~name:"alpha" ks_logs in
+  let log_lines = Keeper_detail_lines.keeper_logs_lines ~width:60 ~name:"alpha" ks_logs in
   Alcotest.(check bool) "keeper_logs_lines tags [stdout] as Line_ok" true
     (List.exists
-       (fun (ln : Update_nav.styled_line) ->
-         String.equal ln.text "  [stdout]" && is_tone Update_nav.Line_ok ln)
+       (fun (ln : Detail_text.styled_line) ->
+         String.equal ln.text "  [stdout]" && is_tone Detail_text.Line_ok ln)
        log_lines);
   Alcotest.(check bool) "keeper_logs_lines tags [stderr] as Line_warn" true
     (List.exists
-       (fun (ln : Update_nav.styled_line) ->
-         String.equal ln.text "  [stderr]" && is_tone Update_nav.Line_warn ln)
+       (fun (ln : Detail_text.styled_line) ->
+         String.equal ln.text "  [stderr]" && is_tone Detail_text.Line_warn ln)
        log_lines);
   Alcotest.(check bool) "keeper_logs_lines tags error as Line_error" true
     (List.exists
-       (fun (ln : Update_nav.styled_line) ->
+       (fun (ln : Detail_text.styled_line) ->
          String.equal ln.text "  error: sandbox failed"
-         && is_tone Update_nav.Line_error ln)
+         && is_tone Detail_text.Line_error ln)
        log_lines);
   Alcotest.(check bool) "untrusted stdout starting with ── stays Line_plain" true
     (List.exists
-       (fun (ln : Update_nav.styled_line) ->
+       (fun (ln : Detail_text.styled_line) ->
          String.equal ln.text "  ── spoofed header"
-         && is_tone Update_nav.Line_plain ln)
+         && is_tone Detail_text.Line_plain ln)
        log_lines);
   (* 2. keeper_identity_lines keeps wrapped '>' output lines Line_plain *)
   let m0 = populated_model ~with_attention:true () in
@@ -9921,17 +9921,17 @@ let test_r2_pr6_styled_lines_zoom_and_dispatch () =
          ~line:"prefix_words_wrap_here >spoofed_selection"
   in
   let m_id = { m0 with keeper_context = kc_id } in
-  let id_lines = Update_nav.keeper_identity_lines ~width:24 ~name:"alpha" m_id in
+  let id_lines = Keeper_identity_rows.keeper_identity_lines ~width:24 ~name:"alpha" m_id in
   let selected_lines =
-    List.filter (is_tone Update_nav.Line_selected) id_lines
+    List.filter (is_tone Detail_text.Line_selected) id_lines
   in
   Alcotest.(check int) "exactly 1 selected identity row" 1
     (List.length selected_lines);
   Alcotest.(check bool) "wrapped > output line is not Line_selected" false
     (List.exists
-       (fun (ln : Update_nav.styled_line) ->
+       (fun (ln : Detail_text.styled_line) ->
          String.starts_with ~prefix:">spoofed" ln.text
-         && is_tone Update_nav.Line_selected ln)
+         && is_tone Detail_text.Line_selected ln)
        id_lines);
   (* 3. uses_keeper_split stays true when zoomed=true but can_zoom_current_view=false *)
   let m_empty_zoomed =
@@ -9996,7 +9996,7 @@ let test_r2_pr6_styled_lines_zoom_and_dispatch () =
   Alcotest.(check bool) "Open_external on Keeper_trace pane 0 stays out of File_inspector"
     true
     (Option.is_none (Model.active_inspector m_trace_open));
-  (* 6. Pop_back zoom exit via Update_nav.unzoom_view clears transient json/vote state & restores pane *)
+  (* 6. Pop_back zoom exit via Nav_enter.unzoom_view clears transient json/vote state & restores pane *)
   let m_zoomed_pop =
     {
       m0 with
@@ -10228,19 +10228,19 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
     (List.length
        (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki
           m_filter_w.knowledge));
-  let m_sidebar = Update_nav.enter_sidebar_focus m_wiki in
+  let m_sidebar = Nav_sidebar.enter_sidebar_focus m_wiki in
   let m_sidebar_w, _ = step m_sidebar (char_key "w") in
   Alcotest.(check int) "Sidebar focus blocks 'w' tab close" 2
     (List.length
        (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki
           m_sidebar_w.knowledge));
-  let m_ov, _ = Update_nav.open_overlay m_wiki Nav.Help in
+  let m_ov, _ = Nav_open.open_overlay m_wiki Nav.Help in
   let m_ov_w, _ = step m_ov (char_key "w") in
   Alcotest.(check int) "Overlay open blocks 'w' tab close" 2
     (List.length
        (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki m_ov_w.knowledge));
   let m_insp, _ =
-    Update_nav.open_inspector m_wiki (Nav.Tool_inspector "masc_status")
+    Nav_open.open_inspector m_wiki (Nav.Tool_inspector "masc_status")
   in
   let m_insp_w, _ = step m_insp (char_key "w") in
   Alcotest.(check int) "Inspector open blocks 'w' tab close" 2

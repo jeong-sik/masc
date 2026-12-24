@@ -330,7 +330,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
   let rc = H.pad_content ~bp right_inner in
   if not (Rect.is_empty rc) then begin
     let detail_lines =
-      Update_nav.runtime_pp_detail_lines ~width:rc.w model
+      Runtime_detail_lines.runtime_pp_detail_lines ~width:rc.w model
     in
     let skip =
       Int.max 0
@@ -341,34 +341,34 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
     let bg = Color.of_rgb theme.surface_1 in
     let st_primary = Typography.primary ~bg theme in
     List.iteri
-      (fun idx (ln : Update_nav.styled_line) ->
+      (fun idx (ln : Detail_text.styled_line) ->
         if idx >= skip && idx - skip < rc.h then
           let py = rc.y + idx - skip in
           match ln.tone with
-          | Update_nav.Line_section ->
+          | Detail_text.Line_section ->
               Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:rc
                 ~y:py ~theme
-          | Update_nav.Line_accent ->
+          | Detail_text.Line_accent ->
               ignore
                 (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
                    ~style:(Typography.accent ~bg ~bold:true theme)
                    (Grapheme.truncate_to_width ~max_width:rc.w ln.text))
-          | Update_nav.Line_warn ->
+          | Detail_text.Line_warn ->
               ignore
                 (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
                    ~style:(H.status_style ~theme Theme.Status_attention)
                    (Grapheme.truncate_to_width ~max_width:rc.w ln.text))
-          | Update_nav.Line_error ->
+          | Detail_text.Line_error ->
               ignore
                 (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
                    ~style:(H.status_style ~theme Theme.Status_critical)
                    (Grapheme.truncate_to_width ~max_width:rc.w ln.text))
-          | Update_nav.Line_ok ->
+          | Detail_text.Line_ok ->
               ignore
                 (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
                    ~style:(H.status_style ~theme Theme.Status_ok)
                    (Grapheme.truncate_to_width ~max_width:rc.w ln.text))
-          | Update_nav.Line_plain | Update_nav.Line_selected ->
+          | Detail_text.Line_plain | Detail_text.Line_selected ->
               ignore
                 (Cell_grid.put_text ~clip:rc grid ~x:rc.x ~y:py
                    ~style:st_primary

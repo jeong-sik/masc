@@ -75,21 +75,21 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
       match resolve_keeper () with
       | None -> no_keeper ()
       | Some keeper ->
-          Update_nav.open_inline_modal m
+          Nav_forms.open_inline_modal m
             (Nav.Keeper_control_confirm
                { keeper; action = Nav.Keeper_act_shutdown }))
   | Slash.Ctl_reset -> (
       match resolve_keeper () with
       | None -> no_keeper ()
       | Some keeper ->
-          Update_nav.open_inline_modal m
+          Nav_forms.open_inline_modal m
             (Nav.Keeper_control_confirm
                { keeper; action = Nav.Keeper_act_reset }))
   | Slash.Ctl_clear -> (
       match resolve_keeper () with
       | None -> no_keeper ()
       | Some keeper ->
-          Update_nav.open_inline_modal m (Nav.Keeper_clear_form keeper))
+          Nav_forms.open_inline_modal m (Nav.Keeper_clear_form keeper))
   | Slash.Ctl_pause -> (
       match (resolve_keeper (), expected_ws ()) with
       | None, _ -> no_keeper ()
@@ -167,7 +167,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
               Keeper_context_store.Ctx_flow m.keeper_context
           in
           let m1, cmds1 =
-            Update_nav.jump_to_keeper ~preserve_return:true
+            Nav_jump.jump_to_keeper ~preserve_return:true
               ~tab:Nav.Keeper_trace
               ~trace_section:Keeper_context_store.Trace_context
               { m with keeper_context } keeper
@@ -202,14 +202,14 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
       match resolve_keeper () with
       | None -> no_keeper ()
       | Some keeper ->
-          Update_nav.open_inline_modal m
+          Nav_forms.open_inline_modal m
             (Nav.Keeper_control_confirm
                { keeper; action = Nav.Keeper_act_apply_purge }))
   | Slash.Ctl_delete_history -> (
       match resolve_keeper () with
       | None -> no_keeper ()
       | Some keeper ->
-          Update_nav.open_inline_modal m
+          Nav_forms.open_inline_modal m
             (Nav.Keeper_control_confirm
                { keeper; action = Nav.Keeper_act_delete_history }))
   | Slash.Ctl_note -> (
@@ -230,10 +230,10 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
                     (Say.make ~ko:("운영자 노트 저장 중: " ^ keeper)
                        ~en:("Saving operator note for " ^ keeper))
                     m
-                |> Update_nav.post_keeper_operator_note ~keeper ~text ~modal_submission_id:None
+                |> Work_decisions.post_keeper_operator_note ~keeper ~text ~modal_submission_id:None
           | Some _ | None ->
               let m_open, cmds =
-                Update_nav.open_inline_modal m
+                Nav_forms.open_inline_modal m
                   (Nav.Keeper_operator_note_form keeper)
               in
               let read_id, m_open = Model.next_modal_submission_id m_open in
@@ -493,7 +493,7 @@ let exec ~now (m : Model.t) ~(tool_name : string) ~(args_json : string option) =
       let m_dive, dive_cmds =
         if Option.equal Nav.equal_inspector (Model.active_inspector m_exec) (Some insp)
         then (m_exec, [])
-        else Update_nav.open_inspector m_exec insp
+        else Nav_open.open_inspector m_exec insp
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:("MCP 도구 실행 중: " ^ tool_name)
@@ -540,7 +540,7 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
       let m0 =
         { m with runtime = { m.runtime with skill_editor_preview = Observed.absent } }
       in
-      let m1, cmds = Update_nav.open_inline_modal m0 Nav.Skill_create_form in
+      let m1, cmds = Nav_forms.open_inline_modal m0 Nav.Skill_create_form in
       let m2 =
         match Observed.to_option m.runtime.skill_editor_sources with
         | Some (first :: _) -> prefill_field ~key:"source_id" ~value:first m1
@@ -548,7 +548,7 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
       in
       (m2, cmds)
   | Slash.Skill_read ref_s ->
-      Update_nav.open_inspector m (Nav.Skill_inspector ref_s)
+      Nav_open.open_inspector m (Nav.Skill_inspector ref_s)
   | Slash.Skill_edit ref_s -> (
       match Runtime_store.skill_mutation_target ~reference:ref_s m.runtime with
       | Some (Runtime_store.Loaded_skill { access = Wire_runtime.Skill_read_only; _ }) ->
@@ -560,7 +560,7 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
           , [] )
       | Some (Runtime_store.Loaded_skill ({ access = Wire_runtime.Skill_read_write; _ } as loaded)) ->
           let m1, cmds =
-            Update_nav.open_inline_modal m
+            Nav_forms.open_inline_modal m
               (Nav.Skill_edit_form { reference = loaded.reference })
           in
           ( prefill_field ~key:"source_text"
@@ -568,7 +568,7 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
           , cmds )
       | Some (Runtime_store.Catalog_skill _) | None ->
           let m1, cmds =
-            Update_nav.open_inspector m (Nav.Skill_inspector ref_s)
+            Nav_open.open_inspector m (Nav.Skill_inspector ref_s)
           in
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
@@ -587,7 +587,7 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
           , [] )
       | Some (Runtime_store.Loaded_skill { access = Wire_runtime.Skill_read_write; _ }
              | Runtime_store.Catalog_skill _) | None ->
-          Update_nav.open_inline_modal m
+          Nav_forms.open_inline_modal m
             (Nav.Skill_delete_confirm { reference = ref_s }))
 
 let prompt ~now (m : Model.t) (act : Slash.prompt_action) =
@@ -606,7 +606,7 @@ let prompt ~now (m : Model.t) (act : Slash.prompt_action) =
   match act with
   | Slash.Prompt_set { key; value = None } ->
       let m1, cmds =
-        Update_nav.open_inline_modal m (Nav.Prompt_override_form { key })
+        Nav_forms.open_inline_modal m (Nav.Prompt_override_form { key })
       in
       let current_val =
         match Observed.to_option m.runtime.prompts_catalog with
@@ -654,7 +654,7 @@ let prompt ~now (m : Model.t) (act : Slash.prompt_action) =
         ] )
   | Slash.Param_set { key; value_raw = None } ->
       let m1, cmds =
-        Update_nav.open_inline_modal m
+        Nav_forms.open_inline_modal m
           (Nav.Runtime_param_set_form { param_key = key })
       in
       let cur_val =
@@ -818,7 +818,7 @@ let preset ~now (m : Model.t) (act : Slash.preset_action) =
             };
         ] )
   | Slash.Preset_create { name = None; _ } ->
-      Update_nav.open_inline_modal m Nav.Preset_create_form
+      Nav_forms.open_inline_modal m Nav.Preset_create_form
   | Slash.Preset_create { name = Some name; description } ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:("프리셋 생성 중: " ^ name)

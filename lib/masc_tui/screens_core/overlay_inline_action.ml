@@ -260,7 +260,7 @@ let form_of_inline_modal (modal : Model.inline_modal_state) =
 (* One row for the counts, then one per file on the open reply form. *)
 let discord_file_rows (model : Model.t) kind =
   let say ~ko ~en = Say.resolve model.lang (Say.make ~ko ~en) in
-  match Update_nav.discord_reply_files model kind with
+  match Discord_reply_draft.discord_reply_files model kind with
   | [] ->
       [ ( `Hint
         , say ~ko:"첨부: [Ctrl+V] 클립보드 이미지 또는 파일 경로 붙여넣기"
@@ -324,7 +324,7 @@ let discord_reply_rows (model : Model.t) kind (modal : Model.inline_modal_state)
     Option.is_none (Discord_reply_store.target_of_form kind) || modal.submitting
   then []
   else
-    let attempt = Update_nav.discord_reply_attempt model kind in
+    let attempt = Discord_reply_draft.discord_reply_attempt model kind in
     match Discord_reply_store.discard_outcome attempt with
     | Some outcome ->
         let warnings =
@@ -365,7 +365,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | None -> Model.inline_modal_for kind
   in
   let discord_status =
-    Update_nav.discord_reply_attempt model kind
+    Discord_reply_draft.discord_reply_attempt model kind
     |> Option.map Discord_reply_store.status
   in
   let discord_rows = discord_reply_rows model kind modal in
@@ -493,14 +493,14 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           if modal.submitting then Say.resolve lang (Say.make ~ko:"[Esc] 닫기" ~en:"[Esc] Close")
           else if
             Discord_reply_store.can_discard
-              (Update_nav.discord_reply_attempt model kind)
+              (Discord_reply_draft.discord_reply_attempt model kind)
           then
             Say.resolve lang
               (Say.make ~ko:"[Enter] 결과 확인 · [Ctrl+D] 버리고 새 답장 · [Esc] 닫기"
                  ~en:"[Enter] Delivery status · [Ctrl+D] Drop and rewrite · [Esc] Close")
           else if
             Discord_reply_store.can_resend
-              (Update_nav.discord_reply_attempt model kind)
+              (Discord_reply_draft.discord_reply_attempt model kind)
           then
             Say.resolve lang
               (Say.make ~ko:"[Enter] 같은 작업 다시 보내기 · [Esc] 닫기"
@@ -663,7 +663,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                   (Glyph.to_utf8 Glyph.Transport_reconnecting)
                                   keeper))))
           | Drafts.Btw_streaming { keeper; prompt; buffer; _ } ->
-              let max_s = Update_nav.btw_max_scroll model in
+              let max_s = Chat_submit.btw_max_scroll model in
               let scroll = Int.min max_s (Int.max 0 model.nav.btw_scroll_offset) in
               draw_btw_header ~style:acc_st ~max_s
                 (Printf.sprintf "%s @%s · %s"
@@ -681,7 +681,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      (Chat_secrets.scrub_secrets_in_text buffer))
               end
           | Drafts.Btw_answered { keeper; prompt; reply } ->
-              let max_s = Update_nav.btw_max_scroll model in
+              let max_s = Chat_submit.btw_max_scroll model in
               let scroll = Int.min max_s (Int.max 0 model.nav.btw_scroll_offset) in
               draw_btw_header ~style:ok_st ~max_s
                 (Printf.sprintf "%s @%s · %s"
@@ -847,7 +847,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             match modal.kind with
             | Nav.Code_finder_form ->
                 let q = Model.modal_field_value ~key:"query" modal in
-                let matches = Update_nav.code_fuzzy_matches ~query:q model in
+                let matches = Infra_lists.code_fuzzy_matches ~query:q model in
                 if matches = [] then
                   ignore
                     (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y

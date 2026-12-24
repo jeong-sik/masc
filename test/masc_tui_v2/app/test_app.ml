@@ -383,7 +383,7 @@ let check_late_task_frame_loss ~now ~input (model, selection, frame) =
   let presenter = Presenter.create ~cols:3 ~rows:1 ~capabilities:Presenter.default_capabilities in
   let present write = Presenter.present_back presenter ~cursor:Presenter.hidden_cursor ~write in
   let scheduler = ref frame and work_selection = ref selection in
-  let drawer_action : Update_nav.queue_run_next =
+  let drawer_action : Chat_submit.queue_run_next =
     { keeper = "worker"; request_id = "queued"; body = "next"; interrupt_token = None } in
   let presented_run_next = ref (Some (model.Model.epoch, drawer_action)) in
   let output_behind = App.poll_frame_output ~presenter ~work_selection ~presented_run_next ~scheduler in

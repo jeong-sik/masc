@@ -5963,3 +5963,18 @@ let keeper_diagnostic_banner_height ~name ~avail_h (m : t) =
     match keeper_diagnostic_banner ~name m with
     | [] -> 0
     | rows -> Int.min (List.length rows) (Int.max 1 (avail_h - 4))
+
+let expected_workspace_of (m : t) : Wire_common.expected_workspace option =
+  match m.server_identity.workspace with
+  | Some ws -> Some { base_path = ws.base_path; masc_root = ws.masc_root }
+  | None -> None
+
+let resolve_target_keeper (m : t) =
+  match m.drafts.active_keeper with
+  | Some k when not (String.equal (String.trim k) "") -> Some (String.trim k)
+  | Some _ | None -> selected_keeper_name m
+
+let sync_runtime_companies_if_needed (m : t) =
+  match Observed.to_option m.fleet.keepers with
+  | Some ks when ks <> [] -> Runtime_store.sync_keeper_companies ks m.runtime
+  | Some _ | None -> m.runtime

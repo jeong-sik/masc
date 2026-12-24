@@ -328,7 +328,7 @@ let draw_pill ?clip grid ~x ~y ~fg ~bg ?(bold = false) text =
     let padded = " " ^ text ^ " " in
     Cell_grid.put_text ?clip grid ~x ~y ~style padded
 
-let extract_embedded_json = Update_nav.extract_embedded_json
+let extract_embedded_json = Detail_text.extract_embedded_json
 
 let redact_plain_text_secrets = Chat_secrets.scrub_secrets_in_text
 

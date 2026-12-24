@@ -664,14 +664,14 @@ let draw_memory_subview_card ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let content = H.pad_content ~bp inner in
   if not (Rect.is_empty content) then begin
     let lines =
-      Update_nav.knowledge_memory_subview_lines ~width:content.w k
+      Memory_detail_lines.knowledge_memory_subview_lines ~width:content.w k
     in
     let max_skip = Int.max 0 (List.length lines - content.h) in
     let skip = Int.min max_skip (Int.max 0 k.memory_subview_scroll) in
     let bg = Color.of_rgb theme.surface_1 in
     let y = ref content.y and bot = Rect.bottom content in
     List.iter
-      (fun (ln : Update_nav.styled_line) ->
+      (fun (ln : Detail_text.styled_line) ->
         if !y < bot then begin
           let put st =
             ignore
@@ -679,17 +679,17 @@ let draw_memory_subview_card ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  ~max_w:content.w ~style:st ln.text)
           in
           (match ln.tone with
-          | Update_nav.Line_section ->
+          | Detail_text.Line_section ->
               Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:content
                 ~y:!y ~theme
-          | Update_nav.Line_accent ->
+          | Detail_text.Line_accent ->
               put (H.accent_style ~theme ~attrs:Attr.bold ())
-          | Update_nav.Line_error ->
+          | Detail_text.Line_error ->
               put (H.status_style ~theme Theme.Status_critical)
-          | Update_nav.Line_warn ->
+          | Detail_text.Line_warn ->
               put (H.status_style ~theme Theme.Status_attention)
-          | Update_nav.Line_ok -> put (H.status_style ~theme Theme.Status_ok)
-          | Update_nav.Line_plain | Update_nav.Line_selected ->
+          | Detail_text.Line_ok -> put (H.status_style ~theme Theme.Status_ok)
+          | Detail_text.Line_plain | Detail_text.Line_selected ->
               put (H.text_style ~theme ()));
           incr y
         end)

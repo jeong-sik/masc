@@ -65,11 +65,11 @@ type nav_state = {
   inspector : Nav.inspector option;
   inspector_return : (int * bool * Nav.overlay option) option;
       (** Return frame [(pane_index, zoomed, overlay)] captured on
-          {!Update_nav.open_inspector} (preserved across depth-1 inspector
-          replacements) and restored by {!Update_nav.close_inspector}. *)
+          {!Nav_open.open_inspector} (preserved across depth-1 inspector
+          replacements) and restored by {!Nav_open.close_inspector}. *)
   workspace_return_stack : workspace_return_frame list;
       (** Explicit cross-workspace jump return frames captured by
-          {!Update_nav.jump_to_workspace} and restored on [Esc] without
+          {!Nav_jump.jump_to_workspace} and restored on [Esc] without
           relying on {!inspector} or discarding an open Ask draft. *)
   overlay : Nav.overlay option;
   pane_index : int;
@@ -984,3 +984,13 @@ val keeper_diagnostic_banner_height : name:string -> avail_h:int -> t -> int
 (** Exact number of rows [Keeper_dive.render_tabs_body] deducts for
     {!keeper_diagnostic_banner}, shared by {!Chat_transcript} and
     {!Memory_diagram} so chat scroll and Kitty image placement stay in sync. *)
+
+val resolve_target_keeper : t -> string option
+
+val expected_workspace_of : t -> Wire_common.expected_workspace option
+(** The workspace [/health] reported, as a write's [expected_workspace]
+    precondition; [None] until a full health read named it. *)
+
+val sync_runtime_companies_if_needed : t -> Runtime_store.t
+(** The runtime store with Keeper companies synced from the observed Keepers;
+    the store as it is when none is observed. *)

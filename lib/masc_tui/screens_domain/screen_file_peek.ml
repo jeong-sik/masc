@@ -157,7 +157,7 @@ let render ~(peek : Nav.file_peek) ~(model : Model.t) ~cache ~(rect : Rect.t) gr
                      ~max_w:content.w ~style:(H.whisper_style ~theme ()) text)
               in
               if wrapped then begin
-                let rows = Update_nav.file_peek_display_lines ~width:content.w
+                let rows = Inspector_lines.file_peek_display_lines ~width:content.w
                     ~wrapped:true file.content in
                 draw_header (Printf.sprintf "[%s] %d %s" badge (List.length rows) rows_label);
                 if not (Rect.is_empty vis) then

@@ -1410,7 +1410,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
     (List.length (Cmd.flatten mention_blocked_cmds));
 
   (* Board_new_post: block submit while board_uploading_count > 0, keep attachments on failure, clear on Ok ack *)
-  let m_modal0, _ = Update_nav.open_inline_modal m0 Nav.Board_new_post in
+  let m_modal0, _ = Nav_forms.open_inline_modal m0 Nav.Board_new_post in
   let m_filled =
     match m_modal0.inline_modal with
     | None -> fail "Board_new_post modal did not open"
@@ -1505,7 +1505,7 @@ let test_board_reply_owns_the_submitted_form () =
   let initial = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en ~cols:120 ~rows:36 () in
   let press m key = Update.step ~now:t0 m (Msg.Key_event (mk_key key)) in
   let fill kind title m =
-    let opened, _ = Update_nav.open_inline_modal m kind in
+    let opened, _ = Nav_forms.open_inline_modal m kind in
     let titled, _ = Update.step ~now:t0 opened (Msg.Paste_text title) in
     let next, _ = press titled Keymap.Input.Tab in
     fst (Update.step ~now:t0 next (Msg.Paste_text "measure or body"))
@@ -1556,7 +1556,7 @@ let test_board_reply_owns_the_submitted_form () =
 
 let test_board_uploads_stay_with_their_form () =
   let initial = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en ~cols:120 ~rows:36 () in
-  let open_board m = fst (Update_nav.open_inline_modal m Nav.Board_new_post) in
+  let open_board m = fst (Nav_forms.open_inline_modal m Nav.Board_new_post) in
   let complete (m : Model.t) target result =
     fst (Update.step ~now:t0 m
       (Msg.Attachment_uploaded { epoch = m.epoch; target; filename = Some "board.png"; result }))
@@ -1630,7 +1630,7 @@ let test_inspector_cached_decode_and_halfblock_max_px () =
   let img = Wire_fleet.retained_image_of_attachment sample_attachment in
   let m1 = Model.open_image_inspector ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) ~images:[ img ] m0 in
   let m2, _ =
-    Update_nav.open_overlay m1 (Nav.System_gate Nav.Media_viewer)
+    Nav_open.open_overlay m1 (Nav.System_gate Nav.Media_viewer)
   in
   let m_cached, _ =
     Update.step ~now:t0 m2

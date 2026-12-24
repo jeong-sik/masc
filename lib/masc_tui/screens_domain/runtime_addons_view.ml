@@ -433,25 +433,25 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
         match Runtime_store.addon_preview_for ~manifest_path rt with
         | Some preview ->
             let lines =
-              Update_nav.addon_catalog_preview_lines ~width:rc.w preview
+              Runtime_detail_lines.addon_catalog_preview_lines ~width:rc.w preview
             in
             let max_skip = Int.max 0 (List.length lines - rc.h) in
             let skip = Int.min max_skip (Int.max 0 rt.detail_scroll_offset) in
             let y = ref rc.y and bot = Rect.bottom rc in
             List.iter
-              (fun (ln : Update_nav.styled_line) ->
+              (fun (ln : Detail_text.styled_line) ->
                 if !y < bot then begin
                   let st =
                     match ln.tone with
-                    | Update_nav.Line_section | Update_nav.Line_accent ->
+                    | Detail_text.Line_section | Detail_text.Line_accent ->
                         H.accent_style ~theme ~attrs:Attr.bold ()
-                    | Update_nav.Line_error ->
+                    | Detail_text.Line_error ->
                         H.status_style ~theme Theme.Status_critical
-                    | Update_nav.Line_warn ->
+                    | Detail_text.Line_warn ->
                         H.status_style ~theme Theme.Status_attention
-                    | Update_nav.Line_ok ->
+                    | Detail_text.Line_ok ->
                         H.status_style ~theme Theme.Status_ok
-                    | Update_nav.Line_selected | Update_nav.Line_plain ->
+                    | Detail_text.Line_selected | Detail_text.Line_plain ->
                         H.text_style ~theme ()
                   in
                   ignore

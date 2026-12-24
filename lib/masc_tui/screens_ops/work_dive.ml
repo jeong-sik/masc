@@ -78,7 +78,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
     let can_verdict_header =
       match v_opt with
       | Some v ->
-          Result.is_ok (Update_nav.check_verification_verdict_precondition model v)
+          Result.is_ok (Work_decisions.check_verification_verdict_precondition model v)
       | None -> false
     in
     let verif_main_focused =
@@ -203,7 +203,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
                 Int.min max_s (Int.max 0 model.nav.inspector_scroll_offset)
               in
               List.iteri
-                (fun i (ln : Update_nav.styled_line) ->
+                (fun i (ln : Detail_text.styled_line) ->
                   let py = rect.y + i in
                   if py < Rect.bottom rect then
                     let put st =
@@ -212,25 +212,25 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
                            ~max_w:rect.w ~style:st ln.text)
                     in
                     match ln.tone with
-                    | Update_nav.Line_section ->
+                    | Detail_text.Line_section ->
                         Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect
                           ~y:py ~theme
-                    | Update_nav.Line_warn ->
+                    | Detail_text.Line_warn ->
                         put
                           (Typography.status ~bg ~bold:true theme
                              Theme.Status_attention)
-                    | Update_nav.Line_error ->
+                    | Detail_text.Line_error ->
                         put (Typography.status ~bg theme Theme.Status_critical)
-                    | Update_nav.Line_ok ->
+                    | Detail_text.Line_ok ->
                         put (Typography.status ~bg theme Theme.Status_ok)
-                    | Update_nav.Line_accent ->
+                    | Detail_text.Line_accent ->
                         put (Typography.accent ~bg ~bold:true theme)
-                    | Update_nav.Line_plain | Update_nav.Line_selected ->
+                    | Detail_text.Line_plain | Detail_text.Line_selected ->
                         put (Typography.primary ~bg theme))
                 (Store_scroll.drop scroll lines |> List.take rect.h)
           in
           let tab_lines =
-            Update_nav.verification_dive_tab_lines ~width:content.w model v
+            Work_detail_lines.verification_dive_tab_lines ~width:content.w model v
           in
           (match model.work.verification_dive_tab with
           | Work_store.Verif_tab_summary
@@ -305,7 +305,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
               end);
           if action_h = 1 then
             let can_verdict =
-              Result.is_ok (Update_nav.check_verification_verdict_precondition model v)
+              Result.is_ok (Work_decisions.check_verification_verdict_precondition model v)
             in
             let verdict_keys =
               if can_verdict then

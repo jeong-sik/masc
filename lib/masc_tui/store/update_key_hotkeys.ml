@@ -21,7 +21,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
   else
     match printable_char with
     | Some "." when Option.is_some (Memory_diagram.active_memory_scope_rect m) ->
-        Update_nav.open_memory_diagram ~now
+        Memory_diagram_open.open_memory_diagram ~now
           ~kind:Knowledge_state.Diagram_pele_card m
     | Some _ | None -> (
         match Model.active_inspector m with
@@ -288,14 +288,14 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                     | Some (entry : Attention.entry) -> (
                         match entry.payload with
                         | Attention.Payload_ask ask ->
-                            Update_nav.jump_to_keeper ~preserve_return:true
+                            Nav_jump.jump_to_keeper ~preserve_return:true
                               ~tab:Nav.Keeper_chat m ask.keeper
                         | Attention.Payload_tool_approval ta ->
-                            Update_nav.jump_to_keeper ~preserve_return:true
+                            Nav_jump.jump_to_keeper ~preserve_return:true
                               ~tab:Nav.Keeper_chat m ta.keeper
                         | Attention.Payload_gate g ->
                             if not (String.equal (String.trim g.keeper) "") then
-                              Update_nav.jump_to_keeper ~preserve_return:true
+                              Nav_jump.jump_to_keeper ~preserve_return:true
                                 ~tab:Nav.Keeper_chat m g.keeper
                             else (m, [])
                         | Attention.Payload_goal_confirmation _ -> (m, []))

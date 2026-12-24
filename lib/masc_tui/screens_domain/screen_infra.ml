@@ -2552,7 +2552,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
            ])
       @ keeper_and_query_pills
   in
-  let acting_list = Update_nav.acting_keepers model in
+  let acting_list = Infra_lists.acting_keepers model in
   let pills =
     pills
     @ [
@@ -2862,7 +2862,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
             Json_tree.flatten ~max_depth:5 ~redact_secrets:true e.details
           in
           let vis_tree, hidden_tree =
-            Update_nav.log_detail_visible_tree_lines
+            Inspector_lines.log_detail_visible_tree_lines
               ~fold:model.nav.detail_payload_fold tree_lines
           in
           let tree_rows =

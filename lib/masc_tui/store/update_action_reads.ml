@@ -243,10 +243,10 @@ let resolve_memory_act_keeper (m : Model.t) =
                   | None -> (
                       match keepers with
                       | first :: _ -> Some first.keeper
-                      | [] -> Update_nav.resolve_target_keeper m))
+                      | [] -> Model.resolve_target_keeper m))
               | Wire_world_memory.Writers_none_in_process ->
-                  Update_nav.resolve_target_keeper m)
-          | None -> Update_nav.resolve_target_keeper m))
+                  Model.resolve_target_keeper m)
+          | None -> Model.resolve_target_keeper m))
 
 let selected_board_post_for_crud (m : Model.t) : Wire_board.board_post option =
   match Model.active_inspector m with

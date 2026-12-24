@@ -93,7 +93,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (Say.resolve lang
                  (match active_tab with
                   | Nav.Drawer_queue
-                    when Option.is_some (Update_nav.queue_run_next_target model)
+                    when Option.is_some (Chat_submit.queue_run_next_target model)
                     ->
                       Say.make
                         ~ko:"[n] 지금 실행 · [↑↓] 스크롤 · [ / ]·Tab 탭 · [Esc] 닫기"
@@ -272,12 +272,12 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      Say.make ~ko:"키퍼를 선택하세요" ~en:"Select a Keeper"
                    else Say.make ~ko:"서버 대기열 조회 중…" ~en:"Reading server queue…" in
                  push whisper_st (Say.resolve lang label));
-            let run_next = Update_nav.queue_run_next_target model in
+            let run_next = Chat_submit.queue_run_next_target model in
             List.iteri (fun index (op : Wire_fleet.chat_operation) ->
                let body = Option.value op.message ~default:"" |> one_line in
                let request_id = Keeper_chat_operation.Operation_id.to_string op.id in
                (match run_next with
-                | Some (target : Update_nav.queue_run_next)
+                | Some (target : Chat_submit.queue_run_next)
                   when String.equal request_id target.request_id ->
                     let action = Say.resolve lang
                         (match target.interrupt_token with

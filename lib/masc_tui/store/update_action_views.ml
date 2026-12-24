@@ -103,7 +103,7 @@ let toggle_expand ~now (m : Model.t) =
               infra;
               nav = { m.nav with pane_index; json_scroll_offset = 0 };
             }
-            |> Update_nav.clamp_for_pane
+            |> Nav_clamp.clamp_for_pane
           in
           (next, [])
       | Some
@@ -116,7 +116,7 @@ let toggle_expand ~now (m : Model.t) =
           in
           let next =
             { m with nav = { m.nav with inspector_fold } }
-            |> Update_nav.clamp_for_pane
+            |> Nav_clamp.clamp_for_pane
           in
           (next, [])
       | None -> (
@@ -143,7 +143,7 @@ let toggle_expand ~now (m : Model.t) =
                         ks.trace_section
                         Keeper_context_store.Trace_tool_calls
                     then
-                      Update_nav.keeper_enter_action ~name
+                      Nav_enter.keeper_enter_action ~name
                         ~tab:Nav.Keeper_trace m
                     else if
                       Keeper_context_store.equal_trace_section
@@ -171,7 +171,7 @@ let toggle_expand ~now (m : Model.t) =
                 then
                   match Model.selected_keeper_name m with
                   | Some name ->
-                      Update_nav.keeper_enter_action ~name
+                      Nav_enter.keeper_enter_action ~name
                         ~tab:Nav.Keeper_memory m
                   | None -> (m, [])
                 else (m, [])
@@ -252,7 +252,7 @@ let toggle_expand ~now (m : Model.t) =
                   in
                   let next =
                     { m with nav = { m.nav with detail_payload_fold } }
-                    |> Update_nav.clamp_for_pane
+                    |> Nav_clamp.clamp_for_pane
                   in
                   (next, [])
               | Nav.Runtime_models
@@ -275,7 +275,7 @@ let toggle_expand ~now (m : Model.t) =
                         infra;
                         nav = { m.nav with json_scroll_offset = 0 };
                       }
-                      |> Update_nav.clamp_for_pane
+                      |> Nav_clamp.clamp_for_pane
                     in
                     (next, [])
                   else
@@ -301,7 +301,7 @@ let toggle_expand ~now (m : Model.t) =
                         infra;
                         nav = { m.nav with json_scroll_offset = 0 };
                       }
-                      |> Update_nav.clamp_for_pane
+                      |> Nav_clamp.clamp_for_pane
                     in
                     (next, [])
                   else
@@ -336,7 +336,7 @@ let toggle_expand ~now (m : Model.t) =
                   in
                   let next =
                     { m with nav = { m.nav with detail_payload_fold } }
-                    |> Update_nav.clamp_for_pane
+                    |> Nav_clamp.clamp_for_pane
                   in
                   (next, [])
               | Nav.Infra_activity_logs
@@ -403,7 +403,7 @@ let toggle_expand ~now (m : Model.t) =
 
 let cycle_memory_view ~now (m : Model.t) =
   if Option.is_some (Memory_diagram.active_diagram m) then
-    Update_nav.cycle_memory_diagram_kind ~now m
+    Memory_diagram_open.cycle_memory_diagram_kind ~now m
   else
   let trace_keeper_opt =
     if
@@ -422,7 +422,7 @@ let cycle_memory_view ~now (m : Model.t) =
         Keeper_context_store.cycle_trace_section ~keeper ~delta:1
           m.keeper_context
       in
-      let next = { m with keeper_context } |> Update_nav.clamp_for_pane in
+      let next = { m with keeper_context } |> Nav_clamp.clamp_for_pane in
       (next, View_fetches.fetches_for_current_view next)
   | None ->
       let in_memory =
@@ -586,7 +586,7 @@ let cycle_sort_or_speak ~now (m : Model.t) =
               |> Config_store.set_target Wire_config.Target_runtime
               |> Config_store.set_tab Nav.Settings_sandbox_ssh
             in
-            Update_nav.open_overlay { m with config }
+            Nav_open.open_overlay { m with config }
               (Nav.Settings Nav.Settings_sandbox_ssh)
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Runtime
         | Nav.Infra ->
@@ -597,7 +597,7 @@ let cycle_hearth_or_overrule ~now (m : Model.t) =
   else
     match Model.active_inspector m with
     | Some (Nav.Verification_inspector _) ->
-        Update_nav.open_harness_overrule_for_context ~verdict:Wire_verification.Harness_approve ~now
+        Nav_forms.open_harness_overrule_for_context ~verdict:Wire_verification.Harness_approve ~now
           m
     | Some
         ( Nav.Tool_inspector _
@@ -622,7 +622,7 @@ let cycle_hearth_or_overrule ~now (m : Model.t) =
         | Nav.Work -> (
             match m.work.active_tab with
             | Nav.Work_harness | Nav.Work_pipeline | Nav.Work_tasks ->
-                Update_nav.open_harness_overrule_for_context
+                Nav_forms.open_harness_overrule_for_context
                   ~verdict:Wire_verification.Harness_approve ~now m
             | Nav.Work_schedules
             | Nav.Work_inbox
@@ -726,7 +726,7 @@ let cycle_time_window (m : Model.t) =
 
 let cycle_view_mode ~now (m : Model.t) =
   if Option.is_some (Memory_diagram.active_diagram m) then
-    Update_nav.cycle_memory_diagram_mode ~now m
+    Memory_diagram_open.cycle_memory_diagram_mode ~now m
   else
   match active_artifact_target m with
   | Some _ ->
@@ -752,7 +752,7 @@ let cycle_view_mode ~now (m : Model.t) =
             Keeper_context_store.cycle_subtab ~keeper m.keeper_context
           in
           let next =
-            { m with keeper_context } |> Update_nav.clamp_for_pane
+            { m with keeper_context } |> Nav_clamp.clamp_for_pane
           in
           (next, View_fetches.fetches_for_current_view next)
       | None -> (
@@ -942,7 +942,7 @@ let step_revision ~now (m : Model.t) (dir : Keymap.cycle_dir) =
   if Option.is_none m.nav.overlay && Model.sidebar_has_focus m then
     let next =
       Model.adjust_sidebar_width ~delta:(delta * 2) m
-      |> Update_nav.clamp_for_pane
+      |> Nav_clamp.clamp_for_pane
     in
     (next, [])
   else if
@@ -959,7 +959,7 @@ let step_revision ~now (m : Model.t) (dir : Keymap.cycle_dir) =
           Keeper_context_store.cycle_trace_section ~keeper ~delta
             m.keeper_context
         in
-        let next = { m with keeper_context } |> Update_nav.clamp_for_pane in
+        let next = { m with keeper_context } |> Nav_clamp.clamp_for_pane in
         (next, View_fetches.fetches_for_current_view next)
     | None -> (m, [])
   else if
@@ -998,7 +998,7 @@ let step_revision ~now (m : Model.t) (dir : Keymap.cycle_dir) =
   else if can_split_resize then
     let next =
       Model.adjust_split_ratio ~delta:(Float.of_int delta *. 0.04) m
-      |> Update_nav.clamp_for_pane
+      |> Nav_clamp.clamp_for_pane
     in
     (next, [])
   else step_artifact_revision ~now ~delta m
@@ -1015,7 +1015,7 @@ let reset_pane_sizes ~now (m : Model.t) =
     in
     if not changed then (m, [])
     else
-      let next = Model.reset_pane_sizes m |> Update_nav.clamp_for_pane in
+      let next = Model.reset_pane_sizes m |> Nav_clamp.clamp_for_pane in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
              ~ko:"패널 분할·사이드바 너비를 기본값으로 복원했습니다"
@@ -1025,7 +1025,7 @@ let reset_pane_sizes ~now (m : Model.t) =
 
 let cycle_doc_tab (m : Model.t) (dir : Keymap.cycle_dir) =
   match flow_pager_keeper m with
-  | None -> Update_nav.cycle_knowledge_doc_tab dir m
+  | None -> Nav_tabs.cycle_knowledge_doc_tab dir m
   | Some keeper ->
     let older = match dir with Keymap.Prev -> true | Keymap.Next -> false in
     let before = (Keeper_context_store.get_keeper ~keeper m.keeper_context).flow_generation in
@@ -1081,7 +1081,7 @@ let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
                     ({ m with knowledge }, [])
                 | None -> (m, []))
             | Nav.Knowledge when Model.is_wiki_detail_active m ->
-                Update_nav.step_wiki_link ~now ~delta m
+                Wiki_links.step_wiki_link ~now ~delta m
             | Nav.Knowledge
               when Nav.equal_knowledge_tab m.knowledge.active_tab
                      Nav.Knowledge_artifacts ->
@@ -1144,7 +1144,7 @@ let toggle_memory_scope ~now (m : Model.t) =
           match m.knowledge.memory_diff_keeper with
           | Some _ -> None
           | None -> (
-              match Update_nav.resolve_target_keeper m with
+              match Model.resolve_target_keeper m with
               | Some _ as k -> k
               | None -> (
                   match Observed.to_option m.fleet.keepers with

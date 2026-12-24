@@ -10,13 +10,11 @@
     entering the sidebar when it is visible, and the other directions go by
     workspace.
 
-    The module opens {!Update_nav} and sits above it. The helpers that only
-    this function reads are here too and are not exported. How far a surface
-    scrolls is {!Update_nav_scroll_limits}.
-
-    Warning 44 is on in the implementation: if {!Update_nav} comes to export a
-    value with the name of one this code already uses from elsewhere, the build
-    stops instead of the name changing its meaning. *)
+    The helpers that only this function reads are here too and are not
+    exported. How far an overlay, an inspector or a Keeper tab scrolls is
+    {!Update_nav_scroll_limits}; a detail pane has its workspace's own module
+    ({!Work_scroll_limits}, {!Runtime_scroll_limits}, {!Infra_scroll_limits},
+    {!Knowledge_scroll_limits}). *)
 
 open Masc_tui_keymap
 

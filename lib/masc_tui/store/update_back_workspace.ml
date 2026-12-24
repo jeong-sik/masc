@@ -1,8 +1,8 @@
 open Masc_tui_core
 
 let clear_filters (m : Model.t) =
-  if not (String.equal (Update_nav.current_filter_query m) "") then
-    Update_nav.set_active_filter_query "" m
+  if not (String.equal (Nav_filter.current_filter_query m) "") then
+    Nav_filter.set_active_filter_query "" m
   else if
     Nav.equal_workspace m.nav.workspace Nav.Work
     && Nav.equal_work_tab m.work.active_tab Nav.Work_tasks
@@ -26,7 +26,7 @@ let clear_filters (m : Model.t) =
   else m, []
 
 let return_or_clear m =
-  match Update_nav.pop_workspace_return m with
+  match Nav_jump.pop_workspace_return m with
   | Some result -> result
   | None -> clear_filters m
 
@@ -53,7 +53,7 @@ let leave_pane (m : Model.t) =
           nav = { m.nav with pane_index = 0 };
           runtime = { m.runtime with addon_catalog_mode = false };
         }
-        |> Update_nav.clamp_for_pane
+        |> Nav_clamp.clamp_for_pane
       in
       next, []
   | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra | Nav.Runtime ->
@@ -77,8 +77,8 @@ let back_from_zoom (m : Model.t) =
     && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
     && Knowledge_memory_store.is_memory_diff_pinned m.knowledge
   then unpin_memory m
-  else if Update_nav.wiki_link_back_ready m then Update_nav.wiki_link_back m
-  else if Model.is_zoomed_active m then Update_nav.unzoom_view m, []
+  else if Wiki_links.wiki_link_back_ready m then Wiki_links.wiki_link_back m
+  else if Model.is_zoomed_active m then Nav_enter.unzoom_view m, []
   else if
     Nav.equal_workspace m.nav.workspace Nav.Knowledge
     && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_memory
@@ -102,7 +102,7 @@ let close_raw_detail (m : Model.t) =
       runtime = { m.runtime with detail_scroll_offset = 0 };
       nav = { m.nav with json_scroll_offset = 0 };
     }
-    |> Update_nav.clamp_for_pane
+    |> Nav_clamp.clamp_for_pane
   in
   next, []
 
@@ -125,7 +125,7 @@ let back_from_detail (m : Model.t) =
 
 let back_from_inspector (m : Model.t) =
   match m.nav.inspector with
-  | Some _ -> Update_nav.close_inspector m
+  | Some _ -> Nav_open.close_inspector m
   | None ->
       let m =
         if m.nav.zoomed && not (Model.can_zoom_current_view m) then
@@ -183,10 +183,10 @@ let back ~now (m : Model.t) =
     && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board
   then ({ m with knowledge = Knowledge_board_store.clear_armed_vote m.knowledge }, [])
   else if m.nav.filter_focused then
-    let cleared, cmds = Update_nav.set_active_filter_query "" m in
+    let cleared, cmds = Nav_filter.set_active_filter_query "" m in
     ({ cleared with nav = { cleared.nav with filter_focused = false } }, cmds)
   else if Model.sidebar_has_focus m || Model.sidebar_drawer_open m then
-    Update_nav.exit_sidebar_focus m, []
+    Nav_sidebar.exit_sidebar_focus m, []
   else if Drafts.is_focused m.drafts then back_from_composer m
   else if Model.is_keeper_config_active m && Config_store.is_editing_field m.config then
     ({ m with config = Config_store.cancel_edit_field m.config }, [])

@@ -13,16 +13,16 @@ let render_identity_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     if not (Rect.is_empty content) then begin
       let ks = Keeper_context_store.get_keeper ~keeper:name model.keeper_context in
       let lines =
-        Update_nav.keeper_identity_lines ~width:content.w ~name model
+        Keeper_identity_rows.keeper_identity_lines ~width:content.w ~name model
       in
       let max_skip = Int.max 0 (List.length lines - content.h) in
       let skip = Int.min max_skip (Int.max 0 ks.identity_scroll_offset) in
       let y = ref content.y and bot = Rect.bottom content in
       List.iter
-        (fun (ln : Update_nav.styled_line) ->
+        (fun (ln : Detail_text.styled_line) ->
           if !y < bot then begin
             (match ln.tone with
-            | Update_nav.Line_selected ->
+            | Detail_text.Line_selected ->
                 let row_rect = Rect.make ~x:content.x ~y:!y ~w:content.w ~h:1 in
                 let row_bg = Color.of_rgb theme.selection_bg in
                 Cell_grid.fill_rect ~clip:content grid ~rect:row_rect
@@ -35,10 +35,10 @@ let render_identity_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                      ~max_w:content.w
                      ~style:(Typography.anchor ~bg:row_bg theme)
                      ln.text)
-            | Update_nav.Line_section ->
+            | Detail_text.Line_section ->
                 Card.draw_hairline ~pad_x:0 ~bg ~label:ln.text grid ~rect:content
                   ~y:!y ~theme
-            | Update_nav.Line_accent ->
+            | Detail_text.Line_accent ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w
@@ -46,26 +46,26 @@ let render_identity_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                        (Typography.status ~bg ~bold:true theme
                           Theme.Status_active)
                      ln.text)
-            | Update_nav.Line_error ->
+            | Detail_text.Line_error ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w
                      ~style:(Typography.status ~bg theme Theme.Status_critical)
                      ln.text)
-            | Update_nav.Line_warn ->
+            | Detail_text.Line_warn ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w
                      ~style:(Typography.status ~bg theme Theme.Status_attention)
                      ln.text)
-            | Update_nav.Line_ok ->
+            | Detail_text.Line_ok ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w
                      ~style:
                        (Typography.status ~bg ~bold:true theme Theme.Status_ok)
                      ln.text)
-            | Update_nav.Line_plain ->
+            | Detail_text.Line_plain ->
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
                      ~max_w:content.w ~style:(Typography.structure ~bg theme)

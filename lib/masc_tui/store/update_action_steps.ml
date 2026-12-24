@@ -23,7 +23,7 @@ let open_file_peek_in_code (m : Model.t) (peek : Nav.file_peek) =
     }
   in
   let next, cmds =
-    Update_nav.jump_to_workspace ~pane_index:1 ~return_from:m
+    Nav_jump.jump_to_workspace ~pane_index:1 ~return_from:m
       { m with infra = { infra with code } }
       Nav.Infra
   in
@@ -57,7 +57,7 @@ let open_models (m : Model.t) =
       |> Runtime_store.set_tab Nav.Runtime_models
       |> Runtime_store.map_models open_list
     in
-    Update_nav.jump_to_workspace ~return_from:m { m with runtime } Nav.Runtime
+    Nav_jump.jump_to_workspace ~return_from:m { m with runtime } Nav.Runtime
 
 let schema_has_field_key (config : Config_store.t) key =
   match Observed.to_option config.schema with
@@ -328,7 +328,7 @@ let step_settings_pane_lr ~now (m : Model.t) (dir : Keymap.move_dir) =
    so the key posts nothing and says why. *)
 let request_goal_transition ~now (m : Model.t) ~level ~toast
     (g : Wire_goals.goal) action =
-  match Update_nav.expected_workspace_of m with
+  match Model.expected_workspace_of m with
   | Some expected_workspace ->
       ( Model.with_toast ~now ~level toast m
       , [
@@ -409,7 +409,7 @@ let goal_action_on_approve ~now (m : Model.t) (g : Wire_goals.goal) =
 let goal_action_on_stop ~now (m : Model.t) (g : Wire_goals.goal) =
   match g.phase with
   | Wire_goals.Paused _ ->
-      Update_nav.open_inline_modal m (Nav.Goal_drop g.id)
+      Nav_forms.open_inline_modal m (Nav.Goal_drop g.id)
   | Wire_goals.Executing
   | Wire_goals.Verifying
   | Wire_goals.Awaiting_confirmation
@@ -569,7 +569,7 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry
             Masc_tui_ui.Html_doc.search_match_lines ~theme ~width ~lang:m.lang
               ~query:q raw
         | `Document, `Markdown when is_json ->
-            let lines = Update_nav.artifact_json_wrapped_lines ~width raw in
+            let lines = Inspector_lines.artifact_json_wrapped_lines ~width raw in
             let needle = String.lowercase_ascii q in
             let acc = ref [] in
             List.iteri
@@ -622,7 +622,7 @@ let step_artifact_search ~now ~delta (m : Model.t) =
             Option.value ~default:0
               (List.nth_opt matches knowledge0.artifact_search_match_idx)
           in
-          let max_scroll = Update_nav.knowledge_detail_max_scroll m in
+          let max_scroll = Knowledge_scroll_limits.knowledge_detail_max_scroll m in
           let detail_scroll_offset =
             Store_scroll.clamp_scroll ~max_scroll line_idx
           in
@@ -737,7 +737,7 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
 let expected_ws_pair (m : Model.t) =
   Option.map
     (fun (ws : Wire_common.expected_workspace) -> (ws.base_path, ws.masc_root))
-    (Update_nav.expected_workspace_of m)
+    (Model.expected_workspace_of m)
 
 let dispatch_keeper_lifecycle ~now ~op ~toast ~include_expected_workspace
     (m : Model.t) keeper =

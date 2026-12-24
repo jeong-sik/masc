@@ -58,6 +58,27 @@ module Shared_json = Runtime_official_client_json.Make (struct
     let protocol ~stage ~detail = stage ^ ": " ^ detail
   end)
 
+(* The refusal names the first repeated key a reader meets and where its object
+   sits, whatever it sits in. *)
+let test_a_repeated_key_is_refused_with_its_place () =
+  let judge text =
+    Shared_json.validate_unique_object_keys ~stage:"frame" ~path:"$"
+      (Yojson.Safe.from_string text)
+  in
+  let refused label place text =
+    check (result unit string) label
+      (Error (Printf.sprintf "frame: duplicate object key \"id\" at %s" place))
+      (judge text)
+  in
+  refused "at the root" "$" {|{"id":1,"id":2}|};
+  refused "inside members and lists" "$.params.items[1].call"
+    {|{"id":1,"params":{"items":[{"id":1},{"call":{"id":1,"name":"x","id":2}}]}}|};
+  refused "in a list of lists" "$[0][2]" {|[[1,"a",{"id":1,"id":1}]]|};
+  refused "the first of two" "$.a" {|{"a":{"id":1,"id":2},"b":{"id":1,"id":2}}|};
+  check (result unit string) "the same key in different objects is accepted" (Ok ())
+    (judge {|{"id":1,"a":{"id":1},"b":[{"id":1},{"id":1}]}|})
+;;
+
 let window_s = 1.0
 
 let test_a_line_that_arrived_as_the_window_passed_is_the_line () =
@@ -213,6 +234,10 @@ let () =
             test_unbounded_phase_survives_elapsed_time_and_finishes
         ; test_case "an unbounded phase remains owner cancellable" `Quick
             test_unbounded_phase_remains_owner_cancellable
+        ] )
+    ; ( "a client's line"
+      , [ test_case "a repeated key is refused with its place" `Quick
+            test_a_repeated_key_is_refused_with_its_place
         ] )
     ]
 ;;

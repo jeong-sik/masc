@@ -5155,7 +5155,7 @@
 (test
  (name test_runtime_official_client_json)
  (modules test_runtime_official_client_json)
- (libraries masc.runtime alcotest astring eio eio.mock))
+ (libraries masc.runtime masc.masc_core alcotest astring eio eio.mock eio_main yojson))
 
 ; Mock clock orders a watcher's wake-up ahead of the work's: the work's
 ; outcome stands.

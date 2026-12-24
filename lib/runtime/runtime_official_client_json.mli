@@ -8,6 +8,14 @@
     that constructor so the checks live once and each runtime keeps its own
     error type. *)
 
+val decode_line : name:string -> (string -> 'a) -> string -> 'a
+(** [decode_line ~name decode line] is [decode line]. A line of
+    {!Safe_ops.json_parse_offload_min_bytes} or more is decoded by a pool job
+    called [name], so [decode] must be a function of the line alone. A line
+    already read is not lost: a caller cancelled while it waits for the job
+    decodes the line itself, and meets the cancellation at its next wait.
+    What [decode] raises is raised here. *)
+
 module type Error = sig
   type t
 

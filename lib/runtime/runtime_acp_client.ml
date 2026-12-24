@@ -4220,7 +4220,10 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
                          let trimmed = String.trim line in
                          if trimmed <> ""
                          then (
-                           match Yojson.Safe.from_string trimmed with
+                           match
+                             Runtime_official_client_json.decode_line ~name:__FUNCTION__
+                               Yojson.Safe.from_string trimmed
+                           with
                            | msg -> dispatch_incoming_message t msg
                            | exception (Yojson.Json_error _ | Failure _) -> ());
                          loop ()

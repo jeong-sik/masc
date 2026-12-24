@@ -3847,7 +3847,7 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
       try
         with_optional_idle_timeout clock window (fun () ->
           Eio.Buf_read.line reader)
-        |> parse_wire_line
+        |> Runtime_official_client_json.decode_line ~name:__FUNCTION__ parse_wire_line
       with
       | End_of_file ->
         let detail = String.trim (Stderr.contents stderr_tail) in

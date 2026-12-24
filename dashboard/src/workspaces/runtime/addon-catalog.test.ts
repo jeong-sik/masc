@@ -141,7 +141,7 @@ describe('declaration creation helpers', () => {
     }
   })
 
-  it('builds initial declaration TOML for manifest_path and carried packages without operator_authority', () => {
+  it('builds initial declaration TOML, with operator_authority for a carried package only', () => {
     expect(CARRIED_PACKAGES).toEqual(['candle-appraiser'])
     expect(buildInitialDeclarationToml({
       id: 'alpha-2',
@@ -165,7 +165,7 @@ describe('declaration creation helpers', () => {
     expect(carriedToml).toContain('run_id = "default"')
     expect(carriedToml).toContain('package = "candle-appraiser"')
     expect(carriedToml).not.toContain('manifest_path')
-    expect(carriedToml).not.toContain('operator_authority')
+    expect(carriedToml).toContain('operator_authority = true')
     expect(carriedToml).not.toContain('records')
 
     const escaped = buildInitialDeclarationToml({

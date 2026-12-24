@@ -1,6 +1,6 @@
-(** Real Keeper deferred loading -> Runtime -> Candle Python MCP. Only the
-    container resource launcher is substituted; no provider, payout, Docker,
-    installed binary or visible UI is exercised. *)
+(** Real Keeper deferred loading -> Runtime -> the Candle worker over MCP.
+    Only the process launcher is substituted; no provider, payout, installed
+    binary or visible UI is exercised. *)
 open Alcotest
 open Masc
 module R = Lane_addon_runtime
@@ -25,9 +25,30 @@ let invocation_error = function
   | (P.Invalid_contract _ | Protocol_failed _ | Invalid_observation _ | Stopped) as error ->
       Lane_addon_call_context.Transport_error (protocol_error error)
 
+(* A second worker with one exported tool, run by this executable itself. *)
+let companion_argument = "--companion-worker"
+let companion_tool = "companion_read"
+let () = match Sys.argv with
+  | [|_; argument|] when String.equal argument companion_argument ->
+      let module Server = Lane_worker_server.Make (Mcp_protocol_eio.Stdio_transport) in
+      let closed properties = `Assoc ["type",`String "object";"additionalProperties",`Bool false;
+        "properties",`Assoc properties] in
+      let tool name : Mcp_protocol.Mcp_types.tool = {name;description=Some "A test fixture.";
+        input_schema=closed [];output_schema=None;title=None;icon=None;execution=None;annotations=None} in
+      Eio_main.run (fun env ->
+        Server.run ~name:"companion" ~version:"0.1.0" ~max_reply_bytes:4194304
+          ~tools:[tool "lane_observe";tool companion_tool;
+            {(tool Lane_addon_call_context.tool_name) with input_schema=Lane_addon_call_context.input_schema}]
+          (fun ?id:_ _ _ -> {(Mcp_protocol.Mcp_types.tool_result_of_text "companion") with
+            structured_content=Some (`Assoc ["rows",`List [];"coverage",`List []])})
+          ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin:(Eio.Stdenv.stdin env)
+            ~stdout:(Eio.Stdenv.stdout env) ()));
+      exit 0
+  | _ -> ()
+
 type call = { instance : string; arguments : Yojson.Safe.t; result : Mcp_protocol.Mcp_types.tool_result }
 let backend env base_path calls : R.For_testing.backend = {
-  start = (fun ~sw ~state_owner ~instance_id ~installation_id:_ ~package ~binding:_
+  start = (fun ~sw ~state_owner ~instance_id ~installation_id ~package ~binding:_
       ~on_authority ~is_live_instance:_ ~on_created ->
     let owner = Option.to_result ~none:"actual package requires persistent state" state_owner |> get in
     let state = Filename.concat base_path
@@ -35,18 +56,20 @@ let backend env base_path calls : R.For_testing.backend = {
     Fs_compat.mkdir_p state;
     let contract = P.contract_of_package package |> Result.map_error protocol_error |> get in
     let protocol = P.create ~instance_id ~contract () in
-    get (on_authority (Lane_addon_lifecycle.Container_authority {
-      runtime=Lane_addon_types.Docker;engine=Lane_addon_lifecycle.Docker_engine "python-process-fixture"}));
-    let client = Agent_core.Mcp.connect ~sw ~mgr:(Eio.Stdenv.process_mgr env)
-      ~command:"python3" ~args:[Filename.concat package.directory "server.py";"--state";state]
+    get (on_authority (Lane_addon_lifecycle.Native_admission {installation_id}));
+    let command,args = match package.id with
+      | "candle-appraiser" ->
+          Filename.concat (Filename.dirname Sys.executable_name) "masc-addon-worker",
+          ["candle-appraiser";"--state-dir";state]
+      | _ -> Sys.executable_name,[companion_argument] in
+    let client = Agent_core.Mcp.connect ~sw ~mgr:(Eio.Stdenv.process_mgr env) ~command ~args
       ~max_response_bytes:contract.max_reply_bytes ()
       |> Result.map_error Agent_core.Error.to_string |> get in
     P.initialize protocol client |> Result.map_error protocol_error |> get;
     let connection : R.For_testing.connection = {
-      browser=None;resource=Lane_addon_lifecycle.Container_resource instance_id;
+      browser=None;resource=Lane_addon_lifecycle.Native_resource {pid=Unix.getpid ();started=None};
       await_exit=(fun () -> Format.asprintf "%a" Eio.Process.pp_status (Agent_core.Mcp.await_exit client));
-      resolved_image=Some (Lane_addon_engine.image_of_inspect Lane_addon_types.Docker
-        ("sha256:" ^ String.make 64 'a') |> get);
+      resolved_image=None;
       observe=(fun ~binding ~sources -> P.observe protocol ~binding ~sources |> Result.map_error protocol_error);
       exported_tools=(fun () -> P.exported_tools protocol);
       call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
@@ -61,22 +84,18 @@ let backend env base_path calls : R.For_testing.backend = {
       call_operator=(fun ~admit:_ ~arguments:_ -> Error Masc.Lane_addon_worker_protocol.Operator_unavailable);
       action_schema=(fun () -> P.action_schema protocol);
       act=(fun ~arguments -> P.act protocol ~arguments |> Result.map_error protocol_error);
-      stop=(fun () -> P.close protocol;Ok (Lane_addon_lifecycle.Released {
-        engine=Lane_addon_lifecycle.Docker_engine "python-process-fixture";container_id=Some instance_id}));
+      stop=(fun () -> P.close protocol;Ok (Lane_addon_lifecycle.Native_released {installation_id;instance_id}));
       host=Some {list_requests=(fun ~after -> P.host_requests protocol ~after |> Result.map_error protocol_error);
         deliver=(fun ~arguments -> P.host_result protocol ~arguments |> Result.map_error protocol_error)}} in
     on_created connection;Ok connection);
   package_ready=(fun ~package:_ -> Ok ());
   acquire=(fun ~access:_ ~store:_ ~package:_ ~resolve_machine_output:_ ~resolve_lane_output:_
     ~read_browser_document:_ ~binding:_ -> Ok (`List []));
-  recover_stop=(fun ~state_owner:_ ~instance_id:_ ~authority ~resource -> match authority,resource with
-    | Lane_addon_lifecycle.Container_authority {engine;_},Some (Lane_addon_lifecycle.Container_resource id) ->
-        Ok (Lane_addon_lifecycle.Released {engine;container_id=Some id})
-    | Lane_addon_lifecycle.Container_authority {engine;_},None ->
-        Ok (Lane_addon_lifecycle.Released {engine;container_id=None})
-    | Lane_addon_lifecycle.Container_authority _,Some (Lane_addon_lifecycle.Native_resource _)
-    | Lane_addon_lifecycle.Native_admission _,(None|Some _) ->
-        Error (Lane_addon_lifecycle.Cleanup_unconfirmed "fixture owns no native admission"));
+  recover_stop=(fun ~state_owner:_ ~instance_id ~authority ~resource:_ -> match authority with
+    | Lane_addon_lifecycle.Native_admission {installation_id} ->
+        Ok (Lane_addon_lifecycle.Native_released {installation_id;instance_id})
+    | Lane_addon_lifecycle.Container_authority _ ->
+        Error (Lane_addon_lifecycle.Cleanup_unconfirmed "the fixture owns no container"));
   condition_met=(fun ~runtime:_ _ -> true);
   sweep=(fun ~runtime:_ ~is_live_instance:_ -> Ok []);
 }
@@ -184,7 +203,7 @@ sources = []
     (* A second, admitted addon export keeps the deferred listing non-empty,
        so the denied bundle below still carries the discovery loader. Its
        repository manifest is outside the test workspace too. *)
-    let second_package = Lane_addon_manifest.load ~path:"fixtures/lane-addons/exact-companion/lane.toml"
+    let second_package = Lane_addon_manifest.load ~path:"fixtures/lane-addons/companion/lane.toml"
       |> Result.map_error Lane_addon_manifest.error_to_string |> get in
     let second_source = Filename.concat directory "actual-deferred-companion.toml" in
     let second_declaration enabled = Printf.sprintf {|id = "actual-deferred-companion"
@@ -300,5 +319,5 @@ sources = []
           (R.inventory ~config).instances then None else Some ())))))))))
 
 let () = run "Keeper actual deferred Addon worker"
-  ["deferred-runtime",[test_case "load, call, withdraw and reconnect original Python worker" `Quick
+  ["deferred-runtime",[test_case "load, call, withdraw and reconnect the original worker" `Quick
       test_actual_deferred_worker_lifecycle]]

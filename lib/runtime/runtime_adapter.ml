@@ -176,9 +176,9 @@ let catalog_provider_refusal_text ~provider_id ~catalog_provider = function
 (* The catalog row a provider speaks as. A provider whose own id is a row
    speaks as it; an account of a catalog provider names the row with
    [catalog-provider] and keeps its own id for its credential, quota scope,
-   runtime ids and rest cells (RFC account-provider-speaks-as-a-catalog-row
-   §3.2). Every catalog lookup on a provider goes through here or through
-   [Runtime_schema.catalog_provider_id], so the two names cannot drift. *)
+   runtime ids and rest cells. Every catalog lookup on a provider goes
+   through here or through [Runtime_schema.catalog_provider_id], so the two
+   names cannot drift. *)
 let catalog_declaration declarations (provider : Runtime_schema.provider) =
   match provider.catalog_provider with
   | None -> Ok (Declarations.find declarations provider.id)

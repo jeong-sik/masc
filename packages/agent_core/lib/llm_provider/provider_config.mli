@@ -113,7 +113,7 @@ type t =
     (** Credential header contract, independent of request-body wire. *)
   ; api_key : Secret.t
     (** API key / token as an abstract secret.  Never log or serialize
-        this field directly; use {!auth_headers_for_config} at HTTP request
+        this field directly; use {!resolve_auth_headers} at HTTP request
         time. *)
   ; headers : (string * string) list
   ; request_path : string
@@ -691,16 +691,9 @@ val validate_reasoning_effort_request_typed
 
 val validate_reasoning_effort_request : t -> (unit, string) result
 
-(** Return only the auth-specific headers for a config.
-    Callers merge this into [config.headers] at HTTP request time so that
-    [Provider_config.t.headers] never carries sensitive tokens like API keys.
-    Gemini keys are sent in the [x-goog-api-key] header and are never placed
-    in the URL query string. *)
-val auth_headers_for_config : t -> (string * string) list
-
-(** Same as {!auth_headers_for_config} but takes the provider kind and raw key
-    as separate arguments, so a caller does not need to construct a full
-    [Provider_config.t] just to compute auth headers. *)
+(** The auth-specific headers of a provider kind and a raw key, for a caller
+    that has no [Provider_config.t]. Gemini keys are sent in the
+    [x-goog-api-key] header and are never placed in the URL query string. *)
 val auth_headers_for_kind_and_key
   :  kind:provider_kind
   -> api_key:string
@@ -708,6 +701,8 @@ val auth_headers_for_kind_and_key
 
 val resolve_auth_headers : t -> ((string * string) list, string) result
 (** Resolve credentials for a new HTTP request or frozen exact-output preflight.
+    Callers merge the headers into [config.headers] at request time, so that
+    [Provider_config.t.headers] never carries a token or an API key.
     Refresh failures return fixed safe messages; no stale token fallback occurs.
     Exact-output plans freeze the resolved headers into their fingerprint and
     do not refresh during execution. After a delay that may outlive a token,

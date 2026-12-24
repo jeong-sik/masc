@@ -1549,22 +1549,6 @@ let execution =
                     Graphql_keeper_costs.ledger_read_result (fun () ->
                         Keeper_efficiency.read_gateway_spend_window ~masc_root
                           ~now:(Unix.time ()) ~days)))
-    ; Schema.io_field "runtimeProbe"
-        ~typ:(Schema.non_null Graphql_runtime_metrics.runtime_probe_typ)
-        ~args:Arg.[ Arg.arg "force" ~typ:Arg.bool ]
-        ~resolve:(fun info () force ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"runtimeProbe"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              (match live.Graphql_request_context.runtime_probe with
-               | None ->
-                   Error
-                     (Gql_field_error.Failed
-                        "Runtime probe reader is not configured")
-               | Some read ->
-                   Ok (read ~force:(Option.value force ~default:false))))
     ; Schema.io_field "toolSeries"
         ~typ:(Schema.non_null Graphql_mounted_fields.tool_series_types.series)
         ~args:
@@ -2000,7 +1984,7 @@ let observe_usage ~started ~client ~document_id ~query ~operation_name ~raw_vars
           usage_document_id = document_id;
         }
 
-let handle_query_http ~config ~caller ?keeper_costs ?runtime_probe
+let handle_query_http ~config ~caller ?keeper_costs
     ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
@@ -2072,7 +2056,7 @@ let handle_query_http ~config ~caller ?keeper_costs ?runtime_probe
                  | None ->
                      let ctx =
                        Graphql_request_context.make_live_ctx ~config ~caller
-                         ?keeper_costs ?runtime_probe ?tool_series
+                         ?keeper_costs ?tool_series
                          ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
                          ?reads_attachment ?authz_state ?observer_instance_id ()
                      in
@@ -2147,11 +2131,11 @@ let response_of_http (r : http_response) : response =
   in
   { status = r.http_status; body }
 
-let handle_query ~config ~caller ?keeper_costs ?runtime_probe
+let handle_query ~config ~caller ?keeper_costs
     ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query () :
     response =
-  handle_query_http ~config ~caller ?keeper_costs ?runtime_probe
+  handle_query_http ~config ~caller ?keeper_costs
     ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query ()
   |> response_of_http
@@ -2164,7 +2148,7 @@ let string_member fields name =
       Error (Printf.sprintf "Field %S must be a string" name)
 
 let handle_request_http ~config ~caller ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client
     ~find_document body_str : http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
@@ -2201,16 +2185,16 @@ let handle_request_http ~config ~caller ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query_http ~config ~caller ?keeper_costs
-                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id:(document_id_of document) ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id:(document_id_of document) ~allow_mutations:true ?variables_json ?operation_name ~query
                   ()))
   | Ok _ ->
       error_http_response `Bad_request "Request body must be a JSON object"
 
 let handle_request ~config ~caller ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str :
     response =
   handle_request_http ~config ~caller ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str
   |> response_of_http

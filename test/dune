@@ -747,7 +747,6 @@
   test_keeper_toml
   test_runtime_toml_overrides
   test_runtime_provider_auth_headers
-  test_dashboard_runtime_probe_nonblocking
   test_keeper_tool_policy_masc_surface
   test_keeper_capability_probe
   test_keeper_provider_subcall
@@ -1084,7 +1083,6 @@
   test_keeper_toml
   test_runtime_toml_overrides
   test_runtime_provider_auth_headers
-  test_dashboard_runtime_probe_nonblocking
   test_keeper_tool_policy_masc_surface
   test_keeper_capability_probe
   test_keeper_provider_subcall
@@ -1839,7 +1837,6 @@
   test_dashboard_keeper_cost_aggregates
   test_keeper_tool_call_view
   test_keeper_activity_summary
-  test_runtime_probe_view
   test_task_status_label_10421  test_task_cache_invariant_13397
   test_task_transition_broadcast
   test_keeper_task_cancellation_wake
@@ -1974,7 +1971,6 @@
   test_dashboard_keeper_cost_aggregates
   test_keeper_tool_call_view
   test_keeper_activity_summary
-  test_runtime_probe_view
   test_task_status_label_10421  test_task_cache_invariant_13397
   test_task_transition_broadcast
   test_keeper_task_cancellation_wake

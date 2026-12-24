@@ -193,7 +193,7 @@ module Turns_refusal = Server_refusal.Private (Turns_failure)
 
 ## 4. C: 운영자 진단 화면 — 운영자가 정한다
 
-C 는 dashboard projection 이 실패를 보여 주는 필드다(`snapshot_error`, `last_error`, `repositories_error`, health 구성 요소의 `error`, runtime probe 의 `errors`). #51903 은 runtime probe `errors` 를 「운영자에게 일부러 보여 주는 값」이라 범위에서 뺐다.
+C 는 dashboard projection 이 실패를 보여 주는 필드다(`snapshot_error`, `last_error`, `repositories_error`, health 구성 요소의 `error`).
 
 확인한 예: `server_repository_pulls.ml:750·830` 의 글은 `/api/v1/repositories/pulls`(`Public_read`)로 나간다. `tool_pull_requests.ml:298` 이 같은 필드를 도구 결과에도 싣는다. `Public_read` 는 기본 설정에서 인증 없이 열린다. 기본 bind 는 `127.0.0.1` 이다(`config/runtime.toml` 의 `[transport] host`).
 
@@ -347,7 +347,6 @@ L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `w
 | `lib/server/server_repository_pulls.ml:750`·`830` | `repositories_error`. `GET /api/v1/repositories/pulls`(`Public_read`), `tool_pull_requests.ml:298` |
 | `lib/server/server_routes_http_runtime.ml:343` | health 구성 요소의 `error` |
 | `lib/server/server_routes_http_runtime_health_fleet.ml:15` | fleet health 의 keeper census 오류 |
-| `lib/server/server_dashboard_http_runtime_info.ml:1246` | runtime probe `errors`. #51903 이 일부러 뺀 자리다 |
 | `lib/server/server_dashboard_http_execution_surfaces.ml:555` | 실행 화면 관측의 실패 글 |
 | `lib/server/server_dashboard_http_core_operator_digest_http.ml:19` | digest 관측의 실패 글 |
 | `lib/server/server_dashboard_http_core_digest_refresh.ml:72` | 같음 |

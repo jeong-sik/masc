@@ -103,11 +103,6 @@ type live_ctx = {
      refuses a window outside its range. *)
   keeper_costs :
     (window_minutes:int -> (Keeper_cost_view.t, string) result) option;
-  (* The runtime reachability probe the server's probe loop last found, and how
-     a read stands against it. [None] when the entry point did not supply one;
-     a field that reads it then fails instead of answering no runtimes. [force]
-     asks the loop for a new probe and still answers the value it has. *)
-  runtime_probe : (force:bool -> Runtime_probe_view.envelope) option;
   (* The tool-call series for the last [since_hours] hours in buckets of
      [width], optionally shifted to [utc_offset_min] and filtered to
      [tool_name]. [None] when the entry point did not supply one; a field that
@@ -200,7 +195,7 @@ let read_each_window_once read =
         answer
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller
-    ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?keeper_costs ?tool_series ?models_metrics ?reads_keeper
     ?(keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name)
     ?board_reader ?reads_attachment ?authz_state
     ?(observer_instance_id = Build_identity.runtime_instance_id) () =
@@ -225,7 +220,6 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller
       candle_request = Graphql_candle.create_request config;
       caller;
       keeper_costs;
-      runtime_probe;
       tool_series;
       models_metrics = Option.map read_each_window_once models_metrics;
       reads_keeper;

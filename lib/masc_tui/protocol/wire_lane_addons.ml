@@ -491,12 +491,7 @@ let encode_addon_declaration_save ~mode ~file_name ~source_text
   `Assoc (base @ rev_field)
 
 let decode_addon_declaration_document json =
-  let* _, body = unwrap_v2_or_raw json in
-  let doc =
-    match optional_object_field body "document" with
-    | Ok (Some d) -> d
-    | Ok None | Error _ -> body
-  in
+  let* _, doc = unwrap_v2_or_raw json in
   let* file_name = required_nonblank_string doc "file_name" in
   let* source_path = required_nonblank_string doc "source_path" in
   let* source_text = required_string_field doc "source_text" in
@@ -532,6 +527,30 @@ let decode_addon_declaration_document json =
       valid;
       messages;
     }
+
+type addon_declaration_durability =
+  | Declaration_durable
+  | Declaration_unconfirmed of string
+
+type addon_declaration_receipt = {
+  document : addon_declaration_document;
+  durability : addon_declaration_durability;
+}
+
+let decode_addon_declaration_receipt json =
+  let* document = required_object_field json "document" in
+  let* document = decode_addon_declaration_document document in
+  let* write = required_object_field json "write" in
+  let* durability = required_string_field write "durability" in
+  let* durability =
+    match durability with
+    | "durable" -> Ok Declaration_durable
+    | "unconfirmed" ->
+        let* detail = required_string_field write "detail" in
+        Ok (Declaration_unconfirmed detail)
+    | other -> Error (Printf.sprintf "write.durability: unknown value %S" other)
+  in
+  Ok { document; durability }
 
 let encode_addon_evidence ~instance_id ~row_ids ?keeper_name ?broadcast
     ?request_id () =

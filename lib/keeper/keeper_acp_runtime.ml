@@ -13,9 +13,7 @@ module Effect_cell = Keeper_official_client_attempt.Effect_cell
 
 let config_error = Host.config_error
 let internal_error = Host.internal_error
-let rollover_threshold = 0.80
 let unbounded_start_capacity_bytes = max_int
-let idle_ttl_s = 1800.0
 let rollover_subdir = "acp-rollover"
 
 let valid_rollover_keeper_id keeper_id =
@@ -36,7 +34,7 @@ let effective_context_limit_tokens ~context_size ~(input_limit : Llm_provider.In
   | Some _ | None -> limit
 ;;
 
-(* A session that has used [rollover_threshold] of its window by the agent's
+(* A session that has used [threshold] of its window by the agent's
    own count ends after this turn, and the next turn opens a fresh one. *)
 type rollover =
   { used_tokens : int
@@ -44,7 +42,11 @@ type rollover =
   }
 
 let rollover_of_usage ~context_used ~context_size ~input_limit ~threshold =
-  let threshold = Option.value threshold ~default:rollover_threshold in
+  let threshold =
+    match threshold with
+    | Some threshold -> threshold
+    | None -> Env_config_runtime.Official_clients.context_rollover_threshold ()
+  in
   let limit_tokens = effective_context_limit_tokens ~context_size ~input_limit in
   match context_used with
   | Some used_tokens
@@ -1186,7 +1188,7 @@ let acquire_persistent_entry
   Keeper_acp_pool.evict_idle
     pool
     ~now:(Time_compat.now ())
-    ~idle_ttl_s
+    ~idle_ttl_s:(Env_config_runtime.Official_clients.session_idle_sec ())
     ~last_used_at:(fun entry -> entry.last_used_at)
     ~is_busy:(fun entry -> Atomic.get entry.in_flight)
     ~close:release_pool_entry;
@@ -2017,8 +2019,6 @@ let make_stream_projection
 
 (* ── Proactive compaction & shrink-retry helpers ─────────────────────────── *)
 
-let default_keep_ratio = 0.25
-
 (* A compaction of the handoff list keeps at least this many of its most
    recent atoms, so it leaves a list of this many atoms or fewer whole. *)
 let min_kept_atoms = 2
@@ -2037,7 +2037,11 @@ let without_synthetic_preamble (messages : Agent_core.Types.message list) =
    [Tool(tool_result)] pairs are never split apart. *)
 let split_older_for_rollover ?keep_ratio (messages : Agent_core.Types.message list) =
   let without_preamble = without_synthetic_preamble messages in
-  let ratio = Option.value keep_ratio ~default:default_keep_ratio in
+  let ratio =
+    match keep_ratio with
+    | Some ratio -> ratio
+    | None -> Env_config_runtime.Official_clients.compaction_keep_ratio ()
+  in
   let _, atom_count = Runtime_model_input_tail_window.annotate without_preamble in
   if atom_count <= min_kept_atoms
   then without_preamble, 0
@@ -4511,14 +4515,12 @@ module For_testing = struct
 
   let should_fence_tool_call_started = should_fence_tool_call_started
   let process_config_sha256 = process_config_sha256
-  let rollover_threshold = rollover_threshold
 
   let rollover_before_resume ~is_gate_continuation ~threshold ~input_limit latest =
     Option.map
       (fun { used_tokens; limit_tokens } -> used_tokens, limit_tokens)
       (rollover_before_resume ~is_gate_continuation ~threshold ~input_limit latest)
   ;;
-  let default_keep_ratio = default_keep_ratio
   let record_rollover_marker = record_rollover_marker
   let rollover_marker_matches = rollover_marker_matches
   let clear_rollover_marker = clear_rollover_marker

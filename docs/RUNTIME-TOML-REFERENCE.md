@@ -824,8 +824,8 @@ its conversation. Without one of them the service or MASC does what it does on i
 | `repeat-penalty` | number above 0 | `ollama-http` | cost of repeated tokens; `1.0` is off |
 | `repeat-last-n` | int, −1 or more | `ollama-http` | how far back the penalty looks; `-1` is the whole context, `0` turns it off |
 | `return-progress` | bool | Chat Completions | asks a llama.cpp server for progress while it reads the prompt |
-| `context-rollover-threshold` | number above 0, to 1 | ACP clients | how full a client's session gets before the next one starts from a summary; `0.8` without it |
-| `compaction-keep-ratio` | number from 0, below 1 | ACP clients | how much of the newest history such a summary leaves as it is; `0.25` without it |
+| `context-rollover-threshold` | number above 0, to 1 | ACP clients | how full a client's session gets before the next one starts from a summary; `[official_clients]` `context_rollover_threshold` without it |
+| `compaction-keep-ratio` | number from 0, below 1 | ACP clients | how much of the newest history such a summary leaves as it is; `[official_clients]` `compaction_keep_ratio` without it |
 | `tail-window-messages` | positive int | official clients | the start of the history a new session is given moves in steps of this many messages |
 | `agent-compaction-threshold` | number above 0, below 1 | Muse Code | how full of the step's window the client gets before it compacts its own session |
 

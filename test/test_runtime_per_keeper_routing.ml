@@ -1862,6 +1862,17 @@ max-context = 100000
     [Some "/tmp/claude-one"; Some "/tmp/claude-two";
      Some "/tmp/codex-one"; Some "/tmp/codex-two"]
     (List.sort compare homes);
+  let admission_waits () = List.map (fun binding ->
+    match execution_for_binding config binding with
+    | Ok (Runtime_execution.Claude_code execution) -> execution.timeout_s
+    | Ok (Runtime_execution.Codex_app_server execution) -> execution.timeout_s
+    | Ok _ -> Alcotest.fail "expected an official client"
+    | Error detail -> Alcotest.fail detail) config.Runtime_schema.bindings in
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests (fun () ->
+    Config_boot_overrides.set
+      Env_config_runtime.Official_clients.admission_timeout_env "12.5";
+    Alcotest.(check (list (float 0.))) "a turn of each account waits as the settings say"
+      [12.5; 12.5; 12.5; 12.5] (admission_waits ()));
   (match Runtime_toml.parse_string
       {|[providers.bad]
 protocol = "codex-app-server"

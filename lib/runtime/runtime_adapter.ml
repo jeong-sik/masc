@@ -1583,7 +1583,7 @@ let codex_app_server_execution (provider : Runtime_schema.provider)
        { cli_path
        ; account_home
        ; model = Some spec.api_name
-       ; timeout_s = Runtime_codex_app_server.default_admission_timeout_s
+       ; timeout_s = Env_config_runtime.Official_clients.admission_timeout_sec ()
        })
 ;;
 
@@ -1609,7 +1609,7 @@ let codex_app_server_person_execution
              ~integration_id
              ~account_home:home
        ; model = Some spec.api_name
-       ; timeout_s = Runtime_codex_app_server.default_admission_timeout_s
+       ; timeout_s = Env_config_runtime.Official_clients.admission_timeout_sec ()
        })
 ;;
 
@@ -1648,7 +1648,7 @@ let claude_code_execution_of ~cli_path ~account_home ~(spec : Runtime_schema.mod
     { cli_path
     ; account_home
     ; model = Some spec.api_name
-    ; timeout_s = Runtime_claude_code.default_admission_timeout_s
+    ; timeout_s = Env_config_runtime.Official_clients.admission_timeout_sec ()
     }
 ;;
 

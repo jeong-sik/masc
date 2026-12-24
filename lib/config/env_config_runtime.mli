@@ -114,6 +114,24 @@ module Voice : sig
 
   val audio_test_tone_timeout_sec : unit -> float
   (** [voice_bridge.audio_test_tone_timeout_sec], at least 0.2. *)
+
+  val whisper_model_url_env : string
+  val whisper_model_url_toml_key : string
+
+  val validate_whisper_model_url : string -> (unit, string) result
+
+  val whisper_model_url : unit -> string
+  (** [voice_bridge.whisper_model_url] as it is written. *)
+
+  (** The speech model setup downloads for whisper-cli. *)
+  type whisper_model =
+    { url : string
+    ; file_name : string  (** the last part of the address *)
+    }
+
+  val whisper_model : unit -> whisper_model
+  (** [voice_bridge.whisper_model_url], read apart. Raises
+      {!Env_config_core.Config_error} for a value the settings check refuses. *)
 end
 
 (** {1 Transport} *)
@@ -433,13 +451,25 @@ module Dashboard : sig
   (** [dashboard.activity_summary_rows]: how many tool-call rows one activity
       summary reads for one Keeper, at least 1. A value below 1 is refused
       where the summary reads. *)
+
+  val agent_quiet_threshold_env : string
+  val agent_quiet_threshold_toml_key : string
+
+  val agent_quiet_threshold_sec : unit -> float
+  (** [dashboard.agent_quiet_threshold_sec]: seconds without activity after
+      which a label calls an agent quiet, until the operator sets another value
+      while the server runs. *)
+
+  val agent_stuck_threshold_env : string
+  val agent_stuck_threshold_toml_key : string
+
+  val agent_stuck_threshold_sec : unit -> float
+  (** [dashboard.agent_stuck_threshold_sec]: the same for stuck. *)
 end
 
 (** {1 Internal timers / cache TTLs} *)
 
 module InternalTimers : sig
-  val label_quiet_threshold_sec : float
-  val label_stuck_threshold_sec : float
   val sse_buffer_ttl_sec : float
 end
 
@@ -506,6 +536,38 @@ module Official_clients : sig
   val client_title : unit -> string
   (** [official_clients.client_title]: outbound [clientInfo.title] sent when
       MASC initializes Codex app-server hosts. *)
+
+  val admission_timeout_env : string
+  val admission_timeout_toml_key : string
+
+  val admission_timeout_sec : unit -> float
+  (** [official_clients.admission_timeout_sec]: seconds Claude Code and Codex
+      may stay silent before they have taken a turn's request. No window runs
+      after that: the turn ends on the client's answer, its exit, the owner's
+      cancel or a protocol error. *)
+
+  val session_idle_env : string
+  val session_idle_toml_key : string
+
+  val session_idle_sec : unit -> float
+  (** [official_clients.session_idle_sec]: seconds an unused ACP client process
+      is kept. *)
+
+  val context_rollover_threshold_env : string
+  val context_rollover_threshold_toml_key : string
+
+  val context_rollover_threshold : unit -> float
+  (** [official_clients.context_rollover_threshold]: the share of its context
+      window an ACP session may use, for a model that states no
+      [context-rollover-threshold] of its own. *)
+
+  val compaction_keep_ratio_env : string
+  val compaction_keep_ratio_toml_key : string
+
+  val compaction_keep_ratio : unit -> float
+  (** [official_clients.compaction_keep_ratio]: the share of the newest history
+      a summary leaves as it is, for a model that states no
+      [compaction-keep-ratio] of its own. *)
 end
 
 (** {1 Server memory log} *)

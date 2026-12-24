@@ -49,6 +49,7 @@ let names_key = "names"
 let label_key = "label"
 let billing_key = "billing"
 let variable_key = Runtime_model_services_file.variable_key
+let install_key = Runtime_model_services_file.install_key
 let page_key = "key-page"
 let first_step_key = "first-step"
 let models_key = "models"
@@ -162,9 +163,23 @@ let client_models ~service ~path table =
 (* An official client has a name and a login of its own. Only an ACP client's
    models are listed here: the catalog suggests those of the other two. *)
 let keys_of : Runtime_service.t -> string list = function
-  | Claude_code | Codex -> [ first_step_key; account_key ]
-  | Acp _ -> [ first_step_key; models_key; account_key ]
+  | Claude_code | Codex -> [ install_key; first_step_key; account_key ]
+  | Acp _ -> [ install_key; first_step_key; models_key; account_key ]
   | Http _ -> [ label_key; billing_key; variable_key; page_key; first_step_key; account_key ]
+;;
+
+(* [Runtime_official_cli_install] takes the values, since it is below this
+   module. They are read here so that a file without them is refused whole. *)
+let install ~path table fields =
+  let path = dotted [ path; install_key ] in
+  match List.assoc_opt install_key fields with
+  | None -> Error (error path "says where the official client comes from")
+  | Some install ->
+    let* fields = table_fields ~path ~what:"an install" install in
+    let* () = only_keys ~path Runtime_model_services_file.install_keys fields in
+    (match Runtime_model_services_file.install_of_service table with
+     | Ok (_ : Runtime_model_services_file.install) -> Ok ()
+     | Error detail -> Error (error path detail))
 ;;
 
 let service (name, table) =
@@ -174,7 +189,9 @@ let service (name, table) =
   let* () = only_keys ~path (keys_of service) fields in
   let* label, way =
     match Runtime_service.label service with
-    | Some label -> Ok (label, Login)
+    | Some label ->
+      let* () = install ~path table fields in
+      Ok (label, Login)
     | None ->
       let* label = text ~path table label_key in
       let* way =

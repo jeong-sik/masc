@@ -58,7 +58,7 @@ names every step and runs none until one is chosen:
 | Step | What it installs |
 |---|---|
 | `brew install whisper-cpp` | 8.9MB bottle; its `whisper-cli` transcribes a file |
-| the model | `ggml-large-v3-turbo.bin`, 1,624,555,275 bytes, fetched to a `.part` and moved into place once complete |
+| the model | `voice_bridge.whisper_model_url` in `runtime.toml`; as shipped `ggml-large-v3-turbo.bin`, 1,624,555,275 bytes. Fetched to a `.part` and moved into place once complete |
 | `brew install sox` | 2.4MB installed, 14.4.2; its `rec` records the file, its `play` sounds the start and end tones |
 
 None of them starts a server. `say`, `rec` and `whisper-cli` each run once and

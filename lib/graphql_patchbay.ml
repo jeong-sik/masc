@@ -1843,24 +1843,23 @@ let sanitize_prompt_fragment raw =
     raw;
   String.trim (Buffer.contents buf)
 
-let archetype_motif_phrase = function
-  | Some Lane_goal -> "concentric target goal campaign"
-  | Some Lane_pipeline -> "modular multi-stage pipeline bus"
-  | Some Lane_watch -> "precision radar telemetry watch"
-  | Some Lane_solo -> "minimal solo craft workbench"
-  | None -> "modular architectural workflow composition"
+let archetype_motif = function
+  | Some Lane_goal -> Prompt_names.patchbay_lane_cover_motif_goal
+  | Some Lane_pipeline -> Prompt_names.patchbay_lane_cover_motif_pipeline
+  | Some Lane_watch -> Prompt_names.patchbay_lane_cover_motif_watch
+  | Some Lane_solo -> Prompt_names.patchbay_lane_cover_motif_solo
+  | None -> Prompt_names.patchbay_lane_cover_motif_other
 
+(* The words are config/prompts/patchbay.lane_cover.md. *)
 let build_lane_cover_prompt ~title ~archetype =
-  let clean_title = sanitize_prompt_fragment title in
-  let motif = archetype_motif_phrase archetype in
-  Printf.sprintf
-    "Minimalist 4:3 isometric architectural product illustration in the style \
-     of Dieter Rams, Braun, Teenage Engineering, and Swiss Bauhaus. Matte \
-     mineral off-white and charcoal paper ground with soft studio ambient \
-     shadow, one restrained vermilion or brass accent, bold silhouette legible \
-     at thumbnail size. Subject motif: %s; theme: %s. Strictly zero text, no \
-     letters, no words, no numbers, no labels, no logos, no watermarks."
-    motif clean_title
+  let render key vars =
+    Prompt_registry.render_prompt_template key vars |> Result.map String.trim
+  in
+  Result.bind
+    (render (archetype_motif archetype) [])
+    (fun motif ->
+      render Prompt_names.patchbay_lane_cover_image
+        [ ("motif", motif); ("theme", sanitize_prompt_fragment title) ])
 
 let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
     generate_cover_outcome =
@@ -1879,23 +1878,25 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
     if not available then
       Generate_cover_unavailable "no_image_generator_available"
     else
-      let prompt = build_lane_cover_prompt ~title:trimmed_title ~archetype in
       let config_root = Patch_store.config_root_of config in
       let scrub reason =
         sanitize_host_paths ~base_path:config.base_path ~config_root
           ~access:Lane_addon_sources.Unauthenticated reason
       in
-      match gen.generate ~base_path:config.base_path ~prompt with
-      | Ok (cover_url, runtime_id) ->
-          if
-            String.starts_with ~prefix:Attachment_store.url_prefix cover_url
-            && not (String.equal (String.trim runtime_id) "")
-          then Generate_cover_ok { cover_url; runtime_id }
-          else Generate_cover_unavailable "invalid generated attachment url"
+      match build_lane_cover_prompt ~title:trimmed_title ~archetype with
       | Error reason -> Generate_cover_unavailable (scrub reason)
-      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-      | exception exn ->
-          Generate_cover_unavailable (scrub (Printexc.to_string exn))
+      | Ok prompt -> (
+          match gen.generate ~base_path:config.base_path ~prompt with
+          | Ok (cover_url, runtime_id) ->
+              if
+                String.starts_with ~prefix:Attachment_store.url_prefix cover_url
+                && not (String.equal (String.trim runtime_id) "")
+              then Generate_cover_ok { cover_url; runtime_id }
+              else Generate_cover_unavailable "invalid generated attachment url"
+          | Error reason -> Generate_cover_unavailable (scrub reason)
+          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+          | exception exn ->
+              Generate_cover_unavailable (scrub (Printexc.to_string exn)))
 
 (* ------------------------------------------------------------------------- *)
 (* Mutation handlers                                                         *)

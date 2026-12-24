@@ -3404,7 +3404,8 @@
 (test
  (name test_graphql_api)
  (modules test_graphql_api)
- (deps %{workspace_root}/schema.graphql)
+ ; the lane cover case renders config/prompts/patchbay.lane_cover.md
+ (deps %{workspace_root}/schema.graphql (source_tree %{workspace_root}/config/prompts))
  (libraries
   masc_test_deps
   masc.failure_progress_laws

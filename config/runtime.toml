@@ -307,6 +307,21 @@ client_name = "masc"
 # (e.g. "Claude Code", "Codex"). Spoofing third-party client identity violates
 # provider policy and is strictly forbidden.
 client_title = "MASC"
+# Seconds Claude Code and Codex may stay silent before they have taken a
+# turn's request, above 0. No window runs after that: the turn ends on the
+# client's answer, its exit, a cancel or a protocol error.
+admission_timeout_sec = 300.0
+# Seconds an ACP client process (Antigravity, Kimi Code, Mistral Vibe, Muse
+# Code, Grok Build) is kept without a turn, above 0. The next turn of such a
+# client closes the ones past it.
+session_idle_sec = 1800.0
+# How full an ACP client's session gets, above 0 and up to 1, before the next
+# turn opens a new one that starts from a summary. A model's own
+# context-rollover-threshold comes first.
+context_rollover_threshold = 0.8
+# How much of the newest history such a summary leaves as it is, from 0 and
+# below 1. A model's own compaction-keep-ratio comes first.
+compaction_keep_ratio = 0.25
 
 [maintenance]
 # Days of dated JSONL day files kept under .masc, 1 or more. The startup
@@ -548,6 +563,12 @@ force_timeout_sec = 10.0
 http_request_timeout_sec = 35.0
 # Seconds the audio test tone may take, sox start-up included, at least 0.2.
 audio_test_tone_timeout_sec = 2.0
+# The speech model setup downloads for whisper-cli: an https address that ends
+# in the file's name. Measured 2026-09-12, this file is 1,624,555,275 bytes,
+# and on an M3 Max it transcribed a Korean sentence in 5.1s with the language
+# auto-detected at p = 0.998641. The smaller models download faster and hear
+# Korean worse.
+whisper_model_url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
 
 [board]
 # Seconds between board persistence flushes, at least 0. The first board call
@@ -591,6 +612,11 @@ access_change_ring_entries = 500
 # 1: the window's rows, and again the rows before it that hold the previous
 # turn. A window that holds more counts its newest rows and says it was cut.
 activity_summary_rows = 2000
+# Seconds without activity after which a label calls an agent quiet, from 30
+# to 86400, and stuck, from 60 to 604800. The dashboard's settings can change
+# both while the server runs.
+agent_quiet_threshold_sec = 300.0
+agent_stuck_threshold_sec = 900.0
 
 [web_search]
 # Use an HTTP(S) base with an optional port and path prefix. Omit queries and

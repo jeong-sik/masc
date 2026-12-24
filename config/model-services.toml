@@ -9,6 +9,10 @@
 #   key-variable  The environment variable the vendor's own tools read its key
 #                 from.
 #   key-page      Where a person makes a key.
+#   install       Where an official client comes from: the vendor's install
+#                 `script`, the `shell` it runs in ("sh" or "bash"), and the
+#                 vendor's page about it, `guide`. Setup downloads the script
+#                 over HTTPS and runs it when a person asks for it.
 #   first-step    What to ask for when no order calls the service yet.
 #   models        The models an ACP client takes: the model catalog does not
 #                 list them. `max-context` and `efforts` stand where no catalog
@@ -28,6 +32,7 @@
 # A Keeper's own turn is not counted.
 
 [services.claude-code]
+install = { script = "https://claude.ai/install.sh", shell = "bash", guide = "https://code.claude.com/docs/en/installation" }
 first-step = { model = "claude-opus-5-6", effort = "high" }
 
 [services.claude-code.account]
@@ -36,6 +41,7 @@ command = "claude"
 max-concurrent = 2
 
 [services.codex]
+install = { script = "https://chatgpt.com/codex/install.sh", shell = "sh", guide = "https://developers.openai.com/codex/cli/" }
 first-step = { model = "gpt-6.2-sol", effort = "medium" }
 
 [services.codex.account]
@@ -44,6 +50,7 @@ command = "codex"
 max-concurrent = 2
 
 [services.kimi_code]
+install = { script = "https://code.kimi.com/install.sh", shell = "sh", guide = "https://www.kimi.com/coding/docs/en/kimi-cli.html" }
 first-step = { model = "kimi-code/k3.2-flash" }
 models = [
   { id = "kimi-code/k3.2-flash" },
@@ -64,6 +71,7 @@ max-concurrent = 2
 # The windows and levels are those of Meta's model page
 # (dev.meta.ai/docs/choose-a-model, read 2026-12-22).
 [services.muse_code]
+install = { script = "https://dev.meta.ai/install.sh", shell = "bash", guide = "https://dev.meta.ai/docs/muse-code" }
 first-step = { model = "muse-spark-1.3", effort = "high" }
 models = [
   { id = "muse-spark-1.3", max-context = 1048576, efforts = ["minimal", "low", "medium", "high", "xhigh", "max"] },
@@ -79,6 +87,7 @@ max-concurrent = 2
 
 # Antigravity has one model id for each level, so its steps state no effort.
 [services.antigravity]
+install = { script = "https://antigravity.google/cli/install.sh", shell = "bash", guide = "https://antigravity.google/docs/cli/install/" }
 first-step = { model = "gemini-4-neon-medium" }
 models = [
   { id = "gemini-4-neon-medium", quota-pool = "gemini" },
@@ -105,6 +114,7 @@ path = "~/.gemini/antigravity-cli/antigravity-oauth-token"
 # The window is that of xAI's model page (docs.grok.com/docs/models, read
 # 2026-12-22): the catalog has no row for grok-4.6 there.
 [services.grok_build]
+install = { script = "https://x.ai/cli/install.sh", shell = "bash", guide = "https://docs.x.ai/build/overview" }
 first-step = { model = "grok-4.7" }
 models = [
   { id = "grok-4.7" },
@@ -118,6 +128,7 @@ command = "grok"
 max-concurrent = 2
 
 [services.mistral_vibe]
+install = { script = "https://mistral.ai/vibe/install.sh", shell = "sh", guide = "https://github.com/mistralai/mistral-vibe" }
 first-step = { model = "mistral-medium-3.5" }
 models = [{ id = "mistral-medium-3.5" }]
 

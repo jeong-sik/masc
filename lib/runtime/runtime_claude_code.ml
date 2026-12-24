@@ -47,8 +47,6 @@ type config =
   ; mcp_servers : Runtime_external_mcp_server.t list
   }
 
-let default_admission_timeout_s = Runtime_timeout_budget.claude_default_admission_timeout_s
-
 let stderr_chunk_bytes = 4096
 let stderr_tail_bytes = 4096
 let max_wire_line_bytes = 8 * 1024 * 1024
@@ -81,7 +79,7 @@ let default_config ~cwd =
   ; model = None
   ; system_prompt = None
   ; native = Runtime_native_tools.claude_code_default
-  ; admission_timeout_s = default_admission_timeout_s
+  ; admission_timeout_s = Env_config_runtime.Official_clients.admission_timeout_sec ()
   ; output_schema = None
   ; autocompact_window = None
   ; git_author_environment = []

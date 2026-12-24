@@ -181,6 +181,13 @@ val keeper_vision_extraction_query : string
 val keeper_postcard_subject : string
 val keeper_postcard_memory : string
 val keeper_postcard_visit : string
+val keeper_board_context : string
+val patchbay_lane_cover_image : string
+val patchbay_lane_cover_motif_goal : string
+val patchbay_lane_cover_motif_pipeline : string
+val patchbay_lane_cover_motif_watch : string
+val patchbay_lane_cover_motif_solo : string
+val patchbay_lane_cover_motif_other : string
 val keeper_paste_delivery_correction_inlined : string
 val keeper_paste_delivery_correction_unreadable : string
 val runtime_verification_challenge : string

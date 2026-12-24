@@ -733,12 +733,10 @@ let board_context_inference_surface_context (post : Board.post) comments =
     ]
 
 let board_context_inference_message (post : Board.post) =
-  Printf.sprintf
-    "Infer the context of board post %s. Use the supplied board surface \
-     context and MASC tools as needed. Identify related work, missing context, \
-     and whether a follow-up action or board comment is warranted. Do not \
-     invent facts that are not present in board context, memory, or tools."
-    (Board.Post_id.to_string post.id)
+  Prompt_registry.render_prompt_template
+    Prompt_names.keeper_board_context
+    [ "post_id", Board.Post_id.to_string post.id ]
+  |> Result.map String.trim
 
 let resolve_board_context_inference_target ~config (post : Board.post) target_keeper =
   let admit source (resolved_name, meta) =
@@ -819,11 +817,14 @@ let dispatch_board_context_inference ~state ~sw ~clock ~submitted_by ~target_kee
     }
   in
   let post_id = Board.Post_id.to_string post.id in
+  match board_context_inference_message post with
+  | Error detail -> Error (`Internal_server_error detail)
+  | Ok prompt ->
   match
     Keeper_invocation_contract.direct_message
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.Workspace.base_path)
       ~keeper_name:target_keeper
-      ~prompt:(board_context_inference_message post)
+      ~prompt
       ~direct_reply:true
       ~surface_context:(board_context_inference_surface_context post comments)
       ~channel:""

@@ -492,6 +492,12 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "board.flush_interval_sec", "30.1234567"
         ; "process_memory_log.interval_sec", "60.1234567"
         ; "dashboard.keeper_action_stale_sec", "3600.1234567"
+        ; "dashboard.agent_quiet_threshold_sec", "300.2234567"
+        ; "dashboard.agent_stuck_threshold_sec", "900.2234567"
+        ; "official_clients.admission_timeout_sec", "300.3234567"
+        ; "official_clients.session_idle_sec", "1800.1234567"
+        ; "official_clients.context_rollover_threshold", "0.8234567"
+        ; "official_clients.compaction_keep_ratio", "0.2534567"
         ; "maintenance.pulse_interval_sec", "60.1234567"
         ; "maintenance.repo_sync_interval_sec", "300.1234567"
         ; "operator.cache_ttl_sec", "30.1234567"
@@ -592,6 +598,18 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_runtime.Process_memory_log.interval_sec ());
       exact "keeper progress age" 3600.1234567
         (Env_config_runtime.Dashboard.keeper_action_stale_sec ());
+      exact "quiet label age" 300.2234567
+        (Env_config_runtime.Dashboard.agent_quiet_threshold_sec ());
+      exact "stuck label age" 900.2234567
+        (Env_config_runtime.Dashboard.agent_stuck_threshold_sec ());
+      exact "official client admission timeout" 300.3234567
+        (Env_config_runtime.Official_clients.admission_timeout_sec ());
+      exact "idle ACP client time" 1800.1234567
+        (Env_config_runtime.Official_clients.session_idle_sec ());
+      exact "context rollover threshold" 0.8234567
+        (Env_config_runtime.Official_clients.context_rollover_threshold ());
+      exact "compaction keep ratio" 0.2534567
+        (Env_config_runtime.Official_clients.compaction_keep_ratio ());
       exact "maintenance pulse interval" 60.1234567
         (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ());
       exact "repository sync interval" 300.1234567

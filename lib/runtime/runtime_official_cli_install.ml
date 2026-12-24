@@ -14,22 +14,14 @@ let name = function
   | Kimi_code -> "kimi"
   | Muse_code -> "muse"
   | Grok_build -> "grok"
-let source_url = function
-  | Codex -> "https://developers.openai.com/codex/cli/"
-  | Claude -> "https://code.claude.com/docs/en/installation"
-  | Antigravity -> "https://antigravity.google/docs/cli/install/"
-  | Mistral_vibe -> "https://github.com/mistralai/mistral-vibe"
-  | Kimi_code -> "https://www.kimi.com/coding/docs/en/kimi-cli.html"
-  | Muse_code -> "https://dev.meta.ai/docs/muse-code"
-  | Grok_build -> "https://docs.x.ai/build/overview"
-let script = function
-  | Codex -> "https://chatgpt.com/codex/install.sh", "sh"
-  | Claude -> "https://claude.ai/install.sh", "bash"
-  | Antigravity -> "https://antigravity.google/cli/install.sh", "bash"
-  | Mistral_vibe -> "https://mistral.ai/vibe/install.sh", "sh"
-  | Kimi_code -> "https://code.kimi.com/install.sh", "sh"
-  | Muse_code -> "https://dev.meta.ai/install.sh", "bash"
-  | Grok_build -> "https://x.ai/cli/install.sh", "bash"
+let vendor_install client = Runtime_model_services_file.install ~command:(name client)
+let source_url client = (vendor_install client).Runtime_model_services_file.guide
+let script client =
+  let { Runtime_model_services_file.script; shell; guide = _ } = vendor_install client in
+  ( script
+  , match shell with
+    | Runtime_model_services_file.Sh -> "sh"
+    | Runtime_model_services_file.Bash -> "bash" )
 (* An executable regular file at [path], as the path was given. [stat] follows
    a link, so a link to such a file passes; the path returned is the link,
    not its target. The Claude Code installer keeps ~/.local/bin/claude as a

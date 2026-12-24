@@ -157,6 +157,7 @@ let file_owned_keys =
   ; "session.sse_grace_period_sec"
   ; "voice_bridge.http_request_timeout_sec"
   ; "voice_bridge.audio_test_tone_timeout_sec"
+  ; "voice_bridge.whisper_model_url"
   ; "board.flush_interval_sec"
   ; "sandbox.microvm_memory"
   ; "sandbox.microvm_cpus"
@@ -168,6 +169,10 @@ let file_owned_keys =
   ; "official_clients.muse_permission_profile"
   ; "official_clients.client_name"
   ; "official_clients.client_title"
+  ; "official_clients.admission_timeout_sec"
+  ; "official_clients.session_idle_sec"
+  ; "official_clients.context_rollover_threshold"
+  ; "official_clients.compaction_keep_ratio"
   ; "sandbox.microvm_remove_timeout_sec"
   ; "sandbox.microvm_work_volume_size"
   ; "sandbox.microvm_build_volume_size"
@@ -194,6 +199,8 @@ let file_owned_keys =
   ; "dashboard.keeper_action_stale_sec"
   ; "dashboard.access_change_ring_entries"
   ; "dashboard.activity_summary_rows"
+  ; "dashboard.agent_quiet_threshold_sec"
+  ; "dashboard.agent_stuck_threshold_sec"
   ]
 ;;
 
@@ -425,6 +432,14 @@ let refused_meanings =
   ; ( "web_search.searxng_url"
     , "[web_search]\nsearxng_url = \"http://user:secret@search.example\"\n" )
   ; "web_search.searxng_image", "[web_search]\nsearxng_image = \" \"\n"
+  ; ( "voice_bridge.whisper_model_url"
+    , "[voice_bridge]\nwhisper_model_url = \"http://models.example/ggml-small.bin\"\n" )
+  ; ( "voice_bridge.whisper_model_url"
+    , "[voice_bridge]\nwhisper_model_url = \"https://models.example/ggml/\"\n" )
+  ; ( "voice_bridge.whisper_model_url"
+    , "[voice_bridge]\nwhisper_model_url = \"https://models.example/ggml/..\"\n" )
+  ; ( "voice_bridge.whisper_model_url"
+    , "[voice_bridge]\nwhisper_model_url = \"https://user:secret@models.example/a.bin\"\n" )
   ]
 ;;
 
@@ -827,6 +842,96 @@ let test_the_muse_permission_profile_comes_from_the_file () =
     (Result.is_error (host_settings ()))
 ;;
 
+let agent_window tokens =
+  Result.get_ok
+    (Llm_provider.Input_budget.of_agent_window
+       ~model_id:"file-owned-test"
+       ~max_context_tokens:tokens)
+;;
+
+(* What a turn of an official client takes when its model states nothing: the
+   admission wait of Claude Code and Codex, and where an ACP session ends and
+   how much history its summary leaves. *)
+let test_the_official_client_numbers_come_from_the_file () =
+  let module Acp = Masc.Keeper_acp_runtime.For_testing in
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests @@ fun () ->
+  Config_boot_overrides.reset_for_tests ();
+  let admission_waits () =
+    [ (Runtime_claude_code.default_config ~cwd:"/tmp").admission_timeout_s
+    ; (Runtime_codex_app_server.default_config ()).admission_timeout_s
+    ]
+  in
+  let half_full () =
+    Acp.rollover_of_usage
+      ~context_used:(Some 50_000)
+      ~context_size:None
+      ~input_limit:(agent_window 100_000)
+      ~threshold:None
+  in
+  let history =
+    List.init 8 (fun index ->
+      { Agent_core.Types.origin = Agent_core.Llm_provider.Types.Conversation
+      ; role = Agent_core.Types.User
+      ; content = [ Agent_core.Types.Text (Printf.sprintf "ask %d" index) ]
+      ; name = None
+      ; tool_call_id = None
+      ; metadata = []
+      })
+  in
+  let left_out () = snd (Acp.split_older_for_rollover history) in
+  let shipped key = Shipped_runtime_toml.float key in
+  check (list (float 0.)) "an empty store waits as the shipped file says"
+    (List.init 2 (fun _ -> shipped Official_clients.admission_timeout_toml_key))
+    (admission_waits ());
+  check (option (pair int int)) "a half-full session goes on as shipped" None (half_full ());
+  check int "a summary leaves a quarter of the history as shipped" 6 (left_out ());
+  with_runtime_toml
+    "[official_clients]\n\
+     admission_timeout_sec = 12.5\n\
+     session_idle_sec = 60.0\n\
+     context_rollover_threshold = 0.5\n\
+     compaction_keep_ratio = 0.5\n"
+    (fun base_path ->
+       match Keeper_runtime_config.load_and_apply ~base_path with
+       | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure)
+       | Ok count ->
+         check int "the four keys are applied" 4 count;
+         check (list (float 0.)) "both clients wait as the file says" [ 12.5; 12.5 ]
+           (admission_waits ());
+         check (float 0.) "an unused process is kept as the file says" 60.
+           (Official_clients.session_idle_sec ());
+         check (option (pair int int)) "a half-full session ends"
+           (Some (50_000, 100_000)) (half_full ());
+         check int "a summary leaves half of the history" 4 (left_out ()))
+;;
+
+(* The file gives the value the server starts with; the operator's own value,
+   set while it runs, still comes first. *)
+let test_the_agent_label_thresholds_start_from_the_file () =
+  let quiet = Masc.Runtime_settings.dashboard_agent_quiet_threshold_sec in
+  let stuck = Masc.Runtime_settings.dashboard_agent_stuck_threshold_sec in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime_params.clear quiet;
+      Config_boot_overrides.reset_for_tests ())
+  @@ fun () ->
+  Config_boot_overrides.reset_for_tests ();
+  Runtime_params.clear quiet;
+  Runtime_params.clear stuck;
+  with_runtime_toml
+    "[dashboard]\nagent_quiet_threshold_sec = 45.0\nagent_stuck_threshold_sec = 90.0\n"
+    (fun base_path ->
+       match Keeper_runtime_config.load_and_apply ~base_path with
+       | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure)
+       | Ok (_ : int) ->
+         check (float 0.) "quiet starts from the file" 45. (Runtime_params.get quiet);
+         check (float 0.) "stuck starts from the file" 90. (Runtime_params.get stuck);
+         (match Runtime_params.set quiet 120. with
+          | Ok () -> ()
+          | Error detail -> fail detail);
+         check (float 0.) "the operator's value comes first" 120. (Runtime_params.get quiet))
+;;
+
 (* The staged settings file is written once the links are placed, so a disk
    that refuses the write is the first failure a host start can meet after
    files of its own exist. The probe is this executable again, started under
@@ -984,6 +1089,10 @@ let tests () =
             test_the_process_memory_log_settings_come_from_the_file
         ; test_case "the Muse permission profile comes from the file" `Quick
             test_the_muse_permission_profile_comes_from_the_file
+        ; test_case "the official client numbers come from the file" `Quick
+            test_the_official_client_numbers_come_from_the_file
+        ; test_case "the agent label thresholds start from the file" `Quick
+            test_the_agent_label_thresholds_start_from_the_file
         ; test_case "a failed write takes its staged settings file away" `Quick
             test_a_failed_write_takes_its_staged_file_away
         ; test_case "a declared name answers from the file only" `Quick

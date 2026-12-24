@@ -148,6 +148,13 @@ let keeper_vision_extraction_query = "keeper.vision.extraction_query"
 let keeper_postcard_subject = "keeper.postcard.subject"
 let keeper_postcard_memory = "keeper.postcard.memory"
 let keeper_postcard_visit = "keeper.postcard.visit"
+let keeper_board_context = "keeper.board_context"
+let patchbay_lane_cover_image = "patchbay.lane_cover.image"
+let patchbay_lane_cover_motif_goal = "patchbay.lane_cover.motif.goal"
+let patchbay_lane_cover_motif_pipeline = "patchbay.lane_cover.motif.pipeline"
+let patchbay_lane_cover_motif_watch = "patchbay.lane_cover.motif.watch"
+let patchbay_lane_cover_motif_solo = "patchbay.lane_cover.motif.solo"
+let patchbay_lane_cover_motif_other = "patchbay.lane_cover.motif.other"
 let keeper_paste_delivery_correction_inlined = "keeper.paste_delivery.correction_inlined"
 
 let keeper_paste_delivery_correction_unreadable =

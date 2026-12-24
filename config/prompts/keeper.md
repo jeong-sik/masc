@@ -343,8 +343,8 @@ Scheduled keeper wake due
 ### world.event_rows.external_attention_title (vars: surface, urgency, conversation_id)
 External {{surface}} attention ({{urgency}}, conversation {{conversation_id}})
 
-### world.event_rows.owner_mention_title (vars: surface, actor, conversation_id)
-{{actor}} called your owner on {{surface}}, and a patch cable brought you the message (conversation {{conversation_id}})
+### world.event_rows.owner_mention_title (vars: conversation_id)
+Calls your owner, brought by a patch cable ({{conversation_id}})
 
 ### world.event_rows.ask_title (vars: ask_id, surface)
 Answer to your question ({{ask_id}}, from {{surface}})

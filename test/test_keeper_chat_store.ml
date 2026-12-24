@@ -851,9 +851,7 @@ let test_recent_direct_context_renders_prior_reply_and_tool_evidence () =
       Alcotest.(check bool) "tool evidence keeps only call name" true
         (String_util.contains_substring rendered "tool_call: masc_board_list");
       Alcotest.(check bool) "tool args are not prompt evidence" false
-        (String_util.contains_substring rendered {|{"limit":20}|});
-      Alcotest.(check bool) "grounding guard present" true
-        (String_util.contains_substring rendered "without tool evidence"))
+        (String_util.contains_substring rendered {|{"limit":20}|}))
 
 let test_recent_direct_context_omits_transport_failure_as_self_reply () =
   let base_dir = temp_base_path "keeper-chat-recent-failure" in

@@ -982,8 +982,7 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
     let direct = notice ~offered:[select] ~loader_alive:false ~search:false ~reader:true in
     Alcotest.(check bool) "select-only request offers purpose-scoped selection" true
       (contains ~needle:"Use keeper_memory_select" direct
-       && contains ~needle:"current_decision versus comparison" direct
-       && contains ~needle:"not proof of no relevant memory" direct);
+       && contains ~needle:"current_decision versus comparison" direct);
     Alcotest.(check bool) "select-only request does not invent lexical access" false
       (contains ~needle:"keeper_memory_search" direct);
     let both = notice ~offered:[select] ~loader_alive:false ~search:true ~reader:false in

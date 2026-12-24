@@ -18,13 +18,22 @@ fn order(kind: i32, words: &[i32]) -> Vec<i32> {
 /// Recording `which`, from 0 to `last`, of which the part from 100 to `to` goes
 /// round.
 fn learn(which: i32, last: i32, to: i32) -> Vec<i32> {
+    learn_moved(which, last, to, &[])
+}
+/// The same, with controllers that move its settings.
+fn learn_moved(which: i32, last: i32, to: i32, movers: &[[i32; 5]]) -> Vec<i32> {
     let mut settings = [0; SETTINGS];
     settings[8] = 13500; // the filter lets everything through
     settings[46] = -1; // the key that was struck is the one that sounds
     settings[56] = 100; // a semitone for each key
     order(
         1,
-        &[&[which, 0, last, 1, 100, to, 44100, 60, 0], &settings[..]].concat(),
+        &[
+            &[which, 0, last, 1, 100, to, 44100, 60, 0],
+            &settings[..],
+            &movers.concat(),
+        ]
+        .concat(),
     )
 }
 fn line(which: i32) -> Vec<i32> {
@@ -107,11 +116,18 @@ impl Chance {
 
 #[test]
 fn whatever_is_said_the_sound_stays_a_number() {
+    // The velocity moves the pitch and the volume, and the wheel the cutoff.
+    let movers = [
+        [2, 51, 12, 0, 0],
+        [1282, 48, 960, 0, 0],
+        [129, 8, -2400, 0, 2],
+    ];
     let mut chance = Chance(20261224);
     let mut followed = 0;
     for _ in 0..3000 {
         let mut sound = sound();
-        let mut words = [learn(0, 400, 400), line(0), begin(1, 0, 0)].concat();
+        let learnt = learn_moved(0, 400, 400, &movers);
+        let mut words = [learnt, line(0), begin(1, 0, 0)].concat();
         for _ in 0..chance.below(4) {
             let at = chance.below(words.len() as u32) as usize;
             words[at] = match chance.below(5) {

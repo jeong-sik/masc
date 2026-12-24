@@ -1,4 +1,5 @@
-(* Wiki_rank: BM25 over the pages of one wiki. See the interface. *)
+(* Wiki_rank: which pages of one wiki match, ordered by BM25. See the
+   interface. *)
 
 (* Robertson and Zaragoza (2009), section 3.2: k1 between 1.2 and 2.0 and
    b = 0.75 are the usual starting values. Pages are short and of one author,
@@ -179,3 +180,47 @@ let scores ~query texts =
            weighted)
       tables
       lengths
+
+(* A query of two words that are not adjacent in the page is [Every_term]. Read
+   as one run of text it found nothing, and a Keeper took "No pages matching"
+   to mean the wiki held nothing on the subject. *)
+type tier =
+  | Whole_query
+  | Every_term
+[@@deriving enumerate]
+
+let search_text (fm : Wiki_page.frontmatter) ~body =
+  String.concat
+    "\n"
+    [ (fm.title :> string)
+    ; (fm.summary :> string)
+    ; String.concat " " (List.map (fun (tag : Wiki_page.Tag.t) -> (tag :> string)) fm.tags)
+    ; body
+    ]
+
+let rank_matches ~query searchable =
+  let scores = scores ~query (List.map snd searchable) in
+  let hits =
+    List.combine searchable scores
+    |> List.filter_map (fun ((page, text), score) ->
+      let tier =
+        if String_util.contains_query_term_ci text query
+        then Some Whole_query
+        else if String_util.contains_all_query_terms_ci text query
+        then Some Every_term
+        else None
+      in
+      Option.map (fun tier -> page, tier, score) tier)
+  in
+  let whole, every_term =
+    List.partition
+      (fun (_, tier, _) ->
+         match tier with
+         | Whole_query -> true
+         | Every_term -> false)
+      hits
+  in
+  let by_score_desc =
+    List.stable_sort (fun (_, _, left) (_, _, right) -> Float.compare right left)
+  in
+  by_score_desc whole @ by_score_desc every_term

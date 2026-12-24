@@ -2,7 +2,7 @@ import { laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { makeAccount, makeCall, makeJob, makeOffer, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import { runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { stepBody, type Change } from '../models/changes'
-import { accountsFor, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
+import { accountsFor, accountsOfJob, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
 import type { LaneAddonsPayload, RuntimeReviewModelStatus } from './types'
 
 export const roles = [
@@ -35,10 +35,10 @@ const offer = (model: string, over: Parameters<typeof makeOffer>[1] = {}) => mak
 
 /** Of the accounts, `off` is turned off. Nobody says whether `unsaid` takes images. */
 const services = [
-  makeService('claude-code', [makeAccount('a', 0, { maxConcurrent: 2 }), makeAccount('b', 1, { maxConcurrent: 2 }), makeAccount('off', 2, { enabled: false })], {
+  makeService('claude-code', [makeAccount('a', 0), makeAccount('b', 1), makeAccount('off', 2, { enabled: false })], {
     offers: [offer('claude-opus-5-6'), offer('claude-sonnet-5-6')],
   }),
-  makeService('antigravity', [makeAccount('g', 0, { maxConcurrent: 1 })], {
+  makeService('antigravity', [makeAccount('g', 0)], {
     offers: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-carbon-high'].map((model) => offer(model, { efforts: [] })),
   }),
   makeService('zai', [makeAccount('z', 0)], {
@@ -75,6 +75,8 @@ export class Studio {
   legacy = false
   /** What the server says of a model as a reviewer, where that is not that it is one. */
   judged: Readonly<Record<string, RuntimeReviewModelStatus>> = {}
+  /** The calls that orders of Keepers make beside the jobs, and what the server says of them. */
+  inOrders: readonly { readonly account: string; readonly model: string; readonly status: RuntimeReviewModelStatus }[] = []
   /** Whether the server leaves out which names are one model. */
   omitsNames = false
 
@@ -99,7 +101,7 @@ export class Studio {
     const job = settings.jobs.find(({ name }) => name === jobOf(seat))
     if (!job?.enabled) return []
     return job.steps.flatMap(({ service, model, effort, ownAccounts }) =>
-      accountsFor(settings, service, ownAccounts).filter(({ enabled }) => enabled).map(({ name }) => ({
+      accountsOfJob(settings, service, ownAccounts).map(({ name }) => ({
         id: `${name}.${model}${effort ? `-${effort}` : ''}`, provider_id: name, provider: name, model, declared_reasoning_effort: effort,
         review_model: { model_identity: identityOf(model), status: this.judged[model] },
         exact_slot_kind: service === 'zai' ? 'http' : 'cli', exact_body_deadline_missing: service !== 'zai',
@@ -112,7 +114,10 @@ export class Studio {
     const { data: { runtimeResolved } } = runtimeResolvedGqlBody({
       review_model_catalog: { families },
       exact_lanes: { state: 'read', lanes: seats.map((seat) => ({ id: jobOf(seat), runtime_ids: this.calls(seat, this.inUse).map(({ id }) => id) })) },
-      runtimes: [...runtimes.values()],
+      runtimes: [...runtimes.values(), ...this.inOrders.map(({ account, model, status }) => ({
+        id: `${account}.${model}`, provider_id: account, provider: account, model, declared_reasoning_effort: null,
+        review_model: { model_identity: identityOf(model), status },
+      }))],
     })
     if (!this.omitsNames) return { data: { runtimeResolved } }
     const { reviewModelCatalog: _omitted, ...rest } = runtimeResolved

@@ -197,14 +197,19 @@ it.each([
   expect(studio.wrote).toEqual(['models', 'panel'])
 })
 
-it('leaves a client account out that says no number of calls, where nobody chose the accounts', async () => {
-  const { studio } = mount(team())
-  studio.settings = { ...studio.settings, services: studio.settings.services.map((service) => (service.name === 'antigravity'
-    ? { ...service, accounts: [...service.accounts, makeAccount('for-keepers', 1)] } : service)) }
+it.each([
+  ['a client', 'antigravity', 'gemini-4-carbon-high', 'g'],
+  ['an API service', 'zai', 'glm-6', 'z'],
+])('goes past an account of %s that takes no jobs and what is said of its calls, where nobody chose the accounts', async (_, name, model, account) => {
+  const studio = team()
+  studio.settings = { ...studio.settings, services: studio.settings.services.map((service) => (service.name === name
+    ? { ...service, accounts: [...service.accounts, makeAccount('for-keepers', 1, { takesJobs: false })] } : service)) }
+  studio.inOrders = [{ account: 'for-keepers', model, status: 'effort_invalid' }]
+  mount(studio)
   await press('설계 검수', /claude-sonnet-5-6/)
-  await choose(/^gemini-4-carbon-high/)
+  await choose(new RegExp(`^${model}`))
   await waitFor(() => expect(studio.wrote).toEqual(['models', 'panel']))
-  expect(studio.sent[0]).toEqual([{ change: 'set_job', job: 'atlas/outline_peer', steps: [{ service: 'antigravity', model: 'gemini-4-carbon-high', accounts: ['g'] }] }])
+  expect(studio.sent[0]).toEqual([{ change: 'set_job', job: 'atlas/outline_peer', steps: [{ service: name, model, accounts: [account] }] }])
 })
 
 it('assigns what the server calls when the button is pressed, and not what it called when the list was read', async () => {

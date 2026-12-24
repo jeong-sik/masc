@@ -272,6 +272,13 @@ val catalog_provider_id : provider -> string
 val service_of_provider : provider -> Runtime_service.t
 (** The service an account answers for. *)
 
+val takes_jobs : provider -> bool
+(** Whether the account is on and does internal jobs. Each call of a client
+    starts a process here, so its account says how many run at once; an HTTP
+    account says how long a whole request may take. A job whose step names no
+    account goes past those that do not say it, and one that names such an
+    account is refused. *)
+
 (** {1 Layer 2: Model} *)
 
 (** Re-exported from AGENT_CORE so thinking-control capability drift is

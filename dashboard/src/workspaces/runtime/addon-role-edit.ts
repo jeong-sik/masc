@@ -3,7 +3,7 @@
 import type { BilingualCopy } from '../../lib/copy'
 import { stepBody } from '../models/changes'
 import type { Edit } from '../models/edit'
-import { accountsFor, offerOf, ownSteps, serviceNamed, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
+import { accountsOfJob, offerOf, ownSteps, serviceNamed, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
 import { describeChanges, drawDescribed, drawStep, offersSaid, type StepDraft } from '../models/step-draft'
 import { takesPictures, unfitOf, unfitWords, votersOf, type Called, type ReviewRole, type Team } from './addon-role-plan'
 
@@ -33,16 +33,11 @@ export function stepsOfJob(settings: ModelSettings, name: string): readonly Mode
 }
 
 /**
- * The draft with the accounts that are on now written into it, and the same draft where they are. The plugin holds a
+ * The draft with the accounts that are called now written into it, and the same draft where they are. The plugin holds a
  * commission to the calls it began with, so an account that is connected or turned on later must not become one of them.
- * Of a client whose accounts nobody chose, those that do not say how many calls they take at once do no jobs: the server
- * leaves them out, and would refuse them by name.
  */
 export function withAccountsOn(settings: ModelSettings, draft: StepDraft): StepDraft {
-  const on = accountsFor(settings, draft.service, draft.accounts).filter(({ enabled }) => enabled)
-  const isOpen = draft.accounts === null && serviceNamed(settings, draft.service)?.kind === 'CLIENT'
-  const able = isOpen ? on.filter(({ maxConcurrent }) => typeof maxConcurrent === 'number') : on
-  const names = (able.length > 0 ? able : on).map(({ name }) => name)
+  const names = accountsOfJob(settings, draft.service, draft.accounts).map(({ name }) => name)
   return names.length === 0 || names.length === draft.accounts?.length ? draft : { ...draft, accounts: names }
 }
 
@@ -52,7 +47,7 @@ export function troubleAfter(edit: Edit | null, stored: ModelSettings, called: C
   if (!drawn) return null
   const next = new Map(called.admitted)
   for (const seat of seats.filter((entry) => entry.role.id === role.id)) {
-    const calls = stepsOfJob(drawn, seat.job).flatMap((step) => step.calls.filter(({ enabled }) => enabled).map(({ account }) => ({ id: `${account} ${step.model}`, model: step.model, unfit: unfitOf(called, step, [account]) })))
+    const calls = stepsOfJob(drawn, seat.job).flatMap((step) => accountsOfJob(drawn, step.service, step.ownAccounts).map(({ name }) => ({ id: `${name} ${step.model}`, model: step.model, unfit: unfitOf(called, step, [name]) })))
     next.set(role.seats[seat.index]!, calls)
   }
   const voters = votersOf(role, team, { ...called, admitted: next })
@@ -84,7 +79,7 @@ function misfitOf(settings: ModelSettings, role: ReviewRole, { service, model, l
 
 /** What the server said of a call like it, which another step makes or made when the models were read, or `null`. */
 function unfitWordsOf(settings: ModelSettings, called: Called, draft: StepDraft): BilingualCopy | null {
-  const unfit = unfitOf(called, draft, accountsFor(settings, draft.service, draft.accounts).map(({ name }) => name))
+  const unfit = unfitOf(called, draft, accountsOfJob(settings, draft.service, draft.accounts).map(({ name }) => name))
   return unfit && unfitWords(unfit)
 }
 

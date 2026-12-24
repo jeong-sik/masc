@@ -10,7 +10,7 @@ import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
 import { StepRefusal } from '../models/chain'
 import type { Edit } from '../models/edit'
-import type { ModelStep } from '../models/model-types'
+import { accountsOfJob, type ModelStep } from '../models/model-types'
 import { useModels } from '../models/models-view'
 import { CardNote } from '../models/save-note'
 import type { Save } from '../models/saving'
@@ -58,7 +58,7 @@ function Reviewer({ seat, owner, saved, called }: {
   }
   /** The step with what is wrong with it, also where the server calls it and says that it cannot review. */
   const refused = (step: ModelStep): ModelStep => {
-    const unfit = unfitOf(called, step, step.calls.map(({ account }) => account))
+    const unfit = unfitOf(called, step, accountsOfJob(stored, step.service, step.ownAccounts).map(({ name: account }) => account))
     return step.refusal || unfit === null ? step : { ...step, refusal: resolveCopy(unfitWords(unfit)) }
   }
   const reach = (edit: Edit | null) => {

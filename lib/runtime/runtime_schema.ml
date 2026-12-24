@@ -328,6 +328,14 @@ let service_of_provider (provider : provider) : Runtime_service.t =
     , _ ) -> Http (catalog_provider_id provider)
 ;;
 
+let takes_jobs (provider : provider) =
+  provider.enabled
+  &&
+  match exact_slot_kind_of_api_format provider.api_format with
+  | Exact_cli -> Option.is_some provider.max_concurrent
+  | Exact_http -> Option.is_some provider.exact_body_timeout_s
+;;
+
 (** {1 Layer 2: Model — what it can do} *)
 
 (** How an OpenAI-compat backend's request body encodes "enable thinking".

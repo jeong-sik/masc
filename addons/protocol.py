@@ -422,8 +422,7 @@ class Frame(NamedTuple):
 def serve_tools(name: str, version: str, tools: list[dict[str, Any]],
                 dispatch: Callable[[dict[str, Any], Frame], dict[str, object]],
                 *, max_reply_bytes: int | None, decode: Callable[[str], Any] = decode_json,
-                initialize: Callable[[dict[str, Any]], None] | None = None,
-                after_reply: Callable[[], None] | None = None) -> None:
+                initialize: Callable[[dict[str, Any]], None] | None = None) -> None:
     """Synchronous MCP worker. A missing frame ends stdio without truncating a reply."""
     if max_reply_bytes is not None and (type(max_reply_bytes) is not int or max_reply_bytes <= 0):
         raise InvalidInput("max_reply_bytes must be a positive integer")
@@ -459,8 +458,6 @@ def serve_tools(name: str, version: str, tools: list[dict[str, Any]],
             return
         sys.stdout.buffer.write(encoded)
         sys.stdout.buffer.flush()
-        if after_reply is not None:
-            after_reply()
 
 
 def serve(name: str, observe: Callable[[dict, tuple[Source, ...]], dict],

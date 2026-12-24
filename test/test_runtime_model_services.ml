@@ -178,6 +178,21 @@ let test_a_wrong_row_says_where () =
     "[services.codex]\nfirst-stap = { model = \"m\" }\n[services.codex.account]\nprotocol = \"p\"";
   refused "a client that states its own label" ~at:"services.codex.label"
     "[services.codex]\nlabel = \"Codex\"\n[services.codex.account]\nprotocol = \"p\"";
+  let codex_with install =
+    "[services.codex]\n" ^ install ^ "\n[services.codex.account]\nprotocol = \"p\""
+  in
+  refused "a client nobody can install" ~at:"services.codex.install" (codex_with "");
+  refused "a misspelt key of an installer" ~at:"services.codex.install.scirpt"
+    (codex_with
+       "install = { scirpt = \"https://x/i.sh\", shell = \"sh\", guide = \"https://x/\" }");
+  refused "an installer without a page" ~at:"services.codex.install: guide is missing"
+    (codex_with "install = { script = \"https://x/i.sh\", shell = \"sh\" }");
+  refused "an installer fetched in the clear" ~at:"services.codex.install: script is not an https"
+    (codex_with
+       "install = { script = \"http://x/i.sh\", shell = \"sh\", guide = \"https://x/\" }");
+  refused "an installer for another shell" ~at:"services.codex.install: shell is not sh or bash"
+    (codex_with
+       "install = { script = \"https://x/i.sh\", shell = \"zsh\", guide = \"https://x/\" }");
   refused "a key without the page that makes one" ~at:"services.x.key-page"
     "[services.x]\nlabel = \"X\"\nbilling = \"per-use\"\nkey-variable = \"X_KEY\"\n[services.x.account]\nprotocol = \"p\"";
   refused "a plan nobody sells" ~at:"services.x.billing"

@@ -2,6 +2,9 @@ type client = Codex | Claude | Antigravity | Mistral_vibe | Kimi_code | Muse_cod
 type path_error = Working_directory_unavailable of Unix.error
 val path_error_message : path_error -> string
 val name : client -> string
+
+(** The vendor's page about the client. This and the install script's address
+    are the client's [install] in [config/model-services.toml]. *)
 val source_url : client -> string
 
 (** {1 Where a client runs from}

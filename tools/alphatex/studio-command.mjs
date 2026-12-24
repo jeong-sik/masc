@@ -1,9 +1,7 @@
 import { constants } from 'node:fs'
 import { link, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
-import { basename, extname, isAbsolute, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { parseArgs } from 'node:util'
+import { basename, extname, isAbsolute, join } from 'node:path'
 import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, zoomStudioAudio } from './studio-audio.mjs'
 import { importMidiSource } from './midi-source.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
@@ -16,7 +14,7 @@ import { cubaseTrackLevels } from './studio-cubase-levels.mjs'
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
 const directoryName = id => 'studio-' + id
-const fault = (code, message) => Object.assign(new Error(message), { studioCode: code })
+export const fault = (code, message) => Object.assign(new Error(message), { studioCode: code })
 const hash = data => createHash('sha256').update(data).digest('hex')
 
 async function directory(path) {
@@ -351,7 +349,7 @@ async function audioCommand(root, state, request, markSaveEffect) {
   return describeAudio(info, waveform, edit, revision)
 }
 
-const publishes = ['new', 'import', 'save', 'save-as', 'reimport']
+export const publishes = ['new', 'import', 'save', 'save-as', 'reimport']
 export async function studioCommand(projectRoot, request) {
   if (!publishes.includes(request?.op)) return dispatch(projectRoot, request)
   // A failed publication syscall or a lost receipt after publication can
@@ -498,23 +496,4 @@ async function replaceFile(path, bytes) {
     await writeFile(staging, bytes, { mode: 0o600, flag: 'wx' })
     await rename(staging, path)
   } finally { await rm(staging, { force: true }) }
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  let request
-  try {
-    const { values } = parseArgs({ options: { 'project-root': { type: 'string' } } })
-    if (!values['project-root']) throw fault('invalid', 'Music project root is required')
-    const chunks = []
-    for await (const chunk of process.stdin) chunks.push(chunk)
-    request = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    const value = await studioCommand(values['project-root'], request)
-    process.stdout.write(JSON.stringify({ ok: true, value }) + '\n')
-  } catch (error) {
-    const code = error.studioCode ?? (error.code === 'ENOENT' ? 'missing' : error.code ? 'unavailable' : 'invalid')
-    const message = error.studioCode || !error.code ? error.message : code === 'missing' ? 'Music project not found' : 'Could not access the music project'
-    const receipt = { ok: false, code, error: message }
-    if (publishes.includes(request?.op)) receipt.save_disposition = error.studioSaveDisposition ?? 'unconfirmed'
-    process.stdout.write(JSON.stringify(receipt) + '\n')
-  }
 }

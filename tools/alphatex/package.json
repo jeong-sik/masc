@@ -14,12 +14,14 @@
     "@coderline/alphaskia": "3.5.147",
     "@coderline/alphatab": "1.8.4",
     "cli-truncate": "^6.1.1",
-    "esbuild": "0.28.2",
     "jzz": "1.9.6",
     "jzz-midi-smf": "1.9.9",
     "saxes": "6.0.0",
     "string-width": "8.3.0",
     "tonal": "6.5.1",
     "yauzl": "3.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

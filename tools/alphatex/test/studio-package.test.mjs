@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import * as alphaTab from '@coderline/alphatab'
+import { readScore } from '../score-reader.mjs'
+
+const bundler = fileURLToPath(new URL('../bundle-studio-package.mjs', import.meta.url))
+
+// The package where no npm package is installed, and an empty project folder.
+async function packaged(t) {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'studio-package-')))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const studio = join(folder, 'studio'), projects = join(folder, 'projects')
+  await mkdir(projects)
+  bundle(studio)
+  const node = (program, args, input) => {
+    const { stdout, stderr } = spawnSync(process.execPath, [join(studio, program), ...args], { cwd: folder, input, encoding: 'utf8' })
+    assert.equal(stderr, '')
+    return JSON.parse(stdout)
+  }
+  const command = request => node('studio-command.mjs', ['--project-root', projects], JSON.stringify(request))
+  return { studio, projects, node, command }
+}
+
+function bundle(studio) {
+  const { status, stderr } = spawnSync(process.execPath, [bundler, studio], { encoding: 'utf8' })
+  assert.equal(status, 0, stderr)
+}
+
+const value = answer => (assert.equal(answer.ok, true, answer.error), answer.value)
+
+test('the packaged command opens a Guitar Pro score', async t => {
+  const { command } = await packaged(t)
+  const { score } = readScore(String.raw`\title "Band" \track "Bass" :4 3.3 r r r | 5.3 r r r`)
+  const data = Buffer.from(new alphaTab.exporter.Gp7Exporter().export(score)).toString('base64')
+  const song = value(command({ op: 'import', data, name: 'bass.gp' }))
+  assert.deepEqual(song.tracks.map(track => track.name), ['Bass'])
+  assert.equal(song.tracks[0].notes.length, 2)
+  assert.equal(value(command({ op: 'export', id: song.id, format: 'original' })).data, data)
+})
+
+test('the packaged command answers a request it refuses', async t => {
+  const { command } = await packaged(t)
+  assert.equal(command({ op: 'no-such-command' }).ok, false)
+})
+
+test("the packaged worker's program reads the songs that the command wrote", async t => {
+  const { command, node, projects } = await packaged(t)
+  const song = value(command({ op: 'new', title: 'Practice' }))
+  const sizes = { rows_per_page: 20, notes_per_page: 100, name_characters: 192, max_reply_bytes: 262144 }
+  const answer = node('studio-action.mjs', [projects, JSON.stringify(sizes)], JSON.stringify({ kind: 'inspect', project_id: song.id }) + '\n')
+  assert.equal(answer.status, 'confirmed', answer.message)
+})
+
+test('the packaged page loads with no file beside it', async t => {
+  const { studio } = await packaged(t)
+  // A data URL has no neighbours to import from.
+  const page = await import('data:text/javascript;base64,' + (await readFile(join(studio, 'studio.mjs'))).toString('base64'))
+  assert.equal(typeof page.mountStudio, 'function')
+})
+
+test('the package brings the notices of the code in it', async t => {
+  const { studio } = await packaged(t)
+  const notice = await readFile(new URL('../node_modules/@coderline/alphatab/LICENSE', import.meta.url), 'utf8')
+  assert.ok((await readFile(join(studio, 'LICENSES.txt'), 'utf8')).includes(notice.trim()))
+})
+
+test('a new package leaves nothing of the one before', async t => {
+  const { studio } = await packaged(t)
+  const files = await readdir(studio)
+  await writeFile(join(studio, 'part-OLD.mjs'), '')
+  bundle(studio)
+  assert.deepEqual((await readdir(studio)).sort(), files.sort())
+})

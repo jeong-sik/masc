@@ -194,9 +194,6 @@ importers:
       cli-truncate:
         specifier: ^6.1.1
         version: 6.1.1
-      esbuild:
-        specifier: 0.28.2
-        version: 0.28.2
       jzz:
         specifier: 1.9.6
         version: 1.9.6
@@ -215,6 +212,10 @@ importers:
       yauzl:
         specifier: 3.4.0
         version: 3.4.0
+    devDependencies:
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
 
 packages:
 

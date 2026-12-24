@@ -35,8 +35,6 @@ import type {
 import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
 import { TURN_SLOT_SECONDS } from '../keepers/turn-context'
 
-const HANDOFF_MENTION_RE = /@([a-zA-Z0-9_-]{2,48})/g
-
 export interface CompactNumber {
   readonly short: string
   readonly exact: string
@@ -644,27 +642,9 @@ export function buildTeamHandoffPulse(
   const knownSet = new Set(knownKeepers.map(k => k.name))
   const results: PulseHandoffItem[] = []
 
-  const scanMentions = (text: string, author: string, out: Set<string>): void => {
-    if (text.indexOf('@') === -1) return
-    HANDOFF_MENTION_RE.lastIndex = 0
-    let match: RegExpExecArray | null
-    while ((match = HANDOFF_MENTION_RE.exec(text)) !== null) {
-      const candidate = match[1]
-      if (candidate && candidate !== author && (knownSet.size === 0 || knownSet.has(candidate))) {
-        out.add(candidate)
-      }
-    }
-  }
-
   for (const post of posts) {
     if (results.length >= limit) break
-    const extractedMentions = new Set<string>()
-    for (const m of post.mentions) {
-      if (m && m !== post.author) extractedMentions.add(m)
-    }
-    scanMentions(post.title, post.author, extractedMentions)
-    scanMentions(post.body, post.author, extractedMentions)
-    const targets = [...extractedMentions]
+    const targets = post.mentions.filter((name) => name !== post.author)
     const isSuccession = post.succession_parent_id !== null
     const kind: PulseHandoffItem['kind'] = isSuccession
       ? 'succession'

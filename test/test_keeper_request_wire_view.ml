@@ -3,7 +3,9 @@
    counts atoms of the checkpoint history whatever the dialect deletes, so a
    front read from another runtime's record names the same atom here. *)
 
-module Try_provider = Masc.Keeper_turn_driver_try_provider
+module Keeper_carried_range = Masc.Keeper_carried_range
+module Keeper_request_view = Masc.Keeper_request_view
+module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 module Front = Masc.Keeper_carried_front
 module Types = Agent_core.Types
 module Window = Runtime_model_input_tail_window
@@ -55,8 +57,8 @@ let seed first_atom : Front.seed =
   | None -> Alcotest.fail "the history has the seed's atom"
 ;;
 
-let view ~front history : Try_provider.request_view =
-  match Try_provider.For_testing.request_view
+let view ~front history : Keeper_request_view.request_view =
+  match Keeper_turn_driver_try_provider.For_testing.request_view
     ~prepare_request_media:(fun _selected -> Ok (fun messages -> Ok messages))
     ~to_wire:(Agent_core.History.to_wire_message (Agent_core.History.Memory_store.create ()))
     ~provider_config
@@ -64,7 +66,7 @@ let view ~front history : Try_provider.request_view =
     ~measure_wire_bytes:(Masc.Keeper_model_input_wire_bytes.measurer ~config:provider_config)
     ~accepted:None ~front
     ~history_digest_at:(Window.atom_opening_digest history)
-    ~current_turn_results:Try_provider.Current_turn_verbatim
+    ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
     ~base_path:""
     ~turn_boundary:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 })
     ~materialize:(fun ~pending:_ messages -> messages)
@@ -134,8 +136,8 @@ let test_a_declined_projection_hands_over_the_carried_range () =
     { (user "four") with Types.metadata = Types.Reasoning_source.metadata source }
   in
   let v = view ~front:None [ user "one"; assistant "1"; malformed ] in
-  Alcotest.(check bool) "declined" true (Result.is_error v.Try_provider.transmitted);
-  Alcotest.(check int) "the carried range stands in" 3 (List.length v.Try_provider.carried)
+  Alcotest.(check bool) "declined" true (Result.is_error v.Keeper_request_view.transmitted);
+  Alcotest.(check int) "the carried range stands in" 3 (List.length v.Keeper_request_view.carried)
 ;;
 
 let () =

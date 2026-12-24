@@ -1403,7 +1403,7 @@ let argument_fixture capture =
   let source () = Keeper_official_client_host.create_argument_source
     ~base_path ~keeper_name:"context-fixture"
     ~seed:(Some seed) ~replay_prefix ~turn_start:boundary in
-  let librarian_front = Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 1; working_state = None } in
+  let librarian_front = Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = 1; working_state = None } in
   old,current,history,boundary,source,librarian_front,argument_reader base_path
 
 let test_completed_arguments_cross_start_resume_and_reseed ~overflow_resume () =

@@ -214,8 +214,8 @@ let past_input_limit_of_deferral = function
   | Some
       { continuation = Restart_cycle | Resume_operation_checkpoint _
       ; on_deferred = _
-      } -> Keeper_turn_driver_try_provider.Rolls_over
-  | None -> Keeper_turn_driver_try_provider.Runs_to_size_refusal
+      } -> Keeper_turn_input_limit.Rolls_over
+  | None -> Keeper_turn_input_limit.Runs_to_size_refusal
 ;;
 
 (* Why a chat operation goes back to the candidate it failed on: its turn
@@ -2518,7 +2518,7 @@ let read_provider_progress ~base_path ~keeper_name () =
     match Keeper_registry.get ~base_path keeper_name with
     | Some { current_turn_observation = Some obs; _ } ->
       Some
-        { Keeper_turn_driver_try_provider.last_progress_at = obs.last_progress_at
+        { Keeper_provider_stall.last_progress_at = obs.last_progress_at
         ; active_tool_count = obs.active_tool_count
           (* The approval registry owns this fact. Read it in the same probe
              call instead of maintaining another copy on the observation. *)
@@ -2613,7 +2613,7 @@ let run_named
     ?(initial_messages = [])
     ?(history_front = Keeper_turn_history.starts_whole)
     ?argument_demotion_seed
-    ?(this_turn_opening = Keeper_turn_driver_try_provider.Opened_after_its_input)
+    ?(this_turn_opening = Keeper_turn_continuity.Opened_after_its_input)
     ?model_input_projection
     ?temperature
     ?(accept = fun (_ : Agent_core.Types.api_response) -> true)
@@ -2765,40 +2765,40 @@ let run_named
         | Some trace_id ->
           let openings = Eio.Lazy.force initial_openings in
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            Keeper_turn_driver_try_provider.turn_starts
+            Keeper_turn_continuity.turn_starts
               ~config:(Workspace.default_config base_path) ~keeper_name ~trace_id
               ~openings)
         | None ->
-          { Keeper_turn_driver_try_provider.boundary = Keeper_carried_front.Turn_boundary { end_atom = 0 }
+          { Keeper_turn_continuity.boundary = Keeper_carried_front.Turn_boundary { end_atom = 0 }
           ; boundary_before_history = None
           ; this_turn = None
           ; continues = Keeper_turn_log_store.No_rolled_over_turn
           }) in
       let turn_boundary = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        (Eio.Lazy.force turn_starts).Keeper_turn_driver_try_provider.boundary) in
+        (Eio.Lazy.force turn_starts).Keeper_turn_continuity.boundary) in
       let official_client_turn_boundary = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
         official_client_turn_start ~session_id
           ~read_boundary:(fun () -> Eio.Lazy.force turn_boundary)) in
       let continuity = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
         match input_source with
-        | Keeper_request_source.Sessionless sessionless -> Keeper_turn_driver_try_provider.Sessionless sessionless
+        | Keeper_request_source.Sessionless sessionless -> Keeper_turn_continuity.Sessionless sessionless
         | Keeper_request_source.Keeper_history { trace_id } ->
           (match walk_owner with
            | Person_keeper_turn _ | Person_keeper_guest_turn _ | Fork_walk _ | Patch_walk _ ->
-             Keeper_turn_driver_try_provider.Keeper_history
+             Keeper_turn_continuity.Keeper_history
                { trace_id; continuity = No_read_end }
            | Fleet_keeper_turn _ | One_shot_walk ->
              let openings = Eio.Lazy.force initial_openings in
              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                let continuity, note =
-                 Keeper_turn_driver_try_provider.read_keeper_continuity
+                 Keeper_turn_continuity.read_keeper_continuity
                    ~config:(Workspace.default_config base_path)
                    ~keeper_name ~trace_id ~openings
                in
                Option.iter
-                 (Keeper_turn_driver_try_provider.log_continuity_note ~keeper_name)
+                 (Keeper_turn_continuity.log_continuity_note ~keeper_name)
                  note;
-               Keeper_turn_driver_try_provider.Keeper_history { trace_id; continuity })))
+               Keeper_turn_continuity.Keeper_history { trace_id; continuity })))
       in
 	  let refused_carried_front = ref None in
 	  (* The same front the Agent Core branch reads, for the official-client
@@ -2843,9 +2843,9 @@ let run_named
 	     ([Keeper_official_client_host.carried_start_range]). *)
 	  let official_client_continuity () =
 	    match Eio.Lazy.force continuity with
-	    | Keeper_turn_driver_try_provider.Sessionless _ ->
-	      Keeper_turn_driver_try_provider.No_read_end
-	    | Keeper_turn_driver_try_provider.Keeper_history { continuity; trace_id = _ } ->
+	    | Keeper_turn_continuity.Sessionless _ ->
+	      Keeper_turn_continuity.No_read_end
+	    | Keeper_turn_continuity.Keeper_history { continuity; trace_id = _ } ->
 	      continuity
 	  in
 	  (* The same records the Agent Core branch writes before each request
@@ -3951,7 +3951,7 @@ let run_named
           in
           match
             ( admission
-            , Keeper_turn_driver_try_provider.input_limit_of_runtime (Some runtime) )
+            , Keeper_turn_input_limit.input_limit_of_runtime (Some runtime) )
           with
           | Error error, (Some _ | None) ->
             Keeper_official_client_attempt.refused_before_dispatch error
@@ -4505,7 +4505,7 @@ let run_named
               ; attempt_replay_prefix_projection = replay_prefix_projection
               } = admit_input () in
           let request_input = Eio.Lazy.force continuity in
-          let try_provider_ctx : Keeper_turn_driver_try_provider.try_provider_ctx =
+          let try_provider_ctx : Keeper_attempt_context.try_provider_ctx =
             { runtime_id = attempt_runtime_id
             ; request_runtime_id = active_id
             ; input_runtime = Some runtime
@@ -4513,9 +4513,9 @@ let run_named
             ; turn_boundary = Eio.Lazy.force turn_boundary
             ; this_turn_start =
                 (match this_turn_opening with
-                 | Keeper_turn_driver_try_provider.Opened_before_its_input ->
-                   (Eio.Lazy.force turn_starts).Keeper_turn_driver_try_provider.this_turn
-                 | Keeper_turn_driver_try_provider.Opened_after_its_input -> None)
+                 | Keeper_turn_continuity.Opened_before_its_input ->
+                   (Eio.Lazy.force turn_starts).Keeper_turn_continuity.this_turn
+                 | Keeper_turn_continuity.Opened_after_its_input -> None)
             ; history_front
             ; argument_demotion_seed
             ; argument_replay_prefix = replay_prefix_projection
@@ -4638,7 +4638,7 @@ let run_named
             ; preserve_thinking = inference_policy.attempt_preserve_thinking
             ; cooperative_yield_probe
             ; past_input_limit = past_input_limit_of_deferral runtime_retry_deferral
-            ; continues = (Eio.Lazy.force turn_starts).Keeper_turn_driver_try_provider.continues
+            ; continues = (Eio.Lazy.force turn_starts).Keeper_turn_continuity.continues
             ; agent_core_checkpoint
             ; provider_returned_at
             ; on_request_evidence

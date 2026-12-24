@@ -51,8 +51,8 @@ val turn_start : Keeper_carried_front.turn_start
 val read_end
   :  history:Agent_core.Types.message list
   -> handoff
-  -> Keeper_turn_driver_try_provider.continuity
-  -> Keeper_turn_driver_try_provider.continuity
+  -> Keeper_turn_continuity.continuity
+  -> Keeper_turn_continuity.continuity
 
 (** What a request cut from the handoff list carried. Its front is
     {!Model_input_front.Stored.Handoff_list}: it names no message of the

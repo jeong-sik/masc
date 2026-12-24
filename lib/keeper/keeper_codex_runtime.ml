@@ -1782,7 +1782,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                 completed turn acknowledges it, so it names large bytes by blob
                 address, as a host receipt does. *)
              let* response = Keeper_client_tool_outbox.codex_response ~base_path
-                 ~min_result_bytes:Keeper_turn_driver_try_provider.aged_result_min_bytes
+                 ~min_result_bytes:Keeper_carried_range.aged_result_min_bytes
                  receipt.response in
              let receipt : Keeper_client_tool_outbox.receipt =
                {thread_id=receipt.thread_id;turn_id=receipt.turn_id;call_id=receipt.call_id;

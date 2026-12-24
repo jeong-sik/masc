@@ -34,7 +34,7 @@ let seed ~messages first_atom : Keeper_carried_front.seed =
 let carry ?front ?(turn_start = Keeper_carried_front.Turn_boundary { end_atom = 0 }) ?counted_tokens messages =
   Keeper_next_request_forecast.carry
     ~measure:(Keeper_context_core.message_measurer ())
-    ~continuity:(Some Keeper_turn_driver_try_provider.No_read_end)
+    ~continuity:(Some Keeper_turn_continuity.No_read_end)
     ~accepted:None ~front
     ~turn_start
     ~this_turn_start:None
@@ -152,7 +152,7 @@ let test_an_unknown_turn_start_opens_on_the_newest_atom () =
    reads, so the range opens at the boundary, not at the recorded start. *)
 let test_a_known_start_leaves_a_recorded_start_bounded_by_the_boundary () =
   let messages = history ~exchanges:10 ~text_bytes:100 in
-  let continuity = Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 2; working_state = None } in
+  let continuity = Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = 2; working_state = None } in
   let accepted =
     { (seed ~messages 12) with source = Keeper_carried_front.Turn_record { turn = 1 } } in
   let c =

@@ -1,5 +1,8 @@
 open Alcotest
-module Driver = Masc.Keeper_turn_driver_try_provider
+module Keeper_turn_continuity = Masc.Keeper_turn_continuity
+module Keeper_carried_range = Masc.Keeper_carried_range
+module Keeper_request_view = Masc.Keeper_request_view
+module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 
 (* [Driver.For_testing.request_view] over a store that holds no media: these
    histories carry text and tool blocks only. *)
@@ -7,7 +10,7 @@ let request_view ?continuity ?compaction_anchor ?completed_arguments ?held_windo
     ~provider_config ~measure_message_bytes ~front ~accepted ~history_digest_at
     ~current_turn_results ~base_path ~turn_boundary ~materialize messages =
   match
-    Driver.For_testing.request_view ?continuity ?compaction_anchor ?completed_arguments
+    Keeper_turn_driver_try_provider.For_testing.request_view ?continuity ?compaction_anchor ?completed_arguments
       ?held_window ?tools
       ~prepare_request_media:(fun _selected -> Ok (fun messages -> Ok messages))
       ~provider_config ~measure_message_bytes
@@ -33,7 +36,7 @@ let source = [pinned; text T.User "Build the patch."; text T.Assistant "The buil
 (* The Memory writer's read end at [end_atom], with the working state it
    committed ([state], the fixture's by default). *)
 let read_end ?(state = Some working_state) end_atom =
-  Driver.Covered { Driver.end_atom; working_state = state }
+  Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom; working_state = state }
 ;;
 
 (* Every atom of [source] is read. *)
@@ -50,14 +53,14 @@ let view ?front ?held_window ?(continuity = read_end source_end) messages =
   request_view ?held_window ~continuity ~provider_config
     ~measure_message_bytes:measure ~accepted:None ~front
     ~history_digest_at:(Window.atom_opening_digest messages)
-    ~current_turn_results:Driver.Current_turn_verbatim
+    ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
     ~base_path:(Filename.get_temp_dir_name ())
     ~turn_boundary:(Front.Turn_boundary { end_atom = source_end })
     ~materialize:(fun ~pending:_ _ -> fail "unsummarized history entered tool demotion") messages
 ;;
 
 (* The messages the dialect's projection keeps, in history form. *)
-let wire (view : Driver.request_view) = match view.transmitted with
+let wire (view : Keeper_request_view.request_view) = match view.transmitted with
   | Ok messages -> messages
   | Error error -> fail (Agent_core.Llm_provider.Reasoning_history_projection.error_to_string error)
 ;;
@@ -112,9 +115,9 @@ let test_without_a_read_end_a_seed_range_sends_earlier_tool_bodies_as_sent () =
   let front : Front.seed = {first_atom = 0; front = Model_input_front.At_atom front_digest; source = Front.Ledger} in
   let planned = ref 0 in
   let seeded =
-    request_view ~continuity:Driver.No_read_end
+    request_view ~continuity:Keeper_turn_continuity.No_read_end
       ~provider_config ~measure_message_bytes:measure ~accepted:None ~front:(Some front)
-      ~history_digest_at ~current_turn_results:Driver.Current_turn_verbatim
+      ~history_digest_at ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~base_path:(Filename.get_temp_dir_name ())
       ~turn_boundary:(Front.Turn_boundary { end_atom = completed_end })
       ~materialize:(fun ~pending messages -> planned := List.length pending; messages)
@@ -180,9 +183,9 @@ let test_without_a_read_end_the_range_starts_at_the_turn_start () =
   let messages = source @ this_turn in
   let completed_end = snd (Window.annotate source) in
   let project ?front ~turn_boundary () =
-    request_view ~continuity:Driver.No_read_end
+    request_view ~continuity:Keeper_turn_continuity.No_read_end
       ~provider_config ~measure_message_bytes:measure ~accepted:None ~front
-      ~history_digest_at:(Window.atom_opening_digest messages) ~current_turn_results:Driver.Current_turn_verbatim
+      ~history_digest_at:(Window.atom_opening_digest messages) ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~base_path:(Filename.get_temp_dir_name ()) ~turn_boundary
       ~materialize:(fun ~pending:_ _ -> fail "unsummarized history entered demotion") messages in
   (* A seed older than the turn boundary: the earlier turn's assistant atom
@@ -257,7 +260,7 @@ let test_without_a_read_end_the_range_starts_at_the_turn_start () =
 
 let read_end_view continuity messages =
   request_view ~continuity ~provider_config ~measure_message_bytes:measure
-    ~accepted:None ~front:None ~history_digest_at:(Window.atom_opening_digest messages) ~current_turn_results:Driver.Current_turn_verbatim
+    ~accepted:None ~front:None ~history_digest_at:(Window.atom_opening_digest messages) ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
     ~base_path:(Filename.get_temp_dir_name ())
     (* Unread under a read end: the range starts at the read end itself. *)
     ~turn_boundary:(Front.Turn_boundary { end_atom = 0 })
@@ -296,20 +299,20 @@ let test_a_read_end_alone_starts_there () =
 let test_the_view_gives_the_continuity () =
   let messages = source @ [text T.User "Fresh unsummarized work"] in
   let state = Some working_state in
-  let read place = Driver.continuity_of_read (Ok { Point.place; working_state = state }) in
+  let read place = Keeper_turn_continuity.continuity_of_read (Ok { Point.place; working_state = state }) in
   (match read (Point.Covered { end_atom = 1 }) with
-   | Driver.Covered { Driver.end_atom = 1; working_state = Some said }, None ->
+   | Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = 1; working_state = Some said }, None ->
      check string "the read end carries the committed working state" working_state said
    | _ -> fail "a read end in this history was not the continuity");
   (match read Point.Nothing_read with
-   | Driver.No_read_end, Some Driver.Nothing_read -> ()
+   | Keeper_turn_continuity.No_read_end, Some Keeper_turn_continuity.Nothing_read -> ()
    | _ -> fail "a writer that read nothing gave a read end");
   (match read (Point.Front_unresolved (Point.Other_trace { covered = "another-trace" })) with
-   | Driver.No_read_end, Some (Driver.Read_end_unresolved (Point.Other_trace _)) -> ()
+   | Keeper_turn_continuity.No_read_end, Some (Keeper_turn_continuity.Read_end_unresolved (Point.Other_trace _)) -> ()
    | _ -> fail "a read end on another trace gave a read end");
   List.iter (fun reason ->
-    match Driver.continuity_of_read (Error reason) with
-    | (Driver.No_read_end as continuity), Some (Driver.No_view reported) when reported = reason ->
+    match Keeper_turn_continuity.continuity_of_read (Error reason) with
+    | (Keeper_turn_continuity.No_read_end as continuity), Some (Keeper_turn_continuity.No_view reported) when reported = reason ->
       let request = read_end_view continuity messages in
       (match request.composed.origin with
        | Front.Turn_start { end_atom = 0 } -> ()
@@ -353,20 +356,20 @@ let test_the_forecast_takes_the_drivers_start () =
       (function Front.Covered { end_atom = 1 } -> true | _ -> false);
       "an accepted start past the read end", alone, Some held_seed, Some accepted, boundary,
       (function Front.Carried (Front.Turn_record { turn = 3 }) -> true | _ -> false);
-      "a held seed", Driver.No_read_end, Some held_seed, None, boundary,
+      "a held seed", Keeper_turn_continuity.No_read_end, Some held_seed, None, boundary,
       (function Front.Carried Front.Ledger -> true | _ -> false);
-      "an outlived seed", Driver.No_read_end, Some outlived_seed, None, boundary,
+      "an outlived seed", Keeper_turn_continuity.No_read_end, Some outlived_seed, None, boundary,
       (function Front.Turn_start { end_atom = 2 } -> true | _ -> false);
-      "the turn boundary", Driver.No_read_end, None, None, boundary,
+      "the turn boundary", Keeper_turn_continuity.No_read_end, None, None, boundary,
       (function Front.Turn_start { end_atom = 2 } -> true | _ -> false);
-      "an unknown boundary", Driver.No_read_end, None, None, unknown,
+      "an unknown boundary", Keeper_turn_continuity.No_read_end, None, None, unknown,
       (function Front.Turn_start_unknown _ -> true | _ -> false) ]
   in
   List.iter (fun (name, continuity, front, accepted, turn_boundary, expected) ->
     let driver =
       request_view ~continuity ~provider_config
         ~measure_message_bytes:measure ~accepted ~front ~history_digest_at:digest_at
-        ~current_turn_results:Driver.Current_turn_verbatim
+        ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
         ~base_path:(Filename.get_temp_dir_name ()) ~turn_boundary
         ~materialize:(fun ~pending:_ messages -> messages) messages in
     let forecast =
@@ -400,14 +403,14 @@ let test_a_window_that_stays_keeps_its_working_state () =
       (wire (view ?held_window messages))
   in
   let held ~at text =
-    { Driver.window_opened_at = at
+    { Keeper_carried_range.window_opened_at = at
     ; markers_before = 0
     ; working_state =
         Option.map (fun text -> { Masc.Keeper_model_input_ledger.text; read_end = at }) text
     }
   in
   let opened_with = "[Librarian working state: the summary the window opened with]" in
-  let current = [ [ T.Text (Driver.working_state_text working_state) ] ] in
+  let current = [ [ T.Text (Keeper_turn_continuity.working_state_text working_state) ] ] in
   check bool "a window that stays carries the text it opened with" true
     (carried ~held_window:(held ~at:opened_at (Some opened_with)) ()
      = [ [ T.Text opened_with ] ]);
@@ -421,9 +424,9 @@ let test_a_window_that_stays_keeps_its_working_state () =
     ; front = Model_input_front.At_atom (Option.get (Window.atom_opening_digest messages opened_at)) }
   in
   let held_window = held ~at:opened_at (Some opened_with) in
-  let fallback : Driver.continuity list =
-    [ fst (Driver.continuity_of_read (Error (`Stopped Masc.Librarian_store.Memory_unreadable)))
-    ; fst (Driver.continuity_of_read (Ok { Point.place = Point.Front_unresolved
+  let fallback : Keeper_turn_continuity.continuity list =
+    [ fst (Keeper_turn_continuity.continuity_of_read (Error (`Stopped Masc.Librarian_store.Memory_unreadable)))
+    ; fst (Keeper_turn_continuity.continuity_of_read (Ok { Point.place = Point.Front_unresolved
           (Point.Turn_log_unread { detail = "file moved" }); working_state = Some working_state }))
     ]
   in
@@ -460,7 +463,7 @@ let test_a_start_past_the_read_end_keeps_the_working_state () =
   let projected =
     request_view ~continuity:summarized ~provider_config
       ~measure_message_bytes:measure ~accepted:(Some accepted) ~front:None
-      ~history_digest_at:digest_at ~current_turn_results:Driver.Current_turn_verbatim
+      ~history_digest_at:digest_at ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~base_path:(Filename.get_temp_dir_name ())
       ~turn_boundary:(Front.Turn_boundary { end_atom = 4 })
       ~materialize:(fun ~pending:_ messages -> messages) messages in
@@ -478,13 +481,13 @@ let test_a_start_past_the_read_end_keeps_the_working_state () =
      read end reports the same one. The requests differ all the same: that
      one opens the same range with no working state ahead of it. *)
   let seeded =
-    let held_window : Driver.held_window =
+    let held_window : Keeper_carried_range.held_window =
       { window_opened_at = accepted.first_atom; markers_before = 0
       ; working_state = Some { Masc.Keeper_model_input_ledger.text = working_state; read_end = source_end } }
     in
-    request_view ~continuity:Driver.No_read_end ~held_window ~provider_config
+    request_view ~continuity:Keeper_turn_continuity.No_read_end ~held_window ~provider_config
       ~measure_message_bytes:measure ~accepted:None ~front:(Some accepted)
-      ~history_digest_at:digest_at ~current_turn_results:Driver.Current_turn_verbatim
+      ~history_digest_at:digest_at ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~base_path:(Filename.get_temp_dir_name ())
       ~turn_boundary:(Front.Turn_boundary { end_atom = 4 })
       ~materialize:(fun ~pending:_ messages -> messages) messages in
@@ -547,7 +550,7 @@ let test_a_start_past_the_read_end_carries_the_anchor_over_the_gap () =
     let projected =
       request_view ?held_window ?compaction_anchor ~continuity:(read_end read_to)
         ~provider_config ~measure_message_bytes:measure ~accepted:(Some accepted) ~front:None
-        ~history_digest_at:digest_at ~current_turn_results:Driver.Current_turn_verbatim
+        ~history_digest_at:digest_at ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
         ~base_path:(Filename.get_temp_dir_name ())
         ~turn_boundary:(Front.Turn_boundary { end_atom = 4 })
         ~materialize:(fun ~pending:_ messages -> messages) messages
@@ -581,11 +584,11 @@ let test_a_start_past_the_read_end_carries_the_anchor_over_the_gap () =
     [ "working state"; "anchor" ]
     (ahead ~compaction_anchor:(anchor_through (source_end - 1)) ~read_to:(source_end - 1) ());
   let held ~committed_at =
-    { Driver.window_opened_at = 3
+    { Keeper_carried_range.window_opened_at = 3
     ; markers_before = 0
     ; working_state =
         Some
-          { Masc.Keeper_model_input_ledger.text = Driver.working_state_text working_state
+          { Masc.Keeper_model_input_ledger.text = Keeper_turn_continuity.working_state_text working_state
           ; read_end = committed_at
           }
     }
@@ -641,9 +644,9 @@ let test_completed_bodies_go_raw_until_a_size_refusal () =
      carries the completed "older" exchange and this turn. *)
   let behind = read_end source_end in
   let carried = pinned :: (older @ current) in
-  let refused = Driver.Current_turn_demoted { refused_atom_count = snd (Window.annotate messages) } in
+  let refused = Keeper_carried_range.Current_turn_demoted { refused_atom_count = snd (Window.annotate messages) } in
   let project ?(base_path = base_path) ?(continuity = Some behind)
-      ?(current_turn_results = Driver.Current_turn_verbatim) () =
+      ?(current_turn_results = Keeper_carried_range.Current_turn_verbatim) () =
     request_view ?continuity
       ~provider_config ~measure_message_bytes:measure ~accepted:None ~front:None
       ~history_digest_at:(Window.atom_opening_digest messages) ~current_turn_results
@@ -674,7 +677,7 @@ let test_completed_bodies_go_raw_until_a_size_refusal () =
   (* No read end and no seed: the range starts at the completed boundary, so
      this turn goes raw. *)
   check string "without a read end only this turn goes, raw" (encode (pinned :: current))
-    (encode (project ~continuity:(Some Driver.No_read_end) ()));
+    (encode (project ~continuity:(Some Keeper_turn_continuity.No_read_end) ()));
   let summarized = project ~continuity:(Some (read_end completed_end)) () |> without_working_state in
   check string "covered prefix excluded, unfinished suffix intact" (encode (pinned :: current))
     (encode summarized);
@@ -697,7 +700,7 @@ let test_failed_externalization_keeps_raw_body () =
   let projected = request_view
     ~continuity:behind ~provider_config ~measure_message_bytes:measure
     ~accepted:None ~front:None ~history_digest_at:(Window.atom_opening_digest messages)
-    ~current_turn_results:(Driver.Current_turn_demoted { refused_atom_count = snd (Window.annotate messages) })
+    ~current_turn_results:(Keeper_carried_range.Current_turn_demoted { refused_atom_count = snd (Window.annotate messages) })
     ~base_path ~turn_boundary:(Front.Turn_boundary { end_atom = completed_end })
     ~materialize:(fun ~pending messages ->
       let outcome = Masc.Keeper_model_input_demotion.materialize
@@ -736,13 +739,13 @@ let test_finished_turn_images_reach_the_wire_as_handles () =
     let front : Front.seed =
       {first_atom = 0; front = Model_input_front.At_atom (Option.get (history_digest_at 0)); source = Front.Ledger} in
     match
-      Driver.For_testing.request_view ~images:Masc.Keeper_model_input_image_handle.Images_as_handles
-        ~continuity:Driver.No_read_end
+      Keeper_turn_driver_try_provider.For_testing.request_view ~images:Masc.Keeper_model_input_image_handle.Images_as_handles
+        ~continuity:Keeper_turn_continuity.No_read_end
         ~prepare_request_media:(fun _selected -> Ok (fun messages -> Ok messages))
         ~provider_config ~measure_message_bytes:measure
         ~measure_wire_bytes:(Masc.Keeper_model_input_wire_bytes.measurer ~config:provider_config)
         ~front:(Some front) ~accepted:None ~history_digest_at
-        ~current_turn_results:Driver.Current_turn_verbatim ~base_path:""
+        ~current_turn_results:Keeper_carried_range.Current_turn_verbatim ~base_path:""
         ~turn_boundary:(Front.Turn_boundary { end_atom = turn_end })
         ~materialize:(fun ~pending:_ messages -> messages)
         ~to_wire:(Agent_core.History.to_wire_message store) messages
@@ -764,7 +767,7 @@ let test_finished_turn_images_reach_the_wire_as_handles () =
       | Document _ | Audio _ -> pixels, texts)
       blocks ([], [])
   in
-  let wire_of (view : Driver.request_view) =
+  let wire_of (view : Keeper_request_view.request_view) =
     on_the_wire (List.concat_map (fun (m : Agent_core.Llm_provider.Types.message) -> m.content) view.carried_wire)
   in
   let first = request (ended @ running) in

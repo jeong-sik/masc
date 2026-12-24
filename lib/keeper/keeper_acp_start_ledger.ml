@@ -46,7 +46,7 @@ let ledger_request ~system_prompt ~tools { openings; place } =
 (* The size signal on this lane (RFC keeper-context-window-in-tokens): the
    ledger holds the agent's own count for the last start range this runtime
    sent. When that count passed the declared limit, the next start opens
-   where {!Keeper_turn_driver_try_provider.past_max_context} moves it, ahead
+   where {!Keeper_carried_range.past_max_context} moves it, ahead
    of the stored seed, as the Agent Core lanes do. *)
 let seed_past_max_context
       ~keeper_name
@@ -72,7 +72,7 @@ let seed_past_max_context
       None
   in
   match
-    Keeper_turn_driver_try_provider.past_max_context
+    Keeper_carried_range.past_max_context
       ~input_limit:(Some input_limit)
       ~finished_turn:Keeper_model_input_ledger.Carried_whole
       ~continuity:librarian_front
@@ -81,7 +81,7 @@ let seed_past_max_context
       ledger
   with
   | None -> carried_front_seed
-  | Some { Keeper_turn_driver_try_provider.moved_to; window_first_atom; peak_tokens; _ } ->
+  | Some { Keeper_carried_range.moved_to; window_first_atom; peak_tokens; _ } ->
     Log.Keeper.info
       ~keeper_name
       "ACP start range passed max context runtime=%s peak_tokens=%d limit_tokens=%d \

@@ -10,7 +10,7 @@ type complete_fn =
 
 (* A non-streaming call shows no progress until it completes, and a call made
    from inside a tool is outside the attempt watchdog's view
-   ([Keeper_turn_driver_try_provider.attempt_stalled] exempts a tool in
+   ([Keeper_provider_stall.attempt_stalled] exempts a tool in
    flight), so this boundary bounds the call itself. The keeper's no-progress
    threshold bounds the whole call, the wait for the binding's admission
    permit included: a call queued behind another keeper's stream makes no

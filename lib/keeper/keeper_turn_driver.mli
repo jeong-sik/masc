@@ -656,7 +656,7 @@ val run_named :
   ?argument_demotion_seed:Agent_core.Types.message list ->
   (* Raw pre-admission history; native continuations supply their retained
      initial seed. Absence leaves ToolUse inputs verbatim. *)
-  ?this_turn_opening:Keeper_turn_driver_try_provider.this_turn_opening ->
+  ?this_turn_opening:Keeper_turn_continuity.this_turn_opening ->
   (* Whether the turn log's open [Opened] came before this turn's input, so
      its baseline is where the turn began (rules 7 and 8 of RFC
      librarian-lifecycle §4.10; {!Keeper_run_prompt.this_turn_opening}).
@@ -937,7 +937,7 @@ module For_testing : sig
   val read_provider_progress :
     base_path:string ->
     keeper_name:string ->
-    unit -> Keeper_turn_driver_try_provider.provider_progress_sample option
+    unit -> Keeper_provider_stall.provider_progress_sample option
   (** The production watchdog's registry probe. Missing observations and read
       failures return [None]; Eio cancellation propagates. Approval waits are
       read from the shared approval registry, not copied onto the turn. *)
@@ -1132,10 +1132,10 @@ module For_testing : sig
 
   val past_input_limit_of_deferral :
     runtime_retry_deferral option ->
-    Keeper_turn_driver_try_provider.past_input_limit
+    Keeper_turn_input_limit.past_input_limit
   (** Whether a lane rolls over at the active binding's declared input limit
-      ({!Keeper_turn_driver_try_provider.Rolls_over}) or runs to a provider
-      size refusal ({!Keeper_turn_driver_try_provider.Runs_to_size_refusal}):
+      ({!Keeper_turn_input_limit.Rolls_over}) or runs to a provider
+      size refusal ({!Keeper_turn_input_limit.Runs_to_size_refusal}):
       both heartbeat cycles ([Restart_cycle]) and message operations
       ([Resume_operation_checkpoint]) roll over; runs with no lane continuation
       ([None]) run to size refusal (#58097). *)

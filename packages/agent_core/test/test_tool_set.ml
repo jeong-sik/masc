@@ -23,13 +23,13 @@ let test_empty () =
     (List.map (fun (t : Tool.t) -> t.schema.name) (Tool_set.to_list Tool_set.empty))
 ;;
 
-let test_singleton () =
+let test_one_tool () =
   let t = make_tool "alpha" in
-  let s = Tool_set.singleton t in
-  Alcotest.(check int) "singleton size" 1 (Tool_set.size s);
-  Alcotest.(check (list string)) "singleton names" [ "alpha" ] (Tool_set.names s);
-  Alcotest.(check bool) "singleton mem" true (Tool_set.mem "alpha" s);
-  Alcotest.(check bool) "singleton not mem" false (Tool_set.mem "beta" s)
+  let s = Tool_set.of_list [ t ] in
+  Alcotest.(check int) "size" 1 (Tool_set.size s);
+  Alcotest.(check (list string)) "names" [ "alpha" ] (Tool_set.names s);
+  Alcotest.(check bool) "mem" true (Tool_set.mem "alpha" s);
+  Alcotest.(check bool) "not mem" false (Tool_set.mem "beta" s)
 ;;
 
 let test_of_list_dedup () =
@@ -51,13 +51,6 @@ let test_merge_last_writer_wins () =
   match Tool_set.find "y" m with
   | None -> Alcotest.fail "expected y"
   | Some found -> Alcotest.(check string) "right wins" "v2_y" found.schema.description
-;;
-
-let test_validate_ok () =
-  let s = Tool_set.of_list [ make_tool "a"; make_tool "b" ] in
-  match Tool_set.validate s with
-  | Ok () -> ()
-  | Error _ -> Alcotest.fail "expected Ok"
 ;;
 
 (* ── QCheck property tests ───────────────────────────────── *)
@@ -127,12 +120,6 @@ let prop_merge_idempotent =
        = List.sort String.compare (Tool_set.names s))
 ;;
 
-(** validate always Ok for well-constructed sets *)
-let prop_validate_ok =
-  QCheck.Test.make ~count:200 ~name:"validate_always_ok" arb_tool_set (fun s ->
-    Tool_set.validate s = Ok ())
-;;
-
 (* ── Runner ──────────────────────────────────────────────── *)
 
 let () =
@@ -140,10 +127,9 @@ let () =
     "Tool_set"
     [ ( "unit"
       , [ Alcotest.test_case "empty" `Quick test_empty
-        ; Alcotest.test_case "singleton" `Quick test_singleton
+        ; Alcotest.test_case "one tool" `Quick test_one_tool
         ; Alcotest.test_case "of_list dedup" `Quick test_of_list_dedup
         ; Alcotest.test_case "merge last-writer-wins" `Quick test_merge_last_writer_wins
-        ; Alcotest.test_case "validate ok" `Quick test_validate_ok
         ] )
     ; ( "properties"
       , List.map
@@ -152,7 +138,6 @@ let () =
           ; prop_merge_left_id
           ; prop_merge_right_id
           ; prop_merge_idempotent
-          ; prop_validate_ok
           ] )
     ]
 ;;

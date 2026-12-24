@@ -1,6 +1,5 @@
-(** Private owner of exact-output measurement receipt identity, durable codec,
-    and monotonic callback transitions. The public surface is re-exported only
-    by [Exact_output]. *)
+(** Private owner of exact-output measurement receipt identity and durable
+    codec. The public surface is re-exported only by [Exact_output]. *)
 
 type measurement_dispatch_fact = Exact_output_flow_admission.measurement_dispatch_fact =
   | No_measurement_dispatch
@@ -54,27 +53,6 @@ type measurement_receipt_snapshot_decode_error =
   | Measurement_receipt_snapshot_invalid_field of string
   | Measurement_receipt_snapshot_integrity_mismatch
 
-type measurement_receipt_transition_conflict =
-  | Measurement_operation_mismatch
-  | Measurement_operation_binding_mismatch
-  | Measurement_invalid_commit_phase of measurement_receipt_phase
-  | Measurement_invalid_previous_boundary of
-      { phase : measurement_receipt_phase
-      ; dispatch : measurement_dispatch_fact
-      ; outcome : measurement_outcome option
-      }
-  | Measurement_phase_regression of
-      { previous_phase : measurement_receipt_phase
-      ; incoming_phase : measurement_receipt_phase
-      }
-  | Measurement_evidence_conflict
-
-type measurement_receipt_transition =
-  | Measurement_dispatch_intent
-  | Measurement_terminal_advance
-  | Measurement_idempotent_replay
-  | Measurement_transition_conflict of measurement_receipt_transition_conflict
-
 val flow_id_to_string : flow_id -> string
 val flow_visit_ordinal_to_int : flow_visit_ordinal -> int
 val measurement_operation_id_to_string : measurement_operation_id -> string
@@ -112,11 +90,6 @@ val measurement_receipt_snapshot_of_string
 val measurement_receipt_snapshot_decode_error_to_string
   :  measurement_receipt_snapshot_decode_error
   -> string
-
-val classify_measurement_receipt_transition
-  :  previous:measurement_receipt_snapshot option
-  -> incoming:measurement_receipt_snapshot
-  -> measurement_receipt_transition
 
 val measurement_receipt_same_operation
   :  measurement_receipt_snapshot

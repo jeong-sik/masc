@@ -13,16 +13,7 @@ type t =
   ; by_name : Tool.t Tool_map.t
   }
 
-type dep_error =
-  | DuplicateName of string
-  | EmptyName
-
 let empty = { tools = []; by_name = Tool_map.empty }
-
-let singleton tool =
-  let by_name = Tool_map.singleton tool.Tool.schema.Types.name tool in
-  { tools = [ tool ]; by_name }
-;;
 
 let of_list tools =
   (* Last occurrence wins: iterate forward, add keeps last *)
@@ -53,26 +44,3 @@ let find name set = Tool_map.find_opt name set.by_name
 let mem name set = Tool_map.mem name set.by_name
 let size set = List.length set.tools
 let names set = List.map (fun (t : Tool.t) -> t.schema.Types.name) set.tools
-
-let validate set =
-  let errors = ref [] in
-  List.iter
-    (fun (tool : Tool.t) -> if tool.schema.name = "" then errors := EmptyName :: !errors)
-    set.tools;
-  (* Check internal consistency: list length = map size *)
-  if List.length set.tools <> Tool_map.cardinal set.by_name
-  then (
-    let _ =
-      List.fold_left
-        (fun seen (tool : Tool.t) ->
-           let name = tool.schema.name in
-           if Name_set.mem name seen then errors := DuplicateName name :: !errors;
-           Name_set.add name seen)
-        Name_set.empty
-        set.tools
-    in
-    ());
-  match !errors with
-  | [] -> Ok ()
-  | errs -> Error (List.rev errs)
-;;

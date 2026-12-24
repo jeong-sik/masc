@@ -14,9 +14,6 @@
 (** Read entire file contents. *)
 val read_file : string -> (string, Error.t) result
 
-(** Write file atomically via .tmp + rename. Creates parent dirs. *)
-val write_file : string -> string -> (unit, Error.t) result
-
 (** Append content to file. Creates parent dirs if needed.
     The file is created with mode [0o600] (owner read/write only). *)
 val append_file : string -> string -> (unit, Error.t) result

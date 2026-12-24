@@ -18,7 +18,6 @@ type t
 (** {1 Construction} *)
 
 val empty : t
-val singleton : Tool.t -> t
 val of_list : Tool.t list -> t
 
 (** {1 Composition} *)
@@ -33,15 +32,3 @@ val find : string -> t -> Tool.t option
 val mem : string -> t -> bool
 val size : t -> int
 val names : t -> string list
-
-(** {1 Validation} *)
-
-type dep_error =
-  | DuplicateName of string
-  | EmptyName
-
-(** Validate the tool set.  Returns [Ok ()] if all tool names are
-    non-empty and unique within the set (which is guaranteed by
-    construction, so this always returns [Ok ()] unless the internal
-    invariant is broken). *)
-val validate : t -> (unit, dep_error list) result

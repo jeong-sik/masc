@@ -53,6 +53,7 @@
  (libraries
   masc.tool_dispatch_laws
   masc.reasoning_replay_laws
+  masc.media_format
   masc.sample_rank
   masc.secret_patterns
   agent_core_strings

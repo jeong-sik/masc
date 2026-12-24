@@ -22,35 +22,8 @@ type dimensions =
   ; height : int
   }
 
-(* Exactly the formats [detect_dimensions] can read. A media type outside this
-   set is refused before any process is spawned: the scalers would be handed
-   bytes whose result this module cannot check against the bound. *)
-type media_type =
-  | Png
-  | Jpeg
-  | Gif
-  | Webp
-
-let all_media_types = [ Png; Jpeg; Gif; Webp ]
-
-let media_type_to_string = function
-  | Png -> "image/png"
-  | Jpeg -> "image/jpeg"
-  | Gif -> "image/gif"
-  | Webp -> "image/webp"
-;;
-
-(* The inverse is derived from [media_type_to_string] over [all_media_types]
-   so there is one spelling of each name; the string side of the boundary is
-   open and anything not in the closed set is [None]. *)
-let media_type_of_string name =
-  List.find_opt
-    (fun media_type -> String.equal (media_type_to_string media_type) name)
-    all_media_types
-;;
-
 let file_extension_of_media_type = function
-  | Png -> ".png"
+  | Image_format.Png -> ".png"
   | Jpeg -> ".jpg"
   | Gif -> ".gif"
   | Webp -> ".webp"
@@ -70,7 +43,7 @@ let scaler_to_string = function
 type scaler_plan =
   { scaler : scaler
   ; argv : string list
-  ; output_media_type : media_type
+  ; output_media_type : Image_format.t
   }
 
 type captured_output =
@@ -264,12 +237,12 @@ let scaler_plans ~max_dim ~in_file ~out_file media_type =
   let bound = string_of_int max_dim in
   let sips =
     match media_type with
-    | Webp ->
+    | Image_format.Webp ->
       (* macOS sips cannot write WebP, but can convert WebP to PNG *)
       { scaler = Sips
       ; argv =
           [ scaler_to_string Sips; "-s"; "format"; "png"; "-Z"; bound; in_file; "--out"; out_file ]
-      ; output_media_type = Png
+      ; output_media_type = Image_format.Png
       }
     | Png | Jpeg | Gif ->
       { scaler = Sips
@@ -400,7 +373,9 @@ let downscale_with_status
   =
   try
     let max_dim = Option.value max_dim_opt ~default:(max_dimension ()) in
-    match media_type_of_string media_type with
+    match Image_format.of_wire_mime media_type with
+    (* The scalers would be handed bytes whose result [detect_dimensions]
+       cannot check against the bound, so no process is spawned. *)
     | None -> fall_back ~media_type ~bytes (Unsupported_media_type media_type)
     | Some parsed_media_type ->
       (match detect_dimensions bytes with
@@ -426,7 +401,7 @@ let downscale_with_status
                  (scaler_to_string scaler)
                  (String.concat "; " (List.map attempt_to_string failed_before)));
             record_downscale ~result:Metric_ok ~reason:Reason_downscaled;
-            ( (media_type_to_string out_media_type, out_bytes)
+            ( (Image_format.wire_mime out_media_type, out_bytes)
             , Downscaled { original_dims = dims; scaled_dims; scaler; failed_before } )
           | Error reason -> fall_back ~media_type ~bytes reason))
   with

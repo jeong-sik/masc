@@ -390,30 +390,28 @@ let sniff_webm bytes =
 let sniff_media bytes =
   let len = String.length bytes in
   let starts prefix = String.starts_with ~prefix bytes in
-  if len >= 8 && starts Rgb_png.signature
-  then Some Image_png
-  else if len >= 3 && starts "\xff\xd8\xff"
-  then Some Image_jpeg
-  else if len >= 6 && (starts "GIF87a" || starts "GIF89a")
-  then Some Image_gif
-  else if len >= 12 && starts "RIFF" && String.sub bytes 8 4 = "WEBP"
-  then Some Image_webp
-  else if len >= 12 && starts "RIFF" && String.sub bytes 8 4 = "WAVE"
-  then Some Audio_wav
-  else if len >= 4 && starts "OggS"
-  then Some Audio_ogg
-  else if len >= 4 && starts "MThd"
-  then Some Audio_midi
-  else
-    match sniff_iso_bmff bytes with
-    | Some _ as m -> m
-    | None ->
-      (match sniff_webm bytes with
-       | Some _ as m -> m
-       | None ->
-         if (len >= 3 && starts "ID3") || is_mpeg_audio_frame_sync bytes
-         then Some Audio_mpeg
-         else None)
+  match Image_format.of_bytes bytes with
+  | Some Png -> Some Image_png
+  | Some Jpeg -> Some Image_jpeg
+  | Some Gif -> Some Image_gif
+  | Some Webp -> Some Image_webp
+  | None ->
+    if len >= 12 && starts "RIFF" && String.sub bytes 8 4 = "WAVE"
+    then Some Audio_wav
+    else if len >= 4 && starts "OggS"
+    then Some Audio_ogg
+    else if len >= 4 && starts "MThd"
+    then Some Audio_midi
+    else
+      match sniff_iso_bmff bytes with
+      | Some _ as m -> m
+      | None ->
+        (match sniff_webm bytes with
+         | Some _ as m -> m
+         | None ->
+           if (len >= 3 && starts "ID3") || is_mpeg_audio_frame_sync bytes
+           then Some Audio_mpeg
+           else None)
 ;;
 
 type sniffed =

@@ -443,9 +443,12 @@ module Tool_results_appended_at = struct
   ;;
 end
 
+let pp_digest fmt digest = Format.fprintf fmt "%S" (Agent_core_sha256.to_hex digest)
+
 (** Exact producer binding for stored reasoning artifacts. *)
 module Reasoning_source = struct
-  type provider_instance = Provider_instance_id of string [@@deriving show]
+  type provider_instance = Provider_instance_id of (Agent_core_sha256.t [@printer pp_digest])
+  [@@deriving show]
 
   type t =
     { provider_kind : Provider_kind.t
@@ -463,21 +466,11 @@ module Reasoning_source = struct
   [@@deriving show]
 
   let key = "agent_core.reasoning_source.v2"
-  let sha256_hex_length = 64
-
-  let provider_instance_id_is_canonical value =
-    String.length value = sha256_hex_length
-    && String.for_all
-         (function
-           | '0' .. '9' | 'a' .. 'f' -> true
-           | _ -> false)
-         value
-  ;;
 
   let provider_instance ~base_url ~request_path =
     let canonical value = Uri.of_string value |> Uri.canonicalize |> Uri.to_string in
     let material = canonical base_url ^ "\000" ^ canonical request_path in
-    Provider_instance_id (Agent_core_sha256.hex material)
+    Provider_instance_id (Agent_core_sha256.digest_string material)
   ;;
 
   let create ~provider_kind ~provider_instance ~canonical_model_id ~replay_contract =
@@ -518,7 +511,7 @@ module Reasoning_source = struct
     let (Provider_instance_id provider_instance_id) = source.provider_instance in
     `Assoc
       [ "provider_kind", `String (Provider_kind.to_string source.provider_kind)
-      ; "provider_instance_id", `String provider_instance_id
+      ; "provider_instance_id", `String (Agent_core_sha256.to_hex provider_instance_id)
       ; "canonical_model_id", `String source.canonical_model_id
       ; "replay_contract", Reasoning_replay_contract.to_yojson source.replay_contract
       ]
@@ -548,10 +541,11 @@ module Reasoning_source = struct
          , List.assoc "provider_instance_id" fields
          , List.assoc "canonical_model_id" fields )
        with
-       | `String provider_raw, `String provider_instance_id, `String canonical_model_id
-         when provider_instance_id_is_canonical provider_instance_id ->
-         (match Provider_kind.of_string provider_raw with
-          | Some provider_kind
+       | `String provider_raw, `String provider_instance_id, `String canonical_model_id ->
+         (match
+            Provider_kind.of_string provider_raw, Agent_core_sha256.of_hex provider_instance_id
+          with
+          | Some provider_kind, Ok provider_instance_id
             when String.equal provider_raw (Provider_kind.to_string provider_kind) ->
             (match Reasoning_replay_contract.of_yojson (List.assoc "replay_contract" fields) with
              | Error _ -> None
@@ -565,7 +559,7 @@ module Reasoning_source = struct
                 with
                 | Ok source -> Some source
                 | Error _ -> None))
-          | Some _ | None -> None)
+          | (Some _ | None), (Ok _ | Error _) -> None)
        | _ -> None)
     | _ :: _, _ | [], Error _ -> None
   ;;
@@ -604,8 +598,8 @@ end
 (** Creation-prefix identity for a stored reasoning artifact. See the mli. *)
 module Reasoning_prefix = struct
   type t =
-    { request_digest : string
-    ; message_digest : string
+    { request_digest : Agent_core_sha256.t [@printer pp_digest]
+    ; message_digest : Agent_core_sha256.t [@printer pp_digest]
     }
   [@@deriving show]
 
@@ -617,21 +611,11 @@ module Reasoning_prefix = struct
   [@@deriving show]
 
   let key = "agent_core.reasoning_prefix.v2"
-  let sha256_hex_length = 64
-
-  let digest_is_canonical value =
-    String.length value = sha256_hex_length
-    && String.for_all
-         (function
-           | '0' .. '9' | 'a' .. 'f' -> true
-           | _ -> false)
-         value
-  ;;
 
   let to_json (prefix : t) =
     `Assoc
-      [ "request_digest", `String prefix.request_digest
-      ; "message_digest", `String prefix.message_digest
+      [ "request_digest", `String (Agent_core_sha256.to_hex prefix.request_digest)
+      ; "message_digest", `String (Agent_core_sha256.to_hex prefix.message_digest)
       ]
   ;;
 
@@ -645,9 +629,12 @@ module Reasoning_prefix = struct
     | Error _ -> None
     | Ok fields ->
       (match List.assoc "request_digest" fields, List.assoc "message_digest" fields with
-       | `String request_digest, `String message_digest
-         when digest_is_canonical request_digest && digest_is_canonical message_digest ->
-         Some { request_digest; message_digest }
+       | `String request_digest, `String message_digest ->
+         (match
+            Agent_core_sha256.of_hex request_digest, Agent_core_sha256.of_hex message_digest
+          with
+          | Ok request_digest, Ok message_digest -> Some { request_digest; message_digest }
+          | Error _, _ | _, Error _ -> None)
        | _ -> None)
   ;;
 

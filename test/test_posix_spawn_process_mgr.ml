@@ -874,6 +874,30 @@ let test_group_without_its_owned_leader_is_not_ours () =
        ])
 ;;
 
+(* The rows come from the kernel only on Darwin, which has no /proc. There
+   every child reaped above also reads its own group as one zombie. *)
+let test_a_running_group_has_a_live_member () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Time.with_timeout_exn clock 10. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let input, release = Eio_unix.pipe sw in
+  let proc =
+    Eio.Process.spawn ~sw (Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:2.)
+      ~stdin:input [ "/bin/sh"; "-c"; "read release; exit 0" ]
+  in
+  let pid = Eio.Process.pid proc in
+  let from_the_kernel, from_proc =
+    if Sys.file_exists "/proc/self/stat" then None, Some true else Some true, None
+  in
+  check (option bool) "in the kernel's rows" from_the_kernel (Members.live_member_left pid);
+  check (option bool) "in /proc" from_proc (Members.proc_live_member_left pid);
+  Eio.Flow.copy_string "exit\n" release;
+  match Eio.Process.await proc with
+  | `Exited code -> check int "the leader exits" 0 code
+  | `Signaled _ -> fail "the leader was signalled"
+;;
+
 let () =
   run "posix_spawn_process_mgr"
     [ ( "a group signal that reached nobody",
@@ -884,7 +908,9 @@ let () =
         ; test_case "a live member makes EPERM a refusal" `Quick
             test_live_member_is_a_refusal
         ; test_case "a group needs the leader this process owns" `Quick
-            test_group_without_its_owned_leader_is_not_ours ])
+            test_group_without_its_owned_leader_is_not_ours
+        ; test_case "a running group has a live member" `Quick
+            test_a_running_group_has_a_live_member ])
     ; ( "original process identity",
         [ test_case "birth observation survives original child reap" `Quick
             test_original_birth_survives_reap ])

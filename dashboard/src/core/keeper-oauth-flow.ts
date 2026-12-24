@@ -788,17 +788,58 @@ export function saveKeeperOAuthClient(params: {
   return apiMutate<Record<string, unknown>>('POST', '/api/v1/keepers/oauth/client', body)
 }
 
-/** Detaches one account of a service from a Keeper; absent is `default`. The others stay. */
+/** What the service did with the login of a detached account. `unread`: the answer did not say. */
+export type LoginRevocation =
+  | { readonly kind: 'revoked' | 'not_asked' | 'not_published' | 'unread' }
+  | { readonly kind: 'not_sent' | 'failed'; readonly detail: string | null }
+
+function readLoginRevocation(answer: unknown): LoginRevocation {
+  const revocation = isRecord(answer) ? answer.revocation : undefined
+  if (!isRecord(revocation)) return { kind: 'unread' }
+  switch (revocation.kind) {
+    case 'revoked':
+    case 'not_asked':
+    case 'not_published':
+      return { kind: revocation.kind }
+    case 'not_sent':
+    case 'failed':
+      return { kind: revocation.kind, detail: typeof revocation.detail === 'string' ? revocation.detail : null }
+    default:
+      return { kind: 'unread' }
+  }
+}
+
+/** Why a login that was to be revoked is still good at the service; `null` when it was revoked. */
+export function whyNotRevoked(revocation: LoginRevocation): string | null {
+  switch (revocation.kind) {
+    case 'revoked': return null
+    case 'not_asked': return '폐기를 요청하지 않음'
+    case 'not_published': return '서비스가 폐기 요청을 받지 않거나, 보낼 토큰이 없었음'
+    case 'unread': return '서버 답에 폐기 결과가 없음'
+    case 'not_sent': return revocation.detail ?? '폐기를 요청하지 못함'
+    case 'failed': return revocation.detail ?? '서비스가 폐기를 거절함'
+  }
+}
+
+/**
+ * Detaches one account of a service from a Keeper; absent is `default`. The others stay. The service is asked to
+ * revoke the login only with [revoke]: some end every login made with the same app. A detach that succeeds says
+ * nothing about the service, so the answer is what the service did.
+ */
 export function disconnectKeeperOAuth(
   keeper: string,
   provider: string,
   account?: string,
-): Promise<Result<Record<string, unknown>, ApiError>> {
-  return apiMutate<Record<string, unknown>>('POST', '/api/v1/keepers/oauth/disconnect', {
+  revoke = false,
+): Promise<Result<LoginRevocation, ApiError>> {
+  return apiMutate<unknown>('POST', '/api/v1/keepers/oauth/disconnect', {
     keeper,
     provider,
     ...accountFields(account),
-  }).then(markingIdentityChange)
+    ...(revoke ? { revoke: true } : {}),
+  })
+    .then(markingIdentityChange)
+    .then(res => res.ok ? { ok: true, value: readLoginRevocation(res.value) } : res)
 }
 
 /** Turns one attached service on or off for a Keeper. */

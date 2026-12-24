@@ -479,8 +479,9 @@ let execute_post t ~epoch req =
                  {
                    keeper;
                    label =
-                     Say.make ~ko:("OAuth 연결 해제됨: " ^ target)
-                       ~en:("OAuth disconnected: " ^ target);
+                     Say.make
+                       ~ko:("OAuth 연결 해제됨: " ^ target ^ ". 서비스에는 로그인이 남습니다")
+                       ~en:("OAuth disconnected: " ^ target ^ ". The service still has the login");
                    result;
                  })
         | Cmd.Post_github_token { keeper; _ } ->

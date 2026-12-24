@@ -42,6 +42,16 @@
   max-width: 28rem;
 }
 
+.kp-identity-revoke {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  margin-top: var(--sp-1);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
 .kp-identity-account-hint,
 .kp-identity-account-problem {
   font-size: var(--fs-12);

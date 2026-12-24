@@ -300,6 +300,8 @@ val record_client_document_refused :
     then registers, which still signs in. *)
 
 type revocation =
+  | Revoke_not_asked
+      (** the operator did not ask, so nothing was sent *)
   | Revoke_not_published
       (** the provider publishes no revocation endpoint, or there was no token
           of ours to revoke (a GitHub CLI provider's credential belongs to
@@ -322,6 +324,8 @@ val disconnect :
   keeper:string ->
   provider_id:string ->
   account:Keeper_oauth_account.t ->
+  revoke:bool ->
+      (** Whether the operator also asked the provider to forget the token. *)
   now:float ->
   unit ->
   (Yojson.Safe.t, string) result
@@ -330,11 +334,13 @@ val disconnect :
     Deletes the refresh token file entry, clears the access-token and expiry
     env entries, and deletes the tool catalog that made the attachment
     visible to the Keeper's runtime -- so the next turn stops offering its
-    tools. Then, best effort, asks the provider to forget the refresh token
-    (RFC 7009) when it publishes a revocation endpoint, and reports that
-    outcome separately: a local deletion and a provider revocation are not
-    the same act, and a provider that cannot be reached does not undo the
-    deletion. The returned object is also written as a receipt under
+    tools. With [revoke], then asks the provider, best effort, to forget the
+    refresh token (RFC 7009) when it publishes a revocation endpoint, and
+    reports that outcome separately: a local deletion and a provider
+    revocation are not the same act, and a provider that cannot be reached
+    does not undo the deletion. Without it no request is sent. Google ends
+    every login of a project when one of its tokens is revoked, so masc does
+    not decide this on its own. The returned object is also written as a receipt under
     [.masc/identity/disconnects/<keeper>/<provider>.json]. *)
 
 val account_named : string option -> (Keeper_oauth_account.t, string) result

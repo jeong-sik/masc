@@ -765,8 +765,12 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 - **저장된 토큰.** refresh 토큰 파일 엔트리와 access 토큰·만료 env 엔트리를
   지우고, 그 Keeper·서비스의 도구 카탈로그도 함께 지웁니다. 다음 턴부터 그
   도구를 건네받지 않습니다.
-- **공급자 revoke.** 서비스가 폐기 엔드포인트를 공개했으면 masc 이 refresh 토큰을
-  그리로 best effort 로 보냅니다. 결과는 응답의 `revocation.kind` 에 있습니다.
+- **공급자 revoke.** 요청에 `"revoke":true` 가 있을 때만 서비스에 폐기를
+  부탁합니다. 대시보드에서는 서비스 아래의 확인란입니다. Google 은 토큰 하나를
+  폐기하면 [그 프로젝트의 로그인을 모두 끊습니다][google-revoke]. 같은 앱으로
+  로그인한 다른 Keeper 도 끊길 수 있습니다. 부탁하지 않으면 `revocation.kind` 는
+  `not_asked` 입니다. 부탁하면 서비스가 공개한 폐기 엔드포인트로 refresh 토큰을
+  best effort 로 보냅니다. 결과는 응답의 `revocation.kind` 에 있습니다.
   `revoked` 는 서비스가 답했다는 뜻입니다. `failed` 는 거절했거나 닿지 못했다는
   뜻이며 로컬 삭제는 그대로입니다. `not_published` 는 보낼 곳이나 보낼 것이
   없었다는 뜻입니다. 서비스가 폐기 엔드포인트를 공개하지 않았거나 masc 가 가진
@@ -776,9 +780,11 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
   뜻입니다.
 
 로컬 삭제와 서비스 쪽 폐기는 같은 일이 아닙니다. 떼어내기는 항상 지우지만,
-서비스에는 *부탁*만 할 수 있습니다. 응답이 `failed`, `not_published`, `not_sent`
-중 하나이고 지금 서비스가 토큰을 잊어야 한다면, 서비스 계정 설정에서 직접
+서비스에는 *부탁*만 할 수 있습니다. 응답이 `not_asked`, `failed`, `not_published`,
+`not_sent` 중 하나이고 지금 서비스가 토큰을 잊어야 한다면, 서비스 계정 설정에서 직접
 폐기하세요.
+
+[google-revoke]: https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke
 
 떼어내기는 스위치와 다릅니다. 스위치(대시보드의 `끄기` / `켜기`)는 그 Keeper 에게
 서비스를 꺼 두고 토큰은 남기므로, 다시 켤 때 새로 동의하지 않아도 됩니다.

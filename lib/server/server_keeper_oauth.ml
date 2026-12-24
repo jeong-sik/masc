@@ -725,6 +725,11 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  |> app_state_to_json )
              ; accounts
              ; "several_accounts", `Bool (Provider.takes_several_accounts provider)
+             ; ( "login_kept_here"
+               , `Bool
+                   (match provider.Provider.credential_source with
+                    | Provider.Oauth_exchange -> true
+                    | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> false) )
              ]
              @ apps_fields ~base_path ~provider
            in
@@ -1377,6 +1382,10 @@ let reject_callback ?provider_error ?iss ~base_path ~state ~now () =
    Keeper with no token, which is the part this process controls. *)
 
 type revocation =
+  | Revoke_not_asked
+      (** the operator did not ask for it. Google ends every login of a
+          project when one of its tokens is revoked, so a request can cut off
+          other Keepers *)
   | Revoke_not_published
       (** the provider publishes no revocation endpoint, or there was no
           token of ours to revoke (a GitHub CLI provider's credential belongs
@@ -1388,6 +1397,7 @@ type revocation =
   | Revoke_failed of string  (** the endpoint answered a refusal, or nothing *)
 
 let revocation_to_json = function
+  | Revoke_not_asked -> `Assoc [ "kind", `String "not_asked" ]
   | Revoke_not_published -> `Assoc [ "kind", `String "not_published" ]
   | Revoke_not_sent detail ->
     `Assoc [ "kind", `String "not_sent"; "detail", `String detail ]
@@ -1435,8 +1445,77 @@ let write_disconnect_receipt ~base_path ~keeper_name ~provider_id ~account json 
   Keeper_identity_tools.write_json_snapshot ~path json
 ;;
 
+(* Ask the service to revoke a login whose files are already gone here. *)
+let revoke_login ?transports ~clock ~(config : Workspace.config) ~(provider : Provider.t)
+    ~refresh_token ~client ~client_issuer ~now () =
+  let base_path = config.Workspace.base_path in
+  let token =
+    match refresh_token with
+    | Some value when not (String.equal (String.trim value) "") -> Some value
+    | Some _ | None -> None
+  in
+  match provider.Provider.credential_source, token with
+  (* [gh] minted and holds this credential; masc never wrote a token of its
+     own and cannot revoke one it does not have. Clearing the account store is
+     the operator's act, in [gh]. No other credential was issued to masc, or
+     the operator issued it elsewhere and keeps it. *)
+  | (Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer), (Some _ | None)
+  | Provider.Oauth_exchange, None -> Revoke_not_published
+  | Provider.Oauth_exchange, Some token ->
+    let transports =
+      match transports with
+      | Some transports -> transports
+      | None -> Keeper_identity_tools.http_transports ~clock
+    in
+    (match transports.Keeper_identity_tools.discover ~mcp_url:provider.Provider.mcp_url with
+     | Error err ->
+       (* Discovery failed, so we cannot tell whether the provider publishes
+          a revocation endpoint; no request was sent, and the receipt records
+          why instead of claiming the endpoint is absent. *)
+       Revoke_not_sent
+         (Printf.sprintf "could not discover revocation endpoint: %s"
+            (Keeper_oauth_discovery.error_to_string err))
+     | Ok discovered ->
+       (match discovered.Keeper_oauth_discovery.revocation_endpoint with
+        | None -> Revoke_not_published
+        | Some url ->
+          (* RFC 7009 has the client identify itself, and the token belongs to
+             the client this login used. When that client cannot be named, a
+             request with an empty client_id would only come back as the
+             provider's refusal and hide the reason, so none is sent and the
+             receipt says why. The deletion never depended on this. *)
+          let client =
+            match client with
+            | Ok None -> Error Store.Not_bound
+            | Error problem -> Error (Store.Binding_unreadable problem)
+            | Ok (Some binding) ->
+              Store.redeeming_client_for_issuer ~identity_dir:(identity_dir ~base_path)
+                ~provider
+                ~stored:{ Store.binding; issuer = client_issuer }
+                ~expected_issuer:discovered.Keeper_oauth_discovery.issuer
+                ~now
+          in
+          (match client with
+           | Error reason -> Revoke_not_sent (unnamed_client_reason reason)
+           | Ok (client_id, client_secret) ->
+             let auth_method =
+               Keeper_oauth_flow.select_token_auth_method
+                 ~preferred:provider.Provider.oauth.token_endpoint_auth_method
+                 ~discovered ~client_secret ()
+             in
+             (match
+                Keeper_oauth_flow.revoke
+                  ~post:transports.Keeper_identity_tools.token_post
+                  ?client_secret ~auth_method ~url ~client_id ~token
+                  ~token_type_hint:"refresh_token" ()
+              with
+              | Ok () -> Revoke_revoked
+              | Error error ->
+                Revoke_failed (Keeper_oauth_flow.revoke_error_to_string error)))))
+;;
+
 let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider_id
-    ~account ~now () =
+    ~account ~revoke ~now () =
   let base_path = config.Workspace.base_path in
   let* provider = provider_of_id provider_id in
   let* () = Provider.accepts_account provider account in
@@ -1455,75 +1534,12 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
     | None -> false
   in
   let revocation =
-    match provider.Provider.credential_source with
-    | Provider.Github_cli _ ->
-      (* [gh] minted and holds this credential; masc never wrote a token of
-         its own and cannot revoke one it does not have. Clearing the account
-         store is the operator's act, in [gh]. *)
-      Revoke_not_published
-    (* No credential was ever issued, or the operator issued it elsewhere
-       and keeps it; masc has nothing of its own to revoke. *)
-    | Provider.No_credential | Provider.Operator_bearer -> Revoke_not_published
-    | Provider.Oauth_exchange when not had_refresh_token -> Revoke_not_published
-    | Provider.Oauth_exchange ->
-      let transports =
-        match transports with
-        | Some transports -> transports
-        | None -> Keeper_identity_tools.http_transports ~clock
-      in
-      (match
-         transports.Keeper_identity_tools.discover
-           ~mcp_url:provider.Provider.mcp_url
-       with
-       | Error err ->
-         (* Discovery failed, so we cannot tell whether the provider publishes
-            a revocation endpoint; no request was sent, and the receipt records
-            why instead of claiming the endpoint is absent. *)
-         Revoke_not_sent
-           (Printf.sprintf "could not discover revocation endpoint: %s"
-              (Keeper_oauth_discovery.error_to_string err))
-       | Ok discovered ->
-         (match discovered.Keeper_oauth_discovery.revocation_endpoint with
-          | None -> Revoke_not_published
-          | Some url ->
-            (* RFC 7009 has the client identify itself, and the token
-               belongs to the client this Keeper's login used. When that
-               client cannot be named, a request with an empty client_id
-               would only come back as the provider's refusal and hide the
-               reason, so none is sent and the receipt says why. The
-               deletion above never depended on this. *)
-            let client =
-              match detached.Keeper_identity_tools.client with
-              | Ok None -> Error Store.Not_bound
-              | Error problem -> Error (Store.Binding_unreadable problem)
-              | Ok (Some binding) ->
-                Store.redeeming_client_for_issuer ~identity_dir:(identity_dir ~base_path)
-                  ~provider
-                  ~stored:
-                    { Store.binding
-                    ; issuer = detached.Keeper_identity_tools.client_issuer
-                    }
-                  ~expected_issuer:discovered.Keeper_oauth_discovery.issuer
-                  ~now
-            in
-            (match client with
-             | Error reason -> Revoke_not_sent (unnamed_client_reason reason)
-             | Ok (client_id, client_secret) ->
-               let auth_method =
-                 Keeper_oauth_flow.select_token_auth_method
-                   ~preferred:provider.Provider.oauth.token_endpoint_auth_method
-                   ~discovered ~client_secret ()
-               in
-               (match
-                  Keeper_oauth_flow.revoke
-                    ~post:transports.Keeper_identity_tools.token_post
-                    ?client_secret ~auth_method ~url ~client_id
-                    ~token:(Option.value refresh_token ~default:"")
-                    ~token_type_hint:"refresh_token" ()
-                with
-                | Ok () -> Revoke_revoked
-                | Error error ->
-                  Revoke_failed (Keeper_oauth_flow.revoke_error_to_string error)))))
+    if revoke
+    then
+      revoke_login ?transports ~clock ~config ~provider ~refresh_token
+        ~client:detached.Keeper_identity_tools.client
+        ~client_issuer:detached.Keeper_identity_tools.client_issuer ~now ()
+    else Revoke_not_asked
   in
   let receipt =
     `Assoc

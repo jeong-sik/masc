@@ -254,17 +254,20 @@ grep -rnE \
   -e '/api/v1/setup/host-(accounts/(add|login|models|unused/(check|add|remove))|providers/(add|models))' \
   -e 'runtime-(resume|probe)([^a-zA-Z/_-]|$)' \
   -e '(masc_keeper_event_bus_drain_total|background_poll|masc_keeper_clear|session_record_started)' \
-  -e '(dashboardShell|dashboardTools|DashboardTools(Ready|Warming|Result)|runtimeDefaults|setupInventory)' \
+  -e '(dashboardShell|DashboardShell|dashboardTools|DashboardTool|[rR]untimeDefault|setupInventory|Setup(Inventory|Integration|CredentialKind|HostLogin|Support))' \
+  -e '([mM]ergedActivity|Preset(Lane|Snapshot|BoolSetting|IntSetting|SavedSettingState|PreservedLaneSetting|SkippedLane)|KeeperMemory(ChangesSinceStart|PassChanges))' \
+  -e '(^|[^a-zA-Z0-9_/-]|%[0-9A-Fa-f][0-9A-Fa-f]|\\[nrt])(preset|lanes)([^a-zA-Z0-9_/-]|$)' \
   -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary|tools|board|config|exact-lane-runs|gate|keeper-costs|nav-event|provider-usage-history|runtime-probe|scheduled-automation|standalone-lanes|tool-quality|workspace|workspace-memory-(context|inventory|ledger))([^a-zA-Z_-]|$)' \
   -e '/api/v1/keepers/[^/]+/(metrics|board-attention/status|chat/history/initial-reply|file-changes|trajectory|transitions|lifecycle|eval|state-diagram|clear)([^a-zA-Z/_-]|$)' \
   -e 'MASC_KEEPER_MEMORY_OS_(RECALL|LIBRARIAN)' \
   -e '(execution_snapshot|operator_snapshot|operator_digest|project_snapshot|transport_health_snapshot|workspace_message_delivery_changed|x-masc-execution-publication-epoch)' \
   -e 'masc_(dashboard_execution_render_phase_seconds|dashboard_snapshot_latency_seconds|dashboard_metric_all_zeros|keeper_lifecycle_malformed_total|telemetry_unified_source_read_failures_total|tool_assignment_telemetry_failures_total|operator_snapshot_stale_served_total|telemetry_summary_cache_rescans_total|cache_(hits_total|misses_total|stuck_evictions_total|stuck_elapsed_seconds))' \
-  -e '(runtimeResolved|modelTableId|bindingTableKey|exactBodyDeadlineMissing|matchesLoadedConfig|outsideOrders|RuntimeAssignmentUnavailable)' \
+  -e '([rR]untimeResolved|modelTableId|bindingTableKey|exactBodyDeadlineMissing|matchesLoadedConfig|outsideOrders|RuntimeAssignmentUnavailable)' \
   -e '(missing_catalog_model|disabled_runtime_ids|unavailable_assignments|configured_default_runtime_id)' \
   -e 'masc_keeper_(up|runtime_assign)([^a-zA-Z_-]|$)' \
   -e '(SYSTEM_LOG|preservedLaneSettings|skippedLanes|MASC_PORT|--print-port|disconnect_account)' \
-  -e '(tasks/result|tasks/list)' \
+  -e '(tasks/(result|list|get|cancel)|io\.modelcontextprotocol/tasks)' \
+  -e '(/api/v1/operator/digest|masc_operator_digest|source_notification_failures)' \
   -e '(dashboardGate|DashboardGatePendingApproval)([^a-zA-Z/_-]|$)' \
   -e '/api/v1/external-activity/(mine/)?gate([^a-zA-Z/_-]|$)' \
   -e '(asyncRequests|AsyncRequest(Status|InFlight|Done|Cancelling|Cancelled|Lost|PersistenceFailed)?)([^a-zA-Z/_-]|$)' \
@@ -274,7 +277,12 @@ grep -rnE \
   "$WATCHERS"
 ```
 
-아무것도 나오지 않으면 이 폴더에는 없는 것입니다. 나온 줄은 다음과 같이 고칩니다.
+아무것도 나오지 않으면 이 폴더에는 이 이름을 그대로 적은 줄이 없습니다. **이름을 나누거나 바꿔 적은 앱은 나오지
+않습니다.** 예를 들어 `/api/v1/dashboard`를 변수에 두고 `/shell`만 적거나, 주소의 `/`를 `\/`로 적은 앱입니다. 그런
+앱이 있으면 위의 표와 직접 견줍니다. 폴더 안의 심볼릭 링크도 따라가지 않습니다. 링크가 가리키는 폴더는 `WATCHERS`에
+그 경로를 적어 한 번 더 찾습니다.
+
+나온 줄이 모두 고칠 줄은 아닙니다. 0.90.0에도 있는 이름이 함께 나옵니다. 다음과 같이 보고 고칩니다.
 
 - 서버가 살아 있는지만 보던 것이면 `/health/live`나 `/health/ready`로 바꿉니다.
   0.89.0에도 있으므로 지금 바꿔도 됩니다. 상태를 자세히 읽던 것이면
@@ -296,8 +304,11 @@ grep -rnE \
   0이던 칸입니다.
 - `ignored_legacy_keys`는 아래에서, `recent_activity`처럼 `operator`의 Keeper 칸이던 이름은 위 표에서 봅니다.
   `masc_keeper_status`의 답에서 읽던 `latest_tool_names`는 그대로 남습니다.
-- `dashboardShell`, `dashboardTools`, `setupInventory`는 이름은 남고 안의 칸이 줄었습니다. 위
-  표의 칸을 묻는지 봅니다.
+- `dashboardShell`, `dashboardTools`, `setupInventory`, `preset`, `mergedActivityConnection`과 `Dashboard`, `Setup`,
+  `Preset`, `MergedActivity`로 시작하는 타입은 이름이 남고 안의 칸이나 값이 줄었습니다. 그 쿼리나 fragment가 위 표의
+  칸이나 값을 쓰는지 봅니다. 표에 타입째 없어진다고 적힌 것은 모두 고칩니다.
+- `lanes`는 이벤트 이름이거나 `preset` 쿼리 안에 있을 때만 고칩니다. 이벤트면 위의 「Add-on이 바뀐 것을 `lanes`
+  이벤트로 알던 앱」을 보고, 쿼리면 그 안에서 `available`, `slots`, `thinking`, `maxOutputTokens`를 묻는지 봅니다.
 - `maxOutputTokens`, `pollIntervalSec`, `poll_interval_sec`가 나오면 프리셋이나 iMessage 연결을 읽는 줄인지
   보고, 맞으면 위의 타입 표대로 고칩니다.
 - `runtimeResolved`도 이름은 남고 안의 칸이 줄었습니다. 위 표의 칸을 묻는지 봅니다.

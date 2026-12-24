@@ -65,16 +65,17 @@ export const SETTINGS_PAGES = [
   {
     id: 'keepers',
     title: { ko: 'Keeper · 자율 실행', en: 'Keepers & Autonomy' },
-    about: { ko: 'Keeper가 스스로 일을 시작하는 때와 한 턴의 크기를 정합니다.', en: 'Choose when Keepers start work by themselves and how large a turn is.' },
+    about: { ko: 'Keeper가 스스로 일을 시작하는 때와 한 턴에 담는 것, 승인을 기다리는 방법을 정합니다.', en: 'Choose when Keepers start work by themselves, what a turn carries and how approvals wait.' },
     sections: [
       { id: 'start', title: { ko: '일을 시작하는 때', en: 'When a Keeper starts work' }, note: {
         ko: '모든 Keeper에 적용됩니다. Keeper가 깨어나거나 글을 받아 일을 시작하고 마칠 때까지가 한 턴입니다.',
         en: 'Applies to every Keeper. A turn runs from when a Keeper wakes or is written to until it is done.',
       }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
       { id: 'stalled', title: { ko: '멈춘 턴', en: 'Stalled turns' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
-      { id: 'turn', title: { ko: '한 턴의 크기', en: 'Size of a turn' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'wiki_contents.enabled'] },
+      { id: 'turn', title: { ko: '한 턴에 담는 것', en: 'What a turn carries' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'turn.own_turns_max', 'turn.own_board_posts_max', 'turn.fleet_messages_max', 'wiki_contents.enabled'] },
       { id: 'answers', title: { ko: '모델의 답', en: 'Model answers' }, holds: ['turn.enable_thinking', 'turn.temperature', 'turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec'] },
-      { id: 'readers', title: { ko: 'Keeper 기록을 읽는 사람', en: 'Who reads Keeper records' }, holds: ['keeper_readers'] },
+      { id: 'approval', title: { ko: '승인', en: 'Approvals' }, holds: ['approval'] },
+      { id: 'readers', title: { ko: 'Keeper 기록을 읽는 사람', en: 'Who reads Keeper records' }, holds: ['keeper_readers', 'turn.redact_account_names'] },
       { id: 'skills', title: { ko: 'Skill', en: 'Skills' }, holds: ['skills'], closed: true },
       { id: 'patches', title: { ko: '패치 실행', en: 'Patch runs' }, holds: ['patch_walks'], closed: true },
       { id: 'fusion', title: { ko: 'Fusion', en: 'Fusion' }, holds: ['fusion', 'fusion.presets'], closed: true },
@@ -130,6 +131,7 @@ export const SETTINGS_PAGES = [
       { id: 'container', title: { ko: 'Docker 컨테이너에서 일하는 Keeper', en: 'Keepers in a Docker container' }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
       { id: 'isolation', title: { ko: '격리와 시작 전 확인', en: 'Isolation and checks before start' }, holds: ['sandbox.preflight_enabled', 'sandbox.require_rootless', 'sandbox.require_userns', 'sandbox.seccomp_profile'] },
       { id: 'ssh', title: { ko: 'SSH 서버', en: 'SSH servers' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'exec.ssh.pools', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
+      { id: 'cleanup', title: { ko: 'Keeper가 남긴 폴더 정리', en: 'Cleaning up what Keepers leave' }, holds: ['workspace_cleanup'], closed: true },
       { id: 'lsp', title: { ko: '언어 서버 (LSP)', en: 'Language servers (LSP)' }, holds: ['lsp', 'lsp.servers'], closed: true },
       { id: 'tools', title: { ko: '도구와 프로그램', en: 'Tools and programs' }, holds: ['sandbox', 'official_clients', 'result_filter', 'lane_addons', 'browser', 'machines'], closed: true },
     ],
@@ -152,7 +154,7 @@ export const SETTINGS_PAGES = [
     title: { ko: '기록 보관', en: 'Records' },
     about: { ko: '기록을 며칠 동안, 얼마나 크게 둘지 정합니다.', en: 'Choose how long records are kept and how large they get.' },
     sections: [
-      { id: 'days', title: { ko: '보관하는 기간', en: 'Days kept' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days'] },
+      { id: 'days', title: { ko: '보관하는 기간과 수', en: 'How long and how many' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days', 'maintenance.task_archive_retention_days', 'maintenance.checkpoint_history_retained'] },
       { id: 'wire', title: { ko: '모델과 주고받은 원문', en: 'Raw exchanges with models' }, holds: ['wire_capture'] },
       { id: 'log', title: { ko: '서버 로그', en: 'Server log' }, holds: ['debug', 'process_memory_log'] },
       { id: 'board', title: { ko: '게시판 저장', en: 'Writing the Board' }, holds: ['board'], closed: true },

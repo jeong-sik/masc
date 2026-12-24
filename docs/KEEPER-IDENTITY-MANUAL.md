@@ -842,7 +842,22 @@ the operator's word for it.
 Each Keeper has its own login. Logging in again on one Keeper leaves the ended
 login of another Keeper ended, even for the same account. When several Keepers
 use one login, you log in once, and once again when it ends. Only the
-operator's Keepers can be chosen. Every request below needs an admin token.
+operator's Keepers can be chosen.
+
+In the dashboard this is under **OAuth 연결** in a Keeper's settings.
+
+- Press **같이 쓰기** and choose the Keepers. A group's name chooses all of its
+  Keepers. A Keeper with its own login says that this one replaces it.
+- For a service that is not connected yet, press **여러 Keeper로 로그인**. To add
+  an account, turn on **다른 Keeper와 같이 쓰기** under **계정 추가**.
+- **같이 쓰는 로그인** lists who uses a login. There you can let this Keeper use
+  it (**이 Keeper도 쓰기**), add others (**Keeper 더하기**) or delete it
+  (**지우기**). **해제** takes only the Keeper you are looking at off.
+
+The terminal UI shows how many Keepers share a login and which one ended. It
+has no screen for choosing them.
+
+You can also send the requests yourself. Each needs an admin token.
 
 - **Share a login that was made already.** Send
   `POST /api/v1/keepers/oauth/share` with
@@ -860,6 +875,10 @@ operator's Keepers can be chosen. Every request below needs an admin token.
 - **Delete the login.** Send `POST /api/v1/keepers/oauth/logins/delete` with
   `{"provider":"<service id>","account":"<name>"}`. It takes every Keeper off
   and deletes the login. Add `"revoke":true` to ask the service to revoke it.
+
+`GET /api/v1/keepers/oauth/share-choices?provider=<service id>&account=<name>`
+lists the Keepers that can be chosen and what each has under that name now
+(`none`, `its_own` or `shared`).
 
 The answer of `share`:
 

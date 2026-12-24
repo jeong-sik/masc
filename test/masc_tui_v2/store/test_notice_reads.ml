@@ -206,10 +206,10 @@ let test_losing_admin_drops_the_account_usage () =
   in
   Alcotest.(check bool) "the admin holds the accounts" true
     (Option.is_some (Observed.to_option admin.runtime.usage_windows));
-  let demoted = Update_http.purge_disallowed_state ~session:Rbac.worker_session admin in
+  let demoted = Update_session.purge_disallowed_state ~session:Rbac.worker_session admin in
   Alcotest.(check bool) "a worker session holds no accounts" true
     (Option.is_none (Observed.to_option demoted.runtime.usage_windows));
-  let kept = Update_http.purge_disallowed_state ~session:Rbac.admin_session admin in
+  let kept = Update_session.purge_disallowed_state ~session:Rbac.admin_session admin in
   Alcotest.(check bool) "an admin session keeps them" true
     (Option.is_some (Observed.to_option kept.runtime.usage_windows))
 

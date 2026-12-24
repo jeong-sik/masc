@@ -37549,7 +37549,7 @@ let () =
                 { base with knowledge = k_rt_a }
               in
               let m_demoted =
-                Update_http.purge_disallowed_state ~session:Rbac.Probing_health m_authed
+                Update_session.purge_disallowed_state ~session:Rbac.Probing_health m_authed
               in
               check_tabs "auth demotion scrubs artifact_doc_tabs" []
                 (open_doc_tabs_for Nav.Knowledge_artifacts m_demoted.knowledge);

@@ -148,8 +148,9 @@ a Space has one controller. The call is answered within the window a
 as a failure, nothing the call attached is left, and the same call can be
 made again. The connection does not survive a server restart or the end of
 its worker; `open_space` with the same name reaches the Space again, on a
-connection whose `clientId` may differ. A name whose Space `finish_space` closed opens again
-too, on a new connection. A Space finished with Pages kept for the operator,
+connection whose `clientId` may differ. `finish_space` ends its connection with
+the answer, also when the end could not be confirmed; `open_space` with the name
+opens it again on a new one. A Space finished with Pages kept for the operator,
 or with tabs you did not open left in it, is not closed: it becomes the
 operator's and keeps its name, so that name no longer opens. Choose another.
 

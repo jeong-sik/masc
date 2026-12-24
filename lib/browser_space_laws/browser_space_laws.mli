@@ -23,7 +23,8 @@ type seen =
 | Not_readable
 
 type 'why look =
-| No_user_owned_match
+| None_listed
+| Only_an_agents
 | User_owned_matches of int list
 | Listing_unavailable of 'why
 
@@ -87,8 +88,10 @@ val to_claim : admission -> int list -> claiming
 
 val is_claimed : int -> int -> space_owner option -> bool
 
-type again =
-| By_its_name of string
+type 'why taking_back =
+| The_operator_has_it of claiming
+| Open_it_again
 | Its_number_is_gone of int
+| Not_looked_up of 'why
 
-val open_again : admission -> again
+val to_take_back : admission -> 'a1 look -> 'a1 taking_back

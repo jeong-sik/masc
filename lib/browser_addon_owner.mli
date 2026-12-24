@@ -11,16 +11,13 @@ val dispatch : t -> Browser_addon_wire.request -> Browser_addon_wire.reply
 val snapshot : t -> Yojson.Safe.t
 val incarnation : t -> string
 val is_retired : t -> bool
-val mark_ego_user_owned_name : t -> space:string -> ids:int list -> observed_at:float -> (unit, string) result
-(** Publish an observed startup conflict only while this owner serves. *)
-val mark_ego_space_missing : t -> space:string -> space_id:int -> observed_at:float -> (unit, string) result
-(** Publish that ego no longer lists the Space a connection was bound to,
-    only while this owner serves and nothing else is published. *)
+val mark_ego_unavailable : t -> Browser_addon_observation.unavailable -> (unit, string) result
+(** Publish why the ego Space is not served, only while this owner serves and
+    nothing else is published. A record the host could not read is refused. *)
 val clear_ego_unavailable : t -> unit
 (** The published ego refusal ended: the Space was claimed or the lane serves again. *)
-(** What a recovery did: claimed the user-owned Space back, or cleared a
-    missing Space's record and started opening the configured name again;
-    the connection follows on its own either way. *)
+(** What a recovery did: claimed the user-owned Space back, or started opening
+    the configured Space again. The connection follows on its own either way. *)
 type ego_recovered = Reclaimed of {space_id:int; space_name:string} | Reopening of {space:string}
 val attach_ego_recovery : t ->
   (Browser_addon_observation.unavailable -> (ego_recovered, string) result) -> (unit, string) result

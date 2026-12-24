@@ -15,7 +15,7 @@ type space_target = By_name of string | By_id of int
 module Space_laws = Browser_space_laws
 module Outcome = Browser_outcome_laws
 type 'why look = 'why Space_laws.look =
-  | No_user_owned_match | User_owned_matches of int list | Listing_unavailable of 'why
+  | None_listed | Only_an_agents | User_owned_matches of int list | Listing_unavailable of 'why
 type ownership_observation = string look
 
 (* The server waits Browser_lane.reply_timeout_sec for a command's answer,
@@ -87,14 +87,12 @@ module Input = Browser_ego_input
 
 type downloads = { root : string; publish : string -> (Yojson.Safe.t, string) result }
 
-type finish_state = Active | Finish_uncertain | Finished of {
-  keep : Browser_lane.Action.keep_pages; receipt : Yojson.Safe.t; settlement : (unit, string) result }
-let finishing = function
-  | Active -> Outcome.Working | Finish_uncertain -> End_not_known | Finished _ -> Ended
+(* What is kept of a confirmed end: whether the files behind the Pages may go. *)
+type files_released = (unit, string) result
 
 type t = { run : runner; run_native : string -> (string, run_failure) result; now : unit -> float; space : Browser_lane.ego_space; version : string; capture_directory : string;
   downloads : downloads; published : (string, Yojson.Safe.t) Hashtbl.t; uploads : Browser_lane.Upload_lease.owner;
-  input : Input.t; mutable finish_state : finish_state; mutable space_observation : Browser_ego_space_observation.t option;
+  input : Input.t; mutable finishing : files_released Outcome.finishing; mutable space_observation : Browser_ego_space_observation.t option;
   mutable space_presence : Browser_ego_space_observation.presence;
   mutable pages : (page * int) list; mutable next_tab : int; mutable captures : int }
 
@@ -118,6 +116,15 @@ type step_failure = Unanswered of run_failure | Unreadable of string | Refused o
 let step_failure_message = function
   | Unanswered failure -> run_failure_message failure
   | Unreadable detail | Refused detail | Failed detail | Space_unopened detail -> detail
+(* How a run that gave no result ended. *)
+let run_end = function
+  | Refused _ -> Outcome.Refused_before
+  | Space_unopened _ -> Space_not_opened
+  | Unanswered (Unstarted _) -> Never_started
+  | Unanswered (Exited _) -> Process_left
+  | Unanswered (Signaled _ | Timed_out | Output_exceeded | Unobserved _) -> Cut_off
+  | Unreadable _ -> Not_readable
+  | Failed _ -> Threw
 
 (* ego's owner of a task space, as a TaskSpace handle and listTaskSpaces
    name it. The agent holds a space it opened until it hands the space to
@@ -337,7 +344,7 @@ let run_native_script t source =
   | Ok output -> answer output
 
 (* ego's task spaces, read for the bound Space alone. Only a list that
-   answered can establish absence; a failed read leaves presence unknown. *)
+   answered can establish absence. *)
 let space_status_script ~space_id = frame ~step:"space.status" ~args:(obj ["spaceId",`Int space_id]) [
   "  const spaces = await listTaskSpaces();";
   "  emit({ok: true, value: Array.isArray(spaces)";
@@ -349,28 +356,42 @@ let presence_of t listed = match listed with
   | Error failure ->
     {Browser_ego_space_observation.space_id=t.space.id;observed_at=t.now ();
      state=Unknown (Transport_unavailable (step_failure_message failure))},None
-let space_missing_refused = "the original bound Space is missing from the native inventory; no replacement was opened; this connection ends, and take_over with lane=live and no clientId asks its worker to open the configured Space again, which works only when the worker names the Space rather than its number"
+let space_missing_refused = "the original bound Space is missing from the native inventory; no replacement was opened; this connection ends. open_space with the Space's name opens it again; for a Space the operator declared, take_over with lane=live and no clientId asks its worker to, which works only when the worker names the Space rather than its number"
 let unknown_presence_message = function
   | Browser_ego_space_observation.Transport_unavailable detail | Invalid_inventory detail -> "Space presence is unknown: " ^ detail
   | Ambiguous_inventory -> "Space presence is unknown: the native inventory lists the original ID more than once"
 
-(* A bound Space that did not open is looked up in ego's list once, within a
-   read's window. A list that settles it becomes the connection's presence,
-   as space_status keeps it, so a Space ego no longer lists leaves automatic
-   selection. A list that does not settle it leaves the earlier presence and
-   says why in the answer. The body did not run either way. *)
-let settle_open t = function
-  | Error (Space_unopened detail) ->
-    let listed=match t.run ~window_s:read_window_s (space_status_script ~space_id:t.space.id) with
-      | Error failure -> Error (Unanswered failure)
-      | Ok output -> answer output in
-    let presence,observation=presence_of t listed in
-    let keep ()=t.space_presence <- presence; t.space_observation <- observation in
-    (match presence.state with
-     | Browser_ego_space_observation.Missing -> keep (); Error (Space_unopened space_missing_refused)
-     | Present -> keep (); Error (Space_unopened detail)
-     | Unknown reason -> Error (Space_unopened (detail ^ "; " ^ unknown_presence_message reason)))
-  | (Ok _ | Error (Unanswered _ | Unreadable _ | Refused _ | Failed _)) as answered -> answered
+(* A list that settles whether ego still has the bound Space becomes what this
+   connection knows of it. One that does not settle it leaves what was known. *)
+let settle_presence t listed =
+  let presence,observation=presence_of t listed in
+  (match presence.state with
+   | Browser_ego_space_observation.Missing | Present ->
+     t.space_presence <- presence; t.space_observation <- observation
+   | Unknown _ -> ());
+  presence.state
+
+(* One read of ego's list for the bound Space, within a read's window: when ego
+   does not answer, the run is stopped and the connection is free for its next
+   step. *)
+let look_at_the_space t =
+  settle_presence t (match t.run ~window_s:read_window_s (space_status_script ~space_id:t.space.id) with
+    | Error failure -> Error (Unanswered failure)
+    | Ok output -> answer output)
+
+(* The proved rule says which failed steps are followed by one look: the Space
+   may be gone, or no longer the agent's. The step keeps its answer, so what it
+   did stays as unknown as it was. A step whose Space did not open ran nothing;
+   its answer also says what the list settled or why it did not. *)
+let settle_open t answered = match answered with
+  | Error failure when Outcome.is_followed_by_a_look (run_end failure) ->
+    (match look_at_the_space t, failure with
+     | Browser_ego_space_observation.Missing, Space_unopened _ -> Error (Space_unopened space_missing_refused)
+     | Unknown reason, Space_unopened detail ->
+       Error (Space_unopened (detail ^ "; " ^ unknown_presence_message reason))
+     | Present, Space_unopened _
+     | (Missing | Present | Unknown _), (Unanswered _ | Unreadable _ | Refused _ | Failed _) -> answered)
+  | Ok _ | Error _ -> answered
 let run_step t ~window_s ~step ~args body =
   asked t.run ~window_s ~step ~space:(`Int t.space.id) ~holder:Agent_holds ~args:(with_download_root t args) body
   |> settle_open t
@@ -450,18 +471,29 @@ let open_space ~run ~run_native ~now ~admission ~version ~capture_directory ~dow
        let input=Input.create ~space_id:bound_space.id in
        Ok {run; run_native; now; space=bound_space; version; capture_directory; downloads; published = Hashtbl.create 16;
          uploads = Browser_lane.Upload_lease.create_owner ();
-         input; finish_state=Active; space_observation=Some observation;
+         input; finishing=Outcome.Working; space_observation=Some observation;
          space_presence={space_id=bound_space.id;observed_at=observation.observed_at;state=Present}; pages=[]; next_tab=0; captures=0}
      | Some _ | None ->
        Error (Printf.sprintf "ego task space %s belongs to %s, not to an agent" (Yojson.Safe.to_string reference) ownership))
   | _ -> Error "ego answered the task space without its owner"
 
-let retirement_settlement t = match t.finish_state, t.space_presence.state with
-  | Active, Browser_ego_space_observation.Missing ->
+let retirement_settlement t = match t.finishing, t.space_presence.state with
+  | Outcome.Working, Browser_ego_space_observation.Missing ->
     Error (Printf.sprintf "ego task space %d was gone from ego before its connection ended; its completion is unconfirmed, so its files are kept" t.space.id)
-  | Active, (Present | Unknown _) -> Error "ego Space retained; connection retirement is not task completion"
-  | Finish_uncertain, _ -> Error "ego Space completion is unconfirmed; preserve files and never replay finish"
-  | Finished {settlement;_}, _ -> settlement
+  | Working, (Present | Unknown _) -> Error "ego Space retained; connection retirement is not task completion"
+  | End_not_known, _ -> Error "ego Space completion is unconfirmed; preserve files and never replay finish"
+  | Ended (_, released), _ -> released
+
+(* Who has the bound Space, by the last list that settled it. An owner ego
+   names in a word this peer does not know says nothing. *)
+let sighting t = match t.space_presence.state, t.space_observation with
+  | Browser_ego_space_observation.Missing, _ -> Outcome.No_longer_listed
+  | Present, Some {Browser_ego_space_observation.ownership;_} ->
+    (match space_owner_of_wire ownership with
+     | Some owner -> if Space_laws.an_agents owner then Listed_as_the_agents else Listed_as_the_operators
+     | None -> Not_learned)
+  | Present, None | Unknown _, _ -> Not_learned
+let fate t = Outcome.after_a_command t.finishing (sighting t)
 
 (* A page blocked on a JavaScript dialog runs no page script until the
    dialog is answered: ego 0.6.0.16 refuses page.evaluate then, and a move
@@ -880,14 +912,6 @@ let http_url url =
       | (None | Some _), (None | Some _) -> refused)
   | exception Failure _ -> refused
 
-(* How a run that gave no result ended. *)
-let run_end = function
-  | Refused _ -> Outcome.Refused_before
-  | Space_unopened _ -> Space_not_opened
-  | Unanswered (Unstarted _) -> Never_started
-  | Unanswered (Exited _ | Signaled _ | Timed_out | Output_exceeded | Unobserved _) -> Cut_off
-  | Unreadable _ -> Not_readable
-  | Failed _ -> Threw
 (* What a failed effect says, with what to do about the unknown. *)
 let effect_failure ~unknown failure = match Outcome.without_a_result (run_end failure), failure with
   | Nothing_done, (Refused detail | Space_unopened detail | Unanswered (Unstarted detail) | Unreadable detail | Failed detail) ->
@@ -929,31 +953,29 @@ let finish_receipt ~space_id ~keep value =
 
 let finish_space t keep =
   let unknown="Space completion may have happened; reconcile through Space metadata and the operator; never replay finish" in
-  match t.finish_state with
-  | Finished {keep=previous;receipt;_} when previous=keep -> Ok receipt
-  | Finished _ -> Error (Live.Before_effect "this task already finished with a different keepPages policy")
-  | (Active | Finish_uncertain) as now when not (Outcome.may_send_the_end (finishing now)) -> Error (Live.Before_effect unknown)
-  | Active | Finish_uncertain ->
+  match Outcome.may_send_the_end t.finishing with
+  | false -> Error (Live.Before_effect "the end of this task was sent before, and it is not sent again")
+  | true ->
     (* Record before a yielding runner: cancellation/lost output stays uncertain. *)
-    t.finish_state <- Finish_uncertain;
+    t.finishing <- Outcome.when_the_end_is_sent;
     t.space_observation <- None;
     let args=obj ["keep",Browser_lane.Action.keep_pages_to_json keep] in
     match run_native_step t ~step:"space.finish" ~args
         "  const receipt = await task.finish({keep: args.keep});\n  emit({ok: true, value: receipt});" with
     | Error failure ->
-      if Outcome.nothing_ran (run_end failure) then t.finish_state <- Active;
+      t.finishing <- Outcome.after_the_end_failed (run_end failure);
       Error (effect_failure ~unknown failure)
     | Ok value ->
       let* closed=finish_receipt ~space_id:t.space.id ~keep value
         |> Result.map_error (fun detail -> Live.Outcome_unknown (detail ^ "; " ^ unknown)) in
-      let settlement=if closed then
+      let released=if closed then
           (match Browser_lane.Upload_lease.release_owner t.uploads with
            | () -> Ok ()
            | exception ((Sys_error _|Unix.Unix_error _) as exn) -> Error ("upload cleanup unconfirmed: " ^ Printexc.to_string exn))
         else Error "native task completed with retained Space; browser-backed files remain owned" in
       let receipt=obj ["action",str "finish_space";"spaceId",`Int t.space.id;"spaceName",str t.space.name;
         "keepPages",Browser_lane.Action.keep_pages_to_json keep;"nativeReceipt",value] in
-      t.finish_state <- Finished {keep;receipt;settlement};
+      t.finishing <- Outcome.Ended (closed, released);
       Ok receipt
 
 let finish t = finish_space t (Browser_lane.Action.Keep_labels []) |> Result.map (fun _ -> ()) |> Result.map_error (function
@@ -2521,14 +2543,13 @@ let wait_for_control t (options : Browser_lane.Action.control_wait) =
 
 let space_status t =
   (* Only an authoritative inventory can establish absence. A failed query
-     remains unknown; neither outcome changes the original attachment. *)
+     says why in the answer and leaves the presence that was known; neither
+     outcome changes the original attachment. *)
   let module Observation=Browser_ego_space_observation in
   t.space_observation <- None;
-  let presence,observation=presence_of t (run_native_script t (space_status_script ~space_id:t.space.id)) in
-  t.space_presence <- presence;
-  t.space_observation <- observation;
-  match presence.state,observation with
-  | Present,Some observation ->
+  let state=look_at_the_space t in
+  match state,t.space_observation with
+  | Observation.Present,Some observation ->
     (match Observation.to_json observation with
      | `Assoc fields -> Ok (obj (("action",str "space_status")::fields))
      | _ -> Error (Live.Before_effect "invalid encoded Space observation"))
@@ -2590,10 +2611,10 @@ let manage_tab t ~tab_id operation =
       "egoPage",Browser_surface.ego_page_to_json provenance])
 
 (* ego's Profiles and every task space it lists, read without a TaskSpace
-   handle: nothing is opened, made or claimed, and the bound Space is neither
-   read nor changed. The script picks the named fields of each row that is an
-   object; the readers below refuse a listing or a row of another shape, so
-   only those fields reach the caller. *)
+   handle: nothing is opened, made or claimed, and the bound Space is not
+   changed. The script picks the named fields of each row that is an object;
+   the readers below refuse a listing or a row of another shape, so only those
+   fields reach the caller. *)
 let list_spaces_script = frame ~step:"space.list" ~args:(obj []) [
   "  const pick = (rows, keys) => Array.isArray(rows)";
   "    ? rows.map(row => row !== null && typeof row === \"object\"";
@@ -2649,6 +2670,10 @@ let listed_space = function
          "profileId",profile_id;"profileName",profile_name])
      | None|Some _ -> Error "the task space has no integer id")
   | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "the row is not an object"
+(* A listed row the way space_status asks ego for it. *)
+let status_row row =
+  let get key=Option.value (field key row) ~default:`Null in
+  obj ["spaceId",get "id";"name",get "name";"ownership",get "ownership"]
 let list_spaces t =
   match run_native_script t list_spaces_script with
   | Error failure -> Error (Live.Before_effect (step_failure_message failure))
@@ -2657,6 +2682,8 @@ let list_spaces t =
      let* profiles=listed_rows ~what:"Profile" listed_profile profiles in
      let* spaces=Option.to_result ~none:"ego answered no task space listing" (field "spaces" value) in
      let* spaces=listed_rows ~what:"task space" listed_space spaces in
+     (* A listing read whole says whether the bound Space is still there. *)
+     ignore (settle_presence t (Ok (`List (List.map status_row spaces))) : Browser_ego_space_observation.presence_state);
      (* spaceId is the Space this connection is bound to, as in the other
         control receipts; the rows are the browser's, not this connection's. *)
      Ok (obj ["action",str "list_spaces";"spaceId",`Int t.space.id;
@@ -2837,7 +2864,7 @@ let admit_after_finish t ~verb args =
         | Error _ -> Outcome.The_page), "Page/control work"
     | Tabs_list|Page_read|Page_elements|Page_scene|Page_capture|Page_goto|Page_context|Page_snapshot
     | Page_downloads|Page_cookies|Page_network|Page_console|Page_interact|Page_native_workflow -> Outcome.The_page, "Page work" in
-  if Outcome.still_admitted (finishing t.finish_state) wants then Ok ()
+  if Outcome.still_admitted t.finishing wants then Ok ()
   else Error (Live.Before_effect ("Space completion is terminal or uncertain; former " ^ refused ^ " is refused; use space_status to reconcile"))
 
 let dispatch ?command_id ?actor t ~verb args =

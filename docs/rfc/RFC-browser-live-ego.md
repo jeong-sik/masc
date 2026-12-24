@@ -291,13 +291,20 @@ rendering and actual installed Keeper/UI proof remain follow-up work.
 empty). Use it once after task success, never for error or user control. The
 response preserves the validated native receipt, including actual closure,
 retained/closed labels and protected unmanaged-tab count. Every former Page label
-ends, including retained Pages; subsequent Page/control work on this peer is
-refused. Only metadata-only `space_status`, browser info and cached completion
-readback remain available. An identical confirmed request returns its cached
-receipt without replay. Lost, invalid or cancelled completion remains uncertain
-and cannot be retried on this peer. A pre-effect refusal/unstarted process permits
-an explicit later attempt. This process-local state does not provide durable
-cross-worker completion reconciliation.
+ends, including retained Pages, and the connection ends with the answer. The
+worker no longer lists it, so nothing selects it and a later call with that client
+ID is refused as disconnected. Its snapshot says why the connection ended: the
+Space is gone, it is the operator's now, or its end was not confirmed.
+`open_space` opens the name of one that is gone or unconfirmed again. For a Space
+the operator declared, `take_over` with `lane=live` and no client ID asks its
+worker, which reads ego's list again: it claims the declared
+`operator_space_id` while the operator holds it, opens a Space that ego lists as
+an agent's, makes a declared name anew once ego lists none, and refuses the rest
+with its reason.
+Lost, invalid or cancelled completion stays unconfirmed and is never sent a
+second time. A pre-effect refusal/unstarted process leaves the connection
+serving and permits an explicit later attempt. This process-local state does not
+provide durable cross-worker completion reconciliation.
 
 Worker retirement only stops the SDK session. A confirmed closed Space with
 successful upload cleanup permits broker file cleanup; active, delegated,

@@ -2,6 +2,7 @@ open Alcotest
 module Peer = Masc.Browser_ego_peer
 module Live = Masc.Browser_live_peer
 module Lane = Browser_lane
+module Outcome = Browser_outcome_laws
 let obj xs = `Assoc xs
 let str s = `String s
 
@@ -111,9 +112,10 @@ let test_space_inspection_is_read_only_and_requires_evidence () =
        (match by with Peer.By_name name -> obj ["name",str name] | By_id id -> obj ["id",`Int id]));
     result) in
   let unavailable = function
-    | Peer.Listing_unavailable _ -> true | Peer.No_user_owned_match | Peer.User_owned_matches _ -> false in
+    | Peer.Listing_unavailable _ -> true
+    | Peer.None_listed | Peer.Only_an_agents | Peer.User_owned_matches _ -> false in
   check bool "an agent space is not a user-owned conflict" true
-    (observe (answered (`List [row 51 "agent" "agent"])) = Peer.No_user_owned_match);
+    (observe (answered (`List [row 51 "agent" "agent"])) = Peer.Only_an_agents);
   check bool "all matching user-owned ids survive duplicate names" true
     (observe (answered (`List [row 51 "agent" "agent";row 36 "user" "user";row 37 "agent" "user"]))
      = Peer.User_owned_matches [36;37]);
@@ -126,8 +128,8 @@ let test_space_inspection_is_read_only_and_requires_evidence () =
   check bool "a timeout is inconclusive" true (unavailable (observe (Error Peer.Timed_out)));
   check bool "a Space declared by its number follows the same evidence rules" true
     (observe ~by:(Peer.By_id 36) (answered (`List [row 36 "user" "user"])) = Peer.User_owned_matches [36]
-     && observe ~by:(Peer.By_id 36) (answered (`List [row 36 "agent" "agent"])) = Peer.No_user_owned_match
-     && observe ~by:(Peer.By_id 36) (answered (`List [])) = Peer.No_user_owned_match);
+     && observe ~by:(Peer.By_id 36) (answered (`List [row 36 "agent" "agent"])) = Peer.Only_an_agents
+     && observe ~by:(Peer.By_id 36) (answered (`List [])) = Peer.None_listed);
   check bool "Space 0, the first one ego made, is a user-owned id like any other" true
     (observe ~by:(Peer.By_id 0) (answered (`List [row 0 "user" "user"])) = Peer.User_owned_matches [0])
 
@@ -175,14 +177,14 @@ let test_the_inspection_script_filters_under_node () =
   check bool "by name: the operator's Space of exactly that name" true
     (observe ~by:(Peer.By_name "masc") listing = Peer.User_owned_matches [36]);
   check bool "by name: an agent Space is not a conflict, and case matters" true
-    (observe ~by:(Peer.By_name "masc-keepers") listing = Peer.No_user_owned_match
-     && observe ~by:(Peer.By_name "MASC") listing = Peer.No_user_owned_match);
+    (observe ~by:(Peer.By_name "masc-keepers") listing = Peer.Only_an_agents
+     && observe ~by:(Peer.By_name "MASC") listing = Peer.None_listed);
   check bool "by number: the operator's Space with that number, and only it" true
     (observe ~by:(Peer.By_id 7) listing = Peer.User_owned_matches [7]
-     && observe ~by:(Peer.By_id 42) listing = Peer.No_user_owned_match
-     && observe ~by:(Peer.By_id 99) listing = Peer.No_user_owned_match);
+     && observe ~by:(Peer.By_id 42) listing = Peer.Only_an_agents
+     && observe ~by:(Peer.By_id 99) listing = Peer.None_listed);
   List.iter (fun (label, ego) -> check bool (label ^ " is an answer masc does not read") true
-      (match observe ~by:(Peer.By_name "masc") ego with Peer.Listing_unavailable _ -> true | No_user_owned_match | User_owned_matches _ -> false))
+      (match observe ~by:(Peer.By_name "masc") ego with Peer.Listing_unavailable _ -> true | None_listed | Only_an_agents | User_owned_matches _ -> false))
     [ "an ego without listTaskSpaces", "";
       "a list that is not an array", "globalThis.listTaskSpaces = async () => ({});" ]
 
@@ -4594,7 +4596,7 @@ let test_popup_workflow_source_binding () =
   | Uncertain _ -> fail "source preflight failure manufactured an input hold"
 
 let test_native_space_status () =
-  let ownership=ref "agentDelegatedToUser" and invalid=ref false and unavailable=ref false and duplicate=ref false in
+  let ownership=ref "agentDelegatedToUser" and invalid=ref false and unanswered=ref false and duplicate=ref false in
   let calls=ref 0 and output=ref "" in
   let run ~window_s script =
     let sent=sent_of ~window_s script in
@@ -4604,8 +4606,8 @@ let test_native_space_status () =
     | "space.status" ->
       incr calls;
       check bool "metadata keeps the original numeric Space" true (sent.space=`Int 51);
-      check (float 0.) "metadata uses the SDK clock" 0. sent.window_s;
-      if !unavailable then Error (Peer.Unobserved "metadata connection lost") else
+      check (float 0.) "ego's list has a read's window" Peer.read_window_s sent.window_s;
+      if !unanswered then Error Peer.Timed_out else
       let shim=Printf.sprintf {js|
 const seen=[];
 process.on('exit',()=>console.log('seen '+JSON.stringify(seen)));
@@ -4635,25 +4637,24 @@ const listTaskSpaces=async()=>{seen.push('listTaskSpaces');const row={id:%d,name
   ownership:="future-native-owner";
   let value=match status () with Ok value -> value | Error _ -> fail "opaque metadata value refused" in
   check string "unfamiliar native ownership is data, not a default decision" !ownership (text (field "ownership" value));
+  let presence ()=(Peer.space_presence peer).state in
+  (* A list that could not be read is the answer's to tell. The Space stays as
+     the last list that could be read had it. *)
+  List.iter (fun (name,unreadable) ->
+    unreadable:=true;
+    ignore (before_effect (name ^ " sends no Page effect") (status ()));
+    check bool (name ^ " invalidates the earlier cached observation") true (Option.is_none (Peer.space_observation peer));
+    check bool (name ^ " leaves the Space present") true (presence ()=Masc.Browser_ego_space_observation.Present);
+    unreadable:=false)
+    ["a list ego did not answer",unanswered;"a list that names the Space twice",duplicate];
   invalid:=true;
   ignore (before_effect "foreign Space metadata is refused" (status ()));
-  check bool "failed refresh invalidates the earlier cached observation" true (Option.is_none (Peer.space_observation peer));
   check bool "native absence is retained as missing for the original binding" true
-    ((Peer.space_presence peer).state=Masc.Browser_ego_space_observation.Missing);
-  invalid:=false;unavailable:=true;
-  ignore (before_effect "metadata transport failure sends no Page effect" (status ()));
-  check bool "transport failure is unknown, not missing" true
-    (match (Peer.space_presence peer).state with
-     | Unknown (Transport_unavailable _) -> true | Present|Missing|Unknown _ -> false);
-  unavailable:=false;
-  duplicate:=true;
-  ignore (before_effect "ambiguous native inventory sends no Page effect" (status ()));
-  check bool "ambiguous native inventory is unknown, not missing" true
-    ((Peer.space_presence peer).state=Masc.Browser_ego_space_observation.Unknown Ambiguous_inventory);
-  duplicate:=false;
+    (presence ()=Masc.Browser_ego_space_observation.Missing);
+  invalid:=false;
   ignore (status ());
   check bool "explicit refresh recovers the same binding without allocating" true
-    ((Peer.space_presence peer).state=Masc.Browser_ego_space_observation.Present);
+    (presence ()=Masc.Browser_ego_space_observation.Present);
   ignore (dispatch peer Live.Page_act (obj ["action",str "hand_off"]));
   check bool "control changes invalidate cached owner metadata" true (Option.is_none (Peer.space_observation peer))
 
@@ -4735,11 +4736,21 @@ const listTaskSpaces=async()=>{seen.push('listTaskSpaces');return %s;};
   (match listing () with
    | Ok value -> check string "a browser that lists no Profile answers an empty list" "[]" (Yojson.Safe.to_string (field "profiles" value))
    | Error _ -> fail "an empty Profile listing was refused");
+  let presence ()=(Peer.space_presence peer).state in
+  space_rows:="{}";
+  ignore (before_effect "a task space listing that is not an array is refused again" (listing ()));
   unavailable:=true;
   ignore (before_effect "a listing ego did not answer has no effect" (listing ()));
+  check bool "a listing that was refused or not answered says nothing about the bound Space" true
+    (presence ()=Masc.Browser_ego_space_observation.Present && Peer.fate peer=Outcome.Goes_on);
   unavailable:=false;
+  space_rows:=kept;
   ignore (dispatch peer Live.Page_act (obj ["action",str "hand_off"]));
-  check bool "the listing is still read while the operator holds the Space" true (Result.is_ok (listing ()))
+  check bool "the listing is still read while the operator holds the Space" true (Result.is_ok (listing ()));
+  space_rows:="[{id:7,name:'Another Space',ownership:'agent'}]";
+  check bool "a listing without the bound Space is answered whole" true (Result.is_ok (listing ()));
+  check bool "and this connection knows that its Space is gone" true
+    (presence ()=Masc.Browser_ego_space_observation.Missing && Peer.fate peer=Outcome.Its_space_is_gone)
 
 (* ego lite 0.6.2.5 throws from taskSpace itself for a number it does not
    list (probed 2026-11-04), with no error code. The production script runs
@@ -4789,11 +4800,11 @@ let test_a_space_that_did_not_open_is_looked_up_once () =
   listing:=`Ids [52];
   let detail=before_effect "a Space ego no longer lists" (dispatch peer Live.Tabs_list (obj [])) in
   check string "a missing Space is named as missing, and nothing replaces it"
-    "the original bound Space is missing from the native inventory; no replacement was opened; this connection ends, and take_over with lane=live and no clientId asks its worker to open the configured Space again, which works only when the worker names the Space rather than its number" detail;
+    "the original bound Space is missing from the native inventory; no replacement was opened; this connection ends. open_space with the Space's name opens it again; for a Space the operator declared, take_over with lane=live and no clientId asks its worker to, which works only when the worker names the Space rather than its number" detail;
   check bool "the connection's presence is missing" true (presence ()=Masc.Browser_ego_space_observation.Missing);
   let detail=before_effect "an effect step on a missing Space"
     (dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://slack.com/"))) in
-  check string "an effect step on it did nothing" "the original bound Space is missing from the native inventory; no replacement was opened; this connection ends, and take_over with lane=live and no clientId asks its worker to open the configured Space again, which works only when the worker names the Space rather than its number" detail;
+  check string "an effect step on it did nothing" "the original bound Space is missing from the native inventory; no replacement was opened; this connection ends. open_space with the Space's name opens it again; for a Space the operator declared, take_over with lane=live and no clientId asks its worker to, which works only when the worker names the Space rather than its number" detail;
   check int "each failed open is looked up once" 4 (List.length !lookups)
 
 let test_explicit_completion_is_terminal_and_never_replayed () =
@@ -4810,52 +4821,109 @@ let test_explicit_completion_is_terminal_and_never_replayed () =
     check bool "active Space cannot justify retirement deletion" true (Result.is_error (Peer.retirement_settlement peer));
     let args=Browser_lane.Action.to_json (Control (Finish_space keep)) in
     let first=dispatch peer Live.Page_act args in
-    let second=dispatch peer Live.Page_act args in
+    ignore (before_effect "a second end" (dispatch peer Live.Page_act args));
     check int "finish dispatched exactly once" 1 !calls;
     ignore (before_effect "former Page work" (dispatch peer Live.Tabs_list (obj [])));
     ignore (before_effect "takeover after completion" (dispatch peer Live.Page_act (obj ["action",str "take_over"])));
     ignore (before_effect "the browser listing after completion" (dispatch peer Live.Page_act (obj ["action",str "list_spaces"])));
-    peer,first,second in
+    peer,first in
   let receipt ?(closed=true) ?(kept=[]) ?(removed=[]) ()=obj ["spaceId",`Int 51;"closedSpace",`Bool closed;
     "keptManagedLabels",`List (List.map str kept);"closedManagedLabels",`List (List.map str removed);"preservedUnmanagedCount",`Int 0] in
-  let peer,first,second=scenario (fun sent ->
+  let peer,first=scenario (fun sent ->
     check bool "empty retention forwarded to native SDK" true (field "keep" sent.args=`List []);
     answered (receipt ())) (Keep_labels []) in
-  check bool "confirmed receipt is returned without replay" true (Result.is_ok first && first=second);
+  check bool "a confirmed end is answered" true (Result.is_ok first);
   check bool "confirmed closure settles files" true (Peer.retirement_settlement peer=Ok ());
-  let peer,first,second=scenario (fun _ -> answered (receipt ~closed:false ~kept:["p2"] ())) (Keep_labels ["p2"]) in
-  check bool "retained result has a stable native receipt" true (Result.is_ok first && first=second);
+  let peer,first=scenario (fun _ -> answered (receipt ~closed:false ~kept:["p2"] ())) (Keep_labels ["p2"]) in
+  check bool "an end that keeps a Page is answered" true (Result.is_ok first);
   check bool "retained native tabs preserve file ownership" true (Result.is_error (Peer.retirement_settlement peer));
   List.iter (fun kept ->
-    let peer,first,second=scenario (fun sent ->
+    let peer,first=scenario (fun sent ->
       check bool "all is forwarded as native literal" true (field "keep" sent.args=str "all");
       answered (receipt ~closed:false ~kept ())) Keep_all in
-    check bool "all has a stable terminal receipt, even without managed Pages" true
-      (Result.is_ok first && first=second);
-    check bool "all retains Space-backed file ownership" true (Result.is_error (Peer.retirement_settlement peer));
-    ignore (before_effect "cannot change all policy after completion"
-      (dispatch peer Live.Page_act (Browser_lane.Action.to_json (Control (Finish_space (Keep_labels [])))))))
+    check bool "all is answered, even without managed Pages" true (Result.is_ok first);
+    check bool "all retains Space-backed file ownership" true (Result.is_error (Peer.retirement_settlement peer)))
     [[];["p2";"p3"]];
   List.iter (fun value ->
-    let peer,first,second=scenario (fun _ -> answered value) Keep_all in
+    let peer,first=scenario (fun _ -> answered value) Keep_all in
     check bool "all cannot confirm closure or closed managed Pages" true
       (match first with Error (Live.Outcome_unknown _) -> true | _ -> false);
-    ignore (before_effect "invalid all receipt is never replayed" second);
     check bool "invalid all receipt preserves files" true (Result.is_error (Peer.retirement_settlement peer)))
     [receipt ();receipt ~closed:false ~removed:["p1"] ()];
-  let peer,first,second=scenario (fun _ -> Error (Peer.Unobserved "lost all completion")) Keep_all in
+  let peer,first=scenario (fun _ -> Error (Peer.Unobserved "lost all completion")) Keep_all in
   check bool "lost all completion is unknown" true
     (match first with Error (Live.Outcome_unknown _) -> true | _ -> false);
-  ignore (before_effect "lost all completion is never replayed" second);
   check bool "lost all completion preserves files" true (Result.is_error (Peer.retirement_settlement peer));
   List.iter (fun reply ->
-    let peer,first,second=scenario reply (Keep_labels []) in
+    let peer,first=scenario reply (Keep_labels []) in
     check bool "lost or invalid completion is unknown" true (match first with Error (Live.Outcome_unknown _ | Live.Observed_failure {disposition=Live.Uncertain;_}) -> true | _ -> false);
-    ignore (before_effect "uncertain completion replay" second);
     check bool "unknown completion preserves files" true (Result.is_error (Peer.retirement_settlement peer)))
     [(fun _ -> Error (Peer.Unobserved "lost completion"));(fun _ -> answered `Null);
      (fun _ -> answered (obj ["spaceId",`Int 999;"closedSpace",`Bool true;"keptManagedLabels",`List [];
        "closedManagedLabels",`List [];"preservedUnmanagedCount",`Int 0]))]
+
+(* Who the list of ego says has the bound Space. *)
+let owned_by owner = `List [obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str owner]]
+
+(* A connection goes on until the end of its task went through, or may have. *)
+let test_a_connection_ends_with_its_task () =
+  let ended name ?(listed=owned_by "agent") reply keep expected =
+    let peer=opened (fun sent -> match sent.step with
+      | "space.finish" -> reply
+      | "space.status" -> answered listed
+      | other -> failf "unexpected step %s" other) in
+    check bool (name ^ ": the task goes on before its end") true (Peer.fate peer=Outcome.Goes_on);
+    ignore (dispatch peer Live.Page_act (Lane.Action.to_json (Control (Finish_space keep))));
+    check bool name true (Peer.fate peer=expected);
+    peer in
+  let receipt ~closed kept=answered (obj ["spaceId",`Int 51;"closedSpace",`Bool closed;
+    "keptManagedLabels",`List (List.map str kept);"closedManagedLabels",`List [];"preservedUnmanagedCount",`Int 0]) in
+  let left=Error (Peer.Exited {code=0;output=""}) in
+  let over=[ended "a closed Space is gone" (receipt ~closed:true []) (Keep_labels []) Outcome.Its_space_is_gone;
+    ended "Pages that were kept leave the Space with the operator" (receipt ~closed:false ["p2"])
+      (Keep_labels ["p2"]) Outcome.Its_space_is_the_operators;
+    ended "an end that nobody answered is not known" (Error (Peer.Unobserved "lost")) (Keep_labels [])
+      Outcome.Its_end_is_not_known;
+    ended "nor is one whose process left while the Space is still an agent's" left (Keep_labels [])
+      Outcome.Its_end_is_not_known] in
+  List.iter (fun peer ->
+    let fate=Peer.fate peer in
+    ignore (dispatch peer Live.Page_act (obj ["action",str "space_status"]));
+    check bool "a list that still names the Space as an agent's brings no task back" true (Peer.fate peer=fate)) over;
+  ignore (ended "a list without the Space settles an end that was not answered" ~listed:(`List []) left
+    (Keep_labels []) Outcome.Its_space_is_gone);
+  ignore (ended "and so does one that gives it to the operator" ~listed:(owned_by "user") left
+    (Keep_labels []) Outcome.Its_space_is_the_operators);
+  List.iter (fun reply -> ignore (ended "an end that was not sent ends nothing" reply (Keep_labels []) Outcome.Goes_on))
+    [refused "the operator holds the Space";Error (Peer.Unstarted "no ego-browser")]
+
+(* ego ends the process of a step without a word when the task of the Space is
+   over, and it leaves when ego itself went away. The step is answered as
+   before, and one read of ego's list says what became of the Space. *)
+let test_a_process_that_left_is_followed_by_one_look () =
+  let after name listed expected =
+    let steps=ref [] in
+    let peer=opened (fun sent ->
+      steps:=sent.step :: !steps;
+      match sent.step with
+      | "tabs.list" -> answered tabs
+      | "page.open" -> Error (Peer.Exited {code=0;output=""})
+      | "space.status" -> listed
+      | other -> failf "unexpected step %s" other) in
+    ignore (dispatch peer Live.Tabs_list (obj []));
+    check (list string) (name ^ ": a step that answered is not followed by a look") ["tabs.list"] !steps;
+    (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://slack.com/")) with
+     | Error (Live.Outcome_unknown _) -> ()
+     | Ok _ | Error (Live.Before_effect _ | Live.Partial_failure _ | Live.Observed_failure _) ->
+       fail (name ^ ": what the step did must stay unknown"));
+    check int (name ^ ": one look") 1 (List.length (List.filter (String.equal "space.status") !steps));
+    check bool name true (Peer.fate peer=expected) in
+  after "the operator ended the task" (answered (owned_by "user")) Outcome.Its_space_is_the_operators;
+  after "ego no longer lists the Space" (answered (`List [])) Outcome.Its_space_is_gone;
+  after "a site asks the operator for a permission" (answered (owned_by "agentDelegatedToUser")) Outcome.Goes_on;
+  after "the Space is still an agent's" (answered (owned_by "agent")) Outcome.Goes_on;
+  after "an owner this peer does not know" (answered (owned_by "future-native-owner")) Outcome.Goes_on;
+  after "ego does not answer" (Error (Peer.Unobserved "ego went away")) Outcome.Goes_on
 
 let test_loading_recovery_receipt_requires_original_page () =
   let fields = ["spaceId",`Int 51;"label",str "p1";"targetId",str "T1";
@@ -4954,6 +5022,8 @@ let () =
       test_case "a workflow that never held input keeps the previous readiness" `Quick test_a_workflow_that_never_held_input_keeps_the_previous_readiness;
       test_case "chooser upload runs after uncertain input release" `Quick test_chooser_upload_runs_after_uncertain_pointer_release;
       test_case "explicit completion is terminal and never replayed" `Quick test_explicit_completion_is_terminal_and_never_replayed;
+      test_case "a connection ends with its task" `Quick test_a_connection_ends_with_its_task;
+      test_case "a process that left is followed by one look at the Space" `Quick test_a_process_that_left_is_followed_by_one_look;
       test_case "the space opens by name in its Profile and is held by number" `Quick test_the_space_opens_by_name_in_its_profile_and_is_held_by_number;
       test_case "the inspection script filters under node" `Quick test_the_inspection_script_filters_under_node;
       test_case "numeric Space references never create replacements" `Quick test_exact_numeric_space_resume;

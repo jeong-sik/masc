@@ -1,7 +1,7 @@
-(** The browser worker calls these. What really happened, and the counted
-    history of a task, are only for the proofs and stay out of the extracted
-    module. Disabling Extraction Optimize keeps every constructor named in each
-    match. *)
+(** The browser worker calls these. What really happened, the counted history of
+    a task and the life of a connection are only for the proofs and stay out of
+    the extracted module. Disabling Extraction Optimize keeps every constructor
+    named in each match. *)
 
 From Stdlib Require Import ExtrOcamlBasic ExtrOcamlNativeString.
 From MascBrowserOutcome Require Import BrowserOutcomeLaws.
@@ -20,4 +20,6 @@ Extraction "browser_outcome_laws.ml"
   when_the_end_is_sent
   after_the_end_failed
   still_admitted
-  may_send_the_end.
+  may_send_the_end
+  is_followed_by_a_look
+  after_a_command.

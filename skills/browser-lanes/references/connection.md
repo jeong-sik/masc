@@ -19,11 +19,15 @@ sandbox를 보여 준다.
 - live의 연결 부재는 브라우저 프로세스, 브라우저 Add-on, 서버 연결 중 어디서나
   발생할 수 있다. 결과의 `error`가 경우를 나눈다.
   - `ambiguous_browser_clients`: `BrowserTabs mode=connections`의 `clients`에서 하나를 골라 그 clientId로 다시 부른다.
-  - `selected_client_disconnected`: 호출에 넣은 clientId의 연결이 끊겼다. 남은 연결이 있으면
+  - `selected_client_disconnected`: 호출에 넣은 clientId의 연결이 끊겼다. `finish_space`로 끝낸 연결도 이렇게 답한다.
+    내가 이름으로 연 Space면 같은 이름으로 `open_space`를 부른다. 그 밖에는 남은 연결이 있으면
     그 연결의 탭 목록부터 다시 읽고, 없으면 `no_live_client`와 같이 한다.
-  - `no_live_client`: 이 lane에 연결된 브라우저가 없다. `BrowserTabs mode=connections`의
-    `inventoryIssues`에 사라진 Space가 있으면 `take_over`(lane=live)로 다시 연다. 번호로 선언한 Space는 거절되고 선언을
-    바꿔야 열린다. 사용자 소유로 남은 Space는 아래 「사용자 소유로 남은 Space 회수」대로 한다.
+  - `no_live_client`: 이 lane에 연결된 브라우저가 없다. `BrowserTabs mode=connections`의 `inventoryIssues`에 보이는
+    `ego_space_missing`은 ego에 이제 없는 Space다. 누가 `finish_space`로 끝낸 Space도 이렇게 남는다. 고장이 아니니
+    쓸 일이 없으면 그대로 둔다. `ego_end_unconfirmed`는 끝났는지 확인하지 못한 Space다. 다시 쓰려면, 이름으로 연
+    Space는 같은 이름으로 `open_space`를 부르고, 운영자가 선언한 Space는 `take_over`(lane=live, clientId 없이)로 다시 연다.
+    번호로 선언한 Space가 ego에서 없어졌으면 거절되고, 운영자가 선언을 바꿔야 열린다.
+    사용자 소유로 남은 Space는 아래 「사용자 소유로 남은 Space 회수」대로 한다.
     그 밖에는 `open_space`로 내 Space를 열어 본다. 운영자가 붙인 ego 설치가 돌지 않으면 그 호출도 거절되고, 그때는 운영자에게 알린다.
 - ego 연결(`ego_task_space`)에서 알아 둘 것:
   - 프레임은 snapshot으로 다룬다. snapshot이 iframe 내용을 ref와 함께 담고, 그 ref나 role·글
@@ -121,7 +125,8 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
   이 호출이 붙인 것은 남지 않는다. 같은 이름으로 다시 부르면 된다.
 - 서버를 다시 시작하거나 그 Space의 worker가 끝나면 연결이 사라진다. 같은 이름으로 다시 열면
   그 Space로 이어진다. `clientId`는 바뀔 수 있으니 응답의 것을 쓴다.
-- `finish_space`로 닫힌 Space의 이름은 다시 열 수 있다. 새 연결의 `clientId`로 이어 간다.
+- `finish_space`의 답이 오면 그 연결은 끝난다. 끝났는지 확인하지 못했다는 답이어도 같다.
+  그 이름으로 `open_space`를 부르면 다시 열린다. 새 연결의 `clientId`로 이어 간다.
 - Page를 남기고(`keep`) 끝냈거나 내가 열지 않은 탭이 남아 있으면 Space가 닫히지 않는다.
   그 Space는 운영자 것이 되고 이름을 계속 쥔다. 그 이름은 열리지 않으니 다른 이름을 고른다.
 
@@ -137,9 +142,12 @@ task를 끝내면(또는 `finish` 후) 그때 `ownership: user`가 된다.
 task가 끝나 사용자 소유로 남으면 live lane은 그 Space를 열지 않으므로 연결
 목록이 비고, `inventoryIssues`에 `ego_user_owned_space`(Space 이름, 관찰
 시각)가 올라온다. 이유 없이 비어 있는 게 아니라 거부 중이다.
+`open_space`로 연 Space를 Page를 남기고 끝냈을 때도 같은 항목이 남는다. 그 이름은 운영자가 그 Space를
+닫을 때까지 열리지 않으니 다른 이름으로 연다.
 
 운영자가 그 Space에서 계속하라고 답했으면 BrowserAct `take_over`를 `lane: "live"`로, clientId 없이
-불러 되찾는다. 운영자가 `operator_space_id`로 선언한 Space가 이렇게 돌아온다. 답이 없으면 `masc_ask`로
+불러 되찾는다. 운영자가 `operator_space_id`로 선언한 Space가 이렇게 돌아온다. 이름으로 선언한 Space는
+운영자가 가지고 있는 동안 거절되고, 운영자가 닫은 뒤에 다시 부르면 열린다. 답이 없으면 `masc_ask`로
 묻고, 그동안은 `open_space`로 내 Space에서 일한다. worker가 `claimTaskSpace`로 소유권을
 돌려받고 스스로 다시 연결한다. 영수증은
 `reclaimed: true`와 Space 이름을 싣고 탭은 싣지 않는다. 이후 탭 목록부터

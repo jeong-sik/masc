@@ -64,14 +64,20 @@ val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
     connection that installation lists. Without a [profile] the runtime
     takes the one the operator's ego Space is declared in; the answer's
     [profile] is the Profile the Space is declared in. [already_open] says
-    an installation that declares the Space was already there. The connection is answered
-    only when no other installation lists the same Space and every ego
-    installation was observed. The reading waits for installations that come
-    up or leave, and is taken again each time they are found changed after a
-    reading that could not be answered. An
+    an installation that declares the Space was already there. Its worker is
+    then asked for the Space's status before its connection is answered, unless
+    a caller waits for an answer on that connection, so a Space that ego dropped
+    while nobody used it is not answered as open. The look ends within a read's
+    window; when ego did not answer it, the listed connection is answered. A
+    connection is answered only when no other installation lists the same Space
+    and every ego installation was observed. The reading waits for
+    installations that come up or leave, and is taken again each time they are
+    found changed after a reading that could not be answered. An
     installation that declares the Space and lists no connection, as one
-    whose Space was finished does, is replaced by a new one when a caller
-    opened it. An anonymous [principal] is refused before anything starts.
+    whose Space ended does, is replaced by a new one when a caller
+    opened it. When the new one does not open either and the worker of the old
+    one had reported the Space as the operator's, the failure says so. An
+    anonymous [principal] is refused before anything starts.
     A Space another installation declares by its number is refused as that
     installation's, whether or not this caller reads it. The call is
     answered within the reply window of a take_over; past it, and when the
@@ -85,9 +91,9 @@ val act_route : Browser_selection.preference -> Browser_lane.Action.t -> (unit, 
 (** Whether a Page action may run on [preference]. Control actions name their
     observed client, and so does open_tab on lane=live; open_tab without a
     lane lets the host choose. take_over alone may leave the client out with
-    lane=live, to reopen or reclaim the Space its worker reported missing or
-    user-owned. {!issue} and the Keeper argument parser answer with this one
-    rule. *)
+    lane=live, to reopen or reclaim the Space of an installation the operator
+    attached, once its worker reported it ended or user-owned. {!issue} and the
+    Keeper argument parser answer with this one rule. *)
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
   raw_result:Mcp_protocol.Mcp_types.tool_result}
 (** The original successful MCP receipt remains available if a caller's

@@ -236,3 +236,52 @@ let decide same_name same_profile wanted asked all =
                  | Removed -> start same_profile asked here))
         else Refuse (Of_another_caller one.itself)
       | None -> start same_profile asked here))
+
+type 'connection listing =
+| One_connection of 'connection
+| No_connection
+| Several_connections
+| List_not_read
+
+type so_far =
+| Started_it
+| Found_it
+| Asked_its_worker
+
+type 'connection reply =
+| Give of 'connection
+| Ask_its_worker of 'connection
+| Have_it_replaced
+| Nothing_to_give
+| Several_to_choose_from
+
+(** val to_answer : so_far -> bool -> 'a1 listing -> 'a1 reply **)
+
+let to_answer before replaced = function
+| One_connection one ->
+  (match before with
+   | Started_it -> Give one
+   | Found_it -> Ask_its_worker one
+   | Asked_its_worker -> Give one)
+| No_connection ->
+  (match before with
+   | Started_it -> Nothing_to_give
+   | Found_it -> if replaced then Nothing_to_give else Have_it_replaced
+   | Asked_its_worker ->
+     if replaced then Nothing_to_give else Have_it_replaced)
+| Several_connections -> Several_to_choose_from
+| List_not_read -> Nothing_to_give
+
+type 'worker asked_back =
+| Ask of 'worker
+| Nobody_reports
+| Several_report
+
+(** val to_ask_back : ('a1 -> bool) -> 'a1 list -> 'a1 asked_back **)
+
+let to_ask_back a_callers reporting =
+  match filter (fun one -> negb (a_callers one)) reporting with
+  | [] -> Nobody_reports
+  | only :: l -> (match l with
+                  | [] -> Ask only
+                  | _ :: _ -> Several_report)

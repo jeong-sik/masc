@@ -311,11 +311,17 @@ def run(script,answer):
     space_id=int(bound.group(1)) if bound else (52 if (root/'reopened').exists() else 51)
     if (root/'gone').exists() and step not in ['space.inspect','space.named','space.open','space.status','space.claim']:
         answer(error='task space not found: 51',unopened=True);return
+    # ego ends the process without a word when a step opens a Space whose task
+    # the operator ended; a finish may lose its answer the same way.
+    if (mode,step) in [('operator-ended','tabs.list'),('lost-finish','space.finish')]:sys.exit(0)
     if step=='space.inspect':
         if mode in ['inspect-fails-by-name','inspect-fails-by-number','inspect-fails-operator']:answer(error='listing unavailable')
-        elif mode in ['user-owned','operator-claim']:answer([{'id':36,'createdBy':'user','ownership':'user'}])
+        # A claim makes the operator's Space the agent's, until its task ends.
+        elif mode in ['user-owned','operator-claim','operator-claim-again']:
+            answer([{'id':36,'createdBy':'user','ownership':'agent' if (root/'claimed').exists() else 'user'}])
         else:answer([])
     elif step=='space.claim':
+        (root/'claimed').write_text('')
         answer({'spaceId':args['spaceId'],'name':'masc','ownership':'agent'})
     elif step=='space.named':
         # The Profile of each Space ego lists under the declared name, before it is opened.
@@ -409,9 +415,14 @@ def run(script,answer):
         answer({'error':None,'dialog':None,'tab':{'url':'https://fixture.test/','title':'Fixture'}})
     elif step=='space.status':
         if (root/'gone').exists():answer([{'spaceId':9,'name':'other','ownership':'agent'}])
-        else:answer([{'spaceId':51,'name':'Renamed native Space','ownership':'agent'}])
-    elif step=='space.finish':answer({'spaceId':space_id,'closedSpace':True,'keptManagedLabels':[],
-        'closedManagedLabels':['p1','p2'],'preservedUnmanagedCount':0})
+        else:answer([{'spaceId':51,'name':'Renamed native Space','ownership':'user' if mode=='operator-ended' else 'agent'}])
+    elif step=='space.finish':
+        kept=args['keep']
+        # ego ended the task, which gives the Space back to the operator, and the answer is lost.
+        if mode=='operator-claim-again' and not (root/'lost').exists():
+            (root/'claimed').unlink();(root/'lost').write_text('');answer(error='the answer was lost');return
+        answer({'spaceId':space_id,'closedSpace':not kept,'keptManagedLabels':kept,
+            'closedManagedLabels':[label for label in ['p1','p2'] if label not in kept],'preservedUnmanagedCount':0})
     else:answer(error='unexpected step '+step)
 for raw in stream:
     command=json.loads(raw);out=[]
@@ -430,13 +441,18 @@ let answered = function
     fail "the ego connection did not answer"
 
 (* The declaration the worker is started with: the operator's own Space
-   (number 36, claimed back through take_over) in one scenario, a named
-   Space in a declared Profile in every other. *)
+   (number 36, claimed back through take_over) in some scenarios, a named
+   Space in a declared Profile in the others. *)
 let declared_space = function
-  | "operator-claim" -> Browser_configuration.Claim_operator_space 36
+  | "operator-claim" | "operator-claim-again" -> Browser_configuration.Claim_operator_space 36
   | "inspect-fails-by-number" -> Browser_configuration.Agent_space 36
   | "inspect-fails-operator" -> Browser_configuration.Claim_operator_space 36
   | _ -> Browser_configuration.Profiled_space {name="masc"; profile_id="p0"}
+
+(* The ways a connection ends: its task is finished and closed, finished with
+   Pages kept, finished without an answer, or ended by the operator, and ego
+   dropped the Space, which shows when the worker is asked about it. *)
+let ends_of_a_connection = ["finished";"kept";"lost-finish";"operator-ended";"dropped"]
 
 let scenario mode =
   let root = Unix.realpath (Filename.temp_dir ~perms:0o700 "owned-live-ego-" "") in
@@ -460,7 +476,74 @@ let scenario mode =
         entered := true;
         let clock = Eio.Stdenv.clock env in
         let published () = ok (Masc.Browser_addon_observation.decode_snapshot (Owner.snapshot owner)) in
-        if mode = "missing" then (
+        let take_over () = dispatch (W.Issue {route=B.Live_route None;
+          verb=B.Page_act (B.Action.Control B.Action.Take_over);actor=None;timeout_sec=30.;only_if_idle=false}) in
+        let reopening = `Assoc ["ok",`Bool true;"data",`Assoc ["action",`String "take_over";"spaceName",`String "masc";"reopening",`Bool true]] in
+        let ego_plays mode = write (Filename.concat root "mode") mode in
+        let reopened () =
+          let rec connected deadline = match B.connected_clients () with
+            | [client] -> client
+            | [] ->
+                if Eio.Time.now clock > deadline then fail "the reopened Space did not connect"
+                else (Eio.Time.sleep clock 0.05; connected deadline)
+            | _ -> fail "the reopened Space connected more than one client" in
+          connected (Eio.Time.now clock +. 10.) in
+        if List.mem mode ends_of_a_connection then (
+          let issue ?(only_if_idle=false) (client:B.client_info) verb = dispatch (W.Issue {route=B.Live_route (Some client.client_id);verb;
+            actor=Some "keeper/live-fixture";timeout_sec=B.default_timeout_sec;only_if_idle}) in
+          let finish keep = B.Page_act (B.Action.Control (B.Action.Finish_space (B.Action.Keep_labels keep))) in
+          let client = match B.connected_clients () with [client] -> client | _ -> fail "expected one ego client" in
+          let gone = Filename.concat root "gone" in
+          if mode = "dropped" then write gone "";
+          let answer = answered (match mode with
+            | "operator-ended" -> issue client B.Tabs_list
+            | "dropped" -> issue ~only_if_idle:true client (B.Page_act (B.Action.Control B.Action.Space_status))
+            | "kept" -> issue client (finish ["p1"])
+            | _ -> issue client (finish [])) in
+          if mode = "dropped" then Sys.remove gone;
+          check bool "the command says whether it went through" (mode = "finished" || mode = "kept")
+            (Yojson.Safe.Util.member "ok" answer = `Bool true);
+          check bool "whoever has its answer is offered no connection" true (B.connected_clients () = []);
+          check bool "and finds the reason" true
+            (match mode, (published ()).unavailable with
+             | ("finished" | "dropped"), [Masc.Browser_addon_observation.Ego_space_missing {space="masc";space_id=51;_}]
+             | ("kept" | "operator-ended"), [Ego_user_owned_name {space="masc";ids=[51];_}]
+             | "lost-finish", [Ego_end_unconfirmed {space="masc";space_id=51;_}] -> true
+             | _ -> false);
+          check bool "the worker keeps serving" false (Owner.is_retired owner);
+          (match mode with
+           | "kept" | "operator-ended" | "lost-finish" ->
+             (* The operator still holds the Space when it is asked for. *)
+             ego_plays "user-owned";
+             check bool "a Space the operator holds is not taken by a worker that only names it" true
+               (match take_over () with
+                | W.Service_refusal {disposition=W.Not_started;_} -> true
+                | W.Service_refusal {disposition=W.Outcome_unknown;_}
+                | W.Receipt|W.Issue_result _|Snapshot_result _|Download_reply _|Poll_result _ -> false);
+             check bool "and nothing is offered in its place" true (B.connected_clients () = [])
+           | "finished" ->
+             (* The name is taken between the look and the opening. *)
+             ego_plays "in-use";
+             let reason = (published ()).unavailable in
+             check bool "the name was free when it was asked for" true (answered (take_over ()) = reopening);
+             let rec told_again deadline =
+               if (published ()).unavailable <> reason then
+                 if Eio.Time.now clock > deadline then fail "a Space that did not open again was not reported"
+                 else (Eio.Time.sleep clock 0.05; told_again deadline) in
+             told_again (Eio.Time.now clock +. 10.)
+           | _ -> ());
+          check bool "the worker still waits for the next take_over" false (Owner.is_retired owner);
+          ego_plays "normal";
+          write (Filename.concat root "reopened") "";
+          check bool "take_over without a clientId opens a free name again" true (answered (take_over ()) = reopening);
+          let again = reopened () in
+          check bool "it is another connection, to the Space ego has for that name now" true
+            (again.client_id <> client.client_id && again.space = Some {B.id=52;name="masc"});
+          check bool "and it can be worked in" true
+            (Yojson.Safe.Util.member "ok" (answered (issue again B.Tabs_list)) = `Bool true);
+          ignore (answered (issue again (finish [])));
+          check bool "only tasks that were all closed retire without a doubt" (mode = "finished") (dispatch W.Retire = W.Receipt))
+        else if mode = "missing" then (
           let client = match B.connected_clients () with [client] -> client | _ -> fail "expected one ego client" in
           let issue verb = dispatch (W.Issue {route=B.Live_route (Some client.client_id);verb;
             actor=Some "keeper/live-fixture";timeout_sec=B.default_timeout_sec;only_if_idle=false}) in
@@ -484,17 +567,8 @@ let scenario mode =
             (List.length (List.filter (String.equal "space.open") (lines (Filename.concat root "steps"))) > 1);
           Sys.remove (Filename.concat root "gone");
           write (Filename.concat root "reopened") "";
-          check bool "take_over without a clientId reopens the configured name" true
-            (answered (dispatch (W.Issue {route=B.Live_route None;
-              verb=B.Page_act (B.Action.Control B.Action.Take_over);actor=None;timeout_sec=30.;only_if_idle=false}))
-             =`Assoc ["ok",`Bool true;"data",`Assoc ["action",`String "take_over";"spaceName",`String "masc";"reopening",`Bool true]]);
-          let rec reconnected deadline = match B.connected_clients () with
-            | [client] -> client
-            | [] ->
-                if Eio.Time.now clock > deadline then fail "the reopened Space did not connect"
-                else (Eio.Time.sleep clock 0.05; reconnected deadline)
-            | _ -> fail "the reopened Space connected more than one client" in
-          let client = reconnected (Eio.Time.now clock +. 10.) in
+          check bool "take_over without a clientId reopens the configured name" true (answered (take_over ())=reopening);
+          let client = reopened () in
           check bool "the new connection serves the Space ego made for the configured name" true
             (client.space=Some {B.id=52;name="masc"});
           check bool "the missing record is gone" true ((published ()).unavailable=[]);
@@ -509,7 +583,7 @@ let scenario mode =
                  String_util.contains_substring message "ego task space 51 was gone from ego before its connection ended"
              | W.Service_refusal {disposition=W.Not_started;_}
              | W.Receipt|W.Issue_result _|Snapshot_result _|Download_reply _|Poll_result _ -> false))
-        else if mode = "operator-claim" then (
+        else if mode = "operator-claim" || mode = "operator-claim-again" then (
           let label = "id 36" in
           check bool "the worker keeps serving" false (Owner.is_retired owner);
           check bool "the exact unavailability is published" true
@@ -520,36 +594,35 @@ let scenario mode =
             (List.for_all (fun text -> not (running (int_of_string text))) (lines (Filename.concat root "processes")));
           check (array string) "its temporary directory is gone before serving" [||] (Sys.readdir temporary);
           (* The operator returns the Space; the lane reclaims it through
-             take_over without a clientId and reconnects on its own. *)
-          write (Filename.concat root "mode") "normal";
-          (match dispatch (W.Issue {route=B.Live_route None;
-              verb=B.Page_act (B.Action.Control B.Action.Take_over);actor=None;timeout_sec=30.;only_if_idle=false}) with
-           | reply ->
-               check bool "the reclaim receipt names the Space it took back" true
-                 (answered reply=`Assoc ["ok",`Bool true;"data",`Assoc ["action",`String "take_over";"spaceId",`Int 36;
-                   "spaceName",`String "masc";"reclaimed",`Bool true]]));
-          (* Each cycle starts an SDK process, so the wait is on the clock,
-             not on scheduler passes. *)
-          let clock = Eio.Stdenv.clock env in
-          let rec reconnected deadline =
-            match B.connected_clients () with
-            | [client] -> client
-            | [] ->
-                if Eio.Time.now clock > deadline then fail "the reclaimed Space did not reconnect"
-                else (Eio.Time.sleep clock 0.05; reconnected deadline)
-            | _ -> fail "the reclaimed Space connected more than one client" in
-          let client = reconnected (Eio.Time.now clock +. 10.) in
-          check bool "the reclaimed client serves the declared Space" true
-            (client.space=Some {B.id=(if mode = "operator-claim" then 36 else 51);name="masc"});
-          check bool "the published refusal is gone" true
-            ((ok (Masc.Browser_addon_observation.decode_snapshot (Owner.snapshot owner))).unavailable=[]);
+             take_over without a clientId and reconnects on its own. Each cycle
+             starts an SDK process, so the wait is on the clock, not on
+             scheduler passes. *)
+          let reclaimed () =
+            check bool "the reclaim receipt names the Space it took back" true
+              (answered (take_over ())=`Assoc ["ok",`Bool true;"data",`Assoc ["action",`String "take_over";"spaceId",`Int 36;
+                "spaceName",`String "masc";"reclaimed",`Bool true]]);
+            let client = reopened () in
+            check bool "the reclaimed client serves the declared Space" true (client.space=Some {B.id=36;name="masc"});
+            check bool "the published refusal is gone" true ((published ()).unavailable=[]);
+            client in
+          let finish (client:B.client_info) = answered (dispatch (W.Issue {route=B.Live_route (Some client.client_id);
+            verb=B.Page_act (B.Action.Control (B.Action.Finish_space (B.Action.Keep_labels [])));
+            actor=None;timeout_sec=B.default_timeout_sec;only_if_idle=false})) in
+          let client = reclaimed () in
+          let client = if mode = "operator-claim" then client else (
+            check bool "nobody knows whether the finish went through" true
+              (Yojson.Safe.Util.member "ok" (finish client) = `Bool false
+               && match (published ()).unavailable with
+                  | [Masc.Browser_addon_observation.Ego_end_unconfirmed {space="masc";space_id=36;_}] -> true
+                  | [] | _ :: _ -> false);
+            (* It did, and the Space is the operator's again, so it is claimed again. *)
+            reclaimed ()) in
           (* A reclaimed connection retires the way any connected run does:
              the Space is completed first, so its settlement is not an
              error at retirement. *)
-          ignore (answered (dispatch (W.Issue {route=B.Live_route (Some client.client_id);
-            verb=B.Page_act (B.Action.Control (B.Action.Finish_space (B.Action.Keep_labels [])));
-            actor=None;timeout_sec=B.default_timeout_sec;only_if_idle=false})));
-          check bool "the remaining worker retires normally" true (dispatch W.Retire = W.Receipt))
+          ignore (finish client);
+          check bool "only an end that nobody confirmed leaves a doubt at retirement" (mode = "operator-claim")
+            (dispatch W.Retire = W.Receipt))
         else (
         let client = match B.connected_clients () with [client] -> client | _ -> fail "expected one ego client" in
         check string "browser" "ego_lite" (B.browser_name client.browser);
@@ -737,8 +810,10 @@ let scenario mode =
       let failure = try Ego.run ~env ~owner ~downloads:(Broker.downloads_directory ~directory:root) {Browser_configuration.executable=command; admission=declared_space mode} work; None with
         | Invalid_argument detail | Sys_error detail -> Some detail in
       (match mode, failure with
-       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing" | "exists"), None -> ()
-       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing" | "exists"), Some detail -> failf "the connection failed: %s" detail
+       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "operator-claim-again" | "missing" | "exists"
+         | "finished" | "kept" | "lost-finish" | "operator-ended" | "dropped"), None -> ()
+       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "operator-claim-again" | "missing" | "exists"
+         | "finished" | "kept" | "lost-finish" | "operator-ended" | "dropped"), Some detail -> failf "the connection failed: %s" detail
        | ("no-version" | "in-use" | "inspect-fails-by-name" | "wrong-profile" | "exists-elsewhere" | "user-owned" | "inspect-fails-by-number" | "inspect-fails-operator"), Some detail ->
          let why = match mode with
            | "no-version" -> "not signed in"
@@ -794,12 +869,15 @@ let scenario mode =
     | "user-owned" | "inspect-fails-by-number" | "inspect-fails-operator" ->
       check bool "caller work never ran" false !entered;
       check (list string) "the listing is the only step: the Space is neither opened nor claimed" ["space.inspect"] steps
-    | "operator-claim" ->
+    | "operator-claim" | "operator-claim-again" ->
       check bool "caller work ran" true !entered;
+      let claims = if mode = "operator-claim" then 1 else 2 in
+      let of_each_claim what = List.concat (List.init claims (fun (_ : int) -> what)) in
       check (list string) "a Space declared by its number is inspected by it, claimed, opened by it and not Profile-checked"
-        ["space.inspect";"space.claim";"space.inspect";"space.open";"space.finish"] steps;
-      check (list string) "taskSpace was asked for the number, with no Profile" ["36|None"] (lines (Filename.concat root "opened"));
-      check int "each SDK session ran its own process" 3 processes
+        ("space.inspect" :: of_each_claim ["space.inspect";"space.claim";"space.inspect";"space.open";"space.finish"]) steps;
+      check (list string) "taskSpace was asked for the number, with no Profile" (of_each_claim ["36|None"])
+        (lines (Filename.concat root "opened"));
+      check int "each SDK session ran its own process" (1 + 2 * claims) processes
     | "wrong-profile" ->
       check bool "caller work never ran" false !entered;
       check (list string) "ego listed no Space of the name and made one; its Profile, read back, is another"
@@ -821,8 +899,23 @@ let scenario mode =
     | "missing" ->
       check bool "caller work ran" true !entered;
       check (list string) "the failed step's lookup ends the connection; only take_over opens again"
-        ["space.inspect";"space.named";"space.open";"space.profile";"tabs.list";"tabs.list";"space.status";"space.inspect";"space.named";"space.open";"space.profile";"space.finish"] steps;
-      check int "the reopened connection runs its own process" 2 processes
+        ["space.inspect";"space.named";"space.open";"space.profile";"tabs.list";"tabs.list";"space.status";
+         "space.inspect";"space.inspect";"space.named";"space.open";"space.profile";"space.finish"] steps;
+      check int "the look of take_over and the reopened connection run their own processes" 3 processes
+    | "finished" | "kept" | "lost-finish" | "operator-ended" | "dropped" ->
+      check bool "caller work ran" true !entered;
+      let opened = ["space.inspect";"space.named";"space.open";"space.profile"] in
+      (* Each take_over looks before anything else, and only one that finds
+         the name free opens it. *)
+      let asked = "space.inspect" in
+      check (list string) "the end is sent once, and only take_over opens again"
+        (opened @ (match mode with
+         | "finished" -> ["space.finish";asked;"space.inspect";"space.named";"space.open"]
+         | "kept" -> ["space.finish";asked]
+         | "lost-finish" -> ["space.finish";"space.status";asked]
+         | "dropped" -> ["space.status"]
+         | _ -> ["tabs.list";"space.status";asked])
+         @ (asked :: opened) @ ["tabs.list";"space.finish"]) steps
     | _ ->
       check bool "caller work never ran" false !entered;
       check (list string) "a stale listing preserves the open refusal" ["space.inspect";"space.named";"space.open"] steps)
@@ -854,10 +947,16 @@ let () =
       test_case "an ego that names no version fails the start" `Quick (child "no-version");
       test_case "a named Space the operator owns is refused and never claimed" `Quick (child "user-owned");
       test_case "an operator Space declared by number is claimed by take_over and opened by number" `Quick (child "operator-claim");
+      test_case "it is claimed again when nobody knows whether its finish went through" `Quick (child "operator-claim-again");
       test_case "a Space in another Profile than declared fails the start" `Quick (child "wrong-profile");
       test_case "a declared Space that is already there is opened by the number it is listed with" `Quick (child "exists");
       test_case "a declared Space that is there in another Profile is not opened" `Quick (child "exists-elsewhere");
       test_case "a missing Space ends its connection until take_over reopens the name" `Quick (child "missing");
+      test_case "a finished Space ends its connection with the answer, and its name opens again" `Quick (child "finished");
+      test_case "a Space finished with Pages kept is the operator's until its name is free" `Quick (child "kept");
+      test_case "a finish that lost its answer ends the connection and is not sent again" `Quick (child "lost-finish");
+      test_case "a Space whose task the operator ended ends its connection" `Quick (child "operator-ended");
+      test_case "a Space that ego dropped ends its connection when the worker is asked about it" `Quick (child "dropped");
       test_case "a stale listing preserves the SDK refusal" `Quick (child "in-use");
       test_case "a named Space is not opened when the listing is unreadable" `Quick (child "inspect-fails-by-name");
       test_case "a Space declared by number is not opened when the listing is unreadable" `Quick (child "inspect-fails-by-number");

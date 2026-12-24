@@ -143,8 +143,8 @@ let reply_policy = function
   | Page_native_workflow _ -> Executor_owned
   | Page_act action ->
     (match action with
-     | Action.Control (Action.Space_status|Action.List_spaces|Action.Finish_space _|Action.Wait_for_control _|Action.Adopt_tab _|Action.Release_tab _) -> Executor_owned
-     | Action.Open_tab _ | Action.Control (Action.Hand_off|Action.Take_over) -> Reply_window
+     | Action.Control (Action.List_spaces|Action.Finish_space _|Action.Wait_for_control _|Action.Adopt_tab _|Action.Release_tab _) -> Executor_owned
+     | Action.Open_tab _ | Action.Control (Action.Hand_off|Action.Take_over|Action.Space_status) -> Reply_window
      | Action.On_tab {interaction;_} ->
        (match interaction with
         | Action.Upload _ -> Executor_owned
@@ -794,6 +794,14 @@ let same_info left right = left.browser = right.browser
   && left.transport = right.transport
   && same_space_id left.space right.space
   && String.equal left.version right.version && String.equal left.engine_version right.engine_version
+(* What a request that still waits is told when its connection ends. One that
+   was queued was handed to nobody, so nothing of it ran. One that was handed
+   out may have had its effect. *)
+let disconnected_unlocked client id =
+  let phase = match Hashtbl.find_opt client.interactions id with
+    | Some {phase=Interaction_queued;_} -> ["effectPhase", `String "not_started"]
+    | Some {phase=Interaction_running;_} | None -> [] in
+  `Assoc (["ok", `Bool false; "error", `String "client_disconnected"] @ phase)
 let retire_unlocked key client =
   Hashtbl.remove clients key;
   if not (Hashtbl.mem retired_clients key) then (
@@ -806,9 +814,9 @@ let retire_unlocked key client =
     Queue.add key retired_client_order);
   Eio.Mutex.use_rw ~protect:true client.mutex (fun () ->
     client.closed <- true;
-    Hashtbl.iter (fun _ waiter ->
+    Hashtbl.iter (fun id waiter ->
       ignore (Eio.Promise.try_resolve waiter.interrupt ());
-      Eio.Promise.resolve waiter.resolver (`Assoc ["ok", `Bool false; "error", `String "client_disconnected"])) client.waiters;
+      Eio.Promise.resolve waiter.resolver (disconnected_unlocked client id)) client.waiters;
     Hashtbl.clear client.waiters; Hashtbl.clear client.interactions;
     Hashtbl.clear client.executor_work);
   while Option.is_some (Eio.Stream.take_nonblocking client.commands) do () done

@@ -568,8 +568,8 @@ let test_native_control_wait_contract () =
     (Lane.Action.parse (Lane.Action.to_json status)=Ok status);
   check bool "Space metadata refuses control or tab arguments" true
     (Result.is_error (Lane.Action.parse (`Assoc ["action",`String "space_status";"tabId",`Int 1])));
-  check bool "Space metadata uses the SDK reply clock" true
-    (Lane.ego_reply_policy (Lane.Page_act status)=Lane.Executor_owned);
+  check bool "Space metadata is read within the reply window" true
+    (Lane.ego_reply_policy (Lane.Page_act status)=Lane.Reply_window);
   check string "Space status activity names its metadata operation" "space_status" (Lane.activity_name (Lane.Page_act status));
   let listing=Lane.Action.Control Lane.Action.List_spaces in
   check bool "the Profile and Space listing is a closed no-argument action" true

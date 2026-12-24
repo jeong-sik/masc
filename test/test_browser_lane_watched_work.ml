@@ -163,7 +163,15 @@ let test_queued_native_work_is_not_liveness () = with_lane @@ fun ~sw ~clock ->
   Eio_mock.Clock.set_time clock (Eio.Time.now clock +. Lane.lane_connected_window_sec +. window_s);
   ignore (Lane.active_clients ());
   check bool "queued work cannot hold a dead client alive" true client.closed;
-  ignore (Eio.Promise.await_exn issued);
+  (match Eio.Promise.await_exn issued with
+   | Ok (Lane.Answered (`Assoc fields)) ->
+       check bool "work that was handed to nobody says that it did not start" true
+         (List.assoc_opt "ok" fields=Some (`Bool false)
+          && List.assoc_opt "error" fields=Some (`String "client_disconnected")
+          && List.assoc_opt "effectPhase" fields=Some (`String "not_started"))
+   | Ok (Lane.Answered (`Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _)
+        | Lane.Timed_out|Lane.Lane_absent|Lane.Refused _|Lane.Rejected_before_effect _) | Error _ ->
+       fail "a dead client did not settle its queued work as disconnected");
   check int "retirement releases executor bookkeeping" 0 (Hashtbl.length client.executor_work)
 
 let test_native_input_cancellation_releases_owner () = with_lane @@ fun ~sw ~clock ->
@@ -194,9 +202,10 @@ let test_running_native_disconnect_is_final () = with_lane @@ fun ~sw ~clock ->
   ignore (Lane.disconnect_client ~client_id:info.client_id);
   (match Eio.Promise.await_exn issued with
    | Ok (Lane.Answered (`Assoc fields)) ->
-       check bool "original caller sees disconnection" true
+       check bool "original caller sees disconnection, and no claim about the input that ran" true
          (List.assoc_opt "ok" fields=Some (`Bool false)
-          && List.assoc_opt "error" fields=Some (`String "client_disconnected"))
+          && List.assoc_opt "error" fields=Some (`String "client_disconnected")
+          && not (List.mem_assoc "effectPhase" fields))
    | Ok (Lane.Answered (`Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _)
         | Lane.Timed_out|Lane.Lane_absent|Lane.Refused _|Lane.Rejected_before_effect _) | Error _ ->
        fail "disconnect did not settle original caller as disconnected");

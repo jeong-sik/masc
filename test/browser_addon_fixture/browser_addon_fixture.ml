@@ -13,6 +13,7 @@ type attached = {
   commands : unit -> (B.route * B.verb) list;
   set_snapshot : snapshot_state -> unit;
   close_space : string -> unit;
+  drop_space : string -> unit;
   end_space : string -> unit;
   hold_space : string -> unit;
   release_space : string -> unit;
@@ -52,6 +53,10 @@ if "name" in space:
     # listed by this worker and by none that served it before.
     closed=os.path.join(a.root,"closed",space["name"])
     if os.path.exists(closed): os.unlink(closed)
+    # A name a test dropped is gone from ego, and the worker lists it until it
+    # is asked about its Space, as an ego worker that stood idle does.
+    dropped=os.path.join(a.root,"dropped",space["name"])
+    if os.path.exists(dropped): os.unlink(dropped)
     # A worker a test ends leaves on its own, as an ego worker whose process
     # died does. A worker started for the name afterwards serves it again.
     ended=os.path.join(a.root,"ended",space["name"])
@@ -92,7 +97,15 @@ def control(conn):
             with open(os.path.join(a.root,"polls"),"a") as out: out.write(req["client"]["clientId"]+"\n")
             conn.sendall((json.dumps({"reply":"poll","command":None,"state_id":"fixture"})+"\n").encode())
             return
-        if op!="snapshot": raise RuntimeError("fixture exposes snapshot, poll, retirement and download grants only")
+        # The host asks a Space's worker about the Space before it gives the
+        # connection to a caller that finds it open.
+        if op=="issue" and opened is not None and req["only_if_idle"] and req["command"]["args"]=={"action":"space_status"}:
+            missing=os.path.exists(dropped)
+            if missing: os.replace(dropped,closed)
+            payload={"ok":False,"error":"the Space is missing"} if missing else {"ok":True,"data":{}}
+            conn.sendall((json.dumps({"reply":"issue","answer":{"status":"answered","payload":payload}})+"\n").encode())
+            return
+        if op!="snapshot": raise RuntimeError("fixture exposes snapshot, idle Space status, poll, retirement and download grants only")
         # The fixture's own worker stops answering its snapshot for every
         # reader; a worker opened for a Space does so by its own marker.
         if (opened is None and os.path.exists(os.path.join(a.root,"snapshot-unavailable"))) or \
@@ -101,7 +114,14 @@ def control(conn):
             return
         with open(os.path.join(a.root,"clients.json")) as src: clients=json.load(src)
         ego_refused=[]
-        if opened is not None: clients=[] if os.path.exists(closed) else [opened]
+        if opened is not None:
+            clients=[opened]
+            # As the ego worker does, the connection of a Space that is gone is
+            # no longer listed, and the snapshot says why.
+            if os.path.exists(closed):
+                clients=[]
+                ego_refused=[{"backend":"ego","reason":"space_missing","space":space["name"],
+                    "spaceId":opened["space"]["id"],"observedAt":1.0,"recheck":"take_over"}]
         elif os.path.exists(os.path.join(a.root,"unavailable.json")):
             with open(os.path.join(a.root,"unavailable.json")) as src: ego_refused=json.load(src)
         result={"reply":"snapshot","snapshot":{"state":"serving","clients":clients,"unavailable":ego_refused}}
@@ -255,6 +275,7 @@ let start ~sw ~env ~config ~root ~name ~backend ~exports ~clients ~opened ~downl
   write (Filename.concat root "spaces.json") (Yojson.Safe.to_string (`Assoc (List.map (fun (space:opened_space) ->
     space.name,`Assoc ["profile",`String space.profile;"client",row space.client]) opened)));
   let closed=Filename.concat root "closed" in Unix.mkdir closed 0o700;
+  let dropped=Filename.concat root "dropped" in Unix.mkdir dropped 0o700;
   let ended=Filename.concat root "ended" in Unix.mkdir ended 0o700;
   let held=Filename.concat root "held" in Unix.mkdir held 0o700;
   let unobservable=Filename.concat root "unobservable" in Unix.mkdir unobservable 0o700;
@@ -304,12 +325,14 @@ max_reply_bytes = 2097152
       | `String "live",`Null -> B.Live_route None
       | _ -> failwith "invalid fixture browser connection" in
     let verb=require (W.verb_of_json ~route (Yojson.Safe.Util.member "command" arguments)) in
-    commands:=(route,verb) :: !commands;
+    let opened_for=Yojson.Safe.Util.member "fixtureSpace" request in
+    (* The ledger is this worker's own; one opened for a Space shares its root. *)
+    if opened_for=`Null then commands:=(route,verb) :: !commands;
     received ~route;
     (* A command is answered only by the worker that lists its connection:
        one sent to a Space's connection and received by another worker is
        refused as disconnected. *)
-    let known=match route,Yojson.Safe.Util.member "fixtureSpace" request with
+    let known=match route,opened_for with
       | B.Live_route (Some id),`String name -> List.exists (fun (space:opened_space) ->
           space.name=name && space.client.client_id=id) opened
       | B.Live_route (Some id),_ -> List.exists (fun (client:B.client_info) -> client.client_id=id) !current_clients
@@ -339,6 +362,7 @@ max_reply_bytes = 2097152
   let polls=Filename.concat root "polls" in
   {serves=backend;instance_id=id;commands=(fun () -> List.rev !commands);set_snapshot;
     close_space=(fun name -> write (Filename.concat closed name) "closed");
+    drop_space=(fun name -> write (Filename.concat dropped name) "dropped");
     end_space=(fun name -> write (Filename.concat ended name) "ended");
     hold_space=(fun name -> write (Filename.concat held name) "held");
     release_space=(fun name -> Sys.remove (Filename.concat held name));

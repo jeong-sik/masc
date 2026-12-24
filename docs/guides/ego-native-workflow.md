@@ -359,10 +359,13 @@ task once. `keepPages` accepts either a list of distinct observed permanent
 Page labels (default `[]`) or the native literal `"all"`. MASC forwards `"all"`
 without first enumerating Pages; the SDK retains the Space even when no managed
 Pages remain. Completion ends every former Page label, including retained
-Pages' labels. Only a validated native `closedSpace=true` receipt permits file
-cleanup; retained Spaces keep browser-backed files. A lost receipt stays
-uncertain and must not be replayed. Connection retirement, errors and login
-handoff are not successful task completion.
+Pages' labels, and the connection with them. `open_space` with the name of a
+closed Space opens it again on a new `clientId`; a retained one is the operator's.
+Only a validated native `closedSpace=true` receipt permits file cleanup; retained
+Spaces keep browser-backed files. A lost receipt stays uncertain and must not be
+replayed; it ends the connection too, and `BrowserTabs mode=connections` lists
+that Space as one whose end is unconfirmed. Connection retirement, errors and
+login handoff are not successful task completion.
 
 For login, 2FA or captcha, hand the same live client to the operator with
 `BrowserAct action=hand_off`. Its receipt names `spaceId` and `spaceName` from
@@ -590,13 +593,16 @@ ownership. Keeper activity names the Space wait separately.
 `BrowserAct` with `action: "space_status"`, `lane: "live"` and the exact
 observed `clientId` refreshes native metadata for the original numeric Space.
 It uses `listTaskSpaces`, without constructing a TaskSpace, navigating a Page
-or taking control. A missing Space is an error; no replacement is created.
+or taking control. A missing Space is an error that ends the connection; no
+replacement is created until its name is opened again. A Space that the listing
+gives to the operator, because its task is over, ends the connection too.
 The connection row retains the same client and attachment ID and publishes a
-dated `spacePresence`: `present`, `missing`, or `unknown` with its observation
-failure reason. A failed inventory query cannot establish absence. Automatic
-browse selection excludes missing, unknown and unobserved Ego Spaces; an exact
-client can still run `space_status` to refresh that same binding. A later native
-inventory that contains the original ID restores its automatic eligibility.
+dated `spacePresence` by the last listing that could be read. A Space found
+`missing` ends the connection, so a listed one says `present`. Reading ego's
+list has a read's window. A listing that failed, did not answer in time or named
+the Space twice establishes nothing: the command's answer says so, and the
+published presence stays as it was. Automatic browse selection takes only a
+connection whose Space is present.
 Transport disconnection remains a separate condition. Reading connections uses
 the cached presence and performs no native listing or Page call.
 Presence describes the native inventory at its observation time; command

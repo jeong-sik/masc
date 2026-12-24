@@ -20,6 +20,5 @@ Extraction "browser_space_laws.ml"
   by_name
   other_than_asked
   where_it_lives
-  to_claim
-  is_claimed
-  open_again.
+  to_take_back
+  is_claimed.

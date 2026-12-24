@@ -28,7 +28,8 @@ exception Action_move_refused of string
 type tool_export = Lane_addon_tool_export.t = private
   { owner : Lane_addon_tool_export.owner; instance_id : string; tool : Mcp_protocol.Mcp_types.tool }
 type browser_service = {instance_id:string;owner:Lane_addon_tool_export.owner;
-  installation:Lane_addon_tool_request_owner.installation;backend:Browser_lane.Backend.t}
+  installation:Lane_addon_tool_request_owner.installation;backend:Browser_lane.Backend.t;
+  caller_opened:bool}
 type browser_service_status = Browser_ready of browser_service
   | Browser_refresh_needed of browser_service | Browser_unavailable | Browser_retired
 type tool_call_error = Unavailable of string | Outcome_unknown of string
@@ -2941,11 +2942,13 @@ let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments 
 type browser_unapplied = { unapplied_id : string; unapplied_issues : string list }
 type browser_reading = { services : browser_service list; unready : Lane_addon_unready.t list }
 (* The browser service a running entry offers, named by its installation,
-   its export owner and the sources its package serves. *)
+   its export owner and the sources its package serves, and whether a caller
+   opened it. *)
 let browser_service_of (e : entry) connection = match e.package.worker_service with
   | Mcp_tools -> None
   | Browser_service backend -> Some {instance_id=e.instance_id;owner=connection.export_owner;
-      installation=installation_for ~instance_id:e.instance_id e.configuration;backend}
+      installation=installation_for ~instance_id:e.instance_id e.configuration;backend;
+      caller_opened=e.caller_opened}
 (* Only an issue the pass recorded under the declaration's own id counts. A
    declaration with none is left out: nothing here says why it holds no
    installation. That leaves out a pass that applied nothing because the
@@ -4988,7 +4991,7 @@ let why_not_opened ~name why =
       "ego Space %S is declared in Profile %S, and a Space stays in the Profile it was made in; open it with that Profile or choose another name"
       name profile_id
   | Opening.Operators_serves_nobody _ -> Printf.sprintf
-      "ego Space %S is declared by an installation the operator attached, and it lists no connection for it; take_over with lane=live asks its worker to open the Space again"
+      "ego Space %S is declared by an installation the operator attached, and it lists no connection for it; take_over with lane=live and no clientId has its worker look at the Space again and take it back, or say why not"
       name
   | Opening.Operators_has_ended (e, reason) -> operators e reason
   | Opening.Operators_is_leaving e -> operators e Lane_addon_unready.Detaching

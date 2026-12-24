@@ -215,8 +215,11 @@ let of_json value =
         let* raw = required fields "actor" in let* actor = optional text raw in
         let* raw = required fields "timeout_sec" in let* timeout_sec = positive raw in
         let* raw = required fields "only_if_idle" in let* only_if_idle = boolean raw in
-        let* () = if only_if_idle then (match verb with B.Page_document _ -> Ok ()
-          | B.Tabs_list|Page_read _|Page_downloads _|Page_cookies _|Page_network _|Page_console _|Page_capture _|Page_scene _|Page_snapshot _|Page_interact _|Page_native_workflow _|Page_goto _|Page_elements _|Page_act _|Page_context _ -> Error "idle admission supports document reads only") else Ok () in
+        let* () = if only_if_idle then (match verb with
+          | B.Page_document _|Page_act (B.Action.Control Space_status) -> Ok ()
+          | B.Tabs_list|Page_read _|Page_downloads _|Page_cookies _|Page_network _|Page_console _|Page_capture _|Page_scene _|Page_snapshot _|Page_interact _|Page_native_workflow _|Page_goto _|Page_elements _
+          |Page_act (Open_tab _|On_tab _|Control (Hand_off|Take_over|List_spaces|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _))
+          |Page_context _ -> Error "idle admission supports document reads and space_status only") else Ok () in
         Ok (Issue {route;verb;actor;timeout_sec;only_if_idle})
     | _ -> Error "unknown browser worker operation" in
   Ok {incarnation;command}

@@ -309,72 +309,64 @@ let remove_capture_directory directory = Systhread_host.run ~label:__FUNCTION__ 
 (* The ego connection's downloads sit in the worker's download folder the
    broker publishes from. *)
 let downloads_folder = "ego"
-type user_owned_name = { space : string; ids : int list; observed_at : float }
-(* The bound Space ego no longer lists, as the connection last saw it. *)
-type space_missing = { space : B.ego_space; observed_at : float }
-(* A missing Space's connection ends with the wake of the recovery that was
-   attached before its record was published. *)
-type connection_end = Connected | User_owned_name of user_owned_name
-  | Space_missing of space_missing * unit Eio.Promise.t
+(* How a connection cycle that got as far as serving or publishing ended: with
+   this run, by a failure, or with a published reason and the wake of the
+   recovery that was attached before it. The wake carries that reason. *)
+type connection_end = Connected | Broke of string
+  | Waits_for_recovery of Browser_addon_observation.unavailable Eio.Promise.t
 
 let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_configuration.served_ego) work =
   let command = served.executable and admission = served.admission in
+  let label, by = match admission with
+    | Browser_configuration.Profiled_space {name; _} -> name, Peer.By_name name
+    | Agent_space id | Claim_operator_space id -> Printf.sprintf "id %d" id, Peer.By_id id in
   let downloads = {Peer.root = Filename.concat downloads downloads_folder;
     publish = (fun path -> Systhread_host.run ~label:__FUNCTION__ (fun () -> Browser_addon_owner.publish_download owner path))} in
   let startup, started = Eio.Promise.create () in
   (* [work] returning ends this run: the supervisor stops waiting for a
      reclaim that can no longer be served, and a serving cycle closes. *)
   let work_done, work_finished = Eio.Promise.create () in
-  let publish_missing ({space; observed_at} : space_missing) =
-    match Browser_addon_owner.mark_ego_space_missing owner ~space:space.name ~space_id:space.id ~observed_at with
-    | Error detail -> Log.Server.warn "browser Add-on could not publish the missing ego task space: %s" detail
-    | Ok () ->
-      (match Browser_space_laws.open_again admission with
-       | By_its_name _ ->
-         Log.Server.warn "browser Add-on ego connection ended: ego no longer lists task space %d (%S); take_over with lane=live and no clientId asks for the declared Space again"
-           space.id space.name
-       | Its_number_is_gone _ ->
-         Log.Server.warn "browser Add-on ego connection ended: ego no longer lists task space %d (%S); this worker names that Space by its number, so change the declared Space"
-           space.id space.name) in
-  (* One claim: a fresh session reclaims the Space whose task ended while the
-     operator held it, then the supervisor cycle below reconnects. The claim
-     answers the request that asked for it, the reconnection follows on its
-     own. *)
-  let claim ids = match Browser_space_laws.to_claim admission ids with
-    | No_number -> Error "the refused ego task space was observed without its id"
-    | Not_declared -> Error "this worker's declaration does not name that ego task space as the operator's, so it was not claimed"
-    | Claim space_id ->
-      let* directory = capture_directory () in
-      let removed () = Eio.Cancel.protect (fun () -> remove_capture_directory directory)
-        |> Result.map_error (fun detail -> "the ego screenshot directory was not removed: " ^ detail) in
-      let claimed () = Eio.Switch.run (fun sw ->
-        let session = session ~sw ~env ~command ~directory in
-        let answer = Peer.claim_space ~run:(runner session) ~space_id in
-        Eio.Cancel.protect (fun () -> end_session session);
-        answer) in
-      (match claimed () with
-       | exception exn ->
-         (match removed () with Ok () -> () | Error detail -> Log.Server.warn "browser Add-on %s" detail);
-         raise exn
-       | claimed ->
-         (match claimed, removed () with
-          | Error detail, Error removal -> Error (detail ^ "; " ^ removal)
-          | Error detail, Ok () | Ok _, Error detail -> Error detail
-          | Ok claimed_id, Ok () -> Ok claimed_id))
-    | Several ->
-      Error "several ego task spaces share the refused name, so one is not chosen for the operator" in
-  (* A user-owned Space is claimed back. A missing one is opened again
-     only by its configured name: a configured number names a Space
-     that is gone. *)
-  let recover (published : Browser_addon_observation.unavailable) = match published with
-    | Browser_addon_observation.Ego_user_owned_name {ids; _} ->
-      claim ids |> Result.map (fun (space_id, space_name) ->
-        Browser_addon_owner.Reclaimed {space_id; space_name})
-    | Ego_space_missing _ ->
-      (match Browser_space_laws.open_again admission with
-       | By_its_name name -> Ok (Browser_addon_owner.Reopening {space=name})
-       | Its_number_is_gone id ->
-         Error (Printf.sprintf "ego task space %d is gone and this worker's declaration names that Space by its number, so it cannot be opened again; change the declared Space" id)) in
+  (* One take_over: a fresh session reads ego's list once more, since the
+     published reason is about the moment the connection ended, and the proved
+     rule decides by that list. The same session claims a Space that the
+     operator holds and the declaration names as theirs. One that is to be
+     opened is left to the supervisor cycle below. The answer goes to the
+     request that asked, the connection follows on its own. *)
+  let recover (published : Browser_addon_observation.unavailable) =
+    let space = match published with
+      | Browser_addon_observation.Ego_user_owned_name {space; _} | Ego_space_missing {space; _}
+      | Ego_end_unconfirmed {space; _} -> space in
+    let take_back run = match Browser_space_laws.to_take_back admission (Peer.observe_space ~run ~by) with
+      | The_operator_has_it (Claim space_id) ->
+        Peer.claim_space ~run ~space_id |> Result.map (fun (space_id, space_name) ->
+          Browser_addon_owner.Reclaimed {space_id; space_name})
+      | The_operator_has_it Not_declared ->
+        Error (Printf.sprintf "ego lists task space %s as the operator's, and this worker's declaration does not name it with operator_space_id, so it was not claimed. Ask again once ego no longer lists it as the operator's; until then open_space opens a task space of another name" label)
+      | The_operator_has_it No_number -> Error "the refused ego task space was observed without its id"
+      | The_operator_has_it Several ->
+        Error "several ego task spaces share the refused name, so one is not chosen for the operator"
+      | Open_it_again -> Ok (Browser_addon_owner.Reopening {space})
+      | Its_number_is_gone id ->
+        Error (Printf.sprintf "ego no longer lists task space %d, and this worker's declaration names that Space by its number, so it is not opened again; change the declared Space" id)
+      | Not_looked_up detail ->
+        Error (Printf.sprintf "ego's task space listing could not be read, so nothing was done with task space %s: %s" label detail) in
+    let* directory = capture_directory () in
+    let removed () = Eio.Cancel.protect (fun () -> remove_capture_directory directory)
+      |> Result.map_error (fun detail -> "the ego screenshot directory was not removed: " ^ detail) in
+    let taken_back () = Eio.Switch.run (fun sw ->
+      let session = session ~sw ~env ~command ~directory in
+      let answer = take_back (runner session) in
+      Eio.Cancel.protect (fun () -> end_session session);
+      answer) in
+    match taken_back () with
+    | exception exn ->
+      (match removed () with Ok () -> () | Error detail -> Log.Server.warn "browser Add-on %s" detail);
+      raise exn
+    | recovered ->
+      match recovered, removed () with
+      | Error detail, Error removal -> Error (detail ^ "; " ^ removal)
+      | Error detail, Ok () | Ok _, Error detail -> Error detail
+      | Ok recovered, Ok () -> Ok recovered in
   (* Attach the recovery for the record about to be published and return
      its wake. The hook runs in the caller's fiber; a later record replaces
      it with its own wake. *)
@@ -385,12 +377,29 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
        match recover published with
        | Ok recovered ->
          Browser_addon_owner.clear_ego_unavailable owner;
-         ignore (Eio.Promise.try_resolve awake ());
+         ignore (Eio.Promise.try_resolve awake published);
          Ok recovered
        | Error detail -> Error detail) with
      | Error detail ->
        Log.Server.warn "browser Add-on ego recovery was not attached: %s" detail
      | Ok () -> ());
+    wake in
+  (* The recovery is attached before the record is published, so whoever reads
+     the record can act on it. *)
+  let publish (record : Browser_addon_observation.unavailable) =
+    let wake = await_recovery () in
+    (match Browser_addon_owner.mark_ego_unavailable owner record with
+     | Error detail -> Log.Server.warn "browser Add-on could not publish ego unavailability: %s" detail
+     | Ok () ->
+       (match record, admission with
+        | Ego_user_owned_name {space; _}, _ ->
+          Log.Server.warn "browser Add-on ego unavailable: task space %S is user-owned; take_over with lane=live and no clientId reclaims one declared with operator_space_id once the operator asks to continue" space
+        | Ego_space_missing {space; space_id; _}, Browser_configuration.Profiled_space _ ->
+          Log.Server.info "browser Add-on ego connection ended: ego no longer has task space %d (%S); its name opens it again" space_id space
+        | Ego_space_missing {space; space_id; _}, (Agent_space _ | Claim_operator_space _) ->
+          Log.Server.warn "browser Add-on ego connection ended: ego no longer has task space %d (%S), and this worker names it by its number, so change the declared Space" space_id space
+        | Ego_end_unconfirmed {space; space_id; _}, _ ->
+          Log.Server.warn "browser Add-on ego connection ended: the end of ego task space %d (%S) was not confirmed; ego's list is read again when the Space is asked for" space_id space));
     wake in
   let serve_space directory ~version ~engine_version = Eio.Switch.run (fun sw ->
     let session = session ~sw ~env ~command ~directory in
@@ -401,17 +410,15 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
        Keeper's take_over. A Space declared by number is not opened when the
        listing cannot be read: by name ego refuses a taken name without
        harm, by number there is no such refusal. *)
-    let label,by = match admission with
-      | Browser_configuration.Profiled_space {name; _} -> name,Peer.By_name name
-      | Agent_space id | Claim_operator_space id -> Printf.sprintf "id %d" id,Peer.By_id id in
     let observation = Peer.observe_space ~run:(runner session) ~by in
     (match observation with
      | Peer.Listing_unavailable detail ->
        Log.Server.warn "browser Add-on could not inspect ego task space %s: %s" label detail
-     | Peer.No_user_owned_match | Peer.User_owned_matches _ -> ());
+     | Peer.None_listed | Peer.Only_an_agents | Peer.User_owned_matches _ -> ());
     ended @@ match Browser_space_laws.before_opening admission observation with
     | Wait_for_a_claim ids ->
-      Ok (User_owned_name {space=label; ids; observed_at=Eio.Time.now (Eio.Stdenv.clock env)})
+      Ok (Waits_for_recovery (publish (Ego_user_owned_name
+        {space=label; ids; observed_at=Eio.Time.now (Eio.Stdenv.clock env)})))
     | The_operators ->
       Error (Printf.sprintf "ego task space %s belongs to the operator; declare it with operator_space_id so the Keeper can claim it" label)
     | Owner_not_known detail ->
@@ -444,45 +451,46 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
         ignore (Eio.Promise.try_resolve started (Ok Connected));
         let rec serve () =
           let* command = poll B.default_timeout_sec in
-          let* () = match command with
-            | None -> Ok ()
-            | Some (command : B.issued) ->
-              let result =
-                let* verb, args, actor = Live.decode command |> Result.map_error (fun detail -> Live.Before_effect detail) in
-                Peer.dispatch ~command_id:command.id peer ?actor ~verb args in
-              let stamped = Peer.with_session_state peer ~sdk_process_started_at:(sdk_process_started_at session) result in
-              (* A refused delivery loses this one result. The server stopped
-                 waiting for it, and its caller was told the outcome is
-                 unknown; a connection that is gone fails the next poll. *)
-              (match Browser_addon_owner.deliver_live owner ~client_id ~id:command.id ~payload:(Live.payload stamped) with
-               | Ok () -> ()
-               | Error detail ->
-                 Log.Server.warn "browser Add-on ego result of command %s was not delivered: %s" command.id detail);
-              Ok () in
-          (* A step or space_status that found the bound Space gone ends
-             this connection after its answer; nothing opens a new Space
-             until someone asks for it. *)
-          let presence = Peer.space_presence peer in
-          match presence.state with
-          | Browser_ego_space_observation.Missing ->
-            Ok (Some {space=Peer.space peer; observed_at=presence.observed_at})
-          | Present | Unknown _ ->
-            if Browser_addon_owner.is_retired owner then Ok None else serve () in
-        Eio.Fiber.first serve
+          match command with
+          | None -> if Browser_addon_owner.is_retired owner then Ok Connected else serve ()
+          | Some (command : B.issued) ->
+            let result =
+              let* verb, args, actor = Live.decode command |> Result.map_error (fun detail -> Live.Before_effect detail) in
+              Peer.dispatch ~command_id:command.id peer ?actor ~verb args in
+            let stamped = Peer.with_session_state peer ~sdk_process_started_at:(sdk_process_started_at session) result in
+            (* A refused delivery loses this one result. The server stopped
+               waiting for it, and its caller was told the outcome is
+               unknown; a connection that is gone fails the next poll. *)
+            let deliver () =
+              match Browser_addon_owner.deliver_live owner ~client_id ~id:command.id ~payload:(Live.payload stamped) with
+              | Ok () -> ()
+              | Error detail ->
+                Log.Server.warn "browser Add-on ego result of command %s was not delivered: %s" command.id detail in
+            (* The command after which no Page can be reached here is the
+               last one. The reason is published while the connection is still
+               listed, so nobody sees it gone without one. No fiber runs
+               between the answer and the disconnect, so whoever has the
+               answer is not offered this connection again. Nothing opens a
+               Space until someone asks for it. *)
+            let over record =
+              let wake = publish record in
+              deliver ();
+              Browser_addon_owner.disconnect_live owner client_id;
+              Ok (Waits_for_recovery wake) in
+            let {B.id=space_id; name=space} = Peer.space peer and observed_at = Eio.Time.now (Eio.Stdenv.clock env) in
+            match Peer.fate peer with
+            | Goes_on -> deliver (); serve ()
+            | Its_space_is_gone -> over (Ego_space_missing {space; space_id; observed_at})
+            | Its_space_is_the_operators -> over (Ego_user_owned_name {space; ids=[space_id]; observed_at})
+            | Its_end_is_not_known -> over (Ego_end_unconfirmed {space; space_id; observed_at}) in
+        (* The connection was listed, so a failure from here on is not one of
+           a Space that did not open. *)
+        (match Eio.Fiber.first serve
           (fun () -> Eio.Fiber.first
-             (fun () -> ignore (Eio.Promise.await cycle_stopping); Ok None)
-             (fun () -> ignore (Eio.Promise.await work_done); Ok None)) in
-    (* The recovery is attached before the record is published, and the
-       record while the connection is still listed: whoever reads the
-       record can act on it, and nobody sees the connection gone without
-       its reason. *)
-    let served = match served with
-      | Ok (Some missing) ->
-        let wake = await_recovery () in
-        publish_missing missing;
-        Ok (Space_missing (missing, wake))
-      | Ok None -> Ok Connected
-      | Error detail -> Error detail in
+             (fun () -> ignore (Eio.Promise.await cycle_stopping); Ok Connected)
+             (fun () -> ignore (Eio.Promise.await work_done); Ok Connected)) with
+         | Ok _ as ended -> ended
+         | Error detail -> Ok (Broke detail)) in
     Browser_addon_owner.disconnect_live owner client_id;
     ignore (Eio.Promise.try_resolve settle_cycle (Ok ()));
     served) in
@@ -498,7 +506,9 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
     | served ->
       match served, removed () with
       | Error detail, Error removal -> Error (detail ^ "; " ^ removal)
-      | Error detail, Ok () | Ok _, Error detail -> Error detail
+      | Error detail, Ok () -> Error detail
+      | Ok (Broke detail), Error removal -> Ok (Broke (detail ^ "; " ^ removal))
+      | Ok (Connected | Waits_for_recovery _), Error removal -> Ok (Broke removal)
       | Ok outcome, Ok () -> Ok outcome in
   Eio.Switch.run (fun lifetime ->
     Eio.Fiber.fork ~sw:lifetime (fun () ->
@@ -508,51 +518,45 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
         Eio.Cancel.protect (fun () ->
           (match outcome with Ok _ -> () | Error _ -> Browser_addon_owner.revoke owner);
           ignore (Eio.Promise.try_resolve started outcome)) in
-      (* A cycle that fails after the run started leaves the lane done: the
+      (* A connection that broke after the run started leaves the lane done: the
          owner stops serving, and the embedder's [on_lane_ended] ends the
          worker host. The worker binary passes its own stop switch; an
          embedded run decides for itself how to end. *)
-      let failed_after_start () =
+      let failed_after_start detail =
+        Log.Server.warn "browser Add-on ego lane ended: %s" detail;
         Browser_addon_owner.revoke owner;
         on_lane_ended () in
-      let publish_refusal (refusal : user_owned_name) =
-        let {space; ids; observed_at} = refusal in
-        (match Browser_addon_owner.mark_ego_user_owned_name owner ~space ~ids ~observed_at with
-         | Error detail ->
-           Log.Server.warn "browser Add-on could not publish ego unavailability: %s" detail
-         | Ok () ->
-           Log.Server.warn "browser Add-on ego unavailable: task space %S is user-owned; take_over with lane=live and no clientId reclaims it once the operator asks to continue"
-             space) in
       let rec recovered_or_ended wake =
         match Eio.Fiber.first
-          (fun () -> Eio.Promise.await wake; `Recovered)
+          (fun () -> `Recovered (Eio.Promise.await wake))
           (fun () -> ignore (Eio.Promise.await work_done); `Work_ended) with
-        | `Recovered -> loop ()
+        | `Recovered published -> loop (Some published)
         | `Work_ended -> ()
-      and loop () =
-        match connect () with
-        | Ok (User_owned_name refusal) ->
-          (* The refusal is published before the startup promise answers
-             with it, so a caller that reads the snapshot right after start
-             sees the record it was told about. *)
-          let wake = await_recovery () in
-          publish_refusal refusal;
-          settle (Ok (User_owned_name refusal));
+      (* [taken_back]: the reason of the connection that a take_over brings
+         back, or none for the first one. *)
+      and loop taken_back =
+        match connect (), taken_back with
+        | Ok (Waits_for_recovery wake as unserved), _ ->
+          (* The cycle published its reason before it ended, so a caller that
+             reads the snapshot right after start sees why nothing is served. *)
+          settle (Ok unserved);
           recovered_or_ended wake
-        | Ok (Space_missing (_, wake)) ->
-          (* The serving cycle published the record before it ended; the
-             startup promise answered when that cycle attached. *)
-          recovered_or_ended wake
-        | Ok Connected ->
+        | Ok Connected, _ ->
           (* The serving cycle ends itself when work does; the run then
              returns from [work] below. *)
           settle (Ok Connected)
-        | Error detail ->
+        | Error detail, Some published ->
+          (* The Space did not open again. Nobody serves it, as before the
+             take_over, so its reason stands again and the next one looks
+             again. The other ego connections do not depend on this Space. *)
+          Log.Server.warn "browser Add-on ego task space %s did not open again: %s" label detail;
+          recovered_or_ended (publish published)
+        | Error detail, None | Ok (Broke detail), _ ->
           (* A failure before startup answered ends the run with its reason;
            after it answered — including a first cycle that connected and
            then failed — the lane is done and the worker host must stop. *)
           (match Eio.Promise.peek startup with
-           | Some (Ok _) -> failed_after_start ()
+           | Some (Ok _) -> failed_after_start detail
            | Some (Error _) | None -> settle (Error detail))
         | exception (Eio.Cancel.Cancelled _ as exn) ->
           Eio.Cancel.protect (fun () ->
@@ -560,10 +564,11 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
             ignore (Eio.Promise.try_resolve started (Error "the ego connection was cancelled")));
           raise exn
         | exception exn ->
+          let detail = Printexc.to_string exn in
           (match Eio.Promise.peek startup with
-           | Some (Ok _) -> failed_after_start ()
-           | Some (Error _) | None -> settle (Error (Printexc.to_string exn))) in
-      loop ());
+           | Some (Ok _) -> failed_after_start detail
+           | Some (Error _) | None -> settle (Error detail)) in
+      loop None);
     match Eio.Promise.await startup with
     | Error detail -> invalid_arg ("ego connection: " ^ detail)
     | Ok _ ->

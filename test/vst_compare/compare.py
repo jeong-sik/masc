@@ -54,7 +54,8 @@ def phrase(rng):
             if at:
                 key = rng.choice(sorted(at))
                 if rng.random() < 0.4: del at[key]
-                else: at[key] = odd(rng)
+                # A kind that is no text is named in another way on purpose: "untyped".
+                else: at[key] = "zoo" if at is one and key == "kind" else odd(rng)
     return one
 
 

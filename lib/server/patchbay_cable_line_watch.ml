@@ -94,8 +94,14 @@ let is_news baseline reading =
       has_new_row last.gone reading
       || not (String_set.equal last.unread reading.unread)
 
+(* Judging compares every cable row the kept days hold, so it is pool work as
+   the reading is. *)
+let judge baseline reading =
+  Pool_work.submit
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () -> is_news baseline reading))
+
 let offer t reading ~announce : Last_announced.outcome =
-  if is_news t.baseline reading then begin
+  if judge t.baseline reading then begin
     (* As [Last_announced.offer]: until the notice is out, there is no
        baseline, so a notice that does not go out goes out with the next
        computation. *)

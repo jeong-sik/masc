@@ -1382,6 +1382,21 @@ let test_text_util () =
     (Text_util.prev_utf8_boundary u 4);
   Alcotest.(check int) "next_utf8_boundary from '가' lands on 'b'" 4
     (Text_util.next_utf8_boundary u 1);
+  let edited = Alcotest.(pair string int) in
+  let path = "read lib/가나/b.ml" in
+  let at_end = String.length path in
+  Alcotest.check edited "kill_word takes one part of a path" ("read lib/가나/", 16)
+    (Text_cursor.kill_word ~text:path ~cursor:at_end);
+  Alcotest.(check int) "word_left stops where kill_word cuts" 16
+    (Text_cursor.word_left ~text:path ~cursor:at_end);
+  Alcotest.(check int) "word_right goes to the next part" 9
+    (Text_cursor.word_right ~text:path ~cursor:5);
+  let two_lines = "one\ntwo" in
+  Alcotest.check edited "kill_line_start keeps the lines above" ("one\n", 4)
+    (Text_cursor.kill_line_start ~text:two_lines ~cursor:7);
+  Alcotest.check edited "at the start of a line it joins the line above"
+    ("onetwo", 3)
+    (Text_cursor.kill_line_start ~text:two_lines ~cursor:4);
   Alcotest.(check string) "drop_last_utf8 removes full multi-byte char" "a"
     (Text_util.drop_last_utf8 "a가");
   (* Format_val shared age / hhmm helpers *)

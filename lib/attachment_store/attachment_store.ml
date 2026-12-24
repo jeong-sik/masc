@@ -1874,6 +1874,11 @@ let put
       t
       ~bytes
   =
+  (* One job for the whole save: it checks the bytes, writes the files, reads
+     every pin of the Keeper, and looks through the shard of each evicted one.
+     The job takes the store lock itself, so nobody holds that lock while
+     waiting for a worker. *)
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let actual = String.length bytes in
   if actual = 0
@@ -1940,6 +1945,7 @@ let put_opaque
       t
       ~bytes
   =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let limit = Option.value max_bytes_opt ~default:(max_bytes ()) in
   let actual = String.length bytes in

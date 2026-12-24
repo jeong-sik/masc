@@ -708,6 +708,48 @@ let test_tail_boundary_keeps_complete_row () =
   Alcotest.(check string) "read-only decision preserves log" source (Fs_compat.load_file path)
 ;;
 
+(* Pool jobs whose name ends with [suffix]: {!Pool_wait} records a job when a
+   worker takes it, so work run in place is not counted. *)
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let json = Pool_wait.to_json () in
+  List.concat_map
+    (fun lane ->
+      match member lane json with
+      | `Null -> []
+      | counted -> to_list (member "by_name" counted))
+    [ "read"; "background" ]
+  |> List.fold_left
+       (fun count entry ->
+         if String.ends_with ~suffix (to_string (member "name" entry))
+         then count + to_int (member "count" entry)
+         else count)
+       0
+
+let with_a_pool f =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests f
+
+let test_a_lookup_reads_the_log_on_the_pool () =
+  with_temp_base "attention-pool-" @@ fun base_path ->
+  let first = item () in
+  let keeper_name = first.keeper_name in
+  let log = Yojson.Safe.to_string (A.event_to_json (A.Recorded first)) ^ "\n" in
+  write_file (A.attention_path ~base_path ~keeper_name) log;
+  with_a_pool @@ fun () ->
+  let name = "Keeper_external_attention.recorded_items_by_event_ids" in
+  let before = pool_jobs_named name in
+  match
+    A.recorded_items_by_event_ids ~base_path ~keeper_name ~event_ids:[ first.event_id ]
+  with
+  | Ok [ (_ : string), found ] ->
+    Alcotest.(check bool) "the recorded item" true (found = first);
+    Alcotest.(check int) "read in one pool job" 1 (pool_jobs_named name - before)
+  | Ok _ | Error _ -> Alcotest.fail "the lookup lost the recorded item"
+;;
+
 let () =
   Alcotest.run "keeper_external_attention"
     [
@@ -749,4 +791,6 @@ let () =
           Alcotest.test_case "strict reader rejects torn final row" `Quick
             test_strict_reader_rejects_torn_tail;
           Alcotest.test_case "Discord channel/thread lanes are distinct" `Quick
-            test_discord_channel_and_thread_conversation_ids_stay_distinct] )]
+            test_discord_channel_and_thread_conversation_ids_stay_distinct;
+          Alcotest.test_case "a lookup reads the log on the pool" `Quick
+            test_a_lookup_reads_the_log_on_the_pool] )]

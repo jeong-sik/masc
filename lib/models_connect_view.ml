@@ -256,6 +256,16 @@ let connectable
       ~some:(fun client -> with_its_program is_here client accounts)
       client
   in
+  let takes_another =
+    match row.way, row.service with
+    (* What connects without a question connects once: the one login of an ACP
+       client, the server at its usual address. *)
+    | Open, _ | Login, Acp _ ->
+      (match account_of config row Unstated with
+       | Some (_, None) -> true
+       | Some (_, Some _) | None -> false)
+    | Login, (Claude_code | Codex | Http _) | Key _, _ -> true
+  in
   { service = Some row.service
   ; label = row.label
   ; billing =
@@ -271,9 +281,11 @@ let connectable
        | Key _, (Some _ | None) -> Key
        | Open, (Some _ | None) -> Nothing)
   ; installed =
+      (* A new account is called by the name of its client. *)
       Option.map
         (fun client ->
-           is_here client ~command:(Install.name client) || List.exists snd programs)
+           is_here client ~command:(Install.name client)
+           || ((not takes_another) && List.exists snd programs))
         client
   ; misdirected_accounts =
       List.filter_map
@@ -291,15 +303,7 @@ let connectable
        | Key { page; _ } -> Some page
        | Open -> None)
   ; connected = List.length accounts
-  ; takes_another =
-      (match row.way, row.service with
-       (* What connects without a question connects once: the one login of an ACP
-          client, the server at its usual address. *)
-       | Open, _ | Login, Acp _ ->
-         (match account_of config row Unstated with
-          | Some (_, None) -> true
-          | Some (_, Some _) | None -> false)
-       | Login, (Claude_code | Codex | Http _) | Key _, _ -> true)
+  ; takes_another
   ; suggested = row.first_step
   ; offers = Runtime_model_offers.of_service snapshot config row.service
   }

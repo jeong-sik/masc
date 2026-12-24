@@ -1296,6 +1296,52 @@ let test_an_account_whose_program_is_not_here_answers_nobody () =
   check string "and answers" "claude-code" (answers_now |> member "account" |> to_string)
 ;;
 
+(* A new account is called by the name of its client, whatever the accounts of
+   the file say. *)
+let test_a_client_that_only_its_account_finds_starts_no_new_account () =
+  let computer = temp_dir () in
+  List.iter (program computer) [ "my-codex"; "my-grok" ];
+  let text =
+    settings_text
+    ^ Printf.sprintf
+        {|
+[providers.coder]
+protocol = "codex-app-server"
+command = %S
+account-home = "/nowhere/coder"
+
+[providers.grok]
+protocol = "acp"
+driver = "grok_build"
+command = %S
+|}
+        (Filename.concat computer "my-codex")
+        (Filename.concat computer "my-grok")
+  in
+  let set = Masc_test_deps.with_process_env in
+  set "PATH" (Some computer)
+  @@ fun () ->
+  set "HOME" (Some computer)
+  @@ fun () ->
+  set "CODEX_INSTALL_DIR" None
+  @@ fun () ->
+  with_settings ~text
+  @@ fun ~config ~config_path:_ ->
+  let row service =
+    read "modelConnections" (answer ~query:connections_query config)
+    |> member "services"
+    |> to_list
+    |> List.find (fun row -> Yojson.Safe.equal (member "service" row) (`String service))
+    |> fun row ->
+    `List (List.map (Fun.flip member row) [ "installed"; "takesAnother"; "misdirectedAccounts" ])
+  in
+  check json "Codex would start no new account, though the one there is does start"
+    (parsed "[false, true, []]") (row "codex");
+  check json "Grok keeps one login, which starts" (parsed "[true, false, []]") (row "grok_build");
+  program computer "codex";
+  check json "Codex found by its name starts one" (parsed "[true, true, []]") (row "codex")
+;;
+
 let test_what_this_computer_has_can_be_connected () =
   let computer = temp_dir () in
   let folder name = Filename.concat computer name in
@@ -1585,6 +1631,10 @@ let () =
             "what this computer has can be connected"
             `Quick
             test_what_this_computer_has_can_be_connected
+        ; test_case
+            "a client that only its account finds starts no new account"
+            `Quick
+            test_a_client_that_only_its_account_finds_starts_no_new_account
         ] )
     ]
 ;;

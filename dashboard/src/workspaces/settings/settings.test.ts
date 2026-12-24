@@ -108,10 +108,13 @@ describe('workspaces/settings', () => {
     const patchBodies: Record<string, unknown>[] = []
     let finishApply!: () => void
     const applying = new Promise<void>((done) => { finishApply = done })
+    let finishReread!: () => void
+    const rereading = new Promise<void>((done) => { finishReread = done })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.startsWith('/api/v1/config/schema')) {
+        if (patchBodies.some((body) => body.dry_run === false)) await rereading
         return jsonResponse({
           schema_version: 1,
           instance_id: 'inst-1',
@@ -162,15 +165,17 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('h1')?.textContent).toBe('설정')
     expect(container.querySelector('.set-page-head h2')?.textContent?.trim()).toBe('기록 보관')
 
-    // Nothing is unsaved yet, so the save bar is not drawn.
-    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+    // Before the first edit the bar already says how a change is saved.
+    const saveBar = container.querySelector('[data-testid="settings-save-bar"]')!
+    expect(saveBar.hasAttribute('data-edited')).toBe(false)
+    expect(saveBar.textContent).toContain('저장하면 적용됩니다.')
+    expect([...saveBar.querySelectorAll('button')].map((button) => [button.textContent?.trim(), button.disabled])).toEqual([['저장', true]])
 
     // Stage local edit on server.log_level -> preview (dry_run: true)
     selectEl.value = 'debug'
     selectEl.dispatchEvent(new Event('change', { bubbles: true }))
     await flushUi(20)
 
-    const saveBar = container.querySelector('[data-testid="settings-save-bar"]')!
     expect(saveBar.textContent).toContain('저장하지 않은 변경 1개')
     const previewBtn = Array.from(saveBar.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('바뀌는 것 보기'),
@@ -189,7 +194,7 @@ describe('workspaces/settings', () => {
     const card = container.querySelector('[data-testid="settings-change-cards"] [data-change-key="server.log_level"]')!
     expect(card.querySelector('.set-change-before')!.textContent).toBe('info')
     expect(card.querySelector('.set-change-after')!.textContent?.trim()).toBe('debug')
-    expect(card.textContent).toContain('바로 반영')
+    expect(card.textContent).toContain('저장하면 바로 적용')
     expect(container.querySelector('.set-diff-details')!.hasAttribute('open')).toBe(false)
     expect(container.querySelector('[data-testid="settings-unified-diff"]')!.textContent).toContain('+log_level = "debug"')
     const panel = container.querySelector('[data-testid="settings-dry-run-panel"]')!
@@ -224,6 +229,12 @@ describe('workspaces/settings', () => {
     expect(container.querySelector<HTMLButtonElement>('[data-testid="settings-save-bar"] .btn-ghost')!.disabled).toBe(true)
     fireEvent.input(search, { target: { value: '' } })
     finishApply()
+    // Saved, while the file is still being read again: the bar rests and does not say a save is going on.
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-apply-receipt"]')).not.toBeNull())
+    const rested = container.querySelector('[data-testid="settings-save-bar"]')!
+    expect(rested.hasAttribute('data-edited')).toBe(false)
+    expect([...rested.querySelectorAll('button')].map((button) => [button.textContent?.trim(), button.disabled])).toEqual([['저장', true]])
+    finishReread()
     await vi.waitFor(() => expect(during.disabled).toBe(false))
 
     expect(patchBodies).toHaveLength(2)
@@ -323,7 +334,7 @@ describe('workspaces/settings', () => {
     expect(document.activeElement).toBe(container.querySelector('.set-search'))
   })
 
-  it('moves focus to the next gone setting, then to the fields once the bar leaves', async () => {
+  it('moves focus to the next gone setting, then to the fields once no edit is left', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).startsWith('/api/v1/config/schema')) {
         return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
@@ -347,7 +358,7 @@ describe('workspaces/settings', () => {
 
     drops()[0]!.click()
     await flushUi(20)
-    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+    expect(container.querySelector('[data-testid="settings-save-bar"]')!.hasAttribute('data-edited')).toBe(false)
     expect(document.activeElement).toBe(container.querySelector('.set-sections'))
   })
 
@@ -659,7 +670,7 @@ describe('workspaces/settings', () => {
     expect(notice.textContent).toContain('저장하면: debug')
     // Picking the value the file has now leaves nothing to save.
     fireEvent.change(container.querySelector('[data-field-key="server.log_level"] select')!, { target: { value: 'error' } })
-    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+    expect(container.querySelector('[data-testid="settings-save-bar"]')!.hasAttribute('data-edited')).toBe(false)
   })
 
   it('moves focus to the way back when a value returns to its default', async () => {
@@ -700,9 +711,35 @@ describe('workspaces/settings', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-section^="records/"] button')).not.toBeNull(), { timeout: 3000 })
     for (const heading of container.querySelectorAll<HTMLButtonElement>('.set-section h3 button[aria-expanded="false"]')) fireEvent.click(heading)
     const row = (key: string) => container.querySelector(`[data-field-key="${key}"]`)!
-    expect(row('otel.token').querySelector('.set-field-readonly')?.textContent).toBe('비어 있음환경변수 OTEL_TOKEN')
+    expect(row('otel.token').querySelector('.set-field-readonly')?.textContent).toBe('비어 있음환경변수 OTEL_TOKEN에 넣습니다.')
     expect(row('otel.parts').querySelector<HTMLAnchorElement>('.set-field-readonly a')?.textContent).toBe('「설정 파일」에서 고치기')
     expect(container.querySelectorAll('.set-row input, .set-row textarea')).toHaveLength(0)
+    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+  })
+
+  it('leaves saving to the connections on their page until one of its fields is edited', async () => {
+    const field = {
+      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, table: 'one_password', key: 'account', full_key: 'one_password.account',
+      type: 'string', enum_values: undefined, current_value: 'team', reload_scope: 'restart_required',
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).startsWith('/api/v1/config/schema')
+      ? jsonResponse({
+        schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000,
+        data: { ...SAMPLE_SCHEMA, categories: [{ id: 'economy_connectors', title: 'Connectors', field_count: 1, fields: [field] }] },
+      })
+      : jsonResponse({})) as typeof fetch
+    resetRouterForTests('/settings/connectors')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    // The group is open because its value differs from the shipped one.
+    const input = await vi.waitFor(() => {
+      const found = container.querySelector<HTMLInputElement>('[data-field-key="one_password.account"] input')
+      expect(found).not.toBeNull()
+      return found!
+    }, { timeout: 3000 })
+    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+    fireEvent.input(input, { target: { value: 'other' } })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-save-bar"]')?.textContent)
+      .toContain('저장하지 않은 변경 1개 · 저장하고 서버를 다시 시작하면 적용됩니다'))
   })
 
   it('reaches a number that does not read, in a closed section and past a search', async () => {

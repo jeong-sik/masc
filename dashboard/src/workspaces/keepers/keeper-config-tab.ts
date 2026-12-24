@@ -572,7 +572,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             <fieldset className="kp-pill-row" disabled=${activity === 'apply' || activity === 'preview'}>
               ${editedCount > 0 && html`<span className="kp-pill" data-tone="brass">저장하지 않은 변경 ${editedCount}개</span>`}
               <button type="button" className="btn-ghost btn-compact" aria-pressed=${showKeys ? 'true' : 'false'}
-                title="각 설정의 키를 함께 보여 줍니다." onClick=${() => setShowKeys((on) => !on)}>키 보기</button>
+                title="각 설정의 키를 함께 보여 줍니다." onClick=${() => setShowKeys((on) => !on)}>TOML 키 보기</button>
               <${KeeperSchemaRefresh}
                 hasEdits=${editedCount > 0 || allFields.some(field => hasHiddenListEdit(field, drafts[field.full_key]))}
                 reading=${reading}
@@ -590,7 +590,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
         ${!adminLocked && casConflict && html`
           <div className="ap-error" role="alert" ref=${errorRef} tabIndex=${-1} data-cas-conflict="true">
-            그 사이 설정 파일이 바뀌었습니다. 설정을 다시 읽은 뒤 저장하세요.
+            그 사이 설정 파일이 바뀌었습니다. 새로고침한 뒤 저장하세요.
           </div>
         `}
         ${!adminLocked && configError && !casConflict && html`<div className="ap-error" role="alert" ref=${errorRef} tabIndex=${-1}>${configError}</div>`}

@@ -130,7 +130,7 @@ describe('KeeperConfigTab multi-line instructions', () => {
     expect(view.getAllByRole('region')[0]!.contains(editor)).toBe(true)
     expect(view.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['기본', '컨텍스트'])
     expect(view.queryByText('keeper.instructions')).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: '키 보기' }))
+    fireEvent.click(view.getByRole('button', { name: 'TOML 키 보기' }))
     expect(view.getByText('keeper.instructions')).toBeTruthy()
   })
 })
@@ -333,7 +333,7 @@ describe('Keeper connections', () => {
       fireEvent.click(button)
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     }
-    await retry('설정 다시 읽기')
+    await retry('설정 새로고침')
     const editor = view.getByLabelText('컨텍스트 크기 (토큰)') as HTMLInputElement
     fireEvent.input(editor, { target: { value: '8192' } })
     await retry('예약 새로고침')
@@ -782,7 +782,7 @@ describe('KeeperConfigTab categories', () => {
     const api = stubConfigApi({ readSchema: () => envelope({ ...CONTEXT_AND_ACTIVATION_SCHEMA, categories }) })
     const { view } = renderAlpha()
     await view.findByLabelText(nameOf(future))
-    const reload = view.getByRole('button', { name: '설정 다시 읽기' })
+    const reload = view.getByRole('button', { name: '설정 새로고침' })
     const kept = { ...keeperField('name', 'string', 'alpha'), writable: false }
     categories = [category('routing_failover', [kept]), category('extra', [])]
     fireEvent.click(reload)
@@ -848,14 +848,14 @@ describe('KeeperConfigTab categories', () => {
       : envelope(CONTEXT_AND_ACTIVATION_SCHEMA) })
     const { view, contextInput } = renderAlpha()
     const input = await contextInput() as HTMLInputElement
-    const refresh = view.getByRole('button', { name: '설정 다시 읽기' })
+    const refresh = view.getByRole('button', { name: '설정 새로고침' })
     fireEvent.input(input, { target: { value: '8192' } })
     fireEvent.click(refresh)
     const dialog = view.getByRole('dialog')
     const cancel = within(dialog).getByRole('button', { name: '계속 편집' })
     expect(document.activeElement).toBe(cancel)
     expect(refresh.getAttribute('aria-busy')).toBe('false')
-    fireEvent.click(within(dialog).getByRole('button', { name: '버리고 다시 읽기' }), { detail: 2 })
+    fireEvent.click(within(dialog).getByRole('button', { name: '버리고 새로고침' }), { detail: 2 })
     expect(reads).toBe(1)
     expect(view.getByRole('dialog')).toBe(dialog)
     fireEvent.keyDown(cancel, { key: 'Escape' })
@@ -866,7 +866,7 @@ describe('KeeperConfigTab categories', () => {
 
     const confirm = () => {
       fireEvent.click(refresh)
-      fireEvent.click(within(view.getByRole('dialog')).getByRole('button', { name: '버리고 다시 읽기' }))
+      fireEvent.click(within(view.getByRole('dialog')).getByRole('button', { name: '버리고 새로고침' }))
     }
     confirm()
     await view.findByText(/offline/)
@@ -889,7 +889,7 @@ describe('KeeperConfigTab categories', () => {
     fireEvent.click(limit)
     fireEvent.input(view.getByLabelText(nameOf(skills)), { target: { value: 'review' } })
     fireEvent.click(limit)
-    fireEvent.click(view.getByRole('button', { name: '설정 다시 읽기' }))
+    fireEvent.click(view.getByRole('button', { name: '설정 새로고침' }))
     fireEvent.click(within(view.getByRole('dialog')).getByRole('button', { name: '계속 편집' }))
     fireEvent.click(limit)
     expect((view.getByLabelText(nameOf(skills)) as HTMLInputElement).value).toBe('review')
@@ -910,7 +910,7 @@ describe('KeeperConfigTab categories', () => {
     apply()
     await waitFor(() => expect(api.patchBodies).toHaveLength(1))
     expect(input.matches(':disabled')).toBe(true)
-    expect(view.getByRole('button', { name: '설정 다시 읽기' }).matches(':disabled')).toBe(true)
+    expect(view.getByRole('button', { name: '설정 새로고침' }).matches(':disabled')).toBe(true)
     api.releasePatchReplies()
     await waitFor(() => expect(reads).toBe(2))
     expect(input.matches(':disabled')).toBe(true)
@@ -919,7 +919,7 @@ describe('KeeperConfigTab categories', () => {
     expect(view.getByText('저장했습니다')).toBeTruthy()
     expect(document.activeElement).toBe(within(view.getByRole('region', { name: '지시문 · 동작' })).getByRole('alert'))
     expect(view.queryByRole('button', { name: '저장' })).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: '설정 다시 읽기' }))
+    fireEvent.click(view.getByRole('button', { name: '설정 새로고침' }))
     expect((await contextInput()).matches(':disabled')).toBe(false)
     expect(view.getByText('저장했습니다')).toBeTruthy()
     expect(api.patchBodies).toHaveLength(1)

@@ -1,5 +1,7 @@
 import { useRef, type MouseEvent, type RefObject } from 'react'
+import type { ConfigFieldSpec } from '../../api/config-schema'
 import { html } from '../../lib/html'
+import { reloadScopeNotice } from './types'
 
 /** Something to know about one waiting edit before it is saved. */
 export interface EditNotice {
@@ -8,9 +10,20 @@ export interface EditNotice {
   readonly text: string
 }
 
+/** When the server uses what a save of these fields writes, or null when none of them can be edited here. */
+export function whenASaveApplies(fields: readonly ConfigFieldSpec[]): string | null {
+  const scopes = new Set(fields.filter((field) => field.writable).map((field) => field.reload_scope))
+  if (scopes.size === 0) return null
+  if (!scopes.delete('restart_required')) return '저장하면 적용됩니다.'
+  const marks = [...scopes].map((scope) => `「${reloadScopeNotice(scope).label}」`)
+  return `저장하고 서버를 다시 시작하면 적용됩니다.${marks.length > 0 ? ` ${marks.join(', ')} 표시가 있으면 다시 시작하지 않아도 됩니다.` : ''}`
+}
+
 interface SaveBarProps {
   /** Unsaved edits, including ones that do not parse yet. */
   readonly count: number
+  /** What the bar says while nothing is edited. Null where the page has no field to edit, or saves above them on its own. */
+  readonly resting: string | null
   /** Some edit is used only after the server starts again. */
   readonly needsRestart: boolean
   readonly notices: readonly EditNotice[]
@@ -28,13 +41,13 @@ interface SaveBarProps {
   readonly onSave: (event: MouseEvent<HTMLButtonElement>) => void
 }
 
-/** Stays at the bottom of the settings page while edits are unsaved, so the
- *  way to save them is in view wherever the page is scrolled. */
+/** Stays at the bottom of the settings page, in view wherever it is scrolled:
+ *  before the first edit it says how a change is saved, and then it saves. */
 export function SettingsSaveBar({
-  count, needsRestart, notices, onDrop, busy, blocked, previewId, saveButtonRef, onDiscard, onPreview, onSave,
+  count, resting, needsRestart, notices, onDrop, busy, blocked, previewId, saveButtonRef, onDiscard, onPreview, onSave,
 }: SaveBarProps) {
   const discardButton = useRef<HTMLButtonElement>(null)
-  if (count === 0) return null
+  if (count === 0 && resting === null) return null
   // The pressed 「빼기」 leaves with its row, so focus moves first: to the next
   // row's 「빼기」, then to the first action that can be pressed.
   const drop = (event: MouseEvent<HTMLButtonElement>, fullKey: string) => {
@@ -46,8 +59,10 @@ export function SettingsSaveBar({
     onDrop(fullKey)
   }
   return html`
-    <div className="set-save-bar" role="region" aria-label="저장하지 않은 변경" data-testid="settings-save-bar">
-      <span className="set-save-bar-text">저장하지 않은 변경 ${count}개${needsRestart ? ' · 저장하고 서버를 다시 시작하면 적용됩니다' : ''}</span>
+    <div className="set-save-bar" role="region" aria-label="설정 저장" data-edited=${count > 0 ? 'true' : undefined} data-testid="settings-save-bar">
+      <span className="set-save-bar-text">${count > 0
+        ? `저장하지 않은 변경 ${count}개${needsRestart ? ' · 저장하고 서버를 다시 시작하면 적용됩니다' : ''}`
+        : resting}</span>
       ${notices.length > 0 ? html`
         <ul className="set-save-bar-notices" aria-label="저장하기 전에 볼 것">
           ${notices.map(({ key, name, text }) => html`
@@ -66,21 +81,23 @@ export function SettingsSaveBar({
         </ul>
       ` : null}
       <div className="set-save-bar-actions">
-        <button type="button" className="btn-ghost" ref=${discardButton} disabled=${busy === 'apply'} onClick=${onDiscard}>
-          모두 취소
-        </button>
-        <button
-          type="button"
-          className="btn-ghost"
-          aria-expanded=${previewId === null ? 'false' : 'true'}
-          aria-controls=${previewId ?? undefined}
-          disabled=${blocked || busy !== null}
-          onClick=${onPreview}
-        >
-          ${busy === 'preview' ? '확인하는 중…' : previewId === null ? '바뀌는 것 보기' : '바뀌는 것 접기'}
-        </button>
+        ${count > 0 && html`
+          <button type="button" className="btn-ghost" ref=${discardButton} disabled=${busy === 'apply'} onClick=${onDiscard}>
+            모두 취소
+          </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            aria-expanded=${previewId === null ? 'false' : 'true'}
+            aria-controls=${previewId ?? undefined}
+            disabled=${blocked || busy !== null}
+            onClick=${onPreview}
+          >
+            ${busy === 'preview' ? '확인하는 중…' : previewId === null ? '바뀌는 것 보기' : '바뀌는 것 접기'}
+          </button>
+        `}
         <button type="button" className="btn-primary" ref=${saveButtonRef} disabled=${blocked || busy !== null} onClick=${onSave}>
-          ${busy === 'apply' ? '저장하는 중…' : '저장'}
+          ${/* Once the edits are saved the bar rests while the file is read again. */ busy === 'apply' && count > 0 ? '저장하는 중…' : '저장'}
         </button>
       </div>
     </div>

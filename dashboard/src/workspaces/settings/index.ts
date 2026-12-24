@@ -70,7 +70,7 @@ import { useCopyConfigKey } from './use-copy-config-key'
 import { ChangeCards, changeValueText, fieldChanges } from './settings-change-preview'
 import { SettingsExportPanel } from './settings-export-panel'
 import { SettingsImportPanel } from './settings-import-panel'
-import { SettingsSaveBar, type EditNotice } from './settings-save-bar'
+import { SettingsSaveBar, whenASaveApplies, type EditNotice } from './settings-save-bar'
 import { SettingsHome } from './settings-summary'
 import type { TypedNumber } from './settings-number-input'
 import './settings-fields.css'
@@ -278,6 +278,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // A closed section opens by itself while it holds a changed value or an edit.
   const isSectionOpen = (section: SettingsSection & { readonly key: string }) => effectiveSearchQuery !== ''
     || (toggled[section.key] ?? (!section.closed || section.fields.some((field) => isChanged(field) || field.full_key in staged)))
+  const openFields = shownSections.filter(isSectionOpen).flatMap((section) => section.fields)
 
   const fieldsRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -357,7 +358,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }
 
   // The save bar moves focus inside itself first; when this was the last edit
-  // the bar leaves, and focus goes where 「모두 취소」 sends it.
+  // its buttons cannot be pressed any more, and focus goes where 「모두 취소」 sends it.
   const dropFromBar = (fullKey: string) => {
     if (drafts.length === 1) (fieldsRef.current ?? searchRef.current)?.focus()
     dropDraft(fullKey)
@@ -769,19 +770,19 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <div className="set-page" data-page=${pageId ?? HOME_ID}>
         ${(searching || !ownsHead) && html`<div className="set-page-head">
           ${searching ? heading(`「${effectiveSearchQuery}」 ${shownCount}개`, true) : pageTitle}
-          ${!adminLocked && (effectiveSearchQuery || pageId === null || shownCount > 0) && html`
+          ${!adminLocked && (pageId === null || searching || openFields.length > 0) && html`
             <div className="set-page-actions">
               <button
                 type="button"
                 className="btn-ghost btn-sm set-key-path-toggle"
                 aria-pressed=${showKeyPaths ? 'true' : 'false'}
                 data-testid="settings-toggle-key-paths"
-                title="각 설정의 runtime.toml 키를 함께 보여 줍니다."
+                title="각 설정이 runtime.toml에서 쓰는 키를 함께 보여 줍니다."
                 onClick=${() => setShowKeyPaths((v) => !v)}
               >
-                키 보기
+                TOML 키 보기
               </button>
-              <${RefreshButton} label="설정 다시 읽기" onRefresh=${() => loadSchema('manual')} />
+              <${RefreshButton} targetLabel="설정" onRefresh=${() => loadSchema('manual')} />
             </div>
           `}
         </div>`}
@@ -859,6 +860,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           `}
           <${SettingsSaveBar}
             count=${adminLocked ? 0 : drafts.length}
+            resting=${/* A page with a panel of its own saves there, and at other times than its fields. */ adminLocked || (panel !== null && !searching) ? null : whenASaveApplies(openFields)}
             needsRestart=${needsRestart}
             notices=${editNotices}
             onDrop=${dropFromBar}
@@ -867,8 +869,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             previewId=${dryRunResult ? previewPanelId : null}
             saveButtonRef=${saveButton}
             onDiscard=${() => {
-              // The bar leaves with the edits. Focus moves to the field list, or
-              // to search when the page draws no field.
+              // The pressed button leaves with the edits. Focus moves to the
+              // field list, or to search when the page draws no field.
               const focusTarget = fieldsRef.current ?? searchRef.current
               focusTarget?.focus()
               forgetStagedEdits()

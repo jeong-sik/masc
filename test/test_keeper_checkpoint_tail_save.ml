@@ -393,6 +393,30 @@ let test_an_unencodable_tail_is_saved_as_its_recovery_copy () =
         (input_of_last saved.messages)
     | _ -> fail "the save or the whole load did not answer")
 
+(* The mask of the chat rows is for who reads the chat. The history a turn goes
+   on from holds the command as the model sent it. The value is fake. *)
+let test_the_saved_history_keeps_the_command_it_ran () =
+  with_session (fun session_dir ->
+    save_turns ~session_dir 5;
+    let tail = load_tail ~session_dir ~from:6 in
+    let input = `Assoc [ "command", `String "tool --password not-a-real-value && echo after" ] in
+    let call =
+      { (message Agent_core.Types.Assistant "") with
+        content = [ Agent_core.Types.ToolUse { id = "call-1"; name = "Execute"; input } ]
+      }
+    in
+    (match save_tail ~session_dir (with_messages tail [ message Agent_core.Types.User "run it"; call ]) with
+     | Ok (Store.Saved _) -> ()
+     | outcome -> failf "the save: %s" (outcome_to_string outcome));
+    match Store.load_agent_core ~session_dir ~session_id with
+    | Error _ -> fail "the whole load did not answer"
+    | Ok stored ->
+      (match List.rev stored.messages with
+       | { content = [ Agent_core.Types.ToolUse { input = kept; _ } ]; _ } :: _ ->
+         check string "the command is the one the model sent" (Yojson.Safe.to_string input)
+           (Yojson.Safe.to_string kept)
+       | _ -> fail "the last message is not the call"))
+
 let expected_session_id () = Keeper_id.Trace_id.of_string session_id |> Result.get_ok
 
 (* The stored history's reference, from the whole load. *)
@@ -727,5 +751,7 @@ let () =
             test_a_tail_over_an_unreadable_segment_is_refused
         ; test_case "an unencodable tail is saved as its recovery copy" `Quick
             test_an_unencodable_tail_is_saved_as_its_recovery_copy
+        ; test_case "the saved history keeps the command it ran" `Quick
+            test_the_saved_history_keeps_the_command_it_ran
         ] )
     ]

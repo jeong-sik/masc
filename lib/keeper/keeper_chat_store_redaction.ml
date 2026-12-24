@@ -167,7 +167,12 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
            att)
 
 let redact_tool_call redaction tc =
-  { tc with args = Keeper_secret_redaction.redact_text redaction tc.args }
+  { tc with
+    args =
+      Command_secret_mask.redact_printed_arguments
+        ~redact_text:(Keeper_secret_redaction.redact_text redaction)
+        tc.args
+  }
 
 let redact_string redaction value =
   Keeper_secret_redaction.redact_text redaction value
@@ -181,6 +186,9 @@ let redact_trace_json redaction json =
      [redact_json] covers both, so the traversal policy is the redactor's and
      not assembled here. *)
   Keeper_secret_redaction.redact_json redaction json
+
+let redact_trace_args redaction args =
+  redact_trace_json redaction args |> Command_secret_mask.redact_json
 
 let redact_table_cell redaction = function
   | Keeper_chat_blocks.Cell_text value ->
@@ -219,7 +227,7 @@ let redact_trace_step redaction = function
       ; execution_id
       ; status
       ; dur = redact_string_opt redaction dur
-      ; args = Option.map (redact_trace_json redaction) args
+      ; args = Option.map (redact_trace_args redaction) args
       ; result = Option.map (redact_trace_json redaction) result
       ; ts = redact_string_opt redaction ts
       ; agent_core_block_index
@@ -343,7 +351,11 @@ let redact_approval_lifecycle redaction lifecycle =
   in
   { lifecycle with
     tool_name = Option.map (redact_string redaction) lifecycle.tool_name
-  ; call_summary = Option.map (redact_string redaction) lifecycle.call_summary
+  ; call_summary =
+      (* For Execute it is the first line of the command. *)
+      Option.map
+        (fun line -> redact_string redaction line |> Command_secret_mask.redact_command)
+        lifecycle.call_summary
   ; artifact_ref
   }
 

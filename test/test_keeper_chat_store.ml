@@ -1084,6 +1084,51 @@ let test_append_turn_redacts_projected_secrets () =
       Alcotest.(check bool) "redaction marker present" true
         (String_util.contains_substring rendered "[REDACTED]"))
 
+(* The value is fake. No projected secret holds it and it has no known token
+   shape: only its place in the command says that it is a secret. *)
+let test_append_turn_masks_the_secrets_of_a_command () =
+  let base_dir = temp_base_path "keeper-chat-store-command-secret" in
+  Fun.protect
+    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    (fun () ->
+      let keeper_name = "keeper-chat-command-secret" in
+      let value = "not-a-real-value" in
+      let args shown =
+        `Assoc
+          [ "command", `String ("DB_PASSWORD=" ^ shown ^ " tool --password " ^ shown ^ " && echo after")
+          ; "argv", `List [ `String "tool"; `String "--password"; `String shown; `String "run" ]
+          ; "timeout_sec", `Float 1.5
+          ; "run_in_background", `Bool false
+          ; "nested", `Assoc [ "count", `Int 3; "none", `Null; "text", `String "줄 1\n\"줄 2\"" ]
+          ]
+      in
+      K.append_turn ~base_dir ~keeper_name ~user_content:"run it" ~user_attachments:[]
+        ~tool_calls:
+          [ { K.call_id = "toolu_1"; execution_id = None; call_name = "Execute"
+            ; args = Yojson.Safe.to_string (args value) } ]
+        ~assistant_content:"done"
+        ~blocks:
+          [ B.Trace
+              { trace =
+                  [ B.Trace_tool
+                      { name = "Execute"; tool_call_id = Some "toolu_1"; execution_id = None
+                      ; status = Some B.Trace_tool_ok; dur = None; args = Some (args value)
+                      ; result = None; ts = None; agent_core_block_index = None } ]
+              ; omitted = 0 } ]
+        ();
+      let raw = read_file (chat_path ~base_dir ~keeper_name) in
+      Alcotest.(check bool) "the value is not in the file" false
+        (String_util.contains_substring raw value);
+      let json = Alcotest.testable (Yojson.Safe.pretty_print ~std:false) Yojson.Safe.equal in
+      let messages = K.load ~base_dir ~keeper_name in
+      let row role = List.find (fun (m : K.chat_message) -> K.Role.equal m.role role) messages in
+      Alcotest.check json "only the value of the tool row differs" (args "[REDACTED]")
+        (Yojson.Safe.from_string (row K.Role.Tool).K.content);
+      match (row K.Role.Assistant).K.blocks with
+      | Some [ B.Trace { trace = [ B.Trace_tool { args = Some stored; _ } ]; _ } ] ->
+        Alcotest.check json "only the value of the trace step differs" (args "[REDACTED]") stored
+      | Some _ | None -> Alcotest.fail "expected one trace step with arguments")
+
 (* #28925 gap 2: the GitHub CLI credential lives in
    [.masc/keepers/<name>/github-cli/hosts.yml], outside the generic secret
    projection roots, so the plain [snapshot] never captured it. The token
@@ -4650,6 +4695,53 @@ let test_approval_lifecycle_redacts_and_compares_artifact_preview () =
        | Ok _ -> Alcotest.fail "conflicting artifact preview reused the replay slot"))
 ;;
 
+(* The line of an Execute approval is the command. The values are fake: only their
+   place in it says that they are secrets. The known one goes whole, though a [;]
+   ends the word it starts. *)
+let test_the_approval_row_masks_the_secrets_of_its_command () =
+  let base_dir = temp_base_path "keeper-chat-approval-command-secret" in
+  Fun.protect
+    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    (fun () ->
+      let keeper_name = "keeper-chat-approval-command-secret" in
+      let value = "not-a-real-value" in
+      let known = "known;fake.value" in
+      let root = secret_root_default ~base_dir ~keeper_name in
+      write_file (Filename.concat (Filename.concat root "env") "APPROVAL_SECRET") known;
+      let command shown_value shown_known =
+        Printf.sprintf
+          "DB_PASSWORD=%s tool --password %s --token %s -d '{\"password\":\"%s\"}' && echo after"
+          shown_value shown_value shown_known shown_value
+      in
+      let approval_id = "appr_command_secret" in
+      let row phase call_summary : K.approval_lifecycle =
+        { approval_id; tool_name = Some "Execute"; phase; artifact_ref = None; call_summary }
+      in
+      let append lifecycle =
+        match K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle with
+        | Ok (K.Appended _) -> ()
+        | Ok (K.Already_present _) | Error _ -> Alcotest.fail "the row was not appended"
+      in
+      append
+        (row Keeper_approval_lifecycle.Approval_requested (Some (command value known)));
+      let shown = Some (command "[REDACTED]" "[REDACTED]") in
+      let copied = K.approval_request_call_summary ~base_dir ~keeper_name ~approval_id
+      in
+      Alcotest.(check (option string)) "the line a later row copies" shown copied;
+      append (row Keeper_approval_lifecycle.Approval_resolved_approved copied);
+      let raw = read_file (chat_path ~base_dir ~keeper_name) in
+      Alcotest.(check bool) "the value is not in the file" false
+        (String_util.contains_substring raw value);
+      Alcotest.(check bool) "nor is a part of the known one" false
+        (String_util.contains_substring raw "fake.value");
+      Alcotest.(check (list (option string))) "each row shows the rest of the command"
+        [ shown; shown ]
+        (List.filter_map
+           (fun (m : K.chat_message) ->
+              Option.map (fun lifecycle -> lifecycle.K.call_summary) m.approval_lifecycle)
+           (K.load_all ~base_dir ~keeper_name)))
+;;
+
 let test_approval_replay_reconciliation_appends_one_typed_correction () =
   let base_dir = temp_base_path "keeper-chat-approval-replay-correction" in
   Fun.protect
@@ -5207,6 +5299,10 @@ let () =
             `Quick
             test_approval_lifecycle_redacts_and_compares_artifact_preview
         ; Alcotest.test_case
+            "an approval row masks the secrets of its command"
+            `Quick
+            test_the_approval_row_masks_the_secrets_of_its_command
+        ; Alcotest.test_case
             "stale replay receipt gets one typed correction"
             `Quick
             test_approval_replay_reconciliation_appends_one_typed_correction
@@ -5264,6 +5360,8 @@ let () =
             test_direct_owner_context_excludes_connector_turns;
           Alcotest.test_case "append_turn redacts projected secrets" `Quick
             test_append_turn_redacts_projected_secrets;
+          Alcotest.test_case "append_turn masks the secrets of a command" `Quick
+            test_append_turn_masks_the_secrets_of_a_command;
           Alcotest.test_case "append_turn redacts github hosts.yml token"
             `Quick test_append_turn_redacts_github_hosts_token;
           Alcotest.test_case "github hosts secret file is the keeper runtime one"

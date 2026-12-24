@@ -2,6 +2,7 @@ import { graphql } from 'relay-runtime'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { fetchRelaySnapshot } from '../core/relay-environment'
 import { apiMutate, type ApiError } from '../core/transport'
+import { PUBLISHED_ARTIFACT_ID_RE } from '../lib/keeper-media'
 import type { PublishedArtifactDetailQuery } from '../__generated__/PublishedArtifactDetailQuery.graphql'
 import type { PublishedArtifactsListQuery } from '../__generated__/PublishedArtifactsListQuery.graphql'
 import { err, isOk, ok, type Result } from '../lib/result'
@@ -123,7 +124,7 @@ const revisionFields = {
 export const ArtifactRevisionSchema = Schema.Struct(revisionFields)
 export const PublishedArtifactSchema = Schema.Struct({
   ...revisionFields,
-  id: Schema.String.pipe(Schema.pattern(/^artifact-[0-9a-f]{32}$/)),
+  id: Schema.String.pipe(Schema.pattern(PUBLISHED_ARTIFACT_ID_RE)),
   url: Schema.String,
 })
 export const ArtifactPublicationSchema = Schema.Struct({
@@ -146,7 +147,7 @@ const ShareSnapshotSchema = Schema.Struct({
   shared: Schema.Boolean,
 })
 const ArtifactShareSchema = Schema.Struct({
-  id: Schema.String.pipe(Schema.pattern(/^artifact-[0-9a-f]{32}$/)),
+  id: Schema.String.pipe(Schema.pattern(PUBLISHED_ARTIFACT_ID_RE)),
   receipt: Schema.Struct({
     operation_id: Schema.String.pipe(Schema.pattern(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)),
     expected_version: Schema.Int.pipe(Schema.nonNegative(), Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),

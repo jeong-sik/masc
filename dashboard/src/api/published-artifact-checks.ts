@@ -1,4 +1,5 @@
 import { graphql } from 'relay-runtime'
+import { PUBLISHED_ARTIFACT_ID_RE } from '../lib/keeper-media'
 import { Schema } from '../lib/wire-schema'
 import type { Result } from '../lib/result'
 import { fetchRelayQuery } from '../core/relay-environment'
@@ -34,7 +35,7 @@ const publishedArtifactChecksQuery = graphql`
 `
 
 const CheckSchema = Schema.Struct({
-  id: Schema.String.pipe(Schema.pattern(/^artifact-[0-9a-f]{32}$/)),
+  id: Schema.String.pipe(Schema.pattern(PUBLISHED_ARTIFACT_ID_RE)),
   revision: Schema.Int.pipe(Schema.positive(), Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),
   body_sha256: Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/)),
   checked: Schema.Boolean,

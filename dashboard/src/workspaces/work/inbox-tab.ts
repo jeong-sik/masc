@@ -1,8 +1,9 @@
 /**
  * `2 Work > Unified Inbox` Tab (`inbox-tab.ts`)
  *
- * - Single authoritative HITL surface combining Tool Approvals, Keeper Asks,
- *   Channel Gate, Goal Confirmations, failed schedule dispatches, and 24h Decisions Audit Log (`DataTable`).
+ * - What waits for the operator on the dashboard, longest wait first: Tool Approvals, Keeper Asks,
+ *   Channel Gate, Goal Confirmations and failed schedule dispatches, with the 24h decisions log (`DataTable`).
+ *   The TUI builds its own queue (`Attention`): approvals come first there and it has no schedule failures.
  * - Role-gated under unified RBAC (`canAccessMemberWorkspace` for inbox reads & asks, `canAccessAdmin` for tool approvals & goal confirmations).
  * - Strict `decodeGoalConfirmation()` + per-effect `AbortController` race guard.
  * - Full Keeper Ask draft clearing (text clear + deselecting last multi-choice cleanly clears the question draft).

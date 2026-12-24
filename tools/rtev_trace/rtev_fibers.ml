@@ -49,12 +49,10 @@ type span = Rtev_span.span = {
   parent : span option;
 }
 
-let counted_gc_phase name =
-  match name with
-  | "empty_minor" | "stw_handler" | "major" | "major_finish_sweeping"
-  | "major_finish_marking" | "stw_api_barrier" | "minor" ->
-    true
-  | _ -> false
+let counted_gc_phase phase =
+  List.mem phase
+    RE.[ EV_EMPTY_MINOR; EV_STW_HANDLER; EV_MAJOR; EV_MAJOR_FINISH_SWEEPING
+       ; EV_MAJOR_FINISH_MARKING; EV_STW_API_BARRIER; EV_MINOR ]
 
 let union_ms intervals a b =
   let clipped =
@@ -327,7 +325,7 @@ let () =
     | `Log _ | `Domain_spawn _ | `Exit_cc -> ()
   in
   let runtime_begin d ts phase =
-    if counted_gc_phase (RE.runtime_phase_name phase) then
+    if counted_gc_phase phase then
       Hashtbl.replace (state d).gc_open phase (ns_of ts)
   in
   let runtime_end d ts phase =

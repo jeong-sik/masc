@@ -1,6 +1,6 @@
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { act, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { compactWaitingPreviewText, groupMembers, groupWaitingRows, KeeperWaitingStrip } from './keeper-waiting-strip'
 import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
 
@@ -109,12 +109,13 @@ describe('KeeperWaitingStrip', () => {
       host.remove()
       host = null
     }
+    vi.useRealTimers()
   })
 
-  function mount(rows: readonly KeeperWaitingRow[], nowUnix = 10_000): HTMLDivElement {
+  function mount(rows: readonly KeeperWaitingRow[]): HTMLDivElement {
     host = document.createElement('div')
     document.body.appendChild(host)
-    render(html`<${KeeperWaitingStrip} inventory=${inventory(rows)} nowUnix=${nowUnix} />`, { container: host })
+    render(html`<${KeeperWaitingStrip} inventory=${inventory(rows)} />`, { container: host })
     return host
   }
 
@@ -181,6 +182,16 @@ describe('KeeperWaitingStrip', () => {
     expect(root.querySelector('.kp-waiting-age')).toBeNull()
     expect(root.querySelector('summary')?.textContent).toContain('예약 1건')
     expect(root.querySelector('summary')?.textContent).not.toContain('대기 1건')
+  })
+
+  it('moves the age on while nothing else on the chat changes', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(10_000_000)
+    const root = mount([row('event_queue_pending', 'message', '신규 업무', 10_000 - 60)])
+    const age = () => root.querySelector('[data-testid="chat-waiting-groups"]')!.textContent
+    const first = age()
+    act(() => { vi.advanceTimersByTime(120_000) })
+    expect(age()).not.toBe(first)
   })
 
   it('makes the scrolling list a named region the keyboard can focus', () => {

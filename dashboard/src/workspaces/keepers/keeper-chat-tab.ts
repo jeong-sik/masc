@@ -452,7 +452,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         </div>
 
         ${needsWaitingStrip(waiting, keeper.waiting_summary, mobile) && html`
-          <${KeeperWaitingStrip} inventory=${waiting} nowUnix=${Date.now() / 1000} />
+          <${KeeperWaitingStrip} inventory=${waiting} />
         `}
         <${QueuedMessages}
           queue=${queue}

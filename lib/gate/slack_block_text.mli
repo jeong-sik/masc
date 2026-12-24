@@ -29,7 +29,8 @@ val shown : render:(string -> string) -> text:string -> t -> string list
     of the message; other controls are left out. What is malformed or of a
     kind this reader does not know leaves a note of its type where it stands,
     and then [text] comes first, since it may be all that says what that is.
-    Attachments follow, and [text] does not speak for them.
+    Attachments follow, and [text] does not speak for them. Only their blocks
+    are read: what one says in its own [text] or [fallback] is left out.
 
     For display. Whom a message calls and what it redeems are judged from
     [text]. *)

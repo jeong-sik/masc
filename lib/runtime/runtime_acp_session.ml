@@ -57,9 +57,12 @@ let set_config_option t ~session_id ~config_id ~value =
   |> Result.map (Option.value ~default:[])
 ;;
 
-(* A close is best effort on a session the caller is leaving, so the caller
-   bounds how long it waits for the agent to confirm. *)
-let close_session ~timeout_s t ~session_id =
+let session_close_timeout_s = 1.5
+
+(* A close is best effort on a session the caller is leaving, so the wait for
+   the agent to confirm is short. *)
+let close_session t ~session_id =
+  let timeout_s = session_close_timeout_s in
   Runtime_acp_connection.with_state_lock t (fun () ->
     Hashtbl.remove t.Runtime_acp_connection.selection_watches session_id;
     Hashtbl.remove t.Runtime_acp_connection.session_context session_id);

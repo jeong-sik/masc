@@ -343,7 +343,6 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
           let proc_mgr =
             Runtime_acp_client.foreground_process_mgr
               ~clock:(Eio.Stdenv.clock env)
-              ~grace_seconds:5.0
               ()
           in
           Runtime_acp_client.start

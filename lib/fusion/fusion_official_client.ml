@@ -897,7 +897,6 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
                       then
                         ignore
                           (Runtime_acp_session.close_session
-                             ~timeout_s:1.5
                              client
                              ~session_id:session.session_id
                            : (unit, Runtime_acp_error.error) result);

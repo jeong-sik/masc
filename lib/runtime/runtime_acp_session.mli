@@ -75,11 +75,11 @@ val reconfigure_session
     session. Sends zero RPCs when the desired values already match [session_info]. *)
 
 val close_session :
-  timeout_s:float -> Runtime_acp_connection.t -> session_id:string ->
+  Runtime_acp_connection.t -> session_id:string ->
   (unit, Runtime_acp_error.error) result
 (** Invoke ACP [session/close] to release server-side state for [session_id],
-    waiting at most [timeout_s] for the agent to confirm: a close is best
-    effort on a session the caller is leaving. *)
+    waiting only a moment for the agent to confirm: a close is best effort on a
+    session the caller is leaving. *)
 
 val set_mode :
   Runtime_acp_connection.t -> session_id:string -> mode_id:string ->

@@ -726,7 +726,6 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                            then
                              ignore
                                (Runtime_acp_session.close_session
-                                  ~timeout_s:1.5
                                   client
                                   ~session_id:session.session_id
                                 : (unit, Runtime_acp_error.error) Stdlib.result);

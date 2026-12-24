@@ -121,13 +121,25 @@ def answer(store: RadioStore, request: Request) -> dict[str, object]:
         return {"refused": str(error)}
 
 
+def named(said: dict[str, object]) -> object:
+    """The revision that names a station with these settings, channels and timetables."""
+    meaning = said.get("ok")
+    return meaning.get("revision") if isinstance(meaning, dict) else None
+
+
 def comparable(said: dict[str, object]) -> dict[str, object]:
-    """Without the wording of a refusal and what only the OCaml station says."""
+    """Without the wording of a refusal and what only the OCaml station says.
+
+    Python writes the settings that a file leaves out into the revision once a
+    channel or a timetable is added on the air, and OCaml never does. Nothing
+    keeps a revision, so the two need not be the same text.
+    """
     if "refused" in said:
         return {"refused": True}
     meaning = said["ok"]
     if isinstance(meaning, dict) and "instants" in meaning:
         meaning.pop("settings", None)
+        meaning.pop("revision", None)
         for instant in meaning["instants"]:
             for one in instant["channels"]:
                 if one["previous"]:
@@ -176,12 +188,14 @@ class StoreInOcaml(unittest.TestCase):
                 path = self.folder / f"{number}-{step}.toml"
                 path.write_text(stations.document(stations.station(rng)), encoding="utf-8")
                 path.chmod(0o600)
-                requests.append(["station", str(path), [rng.randrange(1_262_304_000, 2_524_608_000) for _ in range(4)]])
+                asked: Request = ["station", str(path), [rng.randrange(1_262_304_000, 2_524_608_000) for _ in range(4)]]
+                requests.extend([asked] * rng.randint(1, 2))
         return requests
 
     def test_the_same_work_leaves_the_same_records(self) -> None:
         rng = random.Random(62_100)
         done: dict[str, int] = {}
+        revisions: set[tuple[object, object]] = set()
         refused = 0
         for number in range(FOLDERS):
             requests = self.scenario(rng, number)
@@ -190,12 +204,16 @@ class StoreInOcaml(unittest.TestCase):
             expected = [answer(store, request) for request in requests]
             store.close()
             for request, wanted, said in zip(requests, expected, self.ask(ours, requests), strict=True):
+                if request[0] == "station" and "ok" in wanted:
+                    revisions.add((named(wanted), named(said)))
                 with self.subTest(folder=number, request=request, python=wanted.get("refused"),
                                   ocaml=said.get("refused")):
                     self.assertEqual(comparable(said), comparable(wanted))
                 refused += "refused" in wanted
                 done[str(request[0])] = done.get(str(request[0]), 0) + ("ok" in wanted)
             self.assertEqual(rows(ours / "radio.sqlite3"), rows(theirs / "radio.sqlite3"), number)
+        # One station has one revision on each side, and another station another.
+        self.assertEqual([len(set(side)) for side in zip(*revisions, strict=True)], [len(revisions)] * 2)
         # The comparison means something only while most of the work is done.
         self.assertGreater(done["station"], FOLDERS * 4)
         self.assertGreater(min(done.values()), 10)

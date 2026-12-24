@@ -873,6 +873,51 @@ let test_keeper_queries_execute_on_the_pool () =
   Alcotest.(check bool) "a root of another kind keeps the caller's domain" true
     (asked_on <> [] && List.for_all (( = ) caller) asked_on)
 
+(* The other roots an operation executes on the pool for. One root of another
+   kind keeps a whole operation on the caller, so the domain [reads_keeper]
+   sees beside each root is the domain that root is resolved on. *)
+let test_other_roots_execute_on_the_pool () =
+  with_workspace_env @@ fun ~env ~base_path ~config ->
+  seed_persisted_keeper ~base_path ~config "alpha";
+  with_pending_confirm_read_result (Ok []) @@ fun () ->
+  Fun.protect ~finally:Lane_addon_runtime.For_testing.reset @@ fun () ->
+  let roots =
+    [ "patchbay { patches { id revision authority { __typename editable } } templates { templateId } }"
+    ; "laneAddons { __typename ... on LaneAddonsSnapshot { instances { instanceId } rows { rowId } } }"
+    ; "scheduledAutomation { __typename ... on ScheduledAutomationPage { requestCount runnerStatus } }"
+    ]
+  in
+  let answers () =
+    List.map
+      (fun root ->
+        let asked_on = Atomic.make None in
+        let json =
+          exec_ok ~config
+            ~reads_keeper:(fun _ -> Atomic.set asked_on (Some (Domain.self ())); true)
+            ("{ " ^ root ^ " keepers { members { name activeTurn { __typename } } } }")
+        in
+        Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages json);
+        Yojson.Safe.to_string json, Atomic.get asked_on)
+      roots
+  in
+  let expected = List.map fst (answers ()) in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let answered = answers () in
+  Alcotest.(check (list string)) "the pool gives the same answers" expected
+    (List.map fst answered);
+  let caller = Domain.self () in
+  List.iter2
+    (fun root (_, asked_on) ->
+      match asked_on with
+      | None -> Alcotest.failf "no Keeper's turn was asked for beside %s" root
+      | Some domain ->
+        Alcotest.(check bool) ("resolved off the caller's domain: " ^ root) true
+          (domain <> caller))
+    roots answered
+
 let test_keeper_context_observation_measured_estimated_and_missing () =
   with_workspace @@ fun ~base_path ~config ->
   let seed_with_trace name =
@@ -1514,6 +1559,8 @@ let () =
             `Quick test_keeper_turns_filtering_and_owner_states
         ; Alcotest.test_case "Keeper queries execute on the pool"
             `Quick test_keeper_queries_execute_on_the_pool
+        ; Alcotest.test_case "the other pool roots execute on the pool"
+            `Quick test_other_roots_execute_on_the_pool
         ; Alcotest.test_case "Task holders and Goal.linkedKeepers are Keepers"
             `Quick test_holder_edges_answer_keepers
         ; Alcotest.test_case "holder edges refuse and fail as the roster does"

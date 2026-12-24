@@ -122,5 +122,9 @@ val make_fields :
     placeholders.
     It also says, for each line that added a row to a Keeper's queue, whether
     the queue holds the row at the time of the call.
+    Every [Query] field may execute on a pool domain
+    ([Graphql_execution.create]'s [pool_fields]): each root reads the workspace
+    as a pool job already, and the fields below it take their values from that
+    reading and from the caller's rights.
     Must be invoked exactly once at top level when constructing the schema so
     every [Gql_field_error.Schema.add_type] union registration executes once. *)

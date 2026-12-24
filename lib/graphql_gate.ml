@@ -77,6 +77,7 @@ type asks_list_view =
 
 type 'ctx bundle =
   { query_fields : ('ctx, unit) Schema.field list
+  ; pool_fields : ('ctx, unit) Schema.field list
   ; keeper_ask_typ : ('ctx, ask_row_view option) Schema.typ
   }
 
@@ -3179,5 +3180,6 @@ let make_bundle (type ctx)
                 Ok (wrap_outcome outcome)))
   in
   { query_fields = [ keeper_asks_field; scheduled_automation_field ]
+  ; pool_fields = [ scheduled_automation_field ]
   ; keeper_ask_typ
   }

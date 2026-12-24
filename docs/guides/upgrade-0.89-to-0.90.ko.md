@@ -140,14 +140,6 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | 응답 헤더 | `x-masc-execution-publication-epoch` |
 | 지표 | `masc_dashboard_execution_render_phase_seconds`, `masc_dashboard_snapshot_latency_seconds`, `masc_dashboard_metric_all_zeros`, `masc_keeper_lifecycle_malformed_total`, `masc_telemetry_unified_source_read_failures_total`, `masc_tool_assignment_telemetry_failures_total`. 이 지표로 만든 알림은 더는 울리지 않습니다 |
 
-이름은 남지만 값이 달라지는 것도 있습니다.
-
-- 지표 `masc_keeper_event_bus_drain_total`의 `site="background_poll"`은 `site="background"`가 됩니다.
-  이 값으로 거른 그래프와 알림을 고칩니다 (#62639).
-- 도구 `masc_keeper_clear`의 답에서 `session_record_started`가 없어지고 `writers_kept`가 생깁니다.
-  이제 대화 속의 시스템 메시지도 함께 지웁니다. 남기려면 `preserve_system_prompt=true`를 적습니다.
-  시스템 프롬프트는 어느 쪽이든 남습니다 (#62431).
-
 도구의 설정이나 스크립트가 있는 폴더를 `WATCHERS`에 넣고 찾습니다. 웹 화면에서만
 설정하는 도구는 그 화면에서 직접 봅니다.
 
@@ -160,6 +152,7 @@ grep -rnE \
   -e '/api/v1/setup/(inventory|account-emails|credential|accounts/(removal|remove))([^a-zA-Z/_-]|$)' \
   -e '/api/v1/setup/host-(accounts/(add|login|models|unused/(check|add|remove))|providers/(add|models))' \
   -e 'runtime-(resume|probe)([^a-zA-Z/_-]|$)' \
+  -e '(masc_keeper_event_bus_drain_total|background_poll|masc_keeper_clear|session_record_started)' \
   -e '(dashboardShell|dashboardTools|DashboardTools(Ready|Warming|Result)|runtimeDefaults|setupInventory)' \
   -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary|tools)([^a-zA-Z/_-]|$)' \
   -e '/api/v1/keepers/[^/]+/(metrics|board-attention/status|chat/history/initial-reply|file-changes|trajectory|transitions|lifecycle|eval|state-diagram)([^a-zA-Z/_-]|$)' \
@@ -168,7 +161,6 @@ grep -rnE \
   -e 'masc_(dashboard_execution_render_phase_seconds|dashboard_snapshot_latency_seconds|dashboard_metric_all_zeros|keeper_lifecycle_malformed_total|telemetry_unified_source_read_failures_total|tool_assignment_telemetry_failures_total)' \
   -e '(SYSTEM_LOG|preservedLaneSettings|skippedLanes|MASC_PORT|--print-port|disconnect_account)' \
   -e '(tasks/result|tasks/list)' \
-  -e '(masc_keeper_event_bus_drain_total|background_poll|masc_keeper_clear|session_record_started)' \
   -e '(dashboardGate|DashboardGatePendingApproval|/api/v1/dashboard/gate)([^a-zA-Z/_-]|$)' \
   "$WATCHERS"
 ```
@@ -229,6 +221,14 @@ grep -rnE \
   받습니다. 일은 계속되고 결과는 `tasks/get`으로 읽습니다. `taskId`를 다루지 못하는
   클라이언트는 지원한다고 적지 않습니다. 그러면 전처럼 끝난 뒤에 결과를 받습니다. 시간은
   `[transport]`의 `mcp_task_after_sec`로 바꿉니다.
+
+이름은 남지만 값이 달라지는 것도 있습니다. [찾기-0]이 함께 찾습니다.
+
+- 지표 `masc_keeper_event_bus_drain_total`의 `site="background_poll"`은 `site="background"`가 됩니다.
+  이 값으로 거른 그래프와 알림을 고칩니다 (#62639).
+- 도구 `masc_keeper_clear`의 답에서 `session_record_started`가 없어지고 `writers_kept`가 생깁니다.
+  이제 대화 속의 시스템 메시지도 함께 지웁니다. 남기려면 `preserve_system_prompt=true`를 적습니다.
+  시스템 프롬프트는 어느 쪽이든 남습니다 (#62431).
 
 ### 1-2. 고칠 파일 찾기
 

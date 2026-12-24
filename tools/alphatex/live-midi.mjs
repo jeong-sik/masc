@@ -156,7 +156,7 @@ export async function openLiveMidi({ routes, reserved, signal, onEvent = () => {
         rejectReady(error); rejectDone(error)
       } else {
         // A set with no ack at a clean close must still settle: resolving
-        // would lie about admission, so reject and let the caller re-queue.
+        // would lie about admission, so reject.
         for (const waiter of setWaiters.splice(0)) waiter.reject(new Error('Live MIDI owner is closed'))
         if (!started) rejectReady(new Error('Live MIDI stopped before admission'))
         resolveDone(final)

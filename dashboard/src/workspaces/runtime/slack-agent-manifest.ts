@@ -68,8 +68,3 @@ export const SLACK_AGENT_MANIFEST_JSON = JSON.stringify(SLACK_AGENT_MANIFEST, nu
 
 /** The bot scopes the manifest asks for: an app missing any of them shows it. */
 export const SLACK_AGENT_BOT_SCOPES: readonly string[] = SLACK_AGENT_MANIFEST.oauth_config.scopes.bot
-
-/** What the manifest turns on, counted from it for the setup guide. */
-export const SLACK_AGENT_BOT_SCOPE_COUNT = SLACK_AGENT_BOT_SCOPES.length
-export const SLACK_AGENT_BOT_EVENT_COUNT =
-  SLACK_AGENT_MANIFEST.settings.event_subscriptions.bot_events.length

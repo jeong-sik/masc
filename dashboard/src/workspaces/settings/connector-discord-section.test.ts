@@ -398,7 +398,6 @@ describe('DiscordConnectorSection', () => {
     expect(checklistText).toContain('Add Reactions')
     expect(checklistText).toContain(DISCORD_AGENT_PERMISSIONS_INT)
     expect(checklistText).toContain('비공개(Private)')
-    expect(view.getByTestId('discord-agent-features-note').textContent).toContain('👀')
     expect(useConnectorNameDirectorySpy).toHaveBeenCalledWith('discord', 'channel', true, 0, 'partial:2')
     expect(useConnectorNameDirectorySpy).toHaveBeenCalledWith('discord', 'server', true, 0, 'partial:2')
 
@@ -760,9 +759,9 @@ describe('DiscordConnectorSection', () => {
       `,
     )
 
-    expect(view.getByTestId('discord-gateway-pill').textContent?.trim()).toBe('꺼짐 (설정에서 비활성화됨)')
+    expect(view.getByTestId('discord-gateway-pill').textContent?.trim()).toBe('꺼짐')
     expect(view.getByTestId('discord-gateway-pill').getAttribute('data-tone')).toBe('warn')
-    expect(view.getByTestId('discord-disabled-callout').textContent).toContain('Discord 커넥터가 꺼져 있습니다')
+    expect(view.getByTestId('discord-disabled-callout').textContent).toContain('Discord 연결이 꺼져 있습니다')
     expect(view.queryByTestId('discord-status-error')).toBeNull()
     expect(view.queryByTestId('discord-disable-btn')).toBeNull()
 
@@ -856,6 +855,9 @@ describe('DiscordConnectorSection', () => {
     )
 
     expect(view.getByTestId('discord-credential-pill').textContent?.trim()).toBe('봇 토큰 미설정')
+    expect(view.queryByTestId('discord-gateway-pill')).toBeNull()
+    expect(view.queryByTestId('discord-directory-pill')).toBeNull()
+    expect((view.getByTestId('discord-setup-checklist') as HTMLDetailsElement).open).toBe(true)
     const tokenInput = view.getByTestId('discord-bot-token-input') as HTMLInputElement
     expect(tokenInput.type).toBe('password')
     expect(tokenInput.getAttribute('autocomplete')).toBe('new-password')
@@ -993,6 +995,7 @@ describe('SimpleConnectorSection', () => {
     const guideText = view.getByTestId('simple-setup-guide').textContent ?? ''
     expect(guideText).toContain('@BotFather')
     expect(guideText).toContain('/newbot')
+    expect((view.getByTestId('simple-setup-guide') as HTMLDetailsElement).open).toBe(true)
     expect(view.getByTestId('telegram-token-form')).toBeTruthy()
 
     // Unbind existing Telegram chat
@@ -1063,7 +1066,7 @@ describe('SimpleConnectorSection', () => {
     expect(view.getByTestId('simple-binding-row').textContent).toContain('luna')
   })
 
-  it('guards against iMessage chat_guid pastes with 1-click chat_identifier extraction, shows live iMessage health pills, and copies safe lookup command', async () => {
+  it('guards against iMessage chat_guid pastes with 1-click chat_identifier extraction, says when no chat with oneself is known, and copies safe lookup command', async () => {
     expect(extractIMessageChatIdentifier('iMessage;-;+821012345678')).toBe('+821012345678')
     expect(extractIMessageChatIdentifier('any;+;chat42')).toBe('chat42')
     expect(extractIMessageChatIdentifier('+821012345678')).toBeNull()
@@ -1093,9 +1096,6 @@ describe('SimpleConnectorSection', () => {
     expect(view.getByTestId('simple-status-pill').textContent).toBe('응답 불가 · 확인 필요')
     expect(view.getByTestId('simple-status-pill').getAttribute('data-tone')).toBe('warn')
 
-    // Live iMessage health pills reflect backend chat_db_readable, reply_mode, and missing self_chat_guid.
-    expect(view.getByTestId('imessage-chatdb-pill').textContent).toBe('chat.db 읽기 가능')
-    expect(view.getByTestId('imessage-reply-mode-pill').textContent).toContain('self-chat')
     expect(view.getByTestId('imessage-selfchat-missing-pill').textContent).toBe('나와의 채팅 미감지')
 
     // Safe read-only lookup command copy
@@ -1326,8 +1326,8 @@ describe('SimpleConnectorSection', () => {
       `,
     )
 
-    expect(view.getByTestId('simple-status-pill').textContent?.trim()).toBe('꺼짐 (설정에서 비활성화됨)')
-    expect(view.getByTestId('telegram-credential-pill').textContent?.trim()).toBe('미설정')
+    expect(view.getByTestId('simple-status-pill').textContent?.trim()).toBe('꺼짐')
+    expect(view.queryByTestId('telegram-credential-pill')).toBeNull()
     expect(view.getByTestId('simple-status-error').textContent?.trim()).toBe('binding unreadable')
 
     // 1-click enable Telegram
@@ -1564,7 +1564,7 @@ describe('SimpleConnectorSection', () => {
       `,
     )
 
-    expect(view.getByTestId('simple-status-pill').textContent?.trim()).toBe('꺼짐 (설정에서 비활성화됨)')
+    expect(view.getByTestId('simple-status-pill').textContent?.trim()).toBe('꺼짐')
     expect(view.queryByTestId('simple-status-error')).toBeNull()
 
     // 1-click enable iMessage

@@ -36,6 +36,7 @@ import {
 } from './connector-previews'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
 import { isSlackDisabled, SlackConnectorSection } from './connector-slack-section'
+import { keeperSlackBotPath } from '../../routes/paths'
 import { SLACK_AGENT_MANIFEST_JSON } from '../runtime/slack-agent-manifest'
 
 const originalFetch = globalThis.fetch
@@ -553,12 +554,6 @@ describe('SlackConnectorSection', () => {
     expect(view.getByTestId('slack-status-pill').textContent?.trim()).toBe('연결됨')
     const setup = view.getByTestId('slack-setup-guide')
     expect(setup.textContent).toContain('https://<host>/auth/slack/link/callback')
-    const agentNote = view.getByTestId('slack-agent-features-note').textContent ?? ''
-    expect(agentNote).toContain('chat.startStream')
-    expect(agentNote).toContain('plan')
-    expect(agentNote).toContain('agent_session_stopped')
-    expect(agentNote).toContain('app_context_changed')
-    expect(agentNote).toContain('files:read/write')
 
     fireEvent.click(view.getByTestId('slack-copy-manifest-btn'))
     await waitFor(() => expect(mockCopyToClipboard).toHaveBeenCalledWith(SLACK_AGENT_MANIFEST_JSON))
@@ -582,9 +577,6 @@ describe('SlackConnectorSection', () => {
     expect(parsed.oauth_config.scopes.bot).toContain('mpim:history')
     expect(parsed.oauth_config.scopes.bot).toContain('mpim:read')
     expect(parsed.settings.event_subscriptions.bot_events).toContain('message.mpim')
-    expect(view.getByTestId('slack-setup-guide').textContent).toContain(
-      `${parsed.oauth_config.scopes.bot.length}개 Bot Scope·${parsed.settings.event_subscriptions.bot_events.length}개 이벤트`,
-    )
   })
 
   it('lists each Keeper\'s own bot read-only, links it to that Keeper\'s settings, and offers no binding or token form', () => {
@@ -640,6 +632,50 @@ describe('SlackConnectorSection', () => {
     expect(toneOf(withApps(apps.map((app) => ({ ...app, connected: false }))))).toBe('warn')
     // With no Keeper app, Slack is simply not set up.
     expect(toneOf(withApps([]))).toBeNull()
+  })
+
+  it('leads from the app to a Keeper without a bot, and asks when it answers last', () => {
+    const base = sampleSlackRow()
+    const section = (row: GateConnectorRow, canAdmin = true) => html`
+      <${SlackConnectorSection}
+        row=${row}
+        canAdmin=${canAdmin}
+        keeperNames=${['sangsu', 'luna', 'new one']}
+        refreshNonce=${0}
+        onMutated=${vi.fn()}
+      />
+    `
+    const view = render(section(base))
+    expect(Array.from(view.container.querySelectorAll('h3')).map((h) => h.textContent)).toEqual([
+      '1. Slack 연결', '2. Keeper별 전용 봇 (2)', '3. 언제 답하나',
+    ])
+
+    const picker = view.getByLabelText('봇을 붙일 Keeper') as HTMLSelectElement
+    expect(Array.from(picker.options).map((o) => o.value)).toEqual(['', 'new one'])
+    expect(view.queryByTestId('slack-add-bot-link')).toBeNull()
+    fireEvent.change(picker, { target: { value: 'new one' } })
+    expect(view.getByTestId('slack-add-bot-link').getAttribute('href')).toBe(`#${keeperSlackBotPath('new one')}`)
+
+    // The steps to make an app are open until some Keeper has one.
+    const guide = view.getByTestId('slack-setup-guide') as HTMLDetailsElement
+    expect(guide.open).toBe(false)
+    const none = { ...base, gateway: { ...base.gateway!, slackApps: { apps: [], stray_files: [], folder_error: null } } }
+    view.rerender(section(none))
+    expect(guide.open).toBe(true)
+    view.rerender(section(none, false))
+    expect(guide.open).toBe(false)
+    expect(view.queryByTestId('slack-add-bot')).toBeNull()
+
+    // The server lists no app while Slack is off or its folder is unreadable: that is not "no bot".
+    const off = { ...none, enabled: false, gateway: { ...none.gateway, enabled: false, config_state: { state: 'disabled' as const } } }
+    const unread = { ...none, gateway: { ...none.gateway, slackApps: { ...none.gateway.slackApps, folder_error: 'permission denied' } } }
+    for (const row of [off, unread]) {
+      view.rerender(section(row))
+      expect(guide.open).toBe(false)
+      expect(view.queryByTestId('slack-add-bot')).toBeNull()
+      expect(view.getByTestId('slack-step-keepers').textContent).not.toContain('봇이 있는 Keeper가 없습니다')
+      expect(view.getByTestId('slack-step-keepers').querySelector('h3')?.textContent).toBe('2. Keeper별 전용 봇')
+    }
   })
 
   it('renders a strictly read-only view for non-admin members', () => {
@@ -810,11 +846,11 @@ describe('SlackConnectorSection', () => {
     )
 
     const statusPill = view.getByTestId('slack-status-pill')
-    expect(statusPill.textContent?.trim()).toBe('꺼짐 (설정에서 비활성화됨)')
+    expect(statusPill.textContent?.trim()).toBe('꺼짐')
     expect(statusPill.getAttribute('data-tone')).toBe('warn')
 
     const callout = view.getByTestId('slack-disabled-callout')
-    expect(callout.textContent).toContain('Slack 커넥터가 꺼져 있습니다')
+    expect(callout.textContent).toContain('Slack 연결이 꺼져 있습니다')
     expect(view.queryByTestId('slack-connector-error')).toBeNull()
     expect(view.queryByTestId('slack-disable-btn')).toBeNull()
     expect(view.queryByTestId('slack-mode-visual')).toBeNull()
@@ -822,7 +858,7 @@ describe('SlackConnectorSection', () => {
 
     // 1-click enable sends POST /api/v1/gate/connector/slack/enabled with { enabled: true }.
     const enableBtn = view.getByTestId('slack-enable-btn')
-    expect(enableBtn.textContent?.trim()).toBe('Slack 커넥터 켜기 (즉시 적용)')
+    expect(enableBtn.textContent?.trim()).toBe('Slack 켜기')
     fireEvent.click(enableBtn)
 
     await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
@@ -833,7 +869,7 @@ describe('SlackConnectorSection', () => {
         body: { enabled: true },
       },
     ])
-    expect(mockPushShellToast).toHaveBeenCalledWith('Slack 커넥터를 켜고 즉시 적용했습니다.', 'success')
+    expect(mockPushShellToast).toHaveBeenCalledWith('Slack 연결을 켰습니다.', 'success')
 
     // Non-redundant errors are still surfaced even while disabled, including compound errors joined with "; ".
     view.rerender(
@@ -881,9 +917,9 @@ describe('SlackConnectorSection', () => {
     expect(view.queryByTestId('slack-disabled-callout')).toBeNull()
     expect(view.queryByTestId('slack-disable-btn')).toBeNull()
     const invalidCallout = view.getByTestId('slack-config-invalid-callout')
-    expect(invalidCallout.textContent).toContain('Slack 커넥터 설정 오류')
+    expect(invalidCallout.textContent).toContain('Slack 설정 오류')
     expect(invalidCallout.textContent).toContain(invalidReason)
-    expect(view.getByTestId('slack-enable-btn').textContent?.trim()).toBe('Slack 커넥터 켜기 (즉시 적용)')
+    expect(view.getByTestId('slack-enable-btn').textContent?.trim()).toBe('Slack 켜기')
 
     view.rerender(
       html`
@@ -916,7 +952,7 @@ describe('SlackConnectorSection', () => {
     )
     expect(view.queryByTestId('slack-enable-btn')).toBeNull()
     expect(view.getByTestId('slack-disabled-readonly-note').textContent).toContain(
-      '관리자가 이 화면에서 Slack 커넥터를 켤 수 있습니다.',
+      '관리자가 이 화면에서 켤 수 있습니다.',
     )
   })
 
@@ -981,7 +1017,7 @@ describe('SlackConnectorSection', () => {
     fireEvent.click(view.getByTestId('slack-disable-btn'))
     expect(requests).toHaveLength(0)
     expect(view.getByTestId('slack-disable-confirm-bar').textContent).toContain(
-      'Slack 커넥터를 끄면 연결된 모든 Slack 봇이 즉시 중단됩니다.',
+      '끄면 Slack 메시지를 받지도, 답하지도 않습니다.',
     )
 
     fireEvent.click(view.getByTestId('slack-disable-cancel-btn'))
@@ -1028,7 +1064,7 @@ describe('SlackConnectorSection', () => {
         body: { enabled: false },
       },
     ])
-    expect(mockPushShellToast).toHaveBeenCalledWith('Slack 커넥터를 껐습니다.', 'success')
+    expect(mockPushShellToast).toHaveBeenCalledWith('Slack 연결을 껐습니다.', 'success')
   })
 
   it.each([true, false])('refreshes the panel only for a successful Slack toggle after leaving its tab (ok=%s)', async (ok) => {

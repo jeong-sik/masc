@@ -1,4 +1,4 @@
-// Reusable Step 2 trigger policy editor paired side-by-side with live Slack/Discord previews.
+// Reusable Step 3 trigger policy editor paired side-by-side with live Slack/Discord previews.
 // Writes `<connector>.trigger_policy` via setRuntimeParam (immediate hot-apply + .masc/runtime_params.json persistence).
 
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
@@ -23,16 +23,12 @@ interface PolicyOptionSpec {
 }
 
 interface ConnectorPolicyCopy {
-  readonly heading: string
-  readonly liveHint: string
   readonly radioGroupLabel: string
   readonly displayName: string
   readonly options: readonly PolicyOptionSpec[]
 }
 
 const SLACK_COPY: ConnectorPolicyCopy = {
-  heading: '2. Slack에서 언제 답장할지 설정',
-  liveHint: '왼쪽 옵션을 누르면 오른쪽 Slack 미리보기가 바로 바뀝니다.',
   radioGroupLabel: 'Slack 응답 조건',
   displayName: 'Slack',
   options: [
@@ -49,14 +45,12 @@ const SLACK_COPY: ConnectorPolicyCopy = {
     {
       mode: 'all',
       title: '멘션 없이 응답',
-      description: '앱이 참여한 채널에서도 주인과 등록된 손님의 메시지에 답합니다.',
+      description: '앱이 참여한 채널에서도 주인과 등록된 손님의 메시지에 답합니다. 손님의 도구 권한은 그대로입니다.',
     },
   ],
 }
 
 const DISCORD_COPY: ConnectorPolicyCopy = {
-  heading: '2. Discord 기본 응답 조건',
-  liveHint: '왼쪽 옵션을 누르면 오른쪽 Discord 미리보기가 바로 바뀝니다.',
   radioGroupLabel: 'Discord 기본 응답 조건',
   displayName: 'Discord',
   options: [
@@ -196,7 +190,7 @@ export function ConnectorPolicyEditor({
       }
       // The stream may have already confirmed this write and moved on.
       if (!pending.observed) setSyncedPolicy(wireValue)
-      pushShellToast(`${copy.displayName} 응답 설정을 저장하고 즉시 적용했습니다.`, 'success')
+      pushShellToast(`${copy.displayName} 응답 조건을 저장했습니다.`, 'success')
     } catch (cause) {
       if (
         !mountedRef.current
@@ -207,7 +201,7 @@ export function ConnectorPolicyEditor({
         return
       }
       const detail = cause instanceof Error ? cause.message : String(cause)
-      setError(`${copy.displayName} 응답 설정 저장 실패: ${detail}`)
+      setError(`${copy.displayName} 응답 조건 저장 실패: ${detail}`)
     } finally {
       if (
         mountedRef.current
@@ -228,8 +222,7 @@ export function ConnectorPolicyEditor({
       onSubmit=${(ev: SyntheticEvent) => void handleSave(ev)}
     >
       <div className="conn-block-title">
-        <h3>${copy.heading}</h3>
-        <span className="conn-muted">${copy.liveHint}</span>
+        <h3>3. 언제 답하나</h3>
       </div>
 
       ${invalidStoredUser && html`
@@ -244,11 +237,11 @@ export function ConnectorPolicyEditor({
         </div>
       `}
 
-      <p className="conn-muted" data-testid="connector-policy-access">
-        ${connector === 'slack'
-          ? 'Keeper마다 Slack 앱 하나를 연결합니다. 주인과 초대 코드로 등록한 손님에게만 답합니다. 응답 조건을 바꿔도 손님의 도구 권한은 그대로입니다.'
-          : '연결된 서버와 채널에서 바로 응답할 조건입니다. 연결별 조건이 우선하며, 별도 조건이 없는 연결된 DM에서는 사람이 쓴 글마다 응답합니다. 조건에 맞지 않는 글은 연결별로 맥락만 기억하거나, 필요하면 깨어나거나, 무시합니다. 관리 권한은 바뀌지 않습니다.'}
-      </p>
+      ${connector === 'discord' && html`
+        <p className="conn-muted" data-testid="connector-policy-scope">
+          위 연결에 따로 정한 조건이 있으면 그 조건을 따릅니다. 따로 정한 조건이 없는 DM에서는 사람이 쓴 글마다 답합니다.
+        </p>
+      `}
       <div className="policy-split">
         <div className="policy-stack" role="radiogroup" aria-label=${copy.radioGroupLabel}>
           ${copy.options.map((opt) => html`
@@ -306,23 +299,20 @@ export function ConnectorPolicyEditor({
         <div role="alert" className="ap-error" data-testid="connector-policy-error">${error}</div>
       `}
 
-      <div className="wka-h">
-        <span className="conn-muted">
-          ${canAdmin
-            ? '저장하면 지금 즉시 적용되며, 서버를 다시 시작해도 그대로 유지됩니다.'
-            : '저장하면 지금 즉시 적용되며, 서버를 다시 시작해도 그대로 유지됩니다. (관리자만 변경 가능)'}
-        </span>
-        ${canAdmin && html`
-          <button
-            type="submit"
-            className="btn-primary btn-sm"
-            data-testid="connector-policy-save-btn"
-            disabled=${saving || !isDirty || invalidDiscordId}
-          >
-            ${saving ? '저장 중…' : '저장 · 즉시 적용'}
-          </button>
-        `}
-      </div>
+      ${canAdmin
+        ? html`
+            <div className="conn-form-foot">
+              <button
+                type="submit"
+                className="btn-primary btn-sm"
+                data-testid="connector-policy-save-btn"
+                disabled=${saving || !isDirty || invalidDiscordId}
+              >
+                ${saving ? '저장 중…' : '저장'}
+              </button>
+            </div>
+          `
+        : html`<p className="conn-muted">관리자만 바꿀 수 있습니다.</p>`}
     </form>
   `
 }

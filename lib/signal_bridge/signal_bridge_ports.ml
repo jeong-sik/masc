@@ -1,6 +1,5 @@
 module Address = Signal_bridge_address
 module Delivery = Signal_bridge_delivery
-module Disk = Addon_records.Disk
 module Kind = Signal_triggers.Kind
 module Knock = Signal_triggers.Knock
 module Lines = Signal_bridge_lines
@@ -107,8 +106,7 @@ let listen_for_me t ~sw path =
       Eio.Net.listen ~reuse_addr:false ~backlog ~sw (net t) (`Unix path))
 
 let unix_socket t path =
-  Trouble.or_fail (Result.map_error Addon_records.Errors.message
-                     (Disk.make_directory ~fsync:ignore (Filename.dirname path)));
+  Eio.Path.(mkdirs ~exists_ok:true ~perm:0o700 (Eio.Stdenv.fs (Delivery.env t) / Filename.dirname path));
   clear_place t path;
   Eio.Switch.run (fun sw ->
       clients t ~sw ~most:most_clients (listen_for_me t ~sw path) (fun flow _ ->

@@ -21,7 +21,6 @@
   eqaf
   http
   ipaddr
-  masc.addon_records
   masc.crypto_rng
   masc.egress_proxy_net
   masc.signal_flow_laws

@@ -32,7 +32,7 @@ let is_loopback (ip : ip) =
     ~v4:(fun ip -> (ip : [ `V4 ] Eio.Net.Ipaddr.t :> string).[0] = '\127')
     ~v6:(fun ip ->
         let bytes = (ip : [ `V6 ] Eio.Net.Ipaddr.t :> string) in
-        String.equal bytes (Eio.Net.Ipaddr.V6.loopback :> string)
+        String.equal bytes (Eio.Net.Ipaddr.V6.loopback : [ `V6 ] Eio.Net.Ipaddr.t :> string)
         || (String.starts_with ~prefix:mapped bytes && bytes.[12] = '\127'))
 
 let is_v4 (ip : ip) = Eio.Net.Ipaddr.fold ip ~v4:(fun _ -> true) ~v6:(fun _ -> false)

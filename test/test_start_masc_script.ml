@@ -593,6 +593,39 @@ let test_explicit_base_path_execs_from_base_path () =
       check bool "exec cwd matches explicit base path" true
         (String_util.contains_substring captured ("PWD=" ^ expected_root)))
 
+let test_named_folder_is_served_inside_a_git_repository () =
+  with_temp_dir "start-masc-script-named-folder" (fun dir ->
+      let checkout = Filename.concat dir "checkout" in
+      let project = Filename.concat dir "project" in
+      let workspace = Filename.concat project "workspace" in
+      mkdir_p checkout;
+      mkdir_p project;
+      let script = Filename.concat checkout "start-masc.sh" in
+      copy_script (script_path ()) script;
+      make_fake_eio_exe checkout;
+      (match
+         run_process ~cwd:project "/usr/bin/env"
+           [| "env"; "git"; "init"; "-q" |]
+       with
+       | 0, _, _ -> ()
+       | code, _, stderr -> failf "git init failed (%d): %s" code stderr);
+      let capture = Filename.concat dir "captured-named-folder.txt" in
+      let check_served name base_path =
+        let code, stdout, stderr =
+          run_script ~cwd:project script
+            ~env:[ ("FAKE_CAPTURE_FILE", capture) ]
+            [ "--http"; "--port"; "9967"; "--base-path"; base_path ]
+        in
+        if code <> 0 then
+          failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
+            stderr;
+        check bool name true
+          (String_util.contains_substring (read_file capture)
+             ("--base-path=" ^ canonical_path workspace ^ "\n"))
+      in
+      check_served "a new folder relative to the caller" "workspace";
+      check_served "the same folder once it exists" workspace)
+
 let test_stale_dune_artifacts_are_cleaned_and_retried () =
   with_temp_dir "start-masc-script-stale-dune" (fun dir ->
       with_temp_dir "start-masc-stale-dune-fake-bin" (fun fake_bin ->
@@ -912,6 +945,8 @@ let () =
             test_default_base_path_requires_explicit_base_path;
           test_case "explicit base path execs from base path" `Quick
             test_explicit_base_path_execs_from_base_path;
+          test_case "named folder is served inside a Git repository" `Quick
+            test_named_folder_is_served_inside_a_git_repository;
           test_case "stale Dune artifacts are cleaned and retried" `Quick
             test_stale_dune_artifacts_are_cleaned_and_retried;
           test_case "Dune cache temp errors retry with cache disabled" `Quick

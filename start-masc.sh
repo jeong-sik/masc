@@ -20,6 +20,8 @@ if command -v opam >/dev/null 2>&1; then
     eval "$(opam env 2>/dev/null)" >/dev/null 2>/dev/null || true
 fi
 
+# A relative --base-path is relative to the folder this script is called in.
+CALLER_DIR="$PWD"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
@@ -194,48 +196,17 @@ is_truthy() {
     esac
 }
 
-# Resolve a path to its git-root equivalent (worktree-aware). The server
-# receives the result as --base-path.
+# The absolute path of the named folder, created when it does not exist yet. The
+# server receives it as --base-path.
 resolve_base_path() {
     local path="$1"
-    local abs_path=""
-
-    if [ -d "$path" ]; then
-        abs_path="$(cd "$path" && pwd -P)"
-    fi
-
-    if [ -f "$path/.git" ]; then
-        local gitdir
-        gitdir="$(sed -n 's/^gitdir: //p' "$path/.git")"
-        if [ -n "$gitdir" ]; then
-            case "$gitdir" in
-                */.git/worktrees/*)
-                    echo "${gitdir%/.git/worktrees/*}"
-                    return
-                    ;;
-                */.git)
-                    echo "${gitdir%/.git}"
-                    return
-                    ;;
-            esac
-        fi
-    fi
-
-    if [ -d "$path/.git" ]; then
-        echo "${abs_path:-$path}"
-        return
-    fi
-
-    if command -v git >/dev/null 2>&1; then
-        local git_root
-        git_root="$(git -C "$path" rev-parse --show-toplevel 2>/dev/null || true)"
-        if [ -n "$git_root" ]; then
-            echo "$(cd "$git_root" && pwd -P)"
-            return
-        fi
-    fi
-
-    echo "${abs_path:-$path}"
+    case "$path" in
+        # A quoted ~ arrives here as it was typed; the server expands it too.
+        \~|\~/*) path="${HOME:?}${path#\~}" ;;
+        /*) ;;
+        *) path="$CALLER_DIR/$path" ;;
+    esac
+    mkdir -p "$path" && (cd "$path" && pwd -P)
 }
 
 build_dashboard_spa() {

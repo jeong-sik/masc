@@ -29,6 +29,7 @@ step() { printf '\n%s## %s%s\n' "$c_cya" "$*" "$c_off"; }
 warn() { printf '%swarn:%s %s\n' "$c_yel" "$c_off" "$*" >&2; }
 die()  { printf '%serror:%s %s\n' "$c_red" "$c_off" "$*" >&2; exit 1; }
 
+CALLER_DIR="$PWD"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
@@ -49,6 +50,13 @@ while [ $# -gt 0 ]; do
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
+
+case "$BASE_PATH" in
+  # A quoted ~ arrives here as it was typed; the server expands it too.
+  \~|\~/*) BASE_PATH="${HOME:?}${BASE_PATH#\~}" ;;
+  /*) ;;
+  *) BASE_PATH="$CALLER_DIR/$BASE_PATH" ;;
+esac
 
 DASHBOARD_URL="http://127.0.0.1:${PORT}/dashboard"
 MASC_EXE="$SCRIPT_DIR/_build/default/bin/main_eio.exe"

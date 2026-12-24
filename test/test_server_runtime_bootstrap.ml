@@ -177,18 +177,18 @@ let test_keeper_msg_startup_recovery_settles_disk_only_running_request () =
       Server_bootstrap_maintenance.recover_keeper_msg_requests_on_startup
         ~base_path
     in
-    Alcotest.(check int) "startup recovered one request" 1 report.lost;
+    Alcotest.(check int) "startup closed one run" 1 report.cut_off;
     match
       Keeper_msg_async.load_canonical_request
         ~base_path
         ~caller:"startup-recovery-caller"
         request_id
     with
-    | Keeper_msg_async.Found { status = Keeper_msg_async.Lost _; _ } -> ()
-    | Keeper_msg_async.Found entry ->
-      Alcotest.failf
-        "startup recovery retained status=%s"
-        (Keeper_msg_async.status_to_string entry.status)
+    | Keeper_msg_async.Found (Closed { state = { ending = Cut_off _; _ }; _ }) -> ()
+    | Keeper_msg_async.Found (Closed _) ->
+      Alcotest.fail "startup recovery recorded another end"
+    | Keeper_msg_async.Found (Open _) ->
+      Alcotest.fail "startup recovery left the run open"
     | Keeper_msg_async.Absent
     | Keeper_msg_async.Unreadable _
     | Keeper_msg_async.Rejected _ ->

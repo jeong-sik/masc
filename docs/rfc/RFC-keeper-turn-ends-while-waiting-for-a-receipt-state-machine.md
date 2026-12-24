@@ -82,13 +82,14 @@ implementation_prs: []
 
 ### 2.6 백그라운드 실행과 영수증
 
-- **[사실]** worker 는 서버 수명 switch 위에서 돌아요(`keeper_execute_background.ml:253-272`). 프로세스 메모리는 active request 의 worker 만 쥐어요(`keeper_msg_async.ml:7-10`). request 하나는 끝날 때 영수증 하나를 쓰게 돼 있어요.
-  - 정상 종료와 worker 의 raise 는 `Finished`, `Unfinished` 영수증이에요(`:188-226`).
-  - worker 취소는 abort 영수증이에요(`:231-243`).
-  - 서버가 죽으면 다음 부팅의 `deliver_unfinished_runs` 가 쓰고(`:334-353`), `recover_lost_disk_records` 보다 먼저 불려요(`server_bootstrap_maintenance.ml:373-376`).
-- **[사실]** 예외가 하나 있어요. active 목록을 못 읽으면 경고만 하고 영수증을 쓰지 않아요(`keeper_execute_background.ml:336-339`).
-- **[사실]** 영수증의 `call_id` 는 request_id 예요(`keeper_execute_background.ml:109-129`). 파일 이름은 내용에서 나와요(`keeper_client_tool_outbox.ml:61-63`, `:80-97`).
-- **[사실]** 이미 영수증이 있으면 `Unfinished` 를 또 쓰지 않아요. 가드가 outbox 를 읽어 `call_id` 를 찾아요(`holds_receipt`, `keeper_execute_background.ml:155-167`).
+- **[사실]** worker 는 서버 수명 switch 위에서 돌아요. 프로세스 메모리는 열린 request 만 쥐어요(`keeper_msg_async_state.ml` 의 `rows`).
+- **[사실]** request 하나는 열린 기록(`active/`) 하나로 시작해요. 이 기록이 남아 있으면 영수증을 아직 쓰지 않은 거예요. 닫는 순서는 하나예요. 끝을 `terminal/` 에 저장하고, 영수증을 쓰고, 열린 기록을 지워요(`keeper_msg_async_settlement.ml`).
+  - worker 가 끝나면 worker 가 이 순서를 밟아요. 중간에 실패하면 열린 기록이 남아요.
+  - maintenance 는 때마다, 서버는 시작할 때 worker 가 없는 열린 기록을 같은 순서로 닫아요(`settle_open_runs`, `recover`).
+- **[사실]** request 하나의 끝은 하나예요. 저장된 끝이 있으면 그것이고, 없으면 worker 가 남긴 끝이고, 둘 다 없으면 열린 기록이 `Queued` 인지 `Running` 인지로 정해요(`Background_run_laws.end_to_settle`). 명령은 `Running` 을 저장한 뒤에만 시작해요. 그래서 `Queued` 로 남은 요청의 명령은 시작한 적이 없어요.
+- **[사실]** 영수증의 `outcome` 은 끝에서 나와요. 답이 있으면 앞에서 부른 Execute 의 처분(`completed`, `deferred`, `failed`)이고, 명령을 넘긴 적이 없으면 `not_started`, 넘긴 뒤 답을 못 받았으면 `unfinished` 예요.
+- **[사실]** 영수증의 `call_id` 는 request_id 예요. 파일 이름은 내용에서 나와요. 같은 끝의 영수증은 몇 번 써도 파일이 하나예요.
+- **[사실]** 이 순서로 worker 가 없는 요청이 결국 닫힌다는 것과, 전한 끝이 모두 저장된 끝 하나와 같다는 것은 [`background_run`](../../proofs/background_run/) 이 증명해요.
 
 ### 2.7 영수증을 읽는 곳
 
@@ -101,7 +102,7 @@ implementation_prs: []
 | 3 | `keeper_claude_code_runtime.ml:986` | `run_carrier_load`. run 의 carrier |
 | 4 | `keeper_client_tool_outbox_wake.ml:44` | `notify`. 영수증마다 `Tool_result_ready` stimulus 를 큐에 넣고 깨움 |
 | 5 | `keeper_heartbeat_stimulus_intake.ml:617` | 대기 중인 `Tool_result_ready` 가 아직 영수증을 가리키는지 확인 |
-| 6 | `keeper_execute_background.ml:158` | `holds_receipt` 가드 |
+| 6 | `keeper_receipt_wait_sweep.ml` 의 `lost_source` | 닫힌 요청의 영수증이 outbox 에 있는지 확인 |
 
 - **[사실]** 위 표는 run 의 carrier 를 셋으로 셌지만, 구현(L1)에서는 `run` 을 가진 runtime 이 넷(codex, antigravity, muse, claude_code)이고 `keeper_turn_driver_try_provider.ml` 이 따로 읽어요. 표에 없던 호출처가 둘 더 있어요. `keeper_official_client_host.ml` 과 `keeper_run_tools_hooks.ml` 이에요. 그래서 `load` 호출처는 열이에요. 필수 인자 `~viewer`(4.3)가 이 숫자를 컴파일러가 세게 해요.
 - **[사실]** run 하나는 첫 호출에서 outbox 를 한 번 읽고 그 snapshot 을 끝까지 써요(`keeper_client_tool_outbox.mli:243-248`, `.ml:545-555`).
@@ -175,7 +176,7 @@ implementation_prs: []
 | acked | 거절 | 거절 | 그대로 | 거절 | 거절 |
 
 - **running** 은 worker 가 도는 request 예요.
-- **orphaned** 는 request 기록은 남았고 worker 는 죽은 상태예요. 부팅의 `deliver_unfinished_runs` 가 `Unfinished` 영수증을 써서 written 이 돼요(2.6).
+- **orphaned** 는 열린 request 기록은 남았고 worker 는 죽은 상태예요. 부팅의 `recover` 나 maintenance 의 `settle_open_runs` 가 영수증을 써서 written 이 돼요(2.6).
 - **Ack** 는 영수증을 읽은 run 이 `Completed` 로 끝날 때만 일어나요. 읽은 것만 지워요(2.7).
 
 ### 3.4 소유 기록
@@ -242,7 +243,7 @@ type viewer =
 | 공식 클라이언트 host, 도구 hook | `Unowned_only` | 소유자가 아닌 곳이라 주인 없는 것만 봐요 |
 | 4 `notify` | stimulus 용으로는 `Unowned_only`. 소유된 영수증은 stimulus 를 만들지 않고 `Receipt_arrived` 로 Owner 에게 알려요(4.4) | 소유된 영수증으로 `Tool_result_ready` 를 계속 쌓으면 읽을 run 이 없는 stimulus 가 남아요 |
 | 5 stimulus 점검 | `Unowned_only` | 영수증이 stimulus 를 큐에 넣은 뒤 소유됐으면 점검이 「없음」으로 답하고 stimulus 를 거둬요 |
-| 6 `holds_receipt` | `Every_receipt` | 가드는 「이 request 의 영수증이 있나」를 물어요. 소유자가 숨기면 가드가 없다고 답해서 `Unfinished` 가 하나 더 쓰여요. 가드 주석이 막으려던 일이에요(`keeper_execute_background.ml:155-157`) |
+| 6 `lost_source` | `Every_receipt` | 「이 request 의 영수증이 있나」를 물어요. 소유된 영수증을 숨기면 없다고 읽어서, 이미 와 있는 영수증을 한 번 더 써요 |
 
 ### 4.4 통지와 Resolve
 
@@ -259,32 +260,32 @@ type viewer =
 
 - **[사실]** `Queued` 행과 outbox 는 남아요. worker 는 서버 수명 switch 라서 죽어요(2.6, 2.8).
 - **[제안]** waiting, ready 작업은 재시작 뒤에도 그대로예요(전이표 Restart 열). 소유 기록은 실행 기록에 있어서 같이 남아요.
-- **[사실]** worker 가 죽은 request 는 부팅이 `Unfinished` 영수증을 써요. `RecoverUnfinished` 예요(2.6).
+- **[사실]** worker 가 죽은 request 는 부팅이 영수증을 써요. 저장된 끝이 있으면 그 끝이고, 없으면 `not_started` 나 `unfinished` 예요. `RecoverUnfinished` 예요(2.6).
 - **[제안]** 영수증이 쓰이면 `notify` 가 소유 작업에 알리고, waiting 이 ready 가 돼요.
-- **[제안]** 재개한 작업은 `Unfinished` 영수증을 보통 영수증처럼 받아요. 무엇을 할지는 모델이 정해요.
+- **[제안]** 재개한 작업은 이 영수증을 보통 영수증처럼 받아요. 무엇을 할지는 모델이 정해요.
 - **[사실]** 재시작 때 running 이던 작업은 continuation 이 없으면 `Failed` 예요. continuation 이 있으면 `Queued` 로 돌아가요(2.8).
 - **[제안]** `Failed` 가 된 작업의 소유는 `Settle`(또는 origin 이 `Interrupted_execution` 인 `Require_reconciliation`)이 풀어요. `Queued` 로 돌아간 작업은 소유 항목이 그대로 남아요. Wait 의 소유 기록과 체크포인트 defer 를 한 transaction 으로 하면 둘 사이에 재시작이 끼어들 틈이 없어요(6절 3단계).
 - 모델: `Restart`, `RecoverUnfinished`. `orphan-wait-reachable` 이 「waiting 인데 worker 가 죽은 상태」에 이르는 길이 있다는 것을 보여요(반례 5단계). 이 상태에서 `WaitingHasSource` 는 지켜져요.
 
 ### 5.2 worker 종료
 
-- **[사실]** worker 의 raise 는 `Unfinished` 영수증, worker 취소는 abort 영수증이에요(2.6). 정상이든 아니든 영수증 하나가 outbox 에 남고, 모델의 `Retain` 한 단계가 이 셋을 덮어요.
+- **[사실]** worker 가 raise 하거나 취소되면 `unfinished` 영수증이에요(2.6). 정상이든 아니든 끝 하나가 저장되고 그 끝의 영수증이 outbox 에 남아요. 모델의 `Retain` 한 단계가 이 셋을 덮어요.
 - **[제안]** waiting 작업은 이 영수증을 받고 ready 가 돼요. 특별한 길이 없어요.
-- **[사실]** 영수증이 아예 안 쓰이는 경우가 하나 있어요. 부팅 때 active 목록을 읽지 못하면 영수증을 쓰지 않아요(2.6). 그 request 를 기다리는 작업은 영영 waiting 이에요. 모델 반례 `restart-loses-request` 예요(5단계, `WaitingHasSource` 위반).
+- **[사실]** 영수증을 쓰지 못했거나 active 목록을 읽지 못하면 요청이 열린 채 남고, 다음 maintenance 가 다시 해요(2.6). 요청이 열려 있는 동안 작업은 계속 기다려요. 열린 기록이 없는데 영수증도 없으면 아무도 쓰지 않아요. 모델 반례 `restart-loses-request` 예요(5단계, `WaitingHasSource` 위반).
 - **[제안]** 두 길이 있어요.
-  - (a) 소유 기록이 request 를 알고 있어요. `Pending` 항목의 request 가 끝났거나 끊겼는데 영수증이 outbox 에 없으면 typed 해결 `Source_lost` 로 `Arrived` 처리하고, 같은 request_id 로 `Unfinished` 영수증을 한 번 써서 재개한 작업이 받게 해요. 영수증은 `retain_source_lost_receipt`(새 함수)가 써요. 이미 영수증이 있으면 쓰지 않아요.
-    - 판정은 목록이 아니라 request 하나를 찾는 읽기로 해요. 못 읽은 것이 바로 active 목록이기 때문이에요. 읽기는 `Keeper_msg_async.load_canonical_request` 예요(`Found | Absent | Unreadable | Rejected`). worker 가 아직 있을 수 있는 request 상태는 계속 기다려요.
-    - 영수증을 쓰는 일은 Owner 의 직렬 명령 하나 안에서 해요. 「항목이 아직 `Pending` 인지 읽기 → 영수증 쓰기 → `Source_lost` 해소」가 한 명령이에요. 이미 `Arrived` 이거나 소유자가 없으면 쓰지 않아요. 그러지 않으면 낡은 sweep 이 이미 소비된 request 에 소유자 없는 `Unfinished` 를 다시 쓰고, 다음 run 이 같은 명령을 다시 실행할 수 있어요. 쓰기는 sqlite transaction 밖이고, 실패하면 항목은 `Pending` 으로 남아요.
+  - (a) 소유 기록이 request 를 알고 있어요. `Pending` 항목의 request 가 닫혔는데 영수증이 outbox 에 없으면 typed 해결 `Source_lost` 로 `Arrived` 처리하고, 같은 request_id 로 영수증을 한 번 써서 재개한 작업이 받게 해요. 영수증은 `retain_for_wait` 가 써요. 닫힌 요청은 끝을 기록에 갖고 있어서 그 끝을 다시 적고, 기록이 없는 요청이면 `unfinished` 로 적어요. 이미 영수증이 있으면 쓰지 않아요.
+    - 판정은 목록이 아니라 request 하나를 찾는 읽기로 해요. 읽기는 `Keeper_msg_async.load_canonical_request` 예요(`Found | Absent | Unreadable | Rejected`). `Open` 인 요청은 영수증이 아직 올 것이라 계속 기다려요.
+    - 영수증을 쓰는 일은 Owner 의 직렬 명령 하나 안에서 해요. 「항목이 아직 `Pending` 인지 읽기 → 영수증 쓰기 → `Source_lost` 해소」가 한 명령이에요. 이미 `Arrived` 이거나 소유자가 없으면 쓰지 않아요. 그러지 않으면 낡은 sweep 이 이미 소비된 request 에 소유자 없는 영수증을 다시 쓰고, 묻지 않은 run 이 그것을 읽어요. 쓰기는 sqlite transaction 밖이고, 실패하면 항목은 `Pending` 으로 남아요.
     - 실행은 `Keeper_receipt_wait_sweep.settle_lost` 예요. maintenance 의 `reconcile` 이 Keeper 마다 `notify` 다음에 불러요. `Keeper_client_tool_outbox_wake` 가 sweep 을 직접 부르면 모듈 순환이 생겨서 `create ~settle_lost_waits` 로 주입해요.
   - (b) 부팅 때 active 목록을 못 읽으면 Keeper lane 을 시작하지 않아요.
   - 추천은 (a)예요. (b)는 파일 하나를 못 읽은 일이 Keeper 하나의 정지로 번져요. (a)의 대가는 owner 쪽에 request 기록을 읽는 길이 하나 늘어나는 거예요.
-- **[사실·결정]** `Unfinished` 영수증의 `arguments` 는 request 기록이 남겨 둔 인자를 그대로 실어요(`Known`). request 기록이 `Absent` 이거나 Execute 백그라운드 요청의 기록이 아니면 인자를 알 길이 없어요. 읽은 범위에서 request_id 로 인자를 찾는 기록은 request 기록(`request_context` 의 `execute_background.arguments`) 하나뿐이에요. 실행 기록의 `input` 은 채팅 입력이고, 채팅 턴의 Execute 는 도구 실행 journal 에 request_id 로 남지 않아요. 빈 객체로 채우면 모델은 「인자 없이 Execute 를 불렀다」는 거짓 사실을 읽어요. 사용자가 typed 부재를 골랐어요(9절 3). 영수증 `arguments` 가 `Known | Unknown` 이 되고, `Unknown` 이면 메시지도 그렇게 말해요. outbox 형식이 바뀌어요(7절).
-- **[제안]** `Source_lost` 판정은 시간 임계 없이 상태로만 해요. 「소유된 request 가 끝났거나 끊겼고, 영수증이 outbox 에 없다」예요. 4.3 의 `viewer` 가 있으면 소유된 영수증은 소유자만 지워요. 그래서 다른 run 이 소유된 영수증을 지워서 이 판정이 잘못 나오는 경우는 없어요.
+- **[사실·결정]** 다시 쓰는 영수증의 `arguments` 는 request 기록이 남겨 둔 인자를 그대로 실어요(`Known`). request 기록이 `Absent` 이거나 Execute 백그라운드 요청의 기록이 아니면 인자를 알 길이 없어요. 읽은 범위에서 request_id 로 인자를 찾는 기록은 request 기록(`request_context` 의 `execute_background.arguments`) 하나뿐이에요. 실행 기록의 `input` 은 채팅 입력이고, 채팅 턴의 Execute 는 도구 실행 journal 에 request_id 로 남지 않아요. 빈 객체로 채우면 모델은 「인자 없이 Execute 를 불렀다」는 거짓 사실을 읽어요. 사용자가 typed 부재를 골랐어요(9절 3). 영수증 `arguments` 가 `Known | Unknown` 이 되고, `Unknown` 이면 메시지도 그렇게 말해요. outbox 형식이 바뀌어요(7절).
+- **[제안]** `Source_lost` 판정은 시간 임계 없이 상태로만 해요. 「소유된 request 가 닫혔고, 영수증이 outbox 에 없다」예요. 4.3 의 `viewer` 가 있으면 소유된 영수증은 소유자만 지워요. 그래서 다른 run 이 소유된 영수증을 지워서 이 판정이 잘못 나오는 경우는 없어요.
 
 ### 5.3 영수증 중복
 
 - **같은 영수증의 통지가 여럿.** **[사실]** `notify` 는 ACK 될 때까지 tick 마다 같은 stimulus 를 다시 알려요(2.7). **[제안]** Resolve 는 같은 request 에 대해 한 번만 상태를 바꿔요. ready 나 running 인 작업에 오는 통지는 그대로예요(3.2). 모델 `duplicate-resolve` 는 이 가드를 빼고, 통지가 running 작업을 ready 로 되돌려서 `SlotMatchesTask` 가 깨지는 반례를 내요(7단계).
-- **같은 request 의 영수증 둘.** **[사실]** `holds_receipt` 가드가 `Unfinished` 의 중복을 막아요(2.6). **[확인 필요]** 가드는 읽고 쓰는 두 단계라서, worker 의 정상 종료와 abort 경로가 동시에 오면 둘이 쓰일 수 있는지는 읽지 않았어요. 모델에는 request 당 영수증이 하나예요.
+- **같은 request 의 영수증 둘.** **[사실]** request 하나의 끝은 하나로 저장되고, 영수증은 저장된 끝에서만 만들어요(2.6). 그래서 두 번 써도 내용이 같고 outbox 에는 파일이 하나예요. 첫 영수증을 읽고 지운 뒤에 두 번째가 쓰이면 같은 이야기를 한 번 더 읽어요.
 - **다른 작업이 소유한 request 를 또 기다림.** **[제안·결정]** 도구가 호출 때 거절해요(3.2). 사용자가 이 길을 골랐어요. 확인과 기록 사이의 틈은 소유 기록을 쓰는 턴 끝 저장 transaction 이 한 번 더 거절해요. 모델 `duplicate-wait` 는 두 거절을 모두 빼고, 영수증 하나를 두 작업이 소유하는 반례를 내요(6단계, `OneOwner` 위반).
 - **다른 run 이 소유된 영수증을 읽음.** **[제안]** 4.3 의 `viewer` 가 막아요.
 
@@ -409,6 +410,7 @@ type viewer =
    - 추천: (a) typed `Source_lost` 로 해결하고 `Unfinished` 영수증을 한 번 써요.
    - 근거: 파일 하나를 못 읽은 일이 Keeper 하나의 정지로 번지지 않아요.
    - 대가: owner 쪽에 request 기록을 읽는 길이 하나 늘어요(`load_canonical_request`).
+   - 끝이 기록에 있는 요청이면 영수증은 `unfinished` 가 아니라 그 끝을 적어요(5.2).
    - 인자를 모르는 request(기록이 `Absent` 이거나 Execute 백그라운드 요청의 기록이 아님): 영수증 `arguments` 를 빈 객체로 채우지 않고 typed 부재로 적어요. 선택지 중 인자를 기다림 항목에도 같이 적는 안은 실행 기록이 Execute 명령 본문을 한 부 더 들게 돼서, 영수증 없이 `Source_lost` 로만 닫는 안은 사용자가 정한 「`Unfinished` 영수증 하나」와 달라서 택하지 않았어요.
    - 대가: outbox 영수증 형식이 바뀌어 fresh state 가 하나 더 생겨요(7절).
 4. **작업을 취소하면 worker 도 취소할지.**
@@ -428,7 +430,6 @@ type viewer =
 ## 10. 확인하지 못한 것
 
 **읽지 않은 코드.**
-- `recover_lost_disk_records` 의 동작은 자세히 읽지 않았어요(5.2).
 - 공식 클라이언트에서 긴 기다림 뒤 벤더 세션 Resume 이 되는지. Muse 와 Antigravity 의 resume 은 읽지 않았어요(6절).
 - `finish_operation_child` 와 `start_next_turn` 이 `blocked_queued_scopes` 를 읽는 비용. drain 마다 실행 기록 전체를 읽어요(`keeper_chat_operation_store.ml:1731-1753`). 이 설계는 항목 하나를 더할 뿐이라고 보지만 재지 않았어요.
 - #51302 RFC 가 직접 작업을 열어 두는지(9절 6).

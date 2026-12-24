@@ -344,7 +344,7 @@ val receipt_arrived : t -> request_id:string ->
 
 val settle_lost_receipt : t -> request_id:string -> retain:(unit -> (unit, string) result) ->
   (Keeper_chat_receipts.receipt_resolution_outcome, Keeper_owner_error.error) result
-(** Settles a wait whose run ended with no receipt. When the request's entry is
+(** Settles a wait whose receipt will not come. When the request's entry is
     still [Pending], the Owner runs [retain], which writes the receipt, and then
     resolves the entry as [Source_lost]; otherwise it writes nothing and answers
     [Receipt_already_arrived] or [Receipt_without_owner]. Both steps run in one

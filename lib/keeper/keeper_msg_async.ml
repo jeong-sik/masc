@@ -1,39 +1,38 @@
-(** Keeper_msg_async — the requests of a Keeper that run in the background.
-
-    Manages the background fibers of the commands a turn does not wait for.
-    The tool returns immediately with a request_id.
-
-    Process memory owns active request workers only. Terminal entries leave the
-    active index after a durable namespace move into the terminal partition and
-    remain queryable by exact request id until an explicit cleanup policy
-    removes them. Startup recovery scans only the active partition; historical
-    terminal volume is not on the synchronous recovery path. *)
-
-(* The items live in the Keeper_msg_async_* modules, included in the order
-   below. Each module reads only the ones above it: Types and Record (the
-   siblings), then State, Locks, Store, Recovery, Lifecycle, Submit and Query.
-   Only For_testing is written here. *)
+(* The items live in the Keeper_msg_async_* modules: Types and Record, then
+   State, Locks, Store, Settlement, Submit and Query. Each module reads only
+   the ones before it. This one gives them the production writes. *)
 
 include Keeper_msg_async_types
-open Keeper_msg_async_record
-include Keeper_msg_async_state
-include Keeper_msg_async_locks
-include Keeper_msg_async_store
-include Keeper_msg_async_recovery
-include Keeper_msg_async_lifecycle
-include Keeper_msg_async_submit
 include Keeper_msg_async_query
+module Record = Keeper_msg_async_record
+module State = Keeper_msg_async_state
+module Locks = Keeper_msg_async_locks
+module Store = Keeper_msg_async_store
+module Settlement = Keeper_msg_async_settlement
+
+let opened_to_string = Record.opened_to_string
+let access_rejection_to_json = Record.access_rejection_to_json
+let submit_error_to_json = Record.submit_error_to_json
+let server_background_switch = Locks.server_background_switch
+let read_durable_active_inventory = Store.read_durable_active_inventory
+let settle_error_to_string = Settlement.settle_error_to_string
+let submit = Keeper_msg_async_submit.submit ~ops:Locks.production_request_ops
+let settle_open_runs = Settlement.settle_open_runs ~ops:Locks.production_request_ops
+let recover = Settlement.recover ~ops:Locks.production_request_ops
 
 module For_testing = struct
-  type nonrec request_ops = request_ops
+  type request_ops = Locks.request_ops
 
-  let make_request_ops ?before_durable_write ?before_durable_remove
-      ?(generate_request_id = production_request_ops.generate_request_id)
-      ?(before_integrity_projection =
-        production_request_ops.before_integrity_projection) () =
+  let make_request_ops
+        ?before_durable_write
+        ?before_durable_remove
+        ?(generate_request_id = Locks.production_request_ops.generate_request_id)
+        ()
+    : request_ops
+    =
     let save_json_durable =
       match before_durable_write with
-      | None -> production_request_ops.save_json_durable
+      | None -> Locks.production_request_ops.save_json_durable
       | Some before_stage ->
         (fun ~ownership_root ~temp_dir path json ->
            Keeper_fs.For_testing.save_json_durable_atomic
@@ -45,7 +44,7 @@ module For_testing = struct
     in
     let remove_file_durable =
       match before_durable_remove with
-      | None -> production_request_ops.remove_file_durable
+      | None -> Locks.production_request_ops.remove_file_durable
       | Some before_stage ->
         (fun ~ownership_root path ->
            Keeper_fs.For_testing.remove_file_durable
@@ -53,53 +52,28 @@ module For_testing = struct
              ~ownership_root
              path)
     in
-    { save_json_durable
-    ; remove_file_durable
-    ; generate_request_id
-    ; before_integrity_projection
-    }
+    { save_json_durable; remove_file_durable; generate_request_id }
   ;;
 
-  let record_schema_version = record_schema_version
-  let is_safe_request_id = is_safe_request_id
-  let forget ~base_path ~caller ~request_id =
-    match resolve_access_identity ~base_path ~caller with
-    | Error rejection ->
-      Log.Keeper.warn
-        "keeper_msg_async: For_testing.forget rejected request_id=%s error=%s"
-        request_id
-        (Yojson.Safe.to_string (access_rejection_to_json rejection))
-    | Ok (base_path, submitted_by) ->
-      let key = request_key ~base_path ~submitted_by ~request_id in
-      with_lock (fun () ->
-        match Request_table.find_opt transition_locks key with
-        | None -> ()
-        | Some _ ->
-          Store_transition_table.remove
-            reserved_request_ids
-            ({ base_path; request_id } : Store_transition_key.t);
-          Request_table.remove pending key;
-          Request_table.remove transition_locks key)
-  ;;
+  let submit ops = Keeper_msg_async_submit.submit ~ops
+  let settle_open_runs ops = Settlement.settle_open_runs ~ops
+  let record_schema_version = Record.record_schema_version
+  let is_safe_request_id = Store.is_safe_request_id
+  let active_record_path = Store.active_record_path
+  let terminal_record_path = Store.terminal_record_path
+  let atomic_staging_dir = Store.atomic_staging_dir
+  let load_record = Store.load_record
 
   let clear () =
-    with_lock (fun () ->
-      Request_table.clear pending;
-      Request_table.clear transition_locks;
-      Store_transition_table.clear store_transition_locks;
-      Store_transition_table.clear reserved_request_ids;
-      Keeper_lane_table.clear keeper_submission_locks;
-      Keeper_lane_table.clear keeper_persistence_locks)
+    State.with_rows (fun () ->
+      State.Request_table.clear State.rows;
+      State.Keeper_lane_table.clear State.keeper_submission_locks;
+      State.Keeper_lane_table.clear State.keeper_persistence_locks)
   ;;
-  let active_record_path = active_record_path
-  let terminal_record_path = terminal_record_path
-  let atomic_staging_dir = atomic_staging_dir
-  let load_record = load_record
-  let recover_lost_disk_records = recover_lost_disk_records
-  let submit = submit_with_ops
-  let reserved_request_id_count () =
-    Eio.Mutex.use_ro mu (fun () -> Store_transition_table.length reserved_request_ids)
-  ;;
-  let persistence_lane_samples = persistence_lane_samples
 
+  let held_run_count () =
+    State.with_rows (fun () -> State.Request_table.length State.rows)
+  ;;
+
+  let persistence_lane_samples = Locks.persistence_lane_samples
 end

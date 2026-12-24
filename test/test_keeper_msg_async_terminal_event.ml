@@ -1,43 +1,26 @@
-(** Tests for masc#23924.
+(** What the Keeper of a background run is told, and when the run is closed.
 
-    [Keeper_msg_async.submit]'s caller-supplied [f] is the sole owner of any
-    terminal signal it emits on its own side channel while it runs (e.g.
-    [process_single_turn]'s [worker_events] stream in
-    server_keeper_chat_turn.ml). Before this fix, a turn cut off by
-    an external [Eio.Cancel.Cancelled] left
-    [f] mid-flight with no chance to push its own terminal event, so a
-    consumer blocked on [Eio.Stream.take worker_events] hung forever even
-    though [Keeper_msg_async]'s own polling table correctly recorded the
-    turn as terminal.
-
-    These tests exercise [Keeper_msg_async.submit] directly (not the SSE
-    route) and assert on the new [on_worker_aborted] callback: it must fire
-    exactly once, with a typed cancellation reason, precisely when [f] is
-    cut off before reaching its own completion — and never on a normal
-    [f] return. *)
+    A run is closed in one order: its end is saved, its receipt is written, its
+    open record is removed. Whoever waits for a run waits for that receipt, so a
+    run that could end without one left its reader waiting forever (masc#23924).
+    These tests submit through [Keeper_msg_async.submit] and look at what [tell]
+    is given and at the records after each step that can fail. *)
 
 open Alcotest
 module Keeper_msg_async = Masc.Keeper_msg_async
-module Keeper_types_profile = Masc.Keeper_types_profile
 
-(* [Keeper_msg_async.submit] persists request records to disk via
-   [Keeper_fs.save_json_atomic]; [test_keeper_mutex_coverage] exercises the
-   same accepted-submit and persisted-terminal path. *)
 let () = Mirage_crypto_rng_unix.use_default ()
 let caller = "terminal-event-test-caller"
 exception Synthetic_background_switch_closed
 
+let done_ body : Keeper_msg_async.answer =
+  { disposition = Tool_result.Completed (); output = `String body }
+;;
+
 let accepted_request_id = function
-  | Ok
-      ({ acceptance = Keeper_msg_async.Durably_accepted; request_id }
-        : Keeper_msg_async.submit_outcome) ->
-      request_id
-  | Ok outcome ->
-    fail
-      (Keeper_msg_async.submit_outcome_to_json outcome |> Yojson.Safe.to_string)
+  | Ok request_id -> request_id
   | Error error ->
-    fail
-      (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string)
+    fail (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string)
 ;;
 
 let rec rm_rf path =
@@ -66,122 +49,147 @@ let with_temp_base f =
   Fun.protect ~finally:(fun () -> rm_rf base) (fun () -> f base)
 ;;
 
-(* Bounded busy-wait: polls [predicate] on a real clock instead of assuming a
-   fixed sleep duration, but never blocks indefinitely if a regression makes
-   the predicate never become true. *)
-let wait_until ~clock ~max_iterations ~interval_sec predicate =
-  let rec loop n =
-    if predicate ()
-    then true
-    else if n <= 0
-    then false
-    else (
-      Eio.Time.sleep clock interval_sec;
-      loop (n - 1))
-  in
-  loop max_iterations
+let deadline_seconds = 10.
+
+let await env promise =
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) deadline_seconds (fun () ->
+    Eio.Promise.await promise)
+;;
+
+let load ~base_path request_id =
+  Keeper_msg_async.load_canonical_request ~base_path ~caller request_id
 ;;
 
 let test_identified_worker_receives_accepted_request_id () =
   with_temp_base (fun base_path ->
-    Eio_main.run (fun _env ->
+    Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->
         let observed, resolve_observed = Eio.Promise.create () in
         let accepted =
           Keeper_msg_async.submit
+            ~tell:(fun _ -> Ok ())
+            ~wake:ignore
             ~background_sw:sw
             ~base_path
             ~caller
             ~keeper_name:"terminal-event-identified"
             ~f:(fun ~request_id _request_sw ->
               Eio.Promise.resolve resolve_observed request_id;
-              Keeper_types_profile.tool_result_ok "completed")
+              done_ "completed")
             ()
           |> accepted_request_id
         in
         check string
           "worker identity is the accepted request id"
           accepted
-          (Eio.Promise.await observed))))
+          (await env observed))))
 ;;
 
-let test_normal_completion_never_invokes_on_worker_aborted () =
+(* The first [tell] fails, as one whose outbox cannot be written. *)
+let test_a_receipt_that_was_not_written_is_owed_still () =
   with_temp_base (fun base_path ->
     Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->
-        let clock = Eio.Stdenv.clock env in
-        let aborted = ref [] in
+        let told = ref [] in
+        let first, resolve_first = Eio.Promise.create () in
+        let tell (run : Keeper_msg_async.ended Keeper_msg_async.record) =
+          told := run.state :: !told;
+          match !told with
+          | [ _ ] ->
+            Eio.Promise.resolve resolve_first ();
+            Error "synthetic outbox failure"
+          | _ -> Ok ()
+        in
+        let woken = ref 0 in
         let request_id =
           Keeper_msg_async.submit
-            ~on_worker_aborted:(fun reason ->
-              aborted := reason :: !aborted;
-              Ok ())
+            ~tell
+            ~wake:(fun _ -> incr woken)
             ~background_sw:sw
             ~base_path
             ~caller
-            ~keeper_name:"terminal-event-normal-completion"
-            ~f:(fun ~request_id:_ _request_sw -> Keeper_types_profile.tool_result_ok "ok")
+            ~keeper_name:"terminal-event-owed"
+            ~f:(fun ~request_id:_ _request_sw -> done_ "ok")
             ()
           |> accepted_request_id
         in
-        let reached_done =
-          wait_until ~clock ~max_iterations:300 ~interval_sec:0.01 (fun () ->
-            match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-            | Keeper_msg_async.Found { status = Keeper_msg_async.Done _; _ } -> true
-            | _ -> false)
+        await env first;
+        (* The worker lets go of the run after its failed [tell]. *)
+        let rec await_released () =
+          if Keeper_msg_async.For_testing.held_run_count () > 0
+          then (
+            Eio.Time.sleep (Eio.Stdenv.clock env) 0.01;
+            await_released ())
         in
-        check bool "request reached Done within budget" true reached_done;
-        (* Grace period: [on_worker_aborted] must not fire late either. *)
-        Eio.Time.sleep clock 0.05;
-        check int "on_worker_aborted never fired on a normal completion" 0
-          (List.length !aborted))))
+        Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) deadline_seconds await_released;
+        (match load ~base_path request_id with
+         | Keeper_msg_async.Found (Open _) -> ()
+         | _ -> fail "a run whose receipt was not written was closed");
+        let report = Keeper_msg_async.settle_open_runs ~tell ~base_path in
+        check int "the next pass closes it with its answer" 1 report.answered;
+        (match !told with
+         | [ second; first ] ->
+           check bool "the same end is told again" true (first = second);
+           check bool "and it is the answer" true
+             (first.ending = Keeper_msg_async.Answered (done_ "ok"))
+         | _ -> fail "the end was not told exactly twice");
+        check int "a pass wakes nobody" 0 !woken;
+        (match load ~base_path request_id with
+         | Keeper_msg_async.Found (Closed _) -> ()
+         | _ -> fail "the run is still open after its receipt was written");
+        let report = Keeper_msg_async.settle_open_runs ~tell ~base_path in
+        check int "a closed run is not told again" 2 (List.length !told);
+        check int "and the pass finds nothing" 0 report.answered)))
 ;;
 
-let test_acceptance_failure_prevents_worker_start () =
+(* The wake comes after the run is closed. A server that stops cancels it, and
+   that was once stored as the end of a run whose receipt had been written. *)
+let test_what_a_wake_raises_changes_nothing exn () =
   with_temp_base (fun base_path ->
-    Eio_main.run (fun _env ->
+    Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->
-        let worker_called = ref false in
-        match
+        let told = ref 0 in
+        let tell _ =
+          incr told;
+          Ok ()
+        in
+        let submit ~wake =
           Keeper_msg_async.submit
-            ~on_accepted:(fun _request_id -> Error "chat user append failed")
+            ~tell
+            ~wake
             ~background_sw:sw
             ~base_path
             ~caller
-            ~keeper_name:"terminal-event-acceptance-failure"
-            ~f:(fun ~request_id:_ _request_sw ->
-              worker_called := true;
-              Keeper_types_profile.tool_result_ok "unreachable")
+            ~keeper_name:"terminal-event-wake"
+            ~f:(fun ~request_id:_ _request_sw -> done_ "ok")
             ()
-        with
-        | Error
-            (Keeper_msg_async.Acceptance_persistence_failed
-               { request_id; reason }) ->
-          check string "typed acceptance failure" "chat user append failed" reason;
-          check bool "worker never starts" false !worker_called;
-          (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-           | Keeper_msg_async.Found
-               { status = Keeper_msg_async.Persistence_failed
-                   {attempted_status=Keeper_msg_async.Acceptance_callback;_}; _ } -> ()
-           | Keeper_msg_async.Found { status; _ } ->
-             failf
-               "expected persistence_failed, got %s"
-               (Keeper_msg_async.status_to_string status)
-           | Keeper_msg_async.Absent -> fail "accepted record disappeared"
-           | Keeper_msg_async.Unreadable reason -> fail reason
-           | Keeper_msg_async.Rejected _ -> fail "request ownership rejected")
-        | Error error ->
-          fail
-            (Keeper_msg_async.submit_error_to_json error
-             |> Yojson.Safe.to_string)
-        | Ok _ -> fail "acceptance failure returned a successful request id")))
+          |> accepted_request_id
+        in
+        let first, resolve_first = Eio.Promise.create () in
+        let request_id =
+          submit ~wake:(fun _ ->
+            Eio.Promise.resolve resolve_first ();
+            raise exn)
+        in
+        await env first;
+        (* The switch of the server still carries a run. *)
+        let second, resolve_second = Eio.Promise.create () in
+        let (_ : string) = submit ~wake:(fun _ -> Eio.Promise.resolve resolve_second ()) in
+        await env second;
+        (match load ~base_path request_id with
+         | Keeper_msg_async.Found (Closed { state = { ending = Answered answer; _ }; _ }) ->
+           check bool "the run is closed with its answer" true (answer = done_ "ok")
+         | _ -> fail "the wake changed how the run ended");
+        let report = Keeper_msg_async.settle_open_runs ~tell ~base_path in
+        check int "a pass finds nothing to close" 0 report.answered;
+        check int "each run was told once" 2 !told)))
 ;;
 
 let test_closed_background_switch_rejects_worker_acceptance () =
   with_temp_base (fun base_path ->
     Eio_main.run (fun _env ->
       let submit_result = ref None in
-      let aborted = ref [] in
+      let told = ref 0 in
       (try
          Eio.Switch.run (fun sw ->
            Eio.Switch.fail sw Synthetic_background_switch_closed;
@@ -189,9 +197,10 @@ let test_closed_background_switch_rejects_worker_acceptance () =
              Some
                (Eio.Cancel.protect (fun () ->
                   Keeper_msg_async.submit
-                    ~on_worker_aborted:(fun reason ->
-                      aborted := reason :: !aborted;
+                    ~tell:(fun _ ->
+                      incr told;
                       Ok ())
+                    ~wake:ignore
                     ~background_sw:sw
                     ~base_path
                     ~caller
@@ -202,70 +211,25 @@ let test_closed_background_switch_rejects_worker_acceptance () =
        with
        | Synthetic_background_switch_closed -> ()
        | Eio.Cancel.Cancelled Synthetic_background_switch_closed -> ());
-      match !submit_result with
-      | Some
-          (Error
-             (Keeper_msg_async.Background_fork_failed
-                { request_id; reason = _ })) ->
-        check int "never-started worker emits no abort callback" 0 (List.length !aborted);
-        (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
-         | Keeper_msg_async.Found { status = Keeper_msg_async.Lost _; _ } -> ()
-         | Keeper_msg_async.Found { status; _ } ->
-           failf
-             "expected lost request after rejected background start, got %s"
-             (Keeper_msg_async.status_to_string status)
-         | Keeper_msg_async.Absent -> fail "rejected background start lost its record"
-         | Keeper_msg_async.Unreadable reason -> fail reason
-         | Keeper_msg_async.Rejected _ -> fail "request ownership rejected")
-      | Some (Error error) ->
-        fail
-          (Keeper_msg_async.submit_error_to_json error
-           |> Yojson.Safe.to_string)
-      | Some (Ok outcome) ->
-        failf
-          "closed background switch produced submit outcome=%s"
-          (Keeper_msg_async.submit_outcome_to_json outcome |> Yojson.Safe.to_string)
-      | None -> fail "submit did not return before the background switch closed"))
-;;
-
-
-(* The terminal partition check tells a duplicate publish from an integrity
-   conflict with this predicate. It used to be equality of
-   [entry_record_to_json]'s output, which agreed only because that function
-   emits every field on one code path. Pin the property directly: changing any
-   single field must make two records differ. *)
-let test_same_entry_record_is_sensitive_to_every_field () =
-  let module A = Masc.Keeper_msg_async in
-  let base : A.entry =
-    { request_id = "req-1"
-    ; keeper_name = "kp"
-    ; base_path = "/tmp/base"
-    ; submitted_by = "operator"
-    ; request_context = None
-    ; status = A.Queued
-    ; submitted_at = 100.0
-    ; completed_at = None
-    }
-  in
-  check bool "a record equals itself" true (A.same_entry_record base base);
-  let variants =
-    [ "request_id", { base with request_id = "req-2" }
-    ; "keeper_name", { base with keeper_name = "other" }
-    ; "base_path", { base with base_path = "/tmp/other" }
-    ; "submitted_by", { base with submitted_by = "someone" }
-    ; ( "request_context"
-      , { base with request_context = Some [ "kind", `String "test" ] }
-      )
-    ; "status", { base with status = A.Running }
-    ; "submitted_at", { base with submitted_at = 101.0 }
-    ; "completed_at", { base with completed_at = Some 200.0 }
-    ]
-  in
-  List.iter
-    (fun (field, variant) ->
-       check bool (field ^ " makes the records differ") false
-         (A.same_entry_record base variant))
-    variants
+      (match !submit_result with
+       | Some (Error (Keeper_msg_async.Background_fork_failed { reason = _ })) -> ()
+       | Some (Error error) ->
+         fail (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string)
+       | Some (Ok (_ : string)) -> fail "a closed background switch accepted a run"
+       | None -> fail "submit did not return before the background switch closed");
+      match Keeper_msg_async.read_durable_active_inventory ~base_path with
+      | Ok { entries = []; record_errors = [] } ->
+        let report =
+          Keeper_msg_async.settle_open_runs
+            ~tell:(fun _ ->
+              incr told;
+              Ok ())
+            ~base_path
+        in
+        check int "the refused run is told to nobody" 0
+          (!told + report.never_started)
+      | Ok _ -> fail "the refused run left its open record"
+      | Error _ -> fail "the open runs could not be read"))
 ;;
 
 let () =
@@ -275,21 +239,17 @@ let () =
       , [ test_case "identified worker receives accepted request id" `Quick
             test_identified_worker_receives_accepted_request_id
         ] )
-    ; ( "on_worker_aborted"
-      , [ test_case "normal completion never invokes on_worker_aborted" `Quick
-            test_normal_completion_never_invokes_on_worker_aborted
-        ; test_case
-            "acceptance failure prevents worker start"
-            `Quick
-            test_acceptance_failure_prevents_worker_start
+    ; ( "closing"
+      , [ test_case "a receipt that was not written is owed still" `Quick
+            test_a_receipt_that_was_not_written_is_owed_still
+        ; test_case "a wake that is cancelled changes nothing" `Quick
+            (test_what_a_wake_raises_changes_nothing (Eio.Cancel.Cancelled Exit))
+        ; test_case "a wake that raises changes nothing" `Quick
+            (test_what_a_wake_raises_changes_nothing (Failure "synthetic wake failure"))
         ; test_case
             "closed background switch rejects worker acceptance"
             `Quick
             test_closed_background_switch_rejects_worker_acceptance
-        ; test_case
-            "same_entry_record is sensitive to every field"
-            `Quick
-            test_same_entry_record_is_sensitive_to_every_field
         ] )
     ]
 ;;

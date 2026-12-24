@@ -183,7 +183,7 @@ val decode : string -> node_ref option
 | Repository | `repositoryId` (작업공간) | `Repo_store.load_all` 이 읽은 목록에서 고른다. `find` 는 없는 id 와 읽지 못한 파일을 같은 오류로 답한다 | `repositories` | §3.6 |
 | KeeperAsk | `askId` (Keeper 마다) | `rows_result` 가 읽은 Keeper 로그에서 고른다 (`keeper_ask_store.ml:193`) | `keeperAsks` 와 `reads_keeper` | 칸: Keeper 이름, ask id |
 | LaneAddonAsk | 요청 id (declaration 마다) | `installation_questions` 가 읽은 declaration 전부의 로그에서 고른다 (`lane_addon_runtime.ml:6875`). 하나라도 깨지면 루트처럼 오류다 | `laneAddonAsks` | 칸: declaration id, ask id. KeeperAsk 와 저장소가 다른 별개 실체 |
-| AsyncRequest | `requestId` (작업공간) | `load_record` (`keeper_msg_async_store.ml:356`) | 루트는 `CanAdmin`, 저장소 독자는 제출자만 허용한다. 하나를 고른다(§6 의 6번) | |
+| AsyncRequest | `requestId` (작업공간) | `load_canonical_request` (`keeper_msg_async_query.ml`) | 루트는 `CanAdmin`, 저장소 독자는 제출자만 허용한다. 하나를 고른다(§6 의 6번) | |
 
 **Patchbay·Lane·예약·저장소**
 

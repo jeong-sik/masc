@@ -1,37 +1,19 @@
 open Keeper_msg_async_types
-
 open Result.Syntax
+
 let record_schema_version = 6
 
-let persistence_target_to_json = function
-  | Acceptance_callback -> `Assoc ["kind",`String "acceptance_callback"]
-  | State_transition status -> `Assoc ["kind",`String "state_transition";"status",`String status]
-
-let persistence_target_of_json json =
-  match json with
-  | `Assoc ["kind",`String "acceptance_callback"] -> Ok Acceptance_callback
-  | `Assoc fields ->
-    let* fields = Agent_core.Execution_json.object_fields ~context:"request persistence target"
-        ~required:["kind";"status"] ~optional:[] (`Assoc fields) in
-    (match List.assoc "kind" fields,List.assoc "status" fields with
-     | `String "state_transition",`String status when String.trim status <> "" ->
-       Ok (State_transition status)
-     | _ -> Error "invalid request persistence target")
-  | _ -> Error "invalid request persistence target"
-
-let status_to_string = function
+let opened_to_string = function
   | Queued -> "queued"
   | Running -> "running"
-  | Lost _ -> "lost"
-  | Cancelled _ -> "cancelled"
-  | Persistence_failed _ -> "persistence_failed"
-  | Done { ok = true; _ } -> "done"
-  | Done { ok = false; _ } -> "error"
 ;;
 
-let is_terminal_status = function
-  | Done _ | Lost _ | Cancelled _ | Persistence_failed _ -> true
-  | Queued | Running -> false
+let ending_to_string = function
+  | Answered { disposition = Tool_result.Completed (); output = _ } -> "done"
+  | Answered { disposition = Tool_result.Deferred (); output = _ } -> "deferred"
+  | Answered { disposition = Tool_result.Failed (); output = _ } -> "error"
+  | Never_started _ -> "never_started"
+  | Cut_off _ -> "cut_off"
 ;;
 
 let access_rejection_to_json = function
@@ -87,88 +69,61 @@ let submit_error_to_json = function
       [ "error", `String "request_persistence_failed"
       ; "message", `String reason
       ]
-  | Acceptance_persistence_failed { request_id; reason } ->
-    `Assoc
-      [ "error", `String "acceptance_persistence_failed"
-      ; "request_id", `String request_id
-      ; "message", `String reason
-      ]
   | Background_switch_unavailable { reason } ->
     `Assoc
       [ "error", `String "background_switch_unavailable"
       ; "message", `String reason
       ]
-  | Background_fork_failed { request_id; reason } ->
+  | Background_fork_failed { reason } ->
     `Assoc
       [ "error", `String "request_background_start_failed"
-      ; "request_id", `String request_id
       ; "message", `String reason
       ]
 ;;
 
-let submit_outcome_to_json outcome =
-  match outcome.acceptance with
-  | Durably_accepted ->
-    `Assoc
-      [ "request_id", `String outcome.request_id
-      ; "status", `String "queued"
-      ; "durability", `String "durable"
-      ]
-  | Reconciliation_required { reason } ->
-    `Assoc
-      [ "error", `String "request_acceptance_uncertain"
-      ; "request_id", `String outcome.request_id
-      ; "status", `String "acceptance_uncertain"
-      ; "reconciliation_required", `Bool true
-      ; "reason", `String reason
-      ]
+let common_fields ~status (record : _ record) =
+  [ "schema_version", `Int record_schema_version
+  ; "request_id", `String record.request_id
+  ; "keeper_name", `String (Keeper_id.Keeper_name.to_string record.keeper_name)
+  ; "base_path", `String record.base_path
+  ; "submitted_by", `String record.submitted_by
+  ; ( "request_context"
+    , Option.fold ~none:`Null ~some:(fun fields -> `Assoc fields) record.request_context )
+  ; "status", `String status
+  ; "submitted_at", `Float record.submitted_at
+  ]
 ;;
 
-let entry_record_to_json (e : entry) : Yojson.Safe.t =
-  let fields =
-    [ "schema_version", `Int record_schema_version
-    ; "request_id", `String e.request_id
-    ; "keeper_name", `String e.keeper_name
-    ; "base_path", `String e.base_path
-    ; "submitted_by", `String e.submitted_by
-    ; ( "request_context"
-      , Option.fold ~none:`Null ~some:(fun fields -> `Assoc fields)
-          e.request_context )
-    ; "status", `String (status_to_string e.status)
-    ; "submitted_at", `Float e.submitted_at
-    ]
-  in
-  let fields =
-    match e.completed_at with
-    | Some t -> fields @ [ "completed_at", `Float t ]
-    | None -> fields
-  in
-  let fields =
-    match e.status with
-    | Done { ok; body; data } ->
-      fields
-      @ [ "ok", `Bool ok; "body", `String body ]
-      @ (match data with Some value -> [ "data", value ] | None -> [])
-    | Lost { reason } -> fields @ [ "reason", `String reason ]
-    | Cancelled { reason; cancelled_by } ->
-      fields @ [ "reason", `String reason; "cancelled_by", `String cancelled_by ]
-    | Persistence_failed { attempted_status; reason } ->
-      fields
-      @ [ "attempted_status", persistence_target_to_json attempted_status; "reason", `String reason ]
-    | Queued | Running -> fields
-  in
-  `Assoc fields
+let opened_to_json (record : opened record) : Yojson.Safe.t =
+  `Assoc (common_fields ~status:(opened_to_string record.state) record)
 ;;
 
-(* Whole-record equality, next to [same_request_identity]'s immutable identity
-   fields. The terminal-conflict check used to ask this by serializing both
-   entries and comparing the JSON. That agreed with the record only because
-   [entry_record_to_json] happens to emit every field, in a fixed order, on a
-   single code path — so adding a field to the wire, making one conditional,
-   or reordering the assoc would have quietly changed what counts as an
-   integrity conflict on a durable store. The predicate belongs to the record,
-   not to its rendering. *)
-let same_entry_record (left : entry) (right : entry) = left = right
+(* [ok] says again what the status says. The records written so far have it. *)
+let answered_ok : (unit, unit, unit) Tool_result.disposition -> bool = function
+  | Tool_result.Completed () | Tool_result.Deferred () -> true
+  | Tool_result.Failed () -> false
+;;
+
+(* An output that is text is in [body], any other one is in [data]. *)
+let ending_fields = function
+  | Answered { disposition; output } ->
+    let output =
+      match output with
+      | `String text -> "body", `String text
+      | ( `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ) as data ->
+        "data", data
+    in
+    [ "ok", `Bool (answered_ok disposition); output ]
+  | Never_started { reason } | Cut_off { reason } -> [ "reason", `String reason ]
+;;
+
+let ended_to_json (record : ended record) : Yojson.Safe.t =
+  let { ending; completed_at } = record.state in
+  `Assoc
+    (common_fields ~status:(ending_to_string ending) record
+     @ [ "completed_at", `Float completed_at ]
+     @ ending_fields ending)
+;;
 
 let normalize_request_context request_context =
   let rec normalize_json path (json : Yojson.Safe.t) =
@@ -219,9 +174,9 @@ let normalize_request_context request_context =
     Ok (Some fields)
 ;;
 
-let same_request_identity (left : entry) (right : entry) =
+let same_run (left : _ record) (right : _ record) =
   String.equal left.request_id right.request_id
-  && String.equal left.keeper_name right.keeper_name
+  && Keeper_id.Keeper_name.equal left.keeper_name right.keeper_name
   && String.equal left.base_path right.base_path
   && String.equal left.submitted_by right.submitted_by
   && left.request_context = right.request_context
@@ -271,14 +226,8 @@ let required_bool name json =
   | None -> Error (Printf.sprintf "record is missing required boolean field %S" name)
 ;;
 
-let required_completed_at json =
-  match float_member "completed_at" json with
-  | Some value -> Ok (Some value)
-  | None -> Error "terminal record is missing required numeric field \"completed_at\""
-;;
-
-let validate_record_fields ~status_fields json =
-  let common_fields =
+let validate_record_fields ~state_fields json =
+  let allowed =
     [ "schema_version"
     ; "request_id"
     ; "keeper_name"
@@ -288,8 +237,8 @@ let validate_record_fields ~status_fields json =
     ; "status"
     ; "submitted_at"
     ]
+    @ state_fields
   in
-  let allowed = common_fields @ status_fields in
   match json with
   | `Assoc fields ->
     let rec loop seen = function
@@ -305,49 +254,9 @@ let validate_record_fields ~status_fields json =
   | _ -> Error "record must be a JSON object"
 ;;
 
-let decode_status ~tag json =
-  (* [done] and [error] carry the same members; the tag fixes what [ok] must
-     be. *)
-  let terminal ~expected_ok =
-    let* ok = required_bool "ok" json in
-    let* body = required_string "body" json in
-    let data = Json_util.assoc_member_opt "data" json in
-    let* completed_at = required_completed_at json in
-    if Bool.equal ok expected_ok
-    then Ok (Done { ok; body; data }, completed_at)
-    else
-      Error
-        (Printf.sprintf
-           "record status %S disagrees with required ok=%b"
-           tag
-           ok)
-  in
-  match tag with
-  | "queued" -> Ok (Queued, None)
-  | "running" -> Ok (Running, None)
-  | "lost" ->
-    let* reason = required_string "reason" json in
-    let* completed_at = required_completed_at json in
-    Ok (Lost { reason }, completed_at)
-  | "cancelled" ->
-    let* reason = required_string "reason" json in
-    let* cancelled_by = required_string "cancelled_by" json in
-    let* completed_at = required_completed_at json in
-    Ok (Cancelled { reason; cancelled_by }, completed_at)
-  | "persistence_failed" ->
-    let* attempted_status = match Json_util.assoc_member_opt "attempted_status" json with
-      | Some json -> persistence_target_of_json json
-      | None -> Error "request persistence target is absent" in
-    let* reason = required_string "reason" json in
-    let* completed_at = required_completed_at json in
-    Ok (Persistence_failed { attempted_status; reason }, completed_at)
-  | "done" -> terminal ~expected_ok:true
-  | "error" -> terminal ~expected_ok:false
-  | other -> Error (Printf.sprintf "unknown status %S in record" other)
-;;
-
-let entry_of_record_json ~base_path ~request_id:expected_request_id json :
-    (entry, string) result =
+(* [state_of_status] reads the state that the status names, and says which
+   fields of the record belong to that state. *)
+let record_of_json ~state_of_status ~base_path ~request_id:expected_request_id json =
   let* schema_version =
     match int_member "schema_version" json with
     | Some version -> Ok version
@@ -375,10 +284,7 @@ let entry_of_record_json ~base_path ~request_id:expected_request_id json :
            expected_request_id)
   in
   let* keeper_name = required_string "keeper_name" json in
-  let* keeper_name =
-    Keeper_id.Keeper_name.of_string keeper_name
-    |> Result.map Keeper_id.Keeper_name.to_string
-  in
+  let* keeper_name = Keeper_id.Keeper_name.of_string keeper_name in
   let* persisted_base_path = required_string "base_path" json in
   let* submitted_by = required_string "submitted_by" json in
   let* request_context =
@@ -397,31 +303,67 @@ let entry_of_record_json ~base_path ~request_id:expected_request_id json :
   let* () =
     if String.equal persisted_base_path base_path
     then Ok ()
-    else
-      Error "record base_path identity does not match request store root"
+    else Error "record base_path identity does not match request store root"
   in
-  let* status_tag = required_string "status" json in
+  let* status = required_string "status" json in
   let* submitted_at = required_float "submitted_at" json in
-  let* status, completed_at = decode_status ~tag:status_tag json in
-  let status_fields =
-    match status with
-    | Queued | Running -> []
-    | Lost _ -> [ "completed_at"; "reason" ]
-    | Cancelled _ -> [ "completed_at"; "reason"; "cancelled_by" ]
-    | Persistence_failed _ -> [ "completed_at"; "attempted_status"; "reason" ]
-    | Done _ -> [ "completed_at"; "ok"; "body"; "data" ]
-  in
-  let* () = validate_record_fields ~status_fields json in
+  let* state, state_fields = state_of_status status json in
+  let* () = validate_record_fields ~state_fields json in
   Ok
     { request_id
     ; keeper_name
     ; base_path = persisted_base_path
     ; submitted_by
     ; request_context
-    ; status
     ; submitted_at
-    ; completed_at
+    ; state
     }
+;;
+
+let opened_of_status status (_ : Yojson.Safe.t) =
+  match status with
+  | "queued" -> Ok (Queued, [])
+  | "running" -> Ok (Running, [])
+  | other -> Error (Printf.sprintf "status %S is not one of an open run" other)
+;;
+
+let ended_of_status status json =
+  let* completed_at = required_float "completed_at" json in
+  let answered disposition =
+    let* ok = required_bool "ok" json in
+    let* () =
+      if Bool.equal ok (answered_ok disposition)
+      then Ok ()
+      else Error (Printf.sprintf "record status %S disagrees with ok=%b" status ok)
+    in
+    let* output =
+      match Json_util.assoc_member_opt "data" json with
+      | Some data -> Ok data
+      | None -> required_string "body" json |> Result.map (fun text -> `String text)
+    in
+    Ok
+      ( { ending = Answered { disposition; output }; completed_at }
+      , [ "completed_at"; "ok"; "body"; "data" ] )
+  in
+  let unanswered ending =
+    let* reason = required_string "reason" json in
+    Ok ({ ending = ending reason; completed_at }, [ "completed_at"; "reason" ])
+  in
+  match status with
+  | "done" -> answered (Tool_result.Completed ())
+  | "deferred" -> answered (Tool_result.Deferred ())
+  | "error" -> answered (Tool_result.Failed ())
+  | "never_started" -> unanswered (fun reason -> Never_started { reason })
+  | "cut_off" -> unanswered (fun reason -> Cut_off { reason })
+  | other -> Error (Printf.sprintf "status %S is not an end of a run" other)
+;;
+
+let opened_of_json ~base_path ~request_id json =
+  record_of_json ~state_of_status:opened_of_status ~base_path ~request_id json
+;;
+
+let ended_of_json ~base_path ~request_id json =
+  record_of_json ~state_of_status:ended_of_status ~base_path ~request_id json
 ;;
 
 let background_context_key = "execute_background"

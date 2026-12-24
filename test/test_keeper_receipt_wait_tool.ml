@@ -60,10 +60,17 @@ let with_workspace f =
            f ~sw ~clock:(Eio.Stdenv.clock env) config)))
 ;;
 
+let answer body : Keeper_msg_async.answer =
+  { disposition = Tool_result.Completed (); output = `String body }
+;;
+
+(* The receipt is written nowhere, as one that another turn acknowledged. *)
 let submit ~sw ~base_path ?request_context f =
   match
     Keeper_msg_async.submit
       ?request_context
+      ~tell:(fun _ -> Ok ())
+      ~wake:ignore
       ~background_sw:sw
       ~base_path
       ~caller:keeper_name
@@ -71,9 +78,7 @@ let submit ~sw ~base_path ?request_context f =
       ~keeper_name
       ()
   with
-  | Ok { acceptance = Keeper_msg_async.Durably_accepted; request_id } -> request_id
-  | Ok outcome ->
-    fail (Yojson.Safe.to_string (Keeper_msg_async.submit_outcome_to_json outcome))
+  | Ok request_id -> request_id
   | Error error ->
     fail (Yojson.Safe.to_string (Keeper_msg_async.submit_error_to_json error))
 ;;
@@ -84,9 +89,8 @@ let wait_until_ended ~clock ~base_path request_id =
       match
         Keeper_msg_async.load_canonical_request ~base_path ~caller:keeper_name request_id
       with
-      | Keeper_msg_async.Found entry
-        when not (Keeper_receipt_wait_resolution.request_may_have_worker entry) -> ()
-      | Keeper_msg_async.Found _ | Keeper_msg_async.Absent
+      | Keeper_msg_async.Found (Closed _) -> ()
+      | Keeper_msg_async.Found (Open _) | Keeper_msg_async.Absent
       | Keeper_msg_async.Unreadable _ | Keeper_msg_async.Rejected _ ->
         Eio.Time.sleep clock 0.01;
         loop ()
@@ -162,7 +166,7 @@ let test_request_of_another_producer_is_refused () =
   with_workspace (fun ~sw ~clock config ->
     let base_path = config.Workspace.base_path in
     let request_id =
-      submit ~sw ~base_path (fun ~request_id:_ _ -> Keeper_types_profile.tool_result_ok "done")
+      submit ~sw ~base_path (fun ~request_id:_ _ -> answer "done")
     in
     wait_until_ended ~clock ~base_path request_id;
     expect_refused
@@ -179,7 +183,7 @@ let test_a_new_keeper_cannot_wait_for_its_predecessor () =
     let request_id =
       submit ~sw ~base_path ~request_context (fun ~request_id:_ _ ->
         Eio.Promise.await release;
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     let result = call config (args request_id) in
     Eio.Promise.resolve resolve_release ();
@@ -193,7 +197,7 @@ let test_running_run_is_waited_for () =
     let request_id =
       submit ~sw ~base_path ~request_context:execute_context (fun ~request_id:_ _ ->
         Eio.Promise.await release;
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     expect_wait ~request_id "a run that is still working" (call config (args request_id));
     Eio.Promise.resolve resolve_release ())
@@ -208,7 +212,7 @@ let test_a_call_without_a_chat_execution_is_refused () =
     let request_id =
       submit ~sw ~base_path ~request_context:execute_context (fun ~request_id:_ _ ->
         Eio.Promise.await release;
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     expect_refused
       ~class_:Tool_result.Workflow_rejection
@@ -223,15 +227,15 @@ let test_a_call_without_a_chat_execution_is_refused () =
     Eio.Promise.resolve resolve_release ())
 ;;
 
-(* The worker writes a run's receipt before it settles the request. A request
-   that has ended with no receipt in the outbox had its receipt delivered and
-   acknowledged already, so there is nothing to wait for. *)
+(* A run is closed only after its receipt was written. A closed run with no
+   receipt in the outbox had its receipt delivered and acknowledged already, so
+   there is nothing to wait for. *)
 let test_ended_run_is_waited_for_only_while_its_receipt_is_there () =
   with_workspace (fun ~sw ~clock config ->
     let base_path = config.Workspace.base_path in
     let request_id =
       submit ~sw ~base_path ~request_context:execute_context (fun ~request_id:_ _ ->
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     wait_until_ended ~clock ~base_path request_id;
     expect_refused
@@ -242,10 +246,10 @@ let test_ended_run_is_waited_for_only_while_its_receipt_is_there () =
       (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
          ~base_path
          ~keeper_name
-         (Background.receipt_of_unfinished
+         (Background.receipt
             ~request_id
             ~arguments:(`Assoc [])
-            ~cause:Background.restart_cause));
+            (Keeper_msg_async.Cut_off { reason = "The server stopped." })));
     expect_wait ~request_id "an ended run whose receipt is waiting" (call config (args request_id)))
 ;;
 
@@ -456,7 +460,7 @@ let test_bundle_keeps_the_wait_in_the_terminal_state () =
     let request_id =
       submit ~sw ~base_path ~request_context:execute_context (fun ~request_id:_ _ ->
         Eio.Promise.await release;
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     let bundle = bundle_for config in
     Fun.protect ~finally:bundle.cleanup (fun () ->
@@ -498,22 +502,22 @@ let test_every_accepted_wait_is_kept () =
        submission at a time. *)
     let ended =
       submit ~sw ~base_path ~request_context:execute_context (fun ~request_id:_ _ ->
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     wait_until_ended ~clock ~base_path ended;
     get
       (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
          ~base_path
          ~keeper_name
-         (Background.receipt_of_unfinished
+         (Background.receipt
             ~request_id:ended
             ~arguments:(`Assoc [])
-            ~cause:Background.restart_cause));
+            (Keeper_msg_async.Cut_off { reason = "The server stopped." })));
     let release, resolve_release = Eio.Promise.create () in
     let running =
       submit ~sw ~base_path ~request_context:execute_context (fun ~request_id:_ _ ->
         Eio.Promise.await release;
-        Keeper_types_profile.tool_result_ok "done")
+        answer "done")
     in
     let first = ended in
     let second = running in

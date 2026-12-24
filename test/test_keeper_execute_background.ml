@@ -38,6 +38,10 @@ let payload =
   `Assoc [ "ok", `Bool true; "status", `Assoc [ "kind", `String "exit"; "code", `Int 0 ] ]
 ;;
 
+let ending_of execution = Keeper_msg_async.Answered (Background.answer execution)
+let finished = ending_of (Keeper_tool_execution.success_data payload)
+let cut_off = Keeper_msg_async.Cut_off { reason = "The server stopped." }
+
 let test_started_result_names_the_request () =
   let json = Background.started_json ~request_id:"req-1" ~elapsed_ms:7 in
   check string "kind" "started" (text (member "kind" (member "status" json)));
@@ -45,9 +49,7 @@ let test_started_result_names_the_request () =
 ;;
 
 let test_receipt_names_the_producer_and_the_request () =
-  let receipt =
-    Background.receipt_of_unfinished ~request_id:"req-1" ~arguments ~cause:"stopped"
-  in
+  let receipt = Background.receipt ~request_id:"req-1" ~arguments cut_off in
   check string "thread_id" "execute_background" receipt.Outbox.thread_id;
   check string "turn_id" "req-1" receipt.Outbox.turn_id;
   check string "call_id" "req-1" receipt.Outbox.call_id;
@@ -57,12 +59,7 @@ let test_receipt_names_the_producer_and_the_request () =
 ;;
 
 let test_finished_run_carries_the_foreground_payload () =
-  let receipt =
-    Background.receipt_of_execution
-      ~request_id:"req-1"
-      ~arguments
-      (Keeper_tool_execution.success_data payload)
-  in
+  let receipt = Background.receipt ~request_id:"req-1" ~arguments finished in
   let response = receipt.Outbox.response in
   check string "request_id" "req-1" (text (member "request_id" response));
   check string "outcome" "completed" (text (member "outcome" response));
@@ -71,12 +68,13 @@ let test_finished_run_carries_the_foreground_payload () =
 
 let test_failed_run_says_failed () =
   let receipt =
-    Background.receipt_of_execution
+    Background.receipt
       ~request_id:"req-1"
       ~arguments
-      (Keeper_tool_execution.failure
-         ~class_:Tool_result.Runtime_failure
-         "sandbox start failed")
+      (ending_of
+         (Keeper_tool_execution.failure
+            ~class_:Tool_result.Runtime_failure
+            "sandbox start failed"))
   in
   let response = receipt.Outbox.response in
   check string "outcome" "failed" (text (member "outcome" response));
@@ -89,18 +87,28 @@ let test_failed_run_says_failed () =
        "sandbox start failed")
 ;;
 
-let test_unfinished_run_says_the_status_was_not_recorded () =
-  let receipt =
-    Background.receipt_of_unfinished
-      ~request_id:"req-1"
-      ~arguments
-      ~cause:Background.restart_cause
+let test_a_run_without_an_answer_says_what_is_known () =
+  let read ending =
+    let response =
+      (Background.receipt ~request_id:"req-1" ~arguments ending).Outbox.response
+    in
+    let result = member "result" response in
+    check bool "ok is false" true (member "ok" result = `Bool false);
+    text (member "outcome" response), text (member "message" result)
   in
-  let response = receipt.Outbox.response in
-  let result = member "result" response in
-  check string "outcome" "unfinished" (text (member "outcome" response));
-  check bool "ok is false" true (member "ok" result = `Bool false);
-  check string "message" Background.restart_cause (text (member "message" result))
+  let says needle message =
+    check bool needle true (String_util.contains_substring message needle)
+  in
+  let outcome, message = read cut_off in
+  check string "a run that was cut off" "unfinished" outcome;
+  says "The server stopped." message;
+  says "may have stopped partway" message;
+  let outcome, message =
+    read (Keeper_msg_async.Never_started { reason = "The start was not saved." })
+  in
+  check string "a run that never started" "not_started" outcome;
+  says "The start was not saved." message;
+  says "it changed nothing" message
 ;;
 
 (* [Outbox.retain] refuses a receipt the codec rejects and one that reads back
@@ -117,18 +125,8 @@ let test_outbox_keeps_the_receipt () =
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper_name));
-  let finished =
-    Background.receipt_of_execution
-      ~request_id:"req-1"
-      ~arguments
-      (Keeper_tool_execution.success_data payload)
-  in
-  let unfinished =
-    Background.receipt_of_unfinished
-      ~request_id:"req-2"
-      ~arguments
-      ~cause:Background.restart_cause
-  in
+  let finished = Background.receipt ~request_id:"req-1" ~arguments finished in
+  let unfinished = Background.receipt ~request_id:"req-2" ~arguments cut_off in
   get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name finished);
   get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name unfinished);
   (* The same receipt again leaves one file: the name is the content digest. *)
@@ -137,19 +135,7 @@ let test_outbox_keeps_the_receipt () =
   check int "two receipts" 2 (List.length (Outbox.receipt_ids snapshot));
   let context = String.concat "\n" (Outbox.developer_context snapshot) in
   check bool "first request id is readable" true (String_util.contains_substring context "req-1");
-  check bool "second request id is readable" true (String_util.contains_substring context "req-2");
-  (* A start after a crash between the end of a run and the settle of its
-     request finds the receipt, and writes no [unfinished] one beside it. *)
-  check
-    bool
-    "a written request is held"
-    true
-    (get (Background.holds_receipt ~base_path ~keeper_name ~request_id:"req-1"));
-  check
-    bool
-    "an unwritten request is not held"
-    false
-    (get (Background.holds_receipt ~base_path ~keeper_name ~request_id:"req-3"))
+  check bool "second request id is readable" true (String_util.contains_substring context "req-2")
 ;;
 
 (* The receipt names its arguments as [Known] or [Unknown], and the file reads
@@ -188,16 +174,13 @@ let test_receipt_names_known_and_unknown_arguments () =
     (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
        ~base_path
        ~keeper_name
-       (Background.receipt_of_unfinished
-          ~request_id:"req-known"
-          ~arguments
-          ~cause:Background.restart_cause));
+       (Background.receipt ~request_id:"req-known" ~arguments cut_off));
   get
-    (Keeper_execute_background.retain_source_lost_receipt
+    (Keeper_execute_background.retain_for_wait
        ~base_path
        ~keeper_name
        ~request_id:"req-unknown"
-       ~request:None);
+       ~run:None);
   let decoded =
     List.map
       (fun json ->
@@ -213,8 +196,8 @@ let test_receipt_names_known_and_unknown_arguments () =
   let context = String.concat "\n" (Outbox.developer_context snapshot) in
   check bool "the model reads that the arguments are unknown" true
     (String_util.contains_substring context {|"arguments":{"unknown":true}|});
-  check bool "the unknown receipt says the command is not held" true
-    (String_util.contains_substring context "does not hold its command");
+  check bool "the unknown receipt says that the run is not recorded" true
+    (String_util.contains_substring context "has no record of the run");
   check bool "no empty arguments stand in for them" false
     (String_util.contains_substring context {|"arguments":{}|})
 ;;
@@ -237,10 +220,7 @@ let test_a_receipt_with_bare_arguments_is_refused () =
     (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
        ~base_path
        ~keeper_name
-       (Background.receipt_of_unfinished
-          ~request_id:"req-new"
-          ~arguments
-          ~cause:Background.restart_cause));
+       (Background.receipt ~request_id:"req-new" ~arguments cut_off));
   check bool "the new format loads" true
     (Result.is_ok (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt));
   let old_receipt =
@@ -311,19 +291,13 @@ let test_a_receipt_keeps_the_channel_it_came_from () =
        ~base_path
        ~keeper_name
        ~origin:channel
-       (Background.receipt_of_execution
-          ~request_id:"req-discord"
-          ~arguments
-          (Keeper_tool_execution.success_data payload)));
+       (Background.receipt ~request_id:"req-discord" ~arguments finished));
   get
     (Outbox.retain
        ~base_path
        ~keeper_name
        ~origin:unrouted
-       (Background.receipt_of_unfinished
-          ~request_id:"req-none"
-          ~arguments
-          ~cause:Background.restart_cause));
+       (Background.receipt ~request_id:"req-none" ~arguments cut_off));
   let snapshot = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt) in
   let origin_of request_id =
     let receipt_id =
@@ -379,15 +353,16 @@ let test_a_receipt_keeps_the_channel_it_came_from () =
 
 (* The request record keeps the origin, so a receipt written after a restart
    names the same channel. A record without one says it names none. *)
-let entry_with request_context : Keeper_msg_async.entry =
-  { request_id = "req-record"
-  ; keeper_name
+let run_with ?(ending = finished) ?(request_id = "req-record") request_context
+  : Keeper_msg_async.ended Keeper_msg_async.record
+  =
+  { request_id
+  ; keeper_name = get (Keeper_id.Keeper_name.of_string keeper_name)
   ; base_path = "/nonexistent"
   ; submitted_by = keeper_name
   ; request_context = Some request_context
-  ; status = Keeper_msg_async.Running
   ; submitted_at = 0.0
-  ; completed_at = None
+  ; state = { ending; completed_at = 1.0 }
   }
 ;;
 
@@ -398,7 +373,7 @@ let test_the_request_record_keeps_the_origin () =
   let channel = discord_channel () in
   let keeper_id = Keeper_id.Uid.generate () in
   let with_origin =
-    entry_with
+    run_with
       (Background.request_context
          { keeper_id; arguments; origin = channel; made_in = Some (turn 3) })
   in
@@ -415,7 +390,7 @@ let test_the_request_record_keeps_the_origin () =
        true
        (Keeper_continuation_channel.same_route channel origin));
   let record fields =
-    entry_with [ "execute_background", `Assoc (("arguments", arguments) :: fields) ]
+    run_with [ "execute_background", `Assoc (("arguments", arguments) :: fields) ]
     |> Keeper_execute_background.request
   in
   List.iter
@@ -438,7 +413,7 @@ let test_the_request_record_keeps_the_origin () =
          "names no origin")
 ;;
 
-let test_late_result_belongs_to_the_original_keeper () =
+let test_a_result_belongs_to_the_original_keeper () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -457,43 +432,44 @@ let test_late_result_belongs_to_the_original_keeper () =
   let request : Keeper_execute_background.request =
     { keeper_id = original; arguments; origin = discord_channel (); made_in = Some (turn 1) }
   in
-  let finish request_id =
-    Background.deliver ~base_path ~keeper_name ~request_id ~request
-      (Keeper_tool_execution.success_data payload)
+  let run ?ending request_id =
+    run_with ?ending ~request_id (Background.request_context request)
   in
-  let recover request_id =
-    let entry = entry_with (Background.request_context request) in
-    Background.recover ~base_path { entry with request_id; base_path }
+  let tell ?ending request_id = Background.tell ~base_path (run ?ending request_id) in
+  let held request_id =
+    Outbox.contains_call
+      (get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt))
+      ~call_id:request_id
   in
-  let held request_id = get (Background.holds_receipt ~base_path ~keeper_name ~request_id) in
+  let tell_the_wait run =
+    Keeper_execute_background.retain_for_wait ~base_path ~keeper_name
+      ~request_id:"finished" ~run
+  in
   save original;
-  get (finish "finished");
-  recover "finished";
-  recover "restarted";
-  check bool "completed while stopped" true (held "finished");
-  check bool "startup restores an unfinished run" true (held "restarted");
-  check int "recovery preserves an existing receipt" 2 (List.length (stored_receipts ~base_path));
+  get (tell "finished");
+  get (tell "finished");
+  get (tell_the_wait (Some (run "finished")));
+  get (tell ~ending:cut_off "stopped");
+  check bool "a finished run is told" true (held "finished");
+  check bool "a run that was cut off is told" true (held "stopped");
+  check int "one end told three times is one receipt" 2
+    (List.length (stored_receipts ~base_path));
   Sys.remove metadata;
   Fs_compat.remove_tree directory;
   Keeper_fs.invalidate_dir directory;
-  get (finish "after-delete");
-  recover "restart-deleted";
+  get (tell "after-delete");
   List.iter
-    (fun request ->
-       check bool "a lost run cannot revive a deleted Keeper" true
-         (Result.is_error
-            (Keeper_execute_background.retain_source_lost_receipt ~base_path ~keeper_name
-               ~request_id:"lost-deleted" ~request)))
-    [ Some request; None ];
+    (fun run ->
+       check bool "a wait cannot revive a deleted Keeper" true
+         (Result.is_error (tell_the_wait run)))
+    [ Some (run "finished"); None ];
   check bool "purged directory stays absent" false (Sys.file_exists directory);
   save (Keeper_id.Uid.generate ());
   Fs_compat.mkdir_p directory;
-  get (finish "same-name");
-  recover "restart-replaced";
+  get (tell "same-name");
   check bool "a replacement gets no old result" false (held "same-name");
-  check bool "a replacement gets no old restart receipt" false (held "restart-replaced");
   Fs_compat.save_file metadata "{";
-  check bool "damaged metadata is a delivery error" true (Result.is_error (finish "broken"));
+  check bool "damaged metadata is a delivery error" true (Result.is_error (tell "broken"));
   check bool "damaged metadata cannot receive the result" false (held "broken")
 ;;
 
@@ -522,9 +498,10 @@ let test_a_result_after_a_clear_brings_its_writers_back () =
   Masc_test_deps.clear_session_record place ~next_turn:(turn 2) ~chat_end:0;
   let finish ~made_in request_id =
     get
-      (Background.deliver ~base_path ~keeper_name ~request_id
-         ~request:{ keeper_id; arguments; origin = discord_channel (); made_in }
-         (Keeper_tool_execution.success_data payload))
+      (Background.tell ~base_path
+         (run_with ~request_id
+            (Background.request_context
+               { keeper_id; arguments; origin = discord_channel (); made_in })))
   in
   let read_from_the_guest () =
     match Keeper_session_record.record place with
@@ -548,24 +525,17 @@ let test_summary_names_the_request_and_the_outcome () =
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper_name));
-  let finished =
-    Background.receipt_of_execution
-      ~request_id:"req-1"
-      ~arguments
-      (Keeper_tool_execution.success_data payload)
-  in
+  let finished = Background.receipt ~request_id:"req-1" ~arguments finished in
   let failed =
-    Background.receipt_of_execution
+    Background.receipt
       ~request_id:"req-2"
       ~arguments
-      (Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure "sandbox start failed")
+      (ending_of
+         (Keeper_tool_execution.failure
+            ~class_:Tool_result.Runtime_failure
+            "sandbox start failed"))
   in
-  let unfinished =
-    Background.receipt_of_unfinished
-      ~request_id:"req-3"
-      ~arguments
-      ~cause:Background.restart_cause
-  in
+  let unfinished = Background.receipt ~request_id:"req-3" ~arguments cut_off in
   List.iter
     (fun receipt -> get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name receipt))
     [ finished; failed; unfinished ];
@@ -650,14 +620,14 @@ let () =
             test_finished_run_carries_the_foreground_payload
         ; test_case "failed run says failed" `Quick test_failed_run_says_failed
         ; test_case
-            "unfinished run says the status was not recorded"
+            "a run without an answer says what is known"
             `Quick
-            test_unfinished_run_says_the_status_was_not_recorded
+            test_a_run_without_an_answer_says_what_is_known
         ] )
     ; ( "outbox"
       , [ test_case "outbox keeps the receipt" `Quick test_outbox_keeps_the_receipt
-        ; test_case "late results belong to the original Keeper" `Quick
-            test_late_result_belongs_to_the_original_keeper
+        ; test_case "results belong to the original Keeper" `Quick
+            test_a_result_belongs_to_the_original_keeper
         ; test_case
             "a result after a clear brings its writers back"
             `Quick

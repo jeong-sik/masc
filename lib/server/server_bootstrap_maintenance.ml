@@ -379,25 +379,25 @@ let with_initial_configuration ~base_path ~fresh_root initialize =
 ;;
 
 let recover_keeper_msg_requests_on_startup ~base_path =
-  (* Before recovery: recovery settles the records this reads as lost. *)
-  Keeper_execute_background.deliver_unfinished_runs ~base_path;
-  let report = Keeper_msg_async.recover_lost_disk_records ~base_path () in
+  let report = Keeper_execute_background.recover ~base_path in
+  let still_open = List.length report.record_errors in
+  let store_errors = List.length report.store_errors in
   if
-    report.lost > 0
-    || report.finalized > 0
-    || report.cleaned > 0
-    || report.unreadable > 0
-    || report.failed > 0
+    report.answered > 0
+    || report.never_started > 0
+    || report.cut_off > 0
+    || still_open > 0
+    || store_errors > 0
     || report.staging_files_deleted > 0
     || report.staging_files_preserved > 0
   then
     Log.Server.info
-      "keeper_msg_async: startup recovery lost=%d finalized=%d cleaned=%d unreadable=%d failed=%d staging_inspected=%d staging_deleted=%d staging_preserved=%d"
-      report.lost
-      report.finalized
-      report.cleaned
-      report.unreadable
-      report.failed
+      "keeper_msg_async: startup recovery answered=%d never_started=%d cut_off=%d still_open=%d store_errors=%d staging_inspected=%d staging_deleted=%d staging_preserved=%d"
+      report.answered
+      report.never_started
+      report.cut_off
+      still_open
+      store_errors
       report.staging_files_inspected
       report.staging_files_deleted
       report.staging_files_preserved;
@@ -558,10 +558,9 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
             Log.Server.warn "[Shutdown] LANE: %s (%s) did not detach (%.2fs): %s"
               d.instance_id d.package_id d.elapsed_s reason)
         detached);
-  (* Exclusive startup ownership: before any new server request can submit a
-     worker, settle disk-only nonterminal rows left by the prior process.  Poll
-     and cancel deliberately cannot infer process death, so this bootstrap
-     boundary is the sole production authority for that transition. *)
+  (* Before any new server request can submit a worker: close the background
+     runs the prior process left open, and tell their Keepers. The staging files
+     are cleaned up here alone, while nothing of this process writes one. *)
   ignore
     (recover_keeper_msg_requests_on_startup ~base_path:config.base_path
       : Keeper_msg_async.recovery_report);
@@ -822,6 +821,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     in
     let unread_tool_results =
       Keeper_client_tool_outbox_wake.create ~config
+        ~settle_open_runs:Keeper_execute_background.settle_open_runs
         ~settle_lost_waits:Keeper_receipt_wait_sweep.settle_lost in
     let reconcile_unread_tool_results () =
       Keeper_client_tool_outbox_wake.pulse ~sw unread_tool_results

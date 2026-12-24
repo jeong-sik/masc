@@ -4871,13 +4871,15 @@ let test_approved_background_execute_starts_on_a_worker () =
       check bool "replay returned before the command ended" false (Sys.file_exists marker);
       wait_until ~what:"the replayed run's receipt" (fun () ->
         match
-          Masc.Keeper_execute_background.For_testing.holds_receipt
+          Masc.Keeper_client_tool_outbox.load
             ~base_path:config.base_path
             ~keeper_name:meta.name
-            ~request_id
+            ~viewer:Masc.Keeper_client_tool_outbox.Every_receipt
         with
-        | Ok true -> Some ()
-        | Ok false -> None
+        | Ok snapshot ->
+          if Masc.Keeper_client_tool_outbox.contains_call snapshot ~call_id:request_id
+          then Some ()
+          else None
         | Error detail -> fail detail);
       check string "the approved command ran exactly once" "run\n"
         (Fs_compat.load_file marker);

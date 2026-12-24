@@ -48,8 +48,9 @@ val run_periodic_task_gc : Workspace.config -> days:int -> unit
 
 val recover_keeper_msg_requests_on_startup :
   base_path:string -> Keeper_msg_async.recovery_report
-(** Settle durable async request rows that cannot have a live owner after a
-    process restart. Called synchronously before background server work starts. *)
+(** Tells the Keepers how the background runs of an earlier server process
+    ended ({!Keeper_execute_background.recover}). Called synchronously before
+    background server work starts. *)
 
 val recover_keeper_config_journal_on_startup :
   base_path:string -> Keeper_config_journal.report

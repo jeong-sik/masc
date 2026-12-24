@@ -9952,10 +9952,9 @@ let test_wave4_layer3_wire_codecs () =
                       "requestId": "req-1",
                       "keeperName": "alpha",
                       "submittedBy": "operator",
-                      "status": { "__typename": "AsyncRequestInFlight", "phase": "RUNNING" },
+                      "status": "RUNNING",
                       "workerOwnership": "RUNTIME_OWNED",
                       "submittedAt": 1795250000.0,
-                      "completedAt": null,
                       "elapsedSec": 3.5
                     }
                   ],

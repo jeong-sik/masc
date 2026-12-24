@@ -1,37 +1,35 @@
-type persistence_target =
-  | Acceptance_callback
-  | State_transition of string
-(** The state label is diagnostic only. Admission recovery branches on the
-    constructor, never on a status or reason string. *)
-
-type request_status =
-  | Queued
-  | Running
-  | Lost of { reason : string }
-  | Cancelled of
-      { reason : string
-      ; cancelled_by : string
-      }
-  | Persistence_failed of
-      { attempted_status : persistence_target
-      ; reason : string
-      }
-  | Done of
-      { ok : bool
-      ; body : string
-      ; data : Yojson.Safe.t option
-      }
-
-type entry =
+type 'state record =
   { request_id : string
-  ; keeper_name : string
+  ; keeper_name : Keeper_id.Keeper_name.t
   ; base_path : string
   ; submitted_by : string
   ; request_context : (string * Yojson.Safe.t) list option
-  ; status : request_status
   ; submitted_at : float
-  ; completed_at : float option
+  ; state : 'state
   }
+
+type opened =
+  | Queued
+  | Running
+
+type answer =
+  { disposition : (unit, unit, unit) Tool_result.disposition
+  ; output : Yojson.Safe.t
+  }
+
+type ending =
+  | Answered of answer
+  | Never_started of { reason : string }
+  | Cut_off of { reason : string }
+
+type ended =
+  { ending : ending
+  ; completed_at : float
+  }
+
+type request =
+  | Open of opened record
+  | Closed of ended record
 
 type access_rejection =
   | Invalid_base_path of { reason : string }
@@ -39,13 +37,8 @@ type access_rejection =
   | Invalid_request_id
   | Caller_mismatch
 
-(** Outcome of looking up a request record. [Absent] means no accepted record
-    exists for this identity (or it was explicitly removed); it is not evidence
-    that resubmission is safe.
-    [Unreadable] means a record file exists but cannot be decoded — the
-    request WAS accepted, but its result cannot be recovered. *)
 type load_result =
-  | Found of entry
+  | Found of request
   | Absent
   | Unreadable of string
   | Rejected of access_rejection
@@ -64,7 +57,6 @@ type active_inventory_record_error_kind =
   | Record_not_regular of Unix.file_kind
   | Record_unreadable of string
   | Record_inspection_failed of { reason : string }
-  | Record_terminal_status of request_status
 
 type active_inventory_record_error =
   { path : string
@@ -73,50 +65,45 @@ type active_inventory_record_error =
   }
 
 type durable_active_inventory =
-  { entries : entry list
+  { entries : opened record list
   ; record_errors : active_inventory_record_error list
   }
 
-type recovery_report =
-  { lost : int
-  ; finalized : int
-  ; cleaned : int
-  ; staging_files_inspected : int
-  ; staging_files_deleted : int
-  ; staging_files_preserved : int
-  ; unreadable : int
-  ; failed : int
-  ; store_errors : recovery_store_error list
-  ; record_errors : recovery_record_error list
-  }
+type settle_error =
+  | Open_record_unreadable of string
+  | End_record_unreadable of string
+  | End_not_saved of string
+  | Receipt_not_written of string
+  | Open_record_not_removed of string
+  | Settle_raised of string
 
-and recovery_store =
+type recovery_store =
   | Active_store
   | Atomic_staging_store
 
-and recovery_store_error =
+type recovery_store_error =
   { store : recovery_store
   ; path : string
   ; reason : string
   }
 
-and recovery_record_error =
-  { store : recovery_store
-  ; path : string
+type recovery_record_error =
+  { path : string
   ; request_id : string
-  ; keeper_name : string option
-  ; kind : recovery_record_error_kind
+  ; keeper_name : Keeper_id.Keeper_name.t option
+  ; error : settle_error
   }
 
-and recovery_record_error_kind =
-  | Recovery_record_unreadable of string
-  | Recovery_record_missing
-  | Recovery_record_not_file
-  | Recovery_record_rejected of access_rejection
-  | Recovery_terminal_integrity of string
-  | Recovery_persistence_failed of string
-  | Recovery_source_cleanup_failed
-  | Recovery_entry_exception of string
+type recovery_report =
+  { answered : int
+  ; never_started : int
+  ; cut_off : int
+  ; staging_files_inspected : int
+  ; staging_files_deleted : int
+  ; staging_files_preserved : int
+  ; store_errors : recovery_store_error list
+  ; record_errors : recovery_record_error list
+  }
 
 type submit_error =
   | Submit_lane_unavailable of
@@ -127,26 +114,5 @@ type submit_error =
   | Submit_invalid_keeper_name of { reason : string }
   | Submit_invalid_request_context of { reason : string }
   | Initial_persistence_failed of { reason : string }
-  | Acceptance_persistence_failed of
-      { request_id : string
-      ; reason : string
-      }
   | Background_switch_unavailable of { reason : string }
-  | Background_fork_failed of
-      { request_id : string
-      ; reason : string
-      }
-
-type submission_acceptance =
-  | Durably_accepted
-  | Reconciliation_required of { reason : string }
-
-type submit_outcome =
-  { request_id : string
-  ; acceptance : submission_acceptance
-  }
-
-(* [Worker_cancelled], not [Cancelled]: [request_status] above already binds
-   an unqualified [Cancelled] constructor in this module, and a second one
-   would shadow it for every unqualified use below. *)
-type worker_abort_reason = Worker_cancelled of { reason : string }
+  | Background_fork_failed of { reason : string }

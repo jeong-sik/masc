@@ -33,16 +33,6 @@ let pending_requests ~base_path ~keeper_name =
        ^ Keeper_chat_operation_store.error_to_string error)
 ;;
 
-let request_may_have_worker (entry : Keeper_msg_async.entry) =
-  match entry.status with
-  | Keeper_msg_async.Queued
-  | Keeper_msg_async.Running -> true
-  | Keeper_msg_async.Lost _
-  | Keeper_msg_async.Cancelled _
-  | Keeper_msg_async.Persistence_failed _
-  | Keeper_msg_async.Done _ -> false
-;;
-
 let tell_owner ~base_path ~keeper_name ~request_id =
   match
     Keeper_owner_registry.receipt_arrived

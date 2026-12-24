@@ -301,15 +301,9 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                 draw_list_rows
                   (List.map
                      (fun (r : Wire_runtime.async_request_row) ->
-                       let tone =
-                         match r.ok with
-                         | Some true -> Some Theme.Status_ok
-                         | Some false -> Some Theme.Status_critical
-                         | None -> Some Theme.Status_attention
-                       in
                        ( "[" ^ r.status ^ "]"
                        , Printf.sprintf "@%s · %s" r.keeper_name r.request_id
-                       , tone ))
+                       , Some Theme.Status_attention ))
                      items))
         | ( Observed.Loading _
           | Observed.Absent

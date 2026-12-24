@@ -119,14 +119,14 @@ Keeper 가 `Execute` 를 `run_in_background` 로 불러 `gh run watch <id>` 나 
 | | |
 |---|---|
 | 장점 | 읽기는 지금 틱이 하는 것 그대로예요(같은 run 은 한 번). 새 폴링이 없어요. 영수증 이어달리기와 이어받는 길, 소유, 재시작 처리를 그대로 써요. |
-| 대가 | 막는 곳이 둘이에요(아래). 일정 행에는 요청 레코드가 없는데 대기는 레코드가 있어야 해서, 요청 레코드를 대기를 시작할 때부터 누가 갖는지 정해야 해요. 서버가 재시작하면 끝나지 않은 요청에 영수증을 써 주는 길(`deliver_unfinished_runs`)과 레코드를 정리하는 길도 생산자마다 따로 있어요. |
+| 대가 | 막는 곳이 둘이에요(아래). 일정 행에는 요청 레코드가 없는데 대기는 레코드가 있어야 해서, 요청 레코드를 대기를 시작할 때부터 누가 갖는지 정해야 해요. worker 가 없는 요청을 닫는 `settle_open_runs` 는 영수증을 쓰는 함수 하나를 받는데, 지금 그 함수는 Execute 의 요청만 알아요. |
 | 위험 | 영수증 형식과 `request_id` 의 의미가 바뀌면 실행 기록 `v3` 에 닿아요. 그러면 fresh state 가 또 필요할 수 있어요(구현 뒤: `v3` 는 바뀌지 않았어요. 아래 [사실]). |
 
 **[사실]** `Keeper_msg_async` 는 Execute 에 묶여 있지 않아요. 요청 레코드가 생산자의 맥락(`request_context`)을 들고 있고, `load_canonical_request` 는 무엇이 요청을 만들었는지 보지 않아요(`lib/keeper/keeper_msg_async.mli`).
 
 **[사실]** 막는 곳은 둘이에요.
-1. `lib/keeper/keeper_tool_receipt_wait.ml:45-49` 의 `waitable` 이 요청 레코드에서 `Keeper_execute_background.request_arguments` 를 읽어 `None` 이면 「This request is not a background Execute run.」으로 거절해요. 레코드가 아예 없으면(`Absent`) 「No background run of this Keeper has this request_id.」예요.
-2. `lib/keeper/keeper_receipt_wait_sweep.ml:13-23` 의 `read_record` 가 `Absent` 와 Execute 가 아닌 요청을 `Ended Unknown`(끝났고 인자를 모름)으로 읽고, 그 요청의 영수증이 outbox 에 없으면 `settle_lost` 가 `unfinished` 영수증을 써서 대기를 끝내요. 그래서 요청 레코드 없이 기다리면 다음 pass 에서 잃은 것으로 처리돼요. 그 영수증을 쓰는 `retain_source_lost_receipt` 도 Execute 모듈에 있어서 `thread_id` 가 `execute_background`, `tool_name` 이 `tool_execute` 예요.
+1. `lib/keeper/keeper_tool_receipt_wait.ml` 의 `waitable_run` 이 요청 레코드에서 `Keeper_execute_background.request` 를 읽어 `None` 이면 거절해요. 레코드가 아예 없어도(`Absent`) 같은 답 「No background run of this Keeper has this request_id.」예요.
+2. `lib/keeper/keeper_receipt_wait_sweep.ml` 의 `read_record` 가 `Absent` 를 닫힌 요청(`Run_told None`)으로 읽고, 그 요청의 영수증이 outbox 에 없으면 `settle_lost` 가 `unfinished` 영수증을 써서 대기를 끝내요. 그래서 요청 레코드 없이 기다리면 다음 pass 에서 잃은 것으로 처리돼요. 그 영수증을 쓰는 `retain_for_wait` 도 Execute 모듈에 있어서 `thread_id` 가 `execute_background`, `tool_name` 이 `tool_execute` 예요.
 
 **[사실]** 영수증 한 장의 `thread_id` 는 생산자 이름(`execute_background`), `tool_name` 은 `tool_execute` 예요(`keeper_execute_background.ml:9`, `:67-71`). 새 생산자는 자기 이름을 가져야 해요.
 
@@ -135,18 +135,18 @@ Keeper 가 `Execute` 를 `run_in_background` 로 불러 `gh run watch <id>` 나 
 **[제안]** 그래서 (나)는 두 모양이에요.
 - (나-1) 일정 틱이 run 읽기를 이어서 맡아요. 처음 그린 모양은 (나-1a)예요. `masc_schedule_create` 가 `until_github_run` 을 받으면 일정 행과 함께 요청 레코드를 대기 시작 때 만들고(`Running`), 응답에 `request_id` 를 실어요. 요청 레코드를 만들지 않고 대기의 원천을 넓히는 (나-1b)는 아래에 있어요. 일정 틱은 지금처럼 run 을 한 번만 읽고, 끝나면 영수증을 쓰고 요청을 끝내요. 일정 응답은 `schedule_request_to_yojson` 에 파생 필드를 붙인 객체라 `schedule_id`·`schedule_instance_id` 가 들어 있고 `request_id` 는 없어요(`lib/schedule/schedule_domain.ml:894-897`, `lib/tool_schedule.ml:583-`).
 - (나-2) 새 생산자가 `Keeper_msg_async` 요청을 만들고 그 worker 가 서버의 run 읽기 결과를 기다려요. 요청·소유·재시작은 지금 길 그대로지만, 읽기를 일정 틱과 나누는 구조가 새로 필요해요. 나누지 못하면 서버 안의 폴링이 Keeper 마다 늘어서 (가)와 같은 대가가 돼요.
-**[사실]** 서버가 시작할 때 `Keeper_msg_async.recover_lost_disk_records` 가 worker 없이 디스크에 남은 `Queued`·`Running` 요청을 모두 `Lost` 로 바꾸고, 생산자별 예외가 없어요(`lib/keeper/keeper_msg_async.mli:486-495`). 그 앞에서 Execute 의 `deliver_unfinished_runs` 만 돌아요(`lib/server/server_bootstrap_maintenance.ml:375-376`). 대기 항목 `receipt_obligation` 은 `request_id : string` 하나로 키를 갖고 「background-run request」라고 문서화돼 있어요(`lib/keeper_chat_operations/keeper_semantic_execution.mli:45-47`).
+**[사실]** 서버는 시작할 때와 maintenance 때마다 worker 없이 열려 있는 요청을 모두 닫고, 생산자별 예외가 없어요(`Keeper_msg_async` 의 `recover`, `settle_open_runs`). 영수증은 Execute 의 `tell` 하나가 써요. 대기 항목 `receipt_obligation` 은 `request_id : string` 하나로 키를 갖고 「background-run request」라고 문서화돼 있어요(`lib/keeper_chat_operations/keeper_semantic_execution.mli:45-47`).
 
-**[제안]** 그래서 (나-1)은 두 갈래예요. 일정 행은 재시작 뒤에도 살아서 틱이 이어가는데 요청 레코드는 `Lost` 로 끝나는 어긋남을 어떻게 막느냐가 달라요.
+**[제안]** 그래서 (나-1)은 두 갈래예요. 일정 행은 재시작 뒤에도 살아서 틱이 이어가는데 요청 레코드는 닫히는 어긋남을 어떻게 막느냐가 달라요.
 
 | | (나-1a) 재시작 정리가 일정에 걸린 요청을 건너뛴다 | (나-1b) 대기의 원천을 닫힌 합타입으로 넓힌다 |
 |---|---|---|
-| 모양 | 요청 레코드를 대기 시작 때 만든다. `recover_lost_disk_records` 가 「일정 행이 `Scheduled` 인 요청」은 `Lost` 로 바꾸지 않는다. 틱이 끝나면 영수증을 쓰고 요청을 끝낸다(지금 틱은 영수증을 쓰지 않아요. 아래 [사실]) | 원천이 `Request_record` 또는 `Schedule_row` 다. `waitable` 과 sweep 의 `read_record` 가 같은 합타입을 받고, 일정 행이 `Scheduled` 면 `Worker_may_exist`(`keeper_receipt_wait_sweep.ml:10`), 끝났으면 대기를 풀 영수증이 있어야 한다(아래 [사실]). 일정이 만든 대기의 키는 `schedule_id` 이고 영수증의 `call_id` 로 쓴다. 요청 레코드를 만들지 않는다 |
+| 모양 | 요청 레코드를 대기 시작 때 만든다. `settle_open_runs` 가 「일정 행이 `Scheduled` 인 요청」은 닫지 않는다. 틱이 끝나면 영수증을 쓰고 요청을 끝낸다(지금 틱은 영수증을 쓰지 않아요. 아래 [사실]) | 원천이 `Request_record` 또는 `Schedule_row` 다. `waitable` 과 sweep 의 `read_record` 가 같은 합타입을 받고, 일정 행이 `Scheduled` 면 `Receipt_to_come`(`keeper_receipt_wait_sweep.ml`), 끝났으면 대기를 풀 영수증이 있어야 한다(아래 [사실]). 일정이 만든 대기의 키는 `schedule_id` 이고 영수증의 `call_id` 로 쓴다. 요청 레코드를 만들지 않는다 |
 | 장점 | 대기 쪽 상태 기계와 실행 기록 형식이 그대로다 | 한 사실(일정이 끝났는가)을 한 곳에서만 읽어 어긋남이 없다. 정리 규칙에 예외를 두지 않는다 |
 | 대가 | 정리 규칙이 생산자별 예외가 된다(지금 예외가 없다). 일정 행과 요청 레코드가 같은 사실이 두 곳에 따로 적혀서 일정은 끝났는데 요청이 `Running` 인 틈이 생긴다 | `receipt_obligation` 의 키 의미가 바뀌어서 실행 기록 `v3` 에 닿고 fresh state 가 또 필요할 수 있다. 영수증 대기의 [출처 조건](../../proofs/receipt_wait_state/ReceiptWaitStateLaws.v)(`inv_waiting_has_source`)도 넓혀야 한다. 변경이 더 크다(구현 뒤: `v3` 는 바뀌지 않았다. 아래 [사실]) |
 
 - **[제안]** (나-1b)를 정석으로 봐요. 근거는 이 저장소의 원칙(닫힌 합타입, 예외가 아니라 타입으로, 한 사실은 한 곳)이에요. 대가는 위 표의 마지막 줄이고, 영수증 대기 스택이 올라간 지 하루도 안 된 지금 `v3` 를 다시 건드리는 일이에요(구현해 보니 `v3` 는 바뀌지 않았어요. 아래 [사실]).
-**[사실]** 일정 틱은 영수증을 쓰지 않아요. 끝난 run 을 읽으면 일정 행의 due time 을 지금으로 당기고 payload 의 메시지를 `wake_message` 로 바꿀 뿐이고, 일정 러너가 평소 due 일정처럼 Keeper 를 깨워요(`lib/schedule_run_watch.mli` 의 `tick` 설명, `lib/server/server_schedule_run_watch.ml` 의 `run_pass`). 대기는 outbox 에 `call_id = request_id` 인 영수증이 도착해야 풀려요(`keeper_receipt_wait_sweep.ml` 의 `lost_arguments` 가 `Outbox.contains_call` 로 봐요). 그래서 (나-1a)와 (나-1b) 모두 「일정이 끝났다」와 「대기를 풀 영수증」 사이가 비어 있어요.
+**[사실]** 일정 틱은 영수증을 쓰지 않아요. 끝난 run 을 읽으면 일정 행의 due time 을 지금으로 당기고 payload 의 메시지를 `wake_message` 로 바꿀 뿐이고, 일정 러너가 평소 due 일정처럼 Keeper 를 깨워요(`lib/schedule_run_watch.mli` 의 `tick` 설명, `lib/server/server_schedule_run_watch.ml` 의 `run_pass`). 대기는 outbox 에 `call_id = request_id` 인 영수증이 도착해야 풀려요(`keeper_receipt_wait_sweep.ml` 의 `lost_source` 가 `Outbox.contains_call` 로 봐요). 그래서 (나-1a)와 (나-1b) 모두 「일정이 끝났다」와 「대기를 풀 영수증」 사이가 비어 있어요.
 
 **[사실]** (나-1b)는 두 층으로 구현했어요. 첫째 층(#51663)이 영수증을 쓰고, 둘째 층(#51673)이 `keeper_receipt_wait` 에서 그 영수증을 기다려요. 구현 전에 정하지 못했던 것은 이렇게 정했어요.
 

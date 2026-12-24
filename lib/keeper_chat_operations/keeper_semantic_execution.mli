@@ -49,8 +49,8 @@ val gate_obligation : approval_id:string -> tool_name:string -> input_hash:strin
 type receipt_resolution =
   | Receipt_in_outbox  (** The request's receipt is in the Keeper's outbox. *)
   | Source_lost
-      (** The request has neither a worker nor a receipt, so the Owner settled
-          it with an [Unfinished] receipt of its own. *)
+      (** The receipt was not in the outbox and nothing was going to write it
+          any more, so the Owner wrote one while it resolved the wait. *)
 type receipt_state =
   | Pending  (** The request's receipt has not been observed. *)
   | Arrived of receipt_resolution

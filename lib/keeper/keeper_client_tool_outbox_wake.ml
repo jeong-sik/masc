@@ -234,17 +234,26 @@ let notify ~base_path ~keeper_name =
       Error (Notify_failed (detail ^ "; owner notice: " ^ other))
 ;;
 
+type settle_open_runs = base_path:string -> unit
 type settle_lost_waits = base_path:string -> keeper_name:string -> (unit, string) result
 
 type t =
   { config : Workspace.config
+  ; settle_open_runs : settle_open_runs
   ; settle_lost_waits : settle_lost_waits
   ; mutable discovering : bool
   }
 
-let create ~config ~settle_lost_waits = {config;settle_lost_waits;discovering=false}
+let create ~config ~settle_open_runs ~settle_lost_waits =
+  {config;settle_open_runs;settle_lost_waits;discovering=false}
 
 let reconcile supervisor =
+  (* First, so the receipts written now are notified by this same pass. *)
+  (match supervisor.settle_open_runs ~base_path:supervisor.config.base_path with
+   | () -> ()
+   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+   | exception exn -> Log.Server.warn "open background runs were not settled: %s"
+       (Printexc.to_string exn));
   let* names = Keeper_meta_store.retained_keeper_names_read_only_result supervisor.config in
   List.iter (fun keeper_name ->
     (match notify ~base_path:supervisor.config.base_path ~keeper_name with

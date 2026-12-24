@@ -1,9 +1,7 @@
 (** The request I/O hooks and the locks of [Keeper_msg_async].
 
-    [request_ops] gathers the durable write and remove calls, the request id
-    source and a hook that runs before an integrity projection;
-    [production_request_ops] is the real set. [with_store_transition_lock]
-    runs a function under the lock of one request in one store.
+    [request_ops] gathers the durable write and remove calls and the request id
+    source; [production_request_ops] is the real set.
     [with_keeper_submission_lock] and [with_keeper_persistence_lock] run a
     function inside the submission or persistence lane of one Keeper; an
     optional [wait_budget] bounds the wait and [Lane_admission_timeout] is
@@ -12,8 +10,7 @@
     and this module registers it with [Otel_metrics] when it loads.
     [elapsed_seconds] measures the seconds since a monotonic start time.
     [server_background_switch] returns the server root switch or says it is
-    unavailable.
-    [Keeper_msg_async] includes this module. *)
+    unavailable. *)
 open Keeper_msg_async_types
 
 type request_ops =
@@ -28,13 +25,9 @@ type request_ops =
       -> string
       -> (unit, Keeper_fs.durable_remove_error) result
   ; generate_request_id : unit -> string
-  ; before_integrity_projection : unit -> unit
   }
 
 val production_request_ops : request_ops
-
-val with_store_transition_lock :
-  base_path:string -> request_id:string -> (unit -> 'a) -> 'a
 
 val persistence_lane_samples : unit -> Otel_metrics.sample list
 

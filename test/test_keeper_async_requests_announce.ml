@@ -59,14 +59,16 @@ let hearing ~read f =
 let listed ~base_path ~request_id () =
   match Async.read_durable_active_inventory ~base_path with
   | Ok { entries; _ } ->
-    List.exists (fun (entry : Async.entry) -> String.equal entry.request_id request_id) entries
+    List.exists
+      (fun (run : Async.opened Async.record) -> String.equal run.request_id request_id)
+      entries
   | Error _ -> fail "the active inventory could not be read"
 ;;
 
 let rec await_done clock ~base_path request_id =
   match Async.load_canonical_request ~base_path ~caller request_id with
-  | Async.Found { status = Async.Done _; _ } -> ()
-  | Async.Found _ | Async.Absent | Async.Unreadable _ | Async.Rejected _ ->
+  | Async.Found (Async.Closed _) -> ()
+  | Async.Found (Async.Open _) | Async.Absent | Async.Unreadable _ | Async.Rejected _ ->
     Eio.Time.sleep clock 0.01;
     await_done clock ~base_path request_id
 ;;
@@ -85,6 +87,8 @@ let test_submission_and_settlement_are_announced () =
          it are taken again below against the id. *)
       let submitted =
         Async.submit
+          ~tell:(fun _ -> Ok ())
+          ~wake:ignore
           ~background_sw:sw
           ~base_path
           ~caller
@@ -92,12 +96,11 @@ let test_submission_and_settlement_are_announced () =
           ~f:(fun ~request_id:_ _request_sw ->
             Eio.Promise.resolve resolve_started ();
             Eio.Promise.await release;
-            Masc.Keeper_types_profile.tool_result_ok "done")
+            { Async.disposition = Tool_result.Completed (); output = `String "done" })
           ()
       in
       (match submitted with
-       | Ok { Async.acceptance = Async.Durably_accepted; request_id = id } -> request_id := id
-       | Ok outcome -> fail (Async.submit_outcome_to_json outcome |> Yojson.Safe.to_string)
+       | Ok id -> request_id := id
        | Error error -> fail (Async.submit_error_to_json error |> Yojson.Safe.to_string));
       Eio.Promise.await started;
       check bool "the submission was announced" true (!heard <> []);

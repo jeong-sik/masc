@@ -77,12 +77,23 @@ val route_can_consume : Keeper_meta_contract.keeper_meta -> bool
 
 type t
 
-type settle_lost_waits = base_path:string -> keeper_name:string -> (unit, string) result
-(** Settles the conversations that wait for a run with no worker and no
-    receipt. Passed in because it writes a receipt through the background
-    Execute module, which wakes through this one. *)
+type settle_open_runs = base_path:string -> unit
+(** Writes the receipts that background runs still owe
+    ({!Keeper_execute_background.settle_open_runs}). *)
 
-val create : config:Workspace.config -> settle_lost_waits:settle_lost_waits -> t
+type settle_lost_waits = base_path:string -> keeper_name:string -> (unit, string) result
+(** Settles the conversations that wait for a receipt that will not come. *)
+
+val create
+  :  config:Workspace.config
+  -> settle_open_runs:settle_open_runs
+  -> settle_lost_waits:settle_lost_waits
+  -> t
+(** Both are passed in because they write a receipt through the background
+    Execute module, which wakes through this one. Each pass calls
+    [settle_open_runs] first, then notifies the Keepers and settles their
+    waits. *)
+
 val pulse : sw:Eio.Switch.t -> t -> unit
 (** Startup and existing maintenance entrypoint. Reserve one yielding discovery
     child, coalescing only overlapping scans. Cancellation releases reservations

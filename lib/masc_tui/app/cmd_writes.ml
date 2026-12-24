@@ -462,7 +462,7 @@ let post t ~epoch (req : Cmd.post_request) =
       say (Reply_preset_restore { name; result })
   | Post_preset_delete { name } -> preset_changed name ~ko:"프리셋 삭제" ~en:"Preset deleted"
   | Post_lane_addon_declaration_save { file_name; _ } ->
-      let result = read Wire_lane_addons.decode_addon_declaration_document in
+      let result = read Wire_lane_addons.decode_addon_declaration_receipt in
       say (Reply_lane_addon_declaration_saved { file_name; result })
   | Post_lane_addon_observe { instance_id } ->
       addon_changed instance_id ~refresh_addons:true ~ko:"Add-on 관측 트리거"

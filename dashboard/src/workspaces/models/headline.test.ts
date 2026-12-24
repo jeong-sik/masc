@@ -53,3 +53,14 @@ it('names the one account that waits for a person, as another service can have o
   expect(said('CREDENTIAL', 'Muse')).not.toContain('키')
   expect(said('KEY_MISSING', 'Muse')).toContain('키')
 })
+
+it('names a program that is not on the computer, and neither promises an answer nor asks for a login', () => {
+  const service = makeService('claude-code', [
+    makeAccount('home', 0, { standing: { state: 'BLOCKED_ACCOUNT', cause: 'PROGRAM_MISSING', until: null } }),
+  ], { label: 'Claude Code' })
+  const said = headlineOf({ services: [service] })
+  expect(said).toContain('Claude Code가 이 컴퓨터에 없습니다.')
+  expect(said).toContain(CANNOT)
+  expect(said).not.toContain('답할 수 있습니다')
+  expect(said).not.toContain('로그인')
+})

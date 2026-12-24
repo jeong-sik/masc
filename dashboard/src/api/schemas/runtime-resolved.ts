@@ -88,6 +88,7 @@ export const STANDING_CAUSES = [
   'connection',
   'request',
   'key_missing',
+  'program_missing',
 ] as const
 export const STANDING_UNTIL_BY = ['provider', 'masc'] as const
 

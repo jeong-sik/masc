@@ -318,6 +318,8 @@ function mapStandingCause(
       return 'request'
     case 'KEY_MISSING':
       return 'key_missing'
+    case 'PROGRAM_MISSING':
+      return 'program_missing'
     default: {
       const _: '%future added value' = cause
       throw new Error(`Query.runtimeResolved: unknown RuntimeStandingCause: ${String(_)}`)

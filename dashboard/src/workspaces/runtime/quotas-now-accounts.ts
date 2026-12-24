@@ -197,13 +197,14 @@ function accountLine(scope: ProviderUsageScope, runtimes: readonly RuntimeResolu
   }
 }
 
-/** A block a person fixes on the Models screen: a missing or a refused key
- *  (D1). Other blocks have nothing to change there. */
+/** A block a person fixes on the Models screen: a missing or a refused key,
+ *  or a program to install (D1). Other blocks have nothing to change there. */
 function fixedOnTheModelsScreen(standing: RuntimeStanding | null): boolean {
   if (standing === null || standing.state !== 'blocked_account') return false
   switch (standing.cause) {
     case 'credential':
     case 'key_missing':
+    case 'program_missing':
       return true
     case 'rate':
     case 'window':

@@ -72,9 +72,9 @@ function scopeBadgeSpec(item: EnrichedQuotaScope): {
 } {
   if (item.usability.kind === 'held_back') {
     const held = item.usability.standing
-    // A missing key is the operator's to add, and a deferral ends on its own:
-    // neither is a failure.
-    const style = held.cause === 'key_missing'
+    // A missing key or program is the operator's to add, and a deferral ends on
+    // its own: neither is a failure.
+    const style = held.cause === 'key_missing' || held.cause === 'program_missing'
       ? { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' }
       : held.state === 'deferred'
         ? { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }

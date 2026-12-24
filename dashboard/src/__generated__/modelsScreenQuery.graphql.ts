@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9d81ea22c64616eefeb5c4913186c83b>>
+ * @generated SignedSource<<156b83d5a0bc754dc52c29cd1c334224>>
  * @relayHash 9f1a9d7f357922ae95004954ab1bb5a7
  * @lightSyntaxTransform
  */
@@ -17,7 +17,7 @@ export type ModelMediaSeatKind = "MAKES_IMAGES" | "READS_IMAGES" | "%future adde
 export type ModelServiceKind = "API" | "CLIENT" | "%future added value";
 export type ModelServiceStart = "BY_KEEPER" | "FIRST" | "%future added value";
 export type ModelUsageWindow = "FIVE_HOUR" | "MINUTES" | "OTHER" | "SEVEN_DAY" | "%future added value";
-export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
+export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROGRAM_MISSING" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
 export type RuntimeStandingState = "BLOCKED" | "BLOCKED_ACCOUNT" | "DEFERRED" | "UNVERIFIED" | "VERIFIED" | "%future added value";
 export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value";
 export type modelsScreenQuery$variables = Record<PropertyKey, never>;

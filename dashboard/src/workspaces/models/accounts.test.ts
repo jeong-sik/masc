@@ -1,14 +1,19 @@
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
 import { makeAccount, makeOrder, makeService, makeSettings, makeView } from '../../test-support/model-settings'
+import { closeConnect, connectOpening } from './connect/opening'
 import type { ModelOrder, ModelService, ModelUsage } from './model-types'
 import { ModelsContext } from './models-view'
 import { ServiceCard } from './service-card'
 import { heardWords, windowName } from './usage-lines'
+import { wayInWords } from './way-in'
 import { jobWords } from './words'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  closeConnect()
+})
 
 describe('the card of a service', () => {
   const draw = (service: ModelService, orders: readonly ModelOrder[], mayChange = true) => {
@@ -26,6 +31,15 @@ describe('the card of a service', () => {
   it('asks for one before the first order too, which would be refused, but only of somebody who can answer', () => {
     expect(draw(undecided, [])).toEqual({ numbers: 0, notes: 1 })
     expect(draw(undecided, [], false)).toEqual({ numbers: 0, notes: 0 })
+  })
+
+  it('leads an account whose program is not on the computer to the window that shows how to install it', () => {
+    const account = makeAccount('home', 0, { standing: { state: 'BLOCKED_ACCOUNT', cause: 'PROGRAM_MISSING', until: null } })
+    const claude = makeService('claude-code', [account], { label: 'Claude Code' })
+    draw(claude, [makeOrder('main', [])])
+    fireEvent.click(screen.getByRole('button', { name: 'Claude Code가 이 컴퓨터에 없습니다' }))
+    expect(connectOpening.value).toEqual({ service: 'claude-code', account: 'home' })
+    expect(wayInWords(claude, account)).not.toContain('로그인')
   })
 })
 

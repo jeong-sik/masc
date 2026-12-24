@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6df5b4541293d523b793b483ae7bd505>>
+ * @generated SignedSource<<96fda943ba7ff41b5fe64e73ae3ffbd2>>
  * @relayHash 2ae450c86dd56d175e1a5be07ed8b9f6
  * @lightSyntaxTransform
  */
@@ -12,7 +12,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 export type RuntimeCredentialState = "CLIENT_MANAGED" | "CONFIGURED" | "MISSING" | "NOT_REQUIRED" | "PERSON_SCOPED" | "UNCONFIGURED" | "%future added value";
-export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
+export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROGRAM_MISSING" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
 export type RuntimeStandingState = "BLOCKED" | "BLOCKED_ACCOUNT" | "DEFERRED" | "UNVERIFIED" | "VERIFIED" | "%future added value";
 export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value";
 export type UsageCreditMark = "RETRACTED" | "UNLIMITED" | "%future added value";

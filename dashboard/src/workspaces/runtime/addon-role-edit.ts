@@ -3,10 +3,10 @@
 import type { BilingualCopy } from '../../lib/copy'
 import { stepBody } from '../models/changes'
 import type { Edit } from '../models/edit'
-import { accountsOfJob, offerOf, orderNamed, ownSteps, serviceNamed, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
+import { accountsOfJob, offerOf, ownSteps, serviceNamed, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
 import { describeChanges, drawDescribed, drawStep, offersSaid, type StepDraft } from '../models/step-draft'
-import { modelWords } from '../models/words'
-import { takesPictures, unfitOf, unfitWords, votersOf, type Called, type ReviewRole, type Team } from './addon-role-plan'
+import { modelWords, say } from '../models/words'
+import { takesPictures, unfitOf, unfitWords, votersOf, type Called, type ReviewRole, type Team, type Voter } from './addon-role-plan'
 
 /** One place in a role. */
 export interface Seat {
@@ -16,8 +16,6 @@ export interface Seat {
   /** The internal job that asks it, and the one that asks the first reviewer of the role. */
   readonly job: string
   readonly firstJob: string
-  /** Whether the plugin holds commissions to the calls it makes, or will once it is on the list. */
-  readonly isHeld: boolean
 }
 
 export function seatWords({ role, index }: Seat): BilingualCopy {
@@ -33,37 +31,17 @@ export function stepsOfJob(settings: ModelSettings, name: string): readonly Mode
   return job ? ownSteps(job) : []
 }
 
-/**
- * The draft with the accounts that are called now written into it, and the same draft where they are. The plugin holds a
- * commission to the calls it began with, so an account that is connected or turned on later must not become one of them.
- */
-export function withAccountsOn(settings: ModelSettings, draft: StepDraft): StepDraft {
-  const names = accountsOfJob(settings, draft.service, draft.accounts).map(({ name }) => name)
-  return names.length === 0 || names.length === draft.accounts?.length ? draft : { ...draft, accounts: names }
-}
-
-/**
- * What a job calls, each call by the account and all that the server spells into the id the plugin holds it to. A job that
- * follows the default order calls the steps of that order, in the window the order states, and passes accounts that take no
- * jobs.
- */
-function callsOfJob(settings: ModelSettings, name: string): readonly string[] {
-  const job = jobNamed(settings, name)
-  if (!job) return []
-  const window = job.followsDefault && settings.defaultOrder ? orderNamed(settings, settings.defaultOrder)?.contextLimit ?? null : null
-  return job.steps.flatMap((step) => {
-    const { accounts: _named, ...asked } = stepBody(step)
-    return accountsOfJob(settings, step.service, step.ownAccounts)
-      .filter(({ takesJobs }) => takesJobs || !job.followsDefault)
-      .map((account) => JSON.stringify([account.name, asked, window]))
-  })
-}
-
-/** Whether an edit has a reviewer call something else than it calls now. One that is not complete yet may. */
-export function changesCalls(edit: Edit | null, stored: ModelSettings, { job }: Seat): boolean {
+/** Whether an edit has a reviewer call another model than the list names. One that is not complete yet may. */
+export function leavesList(edit: Edit | null, stored: ModelSettings, { job }: Seat, listed: Voter): boolean {
   const drawn = edit?.draw(stored)
-  return !drawn || callsOfJob(drawn, job).join() !== callsOfJob(stored, job).join()
+  return !drawn || stepsOfJob(drawn, job).some(({ model }) => model !== listed.model)
 }
+
+/** What another model does to a review that a list holds to the one before. */
+export const stopsWords = (): string => say(
+  '답을 기다리던 검수는 멈춥니다. 멈춘 의뢰를 다시 열면 이 모델이 처음부터 검수합니다.',
+  'A review that waits for its answer stops. Reopen the commission, and this model reviews it from the start.',
+)
 
 /** Why the plugin could not hold a role to its reviewers once an edit of some of them is saved, or `null`. */
 export function troubleAfter(edit: Edit | null, stored: ModelSettings, called: Called, seats: readonly Seat[], { role, team }: { readonly role: ReviewRole; readonly team: Team }): string | null {
@@ -71,7 +49,7 @@ export function troubleAfter(edit: Edit | null, stored: ModelSettings, called: C
   if (!drawn) return null
   const next = new Map(called.admitted)
   for (const seat of seats.filter((entry) => entry.role.id === role.id)) {
-    const calls = stepsOfJob(drawn, seat.job).flatMap((step) => accountsOfJob(drawn, step.service, step.ownAccounts).map(({ name }) => ({ id: `${name} ${step.model}`, model: step.model, unfit: unfitOf(called, step, [name]) })))
+    const calls = stepsOfJob(drawn, seat.job).flatMap((step) => accountsOfJob(drawn, step.service, step.ownAccounts).map(({ name }) => ({ model: step.model, unfit: unfitOf(called, step, [name]) })))
     next.set(role.seats[seat.index]!, calls)
   }
   const voters = votersOf(role, team, { ...called, admitted: next })
@@ -133,8 +111,7 @@ export function setReviewers(stored: ModelSettings, called: Called, seats: reado
     deed: { ko: `${who.ko}를 ${models} 모델로 정한 것`, en: `choosing ${models} for ${who.en}` },
     gone: misfit ?? undefined,
     draw: (settings) => misfit ? null : seats.reduce<ModelSettings>((drawn, seat) => {
-      const drafts = seat.isHeld ? chosen.map((draft) => withAccountsOn(stored, draft)) : chosen
-      const asks = { followsDefault: false, steps: drafts.map((draft) => drawStep(drawn, draft)), lacks: null, answersNow: null, resumesAt: null }
+      const asks = { followsDefault: false, steps: chosen.map((draft) => drawStep(drawn, draft)), lacks: null, answersNow: null, resumesAt: null }
       const job: ModelJob = { name: seat.job, required: false, enabled: true, maxOutputTokens: limitOf(seat), ...jobNamed(drawn, seat.job), ...asks }
       return { ...drawn, jobs: jobNamed(drawn, seat.job) ? drawn.jobs.map((entry) => (entry.name === seat.job ? job : entry)) : [...drawn.jobs, job] }
     }, drawDescribed(settings, chosen)),

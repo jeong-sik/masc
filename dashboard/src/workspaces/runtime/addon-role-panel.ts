@@ -20,9 +20,9 @@ import { say } from '../models/words'
 import { AddonPatchTargets } from './addon-patch-targets'
 import type { RackModule } from './addon-rack'
 import { RoleCard } from './addon-role-card'
-import { changesCalls, jobNamed, setReviewers, troubleAfter, type Seat } from './addon-role-edit'
-import { followSave, lastSent, troubleOf } from './addon-role-lists'
-import { isBound, takesPictures, teamOf, wordsOf, type ReviewRole } from './addon-role-plan'
+import { jobNamed, leavesList, setReviewers, stepsOfJob, stopsWords, troubleAfter, type Seat } from './addon-role-edit'
+import { assignTeams, followSave, lastSent, troubleOf } from './addon-role-lists'
+import { isBound, takesPictures, teamKey, teamOf, votersOf, wordsOf, type ReviewRole, type Team } from './addon-role-plan'
 import { currentAdmin, jobOf, loadOutputLabels, loadRoles, roleTarget, type Owner, type RoleReading, type RoleTarget } from './addon-role-store'
 import './addon-role-panel.css'
 
@@ -44,7 +44,7 @@ function EveryRole({ owner, reading }: { readonly owner: Owner; readonly reading
   const seats = panel.roles.flatMap((role): readonly Seat[] => {
     const job = jobOf(owner.target, role.id)
     return role.seats.length === 0 || jobNamed(stored, job)?.enabled === false ? []
-      : [{ role, index: 0, job, firstJob: job, isHeld: isBound(teamOf(panel, role)) }]
+      : [{ role, index: 0, job, firstJob: job }]
   })
   const [first, second] = seats
   if (!first || !second) return null
@@ -53,13 +53,14 @@ function EveryRole({ owner, reading }: { readonly owner: Owner; readonly reading
   const reach = (edit: Edit | null) => {
     if (edit?.gone) return resolveCopy(edit.gone)
     const first = say(`역할 ${seats.length}개의 첫 검수자가 됩니다: ${titles(seats)}.`, `Becomes the first reviewer of ${seats.length} roles: ${titles(seats)}.`)
-    const stopped = seats.filter((seat) => seat.isHeld && changesCalls(edit, stored, seat))
-    if (stopped.length === 0) return first
-    const troubles = stopped.flatMap(({ role }) => {
-      const why = troubleAfter(edit, stored, reading, seats, { role, team: teamOf(panel, role) })
-      return why === null ? [] : [`${say(`이대로 저장하면 「${role.title}」 역할은 새 의뢰도 검수하지 못합니다.`, `Saved like this, new commissions are not reviewed either in “${role.title}”.`)} ${why}`]
+    const held = seats.flatMap((seat) => {
+      const [listed] = panel.plan[seat.role.id] ?? []
+      return listed ? [{ seat, listed, why: troubleAfter(edit, stored, reading, seats, { role: seat.role, team: teamOf(panel, seat.role) }) }] : []
     })
-    return [first, say(`${titles(stopped)} 역할은 진행 중인 검수가 멈춥니다.`, `The reviews under way stop in: ${titles(stopped)}.`), ...troubles].join(' ')
+    const stopped = held.filter(({ seat, listed, why }) => why === null && leavesList(edit, stored, seat, listed)).map(({ seat }) => seat)
+    const troubles = held.flatMap(({ seat: { role }, why }) => (why === null ? []
+      : [`${say(`이대로 저장하면 「${role.title}」 역할의 검수가 멈춥니다.`, `Saved like this, the reviews of “${role.title}” stop.`)} ${why}`]))
+    return [first, ...(stopped.length > 0 ? [`${titles(stopped)}: ${stopsWords()}`] : []), ...troubles].join(' ')
   }
   const close = () => {
     setIsOpen(false)
@@ -84,6 +85,31 @@ function EveryRole({ owner, reading }: { readonly owner: Owner; readonly reading
   `
 }
 
+/** The plugin cannot read its lists, so they are written anew for every role in one go. */
+function AssignAll({ owner, reading, waits, trouble, teams }: {
+  readonly owner: Owner
+  readonly reading: RoleReading
+  readonly waits: string | null
+  readonly trouble: string | null
+  readonly teams: readonly (readonly [ReviewRole, Team])[]
+}) {
+  const canAssign = waits === null && teams.every(([role, team]) => votersOf(role, team, reading).ok)
+  return html`
+    <p role="alert" className="arp-warning">${say(
+      '플러그인이 저장해 둔 검수자 명단을 읽지 못해 검수를 시작하지 않습니다. 역할마다 인원과 모델 고정을 다시 정하고 배정하세요. 멈춘 의뢰는 그 뒤에 다시 여세요.',
+      'The plugin cannot read the reviewers it has saved, and starts no review. Set how many review in each role and whether one is pinned, and assign them. Then reopen the commissions that stopped.',
+    )}</p>
+    ${trouble !== null && html`<p role="alert" className="arp-warning">${trouble}</p>`}
+    <div className="arp-line">
+      <button
+        type="button" className="btn-ghost btn-sm" aria-disabled=${!canAssign}
+        onClick=${() => { if (canAssign) assignTeams(owner, reading, teams) }}
+      >${say('모든 역할을 이 인원으로 배정', 'Assign every role like this')}</button>
+      ${waits !== null && html`<span role="status" className="mdl-hint">${waits}</span>`}
+    </div>
+  `
+}
+
 function Roles({ target, epoch, onRead }: Omit<Props, 'module' | 'expanded'> & {
   readonly target: RoleTarget
   readonly onRead: (outputs: ReadonlyMap<string, string>) => void
@@ -95,6 +121,8 @@ function Roles({ target, epoch, onRead }: Omit<Props, 'module' | 'expanded'> & {
   const asOf = `${round} ${sent?.round} ${stored.revision}`
   const [read, setRead] = useState<{ readonly reading: RoleReading; readonly asOf: string } | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
+  /** How many a person picked for a role. */
+  const [picks, setPicks] = useState<ReadonlyMap<string, Team>>(new Map())
   useEffect(() => {
     let isLeft = false
     const isOver = () => isLeft || !currentAdmin(epoch)
@@ -111,11 +139,25 @@ function Roles({ target, epoch, onRead }: Omit<Props, 'module' | 'expanded'> & {
   if (!read) return readAgain || html`<p role="status">${say('검수 역할을 읽는 중입니다.', 'Reading the roles.')}</p>`
 
   const { reading } = read
+  const { panel } = reading
   const owner = { target, epoch }
+  // Once the plugin has it, it is no choice any more.
+  const open = new Map(panel.roles.flatMap((role) => {
+    const pick = picks.get(role.id)
+    const isWritten = pick !== undefined && !panel.unreadable && teamKey(pick) === teamKey(teamOf(panel, role))
+    return pick === undefined || isWritten ? [] : [[role.id, pick] as const]
+  }))
+  if (open.size < picks.size) setPicks(open)
+  /** Nobody can read how many there were, so it begins with as many as have a model of their own. */
+  const withModels = ({ seats }: ReviewRole): Team => {
+    const without = seats.findIndex((seat) => stepsOfJob(stored, jobOf(target, seat)).length === 0)
+    return { size: Math.max(1, without < 0 ? seats.length : without), pinned: false }
+  }
+  const teamFor = (role: ReviewRole): Team => open.get(role.id) ?? (panel.unreadable ? withModels(role) : teamOf(panel, role))
   // A list follows a save only where the plugin holds the role to one.
   const out = sent?.out ?? null
-  const isAssigned = (role: ReviewRole) => out !== null && out.roles.includes(role.id) && (out.isAsked || isBound(teamOf(reading.panel, role)))
-  const isAssigning = reading.panel.roles.some(isAssigned)
+  const isAssigned = (role: ReviewRole) => out !== null && out.roles.includes(role.id) && (out.isAsked || isBound(teamOf(panel, role)))
+  const isAssigning = panel.roles.some(isAssigned)
   const waits = isAssigning ? say('다른 역할의 검수자를 배정하는 중입니다.', 'Assigning the reviewers of another role.')
     : trouble !== null ? say('명단을 읽지 못했습니다.', 'Could not read the list.')
     : out !== null || read.asOf !== asOf ? say('명단을 읽는 중입니다.', 'Reading the list.')
@@ -123,9 +165,15 @@ function Roles({ target, epoch, onRead }: Omit<Props, 'module' | 'expanded'> & {
   return html`
     <${Blocked} />
     ${readAgain}
+    ${panel.unreadable && html`<${AssignAll}
+      owner=${owner} reading=${reading} teams=${panel.roles.map((role) => [role, teamFor(role)] as const)}
+      waits=${isAssigning ? say('검수자를 배정하는 중입니다.', 'Assigning the reviewers.') : waits}
+      trouble=${panel.roles.map((role) => troubleOf(sent, panel, role)).find((why) => why !== null) ?? null}
+    />`}
     <${EveryRole} owner=${owner} reading=${reading} />
-    ${reading.panel.roles.map((role) => html`<${RoleCard}
-      key=${role.id} role=${role} owner=${owner} reading=${reading} trouble=${troubleOf(sent, reading.panel, role)}
+    ${panel.roles.map((role) => html`<${RoleCard}
+      key=${role.id} role=${role} owner=${owner} reading=${reading} trouble=${troubleOf(sent, panel, role)}
+      team=${teamFor(role)} onPick=${(team: Team) => setPicks(new Map(open).set(role.id, team))}
       waits=${isAssigned(role) ? say('검수자를 배정하는 중입니다.', 'Assigning the reviewers.') : waits}
     />`)}
     <p className="mdl-hint">${say(

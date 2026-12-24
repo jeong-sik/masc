@@ -113,7 +113,7 @@ function admittedIn(target: RoleTarget, { exact_lanes, runtimes }: RuntimeResolv
   const call = (id: string) => {
     const runtime = known.get(id)
     if (runtime === undefined) throw new RoleError(say('서버가 부르는 모델 하나를 알아보지 못했습니다.', 'One of the models the server calls is not known here.'))
-    return { id, model: runtime.model, unfit: unfitAs(runtime) }
+    return { model: runtime.model, unfit: unfitAs(runtime) }
   }
   return new Map(target.outputs.map((seat) => [seat, (lanes.get(jobOf(target, seat)) ?? []).map(call)]))
 }
@@ -139,7 +139,7 @@ export async function saveVoters(owner: Owner, { panel: read, names }: RoleReadi
     else delete plan[role]
   }
   const panel = panelOf(owner, await askPanel(owner, { expected_revision: read.revision, plan }), names)
-  if (!samePlan(panel.plan, plan)) {
+  if (panel.unreadable || !samePlan(panel.plan, plan)) {
     throw new RoleError(say('플러그인이 다른 명단을 돌려줬습니다. 명단을 확인하세요.', 'The plugin gave back other reviewers. Check them.'))
   }
 }

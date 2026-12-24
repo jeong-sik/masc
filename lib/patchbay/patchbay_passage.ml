@@ -524,9 +524,20 @@ type delivered_rows = row_cable list Row_map.t
 
 let no_delivered_rows = Row_map.empty
 
-let index_delivered_row rows (line : t) =
+(* The Keeper whose queue the line added a row to. *)
+let row_keeper (line : t) =
   match (line.receiver, line.outcome) with
-  | Keeper { name; wake = _ }, Delivered _ ->
+  | Keeper { name; wake = _ }, Delivered _ -> Some name
+  | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
+  | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
+      | Connector_reply _ | Cable_end _ ),
+      (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
+      None
+
+let index_delivered_row rows (line : t) =
+  match row_keeper line with
+  | None -> rows
+  | Some keeper ->
       let cable =
         {
           row_patch_id = line.patch_id;
@@ -536,24 +547,32 @@ let index_delivered_row rows (line : t) =
         }
       in
       Row_map.update
-        (name, line.envelope.event_id)
+        (keeper, line.envelope.event_id)
         (function
           | None -> Some [ cable ]
           | Some cables -> Some (cable :: cables))
         rows
-  | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
-  | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
-      | Connector_reply _ | Cable_end _ ),
-      (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
-      rows
 
 let merge_delivered_rows a b =
   Row_map.union (fun _ held added -> Some (held @ added)) a b
 
-let fold_delivered_rows rows ~init ~f =
-  Row_map.fold
-    (fun (keeper, event_id) (_ : row_cable list) acc -> f acc ~keeper ~event_id)
-    rows init
+module String_map = Map.Make (String)
+module String_set = Set.Make (String)
+
+type delivered_events = String_set.t String_map.t
+
+let no_delivered_events = String_map.empty
+
+let add_delivered_event events (line : t) =
+  match row_keeper line with
+  | None -> events
+  | Some keeper ->
+      String_map.update keeper
+        (fun ids ->
+          Some
+            (String_set.add line.envelope.event_id
+               (Option.value ids ~default:String_set.empty)))
+        events
 
 type queued_row = {
   keeper : string;

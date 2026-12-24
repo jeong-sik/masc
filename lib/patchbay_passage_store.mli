@@ -30,12 +30,14 @@ val read : masc_root:string -> now:float -> (reading, string) result
     ({!Dated_jsonl_kept_days}). [Error] names the file or directory that
     could not be listed or read, and leaves what was kept as it was. *)
 
-val delivered_rows :
+val delivered_events :
   masc_root:string ->
   now:float ->
-  (Patchbay_passage.delivered_rows, string) result
-(** Every row a [Delivered] line of the record added, from its oldest day file
-    to the day of [now]. A record that does not exist holds none.
+  (Patchbay_passage.delivered_events list, string) result
+(** The rows the [Delivered] lines of each day file added, newest file first,
+    from the oldest to the day of [now]. A record that does not exist has no
+    file. A file that has not grown since the last read gives the same object
+    again, so a reader can pass over it by [==].
 
     The day files are kept between reads as {!read} keeps its files, apart
     from what {!read} and {!waiting} keep: {!waiting} narrows its own days to

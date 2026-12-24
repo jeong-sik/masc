@@ -7,9 +7,9 @@
     longer hold. Routing announces when a row comes in. A turn that takes a
     row only commits the queue, so the drawing would stay as it was.
 
-    The watch keeps, for each Keeper a cable row names, the rows that are gone
-    from its queue, and the Keepers whose queue it could not read. It
-    announces when a computation finds a row gone that was not gone before,
+    The watch keeps the rows cables added, and, for each Keeper they name,
+    the rows its queue held or that the queue was not read. It announces when
+    a computation finds a row gone from a queue that was not gone before,
     or a different set of unread queues: the patchbay names those queues. It
     compares rows, not counts: removing a day file takes rows away, and a
     count could hide a new row behind a removed one.
@@ -28,8 +28,8 @@ val can_wake : Server_observation_input.t -> bool
     and the watch's own notice ([Dataset Patchbay]) do not wake it. *)
 
 type reading
-(** For each Keeper a cable row names, the rows gone from its queue, or that
-    its queue was not read. *)
+(** The rows cables added, and for each Keeper they name, what its queue holds
+    or that it was not read. *)
 
 val read :
   masc_root:string ->
@@ -37,7 +37,7 @@ val read :
   queue:(string -> (string list, string) result) ->
   (reading, string) result
 (** Reads every row a [Delivered] line of the passage record added
-    ({!Patchbay_passage_store.delivered_rows}) and asks [queue] for the event
+    ({!Patchbay_passage_store.delivered_events}) and asks [queue] for the event
     ids each such Keeper's queue holds. [Error] when the record was not read. *)
 
 type t

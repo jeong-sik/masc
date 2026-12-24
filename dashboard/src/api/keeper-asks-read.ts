@@ -46,6 +46,8 @@ export interface OpenKeeperAsk {
   /** Whether the server pushes this wait to the browsers of the operator's
    *  Admin accounts; null when it cannot say whose Keeper asks. */
   readonly pushedToOperator: boolean | null
+  /** Whether the server lets this session answer it: an Admin for an Operator Keeper, only the owner for a Person's Keeper. */
+  readonly viewerCanAnswer: boolean
 }
 
 export type RelayAskResolution =
@@ -62,6 +64,7 @@ const keeperAsksOpenQuery = graphql`
           keeperName
           askedAt
           pushedToOperator
+          viewerCanAnswer
           context
           returnsTo
           questions {
@@ -274,6 +277,7 @@ export function mapRelayOpenKeeperAsksResult(
           questions,
           revision: `a-${askedAt ?? 0}`,
           pushedToOperator: row.pushedToOperator ?? null,
+          viewerCanAnswer: row.viewerCanAnswer,
         })
       }
       return ok(asks)

@@ -21,6 +21,7 @@ open Result.Syntax
 type authorized =
   { config : Workspace.config
   ; reads_keeper : (string -> bool) option
+  ; answers_keeper : string -> bool
   }
 
 (* ------------------------------------------------------------------------- *)
@@ -65,6 +66,7 @@ type ask_row_view =
   ; ask_id : string
   ; ask : Keeper_ask.ask
   ; resolution : Keeper_ask.resolution
+  ; can_answer : bool
   }
 
 type answered_ask =
@@ -146,10 +148,16 @@ let read_keeper_ask_rows ~base_path keeper_name =
           else Single_not_found
       | Ok (Keeper_ask_store.Stored_rows rows) -> Single_rows rows)
 
-let ask_row_view ~base_path ~keeper_name ask_id (ask, resolution) =
-  { ask_base_path = base_path; ask_keeper = keeper_name; ask_id; ask; resolution }
+let ask_row_view ~base_path ~keeper_name ~can_answer ask_id (ask, resolution) =
+  { ask_base_path = base_path
+  ; ask_keeper = keeper_name
+  ; ask_id
+  ; ask
+  ; resolution
+  ; can_answer
+  }
 
-let project_ask_rows ~base_path ~include_resolved ~keeper_name
+let project_ask_rows ~base_path ~include_resolved ~keeper_name ~can_answer
     (rows : Keeper_ask_store.row list) =
   let open_count =
     List.fold_left
@@ -161,7 +169,7 @@ let project_ask_rows ~base_path ~include_resolved ~keeper_name
     rows
     |> List.filter (fun (_, (_, resolution)) ->
            include_resolved || ask_is_open resolution)
-    |> List.map (fun (ask_id, row) -> ask_row_view ~base_path ~keeper_name ask_id row)
+    |> List.map (fun (ask_id, row) -> ask_row_view ~base_path ~keeper_name ~can_answer ask_id row)
   in
   open_count, projected
 
@@ -184,7 +192,8 @@ let load_keeper_ask (auth : authorized)
             | None -> Graphql_node_ref.Hidden
             | Some row ->
                 Graphql_node_ref.Found
-                  (ask_row_view ~base_path ~keeper_name ask_id row)))
+                  (ask_row_view ~base_path ~keeper_name
+                     ~can_answer:(auth.answers_keeper keeper_name) ask_id row)))
 
 (* ------------------------------------------------------------------------- *)
 (* Scheduled Automation projection types and helpers                          *)
@@ -2082,6 +2091,11 @@ let make_bundle (type ctx)
               Result.to_option
                 (Operator_wait_push.pushed
                    (Operator_wait_push.Keepers_wait r.ask_keeper)))
+        ; Schema.field "viewerCanAnswer"
+            ~doc:"Whether the reader may answer this question."
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : ask_row_view) -> r.can_answer)
         ]
   in
   let keeper_asks_list_typ =
@@ -2172,7 +2186,8 @@ let make_bundle (type ctx)
                            })
                   | Single_rows rows ->
                       let open_count, asks =
-                        project_ask_rows ~base_path ~include_resolved ~keeper_name rows
+                        project_ask_rows ~base_path ~include_resolved ~keeper_name
+                          ~can_answer:(auth.answers_keeper keeper_name) rows
                       in
                       Ok
                         (asks_as_list
@@ -2220,7 +2235,8 @@ let make_bundle (type ctx)
                       List.fold_left
                         (fun (total, all) (keeper_name, rows) ->
                           let count, projected =
-                            project_ask_rows ~base_path ~include_resolved ~keeper_name rows
+                            project_ask_rows ~base_path ~include_resolved ~keeper_name
+                              ~can_answer:(auth.answers_keeper keeper_name) rows
                           in
                           total + count, all @ projected)
                         (0, []) admitted

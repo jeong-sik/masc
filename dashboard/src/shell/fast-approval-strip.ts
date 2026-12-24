@@ -20,7 +20,6 @@ import { isEditableTarget } from '../lib/keyboard'
 import {
   activeWorkspaceId,
   authSession,
-  canAccessAdmin,
   canAccessMemberWorkspace,
   sessionEpoch,
 } from '../core/auth'
@@ -46,11 +45,11 @@ import {
   visibleInboxAsk,
   type PendingApprovalItem,
 } from './shell-state'
+import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import { ROUTE, entityPath } from '../routes/paths'
 
 export function FastApprovalStrip(): ReactElement | null {
   const session = authSession.value
-  const canApproveTools = canAccessAdmin(session)
   const approvals = pendingApprovals.value
   const asks = pendingAsks.value
   const gates = pendingGateApprovals.value
@@ -63,7 +62,8 @@ export function FastApprovalStrip(): ReactElement | null {
   const [capturedApprovalId, setCapturedApprovalId] = useState<string | null>(null)
   const [capturedRevision, setCapturedRevision] = useState<string | null>(null)
 
-  const headApproval = approvals[0] ?? null
+  // A row another person answers must not hide one this session can answer.
+  const headApproval = approvals.find(row => row.viewerCanAnswer) ?? approvals[0] ?? null
   const inboxEpoch = sessionEpoch.value
   const displayed = visibleInboxAsk.value
   const headAsk = asks.find(ask => displayed?.epoch !== inboxEpoch || displayed.askId !== ask.askId) ?? null
@@ -95,11 +95,6 @@ export function FastApprovalStrip(): ReactElement | null {
     : null
 
   const submitDecision = (approval: PendingApprovalItem, decision: 'approve' | 'deny') => {
-    const cur = authSession.peek()
-    if (!canAccessAdmin(cur)) {
-      pushShellToast('도구 승인 결정은 관리자 세션에서만 실행할 수 있습니다.', 'info')
-      return
-    }
     const approvalId = approval.approvalId
     if (submittingRef.current === approvalId) return
     submittingRef.current = approvalId
@@ -148,9 +143,8 @@ export function FastApprovalStrip(): ReactElement | null {
       if (typing && !allowedWhileTyping) return
       if (!typing && event.altKey && key !== 'y' && key !== 'n') return
 
-      // Respect RBAC + TargetLockedAction epoch, revision & workspace fence before firing keyboard action
-      const curSession = authSession.peek()
-      if (!canAccessAdmin(curSession)) return
+      // Respect the row's answer right + TargetLockedAction epoch, revision & workspace fence before firing keyboard action
+      if (!headApproval.viewerCanAnswer) return
       const epochLocked = sessionEpoch.peek() !== capturedEpoch
       const wsLocked = activeWorkspaceId.peek() !== headApproval.workspaceId
       const revisionLocked = lockedRevision !== null && headApproval.revision !== lockedRevision
@@ -257,7 +251,7 @@ export function FastApprovalStrip(): ReactElement | null {
                 `}
               </div>
               <div className="ap-fast-actions">
-                ${canApproveTools
+                ${headApproval.viewerCanAnswer
                   ? html`
                       <button
                         type="button"
@@ -276,7 +270,7 @@ export function FastApprovalStrip(): ReactElement | null {
                         거절${!mobile && html` <kbd className="ap-kbd">N</kbd>`}
                       </button>
                     `
-                  : html`<span className="ap-fast-question" data-testid="fast-approval-admin-locked">관리자 전용</span>`}
+                  : html`<span className="ap-fast-question" data-testid="fast-approval-locked" title=${KEEPER_ANSWER_LOCKED}>답할 권한 없음</span>`}
                 <button
                   type="button"
                   className="btn-ghost ap-fast-btn"

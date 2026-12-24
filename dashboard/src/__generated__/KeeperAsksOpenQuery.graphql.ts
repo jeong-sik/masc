@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<e1b1a0ff1b293924d3fc995818297a66>>
- * @relayHash eded00fbdcef9986983aa924ccc442b0
+ * @generated SignedSource<<d01b8484b7085e94d48bd00ed9238ca3>>
+ * @relayHash ed8d18f01cb18d9c3909e0541d058529
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID b7b3f80bf72734eff073222f08a0a49cf14ed8a0d3b50480e2525983e2d8f1b9
+// @relayRequestID 7cf944bb5c7aca1f9ff27ac0566aa69bbf6a741d8d00d2d0911aab1cd44f4c8e
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAskMode = "MULTI" | "SINGLE" | "%future added value";
@@ -52,6 +52,7 @@ export type KeeperAsksOpenQuery$data = {
         readonly __typename: "%other";
       };
       readonly returnsTo: KeeperAskReturnsTo;
+      readonly viewerCanAnswer: boolean;
     }>;
   } | {
     readonly __typename: "KeeperAsksNotFound";
@@ -118,17 +119,24 @@ v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "context",
+  "name": "viewerCanAnswer",
   "storageKey": null
 },
 v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "returnsTo",
+  "name": "context",
   "storageKey": null
 },
 v8 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "returnsTo",
+  "storageKey": null
+},
+v9 = {
   "alias": null,
   "args": null,
   "concreteType": "KeeperAskQuestion",
@@ -217,7 +225,7 @@ v8 = {
   ],
   "storageKey": null
 },
-v9 = {
+v10 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -271,26 +279,26 @@ v9 = {
   ],
   "storageKey": null
 },
-v10 = {
+v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "detail",
   "storageKey": null
 },
-v11 = {
+v12 = {
   "kind": "InlineFragment",
   "selections": [
     (v3/*:: as any*/),
-    (v10/*:: as any*/)
+    (v11/*:: as any*/)
   ],
   "type": "KeeperAsksNotFound",
   "abstractKey": null
 },
-v12 = {
+v13 = {
   "kind": "InlineFragment",
   "selections": [
-    (v10/*:: as any*/)
+    (v11/*:: as any*/)
   ],
   "type": "KeeperAsksUnavailable",
   "abstractKey": null
@@ -329,7 +337,8 @@ return {
                   (v6/*:: as any*/),
                   (v7/*:: as any*/),
                   (v8/*:: as any*/),
-                  (v9/*:: as any*/)
+                  (v9/*:: as any*/),
+                  (v10/*:: as any*/)
                 ],
                 "storageKey": null
               }
@@ -337,8 +346,8 @@ return {
             "type": "KeeperAsksList",
             "abstractKey": null
           },
-          (v11/*:: as any*/),
-          (v12/*:: as any*/)
+          (v12/*:: as any*/),
+          (v13/*:: as any*/)
         ],
         "storageKey": "keeperAsks(includeResolved:false)"
       }
@@ -380,6 +389,7 @@ return {
                   (v7/*:: as any*/),
                   (v8/*:: as any*/),
                   (v9/*:: as any*/),
+                  (v10/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -394,24 +404,24 @@ return {
             "type": "KeeperAsksList",
             "abstractKey": null
           },
-          (v11/*:: as any*/),
-          (v12/*:: as any*/)
+          (v12/*:: as any*/),
+          (v13/*:: as any*/)
         ],
         "storageKey": "keeperAsks(includeResolved:false)"
       }
     ]
   },
   "params": {
-    "cacheID": "eded00fbdcef9986983aa924ccc442b0",
-    "id": "b7b3f80bf72734eff073222f08a0a49cf14ed8a0d3b50480e2525983e2d8f1b9",
+    "cacheID": "ed8d18f01cb18d9c3909e0541d058529",
+    "id": "7cf944bb5c7aca1f9ff27ac0566aa69bbf6a741d8d00d2d0911aab1cd44f4c8e",
     "metadata": {},
     "name": "KeeperAsksOpenQuery",
     "operationKind": "query",
-    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeperName\n        askedAt\n        pushedToOperator\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n        id\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query KeeperAsksOpenQuery {\n  keeperAsks(includeResolved: false) {\n    __typename\n    ... on KeeperAsksList {\n      asks {\n        askId\n        keeperName\n        askedAt\n        pushedToOperator\n        viewerCanAnswer\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n          }\n        }\n        id\n      }\n    }\n    ... on KeeperAsksNotFound {\n      keeperName\n      detail\n    }\n    ... on KeeperAsksUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "f4c666d0556c6db465783252e74d27a3";
+(node as any).hash = "9c05e10d544438b0d1d282c38a4cd8a4";
 
 export default node;

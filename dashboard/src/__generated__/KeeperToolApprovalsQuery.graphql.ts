@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<924c89c74f42af9dc2b14216134ccf53>>
- * @relayHash c7222fee9980195d90cf048cdda343b4
+ * @generated SignedSource<<1e4613ede4a967a3df0088414c79a308>>
+ * @relayHash 959087e569809fa4bb41de605368132d
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 13378d5136859e09ce4ea590f45ac52219d66ad3302a15f2151222944cfef031
+// @relayRequestID 69d8c01c465539fce77b53d9469c4d303813e406f2f9578bcc786cecf2ad1112
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperToolApprovalsQuery$variables = Record<PropertyKey, never>;
@@ -24,6 +24,7 @@ export type KeeperToolApprovalsQuery$data = {
     readonly timeoutSec: number | null | undefined;
     readonly tool: string;
     readonly toolCallId: string;
+    readonly viewerCanAnswer: boolean;
   }>;
 };
 export type KeeperToolApprovalsQuery = {
@@ -101,6 +102,13 @@ v9 = {
   "kind": "ScalarField",
   "name": "pushedToOperator",
   "storageKey": null
+},
+v10 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "viewerCanAnswer",
+  "storageKey": null
 };
 return {
   "fragment": {
@@ -126,7 +134,8 @@ return {
           (v6/*:: as any*/),
           (v7/*:: as any*/),
           (v8/*:: as any*/),
-          (v9/*:: as any*/)
+          (v9/*:: as any*/),
+          (v10/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -158,6 +167,7 @@ return {
           (v7/*:: as any*/),
           (v8/*:: as any*/),
           (v9/*:: as any*/),
+          (v10/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -171,16 +181,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "c7222fee9980195d90cf048cdda343b4",
-    "id": "13378d5136859e09ce4ea590f45ac52219d66ad3302a15f2151222944cfef031",
+    "cacheID": "959087e569809fa4bb41de605368132d",
+    "id": "69d8c01c465539fce77b53d9469c4d303813e406f2f9578bcc786cecf2ad1112",
     "metadata": {},
     "name": "KeeperToolApprovalsQuery",
     "operationKind": "query",
-    "text": "query KeeperToolApprovalsQuery {\n  keeperToolApprovals {\n    approvalId\n    toolCallId\n    keeperName\n    tool\n    args\n    question\n    because\n    askedAt\n    timeoutSec\n    pushedToOperator\n    id\n  }\n}\n"
+    "text": "query KeeperToolApprovalsQuery {\n  keeperToolApprovals {\n    approvalId\n    toolCallId\n    keeperName\n    tool\n    args\n    question\n    because\n    askedAt\n    timeoutSec\n    pushedToOperator\n    viewerCanAnswer\n    id\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "0decdfb7ef9c0f88ac769bbc00c80356";
+(node as any).hash = "d0e5585e1266d0e1e985363085429c17";
 
 export default node;

@@ -1605,6 +1605,20 @@ let authorize_entry (ctx : ctx) ~parent ~field =
       Result.map (fun () -> live)
         (authorize_caller_entry live.caller ~parent ~field)
 
+(* Whether the caller may answer what a Keeper waits for. The two answer routes
+   ([/api/v1/keepers/tool-approval] and [/ask-answer]) ask [Private_mutate] of
+   the Keeper and, of a PAT, the scope to change a Keeper. A row says yes exactly
+   when its POST would be let through: an Admin for an Operator Keeper, only the
+   owner for a Person's Keeper. A request without an authorization state answers
+   no. *)
+let caller_answers_keeper (live : live_ctx) keeper =
+  match live.authz_state with
+  | None -> false
+  | Some state ->
+      Keeper_access.check ~state ~caller:(Keeper_access.Caller live.caller)
+        ~scope:Keeper_access_scope.Private_mutate ~keeper
+      && Keeper_access.pat_allows_keeper_mutation live.caller
+
 (* The root field whose check each Node type takes (RFC every-entity-is-a-node
    §3.1 point 2). [node(id:)] and every edge to the type ask a caller what this
    root asks, so the three answer the same caller the same way. A list root is
@@ -7146,6 +7160,14 @@ let keeper_tool_approval_typ =
             Result.to_option
               (Operator_wait_push.pushed
                  (Operator_wait_push.Keepers_wait p.keeper_name)))
+      ; Schema.field "viewerCanAnswer"
+          ~doc:"Whether the reader may approve or deny this call."
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun info (p : Keeper_tool_approval_registry.pending) ->
+            match info.Schema.ctx with
+            | Introspection_only -> false
+            | Live live -> caller_answers_keeper live p.keeper_name)
       ]
 
 (* Why the late-approval journal cannot name the attempts whose outcome is
@@ -15630,6 +15652,7 @@ let authorize_gate ctx ~parent ~field =
       Ok
         { Graphql_gate.config = live.workspace_config
         ; reads_keeper = live.reads_keeper
+        ; answers_keeper = caller_answers_keeper live
         }
 
 let gate_bundle = Graphql_gate.make_bundle ~authorize:authorize_gate ~keeper:keeper_edge

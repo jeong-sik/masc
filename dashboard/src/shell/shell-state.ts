@@ -18,7 +18,6 @@ import { getPublic } from '../api/core'
 import {
   activeWorkspaceId,
   authSession,
-  canAccessAdmin,
   canAccessMemberWorkspace,
   consumeBootstrapHealthPayload,
   currentSessionEpoch,
@@ -49,6 +48,7 @@ import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
 import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
 import type { ReviewObservation } from '../lib/review-observation'
+import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 import { clearShellNotifications } from './notifications/store'
 
@@ -1034,6 +1034,8 @@ export interface PendingApprovalItem {
   /** Whether the server pushes this wait to the browsers of the operator's
    *  Admin accounts; null when it cannot say whose Keeper asks. */
   readonly pushedToOperator: boolean | null
+  /** Whether the server lets this session answer it: an Admin for an Operator Keeper, only the owner for a Person's Keeper. */
+  readonly viewerCanAnswer: boolean
 }
 
 /** A wait without a tool call id names no call an operator could answer, so it is not listed. */
@@ -1057,6 +1059,7 @@ function pendingApprovalsOf(
       workspaceId,
       revision: row.revision,
       pushedToOperator: row.pushedToOperator,
+      viewerCanAnswer: row.viewerCanAnswer,
     })
   }
   return items
@@ -1656,10 +1659,7 @@ export async function submitFastToolApproval(
   decision: 'approve' | 'deny',
   fetchImpl?: typeof fetch,
 ): Promise<{ readonly ok: boolean; readonly message: string; readonly error?: ApiError }> {
-  const cur = authSession.peek()
-  if (!canAccessAdmin(cur)) {
-    return { ok: false, message: '도구 승인 결정은 관리자 세션에서만 실행할 수 있습니다.' }
-  }
+  if (!item.viewerCanAnswer) return { ok: false, message: KEEPER_ANSWER_LOCKED }
   const startEpoch = currentSessionEpoch()
   const res = await apiMutate<Record<string, unknown>>(
     'POST',

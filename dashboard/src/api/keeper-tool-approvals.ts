@@ -37,6 +37,7 @@ const keeperToolApprovalsQuery = graphql`
       askedAt
       timeoutSec
       pushedToOperator
+      viewerCanAnswer
     }
   }
 `
@@ -60,6 +61,8 @@ export interface KeeperToolApprovalRow {
   /** Whether the server pushes this wait to the browsers of the operator's
    *  Admin accounts; null when it cannot say whose Keeper asks. */
   readonly pushedToOperator: boolean | null
+  /** Whether the server lets this session answer it: an Admin for an Operator Keeper, only the owner for a Person's Keeper. */
+  readonly viewerCanAnswer: boolean
 }
 
 export async function readKeeperToolApprovals(
@@ -91,6 +94,7 @@ export async function readKeeperToolApprovals(
       timeoutSec: wait.timeoutSec ?? null,
       revision: `${wait.approvalId}:${wait.askedAt}`,
       pushedToOperator: wait.pushedToOperator ?? null,
+      viewerCanAnswer: wait.viewerCanAnswer,
     })),
   )
 }

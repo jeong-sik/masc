@@ -1,4 +1,5 @@
 import { observerHeaders } from '../../../fixtures/observer/headers'
+import { ADMIN_DECISION_LOCKED, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
 import { act, fireEvent, within } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
@@ -50,6 +51,7 @@ import {
   gqlDashboardGatePendingItem,
   gqlDashboardGateResolvedItem,
   gqlDashboardGateRule,
+  gqlKeeperAsk,
   gqlKeeperAskFromRest,
   gqlKeeperAsksListData,
   gqlScheduleRequestFromRest,
@@ -2610,6 +2612,34 @@ describe('workspaces/work', () => {
     expect(preview('inbox-tool-args')).toBe('preview "Authorization: [REDACTED]')
   })
 
+  it.each([
+    { who: 'the owner of a personal Keeper', role: 'worker' as const, viewerCanAnswer: true },
+    { who: 'an admin the server refuses', role: 'admin' as const, viewerCanAnswer: false },
+  ])('gives $who the buttons the server allows', async ({ role, viewerCanAnswer }) => {
+    authSession.value = makeSignedInSession({ role })
+    globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
+      const url = String(request)
+      if (isKeeperToolApprovalsRead(url)) {
+        return jsonResponse({ data: keeperToolApprovalsData([{ keeperName: 'mine', tool: 'held-tool', viewerCanAnswer }]) })
+      }
+      if (isKeeperAsksOpenRead(url)) {
+        return jsonResponse({ data: gqlKeeperAsksListData([gqlKeeperAsk({ keeperName: 'mine', viewerCanAnswer })]) })
+      }
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi(10)
+    for (const [row, label] of [['held-tool', '승인 (Approve)'], ['결정', '답변 제출 (Submit Answer)']] as const) {
+      ;[...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')].find((each) => each.textContent?.includes(row))!.click()
+      await flushUi()
+      const button = [...container.querySelectorAll('button')].find((each) => each.textContent?.trim() === label)!
+      expect(button.disabled).toBe(!viewerCanAnswer)
+      expect(container.querySelector('[data-testid="inbox-answer-locked"]')?.textContent)
+        .toBe(viewerCanAnswer ? undefined : KEEPER_ANSWER_LOCKED)
+    }
+  })
+
   it('names the tool a Patchbay rule holds and does not offer to remember the answer', async () => {
     globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
       const url = String(request)
@@ -2933,7 +2963,7 @@ describe('workspaces/work', () => {
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/health'))).toBe(false)
     expect(container.textContent).toContain('Awaiting Confirmation Goal')
-    expect(container.querySelector('[data-testid="inbox-admin-locked"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="inbox-answer-locked"]')?.textContent).toBe(ADMIN_DECISION_LOCKED)
 
     // Player sees inbox-member-locked with 0 fetches
     fetchedUrls.length = 0
@@ -5557,7 +5587,7 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
-    expect(container.querySelector('[data-testid="inbox-admin-locked"]')).toBeNull()
+    expect(container.querySelector('[data-testid="inbox-answer-locked"]')).toBeNull()
 
     // Tool approval is enabled for Admin. The first entry to arrive stays selected, so choose its row.
     ;[...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]

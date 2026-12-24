@@ -9,6 +9,8 @@
 type authorized =
   { config : Workspace.config
   ; reads_keeper : (string -> bool) option
+  ; answers_keeper : string -> bool
+        (** Whether the reader may answer a question of this Keeper. *)
   }
 
 type ask_row_view

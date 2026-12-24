@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { ADMIN_DECISION_LOCKED, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { signal } from '@preact/signals-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -68,7 +69,7 @@ function gate(id: string, requestedAt: number, overrides: Partial<PendingGateIte
 function tool(id: string, askedAt: number, overrides: Partial<PendingApprovalItem> = {}): PendingApprovalItem {
   return {
     approvalId: id, keeper: KEEPER, toolCallId: `call-${id}`, tool: 'Execute', args: '{"command":"ls"}', question: '',
-    because: '', askedAt, timeoutSec: null, workspaceId: 'default', revision: `${id}:${askedAt}`, pushedToOperator: true,
+    because: '', askedAt, timeoutSec: null, workspaceId: 'default', revision: `${id}:${askedAt}`, viewerCanAnswer: true, pushedToOperator: true,
     ...overrides,
   }
 }
@@ -577,11 +578,28 @@ describe('approvals in the Keeper chat', () => {
     }])
   })
 
-  it('gives a session that is not an admin no way to decide', async () => {
+  it('lets the owner of a personal Keeper answer its held tool call, and an admin who may not answer it none', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    pendingApprovals.value = [tool('ap-1', 100)]
+    const { card, type, send } = open()
+    click(button(card('ap-1'), /^승인/))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    await act(async () => {
+      authSession.value = makeSignedInSession({ role: 'admin' })
+      pendingApprovals.value = [tool('ap-2', 200, { viewerCanAnswer: false })]
+    })
+    await waitFor(() => expect(card('ap-2')!.textContent).toContain(KEEPER_ANSWER_LOCKED))
+    type('/승인')
+    send()
+    await act(async () => { await Promise.resolve() })
+    expect(posts).toHaveLength(1)
+  })
+
+  it('gives a session that is not an admin no way to decide a Gate request', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     pendingGateApprovals.value = [gate('appr-1', 100)]
     const { card, type, send } = open()
-    await waitFor(() => expect(card('appr-1')!.textContent).toContain('관리자 전용'))
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain(ADMIN_DECISION_LOCKED))
     type('/승인')
     send()
     await act(async () => { await Promise.resolve() })

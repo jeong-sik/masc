@@ -450,7 +450,7 @@ describe('Proposal A+ Shell components', () => {
         because: 'needs approval',
         askedAt: 1700000000,
         timeoutSec: 600,
-        workspaceId: 'default', pushedToOperator: null,
+        workspaceId: 'default', pushedToOperator: null, viewerCanAnswer: true,
         revision: 'rev-7',
       }]
     })
@@ -585,7 +585,7 @@ describe('Proposal A+ Shell components', () => {
       because: 'guard',
       askedAt: 1700000000,
       timeoutSec: 600,
-      workspaceId: 'default', pushedToOperator: null,
+      workspaceId: 'default', pushedToOperator: null, viewerCanAnswer: true,
       revision: 'rev-1',
     }]
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
@@ -1064,6 +1064,7 @@ describe('Proposal A+ Shell components', () => {
             args: '{}',
             question: 'Allow push?',
             because: 'guard',
+            viewerCanAnswer: false,
           }]),
         })
       }
@@ -1099,7 +1100,7 @@ describe('Proposal A+ Shell components', () => {
 
     const strip = container.querySelector('[data-testid="fast-approval-strip"]')
     expect(strip).not.toBeNull()
-    expect(strip?.querySelector('[data-testid="fast-approval-admin-locked"]')?.textContent).toContain('관리자 전용')
+    expect(strip?.querySelector('[data-testid="fast-approval-locked"]')?.textContent).toContain('답할 권한 없음')
     expect(strip?.querySelector('.ap-fast-deny')).toBeNull()
 
     // 3. Source failure surfaces explicit (조회 실패) in Quick-Peek & FastApprovalStrip
@@ -2102,7 +2103,7 @@ describe('Proposal A+ Shell components', () => {
       because: 'guard',
       askedAt: 1700000000,
       timeoutSec: 600,
-      workspaceId: 'default', pushedToOperator: null,
+      workspaceId: 'default', pushedToOperator: null, viewerCanAnswer: true,
       revision: 'rev-1',
     }
     pendingApprovals.value = [baseApproval]

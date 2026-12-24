@@ -211,7 +211,7 @@ describe('workspaces/pulse waiting decisions', () => {
     because: '',
     askedAt,
     timeoutSec,
-    workspaceId: 'default', pushedToOperator: null,
+    workspaceId: 'default', pushedToOperator: null, viewerCanAnswer: true,
     revision: `${id}:${askedAt}`,
   })
 

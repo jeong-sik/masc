@@ -71,7 +71,7 @@ describe('pending approvals in the Shell', () => {
       askedAt: 1700000000,
       timeoutSec: 600,
       workspaceId: 'default', pushedToOperator: null,
-      revision: '1',
+      revision: '1', viewerCanAnswer: true,
     }
     pendingApprovals.value = [item]
     const unconfirmedFetch = vi.fn(async () =>

@@ -36,7 +36,7 @@ function approval(approvalId: string): PendingApprovalItem {
   return {
     approvalId, keeper: 'sangsu', toolCallId: `call-${approvalId}`, tool: 'tool_execute',
     args: '{"token":"secret-in-args"}', question: 'run with secret-in-question', because: '',
-    askedAt: ASKED_AT, timeoutSec: 600, workspaceId: WORKSPACE, pushedToOperator: true, revision: `${approvalId}:${ASKED_AT}`,
+    askedAt: ASKED_AT, timeoutSec: 600, workspaceId: WORKSPACE, pushedToOperator: true, viewerCanAnswer: true, revision: `${approvalId}:${ASKED_AT}`,
   }
 }
 

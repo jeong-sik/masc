@@ -248,12 +248,21 @@ let test_the_dashboard_rows_say_which_waits_are_pushed () =
               ~keeper_name ~tool_call_id:("call-" ^ approval_id) ~approval_id ~tool_name:"deploy"
               ~args:"{}" ~question:"Deploy?" ~because:"policy" ~timeout_sec:signal_wait_s)))
     held;
+  let authz_state =
+    match Runtime_account_access.current_multi_account_zone () with
+    | None -> fail "the fixture installs an authorization zone"
+    | Some (zone, _) -> (
+      match Authz_zone.read zone with
+      | Ok trusted -> (trusted :> Authz_zone.snapshot).Authz_zone.state
+      | Error (_ : Authz_zone.uncertain) -> fail "the fixture's zone cannot be read")
+  in
   let response =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~authz_state
       ~reads_keeper:(Fun.const true)
       ~query:
         "{ keeperAsks(includeResolved: false) { ... on KeeperAsksList { asks { askId \
-         pushedToOperator } } } keeperToolApprovals { approvalId pushedToOperator } \
+         pushedToOperator viewerCanAnswer } } } keeperToolApprovals { approvalId \
+         pushedToOperator viewerCanAnswer } \
          dashboardGate { approvalQueue { ... on DashboardGateApprovalQueueReady { items { \
          approvalId waitsForPerson pushedToOperator } } } } planning { ... on PlanningSnapshot \
          { goals { goalId pushedToOperator } } } }"
@@ -291,12 +300,12 @@ let test_the_dashboard_rows_say_which_waits_are_pushed () =
     (match member "errors" json with
      | `List errors -> List.map (fun error -> member "message" error |> to_string) errors
      | _ -> []);
-  let said rows ~id =
+  let said ?(field = "pushedToOperator") rows ~id =
     List.map
       (fun row ->
          ( member id row |> to_string
-         , match member "pushedToOperator" row with
-           | `Bool pushed -> string_of_bool pushed
+         , match member field row with
+           | `Bool said -> string_of_bool said
            | _ -> "null" ))
       (to_list rows)
     |> List.sort compare
@@ -315,6 +324,12 @@ let test_the_dashboard_rows_say_which_waits_are_pushed () =
   check_rows "held tool calls" Waiting.Held_tool_calls
     [ "approval-of-a-person", "false"; "approval-of-the-operator", "true" ]
     (said (data |> member "keeperToolApprovals") ~id:"approvalId");
+  check pairs "an Admin answers the questions of the operator's Keeper only"
+    [ "ask-of-a-person", "false"; "ask-of-the-operator", "true" ]
+    (said ~field:"viewerCanAnswer" (data |> member "keeperAsks" |> member "asks") ~id:"askId");
+  check pairs "and the held calls of that Keeper only"
+    [ "approval-of-a-person", "false"; "approval-of-the-operator", "true" ]
+    (said ~field:"viewerCanAnswer" (data |> member "keeperToolApprovals") ~id:"approvalId");
   let gate_rows = data |> member "dashboardGate" |> member "approvalQueue" |> member "items" in
   check_rows "Gate rows" Waiting.Gate_requests
     (List.sort compare

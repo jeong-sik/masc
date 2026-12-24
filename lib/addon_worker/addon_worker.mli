@@ -14,6 +14,9 @@ type source = private {
   complete : bool;
   detail : string option;
   observations : (string * Yojson.Safe.t) list list;
+  snapshot : Yojson.Safe.t option;
+      (** For a file source, the host's own copy of the file as an evidence
+          item. *)
 }
 
 val sources_of_json : Yojson.Safe.t -> (source list, string) result
@@ -21,8 +24,16 @@ val sources_of_json : Yojson.Safe.t -> (source list, string) result
     [complete] flag and an array of observation objects. [cursor] and
     [detail] are nonempty strings or null. *)
 
-val coverage : source -> Yojson.Safe.t
-(** What this worker read of the source, as the host's output schema asks. *)
+val coverage : ?missing:string list -> source -> Yojson.Safe.t
+(** What this worker read of the source, as the host's output schema asks.
+    [missing] says what the worker could not use. It joins the source's own
+    detail, and a source with something missing is not complete. *)
+
+val is_sha256 : string -> bool
+(** Whether the text is a lowercase SHA-256 digest. *)
+
+val evidence : Yojson.Safe.t -> (Yojson.Safe.t list, string) result
+(** An array of [{uri, sha256}], where [sha256] is null or a digest. *)
 
 val stable_id : string list -> (string, string) result
 (** The lowercase SHA-256 of the parts as Python's [json.dumps] writes them:
@@ -30,7 +41,10 @@ val stable_id : string list -> (string, string) result
     keeps its id when its worker moves from Python to OCaml. A part that is
     not valid UTF-8 is an error. *)
 
+type kind = Event | Value  (** Something that happened, or a state that holds. *)
+
 val row :
+  ?kind:kind ->
   source ->
   (string * Yojson.Safe.t) list ->
   lane:string ->
@@ -38,7 +52,7 @@ val row :
   title:string ->
   fields:(string * Yojson.Safe.t) list ->
   (Yojson.Safe.t, string) result
-(** One event row for one observation. The observation must carry a
+(** One row for one observation, an event when no kind is given. The observation must carry a
     nonempty [id], a finite [observed_at], an optional [actor] and an
     [evidence] array of [{uri, sha256}]. The row's fields start with the
     source, its incarnation and the observation id, then [fields], whose

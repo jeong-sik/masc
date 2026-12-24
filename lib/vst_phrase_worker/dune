@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; The vst-phrase package's worker (add-on OCaml RFC #60623, layer 7). The host
+;; reads the companion's snapshot file; this worker shows it. masc-addon-worker
+;; runs it as `masc-addon-worker vst-phrase`.
+
+(library
+ (name vst_phrase_worker)
+ (public_name masc.vst_phrase_worker)
+ (libraries masc.addon_worker masc.result_list yojson))

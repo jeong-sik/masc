@@ -11,7 +11,8 @@
   embedded_camera
   embedded_operator_quiz
   embedded_signal_triggers
-  embedded_trpg_table)
+  embedded_trpg_table
+  embedded_vst_phrase)
  (wrapped false))
 
 ; The Lane Add-on packages this server carries, written into the binary the
@@ -140,3 +141,16 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/trpg-table))))
+
+; The vst-phrase package runs on the host as `masc-addon-worker vst-phrase`.
+; The host reads its manifest only, so the README stays out.
+
+(rule
+ (target embedded_vst_phrase.ml)
+ (deps
+  (sandbox always)
+  ../../addons/vst-phrase/lane.toml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/vst-phrase))))

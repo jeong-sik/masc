@@ -98,18 +98,6 @@ permissions:
 # Cost: a push of a new head no longer cancels the run of the previous head,
 # which now runs to the end. Most runs skip `type-check` and end in under a
 # minute; a run that type-checks takes up to about ten minutes of a runner.
-#
-# `targeted-ocaml` is not required and can take over an hour, so the second of
-# two runs leaves it to the first (task-5834). `select-ocaml-suites` then
-# selects nothing and names the first run in its summary. It does so only when
-# the first run checks out the same merge commit and has not ended or ended in
-# success (scripts/ci/pr_first_run.py). The required jobs run in every run.
-#
-# The decision is made once, when `select-ocaml-suites` runs. If the first run
-# fails or is cancelled after that, the second does not start the tests: the
-# failed or cancelled check stays on the head. Re-run the first run's failed
-# jobs, or all jobs of the second run: a re-run selects its suites without
-# looking for another run.
 
 jobs:
   changes:
@@ -363,6 +351,18 @@ jobs:
             --allow-skip MultiChannelWebReceiverTests.test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm
           "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_receiver_version.py
 
+  # `targeted-ocaml` is not required and can take over an hour, and a restack
+  # starts two runs for one head (see the note above `jobs`). The second of the
+  # two leaves the suites to the first (task-5834): this job then selects
+  # nothing and names the first run in its summary. It does so only when the
+  # first run checks out the same merge commit and has not ended or ended in
+  # success (scripts/ci/pr_first_run.py). The required jobs run in every run.
+  #
+  # The decision is made once, when this job runs. If the first run fails or is
+  # cancelled after that, the second does not start the tests: the failed or
+  # cancelled check stays on the head. Re-run the first run's failed jobs, or
+  # all jobs of the second run: a re-run selects its suites without looking for
+  # another run.
   select-ocaml-suites:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -390,8 +390,8 @@ jobs:
           # a stack member. Select against the same tree the test job runs.
           suites="$(git diff --name-only --no-renames -z HEAD^1 HEAD \
             | python3 scripts/ci/pr_targeted_suites.py)"
-          # A restack starts two runs for one merge commit; the first one tests
-          # it (see the note above `jobs`). A list that cannot be read is no
+          # Leave the suites to the first run of this merge commit, if it stands
+          # (see the note above this job). A list that cannot be read is no
           # reason to skip a test, so this run then tests too.
           if [ -n "$suites" ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
             runs="$RUNNER_TEMP/runs-of-this-head.json"

@@ -446,7 +446,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
     }) as typeof fetch
 
     await openTab('memory')
-    fireEvent.click(await within(container).findByRole('button', { name: '관계와 상세' }))
+    fireEvent.click(await within(container).findByRole('button', { name: 'Dive · 관계와 상세' }))
     const search = await within(container).findByRole('searchbox', { name: 'Claim 검색' }) as HTMLInputElement
     search.focus()
     fireEvent.input(search, { target: { value: 'Alpha' } })

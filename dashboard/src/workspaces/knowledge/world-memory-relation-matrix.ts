@@ -194,7 +194,7 @@ export function WorldMemoryRelationMatrix({
         <h4>카테고리 사이의 관계</h4>
         <p>${changedClaimIds
           ? '조회 기간에 변경 기록이 있는 기억 사이의 현재 관계입니다. 행에서 열 방향으로 읽습니다.'
-          : '현재 공유 기억 사이의 관계입니다. 행에서 열 방향으로 읽습니다.'}</p>
+          : '현재 공개 기억 사이의 관계입니다. 행에서 열 방향으로 읽습니다.'}</p>
       </header>
       ${chosen && selectedClaimId !== null && !relatedCells && html`
         <p className="wm-matrix-context" role="status">${changedClaimIds

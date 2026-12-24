@@ -73,14 +73,10 @@
  (action
   (run node %{dep:compare.mjs} %{dep:answers.jsonl})))
 
-(library
- (name random_font)
- (modules random_font))
-
 (executable
  (name ask_sounding)
  (modules ask_sounding)
- (libraries sounder random_font))
+ (libraries sounder))
 
 (rule
  (targets sounding-answers.jsonl)

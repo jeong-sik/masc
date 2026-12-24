@@ -9,7 +9,7 @@ import {
   type FocusEvent as ReactFocusEvent,
   type SyntheticEvent,
 } from 'react'
-import type { TimeWindow } from '../../core/time-window'
+import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import { currentUiLang, type UiLang } from '../../lib/copy'
 import { labelForWorldEdgeKind } from './memory-graph-model'
 import { useChronicleActionFocus, type ChronicleActionFocus } from './world-memory-chronology-focus'
@@ -41,6 +41,7 @@ interface ChronologyProps {
   readonly chronology: WorldMemoryChronologyData | null
   readonly diff: WorldDiffViewModel | null
   readonly window: TimeWindow
+  readonly onWindowChange: (window: TimeWindow) => void
   readonly status: 'loading' | 'failed' | 'unavailable' | 'ready'
   readonly onOpenEventClaim: (event: WorldMemoryChronicleEvent) => void
   readonly view: WorldMemoryChronologyView
@@ -246,7 +247,7 @@ export function WorldMemoryReplacementRoute({
           <span aria-label=${`리비전 ${formats.number.format(seq)}`}>r${formats.number.format(seq)}</span>
         </div>
       </header>
-      <div className="mg-replacement-endpoints" role="group" aria-label=${priorId === null ? '공개 대체 관계의 두 기억' : '현재 공유 기억'}>
+      <div className="mg-replacement-endpoints" role="group" aria-label=${priorId === null ? '공개 대체 관계의 두 기억' : '현재 공개 기억'}>
         ${priorId === null ? html`
           <div className="mg-replacement-endpoint mg-replacement-endpoint--retired">
             <span>이전 기억 · 대체됨</span>
@@ -399,7 +400,7 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
         <h6 className="wc-entry-title">${title}</h6>
         ${summary && summary !== title && html`<p>${summary}</p>`}
         ${relation ? html`
-          <dl className="wc-entry-relation" aria-label=${relation.retiredPredecessor ? '공개 대체 관계의 두 기억' : '현재 공유 기억'}>
+          <dl className="wc-entry-relation" aria-label=${relation.retiredPredecessor ? '공개 대체 관계의 두 기억' : '현재 공개 기억'}>
             <div><dt>${relation.retiredPredecessor ? '이전 기억 · 대체됨' : relation.kind === 'contradicts' ? '기억 1' : '출처 기억'}</dt><dd>${relation.sourceTitle}</dd></div>
             <div><dt>${relation.retiredPredecessor ? '대체한 기억 · 조회 시점 문장' : relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
           </dl>
@@ -424,6 +425,21 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
   `
 }
 
+export function WorldMemoryPeriodPicker({ window, onWindowChange }: {
+  readonly window: TimeWindow
+  readonly onWindowChange: (window: TimeWindow) => void
+}) {
+  return html`
+    <div className="wc-period" role="group" aria-label="조회 기간">
+      ${TIME_WINDOWS.map((period) => html`
+        <button key=${period} type="button" aria-pressed=${window === period} onClick=${() => onWindowChange(period)}>
+          ${WINDOW_LABELS[period]}
+        </button>
+      `)}
+    </div>
+  `
+}
+
 export function WorldMemoryHistoryCoverage({ coverage }: {
   readonly coverage: WorldDiffViewModel['historyCoverage']
 }) {
@@ -443,7 +459,7 @@ export function WorldMemoryHistoryCoverage({ coverage }: {
 }
 
 export function WorldMemoryChronology({
-  chronology, diff, window, status, onOpenEventClaim, view, onViewChange,
+  chronology, diff, window, onWindowChange, status, onOpenEventClaim, view, onViewChange,
   selectedChange, replyChange, selectedClaimId, onSelectEvent, relationLookup, revealRequest, selectedRecordAnchor,
 }: ChronologyProps) {
   const formats = chronologyFormatsByLanguage[currentUiLang()]
@@ -452,9 +468,7 @@ export function WorldMemoryChronology({
   const focusAction = useChronicleActionFocus(diff, heading)
   const slicePosition = useRef<WorldMemoryTimeSlicePosition>({})
   const lanePosition = useRef<WorldMemoryKeeperLanePosition>({})
-  // Another period has other changes: its list starts unfiltered, also when the reader comes back.
-  if (draft.window !== window) setDraft({ window, filter: EMPTY_FILTER })
-  const filter = draft.filter
+  const filter = draft.window === window ? draft.filter : EMPTY_FILTER
   const events = chronology?.events ?? EMPTY_EVENTS
   const hasMissingEvidence = (diff?.historyCoverage?.missingEvidenceCount ?? 0) > 0
   const partialHistory = hasPartialWorldHistory(diff?.historyCoverage)
@@ -520,9 +534,14 @@ export function WorldMemoryChronology({
   `
 
   const setFilter = (next: Filter) => setDraft({ window, filter: next })
+  const changeWindow = (next: TimeWindow) => {
+    if (next === window) return
+    setDraft({ window: next, filter: EMPTY_FILTER })
+    onWindowChange(next)
+  }
 
   return html`
-    <section className="wc-chronology" aria-label="공유 기억 연대기" data-testid="world-memory-chronology">
+    <section className="wc-chronology" aria-label="월드 메모리 연대기" data-testid="world-memory-chronology">
       <header className="wc-header">
         <div>
           <h4 className="wc-title" ref=${heading} tabIndex=${-1}>기억의 연대기</h4>
@@ -532,6 +551,7 @@ export function WorldMemoryChronology({
             </p>
           `}
         </div>
+        <${WorldMemoryPeriodPicker} window=${window} onWindowChange=${changeWindow} />
       </header>
 
       ${relationLookup && html`
@@ -557,7 +577,7 @@ export function WorldMemoryChronology({
           : partialHistory ? '날짜가 확인된 변경 중 이 기간에 해당하는 기록이 없습니다.' : '이 기간에 기록된 변경이 없습니다.'}</p>`
         : html`
           <div className="wc-controls">
-            <div className="wc-views" role="group" aria-label="연대기 보기">
+            <div className="wc-period wc-views" role="group" aria-label="연대기 보기">
               ${CHRONOLOGY_VIEWS.map(([value, label]) => html`
                 <button type="button" key=${value} aria-pressed=${value === view} onClick=${() => onViewChange(value)}>${label}</button>
               `)}

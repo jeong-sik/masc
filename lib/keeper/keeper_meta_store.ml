@@ -61,9 +61,8 @@ let evict_cached_parsed_meta ~path =
 ;;
 
 (** The one durable snapshot write: normal serializer plus atomic durable
-    commit.  The Owner write path ([replace_snapshot]) is its only caller, and
-    [Keeper_owner_reducer] has refused a meta that would not read back; every
-    reader in this module decodes and never writes. *)
+    commit.  The Owner write path ([replace_snapshot]) is its only caller;
+    every reader in this module decodes and never writes. *)
 let snapshot_payload meta = meta |> meta_to_json |> Yojson.Safe.pretty_to_string
 
 let persist_snapshot ?ownership_root path meta =

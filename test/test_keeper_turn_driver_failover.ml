@@ -7754,7 +7754,7 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
       let capacity =
         Agent_core.Error.Provider
           (Llm_provider.Error.CapacityExhausted
-             { scope = Llm_provider.Http_client.Failure_scope_unknown
+             { scope = Llm_provider.Error.CapacityUnknown
              ; affected = []
              ; retry_after = Some 5.0
              ; detail = "pool saturated"

@@ -734,6 +734,20 @@ let compute ?(mounted = []) ?(bays = []) ~(cables : cable_edge list) () =
 (* Strict [[bays]] TOML parsing & rendering                                  *)
 (* ------------------------------------------------------------------------- *)
 
+let toml_value_kind = function
+  | Otoml.TomlString _ -> "string"
+  | Otoml.TomlInteger _ -> "integer"
+  | Otoml.TomlFloat _ -> "float"
+  | Otoml.TomlBoolean _ -> "boolean"
+  | Otoml.TomlOffsetDateTime _ -> "offset-datetime"
+  | Otoml.TomlLocalDateTime _ -> "local-datetime"
+  | Otoml.TomlLocalDate _ -> "local-date"
+  | Otoml.TomlLocalTime _ -> "local-time"
+  | Otoml.TomlArray _ -> "array"
+  | Otoml.TomlTable _ -> "table"
+  | Otoml.TomlInlineTable _ -> "inline-table"
+  | Otoml.TomlTableArray _ -> "table-array"
+
 let expect_string ~ctx = function
   | Otoml.TomlString s -> Ok s
   | ( Otoml.TomlInteger _
@@ -750,7 +764,7 @@ let expect_string ~ctx = function
       Error
         (Toml_error
            (Printf.sprintf "%s must be a string, got %s" ctx
-              (Otoml_strings.value_kind other)))
+              (toml_value_kind other)))
 
 let expect_string_list ~ctx = function
   | Otoml.TomlArray items ->
@@ -776,7 +790,7 @@ let expect_string_list ~ctx = function
       Error
         (Toml_error
            (Printf.sprintf "%s must be an array of strings, got %s" ctx
-              (Otoml_strings.value_kind other)))
+              (toml_value_kind other)))
 
 let parse_one_bay ~idx entries =
   let ctx = Printf.sprintf "[[bays]][%d]" idx in
@@ -864,7 +878,7 @@ let bays_of_toml = function
             Error
               (Toml_error
                  (Printf.sprintf "[[bays]][%d] must be a table, got %s" idx
-                    (Otoml_strings.value_kind other)))
+                    (toml_value_kind other)))
       in
       Result.bind (loop 0 [] tables) (fun parsed ->
           Result.map (fun () -> parsed) (validate_bays parsed))
@@ -882,7 +896,7 @@ let bays_of_toml = function
       Error
         (Toml_error
            (Printf.sprintf "bays must be an array of tables ([[bays]]), got %s"
-              (Otoml_strings.value_kind other)))
+              (toml_value_kind other)))
 
 let escape_toml_string s =
   let buf = Buffer.create (String.length s + 4) in

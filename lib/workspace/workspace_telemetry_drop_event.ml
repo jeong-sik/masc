@@ -7,8 +7,13 @@
    task transition: "task_transition/<task_action>") so the Grafana / alerting rules
    filtering on the existing label values keep matching. *)
 
+type lifecycle_kind =
+  | Session_bound
+  | Session_rebound
+  | Session_ended
+
 type t =
-  | Agent_lifecycle of Agent_session_event.t
+  | Agent_lifecycle of lifecycle_kind
   | Task_transition of Masc_domain.task_action
 
 let family_to_wire = function
@@ -16,8 +21,14 @@ let family_to_wire = function
   | Task_transition _ -> "task_transition"
 ;;
 
+let lifecycle_kind_to_wire = function
+  | Session_bound -> "session_bound"
+  | Session_rebound -> "session_rebound"
+  | Session_ended -> "session_ended"
+;;
+
 let kind_to_wire = function
-  | Agent_lifecycle k -> Agent_session_event.to_string k
+  | Agent_lifecycle k -> lifecycle_kind_to_wire k
   | Task_transition action -> Masc_domain.task_action_to_string action
 ;;
 

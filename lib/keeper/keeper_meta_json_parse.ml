@@ -11,7 +11,7 @@ let invalidf format =
     (fun detail ->
        Error
          (Printf.sprintf
-            "invalid current keeper meta: %s"
+            "invalid current keeper meta: %s; runtime reset required"
             detail))
     format
 ;;

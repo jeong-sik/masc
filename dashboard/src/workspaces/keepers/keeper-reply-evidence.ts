@@ -41,7 +41,7 @@ const DATE_TIME = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeSt
 const INPUT_LABELS = {
   instructions: '시스템·개발자 지시',
   'private-memory': '자동 기억 포함',
-  'world-memory': '공유 기억 포함',
+  'world-memory': '월드 메모리 포함',
   runtime: '런타임 컨텍스트',
   user: '사용자 대화 입력',
   'user-role': '사용자 역할 메시지',
@@ -126,7 +126,7 @@ function RecordedInputOverview({ snapshot, selectedIndex, wireRows, onOpenInput,
           const omitted = isMemory && wireRows !== undefined && !wireRows.has(firstIndex)
           const opensMemory = isMemory && !omitted
           const label = omitted
-            ? kind === 'private-memory' ? '요청 메시지에서 제외된 자동 기억' : '요청 메시지에서 제외된 공유 기억'
+            ? kind === 'private-memory' ? '요청 메시지에서 제외된 자동 기억' : '요청 메시지에서 제외된 월드 메모리'
             : INPUT_LABELS[kind]
           const action = !opensMemory ? '열기' : kind === 'private-memory' ? '형성 보기' : '기록 보기'
           return html`
@@ -231,10 +231,10 @@ export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceT
       ${recall && html`
         <article className="kp-reply-evidence-memory-entry">
           <header>
-            <h4>공유 기억</h4>
+            <h4>월드 메모리</h4>
             <span className="kp-reply-evidence-entry-meta">
               <span className="tnum">${recall.facts.length}개</span>
-              ${onOpenInput && html`<${InputPosition} index=${recall.partIndex} context="공유 기억"
+              ${onOpenInput && html`<${InputPosition} index=${recall.partIndex} context="월드 메모리"
                 onClick=${() => onOpenInput(recall.partIndex)} />`}
             </span>
           </header>

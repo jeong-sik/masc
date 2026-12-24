@@ -76,23 +76,57 @@ impl Filter {
         let (from, was) = *self.place.get_or_insert((goal, shape));
         let blocks = resonance.clamp(1., SLOWEST);
         let to = from + (goal - from) * (sound.len() as f32 / BLOCK as f32 / blocks).min(1.);
-        let moves = to != from || shape != was;
-        let mut taken = cutoffs.at(to, &shape);
-        for (i, x) in sound.iter_mut().enumerate() {
-            if moves {
-                let part = i as f32 / BLOCK as f32;
-                let shape = Shape {
-                    width: was.width + (shape.width - was.width) * part,
-                    level: was.level + (shape.level - was.level) * part,
-                };
-                taken = cutoffs.at(from + (to - from) * part, &shape);
-            }
-            let [b, a1, a2] = taken;
-            let [last, before] = self.last;
-            let fed = *x - a1 * last - a2 * before;
+        let [mut last, mut before] = self.last;
+        let mut filter = |x: &mut f32, [b, a1, a2]: [f32; 3]| {
+            // The part with `last` comes at the end: everything waits for it.
+            let fed = (*x - a2 * before) - a1 * last;
             *x = b * (0.5 * (fed + before) + last);
-            self.last = [fed, last];
+            (last, before) = (fed, last);
+        };
+        if to == from && shape == was {
+            let still = cutoffs.at(to, &shape);
+            sound.iter_mut().for_each(|x| filter(x, still));
+        } else {
+            let frames = sound.len() as f32;
+            let mut cent = from.floor();
+            let mut taken = cutoffs.at(cent, &was);
+            for (i, x) in sound.iter_mut().enumerate() {
+                let part = i as f32 / frames;
+                let now = (from + (to - from) * part).floor();
+                // Most filters move by less than a cent in a frame.
+                if now != cent || shape != was {
+                    cent = now;
+                    let shape = Shape {
+                        width: was.width + (shape.width - was.width) * part,
+                        level: was.level + (shape.level - was.level) * part,
+                    };
+                    taken = cutoffs.at(cent, &shape);
+                }
+                filter(x, taken);
+            }
         }
+        self.last = [last, before];
         self.place = Some((to, shape));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_block_is_the_start_of_a_whole_one() {
+        let cutoffs = Cutoffs::new(44100.);
+        let play = |frames: usize| {
+            let mut sound: Vec<f32> = (0..frames).map(|i| (i % 20) as f32 - 10.).collect();
+            let mut filter = Filter::default();
+            filter.begin(6000., 4.);
+            filter.pass(&cutoffs, 12000., 4., &mut sound);
+            sound
+        };
+        let (whole, half) = (play(BLOCK), play(BLOCK / 2));
+        for (i, (a, b)) in whole.iter().zip(&half).enumerate() {
+            assert!((a - b).abs() < 0.001, "frame {i}: {a} and {b}");
+        }
     }
 }

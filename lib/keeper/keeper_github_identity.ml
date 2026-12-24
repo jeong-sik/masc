@@ -120,6 +120,16 @@ let container_config_dir ~container_masc_dir ~keeper_name =
     config_dir_name
 ;;
 
+let file_kind_to_string = function
+  | Unix.S_REG -> "regular file"
+  | Unix.S_DIR -> "directory"
+  | Unix.S_CHR -> "character device"
+  | Unix.S_BLK -> "block device"
+  | Unix.S_LNK -> "symbolic link"
+  | Unix.S_FIFO -> "FIFO"
+  | Unix.S_SOCK -> "socket"
+;;
+
 let lstat_opt path =
   try Ok (Some (Unix.lstat path)) with
   | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
@@ -142,7 +152,7 @@ let require_directory path =
     Error
       (Printf.sprintf
          "GitHub CLI path must be a directory, not a %s: %s"
-         (Resource_requirement.kind_name stats.Unix.st_kind)
+         (file_kind_to_string stats.Unix.st_kind)
          path)
 ;;
 
@@ -170,7 +180,7 @@ let ensure_child_directory ~parent ~name ~private_mode =
        Error
          (Printf.sprintf
             "GitHub CLI path must be a directory, not a %s: %s"
-            (Resource_requirement.kind_name stats.Unix.st_kind)
+            (file_kind_to_string stats.Unix.st_kind)
             path))
 ;;
 
@@ -190,7 +200,7 @@ let inspect_config_files_in ~on_regular config_path =
          Error
            (Printf.sprintf
               "GitHub CLI credential must be a regular file, not a %s: %s"
-              (Resource_requirement.kind_name stats.Unix.st_kind)
+              (file_kind_to_string stats.Unix.st_kind)
               path))
   in
   inspect [ "hosts.yml"; "config.yml" ]
@@ -237,7 +247,7 @@ let validate_existing_config_dir path =
     Error
       (Printf.sprintf
          "GitHub CLI path must be a directory, not a %s: %s"
-         (Resource_requirement.kind_name stats.Unix.st_kind)
+         (file_kind_to_string stats.Unix.st_kind)
          path)
   | Ok (Some stats) ->
     let mode = stats.Unix.st_perm land 0o777 in
@@ -507,7 +517,7 @@ let inspect_optional_directory path =
     Error
       (Printf.sprintf
          "GitHub CLI path must be a directory, not a %s: %s"
-         (Resource_requirement.kind_name stats.Unix.st_kind)
+         (file_kind_to_string stats.Unix.st_kind)
          path)
 ;;
 
@@ -550,7 +560,7 @@ let existing_config_dir ~config ~keeper_name =
                   Error
                     (Printf.sprintf
                        "GitHub CLI credential must be a regular file, not a %s: %s"
-                       (Resource_requirement.kind_name stats.Unix.st_kind)
+                       (file_kind_to_string stats.Unix.st_kind)
                        hosts_path)))))
   end
 ;;

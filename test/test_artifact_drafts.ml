@@ -525,18 +525,6 @@ let test_publish_base_uncertain_recovery_and_preflight () =
      Alcotest.(check int) "still publication rev 2" 2 publication.revision;
      Alcotest.(check int) "draft base_publication updated" 2 draft.base_publication
    | _ -> Alcotest.fail "expected idempotent recovery to publication rev 2");
-  (* The base is recorded now. The same call with its title named again
-     publishes nothing. *)
-  let _, published, _ =
-    match Artifacts.read ~base_path ~id:art.id ~revision:None with
-    | Ok found -> found
-    | Error err -> Alcotest.fail (Artifacts.error_message err)
-  in
-  (match Store.publish ~base_path ~actor:"alice" ~target:view.draft.target ~draft_revision:1
-           ~title:published.title ~summary:published.summary () with
-   | Store.Published { publication; already_current = true; _ } ->
-     Alcotest.(check int) "same metadata keeps publication rev 2" 2 publication.revision
-   | _ -> Alcotest.fail "expected already_current at publication rev 2");
   (* External publish causes Publication_moved *)
   let ext_req =
     Artifact.request_of_json
@@ -638,43 +626,6 @@ let test_stale_move_conflict () =
   | Draft.Conflict { current_rev = 2; conflicts = [ { block; reason = Draft.Changed_meanwhile } ]; merged = [] }
     when Draft_block.Block_id.equal block b1.id -> ()
   | _ -> Alcotest.fail "expected stale Move after concurrent Update to conflict with Changed_meanwhile"
-
-let test_publish_again_compares_the_named_metadata () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  with_temp_dir @@ fun base_path ->
-  let art, rev =
-    publish_doc ~base_path ~format:"markdown" ~content:"# Original\n"
-  in
-  let view =
-    match Store.open_draft ~base_path ~actor:"alice" ~artifact_id:art.id ~revision:rev.revision () with
-    | Ok v -> v
-    | Error err -> Alcotest.fail (Store.open_error_message err)
-  in
-  let publish ?title ?summary ?task_id ?goal_id () =
-    match
-      Store.publish ~base_path ~actor:"alice" ~target:view.draft.target
-        ~draft_revision:view.draft.rev ?title ?summary ?task_id ?goal_id ()
-    with
-    | Store.Published { publication; already_current; _ } ->
-      publication.revision, already_current
-    | _ -> Alcotest.fail "expected Published"
-  in
-  (* The body never changes. Each call names one new value, so it publishes;
-     sent again, it names what is published, so it does not. *)
-  List.iteri
-    (fun i (name, call) ->
-       let revision = rev.revision + i + 1 in
-       Alcotest.(check (pair int bool)) name (revision, false) (call ());
-       Alcotest.(check (pair int bool)) (name ^ ", sent again") (revision, true) (call ()))
-    [ "title", (fun () -> publish ~title:"Renamed" ())
-    ; "summary", (fun () -> publish ~summary:"Resummarized" ())
-    ; "task link", (fun () -> publish ~task_id:(Artifact.Set "task-1") ())
-    ; "goal link", (fun () -> publish ~goal_id:(Artifact.Set "goal-1") ())
-    ; "another task", (fun () -> publish ~task_id:(Artifact.Set "task-2") ())
-    ; "task link cleared", (fun () -> publish ~task_id:Artifact.Clear ())
-    ; "goal link cleared", (fun () -> publish ~goal_id:Artifact.Clear ())
-    ]
 
 let test_publish_preserves_untouched_bare_urls () =
   Eio_main.run @@ fun env ->
@@ -1049,7 +1000,6 @@ let () =
       [ Alcotest.test_case "structure, delta, attachment promotion, discussion" `Quick test_structure_delta_attachments_and_discussion ]
     ; "publish_preflight",
       [ Alcotest.test_case "publish, base_uncertain recovery & preflight v2 refusal" `Quick test_publish_base_uncertain_recovery_and_preflight
-      ; Alcotest.test_case "publish again compares the named metadata" `Quick test_publish_again_compares_the_named_metadata
       ; Alcotest.test_case "publish preserves untouched bare URLs verbatim" `Quick test_publish_preserves_untouched_bare_urls
       ]
     ; "export",

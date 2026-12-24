@@ -580,7 +580,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       </div>
 
       <a className="btn-ghost" href=${worldMemoryHash({ kind: 'keeper', id: keeperName })}>
-        공유 기억 기여 보기
+        월드 메모리 기여 보기
       </a>
 
       <div hidden=${diveOpen}>

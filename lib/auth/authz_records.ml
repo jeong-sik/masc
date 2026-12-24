@@ -171,6 +171,4 @@ module Author = struct
     | System_cron -> "the system cron"
     | System_maintenance -> "the system maintenance"
   ;;
-
-  let person user_id = Authenticated (Principal.Human user_id)
 end

@@ -374,6 +374,20 @@ let parse_error_to_string = function
       ^ (errs |> List.map Patchbay_signal.validation_error_to_string
        |> String.concat "; ")
 
+let toml_value_kind = function
+  | Otoml.TomlString _ -> "string"
+  | Otoml.TomlInteger _ -> "integer"
+  | Otoml.TomlFloat _ -> "float"
+  | Otoml.TomlBoolean _ -> "boolean"
+  | Otoml.TomlOffsetDateTime _ -> "offset datetime"
+  | Otoml.TomlLocalDateTime _ -> "local datetime"
+  | Otoml.TomlLocalDate _ -> "local date"
+  | Otoml.TomlLocalTime _ -> "local time"
+  | Otoml.TomlArray _ -> "array"
+  | Otoml.TomlTable _ -> "table"
+  | Otoml.TomlInlineTable _ -> "inline table"
+  | Otoml.TomlTableArray _ -> "array of tables"
+
 let expect_string ~ctx = function
   | Otoml.TomlString s -> Ok s
   | ( Otoml.TomlInteger _
@@ -390,7 +404,7 @@ let expect_string ~ctx = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be a string, got %s" ctx
-              (Otoml_strings.value_kind other)))
+              (toml_value_kind other)))
 
 let expect_bool ~ctx = function
   | Otoml.TomlBoolean b -> Ok b
@@ -408,7 +422,7 @@ let expect_bool ~ctx = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be a boolean, got %s" ctx
-              (Otoml_strings.value_kind other)))
+              (toml_value_kind other)))
 
 let expect_string_array ~ctx = function
   | Otoml.TomlArray items ->
@@ -434,7 +448,7 @@ let expect_string_array ~ctx = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be an array of strings, got %s" ctx
-              (Otoml_strings.value_kind other)))
+              (toml_value_kind other)))
 
 let expect_table_array ?(allow_empty_array = false) ~ctx = function
   | Otoml.TomlArray [] when allow_empty_array -> Ok []
@@ -458,7 +472,7 @@ let expect_table_array ?(allow_empty_array = false) ~ctx = function
                 Error
                   (Invalid_schema
                      (Printf.sprintf "%s[%d] must be a table, got %s" ctx idx
-                        (Otoml_strings.value_kind other))))
+                        (toml_value_kind other))))
       in
       loop 0 [] tables
   | ( Otoml.TomlString _
@@ -475,7 +489,7 @@ let expect_table_array ?(allow_empty_array = false) ~ctx = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be an array of tables ([[...]]), got %s" ctx
-              (Otoml_strings.value_kind other)))
+              (toml_value_kind other)))
 
 let map_schema_err ~ctx = function
   | Ok v -> Ok v
@@ -1248,7 +1262,7 @@ let parse_submission ~id content =
                             (Invalid_schema
                                (Printf.sprintf
                                   "[patch] must be a table, got %s"
-                                  (Otoml_strings.value_kind other))))
+                                  (toml_value_kind other))))
                 | "utilities" ->
                     if Option.is_some utilities then
                       Error (Invalid_schema "duplicate [[utilities]] section")
@@ -1309,7 +1323,7 @@ let parse_submission ~id content =
           Error
             (Invalid_schema
                (Printf.sprintf "TOML root must be a table, got %s"
-                  (Otoml_strings.value_kind other))))
+                  (toml_value_kind other))))
 
 let parse_toml ~id content = Result.map fst (parse_submission ~id content)
 

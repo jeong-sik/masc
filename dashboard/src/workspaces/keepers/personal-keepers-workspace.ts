@@ -14,7 +14,7 @@
 
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
-import { currentUiLang, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
+import { currentUiLang, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { focusNavigationControl, isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
@@ -936,7 +936,7 @@ function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandb
         title: `Memory OS · ${keeperId}`,
         description:
           '개인 Keeper의 Memory OS는 소유자 전용 개인 컨텍스트로 관리되며, Operator Fleet 메모리 관리(/api/v1/keepers/:k/memory-*)는 Operator Fleet에서 확인할 수 있습니다.',
-        secondary: { label: `${resolveCopy(NAV_SUBTAB_COPY.memory)} →`, path: ROUTE.knowledgeMemory },
+        secondary: { label: 'World Memory →', path: ROUTE.knowledgeMemory },
       }
     case 'portrait-candle':
       return {

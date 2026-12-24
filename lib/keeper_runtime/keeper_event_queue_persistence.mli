@@ -100,17 +100,12 @@ type transition = Keeper_event_queue_state.transition =
 type transition_receipt = Keeper_event_queue_state.transition_receipt
 type outbox_entry = Keeper_event_queue_state.outbox_entry
 
-(** What was still to do when a committed transition stopped short. *)
-type followup_stage = [ `Checkpoint | `Wal_compaction | `Projection ]
-
-val followup_stage_to_string : followup_stage -> string
-
 type transition_result =
   | Transition_applied of transition_receipt
   | Transition_already_applied of transition_receipt
   | Transition_committed_followup_failed of
       { receipt : transition_receipt
-      ; stage : followup_stage
+      ; stage : [ `Checkpoint | `Wal_compaction | `Projection ]
       ; detail : string
       }
 

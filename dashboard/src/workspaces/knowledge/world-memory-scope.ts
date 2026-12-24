@@ -254,7 +254,7 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
   }
 
   return html`
-    <section className="mg-world-scope" aria-label="공유 기억 탐색 범위">
+    <section className="mg-world-scope" aria-label="월드 메모리 탐색 범위">
       <div className="mg-controls-row">
         <div className="mg-cat-row">
           ${GROUPS.map(({ id, label }) => html`

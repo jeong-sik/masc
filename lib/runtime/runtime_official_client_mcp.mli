@@ -51,8 +51,6 @@ type phase =
   | Awaiting_initialized
   | Ready
 
-val phase_to_string : phase -> string
-
 type session_snapshot =
   { phase : phase
   ; negotiated_protocol_version : string option

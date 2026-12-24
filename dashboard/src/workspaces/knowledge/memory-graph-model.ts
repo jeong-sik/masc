@@ -1537,7 +1537,7 @@ function formatWorldTopology(
   const readGeometry = () => geometry ??= layoutWorldRelationClaims(readGroups())
   return {
     mode: 'world',
-    title: '공유 기억 관계 · 충돌 그래프',
+    title: '월드 메모리 관계 · 충돌 그래프',
     get subtitle() {
       const { edges, conflictsCount } = readRelations()
       return worldAtlasSubtitle(claims.length, edges.length, conflictsCount)

@@ -21,6 +21,5 @@ end
 val current_write_json :
   Keeper_meta_contract.keeper_meta -> (Yojson.Safe.t, string) result
 (** Serialize and immediately prove that the current exact reader accepts the
-    emitted object. [Keeper_owner_reducer] asks this before it answers a
-    command with a write, so non-finite values and reader/writer drift are
-    refused there. *)
+    emitted object. Persistence must use this guarded surface so non-finite
+    values and reader/writer invariant drift cannot be written. *)

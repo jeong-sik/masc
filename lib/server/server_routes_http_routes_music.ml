@@ -205,87 +205,12 @@ let asset _state request reqd =
            | None -> missing ())
   | _ -> missing ()
 
-(* ---- Instruments ---- *)
-
-let instruments_prefix = "/api/v1/music/instruments/"
-let most_bank = 128
-let most_program = 127
-
-(* "<bank>/<program>", each as the page writes a number. *)
-let called_instrument tail =
-  let number ~most text =
-    match int_of_string_opt text with
-    | Some n when n >= 0 && n <= most && String.equal (string_of_int n) text -> Some n
-    | Some _ | None -> None in
-  match String.split_on_char '/' tail with
-  | [bank; program] ->
-      (match number ~most:most_bank bank, number ~most:most_program program with
-       | Some bank, Some program -> Some (bank, program)
-       | None, _ | _, None -> None)
-  | _ -> None
-
-let why_unread : Soundfont_reading_laws.refusal -> string = function
-  | Not_a_font -> "it is not a SoundFont 2 file"
-  | Compressed -> "its samples are compressed"
-  | Too_large -> "it is too large"
-  | Cut_short | Lacks _ | Breaks _ -> "it is damaged"
-
-(* The file as it is now. An instrument that a page holds is good until this
-   changes. *)
-let instrument_tag (stats : Unix.stats) bank program =
-  Printf.sprintf "%d:%d:%d:%h:%h:%d:%d" stats.st_dev stats.st_ino stats.st_size stats.st_mtime
-    stats.st_ctime bank program
-  |> Http.Response.etag_of_body
-
-let read_instrument ~path ~request ~bank ~program =
-  In_channel.with_open_bin path (fun file ->
-    let stats = Unix.fstat (Unix.descr_of_in_channel file) in
-    let etag = instrument_tag stats bank program in
-    if Http.Response.request_holds_tag ~etag request then etag, Ok None
-    else
-      let slice at length =
-        In_channel.seek file (Int64.of_int at);
-        match In_channel.really_input_string file length with
-        | Some bytes -> bytes
-        | None -> raise End_of_file in
-      etag, Result.map Option.some
-        (Soundfont_instrument.cut ~slice ~size:stats.st_size ~bank ~program))
-
-(* One instrument of the SoundFont that the workspace plays with. The page keeps
-   it and asks again whether it is still the same. *)
-let instrument state _actor request reqd =
-  let path = Http.Request.path request in
-  let prefix = String.length instruments_prefix in
-  let config = Mcp_server.workspace_config state in
-  match called_instrument (String.sub path prefix (String.length path - prefix)) with
-  | None -> fail request reqd `Not_found "missing" "There is no such instrument"
-  | Some (bank, program) ->
-  match Keeper_music_render.configured_soundfont ~base_path:config.Workspace.base_path with
-  | None -> fail request reqd `Not_found "no_soundfont" "[tui] midi_soundfont is not set"
-  | Some path ->
-      let unreadable why =
-        fail request reqd `Service_unavailable "soundfont_unreadable"
-          (Printf.sprintf "The SoundFont set as [tui] midi_soundfont cannot be used: %s" why) in
-      match Domain_pool_ref.submit_cpu_or_inline ~name:"music_instrument" (fun () ->
-        read_instrument ~path ~request ~bank ~program) with
-      | exception (Sys_error why) -> unreadable why
-      | exception (Unix.Unix_error (error, _, _)) -> unreadable (Unix.error_message error)
-      | exception End_of_file -> unreadable "it became shorter while it was read"
-      | _, Error refusal -> unreadable (why_unread refusal)
-      | etag, Ok held ->
-          let cache_control = "private, no-cache" in
-          match held with
-          | None -> Http.Response.bytes_not_modified ~etag ~cache_control reqd
-          | Some bytes -> Http.Response.bytes_cached ~etag ~cache_control ~request
-              ~content_type:"audio/x-soundfont" bytes reqd
-
 let add_routes router =
   let operator = Server_route.Token_permission Masc_domain.CanAdmin in
   router
   |> Server_route.get operator "/api/v1/music/capabilities" capabilities
   |> Server_route.post operator "/api/v1/music/command" command
   |> Server_route.prefix_get Server_route.Ready_read_anyone "/api/v1/music/assets/" asset
-  |> Server_route.prefix_get operator instruments_prefix instrument
 
 module For_testing = struct
   let matches_workspace_manifest = matches_workspace_manifest

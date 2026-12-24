@@ -35,7 +35,12 @@ let transition_result_json = function
     `Assoc
       [ "status", `String "committed_followup_failed"
       ; "transition_id", `String receipt.transition_id
-      ; "stage", `String (Keeper_event_queue_persistence.followup_stage_to_string stage)
+      ; ( "stage"
+        , `String
+            (match stage with
+             | `Checkpoint -> "checkpoint"
+             | `Wal_compaction -> "wal_compaction"
+             | `Projection -> "projection") )
       ; "detail", `String detail
       ]
 ;;

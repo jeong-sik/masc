@@ -62,9 +62,7 @@ type t = private
   ; issue : issue option
   ; terminal : Keeper_turn_terminal.t option
   ; next_action : string option
-  ; terminal_event : (observed_at_unix:float -> Yojson.Safe.t) option
-      (** The event of [terminal]. The caller says when it reads the turn, which
-          dates the event if its row holds no readable time. *)
+  ; terminal_event : Yojson.Safe.t option
   }
 
 val select :

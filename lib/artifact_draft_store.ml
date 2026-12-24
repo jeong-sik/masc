@@ -907,11 +907,9 @@ let link_update_field key = function
   | Published_artifact.Clear -> [ key, `Null ]
   | Published_artifact.Set value -> [ key, `String value ]
 
-let link_unchanged update published =
-  match update with
+let is_unspecified = function
   | Published_artifact.Unspecified -> true
-  | Published_artifact.Clear -> Option.is_none published
-  | Published_artifact.Set value -> Option.equal String.equal (Some value) published
+  | Published_artifact.Clear | Published_artifact.Set _ -> false
 
 let make_revise_request
     ~artifact_id
@@ -1024,15 +1022,11 @@ let publish_impl
                   with
                   | Error err -> Publish_artifact_error err
                   | Ok (_, latest, _) ->
-                    (* Compared with what is published, not with what was
-                       omitted: a call sent again after [Base_uncertain] names
-                       the same title and links, and the draft may already
-                       carry the base the first call recorded. *)
                     let metadata_unchanged =
-                      Option.fold ~none:true ~some:(String.equal latest.title) title
-                      && Option.fold ~none:true ~some:(String.equal latest.summary) summary
-                      && link_unchanged task_id latest.task_id
-                      && link_unchanged goal_id latest.goal_id
+                      Option.is_none title
+                      && Option.is_none summary
+                      && is_unspecified task_id
+                      && is_unspecified goal_id
                     in
                     if latest.revision = initial_draft.base_publication + 1
                        && String.equal latest.body.sha256 rendered_sha256

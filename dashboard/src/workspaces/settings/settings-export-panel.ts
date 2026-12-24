@@ -29,7 +29,6 @@ type Listing =
   | { readonly kind: 'read'; readonly items: readonly TransferItem[] }
 
 interface Made {
-  readonly lockWarnings: readonly string[]
   readonly leftOut: readonly string[]
   readonly openSecrets: readonly string[]
 }
@@ -146,7 +145,6 @@ export function SettingsExportPanel() {
     setMaking({
       kind: 'made',
       made: {
-        lockWarnings: settings?.value.lockWarnings ?? [],
         leftOut: [
           ...(settings?.value.leftOut ?? []).map(leftOutText),
           ...(secrets?.value.leftOut ?? []).map((row) => `${row.name} · ${row.reason}`),
@@ -212,7 +210,6 @@ export function SettingsExportPanel() {
         <section className="set-export-made" data-testid="settings-export-made">
           <p>파일을 내려받았습니다.</p>
           <${Listed} label="암호로 묶이지 않은 비밀값" rows=${making.made.openSecrets} open=${true} />
-          <${Listed} label="설정 파일 잠금 경고" rows=${making.made.lockWarnings} open=${true} />
           <${Listed} label="담지 않은 것" rows=${making.made.leftOut} />
         </section>
       `}

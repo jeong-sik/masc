@@ -1244,7 +1244,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .ap-touch-label,
   .wk-check-label,
   .ap-inc-toggle,
-  .wc-views > button,
+  .wc-period > button,
   .wc-pagination > button,
   .qo-now-turn-keeper,
   .rp-repo-btn,
@@ -1343,7 +1343,7 @@ body:has(.ap-shell[data-mobile="true"]) [role="dialog"][aria-modal="true"] :wher
 }
 
 /* The top bar's buttons lose their words on a phone, so each icon keeps a full-width target. */
-body:has(.ap-shell[data-mobile="true"]) :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-top-btn, .ln-view-btn, .wc-views > button, .ap-copy, .kst-btn) {
+body:has(.ap-shell[data-mobile="true"]) :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-top-btn, .ln-view-btn, .wc-period > button, .ap-copy, .kst-btn) {
   min-width: var(--mobile-touch-target-min);
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;

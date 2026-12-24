@@ -80,3 +80,5 @@ val line_ok : int -> line -> bool
 val request_ok : int -> request -> bool
 
 val opening : request -> int -> lane place
+
+val behind : request -> int -> lane place -> int

@@ -13,7 +13,7 @@
     the zone writes to the external store before the record (design 8.2).
 
     A registration id is drawn here, and drawn again while the snapshot names
-    it, at most {!Authz_write.attempts} times. *)
+    it, at most {!attempts} times. *)
 
 type registered =
   { registration_id : Authz_types.Registration_id.t
@@ -23,6 +23,18 @@ type registered =
             principal. *)
   }
 
+type error =
+  | Id_not_drawn of Authz_id.error  (** [draw] gave a value that is not an id. *)
+  | Body_not_built of Authz_body.error
+  | Commit_failed of Authz_zone.error
+      (** The zone says what it wrote. [Refused] is the reason of the state,
+          and nothing was written. *)
+
+val error_to_string : error -> string
+
+(** Three. *)
+val attempts : int
+
 (** [register zone ~admin ~draw identity] writes an entry for [identity] as the
     human principal [admin]. [draw ()] gives 32 random lowercase hex characters
     for the id ({!Random_id.hex} in the server). *)
@@ -31,7 +43,7 @@ val register
   -> admin:Authz_types.User_id.t
   -> draw:(unit -> string)
   -> Authz_external_identity.t
-  -> (registered, Authz_write.error) result
+  -> (registered, error) result
 
 (** [remove zone ~admin registration_id] removes an open entry as the human
     principal [admin]. *)
@@ -39,4 +51,4 @@ val remove
   :  Authz_zone.t
   -> admin:Authz_types.User_id.t
   -> Authz_types.Registration_id.t
-  -> (unit, Authz_write.error) result
+  -> (unit, error) result

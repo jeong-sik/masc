@@ -1829,7 +1829,7 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => {
       const alerts = [...view.container.querySelectorAll('[role="alert"]')].map((el) => el.textContent ?? '')
       expect(alerts.some((t) => t.includes('플릿 조회 실패'))).toBe(true)
-      expect(alerts.some((t) => t.includes('공유 기억 조회 실패'))).toBe(true)
+      expect(alerts.some((t) => t.includes('World Memory 조회 실패'))).toBe(true)
       expect(alerts.some((t) => t.includes('Candle 조회 실패'))).toBe(true)
     })
     expect(view.container.textContent).not.toContain('등록된 Keeper 없음')
@@ -1974,7 +1974,7 @@ describe('PulseWorkspace DOM Integration', () => {
         data: { state: 'unavailable', reason: 'directory_unavailable' },
       })
       const alerts = [...view.container.querySelectorAll('[role="alert"]')].map((el) => el.textContent ?? '')
-      expect(alerts.some((t) => t.includes('공유 기억 조회 실패') && t.includes('world memory db unreadable'))).toBe(true)
+      expect(alerts.some((t) => t.includes('World Memory 조회 실패') && t.includes('world memory db unreadable'))).toBe(true)
     })
   })
 

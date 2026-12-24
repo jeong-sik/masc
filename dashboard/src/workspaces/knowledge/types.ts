@@ -672,6 +672,7 @@ export interface WorldMvccSummary {
 
 export interface WorldMemoryViewModel {
   readonly ledgerState: 'available' | 'missing'
+  readonly ledgerSha256: string | null
   readonly claimsCount: number
   readonly factsCount: number
   readonly classifiedCount: number | null
@@ -696,10 +697,10 @@ export interface WorldMemoryViewModel {
 }
 
 export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, string> {
-  if (!isRecord(raw)) return err('공유 기억 응답이 JSON 객체가 아닙니다.')
+  if (!isRecord(raw)) return err('World Memory 응답이 JSON 객체가 아닙니다.')
 
   const ledgerState = raw.ledger_state === 'missing' ? 'missing' : raw.ledger_state === 'available' ? 'available' : null
-  if (!ledgerState) return err(`알 수 없는 공유 기억 ledger_state: ${String(raw.ledger_state)}`)
+  if (!ledgerState) return err(`알 수 없는 World Memory ledger_state: ${String(raw.ledger_state)}`)
 
   const inv = isRecord(raw.inventory) ? raw.inventory : {}
   const recent = isRecord(raw.recent_batches) ? raw.recent_batches : null
@@ -801,6 +802,7 @@ export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, st
 
   return ok({
     ledgerState,
+    ledgerSha256: asNonEmptyString(inv.ledger_sha256),
     claimsCount: asSafeInt(inv.claims_count) ?? claims.length,
     factsCount: asSafeInt(inv.facts_count) ?? 0,
     classifiedCount: asSafeInt(inv.classified_count),
@@ -901,7 +903,7 @@ function decodePublicReplacement(raw: unknown, successorId: string): PublicRepla
 }
 
 export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string> {
-  if (!isRecord(raw)) return err('공유 기억 변경 응답이 JSON 객체가 아닙니다.')
+  if (!isRecord(raw)) return err('World Diff 응답이 JSON 객체가 아닙니다.')
   const range = isRecord(raw.range) ? raw.range : {}
   const counts = isRecord(raw.counts) ? raw.counts : {}
   const heat = decodeWorldRetrievalHeat(raw.retrieval_heat)

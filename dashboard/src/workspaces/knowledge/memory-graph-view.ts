@@ -1625,10 +1625,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   return html`
     <section ref=${shellRef}
       className=${`mg-shell${isAtlas ? ' mg-shell--atlas' : ''}${props.matrixPane ? ' mg-shell--world-explorer' : ''}`}
-      data-testid=${`${prefix}-shell`} aria-label=${props.chronologyPane ? '관계와 상세' : activeGraphLayout.title}>
+      data-testid=${`${prefix}-shell`} aria-label=${props.chronologyPane ? '월드 메모리' : activeGraphLayout.title}>
       <header className="mg-header">
         <div className="mg-heading">
-          <h3 className="mg-title">${isAtlas ? props.chronologyPane ? '관계와 상세' : '공유 기억 지도' : activeGraphLayout.title}</h3>
+          <h3 className="mg-title">${isAtlas ? props.chronologyPane ? '월드 메모리' : '월드 메모리 지도' : activeGraphLayout.title}</h3>
           ${selectionContext ? html`
             <div className="mg-selection-context" role="group" aria-label="현재 선택">
               ${selectionContext.content}

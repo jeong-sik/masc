@@ -61,7 +61,7 @@ type transition_result = Keeper_event_queue_persistence.transition_result =
   | Transition_already_applied of transition_receipt
   | Transition_committed_followup_failed of
       { receipt : transition_receipt
-      ; stage : Keeper_event_queue_persistence.followup_stage
+      ; stage : [ `Checkpoint | `Wal_compaction | `Projection ]
       ; detail : string
       }
 
@@ -82,7 +82,7 @@ type source_ack_result =
   | Already_acked of transition_receipt
   | Ack_committed_followup_failed of
       { receipt : transition_receipt
-      ; stage : Keeper_event_queue_persistence.followup_stage
+      ; stage : [ `Checkpoint | `Wal_compaction | `Projection ]
       ; detail : string
       }
 
@@ -867,7 +867,12 @@ let commit_and_project_accepted_cancellation ~base_path name ~applied_at cancell
     | Ok
         (Keeper_event_queue_persistence.Cancellation_committed
           (Transition_committed_followup_failed { receipt; stage; detail })) ->
-      let stage = Keeper_event_queue_persistence.followup_stage_to_string stage in
+      let stage =
+        match stage with
+        | `Checkpoint -> "checkpoint"
+        | `Wal_compaction -> "wal_compaction"
+        | `Projection -> "projection"
+      in
       Error
         (Printf.sprintf
            "accepted cancellation %s committed but %s follow-up failed: %s"

@@ -31,32 +31,27 @@ let contents ~base_path scope =
 (* The authorization log may no longer name a person's Keeper whose
    declaration is left, so that is read as well. *)
 let operators ~(config : Workspace.config) keeper =
-  (* The stores spell the name their own way. Another spelling would be asked
-     for here and kept there, under a Keeper that was not asked for. *)
-  if not (String.equal keeper (Common.safe_filename keeper))
-  then Error "this is not how a Keeper's name is written"
-  else (
-    match Keeper_access.operator_edits_definition ~keeper with
-    | Error refusal -> Error (Keeper_access.definition_refusal_to_string ~keeper refusal)
-    | Ok () ->
-      let path =
-        Filename.concat
-          (Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path)
-          (keeper ^ Config_dir_resolver.keeper_toml_suffix)
+  match Keeper_access.operator_edits_definition ~keeper with
+  | Error refusal -> Error (Keeper_access.definition_refusal_to_string ~keeper refusal)
+  | Ok () ->
+    let path =
+      Filename.concat
+        (Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path)
+        (keeper ^ Config_dir_resolver.keeper_toml_suffix)
+    in
+    if not (Sys.file_exists path)
+    then Ok ()
+    else
+      let* declaration = Safe_ops.read_file_safe path in
+      let* _ =
+        Keeper_toml_loader.parse_toml declaration
+        |> Result.map_error (fun _ -> "this Keeper's declaration could not be read")
       in
-      if not (Sys.file_exists path)
-      then Ok ()
-      else
-        let* declaration = Safe_ops.read_file_safe path in
-        let* _ =
-          Keeper_toml_loader.parse_toml declaration
-          |> Result.map_error (fun _ -> "this Keeper's declaration could not be read")
-        in
-        if Person_keeper_declaration.written_for_a_person declaration
-        then
-          Error
-            (Keeper_access.definition_refusal_to_string ~keeper Keeper_access.Persons_keeper)
-        else Ok ())
+      if Person_keeper_declaration.written_for_a_person declaration
+      then
+        Error
+          (Keeper_access.definition_refusal_to_string ~keeper Keeper_access.Persons_keeper)
+      else Ok ()
 ;;
 
 let documents_here ~config item =

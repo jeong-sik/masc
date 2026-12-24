@@ -4,7 +4,7 @@
     the removed provider-adapter boundary no longer needs to export TTS/STT/session
     helpers. *)
 
-type transport = Voice_config.endpoint_kind =
+type transport =
   | Openai_compat
   | Elevenlabs_direct
   | Voice_mcp
@@ -47,6 +47,15 @@ type stt_request =
   }
 
 let normalize_label label = String.trim label |> String.lowercase_ascii
+
+let string_of_transport = function
+  | Openai_compat -> "openai_compat"
+  | Elevenlabs_direct -> "elevenlabs_direct"
+  | Voice_mcp -> "voice_mcp"
+  | Macos_say -> "macos_say"
+  | Espeak_ng -> "espeak_ng"
+  | Whisper_cli -> "whisper_cli"
+;;
 
 let openai_compat_adapter =
   { canonical_name = "voice-openai-compat"
@@ -126,7 +135,7 @@ let resolve_adapter label =
 ;;
 
 let adapter_labels (adapter : adapter) =
-  adapter.canonical_name :: Voice_config.string_of_endpoint_kind adapter.transport :: adapter.aliases
+  adapter.canonical_name :: string_of_transport adapter.transport :: adapter.aliases
 ;;
 
 let adapter_for_endpoint_kind = function
@@ -530,7 +539,7 @@ let tts_command_for_endpoint (endpoint : Voice_config.endpoint) ~voice ~message 
       (Printf.sprintf
          "voice config endpoint %s is reached over %s, not by running a command"
          endpoint.Voice_config.id
-         (Voice_config.string_of_endpoint_kind adapter.transport))
+         (string_of_transport adapter.transport))
   | Whisper_cli ->
     Error
       (Printf.sprintf "voice config endpoint %s transcribes and does not speak"
@@ -596,7 +605,7 @@ let voice_listing_command_for_endpoint (endpoint : Voice_config.endpoint) =
          "voice config endpoint %s is reached over %s, which is not asked by running a \
           command"
          endpoint.Voice_config.id
-         (Voice_config.string_of_endpoint_kind adapter.transport))
+         (string_of_transport adapter.transport))
 ;;
 
 (* The audio container a file declares in its first bytes. A closed set of the
@@ -676,7 +685,7 @@ let stt_command_for_endpoint (endpoint : Voice_config.endpoint) ~audio_file ~mod
       (Printf.sprintf
          "voice config endpoint %s is reached over %s, not by running a command"
          endpoint.Voice_config.id
-         (Voice_config.string_of_endpoint_kind adapter.transport))
+         (string_of_transport adapter.transport))
   | Macos_say | Espeak_ng ->
     Error
       (Printf.sprintf "voice config endpoint %s speaks and does not transcribe"

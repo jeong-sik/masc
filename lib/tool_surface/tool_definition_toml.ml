@@ -8,13 +8,31 @@ open Toml_access
 
 (* JSON Schema [type] values a param may declare. The vocabulary grows only
    when a consumer grows; an unknown value is a boot error, never a default. *)
-type param_type = Llm_provider.Types.param_type
+type param_type =
+  | Ptype_string
+  | Ptype_integer
+  | Ptype_number
+  | Ptype_boolean
+  | Ptype_object
+  | Ptype_array
 
-let param_type_to_string = Llm_provider.Types.param_type_to_string
+let param_type_of_string = function
+  | "string" -> Ok Ptype_string
+  | "integer" -> Ok Ptype_integer
+  | "number" -> Ok Ptype_number
+  | "boolean" -> Ok Ptype_boolean
+  | "object" -> Ok Ptype_object
+  | "array" -> Ok Ptype_array
+  | other -> Error (sprintf "unknown type %S" other)
+;;
 
-let param_type_of_string raw =
-  Llm_provider.Types.param_type_of_string raw
-  |> Result.map_error (fun other -> sprintf "unknown type %S" other)
+let param_type_to_string = function
+  | Ptype_string -> "string"
+  | Ptype_integer -> "integer"
+  | Ptype_number -> "number"
+  | Ptype_boolean -> "boolean"
+  | Ptype_object -> "object"
+  | Ptype_array -> "array"
 ;;
 
 (* ── TOML value accessors ─────────────────────────────────────────────── *)
@@ -207,8 +225,8 @@ let rec param_of_pairs ~context ?(role_allowed = false) pairs =
       let* role = param_role_of_string ~context:role_context text in
       let* declared = find_param_type ~context pairs in
       (match declared with
-       | Llm_provider.Types.String -> Ok (Some role)
-       | Llm_provider.Types.Integer | Llm_provider.Types.Number | Llm_provider.Types.Boolean | Llm_provider.Types.Object | Llm_provider.Types.Array ->
+       | Ptype_string -> Ok (Some role)
+       | Ptype_integer | Ptype_number | Ptype_boolean | Ptype_object | Ptype_array ->
          Error
            (sprintf
               "%s is only valid for type string params, this param is type %s"
@@ -272,13 +290,13 @@ and typed_schema_json ~context pairs =
          executor reads. *)
       let* items =
         match declared with
-        | Llm_provider.Types.String ->
+        | Ptype_string ->
           let* values = as_string_list ~context:key_context value in
           Ok (List.map (fun v -> `String v) values)
-        | Llm_provider.Types.Integer ->
+        | Ptype_integer ->
           let* values = as_int_list ~context:key_context value in
           Ok (List.map (fun v -> `Int v) values)
-        | Llm_provider.Types.Number | Llm_provider.Types.Boolean | Llm_provider.Types.Object | Llm_provider.Types.Array ->
+        | Ptype_number | Ptype_boolean | Ptype_object | Ptype_array ->
           Error
             (sprintf
                "%s is only valid for type string or integer params, this param is type %s"
@@ -293,19 +311,19 @@ and typed_schema_json ~context pairs =
       Ok (Some ("enum", `List items))
     | "default" ->
       (match declared with
-       | Llm_provider.Types.Integer ->
+       | Ptype_integer ->
          let* v = as_int ~context:key_context value in
          Ok (Some ("default", `Int v))
-       | Llm_provider.Types.Boolean ->
+       | Ptype_boolean ->
          let* v = as_bool ~context:key_context value in
          Ok (Some ("default", `Bool v))
-       | Llm_provider.Types.String ->
+       | Ptype_string ->
          (* A string default names which value a caller gets by omitting the
             key, the same way an integer one does. It was refused, so a tool
             that had one could not be declared here at all. *)
          let* v = as_non_empty_string ~context:key_context value in
          Ok (Some ("default", `String v))
-       | Llm_provider.Types.Number | Llm_provider.Types.Object | Llm_provider.Types.Array ->
+       | Ptype_number | Ptype_object | Ptype_array ->
          Error
            (sprintf
               "%s is not supported for type %s"
@@ -316,13 +334,13 @@ and typed_schema_json ~context pairs =
          serializes as 0 and a number bound as 0.0, and the two are different
          bytes on the wire. *)
       (match declared with
-       | Llm_provider.Types.Integer ->
+       | Ptype_integer ->
          let* v = as_int ~context:key_context value in
          Ok (Some (key, `Int v))
-       | Llm_provider.Types.Number ->
+       | Ptype_number ->
          let* v = as_float ~context:key_context value in
          Ok (Some (key, `Float v))
-       | Llm_provider.Types.String | Llm_provider.Types.Boolean | Llm_provider.Types.Object | Llm_provider.Types.Array ->
+       | Ptype_string | Ptype_boolean | Ptype_object | Ptype_array ->
          Error
            (sprintf
               "%s is only valid for type integer or number params, this param is type %s"
@@ -332,7 +350,7 @@ and typed_schema_json ~context pairs =
       (* A [number] bound, not an [integer] one: tool_execute's timeout_sec and
          the keeper sandbox durations are seconds, and "greater than zero" is
          what they mean -- zero is not a timeout. *)
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Number in
+      let* () = only_for ~context:key_context ~declared Ptype_number in
       let* v = as_float ~context:key_context value in
       Ok (Some ("exclusiveMinimum", `Float v))
     | "exclusive_maximum" ->
@@ -340,31 +358,31 @@ and typed_schema_json ~context pairs =
          pointer coordinates are viewport fractions in [0,1), and
          Browser_pointer.point_of_json refuses 1.0 itself; [maximum] would
          advertise 1.0 as valid. *)
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Number in
+      let* () = only_for ~context:key_context ~declared Ptype_number in
       let* v = as_float ~context:key_context value in
       Ok (Some ("exclusiveMaximum", `Float v))
     | "max_length" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.String in
+      let* () = only_for ~context:key_context ~declared Ptype_string in
       let* v = as_int ~context:key_context value in
       Ok (Some ("maxLength", `Int v))
     | "min_length" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.String in
+      let* () = only_for ~context:key_context ~declared Ptype_string in
       let* v = as_int ~context:key_context value in
       Ok (Some ("minLength", `Int v))
     | "pattern" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.String in
+      let* () = only_for ~context:key_context ~declared Ptype_string in
       let* v = as_provider_portable_pattern ~context:key_context value in
       Ok (Some ("pattern", `String v))
     | "max_items" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Array in
+      let* () = only_for ~context:key_context ~declared Ptype_array in
       let* v = as_int ~context:key_context value in
       Ok (Some ("maxItems", `Int v))
     | "min_items" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Array in
+      let* () = only_for ~context:key_context ~declared Ptype_array in
       let* v = as_int ~context:key_context value in
       Ok (Some ("minItems", `Int v))
     | "unique_items" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Array in
+      let* () = only_for ~context:key_context ~declared Ptype_array in
       let* v = as_bool ~context:key_context value in
       Ok (Some ("uniqueItems", `Bool v))
     | "additional_properties" ->
@@ -373,7 +391,7 @@ and typed_schema_json ~context pairs =
          what an undeclared key must look like, which is how tool_execute's
          [env] admits any name and demands a string value. Only the value type
          is read here -- a nested [params] would be a different key. *)
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Object in
+      let* () = only_for ~context:key_context ~declared Ptype_object in
       (match value with
        | Otoml.TomlBoolean flag ->
          let* undeclared_keys =
@@ -395,19 +413,19 @@ and typed_schema_json ~context pairs =
        | Otoml.TomlArray _ | Otoml.TomlTableArray _ -> Error
            (sprintf "%s must be a boolean or a table, got %s" key_context (shape value)))
     | "min_properties" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Object in
+      let* () = only_for ~context:key_context ~declared Ptype_object in
       let* v = as_int ~context:key_context value in
       Ok (Some ("minProperties", `Int v))
     | "max_properties" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Object in
+      let* () = only_for ~context:key_context ~declared Ptype_object in
       let* v = as_int ~context:key_context value in
       Ok (Some ("maxProperties", `Int v))
     | "params" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Object in
+      let* () = only_for ~context:key_context ~declared Ptype_object in
       let* parsed = params_of_value ~context:key_context value in
       Ok (Some ("properties", `Assoc (List.map (fun p -> p.param_name, p.param_json) parsed)))
     | "items" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Array in
+      let* () = only_for ~context:key_context ~declared Ptype_array in
       let* item_pairs = as_table_pairs ~context:key_context value in
       let* json = items_json ~context:key_context item_pairs in
       Ok (Some ("items", json))
@@ -421,10 +439,10 @@ and typed_schema_json ~context pairs =
      Antigravity turn failed on it. *)
   let* () =
     match declared, List.mem_assoc "items" pairs with
-    | Llm_provider.Types.Array, false ->
+    | Ptype_array, false ->
       Error (sprintf "%s: an array parameter must declare items" context)
-    | Llm_provider.Types.Array, true
-    | (Llm_provider.Types.String | Llm_provider.Types.Integer | Llm_provider.Types.Number | Llm_provider.Types.Boolean | Llm_provider.Types.Object), _ ->
+    | Ptype_array, true
+    | (Ptype_string | Ptype_integer | Ptype_number | Ptype_boolean | Ptype_object), _ ->
       Ok ()
   in
   (* A nested object carries its children's [required] as a sibling list, the
@@ -433,7 +451,7 @@ and typed_schema_json ~context pairs =
      Schema puts it. *)
   let* fields =
     match declared, List.assoc_opt "params" pairs with
-    | Llm_provider.Types.Object, Some value ->
+    | Ptype_object, Some value ->
       let* parsed = params_of_value ~context value in
       let fields = with_undeclared_keys_default ~pairs fields in
       (match List.filter (fun p -> p.param_required) parsed with
@@ -444,8 +462,8 @@ and typed_schema_json ~context pairs =
             @ [ ( "required"
                 , `List (List.map (fun p -> `String p.param_name) needed) )
               ]))
-    | (Llm_provider.Types.Object, None)
-    | ((Llm_provider.Types.String | (Llm_provider.Types.Integer | (Llm_provider.Types.Number | (Llm_provider.Types.Boolean | Llm_provider.Types.Array)))), _) -> Ok fields
+    | (Ptype_object, None)
+    | ((Ptype_string | (Ptype_integer | (Ptype_number | (Ptype_boolean | Ptype_array)))), _) -> Ok fields
   in
   Ok (`Assoc fields)
 
@@ -479,8 +497,8 @@ and items_json ~context pairs =
   let* declared = find_param_type ~context pairs in
   let* () =
     match declared with
-    | Llm_provider.Types.String | Llm_provider.Types.Integer | Llm_provider.Types.Object -> Ok ()
-    | Llm_provider.Types.Number | Llm_provider.Types.Boolean | Llm_provider.Types.Array ->
+    | Ptype_string | Ptype_integer | Ptype_object -> Ok ()
+    | Ptype_number | Ptype_boolean | Ptype_array ->
       Error
         (sprintf
            "%s.type %s is not supported for items"
@@ -495,7 +513,7 @@ and items_json ~context pairs =
        The two key sets used to differ, so a string element could not say how
        short it may be even though a string parameter could. *)
     | "enum" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.String in
+      let* () = only_for ~context:key_context ~declared Ptype_string in
       let* values = as_string_list ~context:key_context value in
       let* () =
         match values with
@@ -507,19 +525,19 @@ and items_json ~context pairs =
       let* text = as_non_empty_string ~context:key_context value in
       Ok (Some ("description", `String text))
     | "minimum" | "maximum" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Integer in
+      let* () = only_for ~context:key_context ~declared Ptype_integer in
       let* v = as_int ~context:key_context value in
       Ok (Some (key, `Int v))
     | "min_length" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.String in
+      let* () = only_for ~context:key_context ~declared Ptype_string in
       let* v = as_int ~context:key_context value in
       Ok (Some ("minLength", `Int v))
     | "max_length" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.String in
+      let* () = only_for ~context:key_context ~declared Ptype_string in
       let* v = as_int ~context:key_context value in
       Ok (Some ("maxLength", `Int v))
     | "pattern" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.String in
+      let* () = only_for ~context:key_context ~declared Ptype_string in
       let* v = as_provider_portable_pattern ~context:key_context value in
       Ok (Some ("pattern", `String v))
     | "additional_properties" ->
@@ -528,7 +546,7 @@ and items_json ~context pairs =
          what an undeclared key must look like, which is how tool_execute's
          [env] admits any name and demands a string value. Only the value type
          is read here -- a nested [params] would be a different key. *)
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Object in
+      let* () = only_for ~context:key_context ~declared Ptype_object in
       (match value with
        | Otoml.TomlBoolean flag ->
          let* undeclared_keys =
@@ -550,22 +568,22 @@ and items_json ~context pairs =
        | Otoml.TomlArray _ | Otoml.TomlTableArray _ -> Error
            (sprintf "%s must be a boolean or a table, got %s" key_context (shape value)))
     | "min_properties" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Object in
+      let* () = only_for ~context:key_context ~declared Ptype_object in
       let* v = as_int ~context:key_context value in
       Ok (Some ("minProperties", `Int v))
     | "max_properties" ->
-      let* () = only_for ~context:key_context ~declared Llm_provider.Types.Object in
+      let* () = only_for ~context:key_context ~declared Ptype_object in
       let* v = as_int ~context:key_context value in
       Ok (Some ("maxProperties", `Int v))
     | "params" ->
       (match declared with
-       | Llm_provider.Types.Object ->
+       | Ptype_object ->
          let* parsed = params_of_value ~context:key_context value in
          Ok
            (Some
               ("properties", `Assoc (List.map (fun p -> p.param_name, p.param_json) parsed)))
-       | Llm_provider.Types.String | Llm_provider.Types.Integer | Llm_provider.Types.Number | Llm_provider.Types.Boolean
-       | Llm_provider.Types.Array ->
+       | Ptype_string | Ptype_integer | Ptype_number | Ptype_boolean
+       | Ptype_array ->
          Error (sprintf "%s is only valid when the items type is object" key_context))
     | other -> Error (sprintf "%s: unknown key %S" context other)
   in
@@ -578,11 +596,11 @@ and items_json ~context pairs =
      time, because the set of block types is Slack's to change, not ours. *)
   let* params, fields =
     match declared, List.assoc_opt "params" pairs with
-    | Llm_provider.Types.Object, Some value ->
+    | Ptype_object, Some value ->
       let* parsed = params_of_value ~context value in
       Ok (parsed, with_undeclared_keys_default ~pairs fields)
-    | (Llm_provider.Types.Object, None)
-    | ((Llm_provider.Types.String | (Llm_provider.Types.Integer | (Llm_provider.Types.Number | (Llm_provider.Types.Boolean | Llm_provider.Types.Array)))), _) ->
+    | (Ptype_object, None)
+    | ((Ptype_string | (Ptype_integer | (Ptype_number | (Ptype_boolean | Ptype_array)))), _) ->
       Ok ([], fields)
   in
   (* Same rule as a nested object: the item's required children are listed on

@@ -177,7 +177,7 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     }))
 
     const view = render(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    const diveBtn = await view.findByRole('button', { name: '관계와 상세' })
+    const diveBtn = await view.findByRole('button', { name: 'Dive · 관계와 상세' })
     fireEvent.click(diveBtn)
 
     await vi.waitFor(() => {

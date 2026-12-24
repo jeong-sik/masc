@@ -3,7 +3,7 @@ import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { TimeWindow } from '../../core/time-window'
 import { currentUiLang } from '../../lib/copy'
 import { labelForWorldEdgeKind } from './memory-graph-model'
-import { WorldMemoryHistoryCoverage } from './world-memory-chronology'
+import { WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker } from './world-memory-chronology'
 import { WORLD_MEMORY_CHANGE_LABELS, type WorldMemoryChronicleEvent, type WorldMemoryChronology } from './world-memory-chronology-model'
 import { hasPartialWorldHistory, type WorldClaimRow, type WorldDiffViewModel } from './types'
 import './world-memory-reading.css'
@@ -74,7 +74,8 @@ function RecordText({ event, heading }: { event: WorldMemoryChronicleEvent; head
   const statement = event.claimLabel ?? event.summary
   return html`<div className="wm-reading-record">
     <p className="wm-reading-meta">
-      ${when ? html`<time dateTime=${when.toISOString()}>${recordDates[currentUiLang()].format(when)}</time>` : '시각 미상'} · ${event.relation ? labelForWorldEdgeKind(event.relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]}
+      ${when ? html`<time dateTime=${when.toISOString()}>${recordDates[currentUiLang()].format(when)}</time>` : '시각 미상'}
+      · ${event.relation ? labelForWorldEdgeKind(event.relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]}
       ${event.authorKeeper && html` · ${event.authorKeeper}`}
     </p>
     ${event.previousClaimText && html`<p><span>이전</span> ${event.previousClaimText}</p>`}
@@ -93,6 +94,7 @@ export function WorldMemoryReading(props: {
   chronology: WorldMemoryChronology | null
   diff: WorldDiffViewModel | null
   window: TimeWindow
+  onWindowChange: (window: TimeWindow) => void
   historyStatus: ReadStatus
   currentStatus: ReadStatus
   onDive: (button: HTMLButtonElement, claim?: WorldClaimRow, event?: WorldMemoryChronicleEvent) => void
@@ -123,20 +125,24 @@ export function WorldMemoryReading(props: {
     setPosition({ window: props.window, page: next })
     setExpanded(null)
   }
-  return html`<section className="kn-section wc-chronology wm-reading" aria-label="공유 기억 읽기">
+  return html`<section className="kn-section wc-chronology wm-reading" aria-label="세계 기억 읽기">
+    <div className="wc-header">
+      <h3 className="wc-title">세계 기억</h3>
+      <button type="button" className="btn-ghost" onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement)}>Dive · 관계와 상세</button>
+    </div>
     <div className="wc-controls">
       <div className="kn-chips" role="group" aria-label="기억 정렬">
         ${LENSES.map(([id, label]) => html`
           <button key=${id} type="button" className="btn-ghost btn-sm" aria-pressed=${lens === id}
             onClick=${() => { setLens(id); setPage(0) }}>${label}</button>`)}
       </div>
-      <button type="button" className="btn-ghost" onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement)}>관계와 상세</button>
+      ${lens !== 'participants' && html`<${WorldMemoryPeriodPicker} window=${props.window} onWindowChange=${props.onWindowChange} />`}
     </div>
     ${lens !== 'participants' && status === 'ready' && html`<${WorldMemoryHistoryCoverage} coverage=${coverage} />`}
     ${lens !== 'participants' && unresolvedRelations > 0 && html`<p className="wc-coverage">이 기간의 공개 관계 추가 ${unresolvedRelations}건은 연결된 기억의 원문을 확인할 수 없습니다.</p>`}
     ${status !== 'ready' && html`<p className="wc-empty" role="status">${subject}${status === 'loading' ? '을 불러오는 중입니다.'
       : status === 'failed' ? '을 불러오지 못했습니다.' : '을 확인할 수 없습니다.'}</p>`}
-    ${currentFallback && html`<h2>현재 공유된 기억 · 참여 키퍼순</h2>`}
+    ${currentFallback && html`<h4>현재 공유된 기억 · 참여 키퍼순</h4>`}
     ${status === 'ready' && (rows.length === 0 || currentFallback) && html`<p className="wc-empty" role="status">${lens === 'participants' ? '현재 조회된 공유 기억이 없습니다.'
         : partial ? '확인 가능한 변경 기록에서 이 조건에 맞는 기억을 찾지 못했습니다.'
         : lens === 'changed' ? '조회한 기간에 기억의 수정, 지지 변화, 철회 또는 공개 관계 추가가 없습니다.' : '조회한 기간의 기록에 공유 기억의 변화가 없습니다.'}</p>`}
@@ -146,7 +152,7 @@ export function WorldMemoryReading(props: {
           const heading = (ranking === 'participants' || event?.kind === 'edge_added' ? row.claim?.claim : event?.claimLabel)
             || row.claim?.claim || event?.summary || '기억 본문 미기록'
           return html`<li key=${row.key}>
-            <h2>${heading}</h2>
+            <h4>${heading}</h4>
             ${ranking === 'participants' ? html`<p className="wm-reading-meta">${row.participants.length
               ? '현재 참여 ' + row.participants.length + '명 · ' + row.participants.join(', ') : '참여 키퍼 미기록'}</p>`
               : event && html`<${RecordText} event=${event} heading=${heading} />`}

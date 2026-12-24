@@ -506,12 +506,11 @@ let latest_causal_event_of ~blocker_event timeline =
   | None -> latest_causal_from_timeline timeline
 
 let turn_events ~observed_at_unix (turn : Turn.t) =
-  [ Option.map (fun event -> event ~observed_at_unix) turn.terminal_event
+  [ turn.terminal_event
   ; Option.bind turn.decision
       (decision_timeline_event ?next_human_action:turn.next_action ~observed_at_unix)
-  ; Option.map (fun (row : Keeper_execution_receipt.observed_row) ->
-      receipt_timeline_event ?next_human_action:turn.next_action ~observed_at_unix row.json)
-      turn.receipt
+  ; Option.bind turn.receipt (fun row ->
+      receipt_timeline_event ?next_human_action:turn.next_action row.json)
   ]
   |> List.filter_map Fun.id
 ;;

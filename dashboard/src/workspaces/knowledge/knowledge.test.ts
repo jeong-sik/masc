@@ -1661,7 +1661,7 @@ describe('workspaces/knowledge', () => {
     )
     await flushUi()
 
-    container.querySelector<HTMLButtonElement>('section[aria-label="공유 기억 읽기"] .wc-controls > button')!.click()
+    container.querySelector<HTMLButtonElement>('section[aria-label="세계 기억 읽기"] .wc-header button')!.click()
     await flushUi()
     expect(fetchedUrls).toContain('/api/v1/memory/diff?scope=world&window=24h')
     expect(container.textContent).toContain('main is squash-only')
@@ -1685,7 +1685,7 @@ describe('workspaces/knowledge', () => {
     const refresh = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === '새로고침')!
     worldAvailable = false
     refresh.click()
-    await vi.waitFor(() => expect(container.textContent).toContain('공유 기억 조회 실패'))
+    await vi.waitFor(() => expect(container.textContent).toContain('World Memory 조회 실패'))
     expect(container.textContent).toContain('+1 / ~0 / -0')
     expect(container.querySelector('[aria-label="Temporal Memory Diff"]')?.textContent).toContain('fact_id')
     worldAvailable = true
@@ -2430,18 +2430,15 @@ describe('workspaces/knowledge', () => {
     expect(linksDisclosure?.open).toBe(false)
     expect(linksDisclosure?.querySelector('summary')?.textContent).toContain('Backlinks 1 · Outgoing 1')
 
-    // Memory tab collapses Temporal Diff raw JSON
+    // Memory tab removes duplicate timeWindow chips and collapses Temporal Diff raw JSON
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(3)
 
-    // The top bar picks the period; the screen has no second picker, in the list or in the details.
-    const periodButtons = () => [...container.querySelectorAll('button')].filter((button) => /^(24|7|30)(시간|일|h|d)$/.test(button.textContent!.trim()))
-    expect(periodButtons()).toEqual([])
-    container.querySelector<HTMLButtonElement>('section[aria-label="공유 기억 읽기"] .wc-controls > button')!.click()
+    expect(container.querySelector('[aria-label="전역 시간 창 (timeWindow)"]')).toBeNull()
+    container.querySelector<HTMLButtonElement>('section[aria-label="세계 기억 읽기"] .wc-header button')!.click()
     await flushUi()
-    expect(periodButtons()).toEqual([])
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((b) => b.textContent?.includes('Temporal Diff'))!
     diffTab.click()

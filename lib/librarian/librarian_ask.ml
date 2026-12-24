@@ -360,6 +360,12 @@ let ask_room env (input : room_input) =
   | Lane_unanswered slots -> Ok (Room_result.Room_not_answered { question = room.question; slots })
 ;;
 
+let failed_kind : Read_result.failed -> string = function
+  | Raised -> "raised"
+  | Flow_stopped -> "flow_stopped"
+  | Read_failed -> "read_failed"
+;;
+
 (* The failure's text goes to the structured log; the result carries its
    kind. *)
 let finished ~(place : Librarian_machine.place) ~what ~failed asked =
@@ -368,7 +374,7 @@ let finished ~(place : Librarian_machine.place) ~what ~failed asked =
       ~keeper_name:place.keeper_id
       "librarian %s failed (%s): %s"
       what
-      (Read_result.failed_to_string failure)
+      (failed_kind failure)
       detail;
     failed failure
   in

@@ -75,17 +75,25 @@ type Places = [f32; 4];
 
 /// What is the same for every note.
 pub struct World<'a> {
-    pub pcm: &'a [i16],
+    /// The samples of each font.
+    pub sounds: &'a [Vec<i16>],
     pub rate: f32,
     pub cutoffs: &'a Cutoffs,
 }
 
-/// The sound of one block: left and right in turn, and what goes to the effects.
-pub struct Block<'a> {
-    pub out: &'a mut [f32],
-    pub to_reverb: &'a mut [f32],
-    pub to_chorus: &'a mut [f32],
-}
+/// The sound of one block in each of the four places.
+pub type Buses = [[f32; BLOCK]; 4];
+
+/// The frames of a block, to count along a line that is straight in it.
+const FRAMES: [f32; BLOCK] = {
+    let mut frames = [0.; BLOCK];
+    let mut i = 0;
+    while i < BLOCK {
+        frames[i] = i as f32;
+        i += 1;
+    }
+    frames
+};
 
 /// The value of a controller for a modulator (8.2), from 0 to 1 or -1 to 1.
 fn controller(source: u16, note: &Note, line: &Line) -> f32 {
@@ -209,10 +217,15 @@ impl Voice {
             || self.around(recording).is_none() && self.at >= recording.last as f64
     }
 
-    /// Adds one block, or the part of it that there is room for.
-    pub fn render(&mut self, recording: &Recording, world: &World, block: &mut Block) {
-        let &World { pcm, rate, .. } = world;
-        let frames = block.to_reverb.len();
+    /// Adds so many frames, up to a block.
+    pub fn render(
+        &mut self,
+        recording: &Recording,
+        world: &World,
+        frames: usize,
+        buses: &mut Buses,
+    ) {
+        let rate = world.rate;
         if frames == 0 || self.silent {
             return;
         }
@@ -233,7 +246,7 @@ impl Voice {
         let cents = cents.floor();
         let around = self.around(recording);
         let reader = Reader {
-            pcm,
+            pcm: &world.sounds[recording.sound],
             start: recording.first,
             end: around.map_or(recording.last, |a| a.1),
             around,
@@ -255,30 +268,21 @@ impl Voice {
         }
         let sound = &mut played[..frames];
         (self.filter).pass(world.cutoffs, cutoff, self.set.resonance, sound);
-        let played = &mut played[..count];
-        let part = |from: f32, to: f32| (to - from) / frames as f32;
-        let (mut loud, step) = (self.amplitude, part(self.amplitude, amplitude));
-        for x in played.iter_mut() {
-            *x *= loud;
-            loud += step;
+        // Where the recording has ended the filter would go on ringing.
+        played[count..].fill(0.);
+        // Over the whole block these go several frames at a time. After its frames
+        // there is nothing in it.
+        let step = |from: f32, to: f32| (to - from) / frames as f32;
+        let louder = step(self.amplitude, amplitude);
+        for i in 0..BLOCK {
+            played[i] *= self.amplitude + louder * FRAMES[i];
         }
         let places = self.set.places;
-        let [mut left, mut right, to_reverb, to_chorus] =
-            std::array::from_fn(|i| (self.places[i], part(self.places[i], places[i])));
-        for (x, frame) in played.iter().zip(block.out.chunks_exact_mut(2)) {
-            frame[0] += x * left.0;
-            frame[1] += x * right.0;
-            left.0 += left.1;
-            right.0 += right.1;
-        }
-        for ((mut amount, step), effect) in [
-            (to_reverb, &mut *block.to_reverb),
-            (to_chorus, &mut *block.to_chorus),
-        ] {
-            if amount > 0. || step > 0. {
-                for (x, value) in played.iter().zip(effect) {
-                    *value += x * amount;
-                    amount += step;
+        for (bus, (was, is)) in buses.iter_mut().zip(self.places.into_iter().zip(places)) {
+            if was != 0. || is != 0. {
+                let more = step(was, is);
+                for i in 0..BLOCK {
+                    bus[i] += played[i] * (was + more * FRAMES[i]);
                 }
             }
         }

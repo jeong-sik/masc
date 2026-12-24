@@ -31,7 +31,7 @@ function WireArchiveInputs({ row, snapshot, target, selectedIndex, onOpenInput }
     <ul className="kp-wire-inputs" aria-label="이 메시지의 보관 입력" role="list">
       ${row.parts.slice(offset, offset + PAGE_SIZE).map((part) => {
         const label = part.index === snapshot.automaticMemoryDigest?.partIndex ? '자동 기억'
-          : part.index === snapshot.automaticWorldRecall?.partIndex ? '공유 기억' : providerInputPartLabel(part)
+          : part.index === snapshot.automaticWorldRecall?.partIndex ? '월드 메모리' : providerInputPartLabel(part)
         return html`
           <li key=${part.index}>
             <button type="button" className="kp-reply-evidence-position tnum"

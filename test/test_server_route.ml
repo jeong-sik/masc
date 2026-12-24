@@ -1076,53 +1076,6 @@ let test_music_studio_routes () =
   check int "private command module has no asset route" 404 (asset revision "studio-command.mjs").status
 ;;
 
-(* The page's player gets an instrument of the SoundFont that the workspace
-   plays with, and keeps it until that file is another one. *)
-let test_music_instrument_route () =
-  with_authentication @@ fun ~base_path ~fx ~clock:_ ->
-  let admin = Masc_test_rbac_fixture.admin_headers fx in
-  let router = Server_routes_http_routes_music.add_routes (Router.create ()) in
-  let at bank program = Printf.sprintf "/api/v1/music/instruments/%s/%s" bank program in
-  let get ?(headers = []) bank program = dispatch ~headers:(headers @ admin) router (at bank program) in
-  let code response =
-    Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "code" |> to_string) in
-  check int "missing credential" 401 (dispatch router (at "0" "0")).status;
-  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
-  check int "worker cannot read it" 403 (dispatch ~headers:worker router (at "0" "0")).status;
-  let refused what status expected response =
-    check int what status response.status;
-    check string what expected (code response) in
-  refused "no SoundFont is set" 404 "no_soundfont" (get "0" "0");
-  let config = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  Fs_compat.mkdir_p (Filename.dirname config);
-  let write path data = Out_channel.with_open_bin path (fun ch -> output_string ch data) in
-  let font = Filename.concat base_path "band.sf2" in
-  let settings = if Sys.file_exists config then In_channel.with_open_bin config In_channel.input_all else "" in
-  write config (Printf.sprintf "%s\n[tui]\nmidi_soundfont = %S\n" settings font);
-  refused "the file is not there" 503 "soundfont_unreadable" (get "0" "0");
-  write font "not a font";
-  refused "the file is no SoundFont" 503 "soundfont_unreadable" (get "0" "0");
-  let rec good () =
-    let file = Random_font.font () in
-    match Soundfont_instrument.cut ~slice:(String.sub file) ~size:(String.length file) ~bank:0 ~program:0 with
-    | Ok instrument -> file, instrument
-    | Error _ -> good () in
-  let file, instrument = good () in
-  write font file;
-  let first = get "0" "0" in
-  check int "an instrument" 200 first.status;
-  check string "it is the one that was cut out" instrument first.body;
-  let tag response = List.assoc "etag" response.headers in
-  let held = get ~headers:[ "if-none-match", tag first ] "0" "0" in
-  check int "the page has it already" 304 held.status;
-  check string "nothing is sent again" "" held.body;
-  check bool "another instrument has another tag" false (String.equal (tag first) (tag (get "0" "1")));
-  write font (file ^ "\000");
-  check int "another file is sent" 200 (get ~headers:[ "if-none-match", tag first ] "0" "0").status;
-  List.iter (fun (bank, program) -> refused "no such instrument" 404 "missing" (get bank program))
-    [ "129", "0"; "0", "128"; "-1", "0"; "00", "0"; "0x1", "0"; "", "0"; "0", "0/1" ]
-;;
-
 (* The capability tells the companion on PATH from the one this build was
    made from, and says so when it cannot read which one it is (#57537). *)
 let test_music_companion_revision () =
@@ -1579,7 +1532,6 @@ let () =
             test_memprof_drain_loop_reopens_an_unread_stack
         ; test_case "music routes protect songs and serve versioned assets" `Quick
             test_music_studio_routes
-        ; test_case "music gives an instrument of the workspace's SoundFont" `Quick test_music_instrument_route
         ; test_case "music admits the canonical ready Lane and companion revision" `Quick test_music_lane_selection
         ; test_case "music capability compares the companion with the build's revision" `Quick
             test_music_companion_revision

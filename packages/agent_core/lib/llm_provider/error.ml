@@ -46,7 +46,7 @@ type provider_error =
       ; detail : string
       }
   | CapacityExhausted of
-      { scope : Http_client.provider_failure_scope
+      { scope : capacity_scope
       ; affected : string list
       ; retry_after : float option
       ; detail : string
@@ -95,6 +95,13 @@ type provider_error =
       ; detail : string
       }
 
+and capacity_scope =
+  | CapacityModel
+  | CapacityAccount
+  | CapacityRegion
+  | CapacityProvider
+  | CapacityUnknown
+
 let provider_name = function
   | Some provider when String.trim provider <> "" -> provider
   | _ -> "unknown"
@@ -105,6 +112,14 @@ let provider_name = function
 let affected_provider = function
   | Some provider when String.trim provider <> "" -> [ provider ]
   | _ -> []
+;;
+
+let capacity_scope_to_string = function
+  | CapacityModel -> "model"
+  | CapacityAccount -> "account"
+  | CapacityRegion -> "region"
+  | CapacityProvider -> "provider"
+  | CapacityUnknown -> "unknown"
 ;;
 
 let timeout_phase_suffix = function
@@ -177,7 +192,7 @@ let to_string = function
   | CapacityExhausted r ->
     Printf.sprintf
       "Provider capacity exhausted (%s): %s%s%s"
-      (Http_client.provider_failure_scope_to_string r.scope)
+      (capacity_scope_to_string r.scope)
       r.detail
       (affected_suffix r.affected)
       (retry_after_suffix r.retry_after)
@@ -229,7 +244,7 @@ let of_retry_api_error ?provider err =
     RateLimit { provider; retry_after = r.retry_after; detail = r.message }
   | Retry.Overloaded r ->
     CapacityExhausted
-      { scope = Http_client.Failure_scope_provider
+      { scope = CapacityProvider
       ; affected
       ; retry_after = None
       ; detail = r.message
@@ -264,6 +279,14 @@ let of_retry_api_error ?provider err =
   | Retry.Timeout r -> Timeout { provider; timeout_phase = r.phase; detail = r.message }
 ;;
 
+let capacity_scope_of_http = function
+  | Http_client.Failure_scope_model -> CapacityModel
+  | Http_client.Failure_scope_account -> CapacityAccount
+  | Http_client.Failure_scope_region -> CapacityRegion
+  | Http_client.Failure_scope_provider -> CapacityProvider
+  | Http_client.Failure_scope_unknown -> CapacityUnknown
+;;
+
 let of_provider_failure ?provider kind message =
   let affected_default = affected_provider provider in
   let provider = provider_name provider in
@@ -275,7 +298,7 @@ let of_provider_failure ?provider kind message =
       | None -> affected_default
     in
     CapacityExhausted
-      { scope; affected; retry_after; detail = message }
+      { scope = capacity_scope_of_http scope; affected; retry_after; detail = message }
   | Http_client.Hard_quota { retry_after } ->
     HardQuota { provider; retry_after; detail = message }
   | Http_client.Capability_mismatch { capability } ->

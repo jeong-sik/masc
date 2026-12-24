@@ -3,8 +3,6 @@
 
 type kind = Observer | Agent_stream | Presence
 
-val kind_to_string : kind -> string
-
 type entry = {
   session_id : string;
   client_id : int;

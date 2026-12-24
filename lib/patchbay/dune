@@ -28,7 +28,6 @@
   patchbay_engine)
  (libraries
   yojson
-  masc.shared_types
   otoml
   masc.otoml_strings
   masc.agent_core.digest

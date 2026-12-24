@@ -159,20 +159,36 @@ let state_status = function
   | S.Purge _ -> R.Internal_error_500
 ;;
 
-let commit_error_status error =
-  match Authz_write.zone_cause error with
-  | Authz_write.State_refused refusal -> state_status refusal
-  | Authz_write.Not_built -> R.Internal_error_500
-  | Authz_write.Zone_unavailable -> R.Service_unavailable_503
+let commit_error_status = function
+  | Authz_zone.Refused refusal -> state_status refusal
+  | Authz_zone.Record_not_built _ | Authz_zone.Log_holds_records _ -> R.Internal_error_500
+  | Authz_zone.Store_stopped _
+  | Authz_zone.Log_stopped _
+  | Authz_zone.Uncertain _
+  | Authz_zone.Store_holds_no_answer
+  | Authz_zone.Store_entry_refused _
+  | Authz_zone.Abort_not_confirmed _
+  | Authz_zone.Settlement_not_written _
+  | Authz_zone.Intent_not_written _
+  | Authz_zone.Record_not_appended _
+  | Authz_zone.Answer_not_written _ -> R.Service_unavailable_503
 ;;
 
 let commit_failed error = refused (commit_error_status error) (Authz_zone.error_to_string error)
+
+let is_acting_admin state user_id =
+  let subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id) in
+  match P.is_admin state.S.principals user_id, S.revocation state subject with
+  | true, Authz_records.Revocation_state.Not_pending -> true
+  | false, (Authz_records.Revocation_state.Not_pending | Authz_records.Revocation_state.Pending)
+  | true, Authz_records.Revocation_state.Pending -> false
+;;
 
 let with_admin_mutation (t : R.t) request f =
   match R.acting_reading t request with
   | Error answer -> answer
   | Ok ({ Authz_browser_session.user_id = admin; _ }, state) ->
-    if S.acts_as_admin state admin
+    if is_acting_admin state admin
     then f ~admin ~state
     else refused R.Forbidden_403 "only an active Admin may manage members"
 ;;

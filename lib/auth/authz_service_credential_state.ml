@@ -39,6 +39,13 @@ type refusal =
   | Already_revoked of Service_credential_id.t
   | Not_a_credential_author of Author.t
 
+let author_label : Author.t -> string = function
+  | Author.Authenticated principal -> "the principal " ^ Principal.to_string principal
+  | Author.Local_operator -> "the local operator"
+  | Author.System_cron -> "the system cron"
+  | Author.System_maintenance -> "the system maintenance"
+;;
+
 let refusal_to_string = function
   | Already_issued id ->
     Printf.sprintf "the Service credential %s was issued before" (Service_credential_id.to_string id)
@@ -47,7 +54,7 @@ let refusal_to_string = function
   | Already_revoked id ->
     Printf.sprintf "the Service credential %s was revoked before" (Service_credential_id.to_string id)
   | Not_a_credential_author author ->
-    Author.label author ^ " writes no Service credential; the local operator does"
+    author_label author ^ " writes no Service credential; the local operator does"
 ;;
 
 let issue t ~at_ms ~credential_id ~service_id ~secret_digest =

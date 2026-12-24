@@ -375,71 +375,70 @@ let transition_timeline_event ~observed_at_unix json =
     ~title:(Printf.sprintf "Transition · %s" event_type)
     ~summary ~severity:"info" ()
 
-let receipt_timeline_event ?next_human_action ~observed_at_unix receipt =
-  let module R = Keeper_execution_receipt_types in
-  let field = Keeper_row_facts.unique_string in
-  let outcome = field "outcome" receipt in
-  let kind = Option.bind outcome Keeper_execution_receipt_outcome_kind.outcome_kind_of_receipt_tag in
-  let outcome = Option.value outcome ~default:"unknown" in
-  let completion_contract_result =
-    field "completion_contract_result" receipt |> Option.value ~default:"unknown"
-  in
-  (* Absence of runtime evidence is valid. A repeated, malformed or
-     unrecognized value cannot establish a successful attempt. *)
-  let absent key = function
-    | `Assoc fields -> not (List.mem_assoc key fields)
-    | _ -> false
-  in
-  let runtime = Keeper_row_facts.unique_member "runtime" receipt in
-  let runtime_outcome_raw = Option.bind runtime (field "outcome") in
-  let runtime_outcome =
-    match runtime, runtime_outcome_raw with
-    | _, Some raw -> R.runtime_outcome_of_string raw
-    | Some `Null, None -> Some R.Runtime_not_observed
-    | None, None when absent "runtime" receipt -> Some R.Runtime_not_observed
-    | Some row, None when absent "outcome" row -> Some R.Runtime_not_observed
-    | _ -> None
-  in
-  let error = Keeper_row_facts.unique_member "error" receipt in
-  let error_kind = Option.bind error (field "kind") in
-  let no_error =
-    match error with
-    | Some `Null -> true
-    | None -> absent "error" receipt
-    | Some _ -> false
-  in
-  let no_fallback =
-    match runtime with
-    | None | Some `Null -> true
-    | Some row ->
-      absent "fallback_applied" row
-      || Keeper_row_facts.unique_member "fallback_applied" row = Some (`Bool false)
-  in
-  let severity =
-    match kind, error_kind, runtime_outcome with
-    | Some `Error, _, _ | _, Some _, _ | _, _, Some R.Runtime_failed -> "bad"
-    | _, None, Some (R.Runtime_completed | Runtime_not_observed | Runtime_not_dispatched) ->
-      if kind = Some `Ok && no_error && no_fallback then "ok" else "warn"
-    | _, None, (Some R.Runtime_passed_to_next_model | None) -> "warn"
-  in
-  let ts_unix, observation_only, summary =
-    dated ~observed_at_unix
-      ~summary:
-        (Printf.sprintf "%s · completion_observation=%s · runtime=%s"
-           outcome
-           completion_contract_result
-           (Option.fold ~none:"unknown" ~some:R.runtime_outcome_to_string runtime_outcome))
-      (receipt_time receipt)
-  in
-  timeline_event_json
-    ?trace_id:(Keeper_row_facts.trace_id receipt)
-    ?keeper_turn_id:(Keeper_row_facts.turn_number "turn_count" receipt)
-    ?task_id:(json_string_opt_member "current_task_id" receipt)
-    ~goal_ids:(goal_ids_of_json receipt)
-    ?next_human_action ~observation_only
-    ~ts_unix ~kind:"execution_receipt"
-    ~title:"Execution Receipt"
-    ~summary ~severity ()
+let receipt_timeline_event ?next_human_action receipt =
+  match receipt_time receipt with
+  | None -> None
+  | Some ts_unix ->
+      let module R = Keeper_execution_receipt_types in
+      let field = Keeper_row_facts.unique_string in
+      let outcome = field "outcome" receipt in
+      let kind = Option.bind outcome Keeper_execution_receipt_outcome_kind.outcome_kind_of_receipt_tag in
+      let outcome = Option.value outcome ~default:"unknown" in
+      let completion_contract_result =
+        field "completion_contract_result" receipt |> Option.value ~default:"unknown"
+      in
+      (* Absence of runtime evidence is valid. A repeated, malformed or
+         unrecognized value cannot establish a successful attempt. *)
+      let absent key = function
+        | `Assoc fields -> not (List.mem_assoc key fields)
+        | _ -> false
+      in
+      let runtime = Keeper_row_facts.unique_member "runtime" receipt in
+      let runtime_outcome_raw = Option.bind runtime (field "outcome") in
+      let runtime_outcome =
+        match runtime, runtime_outcome_raw with
+        | _, Some raw -> R.runtime_outcome_of_string raw
+        | Some `Null, None -> Some R.Runtime_not_observed
+        | None, None when absent "runtime" receipt -> Some R.Runtime_not_observed
+        | Some row, None when absent "outcome" row -> Some R.Runtime_not_observed
+        | _ -> None
+      in
+      let error = Keeper_row_facts.unique_member "error" receipt in
+      let error_kind = Option.bind error (field "kind") in
+      let no_error =
+        match error with
+        | Some `Null -> true
+        | None -> absent "error" receipt
+        | Some _ -> false
+      in
+      let no_fallback =
+        match runtime with
+        | None | Some `Null -> true
+        | Some row ->
+          absent "fallback_applied" row
+          || Keeper_row_facts.unique_member "fallback_applied" row = Some (`Bool false)
+      in
+      let severity =
+        match kind, error_kind, runtime_outcome with
+        | Some `Error, _, _ | _, Some _, _ | _, _, Some R.Runtime_failed -> "bad"
+        | _, None, Some (R.Runtime_completed | Runtime_not_observed | Runtime_not_dispatched) ->
+          if kind = Some `Ok && no_error && no_fallback then "ok" else "warn"
+        | _, None, (Some R.Runtime_passed_to_next_model | None) -> "warn"
+      in
+      Some
+        (timeline_event_json
+           ?trace_id:(Keeper_row_facts.trace_id receipt)
+           ?keeper_turn_id:(Keeper_row_facts.turn_number "turn_count" receipt)
+           ?task_id:(json_string_opt_member "current_task_id" receipt)
+           ~goal_ids:(goal_ids_of_json receipt)
+           ?next_human_action ~ts_unix ~kind:"execution_receipt"
+           ~title:"Execution Receipt"
+           ~summary:
+             (Printf.sprintf "%s · completion_observation=%s · runtime=%s"
+                outcome
+                completion_contract_result
+                (Option.fold ~none:"unknown" ~some:R.runtime_outcome_to_string runtime_outcome))
+           ~severity ())
 
 let blocker_timeline_event ?task_id ?(goal_ids = []) ?trace_id
     ?observed_at_unix ~ts_unix

@@ -16,8 +16,6 @@ type confidence =
   | High
 [@@deriving show, eq]
 
-val confidence_to_string : confidence -> string
-
 type evidence =
   { source_kind : source_kind
   ; source_ref : string

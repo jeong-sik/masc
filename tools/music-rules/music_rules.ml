@@ -49,42 +49,80 @@ let piece (p : Rules.lane Rules.piece) =
     |]
 
 type playing = {
-  plan : Rules.lane Rules.plan;
+  from : int;
+  mutable request : Rules.request;
+  mutable plan : Rules.lane Rules.plan;
   mutable at : Rules.lane Rules.place option;
 }
+
+let taken o =
+  let r = request o in
+  if Rules.request_ok longest r then Ok r
+  else Error (refuse "the rules do not take this song")
+
+(* Where the music is, and how many events of the song lie behind that. Nothing
+   is left once the song has ended. *)
+let where request from = function
+  | None -> Js.array [||]
+  | Some s ->
+      Js.array
+        [|
+          lane s.Rules.on;
+          number s.Rules.whole;
+          number s.Rules.part;
+          number (Rules.behind request from s);
+        |]
+
+(* Another song, speed or repeat for the music that plays. [place] is where that
+   would go on now, and [follow] goes on there. The music can play in between. *)
+let change playing o =
+  match taken o with
+  | Error refused -> refused
+  | Ok request ->
+      let plan = Rules.plan_of request playing.from in
+      let there () = Option.bind playing.at (Rules.resume plan) in
+      let place () = where request playing.from (there ()) in
+      let follow () =
+        playing.at <- there ();
+        playing.request <- request;
+        playing.plan <- plan;
+        where request playing.from playing.at
+      in
+      Js.obj [| ("place", method0 place); ("follow", method0 follow) |]
 
 let handle playing =
   let play n =
     match playing.at with
     | None -> Js.array [||]
     | Some place ->
-        let pieces, next = Rules.play playing.plan (whole ~most:most_frames "frames" n) place in
+        let pieces, next =
+          Rules.play playing.plan (whole ~most:most_frames "frames" n) place
+        in
         playing.at <- next;
         Js.array (Array.of_list (List.map piece pieces))
   in
-  let place () =
-    match playing.at with
-    | None -> Js.array [||]
-    | Some s ->
-        Js.array
-          [| lane s.Rules.on; number s.Rules.whole; number s.Rules.part |]
-  in
+  let place () = where playing.request playing.from playing.at in
   Js.obj
     [|
       ("play", method1 play);
       ("place", method0 place);
+      ("change", method1 (change playing));
     |]
 
 let start asked from =
   match
-    let r = request asked in
-    let from = whole "start" from in
-    if Rules.request_ok longest r then
-      Some { plan = Rules.plan_of r from; at = Some (Rules.opening r from) }
-    else None
+    let request = taken asked in
+    (request, whole "start" from)
   with
-  | Some playing -> handle playing
-  | None -> refuse "the rules do not take this song"
+  | Error refused, _ -> refused
+  | Ok request, from ->
+      handle
+        {
+          from;
+          request;
+          plan = Rules.plan_of request from;
+          at = Some (Rules.opening request from);
+        }
   | exception Not_a_number name -> not_a_number name
 
 let () =
@@ -92,5 +130,6 @@ let () =
     (Js.obj
        [|
          ("start", method2 start);
-         ("read", method1 Sounding.read);
+         ("player", method1 Sounding.player);
+         ("uses", method0 Sounding.uses);
        |])

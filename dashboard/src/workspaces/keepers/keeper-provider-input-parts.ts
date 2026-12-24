@@ -204,7 +204,7 @@ export function KeeperProviderInputParts({
               <summary ref=${part.index === focusedIndex ? focusedSummary : undefined} className="kpt-provider-part-summary">
                 <span className="tnum kpt-provider-part-index" aria-hidden="true">${String(part.index + 1).padStart(2, '0')}</span>
                 <span className="kpt-provider-part-label">
-                  ${includesAutomaticWorld ? '공유 기억이 포함된 시스템 컨텍스트'
+                  ${includesAutomaticWorld ? '월드 메모리가 포함된 시스템 컨텍스트'
                     : includesAutomaticMemory ? '자동 기억이 포함된 컨텍스트' : providerInputPartLabel(part)}
                   ${includesAutomaticWorld && html`
                     <span className="kpt-provider-part-memory tnum">${automaticWorld.facts.length}개</span>
@@ -226,7 +226,7 @@ export function KeeperProviderInputParts({
               ${openReply && !messageOmitted && (includesAutomaticWorld || includesAutomaticMemory) && onOpenMemory && html`
                 <button type="button" className="kp-reply-evidence-position" onClick=${() => onOpenMemory(part.index)}>
                   <span aria-hidden="true">↖</span>
-                  ${includesAutomaticWorld ? '답변 당시 공유 기억 보기' : '자동 기억 형성 보기'}
+                  ${includesAutomaticWorld ? '답변 당시 월드 메모리 보기' : '자동 기억 형성 보기'}
                 </button>
               `}
               ${includesAutomaticWorld ? openReply && html`

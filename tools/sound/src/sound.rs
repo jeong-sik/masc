@@ -4,14 +4,15 @@ use crate::envelope::BLOCK;
 use crate::filter::Cutoffs;
 use crate::orders::{next, Line, Order, Recording, Trouble, Turns};
 use crate::reverb::Reverb;
-use crate::voice::{Block, Voice, World};
+use crate::voice::{Buses, Voice, World};
 
 /// Full scale of a sample, and room for many notes at once. It is the gain
 /// FluidSynth starts with.
 const GAIN: f32 = 0.2 / 32768.;
 
 pub struct Sound {
-    samples: Vec<i16>,
+    /// The samples of each font.
+    sounds: Vec<Vec<i16>>,
     rate: f32,
     recordings: Vec<Recording>,
     lines: Vec<Option<Line>>,
@@ -23,9 +24,9 @@ pub struct Sound {
 }
 
 impl Sound {
-    pub fn new(samples: Vec<i16>, rate: f32) -> Self {
+    pub fn new(rate: f32) -> Self {
         Sound {
-            samples,
+            sounds: vec![],
             rate,
             recordings: vec![],
             lines: vec![],
@@ -35,6 +36,13 @@ impl Sound {
             chorus: Chorus::new(rate),
             trouble: None,
         }
+    }
+
+    /// Takes the samples of a font. The recordings in it are taught with the
+    /// number that this gives.
+    pub fn add(&mut self, samples: Vec<i16>) -> usize {
+        self.sounds.push(samples);
+        self.sounds.len() - 1
     }
 
     /// Follows orders, one after another. At the first that it cannot follow the
@@ -99,7 +107,7 @@ impl Sound {
 
     /// The recording is there, and so is the part of it that goes round.
     fn holds(&self, r: &Recording) -> bool {
-        let samples = self.samples.len();
+        let samples = self.sounds.get(r.sound).map_or(0, Vec::len);
         let turns = match r.turns {
             Turns::Never => true,
             Turns::Always(from, to) | Turns::WhileHeld(from, to) => {
@@ -126,24 +134,23 @@ impl Sound {
             return;
         }
         let world = World {
-            pcm: &self.samples,
+            sounds: &self.sounds,
             rate: self.rate,
             cutoffs: &self.cutoffs,
         };
         for out in out.chunks_mut(2 * BLOCK) {
-            let (mut to_reverb, mut to_chorus) = ([0.; BLOCK], [0.; BLOCK]);
             let frames = out.len() / 2;
-            let mut block = Block {
-                out,
-                to_reverb: &mut to_reverb[..frames],
-                to_chorus: &mut to_chorus[..frames],
-            };
+            let mut buses: Buses = [[0.; BLOCK]; 4];
             for voice in &mut self.voices {
                 let recording = &self.recordings[voice.note.recording];
-                voice.render(recording, &world, &mut block);
+                voice.render(recording, &world, frames, &mut buses);
             }
-            self.reverb.add(block.to_reverb, block.out);
-            self.chorus.add(block.to_chorus, block.out);
+            let [left, right, to_reverb, to_chorus] = &buses;
+            for (frame, (left, right)) in out.chunks_exact_mut(2).zip(left.iter().zip(right)) {
+                frame.copy_from_slice(&[*left, *right]);
+            }
+            self.reverb.add(&to_reverb[..frames], out);
+            self.chorus.add(&to_chorus[..frames], out);
         }
         for value in out {
             *value *= GAIN;

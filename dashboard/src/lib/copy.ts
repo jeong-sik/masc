@@ -108,7 +108,7 @@ export const NAV_SUBTAB_COPY = Object.freeze({
   board: { ko: 'Board', en: 'Board' },
   wiki: { ko: 'Wiki', en: 'Wiki' },
   artifacts: { ko: '산출물', en: 'Artifacts' },
-  memory: { ko: '공유 기억', en: 'Shared Memory' },
+  memory: { ko: '기억', en: 'Memory' },
   pulse: { ko: 'Pulse', en: 'Pulse' },
   quotas: { ko: '사용량 · 한도', en: 'Usage & Quotas' },
   'model-lanes': { ko: '런타임', en: 'Runtime' },

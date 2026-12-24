@@ -16,7 +16,19 @@
     may have one attached. Neither record writes an external-store intent.
 
     A permission set id is drawn here, and drawn again while the snapshot
-    names it, at most {!Authz_write.attempts} times. *)
+    names it, at most {!attempts} times. *)
+
+type error =
+  | Id_not_drawn of Authz_id.error  (** [draw] gave a value that is not an id. *)
+  | Body_not_built of Authz_body.error
+  | Commit_failed of Authz_zone.error
+      (** The zone says what it wrote. [Refused] is the reason of the state,
+          and nothing was written. *)
+
+val error_to_string : error -> string
+
+(** Three. *)
+val attempts : int
 
 (** [create zone ~admin ~draw definition] writes a [Created] permission set
     record as the human principal [admin]. [draw ()] gives 32 random lowercase
@@ -26,7 +38,7 @@ val create
   -> admin:Authz_types.User_id.t
   -> draw:(unit -> string)
   -> Authz_permission_set_event.definition
-  -> (Authz_types.Permission_set_id.t, Authz_write.error) result
+  -> (Authz_types.Permission_set_id.t, error) result
 
 (** [revise zone ~admin permission_set_id definition] replaces the definition
     of an existing permission set as the human principal [admin]. *)
@@ -35,7 +47,7 @@ val revise
   -> admin:Authz_types.User_id.t
   -> Authz_types.Permission_set_id.t
   -> Authz_permission_set_event.definition
-  -> (unit, Authz_write.error) result
+  -> (unit, error) result
 
 (** [delete zone ~admin permission_set_id] deletes an unheld permission set as
     the human principal [admin]. *)
@@ -43,7 +55,7 @@ val delete
   :  Authz_zone.t
   -> admin:Authz_types.User_id.t
   -> Authz_types.Permission_set_id.t
-  -> (unit, Authz_write.error) result
+  -> (unit, error) result
 
 (** [attach zone ~admin ~user_id permission_set_id] attaches
     [permission_set_id] to the Member [user_id] as the human principal
@@ -53,7 +65,7 @@ val attach
   -> admin:Authz_types.User_id.t
   -> user_id:Authz_types.User_id.t
   -> Authz_types.Permission_set_id.t
-  -> (unit, Authz_write.error) result
+  -> (unit, error) result
 
 (** [detach zone ~admin ~user_id] detaches the permission set held by
     [user_id] as the human principal [admin]. *)
@@ -61,4 +73,4 @@ val detach
   :  Authz_zone.t
   -> admin:Authz_types.User_id.t
   -> user_id:Authz_types.User_id.t
-  -> (unit, Authz_write.error) result
+  -> (unit, error) result

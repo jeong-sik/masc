@@ -54,8 +54,10 @@ val classify_runtime_key_reload_scope :
 (** Classify a non-Registry [runtime.toml] key as {!Hot_reload} only when it
     belongs to a section republished into {!Runtime}'s materialized state by
     {!Runtime.commit_config_text_locked} ([providers], [models], [runtime],
-    [media_readers], [browser], [machines], [typesafeai], [lsp.servers], or a
-    declared provider binding table), or a connector key synced live after
+    [media_readers], [browser], [machines], [typesafeai], [keeper_readers],
+    [lsp.servers], or a declared provider binding table), to [fusion], which
+    [Fusion_config_loader.load] reads from the file at each deliberation, or
+    is a connector key synced live after
     [Target_runtime] patch commit ([slack.enabled], [slack.trigger_policy],
     [discord.trigger_policy]), and {!Restart_required} otherwise (including
     process-lifetime bind/port/storage/pool/TLS settings and non-reloaded

@@ -588,9 +588,12 @@ let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : 
     | leaf :: _ -> leaf
     | [] -> ""
   in
-  if is_restart_only_runtime_key ~segs_norm ~leaf_norm
-  then Restart_required
-  else (
+  match segs_norm with
+  (* Read at each use. A Fusion preset carries the operator's own name, so a
+     preset called [server] is not one of the restart-only names below. *)
+  | ("keeper_readers" | "fusion") :: _ -> Hot_reload
+  | _ when is_restart_only_runtime_key ~segs_norm ~leaf_norm -> Restart_required
+  | _ ->
     let top_raw =
       match segs with
       | top :: _ -> top
@@ -618,7 +621,7 @@ let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : 
            ] -> true
          | _ -> is_known_provider_binding)
     in
-    if is_hot_reload_section then Hot_reload else Restart_required)
+    if is_hot_reload_section then Hot_reload else Restart_required
 ;;
 
 let title_case_leaf (raw : string) : string =

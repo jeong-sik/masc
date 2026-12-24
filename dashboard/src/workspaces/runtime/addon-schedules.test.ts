@@ -16,14 +16,13 @@ import {
   AddonSchedulesCard,
   buildLaneScheduleCancelBody,
   buildLaneScheduleCreateBody,
-  buildLaneScheduleTiming,
   buildLaneScheduleUpdateBody,
   parseLaneActionJson,
   SCHEDULE_CANCEL_TOOL_PATH,
   SCHEDULE_CREATE_TOOL_PATH,
   SCHEDULE_UPDATE_TOOL_PATH,
-  type LaneScheduleFormDraft,
 } from './addon-schedules-card'
+import { newWhenEdit, storedWhenEdit } from '../work/schedule-when'
 
 function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -31,23 +30,6 @@ function jsonRes(body: unknown, status = 200): Response {
     headers: { 'Content-Type': 'application/json' },
   })
 }
-
-const baseDraft = (overrides: Partial<LaneScheduleFormDraft> = {}): LaneScheduleFormDraft => ({
-  scheduleId: '',
-  actionText: '{"kind":"compose","questions":5}',
-  changeTiming: true,
-  recurrenceKind: 'one_shot',
-  dueMode: 'relative',
-  dueInSec: '120',
-  dueAtIso: '',
-  intervalSec: '3600',
-  dailyHour: '9',
-  dailyMinute: '30',
-  dailySecond: '0',
-  cronExpr: '0 9 * * 1-5',
-  timezone: 'Asia/Seoul',
-  ...overrides,
-})
 
 function wireScheduleRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -95,87 +77,39 @@ describe('lane schedule path & payload helpers', () => {
     expect(nonObj.ok ? '' : nonObj.error).toBe('action은 JSON 객체({ ... })여야 합니다.')
   })
 
-  it('builds one_shot, interval, daily, and cron timings enforcing one-of due rules and calendar validity', () => {
-    expect(buildLaneScheduleTiming(baseDraft())).toEqual({
-      ok: true,
-      value: { recurrence_kind: 'one_shot', due_in_sec: 120 },
-    })
-    expect(buildLaneScheduleTiming(baseDraft({ recurrenceKind: 'one_shot', dueMode: 'auto' })).ok).toBe(false)
-    expect(buildLaneScheduleTiming(baseDraft({ dueInSec: '0' })).ok).toBe(false)
-    expect(buildLaneScheduleTiming(baseDraft({ dueInSec: '1.5' })).ok).toBe(false)
-
-    expect(buildLaneScheduleTiming(baseDraft({ dueMode: 'iso', dueAtIso: '2026-12-08T09:00:00+09:00' }))).toEqual({
-      ok: true,
-      value: { recurrence_kind: 'one_shot', due_at_iso: '2026-12-08T09:00:00+09:00' },
-    })
-    expect(buildLaneScheduleTiming(baseDraft({ dueMode: 'iso', dueAtIso: '2026-12-08T09:00:00' })).ok).toBe(false)
-    expect(buildLaneScheduleTiming(baseDraft({ dueMode: 'iso', dueAtIso: '2026-02-31T09:00:00Z' })).ok).toBe(false)
-
-    expect(buildLaneScheduleTiming(baseDraft({ recurrenceKind: 'interval', intervalSec: '300' }))).toEqual({
-      ok: true,
-      value: { recurrence_kind: 'interval', due_in_sec: 120, recurrence_interval_sec: 300 },
-    })
-    expect(buildLaneScheduleTiming(baseDraft({ recurrenceKind: 'interval', intervalSec: '0' })).ok).toBe(false)
-
-    expect(buildLaneScheduleTiming(baseDraft({ recurrenceKind: 'daily', dueMode: 'auto', dailySecond: '' }))).toEqual({
-      ok: true,
-      value: {
-        recurrence_kind: 'daily',
-        recurrence_hour: 9,
-        recurrence_minute: 30,
-        recurrence_second: 0,
-        recurrence_timezone: 'Asia/Seoul',
-      },
-    })
-    expect(buildLaneScheduleTiming(baseDraft({ recurrenceKind: 'daily', dailyHour: '24' })).ok).toBe(false)
-
-    expect(buildLaneScheduleTiming(baseDraft({ recurrenceKind: 'cron', dueMode: 'auto' }))).toEqual({
-      ok: true,
-      value: {
-        recurrence_kind: 'cron',
-        recurrence_cron: '0 9 * * 1-5',
-        recurrence_timezone: 'Asia/Seoul',
-      },
-    })
-    expect(buildLaneScheduleTiming(baseDraft({ recurrenceKind: 'cron', cronExpr: '   ' })).ok).toBe(false)
-    expect(buildLaneScheduleTiming(baseDraft({ recurrenceKind: 'cron', timezone: '' })).ok).toBe(false)
-  })
-
-  it('builds create, update (preserving expiry on timing change), and cancel bodies', () => {
-    expect(buildLaneScheduleCreateBody('quiz', baseDraft({ scheduleId: ' custom-id ' }))).toEqual({
+  it('builds create, update and cancel bodies, and leaves the stored time out of an update that did not change it', () => {
+    const now = Date.parse('2026-12-08T00:00:00Z')
+    const actionText = '{"kind":"compose","questions":5}'
+    const time = newWhenEdit(now)
+    const due = Date.parse('2026-12-08T01:30:00Z')
+    const chosen = { ...time, draft: { ...time.draft, once: { kind: 'once', at: due } as const } }
+    expect(buildLaneScheduleCreateBody('quiz', ' custom-id ', actionText, chosen, now)).toEqual({
       ok: true,
       value: {
         installation_id: 'quiz',
         action: { kind: 'compose', questions: 5 },
         recurrence_kind: 'one_shot',
-        due_in_sec: 120,
+        due_at_iso: '2026-12-08T01:30:00.000Z',
         schedule_id: 'custom-id',
       },
     })
+    expect(buildLaneScheduleCreateBody('quiz', '', '{broken', chosen, now).ok).toBe(false)
 
-    const row = { scheduleId: 'sched-1', scheduleInstanceId: 'inst-1', expiresAt: null, expiresAtUnix: 1_800_000_000 }
-    // Content-only update omits timing fields so the server keeps stored due/recurrence/expiry.
-    expect(buildLaneScheduleUpdateBody(row, 'quiz', baseDraft({ changeTiming: false }))).toEqual({
+    const row = { scheduleId: 'sched-1', scheduleInstanceId: 'inst-1' }
+    const kept = storedWhenEdit({
+      repeat: { kind: 'one_shot' }, nextDueAt: '2026-12-08T00:30:00Z', dueAt: null, expiresAt: null, expiresAtUnix: 1_800_000_000,
+    }, now)!
+    const saved = {
+      schedule_id: 'sched-1',
+      expected_schedule_instance_id: 'inst-1',
+      installation_id: 'quiz',
+      action: { kind: 'compose', questions: 5 },
+    }
+    expect(buildLaneScheduleUpdateBody(row, 'quiz', actionText, kept, now)).toEqual({ ok: true, value: saved })
+    expect(buildLaneScheduleUpdateBody(row, 'quiz', actionText, null, now)).toEqual({ ok: true, value: saved })
+    expect(buildLaneScheduleUpdateBody(row, 'quiz', actionText, { ...kept, draft: chosen.draft }, now)).toEqual({
       ok: true,
-      value: {
-        schedule_id: 'sched-1',
-        expected_schedule_instance_id: 'inst-1',
-        installation_id: 'quiz',
-        action: { kind: 'compose', questions: 5 },
-      },
-    })
-    // Timing update forwards stored expires_at_unix so it is not dropped.
-    expect(buildLaneScheduleUpdateBody(row, 'quiz', baseDraft({ changeTiming: true }))).toEqual({
-      ok: true,
-      value: {
-        schedule_id: 'sched-1',
-        expected_schedule_instance_id: 'inst-1',
-        installation_id: 'quiz',
-        action: { kind: 'compose', questions: 5 },
-        recurrence_kind: 'one_shot',
-        due_in_sec: 120,
-        expires_at_unix: 1_800_000_000,
-      },
+      value: { ...saved, recurrence_kind: 'one_shot', due_at_iso: '2026-12-08T01:30:00.000Z', expires_at_unix: 1_800_000_000 },
     })
 
     expect(buildLaneScheduleCancelBody(row, '   ').ok).toBe(false)
@@ -285,7 +219,7 @@ describe('AddonSchedulesCard', () => {
       })
     }) as typeof fetch
 
-    const { container } = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} />`)
+    const { container, getByRole } = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} />`)
     await act(async () => { openDetails(container) })
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="addon-schedule-row"]')).toHaveLength(3))
 
@@ -304,17 +238,19 @@ describe('AddonSchedulesCard', () => {
     expect(actionInput().value).toBe('{broken')
     expect(calls).toHaveLength(0)
 
-    // Invalid due_in_sec preserves draft and sends nothing.
+    // A rule with nothing in it preserves draft and sends nothing.
     fireEvent.input(actionInput(), { target: { value: '{"kind":"compose","questions":7}' } })
-    const dueInput = container.querySelector<HTMLInputElement>('input[aria-label="due_in_sec"]')!
-    fireEvent.input(dueInput, { target: { value: '0' } })
+    fireEvent.click(getByRole('radio', { name: 'cron' }))
+    const rule = getByRole('textbox', { name: 'cron 규칙' })
+    fireEvent.change(rule, { target: { value: '' } })
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-submit-btn"]')!)
-    expect(container.querySelector('[data-testid="addon-schedule-form-error"]')?.textContent).toContain('due_in_sec')
+    expect(container.querySelector('[data-testid="addon-schedule-form-error"]')?.textContent).toContain('cron')
     expect(actionInput().value).toBe('{"kind":"compose","questions":7}')
     expect(calls).toHaveLength(0)
 
     // Server refusal preserves draft and shows exact server message.
-    fireEvent.input(dueInput, { target: { value: '90' } })
+    fireEvent.change(rule, { target: { value: '30 10 1 * *' } })
+    fireEvent.change(getByRole('combobox', { name: '시간대' }), { target: { value: 'UTC' } })
     await act(async () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-submit-btn"]')!)
     })
@@ -332,8 +268,9 @@ describe('AddonSchedulesCard', () => {
       body: {
         installation_id: 'quiz',
         action: { kind: 'compose', questions: 7 },
-        recurrence_kind: 'one_shot',
-        due_in_sec: 90,
+        recurrence_kind: 'cron',
+        recurrence_cron: '30 10 1 * *',
+        recurrence_timezone: 'UTC',
       },
     })
     expect(container.querySelector('[data-testid="addon-schedule-form"]')).toBeNull()

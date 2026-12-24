@@ -50,11 +50,17 @@ export function unixSecondsToDate(ts: number): Date {
   return new Date(ts * 1000)
 }
 
-const MS_PER_DAY = SECONDS_PER_DAY * 1000
+export const MS_PER_DAY = SECONDS_PER_DAY * 1000
 const RECENT_SECONDS = 45
 const CALENDAR_DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
 const PARSED_ISO_CACHE_MAX = 512
 const parsedIsoMsCache = new Map<string, number>()
+
+/** How many days of the calendar lie between two times in Unix seconds: 0 on the same day, 1 when `at` is the day after `now`. */
+export function daysAhead(at: number, now: number): number {
+  const midnight = (seconds: number) => new Date(seconds * 1000).setHours(0, 0, 0, 0)
+  return Math.round((midnight(at) - midnight(now)) / MS_PER_DAY)
+}
 
 /** What a relative label is made from. */
 type RelativeTimeInput =

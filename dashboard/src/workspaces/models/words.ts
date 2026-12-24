@@ -1,7 +1,7 @@
 /** The names the Models screen gives to things. Ids a service calls its models by are shown as they are. */
 
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
-import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
+import { daysAhead, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
 import { seatName, type Caller, type ChainRef, type ModelAccount, type ModelMediaSeat, type ModelOrder, type ModelSettings, type ModelStep, type SeatName } from './model-types'
 import type { PlaceIn } from './parts'
 import { same } from './connect/check-words'
@@ -286,12 +286,6 @@ export function readTokens(text: string): number | null {
   const scale = unit === undefined ? 1 : unit.toLowerCase() === 'k' ? THOUSAND : MILLION
   const tokens = Number(digits) * scale
   return Number.isInteger(tokens) && tokens > 0 ? tokens : null
-}
-
-/** How many days of the calendar lie between two times in Unix seconds: 0 on the same day, 1 when `at` is the day after `now`. */
-export function daysAhead(at: number, now: number): number {
-  const midnight = (seconds: number) => new Date(seconds * 1000).setHours(0, 0, 0, 0) / 1000
-  return Math.round((midnight(at) - midnight(now)) / SECONDS_PER_DAY)
 }
 
 /** A clock time as seen from `now`, both in Unix seconds: `14:20`, `어제 21:10`, `내일 09:00`, `12월 26일 09:00`. */

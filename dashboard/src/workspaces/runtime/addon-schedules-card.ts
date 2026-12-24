@@ -26,83 +26,13 @@ import {
   type ScheduleRow,
 } from '../work/schedule-observation'
 import { fetchScheduledAutomationPage } from '../work/schedule-relay'
+import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenDraft, type WhenEdit } from '../work/schedule-when'
+import { ScheduleWhenEditor } from '../work/schedule-when-editor'
 import { isRecord } from '../../lib/type-guards'
 
 export const SCHEDULE_CREATE_TOOL_PATH = '/api/v1/tools/masc_schedule_lane_act_create'
 export const SCHEDULE_UPDATE_TOOL_PATH = '/api/v1/tools/masc_schedule_lane_act_update'
 export const SCHEDULE_CANCEL_TOOL_PATH = '/api/v1/tools/masc_schedule_cancel'
-
-const RECURRENCE_KINDS = ['one_shot', 'interval', 'daily', 'cron'] as const
-export type LaneScheduleRecurrenceKind = (typeof RECURRENCE_KINDS)[number]
-
-const DUE_MODES = ['relative', 'iso', 'auto'] as const
-export type LaneScheduleDueMode = (typeof DUE_MODES)[number]
-
-export interface ScheduleTimingDraft {
-  readonly recurrenceKind: LaneScheduleRecurrenceKind
-  readonly dueMode: LaneScheduleDueMode
-  readonly dueInSec: string
-  readonly dueAtIso: string
-  readonly intervalSec: string
-  readonly dailyHour: string
-  readonly dailyMinute: string
-  readonly dailySecond: string
-  readonly cronExpr: string
-  readonly timezone: string
-}
-
-export interface LaneScheduleFormDraft extends ScheduleTimingDraft {
-  readonly scheduleId: string
-  readonly actionText: string
-  readonly changeTiming: boolean
-}
-
-const DEFAULT_CREATE_DRAFT: LaneScheduleFormDraft = {
-  scheduleId: '',
-  actionText: '{}',
-  changeTiming: true,
-  recurrenceKind: 'one_shot',
-  dueMode: 'relative',
-  dueInSec: '60',
-  dueAtIso: '',
-  intervalSec: '3600',
-  dailyHour: '9',
-  dailyMinute: '0',
-  dailySecond: '0',
-  cronExpr: '',
-  timezone: 'Asia/Seoul',
-}
-
-const NON_NEG_DIGITS = /^\d+$/
-const RFC3339_OFFSET = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/
-
-function parseIntInRange(raw: string, min: number, max: number): number | null {
-  const trimmed = raw.trim()
-  if (!NON_NEG_DIGITS.test(trimmed)) return null
-  const value = Number(trimmed)
-  return Number.isSafeInteger(value) && value >= min && value <= max ? value : null
-}
-
-function parseRfc3339Offset(raw: string): string | null {
-  const trimmed = raw.trim()
-  const match = RFC3339_OFFSET.exec(trimmed)
-  if (match === null) return null
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const hour = Number(match[4])
-  const minute = Number(match[5])
-  const second = Number(match[6])
-  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return null
-  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
-  if (day < 1 || day > maxDay) return null
-  if (match[7] !== 'Z') {
-    const offHour = Number(match[8])
-    const offMin = Number(match[9])
-    if (offHour > 23 || offMin > 59) return null
-  }
-  return Number.isFinite(Date.parse(trimmed)) ? trimmed : null
-}
 
 /** Parse and verify a Lane `action` JSON string is a JSON object (`{ ... }`). */
 export function parseLaneActionJson(raw: string): Result<Record<string, unknown>, string> {
@@ -115,69 +45,18 @@ export function parseLaneActionJson(raw: string): Result<Record<string, unknown>
   return isRecord(parsed) ? ok(parsed) : err('action은 JSON 객체({ ... })여야 합니다.')
 }
 
-/** Build validated due + recurrence arguments matching `masc_schedule_lane_act_{create,update}.toml`. */
-export function buildLaneScheduleTiming(draft: ScheduleTimingDraft): Result<Record<string, unknown>, string> {
-  const kind = draft.recurrenceKind
-  const calendar = kind === 'daily' || kind === 'cron'
-  const args: Record<string, unknown> = { recurrence_kind: kind }
-
-  if (draft.dueMode === 'relative') {
-    const seconds = parseIntInRange(draft.dueInSec, 1, Number.MAX_SAFE_INTEGER)
-    if (seconds === null) return err('due_in_sec은 1 이상의 정수여야 합니다.')
-    args.due_in_sec = seconds
-  } else if (draft.dueMode === 'iso') {
-    const iso = parseRfc3339Offset(draft.dueAtIso)
-    if (iso === null) return err('due_at_iso는 Z 또는 +09:00 오프셋이 포함된 RFC 3339 시각이어야 합니다.')
-    args.due_at_iso = iso
-  } else if (!calendar) {
-    return err('한 번/간격 반복 예약에는 due_in_sec 또는 due_at_iso가 필요합니다.')
-  }
-
-  switch (kind) {
-    case 'one_shot':
-      return ok(args)
-    case 'interval': {
-      const intervalSec = parseIntInRange(draft.intervalSec, 1, Number.MAX_SAFE_INTEGER)
-      if (intervalSec === null) return err('반복 간격(초)은 1 이상의 정수여야 합니다.')
-      args.recurrence_interval_sec = intervalSec
-      return ok(args)
-    }
-    case 'daily': {
-      const hour = parseIntInRange(draft.dailyHour, 0, 23)
-      const minute = parseIntInRange(draft.dailyMinute, 0, 59)
-      const second = draft.dailySecond.trim() === '' ? 0 : parseIntInRange(draft.dailySecond, 0, 59)
-      const zone = draft.timezone.trim()
-      if (hour === null || minute === null || second === null) {
-        return err('매일 실행 시각은 시(0~23)·분(0~59)·초(0~59) 정수여야 합니다.')
-      }
-      if (zone === '') return err('반복 시간대를 입력하세요 (예: Asia/Seoul 또는 +09:00).')
-      args.recurrence_hour = hour
-      args.recurrence_minute = minute
-      args.recurrence_second = second
-      args.recurrence_timezone = zone
-      return ok(args)
-    }
-    case 'cron': {
-      const cron = draft.cronExpr.trim()
-      const zone = draft.timezone.trim()
-      if (cron === '') return err('5-field Cron 식을 입력하세요 (예: 0 9 * * 1-5).')
-      if (zone === '') return err('반복 시간대를 입력하세요 (예: Asia/Seoul 또는 +09:00).')
-      args.recurrence_cron = cron
-      args.recurrence_timezone = zone
-      return ok(args)
-    }
-  }
-}
-
 export function buildLaneScheduleCreateBody(
   installationId: string,
-  draft: LaneScheduleFormDraft,
+  scheduleIdText: string,
+  actionText: string,
+  time: WhenEdit,
+  now: number,
 ): Result<Record<string, unknown>, string> {
-  const action = parseLaneActionJson(draft.actionText)
+  const action = parseLaneActionJson(actionText)
   if (!action.ok) return action
-  const timing = buildLaneScheduleTiming(draft)
+  const timing = whenEditArguments(time, now)
   if (!timing.ok) return timing
-  const scheduleId = draft.scheduleId.trim()
+  const scheduleId = scheduleIdText.trim()
   return ok({
     installation_id: installationId,
     action: action.value,
@@ -187,27 +66,23 @@ export function buildLaneScheduleCreateBody(
 }
 
 export function buildLaneScheduleUpdateBody(
-  row: Pick<ScheduleRow, 'scheduleId' | 'scheduleInstanceId' | 'expiresAt' | 'expiresAtUnix'>,
+  row: Pick<ScheduleRow, 'scheduleId' | 'scheduleInstanceId'>,
   installationId: string,
-  draft: LaneScheduleFormDraft,
+  actionText: string,
+  time: WhenEdit | null,
+  now: number,
 ): Result<Record<string, unknown>, string> {
-  const action = parseLaneActionJson(draft.actionText)
+  const action = parseLaneActionJson(actionText)
   if (!action.ok) return action
-  const body: Record<string, unknown> = {
+  const timing = time === null ? ok({}) : whenEditArguments(time, now)
+  if (!timing.ok) return timing
+  return ok({
     schedule_id: row.scheduleId,
     ...(row.scheduleInstanceId === null ? {} : { expected_schedule_instance_id: row.scheduleInstanceId }),
     installation_id: installationId,
     action: action.value,
-  }
-  if (draft.changeTiming) {
-    const timing = buildLaneScheduleTiming(draft)
-    if (!timing.ok) return timing
-    Object.assign(body, timing.value)
-    // `masc_schedule_lane_act_update` clears stored expiry when timing changes omit `expires_at_unix`.
-    const expiry = row.expiresAtUnix ?? (row.expiresAt === null ? null : Date.parse(row.expiresAt) / 1000)
-    if (expiry !== null && Number.isFinite(expiry)) body.expires_at_unix = expiry
-  }
-  return ok(body)
+    ...timing.value,
+  })
 }
 
 export function buildLaneScheduleCancelBody(
@@ -225,28 +100,6 @@ export function buildLaneScheduleCancelBody(
 
 function canEditLaneSchedule(row: ScheduleRow): boolean {
   return row.definition?.kind === 'lane' && (row.status === 'scheduled' || row.status === 'due')
-}
-
-function editDraftFromRow(row: ScheduleRow): LaneScheduleFormDraft {
-  const action = row.definition?.kind === 'lane' ? row.definition.action : {}
-  const repeat = row.repeat
-  const recurrenceKind: LaneScheduleRecurrenceKind = repeat?.kind ?? 'one_shot'
-  const dueAtIso = row.nextDueAt ?? row.dueAt ?? ''
-  const dueMode: LaneScheduleDueMode = dueAtIso !== '' ? 'iso' : (recurrenceKind === 'daily' || recurrenceKind === 'cron' ? 'auto' : 'relative')
-  return {
-    ...DEFAULT_CREATE_DRAFT,
-    actionText: JSON.stringify(action, null, 2),
-    changeTiming: false,
-    recurrenceKind,
-    dueMode,
-    dueAtIso,
-    intervalSec: repeat?.kind === 'interval' ? String(repeat.seconds) : DEFAULT_CREATE_DRAFT.intervalSec,
-    dailyHour: repeat?.kind === 'daily' ? String(repeat.hour) : DEFAULT_CREATE_DRAFT.dailyHour,
-    dailyMinute: repeat?.kind === 'daily' ? String(repeat.minute) : DEFAULT_CREATE_DRAFT.dailyMinute,
-    dailySecond: repeat?.kind === 'daily' ? String(repeat.second) : DEFAULT_CREATE_DRAFT.dailySecond,
-    cronExpr: repeat?.kind === 'cron' ? repeat.expression : '',
-    timezone: repeat?.kind === 'daily' || repeat?.kind === 'cron' ? repeat.zone : DEFAULT_CREATE_DRAFT.timezone,
-  }
 }
 
 function formatActionSummary(row: ScheduleRow): string | null {
@@ -270,8 +123,8 @@ type LoadState =
   | { readonly kind: 'loaded'; readonly projection: ScheduleProjection }
 
 type ActiveForm =
-  | { readonly kind: 'create' }
-  | { readonly kind: 'edit'; readonly row: ScheduleRow }
+  | { readonly kind: 'create'; readonly time: WhenEdit }
+  | { readonly kind: 'edit'; readonly row: ScheduleRow; readonly time: WhenEdit | null }
   | { readonly kind: 'cancel'; readonly row: ScheduleRow }
 
 export interface AddonSchedulesCardProps {
@@ -291,7 +144,8 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
   const [loadState, setLoadState] = useState<LoadState>({ kind: 'idle' })
   const [refreshing, setRefreshing] = useState(false)
   const [form, setForm] = useState<ActiveForm | null>(null)
-  const [draft, setDraft] = useState<LaneScheduleFormDraft>(DEFAULT_CREATE_DRAFT)
+  const [scheduleId, setScheduleId] = useState('')
+  const [actionText, setActionText] = useState('')
   const [cancelReason, setCancelReason] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -342,15 +196,16 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
   const openCreate = () => {
     if (!canAdmin || busy) return
     setFormError(null)
-    setDraft(DEFAULT_CREATE_DRAFT)
-    setForm({ kind: 'create' })
+    setScheduleId('')
+    setActionText('{}')
+    setForm({ kind: 'create', time: newWhenEdit(Date.now()) })
   }
 
   const openEdit = (row: ScheduleRow) => {
     if (!canAdmin || busy) return
     setFormError(null)
-    setDraft(editDraftFromRow(row))
-    setForm({ kind: 'edit', row })
+    setActionText(JSON.stringify(row.definition?.kind === 'lane' ? row.definition.action : {}, null, 2))
+    setForm({ kind: 'edit', row, time: storedWhenEdit(row, Date.now()) })
   }
 
   const openCancel = (row: ScheduleRow) => {
@@ -423,8 +278,8 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
       return
     }
     const built = form.kind === 'create'
-      ? buildLaneScheduleCreateBody(installationId, draft)
-      : buildLaneScheduleUpdateBody(form.row, installationId, draft)
+      ? buildLaneScheduleCreateBody(installationId, scheduleId, actionText, form.time, Date.now())
+      : buildLaneScheduleUpdateBody(form.row, installationId, actionText, form.time, Date.now())
     if (!built.ok) {
       setFormError(built.error)
       return
@@ -436,28 +291,9 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
     }
   }
 
-  const updateRecurrenceKind = (raw: string) => {
-    const nextKind = RECURRENCE_KINDS.find((known) => known === raw)
-    if (nextKind === undefined) return
-    setFormError(null)
-    setDraft((prev) => ({
-      ...prev,
-      recurrenceKind: nextKind,
-      dueMode: prev.dueMode === 'auto' && nextKind !== 'daily' && nextKind !== 'cron' ? 'relative' : prev.dueMode,
-    }))
-  }
-
-  const updateDueMode = (raw: string) => {
-    const nextMode = DUE_MODES.find((known) => known === raw)
-    if (nextMode === undefined) return
-    setFormError(null)
-    setDraft((prev) => ({ ...prev, dueMode: nextMode }))
-  }
-
   const projection = loadState.kind === 'loaded' ? loadState.projection : null
   const availableRows = projection?.state === 'available' ? projection.rows : []
   const summaryCount = projection?.state === 'available' ? ` (${availableRows.length})` : ''
-  const isCalendar = draft.recurrenceKind === 'daily' || draft.recurrenceKind === 'cron'
 
   return html`
     <details
@@ -505,8 +341,13 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
           </div>
 
           ${canAdmin && form !== null && (form.kind === 'create' || form.kind === 'edit') && html`
-            <div
+            <form
+              key=${form.kind === 'edit' ? form.row.scheduleId : 'new'}
               data-testid="addon-schedule-form"
+              onSubmit=${(event: SyntheticEvent) => {
+                event.preventDefault()
+                submitForm()
+              }}
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--line-1)' }}
             >
               <div className="wka-h">
@@ -523,12 +364,11 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                     className="mono"
                     aria-label="예약 id"
                     placeholder="비우면 서버가 생성"
-                    value=${draft.scheduleId}
+                    value=${scheduleId}
                     disabled=${busy}
                     onInput=${(e: SyntheticEvent) => {
-                      const scheduleId = (e.currentTarget as HTMLInputElement).value
                       setFormError(null)
-                      setDraft((prev) => ({ ...prev, scheduleId }))
+                      setScheduleId((e.currentTarget as HTMLInputElement).value)
                     }}
                     style=${INPUT_STYLE}
                   />
@@ -541,210 +381,24 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                   className="mono"
                   aria-label="예약 action JSON"
                   data-testid="addon-schedule-action-input"
-                  value=${draft.actionText}
+                  value=${actionText}
                   disabled=${busy}
                   onInput=${(e: SyntheticEvent) => {
-                    const actionText = (e.currentTarget as HTMLTextAreaElement).value
                     setFormError(null)
-                    setDraft((prev) => ({ ...prev, actionText }))
+                    setActionText((e.currentTarget as HTMLTextAreaElement).value)
                   }}
                   style=${{ ...INPUT_STYLE, fontSize: 'var(--fs-11)', background: 'var(--bg-0)' }}
                 />
               </label>
-              ${form.kind === 'edit' && html`
-                <label style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                  <input
-                    type="checkbox"
-                    aria-label="시각과 반복 규칙 수정"
-                    checked=${draft.changeTiming}
-                    disabled=${busy}
-                    onChange=${(e: SyntheticEvent) => {
-                      const changeTiming = (e.currentTarget as HTMLInputElement).checked
+              ${form.time === null
+                ? html`<p>저장된 반복 규칙을 읽지 못했습니다. 실행 시각은 그대로 둡니다.</p>`
+                : html`
+                  <${ScheduleWhenEditor} draft=${form.time.draft} disabled=${busy}
+                    onChange=${(next: WhenDraft) => {
                       setFormError(null)
-                      setDraft((prev) => ({ ...prev, changeTiming }))
-                    }}
-                  />
-                  <span>시각·반복 규칙도 바꾸기 (끄면 기존 시각·반복·만료 유지)</span>
-                </label>
-              `}
-              ${draft.changeTiming && html`
-                <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
-                  <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <span>반복 종류</span>
-                    <select
-                      className="ap-select"
-                      aria-label="반복 종류"
-                      value=${draft.recurrenceKind}
-                      disabled=${busy}
-                      onChange=${(e: SyntheticEvent) => updateRecurrenceKind((e.currentTarget as HTMLSelectElement).value)}
-                    >
-                      <option value="one_shot">one_shot (한 번)</option>
-                      <option value="interval">interval (간격)</option>
-                      <option value="daily">daily (매일)</option>
-                      <option value="cron">cron</option>
-                    </select>
-                  </label>
-                  <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <span>첫 실행 시각</span>
-                    <select
-                      className="ap-select"
-                      aria-label="첫 실행 시각 방식"
-                      value=${draft.dueMode}
-                      disabled=${busy}
-                      onChange=${(e: SyntheticEvent) => updateDueMode((e.currentTarget as HTMLSelectElement).value)}
-                    >
-                      <option value="relative">due_in_sec (초 후)</option>
-                      <option value="iso">due_at_iso (RFC 3339)</option>
-                      ${isCalendar && html`<option value="auto">반복 규칙으로 자동 계산</option>`}
-                    </select>
-                  </label>
-                  ${draft.dueMode === 'relative' && html`
-                    <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <span>due_in_sec</span>
-                      <input
-                        type="text"
-                        className="mono"
-                        aria-label="due_in_sec"
-                        placeholder="60"
-                        value=${draft.dueInSec}
-                        disabled=${busy}
-                        onInput=${(e: SyntheticEvent) => {
-                          const dueInSec = (e.currentTarget as HTMLInputElement).value
-                          setFormError(null)
-                          setDraft((prev) => ({ ...prev, dueInSec }))
-                        }}
-                        style=${INPUT_STYLE}
-                      />
-                    </label>
-                  `}
-                  ${draft.dueMode === 'iso' && html`
-                    <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', gridColumn: 'span 2' }}>
-                      <span>due_at_iso</span>
-                      <input
-                        type="text"
-                        className="mono"
-                        aria-label="due_at_iso"
-                        placeholder="2026-12-08T09:00:00+09:00"
-                        value=${draft.dueAtIso}
-                        disabled=${busy}
-                        onInput=${(e: SyntheticEvent) => {
-                          const dueAtIso = (e.currentTarget as HTMLInputElement).value
-                          setFormError(null)
-                          setDraft((prev) => ({ ...prev, dueAtIso }))
-                        }}
-                        style=${INPUT_STYLE}
-                      />
-                    </label>
-                  `}
-                  ${draft.recurrenceKind === 'interval' && html`
-                    <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <span>반복 간격 (초)</span>
-                      <input
-                        type="text"
-                        className="mono"
-                        aria-label="반복 간격 (초)"
-                        placeholder="3600"
-                        value=${draft.intervalSec}
-                        disabled=${busy}
-                        onInput=${(e: SyntheticEvent) => {
-                          const intervalSec = (e.currentTarget as HTMLInputElement).value
-                          setFormError(null)
-                          setDraft((prev) => ({ ...prev, intervalSec }))
-                        }}
-                        style=${INPUT_STYLE}
-                      />
-                    </label>
-                  `}
-                  ${draft.recurrenceKind === 'daily' && html`
-                    <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <span>시 (0~23)</span>
-                      <input
-                        type="text"
-                        className="mono"
-                        aria-label="매일 시"
-                        value=${draft.dailyHour}
-                        disabled=${busy}
-                        onInput=${(e: SyntheticEvent) => {
-                          const dailyHour = (e.currentTarget as HTMLInputElement).value
-                          setFormError(null)
-                          setDraft((prev) => ({ ...prev, dailyHour }))
-                        }}
-                        style=${INPUT_STYLE}
-                      />
-                    </label>
-                    <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <span>분 (0~59)</span>
-                      <input
-                        type="text"
-                        className="mono"
-                        aria-label="매일 분"
-                        value=${draft.dailyMinute}
-                        disabled=${busy}
-                        onInput=${(e: SyntheticEvent) => {
-                          const dailyMinute = (e.currentTarget as HTMLInputElement).value
-                          setFormError(null)
-                          setDraft((prev) => ({ ...prev, dailyMinute }))
-                        }}
-                        style=${INPUT_STYLE}
-                      />
-                    </label>
-                    <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <span>초 (0~59)</span>
-                      <input
-                        type="text"
-                        className="mono"
-                        aria-label="매일 초"
-                        value=${draft.dailySecond}
-                        disabled=${busy}
-                        onInput=${(e: SyntheticEvent) => {
-                          const dailySecond = (e.currentTarget as HTMLInputElement).value
-                          setFormError(null)
-                          setDraft((prev) => ({ ...prev, dailySecond }))
-                        }}
-                        style=${INPUT_STYLE}
-                      />
-                    </label>
-                  `}
-                  ${draft.recurrenceKind === 'cron' && html`
-                    <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', gridColumn: 'span 2' }}>
-                      <span>Cron (5-field)</span>
-                      <input
-                        type="text"
-                        className="mono"
-                        aria-label="Cron 식"
-                        placeholder="0 9 * * 1-5"
-                        value=${draft.cronExpr}
-                        disabled=${busy}
-                        onInput=${(e: SyntheticEvent) => {
-                          const cronExpr = (e.currentTarget as HTMLInputElement).value
-                          setFormError(null)
-                          setDraft((prev) => ({ ...prev, cronExpr }))
-                        }}
-                        style=${INPUT_STYLE}
-                      />
-                    </label>
-                  `}
-                  ${isCalendar && html`
-                    <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <span>시간대 (고정 오프셋)</span>
-                      <input
-                        type="text"
-                        className="mono"
-                        aria-label="반복 시간대"
-                        placeholder="Asia/Seoul 또는 +09:00"
-                        value=${draft.timezone}
-                        disabled=${busy}
-                        onInput=${(e: SyntheticEvent) => {
-                          const timezone = (e.currentTarget as HTMLInputElement).value
-                          setFormError(null)
-                          setDraft((prev) => ({ ...prev, timezone }))
-                        }}
-                        style=${INPUT_STYLE}
-                      />
-                    </label>
-                  `}
-                </div>
-              `}
+                      if (form.time !== null) setForm({ ...form, time: { ...form.time, draft: next } })
+                    }} />
+                `}
               ${formError !== null && html`
                 <div role="alert" className="ap-error" data-testid="addon-schedule-form-error" style=${{ overflowWrap: 'anywhere' }}>
                   ${formError}
@@ -753,16 +407,15 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
               <div style=${{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--sp-1)' }}>
                 <button type="button" className="btn-ghost" disabled=${busy} onClick=${closeForm}>취소</button>
                 <button
-                  type="button"
+                  type="submit"
                   className="btn-primary"
                   data-testid="addon-schedule-submit-btn"
                   disabled=${busy}
-                  onClick=${submitForm}
                 >
                   ${busy ? '저장 중…' : form.kind === 'create' ? '예약 등록' : '변경 저장'}
                 </button>
               </div>
-            </div>
+            </form>
           `}
 
           ${canAdmin && form !== null && form.kind === 'cancel' && html`

@@ -1,11 +1,12 @@
 /** How much of its allowance an account has used, and when that is filled again. */
 
 import { resolveCopy } from '../../lib/copy'
+import { daysAhead } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { OWN_LIMIT_WORDS } from '../runtime/own-limit-words'
 import type { ModelUsage } from './model-types'
 import { useModels } from './models-view'
-import { clockWords, daysAhead, say } from './words'
+import { clockWords, say } from './words'
 
 const MINUTES_IN_HOUR = 60
 /** From here on the bar warns: little is left before the account rests. */

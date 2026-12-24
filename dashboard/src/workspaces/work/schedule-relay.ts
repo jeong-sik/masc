@@ -874,7 +874,6 @@ function mapRelayScheduleRequest(raw: RelayScheduleRequest | null | undefined): 
     status,
     dueAt: normalizeIsoTimestamp(raw.dueAtIso),
     nextDueAt: normalizeIsoTimestamp(raw.nextDueAtIso),
-    nextDueUnix: unixInstant(raw.nextDueAt),
     requestedAt: normalizeIsoTimestamp(raw.requestedAtIso),
     requestedBy: asNonEmptyString(raw.requestedBy?.actorId),
     requestedByKind: mapRelayActorKind(raw.requestedBy?.kind),

@@ -228,9 +228,8 @@ describe('Keeper schedules card', () => {
     fireEvent.click(button(view.container, '새 예약'))
     expect((field('keeper') as HTMLInputElement).value).toBe(KEEPER)
     fireEvent.change(field('message'), { target: { value: 'Summarise the inbox.' } })
-    // Whole minutes: the test browser writes a time with seconds back with milliseconds, which no
-    // real browser does and the dialog does not accept.
-    fireEvent.change(field('first_due'), { target: { value: '2030-01-02T03:04' } })
+    fireEvent.change(document.querySelector('.wk-schedule-form input[type="date"]')!, { target: { value: '2030-01-02' } })
+    fireEvent.change(field('when'), { target: { value: '03:04' } })
 
     answerPage(listing([wake('inbox-summary', 'Inbox summary')]))
     vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data: { schedule_instance_id: 'new-instance' } }) as never)

@@ -24,8 +24,8 @@ async function readTabs(page: Page) {
 async function changeSchedules(page: Page) {
   const detail = page.locator('.wk-schedule-detail')
   const select = (title: string) => page.locator('.wk-schedule-row').filter({ hasText: title }).click()
+  const form = page.locator('.wk-schedule-form')
   const submit = async () => {
-    const form = page.locator('.wk-schedule-form')
     await form.locator('button[type=submit]').click()
     await form.waitFor({ state: 'detached' })
   }
@@ -35,7 +35,7 @@ async function changeSchedules(page: Page) {
   await page.locator('#schedule-title').fill('제목만 변경')
   await submit()
   await detail.getByText('제목만 변경', { exact: true }).first().waitFor()
-  await detail.getByText('매일 11:30 Asia/Seoul', { exact: true }).first().waitFor()
+  await detail.getByText('매일 11:30', { exact: true }).first().waitFor()
   const previousEdit = page.url()
 
   // The edited instance only exists until reload. Its address must not
@@ -48,11 +48,10 @@ async function changeSchedules(page: Page) {
   await select('릴리스 체크리스트 점검')
   await detail.getByRole('button', { name: '수정' }).click()
   await page.locator('#schedule-title').fill('두 번째 편집')
-  await page.locator('.wk-schedule-timing-toggle input').check()
-  await page.locator('#schedule-clock').fill('11:30:15')
-  await page.locator('#schedule-zone').fill('UTC')
+  await form.locator('input[type=time]').fill('12:45')
+  await form.getByLabel('시간대').selectOption('UTC')
   await submit()
-  await detail.getByText('매일 11:30:15 UTC', { exact: true }).first().waitFor()
+  await detail.getByText('매일 12:45 UTC', { exact: true }).first().waitFor()
   assert.notEqual(page.url(), previousEdit)
 
   await page.getByRole('button', { name: /새 예약/ }).click()
@@ -64,7 +63,8 @@ async function changeSchedules(page: Page) {
     day.setDate(day.getDate() + 1)
     return day.toLocaleDateString('sv-SE')
   })
-  await page.locator('#schedule-due').fill(tomorrow + 'T07:30')
+  await form.getByLabel('실행 날짜').fill(tomorrow)
+  await form.locator('input[type=time]').fill('07:30')
   await submit()
   await detail.getByText('아침 회의', { exact: true }).first().waitFor()
   assert.match(await page.locator('.wk-schedule-row').first().innerText(), /아침 회의/)

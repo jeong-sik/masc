@@ -710,8 +710,6 @@
   padding: 0;
 }
 
-.wk-schedule-form [hidden] { display: none; }
-
 .wk-schedule-form button[aria-disabled="true"] {
   cursor: wait;
 }
@@ -737,10 +735,3 @@
 .wk-schedule-form [aria-invalid="true"] { border-color: var(--err-border); }
 .wk-schedule-form [aria-invalid="true"]:focus { box-shadow: var(--focus-ring-err); }
 .wk-schedule-form .wk-actions { justify-content: end; }
-
-.wk-schedule-timing-toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-13);
-}

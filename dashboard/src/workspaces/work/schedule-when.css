@@ -1,0 +1,313 @@
+/* Setting when a schedule runs: a strip of days, a row of week days, an interval slider and a day drawn as a line. */
+.wk-when {
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+  color: var(--fg-2);
+  font-size: var(--fs-13);
+}
+
+.wk-when > .ap-seg { justify-self: start; }
+
+.wk-when-row,
+.wk-when-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.wk-when-foot { justify-content: space-between; }
+
+/* Days are read as one strip, so nothing separates them but the chosen one's fill. */
+.wk-when-days,
+.wk-when-week {
+  display: flex;
+  min-width: 0;
+}
+
+.wk-when-days {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wk-when-week {
+  flex: 1 1 16rem;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.wk-when-days > button,
+.wk-when-week > button {
+  flex: 1 0 auto;
+  min-width: var(--ctrl-h-md);
+  min-height: var(--ctrl-h-lg);
+  padding: var(--sp-1) 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.wk-when-days > button {
+  display: grid;
+  justify-items: center;
+  line-height: 1.2;
+}
+
+.wk-when .wk-when-days small { color: inherit; font-size: var(--fs-11); }
+.wk-when-days span { font-size: var(--fs-14); }
+.wk-when-week > button { font-size: var(--fs-14); }
+
+/* A tap leaves its hover behind, which would paint a day that was just turned off. */
+@media (hover: hover) {
+  .wk-when-days > button:hover:not(:disabled),
+  .wk-when-week > button:hover:not(:disabled) {
+    background: var(--bg-3);
+    color: var(--fg-1);
+  }
+}
+
+.wk-when-days > button[aria-pressed="true"],
+.wk-when-week > button[aria-pressed="true"] {
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+  color: var(--fg-1);
+  font-weight: 650;
+}
+
+/* The toolbar's underline in base.css, for the days that are no toolbar. */
+@media (forced-colors: active) {
+  .wk-when-week > button[aria-pressed="true"],
+  .wk-when .btn-ghost[aria-pressed="true"] {
+    text-decoration: underline 2px;
+    text-underline-offset: 0.16em;
+  }
+}
+
+/* Chosen week days next to each other join, so a range looks like one. */
+.wk-when-week > button[aria-pressed="true"] + button[aria-pressed="true"] {
+  border-inline-start-color: transparent;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.wk-when-week > button[aria-pressed="true"]:has(+ button[aria-pressed="true"]) {
+  border-inline-end-color: transparent;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.wk-when-days > button:disabled,
+.wk-when-week > button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wk-when-days > button:focus-visible,
+.wk-when-week > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.wk-when-time { display: inline-flex; align-items: center; }
+
+.wk-when .wk-when-row > button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The dialog gives its fields the whole line. These are as wide as what they hold. */
+.wk-when .wk-when-row .wk-input { width: auto; }
+
+/* The time is what the whole control sets, so it is the largest thing in it. After an interval the first run is not. */
+.wk-when .wk-when-row:not(.wk-when-first) :is(.wk-when-clock, .wk-when-amount) {
+  min-height: var(--ctrl-h-lg);
+  font-size: var(--fs-20);
+  font-weight: 600;
+}
+
+.wk-when .wk-when-row .wk-when-amount { width: 6rem; }
+.wk-when-row:not(.wk-when-first) > .wk-when-date { margin-inline-start: auto; }
+
+/* Where the rule lives is set once and seldom looked at. */
+.wk-when-place {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-inline-start: auto;
+}
+
+.wk-when .wk-when-place :is(button, input, select) { width: auto; color: var(--fg-3); }
+.wk-when .wk-when-place :is(button[aria-pressed="true"], input) { color: var(--fg-1); }
+
+.wk-schedule-form .wk-when-next,
+.wk-when-next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  margin: 0;
+  color: var(--fg-3);
+}
+
+.wk-when-next > time:first-of-type { color: var(--fg-1); font-weight: 600; }
+
+/* The line keeps half a handle free at both ends, so a time at midnight can be held whole. */
+.wk-ruler {
+  padding: var(--sp-5) var(--sp-3) 0;
+  cursor: pointer;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.wk-ruler[data-disabled] { opacity: 0.45; cursor: not-allowed; }
+
+/* A tick for every step of the line. */
+.wk-ruler-line {
+  position: relative;
+  height: var(--ctrl-h-lg);
+  border-inline-end: 1px solid var(--line-2);
+  background: linear-gradient(to right, var(--line-2) 1px, transparent 1px) 0 100% / calc(100% / var(--ruler-steps)) 20% repeat-x;
+}
+
+/* A day: a longer tick for every six hours, and light in the middle. */
+.wk-ruler-day {
+  --ruler-steps: 24;
+  --ruler-night: var(--bg-1);
+  --ruler-noon: var(--bg-4);
+  background:
+    linear-gradient(to right, var(--line-2) 1px, transparent 1px) 0 100% / 25% 50% repeat-x,
+    linear-gradient(to right, var(--line-2) 1px, transparent 1px) 0 100% / calc(100% / var(--ruler-steps)) 20% repeat-x,
+    linear-gradient(to right, var(--ruler-night), var(--ruler-noon) 50%, var(--ruler-night));
+}
+
+[data-theme="light"] .wk-ruler-day { --ruler-night: var(--bg-4); --ruler-noon: var(--bg-1); }
+
+/* An interval is on a plain line: it has no day behind it, and no time to show over the thumb. */
+.wk-ruler:has(> .wk-when-interval) { padding-block-start: 0; }
+
+.wk-when-interval {
+  height: var(--ctrl-h-md);
+  border-inline-end: 0;
+  background:
+    linear-gradient(var(--line-2) 0 0) 0 50% / 100% 2px no-repeat,
+    linear-gradient(to right, var(--line-2) 1px, transparent 1px) 0 100% / calc(100% / var(--ruler-steps)) 25% repeat-x,
+    linear-gradient(var(--line-2) 0 0) 100% 100% / 1px 25% no-repeat;
+}
+
+/* The thumb's middle, not its edge, stands on the ends of the line, as a handle's does. */
+.wk-when-interval > input {
+  position: absolute;
+  inset: 0 calc(var(--sp-4) / -2);
+  width: auto;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  outline: none;
+  cursor: pointer;
+}
+
+.wk-ruler-past {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  background: color-mix(in oklch, var(--bg-0) 70%, transparent);
+}
+
+.wk-ruler-mark {
+  position: absolute;
+  inset-block: 50% 0;
+  border-inline-start: 2px solid var(--fg-3);
+  translate: -50%;
+}
+
+.wk-ruler-handle {
+  position: absolute;
+  inset-block: 0;
+  inline-size: var(--sp-5);
+  translate: -50%;
+  outline: none;
+  cursor: grab;
+}
+
+.wk-ruler-handle::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  border-inline-start: 2px solid var(--fg-1);
+  translate: -50%;
+}
+
+.wk-ruler-handle::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  border: calc(var(--sp-4) / 2) solid var(--fg-1);
+  border-radius: var(--radius-circle);
+  translate: -50% -50%;
+}
+
+/* Discs are all border: forced colours keep a border and drop a fill.
+   A browser that does not know one of these selectors would drop a rule that names both. */
+.wk-when-interval > input::-webkit-slider-thumb {
+  box-sizing: border-box;
+  width: var(--sp-4);
+  height: var(--sp-4);
+  border: calc(var(--sp-4) / 2) solid var(--fg-1);
+  border-radius: var(--radius-circle);
+  appearance: none;
+}
+
+.wk-when-interval > input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--sp-4);
+  height: var(--sp-4);
+  border: calc(var(--sp-4) / 2) solid var(--fg-1);
+  border-radius: var(--radius-circle);
+}
+
+.wk-when-interval > input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px var(--focus); }
+.wk-when-interval > input:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 4px var(--focus); }
+.wk-ruler-handle:focus-visible::after,
+.wk-ruler-handle[data-held]::after { box-shadow: 0 0 0 4px var(--focus); }
+.wk-ruler-handle[data-held] { cursor: grabbing; }
+
+/* The time rides on the handle while it is moved: that is where the eye is. */
+.wk-ruler-handle > output {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-start: 50%;
+  translate: -50%;
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+.wk-ruler-handle:focus-visible > output,
+.wk-ruler-handle[data-held] > output { visibility: visible; }
+
+.wk-ruler-names {
+  position: relative;
+  height: var(--sp-5);
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+.wk-ruler-names > span {
+  position: absolute;
+  inset-block-start: var(--sp-1);
+  translate: -50%;
+  white-space: nowrap;
+}
+
+/* Seven days, each as wide as a thumb, need the whole line of a phone. The dialog is drawn outside the shell. */
+body:has(.ap-shell[data-mobile="true"]) .wk-when-week { flex-basis: 100%; }
+body:has(.ap-shell[data-mobile="true"]) .wk-when-interval { height: var(--mobile-touch-target-min); }
+body:has(.ap-shell[data-mobile="true"]) .wk-when :is(.wk-when-clock, .wk-when-amount) { min-height: var(--mobile-touch-target-min); }

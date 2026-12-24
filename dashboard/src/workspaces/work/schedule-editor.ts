@@ -2,7 +2,9 @@ import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent as ReactSubmitEvent, type SyntheticEvent } from 'react'
 import { DialogOverlay } from '../../components/common/dialog'
-import type { ScheduleRepeat, ScheduleRow } from './schedule-observation'
+import type { ScheduleRow } from './schedule-observation'
+import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenDraft, type WhenEdit } from './schedule-when'
+import { ScheduleWhenEditor } from './schedule-when-editor'
 // The dialog's own styles, so a screen outside Work can open it.
 import './work.css'
 import './schedule.css'
@@ -54,24 +56,12 @@ const titles = {
   prune: '종료된 이력 정리',
 } as const
 
-function localDateTime(at: string): string {
-  const date = new Date(at)
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 19)
-}
-
-function localOffset(): string {
-  const offset = -new Date().getTimezoneOffset()
-  const hours = String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0')
-  const minutes = String(Math.abs(offset) % 60).padStart(2, '0')
-  return `${offset < 0 ? '-' : '+'}${hours}:${minutes}`
-}
-
 function formText(data: FormData, name: string): string {
   const value = data.get(name)
   return typeof value === 'string' ? value : ''
 }
 
-type ScheduleField = 'keeper' | 'message' | 'action' | 'reason' | 'first_due' | 'daily' | 'zone' | 'cron' | 'interval'
+type ScheduleField = 'keeper' | 'message' | 'action' | 'reason' | 'when'
 
 class ScheduleFieldError extends Error {
   constructor(readonly field: ScheduleField, message: string) {
@@ -79,51 +69,11 @@ class ScheduleFieldError extends Error {
   }
 }
 
-function integerField(data: FormData, name: ScheduleField, min: number, max = Number.MAX_SAFE_INTEGER): number {
-  const raw = formText(data, name)
-  const value = Number(raw)
-  if (!raw || !Number.isSafeInteger(value) || value < min || value > max) {
-    throw new ScheduleFieldError(name, '반복 시각 또는 간격을 다시 확인하세요.')
-  }
-  return value
-}
-
-function timingArguments(data: FormData, repeat: ScheduleRepeat['kind'], row: ScheduleRow | null) {
-  const input = formText(data, 'first_due')
-  const local = input ? new Date(input) : null
-  if (local !== null && (!Number.isFinite(local.getTime()) || !localDateTime(local.toISOString()).startsWith(input))) {
-    throw new ScheduleFieldError('first_due', '선택한 현지 시각을 해석할 수 없습니다.')
-  }
-  if (local === null && (repeat === 'one_shot' || repeat === 'interval')) throw new ScheduleFieldError('first_due', '예정 시각을 입력하세요.')
-  const args: Record<string, unknown> = { recurrence_kind: repeat }
-  if (local !== null) {
-    const original = row?.nextDueAt
-    const entered = input.length === 16 ? input + ':00' : input
-    if (row && original && localDateTime(original) === entered) {
-      if (row.nextDueUnix === null) args.due_at_iso = original
-      else args.due_at_unix = row.nextDueUnix
-    } else {
-      args.due_at_iso = local.toISOString()
-    }
-  }
-  if (row?.expiresAt) args.expires_at_unix = row.expiresAtUnix ?? Date.parse(row.expiresAt) / 1000
-  if (repeat === 'interval') args.recurrence_interval_sec = integerField(data, 'interval', 1)
-  if (repeat === 'daily' || repeat === 'cron') {
-    args.recurrence_timezone = formText(data, 'zone').trim()
-    if (!args.recurrence_timezone) throw new ScheduleFieldError('zone', '반복 시간대를 입력하세요.')
-    if (repeat === 'cron') {
-      const cron = formText(data, 'cron').trim()
-      if (!cron) throw new ScheduleFieldError('cron', 'Cron 규칙을 입력하세요.')
-      args.recurrence_cron = cron
-    } else {
-      const [hour, minute, second = '00'] = formText(data, 'daily').split(':')
-      if (hour === undefined || minute === undefined) throw new ScheduleFieldError('daily', '매일 실행할 시각을 입력하세요.')
-      Object.assign(args, {
-        recurrence_hour: Number(hour), recurrence_minute: Number(minute), recurrence_second: Number(second),
-      })
-    }
-  }
-  return args
+function timingArguments(time: WhenEdit | null): Record<string, unknown> {
+  if (time === null) return {}
+  const timing = whenEditArguments(time, Date.now())
+  if (!timing.ok) throw new ScheduleFieldError('when', timing.error)
+  return timing.value
 }
 
 function definitionArguments(data: FormData, row: ScheduleRow | null) {
@@ -166,23 +116,15 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
 }) {
   const row = 'row' in dialog ? dialog.row : null
   const definition = row?.definition
-  const initialRepeat = row?.repeat
-  const [repeat, setRepeat] = useState<ScheduleRepeat['kind']>(initialRepeat?.kind ?? 'one_shot')
-  const [changeTiming, setChangeTiming] = useState(dialog.kind === 'create')
+  const [time, setTime] = useState(() => (row === null ? newWhenEdit(Date.now()) : storedWhenEdit(row, Date.now())))
   const [validation, setValidation] = useState<{ field?: ScheduleField; message: string } | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const submitRef = useRef<HTMLButtonElement>(null)
   const alertRef = useRef<HTMLParagraphElement>(null)
   const errorId = useId()
-  const timingHintId = useId()
   const closeRef = useRef<HTMLButtonElement>(null)
   const edit = dialog.kind === 'create' || dialog.kind === 'edit'
-  // Keep each rule's native inputs mounted. Changing an edited time input
-  // into a text input would otherwise send the time as a Cron expression.
-  const calendar = repeat === 'daily' || repeat === 'cron'
   const oneShotOnly = definition?.kind === 'keeper' && (definition.delivery === 'receipt' || definition.watch !== null)
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  const dueAt = row?.nextDueAt
   const labels = dialog.kind === 'cancel'
     ? '예정된 실행을 중단하고 Keeper 큐의 대기 요청을 회수합니다. 취소 기록은 전체 이력에서 확인할 수 있습니다.'
     : dialog.kind === 'delete'
@@ -200,12 +142,12 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
     }
   }, [validation, failure, busy])
 
-  const field = (name: ScheduleField, hint?: string) => {
+  const field = (name: ScheduleField) => {
     const invalid = validation?.field === name
     return {
       name,
       'aria-invalid': invalid || undefined,
-      'aria-describedby': invalid ? errorId : hint,
+      'aria-describedby': invalid ? errorId : undefined,
       onInput: invalid ? () => setValidation(null) : undefined,
     }
   }
@@ -222,7 +164,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
       const reason = formText(data, 'reason').trim()
       if (dialog.kind === 'cancel' && !reason) throw new ScheduleFieldError('reason', '취소 이유를 입력하세요.')
       const body = edit
-        ? { ...definitionArguments(data, row), ...(changeTiming ? timingArguments(data, repeat, row) : {}) }
+        ? { ...definitionArguments(data, row), ...timingArguments(time) }
         : { reason }
       // The fieldset is disabled while saving. Keep one Tab stop in the dialog,
       // including when Enter submitted from a field rather than the button.
@@ -281,74 +223,14 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
                 ${problem('message')}
               </div>
             `}
-            ${dialog.kind === 'edit' && html`
-              <label className="wk-schedule-timing-toggle">
-                <input type="checkbox" checked=${changeTiming} disabled=${initialRepeat === null}
-                  onChange=${(e: SyntheticEvent) => {
-                    setValidation(null)
-                    setChangeTiming((e.currentTarget as HTMLInputElement).checked)
-                  }} />
-                ${initialRepeat === null ? '저장된 반복 규칙을 읽지 못했습니다' : '시각과 반복 규칙 수정'}
-              </label>
+            ${time === null ? html`<p>저장된 반복 규칙을 읽지 못했습니다. 실행 시각은 그대로 둡니다.</p>` : html`
+              <${ScheduleWhenEditor} draft=${time.draft} onceOnly=${oneShotOnly} disabled=${busy}
+                problem=${validation?.field === 'when' ? validation.message : null}
+                onChange=${(draft: WhenDraft) => {
+                  if (validation?.field === 'when') setValidation(null)
+                  setTime({ ...time, draft })
+                }} />
             `}
-            <fieldset disabled=${!changeTiming} hidden=${!changeTiming}>
-              <div className="wk-form-grid">
-                <div className="wk-field">
-                  <label htmlFor="schedule-repeat">반복</label>
-                  <select id="schedule-repeat" className="wk-select" value=${repeat}
-                    onChange=${(e: SyntheticEvent) => {
-                      setValidation(null)
-                      setRepeat((e.currentTarget as HTMLSelectElement).value as ScheduleRepeat['kind'])
-                    }}>
-                    <option value="one_shot">한 번</option>
-                    ${!oneShotOnly && html`
-                      <option value="daily">매일</option>
-                      <option value="interval">간격 반복</option>
-                      <option value="cron">Cron</option>
-                    `}
-                  </select>
-                </div>
-                <div className="wk-field">
-                  <label htmlFor="schedule-due">예정 시각 · ${timezone}</label>
-                  <input id="schedule-due" ...${field('first_due', calendar ? timingHintId : undefined)} className="wk-input tnum" type="datetime-local" step="1"
-                    required=${!calendar} defaultValue=${dueAt ? localDateTime(dueAt) : ''} />
-                  ${problem('first_due')}
-                </div>
-              </div>
-              <div className="wk-form-grid" hidden=${!calendar}>
-                <div className="wk-field" hidden=${repeat !== 'daily'}>
-                  <label htmlFor="schedule-clock">매일 실행 시각</label>
-                  <input id="schedule-clock" ...${field('daily')} className="wk-input tnum" type="time"
-                    disabled=${repeat !== 'daily'} required step="1"
-                    defaultValue=${initialRepeat?.kind === 'daily'
-                      ? [initialRepeat.hour, initialRepeat.minute, initialRepeat.second].map(value => String(value).padStart(2, '0')).join(':')
-                      : '09:00:00'} />
-                  ${problem('daily')}
-                </div>
-                <div className="wk-field" hidden=${repeat !== 'cron'}>
-                  <label htmlFor="schedule-cron">Cron 규칙</label>
-                  <input id="schedule-cron" ...${field('cron')} className="wk-input mono"
-                    disabled=${repeat !== 'cron'} required placeholder="0 9 * * 1-5"
-                    defaultValue=${initialRepeat?.kind === 'cron' ? initialRepeat.expression : ''} />
-                  ${problem('cron')}
-                </div>
-                <div className="wk-field">
-                  <label htmlFor="schedule-zone">반복 시간대</label>
-                  <input id="schedule-zone" ...${field('zone')} className="wk-input mono"
-                    disabled=${!calendar} required placeholder="Asia/Seoul 또는 +09:00"
-                    defaultValue=${initialRepeat?.kind === 'daily' || initialRepeat?.kind === 'cron' ? initialRepeat.zone : localOffset()} />
-                  ${problem('zone')}
-                </div>
-              </div>
-              <small hidden=${!calendar} id=${timingHintId}>예정 시각을 비우면 반복 규칙에 따라 첫 실행 시각이 정해집니다.</small>
-              <div className="wk-field" hidden=${repeat !== 'interval'}>
-                <label htmlFor="schedule-interval">반복 간격 (초)</label>
-                <input id="schedule-interval" ...${field('interval')} type="number" min="1" step="1"
-                  disabled=${repeat !== 'interval'} required className="wk-input tnum"
-                  defaultValue=${initialRepeat?.kind === 'interval' ? initialRepeat.seconds : 3600} />
-                ${problem('interval')}
-              </div>
-            </fieldset>
           ` : html`
             <p id="schedule-dialog-description">${labels}</p>
             ${dialog.kind === 'cancel' && html`

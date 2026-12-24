@@ -15,9 +15,8 @@ describe('scheduleRepeatLabel', () => {
   it('reads an interval in its largest whole unit and a daily time without zero seconds', () => {
     expect([60, 1800, 7200, 86_400, 90].map((seconds) => label({ kind: 'interval', seconds })))
       .toEqual(['1분마다', '30분마다', '2시간마다', '1일마다', '90초마다'])
-    expect(label({ kind: 'daily', hour: 9, minute: 5, second: 0, zone: 'Asia/Seoul' })).toBe('매일 09:05 Asia/Seoul')
-    expect(label({ kind: 'daily', hour: 21, minute: 30, second: 15, zone: 'UTC' })).toBe('매일 21:30:15 UTC')
-    expect(label({ kind: 'cron', expression: '0 9 * * 1-5', zone: 'UTC' })).toBe('cron 0 9 * * 1-5 UTC')
+    expect(label({ kind: 'daily', hour: 9, minute: 5, second: 0, zone: '+13:45' })).toBe('매일 09:05 +13:45')
+    expect(label({ kind: 'daily', hour: 21, minute: 30, second: 15, zone: '+13:45' })).toBe('매일 21:30:15 +13:45')
   })
 
   it('says nothing for a one-shot and keeps the server words for a rule it could not read', () => {

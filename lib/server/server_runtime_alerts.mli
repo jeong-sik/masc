@@ -10,6 +10,9 @@ type account_cause =
   | Credential_rejected
       (** the provider refused the credential: a 401, or an official client
           whose login ended *)
+  | Payment_refused
+      (** the provider refused to serve the account until it is paid for (a 402)
+          and stated no time it will serve it again *)
   | Every_request_refused
       (** the smallest request was refused too: a spend-limit 400 lands here,
           a single malformed request does not *)
@@ -68,7 +71,11 @@ val current : config:Workspace.config -> now:float -> (alert list, unread) resul
 
     An account is configured when a runtime uses it. A missing key or a home
     that cannot be used is named first; without either,
-    {!Runtime_credential_refusal.held_for_person} names the cause. A program
+    {!Runtime_credential_refusal.held_for_person} names the cause, and a payment
+    refusal that no answer has followed ({!Runtime_quota_window.read}) names it
+    unless the credential was refused. The rest that a payment refusal sets ends
+    at a time MASC chose, and the alert outlives it. A spent limit without a
+    stated reset is no cause: it opens again by itself. A program
     that is not on this computer is no cause, and hides none: an alert that
     held before the program went still holds.
     A refusal held from before is about the key that is gone, and it still

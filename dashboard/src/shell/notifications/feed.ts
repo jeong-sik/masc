@@ -214,7 +214,7 @@ export async function readOpenAsksFeed(reason: FetchReason): Promise<readonly Op
 }
 
 function isRuntimeAccountCause(value: unknown): value is RuntimeAccountCause {
-  return value === 'credential_rejected' || value === 'every_request_refused'
+  return value === 'credential_rejected' || value === 'payment_refused' || value === 'every_request_refused'
     || value === 'key_unreadable' || value === 'home_unusable'
 }
 

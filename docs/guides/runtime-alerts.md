@@ -5,7 +5,8 @@ The server keeps one list of runtime blocks that wait for a person
 The list holds four kinds of alert.
 
 - `account_needs_person`: the service refused the account's credential,
-  refused even the smallest request, there is no key for the account (the
+  refused to serve the account until it is paid for (HTTP 402) without a time
+  it will serve it again, refused even the smallest request, there is no key for the account (the
   settings declare none, or the one they declare cannot be read), or MASC cannot
   use the `config.toml` of its Codex home. It clears when the key and the home
   are repaired and no refusal holds, or when nothing calls the account any
@@ -79,8 +80,8 @@ server sees them again. The list does not report them as cleared.
 }
 ```
 
-- `cause` is `credential_rejected`, `every_request_refused`, `key_unreadable`
-  or `home_unusable`.
+- `cause` is `credential_rejected`, `payment_refused`, `every_request_refused`,
+  `key_unreadable` or `home_unusable`.
 - A runtime id names an account and what a step asks of it:
   `<account>.<model>`, followed by the effort and the other values of the step.
   `runtime_ids` lists the ones that call the account, and `slot_ids` the ones of

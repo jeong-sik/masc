@@ -1,5 +1,6 @@
 type account_cause =
   | Credential_rejected
+  | Payment_refused
   | Every_request_refused
   | Key_unreadable
   | Home_unusable
@@ -24,7 +25,16 @@ type alert =
       }
   | Outside_mac_login of { runtime_ids : string list }
 
-let account_cause (account : Runtime_accounts_view.account) =
+let payment_refused ~now scope =
+  List.exists
+    (fun ((cause : Runtime_quota_window.cause), (_ : float)) ->
+       match cause with
+       | Refused Payment_refused -> true
+       | Refused Provider_quota_refused | Usage_read -> false)
+    (Runtime_quota_window.read ~scope ~now).unanswered
+;;
+
+let account_cause ~now (account : Runtime_accounts_view.account) =
   match account.runtime_ids with
   | [] -> None
   | _ :: _ ->
@@ -36,19 +46,26 @@ let account_cause (account : Runtime_accounts_view.account) =
     else if account.home_unread
     then Some Home_unusable
     else (
-      match Runtime_credential_refusal.held_for_person ~scope:account.scope with
-      | Some Runtime_credential_refusal.Rejected_credential -> Some Credential_rejected
-      | Some Runtime_credential_refusal.Refused_smallest_request -> Some Every_request_refused
-      | None -> None)
+      match
+        ( Runtime_credential_refusal.held_for_person ~scope:account.scope
+        , payment_refused ~now account.scope )
+      with
+      | Some Runtime_credential_refusal.Rejected_credential, (_ : bool) ->
+        Some Credential_rejected
+      | (Some Runtime_credential_refusal.Refused_smallest_request | None), true ->
+        Some Payment_refused
+      | Some Runtime_credential_refusal.Refused_smallest_request, false ->
+        Some Every_request_refused
+      | None, false -> None)
 ;;
 
 (* By scope id, and each account's runtimes by id: the accounts view starts
    with the default runtime's account and, within an account, with the default
    runtime, so a list that moved with the default would read as changed. *)
-let account_alerts ~accounts ~now:_ =
+let account_alerts ~accounts ~now =
   accounts
   |> List.filter_map (fun (account : Runtime_accounts_view.account) ->
-    Option.map (fun cause -> account, cause) (account_cause account))
+    Option.map (fun cause -> account, cause) (account_cause ~now account))
   |> List.sort
        (fun ((left : Runtime_accounts_view.account), (_ : account_cause))
             ((right : Runtime_accounts_view.account), (_ : account_cause)) ->
@@ -64,15 +81,16 @@ let account_alerts ~accounts ~now:_ =
 (* A client that keeps its sign-in in the keychain is refused outside the Mac's
    login even when the sign-in is there. A sign-in kept in a file (Codex) and an
    API key are read the same from any login, so their refusal is their own. *)
-let sign_in_refused (account : Runtime_accounts_view.account) =
-  match account_cause account with
+let sign_in_refused ~now (account : Runtime_accounts_view.account) =
+  match account_cause ~now account with
   | Some Credential_rejected ->
     Runtime_quota_window.sign_in_in_mac_keychain account.scope
-  | Some (Every_request_refused | Key_unreadable | Home_unusable) | None -> false
+  | Some (Payment_refused | Every_request_refused | Key_unreadable | Home_unusable) | None ->
+    false
 ;;
 
 let accounts_needing_a_person ~mac_login ~accounts ~now =
-  match List.partition sign_in_refused accounts with
+  match List.partition (sign_in_refused ~now) accounts with
   | [], (_ : Runtime_accounts_view.account list) -> account_alerts ~accounts ~now
   | (_ :: _ as refused), others ->
     (match mac_login () with
@@ -229,7 +247,7 @@ let slot_block_release ~accounts ~now runtime_id =
                     | Some sid -> String.equal sid account.scope_id
                     | None -> false)
               in
-              matches && Option.is_some (account_cause account))
+              matches && Option.is_some (account_cause ~now account))
            accounts
        in
        if account_blocked then Some None else None)
@@ -284,13 +302,16 @@ let current ~config ~now =
 let equal_account_cause a b =
   match a, b with
   | Credential_rejected, Credential_rejected
+  | Payment_refused, Payment_refused
   | Every_request_refused, Every_request_refused
   | Key_unreadable, Key_unreadable
   | Home_unusable, Home_unusable -> true
-  | Credential_rejected, (Every_request_refused | Key_unreadable | Home_unusable)
-  | Every_request_refused, (Credential_rejected | Key_unreadable | Home_unusable)
-  | Key_unreadable, (Credential_rejected | Every_request_refused | Home_unusable)
-  | Home_unusable, (Credential_rejected | Every_request_refused | Key_unreadable) -> false
+  | Credential_rejected, (Payment_refused | Every_request_refused | Key_unreadable | Home_unusable)
+  | Payment_refused, (Credential_rejected | Every_request_refused | Key_unreadable | Home_unusable)
+  | Every_request_refused, (Credential_rejected | Payment_refused | Key_unreadable | Home_unusable)
+  | Key_unreadable, (Credential_rejected | Payment_refused | Every_request_refused | Home_unusable)
+  | Home_unusable, (Credential_rejected | Payment_refused | Every_request_refused | Key_unreadable)
+    -> false
 ;;
 
 let equal a b =
@@ -320,6 +341,7 @@ let equal a b =
 
 let account_cause_to_wire = function
   | Credential_rejected -> "credential_rejected"
+  | Payment_refused -> "payment_refused"
   | Every_request_refused -> "every_request_refused"
   | Key_unreadable -> "key_unreadable"
   | Home_unusable -> "home_unusable"
@@ -437,6 +459,7 @@ let headline alert =
 
 let cause_text = function
   | Credential_rejected -> "the provider refused its credential"
+  | Payment_refused -> "the provider refused to serve it until it is paid for"
   | Every_request_refused -> "the provider refused even the smallest request"
   | Key_unreadable ->
     "there is no key for it: the settings declare none, or the one they declare cannot be read. \

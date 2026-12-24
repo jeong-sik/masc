@@ -1,7 +1,7 @@
 (** Read-only prerequisites for setup and configuration UIs. Service readiness
     is not proof that a guest booted or that its tools work. *)
 type architecture = Arm64 | X64
-type host = Macos of { major : int } | Linux of architecture | Unsupported
+type host = Macos | Linux of architecture | Unsupported
 type backend = Docker | Apple_container | Nerdctl_kata | Microsandbox | Remote_ssh
 type state = Service_ready | Missing_prerequisite of string | Unsupported_host of string
   | Unsupported_capability of string | Probe_failed of string | Needs_configuration of string
@@ -15,7 +15,7 @@ val backend_of_id : string -> backend option
 val profile : backend -> Keeper_sandbox_config.sandbox_profile
 val microvm_backend : backend -> Keeper_microvm_backend.t option
 val detect_host : run:runner -> host
-(** macOS hosts are Apple Silicon on macOS 15 or later. A translated shell
+(** [Macos] is Apple Silicon on macOS 26 or later. A translated shell
     counts as Apple Silicon only when macOS reports Rosetta translation. *)
 type builder_rosetta = Rosetta_not_used | Rosetta_installed | Rosetta_missing
 (** Whether Apple Container's image builder can start on this Mac. The builder
@@ -42,16 +42,16 @@ val kernel_missing_reason : string
 val unsupported_host_reason : string
 (** Why a host is [Unsupported]: which hosts MASC prepares sandboxes on. *)
 val apple_container_service : host:host -> run:runner -> state
-(** Whether Apple Container answers commands on this host: the host is Apple
-    Silicon with macOS 26 or newer, and the service answers its inventory
+(** Whether Apple Container answers commands on this host: the host is
+    [Macos], and the service answers its inventory
     ([container list -a]). [probe] asks this first and then asks about the
     image builder; a command that builds nothing needs only this answer. *)
 val probe : host:host -> run:runner -> require_rootless:bool -> require_userns:bool -> backend -> entry
 val of_microvm : Keeper_microvm_backend.t -> backend
 val host_candidates : host -> backend list
 (** The backends this host prepares a Keeper's sandbox on, in the order a
-    recommendation prefers them: Apple container then Docker on macOS 26 and
-    later, Docker on other macOS and Linux, none elsewhere. *)
+    recommendation prefers them: Apple container then Docker on macOS, Docker
+    on Linux, none elsewhere. *)
 val recommend : host:host -> entry list -> backend option
 (** The first of {!host_candidates} whose entry is [Service_ready]. *)
 val catalog_json : host:host -> entry list -> Yojson.Safe.t

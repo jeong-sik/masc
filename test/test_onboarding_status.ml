@@ -353,7 +353,7 @@ let doctor_sandbox responses = with_workspace @@ fun base ->
 (* What the probe itself answers for Apple Container on the same fixture. *)
 let apple_probe responses =
   let run, _ = fixture_runner responses in
-  (Readiness.probe ~host:(Readiness.Macos {major = 26}) ~run
+  (Readiness.probe ~host:Readiness.Macos ~run
      ~require_rootless:false ~require_userns:false Readiness.Apple_container).state
 
 (* On macOS 26 the doctor asks Apple Container first. The four situations

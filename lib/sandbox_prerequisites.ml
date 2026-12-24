@@ -194,7 +194,7 @@ let searxng_start_steps ~container_id = [["docker"; "start"; container_id]]
 
 let open_action ?(kind = Catalog_action) ~host ~id ~label ~detail ~source_url url =
   let argv = match host with
-    | Sandbox_readiness.Macos _ -> ["open"; url]
+    | Sandbox_readiness.Macos -> ["open"; url]
     | Linux _ -> ["xdg-open"; url]
     | Unsupported -> [] in
   {id; kind; label; detail; source_url; requires_admin=false;
@@ -264,7 +264,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
      the base system, and nothing transcribes. Both steps here are one-shot --
      a package and a file -- because the endpoint that uses them runs a command
      rather than a server. *)
-  | Whisper_cli, Macos _ ->
+  | Whisper_cli, Macos ->
     let install =
       commands ~id:"whisper_cli_brew_install"
         ~label:"Install whisper.cpp with Homebrew"
@@ -317,14 +317,14 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
     ; recorder
     ]
   | Official_cli client, _ -> [install_cli client]
-  | (Presentation_tools { base_path }, (Macos _ | Linux (Sandbox_readiness.Arm64)))
+  | (Presentation_tools { base_path }, (Macos | Linux (Sandbox_readiness.Arm64)))
   | (Presentation_tools { base_path }, Linux (Sandbox_readiness.X64)) ->
     let parser = commands ~kind:Presentation_parser_install ~id:"presentation_parser_install" ~label:"Install the presentation parser for this workspace"
       ~detail:"Create a Python virtual environment under this workspace's .masc/runtime-tools/presentation and install python-pptx from PyPI. Uses the current host python3; it must support venv and pip. System Python, immutable release files, and producer containers are not modified."
       ~source_url:"https://python-pptx.readthedocs.io/en/latest/user/install.html" ~requires_admin:false
       (Presentation_runtime_dependencies.parser_install_commands ~base_path) in
     let renderer = match host,distribution with
-      | Macos _, _ -> [commands ~kind:Presentation_renderer_install ~id:"presentation_renderer_install" ~label:"Install LibreOffice with Homebrew"
+      | Macos, _ -> [commands ~kind:Presentation_renderer_install ~id:"presentation_renderer_install" ~label:"Install LibreOffice with Homebrew"
           ~detail:"Use existing Homebrew to install the LibreOffice cask and its soffice command. MASC does not install Homebrew or developer tools. This is a host application install, separate from the workspace parser."
           ~source_url:"https://formulae.brew.sh/cask/libreoffice" ~requires_admin:false
           [["brew";"install";"--cask";"libreoffice"]]]
@@ -339,7 +339,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
     renderer @ [parser] @ catalog ?model_dir ~host ~distribution Pdf_tools
   (* ego lite installs as a macOS app, and its onboarding puts ego-browser on
      PATH; there is no package to run. It has no Linux build. *)
-  | Ego_browser, Macos _ ->
+  | Ego_browser, Macos ->
     [open_ ~id:"ego_lite_download" ~label:"Open the ego lite download page"
        ~detail:"Install ego lite and finish its first-run onboarding in the app, which links ego-browser into ~/.local/bin, then refresh detection."
        ~source_url:ego_lite_source ego_lite_source]
@@ -352,7 +352,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
      where web_search.searxng_url says SearXNG answers: with that key unset, or
      naming an instance a container here cannot serve, there is nothing to
      start. *)
-  | Searxng {config_dir; url}, (Macos _ | Linux _) ->
+  | Searxng {config_dir; url}, (Macos | Linux _) ->
     (match Option.bind url searxng_address_of_url, searxng_container with
      | Some address, Searxng_stopped {container_id; bindings}
        when searxng_can_start address bindings ->
@@ -373,7 +373,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
              | Searxng_restarting | Searxng_unusable _) -> []
      | Some _, (Searxng_stopped _ | Searxng_running _ | Searxng_paused
                | Searxng_restarting | Searxng_unusable _) -> [])
-  | Pdf_tools, Macos _ ->
+  | Pdf_tools, Macos ->
     [commands ~kind:Poppler_install ~id:"poppler_install" ~label:"Install PDF inspection tools with Homebrew"
        ~detail:"Install Poppler through the existing Homebrew package manager. Homebrew must already be installed; MASC does not install Homebrew or developer tools. Both PDF commands are checked after installation."
        ~source_url:"https://formulae.brew.sh/formula/poppler" ~requires_admin:false
@@ -390,7 +390,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
           ~source_url ~requires_admin:true
           [["sudo";"apt-get";"update"];["sudo";"apt-get";"install";"-y";"poppler-utils"]]]
      | Other -> [])
-  | Sandbox Sandbox_readiness.Apple_container, Macos {major} when major >= 26 ->
+  | Sandbox Sandbox_readiness.Apple_container, Macos ->
     (match apple_builder with
      (* A service that answered and a builder that cannot start is one missing
         piece, not a missing install: offering the installer again here would
@@ -408,7 +408,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
         commands ~id:"apple_container_start" ~label:"Start Apple Container service"
           ~detail:"Start the installed service for this account, then recheck sandbox prerequisites."
           ~source_url:apple_source ~requires_admin:false [["container";"system";"start"]]])
-  | Sandbox Docker, Macos _ ->
+  | Sandbox Docker, Macos ->
     let url = "https://desktop.docker.com/mac/main/arm64/Docker.dmg" in
     [open_ ~id:"docker_desktop_official_install" ~label:"Download the official Docker Desktop installer"
        ~detail:"Complete Docker Desktop's macOS installation and any vendor terms. This opens the official Apple Silicon download; it does not assert installation or signature verification."

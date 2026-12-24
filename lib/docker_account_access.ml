@@ -19,7 +19,7 @@ let snapshot () =
   with Not_found | Unix.Unix_error _ -> Error Account_read_failed
 let inspect_snapshot ~host (snapshot:snapshot) =
   match host with
-  | Sandbox_readiness.Macos _ | Unsupported -> Error Unsupported_host
+  | Sandbox_readiness.Macos | Unsupported -> Error Unsupported_host
   | Linux _ ->
     if snapshot.uid <= 0 || snapshot.effective_uid <> snapshot.uid || snapshot.account=""
     then Error Invalid_account else

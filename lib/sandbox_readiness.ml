@@ -1,5 +1,5 @@
 type architecture = Arm64 | X64
-type host = Macos of { major : int } | Linux of architecture | Unsupported
+type host = Macos | Linux of architecture | Unsupported
 type backend = Docker | Apple_container | Nerdctl_kata | Microsandbox | Remote_ssh
 type state = Service_ready | Missing_prerequisite of string | Unsupported_host of string
   | Unsupported_capability of string | Probe_failed of string | Needs_configuration of string
@@ -22,6 +22,7 @@ let microvm_backend = function
 let of_microvm = function Keeper_microvm_backend.Apple_container -> Apple_container
   | Nerdctl_kata -> Nerdctl_kata | Microsandbox -> Microsandbox
 let architecture = function "arm64" | "aarch64" -> Some Arm64 | "x86_64" -> Some X64 | _ -> None
+let oldest_macos = 26
 let detect_host ~run =
   let translated () =
     match run ["sysctl"; "-n"; "sysctl.proc_translated"] with
@@ -35,7 +36,7 @@ let detect_host ~run =
       (match run ["sw_vers"; "-productVersion"] with
        | Ok version -> (match String.split_on_char '.' (String.trim version) with
          | major :: _ -> (match int_of_string_opt major with
-           | Some major when major >= 15 -> Macos {major} | _ -> Unsupported)
+           | Some major when major >= oldest_macos -> Macos | Some _ | None -> Unsupported)
          | [] -> Unsupported)
        | Error _ -> Unsupported)
     | _ -> Unsupported)
@@ -141,7 +142,7 @@ let apple_container_needs_default_kernel ~run =
   | Service_ready -> not (apple_default_kernel_configured ~run)
   | Missing_prerequisite _ | Unsupported_host _ | Unsupported_capability _ | Probe_failed _
   | Needs_configuration _ -> false
-let unsupported_host_reason = "Supported hosts are Apple Silicon Macs with macOS 15 or later and Linux on ARM64 or x64"
+let unsupported_host_reason = "Supported hosts are Apple Silicon Macs with macOS 26 or later and Linux on ARM64 or x64"
 (* What every Apple Container command needs before it runs: a host that can
    run Apple Container, and a service that answers its inventory. The image
    builder is [probe]'s further question; a command that builds nothing, such
@@ -151,9 +152,7 @@ let apple_container_service ~host ~run =
   | Unsupported -> Unsupported_host unsupported_host_reason
   | Linux (Arm64) | Linux (X64) ->
     Unsupported_host "Apple Container requires Apple Silicon and macOS 26 or newer"
-  | Macos {major} when major < 26 ->
-    Unsupported_host "Apple Container requires macOS 26 or newer"
-  | Macos _ -> apple_inventory ~run
+  | Macos -> apple_inventory ~run
 let probe ~host ~run ~require_rootless ~require_userns backend =
   let state = match backend, host with
   | Microsandbox, _ -> Unsupported_capability
@@ -161,7 +160,7 @@ let probe ~host ~run ~require_rootless ~require_userns backend =
   | Remote_ssh, _ -> Needs_configuration
       "Select a configured SSH endpoint and verify its remote execution; SSH is not a disposable guest"
   | _, Unsupported -> Unsupported_host unsupported_host_reason
-  | Apple_container, (Linux (Arm64) | Linux (X64) | Macos _) ->
+  | Apple_container, (Linux (Arm64) | Linux (X64) | Macos) ->
     (match apple_container_service ~host ~run with
      | Service_ready -> (match apple_builder_rosetta ~run with
        | Ok Rosetta_missing -> Missing_prerequisite rosetta_missing_reason
@@ -170,14 +169,14 @@ let probe ~host ~run ~require_rootless ~require_userns backend =
          else Missing_prerequisite kernel_missing_reason
        | Error reason -> Probe_failed reason)
      | (Missing_prerequisite _ | Unsupported_host _ | Unsupported_capability _ | Probe_failed _ | Needs_configuration _) as unanswered -> unanswered)
-  | Nerdctl_kata, Macos _ -> Unsupported_host "Kata setup requires a Linux host with hardware virtualization"
+  | Nerdctl_kata, Macos -> Unsupported_host "Kata setup requires a Linux host with hardware virtualization"
   | (Nerdctl_kata, Linux (Arm64)) | (Nerdctl_kata, Linux (X64)) ->
     command ~run ["nerdctl"; "info"; "--format"; "{{json .}}"] (fun stdout ->
       json stdout (function
         | `Assoc fields when List.assoc_opt "OSType" fields = Some (`String "linux") ->
           command ~run ["kata-runtime"; "check"; "--no-network-checks"] (fun _ -> Service_ready)
         | _ -> Probe_failed "nerdctl did not report a Linux containerd service"))
-  | (Docker, (Macos _ | Linux (Arm64))) | (Docker, Linux (X64)) ->
+  | (Docker, (Macos | Linux (Arm64))) | (Docker, Linux (X64)) ->
     command ~run ["docker"; "info"; "--format"; "{{json .}}"] (fun stdout ->
       json stdout (function
         | `Assoc fields when List.assoc_opt "OSType" fields = Some (`String "linux") ->
@@ -193,8 +192,8 @@ let probe ~host ~run ~require_rootless ~require_userns backend =
         | _ -> Probe_failed "Docker did not report a Linux engine"))
   in {backend; state; guest_verification=Not_run}
 let host_candidates = function
-  | Macos {major} when major >= 26 -> [Apple_container; Docker]
-  | Macos _ | Linux (Arm64) | Linux (X64) -> [Docker]
+  | Macos -> [Apple_container; Docker]
+  | Linux (Arm64) | Linux (X64) -> [Docker]
   | Unsupported -> []
 let recommend ~host entries =
   let ready backend = List.exists (fun (row : entry) -> row.backend = backend && row.state = Service_ready) entries in

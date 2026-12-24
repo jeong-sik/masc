@@ -5,6 +5,10 @@
     runtime.toml. A fresh workspace starts from the same file, so a workspace
     made before such a key existed gets the value a fresh one writes down. *)
 
+val file : string
+(** The embedded file's name, [runtime.toml]. A workspace's own file has the
+    same name. *)
+
 val document : unit -> (Otoml.t, string) result
 (** This build's file, parsed on first use and kept. [Error] names why the
     build cannot supply it: the file is not embedded, or it does not parse. A

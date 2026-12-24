@@ -7,18 +7,3 @@ export interface VerificationCoverage {
   readonly total: number | null
   readonly truncated: boolean
 }
-
-export function decodeVerificationCoverage(raw: Record<string, unknown>): VerificationCoverage {
-  const reason = (value: unknown): string | null =>
-    typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
-  const count = (value: unknown): number | null =>
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
-  return {
-    backlogError: reason(raw.backlog_error),
-    backlogRecovery: reason(raw.backlog_recovery),
-    unreadableTotal: count(raw.unreadable_total),
-    unresolvedTotal: count(raw.awaiting_unresolved_total),
-    total: count(raw.total),
-    truncated: raw.truncated === true,
-  }
-}

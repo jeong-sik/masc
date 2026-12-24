@@ -41,6 +41,7 @@ import { IncidentsOverlayBody } from './incidents-overlay'
 import { MobileNav } from './mobile-nav'
 import { NavRail } from './nav-rail'
 import { QueueContextOverlayBody } from './queue-context-overlay'
+import type { PendingVerificationItem } from './shell-state'
 import {
   activeOverlay,
   buildConnectionInfo,
@@ -55,7 +56,6 @@ import {
   inboxPendingCount,
   installShellObservers,
   openInspectDrawer,
-  parsePendingVerificationsPayload,
   pendingApprovals,
   pendingAsks,
   visibleInboxAsk,
@@ -625,12 +625,10 @@ describe('Proposal A+ Shell components', () => {
     const goals = [
       { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
     ]
-    const verifs = parsePendingVerificationsPayload(
-      { requests: [{ request_id: 'vr-1', task_id: 't-1', task_title: 'Verify fix', submitted_by: 'dreamer' }] },
-      'default',
-    )
-    expect(goals).toHaveLength(1)
-    expect(verifs[0]?.worker).toBe('dreamer')
+    const verifs: PendingVerificationItem[] = [{
+      requestId: 'vr-1', taskId: 't-1', title: 'Verify fix', worker: 'dreamer',
+      waitingSinceMs: null, review: { kind: 'absent' }, workspaceId: 'default',
+    }]
 
     pendingGateApprovals.value = gates
     pendingGoalConfirmations.value = goals

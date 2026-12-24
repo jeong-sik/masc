@@ -878,15 +878,12 @@ let visibility_covers consumer producer = match consumer, producer with
   | Operator_only, _ | _, Shared -> true
   | Keeper_only a, Keeper_only b -> String.equal a b
   | Shared, (Operator_only | Keeper_only _) | Keeper_only _, Operator_only -> false
-let machine_export_name = function
-  | Machine_lane.Msx -> "masc_msx_screen"
-  | Machine_lane.Dos -> "masc_dos_screen"
 let depends_on ~(consumer : entry) ~(producer : entry) =
   let lane_changed = match producer.configuration with
     | Some owner -> consumer.run_id = producer.run_id && List.mem owner.id consumer.input_installations
     | None -> false in
   let machine_changed = producer.visibility = Shared && List.exists (fun machine ->
-    List.mem (machine_export_name machine) producer.package.exported_tools
+    List.mem (Machine_lane.screen_tool_name machine) producer.package.exported_tools
     && Lane_addon_sources.interested consumer.refresh_interest (Lane_addon_sources.Machine_changed machine))
     Machine_lane.all in
   (* A [browser_document] source reads the browser installation it names, so
@@ -902,7 +899,7 @@ let machine_ready (e : entry) =
   e.state = Lifecycle.Attached && e.started && not e.stopping && e.seq > 0
   && e.pending = Idle && e.active_tool_calls = 0 && Option.is_none e.current_action
 let resolve_machine_output m ~consumer_id machine =
-  let name = machine_export_name machine in
+  let name = Machine_lane.screen_tool_name machine in
   let candidates = entries m |> List.filter (fun (e : entry) ->
     e.visibility = Shared
     && List.mem name e.package.exported_tools
@@ -995,8 +992,8 @@ let machine_live_changed ~previous ~current =
   | None -> true
   | Some previous -> not (Yojson.Safe.equal previous current)
 
-let announce_machine m e machine exported_tool =
-  if List.mem exported_tool e.package.exported_tools then
+let announce_machine m e machine =
+  if List.mem (Machine_lane.screen_tool_name machine) e.package.exported_tools then
     match List.filter_map (fun (row : Lane_addon_types.row) ->
       List.assoc_opt "machine_live" row.fields) e.output.rows with
     | [current] ->
@@ -1010,8 +1007,8 @@ let announce_machine m e machine exported_tool =
 let notify_commit ~refresh_dependents m e =
   notify_inventory m Observation_commit;
   if refresh_dependents then (
-    announce_machine m e Machine_lane.Msx "masc_msx_screen";
-    announce_machine m e Machine_lane.Dos "masc_dos_screen");
+    announce_machine m e Machine_lane.Msx;
+    announce_machine m e Machine_lane.Dos);
   Workspace_dataset_event.announce_lane_addon
     ~instance_id:e.instance_id ~visibility:(visibility_to_json e.visibility)
 

@@ -541,6 +541,18 @@ let get_all_agents config =
   if not (is_initialized config) then []
   else all_agent_records config
 
+(* Which statuses a Task can be orphaned in, and the class the gauge counts it
+   under. Every status is listed, so a new one has to be classified here. The
+   classes are rendered with [Task_status_tag.to_string] only where the metric
+   is written. *)
+let orphan_status_class_of_status :
+    Masc_domain.task_status -> Masc_domain.Task_status_tag.t option = function
+  | Masc_domain.Claimed _ -> Some Masc_domain.Task_status_tag.Claimed
+  | Masc_domain.InProgress _ -> Some Masc_domain.Task_status_tag.In_progress
+  | Masc_domain.AwaitingVerification _ ->
+    Some Masc_domain.Task_status_tag.Awaiting_verification
+  | Masc_domain.Todo | Masc_domain.Done _ | Masc_domain.Cancelled _ -> None
+
 (** Audit owned tasks ([Claimed], [InProgress], [AwaitingVerification]) whose
     exact assignee identity is absent from explicit active workspace/session
     membership. [last_seen] is retained as observation and never changes task
@@ -554,37 +566,17 @@ let audit_orphan_tasks_in_tasks config tasks : (Masc_domain.task * string) list 
     in
     let is_active_agent assignee = List.mem assignee active_names in
     List.filter_map (fun (task : Masc_domain.task) ->
-      match task.task_status with
-      | Masc_domain.Claimed { assignee; _ }
-      | Masc_domain.InProgress { assignee; _ }
-      | Masc_domain.AwaitingVerification { assignee; _ } ->
-          if is_active_agent assignee then None
-          else Some (task, assignee)
-      | Masc_domain.Todo | Masc_domain.Done _ | Masc_domain.Cancelled _ -> None
+      match
+        ( orphan_status_class_of_status task.task_status
+        , Masc_domain.task_assignee_of_status task.task_status )
+      with
+      | Some _, Some assignee when not (is_active_agent assignee) -> Some (task, assignee)
+      | Some _, (Some _ | None) | None, (Some _ | None) -> None
     ) tasks
 
 let audit_orphan_tasks config : (Masc_domain.task * string) list =
   if not (is_initialized config) then []
   else audit_orphan_tasks_in_tasks config (read_backlog config).tasks
-
-(* The single typed source of truth for "is this status
-   orphan-eligible, and under which gauge class". EXHAUSTIVE over [task_status]
-   ([@warning "-4"] absent on purpose): adding a new constructor forces a
-   classification decision here at compile time, so a future orphan-eligible
-   status can never be silently dropped from the gauge — the exact failure the
-   old [String.equal (task_status_to_string …)] round-trip allowed. Classes
-   are [Masc_domain.Task_status_tag] values, rendered with
-   [Task_status_tag.to_string] only at the metric emitter. Must stay aligned
-   with the orphan-eligibility match in [audit_orphan_tasks] above (both select
-   Claimed / InProgress / AwaitingVerification); the surfacer test pins both the
-   Some-labels and the None-set so a divergence fails the test. *)
-let orphan_status_class_of_status :
-    Masc_domain.task_status -> Masc_domain.Task_status_tag.t option = function
-  | Masc_domain.Claimed _ -> Some Masc_domain.Task_status_tag.Claimed
-  | Masc_domain.InProgress _ -> Some Masc_domain.Task_status_tag.In_progress
-  | Masc_domain.AwaitingVerification _ ->
-    Some Masc_domain.Task_status_tag.Awaiting_verification
-  | Masc_domain.Todo | Masc_domain.Done _ | Masc_domain.Cancelled _ -> None
 
 (* The fixed class set the gauge reports (0 when a class is empty, so a cleared
    class resets rather than going stale). Exactly the Some-range of

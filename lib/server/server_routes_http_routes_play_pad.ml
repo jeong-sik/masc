@@ -26,7 +26,7 @@ let current_layout ~config =
     let status, json = Server_refusal.to_status_and_json (Server_refusal.make ?fields code message) in
     Refused (status, json) in
   match Machine_addon_host.call_shared ~config ~principal:Lane_addon_call_context.Anonymous
-      ~name:"masc_dos_screen" ~arguments:(`Assoc ["include_pad", `Bool true; "include_frame", `Bool false]) with
+      ~name:Machine_lane.(screen_tool_name Dos) ~arguments:(`Assoc ["include_pad", `Bool true; "include_frame", `Bool false]) with
   | Error (Lane_addon_runtime.Unavailable message | Lane_addon_runtime.Outcome_unknown message
       | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message)) ->
       failure Server_refusal.Code.(Play Machine_unavailable) message

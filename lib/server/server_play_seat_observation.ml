@@ -21,7 +21,7 @@ let nullable_string = function
    so the seat trails the worker by that one observation. *)
 let read ~config =
   match Lane_addon_runtime.observation_for_export ~config
-      ~access:Lane_addon_sources.Unauthenticated ~name:"masc_dos_screen" with
+      ~access:Lane_addon_sources.Unauthenticated ~name:Machine_lane.(screen_tool_name Dos) with
   | Error refusal -> Error (Lane_addon_runtime.export_refusal_message refusal)
   | Ok None -> Error "No attached shared Add-on provides masc_dos_screen"
   | Ok (Some snapshot) ->

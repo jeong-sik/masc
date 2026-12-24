@@ -472,8 +472,8 @@ let test_of_masc_error () =
        check int (label ^ " status") expected_status (Httpun.Status.to_code refusal.status);
        check
          int
-         (label ^ " status matches Masc_domain.code")
-         (Masc_domain.code err)
+         (label ^ " status is the one an auth route answers")
+         (Httpun.Status.to_code (Server_auth.http_status_of_auth_error err :> Httpun.Status.t))
          (Httpun.Status.to_code refusal.status);
        check
          (option string)

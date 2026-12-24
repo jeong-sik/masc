@@ -453,7 +453,7 @@ let select_live_frame ~accept_encoding frame =
   | Http_response_payload.Identity_only -> frame.identity, [ Http_response_payload.vary_accept_encoding ]
 
 let live_read ~config source ~since =
-  let name = match source with Machine_lane.Msx -> "masc_msx_screen" | Dos -> "masc_dos_screen" in
+  let name = Machine_lane.screen_tool_name source in
   let* snapshot = Lane_addon_runtime.observation_for_export ~config
     ~access:Lane_addon_sources.Unauthenticated ~name
     |> Result.map_error Lane_addon_runtime.export_refusal_message in

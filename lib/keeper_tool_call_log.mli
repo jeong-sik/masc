@@ -299,12 +299,6 @@ val configured_masc_root : unit -> string option
     the store failed to open. Runtime sidecars use this to keep their durable
     projections under the same root. *)
 
-val committed_revision : keeper_name:string -> int
-(** Monotonic in-process revision of one keeper, advanced exactly after each
-    successful durable tool-call append for that keeper; 0 before its first.
-    Readers use it to invalidate that keeper's derived caches without making
-    the persistence owner depend on a dashboard module. *)
-
 type record_kind =
   | Tool_call
   | Composition_run

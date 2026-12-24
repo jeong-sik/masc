@@ -5,21 +5,12 @@ type keeper_health
 
 val keeper_memory_health_http_json : base_path:string -> Yojson.Safe.t
 
-val fleet_request : base_path:string -> string * (unit -> Yojson.Safe.t)
-(** Cache key and deferred computation from one sample of the served table. *)
-
 val watch_fleet :
   base_path:string -> config_keepers_dir:string -> runtime_keepers_dir:string ->
   (keepers_dir:string -> keeper_id:string -> bool)
-(** Invalidate affected rows and fleet payloads before announcement.
+(** Invalidate affected rows before announcement.
     Install with resolved roots. The returned hook performs no path lookup
     and reports whether the changed input feeds the active fleet. *)
-
-val fleet_cache_key : base_path:string -> string
-(** The key the route caches {!keeper_memory_health_http_json} under. A
-    write to one of its inputs empties it before the write is announced, so a
-    fleet read after the announcement does not answer older than the row read
-    it announced. *)
 
 val keeper_memory_health_row_http_json : base_path:string -> keeper:string -> Yojson.Safe.t
 (** [keeper]'s row alone, as [{"schema", "generated_at", "keeper"}] where

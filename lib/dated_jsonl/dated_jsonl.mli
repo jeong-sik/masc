@@ -701,7 +701,6 @@ module Reader : sig
   type t
 
   val open_store : Store.location -> t
-  val base_dir : t -> string
 
   val read_recent_result :
     ?offset:int -> t -> int -> (recent_entry list, read_error) result

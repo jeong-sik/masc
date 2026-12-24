@@ -1372,7 +1372,7 @@ let mark_turn_started ~observation_token ~base_path ~wake ~turn_id name =
   in
   if changed then (
     Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Telemetry;
-    broadcast_composite_changed ~base_path ~name ~ts_unix:now)
+    broadcast_composite_changed ~name ~ts_unix:now)
 ;;
 
 let record_turn_progress ~observation_token ~base_path name ~event_kind =
@@ -1419,7 +1419,7 @@ let mark_agent_core_turn_started ~observation_token ~base_path name =
           in
           { e with current_turn_observation = Some new_obs }, true))
   in
-  if changed then broadcast_composite_changed ~base_path ~name ~ts_unix:now
+  if changed then broadcast_composite_changed ~name ~ts_unix:now
 ;;
 
 let set_turn_decision_stage ~observation_token ~base_path name (decision_stage : decision_stage_active) =
@@ -1436,7 +1436,7 @@ let set_turn_decision_stage ~observation_token ~base_path name (decision_stage :
             decision_stage = target_packed
           })))
   in
-  if changed then broadcast_composite_changed ~base_path ~name ~ts_unix:now
+  if changed then broadcast_composite_changed ~name ~ts_unix:now
 ;;
 
 let set_turn_phase_direct ~observation_token ~base_path name ~event_kind (turn_phase : packed_turn_phase) =
@@ -1465,7 +1465,7 @@ let set_turn_phase_direct ~observation_token ~base_path name ~event_kind (turn_p
       in
       e', changed)
   in
-  if changed then broadcast_composite_changed ~base_path ~name ~ts_unix:now
+  if changed then broadcast_composite_changed ~name ~ts_unix:now
 ;;
 
 let mark_turn_runtime_exhausted ~observation_token ~base_path name =

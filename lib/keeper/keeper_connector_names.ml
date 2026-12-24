@@ -100,9 +100,6 @@ let sorted_directories : (string, (string * string) list) Hashtbl.t =
 ;;
 
 let directories_lock = Cross_context_mutex.create ()
-let write_revision = Atomic.make 0
-
-let revision () = Atomic.get write_revision
 
 let vs16 = Uchar.of_int 0xFE0F
 let vs15 = Uchar.of_int 0xFE0E
@@ -283,8 +280,7 @@ let remember_many ~base_dir ~connector ~scope entries =
            in
            Fs_compat.append_lines file_path (String.concat "" (List.map row fresh));
            List.iter (fun (id, name) -> Hashtbl.replace directory id name) fresh;
-           Hashtbl.remove sorted_directories file_path;
-           Atomic.incr write_revision
+           Hashtbl.remove sorted_directories file_path
          with
          | () -> true
          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn

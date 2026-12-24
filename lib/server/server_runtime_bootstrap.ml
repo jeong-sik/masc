@@ -728,8 +728,6 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   External_activity_capture.install ~sw;
   Keeper_lifecycle_reservation.install_reopen_observer Keeper_fork_workspace.owner_changed;
   Keeper_registry.install_state_change_observer Keeper_fork_workspace.owner_changed;
-  Keeper_registry_broadcast.install_before_composite_changed
-    Server_dashboard_http_keeper_api_types.invalidate_keeper_composite_cache;
   Server_schedule_invalidation.start ~sw ~mono_clock;
   Server_runtime_assignment_broadcast.install ~sw;
   Server_runtime_config_broadcast.install ~sw;
@@ -754,7 +752,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Server_turn_preview_broadcast.install ~sw ~clock;
   Workspace_dataset_event.install_store_observers
     ~before_backlog_announce:(fun ~base_path:_ ~committed_tasks_dir:_ ->
-      Server_dashboard_http_core_cache.invalidate_planning_projections ()) ();
+      Graphql_api.invalidate_planning_cache ()) ();
   Lane_subscription_wake.install ();
   Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
   Server_dashboard_http_keeper_memory_health.install ~sw ();

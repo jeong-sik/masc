@@ -44,50 +44,6 @@ module Response = struct
   let html_content_type = "text/html; charset=utf-8"
   let json_content_type = "application/json; charset=utf-8"
 
-  (* [#28400] Dashboard cache timeouts travel in-band: a value that is
-     structurally a normal payload but semantically an error envelope. Only
-     the producing layer (Dashboard_cache, masc.dashboard) can distinguish
-     the envelope from real data, and masc.dashboard depends on this module,
-     so the recognizer is injected here at library init instead of a direct
-     reference (which would be a dependency cycle).
-
-     [register_timeout_envelope_recognizer] installs the recognizer once at
-     dashboard library init; [json_value] consults it for every JSON value
-     response and reclassifies a detected envelope as 504 Gateway_timeout,
-     honoring the error contract the dashboard client already tests
-     (504 + {"error":"computation_timeout", ...}).
-
-     A recognizer that was never registered means this build links no
-     dashboard producer, and the check is a no-op. *)
-  let timeout_envelope_recognizer : (Yojson.Safe.t -> bool) option ref =
-    ref None
-
-  let register_timeout_envelope_recognizer (recognizer : Yojson.Safe.t -> bool) =
-    timeout_envelope_recognizer := Some recognizer
-
-  let timeout_envelope_status_override ?status json =
-    match (status, !timeout_envelope_recognizer) with
-    | (None | Some `OK), Some recognizes when recognizes json ->
-      `Gateway_timeout
-    | (Some status, _) -> status
-    | (None, _) -> `OK
-
-  (* [#28400] Same reclassification for string-bodied JSON responses
-     (json_lazy / respond_cached_read family). Envelopes are small error
-     objects, so bound the parse cost and fall back to the caller status. *)
-  let timeout_envelope_status_override_string ?status (body : string) =
-    let ok_status () = match status with Some s -> s | None -> `OK in
-    match !timeout_envelope_recognizer with
-    | None -> ok_status ()
-    | Some _ when status <> None && status <> Some `OK -> ok_status ()
-    | Some recognizes ->
-        if String.length body = 0 || String.length body > 8192 || body.[0] <> '{' then ok_status ()
-        else
-          match Yojson.Safe.from_string body with
-          | json when recognizes json -> `Gateway_timeout
-          | _ -> ok_status ()
-          | exception Yojson.Json_error _ -> ok_status ()
-
   let rev_prepend_headers headers acc =
     List.fold_left (fun acc header -> header :: acc) acc headers
 
@@ -260,8 +216,7 @@ module Response = struct
           [ ("etag", etag_value); ("cache-control", json_revalidate_cache_control) ]
     | Not_modified etag_value ->
       (* The body is not compressed, written to the socket, or parsed by the
-         client. That is the whole saving — the projection behind it already
-         came from the dashboard cache. *)
+         client. That is the whole saving: the value was computed either way. *)
       let headers =
         Httpun.Headers.of_list
           (extra_headers
@@ -292,9 +247,7 @@ module Response = struct
     in
     let safe_read = match request.Httpun.Request.meth with `GET | `HEAD -> true | _ -> false in
     if not (safe_read && status = `OK) then
-      let body = lazy_body () in
-      let status = timeout_envelope_status_override_string ~status body in
-      json ~status ~compress ~extra_headers ~request ~etag body reqd
+      json ~status ~compress ~extra_headers ~request ~etag (lazy_body ()) reqd
     else
       let extra_headers = scoped_headers () @ extra_headers in
       let if_none_match =
@@ -314,11 +267,8 @@ module Response = struct
           ""
       | _ ->
         let body = lazy_body () in
-        let status = timeout_envelope_status_override_string ~status body in
         let validator_headers =
-          if status = `OK then
-            [ ("etag", etag); ("cache-control", json_revalidate_cache_control) ]
-          else []
+          [ ("etag", etag); ("cache-control", json_revalidate_cache_control) ]
         in
         let final_body, compression_headers =
           Http_response_payload.compress_body_on_cpu
@@ -334,24 +284,22 @@ module Response = struct
           final_body
 
   let json_value ?status ?compress ?extra_headers ?request value reqd =
-    let status = timeout_envelope_status_override ?status value in
-    json ~status ?compress ?extra_headers ?request (Yojson.Safe.to_string value) reqd
+    json ?status ?compress ?extra_headers ?request (Yojson.Safe.to_string value) reqd
 
-  let json_value_from_cpu ~name ?compress ?extra_headers ?request compute reqd =
+  let json_value_of_work ?compress ?extra_headers ?request work reqd =
     let extra_headers = scoped_headers () @ Option.value ~default:[] extra_headers in
     let request = match request with Some request -> request | None -> Http_reqd.request reqd in
     let response, body =
-      Executor_pool_ref.submit_or_inline ~name (fun () ->
+      Pool_work.submit (Pool_work.wrap work (fun compute ->
         let status, value = compute () in
-        let status = timeout_envelope_status_override ~status value in
         prepare_json ~status ?compress ~extra_headers ~request
-          (Yojson.Safe.to_string value))
+          (Yojson.Safe.to_string value)))
     in
     Http_reqd.respond_with_string reqd response body
 
   let json_value_on_cpu ?(status = `OK) ?compress ?extra_headers ?request value reqd =
-    json_value_from_cpu ~name:__FUNCTION__ ?compress ?extra_headers ?request
-      (fun () -> status, value) reqd
+    json_value_of_work ?compress ?extra_headers ?request
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () -> status, value)) reqd
 
   (** HTML response with ETag and conditional 304 support.
       For static HTML that only changes on rebuild (e.g. dashboard).

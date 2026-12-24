@@ -119,23 +119,14 @@ let test_entries_project_latest_names_in_id_order () =
     [ ("U1", "First"); ("U2", "Renamed") ]
     (Names.entries ~base_dir ~connector:"slack" ~scope:Names.Person)
 
-let test_sanitize_display_name_and_revision () =
+let test_sanitize_display_name () =
   check (option string) "strips ANSI CSI/OSC and C0/C1/bidi while keeping Hangul/emoji"
     (Some "연구실 🚀 ops")
     (Names.sanitize_display_name
        " \x1b[31m연구실\x1b[0m \x1b]0;evil\x07\x00🚀\u{202E} ops\r\n\x7f ");
   check (option string) "control-only name becomes None"
     None
-    (Names.sanitize_display_name "\x1b[31m\x00\x1f\r\n\t \u{202E}");
-  with_temp_base @@ fun base_dir ->
-  let r0 = Names.revision () in
-  Names.remember ~base_dir ~connector:"discord" ~scope:Names.Server ~id:"100"
-    ~name:"연구실" ();
-  let r1 = Names.revision () in
-  check bool "revision increments on write" true (r1 > r0);
-  Names.remember ~base_dir ~connector:"discord" ~scope:Names.Server ~id:"100"
-    ~name:"연구실" ();
-  check int "duplicate write does not bump revision" r1 (Names.revision ())
+    (Names.sanitize_display_name "\x1b[31m\x00\x1f\r\n\t \u{202E}")
 
 let test_chat_projection_enriches_connector_locations () =
   with_temp_base @@ fun base_dir ->
@@ -229,8 +220,8 @@ let () =
             test_servers_have_their_own_id_space
         ; test_case "entries expose latest names in ID order" `Quick
             test_entries_project_latest_names_in_id_order
-        ; test_case "sanitize_display_name and revision" `Quick
-            test_sanitize_display_name_and_revision
+        ; test_case "sanitize_display_name" `Quick
+            test_sanitize_display_name
         ; test_case "chat projection enriches connector locations" `Quick
             test_chat_projection_enriches_connector_locations
         ] )

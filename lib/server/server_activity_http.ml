@@ -94,11 +94,7 @@ let events_http_json ~deps ~state request =
   match snapshot_hit with
   | Some json -> json
   | None ->
-    (* Cache wrap retired — non-default queries
-       (cursor / kinds filter) are operator-driven and rare, so a
-       per-key Dashboard_cache entry has marginal hit-rate value.
-       Offload via Domain_pool_ref still protects the HTTP main
-       domain from JSONL-scan stall. *)
+    (* The JSONL scan runs on the pool, off the serving domain. *)
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let reader = Board_activity_access.create () in
       Activity_graph.json_response (Mcp_server.workspace_config state) ~kinds

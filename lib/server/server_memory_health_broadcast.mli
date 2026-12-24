@@ -4,16 +4,14 @@
     {!Keeper_memory_health_input} or {!Keeper_memory_commit_notifications},
     named by its keepers directory. When the directory is this workspace's
     active memory or runtime keepers directory, the Keeper's cached row
-    ({!Server_dashboard_http_keeper_memory_health.invalidate_after_write}) and
-    then the workspace's cached fleet answer
-    ({!Server_dashboard_http_keeper_memory_health.fleet_cache_key}) are emptied
-    first, and then {!Workspace_dataset_event.Memory_health} is announced for
+    ({!Server_dashboard_http_keeper_memory_health.invalidate_after_write}) is
+    emptied first, and then {!Workspace_dataset_event.Memory_health} is announced for
     the Keeper. A write to the original config directory is still announced
     as a change of the workspace memory
     ({!Workspace_dataset_event.World_memory}) when the fleet is served from a
     different memory directory.
 
-    Writers only empty caches and enqueue typed notices. A switch-owned
+    Writers only empty the row and enqueue typed notices. A switch-owned
     worker coalesces repeated notices and performs SSE fanout, which may
     suspend through a client disconnect hook. A change during publication
     remains owed after that publication. *)

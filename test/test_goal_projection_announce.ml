@@ -14,7 +14,6 @@ let with_workspace f =
   let previous_hook = Atomic.get Workspace_hooks.on_goal_projection_mutation_fn in
   Fun.protect ~finally:(fun () ->
     Atomic.set Workspace_hooks.on_goal_projection_mutation_fn previous_hook;
-    Dashboard_cache.invalidate_all ();
     Masc.Graphql_api.invalidate_planning_cache ~base_path ();
     Server_auth.For_testing.restore_server_state previous_state;
     (match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ());

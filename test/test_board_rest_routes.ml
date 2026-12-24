@@ -1169,54 +1169,6 @@ let test_board_write_routes_use_authenticated_actor () =
     (Masc.Board.Agent_id.to_string worker_post.author)
 ;;
 
-(* A builder with a shorter ceiling of its own returns the timeout envelope as
-   its value, and the cache keeps it as a computed page with an ETag. Every
-   cached dashboard read answers through [Server_cached_read_http.respond]. *)
-let test_a_cached_timeout_is_never_not_modified () =
-  with_authenticated_activity_router
-    ~prefix:"cached-timeout-"
-  @@ fun ~fx:_ ~base_path:_ ~config:_ ~state:_ ~sw:_ ~clock:_ ~router:_ ~admin_actor:_ ~admin_post:_ ~worker:_ ~worker_actor:_ ->
-  let path = "/api/v1/test/cached-page" in
-  let cached json =
-    Dashboard_cache.invalidate_all ();
-    Dashboard_cache.get_or_compute_payload "test:cached-page" ~ttl:3600.
-      (Pool_work.cpu ~name:__FUNCTION__ (fun () -> json))
-  in
-  let read ?etag payload =
-    let router =
-      Http.Router.create ()
-      |> Server_route.get Server_route.Always_public path (fun request reqd ->
-        Server_cached_read_http.respond ~request reqd payload)
-    in
-    dispatch_response ~meth:"GET" ~router ~path
-      ~extra_headers:
-        (match etag with None -> [] | Some value -> [ "if-none-match", value ])
-      ~body:"" ()
-  in
-  Fun.protect ~finally:Dashboard_cache.invalidate_all (fun () ->
-    List.iter
-      (fun detail ->
-        let payload =
-          cached
-            (`Assoc
-               [ "error", `String Dashboard_cache.timeout_error_code
-               ; "message", `String detail
-               ])
-        in
-        check bool "the timeout is a computed builder result" true
-          (payload.origin = Dashboard_cache.Computed);
-        let answer = check (pair int string) in
-        answer "a timeout is 504 with its bytes" (504, payload.raw_json)
-          (read payload);
-        answer "a matching ETag does not turn it into 304" (504, payload.raw_json)
-          (read ~etag:payload.etag payload))
-      (* Above and below the size [json_lazy] stops looking at. *)
-      [ "builder timeout"; String.make 9000 'x' ];
-    let page = cached (`Assoc [ "rows", `List [] ]) in
-    check (pair int string) "an unchanged page is 304 without a body" (304, "")
-      (read ~etag:page.etag page))
-;;
-
 let test_board_http_typed_attachments () =
   with_authenticated_activity_router
     ~prefix:"board-http-attachments-"
@@ -1504,8 +1456,6 @@ let () =
             test_dashboard_delete_preserves_applied_pending_and_refused
         ; test_case "HTTP Board attachments use typed input" `Quick
             test_board_http_typed_attachments
-        ; test_case "a cached timeout is never answered 304" `Quick
-            test_a_cached_timeout_is_never_not_modified
         ; test_case "a submitted Keeper message records its submitter" `Quick
             test_a_submitted_keeper_message_records_its_submitter
         ; test_case

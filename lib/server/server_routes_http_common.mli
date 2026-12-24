@@ -141,21 +141,3 @@ val mcp_transport_http_deps :
 (** The transport dependencies for one request. [admitted] is the caller
     [Auth_gate] authenticated; the transport serves it without authenticating
     again. *)
-
-(** [respond_cached_read ~request ~reqd ~cache_key ~ttl work] wraps a
-    dashboard read [work] in the SWR cache and the shared Executor_pool, which
-    runs it with the kind it declares, then writes the JSON response.
-    Collapses parallel read bursts to one compute per [ttl] and runs heavy
-    compute (subprocess / store query / large JSON) off the main HTTP domain
-    so it does not head-of-line-block
-    other requests. The response is {!Server_cached_read_http.respond}: the
-    bytes the cache serialized with the entry, and 504 for a timeout
-    envelope. [compress] defaults to [true]. *)
-val respond_cached_read :
-  ?compress:bool ->
-  request:Httpun.Request.t ->
-  reqd:Http_reqd.t ->
-  cache_key:string ->
-  ttl:float ->
-  Yojson.Safe.t Pool_work.t ->
-  unit

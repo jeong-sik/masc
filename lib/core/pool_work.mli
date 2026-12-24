@@ -2,9 +2,8 @@
 
     The caller that writes a compute knows whether it mostly waits on I/O or
     keeps a core busy, so it declares that once, when it builds the work.
-    Code that receives the work ([Dashboard_cache] and the HTTP wrappers that
-    forward into it) submits it with that kind's weight and has no weight of
-    its own to choose. A submit nested inside a pool job runs in place
+    Code that receives the work (the HTTP responders) submits it with that
+    kind's weight and has no weight of its own to choose. A submit nested inside a pool job runs in place
     ({!Executor_pool_ref.in_worker_context}), so a weight chosen anywhere but
     the outermost submit has no effect.
 

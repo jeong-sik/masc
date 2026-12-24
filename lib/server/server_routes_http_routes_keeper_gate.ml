@@ -309,10 +309,11 @@ let read_gate view state request reqd =
         List.filter (fun keeper -> Access.can_read_keeper_private ~state:authz caller ~keeper) names
       in
       let principal = Keeper_connection_subject.subject_in ~state:authz in
-      Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~request
+      Http.Response.json_value_of_work ~request
         ~extra_headers:(("cache-control", "private, no-store") :: admitted_cors_headers request)
-        (fun () -> `OK, scoped_gate_http_json request ~base_path ~keepers
-            ~decides:(if can_resolve then Some decides else None) ~principal)
+        (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+           `OK, scoped_gate_http_json request ~base_path ~keepers
+                  ~decides:(if can_resolve then Some decides else None) ~principal))
         reqd
     in
     let timeline read =

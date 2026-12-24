@@ -2,24 +2,11 @@
     with an Otel_metric_store counter and a log line on failure. No registry
     state touched. *)
 
-let before_composite_changed : (base_path:string -> name:string -> unit) Atomic.t =
-  Atomic.make (fun ~base_path:_ ~name:_ -> ())
-;;
-
-let install_before_composite_changed f = Atomic.set before_composite_changed f
-
-let composite_changed ~base_path ~name ~ts_unix =
+let composite_changed ~name ~ts_unix =
   (* Signal-only freshness tick: name + timestamp. The authoritative read
      model is the per-keeper composite HTTP endpoint; consumers must
      re-fetch [/api/v1/keepers/:name/composite]. See
      docs/SYSTEM-EVENT-AND-SNAPSHOT-INVENTORY.md §Read Model Rules. *)
-  (try (Atomic.get before_composite_changed) ~base_path ~name with
-   | Eio.Cancel.Cancelled _ as e -> raise e
-   | exn ->
-     Log.Keeper.warn
-       "registry: composite read model invalidation name=%s failed: %s"
-       name
-       (Printexc.to_string exn));
   try
     let json =
       `Assoc

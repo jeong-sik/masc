@@ -11,58 +11,6 @@ let handle_keeper_paused_work_post =
   Server_dashboard_http_keeper_paused_work.handle_post
 ;;
 
-let keeper_composite_cache_ttl_s = 5.0
-
-let cached_assoc_body_or_self cached fields =
-  match List.assoc_opt "body" fields with
-  | Some body -> body
-  | None -> cached
-;;
-
-let cached_keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~limit () =
-  let read () =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~limit ()) in
-  let status, body =
-    (match cursor with
-    | Some _ ->
-        let status, body = read () in
-        ( (match status with
-           | `OK -> `OK
-           | `Not_found -> `Not_found
-           | `Conflict -> `Conflict
-           | `Bad_request -> `Bad_request)
-        , body )
-    | None ->
-      let key = keeper_runtime_trace_cache_key config name ?trace_id ?turn_id ~limit () in
-      let cached = Dashboard_cache.get_or_compute key ~ttl:Limits.keeper_hot_path_cache_ttl_s @@
-        Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-          let status, body = read () in
-          let wire = match status with
-            | `OK -> "ok" | `Not_found -> "not_found" | `Conflict -> "conflict"
-            | `Bad_request -> "bad_request" in
-          `Assoc ["status", `String wire; "body", body]) in
-      (match cached with
-       | `Assoc fields ->
-         let status = match List.assoc_opt "status" fields with
-           | Some (`String "ok") -> `OK
-           | Some (`String "not_found") -> `Not_found | Some (`String "conflict") -> `Conflict
-           | Some (`String "bad_request") -> `Bad_request
-           (* A cached status this build cannot name is not a 200: decoding
-              it as `OK would mask not_found/conflict and skip the conflict
-              invalidation below. Surface it as a server error instead. *)
-           | _ -> `Internal_server_error in
-         status, cached_assoc_body_or_self cached fields
-       | other -> `Internal_server_error, other)
-     : [> `OK | `Not_found | `Conflict | `Bad_request | `Internal_server_error ]
-         * Yojson.Safe.t)
-  in
-  (match status with
-   | `Conflict -> invalidate_keeper_runtime_traces ~base_path:config.Workspace.base_path ~name
-   | `OK | `Not_found | `Bad_request | `Internal_server_error -> ());
-  status, body
-;;
-
 let keeper_config_json config name =
   (* The answer carries the declaration's content revision, which the next
      change of the configuration is checked against, so every read takes the
@@ -126,53 +74,14 @@ let offline_keeper_composite_json ~config name (m : Keeper_meta_contract.keeper_
     ]
 ;;
 
-let keeper_composite_status_to_string = function
-  | `OK -> "ok"
-  | `Not_found -> "not_found"
-  | `Internal_server_error -> "internal_server_error"
-;;
-
-let keeper_composite_status_of_string_opt = function
-  | "ok" -> Some `OK
-  | "not_found" -> Some `Not_found
-  | "internal_server_error" -> Some `Internal_server_error
-  | _ -> None
-;;
-
-let cached_keeper_composite_json config name =
-  let cache_key = keeper_composite_cache_key ~base_path:config.Workspace.base_path name in
-  let cached =
-    Dashboard_cache.get_or_compute cache_key ~ttl:keeper_composite_cache_ttl_s @@ Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      let status, body =
-        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          match Server_dashboard_http_composite_enrich.registered_keeper_composite_json ~config name with
-          | Some body -> `OK, body
-          | None ->
-            (match Keeper_meta_store.read_meta config name with
-             | Error e -> `Internal_server_error, error_json e
-             | Ok None ->
-               ( `Not_found
-               , error_json (Printf.sprintf "keeper %S not found" name) )
-             | Ok (Some m) -> `OK, offline_keeper_composite_json ~config name m))
-      in
-      `Assoc
-        [ "status", `String (keeper_composite_status_to_string status)
-        ; "body", body
-        ])
-  in
-  match cached with
-  | `Assoc fields ->
-    let status =
-      match List.assoc_opt "status" fields with
-      | Some (`String value) ->
-        (match keeper_composite_status_of_string_opt value with
-         | Some status -> status
-         | None -> `Internal_server_error)
-      | _ -> `Internal_server_error
-    in
-    let body = cached_assoc_body_or_self cached fields in
-    status, body
-  | other -> `OK, other
+let keeper_composite_json ~config name : Httpun.Status.t * Yojson.Safe.t =
+  match Server_dashboard_http_composite_enrich.registered_keeper_composite_json ~config name with
+  | Some body -> `OK, body
+  | None ->
+    (match Keeper_meta_store.read_meta config name with
+     | Error e -> `Internal_server_error, error_json e
+     | Ok None -> `Not_found, error_json (Printf.sprintf "keeper %S not found" name)
+     | Ok (Some m) -> `OK, offline_keeper_composite_json ~config name m)
 ;;
 
 module Route = Server_dashboard_http_keeper_get_route
@@ -238,15 +147,17 @@ let handle_keeper_get_subroutes state req request reqd =
       Server_utils.int_query_param req "limit" ~default:200
       |> max 1 |> min Limits.trajectory_max_limit
     in
-    let st, json = match turn_id with
-      | Error detail -> `Bad_request, `Assoc ["error_kind", `String "invalid_turn_id"; "error", `String detail]
-      | Ok turn_id -> cached_keeper_runtime_trace_json (Mcp_server.workspace_config state) name
-          ?trace_id ?turn_id ?cursor ~limit () in
-    let status : Httpun.Status.t =
-      match st with
-      | `OK -> `OK | `Not_found -> `Not_found | `Bad_request -> `Bad_request | `Conflict -> `Conflict
-      | `Internal_server_error -> `Internal_server_error in
-    Http.Response.json_value ~status ~compress:true ~request:req json reqd)
+    match turn_id with
+    | Error detail ->
+      Http.Response.json_value ~status:`Bad_request ~request:req
+        (`Assoc ["error_kind", `String "invalid_turn_id"; "error", `String detail]) reqd
+    | Ok turn_id ->
+      let config = Mcp_server.workspace_config state in
+      Http.Response.json_value_of_work ~request:req
+        (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+           let status, body = keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~limit () in
+           (status :> Httpun.Status.t), body))
+        reqd)
   | Some Route.(Keeper (Config, name)) -> (
     let config = (Mcp_server.workspace_config state) in
     let st, json = keeper_config_json config name in
@@ -382,13 +293,8 @@ let handle_keeper_get_subroutes state req request reqd =
        registry entry via the [Keeper_composite_observer] pure
        projection. No mutation, no I/O, no provider/token access. *)
     let config = Mcp_server.workspace_config state in
-    let status, json = cached_keeper_composite_json config name in
-    let status : Httpun.Status.t =
-      match status with
-      | `OK -> `OK
-      | `Not_found -> `Not_found
-      | `Internal_server_error -> `Internal_server_error
-    in
-    Http.Response.json_value ~status ~compress:true ~request:req json reqd)
+    Http.Response.json_value_of_work ~request:req
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () -> keeper_composite_json ~config name))
+      reqd)
   | None ->
     respond_error ~status:`Not_found reqd "not found"

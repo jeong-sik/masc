@@ -201,14 +201,11 @@ let json_response_with_source ~status ~source req reqd json =
 
 (* A cached workspace read goes out as the bytes the cache kept with the
    entry, under the same source headers as an uncached answer. *)
-let cached_response_with_source ~source req reqd payload =
-  Server_cached_read_http.respond ~extra_headers:(source_header source)
-    ~request:req reqd payload
-
-let cached_response_with_source_and_base ~source ~base_path req reqd payload =
-  let headers = ("X-Workspace-Base-Path", sanitize_header_value base_path)
-                :: source_header source in
-  Server_cached_read_http.respond ~extra_headers:headers ~request:req reqd payload
+(* Reads and encodes on a worker; the serving fiber only writes the bytes. *)
+let respond_work_with_source ~source ?(extra_headers = []) req reqd work =
+  Http.Response.json_value_of_work ~request:req
+    ~extra_headers:(extra_headers @ source_header source)
+    work reqd
 
 (* --- Safe path --- *)
 
@@ -689,10 +686,6 @@ let git_diff_target_of_params ~base_ref ~commit =
       if valid_git_ref base_ref then Ok (Worktree_against base_ref)
       else Error "Invalid base_ref"
   | None, None -> Ok (Worktree_against "HEAD")
-
-let git_diff_target_key = function
-  | Worktree_against base_ref -> "base:" ^ base_ref
-  | Commit_changes commit -> "commit:" ^ commit
 
 let git_diff_args ~target ~rel =
   match target with
@@ -2125,29 +2118,23 @@ let handle_workspace_children_get
          respond_sandbox_level ~state ~name ~base ~source ~depth:child_depth ~max_nodes
            ~dir:file.lexical_path request reqd
        | (`Project | `Repository _ | `Playground _) as source ->
-       let cache_key =
-         Printf.sprintf "workspace:children:%s:%s:%d:%d"
-           base file.lexical_path child_depth max_nodes
-       in
-       let payload =
-         Dashboard_cache.get_or_compute_payload cache_key
-           ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s
-           (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-              let is_dir =
-                workspace_or_default
-                  ~warn_on_failure:false
-                  ~site:"children_is_directory"
-                  ~path:file.lexical_path
-                  ~default:false
-                  (fun () -> Sys.is_directory file.lexical_path)
-              in
-              `List
+       respond_work_with_source ~source
+         ~extra_headers:[ "X-Workspace-Base-Path", sanitize_header_value base ]
+         request reqd
+         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+            let is_dir =
+              workspace_or_default
+                ~warn_on_failure:false
+                ~site:"children_is_directory"
+                ~path:file.lexical_path
+                ~default:false
+                (fun () -> Sys.is_directory file.lexical_path)
+            in
+            ( `OK
+            , `List
                 (if is_dir
                  then host_level ~base ~depth:child_depth ~max_nodes file.lexical_path
-                 else [])))
-       in
-       cached_response_with_source_and_base ~source ~base_path:base
-         request reqd payload)
+                 else []) ))))
 
 let handle_workspace_file_get
     (state : Server_route.state)
@@ -2334,26 +2321,16 @@ let handle_git_blame_get
             (json_error "No git repository under this scope owns that path")
         | Some repo_root ->
          let rel = rel_under repo_root safe.lexical_path in
-         let cache_key =
-           Printf.sprintf "git:blame:%s:%s:%s"
-             repo_root
-             (source_to_string source)
-             rel
-         in
-         let payload =
-           Dashboard_cache.get_or_compute_payload cache_key
-             ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s
-             (Pool_work.io ~name:__FUNCTION__ (fun () ->
-                match git_run_lines ~cwd:repo_root
+         respond_work_with_source ~source request reqd
+           (Pool_work.io ~name:__FUNCTION__ (fun () ->
+              ( `OK
+              , match git_run_lines ~cwd:repo_root
                         ["blame"; "--porcelain"; "--"; rel]
                 with
                 | [] -> `List []
                 | lines ->
                   let entries = parse_blame_porcelain lines in
-                  let grouped = group_blame_entries rel entries in
-                  `List grouped))
-         in
-         cached_response_with_source ~source request reqd payload))
+                  `List (group_blame_entries rel entries) )))))
 
 let handle_git_log_get
     (state : Server_route.state)
@@ -2417,33 +2394,22 @@ let handle_git_log_get
                  "No git repository under this scope owns that path")
           | Some repo_root ->
             let rel = rel_under repo_root safe.lexical_path in
-            let cache_key =
-              Printf.sprintf "git:log:%s:%s:%s:%d" repo_root
-                (source_to_string source)
-                rel limit
-            in
-            let payload =
-              Dashboard_cache.get_or_compute_payload cache_key
-                ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s
-                (Pool_work.io ~name:__FUNCTION__ (fun () ->
-                   let lines =
-                     git_run_lines ~cwd:repo_root
-                       [ "log"
-                       ; Printf.sprintf "-n%d" limit
-                       ; git_log_pretty
-                       ; "--"
-                       ; rel
-                       ]
-                   in
-                   `Assoc
+            respond_work_with_source ~source request reqd
+              (Pool_work.io ~name:__FUNCTION__ (fun () ->
+                 let lines =
+                   git_run_lines ~cwd:repo_root
+                     [ "log"
+                     ; Printf.sprintf "-n%d" limit
+                     ; git_log_pretty
+                     ; "--"
+                     ; rel
+                     ]
+                 in
+                 ( `OK
+                 , `Assoc
                      [ ("ok", `Bool true)
-                     ; ( "commits"
-                       , `List
-                           (List.filter_map git_log_row_of_line
-                              lines) )
-                     ]))
-            in
-            cached_response_with_source ~source request reqd payload))
+                     ; ("commits", `List (List.filter_map git_log_row_of_line lines))
+                     ] )))))
 
 let handle_git_diff_get
     (state : Server_route.state)
@@ -2511,43 +2477,18 @@ let handle_git_diff_get
             (json_error "No git repository under this scope owns that path")
         | Some repo_root ->
        let rel = rel_under repo_root safe.lexical_path in
-       let cache_key =
-         Printf.sprintf "git:diff:%s:%s:%s:%s"
-           repo_root
-           (source_to_string source)
-           (git_diff_target_key target)
-           rel
+       let refuse ~site detail =
+         observe_workspace_route_failure ~site ~path:rel (Failure detail);
+         `Bad_request, json_error "git diff failed"
        in
-       let exception Git_diff_failed in
-       let result =
-         try
-           Ok
-             (Dashboard_cache.get_or_compute_payload cache_key
-                ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s
-                (Pool_work.io ~name:__FUNCTION__ (fun () ->
-                   match git_run_lines_or_error ~cwd:repo_root
-                           (git_diff_args ~target ~rel)
-                   with
-                   | Error _ ->
-                     observe_workspace_route_failure
-                       ~site:"git_run" ~path:rel
-                       (Failure "git diff failed");
-                     raise Git_diff_failed
-                   | Ok diff_lines ->
-                     (match git_diff_payload diff_lines with
-                      | Ok payload -> payload
-                      | Error detail ->
-                        observe_workspace_route_failure
-                          ~site:"git_diff_parse" ~path:rel (Failure detail);
-                        raise Git_diff_failed))))
-         with
-         | Git_diff_failed -> Error ()
-       in
-       (match result with
-        | Error () ->
-          json_response ~status:`Bad_request request reqd
-            (json_error "git diff failed")
-        | Ok payload -> cached_response_with_source ~source request reqd payload)))
+       respond_work_with_source ~source request reqd
+         (Pool_work.io ~name:__FUNCTION__ (fun () ->
+            match git_run_lines_or_error ~cwd:repo_root (git_diff_args ~target ~rel) with
+            | Error _ -> refuse ~site:"git_run" "git diff failed"
+            | Ok diff_lines ->
+              (match git_diff_payload diff_lines with
+               | Ok payload -> `OK, payload
+               | Error detail -> refuse ~site:"git_diff_parse" detail)))))
 
 let add_routes router =
   router

@@ -28,10 +28,9 @@ type server_memory_health_reader =
 
 val install_server_memory_health_reader :
   server_memory_health_reader option -> unit
-(** Register (or clear with [None]) the live server's warm-cached memory-health
+(** Register (or clear with [None]) the live server's memory-health
     readers from [masc.server] without introducing a library dependency cycle.
-    Invoked directly on the caller's request fiber (main domain) so it may
-    safely use {!Dashboard_cache} and {!Pool_work}. *)
+    Called on the request fiber; a reader hands its own work to the pool. *)
 
 val make_fields :
   authorize:

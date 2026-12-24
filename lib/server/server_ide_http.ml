@@ -194,19 +194,6 @@ let repository_activity_json ~repo_id ~codebase ~window_hours =
           "incomplete", `Int incomplete; "unattributed", `Int unattributed]
 ;;
 
-let file_activity_cache_ttl_sec = 10.0
-
-let cached_file_activity_json ~base_path ~codebase ~repo_id ~file_path ~window_hours =
-  let cache_key =
-    Server_dashboard_http_core_cache.ide_file_activity_cache_key ~base_path
-      [ "codebase", Some codebase; "repo_id", Some repo_id
-      ; "file_path", Some file_path; "window_hours", Some (Printf.sprintf "%h" window_hours) ]
-  in
-  Dashboard_cache.get_or_compute cache_key ~ttl:file_activity_cache_ttl_sec
-    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-       file_activity_json ~codebase ~repo_id ~file_path ~window_hours))
-;;
-
 let parse_int_query uri name =
   match Uri.get_query_param uri name with
   | None -> Ok None
@@ -547,10 +534,9 @@ let add_routes router =
                         (Agent_observation.Code_address.invalid_to_string invalid))
                      reqd
                  | Ok _ ->
-                   Http.Response.json_value ~compress:true ~request
-                     (json_ok
-                        (cached_file_activity_json ~base_path:(base_path_of_state state)
-                           ~codebase ~repo_id ~file_path ~window_hours))
+                   Http.Response.json_value_of_work ~request
+                     (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+                        `OK, json_ok (file_activity_json ~codebase ~repo_id ~file_path ~window_hours)))
                      reqd)))
   |> Server_route.get Server_route.Read_auth "/api/v1/ide/events" (fun state request reqd ->
          let uri = Uri.of_string request.target in

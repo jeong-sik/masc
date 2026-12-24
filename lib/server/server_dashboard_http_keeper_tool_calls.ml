@@ -2,9 +2,6 @@
 
 module Http = Http_server_eio
 
-let standard_cache_ttl_s = Server_dashboard_http_core_cache.standard_cache_ttl_s
-let freshness_slo_s = Server_dashboard_http_core_cache.freshness_slo_s
-
 (* The row a client reads. The server judges the outcome from the record's
    disposition and wire outcome, so no client classifies those words itself. *)
 let public_row row =
@@ -149,15 +146,12 @@ let handle_stats_get state req reqd name =
         ~default:Keeper_tool_stats.default_window_hours
       |> Keeper_tool_stats.clamp_window_hours
     in
-    let cache_key =
-      Printf.sprintf "keeper:tool-stats:%s:%s:%d" masc_root name window_hours
-    in
-    let payload =
-      Dashboard_cache.get_or_compute_payload cache_key ~ttl:standard_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-        Keeper_tool_stats.read ~masc_root ~keeper_name:name ~window_hours
-        |> Keeper_tool_stats.to_json))
-    in
-    Server_cached_read_http.respond ~request:req reqd payload
+    Http.Response.json_value_of_work ~request:req
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+         ( `OK
+         , Keeper_tool_stats.read ~masc_root ~keeper_name:name ~window_hours
+           |> Keeper_tool_stats.to_json )))
+      reqd
 ;;
 
 let handle_result_get state req reqd keeper =
@@ -238,7 +232,7 @@ let handle_calls_get state req reqd name =
                   "keeper_hooks_agent_core.post_tool_use|mcp_server_eio_call_tool.runtime_mcp" );
               ("durable_store", `String (Filename.concat masc_root "tool_calls"));
               ("dashboard_surface", `String dashboard_surface);
-              ("freshness_slo_s", `Float freshness_slo_s);
+              ("freshness_slo_s", `Float Dashboard_tool_source_freshness.tool_call_freshness_slo_s);
               ("latest_ts_unix", Json_util.float_opt_to_json latest_ts);
               ( "latest_ts_iso",
                 match latest_ts with

@@ -471,6 +471,10 @@ val project
     history fits (including the empty list), so a request that needs no cut
     is byte-identical to the uncut one. *)
 
+val first_kept_atom : allow_empty_history:bool -> atom_count:int -> first_atom:int -> int
+(** The [dropped_atoms] {!project_from_atom} answers for the same range, from
+    the positions alone: no message is read or measured. *)
+
 val project_from_atom
   :  ?allow_empty_history:bool
   -> ?history_already_announced:bool

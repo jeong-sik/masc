@@ -726,6 +726,11 @@ let kept_atom_bytes ~measure_message_bytes ~drop labelled =
     labelled
 ;;
 
+let first_kept_atom ~allow_empty_history ~atom_count ~first_atom =
+  let last = if allow_empty_history then atom_count else atom_count - 1 in
+  max 0 (min first_atom last)
+;;
+
 let project_from_atom ?(allow_empty_history = false)
     ?(history_already_announced = false) ~first_message ~measure_message_bytes ~first_atom messages =
   let labelled, atom_count = annotate_by Fun.id messages in
@@ -733,8 +738,7 @@ let project_from_atom ?(allow_empty_history = false)
   if atom_count = 0 && first_message = 0
   then { messages; dropped_atoms = 0; atom_count }, pinned_bytes
   else (
-    let last = if allow_empty_history then atom_count else atom_count - 1 in
-    let drop = max 0 (min first_atom last) in
+    let drop = first_kept_atom ~allow_empty_history ~atom_count ~first_atom in
     let assembled, preamble_prepended =
       assemble_with_preamble ~history_already_announced ~first_message ~allow_empty_history ~atom_count
         ~drop ~messages labelled

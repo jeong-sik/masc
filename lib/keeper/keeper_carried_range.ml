@@ -588,6 +588,11 @@ let projection_start ~atom_count = function
     Keeper_carried_front.newest_atom ~atom_count, false
 ;;
 
+let range_first_atom ~atom_count start =
+  let first_atom, allow_empty_history = projection_start ~atom_count start in
+  Runtime_model_input_tail_window.first_kept_atom ~allow_empty_history ~atom_count ~first_atom
+;;
+
 (* Whether [anchor] covers an atom of [messages] at or past [read_end], one
    a working state that ends at [read_end] does not stand in for. The
    boundary is placed as it was written

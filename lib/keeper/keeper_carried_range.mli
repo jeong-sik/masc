@@ -206,6 +206,10 @@ val carried_working_state :
     for the atoms before the read end it was committed with, which a window
     that stays keeps with the text. *)
 
+val range_first_atom : atom_count:int -> range_start -> int
+(** The oldest atom {!project_range_start} keeps for the same start, without
+    the messages: [dropped_atoms] of its projection. *)
+
 val project_range_start :
   ?compaction_anchor:Keeper_compaction.compaction_anchor ->
   first_message:int ->

@@ -9,8 +9,8 @@ open Masc_tui_protocol
 open Masc_tui_store
 
 val target_keeper_of_model : Model.t -> string
-(** Internal draft/store lookup key for the target keeper (may be
-    {!Drafts.default_keeper_key} when no keeper is selected). *)
+(** Internal draft/store lookup key for the target keeper
+    ({!Drafts.target_keeper_key} when no keeper is selected). *)
 
 val display_target_keeper_of_model : Model.t -> string
 (** Human-facing target keeper label for UI chrome (localized ["미선택"] /

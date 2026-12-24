@@ -116,13 +116,17 @@ its reply is lost. Before `press`, a read-only SDK attached-selector wait can
 refuse the step without sending keys. It does not authorize a later press or
 classify an exception from that actual press as pre-effect. A dialog can be
 reported before release: answering it alone does not prove that every original
-key or pointer button was released. An unconfirmed release prevents further
-input on that connection. The result reports `inputReleased` independently of completed
+key or pointer button was released. An unconfirmed release refuses no later input
+on that connection: its answers say `release_uncertain` until a later command that
+presses shows its own release. The result reports `inputReleased` independently of completed
 effects; a guard does not make the failed action successful.
 Manual held-button and held-key workflows are not exposed. The rule below applies
-to native selector and snapshot-target `click` and `dblclick`, drags, and
-input-holding workflow steps. Ordinary Ego `type_text` also acquires this input
-ownership through the native typing path below.
+to every command and workflow step that presses a key, a button or a touch.
+[`Browser_native_input_contract`](../../lib/browser_lane/browser_native_input_contract.mli)
+is the one list of them: native `click`, `dblclick` and drags, clicks at a point,
+key presses, typing, taps and swipes, and the click that opens a file chooser.
+Ordinary Ego `type_text` acquires this input ownership through the native typing
+path below.
 
 `keyboard.type`, `keyboard.press` and `keyboard.paste` have no selector preflight.
 An exception after entering their SDK method cannot be classified as definitely
@@ -257,15 +261,18 @@ report a held input.
 
 The peer settles its input from `Released`, and restores its previous readiness
 for whole-command `No_hold`.
-[`Browser_ego_input.command_settled`](../../lib/browser_ego_input.mli) accepts
+[`Browser_ego_input.settle`](../../lib/browser_ego_input.mli) accepts
 only the judge's proof. Native-window bindings must additionally match the
 actual pending command/generation, source Page label and the connection's
 numeric Space; Page-scoped input requires the same source/current Page.
 Receipt-backed answers retain their call-site responsibility: the
-types alone cannot establish that JSON is the actual SDK answer. A selector
-`drag_to` still settles from the one declared `dragAndDrop` receipt through
-`answer_of_json` and `judge`; a missing, `null` or non-object receipt establishes
-no completion.
+types alone cannot establish that JSON is the actual SDK answer. A command that
+presses once, such as a selector `drag_to`, `click_at` or `press_key`, settles from
+the one receipt of its SDK call through `answer_of_json` and `judge`; a missing,
+`null` or non-object receipt establishes no completion. `tap_at` and `swipe` send raw
+`Input.dispatchTouchEvent` calls, and each answer came after the page handled the
+event. The answer to the one that ends the touch, `touchEnd` or `touchCancel`, is
+read as that receipt.
 
 The receipt's `dialog` is declared by the SDK: it is set from the dialog-opened
 error that unwound the driver
@@ -636,7 +643,9 @@ have finished its first click) and two fields in the receipt:
 `refusedBeforePress: {"kind": "permanent"}` (or `"transient"`) and
 `inputReadiness`. A `permanent` refusal does not change by waiting; read the
 page again and pick a narrower target, such as a snapshot ref. A `transient`
-one may resolve once the page settles.
+one may resolve once the page settles. The click that opens a file chooser is the
+same `page.click` and is judged the same way, but its failure carries only the
+SDK's message and `inputReadiness`.
 
 **What stays unconfirmed.** Any other error, a missing or malformed name or
 kind, and `press` (its key goes out outside the SDK input tracking) leave the
@@ -654,11 +663,24 @@ stays out: the error alone cannot show its key was never sent.
 Every result object and failure an Ego connection returns carries
 `inputReadiness`:
 
-- `command_settled`: the last input-holding command ended with a release the
-  SDK declared (a receipt without `dialog`, or a verified native typing tail),
-  or no holding command ran yet on this connection.
-- `release_uncertain`: the last holding command ended without that, for
+- `command_settled`: the last command that pressed a key, a button or a touch
+  showed its release, or no such command ran yet on this connection. A receipt
+  without `dialog` shows it, and so does a verified native typing tail or the
+  browser's answer to `touchEnd` or `touchCancel`.
+- `release_uncertain`: the last such command ended without that, for
   example after a dialog cut it or its answer was lost.
+
+These commands press: `click`, `double_click`, `click_at`, `double_click_at`,
+`drag_to`, `press_key`, `type_text`, `tap_at`, `swipe`, an `upload` that clicks an
+`opener`, and a workflow with a step that presses. The peer notes each of them before
+its script goes out. Every other command leaves the word as it was: hovering,
+scrolling, `fill`, `select_option`, setting the files of an input or the viewport.
+So does one of these when it was refused before its press, or its run never started.
+
+The word is about the release and not about the effect. A swipe that fails and is
+then cancelled has an unknown effect and says `command_settled`. When its
+`touchCancel` fails too, a touch may stay down on the Page, and the answer says
+`release_uncertain`.
 
 The value never refuses input. The next click, fill or key on the same Space is
 admitted either way, and a new connection starts `command_settled`. A tab list
@@ -667,6 +689,8 @@ stopped waiting, the lane is absent) carry no value.
 
 On ego-browser 0.6.2.5, dialogs that cut `click`, `dblclick`, `dragAndDrop`,
 `press` and `keyboard.press` left no key or button down on the same Page or
-another Page of the Space. A cut `keyboard.type` left the next press of the
+another Page of the Space. The word still says `release_uncertain` after such a
+cut: it follows what the answer shows, and a receipt with `dialog` does not show
+the release. A cut `keyboard.type` left the next press of the
 interrupted key on that Page marked `repeat: true`; the typed value was right
 and the flag cleared after that key went up once.

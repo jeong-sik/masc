@@ -223,11 +223,14 @@ val input_status : t -> Browser_ego_input.status
     connection's overlay does. Native input checks the observed URL before calling ego; this is not an
     atomic navigation guard. Ego owns its locator/actionability waits; a method
     failure is uncertain, including a missing or stale target. Re-read a snapshot after page changes or input and on a native
-    stale/unknown ref refusal. Native selector and snapshot-target clicks and
-    double-clicks, and selector drags without waypoints using [dragAndDrop],
-    hold input until their declared SDK receipt proves release. A failure adds
+    stale/unknown ref refusal. Every command that presses a key, a button or a
+    touch ([Browser_native_input_contract]) holds input until the SDK's answer
+    proves release: selector, snapshot-target and coordinate clicks and
+    double-clicks, selector drags without waypoints using [dragAndDrop], a
+    pressed key, the click that opens a file chooser, and a tap or a swipe, whose
+    answer is the browser's to the event that ends the touch. A failure adds
     no synthetic mouse-up; a dialog or missing release proof preserves the same
-    release-uncertain state. These receipt-backed methods require a declared
+    release-uncertain state. These receipt-backed methods settle from a declared
     object receipt without a dialog. Raw [type_text] and workflow
     [keyboard.type] retain the SDK's void return and carry separately verified
     native-window completion. The same command, generation and canonical

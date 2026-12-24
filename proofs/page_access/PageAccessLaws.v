@@ -15,6 +15,19 @@ Inductive purpose :=
   | Look  (** Reads the page or the state. *)
   | Act.  (** Reports an event. *)
 
+(** The method of a request. *)
+Inductive meth := Get | Post | Other.
+
+(** What a request asks for, where a page also reports events. The method alone
+    says it, so nothing that reports an event is let in as a look. Another method
+    asks for nothing. *)
+Definition asks_to (how : meth) : option purpose :=
+  match how with
+  | Get => Some Look
+  | Post => Some Act
+  | Other => None
+  end.
+
 (** What a request says about itself: its path, and all the values that it
     gives for each header. *)
 Record caller := {

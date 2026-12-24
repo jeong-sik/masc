@@ -373,9 +373,7 @@ let input_contract = function
   | Select_option _|Goto _
   | Wait_for_url _|Wait_for_selector _|Wait_for_load_state _|Evaluate _|Wait_for_function _|Fetch _|Cancel_download _
   | Url|Title|Info|Snapshot|Events|Wait_for_timeout _ -> Input_contract.No_hold
-let holds_input action = match input_contract action with
-  | Input_contract.No_hold -> false
-  | Input_contract.Observed_receipt | Input_contract.Observed_native_window -> true
+let holds_input action = Input_contract.holds (input_contract action)
 let method_name = function
   | Click_and_wait_for_popup _ -> "clickAndWaitForPopup"
   | Click _ -> "click" | Double_click _ -> "dblclick" | Hover _ -> "hover" | Fill _ -> "fill"

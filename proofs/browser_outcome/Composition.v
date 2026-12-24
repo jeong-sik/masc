@@ -6,14 +6,19 @@
     nobody makes room for a new one, and the new worker opens the Space by the
     same name.
 
-    A Space that the operator holds comes back by a claim. The last part follows
-    the worker from one take_over to the next. *)
+    A Space that the operator holds comes back by a claim. The part after that
+    follows the worker from one take_over to the next.
+
+    An answer also says whether the last key, button or touch was let go. The last
+    part holds that word against what is said of the command itself. *)
 
 From Stdlib Require Import Bool List PeanoNat String.
+From MascBrowserInput Require BrowserInputLaws.
 From MascBrowserOpening Require BrowserOpeningLaws.
 From MascBrowserSpace Require BrowserSpaceLaws.
 From MascBrowserOutcome Require Import BrowserOutcomeLaws.
 Import ListNotations.
+Module I := BrowserInputLaws.
 Module P := BrowserOpeningLaws.
 Module S := BrowserSpaceLaws.
 
@@ -512,3 +517,201 @@ Example a_reason_that_stands_lets_a_second_claim_out :
   fold_left (next declared (fun _ => false)) [A_take_over without_an_answer] Can_be_asked = Can_be_asked
   /\ sends declared without_an_answer = Some 36.
 Proof. split; reflexivity. Qed.
+
+(** ---- What a command pressed, and what is said of it ---- *)
+
+Section Pressing.
+Context {completion why : Type}.
+Variable same_completion : completion -> completion -> bool.
+Variable binding_of : completion -> I.binding.
+
+(** What is really still down in the browser, by command and step. *)
+Variable still_down : string -> nat -> Prop.
+
+(** How the run of one command ended: with a result, which holds the SDK's own
+    answers to the steps that press, or without one. *)
+Inductive ran :=
+  | Its_own_answers (given : list (nat * @I.step_answer completion why))
+  | No_answer_came (how : run_end).
+
+(** One command of a connection. [presses]: it presses a key, a button or a
+    touch. [noted]: the worker says so before it sends the command. [happened]:
+    how far its script got; the page counts as touched from the press on. *)
+Record sent := {
+  which : I.pending;
+  presses : bool;
+  noted : bool;
+  happened : really;
+  ended : ran }.
+
+(** What the worker keeps of its last input when the command is over. *)
+Definition after_one (here : nat) (now : I.state) (c : sent) : I.state :=
+  if noted c then
+    let begun := I.begin_holding now (which c) in
+    let settled how := I.kept_or begun (I.settle binding_of here begun (I.generation (which c)) how) in
+    match ended c with
+    | Its_own_answers given =>
+        match I.judge same_completion binding_of given with
+        | I.Settled how => settled how
+        | I.Unconfirmed _ => begun
+        end
+    | No_answer_came how => if nothing_ran how then settled I.No_hold else begun
+    end
+  else now.
+
+(** What the worker and the SDK promise. The worker notes exactly the commands
+    that press something. It sees a run without a result only as such a run can
+    end. A result has an answer to each step that may have left something down,
+    and what the SDK answers is true. *)
+Definition kept (c : sent) : Prop :=
+  noted c = presses c
+  /\ match ended c with
+     | Its_own_answers given =>
+         Forall (I.true_of binding_of still_down (I.generation (which c))) given
+         /\ forall step, still_down (I.generation (which c)) step -> In step (map fst given)
+     | No_answer_came how => seen_as (happened c) how
+     end.
+
+(** Whether the command may have pressed something. Without an answer only what
+    really happened tells. With one, every step does that the SDK did not refuse
+    before its press. *)
+Definition may_have_pressed (c : sent) : bool :=
+  presses c
+  && match ended c with
+     | Its_own_answers given =>
+         match I.judge same_completion binding_of given with
+         | I.Settled I.No_hold => false
+         | I.Settled (I.Released _) | I.Unconfirmed _ => true
+         end
+     | No_answer_came _ => was_touched (happened c)
+     end.
+
+Lemma what_came_before_says_the_same : forall now,
+  I.says_settled (I.before now) = I.says_settled now.
+Proof. intros [[|other]|other earlier]; reflexivity. Qed.
+
+Lemma begun_is_not_settled : forall now c, I.says_settled (I.begin_holding now c) = false.
+Proof. intros [earlier|other earlier] c; reflexivity. Qed.
+
+(** In one answer the two words agree. When the caller is told that nothing was
+    done, the readiness is as it was. When it is told that the end is not known,
+    the release is not known either. A result decides by its own answers: a step
+    that was refused leaves the readiness as it was, and only answers that show
+    the release of everything settle it. *)
+Theorem the_two_words_of_an_answer_agree :
+  forall here now c,
+    noted c = true ->
+    I.says_settled (after_one here now c) =
+    match ended c with
+    | No_answer_came how =>
+        match without_a_result how with
+        | Nothing_done => I.says_settled now
+        | Not_known => false
+        end
+    | Its_own_answers given =>
+        match I.judge same_completion binding_of given with
+        | I.Settled I.No_hold => I.says_settled now
+        | I.Settled how => forallb (I.closes binding_of here (which c)) (I.windows_of how)
+        | I.Unconfirmed _ => false
+        end
+    end.
+Proof.
+  intros here now c Noted. unfold after_one, without_a_result. rewrite Noted. cbv zeta.
+  destruct (ended c) as [given|how].
+  - destruct (I.judge same_completion binding_of given) as [[|by_]|reason].
+    + rewrite I.settle_with_no_hold. exact (what_came_before_says_the_same now).
+    + rewrite I.settle_with_proof.
+      destruct (forallb (I.closes binding_of here (which c)) (I.windows_of (I.Released by_))); cbn [I.kept_or];
+        [reflexivity | apply begun_is_not_settled].
+    + apply begun_is_not_settled.
+  - destruct (nothing_ran how).
+    + rewrite I.settle_with_no_hold. exact (what_came_before_says_the_same now).
+    + apply begun_is_not_settled.
+Qed.
+
+(** "Settled" is true of the last command that may have pressed something:
+    nothing of it is still down. That a run without a result pressed nothing is
+    not taken on trust here. The worker says so only for an end that no run has
+    which touched the page. *)
+Theorem settled_is_true_of_the_last_press :
+  forall here commands c,
+    Forall kept commands ->
+    I.says_settled (fold_left (after_one here) commands I.at_first) = true ->
+    find may_have_pressed (rev commands) = Some c ->
+    forall step, ~ still_down (I.generation (which c)) step.
+Proof.
+  intros here commands. induction commands as [|last earlier IH] using rev_ind; intros c Kept Says Found;
+    [discriminate Found|].
+  apply Forall_app in Kept. destruct Kept as (Kept & Its). apply Forall_inv in Its.
+  rewrite fold_left_app in Says. cbn [fold_left] in Says.
+  rewrite rev_unit in Found. cbn [find] in Found. destruct Its as (Noted & Its).
+  unfold may_have_pressed at 1 in Found.
+  destruct (presses last); cbn [andb] in Found.
+  - rewrite (the_two_words_of_an_answer_agree _ _ _ Noted) in Says.
+    destruct (ended last) as [given|how].
+    + destruct Its as (True_ & Answered).
+      destruct (I.judge same_completion binding_of given) as [[|by_]|reason] eqn:Judged;
+        [exact (IH c Kept Says Found) | | discriminate Says].
+      injection Found as <-. intros step Down.
+      destruct (proj1 (in_map_iff _ _ _) (Answered step Down)) as ((its & a) & <- & Given).
+      exact (I.settled_lets_go _ _ _ _ _ _ _ Judged Says True_ its a Given Down).
+    + destruct (without_a_result how) eqn:Told; [|discriminate Says].
+      rewrite (nothing_done_is_true _ _ Its Told) in Found. exact (IH c Kept Says Found).
+  - unfold after_one at 1 in Says. rewrite Noted in Says. exact (IH c Kept Says Found).
+Qed.
+
+End Pressing.
+
+(** ---- The same, in one case ---- *)
+
+Definition the_page : I.page :=
+  {| I.space := 51; I.label := Some "p1"%string; I.target := "T1"; I.opened := I.By_agent |}.
+Definition no_window (_ : unit) : I.binding :=
+  {| I.of_command := ""; I.of_generation := ""; I.at_step := 0; I.source := the_page; I.current := the_page |}.
+Definition named (id : string) : I.pending :=
+  {| I.generation := id; I.command_id := id; I.page_label := "p1"; I.scope := I.Page_scope |}.
+Definition press_that (id : string) (happened : really) (ended : @ran unit unit) : sent :=
+  {| which := named id; presses := true; noted := true; happened := happened; ended := ended |}.
+Definition the_words (commands : list (@sent unit unit)) : bool :=
+  I.says_settled (fold_left (after_one (fun _ _ => true) no_window 51) commands I.at_first).
+
+(** A swipe is cut off and its touch stays down. The next click is refused before
+    it presses, and the word still speaks of the swipe. A tap that ends as it
+    should settles it again. *)
+Example the_word_follows_the_last_press :
+  let clean := [(0, I.answer_of_said (I.A_receipt true I.No_dialog))] in
+  let refused := [(0, I.answer_of_error (Some I.Click) (I.Target_not_resolved I.Permanent))] in
+  let click := press_that "click" (Body_ran true) (Its_own_answers clean) in
+  let swipe := press_that "swipe" (Body_ran true) (No_answer_came Cut_off) in
+  let missed := press_that "missed" (Body_ran false) (Its_own_answers refused) in
+  let tap := press_that "tap" (Body_ran true) (Its_own_answers clean) in
+  let down := fun whose (_ : nat) => whose = "swipe"%string in
+  Forall (kept no_window down) [click; swipe; missed; tap]
+  /\ the_words [click] = true
+  /\ the_words [click; swipe] = false
+  /\ the_words [click; swipe; missed] = false
+  /\ the_words [click; swipe; missed; tap] = true.
+Proof.
+  cbv zeta. split; [|repeat split].
+  repeat constructor; cbn; try (intros Down; discriminate Down); try (intros step Down; discriminate Down);
+    discriminate.
+Qed.
+
+(** Why every press has to be noted. A swipe fails, the touch that should cancel
+    it fails too, and the touch stays down. The word is uncertain when the worker
+    noted the swipe, and "settled" when it did not. *)
+Example a_swipe_that_is_not_noted_is_called_settled :
+  let failed := Its_own_answers [(0, I.answer_of_said I.Null)] in
+  let swipe := press_that "swipe" (Body_ran true) failed in
+  let unnoted := {| which := named "swipe"; presses := true; noted := false;
+                    happened := Body_ran true; ended := failed |} in
+  let down := fun whose step => whose = "swipe"%string /\ step = 0 in
+  kept no_window down swipe /\ the_words [swipe] = false
+  /\ the_words [unnoted] = true
+  /\ find (may_have_pressed (fun _ _ => true) no_window) [unnoted] = Some unnoted
+  /\ down (I.generation (which unnoted)) 0.
+Proof.
+  cbv zeta. repeat split.
+  - repeat constructor.
+  - intros step (_ & ->). left. reflexivity.
+Qed.

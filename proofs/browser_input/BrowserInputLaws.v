@@ -1,10 +1,10 @@
 (** Whether everything a command pressed in the browser was let go.
 
-    A click, a drag, a key or typed text presses something and lets it go. The
-    SDK does not say so directly: it gives a receipt, throws an error, or says
-    nothing. A caller that hears "settled" may go on; one that hears "uncertain"
-    must look at the page first, because repeating a press that did land does it
-    twice.
+    A click, a drag, a key, typed text or a touch presses something and lets it
+    go. The SDK does not say so directly: it gives a receipt, throws an error, or
+    says nothing. A caller that hears "settled" may go on; one that hears
+    "uncertain" must look at the page first, because repeating a press that did
+    land does it twice.
 
     The caller reads the answers and keeps the state this module gives back.
 
@@ -370,8 +370,9 @@ Definition last_that_pressed (commands : list command) : option command :=
 Variable still_down : string -> nat -> Prop.
 
 (** What the SDK and the native window promise. A receipt without a dialog means
-    the whole action ran. A refusal means it never pressed. A window means the
-    step it was opened for ran to its end. *)
+    the whole action ran, and for a touch that the browser handled the event which
+    ends it. A refusal means it never pressed. A window means the step it was
+    opened for ran to its end. *)
 Definition true_of (whose : string) (one : nat * step_answer) : Prop :=
   match snd one with
   | Receipt_without_dialog => ~ still_down whose (fst one)

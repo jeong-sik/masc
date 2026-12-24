@@ -26,3 +26,5 @@ Print Assumptions Composition.the_operators_space_is_asked_back.
 Print Assumptions Composition.a_claim_that_may_have_landed_is_never_denied.
 Print Assumptions Composition.a_claim_that_worked_is_said_to_have_worked.
 Print Assumptions Composition.a_second_claim_needs_a_new_look.
+Print Assumptions Composition.the_two_words_of_an_answer_agree.
+Print Assumptions Composition.settled_is_true_of_the_last_press.

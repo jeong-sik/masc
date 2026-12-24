@@ -11,6 +11,18 @@ type purpose =
 | Look
 | Act
 
+type meth =
+| Get
+| Post
+| Other
+
+(** val asks_to : meth -> purpose option **)
+
+let asks_to = function
+| Get -> Some Look
+| Post -> Some Act
+| Other -> None
+
 type caller = { path : string; host : string list; origin : string list;
                 site : string list; mode : string list;
                 destination : string list; user : string list }

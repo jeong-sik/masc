@@ -666,8 +666,8 @@ let network_capability_of_gate_input input =
    observation request. A command-specific reason still survives that
    profile check, so execution records can say why Git needed the box. *)
 let classify_request_with_shell_ir ~shell_ir ~operation ~sandbox_profile ~input =
-  match operation with
-  | "tool_execute" ->
+  match Keeper_gate_types.replayable_operation operation with
+  | Some Keeper_gate_types.Replay_execute ->
     let command_classification =
       match shell_ir with
       | Some ir -> classify_command_ir ir
@@ -680,12 +680,22 @@ let classify_request_with_shell_ir ~shell_ir ~operation ~sandbox_profile ~input 
          (match sandbox_profile with
           | Some profile -> Keeper_types_profile_sandbox.runs_in_disposable_guest profile
           | None -> false))
-  | "network_read" ->
+  | Some Keeper_gate_types.Replay_network_read ->
     static_if
       (match network_capability_of_gate_input input with
        | Some capability -> List.mem capability observation_network_capabilities
        | None -> false)
-  | _ -> Needs_observation Unproven_request
+  | Some
+      ( Keeper_gate_types.Replay_write
+      | Replay_connector_post
+      | Replay_connector_reaction
+      | Replay_connector_thread
+      | Replay_connector_slack_session
+      | Replay_identity
+      | Replay_voice_speak
+      | Replay_media_read
+      | Replay_code_query )
+  | None -> Needs_observation Unproven_request
 ;;
 
 let classify_request ~operation ~sandbox_profile ~input =

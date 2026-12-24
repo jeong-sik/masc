@@ -1030,15 +1030,60 @@ let read_state_read_only_unlocked ~require_existing owner =
   |> Result.map_error state_failure_to_string
 ;;
 
-(* The owner lock orders the readers and writers of one process. [masc restart]
-   and the deployment preflight read the queue of a server that still writes
-   it, and that server can replace the snapshot, or extend and retire the WAL,
-   between the reads below. A failure over files that moved meanwhile compares
-   two states and is a verdict on neither, so the files are read again. Each
-   further read needs another write by that server; a failure over files that
-   stayed as they were is returned. So is a descriptor cleanup failure, which
-   a later successful read would drop. *)
-let rec read_existing_settled_unlocked ?after_read ~before_reread owner =
+(* Cross-process read-only validation retries a bounded number of times when a
+   concurrent OS process moves the specific file that failed (or replaces the
+   snapshot before WAL pre-state replay). Each attempt acquires and releases
+   the in-process owner lock independently, and Eio callers cooperatively yield
+   between retries so sibling fibers and cancellation remain responsive. *)
+let max_settled_read_retries = 8
+
+let settled_failure_may_reflect_concurrent_write ~snapshot_changed ~wal_changed = function
+  | State_missing _ -> snapshot_changed || wal_changed
+  | File_rejected { cleanup_failure = Some _; _ } -> false
+  | File_rejected { file; cause; cleanup_failure = None; _ } ->
+    (match file, cause with
+     | Quarantine_intent,
+         ( Io_failure | Inspection_failure | Coherence_failure | Invalid_json
+         | Invalid_content | Invalid_entry | Incomplete_wal_tail
+         | Quarantine_incomplete ) -> false
+     | Snapshot, Quarantine_incomplete -> false
+     | Snapshot,
+         ( Io_failure | Inspection_failure | Coherence_failure | Invalid_json
+         | Invalid_content | Invalid_entry | Incomplete_wal_tail ) ->
+       snapshot_changed
+     | Transition_wal, Quarantine_incomplete -> false
+     | Transition_wal, Invalid_content -> wal_changed || snapshot_changed
+     | Transition_wal,
+         ( Io_failure | Inspection_failure | Coherence_failure | Invalid_json
+         | Invalid_entry | Incomplete_wal_tail ) ->
+       wal_changed)
+;;
+
+let settled_retry_exhausted_failure ~attempts owner failure =
+  let file, path =
+    match failure with
+    | File_rejected { file; path; _ } -> file, path
+    | State_missing _ -> Snapshot, snapshot_path_of_owner owner
+  in
+  File_rejected
+    { file
+    ; path
+    ; cause = Coherence_failure
+    ; detail =
+        Printf.sprintf
+          "event queue state kept changing during read-only validation keeper=%s after %d attempts; try again once the other process stops writing: %s"
+          (keeper_name_of_owner owner)
+          attempts
+          (state_failure_to_string failure)
+    ; cleanup_failure = None
+    }
+;;
+
+type settled_read_step =
+  | Settled of (State.t, state_failure) result
+  | Retry_after_concurrent_change of state_failure
+
+let read_existing_attempt_unlocked ?after_read owner =
   let sample () =
     regular_file_identity (snapshot_path_of_owner owner),
     regular_file_identity (transition_wal_path_of_owner owner)
@@ -1051,15 +1096,35 @@ let rec read_existing_settled_unlocked ?after_read ~before_reread owner =
   in
   let snapshot_before, wal_before = sample () in
   match read_state_read_only_classified_unlocked ?after_read ~require_existing:true owner with
-  | Ok _ as read -> read
-  | Error (File_rejected { cleanup_failure = Some _; _ }) as failed -> failed
-  | Error (State_missing _ | File_rejected { cleanup_failure = None; _ }) as failed ->
+  | Ok _ as read -> Settled read
+  | Error failure ->
     let snapshot_after, wal_after = sample () in
-    if same_file snapshot_before snapshot_after && same_file wal_before wal_after
-    then failed
-    else (
-      before_reread ();
-      read_existing_settled_unlocked ?after_read ~before_reread owner)
+    let snapshot_changed = not (same_file snapshot_before snapshot_after) in
+    let wal_changed = not (same_file wal_before wal_after) in
+    if settled_failure_may_reflect_concurrent_write ~snapshot_changed ~wal_changed failure
+    then Retry_after_concurrent_change failure
+    else Settled (Error failure)
+;;
+
+let read_existing_settled ?after_read ~before_reread owner =
+  let max_attempts = max_settled_read_retries + 1 in
+  let rec loop attempt =
+    match
+      Owner_lock.with_durable_lock owner (fun () ->
+        read_existing_attempt_unlocked ?after_read owner)
+    with
+    | Settled result -> result
+    | Retry_after_concurrent_change failure ->
+      if attempt >= max_attempts
+      then Error (settled_retry_exhausted_failure ~attempts:attempt owner failure)
+      else (
+        (match Eio_guard.execution_context () with
+         | Eio_guard.Eio_fiber -> Eio.Fiber.yield ()
+         | Eio_guard.Non_eio -> ());
+        before_reread ();
+        loop (attempt + 1))
+  in
+  loop 1
 ;;
 
 let validate_existing_state_with ?after_read ~before_reread ~base_path ~keeper_name () =
@@ -1067,9 +1132,8 @@ let validate_existing_state_with ?after_read ~before_reread ~base_path ~keeper_n
   | Error detail -> Error (Owner_unresolved detail)
   | Ok owner ->
     (try
-       Owner_lock.with_durable_lock owner (fun () ->
-         read_existing_settled_unlocked ?after_read ~before_reread owner
-         |> Result.map_error (fun failure -> State_failed failure))
+       read_existing_settled ?after_read ~before_reread owner
+       |> Result.map_error (fun failure -> State_failed failure)
      with
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | exn ->

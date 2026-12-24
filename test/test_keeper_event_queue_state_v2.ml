@@ -1734,6 +1734,146 @@ let test_a_check_beside_a_live_writer_reads_again () =
     | Ok _ -> Alcotest.fail "a damaged WAL was accepted")
 ;;
 
+let test_settled_validation_bounds_retries_and_skips_unrelated_or_quarantine_failures () =
+  let healthy = State.to_yojson State.empty |> Yojson.Safe.to_string in
+  let damaged = "{invalid-wal\n" in
+  let write path bytes = Out_channel.with_open_bin path (fun oc -> output_string oc bytes) in
+  (* 1. Continuous concurrent snapshot replacement terminates in a bounded
+        number of retries instead of spinning forever. *)
+  with_temp_dir "keeper-queue-bounded-retries" (fun base_path ->
+    let keeper_name = "bounded-retries" in
+    let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    Fs_compat.mkdir_p dir;
+    let snapshot = Filename.concat dir Persistence.snapshot_filename in
+    write snapshot healthy;
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let rereads = ref 0 in
+    let step = ref 0 in
+    let result =
+      Persistence.For_testing.validate_existing_state_with_interleave
+        ~base_path
+        ~keeper_name
+        ~after_read:(fun () ->
+          incr step;
+          let replacement = Filename.concat dir (Printf.sprintf "replacement-%d" !step) in
+          write replacement healthy;
+          Unix.rename replacement snapshot)
+        ~before_reread:(fun () -> incr rereads)
+    in
+    (match result with
+     | Ok _ -> Alcotest.fail "continuously changing snapshot must fail closed"
+     | Error _ -> ());
+    Alcotest.(check int) "retries are bounded at 8" 8 !rereads;
+    Alcotest.(check int) "total read attempts are bounded at 9" 9 !step);
+  (* 2. An unchanged failing snapshot is never retried when only the WAL moves. *)
+  with_temp_dir "keeper-queue-unchanged-snapshot" (fun base_path ->
+    let keeper_name = "unchanged-snapshot" in
+    let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    Fs_compat.mkdir_p dir;
+    let snapshot = Filename.concat dir Persistence.snapshot_filename in
+    let wal = Filename.concat dir Persistence.transition_wal_filename in
+    (* Valid JSON so [read_json_if_present] reaches [after_read], then fails
+       schema decode with [Invalid_content] while [snapshot] itself never moves. *)
+    write snapshot "{}";
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let rereads = ref 0 in
+    let result =
+      Persistence.For_testing.validate_existing_state_with_interleave
+        ~base_path
+        ~keeper_name
+        ~after_read:(fun () -> write wal "")
+        ~before_reread:(fun () -> incr rereads)
+    in
+    (match result with
+     | Ok _ -> Alcotest.fail "unchanged failing snapshot was accepted"
+     | Error _ -> ());
+    Alcotest.(check int)
+      "unchanged failing snapshot is never retried when only WAL moves"
+      0
+      !rereads);
+  (* 3. Quarantine_incomplete is never retried even when WAL changes during read. *)
+  with_temp_dir "keeper-queue-no-quarantine-retry" (fun base_path ->
+    let keeper_name = "no-quarantine-retry" in
+    let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    Fs_compat.mkdir_p dir;
+    let snapshot = Filename.concat dir Persistence.snapshot_filename in
+    let wal = Filename.concat dir Persistence.transition_wal_filename in
+    let intent = Filename.concat dir "event-queue-quarantine-v1.json" in
+    write snapshot healthy;
+    write wal damaged;
+    (match
+       Persistence.For_testing.move_aside_with_sync
+         ~base_path
+         ~keeper_name
+         ~rejected_path_of:(fun p -> p ^ ".rejected-q")
+         ~sync_intent:(fun _ -> Error "stop before moving")
+     with
+     | Error _ -> ()
+     | Ok () -> Alcotest.fail "expected paused quarantine staging");
+    let journal = Fs_compat.load_file intent in
+    Unix.unlink intent;
+    Unix.unlink wal;
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let rereads = ref 0 in
+    let result =
+      Persistence.For_testing.validate_existing_state_with_interleave
+        ~base_path
+        ~keeper_name
+        ~after_read:(fun () ->
+          write wal "";
+          write intent journal)
+        ~before_reread:(fun () -> incr rereads)
+    in
+    (match result with
+     | Ok _ -> Alcotest.fail "Quarantine_incomplete must be rejected"
+     | Error _ -> ());
+    Alcotest.(check int) "Quarantine_incomplete is never retried" 0 !rereads);
+  (* 4. Eio retry releases the owner lock and yields cooperatively between attempts. *)
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  with_temp_dir "keeper-queue-retry-yield" (fun base_path ->
+    let keeper_name = "retry-yield" in
+    let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    Fs_compat.mkdir_p dir;
+    let snapshot = Filename.concat dir Persistence.snapshot_filename in
+    let replacement = Filename.concat dir "replacement" in
+    write snapshot healthy;
+    write replacement healthy;
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let start_sibling, resolve_start_sibling = Eio.Promise.create () in
+    let sibling_done, resolve_sibling_done = Eio.Promise.create () in
+    let sibling_scheduled = ref false in
+    let replaced = ref false in
+    Eio.Switch.run @@ fun sw ->
+    Eio.Fiber.fork ~sw (fun () ->
+      Eio.Promise.await start_sibling;
+      sibling_scheduled := true;
+      let (_ : State.t) =
+        Persistence.load_state_result ~base_path ~keeper_name
+        |> require_ok "sibling load acquired owner lock during retry"
+      in
+      Eio.Promise.resolve resolve_sibling_done ());
+    let result =
+      Persistence.For_testing.validate_existing_state_with_interleave
+        ~base_path
+        ~keeper_name
+        ~after_read:(fun () ->
+          if not !replaced then (
+            replaced := true;
+            Unix.rename replacement snapshot;
+            Eio.Promise.resolve resolve_start_sibling ()))
+        ~before_reread:(fun () ->
+          Alcotest.(check bool)
+            "cooperative yield scheduled sibling fiber before retry"
+            true
+            !sibling_scheduled;
+          Eio.Time.with_timeout_exn clock 5.0 (fun () -> Eio.Promise.await sibling_done))
+    in
+    match result with
+    | Ok _ -> ()
+    | Error detail -> Alcotest.fail ("expected settled validation to succeed: " ^ detail))
+;;
+
 let test_a_later_journal_cannot_erase_a_read_failure () =
   with_temp_dir "keeper-queue-guard-precedence" (fun base_path ->
     let keeper_name = "guard-precedence" in
@@ -3439,6 +3579,8 @@ let () =
             `Quick test_locked_quarantine_preserves_changed_snapshot
         ; Alcotest.test_case "a check beside a live writer reads a moved queue again"
             `Quick test_a_check_beside_a_live_writer_reads_again
+        ; Alcotest.test_case "settled validation bounds retries and skips quarantine or unrelated moves"
+            `Quick test_settled_validation_bounds_retries_and_skips_unrelated_or_quarantine_failures
         ; Alcotest.test_case "a later journal cannot erase an original read failure"
             `Quick test_a_later_journal_cannot_erase_a_read_failure
         ; Alcotest.test_case

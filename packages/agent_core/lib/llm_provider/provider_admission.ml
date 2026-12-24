@@ -195,23 +195,41 @@ let install_wait_observer observe =
 ;;
 
 (* The observer is read once, as the request is admitted: with none
-   installed the scheduler is handed no callback and nothing is timed. *)
-let on_queue_for ?clock (config : Provider_config.t) =
+   installed the scheduler is handed no callback and nothing is timed.
+   Dual-scheduler admission may queue on the shared account, then on the
+   physical endpoint and the account again; one tracker spans every step so a
+   single request reports at most one [wait] with its full queued duration. *)
+let make_wait_tracker ?clock (config : Provider_config.t) =
   match Atomic.get wait_observer with
-  | None -> None
+  | None -> None, ignore, ignore
   | Some { observe } ->
-    Some
-      (fun () ->
-        let latency = Complete_common.start_latency_counter ?clock () in
-        fun outcome ->
-          observe
-            { kind = Provider_config.string_of_provider_kind config.kind
-            ; provider_id = config.provider_id
-            ; model_id = config.model_id
-            ; admission_class = config.admission_class
-            ; waited_ms = Complete_common.latency_ms_float latency
-            ; outcome
-            })
+    let started = ref None in
+    let reported = ref false in
+    let report outcome =
+      match !started with
+      | Some latency when not !reported ->
+        reported := true;
+        observe
+          { kind = Provider_config.string_of_provider_kind config.kind
+          ; provider_id = config.provider_id
+          ; model_id = config.model_id
+          ; admission_class = config.admission_class
+          ; waited_ms = Complete_common.latency_ms_float latency
+          ; outcome
+          }
+      | Some _ | None -> ()
+    in
+    let on_queue () =
+      if Option.is_none !started
+      then started := Some (Complete_common.start_latency_counter ?clock ());
+      fun outcome ->
+        match outcome with
+        | Slot_scheduler.Wait_expired -> report Wait_expired
+        | Slot_scheduler.Wait_granted -> ()
+    in
+    let finish_granted () = report Wait_granted in
+    let finish_expired () = report Wait_expired in
+    Some on_queue, finish_granted, finish_expired
 ;;
 
 (* The account queue owns shared capacity. Its physical endpoint also keeps
@@ -253,35 +271,47 @@ let pool_for (config : Provider_config.t) ~max =
   choose ()
 ;;
 
-let other_scheduler pool acquired =
-  if acquired == pool.primary then pool.endpoint else Some pool.primary
-;;
+(* Queue on the account first: that is where every key sharing it meets, so
+   its queue decides [Priority > Standard > Background] among them. A request
+   holding an endpoint while it waits there would hide later requests for the
+   same endpoint from that queue.
 
-type 'a acquisition = Done of 'a | Wait_on of Slot_scheduler.t
-
-let run_with_pool pool ~acquire f =
-  let rec run scheduler =
-    match acquire scheduler (fun () ->
-      match other_scheduler pool scheduler with
-      | None -> Done (f ())
-      | Some other when Slot_scheduler.try_acquire other ->
-        Done (Fun.protect ~finally:(fun () -> Slot_scheduler.release other) f)
-      | Some other -> Wait_on other) with
-    | Done result -> result
-    | Wait_on blocked -> run blocked
+   Only when an older or ungrouped binding still occupies the endpoint does
+   the request give the account permit back, so other keys can use it, and
+   wait again in the order [endpoint, account]. It moves there once and never
+   back. A holder of the account permit only tries the endpoint and never
+   waits for it, so the two orders cannot deadlock. *)
+let run_with_pool pool ~acquire ~on_granted f =
+  let run () =
+    on_granted ();
+    f ()
   in
-  run pool.primary
+  match pool.endpoint with
+  | None -> acquire pool.primary run
+  | Some endpoint ->
+    (* Local to this call, so one raised by a nested admission inside [f]
+       cannot be taken for this one. *)
+    let exception Endpoint_busy in
+    (match
+       acquire pool.primary (fun () ->
+         if Slot_scheduler.try_acquire endpoint
+         then Fun.protect ~finally:(fun () -> Slot_scheduler.release endpoint) run
+         else raise_notrace Endpoint_busy)
+     with
+     | result -> result
+     | exception Endpoint_busy ->
+       acquire endpoint (fun () -> acquire pool.primary run))
 ;;
 
 let with_admission ~(config : Provider_config.t) f =
   match config.max_concurrent_requests with
   | None -> f ()
   | Some max ->
+    let on_queue, finish_granted, _finish_expired = make_wait_tracker config in
     let acquire scheduler work =
-      Slot_scheduler.with_permit ?on_queue:(on_queue_for config)
-        ~admission_class:config.admission_class scheduler work
+      Slot_scheduler.with_permit ?on_queue ~admission_class:config.admission_class scheduler work
     in
-    run_with_pool (pool_for config ~max) ~acquire f
+    run_with_pool (pool_for config ~max) ~acquire ~on_granted:finish_granted f
 ;;
 
 type permit_wait = Slot_scheduler.permit_wait =
@@ -293,13 +323,24 @@ let with_admission_until ?wait ~clock ~deadline_at ~(config : Provider_config.t)
   match config.max_concurrent_requests with
   | None -> Ok (f ())
   | Some max ->
+    let on_queue, finish_granted, finish_expired = make_wait_tracker ~clock config in
     let acquire scheduler work =
-      match Slot_scheduler.with_permit_until ?wait ?on_queue:(on_queue_for ~clock config)
-              ~clock ~deadline_at ~admission_class:config.admission_class scheduler work with
-      | Ok acquired -> acquired
-      | Error `Permit_wait_expired -> Done (Error `Permit_wait_expired)
+      match
+        Slot_scheduler.with_permit_until ?wait ?on_queue ~clock ~deadline_at
+          ~admission_class:config.admission_class scheduler work
+      with
+      | Ok result -> result
+      | Error `Permit_wait_expired -> Error `Permit_wait_expired
     in
-    run_with_pool (pool_for config ~max) ~acquire (fun () -> Ok (f ()))
+    let result =
+      run_with_pool (pool_for config ~max) ~acquire ~on_granted:finish_granted (fun () ->
+        Ok (f ()))
+    in
+    (match result with
+     | Ok value -> Ok value
+     | Error `Permit_wait_expired ->
+       finish_expired ();
+       Error `Permit_wait_expired)
 ;;
 
 type deadline_expiry =
@@ -350,35 +391,48 @@ type seat_source =
       ; admission_class : Admission_class.t
       }
 
+(* Which scheduler a full candidate is queued on. Dual-scheduler candidates
+   transition monotonically: [Blocked_on_primary] may fall back to
+   [Blocked_on_endpoint] (releasing the shared account while a physical holder
+   occupies the endpoint), and once granted [endpoint] they keep it and
+   acquire [primary] in strict [endpoint < primary] order, never flipping back
+   to [Blocked_on_primary]. *)
+type blocked_scheduler =
+  | Blocked_on_primary
+  | Blocked_on_endpoint of Slot_scheduler.t
+
 (* A source with every permit held: the queue to stand in, the class to
-   stand as, and the endpoint a wait reports, when it is one. *)
+   stand as, the endpoint a wait reports when it is one, and any latency
+   timer started by an earlier step of the same wait. *)
 type full_source =
   { pool : pool
-  ; blocked : Slot_scheduler.t
+  ; blocked : blocked_scheduler
   ; queue_class : Admission_class.t
   ; reported_endpoint : Provider_config.t option
+  ; waited_since : Complete_common.latency_counter option
   }
 
-(* Try the other half without waiting while holding the first. A candidate
-   waiting on a legacy endpoint leaves the shared account available to others. *)
-let finish_acquire pool acquired =
-  match other_scheduler pool acquired with
-  | None -> Ok ()
-  | Some scheduler when Slot_scheduler.try_acquire scheduler -> Ok ()
-  | Some scheduler ->
-    Slot_scheduler.release acquired;
-    Error scheduler
+let blocked_scheduler_of full =
+  match full.blocked with
+  | Blocked_on_primary -> full.pool.primary
+  | Blocked_on_endpoint endpoint -> endpoint
 ;;
 
 (* Several candidates for the same request can wait on one account. Queue
    once per scheduler and class so an Exact walk consumes one queue position
-   and one fairness grant. When it wakes, try the candidates in source order. *)
+   and one fairness grant. When it wakes, try the candidates in source order.
+   If every candidate on a shared account finds its physical endpoint busy,
+   release the shared account and move those candidates to their physical
+   endpoints. Once a waiter holds a physical endpoint, keep it and acquire
+   the shared account in strict [endpoint < primary] order. *)
 let wait_for_first_seat first_full rest_full =
+  let observer = Atomic.get wait_observer in
   let won = Atomic.make None in
   let rec wait_sources first rest =
     let rec queues ((_, head) as initial) rest =
+      let head_scheduler = blocked_scheduler_of head in
       let shares_queue (_, full) =
-        full.blocked == head.blocked && full.queue_class = head.queue_class
+        blocked_scheduler_of full == head_scheduler && full.queue_class = head.queue_class
       in
       let sharing, other = List.partition shares_queue rest in
       let wait () = wait_group initial sharing in
@@ -386,49 +440,210 @@ let wait_for_first_seat first_full rest_full =
     in
     Eio.Fiber.any (queues first rest)
   and wait_group ((_, first) as initial) sharing =
-    Slot_scheduler.acquire_held
-      ?on_queue:(Option.bind first.reported_endpoint (fun config -> on_queue_for config))
-      ~admission_class:first.queue_class first.blocked;
-    let claim (owner, full) =
-      match other_scheduler full.pool first.blocked with
-      | Some other when not (Slot_scheduler.try_acquire other) ->
-        Error (owner, { full with blocked = other })
-      | None | Some _ ->
-        let seat = held full.pool in
-        if Atomic.compare_and_set won None (Some seat) then Ok (owner, seat)
-        else (release_seat seat; Eio.Fiber.await_cancel ())
+    let blocked_sched = blocked_scheduler_of first in
+    let started = Atomic.make first.waited_since in
+    let make_on_queue reported_endpoint =
+      match observer, reported_endpoint with
+      | Some _, Some _ ->
+        Some
+          (fun () ->
+            if Option.is_none (Atomic.get started)
+            then
+              ignore
+                (Atomic.compare_and_set started None
+                   (Some (Complete_common.start_latency_counter ()))
+                 : bool);
+            fun (_ : Slot_scheduler.wait_end) -> ())
+      | None, _ | Some _, None -> None
     in
-    match claim initial with
-    | Ok taken -> taken
-    | Error first_retry ->
-      let rec try_rest retries = function
-        | [] ->
-          Slot_scheduler.release first.blocked;
-          wait_sources first_retry (List.rev retries)
-        | candidate :: rest ->
-          (match claim candidate with
-           | Ok taken -> taken
-           | Error retry -> try_rest (retry :: retries) rest)
+    Slot_scheduler.acquire_held
+      ?on_queue:(make_on_queue first.reported_endpoint)
+      ~admission_class:first.queue_class
+      blocked_sched;
+    let released = ref false in
+    let release_blocked () =
+      if not !released then (
+        released := true;
+        Slot_scheduler.release blocked_sched)
+    in
+    let claim_seat owner full =
+      released := true;
+      let seat = held full.pool in
+      if Atomic.compare_and_set won None (Some seat)
+      then owner, seat, full.reported_endpoint, Atomic.get started
+      else (
+        release_seat seat;
+        Eio.Fiber.await_cancel ())
+    in
+    let acquire_primary_while_holding_endpoint first_need more_needs =
+      let rec group_primaries (_, head) rest =
+        let same_primary (_, full) =
+          full.pool.primary == head.pool.primary && full.queue_class = head.queue_class
+        in
+        let _sharing, other = List.partition same_primary rest in
+        match other with
+        | [] -> []
+        | next :: remaining -> next :: group_primaries next remaining
       in
-      try_rest [] sharing
+      match group_primaries first_need more_needs with
+      | [] ->
+        let owner, full = first_need in
+        Slot_scheduler.acquire_held
+          ?on_queue:(make_on_queue full.reported_endpoint)
+          ~admission_class:full.queue_class
+          full.pool.primary;
+        owner, full
+      | more_distinct ->
+        let distinct = first_need :: more_distinct in
+        let won_primary = Atomic.make None in
+        let wait_primary (owner, full) () =
+          Slot_scheduler.acquire_held
+            ?on_queue:(make_on_queue full.reported_endpoint)
+            ~admission_class:full.queue_class
+            full.pool.primary;
+          if Atomic.compare_and_set won_primary None (Some (owner, full))
+          then owner, full
+          else (
+            Slot_scheduler.release full.pool.primary;
+            Eio.Fiber.await_cancel ())
+        in
+        (match Eio.Fiber.any (List.map wait_primary distinct) with
+         | taken -> taken
+         | exception exn ->
+           Option.iter
+             (fun (_, full) -> Slot_scheduler.release full.pool.primary)
+             (Atomic.get won_primary);
+           raise exn)
+    in
+    let step =
+      Fun.protect ~finally:release_blocked (fun () ->
+        match first.blocked, first.pool.endpoint with
+        | Blocked_on_primary, None ->
+          `Claimed (claim_seat (fst initial) first)
+        | Blocked_on_primary, Some first_endpoint ->
+          if Slot_scheduler.try_acquire first_endpoint
+          then `Claimed (claim_seat (fst initial) first)
+          else
+            let first_retry =
+              ( fst initial
+              , { first with
+                  blocked = Blocked_on_endpoint first_endpoint
+                ; waited_since = Atomic.get started
+                } )
+            in
+            let rec try_rest retries = function
+              | [] ->
+                release_blocked ();
+                `Retry_endpoints (first_retry, List.rev retries)
+              | (owner, full) :: rest ->
+                (match full.pool.endpoint with
+                 | None -> `Claimed (claim_seat owner full)
+                 | Some endpoint ->
+                   if Slot_scheduler.try_acquire endpoint
+                   then `Claimed (claim_seat owner full)
+                   else
+                     let next =
+                       ( owner
+                       , { full with
+                           blocked = Blocked_on_endpoint endpoint
+                         ; waited_since = Atomic.get started
+                         } )
+                     in
+                     try_rest (next :: retries) rest)
+            in
+            try_rest [] sharing
+        | Blocked_on_endpoint _, _ ->
+          if Slot_scheduler.try_acquire first.pool.primary
+          then `Claimed (claim_seat (fst initial) first)
+          else
+            let rec try_rest needs = function
+              | [] ->
+                let owner, full =
+                  acquire_primary_while_holding_endpoint initial (List.rev needs)
+                in
+                `Claimed (claim_seat owner full)
+              | (owner, full) :: rest ->
+                (match full.blocked with
+                 | Blocked_on_primary ->
+                   (* Ungrouped legacy candidate sharing this physical endpoint. *)
+                   `Claimed (claim_seat owner full)
+                 | Blocked_on_endpoint _ ->
+                   if Slot_scheduler.try_acquire full.pool.primary
+                   then `Claimed (claim_seat owner full)
+                   else try_rest ((owner, full) :: needs) rest)
+            in
+            try_rest [] sharing)
+    in
+    match step with
+    | `Claimed taken -> taken
+    | `Retry_endpoints (first_retry, more_retries) ->
+      wait_sources first_retry more_retries
   in
-  match wait_sources first_full rest_full with
-  | taken -> taken
-  | exception exn ->
-    Option.iter release_seat (Atomic.get won);
-    raise exn
+  let owner, seat, reported_endpoint, waited_since =
+    match wait_sources first_full rest_full with
+    | taken -> taken
+    | exception exn ->
+      Option.iter release_seat (Atomic.get won);
+      raise exn
+  in
+  (match observer, reported_endpoint, waited_since with
+   | Some { observe }, Some config, Some latency ->
+     (try
+        observe
+          { kind = Provider_config.string_of_provider_kind config.kind
+          ; provider_id = config.provider_id
+          ; model_id = config.model_id
+          ; admission_class = config.admission_class
+          ; waited_ms = Complete_common.latency_ms_float latency
+          ; outcome = Wait_granted
+          }
+      with
+      | exn ->
+        release_seat seat;
+        raise exn)
+   | None, _, _ | Some _, None, _ | Some _, Some _, None -> ());
+  owner, seat
 ;;
 
 (* A seat taken at once, or the full source to wait on. *)
 let ask_now (owner, source) =
   let ask pool queue_class reported_endpoint =
-    let acquired =
-      if Slot_scheduler.try_acquire pool.primary then finish_acquire pool pool.primary
-      else Error pool.primary
-    in
-    match acquired with
-    | Ok () -> Ok (owner, held pool)
-    | Error blocked -> Error (owner, { pool; blocked; queue_class; reported_endpoint })
+    match pool.endpoint with
+    | None ->
+      if Slot_scheduler.try_acquire pool.primary
+      then Ok (owner, held pool)
+      else
+        Error
+          ( owner
+          , { pool
+            ; blocked = Blocked_on_primary
+            ; queue_class
+            ; reported_endpoint
+            ; waited_since = None
+            } )
+    | Some endpoint ->
+      if not (Slot_scheduler.try_acquire pool.primary)
+      then
+        Error
+          ( owner
+          , { pool
+            ; blocked = Blocked_on_primary
+            ; queue_class
+            ; reported_endpoint
+            ; waited_since = None
+            } )
+      else if Slot_scheduler.try_acquire endpoint
+      then Ok (owner, held pool)
+      else (
+        Slot_scheduler.release pool.primary;
+        Error
+          ( owner
+          , { pool
+            ; blocked = Blocked_on_endpoint endpoint
+            ; queue_class
+            ; reported_endpoint
+            ; waited_since = None
+            } ))
   in
   match source with
   | Endpoint_seats config ->

@@ -3632,6 +3632,180 @@ let test_retention_failure_does_not_fail_owner () =
       Alcotest.(check (option string)) "maintenance does not fail the startup barrier"
         None state.last_error)
 
+let test_autoboot_failure_classification_is_typed_and_exhaustive () =
+  let check_permanent label = function
+    | Server_bootstrap_loops.Boot_permanent_stop _ -> ()
+    | Server_bootstrap_loops.Boot_started ->
+      Alcotest.failf "%s: expected permanent stop, got Boot_started" label
+    | Server_bootstrap_loops.Boot_retryable_failure ->
+      Alcotest.failf "%s: expected permanent stop, got Boot_retryable_failure" label
+  in
+  let check_retryable label = function
+    | Server_bootstrap_loops.Boot_retryable_failure -> ()
+    | Server_bootstrap_loops.Boot_started ->
+      Alcotest.failf "%s: expected retryable failure, got Boot_started" label
+    | Server_bootstrap_loops.Boot_permanent_stop _ ->
+      Alcotest.failf "%s: expected retryable failure, got Boot_permanent_stop" label
+  in
+  List.iter
+    (fun (label, cause) ->
+       check_permanent label
+         (Server_bootstrap_loops.For_testing.classify_boot_meta_failure_cause cause))
+    [ "missing meta", Keeper_runtime.Missing_meta
+    ; "config invalid", Keeper_runtime.Config_invalid
+    ; "sandbox profile required", Keeper_runtime.Sandbox_profile_required
+    ; "sandbox image required", Keeper_runtime.Sandbox_image_required
+    ; "sandbox image unresolved", Keeper_runtime.Sandbox_image_unresolved
+    ];
+  List.iter
+    (fun (label, cause) ->
+       check_retryable label
+         (Server_bootstrap_loops.For_testing.classify_boot_meta_failure_cause cause))
+    [ "meta read error", Keeper_runtime.Meta_read_error
+    ; "materialization failed", Keeper_runtime.Materialization_failed
+    ];
+  let paused_denial =
+    match
+      Keeper_lifecycle_admission.admit_autonomous
+        (Keeper_lifecycle_admission.state ~paused:true ~latched_reason:None)
+    with
+    | Keeper_lifecycle_admission.Autonomous_denied denial -> denial
+    | Keeper_lifecycle_admission.Autonomous_admitted ->
+      Alcotest.fail "paused state must deny autonomous launch"
+  in
+  let reservation_snapshot : Keeper_lifecycle_reservation.snapshot =
+    { owner_id = "test-owner"
+    ; purpose = Keeper_lifecycle_reservation.Keepalive_launch
+    }
+  in
+  List.iter
+    (fun (label, outcome) ->
+       check_permanent label
+         (Server_bootstrap_loops.For_testing.classify_start_keepalive_outcome outcome))
+    [ "lifecycle denied (paused)", Keeper_keepalive.Keepalive_lifecycle_denied paused_denial
+    ; "account refused", Keeper_keepalive.Keepalive_account_refused "owner disabled"
+    ; ( "shutdown reserved"
+      , Keeper_keepalive.Keepalive_registration_rejected
+          (Keeper_registry.Registration_shutdown_reserved
+             (Keeper_shutdown_types.Operation_id.generate ())) )
+    ; ( "inactive intake token"
+      , Keeper_keepalive.Keepalive_registration_rejected
+          Keeper_registry.Registration_intake_token_not_live )
+    ; ( "invalid meta entry"
+      , Keeper_keepalive.Keepalive_registration_rejected
+          (Keeper_registry.Registration_invalid
+             (Keeper_registry.Meta_validation_failed { reason = "invalid" })) )
+    ; ( "event queue unavailable"
+      , Keeper_keepalive.Keepalive_registration_rejected
+          (Keeper_registry.Registration_event_queue_unavailable
+             { keeper_name = "k"; detail = "corrupt" }) )
+    ; ( "turn failure streak unavailable"
+      , Keeper_keepalive.Keepalive_registration_rejected
+          (Keeper_registry.Registration_turn_failure_streak_unavailable
+             { keeper_name = "k"; detail = "corrupt" }) )
+    ; ( "terminal FSM state"
+      , Keeper_keepalive.Keepalive_fiber_start_rejected
+          (Keeper_state_machine.Terminal_state
+             { current = Keeper_state_machine.Stopped; attempted_event = "Fiber_started" }) )
+    ; ( "server root switch unavailable"
+      , Keeper_keepalive.Keepalive_fork_rejected
+          Keeper_lane.Server_root_switch_unavailable )
+    ];
+  List.iter
+    (fun (label, outcome) ->
+       check_retryable label
+         (Server_bootstrap_loops.For_testing.classify_start_keepalive_outcome outcome))
+    [ ( "lifecycle reservation contention"
+      , Keeper_keepalive.Keepalive_registration_rejected
+          (Keeper_registry.Registration_lifecycle_reserved reservation_snapshot) )
+    ; ( "validation lifecycle reservation"
+      , Keeper_keepalive.Keepalive_registration_rejected
+          (Keeper_registry.Registration_invalid
+             (Keeper_registry.Lifecycle_transaction_reserved reservation_snapshot)) )
+    ; ( "transient FSM transition race"
+      , Keeper_keepalive.Keepalive_fiber_start_rejected
+          (Keeper_state_machine.Invalid_transition
+             { from_phase = Keeper_state_machine.Draining
+             ; to_phase = Keeper_state_machine.Running
+             ; reason = "draining"
+             }) )
+    ; "launch callback failed", Keeper_keepalive.Keepalive_launch_callback_failed "transient"
+    ; "lane ownership lost", Keeper_keepalive.Keepalive_lane_ownership_lost
+    ; ( "transient fork failure"
+      , Keeper_keepalive.Keepalive_fork_rejected
+          (Keeper_lane.Fork_failed (Failure "transient")) )
+    ]
+
+let test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change () =
+  Eio_main.run (fun env ->
+    let clock = Eio.Stdenv.clock env in
+    (* 1. Transient round 1 followed by permanent refusal on round 2 exits at round 2. *)
+    let attempts = ref 0 in
+    let stopped = ref None in
+    let registered = ref None in
+    Eio.Time.with_timeout_exn clock 5.0 (fun () ->
+      Server_bootstrap_loops.For_testing.run_autoboot_retry_loop
+        ~clock
+        ~retry_interval_s:0.001
+        ~is_registered:(fun () -> false)
+        ~is_scope_current:(fun () -> true)
+        ~attempt:(fun round ->
+          incr attempts;
+          if round = 1
+          then Server_bootstrap_loops.Boot_retryable_failure
+          else
+            Server_bootstrap_loops.Boot_permanent_stop
+              (Server_bootstrap_loops.Boot_excluded Keeper_runtime.Paused))
+        ~on_stop:(fun round reason -> stopped := Some (round, reason))
+        ~on_registered:(fun round -> registered := Some round)
+        ());
+    Alcotest.(check int) "permanent refusal stops retries immediately" 2 !attempts;
+    Alcotest.(check bool) "permanent stop does not report registration" true
+      (Option.is_none !registered);
+    (match !stopped with
+     | Some (2, Server_bootstrap_loops.Boot_excluded Keeper_runtime.Paused) -> ()
+     | _ -> Alcotest.fail "expected permanent stop on round 2 with Boot_excluded Paused");
+    (* 2. Superseded workspace scope stops retries without another boot attempt. *)
+    let scope_current = ref true in
+    let scope_attempts = ref 0 in
+    let scope_stopped = ref None in
+    Eio.Time.with_timeout_exn clock 5.0 (fun () ->
+      Server_bootstrap_loops.For_testing.run_autoboot_retry_loop
+        ~clock
+        ~retry_interval_s:0.001
+        ~is_registered:(fun () -> false)
+        ~is_scope_current:(fun () -> !scope_current)
+        ~attempt:(fun _round ->
+          incr scope_attempts;
+          scope_current := false;
+          Server_bootstrap_loops.Boot_retryable_failure)
+        ~on_stop:(fun round reason -> scope_stopped := Some (round, reason))
+        ~on_registered:(fun _ -> Alcotest.fail "superseded scope must not register")
+        ());
+    Alcotest.(check int) "superseded scope halts after first round" 1 !scope_attempts;
+    (match !scope_stopped with
+     | Some (2, Server_bootstrap_loops.Boot_workspace_superseded) -> ()
+     | _ -> Alcotest.fail "expected Boot_workspace_superseded on round 2");
+    (* 3. Transient failure that recovers on round 2 reports registration and exits. *)
+    let recover_attempts = ref 0 in
+    let recovered = ref None in
+    Eio.Time.with_timeout_exn clock 5.0 (fun () ->
+      Server_bootstrap_loops.For_testing.run_autoboot_retry_loop
+        ~clock
+        ~retry_interval_s:0.001
+        ~is_registered:(fun () -> false)
+        ~is_scope_current:(fun () -> true)
+        ~attempt:(fun round ->
+          incr recover_attempts;
+          if round = 1
+          then Server_bootstrap_loops.Boot_retryable_failure
+          else Server_bootstrap_loops.Boot_started)
+        ~on_stop:(fun _ _ -> Alcotest.fail "recovered keeper must not report permanent stop")
+        ~on_registered:(fun round -> recovered := Some round)
+        ());
+    Alcotest.(check int) "transient failure retried until started" 2 !recover_attempts;
+    Alcotest.(check (option int)) "registered on round 2" (Some 2) !recovered)
+
 let test_startup_state_json () =
   Server_startup_state.reset ();
   Server_startup_state.mark_state_ready ()
@@ -6089,5 +6263,13 @@ let () =
             "main_eio start refuses a host that is not an address"
             `Slow
             test_main_eio_start_refuses_a_host_that_is_not_an_address;
+          Alcotest.test_case
+            "autoboot failure classification is typed and exhaustive"
+            `Quick
+            test_autoboot_failure_classification_is_typed_and_exhaustive;
+          Alcotest.test_case
+            "autoboot retry loop stops on permanent failure and scope change"
+            `Quick
+            test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change;
         ] );
     ]

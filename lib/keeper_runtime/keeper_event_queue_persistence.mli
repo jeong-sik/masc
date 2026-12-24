@@ -580,9 +580,12 @@ val validate_existing_state_read_only_classified_result :
     [read_only_failure_to_string] of this one.
 
     The caller may be another process than the server that writes the queue. A
-    read that fails while that server replaces the snapshot or changes the WAL
-    is repeated until it succeeds or fails over files that stayed as they
-    were. A failure that carries a descriptor cleanup failure is returned at
+    read that fails while that server replaces the failing file (or advances
+    the snapshot before WAL replay) is repeated a bounded number of times,
+    releasing the in-process owner lock and yielding cooperatively between
+    attempts. If the files keep changing across every attempt, validation fails
+    closed with [Coherence_failure]. Failures over unchanged failing files,
+    [Quarantine_incomplete], and descriptor cleanup failures are returned at
     once. *)
 
 type moved_aside =

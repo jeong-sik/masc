@@ -6,11 +6,11 @@ type source_member = private
   { post_id : string
   ; admitted_revision : int64
   ; checkpoint_retentions : int
-  ; source_sha256 : string
+  ; source_sha256 : Agent_core_sha256.t
   }
 val source_member :
   post_id:string -> admitted_revision:int64 -> checkpoint_retentions:int ->
-  source_sha256:string -> (source_member, string) result
+  source_sha256:Agent_core_sha256.t -> (source_member, string) result
 
 type runtime_retry = private
   { checkpoint : Keeper_checkpoint_ref.t
@@ -43,8 +43,8 @@ type input_restart = private
 val input_restart : attempt:int -> earliest_start:float -> (input_restart, string) result
 val equal_input_restart : input_restart -> input_restart -> bool
 type gate_obligation = private
-  { approval_id : string; tool_name : string; input_hash : string }
-val gate_obligation : approval_id:string -> tool_name:string -> input_hash:string ->
+  { approval_id : string; tool_name : string; input_hash : Agent_core_sha256.t }
+val gate_obligation : approval_id:string -> tool_name:string -> input_hash:Agent_core_sha256.t ->
   (gate_obligation, string) result
 type receipt_resolution =
   | Receipt_in_outbox  (** The request's receipt is in the Keeper's outbox. *)

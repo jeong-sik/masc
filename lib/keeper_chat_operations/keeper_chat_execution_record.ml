@@ -200,7 +200,7 @@ let insert_semantic db execution =
    insert names only new references, and no row is deleted. *)
 let same_source (left : Semantic.source_member) (right : Semantic.source_member) =
   left.post_id = right.post_id && left.admitted_revision = right.admitted_revision
-  && left.source_sha256 = right.source_sha256
+  && Agent_core_sha256.equal left.source_sha256 right.source_sha256
 ;;
 let semantic_prepare store ~id ~input ~sources ~now =
   let* candidate = Semantic.create ~id ~input ~sources ~now |> Result.map_error (fun error -> Invalid_execution error) in

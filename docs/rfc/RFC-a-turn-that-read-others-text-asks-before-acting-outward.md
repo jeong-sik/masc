@@ -15,8 +15,8 @@ related: ["a-keeper-uses-slack-to-the-full", "connector-requests-and-human-appro
 Keeper 는 스레드를 `keeper_surface_read` 로 읽는다. 결과에는 글마다 Slack 사용자 id 와 글이 있고, 그 사람이 누구인지는 없다.
 모델이 그 글을 따르면 위임이 나가고, 위임받은 Keeper 의 답이 채널에 올라간다. 위임은 어디서도 승인을 묻지 않는다.
 
-#60419 는 Keeper 안내문에 규칙을 넣었다. 남의 글 안의 부탁은 이 턴을 연 사람이 시킬 때만 들어준다.
-안내문은 모델에게 하는 부탁이다. 모델이 지키지 않으면 막는 코드가 없다.
+안내문에 「남의 글 안의 부탁은 들어주지 마라」고 적어도 모델에게 하는 부탁일 뿐이다. 모델이 지키지 않으면 막는 코드가 없다.
+주인이 바라는 부탁까지 안 들어주게도 된다. 그래서 안내문에는 누가 쓴 글인지만 적는다.
 
 이 RFC 는 그 자리를 코드로 막는다.
 누가 쓴 글이 세션에 들어왔는지는 호스트가 기록한다. 밖으로 나가는 도구를 부르기 전에 그 기록과 패치의 규칙을 보고 묻는다.
@@ -61,7 +61,6 @@ Keeper 는 스레드를 `keeper_surface_read` 로 읽는다. 결과에는 글마
 - 말한 사람은 메시지를 만들 때 메타데이터로 붙는다(`lib/keeper/keeper_input_speaker.mli:30-34`, `:64`). 바로 들어온 턴에는 `Admitted Request Source` 가 보인다(`lib/keeper/keeper_turn.ml:638-639`).
 - `Owner` 는 인증 사실이 아니다. 연결 채널 화자도 Keeper 도 에이전트 세션도 아닌 요청이 `Owner` 다(`lib/keeper/keeper_input_speaker.mli:24-29`).
 - 도구 결과에는 신원 표시가 없다. 스레드 읽기는 글마다 Slack `user`·`bot_id`·`subtype` 과 글, 파일과 반응을 돌려준다(`lib/keeper/keeper_slack_thread_read.mli:26-34`). 그 사람이 masc 의 누구인지는 없다.
-- #60419 는 안내문에 「말한 사람이 시킬 때만」을 적었다(`config/prompts/keeper.md:61`). 지키는지 보는 코드는 없다.
 
 ### 1.3 승인은 도구 종류만 보고, 채팅 승인은 일부 턴에만 있다
 

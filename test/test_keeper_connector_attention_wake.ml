@@ -335,6 +335,28 @@ let test_external_attention_projects_to_prompt_event () =
    | WO.Work_event _ ->
      fail "connector attention must retain its typed counterpart projection")
 
+(* A post a cable brought because it calls the owner names its caller. The same
+   post on the ambient route is passing talk, which names nobody. *)
+let test_a_post_that_calls_the_owner_names_its_caller () =
+  let meta = make_meta "conn-keeper" in
+  let surface =
+    A.Slack
+      { team_id = Some "T123"; channel_id = "C123"; channel_name = None; thread_ts = None }
+  in
+  let title route =
+    let item =
+      { (external_attention_item ()) with
+        A.conversation = { conversation_id = "slack:C123"; surface }
+      ; metadata = [ "route", Masc.Slack_message_admission.route_name route ]
+      }
+    in
+    Option.get (WO.pending_board_event_of_external_attention ~meta item).WO.title
+  in
+  check bool "the caller" true
+    (contains ~needle:"Alex" (title Masc.Slack_message_admission.Owner_mention_route));
+  check bool "ambient" false
+    (contains ~needle:"Alex" (title Masc.Slack_message_admission.Ambient_route))
+
 (* The turn's session record names who wrote each post it observes, by the
    account the gateway saved with it (RFC
    a-cable-brings-the-posts-that-call-the-owner D4). *)
@@ -392,6 +414,8 @@ let () =
     ; ( "projection",
         [ test_case "external attention becomes prompt event" `Quick
             test_external_attention_projects_to_prompt_event
+        ; test_case "a post that calls the owner names its caller" `Quick
+            test_a_post_that_calls_the_owner_names_its_caller
         ; test_case "an observed post names its writer" `Quick
             test_an_observed_post_names_its_writer
         ] )

@@ -489,6 +489,10 @@ let keeper_world_event_rows_external_attention_title =
   "keeper.world.event_rows.external_attention_title"
 ;;
 
+let keeper_world_event_rows_owner_mention_title =
+  "keeper.world.event_rows.owner_mention_title"
+;;
+
 let keeper_world_event_rows_ask_title = "keeper.world.event_rows.ask_title"
 let keeper_world_event_rows_ask_skipped = "keeper.world.event_rows.ask_skipped"
 

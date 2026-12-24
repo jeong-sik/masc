@@ -1,5 +1,5 @@
-(** Test suite for Phase 1: Work-as-heartbeat config defaults,
-    keepalive cycle actions, and Phase 0 percentile function.
+(** Test suite for Phase 1: Work-as-heartbeat config defaults and
+    keepalive cycle actions.
 
     These tests verify defaults with no process environment or boot override.
     TOML-backed readers resolve their current layer when called. *)
@@ -8,7 +8,6 @@ open Alcotest
 
 (* Env_config from masc.config (unwrapped library) *)
 module Cfg = Env_config
-module KK = Masc.Keeper_keepalive
 
 (* ── Config default values ──────────────────────────────── *)
 
@@ -250,44 +249,6 @@ let test_rested_cycle_records_no_turn_status () =
     fail "a rested cycle ran its turn and renews the work-health lease"
 ;;
 
-(* ── Percentile function (Phase 0 profiling) ────────────── *)
-
-let test_percentile_empty () =
-  let arr = [||] in
-  check (float 0.001) "empty → 0.0" 0.0 (KK.percentile arr 0.5)
-
-let test_percentile_single () =
-  let arr = [| 42.0 |] in
-  check (float 0.001) "single → that element" 42.0 (KK.percentile arr 0.5)
-
-let test_percentile_two_elements () =
-  let arr = [| 10.0; 20.0 |] in
-  let p0 = KK.percentile arr 0.0 in
-  let p100 = KK.percentile arr 1.0 in
-  check (float 0.001) "p0 = min" 10.0 p0;
-  check (float 0.001) "p100 = max" 20.0 p100
-
-let test_percentile_sorted () =
-  let arr = [| 1.0; 2.0; 3.0; 4.0; 5.0 |] in
-  let p50 = KK.percentile arr 0.5 in
-  (* index = round(4 * 0.5) = round(2.0) = 2 → sorted[2] = 3.0 *)
-  check (float 0.001) "p50 of 1..5 = 3.0" 3.0 p50;
-  let p95 = KK.percentile arr 0.95 in
-  (* index = round(4 * 0.95) = round(3.8) = 4 → sorted[4] = 5.0 *)
-  check (float 0.001) "p95 of 1..5 = 5.0" 5.0 p95
-
-let test_percentile_unsorted () =
-  let arr = [| 5.0; 1.0; 3.0; 2.0; 4.0 |] in
-  let p50 = KK.percentile arr 0.5 in
-  check (float 0.001) "p50 of shuffled 1..5 = 3.0" 3.0 p50
-
-let test_percentile_does_not_mutate () =
-  let arr = [| 5.0; 1.0; 3.0 |] in
-  let _p = KK.percentile arr 0.5 in
-  (* Original array must remain unsorted *)
-  check (float 0.001) "arr[0] unchanged" 5.0 arr.(0);
-  check (float 0.001) "arr[1] unchanged" 1.0 arr.(1)
-
 (* ── Test runner ────────────────────────────────────────── *)
 
 let () =
@@ -344,13 +305,5 @@ let () =
     ];
     "config_invariants", [
       test_case "sweep interval positive" `Quick test_config_invariant_sweep_independent;
-    ];
-    "percentile", [
-      test_case "empty array" `Quick test_percentile_empty;
-      test_case "single element" `Quick test_percentile_single;
-      test_case "two elements" `Quick test_percentile_two_elements;
-      test_case "sorted input" `Quick test_percentile_sorted;
-      test_case "unsorted input" `Quick test_percentile_unsorted;
-      test_case "does not mutate" `Quick test_percentile_does_not_mutate;
     ];
   ]

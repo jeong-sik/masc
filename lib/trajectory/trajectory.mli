@@ -243,7 +243,8 @@ type hourly_bucket = {
 
 val aggregate_tool_stats : tool_call_entry list -> tool_stat list
 (** Aggregate per-tool statistics from a list of entries.
-    Results sorted by call_count descending. *)
+    Results sorted by call_count descending. [p95_duration_ms] is the sample
+    at {!Tool_rank_laws.rank}, as in the server-wide tool metrics. *)
 
 val hourly_timeline : tool_call_entry list -> hourly_bucket list
 (** Bucket entries by hour. Results sorted chronologically. [error_count]

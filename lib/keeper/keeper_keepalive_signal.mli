@@ -169,8 +169,6 @@ val create_stage_timing : unit -> stage_timing
 val record_stage : stage_ring -> started:float -> finished:float -> unit
 (** Keep one run of a stage; a full ring drops its oldest sample. *)
 
-val percentile : float array -> float -> float
-
 val stage_timing_to_json : stage_timing -> Yojson.Safe.t
 (** p50, p95, max and sample count per stage. A stage with no sample is
     [`Null], and so is the whole value before any stage has one. *)

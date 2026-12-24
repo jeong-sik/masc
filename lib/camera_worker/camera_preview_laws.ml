@@ -110,6 +110,12 @@ let ask now wait w seen p =
   then let p1 = grant now wait w p0 in (p1, (Asked (shown p1)))
   else (p0, Stale_row)
 
+(** val taken : asked -> state option **)
+
+let taken = function
+| Stale_row -> None
+| Asked s -> Some s
+
 type report =
 | Denied_report
 | Unavailable_report

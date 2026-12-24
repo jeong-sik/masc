@@ -362,14 +362,15 @@ let status_and_patchbay_action_envelope () = with_worker (fun client info ->
   let observe () = answer "lane_observe" [ "binding", `Assoc [ "sources", `List [] ]; "sources", `List [] ] in
   let act request_id action = answer tool [ "request_id", `String request_id; "action", `Assoc action ] in
   let result_state reply = Yojson.Safe.Util.to_string (member "state" (member "result" reply)) in
+  let receipt reply = Yojson.Safe.Util.to_string (member "status" reply) in
   let failed reply =
-    Alcotest.(check string) "fails before effect" "failed_before_effect"
-      (Yojson.Safe.Util.to_string (member "status" reply)) in
+    Alcotest.(check string) "fails before effect" "failed_before_effect" (receipt reply) in
   let row_state observed =
     Yojson.Safe.Util.(to_string (member "state" (member "fields" (List.hd (to_list (member "rows" observed)))))) in
   Alcotest.(check string) "idle" "idle" (row_state (observe ()));
   let asked = act "ask" cable in
   Alcotest.(check string) "requested" "requested" (result_state asked);
+  Alcotest.(check string) "a request that was taken is confirmed" "confirmed" (receipt asked);
   Alcotest.(check string) "the act's output is the next observation"
     (Yojson.Safe.to_string (observe ())) (Yojson.Safe.to_string (member "output" asked));
   failed (act "bad" (("image", `String "unexpected") :: cable));

@@ -69,6 +69,8 @@ let ask t request ~revision =
   keep t next;
   asked
 
+let taken = Laws.taken
+
 type report = Laws.report =
   | Denied_report | Unavailable_report | Lost_report | Stopped_report | Playing | Keep
 

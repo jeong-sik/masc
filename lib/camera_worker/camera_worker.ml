@@ -100,12 +100,13 @@ let server preview =
         output Lane_action_wire.Not_attempted (Error (`Assoc [ "reason", `String "invalid_request" ]))
       | Ok (request, revision) ->
         pinned := Some context;
-        (match Camera_preview.ask preview request ~revision with
-         | Camera_preview.Stale_row ->
-           output Lane_action_wire.Not_attempted (Error (`Assoc [ "reason", `String "stale_row" ]))
-         | Camera_preview.Asked state ->
-           output Lane_action_wire.Completed
-             (Ok (`Assoc [ "state", `String (Camera_preview.state_name state) ]))) in
+        (* The transfer and the result both come from [taken], so a receipt
+           never confirms a request from a stale row. *)
+        let left = Camera_preview.taken (Camera_preview.ask preview request ~revision) in
+        output
+          (if Option.is_some left then Lane_action_wire.Completed else Lane_action_wire.Not_attempted)
+          (Option.map (fun state -> `Assoc [ "state", `String (Camera_preview.state_name state) ]) left
+           |> Option.to_result ~none:(`Assoc [ "reason", `String "stale_row" ])) in
   Addon_worker.acting_server ~name:"masc-camera" ~version:"0.2.0"
     ~description:"Read local camera connection status only." observe
     { tool = "request_preview"; description = "Ask the local operator to preview or disconnect.";

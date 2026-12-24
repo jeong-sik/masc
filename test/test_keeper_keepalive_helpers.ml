@@ -445,6 +445,32 @@ let test_dependency_change_interrupts_provider_rest () =
     check bool "the queued wake is consumed once" false (Keeper_wake_flag.get wakeup))
 ;;
 
+(* 1 s, 2 s, ..., 21 s, recorded out of order. The p95 is the sample below the
+   maximum. *)
+let test_a_stage_reports_the_ranks_of_its_own_ring () =
+  let timing = KKS.create_stage_timing () in
+  List.iter
+    (fun run ->
+       KKS.record_stage timing.KKS.turn ~started:0.0
+         ~finished:(float_of_int ((run * 8 mod 21) + 1)))
+    (List.init 21 Fun.id);
+  check string "only the stage that ran has samples"
+    (Yojson.Safe.to_string
+       (`Assoc
+         [ "presence", `Null
+         ; "snapshot", `Null
+         ; "board", `Null
+         ; ( "turn"
+           , `Assoc
+               [ "p50", `Float 11_000.0
+               ; "p95", `Float 20_000.0
+               ; "max", `Float 21_000.0
+               ; "samples", `Int 21
+               ] )
+         ]))
+    (Yojson.Safe.to_string (KKS.stage_timing_to_json timing))
+;;
+
 let test_board_goal_keyword_overlap_is_not_wake_reason () =
   let meta = make_board_resume_meta "keyword-overlap" in
   let signal : Board_dispatch.board_signal =
@@ -2538,6 +2564,10 @@ let () =
             test_vote_on_own_post_wakes_the_author_once
         ; test_case "vote on own comment wakes the commenter not the poster" `Quick
             test_vote_on_own_comment_wakes_the_commenter_not_the_poster
+        ] )
+    ; ( "stage_timing"
+      , [ test_case "a stage reports the ranks of its own ring" `Quick
+            test_a_stage_reports_the_ranks_of_its_own_ring
         ] )
     ; ( "interruptible_cadence"
       , [ test_case "directed wake cuts configured sleep" `Quick

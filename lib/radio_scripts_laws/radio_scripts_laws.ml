@@ -111,8 +111,8 @@ let revised s =
   | In_review -> None
   | Sent_back ->
     Some { sc_id = s.sc_id; sc_author = s.sc_author; sc_programme =
-      s.sc_programme; sc_state = In_review; sc_revision =
-      (Stdlib.Int.succ s.sc_revision); sc_decision = None }
+      s.sc_programme; sc_state = In_review; sc_revision = (Stdlib.Int.succ
+      s.sc_revision); sc_decision = None }
   | Queued -> None
   | Cancelled -> None
 

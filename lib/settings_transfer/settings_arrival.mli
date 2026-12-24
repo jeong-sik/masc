@@ -36,8 +36,9 @@ val runtime :
     certificates, and [\[one_password\]], which says where [op] and its token
     are on this machine. The other tables keep their text and comments, except
     that a provider gets the path [key_file] has for it, and that a Keeper
-    setting {!Keeper_runtime_config} does not know is taken out: the check of
-    the save refuses the whole file for one. The comments above such a setting
+    setting {!Keeper_runtime_config} does not know, or lists as retired, is
+    taken out: the check of the save refuses the whole file for an unknown one,
+    and every start warns about a retired one. The comments above such a setting
     stay. [Error] when either text does not parse, or writes one of the two
     tables outside a section of its own, or a setting to take out in a form no
     line edit can remove. *)

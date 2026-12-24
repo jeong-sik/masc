@@ -84,6 +84,7 @@ let test_settings_of_another_release () =
 [bootstrap]
 # What a part that is gone waited.
 gone_sec = 0.25
+listener_retry_interval_sec = 0.25
 startup_stall_sec = 240.0 # kept
 
 [dashboard]
@@ -112,7 +113,11 @@ default = "calm"
     changes
     "and they are named"
     [ Arrival.Settings_left_out
-        [ "operator.gone_too"; "bootstrap.gone_sec"; "dashboard.\"gone list\"" ]
+        [ "operator.gone_too"
+        ; "bootstrap.gone_sec"
+        ; "bootstrap.listener_retry_interval_sec"
+        ; "dashboard.\"gone list\""
+        ]
     ]
     arrival.changes;
   let wrong = "[bootstrap]\nstartup_stall_sec = \"soon\"\n" in

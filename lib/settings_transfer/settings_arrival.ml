@@ -124,15 +124,18 @@ let with_key_files ~key_file text =
 ;;
 
 (* One setting of another release would refuse the whole file here, and no
-   reader of this server asks for it. A known setting with a wrong value stays
-   in the text, for the check of the save to refuse. *)
+   reader of this server asks for it. A retired one would only warn, at every
+   start, and goes with them. A known setting with a wrong value stays in the
+   text, for the check of the save to refuse. *)
 let without_unknown_settings text =
   let* report = Keeper_runtime_config.validate_source_text text in
   let unknown =
     List.filter_map
       (fun (issue : Keeper_runtime_config.validation_issue) ->
         match issue.kind, issue.severity with
-        | Keeper_runtime_config.Unknown_key, Keeper_runtime_config.Error -> Some issue.key
+        | Keeper_runtime_config.Unknown_key, Keeper_runtime_config.Error
+        | ( Keeper_runtime_config.Retired_key
+          , (Keeper_runtime_config.Error | Keeper_runtime_config.Warning) ) -> Some issue.key
         | Keeper_runtime_config.Unknown_key, Keeper_runtime_config.Warning
         | ( ( Keeper_runtime_config.Invalid_schema_version
             | Keeper_runtime_config.Type_mismatch

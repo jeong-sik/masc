@@ -1286,10 +1286,18 @@ let delete_post ~authorization ~post_id =
   | Ok (Board.Deletion_decision_pending _) as pending -> pending
   | Error _ as refused -> refused
 
+(* Matching reads the title and body of every post until [limit] match, so it
+   is a pool job and runs after the store lock is given back: a post is a value
+   that does not change, and the lock is held only to list them. *)
 let search ~reader ~query ~limit =
   let store = backend () in
-      let predicate = post_matches_text query in
-      Board.search_posts store ~predicate:(fun post -> Board_access.can_read ~reader post && predicate post) ~limit
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let matches = post_matches_text query in
+    Board.search_posts store ~predicate:(fun (_ : Board.post) -> true) ~limit:max_int
+    |> List.to_seq
+    |> Seq.filter (fun post -> Board_access.can_read ~reader post && matches post)
+    |> Seq.take (max 0 limit)
+    |> List.of_seq)
 
 let flush () =
   match Atomic.get backend_state with

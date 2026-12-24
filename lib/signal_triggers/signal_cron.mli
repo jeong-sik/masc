@@ -34,35 +34,24 @@ val parse : string -> (t, error) result
 val expression : t -> string
 (** The expression without the whitespace around it. *)
 
-val minutes : t -> int list
-val hours : t -> int list
-val days_of_month : t -> int list
-val months : t -> int list
+val schedule : t -> Signal_pulse_laws.schedule
+(** Each field's numbers, ascending and never empty. A day field that is [*]
+    or [*/1] is every day. *)
 
-val days_of_week : t -> int list
-(** Each list ascending, never empty. *)
-
-val day_of_month_wildcard : t -> bool
-val day_of_week_wildcard : t -> bool
-(** The field is [*] or [*/1]. *)
-
-(** A local wall-clock minute, as [datetime.now().astimezone()] gave it. *)
+(** A minute that the wall clock shows. *)
 module Local_time : sig
   type t
 
-  val make : year:int -> month:int -> day:int -> hour:int -> minute:int -> utc_offset:int -> t option
-  (** [None] unless a [datetime] could hold it: year 1 to 9999, a real
-      day of that month, hour 0 to 23, minute 0 to 59, and an offset from
-      UTC in seconds strictly between -86400 and 86400. *)
+  val at : float -> t
+  (** The minute of that Unix time, in the time zone of this computer. *)
 
-  val equal : t -> t -> bool
-  (** Same fields and same offset: the minute the clock shows twice when
-      it goes back an hour is two minutes. *)
+  val make : minute:int -> Unix.tm -> t
+  (** [minute] counts the minutes since 1970: two minutes that a clock shows
+      alike, as when it goes back an hour, are not the same one. *)
+
+  val minute : t -> int
 end
 
 val matches : t -> Local_time.t -> bool
-(** The minute, hour and month are in their fields, and the day of the
-    month or the day of the week is in its field. When both day fields
-    are restricted either one is enough, as POSIX cron does; when one is
-    a wildcard ({!day_of_month_wildcard}, {!day_of_week_wildcard}) both
-    must be. *)
+(** {!Signal_pulse_laws.matches}. With both day fields restricted either one is
+    enough, as POSIX cron reads them. *)

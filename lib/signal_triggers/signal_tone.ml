@@ -1,3 +1,5 @@
+module Laws = Signal_tone_laws
+
 type key = One | Two | Three | A | Four | Five | Six | B | Seven | Eight | Nine | C | Star | Zero | Hash | D
 
 let rows = [| 697.0; 770.0; 852.0; 941.0 |]
@@ -118,61 +120,51 @@ type hit =
   | Frequency of { rms_db : float; target_hz : float; energy_ratio : float }
   | Peak of { rms_db : float }
 
+(* The rule works on whole numbers. Powers and mean squares are at most 1:
+   on this scale the products of the rule fit in an int. *)
+let units energy = Float.to_int (energy *. 0x1p56)
+
+(* The least energy of a level. *)
+let units_of_level db =
+  if db <= silence_db then 0 else units (Float.pow 10.0 (db /. decibels_per_decade))
+
 let min_rms_db = -35.0
-let min_energy_ratio = 0.25
-let dominance = 3.0
+
+(* How many times as strong as the others of its group a key's tone is. *)
+let dominance = 3
 
 (* A pure tone's power over the squared sample count is a quarter of its
    squared amplitude, and its mean square a half: twice the one over the
    other is 1. *)
 let tone_share = 2.0
 
-(* max(scores, key=...): the first of the strongest. *)
-let strongest powers =
-  snd (Array.fold_left (fun (index, best) power -> (index + 1, if power > powers.(best) then index else best)) (0, 0) powers)
+(* The least share, a quarter, turned round: the energy is at most 8 times the
+   tones' power. *)
+let power_share = 8
 
-(* sorted(powers, reverse=True)[1] *)
-let second powers =
-  let sorted = Array.copy powers in
-  Array.sort (fun a b -> Float.compare b a) sorted;
-  sorted.(1)
-
-let dtmf_hit samples ~rate ~energy ~level =
-  let row_powers = Array.map (goertzel_power samples ~sample_rate:rate) rows in
-  let column_powers = Array.map (goertzel_power samples ~sample_rate:rate) columns in
-  let row = strongest row_powers and column = strongest column_powers in
-  let row_power = row_powers.(row) and column_power = column_powers.(column) in
-  let ratio = tone_share *. (row_power +. column_power) /. energy in
-  if
-    row_power > 0.0 && column_power > 0.0 && ratio >= min_energy_ratio
-    && row_power > second row_powers *. dominance
-    && column_power > second column_powers *. dominance
-  then Some (Dtmf { rms_db = level; energy_ratio = ratio; key = pad.(row).(column) })
-  else None
-
-let target_hit samples ~rate ~energy ~level target_hz =
-  let ratio = tone_share *. goertzel_power samples ~sample_rate:rate target_hz /. energy in
-  if ratio >= min_energy_ratio then Some (Frequency { rms_db = level; target_hz; energy_ratio = ratio }) else None
-
-(* Python also asked for two samples and a mean square above 1e-12 before
-   it looked for tones. Neither changes a hit: at -35 dBFS the mean square
-   is far above 1e-12, and one sample has no Goertzel power. *)
 let analyze detector pcm =
   let samples = samples pcm in
   if Array.length samples = 0 then None
   else begin
     let energy = mean_square samples in
-    let level = level_of energy and rate = detector.rate in
-    let tone =
-      if level < min_rms_db then None
-      else
-        match if detector.dtmf then dtmf_hit samples ~rate ~energy ~level else None with
-        | Some _ as hit -> hit
-        | None -> Option.bind detector.target (target_hit samples ~rate ~energy ~level) in
-    match (tone, detector.peak) with
-    | Some _, (Some _ | None) -> tone
-    | None, Some peak when level >= peak -> Some (Peak { rms_db = level })
-    | None, (Some _ | None) -> None
+    let power = goertzel_power samples ~sample_rate:detector.rate in
+    let powers group = if detector.dtmf then Array.map power group else [||] in
+    let row_powers = powers rows and column_powers = powers columns in
+    let target = Option.map (fun hz -> (hz, power hz)) detector.target in
+    let group powers = Array.to_list (Array.map units powers) in
+    let rms_db = level_of energy and ratio power = tone_share *. power /. energy in
+    match
+      ( Laws.hear dominance power_share (units_of_level min_rms_db) (group row_powers) (group column_powers)
+          (Option.map (fun (_, power) -> units power) target)
+          (Option.map units_of_level detector.peak) (units energy),
+        target )
+    with
+    | Some (Laws.Key (row, column)), (Some _ | None) ->
+      Some (Dtmf { rms_db; energy_ratio = ratio (row_powers.(row) +. column_powers.(column)); key = pad.(row).(column) })
+    | Some Laws.Wanted, Some (target_hz, power) -> Some (Frequency { rms_db; target_hz; energy_ratio = ratio power })
+    | Some Laws.Loud, (Some _ | None) -> Some (Peak { rms_db })
+    (* The rule hears the target only when there is one. *)
+    | Some Laws.Wanted, None | None, (Some _ | None) -> None
   end
 
 (* round(x, n): the decimal text correctly rounded, read back, as
@@ -197,8 +189,8 @@ let hit_fields hit =
 let signal hit = (Signal_kind.Audio_freq, hit_fields hit)
 let frame_bytes detector = detector.frame_bytes
 
-type cooldown = float
+type told = int option
 
-let cooldown = 0.0
-let cooldown_seconds = 1.5
-let admit last ~now = if now -. last >= cooldown_seconds then (now, true) else (last, false)
+let none_told = None
+let rest_ns = 1_500_000_000
+let tell last ~now = Laws.tell rest_ns last now

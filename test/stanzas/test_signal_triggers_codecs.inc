@@ -6,4 +6,4 @@
  (modules test_signal_triggers_codecs)
  (deps
   (glob_files fixtures/signal_triggers/*.json))
- (libraries alcotest masc.signal_triggers unix yojson))
+ (libraries alcotest masc.signal_pulse_laws masc.signal_triggers unix yojson))

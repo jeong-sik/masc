@@ -284,25 +284,27 @@ let test_frame_bytes () =
     (items (field "frame_bytes" (Lazy.force fixture)))
 
 (* run_audio_frequency_watcher on a stream: frames of frame_bytes, a clock
-   read once per frame, the cooldown. *)
+   read once per frame, the rest between hits. Python began as if a tone had
+   been told at 0. *)
 let test_runs () =
+  let _, told_at_0 = S.Tone.tell S.Tone.none_told ~now:0 in
   List.iter (fun v ->
     let name = text (field "name" v) in
     let detector = Result.get_ok (detector_of (field "detector" v)) in
     let size = S.Tone.frame_bytes detector in
     let stream = String.concat "" (List.map build (items (field "frames" v))) in
-    let rec go offset clock cooldown signals =
+    let rec go offset clock told signals =
       if offset + size > String.length stream then (List.rev signals, List.length clock)
       else
         match clock with
         | [] -> Alcotest.failf "%s: the clock ran out" name
         | now :: clock -> (
           match S.Tone.analyze detector (String.sub stream offset size) with
-          | None -> go (offset + size) clock cooldown signals
+          | None -> go (offset + size) clock told signals
           | Some hit ->
-            let cooldown, admitted = S.Tone.admit cooldown ~now in
-            go (offset + size) clock cooldown (if admitted then (now, Option.get (hit_json (Some hit))) :: signals else signals)) in
-    let signals, left = go 0 (List.map number (items (field "times" v))) S.Tone.cooldown [] in
+            let tells, told = S.Tone.tell told ~now:(Float.to_int (Float.round (now *. 1e9))) in
+            go (offset + size) clock told (if tells then (now, Option.get (hit_json (Some hit))) :: signals else signals)) in
+    let signals, left = go 0 (List.map number (items (field "times" v))) told_at_0 [] in
     let want = List.map (fun s -> (number (field "observed_at" s), text (field "fields" s))) (items (field "signals" v)) in
     Alcotest.(check (list (pair (float 0.0) string))) name want signals;
     Alcotest.(check int) (name ^ " clock") (int (field "clock_left" v)) left)

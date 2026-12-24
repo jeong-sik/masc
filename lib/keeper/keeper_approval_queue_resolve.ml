@@ -349,7 +349,15 @@ let complete_delivery ~(occasion : delivery_occasion) delivery =
             Ok { remembered_rule; audit_receipts = rule_audit_receipts }))
 ;;
 
+(* A settled continuation slot says that a turn or a chat request received the
+   decision. A chat request reads it from this store, so its wake leaves the
+   queue without a turn and the reaction ledger has no row of it. *)
 let delivery_wake_was_observed delivery =
+  continuation_settled_chat_projection_present
+    ~base_path:delivery.entry.audit_base_path
+    ~keeper_name:delivery.entry.keeper_name
+    ~approval_id:delivery.entry.id
+  ||
   let resolution : Keeper_event_queue.hitl_resolution =
     { approval_id = delivery.entry.id
     ; decision =

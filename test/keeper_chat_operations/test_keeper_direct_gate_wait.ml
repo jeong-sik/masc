@@ -74,6 +74,54 @@ let test_gate_release_goes_behind_waiting_input decision () = with_path (fun pat
   run 15. third;
   Keeper_chat_operation_settlement.succeed_running store ~now:16. ~operation_id:third ~outcome_ref:"third result" |> ok |> ignore))
 
+(* A claimed request goes on or ends with the answer it was given. Asking it to
+   wait for the same approvals again would hold it for an answer that has
+   already come. *)
+let test_a_recorded_answer_is_not_taken_back () = with_path (fun path -> with_store path (fun store ->
+  let operation = admit store in
+  suspend store operation |> ignore;
+  let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
+  Keeper_chat_gate_wait.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
+  let claimed = claim store |> Option.get in
+  rejected (Keeper_chat_gate_wait.defer_direct_gate store ~now:5. ~operation_id:original
+    ~execution_digest:claimed.Operation.execution_digest ~waiting);
+  check bool "the claimed request still has its answer" true
+    (match Keeper_chat_gate_wait.direct_gate_state store ~operation_id:original |> ok with
+     | Some state -> state.resolution = Some resolution
+     | None -> false)))
+
+(* The intake of an autonomous turn asks the stored request whose decision it
+   holds: where the request is, and whether it still names the approval. One
+   that was cancelled while it waited does. One that received the decision does
+   not. *)
+let test_an_ended_request_answers_for_its_approval () =
+  let shown path =
+    Keeper_chat_operation_inspection.inspect_request_approvals ~path ~operation_id:original |> ok
+    |> Option.map (fun (request : Keeper_chat_operation_inspection.request_approvals) ->
+      Operation.State_name.to_wire (Operation.state_name request.request_state),
+      List.mem obligation.Semantic.approval_id request.approval_ids) in
+  let facts = option (pair string bool) in
+  with_path (fun path ->
+    check facts "no store has the request" None (shown path);
+    with_store path (fun store ->
+      let operation = admit store in
+      check facts "it runs and has not stopped" (Some ("Running", false)) (shown path);
+      suspend store operation |> ignore;
+      check facts "it waits" (Some ("Queued", true)) (shown path);
+      Keeper_chat_operation_settlement.cancel_queued store ~now:4. ~operation_id:original |> ok |> ignore;
+      check facts "it was cancelled" (Some ("Cancelled", true)) (shown path)));
+  with_path (fun path -> with_store path (fun store ->
+    let operation = admit store in
+    suspend store operation |> ignore;
+    let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
+    Keeper_chat_gate_wait.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
+    claim store |> ignore;
+    Keeper_chat_gate_wait.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
+    check facts "it goes on" (Some ("Running", true)) (shown path);
+    Keeper_chat_gate_wait.discharge_direct_gate store ~now:6. ~operation_id:original ~obligation |> ok;
+    Keeper_chat_operation_settlement.succeed_running store ~now:7. ~operation_id:original ~outcome_ref:"answered" |> ok |> ignore;
+    check facts "it finished" (Some ("Succeeded", false)) (shown path)))
+
 let test_wait_restart_resolution decision () = with_path (fun path ->
   with_store path (fun store ->
     let operation = admit store in
@@ -108,10 +156,14 @@ let test_wait_restart_resolution decision () = with_path (fun path ->
     check bool "same original request resumes" true (Operation.Operation_id.equal original operation.operation_id);
     let changed = Semantic.gate_wait ~checkpoint:(checkpoint "another invocation") ~obligations:[obligation] |> require in
     rejected (Keeper_chat_gate_wait.resume_direct_gate store ~now:9. ~operation_id:original ~waiting:changed ~resolution);
+    let resumed () = Keeper_chat_gate_wait.direct_gate_resumed store ~operation_id:original |> ok in
+    check bool "a claimed request has not gone on yet" true (resumed () = None);
     Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
     Keeper_chat_gate_wait.resume_direct_gate store ~now:9. ~operation_id:original ~waiting ~resolution |> ok;
+    check bool "it went on with its decision and owes it" true (resumed () = Some resolution);
     rejected (Keeper_chat_operation_settlement.succeed_running store ~now:10. ~operation_id:original ~outcome_ref:"premature-success");
     Keeper_chat_gate_wait.discharge_direct_gate store ~now:11. ~operation_id:original ~obligation |> ok;
+    check bool "it owes nothing more" true (resumed () = None);
     Keeper_chat_operation_settlement.succeed_running store ~now:12. ~operation_id:original ~outcome_ref:"actual-original-result" |> ok |> ignore))
 
 let test_runtime_failure_retains_gate_obligations () = with_path (fun path -> with_store path (fun store ->
@@ -327,6 +379,7 @@ let test_invalid_native_preparation () =
 let () = run "direct Gate waiting" ["journal", [
   test_case "approval releases behind waiting input once" `Quick (test_gate_release_goes_behind_waiting_input Semantic.Gate_approved);
   test_case "denial releases behind waiting input once" `Quick (test_gate_release_goes_behind_waiting_input (Semantic.Gate_denied "declined"));
+  test_case "a lost approval releases behind waiting input once" `Quick (test_gate_release_goes_behind_waiting_input Semantic.Gate_record_lost);
   test_case "hash-valid pending payload must decode with its original identity" `Quick test_invalid_preparation_checkpoint;
   test_case "pending checkpoint bytes must match their exact reference" `Quick test_changed_preparation_bytes;
   test_case "native preparation rejects incomplete original identity" `Quick test_invalid_native_preparation;
@@ -338,4 +391,7 @@ let () = run "direct Gate waiting" ["journal", [
   test_case "unconfirmed checkpoint preserves input and effects across restart" `Quick test_unconfirmed_checkpoint_survives_restart;
   test_case "approval resumes same request after independent work and restart" `Quick (test_wait_restart_resolution Semantic.Gate_approved);
   test_case "denial remains explicit and cannot imply task success" `Quick (test_wait_restart_resolution (Semantic.Gate_denied "operator declined"));
+  test_case "a lost approval survives restart as the answer" `Quick (test_wait_restart_resolution Semantic.Gate_record_lost);
+  test_case "a recorded answer is not taken back" `Quick test_a_recorded_answer_is_not_taken_back;
+  test_case "an ended request answers for its approval" `Quick test_an_ended_request_answers_for_its_approval;
   test_case "runtime fallback retains Gate effect references" `Quick test_runtime_failure_retains_gate_obligations]]

@@ -1,6 +1,6 @@
 (** Formally verified laws for MASC Keeper slot alternation, retained-result
-    carrier switching, nonblocking HITL deferred delivery, backlog
-    non-preemption, and reaction-queue wake/age bounds.
+    carrier switching, nonblocking HITL deferred delivery, the line a decision
+    reaches, backlog non-preemption, and reaction-queue wake/age bounds.
 
     Scope of extracted OCaml code ([lib/keeper_scheduling_laws/]):
     - Keeper owner slot alternation ([Keeper_owner]): [slot_line],
@@ -13,6 +13,8 @@
       [initial_carrier_action], [all_initial_carrier_actions],
       [decide_initial_carrier_action], [carrier_switch_decision],
       [all_carrier_switch_decisions], and [decide_carrier_switch].
+    - Whose decision a queued approval is
+      ([Keeper_heartbeat_stimulus_intake]): [Decision_line.whose].
 
     Proof-only unbounded models (not extracted):
     1. Keeper single-slot alternation between chat and autonomous event lines
@@ -20,8 +22,9 @@
        starvation/corruption refutations.
     2. Retained tool-result carrier size-refusal reprojection and superseding-run
        short start with ranking-measure termination and four refutations.
-    3. Nonblocking HITL deferred submission, durable wake commit, origin-only
-       signaling, one-shot grant consumption, and five refutations.
+    3. Nonblocking HITL deferred submission, durable wake commit, one-shot
+       grant consumption, and four refutations; one chat request and the
+       intakes of autonomous turns that read its approval, and three refutations.
     4. Backlog non-preemption turn-count bound ([turns_started <= 2 + 2 * addressed])
        and three premature-yield refutations.
     5. Keeper reaction-queue conservation, wake routability, and age upper
@@ -1004,75 +1007,70 @@ Inductive hitl_submit_res : Type :=
 | Hsr_none
 | Hsr_deferred.
 
-Inductive hitl_wake_target : Type :=
-| Hwt_none
-| Hwt_origin_lane
-| Hwt_other_lane.
-
 Record hitl_state : Type := mk_hitl_state {
   hs_phase : hitl_phase;
   hs_submit_res : hitl_submit_res;
   hs_submitter_blocked : bool;
   hs_wake_durable : bool;
-  hs_wake_target : hitl_wake_target;
+  hs_wake_sent : bool;
   hs_consume_count : nat;
   hs_origin_progress : nat;
   hs_other_progress : nat
 }.
 
 Definition init_hitl_state : hitl_state :=
-  mk_hitl_state Hitl_absent Hsr_none false false Hwt_none 0 0 0.
+  mk_hitl_state Hitl_absent Hsr_none false false false 0 0 0.
 
 Inductive hitl_step : hitl_state -> hitl_state -> Prop :=
 | Hitl_submit_deferred : forall s,
     hs_phase s = Hitl_absent ->
     hitl_step s
       (mk_hitl_state Hitl_pending Hsr_deferred false
-         (hs_wake_durable s) (hs_wake_target s) (hs_consume_count s)
+         (hs_wake_durable s) (hs_wake_sent s) (hs_consume_count s)
          (hs_origin_progress s) (hs_other_progress s))
 | Hitl_resolve_origin : forall s,
     hs_phase s = Hitl_pending ->
     hitl_step s
       (mk_hitl_state Hitl_resolved (hs_submit_res s) (hs_submitter_blocked s)
-         (hs_wake_durable s) (hs_wake_target s) (hs_consume_count s)
+         (hs_wake_durable s) (hs_wake_sent s) (hs_consume_count s)
          (hs_origin_progress s) (hs_other_progress s))
 | Hitl_commit_wake : forall s,
     hs_phase s = Hitl_resolved ->
     hs_wake_durable s = false ->
     hitl_step s
       (mk_hitl_state Hitl_resolved (hs_submit_res s) (hs_submitter_blocked s)
-         true (hs_wake_target s) (hs_consume_count s)
+         true (hs_wake_sent s) (hs_consume_count s)
          (hs_origin_progress s) (hs_other_progress s))
-| Hitl_signal_origin : forall s,
+| Hitl_signal_keeper : forall s,
     hs_phase s = Hitl_resolved ->
     hs_wake_durable s = true ->
-    hs_wake_target s = Hwt_none ->
+    hs_wake_sent s = false ->
     hitl_step s
       (mk_hitl_state Hitl_resolved (hs_submit_res s) (hs_submitter_blocked s)
-         true Hwt_origin_lane (hs_consume_count s)
+         true true (hs_consume_count s)
          (hs_origin_progress s) (hs_other_progress s))
 | Hitl_restart : forall s,
-    hs_wake_target s <> Hwt_none ->
+    hs_wake_sent s = true ->
     hitl_step s
       (mk_hitl_state (hs_phase s) (hs_submit_res s) (hs_submitter_blocked s)
-         (hs_wake_durable s) Hwt_none (hs_consume_count s)
+         (hs_wake_durable s) false (hs_consume_count s)
          (hs_origin_progress s) (hs_other_progress s))
 | Hitl_consume_once : forall s,
     hs_phase s = Hitl_resolved ->
     hs_consume_count s = 0 ->
     hitl_step s
       (mk_hitl_state Hitl_consumed (hs_submit_res s) (hs_submitter_blocked s)
-         (hs_wake_durable s) Hwt_none 1
+         (hs_wake_durable s) false 1
          (hs_origin_progress s) (hs_other_progress s))
 | Hitl_progress_origin : forall s,
     hitl_step s
       (mk_hitl_state (hs_phase s) (hs_submit_res s) (hs_submitter_blocked s)
-         (hs_wake_durable s) (hs_wake_target s) (hs_consume_count s)
+         (hs_wake_durable s) (hs_wake_sent s) (hs_consume_count s)
          (S (hs_origin_progress s)) (hs_other_progress s))
 | Hitl_progress_other : forall s,
     hitl_step s
       (mk_hitl_state (hs_phase s) (hs_submit_res s) (hs_submitter_blocked s)
-         (hs_wake_durable s) (hs_wake_target s) (hs_consume_count s)
+         (hs_wake_durable s) (hs_wake_sent s) (hs_consume_count s)
          (hs_origin_progress s) (S (hs_other_progress s)))
 | Hitl_done_stutter : forall s,
     hs_phase s = Hitl_consumed ->
@@ -1085,8 +1083,7 @@ Inductive hitl_reachable : hitl_state -> hitl_state -> Prop :=
 Definition hitl_safety (s : hitl_state) : Prop :=
   (hs_phase s <> Hitl_absent ->
    hs_submit_res s = Hsr_deferred /\ hs_submitter_blocked s = false) /\
-  (hs_wake_target s <> Hwt_other_lane) /\
-  (hs_wake_target s <> Hwt_none ->
+  (hs_wake_sent s = true ->
    hs_wake_durable s = true /\ (hs_phase s = Hitl_resolved \/ hs_phase s = Hitl_consumed)) /\
   hs_consume_count s <= 1.
 
@@ -1106,38 +1103,30 @@ Proof.
     - unfold init_hitl_state, hitl_safety; simpl.
       split; [| intros _; reflexivity].
       split; [intro Hc; contradiction |
-      split; [discriminate |
-      split; [intro Hc; contradiction | lia]]].
-    - destruct (IH eq_refl) as [[Hdef [Horig [Hdur Hcnt]]] Hcnt0].
+      split; [discriminate | lia]].
+    - destruct (IH eq_refl) as [[Hdef [Hdur Hcnt]] Hcnt0].
       inversion Hstep; subst; unfold hitl_safety in *; simpl in *.
       + split; [| intros _; exact (Hcnt0 (or_introl H))].
         split; [intros _; split; reflexivity |
-        split; [exact Horig |
-        split; [intro Hw; destruct (Hdur Hw) as [_ [Hr | Hc]]; congruence | exact Hcnt]]].
+        split; [intro Hw; destruct (Hdur Hw) as [_ [Hr | Hc]]; congruence | exact Hcnt]].
       + split; [| intros _; exact (Hcnt0 (or_intror (or_introl H)))].
         split; [intros _; exact (Hdef (ltac:(congruence))) |
-        split; [exact Horig |
-        split; [intro Hw; destruct (Hdur Hw) as [_ [Hr | Hc]]; congruence | exact Hcnt]]].
+        split; [intro Hw; destruct (Hdur Hw) as [_ [Hr | Hc]]; congruence | exact Hcnt]].
       + split; [| intros _; exact (Hcnt0 (or_intror (or_intror H)))].
         split; [intros _; exact (Hdef (ltac:(congruence))) |
-        split; [exact Horig |
-        split; [intros _; split; [reflexivity | left; reflexivity] | exact Hcnt]]].
+        split; [intros _; split; [reflexivity | left; reflexivity] | exact Hcnt]].
       + split; [| intros _; exact (Hcnt0 (or_intror (or_intror H)))].
         split; [intros _; exact (Hdef (ltac:(congruence))) |
-        split; [discriminate |
-        split; [intros _; split; [reflexivity | left; reflexivity] | exact Hcnt]]].
+        split; [intros _; split; [reflexivity | left; reflexivity] | exact Hcnt]].
       + split; [| exact Hcnt0].
         split; [exact Hdef |
-        split; [discriminate |
-        split; [intro Hc; contradiction | exact Hcnt]]].
+        split; [discriminate | exact Hcnt]].
       + split; [| intros [Hc | [Hc | Hc]]; discriminate].
-        pose proof (Hcnt0 (or_intror (or_intror H))) as Hz.
         split; [intros _; exact (Hdef (ltac:(congruence))) |
-        split; [discriminate |
-        split; [intro Hc; contradiction | lia]]].
-      + exact (conj (conj Hdef (conj Horig (conj Hdur Hcnt))) Hcnt0).
-      + exact (conj (conj Hdef (conj Horig (conj Hdur Hcnt))) Hcnt0).
-      + exact (conj (conj Hdef (conj Horig (conj Hdur Hcnt))) Hcnt0). }
+        split; [discriminate | lia]].
+      + exact (conj (conj Hdef (conj Hdur Hcnt)) Hcnt0).
+      + exact (conj (conj Hdef (conj Hdur Hcnt)) Hcnt0).
+      + exact (conj (conj Hdef (conj Hdur Hcnt)) Hcnt0). }
   destruct Hinv as [Hsaf Hcnt0].
   split; [exact Hsaf | intro Hr; exact (Hcnt0 (or_intror (or_intror Hr)))].
 Qed.
@@ -1161,14 +1150,14 @@ Proof.
     + exists s; split; [apply Hitl_refl | split; [lia | reflexivity]].
     + destruct IH as [sp [Hrp [Hoth Hph]]].
       exists (mk_hitl_state (hs_phase sp) (hs_submit_res sp) (hs_submitter_blocked sp)
-                (hs_wake_durable sp) (hs_wake_target sp) (hs_consume_count sp)
+                (hs_wake_durable sp) (hs_wake_sent sp) (hs_consume_count sp)
                 (hs_origin_progress sp) (S (hs_other_progress sp))).
       split; [eapply Hitl_trans; [exact Hrp | exact (Hitl_progress_other sp)] |].
       simpl; split; [lia | exact Hph].
   - intros s Hreach Hres.
     destruct (hitl_deferred_safety_invariant s Hreach) as [_ Hc0].
     exists (mk_hitl_state Hitl_consumed (hs_submit_res s) (hs_submitter_blocked s)
-              (hs_wake_durable s) Hwt_none 1 (hs_origin_progress s) (hs_other_progress s)).
+              (hs_wake_durable s) false 1 (hs_origin_progress s) (hs_other_progress s)).
     split; [exact (Hitl_consume_once s Hres (Hc0 Hres)) | reflexivity].
 Qed.
 
@@ -1177,18 +1166,8 @@ Inductive hitl_bug_blocking : hitl_state -> hitl_state -> Prop :=
 | Hitl_bb_submit : forall s,
     hs_phase s = Hitl_absent ->
     hitl_bug_blocking s
-      (mk_hitl_state Hitl_pending Hsr_none true (hs_wake_durable s) (hs_wake_target s)
+      (mk_hitl_state Hitl_pending Hsr_none true (hs_wake_durable s) (hs_wake_sent s)
          (hs_consume_count s) (hs_origin_progress s) (hs_other_progress s)).
-
-Inductive hitl_bug_wake : hitl_state -> hitl_state -> Prop :=
-| Hitl_bw_clean : forall s s', hitl_step s s' -> hitl_bug_wake s s'
-| Hitl_bw_other : forall s,
-    hs_phase s = Hitl_resolved ->
-    hs_wake_durable s = true ->
-    hs_wake_target s = Hwt_none ->
-    hitl_bug_wake s
-      (mk_hitl_state Hitl_resolved (hs_submit_res s) (hs_submitter_blocked s)
-         true Hwt_other_lane (hs_consume_count s) (hs_origin_progress s) (hs_other_progress s)).
 
 Inductive hitl_bug_consume : hitl_state -> hitl_state -> Prop :=
 | Hitl_bc_clean : forall s s', hitl_step s s' -> hitl_bug_consume s s'
@@ -1197,17 +1176,17 @@ Inductive hitl_bug_consume : hitl_state -> hitl_state -> Prop :=
     hs_consume_count s = 1 ->
     hitl_bug_consume s
       (mk_hitl_state Hitl_consumed (hs_submit_res s) (hs_submitter_blocked s)
-         (hs_wake_durable s) (hs_wake_target s) 2 (hs_origin_progress s) (hs_other_progress s)).
+         (hs_wake_durable s) (hs_wake_sent s) 2 (hs_origin_progress s) (hs_other_progress s)).
 
 Inductive hitl_bug_early_signal : hitl_state -> hitl_state -> Prop :=
 | Hitl_bes_clean : forall s s', hitl_step s s' -> hitl_bug_early_signal s s'
 | Hitl_bes_signal : forall s,
     hs_phase s = Hitl_resolved ->
     hs_wake_durable s = false ->
-    hs_wake_target s = Hwt_none ->
+    hs_wake_sent s = false ->
     hitl_bug_early_signal s
       (mk_hitl_state Hitl_resolved (hs_submit_res s) (hs_submitter_blocked s)
-         false Hwt_origin_lane (hs_consume_count s) (hs_origin_progress s) (hs_other_progress s)).
+         false true (hs_consume_count s) (hs_origin_progress s) (hs_other_progress s)).
 
 Inductive hitl_bug_restart_forget : hitl_state -> hitl_state -> Prop :=
 | Hitl_brf_clean : forall s s', hitl_step s s' -> hitl_bug_restart_forget s s'
@@ -1215,17 +1194,11 @@ Inductive hitl_bug_restart_forget : hitl_state -> hitl_state -> Prop :=
     hs_phase s = Hitl_resolved ->
     hitl_bug_restart_forget s
       (mk_hitl_state Hitl_pending (hs_submit_res s) (hs_submitter_blocked s)
-         (hs_wake_durable s) Hwt_none (hs_consume_count s) (hs_origin_progress s) (hs_other_progress s)).
+         (hs_wake_durable s) false (hs_consume_count s) (hs_origin_progress s) (hs_other_progress s)).
 
-Theorem bug_hitl_blocking_and_wake_and_consume_violate_safety :
+Theorem bug_hitl_blocking_and_consume_violate_safety :
   (exists s_bad,
      hitl_bug_blocking init_hitl_state s_bad /\ ~ hitl_safety s_bad) /\
-  (exists s1 s2 s3 s_bad,
-     hitl_bug_wake init_hitl_state s1 /\
-     hitl_bug_wake s1 s2 /\
-     hitl_bug_wake s2 s3 /\
-     hitl_bug_wake s3 s_bad /\
-     ~ hitl_safety s_bad) /\
   (exists s1 s2 s3 s_bad,
      hitl_bug_consume init_hitl_state s1 /\
      hitl_bug_consume s1 s2 /\
@@ -1233,31 +1206,21 @@ Theorem bug_hitl_blocking_and_wake_and_consume_violate_safety :
      hitl_bug_consume s3 s_bad /\
      ~ hitl_safety s_bad).
 Proof.
-  split; [| split].
-  - set (s_bad := mk_hitl_state Hitl_pending Hsr_none true false Hwt_none 0 0 0).
+  split.
+  - set (s_bad := mk_hitl_state Hitl_pending Hsr_none true false false 0 0 0).
     exists s_bad; split; [exact (Hitl_bb_submit init_hitl_state eq_refl) |].
     unfold hitl_safety, s_bad; simpl; intros [Hdef _].
     destruct (Hdef (ltac:(discriminate))) as [Hc _]; discriminate.
-  - set (s1 := mk_hitl_state Hitl_pending Hsr_deferred false false Hwt_none 0 0 0).
-    set (s2 := mk_hitl_state Hitl_resolved Hsr_deferred false false Hwt_none 0 0 0).
-    set (s3 := mk_hitl_state Hitl_resolved Hsr_deferred false true Hwt_none 0 0 0).
-    set (s_bad := mk_hitl_state Hitl_resolved Hsr_deferred false true Hwt_other_lane 0 0 0).
-    exists s1, s2, s3, s_bad.
-    split; [apply Hitl_bw_clean; exact (Hitl_submit_deferred init_hitl_state eq_refl) |].
-    split; [apply Hitl_bw_clean; exact (Hitl_resolve_origin s1 eq_refl) |].
-    split; [apply Hitl_bw_clean; exact (Hitl_commit_wake s2 eq_refl eq_refl) |].
-    split; [exact (Hitl_bw_other s3 eq_refl eq_refl eq_refl) |].
-    unfold hitl_safety, s_bad; simpl; intros [_ [Horig _]]; exact (Horig eq_refl).
-  - set (s1 := mk_hitl_state Hitl_pending Hsr_deferred false false Hwt_none 0 0 0).
-    set (s2 := mk_hitl_state Hitl_resolved Hsr_deferred false false Hwt_none 0 0 0).
-    set (s3 := mk_hitl_state Hitl_consumed Hsr_deferred false false Hwt_none 1 0 0).
-    set (s_bad := mk_hitl_state Hitl_consumed Hsr_deferred false false Hwt_none 2 0 0).
+  - set (s1 := mk_hitl_state Hitl_pending Hsr_deferred false false false 0 0 0).
+    set (s2 := mk_hitl_state Hitl_resolved Hsr_deferred false false false 0 0 0).
+    set (s3 := mk_hitl_state Hitl_consumed Hsr_deferred false false false 1 0 0).
+    set (s_bad := mk_hitl_state Hitl_consumed Hsr_deferred false false false 2 0 0).
     exists s1, s2, s3, s_bad.
     split; [apply Hitl_bc_clean; exact (Hitl_submit_deferred init_hitl_state eq_refl) |].
     split; [apply Hitl_bc_clean; exact (Hitl_resolve_origin s1 eq_refl) |].
     split; [apply Hitl_bc_clean; exact (Hitl_consume_once s2 eq_refl eq_refl) |].
     split; [exact (Hitl_bc_twice s3 eq_refl eq_refl) |].
-    unfold hitl_safety, s_bad; simpl; intros [_ [_ [_ Hle]]]; lia.
+    unfold hitl_safety, s_bad; simpl; intros [_ [_ Hle]]; lia.
 Qed.
 
 Theorem bug_hitl_early_signal_and_restart_forget_violate_invariants :
@@ -1274,23 +1237,318 @@ Theorem bug_hitl_early_signal_and_restart_forget_violate_invariants :
      hitl_bug_restart_forget s_res s_pend).
 Proof.
   split.
-  - set (s1 := mk_hitl_state Hitl_pending Hsr_deferred false false Hwt_none 0 0 0).
-    set (s2 := mk_hitl_state Hitl_resolved Hsr_deferred false false Hwt_none 0 0 0).
-    set (s_bad := mk_hitl_state Hitl_resolved Hsr_deferred false false Hwt_origin_lane 0 0 0).
+  - set (s1 := mk_hitl_state Hitl_pending Hsr_deferred false false false 0 0 0).
+    set (s2 := mk_hitl_state Hitl_resolved Hsr_deferred false false false 0 0 0).
+    set (s_bad := mk_hitl_state Hitl_resolved Hsr_deferred false false true 0 0 0).
     exists s1, s2, s_bad.
     split; [apply Hitl_bes_clean; exact (Hitl_submit_deferred init_hitl_state eq_refl) |].
     split; [apply Hitl_bes_clean; exact (Hitl_resolve_origin s1 eq_refl) |].
     split; [exact (Hitl_bes_signal s2 eq_refl eq_refl eq_refl) |].
-    unfold hitl_safety, s_bad; simpl; intros [_ [_ [Hdur _]]].
-    destruct (Hdur (ltac:(discriminate))) as [Hd _]; discriminate.
-  - set (s_pend := mk_hitl_state Hitl_pending Hsr_deferred false false Hwt_none 0 0 0).
-    set (s_res := mk_hitl_state Hitl_resolved Hsr_deferred false false Hwt_none 0 0 0).
+    unfold hitl_safety, s_bad; simpl; intros [_ [Hdur _]].
+    destruct (Hdur eq_refl) as [Hd _]; discriminate.
+  - set (s_pend := mk_hitl_state Hitl_pending Hsr_deferred false false false 0 0 0).
+    set (s_res := mk_hitl_state Hitl_resolved Hsr_deferred false false false 0 0 0).
     exists s_pend, s_res.
     split; [eapply Hitl_trans; [apply Hitl_refl | exact (Hitl_submit_deferred init_hitl_state eq_refl)] |].
     split; [reflexivity | split; [reflexivity | split]].
     + apply Hitl_brf_clean; exact (Hitl_resolve_origin s_pend eq_refl).
     + exact (Hitl_brf_forget s_res eq_refl).
 Qed.
+
+(** Which line of the Keeper a decision reaches.
+
+    A chat request or an autonomous turn asks a person to approve a call. The
+    decision stays in the approval store, and a queue row wakes the Keeper for
+    it. A chat request that stopped for the approval reads the decision from the
+    store. An autonomous turn takes it from the row, and the row can come again:
+    a start sends every decision again that nobody is known to have received. So
+    the intake of a turn asks first whose decision it is. The row stays in the
+    queue until somebody has received the decision. A request can be over before
+    it does, and then the next turn takes what was decided. *)
+Module Decision_line.
+(** How far the chat request that asked has come. [Called_off]: a person took
+    it back or stopped it. [Ended]: it is over for any other reason. *)
+Inductive stage :=
+| Stands
+| Runs
+| Ended
+| Called_off.
+
+(** The request as its stored run shows it at one read. [names]: the run names
+    the approval. It does so from the stop until the request has handed the
+    decision on, and for good when it was over before that. *)
+Record run := asked {
+  at_stage : stage;
+  names : bool
+}.
+
+(** [Nobody]: the decision goes with the request that was called off. *)
+Inductive owner :=
+| A_turn
+| Nobody
+| Not_yet.
+
+(** [None]: no chat request asked. A run that goes on can still stop for an
+    approval that it does not name. A request that stands in the queue and does
+    not name it left the approval open: a question that is also posted to a
+    channel does not hold the request. *)
+Definition whose (by_request : option run) : owner :=
+  match by_request with
+  | None => A_turn
+  | Some one =>
+    match at_stage one with
+    | Runs => Not_yet
+    | Stands => if names one then Not_yet else A_turn
+    | Ended => A_turn
+    | Called_off => if names one then Nobody else A_turn
+    end
+  end.
+
+(** Where the request stands with one approval. A request that waits for
+    several goes on with the first decision, so it can run while it still waits
+    for this one. [Went_past]: it left the approval open, or it handed the
+    decision on. What it does then is other work: a call that leaves its
+    approval open leaves it open each time, so the request does not stop for it
+    later. [Over]: it was over while its run named the approval. *)
+Inductive place :=
+| Asks
+| Waits (runs : bool)
+| Goes_on
+| Went_past (then_at : stage)
+| Over (called_off : bool).
+
+Definition working (runs : bool) := if runs then Runs else Stands.
+Definition ending (called_off : bool) := if called_off then Called_off else Ended.
+
+Definition shown (stands : place) : run :=
+  match stands with
+  | Asks => asked Runs false
+  | Waits runs => asked (working runs) true
+  | Goes_on => asked Runs true
+  | Went_past then_at => asked then_at false
+  | Over called_off => asked (ending called_off) true
+  end.
+
+Inductive line :=
+| The_request
+| A_later_turn.
+
+(** [row]: the row of the decision is in the queue. [came]: it was put there at
+    least once. [received]: who settled the approval's continuation slot.
+    [seen]: what an intake read of the request last. *)
+Record state := now {
+  stands : place;
+  row : bool;
+  came : bool;
+  received : option line;
+  seen : option run;
+  turn_took : bool
+}.
+Definition fresh := now Asks false false None None false.
+
+Inductive event :=
+| It_stops
+| It_leaves_it_open
+| It_takes_the_decision
+| It_waits_again
+| It_settles_the_slot
+| It_stops_naming
+| It_does_other_work (runs : bool)
+| It_is_over (called_off : bool)
+| The_row_comes
+| An_intake_reads
+| The_intake_acts
+| A_turn_settles_the_slot.
+
+Section Steps.
+(** [rule]: whose decision the intake holds it for. [slot_first]: the request
+    settles the slot before it stops naming the approval. *)
+Variable rule : option run -> owner.
+Variable slot_first : bool.
+
+Definition stand s to :=
+  now to (row s) (came s) (received s) (seen s) (turn_took s).
+Definition retire s :=
+  now (stands s) false (came s) (received s) (seen s) (turn_took s).
+Definition settle s who :=
+  match received s with
+  | Some _ => s
+  | None => now (stands s) (row s) (came s) (Some who) (seen s) (turn_took s)
+  end.
+
+Definition step s e :=
+  match e, stands s with
+  | It_stops, Asks => stand s (Waits false)
+  | It_leaves_it_open, Asks => stand s (Went_past Stands)
+  | It_takes_the_decision, Waits _ => stand s Goes_on
+  | It_waits_again, Goes_on => stand s (Waits false)
+  | It_settles_the_slot, Goes_on => settle s The_request
+  | It_settles_the_slot, Went_past _ => if slot_first then s else settle s The_request
+  | It_stops_naming, Goes_on =>
+    match slot_first, received s with
+    | true, None => s
+    | true, Some _ | false, _ => stand s (Went_past Runs)
+    end
+  | It_does_other_work runs, Waits _ => stand s (Waits runs)
+  | It_does_other_work runs, Went_past (Stands | Runs) => stand s (Went_past (working runs))
+  | It_is_over called_off, (Waits _ | Goes_on) => stand s (Over called_off)
+  | It_is_over called_off, Went_past (Stands | Runs) =>
+    stand s (Went_past (ending called_off))
+  | The_row_comes, here => now here true true (received s) (seen s) (turn_took s)
+  | An_intake_reads, here =>
+    now here (row s) (came s) (received s) (Some (shown here)) (turn_took s)
+  | The_intake_acts, here =>
+    match row s, seen s with
+    | true, Some one =>
+      match rule (Some one), received s with
+      | Not_yet, _ => s
+      | Nobody, _ | A_turn, Some _ => retire s
+      | A_turn, None => now here (row s) (came s) (received s) (seen s) true
+      end
+    | true, None | false, _ => s
+    end
+  | A_turn_settles_the_slot, _ => if turn_took s then settle s A_later_turn else s
+  | _, _ => s
+  end.
+Definition run_all s evs := fold_left step evs s.
+End Steps.
+
+(** What every reachable state keeps. The reading of an intake can be old, and
+    it is still right: only a request that is past the approval, or over, has
+    been read as one that leaves the decision to a turn. *)
+Definition one_taker s :=
+  match received s, turn_took s with
+  | Some The_request, true | Some A_later_turn, false => false
+  | Some The_request, false | Some A_later_turn, true | None, _ => true
+  end.
+Definition no_turn_before_it_is_past s :=
+  match stands s with
+  | Asks | Waits _ | Goes_on | Over true => negb (turn_took s)
+  | Went_past _ | Over false => true
+  end.
+Definition old_readings_hold s :=
+  match seen s with
+  | None => true
+  | Some one =>
+    match whose (Some one), stands s with
+    | Not_yet, _ | A_turn, (Went_past _ | Over false) | Nobody, Over true => true
+    | A_turn, (Asks | Waits _ | Goes_on | Over true)
+    | Nobody, (Asks | Waits _ | Goes_on | Went_past _ | Over false) => false
+    end
+  end.
+Definition row_stays s :=
+  match stands s, received s with
+  | Over true, _ | _, Some _ => true
+  | (Asks | Waits _ | Goes_on | Went_past _ | Over false), None => negb (came s) || row s
+  end.
+Definition sound s :=
+  one_taker s && no_turn_before_it_is_past s && old_readings_hold s && row_stays s.
+
+Lemma every_step_keeps s e : sound s = true -> sound (step whose true s e) = true.
+Proof.
+  destruct s as [stands row came received seen turn_took].
+  destruct stands as [|[|]| |[| | |]|[|]], received as [[|]|], turn_took;
+    try (cbn; discriminate);
+    destruct seen as [[[| | |] [|]]|]; try (cbn; discriminate);
+    destruct row, came; try (cbn; discriminate);
+    destruct e as [| | | | | |runs|called_off| | | |];
+    try destruct runs; try destruct called_off; cbn; trivial.
+Qed.
+
+Lemma always_sound evs s : sound s = true -> sound (run_all whose true s evs) = true.
+Proof.
+  revert s. induction evs as [|e rest IH]; intros s Sound; [exact Sound|].
+  exact (IH _ (every_step_keeps _ e Sound)).
+Qed.
+
+(** A decision has one taker, however often its row comes, whenever an intake
+    read the request, and however the request ends. No turn takes what the
+    request received, or what it can still receive. *)
+Theorem a_decision_has_one_taker evs :
+  let s := run_all whose true fresh evs in
+  (received s = Some The_request -> turn_took s = false) /\
+  match stands s with
+  | Asks | Waits _ | Goes_on | Over true => turn_took s = false
+  | Went_past _ | Over false => True
+  end.
+Proof.
+  cbv zeta. pose proof (always_sound evs fresh eq_refl) as Sound. revert Sound.
+  generalize (run_all whose true fresh evs) as s.
+  intros [stands row came received seen turn_took]. unfold sound. cbn.
+  rewrite !andb_true_iff. intros [[[One Before] _] _]. split.
+  - intros ->. now destruct turn_took.
+  - destruct stands as [|waits| |then_at|[|]]; trivial; now apply negb_true_iff.
+Qed.
+
+(** No decision is lost. Its row stays while the request runs or can still
+    receive the decision. After that the next intake gives the decision to a
+    turn, unless somebody received it. Only a request that is called off before
+    it received the decision takes it along. *)
+Theorem no_decision_is_lost evs :
+  let s := run_all whose true fresh evs in
+  came s = true -> received s = None ->
+  match stands s with
+  | Asks | Waits _ | Goes_on | Went_past Runs => row s = true
+  | Went_past (Stands | Ended | Called_off) | Over false =>
+    turn_took (run_all whose true s [An_intake_reads; The_intake_acts]) = true
+  | Over true => True
+  end.
+Proof.
+  cbv zeta. pose proof (always_sound evs fresh eq_refl) as Sound. revert Sound.
+  generalize (run_all whose true fresh evs) as s.
+  intros [stands row came received seen turn_took]. unfold sound. cbn.
+  rewrite !andb_true_iff. intros [_ Stays] -> ->. unfold row_stays in Stays. cbn in Stays.
+  destruct stands as [|waits| |[| | |]|[|]]; trivial; now subst row.
+Qed.
+
+(** The row comes before the request takes the decision and again after it. *)
+Example an_approved_request_goes_on :
+  let s := run_all whose true fresh
+    [It_stops; The_row_comes; An_intake_reads; The_intake_acts; It_takes_the_decision;
+     It_settles_the_slot; It_stops_naming; It_does_other_work false; The_row_comes;
+     An_intake_reads; The_intake_acts] in
+  received s = Some The_request /\ turn_took s = false /\ row s = false.
+Proof. repeat split. Qed.
+
+(** The request cannot go on where it stopped, so it ends with a reason. *)
+Example an_ended_request_leaves_its_decision_to_a_turn :
+  let s := run_all whose true fresh
+    [It_stops; The_row_comes; An_intake_reads; The_intake_acts; It_does_other_work true;
+     It_is_over false; An_intake_reads; The_intake_acts; A_turn_settles_the_slot;
+     An_intake_reads; The_intake_acts] in
+  received s = Some A_later_turn /\ row s = false.
+Proof. repeat split. Qed.
+
+(** An intake that retires the row because a request names the approval loses
+    the decision when that request ends. *)
+Example a_row_retired_too_early_is_lost :
+  let for_the_request by_request :=
+    match by_request with
+    | Some (asked _ true) => Nobody
+    | Some (asked _ false) | None => whose by_request
+    end in
+  let s := run_all for_the_request true fresh
+    [It_stops; The_row_comes; An_intake_reads; The_intake_acts; It_is_over false;
+     An_intake_reads; The_intake_acts] in
+  received s = None /\ row s = false /\ turn_took s = false.
+Proof. repeat split. Qed.
+
+(** An intake that takes every row gives the decision to a turn as well. *)
+Example a_row_for_anybody_reaches_two_lines :
+  let s := run_all (fun _ => A_turn) true fresh
+    [It_stops; The_row_comes; An_intake_reads; The_intake_acts; It_takes_the_decision;
+     It_settles_the_slot] in
+  received s = Some The_request /\ turn_took s = true.
+Proof. split; reflexivity. Qed.
+
+(** So does a request that stops naming the approval before the slot is settled. *)
+Example a_name_dropped_first_reaches_two_lines :
+  let s := run_all whose false fresh
+    [It_stops; The_row_comes; It_takes_the_decision; It_stops_naming;
+     It_does_other_work false; An_intake_reads; The_intake_acts; It_settles_the_slot] in
+  received s = Some The_request /\ turn_took s = true.
+Proof. split; reflexivity. Qed.
+End Decision_line.
 
 (** ** 2d. Backlog non-preemption model *)
 

@@ -358,13 +358,11 @@ let decide (receipt : t) : Decision.verdict =
           (* Another turn of this process holds the claim; a later cycle finds
              it released. *)
           Session_held
-        | Keeper_official_client_session_refusal.Task_reference_unsupported
         | Keeper_official_client_session_refusal.Continuation_on_other_runtime ->
-          (* A fact of this candidate alone (its client cannot carry the
-             reference, or it is not the continuation's runtime): the lane
-             walks on to the next candidate, and this receipt is reached only
-             when the walk had none left to call (none left, or every one left
-             inside a wait its provider stated). *)
+          (* A fact of this candidate alone (it is not the continuation's
+             runtime): the lane walks on to the next candidate, and this receipt
+             is reached only when the walk had none left to call (none left, or
+             every one left inside a wait its provider stated). *)
           Session_refused_on_candidate)
      | Keeper_terminal_reason.Effect_review_required reason ->
        (* An earlier retry cannot settle a later tool effect. Keep the

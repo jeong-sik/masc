@@ -59,14 +59,15 @@ val preflight_keeper_delegate :
 (** Validate one typed delegated invocation before durable submission. *)
 
 (** How a direct turn that resumed a Gate ends after its run. A failed
-    official-client continuation cannot be suspended again, so it ends the
+    official-client continuation cannot be suspended again, nor can an Agent
+    Core one that failed before its request had the decision, so it ends the
     operation with the cause the Gate layer names, or with the detail of the
-    session record the Gate layer could not read. Both endings carry the run's
+    record the Gate layer could not read. Both endings carry the run's
     own error, so the turn failure is recorded whichever way it ends. *)
 type gate_ending =
   | Gate_continues
-      (** No Gate was resumed, the run succeeded, or the admission is Agent
-          Core: the turn goes on to settle or suspend. *)
+      (** No Gate was resumed, the run succeeded, or the request of an Agent
+          Core run has its decision: the turn goes on to settle or suspend. *)
   | Gate_ended of
       { run_error : Agent_core.Error.t
       ; ending : (Keeper_request_failure.cause, string) result

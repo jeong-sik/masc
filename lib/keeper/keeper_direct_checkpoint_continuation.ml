@@ -15,22 +15,15 @@ let official_resume_message ~operation_id =
   Prompt_registry.render_prompt_template Prompt_names.keeper_official_client_resume
     [ "operation_id", Keeper_chat_operation.Operation_id.to_string operation_id ]
 
+(* Queued steering may have advanced this same conversation, and a receipt can
+   be read in any later turn of it. Another client thread never takes its
+   place. *)
 let prepare_official_resume ~(observed : Semantic.official_client_checkpoint) ~expected =
-  match expected with
-  | Some ({ Native.phase = Native.Settled settled; _ } as stored)
-    when stored.client_kind = observed.client_kind && stored.runtime_id = observed.runtime_id
-      && settled.session_id = observed.session_id
-      && stored.tool_surface_sha256 = observed.tool_surface_sha256 ->
-    (* Queued steering may have advanced this same authoritative conversation.
-       Resume its latest settled turn; never substitute another client thread. *)
-    Ok { observed with Semantic.turn_id = settled.turn_id }
-  | Some
-      { Native.phase =
-          ( Native.Ready | Native.Start _ | Native.Active _ | Native.Turn_inflight _
-          | Native.Recovery_required _ | Native.Settled _ )
-      ; _
-      }
-  | None -> Error "original official-client conversation is no longer settled with its admitted tool surface"
+  Native.resume_place ~rule:Keeper_receipt_wait_state_laws.Place.At_the_latest_turn
+    ~checkpoint:observed ~expected ~client_kind:observed.client_kind
+    ~runtime_id:observed.runtime_id ~tool_surface_sha256:observed.tool_surface_sha256
+  |> Result.map (fun turn_id -> { observed with Semantic.turn_id })
+  |> Result.map_error (fun why -> why ^ ". Send the request again.")
 let owner result = Result.map_error Owner.command_error_to_string result
 let validate_scope ~operation_id (checkpoint : Agent_core.Checkpoint.t) =
   let* frame = Keeper_repetition_scope.load checkpoint.context
@@ -45,7 +38,13 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
   match pending with
   | None -> Ok None
   | Some (Semantic.Official_client observed) ->
-    let* expected = Native.load ~base_path ~keeper_name |> Result.map_error Native.read_error_to_string in
+    (* A turn on another runtime meanwhile leaves this one's session retained,
+       also when a server stop cut that turn. *)
+    let* expected =
+      Native.load_reconciled_for_runtime ~base_path ~keeper_name ~client_kind:observed.client_kind
+        ~runtime_id:observed.runtime_id ~current_owner_epoch:(Native.process_epoch ())
+        ~required_at:(Time_compat.now ())
+      |> Result.map_error Agent_core.Error.to_string in
     let* checkpoint = prepare_official_resume ~observed ~expected in
     Ok (Some { authority = Official_client checkpoint; observed = Semantic.Official_client observed })
   | Some (Semantic.Agent_core observed) ->

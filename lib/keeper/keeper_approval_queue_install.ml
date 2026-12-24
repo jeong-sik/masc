@@ -15,10 +15,10 @@ open Keeper_approval_queue_resolve
    [Hitl_resolved] against it; host replay, which records its outcome on it;
    and a direct operation, which observes it while it waits on, binds, or
    resumes from that approval and until it discharges the evidence. Boot
-   replay re-sends only a wake that was never delivered, and never for a
-   consumed grant. So a delivery is spent when
-   - its wake was delivered ([delivery_wake_was_observed], the rule boot
-     replay already uses) and is no longer in the Keeper's queue: a delivered
+   replay re-sends only a wake that nobody is known to have received, and never
+   for a consumed grant. So a delivery is spent when
+   - its wake was received ([delivery_wake_was_observed], the rule boot
+     replay already uses) and is no longer in the Keeper's queue: a received
      wake can still be queued, because a turn records its start before the
      queue acknowledges it;
    - no unsettled execution of the Keeper names the approval; and

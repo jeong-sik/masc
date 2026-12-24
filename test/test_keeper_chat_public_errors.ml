@@ -93,6 +93,10 @@ let test_typed_failure_boundaries () =
     ; Provider_key_refused { provider = private_path; detail = private_secret }, "unavailable"
     ; No_visible_reply { stage = Terminal_projection; had_blocks = false }, "no_answer"
     ; Reply_contract_rejected { field = Reply_payload; detail = private_detail }, "check_effect"
+    ; ( (of_core_error
+           (Keeper_official_client_session_refusal.core_error
+              Keeper_official_client_session_refusal.Gate_continuation_unresumable)).cause
+      , "check_effect" )
     ; Raised { site = Stream_dispatch; exn = "context full: timeout" }, "event_error"
     ; Masc (tool_effect Effect_outcome_unknown), "check_effect"
     ; fence (tool_effect Proven_pre_effect), "check_effect"

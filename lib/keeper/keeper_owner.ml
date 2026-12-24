@@ -211,6 +211,7 @@ type _ command =
   | Direct_gate_state : Operation_id.t -> (Keeper_semantic_execution.gate_wait_state option, Keeper_owner_error.error) result command
   | Direct_gate_binding : Operation_id.t -> (Keeper_semantic_execution.gate_binding option, Keeper_owner_error.error) result command
   | Direct_gate_obligations : Operation_id.t -> (Keeper_semantic_execution.gate_obligation list, Keeper_owner_error.error) result command
+  | Direct_gate_resumed : Operation_id.t -> (Keeper_semantic_execution.gate_resolution option, Keeper_owner_error.error) result command
   | Defer_direct_gate_reconciliation : {operation_id:Operation_id.t; execution_digest:string;
       binding:Keeper_semantic_execution.gate_binding; diagnostic:string} -> (Chat_operation.t, Keeper_owner_error.error) result command
   | Defer_direct_gate : {operation_id:Operation_id.t; execution_digest:string;
@@ -543,6 +544,7 @@ let answer : type response. response command -> answer = function
   | Direct_gate_state _ -> In_its_drain_step
   | Direct_gate_binding _ -> In_its_drain_step
   | Direct_gate_obligations _ -> In_its_drain_step
+  | Direct_gate_resumed _ -> In_its_drain_step
   | Defer_direct_gate_reconciliation _ -> In_its_drain_step
   | Defer_direct_gate _ -> In_its_drain_step
   | Resolve_direct_gate _ -> In_its_drain_step
@@ -1963,9 +1965,12 @@ let start_impl
                     ; issue = None; outcome_ref = None
                     }
                 , Keeper_operation_runner.Child_interrupted_by_operator )
+              (* An operator's stop is one of the shapes above, so what is left
+                 came from a switch above the turn, which only the end of the
+                 server cancels. Nobody called the request off. *)
               | Eio.Cancel.Cancelled cause ->
                 ( Keeper_operation_runner.Operation_failed
-                    { kind = Chat_operation.Turn_cancelled
+                    { kind = Chat_operation.Interrupted_by_restart
                     ; detail = Printexc.to_string cause
                     ; issue = None; outcome_ref = None
                     }
@@ -2852,6 +2857,10 @@ let start_impl
           let response = run_operation_read t ~label:"read direct Gate obligations" (fun () ->
             Keeper_chat_gate_wait.direct_gate_obligations t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response; loop state
+        | Command (Direct_gate_resumed operation_id, resolve) ->
+          let response = run_operation_read t ~label:"read resumed direct Gate decision" (fun () ->
+            Keeper_chat_gate_wait.direct_gate_resumed t.operation_store ~operation_id) in
+          Eio.Promise.resolve resolve response; loop state
         | Command (Defer_direct_gate_reconciliation {operation_id; execution_digest; binding; diagnostic}, resolve) ->
           let response = run_operation_command t ~label:"retain direct Gate reconciliation" (fun () ->
             Keeper_chat_gate_wait.defer_direct_gate_reconciliation t.operation_store ~now:(t.now ())
@@ -3722,6 +3731,7 @@ end
 
 let direct_gate_state t ~operation_id = request t (Direct_gate_state operation_id)
 let direct_gate_obligations t ~operation_id = request t (Direct_gate_obligations operation_id)
+let direct_gate_resumed t ~operation_id = request t (Direct_gate_resumed operation_id)
 let defer_direct_gate t ~operation_id ~execution_digest ~waiting =
   request t (Defer_direct_gate {operation_id; execution_digest; waiting})
 let resolve_direct_gate t ~operation_id ~resolution = request t (Resolve_direct_gate {operation_id; resolution})

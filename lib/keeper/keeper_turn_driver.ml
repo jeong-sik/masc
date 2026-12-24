@@ -1072,8 +1072,7 @@ let lane_should_retry
   else if Keeper_required_tools.should_try_next error then
     true
   else if Keeper_official_client_session_refusal.should_try_next error then
-    (* A task reference this candidate's client cannot carry, a
-       continuation bound to another candidate's runtime; the next candidate
+    (* A continuation bound to another candidate's runtime; the next candidate
        may take it. Every other session refusal stops the lane,
        and [core_error_to_http_error] below already answers [None] for its
        [Internal_carried] (#38402). *)

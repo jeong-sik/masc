@@ -1660,24 +1660,67 @@ let reconcile_tool_surface plan ~tool_surface_sha256 =
     { previous_settlement = None; turn_count = 1; required_tool_surface_sha256 = None }
 ;;
 
-let validate_continuation ~(checkpoint : Keeper_semantic_execution.official_client_checkpoint)
-    ~expected ~client_kind ~runtime_id ~tool_surface_sha256 =
-  match expected with
-  | Some {phase=Settled settled; client_kind=stored_kind; runtime_id=stored_runtime;
-      tool_surface_sha256=stored_surface; _}
-    when client_kind = checkpoint.client_kind && stored_kind = checkpoint.client_kind
-      && runtime_id = checkpoint.runtime_id && stored_runtime = checkpoint.runtime_id
-      (* The turn is compared, not only the session. A per-Keeper session
-         outlives the turn that opened the Gate, so a queued operation running
-         meanwhile can settle the same session on a later turn. Matching on
-         session_id alone admitted that state and appended the resumed work
-         after turns it never saw. *)
-      && settled.session_id = checkpoint.session_id
-      && settled.turn_id = checkpoint.turn_id
-      && tool_surface_sha256 = checkpoint.tool_surface_sha256
-      && stored_surface = checkpoint.tool_surface_sha256 -> Ok ()
-  | Some { phase = Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ | Settled _; _ } | None -> Error "original official-client Gate session is not resumable with this runtime and tool surface"
+module Place = Keeper_receipt_wait_state_laws.Place
 
+let conversation ~(checkpoint : Keeper_semantic_execution.official_client_checkpoint)
+    ~client_kind ~runtime_id ~tool_surface_sha256 (stored : t option) =
+  match stored with
+  | None | Some { phase = Ready; _ } -> Place.No_conversation
+  | Some { phase = Start _ | Active _ | Turn_inflight _ | Recovery_required _; _ } ->
+    Place.Not_settled
+  | Some
+      { phase = Settled { session_id; turn_id }
+      ; client_kind = stored_kind
+      ; runtime_id = stored_runtime
+      ; tool_surface_sha256 = stored_surface
+      ; _
+      } ->
+    if client_kind = checkpoint.client_kind
+       && stored_kind = checkpoint.client_kind
+       && String.equal runtime_id checkpoint.runtime_id
+       && String.equal stored_runtime checkpoint.runtime_id
+       && String.equal session_id checkpoint.session_id
+    then
+      Place.Its_conversation
+        ( String.equal tool_surface_sha256 checkpoint.tool_surface_sha256
+          && String.equal stored_surface checkpoint.tool_surface_sha256
+        , turn_id )
+    else Place.Another_conversation
+;;
+
+let ending_to_string = function
+  | Place.Conversation_gone ->
+    "the client's conversation that this request stopped in is no longer stored"
+  | Place.Conversation_not_settled ->
+    "the last turn of the client's conversation did not end cleanly, so nothing \
+     shows where this request goes on"
+  | Place.Conversation_replaced ->
+    "the client started a new conversation while this request waited"
+  | Place.Conversation_moved_on ->
+    "the client's conversation went on with other turns while this request waited"
+  | Place.Tools_changed ->
+    "the tools of the client's conversation changed while this request waited"
+;;
+
+let resume_place ~rule ~(checkpoint : Keeper_semantic_execution.official_client_checkpoint)
+    ~expected ~client_kind ~runtime_id ~tool_surface_sha256 =
+  match
+    conversation ~checkpoint ~client_kind ~runtime_id ~tool_surface_sha256 expected
+    |> Place.resume String.equal rule checkpoint.turn_id
+  with
+  | Place.Goes_on turn_id -> Ok turn_id
+  | Place.Ends why -> Error (ending_to_string why)
+;;
+
+(* The turn is compared, not only the session. A per-Keeper session outlives
+   the turn that opened the Gate, so a queued operation running meanwhile can
+   settle the same session on a later turn. *)
+let validate_continuation ~checkpoint ~expected ~client_kind ~runtime_id
+    ~tool_surface_sha256 =
+  resume_place ~rule:Place.At_its_own_turn ~checkpoint ~expected ~client_kind ~runtime_id
+    ~tool_surface_sha256
+  |> Result.map (fun (_ : string) -> ())
+;;
 
 let validate_completed_continuation
     ~(checkpoint : Keeper_semantic_execution.official_client_checkpoint) ~expected =

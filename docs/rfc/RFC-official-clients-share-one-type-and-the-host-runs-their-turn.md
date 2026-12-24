@@ -122,7 +122,7 @@ host 의 모듈 주석은 어댑터가 도구 기록을 wire 로 옮기기만 �
 | 준비 지침(`on_guidance_prepared`)을 부르는 때 | 어댑터마다 부른다 | host 가 한 자리에서 부른다 |
 | `prepare_turn`, Start·Resume prompt 모양 | 어댑터가 host 함수를 조합한다 | host |
 | context 가 바뀔 때 | Antigravity·ACP 는 새 세션으로 간다. Codex·Claude Code 는 쥔 context 로 이어 간다 | 어댑터는 종류만 선언한다. host 가 그 종류대로 한다 |
-| task reference | Codex·Claude Code 는 메시지로 넣고, Antigravity·ACP 는 거절한다 | 어댑터가 지원 여부를 선언한다. host 가 거절한다 |
+| task reference | 어댑터 셋이 메시지로 넣는다. Resume 은 그 메시지를 prompt 앞에 보낸다 | host |
 | 프로세스 띄우기, wire stream 읽기 | 어댑터 | 어댑터 |
 | stream 을 MASC 사건으로 옮기기 | 어댑터 | 어댑터가 typed 사건을 넘긴다 |
 | 어떤 사건이 어떤 효과 단계인지 | 어댑터 | D5 |

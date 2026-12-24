@@ -54,3 +54,9 @@ Print Assumptions Admission.revalidated_control.
 Print Assumptions Admission.timed_iff.
 Print Assumptions Admission.observed_once.
 Print Assumptions Admission.witness_iff.
+Print Assumptions Approvals.a_wait_stays_while_someone_can_decide.
+Print Assumptions Approvals.a_decision_releases_the_request.
+Print Assumptions Approvals.a_lost_approval_answers_last.
+Print Assumptions Place.a_request_goes_on_only_where_it_may.
+Print Assumptions Place.the_two_waits_differ_only_after_other_turns.
+Print Assumptions Place.an_ending_says_what_changed.

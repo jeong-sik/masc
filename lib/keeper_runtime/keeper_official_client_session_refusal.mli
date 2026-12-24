@@ -29,9 +29,6 @@ type t =
   | Claim_held_by_this_process
       (** The stored session holds an incomplete claim owned by this same
           process epoch: another turn of this process has it open. *)
-  | Task_reference_unsupported
-      (** The client cannot carry a historical task reference without
-          replaying it as user input (Antigravity). Another candidate can. *)
   | Task_reference_unbound
       (** The historical task reference is not bound to the operation's
           original vendor session. The check compares the continuation
@@ -51,6 +48,9 @@ val code : t -> string
 (** The turn terminal reason code. Distinct per constructor. *)
 
 val to_string : t -> string
+(** Why the client did not go on, and nothing about what the sender of the
+    request does now: that depends on whether the request waited for an
+    approval, and whoever ends the request knows it. *)
 
 (** What the lane walk does after this refusal. *)
 type lane_step =

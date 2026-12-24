@@ -82,7 +82,7 @@ the product.
 | [`task_lifecycle`](task_lifecycle/) | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` |
 | [`turn_fsm`](turn_fsm/) | `lib/turn_fsm/turn_fsm.ml` |
 | [`agent_lifecycle`](agent_lifecycle/) | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` |
-| [`receipt_wait_state`](receipt_wait_state/) | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` |
+| [`receipt_wait_state`](receipt_wait_state/) | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml`, `lib/keeper/keeper_direct_gate_continuation.ml`, `keeper_official_client_session_store.ml` |
 | [`background_run`](background_run/) | A command that goes on after its turn, and the one receipt it owes. The end of a run is saved, then its receipt is written, then its open record is removed. All receipts of a run say the same end, through failed writes, stops of the server and power losses, and one that says the command never started is true. A run whose worker is gone is told once one pass gets through. Extracted to `lib/keeper/background_run_laws.{ml,mli}`; [`keeper_msg_async_settlement.ml`](../lib/keeper/keeper_msg_async_settlement.ml) takes the end of every run from `end_to_settle`. |
 | [`keeper_state_machine`](keeper_state_machine/) | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml`, `lib/server/server_dashboard_http_composite_claims.ml` |
 | [`turn_log`](turn_log/) | `lib/keeper/keeper_turn_log_writer.ml` |
@@ -95,7 +95,7 @@ the product.
 | [`tool_batch`](tool_batch/) | `packages/agent_core/lib/agent/agent_tool_batch_plan.ml` and `packages/agent_core/lib/agent/agent_tools.ml` |
 | [`tool_rank`](tool_rank/) | `lib/sample_rank/tool_rank_laws.ml` gives the rounded index, both inclusive and strict empirical coverage indices, and interpolation bracket of a measured population. It routes two or three ordered positions through a partition and decides nearest-even rounding from a remainder, discarded fraction and parity. It also decides whether a stream sample replaces a slot. Under uniform draws each old observation and the newcomer have equal inclusion probability. The random source and binary64 adapter stay in OCaml. `test/test_measured_samples.ml` compares it with exact rationals and `test/test_tool_metrics_series.ml` checks ranks and store projections. |
 | [`runtime_concurrency`](runtime_concurrency/) | `lib/eio_context/eio_context.ml`, `lib/server_startup_state.ml`, `lib/server/server_rocq_source_events.ml` |
-| [`keeper_scheduling`](keeper_scheduling/) | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` |
+| [`keeper_scheduling`](keeper_scheduling/) | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml`, `keeper_heartbeat_stimulus_intake.ml` |
 | [`keeper_fork`](keeper_fork/) | [Fork admission, effect and join](#keeper-fork) |
 | [`writer_recovery`](writer_recovery/) | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` |
 | [`writer_questions`](writer_questions/) | `lib/librarian/librarian_machine.ml`, `librarian_question.ml` and `librarian_plan.ml` |
@@ -309,7 +309,8 @@ waits in the queue. A [heartbeat](../lib/keeper/keeper_heartbeat_loop.ml) turn
 that took no approval's row looks only at the first ready one. It carries that
 approval when the warm-up is over, the approval is not a Slack or Discord one,
 and none of the turn's rows came from a Slack or Discord conversation or
-reports a finished fork. When the turn
+reports a finished fork. An approval that a chat request stopped for is
+[never ready for a turn](#the-line-a-decision-reaches). When the turn
 completes, stops at a checkpoint or fails after the provider answered, it
 records the approvals that it carried. An approved call with no recorded
 outcome yet is left out, and any other end records none (`recorded_iff`).
@@ -430,6 +431,33 @@ Owner. These facts assume a fresh token, accurate inventory at observation
 time, serialized mailbox updates, durable results and the existing batch
 freeze contract. The scheduler cannot guarantee that a pending child will
 run, return or recover from an ambiguous store failure.
+
+### The line a decision reaches
+
+The approval store keeps a person's decision and a queue row wakes the Keeper
+for it. The same decision could then reach two lines: the chat request that
+stopped for it reads the store, and an autonomous turn takes the row.
+`Decision_line.whose` says who gets it. The intake of the turn reads the stored
+run of the request that asked. The row waits while that request can still take
+the decision. A request that is over before it received the decision leaves it
+to the next turn. When a person called the request off, the row goes and nobody
+takes the decision. A turn also takes what no request stopped for, such as the
+approval of a question that was posted to a channel.
+
+`a_decision_has_one_taker` allows rows sent again, reads at any time and every
+end of the request. `no_decision_is_lost` says that a decision nobody received
+reaches a turn, unless the request was called off. Three examples break the
+rule. An intake that retires the row too early loses the decision of a request
+that ends. An intake that takes every row gives one decision to both lines. So
+does a request that stops naming the approval before it settles the
+continuation slot. [Decision](keeper_scheduling/Composition.v) joins this with
+`Approvals.answer`: the intake holds the decision that releases a waiting
+request for that request, and gives it to a turn once the request is over.
+
+The host reads both facts of the run in one transaction and the slot after
+them. It settles the slot before the request stops naming the approval. The
+proof assumes that these reads and writes succeed, and that a call which leaves
+its approval open does so each time.
 
 ### Keeper turn admission
 
@@ -2590,6 +2618,22 @@ the same instant and that no row is lost or duplicated. It assumes
 successful transactions, a valid nonnegative clock and representable
 revisions and sequence numbers. A new wait is a new scheduling event.
 
+[Waits](chat_operation_reducer/Composition.v) follows the requests of one
+Keeper that stopped for an approval or a receipt. A pass keeps for each
+request the answer that `Approvals.answer` takes from its approvals. A free
+slot takes the first released request, and `Place.resume` says whether it
+goes on or ends. `every_wait_has_exactly_one_outcome` allows decisions,
+receipts, other work and new stops in any order. After one pass, a request
+whose receipts are all there and whose approval was decided or lost has one
+outcome once the slot was free as often as there were requests in the queue.
+`under_the_old_rule_it_waits_for_ever` shows a pass that asks about the
+conversation before it keeps the decision. Then only a cancel ends the wait.
+The proof assumes that each answer is committed and that the Owner claims the
+first released row. `Place.resume` is the rule for a request on an official
+client. An Agent Core request goes on or ends by a check of the Keeper's own
+history, which the proof leaves out. A request that goes on can still fail in
+its run.
+
 The live Owner holds the observed retry together with its callback.
 When a batch commit is uncertain, it also holds the proposed retry
 and callback until the next exact read. `Admission.witness` selects
@@ -2651,6 +2695,19 @@ Without notification fairness a durable receipt can remain
 pending forever. The conclusion releases the receipt wait or observes
 cancellation. It gives no time bound or guarantee about the next provider
 call, other gates, successful I/O, queue order or execution on a remote host.
+
+`Approvals.answer` reads all approvals of one request. The first decision
+releases it. A lost approval releases it only when no other approval can be
+decided any more. An approval that cannot be read now counts as undecided.
+`Place.resume` says where a released request goes on in its client's
+conversation. After an approval that is only the turn that asked, after a
+receipt the latest settled turn. Otherwise the request ends, and
+`an_ending_says_what_changed` ties the reason to what was seen. The session
+store supplies the conversation. It closes a turn that a stopped process left
+open on any client, reads the record of the request's own client and runtime,
+and compares session and tools. An Agent Core request goes on in the Keeper's
+own history instead. That history must begin with the messages the request
+stopped at, and the check is outside the proof.
 
 For loaded receipts, `ack_ownership_exact` checks the viewer against the
 original and current owner. An inspection grants no delivery authority.

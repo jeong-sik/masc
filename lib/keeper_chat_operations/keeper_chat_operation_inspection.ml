@@ -144,6 +144,26 @@ let inspect_pending_inputs ~path =
     | Some (chat_operations, _, _, _, _) -> Some chat_operations)
 ;;
 
+type request_approvals =
+  { request_state : Operation.state
+  ; approval_ids : string list
+  }
+
+let inspect_request_approvals ~path ~operation_id =
+  inspect_file ~path (fun db ->
+    let* () = exec db ~operation:"begin read-only inspection" "BEGIN" in
+    let* () = Schema.validate_schema db in
+    let* operation = Keeper_chat_operation_store.get_with_db db operation_id in
+    let* execution =
+      Keeper_chat_operation_store.semantic_get_with_db db
+        (Keeper_execution_scope_id.direct_operation operation_id) in
+    let* () = exec db ~operation:"end read-only inspection" "COMMIT" in
+    Ok (Option.map (fun (operation : Operation.t) ->
+      { request_state = operation.state
+      ; approval_ids = Option.fold ~none:[] ~some:Semantic.gate_approval_ids execution
+      }) operation))
+;;
+
 let inspect_native_history ~path ~operation_id =
   inspect_file ~path (fun db ->
     let* () = exec db ~operation:"begin native history inspection" "BEGIN" in

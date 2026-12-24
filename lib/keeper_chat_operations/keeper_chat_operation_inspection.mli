@@ -39,6 +39,21 @@ val inspect_pending_inputs : path:string -> (Operation.t list option, Keeper_cha
     Does not scan terminal history or run a whole-database integrity audit.
     [None] means no database, distinct from an empty validated snapshot. *)
 
+type request_approvals =
+  { request_state : Operation.state
+  ; approval_ids : string list
+      (** What its run names ({!Semantic.gate_approval_ids}). *)
+  }
+
+val inspect_request_approvals :
+  path:string ->
+  operation_id:Operation.Operation_id.t ->
+  (request_approvals option, Keeper_chat_operation_store.error) result
+(** Both facts about one request from one read-only, schema-checked
+    transaction. [None]: there is no database, or no such request in it. Never
+    creates, upgrades or recovers a store, and runs no whole-database integrity
+    audit. *)
+
 type native_history =
   { execution_operation_id : Operation.Operation_id.t
       (** The execution leader, including when a batch member was requested. *)

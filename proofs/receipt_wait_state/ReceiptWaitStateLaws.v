@@ -2285,3 +2285,234 @@ Proof.
     [apply (proj1 (exact _ _)) in New|apply diff in New]; intuition congruence.
 Qed.
 End Admission.
+
+(** A request can wait for the decision of a person, and for more than one at a
+    time. Every pass over the waits reads each approval from the store that
+    keeps it. *)
+Module Approvals.
+(** [Undecided]: nobody decided yet, or the store cannot be read now. [Lost]:
+    no stored approval answers this request any more, so nobody can decide it.
+    [its] is what the request keeps as its answer. *)
+Inductive reading (kept : Type) :=
+| Undecided
+| Decided (its : kept)
+| Lost (its : kept).
+Arguments Undecided {kept}. Arguments Decided {kept}. Arguments Lost {kept}.
+
+Section Wait.
+Context {kept : Type}.
+
+Fixpoint first_decided (readings : list (reading kept)) : option kept :=
+  match readings with
+  | [] => None
+  | Decided its :: _ => Some its
+  | Undecided :: rest | Lost _ :: rest => first_decided rest
+  end.
+
+Fixpoint first_lost (readings : list (reading kept)) : option kept :=
+  match readings with
+  | [] => None
+  | Lost its :: _ => Some its
+  | Undecided :: rest | Decided _ :: rest => first_lost rest
+  end.
+
+Fixpoint still_undecided (readings : list (reading kept)) : bool :=
+  match readings with
+  | [] => false
+  | Undecided :: _ => true
+  | Decided _ :: rest | Lost _ :: rest => still_undecided rest
+  end.
+
+(** The first decision releases the request. It goes on with that answer and
+    waits again for the approvals that are still open. A lost approval releases
+    it only when no other approval can be decided any more. *)
+Definition answer (readings : list (reading kept)) : option kept :=
+  match first_decided readings with
+  | Some its => Some its
+  | None => if still_undecided readings then None else first_lost readings
+  end.
+
+Lemma no_decision readings :
+  first_decided readings = None <-> forall its, ~ In (Decided its) readings.
+Proof.
+  induction readings as [|one rest IH]; simpl.
+  - split; [intros _ its H; exact H | reflexivity].
+  - destruct one as [|its|its]; simpl; rewrite ?IH; split; intro H.
+    + intros its [E|I]; [discriminate E | exact (H its I)].
+    + intros its I. exact (H its (or_intror I)).
+    + discriminate H.
+    + destruct (H its (or_introl eq_refl)).
+    + intros other [E|I]; [discriminate E | exact (H other I)].
+    + intros other I. exact (H other (or_intror I)).
+Qed.
+
+Lemma the_decision_was_read readings its :
+  first_decided readings = Some its -> In (Decided its) readings.
+Proof.
+  induction readings as [|one rest IH]; simpl; [discriminate|].
+  destruct one as [|first|first]; intro H; [right; exact (IH H)| |right; exact (IH H)].
+  injection H as ->. left. reflexivity.
+Qed.
+
+Lemma the_loss_was_read readings its :
+  first_lost readings = Some its -> In (Lost its) readings.
+Proof.
+  induction readings as [|one rest IH]; simpl; [discriminate|].
+  destruct one as [|first|first]; intro H; [right; exact (IH H)|right; exact (IH H)|].
+  injection H as ->. left. reflexivity.
+Qed.
+
+Lemma undecided_iff readings : still_undecided readings = true <-> In Undecided readings.
+Proof.
+  induction readings as [|one rest IH]; simpl; [split; [discriminate|contradiction]|].
+  destruct one; rewrite ?IH; intuition discriminate.
+Qed.
+
+(** A wait stays exactly as long as a person can still decide it. *)
+Theorem a_wait_stays_while_someone_can_decide readings :
+  readings <> [] ->
+  (answer readings = None <->
+   In Undecided readings /\ forall its, ~ In (Decided its) readings).
+Proof.
+  intro Some_approval. unfold answer. rewrite <- undecided_iff, <- no_decision.
+  destruct (first_decided readings) as [its|] eqn:D; [intuition discriminate|].
+  destruct (still_undecided readings) eqn:U; [intuition discriminate|].
+  split; [|intuition discriminate]. intro Nothing. exfalso.
+  destruct readings as [|[|its|its] rest]; cbn in *; try discriminate; now apply Some_approval.
+Qed.
+
+(** A decision is never passed over for an approval that is lost or open. *)
+Theorem a_decision_releases_the_request readings its :
+  In (Decided its) readings ->
+  exists first, answer readings = Some first /\ In (Decided first) readings.
+Proof.
+  intro I. unfold answer. destruct (first_decided readings) as [first|] eqn:D.
+  - exists first. split; [reflexivity | exact (the_decision_was_read _ _ D)].
+  - destruct (proj1 (no_decision readings) D its I).
+Qed.
+
+Theorem a_lost_approval_answers_last readings its :
+  answer readings = Some its ->
+  In (Decided its) readings \/
+  (In (Lost its) readings /\ ~ In Undecided readings /\
+   forall other, ~ In (Decided other) readings).
+Proof.
+  unfold answer. destruct (first_decided readings) as [first|] eqn:D; intro H.
+  - injection H as ->. left. exact (the_decision_was_read _ _ D).
+  - destruct (still_undecided readings) eqn:U; [discriminate H|]. right.
+    split; [exact (the_loss_was_read _ _ H)|]. split.
+    + rewrite <- undecided_iff, U. discriminate.
+    + exact (proj1 (no_decision _) D).
+Qed.
+End Wait.
+End Approvals.
+
+(** Where a request goes on after it waited.
+
+    A receipt and an approval both release a request that stopped in the middle
+    of its work. The Keeper did other work meanwhile, so the client's
+    conversation can have moved on, or a new one can have taken its place. *)
+Module Place.
+(** The conversation as it stands when the request is about to go on.
+    [Not_settled]: its last turn did not end cleanly, so nothing shows where it
+    stands. [Its_conversation]: the one the request stopped in. *)
+Inductive conversation (turn : Type) :=
+| No_conversation
+| Not_settled
+| Another_conversation
+| Its_conversation (same_tools : bool) (latest : turn).
+Arguments No_conversation {turn}. Arguments Not_settled {turn}.
+Arguments Another_conversation {turn}. Arguments Its_conversation {turn}.
+
+(** An approval answers a call that one turn made, so the request goes on at
+    that turn. A receipt can be read by any later turn of the conversation. *)
+Inductive rule :=
+| At_its_own_turn
+| At_the_latest_turn.
+
+Inductive ending :=
+| Conversation_gone
+| Conversation_not_settled
+| Conversation_replaced
+| Conversation_moved_on
+| Tools_changed.
+
+Inductive verdict (turn : Type) :=
+| Goes_on (here : turn)
+| Ends (why : ending).
+Arguments Goes_on {turn}. Arguments Ends {turn}.
+
+Section Turn.
+Context {turn : Type}.
+Variable same : turn -> turn -> bool.
+
+Definition still_there (where_to : rule) (own latest : turn) : bool :=
+  match where_to with
+  | At_its_own_turn => same latest own
+  | At_the_latest_turn => true
+  end.
+
+Definition resume (where_to : rule) (own : turn) (now : conversation turn) : verdict turn :=
+  match now with
+  | No_conversation => Ends Conversation_gone
+  | Not_settled => Ends Conversation_not_settled
+  | Another_conversation => Ends Conversation_replaced
+  | Its_conversation same_tools latest =>
+    if still_there where_to own latest then
+      if same_tools then Goes_on latest else Ends Tools_changed
+    else Ends Conversation_moved_on
+  end.
+
+Hypothesis exact : forall a b, same a b = true <-> a = b.
+
+(** A request goes on in its own conversation, with its own tools, and after an
+    approval nowhere but at the turn it stopped at. *)
+Theorem a_request_goes_on_only_where_it_may where_to own now here :
+  resume where_to own now = Goes_on here <->
+  now = Its_conversation true here /\ (where_to = At_its_own_turn -> here = own).
+Proof.
+  split.
+  - destruct now as [| | |tools latest]; cbn; try discriminate.
+    destruct (still_there where_to own latest) eqn:T; [|discriminate].
+    destruct tools; [|discriminate]. intro H. injection H as ->.
+    split; [reflexivity|]. intros ->. exact (proj1 (exact _ _) T).
+  - intros [-> Own]. cbn.
+    assert (still_there where_to own here = true) as ->; [|reflexivity].
+    destruct where_to; [|reflexivity]. apply exact. exact (Own eq_refl).
+Qed.
+
+(** Where an approval lets a request go on, a receipt would too, and at the
+    same turn. The two waits differ only for a conversation that moved on. *)
+Theorem the_two_waits_differ_only_after_other_turns own now :
+  resume At_its_own_turn own now = resume At_the_latest_turn own now \/
+  (resume At_its_own_turn own now = Ends Conversation_moved_on /\
+   exists tools latest, now = Its_conversation tools latest /\ latest <> own).
+Proof.
+  destruct now as [| | |tools latest]; cbn; try (left; reflexivity).
+  destruct (same latest own) eqn:T; [left; reflexivity|]. right. split; [reflexivity|].
+  exists tools, latest. split; [reflexivity|]. intro E.
+  apply (proj2 (exact _ _)) in E. congruence.
+Qed.
+
+(** The reason names what happened to the conversation. *)
+Theorem an_ending_says_what_changed where_to own now why :
+  resume where_to own now = Ends why ->
+  match why with
+  | Conversation_gone => now = No_conversation
+  | Conversation_not_settled => now = Not_settled
+  | Conversation_replaced => now = Another_conversation
+  | Conversation_moved_on =>
+      where_to = At_its_own_turn /\
+      exists tools latest, now = Its_conversation tools latest /\ latest <> own
+  | Tools_changed => exists latest, now = Its_conversation false latest
+  end.
+Proof.
+  destruct now as [| | |tools latest]; cbn; try (intro H; injection H as <-; reflexivity).
+  destruct (still_there where_to own latest) eqn:T.
+  - destruct tools; [discriminate|]. intro H. injection H as <-. exists latest. reflexivity.
+  - intro H. injection H as <-. destruct where_to; [|discriminate T].
+    split; [reflexivity|]. exists tools, latest. split; [reflexivity|]. intro E.
+    apply (proj2 (exact _ _)) in E. cbn in T. congruence.
+Qed.
+End Turn.
+End Place.

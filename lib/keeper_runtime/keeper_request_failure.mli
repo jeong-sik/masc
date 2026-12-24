@@ -24,6 +24,8 @@ type turn_resource =
     started or after it produced work worth resuming. *)
 type continuation_stage =
   | Continuation_load
+      (** Also when the client or its runtime refuses to go on in the stored
+          conversation. *)
   | Gate_suspend
   | Runtime_continuation_defer
   | Checkpoint_retain

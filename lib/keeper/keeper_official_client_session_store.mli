@@ -408,11 +408,22 @@ val reconcile_tool_surface : claim_plan -> tool_surface_sha256:string -> claim_p
     longer describes this execution. Every adapter must apply this before
     [claim], and [claim] applies it again so a caller cannot skip it. *)
 
+val resume_place : rule:Keeper_receipt_wait_state_laws.Place.rule ->
+  checkpoint:Keeper_semantic_execution.official_client_checkpoint ->
+  expected:t option -> client_kind:client_kind -> runtime_id:string -> tool_surface_sha256:string ->
+  (string, string) result
+(** The turn at which a request that stopped at [checkpoint] goes on in the
+    stored session [expected], as {!load_reconciled_for_runtime} reads it:
+    {!load_for_runtime} can give a claim that a stopped process left open on
+    another client. The error says what happened to the request's conversation,
+    in words for the person who sent the request. What to do then depends on
+    what the request waited for, so the caller adds it. *)
+
 val validate_continuation : checkpoint:Keeper_semantic_execution.official_client_checkpoint ->
   expected:t option -> client_kind:client_kind -> runtime_id:string -> tool_surface_sha256:string ->
   (unit, string) result
-(** Before model dispatch, bind a Gate resume to the original native session.
-    The captured turn must still be current; changing sessions or tools is not. *)
+(** Before model dispatch, bind a resume to the turn of [checkpoint] in its own
+    native session: {!resume_place} under [At_its_own_turn]. *)
 
 val validate_completed_continuation :
   checkpoint:Keeper_semantic_execution.official_client_checkpoint ->

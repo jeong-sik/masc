@@ -128,6 +128,43 @@ let decide_carrier_switch cur_form has_entries address_strictly_shorter =
     else Csd_unchanged
   | Cf_by_address -> Csd_unchanged
 
+module Decision_line =
+ struct
+  type stage =
+  | Stands
+  | Runs
+  | Ended
+  | Called_off
+
+  type run = { at_stage : stage; names : bool }
+
+  (** val at_stage : run -> stage **)
+
+  let at_stage r =
+    r.at_stage
+
+  (** val names : run -> bool **)
+
+  let names r =
+    r.names
+
+  type owner =
+  | A_turn
+  | Nobody
+  | Not_yet
+
+  (** val whose : run option -> owner **)
+
+  let whose = function
+  | Some one ->
+    (match one.at_stage with
+     | Stands -> if one.names then Not_yet else A_turn
+     | Runs -> Not_yet
+     | Ended -> A_turn
+     | Called_off -> if one.names then Nobody else A_turn)
+  | None -> A_turn
+ end
+
 module Permit =
  struct
   type 'token holder =

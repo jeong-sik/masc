@@ -177,15 +177,9 @@ val available_selections
 (** A stable subsequence of the ranked delivery snapshot and whether Slack
     verification held any conversation. No queue entry is consumed. *)
 
-val stimulus_ready_for_intake
-  :  base_path:string
-  -> Keeper_event_queue.stimulus
-  -> bool
-(** Batch intake requires finite event times. An approval still pending,
-    or whose state cannot be read, also waits without spending a slot. *)
-
 (** [ready_hitl_resolution_peek ~base_path ~keeper_name] returns the first
-    queued [Hitl_resolved] whose approval has left the pending map, without
+    queued [Hitl_resolved] whose approval has left the pending map and is for a
+    turn ({!Keeper_scheduling_laws.Decision_line.whose}), without
     consuming the queue entry (#28809). A turn woken by a different stimulus
     projects this durable resolution as cycle context so the host
     replay is not starved behind the queue position; the untouched entry is
@@ -203,6 +197,8 @@ val ready_hitl_resolution_peek
 type spent_selection_reconciliation =
   | Selection_actionable
   | Spent_grant_replay_acknowledged
+      (** A queued decision left the queue without a turn: its continuation is
+          settled, or a person called off the chat request that stopped for it. *)
   | Tool_result_hint_retired
       (** Retire just the hint when the receipt was ACKed, a fenced
           attempt disabled its wake, or the route cannot consume it.
@@ -257,6 +253,14 @@ val reconcile_spent_selection
     [Absent_grant_retired]: reading again cannot change that answer, and a
     turn spent on it fails at the same replay lookup every cycle.
 
+    A chat request that stopped for an approval reads the decision from the
+    approval store. The row stays while that request can still take the
+    decision. Once the request has received it, or a person called the request
+    off, the row leaves without a turn. When the request ended in any other way
+    before it received the decision, the decision is a turn's. [Error] when the
+    approval or the stored run of that request cannot be read, or when that
+    request can still take the decision: the row stays.
+
     Tool-result hints check the current route before reading the outbox. An
     unreadable Codex receipt retains its selection. A receipt ACKed elsewhere,
     a held wake, or an unsupported route retires just the hint without
@@ -308,7 +312,8 @@ val reconcile_spent_selection
     comments preserve exact comment IDs and edits preserve content update times,
     so separate sources on one post remain visible. A
     [Hitl_resolved] stimulus remains queued until its exact approval id has
-    left the pending map, while later ready stimuli can still be selected.
+    left the pending map and the chat request that asked can no longer take the
+    decision, while later ready stimuli can still be selected.
     A Connector read that fails keeps that exact source pending and sets
     [event_queue_intake_error]. It does not prevent other selections in the
     same snapshot from being admitted and dispatched. An unread Ask store

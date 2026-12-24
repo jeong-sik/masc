@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for the phases of a Goal
+;; (proofs/goal_phase/GoalPhaseLaws.v). They stand apart from masc_goal so
+;; that the terminal UI shares them without the Goal store.
+
+(library
+ (name masc_goal_phase_laws)
+ (public_name masc.goal_phase_laws)
+ (wrapped false))

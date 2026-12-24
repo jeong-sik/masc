@@ -414,7 +414,7 @@ type post_request =
   | Post_goal_upsert of {
       id : string option;
       title : string;
-      measure : Wire_goals.goal_measure option;
+      measure : Goal_measure.t option;
       procedure : string;
       priority : int option;
       due_date : string option;

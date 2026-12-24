@@ -378,9 +378,7 @@ let rewrites on_air complete l title =
             else if on_air then Confirm else Ignore
   else if existsb ((=) title) l.sd_former
        then Repeat
-       else if aired l.sd_state
-            then Correct
-            else reissues on_air complete l
+       else if aired l.sd_state then Correct else reissues on_air complete l
 
 (** val revises :
     bool -> bool -> standing -> int list -> copy list -> verdict **)

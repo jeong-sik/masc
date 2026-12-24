@@ -137,7 +137,7 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     Ok (`List [ or_null written edition; or_null (fun at -> `Float at) (Story.deadline kept) ])
   | `List [ `String "airs"; `String piece; `Float at ] ->
     nothing (Database.transaction db (fun db -> Story.airs db ~piece ~at))
-  | `List [ `String "expire"; `String piece; `Float at ] ->
+  | `List [ `String "expire bulletin"; `String piece; `Float at ] ->
     nothing (Database.transaction db (fun db -> Story.expire db ~cancel:(cancel at) ~piece ~at))
   | `List [ `String "recommend"; `String id; editor; `Float at; `Float from; `Float until ] ->
     let* editor = or_nothing editor in

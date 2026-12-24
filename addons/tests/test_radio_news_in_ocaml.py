@@ -123,7 +123,7 @@ class Station(signals.Station):
                     store.db.execute("UPDATE newsroom_items SET status='aired', updated_at=? "
                                      "WHERE aired_segment_id=? AND status='queued'", (at, piece))
                 return None
-            case ["expire", str() as piece, float() as at]:
+            case ["expire bulletin", str() as piece, float() as at]:
                 return store.expire_bulletin(piece, at)
             case ["recommend", str() as name, editor, float() as at, float() as start, float() as until]:
                 with store.transaction():
@@ -467,7 +467,7 @@ class Work:
         found = self.there("SELECT id FROM segments WHERE status = 'queued' ORDER BY rowid DESC LIMIT 6")
         name = str(self.rng.choice(found)["id"]) if found else "no such piece"
         if self.rng.random() < 0.25:
-            return [["expire", name, self.now()], ["story of", name]]
+            return [["expire bulletin", name, self.now()], ["story of", name]]
         now = self.now()
         return [["run", "UPDATE segments SET status = 'finished' WHERE status = 'playing' AND channel = "
                         f"(SELECT channel FROM segments WHERE id = {sql(name)})"],

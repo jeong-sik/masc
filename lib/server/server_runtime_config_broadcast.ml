@@ -49,8 +49,8 @@ let take_trigger_policies ~base_path =
       | Error error -> Log.Server.error "%s: %s" failed (to_string error))
   in
   take
-    Server_slack_in_process_gateway.take_saved_trigger_policy
-    Server_slack_in_process_gateway.trigger_policy_load_error_to_string;
+    Server_slack_trigger_policy.take_saved_trigger_policy
+    Server_slack_trigger_policy.trigger_policy_load_error_to_string;
   take
     Server_discord_in_process_gateway.take_saved_trigger_policy
     Server_discord_in_process_gateway.trigger_policy_load_error_to_string

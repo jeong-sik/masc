@@ -893,6 +893,24 @@ let test_a_deletion_that_stops_leaves_the_login_to_the_rest () =
      | Sharing.Deleted (Ok None | Error _) | Sharing.Still_there _ -> false)
 ;;
 
+(* A list that is left makes the account look attached with no login behind it,
+   so its Keeper must still be found when the deletion is asked for again. *)
+let test_a_tool_list_that_cannot_go_is_tried_again () =
+  with_base_path
+  @@ fun base_path ->
+  share_with ~base_path [ "alpha"; "beta" ];
+  let list_of_alpha =
+    Identity_tools.catalog_path ~base_path ~keeper_name:"alpha" ~provider_id ~account
+  in
+  Fs_compat.mkdir_p list_of_alpha;
+  let delete () = ok (Sharing.delete ~base_path ~provider:(provider ()) ~account) in
+  check (list string) "nobody is taken off yet" [] (delete ()).Sharing.former_users;
+  check (list string) "alpha is still counted" [ "alpha"; "beta" ] (users ~base_path);
+  Unix.rmdir list_of_alpha;
+  check (list string) "the next deletion takes both off" [ "alpha"; "beta" ]
+    (delete ()).Sharing.former_users
+;;
+
 let () =
   Alcotest.run "keeper_shared_login"
     [ ( "files"
@@ -948,6 +966,8 @@ let () =
             test_a_deleted_login_reaches_nobody_later
         ; test_case "a deletion that stops leaves the login to the rest" `Quick
             test_a_deletion_that_stops_leaves_the_login_to_the_rest
+        ; test_case "a tool list that cannot go is tried again" `Quick
+            test_a_tool_list_that_cannot_go_is_tried_again
         ] )
     ]
 ;;

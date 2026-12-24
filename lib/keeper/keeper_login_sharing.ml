@@ -367,16 +367,22 @@ let delete ~base_path ~(provider : Provider.t) ~account =
     let rec go off = function
       | [] -> ended off (Deleted login)
       | step :: rest ->
-        (match perform step, step with
-         | Error why, (Laws.Write_login | Laws.Write_use _ | Laws.Clear_own _ | Laws.Clear_use _
-                      | Laws.Clear_login) -> stopped off why
-         | Ok (), Laws.Clear_use keeper ->
-           let off = keeper :: off in
-           (match Tools.forget_catalog_file ~base_path ~keeper_name:keeper ~provider_id ~account with
-            | Ok (_ : bool) -> go off rest
-            | Error why -> stopped off why)
-         | Ok (), (Laws.Write_login | Laws.Write_use _ | Laws.Clear_own _ | Laws.Clear_login) ->
-           go off rest)
+        let taken_off =
+          match step with
+          | Laws.Clear_use keeper -> Some keeper
+          | Laws.Write_login | Laws.Write_use _ | Laws.Clear_own _ | Laws.Clear_login -> None
+        in
+        (* The tool list goes before the record: a deletion that stops between
+           the two still finds the Keeper when it is asked for again. *)
+        let forgotten =
+          match taken_off with
+          | None -> Ok false
+          | Some keeper_name ->
+            Tools.forget_catalog_file ~base_path ~keeper_name ~provider_id ~account
+        in
+        (match Result.bind forgotten (fun (_ : bool) -> perform step) with
+         | Error why -> stopped off why
+         | Ok () -> go (Option.to_list taken_off @ off) rest)
     in
     let+ () =
       match users with

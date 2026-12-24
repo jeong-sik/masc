@@ -126,7 +126,7 @@ Operational meaning:
 - Changes to accounts, services, orders and jobs apply through a committed
   write, at **Read again**, or at restart; a plain file edit does not reach the
   next turn.
-- A server that came up without the file, or on one it refuses, runs no Keepers.
+- A server that refuses the accounts or the orders of the file runs no Keepers.
   The first committed write starts them, on the Models screen or with
   `masc models connect` too. After a hand edit, choose **Read it now** on the Models
   screen, run `masc setup` once, or restart the server.

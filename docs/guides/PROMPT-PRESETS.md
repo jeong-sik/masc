@@ -12,7 +12,7 @@ yet is treated the same way.
 
 ## Dashboard
 
-Open **Settings → Prompts**. **Saved prompt settings** lists actual saved
+Open **Settings → Shared prompts**. **Saved prompt settings** lists actual saved
 snapshots; the separate assembly-stage filter changes which prompt rows you see.
 Choose a saved snapshot to inspect its affected settings and compare it with the
 current configuration. Expand the settings list for individual names.

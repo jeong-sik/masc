@@ -19,7 +19,7 @@ answers, and with which account:
 change them on a screen. This page is for editing the file by hand.
 
 Workspace administrators can edit the whole file under
-**Settings → 고급 · TOML / 실시간 파라미터** in the Dashboard, or press **Ctrl+E** in
+**Settings → Settings file** in the Dashboard, or press **Ctrl+E** in
 the TUI Runtime workspace to open the connected server's source in `$EDITOR`. The
 server validates the TOML and checks the source path and revision at save time. The
 Dashboard offers a preview before saving.
@@ -1062,12 +1062,16 @@ needs no table. An uncatalogued Anthropic-dialect endpoint instead states `kind 
 
 ## 9. What is refused
 
-A refused save leaves the file as it was. A server that starts without the file, or on
-one it cannot read, comes up without Keepers and says why (`Model setup required: …`);
+A refused save leaves the file as it was. A server that refuses the accounts or the
+orders of the file comes up without Keepers and says why (`Model setup required: …`);
 the owner can still change the settings. The first save that is accepted starts the
 Keepers at once: one on the Models screen, one with `masc models connect`, or one of the
 whole file. When the file was corrected in an editor instead, choose **Read it now** on
 the Models screen, run `masc setup` once, or restart the server.
+
+A file that cannot be opened, that is no TOML, or that has a wrong value in another
+setting ends the server while it starts (`runtime.toml load failed: …`). A server that
+finds no file writes the one MASC ships with and starts on that.
 
 **By every read of the file**
 

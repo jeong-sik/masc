@@ -912,7 +912,7 @@ curl -fsS "$SERVER/health?full=1" |
   - 승인 화면을 녹화하거나 공유한다면 비밀값이 보일 수 있다고 여깁니다.
 - **모델을 고치는 화면이 하나로 모였습니다.** 대시보드의 **모델** 화면이 Observability의 Model
   Routing과 설정 원문, Settings의 Providers & Models와 Routing & Failover를 대신합니다. 옛
-  주소는 이어지지 않습니다. `runtime.toml` 원문은 **Settings → Advanced**에서 고칩니다
+  주소는 이어지지 않습니다. `runtime.toml` 원문은 **설정 → 설정 파일**에서 고칩니다
   (#62206). 서버가 도는 동안 편집기로 직접 고쳤으면 모델 화면의 **다시 읽기**를 누르거나
   `masc setup`을 실행해야 적용됩니다 (#62416). TUI에서는 `Ctrl+L`이 여는 모델 화면이
   Quotas & Credits와 Failover Lanes 탭, `/lane` 명령, 계정 창(`@`)의 Keeper용 계정을
@@ -923,8 +923,8 @@ curl -fsS "$SERVER/health?full=1" |
   `?mode=merged` 주소는 「서버 로그」를 엽니다. Account → Access의 「활동 기록」은 「접근
   변경」입니다 (#62215). 「프롬프트」는 「공유 프롬프트」, 「샌드박스」는 「샌드박스 ·
   디스크」(#62229), Keeper가 함께 쓰는 기억 화면은 「공유 기억」입니다 (#62303).
-- Tools 화면에 있던 설정 두 개는 원래 자리에서만 합니다. 메신저는 **Settings →
-  Connectors**, Keeper의 서비스 로그인은 그 Keeper의 설정입니다 (#62207).
+- Tools 화면에 있던 설정 두 개는 원래 자리에서만 합니다. 메신저는 **설정 → 외부
+  연결**, Keeper의 서비스 로그인은 그 Keeper의 설정입니다 (#62207).
 - Slack 앱의 Messages 탭에 보이는 추천 질문은 그 Slack 앱의 설정에서 바꿉니다. 서버가 써
   넣던 것은 없어졌습니다. 앱 설정에 이미 있으면 보이지 않던 것입니다 (#62307).
 - 비용 화면에서 Exact-Output 통과율과 Keeper별 도구 호출·실패 수가 없어졌습니다. 도구

@@ -12,8 +12,9 @@
     messages older than [before] when it is given. It finds the cut by a
     binary search over byte offsets ([find_cut], with [probe_ts] and
     [slice_lines] reading [probe_bytes] at a time), redacts the window and sets
-    [has_more] when older rows remain. [load] is the window of [load_page]
-    without [before].
+    [has_more] when older rows remain. The reading, the parsing and the
+    redaction are one pool job. [load] is the window of [load_page] without
+    [before].
     [Keeper_chat_store] includes this module. *)
 open Keeper_chat_types
 

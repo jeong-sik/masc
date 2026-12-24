@@ -8,6 +8,12 @@ import type {
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { sessionEpoch } from '../../core/auth'
+import {
+  extractObserverTopics,
+  subscribeObserverFrames,
+  subscribeObserverReconnect,
+  subscribeObserverResync,
+} from '../../core/observer'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { formatDateTimeKo } from '../../lib/format-time'
@@ -39,14 +45,18 @@ type Group = BoardPostMemories['groups'][number]
 
 const KEY = 'kn:memory:board-posts'
 
-function load(reason: 'mount' | 'manual') {
+/** The Board sends one notice for each post, comment and vote. Notices that
+ *  come within this time are answered by one read, as in the Board tab. */
+const BOARD_NOTICE_WAIT_MS = 450
+
+function load(reason: 'mount' | 'manual' | 'sse') {
   return resourceCache.fetch<BoardPostMemories>(
     KEY,
     async (signal) => {
       const res = await fetchRelayQuery<BoardPostMemoriesQuery>(query, {}, { signal })
       return res.ok ? ok(res.value.boardPostMemories) : res
     },
-    { topics: ['memory'], reason },
+    { topics: ['memory', 'board'], reason },
   )
 }
 
@@ -91,6 +101,30 @@ export function BoardPostMemories() {
   const epoch = sessionEpoch.value
   const read = resourceCache.observe<BoardPostMemories>(KEY).value
   useEffect(() => { void load('mount') }, [epoch])
+  // The answer holds post titles and what was read from the posts, so it is
+  // read again when a post may have been deleted. The notice does not say what
+  // changed on the Board.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const unsubFrames = subscribeObserverFrames((frame) => {
+      if (timer !== null || !extractObserverTopics(frame).includes('board')) return
+      timer = setTimeout(() => {
+        timer = null
+        void load('sse')
+      }, BOARD_NOTICE_WAIT_MS)
+    })
+    const unsubReconnect = subscribeObserverReconnect(() => { void load('sse') })
+    const unsubResync = subscribeObserverResync((reason) => {
+      resourceCache.invalidateKey(KEY)
+      if (reason === 'observer_resync_required') void load('sse')
+    })
+    return () => {
+      unsubFrames()
+      unsubReconnect()
+      unsubResync()
+      if (timer !== null) clearTimeout(timer)
+    }
+  }, [epoch])
 
   if (read.kind === 'failed') {
     return html`

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import * as observer from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -41,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   resourceCache.clearAll()
   resetRelayEnvironmentForTest()
@@ -72,4 +74,48 @@ it('reads again after a failed read', async () => {
   fireEvent.click(alert.querySelector('button')!)
   await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
   expect(screen.getByText('Release plan')).toBeTruthy()
+})
+
+const afterDelete = {
+  data: { boardPostMemories: { ...answer.data.boardPostMemories, groups: answer.data.boardPostMemories.groups.slice(1) } },
+}
+
+it('drops a deleted post when the Board says it changed', async () => {
+  let emit!: observer.ObserverListener
+  vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => { emit = listener; return () => {} })
+  let current: unknown = answer
+  answerWith(() => current)
+  render(html`<${BoardPostMemories} />`)
+  await screen.findByText('Release plan')
+
+  current = afterDelete
+  // The one form a Board notice has when it reaches the dashboard, for any change.
+  const notice = observer.observerFrame('message', JSON.stringify({
+    jsonrpc: '2.0', method: 'notifications/board', params: { type: 'board_changed', event_type: 'board.changed' },
+  }))
+  act(() => {
+    // The observer marks what is filed under the notice stale before it calls listeners.
+    resourceCache.invalidateTopics(observer.extractObserverTopics(notice))
+    emit(notice)
+    emit(notice)
+  })
+  await waitFor(() => { expect(screen.queryByText('Release plan')).toBeNull() })
+  expect(screen.getByText('Second post')).toBeTruthy()
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('reads again when the stream comes back after a gap', async () => {
+  let reconnected!: observer.ReconnectListener
+  vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => { reconnected = listener; return () => {} })
+  let current: unknown = answer
+  answerWith(() => current)
+  render(html`<${BoardPostMemories} />`)
+  await screen.findByText('Release plan')
+
+  current = afterDelete
+  act(() => {
+    observer.markStreamGap('stream_dropped')
+    reconnected()
+  })
+  await waitFor(() => { expect(screen.queryByText('Release plan')).toBeNull() })
 })

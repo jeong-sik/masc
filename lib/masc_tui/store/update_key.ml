@@ -1163,7 +1163,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           match selected with
                           | None -> select (if delta < 0 then len - 1 else 0)
                           | Some index when wrap -> select ((index + delta + len) mod len)
-                          | Some index -> select (Store_scroll.clamp_index len (index + delta))
+                          | Some index -> select (Text_util.clamp_index len (index + delta))
                       in
                       let popup_home_end =
                         match context with
@@ -1342,7 +1342,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                  && Nav.equal_keeper_tab
                                       m.fleet.keeper_dive_tab Nav.Keeper_chat -> (
                               let imgs =
-                                match Model.resolve_target_keeper m with
+                                match Model.target_keeper m with
                                 | Some keeper ->
                                     Chat_media.collect_chat_images ~model:m
                                       ~keeper
@@ -1774,7 +1774,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           | Keymap.Input.Char "v"
                             when norm.mods.ctrl && not norm.mods.alt ->
                               let keeper =
-                                Option.value (Model.resolve_target_keeper m)
+                                Option.value (Model.target_keeper m)
                                   ~default:(Drafts.target_keeper_key m.drafts)
                               in
                               let drafts =

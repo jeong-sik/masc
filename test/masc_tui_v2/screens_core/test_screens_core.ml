@@ -43,7 +43,7 @@ let grid_all_text (grid : Cell_grid.t) =
   List.init rows (grid_row_text grid) |> String.concat "\n"
 
 let has_substring ~needle haystack =
-  Render_util.contains_ci ~needle haystack
+  Text_util.contains_ci ~needle haystack
 
 let assert_contains ~label ~needle haystack =
   if not (has_substring ~needle haystack) then
@@ -2289,10 +2289,10 @@ let test_pr54557_settings_secret_mask () =
   let txt_set = grid_all_text g_set in
   Alcotest.(check bool)
     "PR54557/SettingsSecretEdit renders masked cursor while editing secret" true
-    (Store_scroll.contains_ci ~needle:"▏" txt_set);
+    (Text_util.contains_ci ~needle:"▏" txt_set);
   Alcotest.(check bool)
     "PR54557/SettingsSecretEdit must never leak plaintext secret" false
-    (Store_scroll.contains_ci ~needle:secret_plain txt_set)
+    (Text_util.contains_ci ~needle:secret_plain txt_set)
 
 let test_render_util_redaction_linear_and_embedded_cap () =
   (* 1. Secrets embedded INSIDE a quoted non-secret field must still be redacted. *)

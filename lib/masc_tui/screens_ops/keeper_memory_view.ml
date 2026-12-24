@@ -149,7 +149,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
               | Detail_text.Line_plain -> put (Typography.structure ~bg theme));
               incr y
             end)
-          (Store_scroll.drop skip lines)
+          (List.drop skip lines)
       end
     end
     else begin

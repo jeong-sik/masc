@@ -1144,7 +1144,7 @@ let toggle_memory_scope ~now (m : Model.t) =
           match m.knowledge.memory_diff_keeper with
           | Some _ -> None
           | None -> (
-              match Model.resolve_target_keeper m with
+              match Model.target_keeper m with
               | Some _ as k -> k
               | None -> (
                   match Observed.to_option m.fleet.keepers with

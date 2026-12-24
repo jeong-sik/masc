@@ -112,7 +112,7 @@ let keeper_enter_plan ~name ~tab (m : Model.t) : enter_plan =
           let cats = Memory_diagram_open.keeper_facts_categories facts in
           match
             List.nth_opt cats
-              (Palette_search.clamp_index (List.length cats) m.knowledge.facts_selected_index)
+              (Text_util.clamp_index (List.length cats) m.knowledge.facts_selected_index)
           with
           | Some (cat, _) -> Enter_toggle_fact_category cat
           | None -> Enter_noop)
@@ -594,7 +594,7 @@ let enter_plan (m : Model.t) : enter_plan =
                 let acting = Infra_lists.acting_keepers m in
                 match
                   List.nth_opt acting
-                    (Palette_search.clamp_index (List.length acting)
+                    (Text_util.clamp_index (List.length acting)
                        m.infra.acting_selected_index)
                 with
                 | Some k ->
@@ -943,9 +943,9 @@ let enter_hint (m : Model.t) =
                           (Option.map String.lowercase_ascii p.hearth)
                           (Some (String.lowercase_ascii h)))
                 && (String.equal q ""
-                    || Palette_search.contains_ci ~needle:q p.title
-                    || Palette_search.contains_ci ~needle:q p.author
-                    || Palette_search.contains_ci ~needle:q p.body))
+                    || Text_util.contains_ci ~needle:q p.title
+                    || Text_util.contains_ci ~needle:q p.author
+                    || Text_util.contains_ci ~needle:q p.body))
               feed.posts
     in
     if has_post then Enter_hint_dive else Enter_hint_hidden

@@ -479,7 +479,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                    ~max_w:body_w ~style:st line);
               incr y
             end)
-      (Store_scroll.drop skip rows);
+      (List.drop skip rows);
     if not (Rect.is_empty right_rect) then begin
       let panel = Card.pad_inner ~pad_x right_rect in
       let target_opt = Model.wardrobe_target ~keeper:name model in

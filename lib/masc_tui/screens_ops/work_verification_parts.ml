@@ -86,7 +86,7 @@ let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
                    line);
               incr y
             end)
-      (Store_scroll.drop skip rows)
+      (List.drop skip rows)
 
 let verification_notice (model : Model.t) =
   List.nth_opt (Work_store.verification_read_notices model.work) 0

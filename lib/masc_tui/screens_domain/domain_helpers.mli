@@ -27,9 +27,6 @@ val layout_bp : model:Model.t -> rect:Rect.t -> Layout.breakpoint
 val body_rect : bp:Layout.breakpoint -> Rect.t -> Rect.t
 val pad_x : bp:Layout.breakpoint -> Rect.t -> int
 val pad_content : bp:Layout.breakpoint -> ?pad_y:int -> Rect.t -> Rect.t
-val clamp_index : int -> int -> int
-val safe_take : int -> 'a list -> 'a list
-
 (** {1 v2.5 4-Tier Typography & Surface Styles} *)
 
 val anchor_style :
@@ -206,5 +203,4 @@ val format_local_hhmmss : tz_offset_sec:int -> string -> string
 val format_local_datetime : tz_offset_sec:int -> string -> string
 val short_hash : ?len:int -> string -> string
 val json_kv_summary : Yojson.Safe.t -> (string * string) list
-val contains_ci : needle:string -> string -> bool
 val redact_secrets_in_text : string -> string

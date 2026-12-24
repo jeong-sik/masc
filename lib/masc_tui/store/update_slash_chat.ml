@@ -35,7 +35,7 @@ let attach ~now (m : Model.t) (raw_path : string) =
     , [] )
   else
     let keeper =
-      Option.value (Model.resolve_target_keeper m)
+      Option.value (Model.target_keeper m)
         ~default:(Drafts.target_keeper_key m.drafts)
     in
     let drafts =
@@ -113,7 +113,7 @@ let detach ~now (m : Model.t) (which : [ `Last | `All | `Index of int ]) =
 
 let paste_image ~now (m : Model.t) =
   let keeper =
-    Option.value (Model.resolve_target_keeper m)
+    Option.value (Model.target_keeper m)
       ~default:(Drafts.target_keeper_key m.drafts)
   in
   let drafts =
@@ -160,7 +160,7 @@ let play ~now (m : Model.t) (arg_opt : string option) =
     match
       match viewed_keeper_name m with
       | Some k -> Some k
-      | None -> Model.resolve_target_keeper m
+      | None -> Model.target_keeper m
     with
     | None -> []
     | Some keeper ->
@@ -215,19 +215,9 @@ let play ~now (m : Model.t) (arg_opt : string option) =
             ] )
       | None -> (
           let media = find_in_chat () in
-          let needle_lc = String.lowercase_ascii trimmed in
           let contains_ci s =
-            let hay = String.lowercase_ascii s in
-            let nlen = String.length needle_lc in
-            let hlen = String.length hay in
-            if nlen = 0 || nlen > hlen then false
-            else
-              let rec scan i =
-                if i + nlen > hlen then false
-                else if String.sub hay i nlen = needle_lc then true
-                else scan (i + 1)
-              in
-              scan 0
+            (not (String.equal trimmed ""))
+            && Text_util.contains_ci ~needle:trimmed s
           in
           let matched =
             match int_of_string_opt trimmed with
@@ -237,8 +227,7 @@ let play ~now (m : Model.t) (arg_opt : string option) =
                   (fun (img : Wire_fleet.retained_image) ->
                     (match img.attachment_id with
                     | Some id ->
-                        String.equal (String.lowercase_ascii id) needle_lc
-                        || contains_ci id
+                        contains_ci id
                     | None -> false)
                     || (match img.filename with
                        | Some f -> contains_ci f
@@ -261,7 +250,7 @@ let page ~now (m : Model.t) ~(page : int) ~(target : string option) =
     match
       match viewed_keeper_name m with
       | Some k -> Some k
-      | None -> Model.resolve_target_keeper m
+      | None -> Model.target_keeper m
     with
     | None -> []
     | Some keeper ->
@@ -300,19 +289,9 @@ let page ~now (m : Model.t) ~(page : int) ~(target : string option) =
   | None, latest :: _ -> switch_to latest
   | Some raw, (_ :: _ as docs) -> (
       let trimmed = String.trim raw in
-      let needle_lc = String.lowercase_ascii trimmed in
       let contains_ci s =
-        let hay = String.lowercase_ascii s in
-        let nlen = String.length needle_lc in
-        let hlen = String.length hay in
-        if nlen = 0 || nlen > hlen then false
-        else
-          let rec scan i =
-            if i + nlen > hlen then false
-            else if String.equal (String.sub hay i nlen) needle_lc then true
-            else scan (i + 1)
-          in
-          scan 0
+        (not (String.equal trimmed ""))
+        && Text_util.contains_ci ~needle:trimmed s
       in
       let matched =
         match int_of_string_opt trimmed with
@@ -322,8 +301,7 @@ let page ~now (m : Model.t) ~(page : int) ~(target : string option) =
               (fun (doc : Wire_fleet.retained_image) ->
                 (match doc.attachment_id with
                 | Some id ->
-                    String.equal (String.lowercase_ascii id) needle_lc
-                    || contains_ci id
+                    contains_ci id
                 | None -> false)
                 || (match doc.filename with
                    | Some f -> contains_ci f

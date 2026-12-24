@@ -142,7 +142,7 @@ let move ~direction ~page_rows t =
             | End -> length - 1
             | Left | Right -> Option.value current ~default:0
           in
-          let index = Store_scroll.clamp_index length index in
+          let index = Text_util.clamp_index length index in
           let cursor =
             Option.map
               (fun (fact : W.fact) -> fact.memory_id)

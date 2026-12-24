@@ -223,7 +223,7 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   let surf_s =
                     if t.surfaces = [] then "—"
-                    else String.concat "," (H.safe_take 3 t.surfaces)
+                    else String.concat "," (List.take 3 t.surfaces)
                   in
                   push
                     {
@@ -385,7 +385,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      ~right:et.origin ();
                    incr y
                  end)
-               (Store_scroll.drop skip tools))
+               (List.drop skip tools))
   end;
   let skill_hotkey =
     if Rbac.is_allowed model.auth_session Rbac.Admin_only then
@@ -431,7 +431,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                ~style:(H.status_style ~theme Theme.Status_critical)
                ("Rejected: "
                 ^ H.redact_secrets_in_text
-                    (String.concat "; " (H.safe_take 3 sk.rejections))));
+                    (String.concat "; " (List.take 3 sk.rejections))));
           incr y
         end;
         if sk.shadows <> [] && !y < bot then begin
@@ -441,7 +441,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             (H.put_clipped ~grid ~clip:rc ~x:(rc.x + 2) ~y:!y
                ~max_w:(Int.max 0 (rc.w - 2))
                ~style:(H.status_style ~theme Theme.Status_attention)
-               ("Shadowed: " ^ String.concat ", " (H.safe_take 4 sk.shadows)));
+               ("Shadowed: " ^ String.concat ", " (List.take 4 sk.shadows)));
           incr y
         end;
         if rc.h >= 8 && !y < bot then incr y;
@@ -500,7 +500,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    ~style:row_style (sf.reference ^ extra));
               incr y
             end)
-          (Store_scroll.drop skip filtered_sf)
+          (List.drop skip filtered_sf)
     | ( Observed.Loading _
       | Observed.Absent
       | Observed.Unreported

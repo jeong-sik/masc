@@ -31,8 +31,6 @@ let empty =
     clear_confirm_armed = false;
   }
 
-let contains_ci = Store_scroll.contains_ci
-
 let source_label = function
   | Health.Source_keeper k -> "keeper:" ^ k
   | Health.Source_runtime r -> "runtime:" ^ r
@@ -44,10 +42,10 @@ let matches_filter query (inc : Health.incident) =
   let q = String.trim query in
   if String.equal q "" then true
   else
-    contains_ci ~needle:q inc.detail
-    || contains_ci ~needle:q inc.summary.en
-    || contains_ci ~needle:q inc.summary.ko
-    || contains_ci ~needle:q (source_label inc.source)
+    Text_util.contains_ci ~needle:q inc.detail
+    || Text_util.contains_ci ~needle:q inc.summary.en
+    || Text_util.contains_ci ~needle:q inc.summary.ko
+    || Text_util.contains_ci ~needle:q (source_label inc.source)
 
 let visible_entries t =
   List.filter
@@ -58,8 +56,6 @@ let visible_entries t =
       in
       status_ok && matches_filter t.filter_query inc)
     t.entries
-
-let clamp_index = Store_scroll.clamp_index
 
 let push ~occurred_at_unix ~source ~summary ~detail ~status t =
   let prev_zoomed_id =
@@ -99,8 +95,8 @@ let push ~occurred_at_unix ~source ~summary ~detail ~status t =
     | Some target -> (
         match find_id target 0 vis with
         | Some idx -> (idx, next.detail_scroll_offset)
-        | None -> (clamp_index vis_len next.selected_index, 0))
-    | None -> (clamp_index vis_len next.selected_index, next.detail_scroll_offset)
+        | None -> (Text_util.clamp_index vis_len next.selected_index, 0))
+    | None -> (Text_util.clamp_index vis_len next.selected_index, next.detail_scroll_offset)
   in
   ({ next with selected_index; detail_scroll_offset }, incident)
 
@@ -116,7 +112,7 @@ let dismiss ~id t =
   let vis_len = List.length (visible_entries next) in
   {
     next with
-    selected_index = clamp_index vis_len next.selected_index;
+    selected_index = Text_util.clamp_index vis_len next.selected_index;
     zoomed = (if vis_len = 0 then false else next.zoomed);
     show_raw_json = (if vis_len = 0 then false else next.show_raw_json);
     detail_scroll_offset = 0;
@@ -124,7 +120,7 @@ let dismiss ~id t =
 
 let selected_entry t =
   let vis = visible_entries t in
-  List.nth_opt vis (clamp_index (List.length vis) t.selected_index)
+  List.nth_opt vis (Text_util.clamp_index (List.length vis) t.selected_index)
 
 let dismiss_selected t =
   match selected_entry t with
@@ -153,7 +149,7 @@ let adjust_scroll = Store_scroll.adjust_scroll
 
 let move_selection ?viewport_rows ~delta t =
   let vis_len = List.length (visible_entries t) in
-  let selected_index = clamp_index vis_len (t.selected_index + delta) in
+  let selected_index = Text_util.clamp_index vis_len (t.selected_index + delta) in
   let scroll_offset =
     adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index
   in
@@ -189,7 +185,7 @@ let set_filter filter_query t =
     }
   in
   let vis_len = List.length (visible_entries next) in
-  { next with selected_index = clamp_index vis_len next.selected_index }
+  { next with selected_index = Text_util.clamp_index vis_len next.selected_index }
 
 let toggle_show_dismissed t =
   let next =
@@ -201,7 +197,7 @@ let toggle_show_dismissed t =
     }
   in
   let vis_len = List.length (visible_entries next) in
-  { next with selected_index = clamp_index vis_len next.selected_index }
+  { next with selected_index = Text_util.clamp_index vis_len next.selected_index }
 
 let set_zoomed zoomed t =
   if zoomed then

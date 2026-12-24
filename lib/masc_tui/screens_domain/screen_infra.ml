@@ -521,7 +521,7 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
                          (H.sanitize_single_line ev.summary));
                     incr ly
                   end)
-            (Store_scroll.drop skip combined |> H.safe_take rem_rows)
+            (List.drop skip combined |> List.take rem_rows)
         end
       end
 
@@ -1016,7 +1016,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                    let names =
                      invalid_vols
                      |> List.map (fun (g : Wire_infra.microvm_guest) -> g.keeper)
-                     |> H.safe_take 2 |> String.concat ", "
+                     |> List.take 2 |> String.concat ", "
                    in
                    ( Theme.Status_attention
                    , Glyph.Warning_triangle
@@ -1154,7 +1154,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                      incr y
                    end
                  end)
-               (H.safe_take 2 snap.ssh_pools);
+               (List.take 2 snap.ssh_pools);
              if snap.ssh_unbound_keepers_count > 0 && !y < bot then
                ignore
                  (H.put_clipped ~grid ~clip:i2 ~x:i2.x ~y:!y ~max_w:i2.w
@@ -1200,7 +1200,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                          let txt =
                            if kvs = [] then Glyph.to_utf8 Glyph.Missing_absent
                            else
-                             kvs |> H.safe_take 2
+                             kvs |> List.take 2
                              |> List.map (fun (k, v) -> k ^ ": " ^ v)
                              |> String.concat " · "
                          in
@@ -1246,7 +1246,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                            if kvs = [] then "GC · —"
                            else
                              "GC "
-                             ^ (kvs |> H.safe_take 2
+                             ^ (kvs |> List.take 2
                                |> List.map (fun (k, v) -> k ^ "=" ^ v)
                                |> String.concat " ")
                        | None ->
@@ -1413,7 +1413,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                          let txt =
                            if kvs = [] then Glyph.to_utf8 Glyph.Missing_absent
                            else
-                             kvs |> H.safe_take 2
+                             kvs |> List.take 2
                              |> List.map (fun (k, v) -> k ^ ": " ^ v)
                              |> String.concat " · "
                          in
@@ -1426,7 +1426,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                              else
                                Some
                                  ( "GC "
-                                   ^ (kvs |> H.safe_take 2
+                                   ^ (kvs |> List.take 2
                                      |> List.map (fun (k, v) -> k ^ "=" ^ v)
                                      |> String.concat " ")
                                  , H.secondary_style ~theme () )
@@ -1892,7 +1892,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
         ~lang inf
     else
       let total_ch = List.length changes in
-      let sel_ch_idx = H.clamp_index total_ch inf.change_selected_index in
+      let sel_ch_idx = Text_util.clamp_index total_ch inf.change_selected_index in
       let start_ch, _ =
         Table.compute_viewport ~total_rows:total_ch ~viewport_rows:ch_inner.h
           ~scroll:inf.change_scroll_offset ~selected:(Some sel_ch_idx)
@@ -1938,7 +1938,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
               ~right:r_meta ();
             incr y
           end)
-        (Store_scroll.drop start_ch changes)
+        (List.drop start_ch changes)
   end;
   (* Right Card: the selected call's recorded text, syntax-highlighted *)
   let diff_subtitle =
@@ -2777,7 +2777,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
             | Infra_store.Entry_log e -> format_log_row e
             | Infra_store.Entry_event ev -> format_event_row idx ev)
       in
-      let sel = H.clamp_index timeline_len inf.selected_index in
+      let sel = Text_util.clamp_index timeline_len inf.selected_index in
       ignore
         (Table.draw_virtual grid ~rect:stream_inner ~theme ~caps:H.default_caps
            ~lang ~col_gap:(Layout.table_col_gap bp) ~scroll:inf.scroll_offset
@@ -2789,7 +2789,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
   let sel_entry =
     if timeline_len = 0 then None
     else
-      let idx = H.clamp_index timeline_len inf.selected_index in
+      let idx = Text_util.clamp_index timeline_len inf.selected_index in
       match timeline_source with
       | `Logs arr -> Some (Infra_store.Entry_log (Array.unsafe_get arr idx))
       | `Events arr -> Some (Infra_store.Entry_event (Array.unsafe_get arr idx))
@@ -2875,7 +2875,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
             Int.min max_scroll (Int.max 0 inf.detail_scroll_offset)
           in
           let msg_skip = Int.min msg_n eff_scroll in
-          let vis_msg = Store_scroll.drop msg_skip msg_lines in
+          let vis_msg = List.drop msg_skip msg_lines in
           let vis_msg_n = Int.min (List.length vis_msg) (Int.max 0 (bot - !y)) in
           if vis_msg_n > 0 then begin
             Card.draw_left_rail ~tone:lvl_tone grid ~x:content.x ~y:!y
@@ -3043,7 +3043,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
                          ~style:(H.secondary_style ~theme ()) line);
                     incr y
                   end)
-            (Store_scroll.drop skip all_rows)
+            (List.drop skip all_rows)
         end
   end;
   match acting_rect_opt with
@@ -3066,7 +3066,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
                   ~en:"No actively acting keepers"))
         else
           let total = List.length acting_list in
-          let sel = H.clamp_index total inf.acting_selected_index in
+          let sel = Text_util.clamp_index total inf.acting_selected_index in
           let start_i, _ =
             Table.compute_viewport ~total_rows:total ~viewport_rows:act_inner.h
               ~scroll:0 ~selected:(Some sel)
@@ -3101,7 +3101,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
                         kp));
                 incr y
               end)
-            (Store_scroll.drop start_i acting_list)
+            (List.drop start_i acting_list)
       end
   | Some _ | None -> ()
 
@@ -3242,7 +3242,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 ~en:"Loading workspace tree…"))
     else
       let total = List.length nodes in
-      let sel = H.clamp_index total code.tree_selected_index in
+      let sel = Text_util.clamp_index total code.tree_selected_index in
       let start_i, _ =
         Table.compute_viewport ~total_rows:total ~viewport_rows:left_inner.h
           ~scroll:code.tree_scroll_offset ~selected:(Some sel)
@@ -3298,7 +3298,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    diff_s);
             incr y
           end)
-        (Store_scroll.drop start_i nodes)
+        (List.drop start_i nodes)
   end;
   let right_subtitle =
     match code.right_mode with
@@ -3378,7 +3378,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  ~max_w:vis_rect.w ~style:st txt);
             incr y
           end)
-        (Store_scroll.drop skip lines)
+        (List.drop skip lines)
     in
     match code.right_mode with
     | Infra_store.Code_file -> (
@@ -3496,7 +3496,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         (Code_lexer.draw_row ~clip:vis_rect grid ~x:code_x ~y:py
                            ~max_w:code_w ~theme ~bg:row_bg segs)
                   end)
-                (Store_scroll.drop skip rows |> H.safe_take vis_rect.h);
+                (List.drop skip rows |> List.take vis_rect.h);
               (* The names on the cursor's line, in a card just under it (or
                  over it when the view ends first), so the line stays in
                  sight while one is picked. *)
@@ -3535,7 +3535,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                ~ko:(Printf.sprintf "%d행의 이름" picker.line)
                                ~en:(Printf.sprintf "Names on line %d" picker.line))))
                   in
-                  let sel = H.clamp_index total picker.selected in
+                  let sel = Text_util.clamp_index total picker.selected in
                   let start_i, _ =
                     Table.compute_viewport ~total_rows:total
                       ~viewport_rows:(Int.max 1 inner.h) ~scroll:0 ~selected:(Some sel)
@@ -3561,7 +3561,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                   ~bg:row_bg)
                              pick.name)
                       end)
-                    (Store_scroll.drop start_i names)
+                    (List.drop start_i names)
             end)
     | Infra_store.Code_search_results -> (
         match Observed.to_option code.search_result with
@@ -3578,7 +3578,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    (Say.make ~ko:"검색 결과 없음" ~en:"No search matches"))
             else
               let total = List.length res.matches in
-              let sel = H.clamp_index total code.search_selected_index in
+              let sel = Text_util.clamp_index total code.search_selected_index in
               let start_i, _ =
                 Table.compute_viewport ~total_rows:total
                   ~viewport_rows:(Int.max 1 vis_rect.h)
@@ -3614,7 +3614,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                             (H.sanitize_single_line mt.text)));
                     incr y
                   end)
-                (Store_scroll.drop start_i res.matches)
+                (List.drop start_i res.matches)
         | Some _ | None ->
             ignore
               (H.put_clipped ~grid ~clip:hdr_rect ~x:hdr_rect.x ~y:hdr_rect.y
@@ -3646,7 +3646,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       ~en:"The language server found no place"))
             else
               let total = List.length locations in
-              let sel = H.clamp_index total code.lsp_selected_index in
+              let sel = Text_util.clamp_index total code.lsp_selected_index in
               let start_i, _ =
                 Table.compute_viewport ~total_rows:total
                   ~viewport_rows:(Int.max 1 vis_rect.h)
@@ -3681,7 +3681,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                             (if location.in_workspace then "" else outside)));
                     incr y
                   end)
-                (Store_scroll.drop start_i locations)
+                (List.drop start_i locations)
         | Some request, Some (Wire_infra.Lsp_symbols _) ->
             let rows = Infra_store.lsp_symbol_rows inf in
             let total = List.length rows in
@@ -3698,7 +3698,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    (Say.make ~ko:"언어 서버가 찾은 심볼이 없어요"
                       ~en:"The language server found no symbol"))
             else
-              let sel = H.clamp_index total code.lsp_selected_index in
+              let sel = Text_util.clamp_index total code.lsp_selected_index in
               let start_i, _ =
                 Table.compute_viewport ~total_rows:total
                   ~viewport_rows:(Int.max 1 vis_rect.h)
@@ -3738,7 +3738,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          line_label);
                     incr y
                   end)
-                (Store_scroll.drop start_i rows)
+                (List.drop start_i rows)
         | Some request, Some (Wire_infra.Lsp_hover_text text) -> (
             header (lsp_asked_label ~lang request);
             match text with
@@ -3763,7 +3763,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                            ~style:(H.row_text_style ~theme ~selected:false ~focused:false
                                      ~bg:theme.surface_1)
                            (H.sanitize_single_line line)))
-                  (Store_scroll.drop skip lines))
+                  (List.drop skip lines))
         | Some request, None ->
             header (lsp_asked_label ~lang request);
             H.draw_observed_placeholder ~grid ~rect:vis_rect ~theme ~lang code.lsp_answer

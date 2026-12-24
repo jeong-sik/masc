@@ -279,7 +279,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               Palette_search.palette_filtered_keepers model
               |> List.mapi (fun idx (k : Wire_fleet.keeper_summary) ->
                      let g, tone =
-                       Render_util.keeper_health_glyph_and_tone k.health
+                       Fleet_roster.keeper_health_glyph_and_tone k.health
                      in
                      Palette_item
                        {
@@ -312,7 +312,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               0 rows
           in
           let clamped_sel =
-            Palette_search.clamp_index selectable_count model.palette.selected
+            Text_util.clamp_index selectable_count model.palette.selected
           in
           let selected_row_pos =
             let rec find i =

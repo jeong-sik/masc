@@ -49,7 +49,7 @@ let draw_changes ~(model : Model.t) ~grid ~(rect : Rect.t) ~(theme : Theme.t) =
                  ~style:(H.row_text_style ~theme ~selected:is_sel ~focused ~bg)
                  c.path)
           end)
-        (Store_scroll.drop start_i changes)
+        (List.drop start_i changes)
 
 let hunk_text (h : Wire_infra.git_diff_hunk) =
   Printf.sprintf "@@ -%d,%d +%d,%d @@%s" h.old_start h.old_count h.new_start
@@ -220,4 +220,4 @@ let draw_diff ~(model : Model.t) ~grid ~(hdr_rect : Rect.t) ~(vis_rect : Rect.t)
           let y = vis_rect.y + i in
           if y < Rect.bottom vis_rect then
             draw_row ~grid ~theme ~language ~rect:vis_rect ~y row)
-        (Store_scroll.drop skip rows)
+        (List.drop skip rows)

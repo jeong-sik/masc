@@ -134,7 +134,7 @@ let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :
       let total_out = List.length wrapped_out in
       let out_tone = if res.is_error then Detail_text.Line_error else Detail_text.Line_plain in
       if folded && total_out > 6 then (
-        push_all ~tone:out_tone (Detail_text.take_n 6 wrapped_out);
+        push_all ~tone:out_tone (List.take 6 wrapped_out);
         push_all ~tone:Detail_text.Line_accent
           (Detail_text.wrap_lines ~width:w
              (Say.resolve lang
@@ -237,7 +237,7 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
           else
             let diag_n = List.length pv.diagnostics in
             let shown_diags =
-              if folded && diag_n > 6 then Detail_text.take_n 4 pv.diagnostics
+              if folded && diag_n > 6 then List.take 4 pv.diagnostics
               else pv.diagnostics
             in
             List.iter
@@ -325,7 +325,7 @@ let exact_run_inspector_lines ~width (m : Model.t) ~run_id : Detail_text.styled_
                               n)))))
             else if folded && n > 16 then (
               push ~tone:Detail_text.Line_section heading;
-              push_all (Detail_text.take_n 12 wrapped);
+              push_all (List.take 12 wrapped);
               push_all ~tone:Detail_text.Line_accent
                 (Detail_text.wrap_lines ~width:w
                    (Say.resolve lang
@@ -390,5 +390,5 @@ let artifact_json_wrapped_lines ~width raw_body : string list =
 let log_detail_visible_tree_lines ~fold (tree_lines : Masc_tui_ui.Json_tree.line list) =
   let total = List.length tree_lines in
   if Model.equal_fold_mode fold Model.Fold_compact && total > 12 then
-    (Detail_text.take_n 8 tree_lines, total - 8)
+    (List.take 8 tree_lines, total - 8)
   else (tree_lines, 0)

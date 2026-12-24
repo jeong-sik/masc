@@ -227,7 +227,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
                         put (Typography.accent ~bg ~bold:true theme)
                     | Detail_text.Line_plain | Detail_text.Line_selected ->
                         put (Typography.primary ~bg theme))
-                (Store_scroll.drop scroll lines |> List.take rect.h)
+                (List.drop scroll lines |> List.take rect.h)
           in
           let tab_lines =
             Work_detail_lines.verification_dive_tab_lines ~width:content.w model v

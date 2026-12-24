@@ -1,7 +1,5 @@
 let default_viewport_rows = 15
 
-let clamp_index = Masc_tui_core.Text_util.clamp_index
-
 let adjust_scroll ?(viewport_rows = default_viewport_rows) ~scroll selected =
   let vr = max 1 viewport_rows in
   let scroll = max 0 scroll in
@@ -28,9 +26,3 @@ let clamp_scroll ?max_scroll offset =
   match max_scroll with
   | None -> non_neg
   | Some hi -> min (max 0 hi) non_neg
-
-let contains_ci = Masc_tui_core.Text_util.contains_ci
-
-let rec drop n xs =
-  if n <= 0 then xs
-  else match xs with [] -> [] | _ :: tl -> drop (n - 1) tl

@@ -329,7 +329,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
             in
             let t_total = List.length linked in
             let t_sel =
-              Store_scroll.clamp_index t_total model.work.goal_dive_task_index
+              Text_util.clamp_index t_total model.work.goal_dive_task_index
             in
             let t_skip =
               if t_total <= 0 || t_body.h <= 0 then 0
@@ -431,11 +431,11 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
                            ~style:(Typography.whisper ~bg:rbg theme)
                            who)
                   end)
-                (Store_scroll.drop t_skip linked |> List.take t_body.h);
+                (List.drop t_skip linked |> List.take t_body.h);
             if not (Rect.is_empty verif_r) then begin
               let v_total = List.length verifs in
               let v_sel =
-                Store_scroll.clamp_index v_total model.work.goal_dive_verif_index
+                Text_util.clamp_index v_total model.work.goal_dive_verif_index
               in
               let v_pos_suffix =
                 if v_total > 1 then Printf.sprintf " · %d/%d" (v_sel + 1) v_total
@@ -576,7 +576,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
                                ~style:(Typography.whisper ~bg:rbg theme)
                                by_s)
                       end)
-                    (Store_scroll.drop v_skip verifs |> List.take vlist_r.h);
+                    (List.drop v_skip verifs |> List.take vlist_r.h);
                   (match List.nth_opt verifs v_sel with
                   | Some v when not (Rect.is_empty preview_r) ->
                       let check_r, diff_r =

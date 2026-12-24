@@ -314,5 +314,5 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
       ks.github_login.error;
     List.iter
       (fun ln -> push_all (Detail_text.wrap_lines ~width:w ("  | " ^ ln)))
-      (Detail_text.take_n 12 (List.rev ks.github_login.output_lines)));
+      (List.take 12 (List.rev ks.github_login.output_lines)));
   List.rev !lines

@@ -194,7 +194,7 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                                (indent ^ htxt));
                           incr ry
                         end)
-                      (H.safe_take 6 headings);
+                      (List.take 6 headings);
                   if !ry < rbot then begin
                     H.draw_divider ~grid ~rect:rail_rect ~y:!ry ~theme ();
                     incr ry
@@ -231,7 +231,7 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                                   (Glyph.to_utf8 Glyph.External_arrow ^ " " ^ bl));
                              incr ry
                            end)
-                         (H.safe_take 6 bls));
+                         (List.take 6 bls));
                   if d.lint_findings <> [] && !ry + 1 < rbot then begin
                     let has_warning =
                       List.exists
@@ -294,7 +294,7 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                              in
                              x := !x + w + 1
                            end)
-                         (H.safe_take 5 bls));
+                         (List.take 5 bls));
                 end;
                 if not (Rect.is_empty rule) then
                   H.draw_divider ~grid ~rect:rule ~y:rule.y ~theme ();
@@ -412,7 +412,7 @@ let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_state.t) ~cache
                        (Glyph.to_utf8 Glyph.External_arrow ^ " " ^ bl));
                   incr y
                 end)
-              (H.safe_take 6 d.backlinks);
+              (List.take 6 d.backlinks);
             if !y < bottom then begin
               H.draw_divider ~grid ~rect:side_inner ~y:!y ~theme
                 ~label:
@@ -461,7 +461,7 @@ let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_state.t) ~cache
                           ~y:!y ~max_w:side_inner.w ~style lbl);
                   incr y
                 end)
-              (H.safe_take 6 d.outgoing_links);
+              (List.take 6 d.outgoing_links);
             if d.lint_findings <> [] && !y < bottom then begin
               H.draw_divider ~grid ~rect:side_inner ~y:!y ~theme ~label:"Lint"
                 ();
@@ -493,7 +493,7 @@ let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_state.t) ~cache
                          txt);
                     incr y
                   end)
-                (H.safe_take 4 d.lint_findings)
+                (List.take 4 d.lint_findings)
             end
         | None ->
             H.draw_observed_placeholder ~grid ~rect:side_inner ~theme ~lang
@@ -809,7 +809,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
                 ~h:1 ~theme;
               let txt =
                 Printf.sprintf "orphan: %s"
-                  (String.concat ", " (H.safe_take 4 orphs))
+                  (String.concat ", " (List.take 4 orphs))
               in
               ignore
                 (H.put_clipped ~grid ~clip:l_rect ~x:(tx + 2) ~y:!ly
@@ -838,7 +838,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
                 ~right_style:(H.whisper_style ~theme ()) ~left:line ~right:age ();
               incr ly
             end)
-          (H.safe_take (log_rows - 1) log_entries)
+          (List.take (log_rows - 1) log_entries)
       end
     end;
     draw_wiki_preview ~show_inline_rail:frame.inline_rail ~zoomed:false

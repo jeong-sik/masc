@@ -94,7 +94,7 @@ let selected_facts_tree_category_graph ~keeper (k : Knowledge_state.t) =
       let cats = keeper_facts_categories facts in
       let focus_id =
         match
-          List.nth_opt cats (Palette_search.clamp_index (List.length cats) k.facts_selected_index)
+          List.nth_opt cats (Text_util.clamp_index (List.length cats) k.facts_selected_index)
         with
         | Some (_, (f : Wire_keeper_memory.keeper_ordinary_fact) :: _) ->
             Some f.memory_id
@@ -134,7 +134,7 @@ let selected_event_of_activity ~keeper (act : Wire_keeper_memory.keeper_memory_a
       | [] -> None
       | evs ->
           List.nth_opt evs
-            (Palette_search.clamp_index (List.length evs) k.selected_activity_index))
+            (Text_util.clamp_index (List.length evs) k.selected_activity_index))
 
 let equal_merge_chart_kind a b =
   match a, b with

@@ -56,7 +56,7 @@ let code_fuzzy_matches ~query (m : Model.t) : string list =
     | Some _ | None -> []
   in
   let q = String.trim query in
-  if String.equal q "" then Detail_text.take_n 20 files
+  if String.equal q "" then List.take 20 files
   else
     files
     |> List.filter_map (fun path ->

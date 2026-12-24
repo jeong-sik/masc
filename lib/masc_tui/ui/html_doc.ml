@@ -558,10 +558,6 @@ let project source =
   let nodes = Html.parse_html source in
   { blocks = flow 0 nodes; images = collect_images nodes }
 
-let contains_ci ~needle ~haystack =
-  let n = String.trim needle in
-  not (String.equal n "") && Masc_tui_core.Text_util.contains_ci ~needle:n haystack
-
 let split_long_word ~max_width word =
   let clusters = Grapheme.split_clusters word in
   let buf = Buffer.create (String.length word) in
@@ -735,8 +731,9 @@ let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
   let sep_st = Style.make ~fg:(Color.of_rgb theme.border_subtle) ~bg () in
   let mk style text =
     let is_search_match =
-      if String.equal (String.trim search_query) "" then false
-      else contains_ci ~needle:search_query ~haystack:text
+      let needle = String.trim search_query in
+      (not (String.equal needle ""))
+      && Masc_tui_core.Text_util.contains_ci ~needle text
     in
     { text; style; is_search_match; image_part = None }
   in

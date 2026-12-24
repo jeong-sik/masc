@@ -296,7 +296,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | [ a ] -> draw_claim_rail ~tag:"A" ~tone:Theme.Status_ai a
                 | [] -> ()
               end)
-            (Store_scroll.drop start_c conflicts |> H.safe_take max_conflicts)
+            (List.drop start_c conflicts |> List.take max_conflicts)
         end
         else if
           wm.active_conflicts <> []
@@ -367,7 +367,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               let max_w = Int.max 0 (bottom - !y - reserve_acts) in
               let sel_s_idx =
                 if total_s > 0 && k.selected_index >= n_conflicts then
-                  Some (H.clamp_index total_s (k.selected_index - n_conflicts))
+                  Some (Text_util.clamp_index total_s (k.selected_index - n_conflicts))
                 else None
               in
               let start_s, _ =
@@ -470,7 +470,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                           ~left:left_s ~right:acts_s ());
                     incr y
                   end)
-                (Store_scroll.drop start_s scope_entries |> H.safe_take max_w);
+                (List.drop start_s scope_entries |> List.take max_w);
               List.concat_map
                 (fun (w : Wire_world_memory.librarian_writer_row) ->
                   w.available_act_tokens)
@@ -693,7 +693,7 @@ let draw_memory_subview_card ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               put (H.text_style ~theme ()));
           incr y
         end)
-      (Store_scroll.drop skip lines)
+      (List.drop skip lines)
   end
 
 let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)

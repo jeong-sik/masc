@@ -396,7 +396,7 @@ let open_connector_form_populated (m : Model.t) =
     | [] -> ""
   in
   let keeper_default =
-    Option.value (Model.resolve_target_keeper m) ~default:""
+    Option.value (Model.target_keeper m) ~default:""
   in
   let modal0 = Model.inline_modal_for Nav.Connector_form in
   let fields =

@@ -12308,7 +12308,7 @@ let test_feature_wave1_store_and_polish_nits () =
     (has_cmd
        (function
          | Cmd.Copy_clipboard s ->
-             Store_scroll.contains_ci ~needle:"ran cargo test" s
+             Text_util.contains_ci ~needle:"ran cargo test" s
          | _ -> false)
        cmds_evt_y);
   let m_logs_s1, _ = Update.step ~now:t1 m_logs (Msg.Key_event (char_key "s")) in
@@ -18849,7 +18849,7 @@ let test_ux_sweep_12_fixes () =
     true
     (String.is_valid_utf_8 sum_ko
      && Masc_tui_term.Grapheme.display_width sum_ko <= 160
-     && Store_scroll.contains_ci ~needle:"검증요청상태오류" sum_ko);
+     && Text_util.contains_ci ~needle:"검증요청상태오류" sum_ko);
   (* 9e. Finding #6: Review_failed + AwaitingVerification allows human recovery *)
   let tk_fail =
     mk_task "tk-fail" "g-exec"

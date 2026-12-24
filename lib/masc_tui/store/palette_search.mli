@@ -4,8 +4,6 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
-val clamp_index : int -> int -> int
-
 val fuzzy_score : query:string -> string -> int option
 
 type palette_section =
@@ -70,4 +68,3 @@ val open_palette : Model.t -> Model.palette_mode -> Model.t * Cmd.t list
 
 val palette_filtered_keepers : Model.t -> Wire_fleet.keeper_summary list
 
-val contains_ci : needle:string -> string -> bool

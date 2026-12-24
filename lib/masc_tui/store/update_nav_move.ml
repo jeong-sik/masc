@@ -8,13 +8,13 @@ let move_sidebar (m : Model.t) (dir : Keymap.move_dir) =
   else
     let next_cursor =
       match dir with
-      | Keymap.Up -> Palette_search.clamp_index n (m.nav.sidebar_cursor - 1)
-      | Keymap.Down -> Palette_search.clamp_index n (m.nav.sidebar_cursor + 1)
-      | Keymap.Page_up -> Palette_search.clamp_index n (m.nav.sidebar_cursor - 6)
-      | Keymap.Page_down -> Palette_search.clamp_index n (m.nav.sidebar_cursor + 6)
+      | Keymap.Up -> Text_util.clamp_index n (m.nav.sidebar_cursor - 1)
+      | Keymap.Down -> Text_util.clamp_index n (m.nav.sidebar_cursor + 1)
+      | Keymap.Page_up -> Text_util.clamp_index n (m.nav.sidebar_cursor - 6)
+      | Keymap.Page_down -> Text_util.clamp_index n (m.nav.sidebar_cursor + 6)
       | Keymap.Home -> 0
       | Keymap.End -> n - 1
-      | Keymap.Left | Keymap.Right -> Palette_search.clamp_index n m.nav.sidebar_cursor
+      | Keymap.Left | Keymap.Right -> Text_util.clamp_index n m.nav.sidebar_cursor
     in
     let inner_h = Nav_sidebar.sidebar_inner_height m in
     let scroll =
@@ -177,7 +177,7 @@ let apply_move (m : Model.t) dir =
     | Some Nav.Palette ->
         let delta = move_delta dir in
         let len = Palette_search.palette_len m in
-        let selected = Palette_search.clamp_index len (m.palette.selected + delta) in
+        let selected = Text_util.clamp_index len (m.palette.selected + delta) in
         let list_h =
           let modal_h = min (max 0 (m.viewport.rows - 4)) 22 in
           let inner_h = max 0 (modal_h - 2) in

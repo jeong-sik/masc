@@ -985,8 +985,6 @@ val keeper_diagnostic_banner_height : name:string -> avail_h:int -> t -> int
     {!keeper_diagnostic_banner}, shared by {!Chat_transcript} and
     {!Memory_diagram} so chat scroll and Kitty image placement stay in sync. *)
 
-val resolve_target_keeper : t -> string option
-
 val expected_workspace_of : t -> Wire_common.expected_workspace option
 (** The workspace [/health] reported, as a write's [expected_workspace]
     precondition; [None] until a full health read named it. *)

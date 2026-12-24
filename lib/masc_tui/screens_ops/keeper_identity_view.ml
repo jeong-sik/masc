@@ -72,5 +72,5 @@ let render_identity_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                      ln.text));
             incr y
           end)
-        (Store_scroll.drop skip lines)
+        (List.drop skip lines)
     end

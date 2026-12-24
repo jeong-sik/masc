@@ -3124,7 +3124,7 @@ let test_journeys_tab_multipane_dives_safety () =
     false
     (has_cmd
        (function
-         | Cmd.Open_external_url url -> Store_scroll.contains_ci ~needle:"masc" url
+         | Cmd.Open_external_url url -> Text_util.contains_ci ~needle:"masc" url
          | _ -> false)
        cmds_o);
   let _, cmds_y = step m_dive_bleed (char_key "y") in
@@ -3162,7 +3162,7 @@ let test_journeys_tab_multipane_dives_safety () =
     (has_cmd
        (function
          | Cmd.Copy_clipboard s ->
-             Store_scroll.contains_ci ~needle:"stale.example.com" s
+             Text_util.contains_ci ~needle:"stale.example.com" s
          | _ -> false)
        cmds_wy);
 
@@ -8801,7 +8801,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
        (Some (Nav.Inline_action (Nav.Gate_reject "g-1")))
      &&
      match m_inl_d.inline_modal with
-     | Some md -> Store_scroll.contains_ci ~needle:"7890[]" (Model.modal_field_value ~key:"reason" md)
+     | Some md -> Text_util.contains_ci ~needle:"7890[]" (Model.modal_field_value ~key:"reason" md)
      | None -> false);
 
   (* Settings inline field edit: 7890[] types literally, no tab switch / overlay *)

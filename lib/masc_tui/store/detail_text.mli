@@ -35,8 +35,6 @@ val split_dive_with_json_store :
     content: both when [show_raw_json] and the rect is at least 88 wide, only
     the right one when it is narrower, only the left one without raw JSON. *)
 
-val take_n : int -> 'a list -> 'a list
-
 val parse_json_or_wrap_store : key:string -> string -> Yojson.Safe.t
 
 val extract_embedded_json_store : string -> (string * [> `Assoc of (string * Yojson.Safe.t) list | `List of Yojson.Safe.t list ]) option

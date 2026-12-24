@@ -1,13 +1,5 @@
 open Masc_tui_core
 
-let take_n n xs =
-  let rec go k acc = function
-    | _ when k <= 0 -> List.rev acc
-    | [] -> List.rev acc
-    | x :: rest -> go (k - 1) (x :: acc) rest
-  in
-  go n [] xs
-
 let markdown_max_scroll ~theme ~width ~height ?embeds text =
   if width <= 0 || height <= 0 then 0
   else

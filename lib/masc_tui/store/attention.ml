@@ -56,8 +56,6 @@ let compare_entry (a : entry) (b : entry) =
     if c_time <> 0 then c_time else String.compare a.id b.id
 
 let adjust_scroll = Store_scroll.adjust_scroll
-let clamp_index = Store_scroll.clamp_index
-
 let sort_and_dedup entries =
   let sorted = List.stable_sort compare_entry entries in
   let rec dedup seen acc = function
@@ -157,7 +155,7 @@ let selected_index items t =
   match t.selected_id, items with
   | Some id, _ -> index_of_id id items
   | None, [] -> None
-  | None, _ :: _ -> Some (clamp_index (List.length items) t.triage_index)
+  | None, _ :: _ -> Some (Text_util.clamp_index (List.length items) t.triage_index)
 
 let position_selection ?viewport_rows t = function
   | None -> { t with triage_index = 0; triage_scroll_offset = 0 }
@@ -219,12 +217,12 @@ let filtered_items ~query t =
   else
     List.filter
       (fun (e : entry) ->
-        Store_scroll.contains_ci ~needle:q e.title
-        || Store_scroll.contains_ci ~needle:q e.summary
-        || Store_scroll.contains_ci ~needle:q e.id
+        Text_util.contains_ci ~needle:q e.title
+        || Text_util.contains_ci ~needle:q e.summary
+        || Text_util.contains_ci ~needle:q e.id
         ||
         match e.keeper with
-        | Some k -> Store_scroll.contains_ci ~needle:q k
+        | Some k -> Text_util.contains_ci ~needle:q k
         | None -> false)
       t.items
 
@@ -255,14 +253,14 @@ let move_triage ?(query = "") ?viewport_rows ~delta t =
   let items = filtered_items ~query t in
   let index =
     match selected_index items t with
-    | Some idx -> clamp_index (List.length items) (idx + delta)
+    | Some idx -> Text_util.clamp_index (List.length items) (idx + delta)
     | None -> 0
   in
   select_from_items ?viewport_rows index items t
 
 let select_triage_index ?(query = "") idx t =
   let items = filtered_items ~query t in
-  select_from_items (clamp_index (List.length items) idx) items t
+  select_from_items (Text_util.clamp_index (List.length items) idx) items t
 
 let set_auto_advance auto_advance t = { t with auto_advance }
 

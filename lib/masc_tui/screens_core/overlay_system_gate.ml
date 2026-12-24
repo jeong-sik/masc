@@ -691,7 +691,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                         ~max_width:body_r.w ln));
                                 incr by
                               end)
-                            (Store_scroll.drop skip lines)
+                            (List.drop skip lines)
                       | None ->
                           ignore
                             (Markdown.draw grid ~rect:body_r ~theme
@@ -716,7 +716,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                     ln));
                             incr by
                           end)
-                        (Store_scroll.drop skip lines)
+                        (List.drop skip lines)
               end
         end
     | Nav.Micro_viewport ->

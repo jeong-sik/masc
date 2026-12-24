@@ -77,7 +77,7 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
       if len <= 0 then (m, [])
       else
         let delta = match dir with Keymap.Next -> 1 | Keymap.Prev -> -1 in
-        let cur = Palette_search.clamp_index len m.palette.selected in
+        let cur = Text_util.clamp_index len m.palette.selected in
         let selected = (cur + delta + len) mod len in
         let list_h =
           let modal_h = min (max 0 (m.viewport.rows - 4)) 22 in

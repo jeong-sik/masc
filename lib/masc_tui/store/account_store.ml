@@ -82,20 +82,6 @@ let utf8_char_count s =
   in
   loop 0 0
 
-let drop_last_utf8 s =
-  let len = String.length s in
-  if len = 0 then ""
-  else
-    let rec walk i prev =
-      if i >= len then prev
-      else
-        let d = String.get_utf_8_uchar s i in
-        let step = Int.max 1 (Uchar.utf_decode_length d) in
-        walk (i + step) i
-    in
-    let cut = walk 0 0 in
-    String.sub s 0 cut
-
 let masked_draft_display (ed : token_editor) =
   let n = utf8_char_count ed.draft in
   if n = 0 then ""
@@ -137,7 +123,7 @@ let backspace_token_text t =
     token_editor =
       {
         t.token_editor with
-        draft = drop_last_utf8 t.token_editor.draft;
+        draft = Text_util.drop_last_utf8 t.token_editor.draft;
         error = None;
       };
   }

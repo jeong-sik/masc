@@ -61,7 +61,7 @@ let render_logs_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                      ln.text));
             incr y
           end)
-        (Store_scroll.drop skip lines)
+        (List.drop skip lines)
     end
 
 let render_runtime_trace_section grid ~(rect : Rect.t) ~(theme : Theme.t)

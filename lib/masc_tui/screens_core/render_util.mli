@@ -55,9 +55,6 @@ val freshness_pill :
 val attention_kind_tag : Health.attention_kind -> Say.t
 val attention_kind_keeper : Health.attention_kind -> string option
 
-val keeper_health_glyph_and_tone :
-  Wire_fleet.keeper_health -> Glyph.t * Theme.status_token
-
 val format_hhmm_with_offset : tz_offset_sec:int -> float -> string option
 (** Pure wall-clock [HH:MM] formatter from Unix epoch seconds shifted by
     [tz_offset_sec] ([None] when [<= 0.0] or non-finite). *)
@@ -73,9 +70,6 @@ val format_relative_age : now_unix:float -> at_unix:float -> string option
 val format_milli_candles : string -> string
 (** Format a decimal milli-candle ledger string (e.g. ["12450"]) as ["12.45 C"]
     without raising on malformed input. *)
-
-val contains_ci : needle:string -> string -> bool
-(** Case-insensitive ASCII substring search (zero regex). *)
 
 val draw_pill :
   ?clip:Rect.t ->

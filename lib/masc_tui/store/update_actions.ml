@@ -340,7 +340,7 @@ and submit_composer ~now ~mode (m : Model.t) =
               in
               ({ sent with drafts }, cmds))
         | None ->
-        match Model.resolve_target_keeper m with
+        match Model.target_keeper m with
         | None ->
             let opened, cmds =
               Palette_search.open_palette m Model.Palette_keepers
@@ -445,7 +445,7 @@ and confirm_palette ~now (m : Model.t) =
       let items = Palette_search.palette_entries m in
       match
         List.nth_opt items
-          (Palette_search.clamp_index (List.length items) m.palette.selected)
+          (Text_util.clamp_index (List.length items) m.palette.selected)
       with
       | None -> ({ m with nav = { m.nav with overlay = None } }, [])
       | Some entry -> (
@@ -588,7 +588,7 @@ and confirm_palette ~now (m : Model.t) =
       let items = Palette_search.palette_filtered_keepers m in
       match
         List.nth_opt items
-          (Palette_search.clamp_index (List.length items) m.palette.selected)
+          (Text_util.clamp_index (List.length items) m.palette.selected)
       with
       | None -> ({ m with nav = { m.nav with overlay = None } }, [])
       | Some k ->

@@ -223,7 +223,7 @@ let apply_paste ~now (m : Model.t) text =
           match Wire_attachment.resolve_local_media_file text with
           | Some path ->
               let keeper =
-                Option.value (Model.resolve_target_keeper m)
+                Option.value (Model.target_keeper m)
                   ~default:(Drafts.target_keeper_key m.drafts)
               in
               let drafts =

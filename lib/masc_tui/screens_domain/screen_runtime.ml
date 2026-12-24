@@ -118,7 +118,7 @@ let render_inspector
                       ~max_w:rect.w ~style:(H.text_style ~theme ()) ln.text));
             incr y
           end)
-        (Store_scroll.drop skip all_lines)
+        (List.drop skip all_lines)
     in
     match target with
     | `Tool tool_name ->

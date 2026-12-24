@@ -443,7 +443,7 @@ let copy_selected ~now (m : Model.t) =
                         match Observed.to_option m.runtime.tool_quality with
                         | Some tq ->
                             let idx =
-                              Palette_search.clamp_index
+                              Text_util.clamp_index
                                 (List.length tq.by_tool)
                                 m.runtime.selected_index
                             in

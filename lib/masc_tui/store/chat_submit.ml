@@ -77,7 +77,7 @@ let start_btw_query ~now ~prompt (m : Model.t) =
   let trimmed = String.trim prompt in
   if String.equal trimmed "" then Nav_forms.open_inline_modal m Nav.Btw_query
   else
-    match Model.resolve_target_keeper m with
+    match Model.target_keeper m with
     | None ->
         ( Model.with_toast ~now ~level:Model.Toast_warning
             (Say.make ~ko:"대상 키퍼를 먼저 선택하세요"

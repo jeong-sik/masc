@@ -267,7 +267,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
           Option.iter (fun e -> push ("  Source error: " ^ e)) src_err;
           let cats = Memory_diagram_open.keeper_facts_categories facts in
           let sel =
-            Palette_search.clamp_index (List.length cats) k.facts_selected_index
+            Text_util.clamp_index (List.length cats) k.facts_selected_index
           in
           List.iteri
             (fun idx (cat, items) ->

@@ -666,7 +666,7 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                      ~max_w:content.w ~style txt);
                 incr y
               end)
-            (Store_scroll.drop skip forecast_rows)
+            (List.drop skip forecast_rows)
         end
 
 let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
@@ -1125,7 +1125,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                    ~max_w:content.w ~style txt));
           incr y
         end)
-      (Store_scroll.drop skip rows)
+      (List.drop skip rows)
 
 let draw_exact_input_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~(st : Keeper_context_store.keeper_state) =
@@ -1659,7 +1659,7 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                        ~max_w:content.w ~style txt));
               incr y
             end)
-          (Store_scroll.drop skip rows)
+          (List.drop skip rows)
 
 let draw_context_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     ~name =

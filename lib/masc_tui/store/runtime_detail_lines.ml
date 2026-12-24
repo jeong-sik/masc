@@ -150,7 +150,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
           let body_n = List.length body_wrapped in
           if folded && body_n > 20 then (
             push ~tone:Detail_text.Line_section "Effective Prompt Body";
-            push_all (Detail_text.take_n 16 body_wrapped);
+            push_all (List.take 16 body_wrapped);
             push_all ~tone:Detail_text.Line_accent
               (Detail_text.wrap_lines ~width:w
                  (Say.resolve lang
@@ -374,7 +374,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
               List.iter
                 (fun (k, r) ->
                   push_kv ~prefix:"  assign " (Printf.sprintf "@%s -> %s" k r))
-                (Detail_text.take_n 12 d.assignments)))
+                (List.take 12 d.assignments)))
   | Runtime_store.Sec_params -> (
       match Runtime_store.selected_runtime_param rt with
       | None ->
@@ -467,7 +467,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
               let pv_n = List.length pv_wrapped in
               if folded && pv_n > 16 then (
                 push ~tone:Detail_text.Line_section "Result Preview";
-                push_all (Detail_text.take_n 12 pv_wrapped);
+                push_all (List.take 12 pv_wrapped);
                 push_all ~tone:Detail_text.Line_accent
                   (Detail_text.wrap_lines ~width:w
                      (Say.resolve lang

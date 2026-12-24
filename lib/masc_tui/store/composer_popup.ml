@@ -2,8 +2,6 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
-let contains_ci = Text_util.contains_ci
-
 let trim_left s =
   let len = String.length s in
   let rec skip i =
@@ -105,7 +103,7 @@ let order_name_matches ?preferred ~query ~name rows =
         let rank =
           if String.equal folded query then 0
           else if String.starts_with ~prefix:query folded then 1
-          else if contains_ci ~needle:query folded then 2
+          else if Text_util.contains_ci ~needle:query folded then 2
           else 3
         in
         (rank, row)
@@ -127,7 +125,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
         if prefix_matches <> [] then prefix_matches
         else
           Slash.complete ~prefix:(spec.name ^ " ")
-          |> List.filter (fun full -> contains_ci ~needle:arg_raw full)
+          |> List.filter (fun full -> Text_util.contains_ci ~needle:arg_raw full)
       in
       List.filter_map
         (fun full ->
@@ -202,8 +200,8 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
       in
       Fleet_state.keepers_list m.fleet
       |> List.filter (fun (k : Wire_fleet.keeper_summary) ->
-             contains_ci ~needle:arg_raw k.name
-             || contains_ci ~needle:arg_raw k.company)
+             Text_util.contains_ci ~needle:arg_raw k.name
+             || Text_util.contains_ci ~needle:arg_raw k.company)
       |> order_name_matches ?preferred:preferred_keeper ~query:arg_raw
            ~name:(fun (k : Wire_fleet.keeper_summary) -> k.name)
       |> List.map (fun (k : Wire_fleet.keeper_summary) ->
@@ -235,8 +233,8 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
       names
       |> List.filter (fun (name, desc) ->
              String.equal q ""
-             || contains_ci ~needle:q name
-             || contains_ci ~needle:q desc)
+             || Text_util.contains_ci ~needle:q name
+             || Text_util.contains_ci ~needle:q desc)
       |> List.filteri (fun i _ -> i < 20)
       |> List.map (fun (name, desc) ->
              let full_text = spec.name ^ " " ^ name in
@@ -363,8 +361,8 @@ let resolve (m : Model.t) : t =
             let keepers =
               Fleet_roster.filtered_keepers { m.fleet with filter_query = "" }
               |> List.filter (fun (k : Wire_fleet.keeper_summary) ->
-                     contains_ci ~needle:after k.name
-                     || contains_ci ~needle:after k.company)
+                     Text_util.contains_ci ~needle:after k.name
+                     || Text_util.contains_ci ~needle:after k.company)
               |> order_name_matches ~query:after
                    ~name:(fun (k : Wire_fleet.keeper_summary) -> k.name)
             in

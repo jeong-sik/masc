@@ -82,7 +82,7 @@ let queue_context_max_scroll (m : Model.t) tab =
   let inner_h = if modal_h >= 2 then modal_h - 2 else 0 in
   let body_h = max 1 (inner_h - 2) in
   let keeper =
-    match Model.resolve_target_keeper m with
+    match Model.target_keeper m with
     | Some k -> k
     | None -> Drafts.target_keeper_key m.drafts
   in

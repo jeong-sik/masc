@@ -55,7 +55,6 @@ let fleet_health_counts (ks : Wire_fleet.keeper_summary list) :
     }
     ks
 
-let contains_ci = Store_scroll.contains_ci
 let adjust_scroll = Store_scroll.adjust_scroll
 let adjust_grouped_scroll = Store_scroll.adjust_grouped_scroll
 
@@ -66,12 +65,12 @@ let filter_matched_keepers t =
   else
     List.filter
       (fun (k : Wire_fleet.keeper_summary) ->
-        contains_ci ~needle:q k.name
-        || contains_ci ~needle:q k.company
-        || contains_ci ~needle:q k.runtime_id
+        Text_util.contains_ci ~needle:q k.name
+        || Text_util.contains_ci ~needle:q k.company
+        || Text_util.contains_ci ~needle:q k.runtime_id
         ||
         match k.model_id with
-        | Some m -> contains_ci ~needle:q m
+        | Some m -> Text_util.contains_ci ~needle:q m
         | None -> false)
       base
 
@@ -430,8 +429,6 @@ let total_turns_24h ~now_unix t =
   in
   if has_any then Some sum else None
 
-let clamp_index = Store_scroll.clamp_index
-
 let selected_keeper_summary t =
   let ks = filtered_keepers t in
   match t.Fleet_state.selected_keeper with
@@ -442,8 +439,8 @@ let selected_keeper_summary t =
           ks
       with
       | Some k -> Some k
-      | None -> List.nth_opt ks (clamp_index (List.length ks) t.Fleet_state.selected_index))
-  | None -> List.nth_opt ks (clamp_index (List.length ks) t.Fleet_state.selected_index)
+      | None -> List.nth_opt ks (Text_util.clamp_index (List.length ks) t.Fleet_state.selected_index))
+  | None -> List.nth_opt ks (Text_util.clamp_index (List.length ks) t.Fleet_state.selected_index)
 
 let selected_company_keeper t =
   let groups = company_groups t in
@@ -465,7 +462,7 @@ let selected_company_keeper t =
     match by_name with
     | Some _ as k -> k
     | None -> (
-        match List.nth_opt groups (clamp_index total t.Fleet_state.selected_index) with
+        match List.nth_opt groups (Text_util.clamp_index total t.Fleet_state.selected_index) with
         | Some g -> (
             match g.keepers with lead :: _ -> Some lead | [] -> None)
         | None -> None)
@@ -491,8 +488,8 @@ let resolve_current_index t (ks : Wire_fleet.keeper_summary list) =
   | Some name -> (
       match index_of_keeper_name name ks with
       | Some idx -> idx
-      | None -> clamp_index len t.Fleet_state.selected_index)
-  | None -> clamp_index len t.Fleet_state.selected_index
+      | None -> Text_util.clamp_index len t.Fleet_state.selected_index)
+  | None -> Text_util.clamp_index len t.Fleet_state.selected_index
 
 let visual_row_for_selection t ~selected_index ~selected_keeper =
   match t.Fleet_state.fleet_mode with
@@ -568,7 +565,7 @@ let sync_selection_after_change ~prev_index ~reset_scroll ~clear_if_empty next =
           match index_of_keeper_name name visible with
           | Some idx -> (idx, Some name)
           | None ->
-              let idx = clamp_index len prev_index in
+              let idx = Text_util.clamp_index len prev_index in
               let kp =
                 match List.nth_opt visible idx with
                 | Some k -> Some k.name
@@ -576,7 +573,7 @@ let sync_selection_after_change ~prev_index ~reset_scroll ~clear_if_empty next =
               in
               (idx, kp))
       | None ->
-          let idx = clamp_index len prev_index in
+          let idx = Text_util.clamp_index len prev_index in
           let kp =
             match List.nth_opt visible idx with
             | Some k -> Some k.name
@@ -966,15 +963,15 @@ let move_selection ?viewport_rows ~delta t =
               match t.Fleet_state.selected_keeper with
               | Some sn ->
                   let rec find i = function
-                    | [] -> clamp_index nav_len t.Fleet_state.selected_index
+                    | [] -> Text_util.clamp_index nav_len t.Fleet_state.selected_index
                     | Nav_keeper k :: _ when String.equal k.name sn -> i
                     | (Nav_company_collapsed _ | Nav_keeper _) :: rest ->
                         find (i + 1) rest
                   in
                   find 0 nav_rows
-              | None -> clamp_index nav_len t.Fleet_state.selected_index)
+              | None -> Text_util.clamp_index nav_len t.Fleet_state.selected_index)
         in
-        let next_nav = clamp_index nav_len (cur_nav + delta) in
+        let next_nav = Text_util.clamp_index nav_len (cur_nav + delta) in
         (match List.nth_opt nav_rows next_nav with
         | Some (Nav_company_collapsed company) ->
             let header_row, vis_row =
@@ -994,7 +991,7 @@ let move_selection ?viewport_rows ~delta t =
             let selected_index =
               match index_of_keeper_name k.name ks with
               | Some idx -> idx
-              | None -> clamp_index (List.length ks) t.Fleet_state.selected_index
+              | None -> Text_util.clamp_index (List.length ks) t.Fleet_state.selected_index
             in
             let selected_keeper = Some k.name in
             let changed =
@@ -1023,7 +1020,7 @@ let move_selection ?viewport_rows ~delta t =
       let ks = filtered_keepers t in
       let len = List.length ks in
       let cur = resolve_current_index t ks in
-      let selected_index = clamp_index len (cur + delta) in
+      let selected_index = Text_util.clamp_index len (cur + delta) in
       let selected_keeper =
         match List.nth_opt ks selected_index with
         | Some k -> Some k.name
@@ -1084,9 +1081,9 @@ let move_company_selection ?viewport_rows ~delta t =
       in
       match by_selected with
       | Some idx -> idx
-      | None -> clamp_index total t.Fleet_state.selected_index
+      | None -> Text_util.clamp_index total t.Fleet_state.selected_index
     in
-    let target_idx = clamp_index total (current_group_idx + delta) in
+    let target_idx = Text_util.clamp_index total (current_group_idx + delta) in
     let vr =
       max 1 (Option.value ~default:Store_scroll.default_viewport_rows viewport_rows)
     in
@@ -1105,7 +1102,7 @@ let move_company_selection ?viewport_rows ~delta t =
             let selected_index =
               match index_of_keeper_name lead.name ks with
               | Some idx -> idx
-              | None -> clamp_index (List.length ks) t.Fleet_state.selected_index
+              | None -> Text_util.clamp_index (List.length ks) t.Fleet_state.selected_index
             in
             let selected_keeper = Some lead.name in
             let changed =
@@ -1148,3 +1145,15 @@ let mark_keepers_stale t =
     Fleet_state.turns = Observed.invalidate t.Fleet_state.turns;
     turns_background_refresh = false;
   }
+
+let keeper_health_glyph_and_tone = function
+  | Wire_fleet.Keeper_healthy -> (Glyph.Live_healthy, Theme.Status_ok)
+  | Wire_fleet.Keeper_working -> (Glyph.Live_working, Theme.Status_active)
+  | Wire_fleet.Keeper_idle -> (Glyph.Live_idle, Theme.Status_historical)
+  | Wire_fleet.Keeper_degraded ->
+      (Glyph.Warning_triangle, Theme.Status_attention)
+  | Wire_fleet.Keeper_recovering | Wire_fleet.Keeper_booting ->
+      (Glyph.Transport_reconnecting, Theme.Status_active)
+  | Wire_fleet.Keeper_failing | Wire_fleet.Keeper_offline ->
+      (Glyph.Live_failing, Theme.Status_critical)
+  | Wire_fleet.Keeper_paused -> (Glyph.Live_paused, Theme.Status_historical)

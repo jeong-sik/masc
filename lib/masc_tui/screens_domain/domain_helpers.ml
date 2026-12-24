@@ -27,18 +27,6 @@ let pad_x ~bp (inner : Rect.t) = Layout.card_pad_x_for_width bp inner.w
 let pad_content ~bp ?(pad_y = 0) (inner : Rect.t) =
   Card.pad_inner ~pad_x:(pad_x ~bp inner) ~pad_y inner
 
-let clamp_index = Text_util.clamp_index
-
-let safe_take n xs =
-  if n <= 0 then []
-  else
-    let rec loop acc k = function
-      | [] -> List.rev acc
-      | _ when k <= 0 -> List.rev acc
-      | x :: rest -> loop (x :: acc) (k - 1) rest
-    in
-    loop [] n xs
-
 let resolve_bg (theme : Theme.t) = function
   | Some bg -> Color.of_rgb bg
   | None -> Color.of_rgb theme.surface_1
@@ -492,8 +480,6 @@ let json_kv_summary = function
           (k, display))
         kvs
   | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> []
-
-let contains_ci = Text_util.contains_ci
 
 let redact_secrets_in_text s =
   Chat_secrets.scrub_secrets_in_text_with ~replacement:"[REDACTED]" s

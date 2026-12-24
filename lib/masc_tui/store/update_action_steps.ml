@@ -574,7 +574,7 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry
             let acc = ref [] in
             List.iteri
               (fun i ln ->
-                if Store_scroll.contains_ci ~needle ln then acc := i :: !acc)
+                if Text_util.contains_ci ~needle ln then acc := i :: !acc)
               lines;
             List.rev !acc
         | `Document, `Markdown ->
@@ -589,7 +589,7 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry
                          s.text)
                   |> String.concat ""
                 in
-                if Store_scroll.contains_ci ~needle txt then acc := i :: !acc)
+                if Text_util.contains_ci ~needle txt then acc := i :: !acc)
               lines;
             List.rev !acc
         | `Raw_source, (`Html | `Markdown) ->
@@ -598,7 +598,7 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry
             let acc = ref [] in
             List.iteri
               (fun i ln ->
-                if Store_scroll.contains_ci ~needle ln then acc := i :: !acc)
+                if Text_util.contains_ci ~needle ln then acc := i :: !acc)
               lines;
             List.rev !acc)
 

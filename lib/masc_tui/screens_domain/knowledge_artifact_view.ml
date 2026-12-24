@@ -188,7 +188,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                     | [] -> List.rev acc
                     | ln :: rest ->
                         let next =
-                          if H.contains_ci ~needle:q_lc ln then i :: acc
+                          if Text_util.contains_ci ~needle:q_lc ln then i :: acc
                           else acc
                         in
                         collect (i + 1) next rest
@@ -324,7 +324,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                                 ln));
                       incr dy
                     end)
-                  (Store_scroll.drop rev_skip rev_lines)
+                  (List.drop rev_skip rev_lines)
               end
             in
             if String.equal (String.trim raw_body) "" then
@@ -384,7 +384,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                                    ln);
                               incr dy
                             end)
-                          (Store_scroll.drop skip lines);
+                          (List.drop skip lines);
                         List.length lines
                     | None ->
                         Markdown.draw grid ~rect:doc_r ~theme ~osc8:true
@@ -409,7 +409,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                                ~style:(H.text_style ~theme ()) ln);
                           incr dy
                         end)
-                      (Store_scroll.drop skip lines);
+                      (List.drop skip lines);
                     List.length lines
               in
               draw_trailing_revs ~body_total:(body_total + 1)
@@ -613,7 +613,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
                 visible_items
             in
             let sel =
-              H.clamp_index (List.length visible_items) k.selected_index
+              Text_util.clamp_index (List.length visible_items) k.selected_index
             in
             ignore
               (Table.draw grid ~rect:left_inner ~theme ~caps:H.default_caps ~lang

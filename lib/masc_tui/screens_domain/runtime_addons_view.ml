@@ -168,7 +168,7 @@ let draw_instances ~(model : Model.t) ~cache
                })
              addons
          in
-         let sel = H.clamp_index (List.length addons) rt.addon_selected_index in
+         let sel = Text_util.clamp_index (List.length addons) rt.addon_selected_index in
          ignore
            (Table.draw grid ~rect:tbl_rect ~theme ~caps:H.default_caps ~lang
               ~col_gap:(Layout.table_col_gap bp) ~scroll:rt.addon_scroll_offset
@@ -393,7 +393,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
             entries
         in
         let sel =
-          H.clamp_index (List.length entries) rt.addon_catalog_selected_index
+          Text_util.clamp_index (List.length entries) rt.addon_catalog_selected_index
         in
         ignore
           (Table.draw grid ~rect:cat_inner ~theme ~caps:H.default_caps ~lang
@@ -459,7 +459,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
                        ~style:st ln.text);
                   incr y
                 end)
-              (Store_scroll.drop skip lines)
+              (List.drop skip lines)
         | None -> (
             match rt.addon_package_preview with
             | (Observed.Loading _ | Observed.Failed _) as obs ->

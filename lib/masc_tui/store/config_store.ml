@@ -138,9 +138,6 @@ let empty =
     live_lang_fallback = None;
   }
 
-let contains_ci = Store_scroll.contains_ci
-let clamp_index = Store_scroll.clamp_index
-
 let equal_config_target a b =
   match a, b with
   | Wire_config.Target_runtime, Wire_config.Target_runtime
@@ -428,16 +425,16 @@ let dominant_reload_scope fields =
     Wire_config.Hot_reload fields
 
 let field_matches_query ?lang ~q (f : Wire_config.schema_field) =
-  contains_ci ~needle:q f.full_key
-  || contains_ci ~needle:q f.label
-  || contains_ci ~needle:q (field_label ~lang:Say.Lang_ko f)
-  || contains_ci ~needle:q (field_label ~lang:Say.Lang_en f)
+  Text_util.contains_ci ~needle:q f.full_key
+  || Text_util.contains_ci ~needle:q f.label
+  || Text_util.contains_ci ~needle:q (field_label ~lang:Say.Lang_ko f)
+  || Text_util.contains_ci ~needle:q (field_label ~lang:Say.Lang_en f)
   || (match lang with
-     | Some l -> contains_ci ~needle:q (field_label ~lang:l f)
+     | Some l -> Text_util.contains_ci ~needle:q (field_label ~lang:l f)
      | None -> false)
   ||
   match f.description with
-  | Some d -> contains_ci ~needle:q d
+  | Some d -> Text_util.contains_ci ~needle:q d
   | None -> false
 
 let is_changed_field t (f : Wire_config.schema_field) =
@@ -646,8 +643,8 @@ let tree_sections t =
           let matches =
             if String.equal q "" then is_field_visible_in_focus t f
             else
-              contains_ci ~needle:q title
-              || contains_ci ~needle:q subtitle
+              Text_util.contains_ci ~needle:q title
+              || Text_util.contains_ci ~needle:q subtitle
               || field_matches_query ~q f
           in
           if matches then
@@ -740,7 +737,7 @@ let visible_tree_rows t =
 
 let selected_tree_row t =
   let rows = visible_tree_rows t in
-  List.nth_opt rows (clamp_index (List.length rows) t.selected_section_idx)
+  List.nth_opt rows (Text_util.clamp_index (List.length rows) t.selected_section_idx)
 
 let first_section_index_for_tab tab t =
   let rows = visible_tree_rows t in
@@ -765,7 +762,7 @@ let first_section_index_for_tab tab t =
 
 let selected_section t =
   let rows = visible_tree_rows t in
-  match List.nth_opt rows (clamp_index (List.length rows) t.selected_section_idx) with
+  match List.nth_opt rows (Text_util.clamp_index (List.length rows) t.selected_section_idx) with
   | Some (Tree_section s) -> Some s
   | Some (Tree_category { category; _ }) ->
       List.find_opt
@@ -889,7 +886,7 @@ let adjust_scroll = Store_scroll.adjust_scroll
 let move_tree_selection ?viewport_rows ~delta t =
   let rows = visible_tree_rows t in
   let len = List.length rows in
-  let selected_section_idx = clamp_index len (t.selected_section_idx + delta) in
+  let selected_section_idx = Text_util.clamp_index len (t.selected_section_idx + delta) in
   let section_changed = not (Int.equal selected_section_idx t.selected_section_idx) in
   let tree_scroll_offset =
     adjust_scroll ?viewport_rows ~scroll:t.tree_scroll_offset
@@ -1061,7 +1058,7 @@ let set_focus_mode focus_mode t =
           Option.map
             (fun (f : Wire_config.schema_field) -> f.full_key)
             (List.nth_opt s.fields
-               (clamp_index (List.length s.fields) t.selected_field_index))
+               (Text_util.clamp_index (List.length s.fields) t.selected_field_index))
       | None -> None
     in
     preserve_selection_after_schema_update ~prev_sec_id ~prev_field_key
@@ -1086,7 +1083,7 @@ let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t
           Option.map
             (fun (f : Wire_config.schema_field) -> f.full_key)
             (List.nth_opt s.fields
-               (clamp_index (List.length s.fields) t.selected_field_index))
+               (Text_util.clamp_index (List.length s.fields) t.selected_field_index))
       | None -> None
     in
     let field_meta =
@@ -1217,7 +1214,7 @@ let keeper_visible_fields ?lang t =
 
 let keeper_selected_field ?lang t =
   let fs = keeper_visible_fields ?lang t in
-  List.nth_opt fs (clamp_index (List.length fs) t.selected_field_index)
+  List.nth_opt fs (Text_util.clamp_index (List.length fs) t.selected_field_index)
 
 let is_tui_pref_key = function
   | "tui.theme"
@@ -1333,7 +1330,7 @@ let inspector_fields t =
 
 let clamp_inspector_selection t =
   let len = List.length (inspector_fields t) in
-  let selected_field_index = clamp_index len t.selected_field_index in
+  let selected_field_index = Text_util.clamp_index len t.selected_field_index in
   let scroll_offset =
     if len <= 0 then 0 else Int.min t.scroll_offset selected_field_index
   in
@@ -1414,7 +1411,7 @@ let expand_or_enter t =
 
 let selected_field t =
   let fs = inspector_fields t in
-  List.nth_opt fs (clamp_index (List.length fs) t.selected_field_index)
+  List.nth_opt fs (Text_util.clamp_index (List.length fs) t.selected_field_index)
 
 let apply_tui_pref_op ~observed_at ~full_key op t =
   let prefs0 =
@@ -2344,7 +2341,7 @@ let move_selection ?viewport_rows ~delta t =
   | Pane_inspector ->
       let len = List.length (inspector_fields t) in
       let selected_field_index =
-        clamp_index len (t.selected_field_index + delta)
+        Text_util.clamp_index len (t.selected_field_index + delta)
       in
       let scroll_offset =
         adjust_scroll ?viewport_rows ~scroll:t.scroll_offset
@@ -2363,7 +2360,7 @@ let move_keeper_selection ?viewport_rows ?lang ?(fallback_count = 5) ~delta t =
     else max 0 fallback_count
   in
   let selected_field_index =
-    clamp_index len (t.selected_field_index + delta)
+    Text_util.clamp_index len (t.selected_field_index + delta)
   in
   let scroll_offset =
     adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_field_index

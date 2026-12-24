@@ -246,6 +246,6 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                        Theme.Status_critical)
               | Detail_text.Line_plain | Detail_text.Line_selected ->
                   put (Typography.primary ~bg theme))
-          (Store_scroll.drop scroll lines |> List.take content.h)
+          (List.drop scroll lines |> List.take content.h)
       end
     end

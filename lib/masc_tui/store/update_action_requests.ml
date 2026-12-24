@@ -1209,8 +1209,8 @@ let interrupt_turn ~now (m : Model.t) =
     then
       match Model.selected_keeper_name m with
       | Some _ as k -> k
-      | None -> Model.resolve_target_keeper m
-    else Model.resolve_target_keeper m
+      | None -> Model.target_keeper m
+    else Model.target_keeper m
   in
   match keeper_opt with
   | None ->

@@ -368,7 +368,7 @@ let open_schedule_form_populated (m : Model.t) =
   | Rbac.Denied reason -> Nav_open.rbac_denied_nav m reason
   | Rbac.Allowed ->
   let modal0 = Model.inline_modal_for Nav.Schedule_form in
-  let keeper_default = Option.value (Model.resolve_target_keeper m) ~default:"" in
+  let keeper_default = Option.value (Model.target_keeper m) ~default:"" in
   let fields =
     List.map
       (fun (f : Model.modal_form_field) ->

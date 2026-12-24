@@ -238,9 +238,6 @@ let empty =
     expanded_ids = String_set.empty;
   }
 
-let contains_ci = Store_scroll.contains_ci
-let clamp_index = Store_scroll.clamp_index
-
 let filtered_harness_verdicts t =
   match Observed.to_option t.harness_health with
   | None -> []
@@ -250,11 +247,11 @@ let filtered_harness_verdicts t =
       else
         List.filter
           (fun (v : Wire_verification.harness_verdict_row) ->
-            contains_ci ~needle:q v.task_id
-            || contains_ci ~needle:q v.task_title
-            || contains_ci ~needle:q v.agent_name
-            || contains_ci ~needle:q (Wire_verification.harness_verdict_label v)
-            || contains_ci ~needle:q v.gate)
+            Text_util.contains_ci ~needle:q v.task_id
+            || Text_util.contains_ci ~needle:q v.task_title
+            || Text_util.contains_ci ~needle:q v.agent_name
+            || Text_util.contains_ci ~needle:q (Wire_verification.harness_verdict_label v)
+            || Text_util.contains_ci ~needle:q v.gate)
           hh.recent_verdicts
 
 let selected_harness_verdict t =
@@ -443,7 +440,7 @@ let step_receipt direction book =
             Option.value ~default:0 (List.find_index (fun (r : Wire_wardrobe.receipt) -> r.seq = chosen.seq) rows)
       in
       let delta = match direction with Keymap.Prev -> 1 | Keymap.Next -> -1 in
-      let index = Store_scroll.clamp_index (List.length rows) (current + delta) in
+      let index = Text_util.clamp_index (List.length rows) (current + delta) in
       let chosen = List.nth rows index in
       { book with selected_receipt = Some chosen.seq }
 
@@ -1006,9 +1003,9 @@ let filtered_goals t =
         (fun (g : Wire_goals.goal) ->
           goal_matches_phase t.goal_phase_filter g
           && (String.equal q ""
-             || contains_ci ~needle:q g.title
-             || contains_ci ~needle:q g.id
-             || contains_ci ~needle:q g.measure))
+             || Text_util.contains_ci ~needle:q g.title
+             || Text_util.contains_ci ~needle:q g.id
+             || Text_util.contains_ci ~needle:q g.measure))
         all_goals
   in
   match t.goal_sort_mode with
@@ -1082,7 +1079,7 @@ let task_filter t =
     | Status_unlinked | Status_done) as status ->
       Some (fun (task : Wire_tasks.task) ->
         task_matches_status status task
-        && (String.equal q "" || contains_ci ~needle:q task.title || contains_ci ~needle:q task.id))
+        && (String.equal q "" || Text_util.contains_ci ~needle:q task.title || Text_util.contains_ci ~needle:q task.id))
 
 let matching_tasks t =
   match task_filter t with
@@ -1108,10 +1105,10 @@ let filtered_verifications t =
   else
     List.filter
       (fun (v : Wire_verification.verification_request) ->
-        contains_ci ~needle:q v.task_title
-        || contains_ci ~needle:q v.task_id
-        || contains_ci ~needle:q v.request_id
-        || contains_ci ~needle:q v.submitted_by)
+        Text_util.contains_ci ~needle:q v.task_title
+        || Text_util.contains_ci ~needle:q v.task_id
+        || Text_util.contains_ci ~needle:q v.request_id
+        || Text_util.contains_ci ~needle:q v.submitted_by)
       all
 
 let schedule_rows t =
@@ -1181,18 +1178,18 @@ let filtered_schedules t =
   else
     List.filter
       (fun (s : Wire_schedules.schedule_row) ->
-        contains_ci ~needle:q_low s.schedule_id
-        || contains_ci ~needle:q_low s.source
-        || contains_ci ~needle:q_low s.recurrence_summary
+        Text_util.contains_ci ~needle:q_low s.schedule_id
+        || Text_util.contains_ci ~needle:q_low s.source
+        || Text_util.contains_ci ~needle:q_low s.recurrence_summary
         || (match s.payload_keeper_name with
-            | Some k -> contains_ci ~needle:q_low k
+            | Some k -> Text_util.contains_ci ~needle:q_low k
             | None -> false)
         || (match s.payload_target with
-            | Some tg -> contains_ci ~needle:q_low tg
+            | Some tg -> Text_util.contains_ci ~needle:q_low tg
             | None -> false)
         ||
         match s.payload_summary with
-        | Some sm -> contains_ci ~needle:q_low sm
+        | Some sm -> Text_util.contains_ci ~needle:q_low sm
         | None -> false)
       all
 
@@ -1207,8 +1204,8 @@ let filtered_candle_balances t =
   else
     List.filter
       (fun (b : Wire_candle.candle_balance_row) ->
-        contains_ci ~needle:q b.keeper
-        || List.exists (fun item -> contains_ci ~needle:q item) b.owned_items)
+        Text_util.contains_ci ~needle:q b.keeper
+        || List.exists (fun item -> Text_util.contains_ci ~needle:q item) b.owned_items)
       all
 
 let pulse_active_goals t =
@@ -1239,11 +1236,11 @@ let pulse_active_goals t =
 
 let selected_pulse_goal t =
   let gs = pulse_active_goals t in
-  List.nth_opt gs (clamp_index (List.length gs) t.pulse_goal_index)
+  List.nth_opt gs (Text_util.clamp_index (List.length gs) t.pulse_goal_index)
 
 let move_pulse_goal ?viewport_rows:_ ~delta t =
   let len = List.length (pulse_active_goals t) in
-  let pulse_goal_index = clamp_index len (t.pulse_goal_index + delta) in
+  let pulse_goal_index = Text_util.clamp_index len (t.pulse_goal_index + delta) in
   { t with pulse_goal_index }
 
 let selected_goal t =
@@ -1353,7 +1350,7 @@ let apply_planning ~observed_at (planning : Wire_planning.planning_snapshot) t =
 let selected_verification t =
   let vs = filtered_verifications t in
   if t.verif_selected_index < 0 then None
-  else List.nth_opt vs (clamp_index (List.length vs) t.verif_selected_index)
+  else List.nth_opt vs (Text_util.clamp_index (List.length vs) t.verif_selected_index)
 
 let selected_schedule t =
   let ss = filtered_schedules t in
@@ -1378,7 +1375,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
       | 1 when has_linked_card ->
           let len = List.length (filtered_verifications t) in
           let verif_selected_index =
-            clamp_index len (t.verif_selected_index + delta)
+            Text_util.clamp_index len (t.verif_selected_index + delta)
           in
           let verif_scroll_offset =
             adjust_scroll ?viewport_rows ~scroll:t.verif_scroll_offset
@@ -1417,7 +1414,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
              move may select a row again. *)
           if len = 0 || (t.selected_index < 0 && delta = 0) then t
           else
-            let selected_index = clamp_index len (t.selected_index + delta) in
+            let selected_index = Text_util.clamp_index len (t.selected_index + delta) in
             let scroll_offset =
               adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index
             in
@@ -1446,7 +1443,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
         { t with detail_scroll_offset }
       else
         let len = List.length (matching_tasks t) in
-        let selected_index = clamp_index len (t.selected_index + delta) in
+        let selected_index = Text_util.clamp_index len (t.selected_index + delta) in
         let scroll_offset =
           adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index
         in
@@ -1469,7 +1466,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
         { t with detail_scroll_offset }
       else
         let len = List.length (filtered_schedules t) in
-        let selected_index = clamp_index len (t.selected_index + delta) in
+        let selected_index = Text_util.clamp_index len (t.selected_index + delta) in
         let schedules_scroll_offset =
           adjust_scroll ?viewport_rows ~scroll:t.schedules_scroll_offset
             selected_index
@@ -1498,7 +1495,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
               + List.length (tool_approvals_list t)
               + List.length (gate_pending_list t)
             in
-            let selected_index = clamp_index len (t.selected_index + delta) in
+            let selected_index = Text_util.clamp_index len (t.selected_index + delta) in
             let scroll_offset =
               adjust_scroll ?viewport_rows ~scroll:t.scroll_offset
                 selected_index
@@ -1519,15 +1516,15 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
                   else
                     List.filter
                       (fun (r : Wire_gate.gate_rule) ->
-                        contains_ci ~needle:q r.id
-                        || contains_ci ~needle:q r.keeper_name
-                        || contains_ci ~needle:q r.tool_name
-                        || contains_ci ~needle:q r.request_fingerprint)
+                        Text_util.contains_ci ~needle:q r.id
+                        || Text_util.contains_ci ~needle:q r.keeper_name
+                        || Text_util.contains_ci ~needle:q r.tool_name
+                        || Text_util.contains_ci ~needle:q r.request_fingerprint)
                       snap.rules
             in
             let len = List.length rules in
             let rule_selected_index =
-              clamp_index len (t.rule_selected_index + delta)
+              Text_util.clamp_index len (t.rule_selected_index + delta)
             in
             let rule_scroll_offset =
               adjust_scroll ?viewport_rows ~scroll:t.rule_scroll_offset
@@ -1549,15 +1546,15 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
                   else
                     List.filter
                       (fun (r : Wire_gate.gate_resolved_row) ->
-                        contains_ci ~needle:q r.id
-                        || contains_ci ~needle:q r.keeper
-                        || contains_ci ~needle:q r.tool
-                        || contains_ci ~needle:q r.decision)
+                        Text_util.contains_ci ~needle:q r.id
+                        || Text_util.contains_ci ~needle:q r.keeper
+                        || Text_util.contains_ci ~needle:q r.tool
+                        || Text_util.contains_ci ~needle:q r.decision)
                       snap.recent_resolved
             in
             let len = List.length rows in
             let history_selected_index =
-              clamp_index len (t.history_selected_index + delta)
+              Text_util.clamp_index len (t.history_selected_index + delta)
             in
             let history_scroll_offset =
               adjust_scroll ?viewport_rows ~scroll:t.history_scroll_offset
@@ -1580,7 +1577,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
         { t with ledger_scroll_offset }
       else
         let len = List.length (filtered_candle_balances t) in
-        let selected_index = clamp_index len (t.selected_index + delta) in
+        let selected_index = Text_util.clamp_index len (t.selected_index + delta) in
         let scroll_offset =
           adjust_scroll ?viewport_rows ~scroll:t.scroll_offset selected_index
         in
@@ -1601,7 +1598,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
            (pane clamps on jumps, returns and focus changes) keeps [None]. *)
         let next_index =
           match t.harness_selected_index with
-          | Some index -> Some (clamp_index len (index + delta))
+          | Some index -> Some (Text_util.clamp_index len (index + delta))
           | None ->
               if delta < 0 then Some (len - 1)
               else if delta > 0 then Some 0
@@ -1758,11 +1755,11 @@ let cycle_goal_sort_mode t =
 
 let selected_goal_dive_task ~goal_id t =
   let xs = goal_linked_tasks ~goal_id t in
-  List.nth_opt xs (clamp_index (List.length xs) t.goal_dive_task_index)
+  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.goal_dive_task_index)
 
 let selected_goal_dive_verification ~goal_id t =
   let xs = goal_linked_verifications ~goal_id t in
-  List.nth_opt xs (clamp_index (List.length xs) t.goal_dive_verif_index)
+  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.goal_dive_verif_index)
 
 let reset_goal_dive_state t =
   {
@@ -1838,7 +1835,7 @@ let move_goal_dive_task ~goal_id ?viewport_rows ~delta t =
   if len <= 0 then
     { t with goal_dive_task_index = 0; goal_dive_task_scroll = 0 }
   else
-    let goal_dive_task_index = clamp_index len (t.goal_dive_task_index + delta) in
+    let goal_dive_task_index = Text_util.clamp_index len (t.goal_dive_task_index + delta) in
     let goal_dive_task_scroll =
       adjust_scroll ?viewport_rows ~scroll:t.goal_dive_task_scroll
         goal_dive_task_index
@@ -1850,7 +1847,7 @@ let move_goal_dive_verif ~goal_id ?viewport_rows ~delta t =
   if len <= 0 then
     { t with goal_dive_verif_index = 0; goal_dive_verif_scroll = 0 }
   else
-    let goal_dive_verif_index = clamp_index len (t.goal_dive_verif_index + delta) in
+    let goal_dive_verif_index = Text_util.clamp_index len (t.goal_dive_verif_index + delta) in
     let goal_dive_verif_scroll =
       adjust_scroll ?viewport_rows ~scroll:t.goal_dive_verif_scroll
         goal_dive_verif_index
@@ -2114,10 +2111,10 @@ let apply_gate_snapshot ~observed_at (snap : Wire_gate.gate_snapshot) t =
       List.length
         (List.filter
            (fun (r : Wire_gate.gate_rule) ->
-             contains_ci ~needle:q r.id
-             || contains_ci ~needle:q r.keeper_name
-             || contains_ci ~needle:q r.tool_name
-             || contains_ci ~needle:q r.request_fingerprint)
+             Text_util.contains_ci ~needle:q r.id
+             || Text_util.contains_ci ~needle:q r.keeper_name
+             || Text_util.contains_ci ~needle:q r.tool_name
+             || Text_util.contains_ci ~needle:q r.request_fingerprint)
            snap.rules)
   in
   let filt_hist_len =
@@ -2126,18 +2123,18 @@ let apply_gate_snapshot ~observed_at (snap : Wire_gate.gate_snapshot) t =
       List.length
         (List.filter
            (fun (r : Wire_gate.gate_resolved_row) ->
-             contains_ci ~needle:q r.id
-             || contains_ci ~needle:q r.keeper
-             || contains_ci ~needle:q r.tool
-             || contains_ci ~needle:q r.decision)
+             Text_util.contains_ci ~needle:q r.id
+             || Text_util.contains_ci ~needle:q r.keeper
+             || Text_util.contains_ci ~needle:q r.tool
+             || Text_util.contains_ci ~needle:q r.decision)
            snap.recent_resolved)
   in
-  let rule_selected_index = clamp_index filt_rules_len base.rule_selected_index in
+  let rule_selected_index = Text_util.clamp_index filt_rules_len base.rule_selected_index in
   let rule_scroll_offset =
     Int.min rule_selected_index (Int.max 0 base.rule_scroll_offset)
   in
   let history_selected_index =
-    clamp_index filt_hist_len base.history_selected_index
+    Text_util.clamp_index filt_hist_len base.history_selected_index
   in
   let history_scroll_offset =
     Int.min history_selected_index (Int.max 0 base.history_scroll_offset)
@@ -2179,15 +2176,15 @@ let filtered_gate_rules t =
   else
     List.filter
       (fun (r : Wire_gate.gate_rule) ->
-        contains_ci ~needle:q r.id
-        || contains_ci ~needle:q r.keeper_name
-        || contains_ci ~needle:q r.tool_name
-        || contains_ci ~needle:q r.request_fingerprint)
+        Text_util.contains_ci ~needle:q r.id
+        || Text_util.contains_ci ~needle:q r.keeper_name
+        || Text_util.contains_ci ~needle:q r.tool_name
+        || Text_util.contains_ci ~needle:q r.request_fingerprint)
       all
 
 let selected_gate_rule t =
   let xs = filtered_gate_rules t in
-  List.nth_opt xs (clamp_index (List.length xs) t.rule_selected_index)
+  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.rule_selected_index)
 
 let gate_resolved_list t =
   match Observed.to_option t.gate_snapshot with
@@ -2201,10 +2198,10 @@ let filtered_gate_resolved t =
   else
     List.filter
       (fun (r : Wire_gate.gate_resolved_row) ->
-        contains_ci ~needle:q r.id
-        || contains_ci ~needle:q r.keeper
-        || contains_ci ~needle:q r.tool
-        || contains_ci ~needle:q r.decision)
+        Text_util.contains_ci ~needle:q r.id
+        || Text_util.contains_ci ~needle:q r.keeper
+        || Text_util.contains_ci ~needle:q r.tool
+        || Text_util.contains_ci ~needle:q r.decision)
       all
 
 let late_approval_attempts_list t =

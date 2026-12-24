@@ -191,7 +191,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                 (H.put_clipped ~grid ~clip:list_r ~x:(list_r.x + adv) ~y
                    ~max_w:(Int.max 0 (list_r.w - adv)) ~style:row_st text)
             end)
-          (Store_scroll.drop skip rows)
+          (List.drop skip rows)
     in
     match rt.pp_section with
     | Runtime_store.Sec_prompts -> (

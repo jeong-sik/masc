@@ -370,7 +370,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   Composer.draw_activity_runs grid ~rect runs;
                   incr y
                 end)
-              (Store_scroll.drop skip rows)
+              (List.drop skip rows)
         | Nav.Drawer_context ->
             let keeper_opt = Fleet_state.find_keeper ~name:keeper model.fleet in
             let ctx_st =

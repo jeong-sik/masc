@@ -2,9 +2,6 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
-let contains_ci = Store_scroll.contains_ci
-let clamp_index = Store_scroll.clamp_index
-
 let utf8_folded_uchars s =
   let len = String.length s in
   let rec loop i acc =
@@ -32,7 +29,7 @@ let fuzzy_score ~query target =
     let t_len = String.length t in
     if String.equal q t then Some 1000
     else if String.starts_with ~prefix:q t then Some (800 - (t_len - q_len))
-    else if contains_ci ~needle:q t then Some (500 - (t_len - q_len))
+    else if Text_util.contains_ci ~needle:q t then Some (500 - (t_len - q_len))
     else
       let qa = utf8_folded_uchars q in
       let ta = utf8_folded_uchars t in
@@ -98,18 +95,6 @@ type palette_entry = {
   action : palette_action;
 }
 
-let keeper_health_glyph_and_tone = function
-  | Wire_fleet.Keeper_healthy -> (Glyph.Live_healthy, Theme.Status_ok)
-  | Wire_fleet.Keeper_working -> (Glyph.Live_working, Theme.Status_active)
-  | Wire_fleet.Keeper_idle -> (Glyph.Live_idle, Theme.Status_historical)
-  | Wire_fleet.Keeper_degraded ->
-      (Glyph.Warning_triangle, Theme.Status_attention)
-  | Wire_fleet.Keeper_recovering | Wire_fleet.Keeper_booting ->
-      (Glyph.Transport_reconnecting, Theme.Status_active)
-  | Wire_fleet.Keeper_failing | Wire_fleet.Keeper_offline ->
-      (Glyph.Live_failing, Theme.Status_critical)
-  | Wire_fleet.Keeper_paused -> (Glyph.Live_paused, Theme.Status_historical)
-
 let open_palette (m : Model.t) mode =
   let palette = { Model.mode; query = ""; selected = 0 } in
   let nav =
@@ -144,11 +129,11 @@ let palette_filtered_commands (m : Model.t) =
   else
     List.filter
       (fun (c : Keymap.palette_command) ->
-        contains_ci ~needle:q c.title
-        || contains_ci ~needle:q c.shortcut
+        Text_util.contains_ci ~needle:q c.title
+        || Text_util.contains_ci ~needle:q c.shortcut
         ||
         match c.slash_twin with
-        | Some s -> contains_ci ~needle:q s
+        | Some s -> Text_util.contains_ci ~needle:q s
         | None -> false)
       all
 
@@ -159,7 +144,7 @@ let palette_filtered_keepers (m : Model.t) =
   else
     List.filter
       (fun (k : Wire_fleet.keeper_summary) ->
-        contains_ci ~needle:q k.name || contains_ci ~needle:q k.company)
+        Text_util.contains_ci ~needle:q k.name || Text_util.contains_ci ~needle:q k.company)
       all
 
 let palette_entries_with_overflow (m : Model.t) :
@@ -170,7 +155,7 @@ let palette_entries_with_overflow (m : Model.t) :
   let overflow = ref [] in
   let cap_section sec limit items =
     let total = List.length items in
-    let shown = Detail_text.take_n limit items in
+    let shown = List.take limit items in
     let hidden = total - List.length shown in
     if hidden > 0 then overflow := (sec, hidden) :: !overflow;
     shown
@@ -329,7 +314,7 @@ let palette_entries_with_overflow (m : Model.t) :
            match fuzzy_opt (k.name ^ " " ^ k.company) with
            | None -> None
            | Some _ ->
-               let g, tone = keeper_health_glyph_and_tone k.health in
+               let g, tone = Fleet_roster.keeper_health_glyph_and_tone k.health in
                Some
                  {
                    section = Pal_sec_keepers;

@@ -10,6 +10,8 @@
     This collects a turn's calls and renders them once, so the work is visible
     without a message per call. {!Keeper_chat_slack} shows the same calls as
     task cards on its streamed reply instead, titled by {!label}.
+    {!Keeper_chat_failure_projection} reads the calls that ran from the journal
+    of a request that was cut ({!executed_calls}).
 
     Channel trails never retain tool inputs. Only explicit operator
     projections may name a call by one argument ({!tool_subject}). *)
@@ -27,15 +29,28 @@ val on_event : t -> Keeper_chat_events.keeper_chat_event -> unit
     appends an argument fragment to it, [Tool_call_args_snapshot] replaces the
     fragments accumulated so far (the provider sends a snapshot instead of, not
     in addition to, its deltas). [Tool_call_admitted] updates the same call
-    after checking its original provider name and correlation. Other events
-    are ignored. Calls are
-    keyed by the server-owned stream occurrence; provider ids are optional
-    correlation data and may repeat. A fragment for an occurrence that never
-    opened is dropped: a row with no tool name would say less than no row. *)
+    after checking its original provider name and correlation.
+    [Tool_result_ready] says that a call ran. Other events are ignored. Calls
+    are keyed by the server-owned stream occurrence, which each run numbers
+    from the first: [Run_started] ends the occurrences of the run before it
+    and keeps its calls. Provider ids are optional correlation data and may
+    repeat. An event for an occurrence that never opened is dropped: a row with
+    no tool name would say less than no row. *)
 
 val call_count : t -> int
 (** How many calls opened this turn, including ones whose arguments never
     arrived. *)
+
+val executed_calls : t -> Keeper_chat_types.tool_call list
+(** The calls that ran, each with the execution its result named, in the order
+    they opened. On a trail made by {!create} they are the tool rows of the
+    turn; a trail made by {!for_channel} has no arguments to give them. *)
+
+val execution_of_provider_call : t -> call_id:string -> Ids.Execution_id.t option
+(** The execution of the one call that opened with this provider id. [None]
+    when that call has no result, and when no call or more than one opened with
+    the id: a provider may repeat its ids, and then the id does not say which
+    call is meant. *)
 
 val render : ?max_rows:int -> t -> string option
 (** The turn's calls as one text block, or [None] when the turn called no tools.

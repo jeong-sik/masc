@@ -14,10 +14,6 @@ type terminal_row =
       { content : string
       ; failure_kind : Keeper_request_failure.Failure_kind.t option
       }
-  | Settled_failure of
-      { content : string
-      ; failure_kind : Keeper_request_failure.Failure_kind.t option
-      }
 
 let scrub_request_failure_content redaction raw =
   raw
@@ -41,8 +37,7 @@ let append_terminal_message_once
   let role, raw_content, failure_kind =
     match terminal with
     | Reply content -> Role.Assistant, content, None
-    | Failed_request { content; failure_kind }
-    | Settled_failure { content; failure_kind } ->
+    | Failed_request { content; failure_kind } ->
       Role.Request_failure, content, failure_kind
   in
   try
@@ -59,10 +54,7 @@ let append_terminal_message_once
     let path = chat_path ~base_dir ~keeper_name in
     let ts = Time_compat.now () in
     let row_id = mint_message_id ~ts in
-    let transcript_slot = match terminal with
-      | Reply _ | Failed_request _ -> Keeper_chat_delivery_identity.Terminal_result
-      | Settled_failure _ -> Keeper_chat_delivery_identity.Settled_failure
-    in
+    let transcript_slot = Keeper_chat_delivery_identity.Terminal_result in
     let line =
       lazy
         (let { Row_route.surface; conversation_id } = Lazy.force route in
@@ -83,7 +75,8 @@ let append_terminal_message_once
            ())
     in
     let tool_lines =
-      tool_call_append_lines ~ts ~route ~turn_ref ~delivery_key tool_calls
+      tool_call_append_lines ~ts ~route ~turn_ref ~delivery_key
+        (tool_transcript_bindings tool_calls)
     in
     let assistant_line = { transcript_slot; row_id; line } in
     append_lines_once
@@ -174,12 +167,6 @@ let append_request_failure_once ~base_dir ~keeper_name ~delivery_key ~content
     ?blocks ?turn_ref ?stream_lifecycle ()
 ;;
 
-let append_settled_failure_once ~base_dir ~keeper_name ~delivery_key ~content
-    ?failure_kind ?turn_ref ~route () =
-  append_terminal_message_once ~base_dir ~keeper_name ~delivery_key
-    ~terminal:(Settled_failure { content; failure_kind }) ~route ?turn_ref ()
-;;
-
 module Settled_failure = struct
   type t =
     { delivery_key : Keeper_chat_delivery_identity.delivery_key
@@ -187,119 +174,191 @@ module Settled_failure = struct
     ; failure_kind : Keeper_request_failure.Failure_kind.t option
     ; turn_ref : Ids.Turn_ref.t option
     ; route : Row_route.t Lazy.t
+    ; tool_calls : tool_call list Lazy.t
     }
 end
 
-(* The transcript is read and indexed once for every failure, under one lock;
-   each failure is then checked against that index as
-   [append_settled_failure_once] checks it, and the missing rows are appended
-   in one durable write. A key this batch has already added answers with that
-   row. *)
+(* What one durable write adds. Each failure is settled against the transcript
+   and against what the write already adds for the failures before it. *)
+type settling =
+  { failures : (Keeper_chat_delivery_identity.delivery_key * string) list
+      (* The failure rows, each with the delivery it settles. *)
+  ; executions : Ids.Execution_id.t list (* The executions of the tool rows. *)
+  ; lines : string list (* Newest first. *)
+  ; routes : Row_route.t Lazy.t list (* One for each failure row, newest first. *)
+  }
+
+let nothing_settled = { failures = []; executions = []; lines = []; routes = [] }
+
+(* The calls that have no row yet, each with its execution. A second row of one
+   execution would quarantine both of its deliveries. *)
+let owed_tool_calls index settling (tool_calls : tool_call list) =
+  let open Result.Syntax in
+  let+ held =
+    List.fold_left
+      (fun held (call : tool_call) ->
+         let* held = held in
+         match call.execution_id with
+         | None -> Ok held
+         | Some execution_id ->
+           let+ has_row = has_indexed_execution index execution_id in
+           if has_row then execution_id :: held else held)
+      (Ok settling.executions)
+      tool_calls
+  in
+  Tool_dispatch_laws.rows_owed Ids.Execution_id.equal held
+    (List.map (fun (call : tool_call) -> call, call.execution_id) tool_calls)
+;;
+
+let tool_calls_without_row_elsewhere ~base_dir ~keeper_name ~delivery_key
+    (tool_calls : tool_call list) =
+  let open Result.Syntax in
+  if List.for_all (fun (call : tool_call) -> Option.is_none call.execution_id) tool_calls
+  then Ok tool_calls
+  else
+    read_index ~base_dir ~keeper_name (fun index ->
+      List.fold_right
+        (fun (call : tool_call) kept ->
+           let* kept = kept in
+           match call.execution_id with
+           | None -> Ok (call :: kept)
+           | Some execution_id ->
+             let+ elsewhere =
+               has_indexed_execution_elsewhere index ~delivery_key execution_id
+             in
+             if elsewhere then kept else call :: kept)
+        tool_calls (Ok []))
+;;
+
+let settle_failure ~redaction index settling
+    { Settled_failure.delivery_key; content; failure_kind; turn_ref; route; tool_calls } =
+  let open Result.Syntax in
+  let earlier (key, _) = Keeper_chat_delivery_identity.delivery_key_equal key delivery_key in
+  let* existing =
+    match List.find_opt earlier settling.failures with
+    | Some (_, row_id) -> Ok (Some row_id)
+    | None -> find_indexed_settled_failure index ~delivery_key
+  in
+  match existing with
+  | Some row_id -> Ok (settling, Already_present { row_id })
+  | None ->
+    let* owed = owed_tool_calls index settling (Lazy.force tool_calls) in
+    let* numbered = free_tool_ordinals index ~delivery_key (List.map fst owed) in
+    (* Each failure takes its own time, as the single append does: the history
+       pages by [ts], so failures sharing one could fall on both sides of a
+       page boundary. *)
+    let ts = Time_compat.now () in
+    let row_id = mint_message_id ~ts in
+    let tool_lines =
+      List.map
+        (fun (call, ordinal) -> redact_tool_call redaction call, tool_transcript_slot ~ordinal call)
+        numbered
+      |> tool_call_append_lines ~ts ~route ~turn_ref ~delivery_key
+      |> List.map (fun ({ line; _ } : append_once_line) -> Lazy.force line)
+    in
+    let { Row_route.surface; conversation_id } = Lazy.force route in
+    let failure_line =
+      encode_line
+        ~role:Role.Request_failure
+        ~content:(scrub_request_failure_content redaction content)
+        ~ts
+        ~message_id:row_id
+        ?surface
+        ?conversation_id
+        ?turn_ref
+        ?failure_kind
+        ~provenance:
+          { Keeper_chat_delivery_identity.delivery_key
+          ; transcript_slot = Keeper_chat_delivery_identity.Settled_failure
+          }
+        ()
+    in
+    Ok
+      ( { failures = (delivery_key, row_id) :: settling.failures
+        ; executions = List.rev_append (List.map snd owed) settling.executions
+        ; lines = failure_line :: List.rev_append tool_lines settling.lines
+        ; routes = route :: settling.routes
+        }
+      , Appended { row_id } )
+;;
+
+(* The transcript is read and indexed once, under one lock, and every row that
+   [settle_all] adds goes out in one durable write. *)
+let append_settlements ~base_dir ~keeper_name settle_all =
+  try
+    ensure_dir_once ~base_dir;
+    let redaction = redaction_for ~base_dir ~keeper_name in
+    let path = chat_path ~base_dir ~keeper_name in
+    let announce_settled = function
+      | Error _ as error -> error
+      | Ok (answer, appended_routes) ->
+        List.iter
+          (fun (route : Row_route.t Lazy.t) ->
+             announce_appended ~base_dir ~keeper_name ?surface:(Lazy.force route).surface ())
+          appended_routes;
+        Ok answer
+    in
+    match
+      update_indexed_transcript path (fun index ->
+        match index with
+        | Error detail -> None, Error detail
+        | Ok index ->
+          let settle settling failure =
+            match settle_failure ~redaction index settling failure with
+            | Ok (settling, answer) -> settling, Ok answer
+            | Error detail -> settling, Error detail
+          in
+          let { lines; routes; _ }, answer = settle_all settle in
+          let payload =
+            match lines with
+            | [] -> None
+            | _ :: _ -> Some (String.concat "" (List.rev_map (fun line -> line ^ "\n") lines))
+          in
+          payload, Ok (answer, List.rev routes))
+    with
+    | Private_file_succeeded result -> announce_settled result
+    | Private_file_succeeded_with_cleanup_failure { value = result; cleanup_failure } ->
+      Log.Keeper.error
+        "keeper_chat_store: failure settlement succeeded with descriptor settlement failure path=%s: %s"
+        path
+        (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure);
+      announce_settled result
+    | Private_file_failed error -> Error (Fs_compat.durable_append_error_to_string error)
+    | Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
+      Error
+        (Printf.sprintf
+           "%s; descriptor settlement failed: %s"
+           (Fs_compat.durable_append_error_to_string error)
+           (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure))
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+    Error
+      (report_store_failure
+         ~operation:Keeper_chat_store_operation.Append
+         ~keeper_name
+         ~what:"failure settlement"
+         exn)
+;;
+
+let append_settled_failure_once ~base_dir ~keeper_name ~delivery_key ~content
+    ?failure_kind ?turn_ref ~route ~tool_calls () =
+  append_settlements ~base_dir ~keeper_name (fun settle ->
+    settle nothing_settled
+      { Settled_failure.delivery_key; content; failure_kind; turn_ref; route; tool_calls })
+  |> Result.join
+;;
+
 let append_settled_failures_once ~base_dir ~keeper_name failures =
   match failures with
   | [] -> Ok []
   | _ :: _ ->
-    (try
-       ensure_dir_once ~base_dir;
-       let redaction = redaction_for ~base_dir ~keeper_name in
-       let path = chat_path ~base_dir ~keeper_name in
-       let transcript_slot = Keeper_chat_delivery_identity.Settled_failure in
-       let candidates =
-         List.map
-           (fun (tag, { Settled_failure.delivery_key; content; failure_kind; turn_ref; route }) ->
-              (* Each row takes its own time, as the single append does: the
-                 history pages by [ts], so rows sharing one could fall on
-                 both sides of a page boundary. *)
-              let ts = Time_compat.now () in
-              let content = scrub_request_failure_content redaction content in
-              let row_id = mint_message_id ~ts in
-              let line =
-                lazy
-                  (let { Row_route.surface; conversation_id } = Lazy.force route in
-                   encode_line
-                     ~role:Role.Request_failure
-                     ~content
-                     ~ts
-                     ~message_id:row_id
-                     ?surface
-                     ?conversation_id
-                     ?turn_ref
-                     ?failure_kind
-                     ~provenance:
-                       { Keeper_chat_delivery_identity.delivery_key; transcript_slot }
-                     ())
-              in
-              tag, delivery_key, route, ({ transcript_slot; row_id; line } : append_once_line))
-           failures
-       in
-       let inspect index =
-         let rec loop added results additions = function
-           | [] -> List.rev results, List.rev additions
-           | (tag, delivery_key, route, ({ row_id; _ } as candidate : append_once_line)) :: rest ->
-             let earlier (key, _) = Keeper_chat_delivery_identity.delivery_key_equal key delivery_key in
-             (match List.find_opt earlier added with
-              | Some (_, row_id) ->
-                loop added ((tag, Ok (Already_present { row_id })) :: results) additions rest
-              | None ->
-                (match find_indexed_settled_failure index ~delivery_key with
-                 | Error detail -> loop added ((tag, Error detail) :: results) additions rest
-                 | Ok (Some row_id) ->
-                   loop added ((tag, Ok (Already_present { row_id })) :: results) additions rest
-                 | Ok None ->
-                   loop
-                     ((delivery_key, row_id) :: added)
-                     ((tag, Ok (Appended { row_id })) :: results)
-                     ((candidate, route) :: additions)
-                     rest))
-         in
-         loop [] [] [] candidates
-       in
-       let announce_settled = function
-         | Error _ as error -> error
-         | Ok (results, appended_routes) ->
-           List.iter
-             (fun (route : Row_route.t Lazy.t) ->
-                announce_appended ~base_dir ~keeper_name ?surface:(Lazy.force route).surface ())
-             appended_routes;
-           Ok results
-       in
-       match
-         update_indexed_transcript path (fun index ->
-           match index with
-           | Error detail -> None, Error detail
-           | Ok index ->
-             let results, additions = inspect index in
-             let payload =
-               additions
-               |> List.map (fun ((candidate : append_once_line), _) -> Lazy.force candidate.line ^ "\n")
-               |> String.concat ""
-             in
-             (if additions = [] then None else Some payload),
-             Ok (results, List.map snd additions))
-       with
-       | Private_file_succeeded result -> announce_settled result
-       | Private_file_succeeded_with_cleanup_failure { value = result; cleanup_failure } ->
-         Log.Keeper.error
-           "keeper_chat_store: settled failure batch succeeded with descriptor settlement failure path=%s: %s"
-           path
-           (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure);
-         announce_settled result
-       | Private_file_failed error -> Error (Fs_compat.durable_append_error_to_string error)
-       | Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
-         Error
-           (Printf.sprintf
-              "%s; descriptor settlement failed: %s"
-              (Fs_compat.durable_append_error_to_string error)
-              (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure))
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn ->
-       Error
-         (report_store_failure
-            ~operation:Keeper_chat_store_operation.Append
-            ~keeper_name
-            ~what:"settled failure batch"
-            exn))
+    append_settlements ~base_dir ~keeper_name (fun settle ->
+      List.fold_left_map
+        (fun settling (tag, failure) ->
+           let settling, answer = settle settling failure in
+           settling, (tag, answer))
+        nothing_settled failures)
 ;;
 
 (* Unit wrapper: existing callers keep the prior swallow-and-count behavior (the

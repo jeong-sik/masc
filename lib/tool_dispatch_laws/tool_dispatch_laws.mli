@@ -1,4 +1,8 @@
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
 type dispatch_outcome =
 | Outcome_handled
 | Outcome_no_handler
@@ -59,3 +63,16 @@ type response_stop_class =
 val all_response_stop_classes : response_stop_class list
 
 val tool_execution_admitted : response_stop_class -> bool
+
+type scope_end =
+| Provider_stopped of response_stop_class
+| Cut_off
+
+val keeps_tool_row : bool -> scope_end -> bool
+
+val rows_after :
+  ('a1 -> bool) -> ('a1 -> bool) -> scope_end -> 'a1 list -> 'a1 list
+
+val rows_owed :
+  ('a2 -> 'a2 -> bool) -> 'a2 list -> ('a1 * 'a2 option) list -> ('a1 * 'a2)
+  list

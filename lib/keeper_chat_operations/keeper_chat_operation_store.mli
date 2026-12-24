@@ -322,9 +322,11 @@ val operations_beginning_with
   -> (id_prefix_match, error) result
 
 val list_failed : t -> (Operation.t list, error) result
-(** Every durable [Failed] record, including settled
-    batch members. Re-reading after startup permits interrupted projection
-    writes to retry; it is independent of newly running operations. *)
+(** Every durable [Failed] record, including settled batch members, in queue
+    order. The members of a batch stand together where its execution stands,
+    the execution first, as {!batch_operations} orders them. Re-reading after
+    startup permits interrupted projection writes to retry; it is independent
+    of newly running operations. *)
 val running_operation_id : t -> (Operation.Operation_id.t option, error) result
 (** Only the current running leader, if present. Used by the Owner before
     recovery to hold its identity across an uncertain settlement commit. *)

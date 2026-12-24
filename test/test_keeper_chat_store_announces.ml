@@ -201,6 +201,7 @@ let test_settled_failures_per_row () =
       ; failure_kind = None
       ; turn_ref = None
       ; route = Lazy.from_val K.Row_route.none
+      ; tool_calls = Lazy.from_val []
       } )
   in
   let write () =

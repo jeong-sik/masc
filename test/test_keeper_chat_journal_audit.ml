@@ -355,7 +355,7 @@ let test_audit_reply_followed_by_settled_failure () =
     write_store_rows ~base_dir ~keeper_name ~delivery_key;
     (match Store.append_settled_failure_once ~base_dir ~keeper_name ~delivery_key
         ~content:"Keeper request failed: host rejected completion"
-        ~route:(lazy Store.Row_route.none) () with
+        ~route:(lazy Store.Row_route.none) ~tool_calls:(lazy []) () with
      | Ok (Store.Appended _) -> ()
      | Ok (Store.Already_present _) -> Alcotest.fail "failure was replaced by the earlier answer"
      | Error detail -> Alcotest.fail detail);
@@ -403,6 +403,7 @@ let test_audit_batched_follower_interrupted_after_tools () =
          ~delivery_key:leader_key
          ~content:"Keeper request failed: the server restarted before this request finished."
          ~route:(lazy Store.Row_route.none)
+         ~tool_calls:(lazy [])
          ());
     let follower_events =
       [ E.Run_started { run_id = "keeper-operation-run-" ^ follower_op; thread_id = "keeper:" ^ keeper_name }
@@ -426,6 +427,7 @@ let test_audit_batched_follower_interrupted_after_tools () =
          ~delivery_key:follower_key
          ~content:"Keeper request failed: the server restarted before this request finished."
          ~route:(lazy Store.Row_route.none)
+         ~tool_calls:(lazy [])
          ());
     Alcotest.(check verdict)
       "batched follower joins shared batch execution tool rows without Reply_details"
@@ -473,6 +475,7 @@ let test_audit_resumed_operation_native_tool_rows () =
          ~delivery_key:op_key
          ~content:"Keeper request failed: resumed attempt failed"
          ~route:(lazy Store.Row_route.none)
+         ~tool_calls:(lazy [])
          ());
     let events =
       [ E.Run_started { run_id = "run-resumed"; thread_id = "keeper:" ^ keeper_name }

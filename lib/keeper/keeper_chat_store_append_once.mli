@@ -10,8 +10,9 @@
     of the result slot: [Appended] when it added any line and
     [Already_present] when every line was there. [announce_if_appended]
     announces an appended row.
-    [tool_call_append_lines] builds the lines of the tool calls of a delivery
-    and [append_tool_calls_once] appends them.
+    [tool_call_append_lines] builds the lines of tool calls of a delivery, each
+    in the slot it is given, and [append_tool_calls_once] appends the calls of
+    a delivery in the slots of [tool_transcript_bindings].
     [Keeper_chat_store] includes this module. *)
 open Keeper_chat_types
 
@@ -67,7 +68,7 @@ val tool_call_append_lines :
   route:Row_route.t lazy_t ->
   turn_ref:Ids.Turn_ref.t option ->
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->
-  tool_call list -> append_once_line list
+  (tool_call * Keeper_chat_delivery_identity.transcript_slot) list -> append_once_line list
 
 val append_tool_calls_once :
   base_dir:string ->

@@ -4298,13 +4298,15 @@ let test_registry_replays_all_failed_facts_without_erasing_output () =
    | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
   let seed = store_ok (Store.open_or_create ~path) in
+  (* Recent failures: a start gives an old one no journal. *)
+  let failed_at = Unix.gettimeofday () in
   let facts = Fun.protect ~finally:(fun () -> ignore (Store.close seed)) @@ fun () ->
     List.mapi (fun index kind ->
       let operation_id = operation_id ("kmsg-failed-" ^ Chat_operation.failure_kind_to_string kind) in
       ignore (store_ok (Store.submit seed ~now:1. ~operation_id ~source
         ~input:(operation_input "retain this accepted request")));
       ignore (store_ok (Store.claim_next seed ~now:2.));
-      store_ok (Store.fail_running seed ~now:(10. +. float_of_int index)
+      store_ok (Store.fail_running seed ~now:(failed_at +. float_of_int index)
         ~operation_id ~kind ~detail:"private producer diagnostic" ~outcome_ref:None))
       Chat_operation.all_failure_kinds in
   let cancelled = List.find (fun (operation : Chat_operation.t) -> match operation.state with

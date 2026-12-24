@@ -4,8 +4,8 @@ type t =
   { accum : Keeper_stream_tool_accum.t
   ; rejection : string option ref
         (* The first mapping the collector rejected in the current attempt.
-           Later rejections are not more informative than the first and the
-           rows are dropped either way, so only the first is kept. *)
+           Later rejections are not more informative than the first, so only
+           the first is kept. *)
   ; prepared_inputs :
       ((Ids.Turn_ref.t * Keeper_chat_delivery_identity.approval_input_binding list, string) result) option ref
         (* Frozen preparation association, independent of runtime attempts. *)
@@ -75,12 +75,10 @@ let on_tool_stream_observation t
 ;;
 
 type drop_reason =
-  | Mapping_rejected of string
   | Input_binding_unavailable of string
   | Append_failed of string
 
 let drop_reason_to_string = function
-  | Mapping_rejected detail -> "tool stream occurrence mapping rejected: " ^ detail
   | Input_binding_unavailable detail -> "prepared approval input binding unavailable: " ^ detail
   | Append_failed detail -> "tool rows were not appended: " ^ detail
 ;;
@@ -97,13 +95,19 @@ type protocol_error =
 
 type persisted =
   { outcome : outcome
+  ; rejection : string option
   ; committed_ownerships : (Keeper_chat_delivery_identity.delivery_key * Keeper_chat_store.tool_ownership) list
   ; quarantined : protocol_error list
   }
 
-let persist_continuation t ~base_dir ~keeper_name ~turn_ref ~turn_failed =
+let persist_continuation (t : t) ~base_dir ~keeper_name ~turn_ref ~turn_failed =
+  let rejection = !(t.rejection) in
+  (* A refused mapping leaves the calls of its own turn without an execution,
+     except those an official client's result named. It says nothing about these
+     or about an earlier turn that was sealed, so their rows are written as a
+     failed turn writes them. *)
   let tool_calls =
-    if turn_failed
+    if turn_failed || Option.is_some rejection
     then Keeper_stream_tool_accum.to_tool_calls_for_failure t.accum
     else Keeper_stream_tool_accum.to_tool_calls t.accum
   in
@@ -112,30 +116,25 @@ let persist_continuation t ~base_dir ~keeper_name ~turn_ref ~turn_failed =
      so a quarantined row would otherwise leave the turn's projection short
      with nothing saying so; they travel with the outcome instead. *)
   let quarantined = Keeper_stream_tool_accum.take_protocol_errors t.accum in
-  (* The rejection is read before the rows: a refused seal finalizes nothing,
-     so an empty row list under a rejection is the drop, not an idle turn. *)
   let outcome, committed_ownerships =
-    match !(t.rejection), tool_calls with
-    | Some detail, _ -> Projection_dropped (Mapping_rejected detail), []
-    | None, tool_calls ->
-      (match !(t.prepared_inputs), tool_calls with
-       | None, [] -> Nothing_to_project, []
-       | None, _ :: _ ->
-         Projection_dropped (Input_binding_unavailable "no actual prepared input observation"), []
-       | Some (Error detail), _ -> Projection_dropped (Input_binding_unavailable detail), []
-       | Some (Ok (owner, inputs)), _ ->
-         if not (Ids.Turn_ref.equal owner turn_ref)
-         then Projection_dropped (Input_binding_unavailable "prepared turn owner differs from projection owner"), []
-         else
-           let delivery_key = Keeper_chat_delivery_identity.Autonomous_turn owner in
-           match Keeper_chat_store.append_autonomous_tool_calls_once
-             ~base_dir ~keeper_name ~turn_ref:owner ~input_binding:inputs ~tool_calls () with
-           | Ok ((Keeper_chat_store.Appended _ as result), ownerships) ->
-             Projected result,
-             List.map (fun ownership -> delivery_key, ownership)
-               ownerships
-           | Ok ((Keeper_chat_store.Already_present _ as result), _) -> Projected result, []
-           | Error detail -> Projection_dropped (Append_failed detail), [])
+    match !(t.prepared_inputs), tool_calls with
+    | None, [] -> Nothing_to_project, []
+    | None, _ :: _ ->
+      Projection_dropped (Input_binding_unavailable "no actual prepared input observation"), []
+    | Some (Error detail), _ -> Projection_dropped (Input_binding_unavailable detail), []
+    | Some (Ok (owner, inputs)), _ ->
+      if not (Ids.Turn_ref.equal owner turn_ref)
+      then Projection_dropped (Input_binding_unavailable "prepared turn owner differs from projection owner"), []
+      else
+        let delivery_key = Keeper_chat_delivery_identity.Autonomous_turn owner in
+        match Keeper_chat_store.append_autonomous_tool_calls_once
+          ~base_dir ~keeper_name ~turn_ref:owner ~input_binding:inputs ~tool_calls () with
+        | Ok ((Keeper_chat_store.Appended _ as result), ownerships) ->
+          Projected result,
+          List.map (fun ownership -> delivery_key, ownership)
+            ownerships
+        | Ok ((Keeper_chat_store.Already_present _ as result), _) -> Projected result, []
+        | Error detail -> Projection_dropped (Append_failed detail), []
   in
-  { outcome; committed_ownerships; quarantined }
+  { outcome; rejection; committed_ownerships; quarantined }
 ;;

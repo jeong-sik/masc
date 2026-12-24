@@ -197,7 +197,7 @@ let record_failed_operation_rows pool ~keeper_name operations =
     | Ok Keeper_chat_failure_projection.Not_failed -> ()
     | Ok (Projected {transcript; journal}) ->
       (match transcript with Ok () -> () | Error error -> log_pending error);
-      (match journal with Ok _ -> () | Error error -> log_pending error)
+      (match journal with None | Some (Ok _) -> () | Some (Error error) -> log_pending error)
     | Error error -> log_pending error)
 ;;
 

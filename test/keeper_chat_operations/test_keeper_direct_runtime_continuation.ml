@@ -256,6 +256,32 @@ let test_batch_runtime_retry_keeps_frozen_members () = with_path (fun path ->
     | Some {Operation.state=Operation.Succeeded _; _} -> ()
     | _ -> fail "follower was not settled by resumed execution"))
 
+(* The execution of the batch waits for another runtime, which puts it behind a
+   later request, and the process dies in its second run. *)
+let test_cut_batch_is_listed_where_its_execution_stands () = with_path (fun path ->
+  let follower = Operation.Operation_id.of_string "cut-batch-follower" |> string_ok in
+  let later = Operation.Operation_id.of_string "cut-batch-later-request" |> string_ok in
+  with_open path (fun store ->
+    let submit now operation_id =
+      ignore (Store.submit store ~now ~operation_id ~source ~input |> ok) in
+    let claim_at now = Store.claim_next store ~now |> ok |> Option.get in
+    List.iter (submit 1.) [operation_id; follower];
+    let batch _ _ = Ok (Some {Store.members=[operation_id; follower]; input}) in
+    let claimed = Store.claim_next ~batch store ~now:2. |> ok |> Option.get in
+    submit 3. later;
+    let retry = continuation () in
+    ignore (defer store claimed retry |> ok);
+    let first = claim_at 13. in
+    ignore (Store.fail_running store ~now:14. ~operation_id:first.operation_id
+      ~kind:Operation.Turn_exception ~detail:"turn failed" ~outcome_ref:None |> ok);
+    ignore (claim_at 15.);
+    Store.resume_direct_runtime_retry store ~now:16. ~operation_id ~observed:retry |> ok;
+    ignore (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:20. |> ok);
+    check (list string) "the execution comes before the other member"
+      ["cut-batch-later-request"; "direct-runtime-continuation"; "cut-batch-follower"]
+      (List.map (fun (row : Operation.t) -> Operation.Operation_id.to_string row.operation_id)
+         (Store.list_failed store |> ok))))
+
 let test_runtime_retry_yields_to_waiting_input () = with_path (fun path ->
   with_open path (fun store ->
     let first = admitted store in
@@ -714,6 +740,7 @@ let () = run "Keeper direct runtime continuation" ["durable owner journal", [
   test_case "fresh batch stops before a frozen batch leader" `Quick test_fresh_batch_stops_before_frozen_leader;
   test_case "cooperative checkpoint commit fault and cancel" `Quick test_cooperative_checkpoint_commit_fault_and_cancel;
   test_case "batch retry freezes members and excludes new arrivals" `Quick test_batch_runtime_retry_keeps_frozen_members;
+  test_case "a cut batch is listed where its execution stands" `Quick test_cut_batch_is_listed_where_its_execution_stands;
   test_case "same operation survives and completes" `Quick test_same_operation_survives_and_completes;
   test_case "restart after claim requires exact checkpoint" `Quick test_restart_after_claim_requires_exact_checkpoint;
   test_case "interrupted resumed effects are not replayed" `Quick test_interrupted_resumed_effects_are_not_replayed;

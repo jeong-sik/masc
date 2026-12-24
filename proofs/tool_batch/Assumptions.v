@@ -46,6 +46,7 @@ Print Assumptions create_terminal_with_siblings_rejected.
 Print Assumptions create_values_preserved.
 Print Assumptions Composition.non_executable_response_has_no_plan.
 Print Assumptions Composition.executable_response_uses_batch_plan.
+Print Assumptions Composition.the_rows_and_the_plan_follow_one_stop.
 Print Assumptions Resource.keys_cover_conflicts.
 Print Assumptions Resource.read_pair.
 Print Assumptions Resource.read_nodes_exact.

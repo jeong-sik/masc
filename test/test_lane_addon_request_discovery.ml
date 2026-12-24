@@ -623,7 +623,7 @@ let test_settling_again_removes_a_body_left_after_the_record_moved () = with_sto
     (Sys.file_exists (Filename.dirname (own_body root "original")));
   Alcotest.(check (list string)) "and the day still keeps no body" ["records"] (settled_day_entries root "original"))
 
-let test_body_inventory_is_read_only_and_prune_removes_empty_scope_dirs () =
+let test_prune_removes_only_empty_body_scope_dirs () =
   with_store (fun root store ->
     Alcotest.(check int) "absent bodies dir prunes zero scopes" 0
       (get (Store.prune_empty_tool_request_body_scopes store));
@@ -635,12 +635,6 @@ let test_body_inventory_is_read_only_and_prune_removes_empty_scope_dirs () =
     Unix.mkdir empty_scope_dir 0o700;
     Unix.mkdir staged_scope_dir 0o700;
     save staged_file "incomplete unpublished bytes";
-    let entries = get (Store.tool_request_body_inventory_all store) in
-    let expected_digest = get (Owner.request_digest (request_of "live")) in
-    Alcotest.(check (list string)) "live body is inventoried" [expected_digest]
-      (List.map (fun (entry : Store.tool_request_body_entry) -> entry.request_digest) entries);
-    Alcotest.(check bool) "read-only inventory keeps empty scope dir" true
-      (Sys.file_exists empty_scope_dir);
     Alcotest.(check int) "prune removes one empty scope dir" 1
       (get (Store.prune_empty_tool_request_body_scopes store));
     Alcotest.(check int) "repeat prune removes zero scopes" 0
@@ -948,8 +942,8 @@ let () =
   Alcotest.test_case "a changed record is not settled" `Quick test_a_changed_record_is_not_settled;
   Alcotest.test_case "settling again removes a body left after the record moved" `Quick
     test_settling_again_removes_a_body_left_after_the_record_moved;
-  Alcotest.test_case "body inventory stays read-only and prune removes empty scope dirs" `Quick
-    test_body_inventory_is_read_only_and_prune_removes_empty_scope_dirs;
+  Alcotest.test_case "the prune removes only empty body scope dirs" `Quick
+    test_prune_removes_only_empty_body_scope_dirs;
   Alcotest.test_case "a settle that cannot move the record moves nothing" `Quick
     test_a_settle_that_cannot_move_the_record_moves_nothing;
   Alcotest.test_case "a date that is not a day and a missing original are refused" `Quick

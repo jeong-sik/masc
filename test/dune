@@ -4771,11 +4771,6 @@
   masc.keeper_contract masc.keeper_runtime eio eio_main unix))
 
 (test
- (name test_lane_addon_original_body_inventory)
- (modules test_lane_addon_original_body_inventory)
- (libraries alcotest yojson masc masc.fs_compat masc.string_util unix))
-
-(test
  (name test_lane_addon_superseded)
  (modules test_lane_addon_superseded)
  (libraries alcotest masc unix))
@@ -4783,7 +4778,7 @@
 (test
  (name test_server_settled_archive_sweep)
  (modules test_server_settled_archive_sweep)
- (libraries alcotest masc masc.server unix))
+ (libraries alcotest masc masc.fs_compat masc.server unix))
 
 (test
  (name test_workspace_memory_log)

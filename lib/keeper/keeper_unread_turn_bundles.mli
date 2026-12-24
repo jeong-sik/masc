@@ -3,7 +3,7 @@
 
     A [Closed] or [Reset] line names its content as slices of checkpoint
     bundles. A purge or a history clear afterwards writes a new head, and the
-    startup object sweep keeps only what some root reaches. These bundles are
+    object sweep keeps only what some root reaches. These bundles are
     roots too, so an unread line still reads the content it had when it was
     written.
 

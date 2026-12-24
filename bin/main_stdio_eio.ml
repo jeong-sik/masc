@@ -166,25 +166,6 @@ let run_cmd cli_base_path =
        "[FATAL] stdio keeper boot validation failed: %s"
        (Server_accounts.refusal_to_string refusal);
      exit 1);
-  (* Complete the system-thread inventory before cancellation can release the
-     process lease or owner initialization can start original writers. *)
-  let original_inventory_started = Unix.gettimeofday () in
-  let original_inventory_elapsed () = max 0. (Unix.gettimeofday () -. original_inventory_started) in
-  Eio.Cancel.protect (fun () ->
-    match Masc.Lane_addon_original_body_inventory.run_at_startup ~base_path with
-    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception _ ->
-      Log.Server.warn "[Startup] original request body inventory unavailable elapsed_s=%.3f"
-        (original_inventory_elapsed ())
-    | Error error ->
-      Log.Server.warn "[Startup] original request body inventory unavailable elapsed_s=%.3f: %s"
-        (original_inventory_elapsed ()) (Masc.Lane_addon_original_body_inventory.error_to_string error)
-    | Ok report ->
-      let message = Printf.sprintf
-        "[Startup] original request body inventory: live_unprotected_files=%d live_unprotected_logical_bytes=%Ld protected_digests=%d elapsed_s=%.3f"
-        report.unprotected_files report.unprotected_logical_bytes report.protected_digests
-        (original_inventory_elapsed ()) in
-      if report.unprotected_files > 0 then Log.Server.warn "%s" message else Log.Server.info "%s" message);
   Server_startup_state.reset ();
   Server_startup_state.mark_blocking ();
   (* A CLI starts on an account only by the access the

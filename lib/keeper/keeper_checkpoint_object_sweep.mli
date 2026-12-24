@@ -10,9 +10,8 @@
     ({!Keeper_unread_turn_bundles}), so a purge before the writer reads them
     does not take their content away.
 
-    The server holding the BasePath writer lease runs {!run} before the
-    scheduler starts. {!run_periodic} also runs while keepers write. Both
-    sample checkpoint roots before reading the unread lines to cover a
+    The server runs {!run_periodic} while keepers write. It samples
+    checkpoint roots before reading the unread lines to cover a
     bundle across publication of a reset and replacement of the head.
 
     Every root is read before anything is removed. A root that cannot be read
@@ -57,19 +56,16 @@ type error =
 
 val error_to_string : error -> string
 
-(** [run ~runtime_root ~memory_dir] removes the objects under
-    [<runtime_root>/traces/<session>/objects] that no root reaches. The
+(** [run_periodic ~min_age_seconds ~runtime_root ~memory_dir] removes the
+    objects under [<runtime_root>/traces/<session>/objects] that no root
+    reaches, on a pool worker ({!Domain_pool_ref.submit_io_or_inline}). The
     session root is resolved as the store resolves it, so it may be a link;
     below it only entries that are directories themselves are read, and
     nothing else there is touched. The turn logs are read under
     [<runtime_root>/keepers] and the Memory writers' commit logs under
-    [memory_dir]. *)
-val run : runtime_root:string -> memory_dir:string -> (report, error) result
+    [memory_dir].
 
-(** Periodic runtime-safe orphaned checkpoint object sweep executed off-domain
-    via {!Domain_pool_ref.submit_io_or_inline}.
-
-    Unlike boot-only {!run}, this pass is safe while Keepers are running:
+    The pass is safe while Keepers are running:
     - Sessions with an active in-flight checkpoint save
       ({!Keeper_checkpoint_save_in_flight.session_has_save}) are
       skipped untouched.

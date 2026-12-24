@@ -310,9 +310,10 @@ let acquire_base_path_lock ~previous_owner ~lease_root base_path =
 
 (* Pre-Keeper boot sweeps run under the held BasePath writer lease, before any
    engine or Keeper fiber can start. [Server_accounts] runs its Keeper
-   definition/journal checks later, while these 4 passes (retained checkpoints,
-   checkpoint objects, original request bodies inventory, and settled archive)
-   run cleanly before any Keeper resumes. *)
+   definition/journal checks later, while these 2 passes (retained checkpoints
+   and settled archive) run cleanly before any Keeper resumes. The server
+   listens after them, so a pass that can run beside Keepers belongs in the
+   maintenance loop: the checkpoint object sweep is there. *)
 let sweep_pre_keeper_state (judged : Server_runtime_bootstrap.judged) =
   let canonical_base_path =
     Authz_boot_mode_read.multi_account_base_path judged.Server_runtime_bootstrap.booted
@@ -324,59 +325,22 @@ let sweep_pre_keeper_state (judged : Server_runtime_bootstrap.judged) =
        (Workspace.backend_config_for canonical_base_path).Backend_types.base_path
      in
      (* Optional cleanup: an exception from it is logged, never a failed boot. *)
-     (match Masc.Keeper_retained_checkpoint_sweep.run ~runtime_root with
-      | exception exn ->
-        Log.Server.warn "[Startup] retained checkpoint sweep raised: %s"
-          (Printexc.to_string exn)
-      | Error error ->
-        Log.Server.warn "[Startup] retained checkpoint sweep skipped: %s"
-          (Masc.Keeper_retained_checkpoint_sweep.error_to_string error)
-      | Ok { live_references; removed; removed_bytes; failures } ->
-        Log.Server.info
-          "[Startup] retained checkpoint sweep: removed=%d bytes=%d live_references=%d failures=%d"
-          removed removed_bytes live_references (List.length failures);
-        List.iter
-          (fun failure -> Log.Server.warn "[Startup] retained checkpoint sweep: %s" failure)
-          failures);
-     (* After the retained sweep, so the accepted checkpoints it removed are no
-        longer roots. Optional cleanup, logged as the one above. *)
-     let started = Unix.gettimeofday () in
-     match
-       Masc.Keeper_checkpoint_object_sweep.run ~runtime_root
-         ~memory_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path:canonical_base_path)
-     with
+     match Masc.Keeper_retained_checkpoint_sweep.run ~runtime_root with
      | exception exn ->
-       Log.Server.warn "[Startup] checkpoint object sweep raised: %s" (Printexc.to_string exn)
+       Log.Server.warn "[Startup] retained checkpoint sweep raised: %s"
+         (Printexc.to_string exn)
      | Error error ->
-       Log.Server.warn "[Startup] checkpoint object sweep skipped: %s"
-         (Masc.Keeper_checkpoint_object_sweep.error_to_string error)
-     | Ok { sessions; roots; kept; removed; removed_bytes; failures } ->
+       Log.Server.warn "[Startup] retained checkpoint sweep skipped: %s"
+         (Masc.Keeper_retained_checkpoint_sweep.error_to_string error)
+     | Ok { live_references; removed; removed_bytes; failures } ->
        Log.Server.info
-         "[Startup] checkpoint object sweep: sessions=%d roots=%d kept=%d removed=%d bytes=%d failures=%d elapsed_s=%.3f"
-         sessions roots kept removed removed_bytes (List.length failures)
-         (Unix.gettimeofday () -. started);
+         "[Startup] retained checkpoint sweep: removed=%d bytes=%d live_references=%d failures=%d"
+         removed removed_bytes live_references (List.length failures);
        List.iter
-         (fun failure -> Log.Server.warn "[Startup] checkpoint object sweep: %s" failure)
+         (fun failure -> Log.Server.warn "[Startup] retained checkpoint sweep: %s" failure)
          failures);
-    (* The process lease is held and no original-request writer has started. *)
-    let original_inventory_started = Unix.gettimeofday () in
-    let original_inventory_elapsed () = max 0. (Unix.gettimeofday () -. original_inventory_started) in
-    (match Masc.Lane_addon_original_body_inventory.run_at_startup ~base_path:canonical_base_path with
-     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-     | exception _ ->
-       Log.Server.warn "[Startup] original request body inventory unavailable elapsed_s=%.3f"
-         (original_inventory_elapsed ())
-     | Error error ->
-       Log.Server.warn "[Startup] original request body inventory unavailable elapsed_s=%.3f: %s"
-         (original_inventory_elapsed ()) (Masc.Lane_addon_original_body_inventory.error_to_string error)
-     | Ok report ->
-       let message = Printf.sprintf
-         "[Startup] original request body inventory: live_unprotected_files=%d live_unprotected_logical_bytes=%Ld protected_digests=%d elapsed_s=%.3f"
-         report.unprotected_files report.unprotected_logical_bytes report.protected_digests
-         (original_inventory_elapsed ()) in
-       if report.unprotected_files > 0 then Log.Server.warn "%s" message else Log.Server.info "%s" message);
-    (* The settled-archive pass deletes under the same
-       lease, before any settle can run. *)
+    (* The settled-archive pass deletes under the same lease, before any settle
+       can run. *)
     let sweep_started = Unix.gettimeofday () in
     (match Server_settled_archive_sweep.run_at_startup ~base_path:canonical_base_path with
      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -386,7 +350,10 @@ let sweep_pre_keeper_state (judged : Server_runtime_bootstrap.judged) =
      | Error error ->
        Log.Server.warn "[Startup] %s elapsed_s=%.3f"
          (Server_settled_archive_sweep.error_to_string error) (Unix.gettimeofday () -. sweep_started)
-     | Ok report ->
+     | Ok Server_settled_archive_sweep.Nothing_archived ->
+       Log.Server.info "[Startup] settled archive sweep: nothing archived elapsed_s=%.3f"
+         (Unix.gettimeofday () -. sweep_started)
+     | Ok (Server_settled_archive_sweep.Swept report) ->
        Log.Server.info
          "[Startup] settled archive sweep: live_records=%d named_ids=%d kept_records=%d removed_records=%d removed_record_bytes=%Ld removed_bodies=%d removed_body_bytes=%Ld elapsed_s=%.3f"
          report.live_records report.named_ids report.kept_records report.removed_records

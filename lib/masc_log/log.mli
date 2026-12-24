@@ -259,9 +259,11 @@ module Ring : sig
 
   val init_file_sink :
     ?identity_recheck_interval_s:float -> string -> (unit, file_sink_error) result
-  (** Initialize file-based log persistence. Loads previous entries from disk
+  (** Initialize file-based log persistence. Loads the newest {!capacity}
+      entries of today's file, and of yesterday's when today's holds fewer,
       into the ring buffer, then opens the file for appending new entries.
-      [dir] is the directory for dated JSONL log files.
+      Older rows are not read. [dir] is the directory for dated JSONL log
+      files.
 
       Opening, rotation, reconfiguration and appends share one sink lock.
       If loading [dir] fails, the previous sink stays disabled. After loading

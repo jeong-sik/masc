@@ -120,7 +120,7 @@ head reads only with its objects.
 
 An apply also deletes the session's history archive entries
 (`agent-core-snapshot-*.json`). They are heads of the checkpoint before the
-purge, and while one is there the startup object sweep keeps the content the
+purge, and while one is there the object sweep keeps the content the
 purge removed. The backup holds only the canonical head and
 its objects, so a rollback does not bring the archive entries back; the
 dashboard's checkpoint list fills again as the keeper saves.

@@ -1124,21 +1124,6 @@ let inspect_staged_tool_request ~owner_uid held name =
   let* relative = Fs_compat.owned_relative_path [name] in
   Fs_compat.with_owned_inventory_regular_file ~owner_uid held relative
     (fun ~file ~parent ~stat:_ -> Unix.fsync file; Unix.fsync parent) |> owned_result
-let inspect_tool_request_body ~owner_uid held name =
-  let* relative = Fs_compat.owned_relative_path [name] in
-  let* stat = Fs_compat.with_owned_inventory_regular_file ~owner_uid held relative
-    (fun ~file ~parent ~stat -> Unix.fsync file; Unix.fsync parent; stat) |> owned_result in
-  (* Stream the digest through the held inventory root, without allocating the
-     request size. Tie that observation back to the owned single-link file
-     whose descriptor and parent were just synced. *)
-  let* digest = Fs_compat.owned_inventory_entry_digest held relative |> owned_result in
-  let snapshot = digest.Fs_compat.snapshot in
-  if snapshot.device <> stat.Unix.st_dev || snapshot.inode <> stat.st_ino
-     || snapshot.owner_uid <> stat.st_uid || snapshot.permissions <> (stat.st_perm land 0o7777)
-     || snapshot.file_size <> stat.st_size || snapshot.modified_at <> stat.st_mtime
-     || snapshot.changed_at <> stat.st_ctime then
-    Error "original request body changed during inventory"
-  else Ok (digest.sha256,stat)
 let tool_request_owner_record t ~scope ~request_id =
   let name = digest request_id ^ ".json" in
   let* result = read_tool_request_scope ~namespace:tool_request_owners_directory ~sync_parent:Unix.fsync t ~scope
@@ -1496,22 +1481,6 @@ let fold_tool_request_owner_inventory_all t ~init ~f =
 let fold_startup_tool_request_owners t ~init ~f =
   fold_tool_request_owner_inventory_all_with ~check_staged:true ~serialize_scopes:false t ~init ~f
 
-(* These inventories are used only while the caller excludes all original
-   request writers. The complete read finishes before any cleanup effect. *)
-let inventory_directory ~owner_uid ~parent ~path f =
-  let* observed = Fs_compat.with_owned_directory_inventory_if_present ~owner_uid
-    ~inventory_root:parent ~sync_directory:Unix.fsync path (fun held names ->
-      let* value = f held names in
-      let* current = Fs_compat.read_owned_directory ~owner_uid ~inventory_root:held
-        ~ownership_root:path path |> owned_result in
-      if current = names then Ok value else Error "original request inventory changed")
-    |> owned_result in
-  match observed with None -> Ok None | Some result -> Result.map Option.some result
-
-let require_inventory = function
-  | None -> Error "a listed original request directory disappeared"
-  | Some value -> Ok value
-
 let inventory_blocking ~label work =
   let blocking () = protect work in
   match Fs_compat.execution_context () with
@@ -1519,48 +1488,6 @@ let inventory_blocking ~label work =
   | Fs_compat.Eio_fiber ->
     let result = Systhread_host.run ~label blocking in
     Eio.Fiber.check (); result
-
-type tool_request_body_entry = {
-  scope_directory : string;
-  request_digest : string;
-  snapshot : Unix.stats;
-}
-
-let tool_request_body_inventory_all t =
-  inventory_blocking ~label:"addon-original-body-inventory" (fun () ->
-    let* result = Fs_compat.with_owned_inventory_root (Filename.dirname t.root) (fun anchor ->
-      let owner_uid = Unix.geteuid () in
-      let root = Filename.concat (Fs_compat.owned_inventory_root_path anchor) (Filename.basename t.root) in
-      let directory = Filename.concat root tool_request_bodies_directory in
-      let result = inventory_directory ~owner_uid ~parent:anchor ~path:directory (fun scopes names ->
-        let rec scan_scopes acc = function
-          | [] -> Ok (List.rev acc)
-          | scope_directory :: rest ->
-            if not (String_util.is_lowercase_sha256_hex scope_directory) then
-              Error "unknown directory in original request body namespace"
-            else
-              let path = Filename.concat (Fs_compat.owned_inventory_root_path scopes) scope_directory in
-              let* scope = inventory_directory ~owner_uid ~parent:scopes ~path (fun held names ->
-                let rec scan_files acc = function
-                  | [] -> Ok acc
-                  | name :: tail when Fs_compat.is_atomic_orphan_name name ->
-                    let* () = inspect_staged_tool_request ~owner_uid held name in
-                    scan_files acc tail
-                  | name :: tail ->
-                    let* request_digest = match Filename.chop_suffix_opt ~suffix:".json" name with
-                      | Some digest when String_util.is_lowercase_sha256_hex digest -> Ok digest
-                      | Some _ | None -> Error "unknown file in original request body namespace" in
-                    let* content_digest,snapshot = inspect_tool_request_body ~owner_uid held name in
-                    if not (String.equal content_digest request_digest) then
-                      Error "original request body does not match its digest"
-                    else scan_files ({scope_directory;request_digest;snapshot} :: acc) tail in
-                scan_files acc names) in
-              let* acc = require_inventory scope in
-              scan_scopes acc rest in
-        scan_scopes [] names) in
-      Ok result) |> owned_result in
-    let* result = result in
-    match result with None -> Ok [] | Some value -> Ok value)
 
 let prune_empty_tool_request_body_scopes t =
   inventory_blocking ~label:"addon-prune-empty-body-scopes" (fun () ->

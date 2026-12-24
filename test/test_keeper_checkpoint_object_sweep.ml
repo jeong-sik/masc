@@ -1,4 +1,4 @@
-(** The startup sweep keeps the checkpoint objects a root head
+(** The object sweep keeps the checkpoint objects a root head
     reaches and removes the rest of a session's [objects/]. *)
 
 open Alcotest
@@ -43,8 +43,9 @@ let session_dir root session_id =
 (* Where the Memory writers' commit logs are. *)
 let memory_dir root = Filename.concat root "memory"
 
+(* No minimum age: every object written before the call is old enough. *)
 let sweep_result root =
-  Sweep.run ~runtime_root:root ~memory_dir:(memory_dir root)
+  Sweep.run_periodic ~min_age_seconds:0.0 ~runtime_root:root ~memory_dir:(memory_dir root)
 
 let sweep root =
   match sweep_result root with Ok report -> report | Error error -> fail (Sweep.error_to_string error)

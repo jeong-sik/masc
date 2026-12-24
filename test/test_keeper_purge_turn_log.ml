@@ -371,7 +371,8 @@ let create_operation_store config =
 
 let object_sweep config =
   match
-    Keeper_checkpoint_object_sweep.run ~runtime_root:(Workspace.masc_dir config)
+    Keeper_checkpoint_object_sweep.run_periodic ~min_age_seconds:0.0
+      ~runtime_root:(Workspace.masc_dir config)
       ~memory_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path)
   with
   | Ok report -> report
@@ -381,8 +382,8 @@ let object_sweep config =
 (* A turn no Memory writer has read is purged. Its unit still reads what its
    line named when the line was written, the reasoning the purge strips
    included: the line points at a bundle named by its content, the purge
-   writes a new bundle and deletes no object, and the object sweep of the
-   next process start keeps the bundle for the line. With the line gone
+   writes a new bundle and deletes no object, and the next object sweep
+   keeps the bundle for the line. With the line gone
    nothing else holds that bundle. *)
 let test_a_purged_turn_reads_as_its_line_named_it =
   with_keeper

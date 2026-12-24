@@ -15,6 +15,10 @@ type report =
   ; removed_body_bytes : int64
   }
 
+type outcome =
+  | Nothing_archived
+  | Swept of report
+
 type error =
   | Sweep_refused of string
   | Removal_stopped of
@@ -78,10 +82,9 @@ let live_names ~store =
   in
   Ok (List.length records, names)
 
-(* One archive file the pass decided to delete. *)
-type doomed = { path : string; size : int64 }
+type archived = { name : string; path : string; size : int64 }
 
-type plan = { kept : int; records : doomed list; bodies : doomed list }
+type archive = { records : archived list; bodies : archived list }
 
 let sorted_entries path = Sys.readdir path |> Array.to_list |> List.sort String.compare
 
@@ -89,7 +92,7 @@ let is_directory path = (Unix.lstat path).Unix.st_kind = Unix.S_DIR
 
 (* <archive>/<scope digest>/<date>/{records,bodies}/<name>.json. A staging
    file a settle left is skipped; any other shape refuses the pass. *)
-let plan_archive ~root ~named_files =
+let read_archive ~root =
   let archive = Filename.concat root Store.tool_request_archive_directory in
   let directory path =
     if is_directory path then Ok (sorted_entries path)
@@ -105,52 +108,52 @@ let plan_archive ~root ~named_files =
           let file = Filename.concat path name in
           let stat = Unix.lstat file in
           if stat.Unix.st_kind = Unix.S_REG && Filename.check_suffix name ".json" then
-            Ok (f acc name { path = file; size = Int64.of_int stat.Unix.st_size })
+            Ok (f acc { name; path = file; size = Int64.of_int stat.Unix.st_size })
           else Error (Sweep_refused "an archive file is not a JSON record or body"))
       (Ok init) names
   in
-  let day path plan =
+  let day path found =
     let* kinds = directory path in
     List.fold_left
-      (fun plan kind ->
-        let* plan = plan in
+      (fun found kind ->
+        let* found = found in
         let path = Filename.concat path kind in
         match kind with
         | "records" ->
-          files path ~init:plan ~f:(fun plan name doomed ->
-            if Names.mem name named_files then { plan with kept = plan.kept + 1 }
-            else { plan with records = doomed :: plan.records })
+          files path ~init:found ~f:(fun found file ->
+            { found with records = file :: found.records })
         | "bodies" ->
-          files path ~init:plan ~f:(fun plan _ doomed -> { plan with bodies = doomed :: plan.bodies })
+          files path ~init:found ~f:(fun found file ->
+            { found with bodies = file :: found.bodies })
         | _ -> Error (Sweep_refused "an archive day holds an unknown directory"))
-      (Ok plan) kinds
+      (Ok found) kinds
   in
-  let empty = { kept = 0; records = []; bodies = [] } in
+  let empty = { records = []; bodies = [] } in
   match Unix.lstat archive with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok empty
   | _ ->
     let* scopes = directory archive in
     List.fold_left
-      (fun plan scope ->
-        let* plan = plan in
+      (fun found scope ->
+        let* found = found in
         let path = Filename.concat archive scope in
         let* days = directory path in
         List.fold_left
-          (fun plan date ->
-            let* plan = plan in
-            day (Filename.concat path date) plan)
-          (Ok plan) days)
+          (fun found date ->
+            let* found = found in
+            day (Filename.concat path date) found)
+          (Ok found) days)
       (Ok empty) scopes
 
 (* Deletes in order and stops at the first failure with how many it deleted. *)
-let remove doomed =
+let remove files =
   List.fold_left
-    (fun acc { path; size } ->
+    (fun acc { path; size; name = _ } ->
       let* count, bytes = acc in
       match Unix.unlink path with
       | () -> Ok (count + 1, Int64.add bytes size)
       | exception Unix.Unix_error (error, _, _) -> Error (count, Unix.error_message error))
-    (Ok (0, 0L)) doomed
+    (Ok (0, 0L)) files
 
 (* Best-effort empty directory cleanup after files have been unlinked.
    Only removes empty directories via [Unix.rmdir] without following symlinks;
@@ -190,50 +193,53 @@ let prune_empty_directories ~root =
     (list_dirs owners)
 ;;
 
-let run ~store =
+let delete_unnamed ~store ~records ~bodies =
   let* live_records, names = live_names ~store in
   let named_files = Names.map (fun id -> Store.digest id ^ ".json") names in
-  let root = Store.root store in
-  let* plan =
-    try plan_archive ~root ~named_files with
-    | Unix.Unix_error (error, operation, _) ->
-      Error (Sweep_refused (operation ^ ": " ^ Unix.error_message error))
-    | Sys_error _ -> Error (Sweep_refused "an archive directory could not be listed")
-  in
+  let kept, unnamed = List.partition (fun { name; _ } -> Names.mem name named_files) records in
   let* removed_bodies, removed_body_bytes =
-    remove plan.bodies
+    remove bodies
     |> Result.map_error (fun (removed_bodies, detail) ->
       Removal_stopped { removed_records = 0; removed_bodies; detail })
   in
   let* removed_records, removed_record_bytes =
-    remove plan.records
+    remove unnamed
     |> Result.map_error (fun (removed_records, detail) ->
       Removal_stopped { removed_records; removed_bodies; detail })
   in
-  prune_empty_directories ~root;
   Ok
     { live_records
     ; named_ids = Names.cardinal names
-    ; kept_records = plan.kept
+    ; kept_records = List.length kept
     ; removed_records
     ; removed_record_bytes
     ; removed_bodies
     ; removed_body_bytes
     }
 
+let run ~store =
+  let root = Store.root store in
+  let* archive =
+    try read_archive ~root with
+    | Unix.Unix_error (error, operation, _) ->
+      Error (Sweep_refused (operation ^ ": " ^ Unix.error_message error))
+    | Sys_error _ -> Error (Sweep_refused "an archive directory could not be listed")
+  in
+  let* outcome =
+    match archive with
+    (* The live records only say which archived files stay. *)
+    | { records = []; bodies = [] } -> Ok Nothing_archived
+    | { records; bodies } ->
+      let+ report = delete_unnamed ~store ~records ~bodies in
+      Swept report
+  in
+  prune_empty_directories ~root;
+  Ok outcome
+
 let run_at_startup ~base_path =
   let runtime_root = Common.masc_dir_from_base_path ~base_path in
   match Unix.lstat runtime_root with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-    Ok
-      { live_records = 0
-      ; named_ids = 0
-      ; kept_records = 0
-      ; removed_records = 0
-      ; removed_record_bytes = 0L
-      ; removed_bodies = 0
-      ; removed_body_bytes = 0L
-      }
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Nothing_archived
   | exception Unix.Unix_error (error, operation, _) ->
     Error (Sweep_refused (operation ^ ": " ^ Unix.error_message error))
   | stat when stat.Unix.st_kind = Unix.S_DIR ->

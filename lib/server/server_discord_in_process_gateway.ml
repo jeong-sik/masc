@@ -2243,7 +2243,9 @@ let start_for_host_if_enabled (host : host_runtime) =
   let base_path = (Mcp_server.workspace_config host.state).Workspace.base_path in
   match take_saved_trigger_policy ~base_path with
   | Error error ->
-    let detail = trigger_policy_load_error_to_string error in
+    let detail =
+      Connector_trigger_policy.gateway_left_off (trigger_policy_load_error_to_string error)
+    in
     State.record_startup_error detail;
     Log.Server.error
       "Discord trigger-policy configuration rejected; gateway not started (%s)"

@@ -127,6 +127,22 @@ let test_committed_text_announces_and_publications_do_not () =
       Channel_gate_discord_state.status_json () |> member "trigger_policy" |> to_string);
   check (float 0.) "the sweep keeps the time its loop started with" sweep_sec
     (Env_config_keeper.KeeperSupervisor.sweep_interval_sec ());
+  (* A policy nobody can read never widens who is answered. *)
+  (match
+     Runtime_config_commit.save_config_text ~runtime_config_path:path
+       (runtime_toml ()
+        ^ "[slack]\ntrigger_policy = \"mention_only\"\n\
+           [discord]\ntrigger_policy = \"everyone\"\n")
+   with
+   | Ok _ -> ()
+   | Error detail -> failf "save: %s" detail);
+  expect_change "a saved policy that names none";
+  check string "Slack takes its own valid policy" "mention_only"
+    Yojson.Safe.Util.(
+      Channel_gate_slack_state.status_json () |> member "trigger_policy" |> to_string);
+  check string "Discord keeps the policy it had" "mention_only"
+    Yojson.Safe.Util.(
+      Channel_gate_discord_state.status_json () |> member "trigger_policy" |> to_string);
   Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();
   expect_quiet "setup-required writes no text"
 

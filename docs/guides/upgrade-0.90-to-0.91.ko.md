@@ -258,8 +258,8 @@ awk '/^[[:space:]]*\[/ { search = /^[[:space:]]*\[web_search\]/ }
 
 0.90.0은 몇몇 설정을 `.masc/runtime_params.json`에 따로 저장하고 `runtime.toml`보다 앞세웠습니다.
 0.91.0은 그 파일을 읽지 않고, 모든 설정을 `runtime.toml`에서 읽습니다 (#62713, #62724, #62732).
-**`runtime_params.json`에 저장한 값이 있으면 0.91.0을 처음 켜기 전에 옮겨 적습니다.** 옮기지 않은
-값은 말없이 쓰이지 않습니다.
+**`runtime_params.json`에 저장한 값이 있으면 옮겨 적고 그 파일을 치워야 0.91.0이 켜집니다.** 값이 남아
+있으면 설치 전 검사와 서버가 남은 이름을 알리고 멈춥니다.
 
 ```sh
 BASE=/path/to/workspace
@@ -270,10 +270,10 @@ jq . "$BASE/.masc/runtime_params.json"
 파일이 없거나 비어 있으면 이 절은 끝입니다.
 
 **0.90.0 서버를 끈 뒤에 `runtime.toml`에 적습니다.** 0.90.0은 아래 표의 새 키를 몰라서, 키가 들어 있으면
-켜지지 않습니다. 0.90.0으로 돌아갈 때는 새로 적은 키를 `runtime.toml`에서 빼고 복사본을 제자리에 둡니다.
-0.91.0에서 확인한 뒤에는 `runtime_params.json`과 `param_audit.jsonl`을 지워도 됩니다.
+켜지지 않습니다. 다 적었으면 `runtime_params.json`을 지웁니다. `param_audit.jsonl`도 지워도 됩니다.
+0.90.0으로 돌아갈 때는 새로 적은 키를 `runtime.toml`에서 빼고 복사본을 제자리에 둡니다.
 
-아래 값이 있으면 특히 빠뜨리지 않습니다.
+서버는 값을 옮겼는지까지는 확인하지 않습니다. 옮기지 않고 파일만 지우면 이렇게 됩니다.
 
 - **`slack.trigger_policy`나 `discord.trigger_policy`가 있으면 꼭 먼저 옮깁니다.** 답할 글을 좁혀 두고
   옮기지 않으면 `runtime.toml`의 조건이 쓰여, 더 많은 사람의 글이 턴이 됩니다.
@@ -334,7 +334,7 @@ jq . "$BASE/.masc/runtime_params.json"
 `dashboard.max_recent_messages`, `dashboard.min_border_length`는 없어졌습니다. 옮기지 않습니다.
 
 0.90.0에서 설정을 내보낼 때는 「실시간 파라미터」를 빼고 내보냅니다. 들어 있으면 0.91.0이 그 파일을
-들여오지 않습니다.
+들여오지 않습니다. 이미 내보낸 파일은 `items`에서 `"item": "live_parameters"`인 항목을 지우고 들여옵니다.
 
 이 값을 바꾸던 `POST /api/v1/runtime/params/set`과 `/clear`, GraphQL의 `runtimeParams`, TUI의
 `/prompt param-set`과 `/prompt param-clear`는 없어졌습니다. 설정 화면이나 `masc config set`으로 바꿉니다.

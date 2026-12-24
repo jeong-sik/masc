@@ -1132,8 +1132,8 @@ let validate_stores_cmd =
    live file kept the old value, and the restarted server refused the whole
    Skill table: every Keeper ran without Skills for about five hours (#39311).
 
-   The model catalog is checked first, as boot does. Then, in order, the first
-   refusal wins:
+   Settings an earlier version kept outside runtime.toml come first, as at
+   boot, then the model catalog. Then, in order, the first refusal wins:
    - the [\[skills\]] table. Nothing after it refuses one: a save judges the
      table only when it changes it, and boot starts without Skills;
    - the Keeper setting schema, which the save checks and which boot refuses to
@@ -1173,6 +1173,7 @@ let exact_slot_degradation_to_string (degradation : Runtime_config_error.exact_s
 let judge_runtime_config ~base_path path =
   let judged =
     try
+      let* () = Server_retired_settings_file.check ~base_path in
       (* Boot builds the exact-output registry after it
          publishes its account access, and the registry takes the credentials
          of the runtime table only through that access (plan D4). This helper

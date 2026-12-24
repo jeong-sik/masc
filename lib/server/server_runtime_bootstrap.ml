@@ -833,6 +833,7 @@ let startup_failure_disposition ~state_ready =
 
 type owner_initialization_error =
   | Runtime_config_read_failed of string
+  | Settings_kept_apart of string
   | Native_execution_runtime_failed of Runtime_agent_execution_runtime.initialization_error
   | Native_execution_runtime_unavailable
   | Domain_budget_exceeded of Domain_budget.error
@@ -874,6 +875,7 @@ type activated_owner_state =
 let owner_initialization_error_to_string = function
   | Runtime_config_read_failed detail ->
     "runtime config observation failed: " ^ detail
+  | Settings_kept_apart detail -> detail
   | Native_execution_runtime_failed error ->
     "native execution runtime initialization failed: "
     ^ Runtime_agent_execution_runtime.initialization_error_to_string error
@@ -1016,6 +1018,11 @@ let initialize_owner_state_blocking
       (Owner_initialization_failed
          (Startup_path_guard_rejected path_diagnostics));
   Fs_compat.set_fs fs;
+  (* Before any store is opened: the loops this start would run delete by the
+     settings that file still holds. *)
+  (match Server_retired_settings_file.check ~base_path with
+   | Ok () -> ()
+   | Error detail -> raise (Owner_initialization_failed (Settings_kept_apart detail)));
   Startup_progress.enter Startup_progress.Restoring_records;
   (* Restore durable configuration before constructing any state from it.
      A failed read/restore is an initialization error, as for the other

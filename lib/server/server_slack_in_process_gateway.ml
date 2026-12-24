@@ -2974,7 +2974,9 @@ let set_enabled ?commit_order ~enabled () =
             let base_path = (Mcp_server.workspace_config host.state).Workspace.base_path in
             match take_saved_trigger_policy ~base_path with
             | Error error ->
-              let detail = trigger_policy_load_error_to_string error in
+              let detail =
+                Connector_trigger_policy.gateway_left_off (trigger_policy_load_error_to_string error)
+              in
               State.record_startup_error detail;
               Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
               Log.Server.error
@@ -3038,7 +3040,9 @@ let start_gateways ~sw ~env ~state =
     let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
     match take_saved_trigger_policy ~base_path with
     | Error error ->
-      let detail = trigger_policy_load_error_to_string error in
+      let detail =
+        Connector_trigger_policy.gateway_left_off (trigger_policy_load_error_to_string error)
+      in
       Stdlib.Mutex.protect controller_mu (fun () -> supervisor_state := Stopped);
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
       State.record_startup_error detail;

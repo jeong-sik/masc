@@ -77,7 +77,7 @@ let suites =
                         } ->
                         true
                     | _ -> false)
-                  (Cmd.flatten sse_cmds)
+                  sse_cmds
               in
               Alcotest.(check bool)
                 "Keeper_turn_complete auto-refreshes viewed Keeper_context"
@@ -106,7 +106,7 @@ let suites =
                         String.length operator_operation_id > 8
                         && String.equal expected_workspace.base_path "/tmp/w4"
                     | _ -> false)
-                  (Cmd.flatten res_cmds)
+                  res_cmds
               in
               Alcotest.(check bool)
                 "/ctl resume posts directive with UUID & expected_workspace"
@@ -171,14 +171,14 @@ let suites =
                          } ->
                          true
                      | _ -> false)
-                   (Cmd.flatten ok_cmds));
+                   ok_cmds);
               (* Operator note reads and saves are owned by the opened draft. *)
               let open_note m =
                 let next, cmds =
                   Update.execute_slash ~now:t0 m
                     (Slash.Ctl { action = Slash.Ctl_note; target = None })
                 in
-                match Cmd.flatten cmds with
+                match cmds with
                 | [ Cmd.Http_get
                       { req = Cmd.Get_keeper_operator_note
                           { keeper = "alpha"; modal_prefill_id = Some id }; _ } ] ->
@@ -223,7 +223,7 @@ let suites =
               in
               let submit m expected_text =
                 let next, cmds = Update_nav_submit.submit_inline_modal ~now:t0 m in
-                match Cmd.flatten cmds with
+                match cmds with
                 | [ Cmd.Http_post
                       { req = Cmd.Post_keeper_operator_note
                           { keeper = "alpha"; text; modal_submission_id = Some id }; _ } ] ->
@@ -265,7 +265,7 @@ let suites =
                   (Observed.to_option ks.operator_note)
               in
               let rereads cmds =
-                Cmd.flatten cmds |> List.filter_map (function
+                cmds |> List.filter_map (function
                     | Cmd.Http_get
                         { req = Cmd.Get_keeper_operator_note { keeper = "alpha"; modal_prefill_id }; _ } ->
                         Some modal_prefill_id
@@ -376,7 +376,7 @@ let suites =
               let reset, cmds = receive_at ~now:t2 (edit "dirty" first)
                   (read_result (Some first_id) (Error mismatch)) in
               Alcotest.(check bool) "discarded draft GET still re-handshakes on mismatch" true
-                (not (Epoch.equal reset.epoch first.epoch) && has_get_health (Cmd.flatten cmds));
+                (not (Epoch.equal reset.epoch first.epoch) && has_get_health cmds);
               let wrong_keeper =
                 Wire_keeper_control.decode_keeper_operator_note ~keeper:"alpha"
                   (Yojson.Safe.from_string {|{"keeper":"beta","note":{"text":"foreign","created_at":1}}|})
@@ -470,7 +470,7 @@ let suites =
               Alcotest.(check bool) "lone observer RUN_FINISHED spawns no ghost buffer"
                 true (Fleet_state.String_map.is_empty m_ghost1.fleet.chat_streams);
               Alcotest.(check int) "lone observer RUN_FINISHED emits no cmds" 0
-                (List.length (Cmd.flatten cmds_ghost1));
+                (List.length cmds_ghost1);
               let m_ghost2, _ =
                 step_observer m0 ~operation_id:"op-ghost" ~seq:(Some 2)
                   (Some
@@ -582,7 +582,7 @@ let suites =
                      | Cmd.Http_get { req = Cmd.Get_chat_history { keeper = k; _ }; _ } ->
                          String.equal k keeper
                      | _ -> false)
-                   (Cmd.flatten cmds6));
+                   cmds6);
               let persisted_row : Wire_chat_history.chat_message =
                 {
                   id = "m-asst-obs-1";
@@ -677,8 +677,8 @@ let suites =
               Alcotest.(check bool) "observer RUN_FINISHED does not close active direct stream"
                 true dir_buf.active;
               Alcotest.(check int) "suppressed observer frames emit 0 cmds" 0
-                (List.length (Cmd.flatten cmds_dir_obs)
-                 + List.length (Cmd.flatten cmds_dir_done));
+                (List.length cmds_dir_obs
+                 + List.length cmds_dir_done);
               (* 5. History arriving before observer RUN_FINISHED retires active observer buffer. *)
               let m_race1, _ =
                 step_observer m0 ~operation_id:"op-race-1" ~seq:(Some 1)
@@ -880,7 +880,7 @@ let suites =
               Alcotest.(check string) "observer dup seq=1 after EOF does not double-append"
                 "Hel" buf_obs_dup.text;
               Alcotest.(check int) "observer dup seq=1 emits 0 cmds" 0
-                (List.length (Cmd.flatten cmds_obs_dup));
+                (List.length cmds_obs_dup);
               (* Observer seq=2 takes over cleanly, preserving accumulated text and ownership. *)
               let m_obs2, _ =
                 step_observer m_obs_dup ~operation_id:op_eof ~seq:(Some 2)
@@ -933,8 +933,7 @@ let suites =
                          } ->
                          String.equal k keeper && String.equal operation_id op_eof
                      | _ -> false)
-                   (Cmd.flatten
-                      (View_fetches.chat_status_fetches ~keeper m_obs2)));
+                   (View_fetches.chat_status_fetches ~keeper m_obs2));
               (* Observer tool_start + turn_done finish the handed-off stream cleanly. *)
               let m_obs3, _ =
                 step_observer m_obs2 ~operation_id:op_eof ~seq:(Some 3)
@@ -971,7 +970,7 @@ let suites =
                      | Cmd.Http_get { req = Cmd.Get_chat_history { keeper = k; _ }; _ } ->
                          String.equal k keeper
                      | _ -> false)
-                   (Cmd.flatten cmds_obs4));
+                   cmds_obs4);
               let m_obs_late, cmds_obs_late =
                 step_observer m_obs4 ~operation_id:op_eof ~seq:(Some 5)
                   (Wire_chat_stream.Chunk_text_delta
@@ -987,7 +986,7 @@ let suites =
               Alcotest.(check string) "late observer delta after terminal_seen ignored"
                 "Hello" buf_obs_late.text;
               Alcotest.(check int) "late observer delta after terminal_seen emits 0 cmds" 0
-                (List.length (Cmd.flatten cmds_obs_late));
+                (List.length cmds_obs_late);
               (* Direct finish_chat_stream with error clears last_error on observer takeover. *)
               let fleet_err_takeover =
                 m0.fleet
@@ -1149,7 +1148,7 @@ let suites =
                 false buf_term_obs.active;
               Alcotest.(check int)
                 "observer delta after direct Chunk_turn_done emits 0 cmds" 0
-                (List.length (Cmd.flatten cmds_term_obs));
+                (List.length cmds_term_obs);
               (* Direct Chunk_error also sets terminal_seen=true and blocks observer replay. *)
               let fleet_err_term =
                 m0.fleet

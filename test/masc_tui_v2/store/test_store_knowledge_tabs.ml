@@ -122,7 +122,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
        (function
          | Cmd.Http_get { req = Cmd.Get_wiki_log _; _ } -> true
          | _ -> false)
-       (Cmd.flatten wiki_cmds));
+       wiki_cmds);
   let multi_wiki : Wire_wiki.wiki_page_detail =
     {
       page = "arch";
@@ -378,7 +378,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
      && not
           (List.exists
              (function Cmd.Open_external_url _ -> true | _ -> false)
-             (Cmd.flatten addons_o_cmds)));
+             addons_o_cmds));
   let tab_row id url : Wire_browser_lane.browser_tab_row =
     {
       id;
@@ -1006,7 +1006,7 @@ let suites =
                    (function
                      | Cmd.Copy_clipboard s -> String.equal s "Second comment body"
                      | _ -> false)
-                   (Cmd.flatten cmds_y));
+                   cmds_y);
               let m_esc1, _ = step_k m_bc2 (key Keymap.Input.Escape) in
               Alcotest.(check bool) "1st Esc exits Thread_comments while staying zoomed"
                 true

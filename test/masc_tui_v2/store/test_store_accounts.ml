@@ -32,7 +32,7 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
         };
     }
   in
-  let kmem_cmds = Cmd.flatten (View_fetches.fetches_for_current_view ~force:false m_kmem) in
+  let kmem_cmds = View_fetches.fetches_for_current_view ~force:false m_kmem in
   Alcotest.(check bool) "Keeper_memory fetches Get_keeper_memory_os_internals" true
     (List.exists
        (function
@@ -86,7 +86,7 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
                  ("terminal_size",
                   `Assoc [ ("rows", `Int 36); ("columns", `Int 136) ]) ]
          | _ -> false)
-       (Cmd.flatten login_cmds));
+       login_cmds);
   let resized_4k, _ =
     Update.step ~now:t0 m_login_filled (Msg.Resize { cols = 500; rows = 132 })
   in
@@ -119,7 +119,7 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
                       , `Assoc [ ("rows", `Int r); ("columns", `Int c) ] );
                     ]
          | _ -> false)
-       (Cmd.flatten login_cmds_4k));
+       login_cmds_4k);
   let resized_max, _ =
     Update.step ~now:t0 m_login_filled
       (Msg.Resize { cols = 65535; rows = 65535 })
@@ -151,7 +151,7 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
                    , `Assoc [ ("rows", `Int 256); ("columns", `Int 256) ] );
                  ]
          | _ -> false)
-       (Cmd.flatten login_cmds_max));
+       login_cmds_max);
   Alcotest.(check bool)
     "Encoder omits terminal_size for non-positive dimensions" true
     (Wire_setup_login.encode_setup_account_login_start ~integration_id:"vibe_acp"
@@ -193,7 +193,7 @@ let test_oauth_read_lifecycle () =
   let _, cmds = Update.step ~now:limit admitted (Msg.Tick { wall_unix = 105. }) in
   Alcotest.(check bool) "the consent window's end reads an admitted login" true
     (List.mem (Cmd.Http_get { epoch = admitted.epoch; req = Cmd.Get_oauth_attempt_status
-        { keeper; provider; attempt_id = "one" } }) (Cmd.flatten cmds));
+        { keeper; provider; attempt_id = "one" } }) cmds);
   List.iter (fun kind ->
     let stopped, cmds = answer ~at:later admitted (status kind) in
     Alcotest.(check (option int64)) kind None (deadline stopped);
@@ -202,10 +202,10 @@ let test_oauth_read_lifecycle () =
         [ Cmd.Http_get { epoch = stopped.epoch; req = Cmd.Get_oauth_attached_tools { keeper } } ]
       else []
     in
-    Alcotest.(check bool) "only published credentials refresh attached tools" true (Cmd.flatten cmds = expected);
+    Alcotest.(check bool) "only published credentials refresh attached tools" true (cmds = expected);
     let late, cmds = answer ~at:later stopped (status "awaiting_consent") in
     Alcotest.(check bool) "settled attempt ignores a late reply" true
-      (late.toast = stopped.toast && Cmd.flatten cmds = [] && deadline late = None))
+      (late.toast = stopped.toast && cmds = [] && deadline late = None))
     [ "unavailable"; "superseded"; "credential_publication_incomplete"; "failed"; "expired"; "completed" ];
   let outage = Error (Msg.Http_error { status = 503; body = "unavailable"; api_error = None }) in
   let first, _ = answer ~at:now pending outage in
@@ -227,13 +227,13 @@ let test_oauth_read_lifecycle () =
   let replacement = start "two" pending in
   let late, cmds = answer ~at:later replacement (status "completed") in
   Alcotest.(check bool) "a replaced attempt cannot complete the active login" true
-    (late.toast = replacement.toast && Cmd.flatten cmds = [] && Option.is_some (deadline late));
+    (late.toast = replacement.toast && cmds = [] && Option.is_some (deadline late));
   let reconnect, _ = Update.step ~now:later replacement (Msg.Server_start_result (Ok ())) in
   Alcotest.(check (option int64)) "a new server epoch drops process-owned attempts" None (deadline reconnect);
   let stale, cmds = Update.step ~now:later reconnect (Msg.Http_reply { epoch = initial.epoch;
     reply = Msg.Reply_oauth_attempt_status { keeper; provider; attempt_id = "two"; result = status "completed" } }) in
   Alcotest.(check bool) "the preceding epoch cannot refresh tools" true
-    (stale.toast = reconnect.toast && Cmd.flatten cmds = [])
+    (stale.toast = reconnect.toast && cmds = [])
 
 let test_oauth_auto_open_input_and_event_reads () =
   let t0 = Clock.Mono.of_ns 10_000_000_000L in
@@ -312,7 +312,7 @@ let test_oauth_auto_open_input_and_event_reads () =
          | Cmd.Open_external_url url ->
              String.equal (url :> string) "https://auth.example.com/device"
          | _ -> false)
-       (Cmd.flatten out1_cmds));
+       out1_cmds);
   let _, out2_cmds =
     Update.step ~now:t1 m1
       (Msg.Setup_login_output
@@ -325,7 +325,7 @@ let test_oauth_auto_open_input_and_event_reads () =
          })
   in
   Alcotest.(check int) "subsequent Setup_login_output does not re-open browser" 0
-    (List.length (Cmd.flatten out2_cmds));
+    (List.length out2_cmds);
   (* 3. Setup_login_input_ready is a post-write ack (no auto-open loop); [e] in the account overlay opens input modal; terminal 'interrupted'/'complete' closes modal *)
   let m_running, _ =
     Update.step ~now:t0
@@ -360,7 +360,7 @@ let test_oauth_auto_open_input_and_event_reads () =
     true
     (m_ack_ready.runtime.setup_login_input_ready
     && Option.is_none m_ack_ready.inline_modal
-    && Cmd.flatten ack_ready_cmds = []);
+    && ack_ready_cmds = []);
   let m_in_open, _ =
     Update.step ~now:t0 m_ack_ready (Msg.Key_event (char_key "e"))
   in
@@ -403,7 +403,7 @@ let test_oauth_auto_open_input_and_event_reads () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten sub_cmds));
+       sub_cmds);
   let _, blank_cmds =
     Update.step ~now:t0 m_in_open (Msg.Key_event (key Keymap.Input.Enter))
   in
@@ -423,7 +423,7 @@ let test_oauth_auto_open_input_and_event_reads () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten blank_cmds));
+       blank_cmds);
   let m_interrupted, _ =
     Update.step ~now:t1 m_in_open
       (Msg.Http_reply
@@ -486,7 +486,7 @@ let test_oauth_auto_open_input_and_event_reads () =
     Update.step ~now:t0 m0 (Msg.Tick { wall_unix = 100.0 })
   in
   Alcotest.(check int) "idle Tick emits zero HTTP commands" 0
-    (List.length (Cmd.flatten idle_tick_cmds));
+    (List.length idle_tick_cmds);
   let attempt_read =
     Cmd.Http_get
       {
@@ -497,7 +497,7 @@ let test_oauth_auto_open_input_and_event_reads () =
       }
   in
   let reads cmds =
-    List.length (List.filter (fun cmd -> cmd = attempt_read) (Cmd.flatten cmds))
+    List.length (List.filter (fun cmd -> cmd = attempt_read) cmds)
   in
   let attempt_reply ~at (m : Model.t) result =
     Update.step ~now:at m
@@ -542,7 +542,7 @@ let test_oauth_auto_open_input_and_event_reads () =
              String.equal (url :> string)
                "https://github.com/login/oauth/authorize?state=s1"
          | _ -> false)
-       (Cmd.flatten oauth_cmds));
+       oauth_cmds);
   Alcotest.(check int) "the answer reads the attempt once" 1 (reads oauth_cmds);
   Alcotest.(check (option int64)) "the consent window's end is the next read"
     (Some (Clock.Mono.to_ns (Clock.Mono.after_s t0 600.0)))
@@ -634,7 +634,7 @@ let test_oauth_auto_open_input_and_event_reads () =
              { req = Cmd.Get_oauth_attached_tools { keeper = "keeper-a" }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten settled_cmds));
+       settled_cmds);
   let _, after_settled_cmds =
     Update.step ~now:at_deadline m_settled
       (delivery (Some "keeper-a"))
@@ -736,7 +736,7 @@ let test_oauth_auto_open_input_and_event_reads () =
          | Cmd.Open_external_url url ->
              String.equal (url :> string) "https://github.com/login/device"
          | _ -> false)
-       (Cmd.flatten gh1_cmds));
+       gh1_cmds);
   let _, gh2_cmds =
     Update.step ~now:t1 m_gh1
       (Msg.Github_login_chunk
@@ -747,12 +747,11 @@ let test_oauth_auto_open_input_and_event_reads () =
          })
   in
   Alcotest.(check int) "subsequent Github_login_chunk does not re-open browser" 0
-    (List.length (Cmd.flatten gh2_cmds))
+    (List.length gh2_cmds)
 
 (* The GET paths a command list sends. Every other command sends no GET. *)
-let rec sent_get_paths (cmd : Cmd.t) =
+let sent_get_paths (cmd : Cmd.t) =
   match cmd with
-  | Cmd.Batch cmds -> List.concat_map sent_get_paths cmds
   | Cmd.Http_get { req; _ } -> [ Cmd.get_request_path req ]
   | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
   | Cmd.Open_keeper_gift_windows _

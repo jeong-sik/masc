@@ -172,7 +172,7 @@ let answers cmds =
           { req = Cmd.Post_verification_verdict { verification_id; _ }; _ } ->
           Some ("verdict " ^ verification_id)
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 (* Presses [ev] at each moment and collects every answer that left. *)
 let press_at moments ev m =

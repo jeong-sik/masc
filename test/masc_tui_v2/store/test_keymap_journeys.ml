@@ -241,7 +241,7 @@ let test_removed_pipeline_goal_requires_selection () =
   in
   let posts m =
     let _, cmds = step m (char_key "a") in
-    Cmd.flatten cmds
+    cmds
     |> List.filter_map (function Cmd.Http_post { req; _ } -> Some req | _ -> None)
   in
   let a = mk_goal ~id:"a" ~title:"First Goal" ~phase:Wire_goals.Executing in

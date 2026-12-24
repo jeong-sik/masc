@@ -143,7 +143,7 @@ let test_coalesced_order () =
 let key k = Msg.Key_event { key = k; mods = {ctrl = false; alt = false; shift = false} }
 
 let series_requests cmds =
-  Cmd.flatten cmds |> List.filter_map (function
+  cmds |> List.filter_map (function
     | Cmd.Http_get { req = Cmd.Get_tool_series query; _ } -> Some query
     | _ -> None)
 
@@ -208,7 +208,7 @@ let test_copy_usage () =
   let copy m =
     let _, cmds = Update.execute_action ~now:t2 m Keymap.Copy_selected in
     List.find_map (function Cmd.Copy_clipboard text -> Some text | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   let empty = initial () in
   Alcotest.(check bool) "no observation cannot be copied" true (Option.is_none (copy empty));

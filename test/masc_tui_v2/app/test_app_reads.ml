@@ -187,7 +187,7 @@ let test_artifact_list_respects_invalidation_during_read () =
   let reads cmds =
     List.filter (function
       | Cmd.Http_get { req; _ } -> String.equal (Cmd.get_request_path req) Wire_artifacts.published_artifacts_path
-      | _ -> false) (Cmd.flatten cmds)
+      | _ -> false) cmds
   in
   let dispatch cmds =
     match reads cmds with
@@ -764,7 +764,7 @@ let test_queue_drawer_walks_all_http_pages () =
     let next, cmds = Update.execute_action ~now:(Clock.Mono.now ()) m action in
     model := next;
     match List.filter (function Cmd.Http_get { req = Cmd.Get_chat_queue { keeper = k }; _ } ->
-               String.equal k keeper | _ -> false) (Cmd.flatten cmds) with
+               String.equal k keeper | _ -> false) cmds with
     | [cmd] -> Cmd_executor.execute exec cmd
     | _ -> Alcotest.fail "expected the drawer to issue one queue read" in
   let rec await_reply keeper accept =
@@ -897,7 +897,7 @@ let test_bus_key_hash_and_stream_frames () =
       let next, commands = receive msg in
       Alcotest.(check bool) "a current rejection from an inactive view starts a handshake"
         true (List.mem (Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_health })
-                (Cmd.flatten commands)));
+                commands));
   let _, old_commands =
     receive (Msg.Sse_freshness
       { epoch = older; stream = Subscriptions.Stream_logs { since_seq = None };

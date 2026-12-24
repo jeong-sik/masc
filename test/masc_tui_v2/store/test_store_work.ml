@@ -592,7 +592,7 @@ let test_work_and_board_crud_requests_and_guards () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten tc_cmds));
+       tc_cmds);
   (* [c] opens Task_transition_form seeded with 'claim' for Todo; Right cycles to 'start' *)
   let m_tr_open, _ = Update.step ~now:t0 m_tasks (Msg.Key_event (char_key "c")) in
   (match m_tr_open.inline_modal with
@@ -622,7 +622,7 @@ let test_work_and_board_crud_requests_and_guards () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten tr_cmds));
+       tr_cmds);
   let reason = "task is already claimed" in
   let refuse task_id =
     let reply = Msg.Reply_mcp_action_refused { modal = Nav.Task_transition_form { task_id }; reason } in
@@ -669,7 +669,7 @@ let test_work_and_board_crud_requests_and_guards () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten link_cmds));
+       link_cmds);
   (* [g] on already-linked task refuses locally (constitution goalless-only rule) *)
   let m_tasks_linked, _ =
     Update.step ~now:t0 m_tasks (Msg.Key_event (key Keymap.Input.Down))
@@ -678,7 +678,7 @@ let test_work_and_board_crud_requests_and_guards () =
     Update.step ~now:t0 m_tasks_linked (Msg.Key_event (char_key "g"))
   in
   Alcotest.(check bool) "[g] on already-linked task refuses without modal or POST" true
-    (Option.is_none m_link_refused.nav.overlay && Cmd.flatten link_refused_cmds = []);
+    (Option.is_none m_link_refused.nav.overlay && link_refused_cmds = []);
   (* 5. Goals tab: [n] Create Goal requiring measure+procedure, [e] Edit Goal *)
   let m_goals = { m_base with work = Work_store.set_tab Nav.Work_pipeline m_base.work } in
   let m_gc_open, _ = Update.step ~now:t0 m_goals (Msg.Key_event (char_key "n")) in
@@ -696,7 +696,7 @@ let test_work_and_board_crud_requests_and_guards () =
     Update.step ~now:t0 m_gc_no_proc (Msg.Key_event (key Keymap.Input.Enter))
   in
   Alcotest.(check int) "blank procedure blocks Goal_upsert_form submit" 0
-    (List.length (Cmd.flatten gc_bad_cmds));
+    (List.length gc_bad_cmds);
   let m_gc_ok =
     set_fields
       [
@@ -730,7 +730,7 @@ let test_work_and_board_crud_requests_and_guards () =
              } ->
              String.equal (noun :> string) "PRs" && (total :> int) = 3
          | _ -> false)
-       (Cmd.flatten gc_cmds));
+       gc_cmds);
   let m_ge_open, _ = Update.step ~now:t0 m_goals (Msg.Key_event (char_key "e")) in
   (match m_ge_open.nav.overlay with
   | Some (Nav.Inline_action (Nav.Goal_upsert_form (Some "g-1"))) -> ()
@@ -747,7 +747,7 @@ let test_work_and_board_crud_requests_and_guards () =
              { req = Cmd.Post_goal_upsert { id = Some "g-1"; measure = None; _ }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten ge_cmds));
+       ge_cmds);
   (* submit_for_verification requires non-empty task_notes *)
   let m_tr_open, _ = Update.step ~now:t0 m_tasks (Msg.Key_event (char_key "c")) in
   let m_tr_blank_verif =
@@ -760,7 +760,7 @@ let test_work_and_board_crud_requests_and_guards () =
   in
   Alcotest.(check int)
     "submit_for_verification with blank notes blocked locally (0 POSTs)" 0
-    (List.length (Cmd.flatten tr_blank_cmds));
+    (List.length tr_blank_cmds);
   let m_tr_ok_verif =
     set_fields
       [
@@ -790,7 +790,7 @@ let test_work_and_board_crud_requests_and_guards () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten tr_ok_cmds));
+       tr_ok_cmds);
   (* 6. Board & Thread_dive: [R]/[a] Reply, [u] Upvote, [p] Pin toggle, [d] Delete + dive pop *)
   let sample_post : Wire_board.board_post =
     {
@@ -859,7 +859,7 @@ let test_work_and_board_crud_requests_and_guards () =
              { req = Cmd.Post_board_vote { post_id = "post-42"; direction = `Up }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten upvote_cmds));
+       upvote_cmds);
   let _, pin_cmds = Update.step ~now:t0 m_board (Msg.Key_event (char_key "p")) in
   Alcotest.(check bool) "[p] on unpinned post emits Post_board_pin(pinned=true)" true
     (List.exists
@@ -868,7 +868,7 @@ let test_work_and_board_crud_requests_and_guards () =
              { req = Cmd.Post_board_pin { post_id = "post-42"; pinned = true }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten pin_cmds));
+       pin_cmds);
   let m_board_zoomed =
     { m_board with nav = { m_board.nav with zoomed = true } }
   in
@@ -885,7 +885,7 @@ let test_work_and_board_crud_requests_and_guards () =
     Update.step ~now:t0 m_bdel_wrong (Msg.Key_event (key Keymap.Input.Enter))
   in
   Alcotest.(check int) "wrong board delete confirmation emits no POST" 0
-    (List.length (Cmd.flatten bdel_wrong_cmds));
+    (List.length bdel_wrong_cmds);
   let m_bdel_ok =
     set_fields [ ("confirm_post_delete", "delete") ] m_bdel_open
   in
@@ -898,7 +898,7 @@ let test_work_and_board_crud_requests_and_guards () =
          | Cmd.Http_post { req = Cmd.Post_board_delete { post_id = "post-42"; _ }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten bdel_cmds));
+       bdel_cmds);
   check_replaced_board_form ~now:t1
     ~kind:(Nav.Board_delete_post { post_id = "post-42"; title = sample_post.title })
     ~input:"delete" m_bdel_submitting bdel_cmds;
@@ -919,7 +919,7 @@ let test_work_and_board_crud_requests_and_guards () =
        (function
          | Cmd.Http_get { req = Cmd.Get_board_feed _; _ } -> true
          | _ -> false)
-       (Cmd.flatten bdeleted_cmds))
+       bdeleted_cmds)
 
 let suites =
   [ ( "work_and_board_crud"
@@ -1056,7 +1056,7 @@ let suites =
                   List.find_map (function
                     | Cmd.Http_get { req = Cmd.Get_verifications { view; generation; _ }; _ } ->
                         Some (view, generation)
-                    | _ -> None) (Cmd.flatten commands)
+                    | _ -> None) commands
                 in
                 match receipt with
                 | Some receipt -> next, receipt
@@ -1177,7 +1177,6 @@ let suites =
               (* 1. Work_tasks fetches Get_verifications alongside Get_planning *)
               let task_fetches =
                 View_fetches.fetches_for_current_view ~force:true m0
-                |> Cmd.flatten
               in
               Alcotest.(check bool)
                 "Work_tasks fetches Get_verifications for Task detail checklist/diff"

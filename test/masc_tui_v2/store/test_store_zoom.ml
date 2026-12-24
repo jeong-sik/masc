@@ -61,7 +61,7 @@ let test_layer1_input_esc_focus_traps () =
       (function
         | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
         | _ -> false)
-      (Cmd.flatten cmds)
+      cmds
   in
   let m_esc1, cmds_esc1 =
     Update.step ~now:t1 m_chat_run (Msg.Key_event (key Keymap.Input.Escape))
@@ -76,7 +76,7 @@ let test_layer1_input_esc_focus_traps () =
               { req = Cmd.Post_keeper_turn_interrupt { target; _ }; _ } ->
               Some target
           | _ -> None)
-        (Cmd.flatten cmds_esc1)
+        cmds_esc1
     with
     | Some t -> t
     | None -> Alcotest.fail "expected interrupt target"
@@ -243,7 +243,7 @@ let test_layer1_input_esc_focus_traps () =
   Alcotest.(check bool) "#13a: [N] in zoomed Artifacts does not open deny modal"
     true (Option.is_none m_art_after_n.nav.overlay);
   Alcotest.(check int) "#13a: [N] in zoomed Artifacts emits 0 approval POSTs" 0
-    (List.length (Cmd.flatten cmds_art_n));
+    (List.length cmds_art_n);
   Alcotest.(check int) "#13a: [N] steps to previous search match (wraps to idx 1)"
     1 m_art_after_n.knowledge.artifact_search_match_idx;
   let has_tool_deny_post cmds =
@@ -262,7 +262,7 @@ let test_layer1_input_esc_focus_traps () =
             } ->
             true
         | _ -> false)
-      (Cmd.flatten cmds)
+      cmds
   in
   let _m_art_alt_n, cmds_art_alt_n =
     Update.step ~now:t0 m_art_n (Msg.Key_event (char_key ~alt:true "n"))
@@ -953,7 +953,7 @@ let suites =
                            } ->
                            true
                        | _ -> false)
-                     (Cmd.flatten cmds_pin));
+                     cmds_pin);
               let m_p_esc1, _ = step_k m_pin (key Keymap.Input.Escape) in
               Alcotest.(check bool)
                 "First Esc unzooms pinned Memory while keeping Window_revs pinned"
@@ -1103,7 +1103,6 @@ let suites =
                            };
                      })
               in
-              let flat_del_ov = Cmd.flatten cmds_del_ov in
               let get_skills_count cmds =
                 List.length
                   (List.filter
@@ -1118,8 +1117,8 @@ let suites =
                 (Option.is_none m_del_ov.nav.inspector
                  && Option.equal Nav.equal_overlay m_del_ov.nav.overlay
                       (Some Nav.Palette)
-                 && get_skills_count flat_del_ov = 1
-                 && List.length flat_del_ov > 1);
+                 && get_skills_count cmds_del_ov = 1
+                 && List.length cmds_del_ov > 1);
               (* 4b. Dedup branch: underlying Runtime_tools_usage / Tools_keeper_skills already requests Get_skills *)
               let m_rt_skills =
                 {
@@ -1162,7 +1161,7 @@ let suites =
                 "Skill delete over Runtime Skills tab deduplicates Get_skills to exactly 1"
                 true
                 (Option.is_none m_rt_del.nav.inspector
-                 && get_skills_count (Cmd.flatten cmds_rt_del) = 1);
+                 && get_skills_count cmds_rt_del = 1);
               (* 4c. Settings overlay over Keepers > Config: closing Skill_inspector must not clobber Settings target/schema *)
               let m_k_roster, _ =
                 Update.step ~now:t0 base
@@ -1248,7 +1247,7 @@ let suites =
                         | Cmd.Http_get { req = Cmd.Get_config_schema target; _ } ->
                             Config_store.equal_config_target target Wire_config.Target_runtime
                         | _ -> false)
-                      (Cmd.flatten k_del_cmds));
+                      k_del_cmds);
               (* The Keepers config tab alone, with the Settings target held:
                  its Keeper's schema read goes out and the Settings slot does
                  not wait on it. *)
@@ -1271,7 +1270,7 @@ let suites =
                    (function
                      | Cmd.Http_get { req = Cmd.Get_config_schema (Wire_config.Target_keeper _); _ } -> true
                      | _ -> false)
-                   (Cmd.flatten k_alone_cmds));
+                   k_alone_cmds);
               Alcotest.(check bool)
                 "a Keeper's schema read leaves the Settings schema slot alone" false
                 (Observed.is_loading m_k_alone.config.schema);

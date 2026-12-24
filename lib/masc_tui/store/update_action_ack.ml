@@ -146,7 +146,7 @@ let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
         else []
       in
       let work =
-        List.fold_left invalidate_reread_work_slot next.work (Cmd.flatten cmds)
+        List.fold_left invalidate_reread_work_slot next.work cmds
       in
       ({ next with work }, cmds)
   | Error err ->

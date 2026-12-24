@@ -1151,8 +1151,7 @@ let can_access_menu_target session target =
 let can_run_slash_command_id session id =
   allowed_of (decide_slash_command_id session id)
 
-let rec is_cmd_allowed session = function
-  | Cmd.Batch cmds -> List.for_all (is_cmd_allowed session) cmds
+let is_cmd_allowed session = function
   | Cmd.Http_get { req; _ } -> can_fetch_get session req
   | Cmd.Http_post { req; _ } -> can_post session req
   | Cmd.Http_put { req; _ } -> can_put session req
@@ -1197,12 +1196,7 @@ let rec is_cmd_allowed session = function
       | Cmd.Music_import_midi _ ) ->
       Rbac.is_allowed session Rbac.Admin_only
 
-let rec filter_cmd session = function
-  | Cmd.Batch cmds -> (
-      match filter_cmds session cmds with
-      | [] -> None
-      | [ single ] -> Some single
-      | many -> Some (Cmd.Batch many))
+let filter_cmd session = function
   | Cmd.Sync_streams { epoch; streams } ->
       Some
         (Cmd.Sync_streams
@@ -1238,7 +1232,7 @@ let rec filter_cmd session = function
     | Cmd.Quit _ ) as cmd ->
       if is_cmd_allowed session cmd then Some cmd else None
 
-and filter_cmds session cmds = List.filter_map (filter_cmd session) cmds
+let filter_cmds session cmds = List.filter_map (filter_cmd session) cmds
 
 let active_view_verdict (m : Model.t) =
   let session = m.auth_session in

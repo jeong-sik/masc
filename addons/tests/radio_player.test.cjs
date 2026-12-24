@@ -2510,7 +2510,7 @@ test("an abandoned MusicKit queue uses the current embed until the old call sett
 });
 
 function videoReceiver(options = {}) {
-  const loads = [], seeks = [], stops = [], destroyed = [];
+  const loads = [], seeks = [], stops = [], created = [], destroyed = [];
   let at = 0, loaded = 0, events, reportedVideo, state = -1;
   function signal(data) {
     state = data;
@@ -2525,6 +2525,7 @@ function videoReceiver(options = {}) {
         constructor(el, opts) {
           events = opts.events;
           this.events = events;
+          created.push(events);
           if (!options.delayReady) queueMicrotask(events.onReady);
         }
         destroy() { destroyed.push(this.events); }
@@ -2546,7 +2547,7 @@ function videoReceiver(options = {}) {
     },
   }, options);
   return {
-    ...receiverState, loads, seeks, stops, destroyed,
+    ...receiverState, loads, seeks, stops, created, destroyed,
     ready() { events.onReady(); },
     playing(seconds) { at = seconds; signal(1); },
     buffer() { signal(3); },
@@ -2555,6 +2556,7 @@ function videoReceiver(options = {}) {
     cued() { signal(5); },
     reportVideo(id) { reportedVideo = id; },
     pause() { signal(2); },
+    ended() { signal(0); },
     blocked() { events.onAutoplayBlocked(); },
     position(seconds) { at = seconds; },
     failed(data = 5) { events.onError({ data }); },
@@ -2590,6 +2592,274 @@ function viewReceiver(t, opts = {}) {
 }
 
 const onScreenSong = () => ({ source: "youtube", video: "X".repeat(11), title: "Wake Up" });
+
+// The station's own clock: a twelve-second introduction, then a song.
+const songSlot = { id: "opening-song", kind: "track", started_at: 112, ends_at: 292, duration: 180 };
+const introducedAt = now => ({
+  state: "live", channel: { id: "main" }, now, up_next: [{ id: songSlot.id, kind: "track" }],
+  playing: { ...voice(12, now - 100), started_at: 100, ends_at: 112, remaining: 112 - now },
+});
+const songAt = now => ({
+  state: "live", channel: { id: "main" }, now, up_next: [],
+  playing: { ...songSlot, elapsed: now - 112, remaining: 292 - now, track: onScreenSong() },
+});
+
+test("a listener who heard the introduction hears the song from its first note", async t => {
+  const r = viewReceiver(t);
+  let ended = 0;
+  r.radio.setOnTrackEnded(() => { ended += 1; });
+  r.radio.sync(introducedAt(105));
+  await flush();
+  r.radio.sync(songAt(116));
+  await flush();
+  assert.deepEqual(r.loads, [0]);
+  r.advance(3);
+  r.playing(0);
+  assert.deepEqual(r.seeks, [], "loading time must not skip the opening");
+  // A later poll and a stall keep this listener's own place.
+  r.advance(20);
+  r.position(20);
+  r.radio.sync(songAt(139));
+  r.buffer();
+  r.playing(20);
+  assert.deepEqual(r.seeks, []);
+  assert.deepEqual(r.loads, [0]);
+  // The station's cut still ends the song on time.
+  r.advance(153);
+  r.playing(173);
+  assert.deepEqual(r.stops.slice(-1), [173]);
+  assert.equal(ended, 1);
+});
+
+test("a listener who joins during a song starts at the station's position", async t => {
+  const r = viewReceiver(t);
+  r.radio.sync(songAt(150));
+  await flush();
+  assert.deepEqual(r.loads, [38]);
+  r.advance(3);
+  r.playing(38);
+  assert.deepEqual(r.seeks, [[41, true]]);
+});
+
+test("a song that loads too late joins the station instead of losing its ending", async t => {
+  const r = viewReceiver(t);
+  r.radio.sync(introducedAt(105));
+  await flush();
+  r.radio.sync(songAt(130));
+  await flush();
+  assert.deepEqual(r.loads, [18]);
+  const slow = viewReceiver(t);
+  slow.radio.sync(introducedAt(105));
+  await flush();
+  slow.radio.sync(songAt(113));
+  await flush();
+  assert.deepEqual(slow.loads, [0]);
+  slow.advance(20);
+  slow.playing(0);
+  assert.deepEqual(slow.seeks, [[21, true]]);
+});
+
+test("a reloaded song keeps the listener's place", async t => {
+  const r = viewReceiver(t);
+  r.radio.sync(introducedAt(105));
+  await flush();
+  r.radio.sync(songAt(116));
+  await flush();
+  r.advance(2);
+  r.playing(0);
+  r.advance(30);
+  r.position(30);
+  r.failed(5);
+  r.radio.sync(songAt(148));
+  await flush();
+  assert.deepEqual(r.loads, [0, 30]);
+});
+
+test("Apple Music opens a witnessed song at its first note and joins a song in progress live", async () => {
+  for (const [before, now, expected] of [
+    [introducedAt(105), 116, ["111", "play"]],
+    [null, 150, ["111", "play", 40]],
+    [introducedAt(105), 130, ["111", "play", 20]],
+  ]) {
+    const calls = [], shown = [];
+    let begin;
+    const r = receiver({
+      fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }), arrayBuffer: async () => new ArrayBuffer(1) }),
+      MusicKit: { configure: async () => ({
+        isAuthorized: true, authorize() {}, stop() {}, currentPlaybackTime: 0,
+        setQueue({ song }) { calls.push(song); },
+        play() { calls.push("play"); return new Promise(resolve => { begin = resolve; }); },
+        seekToTime(at) { calls.push(at); },
+      }) },
+    }, { display: { "np-title": {}, "np-kind": {}, "np-text": {}, "listening-status": { classList: {
+      toggle(name, on) { if (name === "is-loading" && shown.at(-1) !== on) shown.push(on); },
+    } } } });
+    r.radio.setCapabilities({ apple_music: true });
+    await r.radio.connectAppleMusic();
+    if (before) r.radio.sync(before);
+    await flush();
+    r.radio.sync({ ...songAt(now), playing: { ...songAt(now).playing, track: apple("111").playing.track } });
+    await flush();
+    r.advance(2);
+    begin();
+    await flush();
+    assert.deepEqual(calls, expected);
+    assert.deepEqual(shown.slice(-2), [true, false]);
+    r.radio.stop();
+  }
+});
+
+test("an Apple Music song that fails stops showing that it is loading", async () => {
+  const classes = new Set();
+  let refuse;
+  const r = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true, authorize() {}, stop() {}, setQueue() {},
+      play() { return new Promise((_, reject) => { refuse = reject; }); },
+    }) },
+  }, { display: { "np-title": {}, "np-kind": {}, "np-text": {}, "embed-stage": mount(), "listening-status": { classList: {
+    toggle(name, on) { classes[on ? "add" : "delete"](name); },
+  } } } });
+  r.radio.setCapabilities({ apple_music: true });
+  await r.radio.connectAppleMusic();
+  r.radio.sync(apple("111"));
+  await flush();
+  assert.ok(classes.has("is-loading"));
+  refuse(Error("unavailable"));
+  await flush();
+  await flush();
+  assert.ok(!classes.has("is-loading"));
+  r.radio.stop();
+});
+
+test("muting an Apple Music song that is loading stops showing that it is loading", async () => {
+  const classes = new Set();
+  const queued = [];
+  const r = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true, authorize() {}, stop() {}, setQueue: () => new Promise(resolve => { queued.push(resolve); }), async play() {},
+    }) },
+  }, { display: { "np-title": {}, "np-kind": {}, "np-text": {}, "embed-stage": mount(), "listening-status": { classList: {
+    toggle(name, on) { classes[on ? "add" : "delete"](name); },
+  } } } });
+  r.radio.setCapabilities({ apple_music: true });
+  await r.radio.connectAppleMusic();
+  r.radio.sync(apple("111"));
+  await flush();
+  assert.ok(classes.has("is-loading"));
+  r.radio.toggleMute();
+  queued[0]();
+  await flush();
+  await flush();
+  assert.ok(!classes.has("is-loading"));
+  r.radio.toggleMute();
+  await flush();
+  assert.equal(queued.length, 2, "the song is asked for again");
+  assert.ok(classes.has("is-loading"));
+  r.radio.stop();
+});
+
+test("another player continues a witnessed song instead of replaying its opening", async t => {
+  const handlers = {};
+  const Widget = () => ({
+    bind(name, fn) { handlers[name] = fn; }, unbind() {}, setVolume() {}, seekTo() {}, play() {}, pause() {},
+  });
+  Widget.Events = { READY: "ready", PLAY_PROGRESS: "progress", PAUSE: "pause", FINISH: "finish", ERROR: "error" };
+  const r = viewReceiver(t, { timers: { SC: { Widget } } });
+  r.radio.sync(introducedAt(105));
+  await flush();
+  const first = songAt(112);
+  first.playing.track = soundCloud("first").playing.track;
+  r.radio.sync(first);
+  await flush();
+  handlers.ready();
+  handlers.progress();
+  r.advance(12);
+  r.radio.sync(songAt(124));
+  await flush();
+  assert.deepEqual(r.loads, [12]);
+});
+
+test("the next song's frame is ready before the introduction ends", async t => {
+  const r = viewReceiver(t);
+  r.radio.sync(introducedAt(105));
+  await flush();
+  assert.equal(r.created.length, 0, "a listener who has not used YouTube loads nothing");
+  r.radio.sync(songAt(112));
+  await flush();
+  r.playing(0);
+  const next = introducedAt(105);
+  next.now = 300;
+  next.playing = { ...next.playing, id: "second-intro", started_at: 292, ends_at: 304, elapsed: 8, remaining: 4 };
+  r.radio.sync(next);
+  await flush();
+  assert.equal(r.created.length, 2);
+  assert.deepEqual(r.destroyed, [r.created[0]]);
+  assert.deepEqual(r.loads, [0], "a prepared frame plays nothing");
+  const song = songAt(116);
+  song.now = 305;
+  song.playing = { ...song.playing, id: "second-song", started_at: 304, ends_at: 484, elapsed: 1, remaining: 179 };
+  r.radio.sync(song);
+  await flush();
+  assert.equal(r.created.length, 2, "the song uses the prepared frame");
+  assert.deepEqual(r.loads, [0, 0]);
+});
+
+test("the page shows that a song is loading until it plays", async t => {
+  const classes = new Set();
+  const status = { classList: { toggle(name, on) { classes[on ? "add" : "delete"](name); } } };
+  const r = viewReceiver(t, { display: {
+    "yt-stage": { ...mount(), getBoundingClientRect: () => ({ width: 360, height: 200, left: 10, right: 370, top: 0, bottom: 200 }) },
+    "listening-status": status, "np-title": {}, "np-kind": {}, "np-text": {},
+  } });
+  r.radio.sync(songAt(150));
+  await flush();
+  assert.ok(classes.has("is-loading"));
+  r.playing(38);
+  assert.ok(!classes.has("is-loading"));
+  r.buffer();
+  assert.ok(classes.has("is-loading"), "a stall in the middle of a song shows too");
+  r.playing(39);
+  assert.ok(!classes.has("is-loading"));
+  // A listener's pause and an early end are silent, but nothing is loading.
+  r.pause();
+  r.radio.sync(songAt(152));
+  assert.ok(!classes.has("is-loading"));
+  r.playing(40);
+  r.ended();
+  r.radio.sync(songAt(153));
+  assert.ok(!classes.has("is-loading"));
+});
+
+test("a prepared frame that is still loading does not shorten the song's own wait", async () => {
+  const timers = new Map();
+  const r = videoReceiver({ delayReady: true, timers: {
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  } });
+  const frameWait = () => [...timers].filter(([, ms]) => ms === 10000).map(([fn]) => fn);
+  r.radio.sync(songAt(112));
+  await flush();
+  r.ready();
+  await flush();
+  r.playing(0);
+  r.radio.sync({ ...introducedAt(105), playing: { ...introducedAt(105).playing, id: "second-intro" } });
+  await flush();
+  const prepared = frameWait();
+  const song = songAt(113);
+  song.playing = { ...song.playing, id: "second-song" };
+  r.radio.sync(song);
+  await flush();
+  const own = frameWait();
+  assert.equal(own.length, prepared.length);
+  assert.ok(own.some(fn => !prepared.includes(fn)), "the wait starts again with the song");
+  r.ready();
+  await flush();
+  assert.equal(r.loads.length, 2);
+  r.radio.stop();
+});
 
 test("video visibility holds YouTube offscreen without hijacking to a station feature", async t => {
   const r = viewReceiver(t);
@@ -12152,6 +12422,18 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
   assert.equal(ytStage.children[0], shadowSlot);
   assert.equal(ytMountChildren.length, 1);
   assert.equal(ytMountChildren[0].ownerDocument, mainDoc);
+  // The next song's frame is prepared in the tab, then the stage moves to the
+  // window during the introduction. The song needs a frame of that window.
+  r.radio.sync(introducedAt(105));
+  await flush();
+  await flush();
+  await r.radio.openMiniPlayer("main");
+  const loadsBefore = pipLoads.length;
+  r.radio.sync(songAt(112));
+  await flush();
+  await flush();
+  assert.deepEqual(pipLoads.slice(loadsBefore), [0]);
+  assert.equal(ytMountChildren.at(-1).ownerDocument, pipDoc);
 });
 
 test("popup fallback opens /?mini=1&ch= and stops opener playback", async t => {

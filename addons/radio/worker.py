@@ -37,6 +37,7 @@ from clock_shadow import ClockShadow
 from editorial import desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
+from host_priority import hold_clock_priority
 from human_bridge import DECISIONS, REQUEST_KINDS, STATUSES as HUMAN_STATUSES
 from inputs import Refusal, fields, require_bool, require_enum, require_int, require_str
 from media_vault import ASSET_KINDS, ORIGINS
@@ -4059,6 +4060,7 @@ async def serve(args):
         return
     if not path and getattr(args, "station_service", False):
         raise ValueError("--station-service requires --station-socket")
+    hold_clock_priority()
     loop = asyncio.get_running_loop()
     current_task = asyncio.current_task()
     registered = False

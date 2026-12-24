@@ -629,6 +629,8 @@
     }
     const route = seg?.id === segmentId ? selected : null;
     const youtube = route?.provider === "youtube" ? window.RadioPlayer?.youtubePlayback?.() : null;
+    const loading = (youtube === "waiting" || route?.provider === "apple_music")
+      && window.RadioPlayer?.songLoading?.() === true;
     updateHear(youtube === "retry");
     status.hidden = !route;
     if (!route) return;
@@ -677,6 +679,8 @@
     } else if (youtube === "offscreen") {
       note = language ? "YouTube 영상이 화면에 보이면 현재 방송 시점부터 재생합니다."
         : "Bring the YouTube player into view to join the song at its live position.";
+    } else if (loading) {
+      note = language ? "곡을 불러오고 있어요." : "Loading the song.";
     } else if (youtube === "waiting") {
       note = language ? "YouTube에서 재생을 준비하고 있어요." : "Waiting for YouTube playback.";
     } else if (youtube === "retry") {
@@ -690,6 +694,7 @@
       note = language ? "이 Mac의 Soloist 재생이 끝났어요. Spotify에서 재생 버튼을 눌러 주세요. 다음 멘트는 자동으로 이어집니다."
         : "Soloist stopped on this Mac. Press Play in Spotify. Speech will resume automatically.";
     }
+    status.classList?.toggle("is-loading", loading);
     if (status.textContent !== note) status.textContent = note;
   }
 

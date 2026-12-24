@@ -2,29 +2,24 @@
 
 The server keeps one list of runtime blocks that wait for a person
 ([RFC](../rfc/RFC-a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told.md)).
-The list holds these kinds of alert.
+The list holds four kinds of alert.
 
-- `account_needs_person`: the provider refused the account's credential,
+- `account_needs_person`: the service refused the account's credential,
   refused even the smallest request, there is no key for the account (the
   settings declare none, or the one they declare cannot be read), or MASC cannot
   use the `config.toml` of its Codex home. It clears when the key and the home
-  are repaired and no refusal holds, or when no runtime uses the account any
+  are repaired and no refusal holds, or when nothing calls the account any
   more. The server reads a key file and a Codex home again when it starts and
   when `runtime.toml` is saved. A refusal holds until a call on the account gets
   an answer after it. A refused credential also clears when an operator signs in
   to that account again and the client confirms it.
-- `no_callable_candidate`: every candidate that an operator Keeper's walk on
-  an assignment may call, spare candidates included, rests until a time its
-  provider stated. It clears when a candidate can be called again or when the
-  Keepers move to another assignment.
-- `verifier_lane_blocked`: every slot on the verification lane
-  (`verifier_exact`) is blocked — either every configured slot was rejected at
-  admission, every admitted slot rests on a stated wait or quota window or uses
-  an account that needs a person, or a verification run failed across every
-  admitted slot without a verdict (for example, when a model does not take tools
-  or an official client needs an update). It clears when a slot becomes callable
-  again, when an observed block clears on a verdict, account sign-in or
-  `runtime.toml` save, or when the lane has no configured slots.
+- `no_callable_candidate`: every step of the order that operator Keepers use,
+  the steps of the spare order included, rests until a time its service
+  stated. It clears when one of them can be called again or when the Keepers
+  move to another order.
+- `verifier_lane_blocked`: nothing can check finished work. Every step of the
+  job that does (`verifier_exact`) rests, has used up its limit or waits for a
+  person at its account, or the last check found none that could answer.
 - `outside_mac_login`: official clients that keep their sign-in in the
   keychain, such as Claude Code, report that they are not signed in, and no
   open Mac login holds the server. macOS ties a process to the login it was
@@ -46,7 +41,7 @@ server sees them again. The list does not report them as cleared.
 
 | Where | What it shows | What it needs |
 |---|---|---|
-| The server's desktop | A notice when an alert appears or clears. At start, a notice for each alert that already holds. A click opens the dashboard screen that shows the account, the assignment or the lane. A server outside the Mac's login may not be able to post `outside_mac_login` here; the dashboard shows it. | macOS with `terminal-notifier` on the server's `PATH`, or `osascript`, whose notices take no click |
+| The server's desktop | A notice when an alert appears or clears. At start, a notice for each alert that already holds. A click opens the Models screen. A server outside the Mac's login may not be able to post `outside_mac_login` here; the dashboard shows it. | macOS with `terminal-notifier` on the server's `PATH`, or `osascript`, whose notices take no click |
 | Dashboard | **Runtime** rows in the top bar's notifications, and a browser notification when the browser allows it | An Admin session |
 | A watcher you run | `GET /api/v1/runtime/alerts` | An Admin session |
 
@@ -86,19 +81,17 @@ server sees them again. The list does not report them as cleared.
 
 - `cause` is `credential_rejected`, `every_request_refused`, `key_unreadable`
   or `home_unusable`.
-- `runtime_ids` names the runtimes that use the account, as `runtime.toml`
-  names them. `scope_id` is an opaque id.
-- `lane_id` names the verification lane (`verifier_exact`) and `slot_ids` lists
-  the slot runtime ids on that lane (the admitted slots, or the rejected slots
-  when none was admitted).
-- `release_at` is Unix seconds: the earliest release a provider stated.
-  `release_runtime_id` names the candidate that releases then. On
-  `verifier_lane_blocked`, both fields are `null` when no slot has a stated
-  release time (for example, when slots were rejected at admission, an account
-  needs a person, or a run failed across all slots).
+- A runtime id names an account and what a step asks of it:
+  `<account>.<model>`, followed by the effort and the other values of the step.
+  `runtime_ids` lists the ones that call the account, and `slot_ids` the ones of
+  the job. `scope_id` is an opaque id.
+- `assignment_id` is the name of the order.
+- `release_at` is Unix seconds: the earliest release a service stated.
+  `release_runtime_id` is what can be called again then. Both are `null` for a
+  job that no stated time brings back.
 - An alert is named by its subject: `scope_id`, `assignment_id` or `lane_id`.
-  When the cause, the release, the Keepers or the slots change, it is still the
-  same alert. A list holds `outside_mac_login` at most once.
+  When the cause, the release, the Keepers or the steps change, it is still the same
+  alert. A list holds `outside_mac_login` at most once.
 - `instance_id` names the server process and workspace that answered. A new
   value means the server restarted or the workspace changed. Treat that list
   as new and report what it holds once.
@@ -148,25 +141,19 @@ fi
 # jq reads both lists from their files: on its command line any user of the
 # host could read them with ps.
 jq -nr --slurpfile seen "$SEEN" --slurpfile read "$body" '
-  def key: if .kind == "account_needs_person"
-           then "account:" + .scope_id
-           elif .kind == "verifier_lane_blocked"
-           then "verifier_lane:" + .lane_id
+  def key: if .kind == "account_needs_person" then "account:" + .scope_id
+           elif .kind == "no_callable_candidate" then "order:" + .assignment_id
+           elif .kind == "verifier_lane_blocked" then "job:" + .lane_id
            elif .kind == "outside_mac_login" then "mac_login"
-           elif .kind == "no_callable_candidate"
-           then "assignment:" + .assignment_id
            else "unknown:" + (.kind // "none") end;
   def line: if .kind == "account_needs_person"
             then "account \(.runtime_ids | join(", ")): \(.cause)"
+            elif .kind == "no_callable_candidate"
+            then "order \(.assignment_id): nobody can answer \(.keepers | join(", "))"
             elif .kind == "verifier_lane_blocked"
-            then "verifier lane \(.lane_id) (\(.slot_ids | join(", "))): every slot is blocked"
-                 + (if .release_runtime_id != null and .release_at != null
-                    then "; \(.release_runtime_id) back at \(.release_at | floor | todateiso8601)"
-                    else "" end)
+            then "job \(.lane_id): nobody can do it"
             elif .kind == "outside_mac_login"
             then "restart MASC from a new terminal on the Mac itself: it cannot read the sign-ins of \(.runtime_ids | join(", "))"
-            elif .kind == "no_callable_candidate"
-            then "assignment \(.assignment_id): no candidate for \(.keepers | join(", "))"
             else "\(.kind // "unknown"): \(tojson)" end;
   $seen[0] as $before | $read[0] as $after |
   if $before.instance_id != $after.instance_id then

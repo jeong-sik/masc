@@ -73,14 +73,15 @@ Keeper, author, bot and the Discord ID of the posted list. It discards pending
 menus on restart and keeps a bounded set of recent menu IDs to recognize late
 replies. Use the explicit command on every reply.
 
-The gateway offers model names from the registered operator Keeper's own
-assigned lane. A single runtime offers a single model. To provide more choices,
-assign that Keeper a lane containing multiple eligible models under
-`[runtime.assignments]`. Equal names share one entry in current walk order.
-Account IDs, endpoints and spare candidates stay out of the menu.
+The gateway offers the models of the order the registered operator Keeper uses. An
+order with one model offers one. To offer more, add steps to that order, or move the
+Keeper to an order that has them (`[runtime.assignments]`). Equal names share one entry,
+in the order they are called now. Account IDs, endpoints and the models of the spare
+order stay out of the menu.
 The gateway rechecks the dispatch snapshot before accepting a reply. A queued
-preference is checked against the current Keeper and lane again at execution.
-Ordinary quota ordering, spare admission and continuation ownership still apply.
+preference is checked against the current Keeper and its order again at execution.
+Accounts that rest still move behind the others, and going on to the spare order and
+continuation ownership still apply.
 
 Upgrade the gateway and operation readers together. Readers understand plain
 v5, attachment v6 and confirmed text v7 sources. A v7 source carries

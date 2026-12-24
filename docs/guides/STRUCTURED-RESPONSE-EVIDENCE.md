@@ -1,7 +1,7 @@
 # Inspect a failed Vision or Fusion structured response
 
-Vision candidate failures and Fusion judge parser failures retain a private
-record after the actual response arrives. The failure remains a failure;
+Failures of a model that reads images and Fusion judge parser failures retain a
+private record after the actual response arrives. The failure remains a failure;
 recording evidence does not dispatch another request or relax validation.
 
 The public error contains `structured_evidence_id: <UUID>` only after the
@@ -11,11 +11,11 @@ private record commits. Inspect that exact file under the receiving workspace:
 <base-path>/.masc/traces/structured-output/<UUID>.jsonl
 ```
 
-Each record includes the actual candidate runtime, its ordinal, a unique
-parser-owner invocation, and the original bounded parser detail and response
-preview. Vision also retains its supplied parent tool-call and trace IDs.
+Each record includes what was called (`runtime_id`: the account and the step),
+its place among the tries, a unique parser-owner invocation, and the original
+bounded parser detail and response preview. Vision also retains its supplied parent tool-call and trace IDs.
 The parser invocation is separate from an SDK run ID. Fusion's failed seat
-attempt retains the public error reference, including when a later candidate
+attempt retains the public error reference, including when a later step
 succeeds; concurrent invocations use separate record IDs.
 
 `raw_len` counts the full original response bytes. The preview and parser

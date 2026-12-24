@@ -1281,7 +1281,7 @@ let dashboard_directives =
   ; "img-src 'self' data: blob:"
   ; "media-src 'self' blob:"
   ; "object-src 'none'"
-  ; "script-src 'self'"
+  ; "script-src 'self' 'wasm-unsafe-eval'"
   ; "script-src-attr 'none'"
   ; "style-src 'self'"
   ; "style-src-attr 'unsafe-inline'"

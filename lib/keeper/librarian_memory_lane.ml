@@ -11,36 +11,35 @@ let pp_cli_binding fmt (_ : cli_binding) = Format.pp_print_string fmt "<cli bind
 
 (* Project the materialized inputs used by Keeper_lane_cli_oneshot and
    Fusion_official_client. The declared command may resolve to a different
-   executable after a reload. That of Claude Code may at any time, since each
-   start looks for it, so it is looked for here too. Account paths and
-   arguments never escape the digests. Routing comes from the captured account,
-   never a fresh environment lookup. *)
+   executable at any time, since each start looks for it, so it is looked for
+   here too. Account paths and arguments never escape the digests. Routing comes
+   from the captured account, never a fresh environment lookup. *)
 let cli_binding (runtime : Runtime_instance.t) =
   let text value = `String value in
   let strings values = `List (List.map text values) in
   let optional f = function Some value -> text (f value) | None -> `Null in
   let effort = optional Llm_provider.Reasoning_effort.to_string in
+  let program client command =
+    text (Option.value ~default:command (Runtime_official_cli_install.locate client ~command))
+  in
   let model_effort = runtime.model.reasoning_effort in
   let execution = runtime.execution in
   let client =
     match execution with
     | Runtime_execution.Agent_core _ -> []
     | Claude_code config ->
-      let command = config.cli_path in
-      [ text
-          (Option.value ~default:command
-             (Runtime_official_cli_install.locate Runtime_official_cli_install.Claude ~command))
+      [ program Claude config.cli_path
       ; text (Runtime_account_access.prompt_route_fingerprint config.account_home)
       ; effort (Option.map Runtime_claude_code.cli_admitted_reasoning_effort model_effort)
       ]
     | Codex_app_server config ->
-      [ text config.cli_path
+      [ program Codex config.cli_path
       ; text (Runtime_account_access.prompt_route_fingerprint config.account_home)
       ; effort model_effort
       ]
     | Acp config ->
       let module Acp = Runtime_acp_client in
-      [ text config.cli_path
+      [ program (Acp.install_client_of_driver config.driver) config.cli_path
       ; strings config.args
       ; strings (List.sort_uniq String.compare config.strip_env)
       ; text (Acp.contributor_mode_to_string config.contributor_mode)

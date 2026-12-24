@@ -54,7 +54,7 @@ type http_read =
   }
 
 (** What an Antigravity read needs from an ACP binding of the Antigravity
-    driver: the [agy] it runs and the account's OAuth file. A binding that
+    driver: the command of [agy] and the account's OAuth file. A binding that
     declares no OAuth file has no account to read. *)
 type antigravity_read =
   { cli_path : string

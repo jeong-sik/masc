@@ -2615,10 +2615,9 @@ let test_runtime_toml_rejects_non_positive_max_concurrent () =
            (String_util.contains_substring rendered "max-concurrent"))
     [ 0; -1 ]
 
-(* No official client anywhere, so a configured command stays as configured
-   ({!Runtime_official_cli_install.locate}); a case about the configuration
-   should not read this machine's ~/.local/bin. A blank CODEX_INSTALL_DIR
-   reads as unset, which is what the lookup asks. *)
+(* Without the official clients of this machine and their homes, which a case
+   about the configuration should not read. A blank CODEX_INSTALL_DIR reads as
+   unset, which is what {!Runtime_official_cli_install.locate} asks. *)
 let without_an_installed_client f =
   let home = Filename.temp_dir "masc-no-client-" "" in
   Fun.protect
@@ -5628,8 +5627,7 @@ let test_codex_app_server_materializes_as_turn_runtime () =
        | Runtime_execution.Claude_code _ ->
          fail "codex-app-server was incorrectly materialized as agent_core"
        | Runtime_execution.Codex_app_server config ->
-         check string "cli path, as configured when no client is installed" "codex"
-           config.cli_path;
+         check string "cli path, as configured" "codex" config.cli_path;
          check (option string) "model" (Some "gpt-5.6-sol") config.model
        | Runtime_execution.Acp _ ->
          fail "codex-app-server was incorrectly materialized as acp"))
@@ -5738,6 +5736,33 @@ let acp_runtime_toml ?(options = "") () =
      [runtime.services.mistral_vibe.models.vibe]\n\
      max-context = 262144\n"
     options
+;;
+
+(* A person moves a client, or takes it away, while the server runs. The settings
+   are not read again. *)
+let test_a_client_that_moves_is_still_found () =
+  let computer = Filename.temp_dir "masc-client-moves-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree computer) @@ fun () ->
+  let first = Filename.concat computer "first" in
+  let second = Filename.concat computer "second" in
+  List.iter (fun folder -> Unix.mkdir folder 0o700) [ first; second ];
+  without_an_installed_client @@ fun () ->
+  Masc_test_deps.with_process_env "PATH" (Some (first ^ ":" ^ second)) @@ fun () ->
+  List.iter
+    (fun (command, settings) ->
+       let at folder = Filename.concat folder command in
+       Unix.symlink "/usr/bin/true" (at first);
+       with_temp_runtime_toml settings @@ fun path ->
+       match load_list_text ~config_path:path with
+       | Error error -> failf "%s should load: %s" command error
+       | Ok (_, runtime, _, _, _) ->
+         let is_here () = Runtime_credential_state.look_for_programs () runtime in
+         check bool (command ^ " is where the settings found it") true (is_here ());
+         Unix.rename (at first) (at second);
+         check bool (command ^ " is found where it went") true (is_here ());
+         Sys.remove (at second);
+         check bool (command ^ " is gone") false (is_here ()))
+    [ "codex", codex_app_server_runtime_toml (); "vibe-acp", acp_runtime_toml () ]
 ;;
 
 (* An ACP provider has no silence deadline: none of its requests ends on
@@ -6781,6 +6806,8 @@ let () =
             test_file_credential_path_expands_home;
           test_case "acp options are protocol-scoped" `Quick
             test_acp_options_are_protocol_scoped;
+          test_case "a client that moves is still found" `Quick
+            test_a_client_that_moves_is_still_found;
           test_case "acp loads without timeout keys" `Quick
             test_acp_loads_without_timeout_keys;
           test_case "acp refuses timeout keys" `Quick test_acp_refuses_timeout_keys;

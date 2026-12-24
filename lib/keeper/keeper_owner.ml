@@ -3045,7 +3045,7 @@ let start_impl
           loop state
         | Command (Undelivered_replies, resolve) ->
           let response = run_operation_read t ~label:"read the undelivered chat replies" (fun () ->
-            Chat_operation_store.undelivered_replies t.operation_store) in
+            Keeper_chat_operation_store.undelivered_replies t.operation_store) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Claim_next_operation caller, resolve) ->

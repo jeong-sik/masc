@@ -319,27 +319,27 @@ let test_a_resumed_reply_keeps_an_earlier_failure ~delivered () = with_path (fun
       check (list string) what
         (List.map Operation.Operation_id.to_string expected)
         (List.map (fun (reply : Operation.t) -> Operation.Operation_id.to_string reply.operation_id)
-           (Store.undelivered_replies store |> ok)) in
+           (Keeper_chat_operation_store.undelivered_replies store |> ok)) in
     let claim_id now expected =
-      let row = Store.claim_next store ~now |> ok |> Option.get in
+      let row = Keeper_chat_operation_queue.claim_next store ~now |> ok |> Option.get in
       check bool "queue order" true (Operation.Operation_id.equal expected row.operation_id) in
     let settle now operation_id ~delivered =
-      ignore ((if delivered then Store.succeed_running store ~now ~operation_id ~outcome_ref:"turn"
-        else Store.fail_running store ~now ~operation_id ~kind:Operation.Delivery_failed
+      ignore ((if delivered then Keeper_chat_operation_settlement.succeed_running store ~now ~operation_id ~outcome_ref:"turn"
+        else Keeper_chat_operation_settlement.fail_running store ~now ~operation_id ~kind:Operation.Delivery_failed
           ~detail:"the channel refused it" ~outcome_ref:(Some "turn")) |> ok) in
     let original = admitted store in
     let retry = continuation () in
-    ignore (Store.submit store ~now:11. ~operation_id:failed ~source ~input |> ok);
+    ignore (Keeper_chat_operation_queue.submit store ~now:11. ~operation_id:failed ~source ~input |> ok);
     ignore (defer store original retry |> ok);
     claim_id 13. failed;
     settle 14. failed ~delivered:false;
     undelivered "the reply that failed" [failed];
     claim_id 15. operation_id;
-    Store.resume_direct_runtime_retry store ~now:16. ~operation_id ~observed:retry |> ok;
+    Keeper_chat_retry_wait.resume_direct_runtime_retry store ~now:16. ~operation_id ~observed:retry |> ok;
     settle 17. operation_id ~delivered;
     undelivered "the resumed turn was not told"
       (if delivered then [failed] else [failed; operation_id]);
-    ignore (Store.submit store ~now:18. ~operation_id:next ~source ~input |> ok);
+    ignore (Keeper_chat_operation_queue.submit store ~now:18. ~operation_id:next ~source ~input |> ok);
     claim_id 19. next;
     settle 20. next ~delivered:true;
     undelivered "the next input was" []))

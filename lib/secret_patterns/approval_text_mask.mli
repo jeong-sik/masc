@@ -10,7 +10,8 @@
     values of the [; name=value] and [, name=value] behind it. No mask holds a
     space, a line end, a quote sign or a shell sign, except one over a whole key
     block. Where the end of a value is in doubt the text is shown, so these stay
-    in view: a value that holds [$], the path in a [; name=/path], what follows a
+    in view: a value that holds [$], a [Bearer x] outside a header, the path in a
+    [; name=/path], what follows a
     [;] behind a header with no quote around it, a URL's password with [$(], two of
     [;] and [&], or one of them and a [$] in it, a key block's lines of less than 40 characters when it
     holds anything else, and the header in [A=Cookie: x] and [> Cookie: x], where

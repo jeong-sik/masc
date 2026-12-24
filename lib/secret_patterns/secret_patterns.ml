@@ -1,10 +1,29 @@
-(** Secret_patterns — structural secret masking shared by every sink.
+(** Uses [Re], which is thread-safe, and not [Str]. *)
 
-    Moved verbatim from [Observability_redact] (which now delegates here)
-    so [masc_log] can mask without depending on the main masc library.
-    Uses [Re] (thread-safe) instead of [Str]. *)
+(* HTTP headers whose value is a credential. A name that ends in another comes
+   before it. *)
+let sensitive_header_names =
+  [ "x-goog-api-key"
+  ; "x-auth-token"
+  ; "x-api-key"
+  ; "api-key"
+  ; "proxy-authorization"
+  ; "authorization"
+  ; "set-cookie"
+  ; "cookie"
+  ]
 
-let sensitive_keys =
+(* Headers of an authentication exchange. A digest or a mutual one puts nonces
+   and proofs in them; a [WWW-Authenticate] in a text also says why a request
+   was refused, so [redact_text] leaves the line. *)
+let challenge_header_names =
+  [ "www-authenticate"
+  ; "proxy-authenticate"
+  ; "authentication-info"
+  ; "proxy-authentication-info"
+  ]
+
+let sensitive_field_names =
   [ "access_key"
   ; "access_key_id"
   ; "access_token"
@@ -13,10 +32,8 @@ let sensitive_keys =
   ; "api_token"
   ; "apikey"
   ; "auth_token"
-  ; "authorization"
   ; "bearer_token"
   ; "client_secret"
-  ; "cookie"
   ; "credential"
   ; "credentials"
   ; "id_token"
@@ -24,23 +41,24 @@ let sensitive_keys =
   ; "password"
   ; "passwd"
   ; "private_key"
-  ; "proxy-authorization"
   ; "refresh_token"
   ; "secret"
   ; "secret_access_key"
   ; "secret_key"
   ; "secretaccesskey"
   ; "session_token"
-  ; "set-cookie"
   ; "token"
-  ; "x-api-key"
-  ; "x-auth-token"
-  ; "x-goog-api-key"
   ]
 
-let is_sensitive_key key =
-  let lower = String.lowercase_ascii key in
-  List.exists (String.equal lower) sensitive_keys
+let names_one_of lists name =
+  let lower = String.lowercase_ascii (String.trim name) in
+  List.exists (List.exists (String.equal lower)) lists
+
+let is_sensitive_header_name =
+  names_one_of [ sensitive_header_names; challenge_header_names ]
+
+let is_sensitive_key =
+  names_one_of [ sensitive_header_names; challenge_header_names; sensitive_field_names ]
 
 let find_substring ~haystack ~needle =
   let hay_len = String.length haystack in
@@ -369,6 +387,25 @@ let masc_credential_token =
 
 let masc_credential_token_re = Re.compile masc_credential_token
 
+(* [Bearer <token>] anywhere in a text, in the characters RFC 6750 section 2.1
+   gives a token. A token holds a digit: [Bearer token] and [Bearer
+   authentication] are words of a sentence and stay. The scheme is group 1 and
+   stays in view, the token is masked. *)
+let bearer_scheme = "bearer"
+
+let bearer_body = Re.alt [ ascii_alnum; Re.set "-._~+/" ]
+
+let bearer_token =
+  Re.seq
+    [ Re.group
+        (Re.seq [ Re.bow; Re.no_case (Re.str bearer_scheme); Re.rep1 (Re.set " \t") ])
+    ; Re.rep bearer_body
+    ; Re.rg '0' '9'
+    ; Re.rep (Re.alt [ bearer_body; Re.char '=' ])
+    ]
+
+let bearer_token_re = Re.compile bearer_token
+
 (** A PEM private key block, header to footer.
 
     This was a hand-written substring scan that allocated a fresh
@@ -557,16 +594,23 @@ let secret_res =
   ; masc_credential_token_re
   ]
 
+let mask_tokens ?replacement pieces =
+  let bearers = Re.all bearer_token_re (with_ascii_words (render_pieces pieces)) in
+  List.fold_left
+    (fun pieces pattern -> replace_matches ?replacement pattern pieces)
+    (replace_groups ?replacement ~prefix_group:1 bearers pieces)
+    secret_res
+
 (* A text matches [Re.alt] of the patterns exactly when it matches one of them,
    and a replacement pass that finds no match returns its input. So when this
-   scan finds nothing, every pass in [secret_res] would leave the text as it
-   is, and [redact_text] skips them: one scan instead of eight for the text
-   that carries no secret. When the scan finds a match the passes run in
-   their order. *)
+   scan finds nothing, every pass of [mask_tokens] would leave the text as it
+   is, and [redact_text] skips them: one scan for the text that carries no
+   secret. When the scan finds a match the passes run in their order. *)
 let any_secret_re =
   Re.compile
     (Re.alt
-       [ url_credential
+       [ bearer_token
+       ; url_credential
        ; sk
        ; stripe_key
        ; awsakia
@@ -578,21 +622,9 @@ let any_secret_re =
 
 let has_any_secret text = Re.execp any_secret_re (with_ascii_words text)
 
-(* Sensitive HTTP headers: field name, colon, and the rest of the line.
-   Longer hyphenated names precede their suffixes so [proxy-authorization],
-   [set-cookie], and [x-goog-api-key] match whole. The name and colon stay;
-   the value is replaced. *)
+(* Sensitive HTTP headers: field name, colon, and the rest of the line. The
+   name and colon stay; the value is replaced. *)
 let horizontal_space = Re.rep (Re.set " \t")
-
-let sensitive_header_names =
-  [ "proxy-authorization"
-  ; "authorization"
-  ; "x-goog-api-key"
-  ; "x-api-key"
-  ; "x-auth-token"
-  ; "set-cookie"
-  ; "cookie"
-  ]
 
 let sensitive_header_re =
   Re.compile
@@ -619,9 +651,7 @@ let redact_pieces pieces =
     | [] -> text
     | _ :: _ -> with_ascii_words (render_pieces pieces)
   in
-  if Re.execp any_secret_re text
-  then List.fold_left (fun pieces pattern -> replace_matches pattern pieces) pieces secret_res
-  else pieces
+  if Re.execp any_secret_re text then mask_tokens pieces else pieces
 
 (* Synthetic word-character lookbehind used by incremental stream redaction.
    ['_'] is classified as a word char by [Re.Category.from_char], and no
@@ -658,6 +688,12 @@ let is_sk_body c = is_ascii_alnum c || Char.equal c '-' || Char.equal c '_'
 let is_stripe_body c = is_ascii_alnum c || Char.equal c '_'
 let is_token_dot_body c =
   is_ascii_alnum c || Char.equal c '_' || Char.equal c '-' || Char.equal c '.'
+let is_bearer_body c =
+  is_ascii_alnum c
+  || (match c with
+      | '-' | '.' | '_' | '~' | '+' | '/' -> true
+      | _ -> false)
+let is_bearer_continuation c = is_bearer_body c || Char.equal c '='
 let is_upper_ascii_alnum = function
   | 'A' .. 'Z' | '0' .. '9' -> true
   | _ -> false
@@ -821,6 +857,29 @@ let sensitive_header_holds_at s ~start ~len name =
       no_newline (k + 1)
     else false
 
+(* [Bearer], the space behind it and every byte of a token, up to the end of
+   the text: a digit still to come can make the word a token. *)
+let bearer_holds_at s ~start ~len =
+  let scheme_end = start + String.length bearer_scheme in
+  if len <= scheme_end then ci_prefix_at s ~start ~len bearer_scheme
+  else if not (ci_equal_at s ~start bearer_scheme) then false
+  else
+    let rec skip_hspace k =
+      if k < len && (Char.equal s.[k] ' ' || Char.equal s.[k] '\t')
+      then skip_hspace (k + 1)
+      else k
+    in
+    let token = skip_hspace scheme_end in
+    let rec extends k ~seen_digit =
+      k = len
+      ||
+      match s.[k] with
+      | '0' .. '9' -> extends (k + 1) ~seen_digit:true
+      | '=' -> seen_digit && extends (k + 1) ~seen_digit
+      | c -> is_bearer_body c && extends (k + 1) ~seen_digit
+    in
+    token > scheme_end && extends token ~seen_digit:false
+
 let word_bounded_token_groups =
   [ sk_prefixes, is_sk_body
   ; stripe_key_prefixes, is_stripe_body
@@ -837,6 +896,8 @@ let word_pattern_start_table =
        List.iter (fun p -> if String.length p > 0 then mark p.[0]) prefixes)
     word_bounded_token_groups;
   mark 'A';
+  mark 'b';
+  mark 'B';
   List.iter
     (fun name ->
        if String.length name > 0 then (
@@ -849,6 +910,7 @@ type stream_owner =
   | Sk_token_body
   | Stripe_token_body
   | Dotted_token_body
+  | Bearer_token_body
   | Url_userinfo
   | Header_value
 
@@ -857,6 +919,7 @@ let stream_owner_continues owner c =
   | Sk_token_body -> is_sk_body c
   | Stripe_token_body -> is_stripe_body c
   | Dotted_token_body -> is_token_dot_body c
+  | Bearer_token_body -> is_bearer_continuation c
   | Url_userinfo -> is_url_userinfo_base c || Char.equal c ':' || Char.equal c '@'
   | Header_value -> not (Char.equal c '\r' || Char.equal c '\n')
 
@@ -900,6 +963,7 @@ let non_pem_hold_owner_at ~prev_ended_word s ~start ~len =
           if fixed_aws_holds_at ~is_body:is_ascii_alnum ~prefix:"AKIA" s ~start ~len
           || fixed_aws_holds_at ~is_body:is_upper_ascii_alnum ~prefix:"ASIA" s ~start ~len
           then Some None
+          else if bearer_holds_at s ~start ~len then Some (Some Bearer_token_body)
           else if List.exists (sensitive_header_holds_at s ~start ~len) sensitive_header_names
           then Some (Some Header_value)
           else None
@@ -989,7 +1053,9 @@ let cut_before_straddling_match ~prev_ended_word text cut =
       |> tighten_from_matches sensitive_header_re
       |> fun acc ->
       if Re.execp any_secret_re scan_text
-      then List.fold_left (fun acc re -> tighten_from_matches re acc) acc secret_res
+      then
+        List.fold_left (fun acc re -> tighten_from_matches re acc) acc
+          (bearer_token_re :: secret_res)
       else acc
     in
     let acc =
@@ -1078,14 +1144,10 @@ let redact_structural_values ?(replacement = "[REDACTED]") text =
   let pieces =
     replace_groups ~replacement (Re.all pem_private_key_re text) (copied_text text)
   in
-  if has_any_secret (render_pieces pieces)
-  then
-    List.fold_left
-      (fun pieces pattern -> replace_matches ~replacement pattern pieces)
-      pieces
-      secret_res
-    |> render_pieces
-  else render_pieces pieces
+  let pieces =
+    if has_any_secret (render_pieces pieces) then mask_tokens ~replacement pieces else pieces
+  in
+  render_pieces pieces
 ;;
 
 let has_secret_token_shape text =

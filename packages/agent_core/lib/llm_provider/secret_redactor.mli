@@ -18,18 +18,7 @@ val redact_string : string -> string
     bounded form provider text takes in an operator-facing message. *)
 val redacted_excerpt : string -> string
 
-(** [is_sensitive_header_name name] is [true] for HTTP header names that carry
-    credentials, cookies, or authentication challenges (ASCII case-insensitive,
-    trimmed). Shared SSOT for header scrubbing and fingerprint exclusion across
-    [llm_provider]. *)
-val is_sensitive_header_name : string -> bool
-
-(** [is_sensitive_json_key name] is [true] for JSON field or log field names
-    that carry raw credentials (passwords, tokens, API keys, and sensitive HTTP
-    header names; ASCII case-insensitive, trimmed). *)
-val is_sensitive_json_key : string -> bool
-
 (** [redact_json j] recursively redacts string values and object keys inside a
-    JSON tree, replacing the value of any {!is_sensitive_json_key} field with
+    JSON tree, replacing the value of any {!Secret_patterns.is_sensitive_key} field with
     [[REDACTED]]. *)
 val redact_json : Yojson.Safe.t -> Yojson.Safe.t

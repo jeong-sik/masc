@@ -1,17 +1,16 @@
-(** Secret_patterns — structural secret masking shared by every sink.
+(** Names that carry a secret, and texts shaped like one, masked as
+    [\[REDACTED\]] before anything is stored or shown.
 
-    Pattern-based replacement of secret-shaped values with [\[REDACTED\]].
-    This is masking only: patterns never classify, route, or gate behavior.
-    Extracted from [Observability_redact] (which delegates here) so leaf
-    sinks such as [masc_log] can mask without a dependency cycle. Exact
-    secret *values* loaded from keeper secret roots are handled separately
-    by [Keeper_secret_redaction]. *)
+    The server log, the tool records, agent_core and the terminal UI read the
+    names and the shapes here. Exact secret values loaded from a Keeper's
+    secret folder are masked by [Keeper_secret_redaction]. *)
 
 val redact_text : string -> string
 (** Replace known secret-shaped substrings (a URL's [user:password@], the
     value of sensitive HTTP headers such as Authorization / X-Api-Key / Cookie,
-    [sk-]/[sk_live_]/[AKIA]/[ASIA] keys, GitHub/Slack tokens, PEM private-key
-    blocks) with [\[REDACTED\]]. Never truncates or trims.
+    the token of a [Bearer <token>], [sk-]/[sk_live_]/[AKIA]/[ASIA] keys,
+    GitHub/Slack tokens, PEM private-key blocks) with [\[REDACTED\]]. Never
+    truncates or trims.
     A value of no known shape is not found here: an exact value is masked
     where it is registered ([Keeper_secret_redaction]). *)
 
@@ -23,13 +22,14 @@ val redact_url_query_secrets : string -> string
 
 val redact_structural_values : ?replacement:string -> string -> string
 (** Replace structural secret values only (PEM private-key blocks, URL
-    userinfo, and word-bounded API/token prefixes) using [replacement]
-    (default ["[REDACTED]"]), without rewriting HTTP header lines. Useful for
-    callers that format header/Bearer contexts themselves. *)
+    userinfo, [Bearer <token>], and word-bounded API/token prefixes) using
+    [replacement] (default ["[REDACTED]"]), without rewriting HTTP header
+    lines. Useful for callers that format header contexts themselves. *)
 
 val has_secret_token_shape : string -> bool
 (** [true] when the string contains a PEM private-key block, URL userinfo
-    credential, or a word-bounded structural secret token prefix. *)
+    credential, a [Bearer <token>], or a word-bounded structural secret token
+    prefix. *)
 
 type source_span = { first_byte : int; past_byte : int }
 (** Half-open byte coordinates in the original input, before any replacement. *)
@@ -82,6 +82,9 @@ type stream_owner =
   | Stripe_token_body  (** Stripe key bodies: ASCII alnum and [_] *)
   | Dotted_token_body
       (** GitHub and MASC credential bodies: ASCII alnum, [_], [-], [.] *)
+  | Bearer_token_body
+      (** the token behind [Bearer]: ASCII alnum, [-], [.], [_], [~], [+], [/]
+          and [=] *)
   | Url_userinfo  (** a URL credential's userinfo, up to its last [@] *)
   | Header_value  (** a sensitive header's value, up to the line end *)
 (** The unbounded body a structural pattern continues with. A stream that has
@@ -112,6 +115,11 @@ val sensitive_header_names : string list
 (** Lowercase names of the HTTP headers whose value {!redact_text} masks. A name
     that ends in another comes before it. *)
 
+val bearer_token_re : Re.re
+(** [Bearer <token>], on the reading of {!with_ascii_words}. The token holds at
+    least one digit, so [Bearer token] in a sentence is no match. Group 1 is the
+    scheme and the space behind it. *)
+
 val url_credential_re : Re.re
 (** A URL's [://user:password@]. *)
 
@@ -124,10 +132,15 @@ val mask_matches : Re.re -> source_piece list -> source_piece list
     values supply their existing compiled patterns in the existing order. The
     pattern is matched on the text's own bytes, so a value may hold any. *)
 
+val is_sensitive_header_name : string -> bool
+(** Whether an HTTP header of this name (any case, trimmed) carries a credential,
+    a cookie or part of an authentication exchange. *)
+
 val is_sensitive_key : string -> bool
-(** Case-insensitive exact match against the sensitive JSON key list
-    (token, api_key, password, secret_key, access_key, ...). A key that
-    matches here has its whole value masked, whatever the value's shape. *)
+(** Whether a JSON field or log field of this name (any case, trimmed) carries a
+    credential: {!is_sensitive_header_name}, or one of token, api_key, password,
+    secret_key, access_key, ... A key that matches here has its whole value
+    masked, whatever the value's shape. *)
 
 val is_sensitive_config_key : string -> bool
 (** Classify a trimmed configuration leaf key (case-insensitive) whose raw

@@ -371,9 +371,15 @@ let holds_a_command credential =
 ;;
 
 (* Where [redact_text] would mask on into the command: it takes a header to the
-   end of its line, a key block with no end to the end of the text, and [$(..)]
-   as part of a password. It does not see a name cut at one of these. *)
+   end of its line, a key block with no end to the end of the text, [$(..)] as
+   part of a password, and in [A=bearer run1] the program that runs. It does not
+   see a name cut at one of these. *)
 let seams text =
+  let bearers =
+    List.map
+      (fun found -> Re.Group.stop found 1)
+      (Re.all Secret_patterns.bearer_token_re (Secret_patterns.with_ascii_words text))
+  in
   let headers = List.map (fun found -> Re.Group.start found 1) (headers text) in
   let keys =
     List.filter_map
@@ -386,7 +392,7 @@ let seams text =
          if holds_a_command (String.sub text first (past - first)) then Some (first + 1) else None)
       (offsets Secret_patterns.url_credential_re text)
   in
-  List.sort_uniq Int.compare (headers @ keys @ urls)
+  List.sort_uniq Int.compare (bearers @ headers @ keys @ urls)
 ;;
 
 let redact ~redact_text text =

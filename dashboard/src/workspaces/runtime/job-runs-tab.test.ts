@@ -78,6 +78,15 @@ describe('the record of internal jobs', () => {
     expect(row('일 검증').queryByText('verifier')).toBeNull()
   })
 
+  it('shows a job it has no words for by its id, and calls nobody its Keeper', async () => {
+    reads.page.mockResolvedValue(ok(page([{ ...NOTES, lane: 'job_of_a_newer_server', actor: 'someone' }])))
+    await openTab()
+    const row = within(screen.getByText('job_of_a_newer_server').closest('tr')!)
+    expect(row.getByText('실패')).toBeTruthy()
+    expect(row.queryByText('someone')).toBeNull()
+    expect(row.queryAllByRole('cell').map((cell) => cell.textContent)[3]).toBe('')
+  })
+
   it('opens a run on what the list knew, then the answer, and keeps the first when the rest cannot be read', async () => {
     const { inspect } = await openTab()
     const record: LaneRunRecord = {

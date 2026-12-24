@@ -84,7 +84,8 @@ let usage_delta ?(turns = 1) () : Reducer.usage_delta =
 (* A turn commit that adds one usage delta and keeps every other runtime
    field. [meta] is the snapshot the owner holds, so the trace id matches and
    the identity check passes. *)
-let usage_commit ?next_trace_id ?(usage = usage_delta ()) (meta : Keeper_meta_contract.keeper_meta)
+let usage_commit ?next_trace_id ?(usage = usage_delta ())
+      ?(proactive_observation = Reducer.Unchanged) (meta : Keeper_meta_contract.keeper_meta)
   : Reducer.meta_command
   =
   Commit_turn_runtime
@@ -93,7 +94,7 @@ let usage_commit ?next_trace_id ?(usage = usage_delta ()) (meta : Keeper_meta_co
     ; counters = { proactive_count = 0; proactive_visible_count = 0 }
     ; next_keeper_id = meta.keeper_id
     ; next_trace_id = Option.value next_trace_id ~default:meta.runtime.trace_id
-    ; proactive_observation = Unchanged
+    ; proactive_observation
     ; usage_cursor = Unchanged
     ; last_usage_resolution = Unchanged
     ; message_scope_ack_id = Unchanged
@@ -718,13 +719,17 @@ let test_meta_that_would_not_read_back_fails_only_its_command () =
   let owner =
     owner_ok (start_owner ~sw ~store ~keeper_name:meta.name ~initial_meta:(Some meta))
   in
+  (* The usage of a turn is checked before the meta is built; this time is not. *)
   let not_a_number =
-    usage_commit ~usage:{ (usage_delta ()) with last_turn_ts = Float.nan } meta
+    usage_commit
+      ~proactive_observation:
+        (Reducer.Changed { meta.runtime.proactive_rt with last_ts = Float.nan })
+      meta
   in
   (match Owner.apply_meta owner not_a_number with
    | Error (Owner.Reducer_rejected (Reducer.Meta_would_not_read_back detail)) ->
      check bool "the refusal names the value" true
-       (Astring.String.is_infix ~affix:"last_turn_ts must be finite" detail)
+       (Astring.String.is_infix ~affix:"last_proactive_ts must be finite" detail)
    | Error error -> fail ("wrong refusal: " ^ Owner.error_to_string error)
    | Ok _ -> fail "a timestamp that is no number was accepted");
   check int "the store was not asked" 0 (List.length !written);

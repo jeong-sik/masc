@@ -116,6 +116,7 @@ const quotasTabKeeperCostsQuery = graphql`
       generatedAt
       keepers {
         keeperName
+        recordsRead
         sampleCount
         totalTokens
         totalCostUsd
@@ -148,6 +149,7 @@ function mapQuotasKeeperCosts(
     generated_at: data.generatedAt,
     keepers: data.keepers.map((k) => ({
       keeper_name: k.keeperName,
+      records_read: k.recordsRead,
       sample_count: k.sampleCount,
       total_tokens: k.totalTokens ?? null,
       total_cost_usd: k.totalCostUsd ?? null,

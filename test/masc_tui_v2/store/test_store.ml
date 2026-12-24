@@ -4006,6 +4006,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
             tokens_missing_samples = 0;
             cost_reported_samples = 5;
             cost_missing_samples = 0;
+            rows_unread = false;
           };
         ];
     }

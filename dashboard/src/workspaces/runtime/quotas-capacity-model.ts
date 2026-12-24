@@ -120,10 +120,13 @@ export function computeTurnEconomics(
       ? avgInputPerTurn + avgOutputPerTurn
       : avgInputPerTurn ?? avgOutputPerTurn
 
+  // A Keeper with no turn counted and records that did not read may have been
+  // active, so one such Keeper leaves the count unknown.
   const activeKeepers24h =
-    keeperCosts !== null
-      ? keeperCosts.keepers.filter((k) => k.sample_count > 0).length
-      : null
+    keeperCosts === null
+      || keeperCosts.keepers.some((k) => k.sample_count === 0 && k.records_read !== 'COMPLETE')
+      ? null
+      : keeperCosts.keepers.filter((k) => k.sample_count > 0).length
   const turnsPerActiveKeeperDay =
     activeKeepers24h !== null && activeKeepers24h > 0
       ? dailyTurns / activeKeepers24h

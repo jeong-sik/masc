@@ -267,6 +267,7 @@ export function buildPulseKpis(params: {
   // 3. Turns / 24h (honestly scoped to 24h — server scorecard & recent_turns cap at 86400s)
   let turnsTotal: number | null = null
   let totalTokens: number | null = null
+  let unreadKeepers = 0
   if (shell.kind === 'value' && shell.data.scorecard.turns_24h !== null) {
     turnsTotal = shell.data.scorecard.turns_24h
   } else if (keepers.kind === 'value') {
@@ -292,6 +293,7 @@ export function buildPulseKpis(params: {
       }
     }
     if (anyTok) totalTokens = tokSum
+    unreadKeepers = costs.data.filter((c) => c.records_missing).length
   }
 
   const turnsKpi: PulseKpiCard = turnsTotal === null && (shell.kind === 'loading' || keepers.kind === 'loading')
@@ -328,7 +330,10 @@ export function buildPulseKpis(params: {
           const turnsFmt = formatCompactCount(turnsTotal)
           const tokFmt = totalTokens !== null ? formatCompactCount(totalTokens) : null
           // The turn count does not come from the costs answer; the token sum does.
-          const tokNote = costs.kind === 'value' && costs.refreshError ? ` (${RETAINED_VALUE_NOTE})` : ''
+          const tokNote = [
+            costs.kind === 'value' && costs.refreshError ? ` (${RETAINED_VALUE_NOTE})` : '',
+            unreadKeepers > 0 ? ` (못 읽은 기록이 있는 Keeper ${unreadKeepers}개)` : '',
+          ].join('')
           return {
             id: 'turns_24h',
             label: 'Turns / 24h',

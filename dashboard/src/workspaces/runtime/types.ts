@@ -1,3 +1,4 @@
+import type { EfficiencyTabKeeperCostsQuery$data } from '../../__generated__/EfficiencyTabKeeperCostsQuery.graphql'
 import type { SetupHostLogin } from '../../__generated__/SetupInventoryReadQuery.graphql'
 import { classifyHttpError } from '../../core/transport'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
@@ -585,8 +586,14 @@ export interface ModelsMetricsPayload {
   readonly models: readonly ModelMetricsRow[]
 }
 
+export type KeeperCostRecordsRead =
+  EfficiencyTabKeeperCostsQuery$data['keeperCosts']['keepers'][number]['recordsRead']
+
 export interface KeeperCostRow {
   readonly keeper_name: string
+  /** How much of the Keeper's turn records was read. The sums say nothing for
+   *  `FAILED`, and leave out what was not read for `PARTIAL`. */
+  readonly records_read: KeeperCostRecordsRead
   readonly total_cost_usd: number | null
   readonly cost_reported_samples: number
   readonly cost_unreported_samples: number

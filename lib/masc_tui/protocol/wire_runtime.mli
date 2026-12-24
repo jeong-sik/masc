@@ -264,6 +264,9 @@ type keeper_cost_row = {
   tokens_missing_samples : int;
   cost_reported_samples : int;
   cost_missing_samples : int;
+  rows_unread : bool;
+      (** Some of the Keeper's turn records could not be read, so the sums are
+          a floor, or [Observed.Failed] when none could. *)
 }
 
 type keeper_costs_window = {

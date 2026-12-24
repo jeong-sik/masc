@@ -764,6 +764,7 @@ type keeper_cost_row = {
   tokens_missing_samples : int;
   cost_reported_samples : int;
   cost_missing_samples : int;
+  rows_unread : bool;
 }
 
 type keeper_costs_window = {
@@ -782,15 +783,28 @@ let observed_of_nullable ~observed_at = function
 
 let keeper_cost_row_of_costs_graphql ~observed_at (r : Costs_gql.row) :
     keeper_cost_row =
+  (* A sum of a store that could not be read is a failed reading, not a sum
+     nothing reported. *)
+  let sum value =
+    match r.records_read with
+    | `Complete | `Partial -> observed_of_nullable ~observed_at value
+    | `Failed ->
+        Observed.failed ~reason:"the Keeper's turn records could not be read"
+          ~retryable:true ~at:observed_at
+  in
   {
     keeper_name = r.keeper_name;
     sample_count = r.sample_count;
-    total_tokens = observed_of_nullable ~observed_at r.total_tokens;
-    total_cost_usd = observed_of_nullable ~observed_at r.total_cost_usd;
+    total_tokens = sum r.total_tokens;
+    total_cost_usd = sum r.total_cost_usd;
     tokens_reported_samples = r.tokens_samples.reported;
     tokens_missing_samples = r.tokens_samples.unreported + r.tokens_samples.unread;
     cost_reported_samples = r.cost_samples.reported;
     cost_missing_samples = r.cost_samples.unreported + r.cost_samples.unread;
+    rows_unread =
+      (match r.records_read with
+       | `Complete -> false
+       | `Partial | `Failed -> true);
   }
 
 let decode_keeper_costs_window ~observed_at json =

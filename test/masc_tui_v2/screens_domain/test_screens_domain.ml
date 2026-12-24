@@ -2204,6 +2204,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
             tokens_missing_samples = 0;
             cost_reported_samples = 40;
             cost_missing_samples = 0;
+            rows_unread = false;
           };
         ];
     }
@@ -2337,6 +2338,20 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
     (Observed.to_option bd_full.keeper_attributed_usd);
   Alcotest.(check (option (float 0.01))) "system delta = 74.74" (Some 74.74)
     bd_full.system_unattributed_usd;
+  let rt_unread =
+    Runtime_store.apply_keeper_costs ~observed_at:now_mono
+      { keeper_costs with
+        rows =
+          List.map
+            (fun (row : Wire_runtime.keeper_cost_row) ->
+              { row with rows_unread = true })
+            keeper_costs.rows
+      }
+      rt_full
+  in
+  Alcotest.(check (option (float 0.01)))
+    "unread Keeper records are not system spend" None
+    (Runtime_store.spend_24h_breakdown rt_unread).system_unattributed_usd;
   (match Runtime_store.keeper_spend_table_window rt_full with
   | Runtime_store.Spend_window_mtd { month = "2026-11"; days_covered = 22 } -> ()
   | Runtime_store.Spend_window_mtd _

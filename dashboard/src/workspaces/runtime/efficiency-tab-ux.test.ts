@@ -115,6 +115,7 @@ function mockEfficiencyResponses(overrides?: {
             keepers: [
               {
                 keeperName: 'alpha-spend',
+                recordsRead: 'COMPLETE',
                 sampleCount: 4,
                 totalTokens: 4200,
                 totalCostUsd: 0.42,
@@ -127,6 +128,7 @@ function mockEfficiencyResponses(overrides?: {
               },
               {
                 keeperName: 'beta-free',
+                recordsRead: 'COMPLETE',
                 sampleCount: 2,
                 totalTokens: 1500,
                 totalCostUsd: 0,
@@ -139,6 +141,7 @@ function mockEfficiencyResponses(overrides?: {
               },
               {
                 keeperName: 'gamma-unreported',
+                recordsRead: 'PARTIAL',
                 sampleCount: 3,
                 totalTokens: 2100,
                 totalCostUsd: null,

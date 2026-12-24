@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<198d22608f547a50458c1a4d367cad4f>>
- * @relayHash 726bddd3af120ff3653f0e50e3bc8cea
+ * @generated SignedSource<<ae3bbae6261524f03b294b648d11224e>>
+ * @relayHash a0a7f521d39f2424a58ce1816361bb23
  * @lightSyntaxTransform
  */
 
@@ -8,9 +8,10 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID a770ed33829f77ae17868c96394a453f41e2bf6cdc3211f763aba383c77a8d25
+// @relayRequestID 77ba2110972dc583c3a4c4d21e616292d35e007869e356493d3786b579439c54
 
 import { ConcreteRequest } from 'relay-runtime';
+export type KeeperCostRecordsRead = "COMPLETE" | "FAILED" | "PARTIAL" | "%future added value";
 export type EfficiencyTabKeeperCostsQuery$variables = {
   windowMinutes: number;
 };
@@ -25,6 +26,7 @@ export type EfficiencyTabKeeperCostsQuery$data = {
       readonly keeperName: string;
       readonly p50LatencyMs: number | null | undefined;
       readonly p95LatencyMs: number | null | undefined;
+      readonly recordsRead: KeeperCostRecordsRead;
       readonly sampleCount: number;
       readonly tokensSamples: {
         readonly reported: number;
@@ -99,6 +101,13 @@ v2 = [
             "args": null,
             "kind": "ScalarField",
             "name": "keeperName",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "recordsRead",
             "storageKey": null
           },
           {
@@ -206,16 +215,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "726bddd3af120ff3653f0e50e3bc8cea",
-    "id": "a770ed33829f77ae17868c96394a453f41e2bf6cdc3211f763aba383c77a8d25",
+    "cacheID": "a0a7f521d39f2424a58ce1816361bb23",
+    "id": "77ba2110972dc583c3a4c4d21e616292d35e007869e356493d3786b579439c54",
     "metadata": {},
     "name": "EfficiencyTabKeeperCostsQuery",
     "operationKind": "query",
-    "text": "query EfficiencyTabKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    windowMinutes\n    generatedAt\n    keepers {\n      keeperName\n      sampleCount\n      totalTokens\n      totalCostUsd\n      tokensSamples {\n        reported\n      }\n      costSamples {\n        reported\n        unreported\n      }\n      totalInputTokens\n      totalOutputTokens\n      p50LatencyMs\n      p95LatencyMs\n    }\n  }\n}\n"
+    "text": "query EfficiencyTabKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    windowMinutes\n    generatedAt\n    keepers {\n      keeperName\n      recordsRead\n      sampleCount\n      totalTokens\n      totalCostUsd\n      tokensSamples {\n        reported\n      }\n      costSamples {\n        reported\n        unreported\n      }\n      totalInputTokens\n      totalOutputTokens\n      p50LatencyMs\n      p95LatencyMs\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "6e561ae357769c2fc9e0bf5d87b4a3ec";
+(node as any).hash = "30aa22269837a9c1858416d53e014ed1";
 
 export default node;

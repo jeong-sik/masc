@@ -125,7 +125,8 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 `DashboardShellCounts.tasks`와 `DashboardShellScorecard`의 Task 수도 이제 `null`일 수 있습니다.
 Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으로 읽은 수를 보여 줬습니다 (#62224).
 `GateConnectorImessageConfig.pollIntervalSec`도 `null`일 수 있습니다. 서버가 설정한 확인 주기를 거절했다는
-뜻입니다. 전에는 2초라고 답했습니다 (#62553).
+뜻입니다. 전에는 2초라고 답했습니다 (#62553). `GET /api/v1/gate/connector/status?name=imessage`의
+`poll_interval_sec`도 같습니다.
 
 **승인 요청의 입력은 비밀값을 가려서 보냅니다** (#62451). 이름이 그대로라 쿼리는 거절되지 않고
 값만 달라집니다. 승인 요청을 읽는 앱이 있으면 확인합니다.
@@ -761,12 +762,14 @@ cp -p "$(realpath "$M/config/runtime.toml").new" "$TOOLS/copy/.masc/config/runti
   지웁니다. 컨테이너 볼륨은 지우지 않습니다. 순서는
   [컨테이너 설치에서 넘어오기](operator-quiz.md#컨테이너-설치에서-넘어오기)의 1~3에 있고, 4~7은
   설치한 뒤에 합니다 (#62601).
-- **도는 Keeper 수를 적어 둡니다.** 5-1에서 비교합니다. 로그인이 필요한 서버라면 인증
-  헤더를 더합니다.
+- **도는 Keeper 수를 적어 둡니다.** 5-1에서 비교합니다. 이 주소는 관리자만 읽으므로, 서버가 도는
+  컴퓨터에서 서버를 켜는 사용자로 실행합니다. `masc login`이 이 컴퓨터의 운영자로 로그인합니다.
 
   ```sh
   # [적어두기-1]
-  curl -fsS "$SERVER/health?full=1" | jq '.keeper_fibers'
+  masc login --base-path "$BASE" > /dev/null &&
+  curl -fsS -H "Cookie: __Host-masc_session=$(cat "$M/auth/local-operator.session")" \
+    "$SERVER/health?full=1" | jq '.keeper_fibers'
   ```
 
 ### 1-6. 남의 글을 읽는 Keeper의 승인 규칙
@@ -1612,12 +1615,15 @@ masc carried-addon-setup --declared --base-path "$BASE"
 
 ### 5-1. 시작 확인
 
-평소 쓰던 방법으로 서버를 시작하고 확인합니다.
+평소 쓰던 방법으로 서버를 시작하고, 서버가 도는 컴퓨터에서 서버를 켜는 사용자로 확인합니다.
+`login failed: The workspace server is still starting`이 나오면 잠시 뒤 다시 실행합니다.
 
 ```sh
 # [확인-1]
 masc --version
-curl -fsS "$SERVER/health?full=1" |
+masc login --base-path "$BASE" > /dev/null &&
+curl -fsS -H "Cookie: __Host-masc_session=$(cat "$M/auth/local-operator.session")" \
+  "$SERVER/health?full=1" |
   jq '{overall_status, overall_status_reasons, operator_action_required,
        operator_action_reasons, keeper_config_schema_status, keeper_config_errors,
        keeper_config_probe_error, keeper_config_unknown_keys, keeper_fibers,

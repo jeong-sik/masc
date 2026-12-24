@@ -324,6 +324,11 @@ let test_a_named_value_is_masked () =
     ; "cat > f <<E\n{\n  \"password\": \"fakepw1\"\n}\nE\nrun1", "cat > f <<E\n{\n  \"password\": \"" ^ m ^ "\"\n}\nE\nrun1"
     ; "patch <<E\n+password: fakepw1\n-password: fakepw2\nE", "patch <<E\n+password: " ^ m ^ "\n-password: " ^ m ^ "\nE"
     ; "# don't\necho 'password: fakepw1'; run1", "# don't\necho 'password: " ^ m ^ "'; run1"
+    ; (* as a shell reads the text again *)
+      {|echo \"password: fakepw1\"; run1|}, {|echo \"password: |} ^ m ^ {|\"; run1|}
+    ; {|ssh h "echo \\\"password: fakepw1\\\"; run1"|}, {|ssh h "echo \\\"password: |} ^ m ^ {|\\\"; run1"|}
+    ; {|ssh h "echo a\\\\ password: fakepw1; run1"|}, {|ssh h "echo a\\\\ password: |} ^ m ^ {|; run1"|}
+    ; {|bash -c $'echo a\npassword: fakepw1'|}, {|bash -c $'echo a\npassword: |} ^ m ^ {|'|}
     ]
 ;;
 
@@ -390,6 +395,68 @@ let test_what_no_secret_name_gives_is_shown () =
     ; {|sed 's/"token":"a"/"token":"b"/' f|}
     ; "jq '{token: .auth}'"
     ; "echo \"$password: run1\""
+    ; (* what runs when a shell reads the text again *)
+      {|bash -c "A=a\\ password: run1"|}
+    ; {|bash -c "bash -c \"A=a\\\\ password: run1\""|}
+    ; {|bash -c $'A=\'b \'password: run1'|}
+    ; {|bash -c $'\x3e password: run1'|}
+    ; {|A=\$'b \'password: run1|}
+    ; {|bash -c 'A=a\npassword: run1'|}
+    ; {|A="$(b) ""password": run1|}
+    ; {|A="$(b) "{"password": run1|}
+    ; "A='b\n''password': run1"
+    ; {|A=`b`# A="b ""password": run1|}
+    ]
+;;
+
+(* The name of a header is no secret, and [redact_text] needs it to find the
+   value, here in the next argument. *)
+let test_a_header_name_is_no_value () =
+  let redact_printed = Command_secret_mask.redact_printed_arguments ~redact_text in
+  let print arguments =
+    Yojson.Safe.to_string (`Assoc [ "argv", `List (List.map (fun a -> `String a) arguments) ])
+  in
+  List.iter
+    (fun arguments ->
+       let text = print arguments in
+       check bool ("the log rule hides it: " ^ text) false (contains (redact_text text) "fakepw");
+       check bool ("so do the arguments: " ^ text) false (contains (redact_printed text) "fakepw"))
+    [ [ "echo"; "token: Authorization:"; "Basic"; "fakepw1" ]
+    ; [ "tool"; "--password"; "Cookie:"; "fakepw1" ]
+    ; [ "tool"; "--password=cookie:"; "fakepw1" ]
+    ; [ "tool"; "TOKEN=X-Api-Key:"; "fakepw1" ]
+    ; [ "echo"; "password: 'Cookie : a'"; "fakepw1" ]
+    ];
+  List.iter
+    (fun (command, expected) ->
+       let once = Command_secret_mask.redact_command command in
+       check string command expected once;
+       check string "a second pass changes nothing" once (Command_secret_mask.redact_command once))
+    [ "tool --password=" ^ "cookie:fakepw1; run1", "tool --password=" ^ "cookie:[REDACTED]; run1"
+    ; "echo 'token: fakepw1-" ^ "cookie:fakepw2}'", "echo 'token: [REDACTED]" ^ "cookie:[REDACTED]}'"
+    ]
+;;
+
+(* A walk or a copy of the text for each name in it takes four times as long, or
+   as much memory, for twice the text. The memory is measured, for a clock differs
+   from run to run: a walk that takes none is not found here. *)
+let test_the_work_grows_with_the_text () =
+  let allocated text =
+    let before = Gc.allocated_bytes () in
+    ignore (Sys.opaque_identity (Command_secret_mask.redact_command text) : string);
+    Gc.allocated_bytes () -. before
+  in
+  let times n text = String.concat "" (List.init n (fun _ -> text)) in
+  List.iter
+    (fun (what, text) ->
+       let growth = allocated (text 4000) /. allocated (text 1000) in
+       check bool (Printf.sprintf "%s: %.1f times the memory for 4 times the text" what growth) true
+         (growth < 6.))
+    [ ("texts in one word", fun n -> times n "'password: x y',")
+    ; ("a long word in front of a text", fun n -> times n "abcdef" ^ "'" ^ times n "password: x " ^ "'")
+    ; ("a long quoted text in front", fun n -> "echo \"" ^ times n "abc " ^ "\"'" ^ times n "password: x " ^ "'")
+    ; ("a long flag", fun n -> "-" ^ times n "abcdef" ^ " {" ^ times n {|,"token"": x y"|})
+    ; ("many redirects", fun n -> "echo " ^ times n ">f " ^ "{" ^ times n {|,"token"": x y"|})
     ]
 ;;
 
@@ -438,6 +505,8 @@ let () =
         ; test_case "a named value is masked" `Quick test_a_named_value_is_masked
         ; test_case "what no secret name gives is shown" `Quick
             test_what_no_secret_name_gives_is_shown
+        ; test_case "a header name is no value" `Quick test_a_header_name_is_no_value
+        ; test_case "the work grows with the text" `Quick test_the_work_grows_with_the_text
         ; test_case "an approval masks a named value" `Quick test_an_approval_masks_a_named_value
         ] )
     ]

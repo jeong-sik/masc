@@ -34,6 +34,14 @@ function lengthWords({ window, minutes }: ModelUsage): string | null {
       return say('현재 구간', 'Current window')
     case 'KEY_CREDIT':
       return say('키 한도', 'Key limit')
+    case 'SESSION':
+      return say('세션 한도', 'Session limit')
+    case 'INCLUDED_CREDIT':
+      return say('포함된 크레딧', 'Included credit')
+    case 'PURCHASED_CREDIT':
+      return say('구매한 크레딧', 'Purchased credit')
+    case 'BALANCE':
+      return say('잔액', 'Balance')
     case 'OTHER':
       return null
     default: {

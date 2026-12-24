@@ -60,6 +60,10 @@ type usage_window =
   | Whole_plan
   | Current
   | Key_credit
+  | Session
+  | Included_credit
+  | Purchased_credit
+  | Balance
   | Other_window
 
 type usage = {

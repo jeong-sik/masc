@@ -109,7 +109,7 @@ let bears_on_calls (role : Usage.window_role) amount =
   | Counts_other_use, Used _ | Display_only_credit, (Used _ | Remaining _) -> false
 ;;
 
-(* The window, and the provider's word for one that masc does not know. *)
+(* The window, and the provider's word for one that masc has no words for. *)
 let window_of : Usage.window_kind -> window * string option = function
   | Five_hour -> Five_hours, None
   | Seven_day -> Seven_days, None

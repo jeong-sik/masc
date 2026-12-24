@@ -104,6 +104,10 @@ let usage_window path (u : G.usage) =
         (`Own Whole_plan, "WHOLE_PLAN");
         (`Own Current, "CURRENT");
         (`Own Key_credit, "KEY_CREDIT");
+        (`Own Session, "SESSION");
+        (`Own Included_credit, "INCLUDED_CREDIT");
+        (`Own Purchased_credit, "PURCHASED_CREDIT");
+        (`Own Balance, "BALANCE");
         (`Other, "OTHER");
       ]
       (path ^ ".window") u.window

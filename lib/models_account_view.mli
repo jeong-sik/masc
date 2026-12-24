@@ -28,8 +28,8 @@ type window =
 type usage =
   { window : window
   ; label : string option
-    (** The provider's own word: for a limit masc does not know, and to tell
-        apart two that bear on calls. [None] when the window alone says it. *)
+    (** The provider's own word: for a limit masc has no words for, and
+        to tell apart two that bear on calls. [None] when the window alone says it. *)
   ; amount : amount
   ; resets_at : int option
   ; observed_at : float

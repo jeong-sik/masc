@@ -492,6 +492,6 @@ let is_lowercase_sha256_hex value =
    or a config value. *)
 let bool_of_word raw =
   match String.lowercase_ascii (String.trim raw) with
-  | "1" | "true" | "yes" | "on" -> Some true
-  | "0" | "false" | "no" | "off" -> Some false
+  | "1" | "true" | "yes" | "y" | "on" -> Some true
+  | "0" | "false" | "no" | "n" | "off" -> Some false
   | _ -> None

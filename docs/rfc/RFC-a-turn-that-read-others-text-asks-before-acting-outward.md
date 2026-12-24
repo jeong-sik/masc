@@ -162,7 +162,7 @@ type principal =
 | Gate 결정이 깨운 자율 턴 | 자율 깨어남과 같다. 가져온 승인을 견줄 때만 그 질문을 한 턴의 주인공을 쓴다 |
 
 - 주인공은 턴을 열 때 한 번 정한다(`Keeper_turn_principal`).
-  - 말한 사람과 턴을 도는 Keeper 의 주인으로 `Outside_text_laws.speaker` 를 만든다. 증명한 `principal_of` 가 주인공을 낸다.
+  - 말한 사람과 턴을 도는 Keeper 의 주인을 증명한 `Outside_text_laws.speaker_of` 에 넘긴다. 증명한 `principal_of` 가 주인공을 낸다.
   - 주인공은 턴이 만드는 도구 묶음에 실린다. 그래서 그 턴의 도구 호출은 모두 같은 값을 읽는다. 재시작 뒤 이어서 도는 호출은 복원한 턴을 열 때 정한 값을 읽는다.
   - 턴 밖의 호출은 `Nobody` 다.
 - 개인 Keeper 의 턴은 주인만 연다. 그래서 대시보드, Slack, 자율 깨어남의 주인공이 모두 주인이다.

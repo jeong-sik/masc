@@ -31,8 +31,9 @@ val person_of_parts :
 (** The typed speaker a turn stamps on the User message it creates, and a guest
     beside them. The Librarian reads the conversation, not the chat store, so
     the speaker has to travel with the message. [chat_writer] is the judgment
-    the turn's owner and principal read too: a writer it names a guest speaks
-    as one, and is never the owner, whatever the route's account field holds. *)
+    the turn's owner and principal read too. The proved [spoken_by_of] decides:
+    a writer it names a guest speaks as one, and is never the owner, whatever
+    the route's account field holds. *)
 
 val person_of_source :
   chat_writer:Keeper_chat_writer.t ->

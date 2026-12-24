@@ -99,6 +99,15 @@ type 'p speaker =
 | Schedule_tick of 'p principal
 | Resumed of 'p principal
 
+type 'p input_speaker =
+| Owner_spoke of 'p option * bool
+| Account_spoke of 'p option
+| Guest_spoke
+| Keeper_spoke
+| Session_spoke
+| Host_woke
+| Host_resumed
+
 type 'p managers = { person_manages : ('p -> bool); console_manages : bool }
 
 type ('p, 's) grant = { granted_record : ('p, 's) identity list;
@@ -232,6 +241,8 @@ val command_writers : bool -> ('a1, 'a2) identity list
 val entry_writers : ('a1, 'a2) entry -> ('a1, 'a2) identity list
 
 val principal_of : 'a1 speaker -> 'a1 principal
+
+val speaker_of : 'a1 option -> 'a1 input_speaker -> 'a1 speaker
 
 val asking_writers :
   ('a1 -> 'a1 -> bool) -> 'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact) ->

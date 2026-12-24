@@ -24,6 +24,10 @@ Print Assumptions native_runtime_starts_unknown.
 Print Assumptions carried_writers_stay.
 Print Assumptions unresolved_tool_writes_outside.
 Print Assumptions command_output_is_the_workspace_only_offline.
+Print Assumptions a_guest_is_nobody_to_act_for.
+Print Assumptions an_owners_turn_acts_for_nobody_else.
+Print Assumptions without_an_owner_a_turn_acts_for_a_verified_person.
+Print Assumptions the_operator_speaks_only_without_accounts.
 Print Assumptions unverified_speakers_have_no_principal.
 Print Assumptions carried_principal_is_kept.
 Print Assumptions nobody_owns_no_text.

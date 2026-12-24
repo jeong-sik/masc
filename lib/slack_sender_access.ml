@@ -265,12 +265,17 @@ let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
 
 let same_registration = Connector_laws.same_registration String.equal
 
+(* The owner's link and a guest's invitation let a writer in by a
+   registration. *)
+let by_registration = function
+  | Linked_and_allowed _ | Guest _ -> true
+  | Guest_refused _ | Not_linked | Linked_not_allowed _ | Test_operator
+  | No_access_environment | Zone_uncertain _ | Wrong_installation -> false
+;;
+
 let check_saved ~registration (decision, current) =
-  match decision with
-  | (Linked_and_allowed _ | Guest _) when not (same_registration registration current) ->
-    Wrong_installation
-  | Linked_and_allowed _ | Guest _ | Guest_refused _ | Not_linked | Linked_not_allowed _
-  | Test_operator | No_access_environment | Zone_uncertain _ | Wrong_installation -> decision
+  Connector_laws.judged_again String.equal by_registration Wrong_installation registration
+    decision current
 ;;
 
 let decide_saved environment ~keeper ~sender_team_id ~sender_user_id ~place ~registration =

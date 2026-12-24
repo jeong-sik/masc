@@ -194,3 +194,75 @@ Proof.
   intros P w; destruct w; simpl; split; split; intro H;
     solve [ auto | discriminate H | destruct H as [H | H]; discriminate H ].
 Qed.
+
+(** * Who the turn's input says spoke *)
+
+(** Who sent the request that opened a turn: another Keeper, an agent
+    session, or the route itself. A route carries the chat account of the
+    message, and [named] says whether that account has an id. A dashboard
+    message has none. *)
+Inductive sender (K S C : Type) :=
+  | Sent_by_keeper (k : K)
+  | Sent_by_session (s : S)
+  | Sent_by_route (account : C) (named : bool).
+
+Arguments Sent_by_keeper {K S C} k.
+Arguments Sent_by_session {K S C} s.
+Arguments Sent_by_route {K S C} account named.
+
+(** The speaker that the turn puts on its input message. *)
+Inductive spoken_by (K S C : Type) :=
+  | By_keeper (k : K)
+  | By_session (s : S)
+  | By_guest (account : C)
+  | By_account (account : C)
+  | By_owner.
+
+Arguments By_keeper {K S C} k.
+Arguments By_session {K S C} s.
+Arguments By_guest {K S C} account.
+Arguments By_account {K S C} account.
+Arguments By_owner {K S C}.
+
+Definition spoken_by_of {P K S C : Type} (from : sender K S C) (w : writer P)
+    : spoken_by K S C :=
+  match from with
+  | Sent_by_keeper k => By_keeper k
+  | Sent_by_session s => By_session s
+  | Sent_by_route account named =>
+      match w with
+      | Guest => By_guest account
+      | Allowed _ | Refused | Zone_unreadable | Links_off | No_environment
+      | Not_slack => if named then By_account account else By_owner
+      end
+  end.
+
+(** The person a chat account speaks for: the one the link log allows. *)
+Definition person_of {P : Type} (w : writer P) : option P :=
+  match w with
+  | Allowed p => Some p
+  | Guest | Refused | Zone_unreadable | Links_off | No_environment
+  | Not_slack => None
+  end.
+
+(** The writer that the judgment names a guest speaks as one and is never
+    taken for the owner, whatever the route's account field holds. Nobody
+    else speaks as a guest. *)
+Theorem only_a_guest_speaks_as_a_guest :
+  forall (P K S C : Type) (w : writer P) (account : C) named,
+    spoken_by_of (@Sent_by_route K S C account named) w = By_guest account
+    <-> w = Guest.
+Proof.
+  intros P K S C w account named; destruct w, named; simpl; split; intro H;
+    solve [ reflexivity | discriminate H ].
+Qed.
+
+(** A guest, a refused writer and a writer nobody could place name no
+    person. *)
+Theorem only_an_allowed_writer_is_a_person :
+  forall (P : Type) (w : writer P) (p : P),
+    person_of w = Some p <-> w = Allowed p.
+Proof.
+  intros P w p; destruct w; simpl; split; intro H;
+    solve [ discriminate H | injection H as H; subst; reflexivity ].
+Qed.

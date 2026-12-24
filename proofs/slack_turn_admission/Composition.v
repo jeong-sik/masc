@@ -1,7 +1,10 @@
-(** A direct turn uses one writer observation. When that observation is a
-    guest, the host must supply the outside-text speaker for an unverified
-    channel person. This correspondence is an explicit premise. Neither
-    decision module proves how the OCaml host builds a speaker. *)
+(** A direct turn uses one writer observation. The host asks it who the input
+    says spoke ([A.spoken_by_of]) and whom a chat account speaks for
+    ([A.person_of]), and asks [T.speaker_of] for the speaker of the turn. All
+    three are extracted. What is left to the host is to pass the same
+    observation to each, to rename the speaker constructor by constructor
+    ([input_of]) and to say whose own turn a run is ([owner_of] in
+    [lib/keeper/keeper_turn_principal.ml]). *)
 
 From Stdlib Require Import List.
 From MascSlackTurnAdmission Require SlackTurnAdmissionLaws.
@@ -11,40 +14,125 @@ From MascLaneAction Require Composition.
 Module A := SlackTurnAdmissionLaws.
 Module T := OutsideTextLaws.
 
+(** The speaker of the input in the words of the other proof, one constructor
+    for one ([input_of] in [lib/keeper/keeper_turn_principal.ml]). *)
+Definition input_of {P K S C : Type} (by_ : A.spoken_by K S C) (w : A.writer P)
+    (verified : option P) (accountless : bool) : T.input_speaker P :=
+  match by_ with
+  | A.By_keeper _ => T.Keeper_spoke
+  | A.By_session _ => T.Session_spoke
+  | A.By_guest _ => T.Guest_spoke
+  | A.By_account _ => T.Account_spoke (A.person_of w)
+  | A.By_owner => T.Owner_spoke verified accountless
+  end.
+
+(** Whom a request's turn acts for. *)
+Definition acts_for {P K S C : Type} (owner : option P) (from : A.sender K S C)
+    (w : A.writer P) (verified : option P) (accountless : bool) : T.principal P :=
+  T.principal_of
+    (T.speaker_of owner (input_of (A.spoken_by_of from w) w verified accountless)).
+
+(** Whom a turn acts for that resumes an earlier run of its request. The
+    operation keeps no judged speaker. The host judges the writer again and
+    takes the speaker, the person and the owner from that one judgment. *)
+Definition resumed_for {P K S C : Type} (owner : option P) (from : A.sender K S C)
+    (w : A.writer P) (verified : option P) (accountless : bool) : T.principal P :=
+  T.principal_of (T.Resumed (acts_for owner from w verified accountless)).
+
+(** Whose own turn a run of a chat account's message is. On a person's Keeper
+    the host names the owner for it only when the judgment runs the turn as a
+    person, whom it compares with the owner ([resolve_turn_walk_owner] in
+    [lib/keeper/keeper_agent_run.ml]). *)
+Definition owner_of_run {P : Type} (keeper_owner : option P) (w : A.writer P)
+    : option P :=
+  match keeper_owner, A.judge_person w with
+  | Some owner, A.Run _ => Some owner
+  | _, _ => None
+  end.
+
+(** The turn of a chat account. *)
+Module Account.
+  (** An operator's Keeper acts for exactly the person whom the link log
+      allows. A guest, a refused writer and a writer nobody could place get no
+      person. *)
+  Theorem an_operator_keeper_acts_for_the_allowed_writer :
+    forall (P K S C : Type) (w : A.writer P) (account : C) verified accountless p,
+      acts_for None (@A.Sent_by_route K S C account true) w verified accountless
+        = T.Person p <-> w = A.Allowed p.
+  Proof.
+    intros P K S C w account verified accountless p.
+    destruct w; cbn; split; intro H;
+      solve [ discriminate H | injection H as ->; reflexivity ].
+  Qed.
+
+  (** A person's Keeper runs an ordinary chat turn only as the person the
+      judgment names. The host refuses anyone but the owner, so the owner the
+      turn acts for is the writer. *)
+  Theorem a_person_keeper_acts_for_the_writer_it_admitted :
+    forall (P K S C : Type) (w : A.writer P) (account : C) verified accountless p,
+      A.judge_person w = A.Run p ->
+      acts_for (Some p) (@A.Sent_by_route K S C account true) w verified accountless
+        = T.Person p /\ A.person_of w = Some p.
+  Proof.
+    intros P K S C w account verified accountless p H.
+    apply A.a_person_keeper_runs_only_as_the_allowed_person in H. subst w.
+    split; reflexivity.
+  Qed.
+End Account.
+
+(** One run of a request that the judgment [w] of this run admits as a
+    guest's turn. *)
 Module Guest.
   Section Turn.
     Context {P S : Type}.
+    Context {FK FS FC : Type}.
     Variable w : A.writer P.
-    Variable sp : T.speaker P.
-    Hypothesis same_message : w = A.Guest -> sp = T.Unverified_channel_person.
+    Variable owner : option P.
+    Variable from : A.sender FK FS FC.
+    Variable verified : option P.
+    Variable accountless : bool.
     Hypothesis admitted :
       A.judge_person w = A.Run_guest_turn \/ A.judge_operator w = A.Run_guest_turn.
 
-    Theorem opening :
-      T.principal_of sp = T.Nobody.
+    Lemma the_writer_is_a_guest : w = A.Guest.
     Proof.
       destruct (A.a_guest_turn_is_only_for_a_guest P w) as [person operator].
-      assert (guest : w = A.Guest).
-      { destruct admitted as [H|H].
-        - apply (proj1 person). exact H.
-        - apply (proj1 operator). exact H. }
-      rewrite (same_message guest).
-      exact (proj1 (@T.unverified_speakers_have_no_principal P)).
+      destruct admitted as [H|H].
+      - apply (proj1 person). exact H.
+      - apply (proj1 operator). exact H.
     Qed.
 
-    (** The account lookup here may have changed since admission. Even a
-        newly established link cannot make the guest own a recorded writer
-        on resumption. Only a person who may order the Keeper goes without a
-        standing, and that is read from the records, not from this turn. *)
+    (** Whoever sent the request and whosever Keeper runs it, a turn admitted
+        as a guest's acts for nobody. *)
+    Theorem opening :
+      acts_for owner from w verified accountless = T.Nobody.
+    Proof.
+      rewrite the_writer_is_a_guest. destruct from; reflexivity.
+    Qed.
+
+    (** So does one that resumes an earlier run. What a guest's message may
+        become by a later judgment is proved in
+        [proofs/connector/Composition.v]. *)
+    Theorem resuming :
+      resumed_for owner from w verified accountless = T.Nobody.
+    Proof.
+      unfold resumed_for. rewrite opening. reflexivity.
+    Qed.
+
+    Let resumed := resumed_for owner from w verified accountless.
+
+    (** The account lookup here may have changed since the judgment of this
+        run. Even a newly established link cannot make the guest own a
+        recorded writer. Only a person who may order the Keeper goes without
+        a standing, and that is read from the records, not from this turn. *)
     Theorem resumed_writer_visible
       (p_eqb : P -> P -> bool) (manages : T.managers P) (fact : S -> S -> T.account_fact P)
       (writer : T.identity P S) :
-      T.standing_of p_eqb manages fact
-        (T.principal_of (T.Resumed (T.principal_of sp))) writer = None
+      T.standing_of p_eqb manages fact resumed writer = None
       <-> T.operator_identity manages fact writer = true.
     Proof.
-      destruct (@T.carried_principal_is_kept P (T.principal_of sp)) as [_ [_ resume]].
-      rewrite resume, opening. apply T.nobody_sees_every_writer_but_the_managers.
+      unfold resumed. rewrite resuming.
+      apply T.nobody_sees_every_writer_but_the_managers.
     Qed.
 
     (** A reusable approval must have been made for Nobody and cover every
@@ -56,7 +144,8 @@ Module Guest.
       (seq : forall a b, s_eqb a b = true <-> a = b)
       (manages : T.managers P) (fact : S -> S -> T.account_fact P)
       (g : T.grant P S) (now : T.record_state P S) :
-      T.grant_applies p_eqb s_eqb manages fact g now (T.principal_of sp) = true ->
+      T.grant_applies p_eqb s_eqb manages fact g now
+        (acts_for owner from w verified accountless) = true ->
       T.granted_principal g = T.Nobody /\
       exists ids, now = T.Recorded ids /\
         forall i s, In i ids -> T.standing_of p_eqb manages fact T.Nobody i = Some s ->
@@ -71,7 +160,6 @@ Module Guest.
       Variable k_eqb : K -> K -> bool.
       Variable manages : T.managers P.
       Variable fact : S -> S -> T.account_fact P.
-      Let resumed := T.principal_of (T.Resumed (T.principal_of sp)).
 
       (** If the rules cannot be read, no recorded writer but a manager is
           omitted on this turn. An explicitly empty record remains different
@@ -93,7 +181,7 @@ Module Guest.
         destruct (T.standing_of p_eqb manages fact resumed head) eqn:H.
         - destruct (T.operator_identity manages fact head) eqn:M; [|reflexivity].
           apply (resumed_writer_visible p_eqb manages fact head) in M.
-          fold resumed in M. congruence.
+          congruence.
         - apply (resumed_writer_visible p_eqb manages fact head) in H.
           rewrite H. exact IH.
       Qed.
@@ -111,13 +199,13 @@ Module Guest.
         T.decide p_eqb k_eqb manages k (T.Rules_read rules) (T.Recorded ids)
           fact resumed e = T.Ask.
       Proof.
-        intros recorded guest member owner writer effect askable.
+        intros recorded guest member keeper writer effect askable.
         apply (@T.rule_is_enforced P S K p_eqb k_eqb keq manages
-                 k rules ids fact resumed e row T.Guest member owner writer);
+                 k rules ids fact resumed e row T.Guest member keeper writer);
           [|exact effect|exact askable].
         apply T.standings_In.
         exists (T.Slack_account (Some team) user). split; [exact recorded|].
-        unfold resumed. rewrite opening. cbn [T.principal_of].
+        unfold resumed. rewrite resuming.
         unfold T.standing_of, T.own_words, T.same_as, T.operator_identity.
         rewrite guest. reflexivity.
       Qed.
@@ -127,10 +215,10 @@ Module Guest.
           Any other request takes a manager's answer. *)
       Theorem registered_owner_check
         (peq : forall a b, p_eqb a b = true <-> a = b)
-        (owner_fact : S -> S -> T.account_fact P) owner team user :
-        T.same_as p_eqb owner_fact (T.Person owner)
+        (owner_fact : S -> S -> T.account_fact P) registered team user :
+        T.same_as p_eqb owner_fact (T.Person registered)
           (T.Slack_account (Some team) user) = true <->
-        owner_fact team user = T.Linked owner true.
+        owner_fact team user = T.Linked registered true.
       Proof.
         cbn [T.same_as].
         destruct (owner_fact team user) as [person [|]| | |]; try (split; discriminate).
@@ -187,19 +275,22 @@ Module GuestAction.
     Hypothesis input_exact : forall a b, same_input a b = true <-> a = b.
     Variable keeper : K.
 
-    Variable w : A.writer P.
-    Variable sp : T.speaker P.
-    Hypothesis same_message : w = A.Guest -> sp = T.Unverified_channel_person.
-    Hypothesis admitted :
-      A.judge_person w = A.Run_guest_turn \/ A.judge_operator w = A.Run_guest_turn.
+    Context {FK FS FC : Type}.
     Variables team user : S.
 
     Definition account : T.identity P S := T.Slack_account (Some team) user.
 
-    (** The turn that the message opened, also when it resumes. The host holds
-        the admission that opened it ([Keeper_outside_text.read_sender]). *)
+    (** A run of the message that is a guest's turn, the first one or a later
+        one. Every run has a judgment of its own. The host keeps it for the
+        whole turn and compares each new reading of the account with it
+        ([Keeper_outside_text.identify] and [sender_status]). *)
     Definition the_guests_turn (g : @R.reading P S K Question) : Prop :=
-      R.opened_by g = T.principal_of (T.Resumed (T.principal_of sp)) /\
+      (exists (w : A.writer P) (from : A.sender FK FS FC)
+              owner verified accountless,
+         (A.judge_person w = A.Run_guest_turn \/
+          A.judge_operator w = A.Run_guest_turn) /\
+         (R.opened_by g = acts_for owner from w verified accountless \/
+          R.opened_by g = resumed_for owner from w verified accountless)) /\
       R.guest_turn g = true.
 
     (** What the host reads for one call: the guest's own turn, or a turn of
@@ -221,8 +312,12 @@ Module GuestAction.
       T.same_as p_eqb (R.accounts g) (R.opened_by g) account = false.
     Proof.
       intros [Turn _]. destruct Turn as [[Own _] | Apart]; [| exact Apart].
-      rewrite Own. cbn [T.principal_of].
-      rewrite (Guest.opening w sp same_message admitted). reflexivity.
+      assert (Nobody : R.opened_by g = T.Nobody).
+      { destruct Own as [w [from [o [v [a [Judged [Own | Own]]]]]]];
+          rewrite Own.
+        - apply Guest.opening. exact Judged.
+        - apply Guest.resuming. exact Judged. }
+      rewrite Nobody. reflexivity.
     Qed.
 
     Lemma the_guest_is_asked_about g :

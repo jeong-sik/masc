@@ -153,6 +153,15 @@ let same_registration equal saved live =
      | None -> false)
   | None -> false
 
+(** val judged_again :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> bool) -> 'a2 -> 'a1 option -> 'a2 -> 'a1
+    option -> 'a2 **)
+
+let judged_again equal by_registration lapsed saved judged live =
+  if by_registration judged
+  then if same_registration equal saved live then judged else lapsed
+  else judged
+
 type 'r prompt_binding =
 | Matching_prompt
 | Earlier_prompt of 'r

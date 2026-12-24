@@ -150,6 +150,33 @@ Proof.
   - intros [a [b [H _]]]. discriminate.
 Qed.
 
+(** A stored message is judged again each time it runs. A judgment that lets
+    its writer in by a registration counts only while that is the
+    registration stored with the message. The owner's link and a guest's
+    invitation are different registrations. So a guest whose account became
+    the owner's is not taken for the owner: the message has [lapsed]. *)
+Definition judged_again {K D} (equal : K -> K -> bool)
+    (by_registration : D -> bool) (lapsed : D)
+    (saved : option K) (judged : D) (live : option K) : D :=
+  if by_registration judged then
+    if same_registration equal saved live then judged else lapsed
+  else judged.
+
+Theorem a_writer_is_let_in_only_by_the_stored_registration :
+  forall K D (equal : K -> K -> bool) (by_registration : D -> bool) lapsed
+    saved judged live,
+    by_registration lapsed = false ->
+    by_registration
+      (judged_again equal by_registration lapsed saved judged live) = true ->
+    judged_again equal by_registration lapsed saved judged live = judged /\
+    same_registration equal saved live = true.
+Proof.
+  intros K D equal by_registration lapsed saved judged live Lapsed.
+  unfold judged_again.
+  destruct (by_registration judged) eqn:In_by; [| congruence].
+  destruct (same_registration equal saved live); [auto | congruence].
+Qed.
+
 (** Only an authorized operator's private click reaches this check.
     A prior registration can explain the refusal to the current owner.
     Absent evidence does not establish a change of registration. *)

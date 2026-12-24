@@ -1652,8 +1652,8 @@ let guest_speaker account =
     (Keeper_input_speaker.Guest { channel = "slack"; user_id = Some account; user_name = None })
 ;;
 
-(* Who spoke decides the principal without a zone. A case that needs
-   neither the console nor a channel's person does not ask for them. *)
+(* Who spoke decides the principal without a zone. Only a chat account's
+   message asks who wrote it. *)
 let the_speaker_decides_the_principal () =
   let owner = get (Authz_types.User_id.of_string "owner-1") in
   let linked = get (Authz_types.User_id.of_string "linked-1") in
@@ -1675,13 +1675,16 @@ let the_speaker_decides_the_principal () =
       ; engine_name = person_keeper
       }
   in
-  let never () = fail "asked for what this speaker does not need" in
-  let principal ?dashboard_sender ?(accounts_off = never) ?(channel_person = never) walk_owner
-      input_speaker =
+  let principal ?dashboard_sender ?(accounts_off = false) ?chat_writer walk_owner input_speaker =
+    let chat_writer =
+      match chat_writer with
+      | Some writer -> Lazy.from_val writer
+      | None -> lazy (fail "asked for a chat writer that this speaker does not have")
+    in
     principal_label
       (L.principal_of
-         (Keeper_turn_principal.speaker ~walk_owner ~input_speaker ~dashboard_sender ~accounts_off
-            ~channel_person))
+         (Keeper_turn_principal.speaker ~walk_owner ~input_speaker ~dashboard_sender
+            ~accounts_off:(fun () -> accounts_off) ~chat_writer))
   in
   let wake = Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake { answered_asks = [] }) in
   let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
@@ -1694,7 +1697,8 @@ let the_speaker_decides_the_principal () =
   in
   List.iter
     (fun (label, input_speaker) ->
-      check string ("a person's Keeper: " ^ label) (person owner) (principal own_keeper input_speaker))
+      check string ("a person's Keeper: " ^ label) (person owner)
+        (principal ~chat_writer:(Slack_turn_admission_laws.Allowed owner) own_keeper input_speaker))
     [ "dashboard", dashboard; "Slack", slack_speaker "U0OWNER"; "wake", wake; "resume", resume ];
   List.iter
     (fun (label, walk_owner) ->
@@ -1708,21 +1712,22 @@ let the_speaker_decides_the_principal () =
       check string ("a guest's turn: " ^ label) "nobody" (principal guest_turn input_speaker))
     [ "the guest", guest_speaker "U0GUEST1"; "a resume", resume ];
   check string "the console of an install without accounts" "operator"
-    (principal ~accounts_off:(fun () -> true) fleet dashboard);
+    (principal ~accounts_off:true fleet dashboard);
   check string "a dashboard person the route does not name" "nobody"
-    (principal ~accounts_off:(fun () -> false) fleet dashboard);
+    (principal fleet dashboard);
   check string "the dashboard person the route verified" (person linked)
     (principal ~dashboard_sender:linked fleet dashboard);
   check string "a person's Keeper works for its owner whoever the route names" (person owner)
     (principal ~dashboard_sender:linked own_keeper dashboard);
   check string "a route's person is not a channel message's writer" "nobody"
-    (principal ~dashboard_sender:linked ~channel_person:(fun () -> None) fleet
+    (principal ~dashboard_sender:linked ~chat_writer:Slack_turn_admission_laws.Refused fleet
        (slack_speaker "U0STRANGER"));
   check string "nor an agent session's" "nobody" (principal ~dashboard_sender:linked fleet agent);
   check string "a linked channel person" (person linked)
-    (principal ~channel_person:(fun () -> Some linked) fleet (slack_speaker "U0LINKED"));
+    (principal ~chat_writer:(Slack_turn_admission_laws.Allowed linked) fleet
+       (slack_speaker "U0LINKED"));
   check string "an unverified channel person" "nobody"
-    (principal ~channel_person:(fun () -> None) fleet (slack_speaker "U0STRANGER"));
+    (principal ~chat_writer:Slack_turn_admission_laws.Not_slack fleet (slack_speaker "U0STRANGER"));
   check string "an Operator Keeper's wake" "nobody" (principal fleet wake);
   check string "an Operator Keeper's resume" "nobody" (principal fleet resume)
 ;;
@@ -1780,9 +1785,30 @@ let a_slack_turn_works_for_the_linked_person () =
     grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
     check string "the stranger, a guest of the owner's Keeper" "nobody"
       (slack_turn ~input_speaker:guest_speaker "U0STRANGER" person_keeper);
+    let invited = dm_route t person_keeper "U0STRANGER" in
     check string "a resume of the guest's message" "nobody"
-      (turn_principal ~resumes:(guest_speaker "U0STRANGER") ~route:(dm_route t person_keeper "U0STRANGER")
-         ~input_speaker:(guest_speaker "U0STRANGER") person_keeper))
+      (turn_principal ~resumes:(guest_speaker "U0STRANGER") ~route:invited
+         ~input_speaker:(guest_speaker "U0STRANGER") person_keeper);
+    (* The registration stored with a guest's message is the invitation's. It
+       does not open the owner's turn, also when the account is the owner's. *)
+    let invitation =
+      match invited with
+      | Keeper_continuation_channel.Slack { registration = Some invitation; _ } -> invitation
+      | _ -> fail "the guest's route has no registration"
+    in
+    let owner_account_by_invitation =
+      get
+        (Result.bind
+           (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+              ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0WORKER"
+              ~thread_ts:None ~user_id:"U0MEMBER1")
+           (fun route -> Keeper_continuation_channel.with_slack_registration route invitation))
+    in
+    List.iter
+      (fun input_speaker ->
+        check string "the owner's account on a message stored as a guest's" "refused"
+          (turn_principal ~route:owner_account_by_invitation ~input_speaker person_keeper))
+      [ guest_speaker "U0MEMBER1"; slack_speaker "U0MEMBER1" ])
 ;;
 
 let a_queued_slack_turn_requires_the_registered_installation () =

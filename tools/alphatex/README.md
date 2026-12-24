@@ -355,12 +355,17 @@ with the locked dependencies. The Sonivox license is in alphaTab's
 JZZ and JZZ MIDI SMF are MIT-licensed; their notices ship with the pinned packages.
 ## Music Studio
 
-Run `scripts/install-alphatex.sh` to install the optional Studio companion.
-The TUI and the Dashboard server discover `masc-alphatex` on their own PATH.
+masc carries the Studio of the Dashboard. It needs Node.js 22 or newer on the
+server's PATH. The TUI runs `masc-alphatex`, which it finds on its own PATH, and
+opens a song only when both are of one revision: run `scripts/install-alphatex.sh`
+from the source of the masc you installed.
 To attach the Music Studio Lane, save the operator declaration as described in the [Music Studio Lane installation guide](../../addons/music-studio/README.md).
 
-For a remote Dashboard, install it on the server. The music workspace is
-`<base-path>/.masc/music/projects`.
+The music workspace is `<base-path>/.masc/music/projects`.
+
+`scripts/build-music-studio.sh` makes the Studio that masc carries from the
+modules here. Run it before `dune build`; a masc built without it says that it
+has no Studio.
 
 In the TUI, enter `/music open /path/to/song.gp5` or choose a project with
 `/music`. In an operator Dashboard, select the Music Studio Add-on under

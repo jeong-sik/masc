@@ -29,6 +29,16 @@ jobs:
           overwrite: true
           include-hidden-files: true
           if-no-files-found: error
+      # dune carries these files into the server, so every build job takes them
+      # before it compiles.
+      - name: Build Music Studio once
+        run: scripts/build-music-studio.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-music-studio-${{ github.sha }}-${{ github.run_id }}
+          path: addons/music-studio/studio/
+          overwrite: true
+          if-no-files-found: error
 
   build:
     needs: dashboard
@@ -75,6 +85,12 @@ jobs:
           else
             scripts/check-version-truth.sh
           fi
+
+      - name: Download Music Studio
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-music-studio-${{ github.sha }}-${{ github.run_id }}
+          path: addons/music-studio/studio/
 
       # Linux coverage lives in full-check.yml; one macOS target also checks
       # the wizard/removal paths against stock Bash and BSD utilities.
@@ -307,6 +323,15 @@ jobs:
         with:
           name: release-dashboard-${{ github.sha }}-${{ github.run_id }}
           path: assets/dashboard/
+
+      # dune and the Linux container both take a missing folder for a masc
+      # without Studio, so the binary itself is asked for its package.
+      - name: The binary carries Music Studio
+        run: |
+          set -euo pipefail
+          workspace="$(mktemp -d)"
+          "$MASC_BIN_DIR"/main_eio.exe carried-addon-setup --declared --base-path "$workspace"
+          diff -r addons/music-studio/studio "$workspace"/.masc/packages/music-studio-*/studio
 
       - name: Source quickstart onboarding smoke
         run: scripts/quickstart-smoke.sh

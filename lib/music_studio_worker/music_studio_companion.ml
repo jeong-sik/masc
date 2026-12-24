@@ -76,7 +76,16 @@ let ask companion question =
        prerr_endline ("Music Studio lost its companion: " ^ problem);
        Reply.No_word unavailable)
 
-let file = "studio-action.mjs"
+type place = { node : string; program : string }
+
+let in_package folder =
+  let program = Filename.concat (Filename.concat folder "studio") "studio-action.mjs" in
+  let is_there = try Sys.is_regular_file program with Sys_error _ -> false in
+  match Executable_path.absolute_on_path "node" with
+  | _ when not is_there -> Error (program ^ " is missing: this masc was built without Music Studio")
+  | None -> Error "node is not on PATH"
+  | Some node -> Ok { node; program }
+
 let seconds_to_end = 3.
 
 let caught act = match act () with
@@ -87,7 +96,7 @@ let caught act = match act () with
   | exception Failure why -> Error why
   | exception Eio.Buf_read.Buffer_limit_exceeded -> Error "it sent a line that is too long"
 
-let start ~sw env ~songs ~max_reply_bytes (place : Music_companion.place) =
+let start ~sw env ~songs ~max_reply_bytes place =
   let manager = Eio.Stdenv.process_mgr env in
   let sizes = Yojson.Safe.to_string (`Assoc [
       "rows_per_page", `Int Pages.rows_per_page; "notes_per_page", `Int Pages.notes_per_page;
@@ -97,7 +106,7 @@ let start ~sw env ~songs ~max_reply_bytes (place : Music_companion.place) =
   let ours () = Eio.Resource.close questions; Eio.Resource.close answers in
   let started = caught (fun () ->
       Eio.Process.spawn ~sw manager ~stdin:its_input ~stdout:its_output
-        [ place.node; Filename.concat place.bundle file; songs; sizes ]) in
+        [ place.node; place.program; songs; sizes ]) in
   Eio.Resource.close its_input;
   Eio.Resource.close its_output;
   match started with

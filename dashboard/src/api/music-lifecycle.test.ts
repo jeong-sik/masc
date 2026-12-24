@@ -28,8 +28,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     if (String(input) === CAPABILITIES) capabilityReads += 1
     return Response.json({
-      protocol: 1, installed: false, lanes: [],
-      companion_revision: { state: 'unknown', expected: 'a'.repeat(64), reason: 'not_on_path' },
+      protocol: 1, installed: false, missing: 'studio', lanes: [],
     })
   }))
   vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {

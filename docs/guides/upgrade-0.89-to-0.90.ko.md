@@ -872,11 +872,14 @@ curl -fsS "$SERVER/health?full=1" |
 3-2를 했다면 대시보드의 **Lanes → Add-ons**에 `trpg-table`이 붙었고 캠페인이 보이는지
 확인합니다. 3-5를 했다면 새 이름의 감정사가 붙었는지 봅니다.
 
-**Music Studio를 쓰면 0.90.0 소스에서 `scripts/install-alphatex.sh`를 다시 실행합니다.** 새
-대시보드와 전에 설치한 Studio는 함께 재생되지 않습니다. 대시보드를 소스에서 직접 빌드한다면
-`cargo`도 필요합니다. 없으면 대시보드는 빌드되지만 Studio에서 소리가 나지 않습니다 (#62395).
-그다음 **Lanes → Add-ons**에서 `music-studio`를 고르고 **Music Studio 열기**로 편집기가 열리는지
-봅니다. 열리지 않으면 그 자리에 선언에서 고칠 줄이 나옵니다.
+**대시보드의 Music Studio는 이제 masc에 들어 있습니다.** 서버의 `PATH`에 Node.js 22 이상만 있으면
+됩니다. masc를 소스에서 직접 빌드한다면 `dune build` 전에 `scripts/build-music-studio.sh`를
+실행합니다. 대시보드도 직접 빌드한다면 `cargo`가 필요합니다. 없으면 대시보드는 빌드되지만
+Studio에서 소리가 나지 않습니다 (#62395). **Lanes → Add-ons**에서 `music-studio`를 고르고
+**Music Studio 열기**로 편집기가 열리는지 봅니다. 열리지 않으면 그 자리에 까닭이 나옵니다.
+
+**터미널에서 곡을 열거나 Keeper가 WAV를 만든다면 0.90.0 소스에서 `scripts/install-alphatex.sh`를
+다시 실행합니다.** 터미널은 서버와 판이 다른 음악 프로그램으로는 곡을 열지 않습니다.
 
 ### 5-2. 없어진 프롬프트에 저장한 글
 

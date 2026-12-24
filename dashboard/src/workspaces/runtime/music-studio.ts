@@ -12,7 +12,7 @@ import {
   musicCapability,
   refreshMusicInstallation,
   useMusicInstallation,
-  type CompanionRevision,
+  missingForMusic,
 } from '../../api/music'
 import { sanitizeHtml } from '../../lib/dompurify'
 import {
@@ -70,31 +70,6 @@ function placementMessage(placement: Exclude<Placement, { readonly kind: 'here' 
   }
 }
 
-/**
- * What the studio says when the companion on the server's PATH is not the one
- * the server was built from (#57537). Studio still opens. A companion missing
- * from PATH already has the install message, so it gets no second one.
- */
-export function companionNotice(companion: CompanionRevision): string | null {
-  const built = (expected: string) => `서버가 기대하는 리비전은 ${expected.slice(0, 12)}입니다.`
-  switch (companion.state) {
-    case 'matches':
-      return null
-    case 'differs':
-      return `설치된 Music 동반 프로그램은 ${companion.actual.slice(0, 12)}이고, ${built(companion.expected)} `
-        + 'Studio는 설치된 쪽 코드로 열립니다. 서버와 같은 버전에서 scripts/install-alphatex.sh 를 다시 실행하세요.'
-    case 'unknown':
-      switch (companion.reason.kind) {
-        case 'not_on_path':
-          return null
-        case 'unresolved':
-          return `Music 동반 프로그램의 리비전을 읽지 못했습니다(${companion.reason.detail}). ${built(companion.expected)}`
-        case 'not_revisioned':
-          return `Music 동반 프로그램 폴더에 리비전 이름이 없습니다(${companion.reason.detail}). ${built(companion.expected)}`
-      }
-  }
-}
-
 export interface MusicStudioProps {
   /** The address the workspace is drawn for. */
   readonly route: ResolvedRoute
@@ -103,8 +78,8 @@ export interface MusicStudioProps {
 
 /**
  * The Music Studio of one Add-on installation, at
- * `#/lanes/addons/<installation_id>/studio`. The companion serves the studio
- * module; this view loads it into the host node and hands it the active Music
+ * `#/lanes/addons/<installation_id>/studio`. The server gives the studio
+ * module of its music-studio package; this view loads it into the host node and hands it the active Music
  * lane. The view follows the lane's lifecycle itself, so a restarted lane
  * remounts the studio while it is open.
  *
@@ -121,7 +96,6 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
   const epoch = sessionEpoch.value
   const capability = activeMusicCapability()
   const latestCapability = musicCapability()
-  const notice = latestCapability ? companionNotice(latestCapability.companion) : null
   const revision = capability?.revision
   const incarnation = capability?.lane.incarnation
   const instance = capability?.lane.instance_id
@@ -214,16 +188,16 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
       style.remove()
     }
   }, [available, placed, project, epoch, revision, instance, incarnation])
-  // The companion's studio.css sizes the host through `.wk-music > div:last-child`,
+  // The studio.css of the package sizes the host through `.wk-music > div:last-child`,
   // so the wrapper keeps that class name wherever the studio is mounted.
   return html`<div className="wk-music rt-music-studio">
     ${available === 'loading' && html`<p role="status">Music 설치 확인 중…</p>`}
     ${(available === 'absent' || available === 'inactive' || available === 'unavailable') &&
     html`<p>
       ${available === 'absent'
-        ? 'Music Studio companion을 설치한 뒤 Lanes → Add-on에서 Music Studio Lane을 연결하세요.'
+        ? latestCapability?.state === 'absent' && missingForMusic(latestCapability.missing)
         : available === 'inactive'
-          ? `Music Studio 동반 프로그램(${latestCapability?.state === 'inactive' ? latestCapability.revision.slice(0, 12) : '설치됨'})은 준비되었으나 일치하는 Music Studio Lane이 실행 중이지 않습니다. Lanes → Add-on에서 연결 상태와 리비전을 확인하세요.`
+          ? '이 워크스페이스의 Music Studio Lane이 실행 중이지 않습니다. Lanes → Add-on에서 연결 상태를 확인하세요.'
         : 'Music Add-on 을 확인할 수 없습니다.'}
       ${available === 'inactive' && html`
         <button type="button" className="btn-ghost btn-compact" onClick=${() => navigate(entityPath(ROUTE.lanesAddons, installationId))}>
@@ -234,7 +208,6 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
         다시 확인
       </button>
     </p>`}
-    ${notice && html`<p role="status" data-testid="music-companion-revision">${notice}</p>`}
     ${available === 'active' && placement !== undefined && placement.kind !== 'here' && html`
       <p role=${placement.kind === 'checking' ? 'status' : 'alert'}>
         ${placementMessage(placement)}

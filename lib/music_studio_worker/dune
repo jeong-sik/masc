@@ -2,7 +2,7 @@
 
 ;; The Music Studio Lane Add-on worker (add-on OCaml RFC #60623, layer 7), run
 ;; as `masc-addon-worker music-studio --project-root DIR`. It speaks MCP to the
-;; host on stdio, and asks the installed music programs about the songs. Who
+;; host on stdio, and asks the program in its package about the songs. Who
 ;; opens a song, what becomes of a request for a phrase and how a call is said
 ;; to have ended is masc.studio_arrangement_laws; the manifest is written into
 ;; the worker.
@@ -23,7 +23,7 @@
   masc.lane_worker_manifest
   masc.lane_worker_reply
   masc.lane_worker_server
-  masc.music_companion
+  masc.masc_core
   masc.sqlite_file
   masc.string_util
   masc.studio_arrangement_laws

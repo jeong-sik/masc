@@ -70,10 +70,11 @@
 # scripts/install-pele.sh. A prefix with none is given none, because Pele needs
 # Node.js 22 and pnpm. A failed Pele install is a warning, not a failed install.
 #
-# Music Studio's companion goes with masc the same way (#57537). A prefix that
-# holds masc-alphatex gets this checkout's tools/alphatex through
-# scripts/install-alphatex.sh. A prefix with none is given none. A failed
-# companion install is a warning, not a failed install.
+# masc carries Music Studio (scripts/build-music-studio.sh). The terminal's music
+# programs, masc-alphatex, go with masc the same way as Pele (#57537): a prefix
+# that holds them gets this checkout's tools/alphatex through
+# scripts/install-alphatex.sh, a prefix with none is given none, and a failed
+# install of them is a warning, not a failed install.
 #
 # Usage: scripts/install-local-build.sh [--prefix DIR]
 #                                       [--from REF]
@@ -313,6 +314,14 @@ step_done() {
 }
 
 if [ "$skip_build" = false ]; then
+  # dune carries the page and the programs of Music Studio, so they come first.
+  # Without Node.js or pnpm the install goes on, and masc says that this build
+  # has no Studio.
+  if "$repo/scripts/build-music-studio.sh"; then
+    step_done "Music Studio build"
+  else
+    echo "install-local-build: WARN Music Studio was not built; it needs Node.js 22 and pnpm" >&2
+  fi
   # Built through dune-local.sh, which stops before Dune runs when the active
   # switch's OCaml is not the one dune-project names, when an external pin
   # differs from scripts/opam-pin-external-deps.sh, or when a findlib library
@@ -984,13 +993,13 @@ else
 fi
 step_done Pele
 
-# Music Studio runs the masc-alphatex that PATH finds, a bundle of
-# tools/alphatex that scripts/install-alphatex.sh builds apart from masc. An
-# install that replaced masc and kept an older bundle ran the old music code
-# with no sign of it (#57537). A link whose bundle is gone still names an
-# install to refresh. The step never fails the install: the binaries are in
-# place by now. A running server uses the new bundle from its next Music
-# request, before masc restart.
+# The terminal edits, plays and records songs with the masc-alphatex that PATH
+# finds, a bundle of tools/alphatex that scripts/install-alphatex.sh builds
+# apart from masc. The terminal opens a song only when that bundle is of the
+# server's revision, so an install that replaced masc and kept an older bundle
+# would open none (#57537). A link whose bundle is gone still names an install
+# to refresh. The step never fails the install: the binaries are in place by
+# now.
 if [ -L "$prefix/masc-alphatex" ] || [ -e "$prefix/masc-alphatex" ]; then
   alphatex_status=0
   sh "$repo/scripts/install-alphatex.sh" --prefix "$prefix" || alphatex_status=$?
@@ -1002,7 +1011,7 @@ if [ -L "$prefix/masc-alphatex" ] || [ -e "$prefix/masc-alphatex" ]; then
 else
   echo "install-local-build: no masc-alphatex in $prefix; none installed (scripts/install-alphatex.sh installs it)"
 fi
-step_done "Music companion"
+step_done "terminal music programs"
 
 # The masc just installed writes the browser Add-on package it carries into
 # the workspace and declares it when the workspace has none, so the server

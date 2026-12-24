@@ -5834,8 +5834,8 @@ let test_music_lane_admission () =
       Alcotest.(check bool) "stale incarnation" false
         (admits ~selected:"one" {cap with lanes = ["one", "replacement"]});
       Alcotest.(check bool) "different workspace" false (admits {cap with masc_root = base_path});
-      Alcotest.(check bool) "different installed revision" false (admits {cap with revision = Some "old"});
-      Alcotest.(check bool) "no installed companion" false (admits {cap with revision = None});
+      Alcotest.(check bool) "music programs of another revision" false (admits {cap with revision = Some "old"});
+      Alcotest.(check bool) "a server without Studio" false (admits {cap with revision = None});
       let play_cmd =
         Cmd.Play_media
           {

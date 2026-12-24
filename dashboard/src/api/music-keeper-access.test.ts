@@ -17,7 +17,6 @@ it('sends only to the captured private Lane port and requires a confirmed receip
     const json = (body: unknown) => Response.json(body)
     if (url === '/health') return json({ paths: workspace })
     if (url === '/api/v1/music/capabilities') return json({ protocol: 1, installed: true, revision: 'a'.repeat(64),
-      companion_revision: { state: 'matches', revision: 'a'.repeat(64) },
       workspace, lanes: [{ instance_id: 'music', incarnation }] })
     if (url !== '/api/v1/lane-addons/operator') throw new Error('Unexpected URL ' + url)
     expect(init.credentials).toBe('same-origin')
@@ -59,8 +58,7 @@ it('tells the open Studio when the server has observed its Lane again', async ()
   authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'test-csrf' })
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/health') return Response.json({ paths: workspace })
-    if (url === '/api/v1/music/capabilities') return Response.json({ protocol: 1, installed: true, revision: 'a'.repeat(64),
-      companion_revision: { state: 'matches', revision: 'a'.repeat(64) }, workspace, lanes: [{ instance_id: 'music', incarnation: 'first' }] })
+    if (url === '/api/v1/music/capabilities') return Response.json({ protocol: 1, installed: true, revision: 'a'.repeat(64), workspace, lanes: [{ instance_id: 'music', incarnation: 'first' }] })
     throw new Error('Unexpected URL ' + url)
   }))
   await refreshMusicInstallation(currentSessionEpoch())

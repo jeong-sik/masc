@@ -4,13 +4,7 @@ Music Studio is a native Lane Add-on for the workspace's music library. Its work
 
 ## Install in a workspace
 
-The worker is installed with masc: `masc-addon-worker music-studio`. The songs themselves are in the hands of the music programs, which need Node.js 22 or newer and pnpm. Install those on the MASC host:
-
-```sh
-scripts/install-alphatex.sh
-```
-
-Then declare the Lane in `.masc/config/lane-addons/music-studio.toml`, or paste the same text into **Lanes → Add-ons**. `--project-root` takes the whole path of the workspace's songs:
+masc brings the worker (`masc-addon-worker music-studio`), the page of the Dashboard and the programs that read and write songs. The programs need Node.js 22 or newer on the MASC host's `PATH`. Declare the Lane in `.masc/config/lane-addons/music-studio.toml`, or paste the same text into **Lanes → Add-ons**. `--project-root` takes the whole path of the workspace's songs:
 
 ```toml
 id = "music-studio"
@@ -23,7 +17,9 @@ arguments = ["--project-root", "/absolute/path/to/workspace/.masc/music/projects
 sources = []
 ```
 
-The Dashboard opens Studio while this Lane runs with these songs. The worker uses the music programs that `masc-alphatex` on its `PATH` links to, and turns to newer ones at the next question after `scripts/install-alphatex.sh` has moved the link. `scripts/install-local-build.sh` runs that script whenever its prefix already holds `masc-alphatex`, so a masc built from a checkout runs Studio with that checkout's music code. It reports a failure as a warning and keeps the new binaries. After a release install with `scripts/install.sh`, rerun `scripts/install-alphatex.sh` from a checkout of the same tag yourself. The workspace's Lane manager owns startup, shutdown and the applied revision.
+The Dashboard opens Studio while this Lane runs with these songs. Page, programs and worker are of one masc build and change together when masc does. A masc that you build yourself has them when `scripts/build-music-studio.sh` ran before `dune build`; `scripts/install-local-build.sh` runs it, and goes on without Studio, with a warning, where Node.js or pnpm is missing.
+
+The terminal's Studio, recording, and the WAV files that a Keeper makes use `masc-alphatex`, which is installed apart from masc with `scripts/install-alphatex.sh`. `scripts/install-local-build.sh` runs that script when its prefix already holds `masc-alphatex`. After a release install with `scripts/install.sh`, run it from a checkout of the same tag yourself. The workspace's Lane manager owns startup, shutdown and the applied revision.
 
 ## Use the Lane
 

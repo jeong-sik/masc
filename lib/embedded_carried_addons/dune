@@ -157,13 +157,17 @@
    (run ocaml-crunch -m plain ../../addons/vst-phrase))))
 
 ; The music-studio package runs on the host as `masc-addon-worker
-; music-studio`. The host reads its manifest only, so the README stays out.
+; music-studio`. The host reads its manifest, so the README stays out. The
+; studio folder has the page and the programs that Node runs. dune does not make
+; it: scripts/build-music-studio.sh does, before the build. A build without it
+; carries a package without Studio, and masc says so.
 
 (rule
  (target embedded_music_studio.ml)
  (deps
   (sandbox always)
-  ../../addons/music-studio/lane.toml)
+  ../../addons/music-studio/lane.toml
+  (glob_files ../../addons/music-studio/studio/*))
  (action
   (with-stdout-to
    %{target}

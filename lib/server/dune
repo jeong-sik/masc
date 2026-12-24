@@ -28,7 +28,6 @@
   mcp_protocol
   masc.lane_addon_call_context
   masc.lane_addon_tool_result
-  masc.music_companion
   masc.machine_pad_layout
   masc.machine_controller_contract
   masc.machine_pad_laws
@@ -280,11 +279,12 @@
     (cat %{dep:../../dashboard/src/lib/sse-wire.mjs})
     (echo "|browser_sse}")))))
 
-; The Music companion revision this build was made from (#57537).
-; scripts/install-alphatex.sh names each installed bundle by the same value,
-; so the Studio capability can say when the companion on PATH is another
-; revision. The sandbox holds only the files the script fingerprints, so a
-; file it starts to read without being listed here stops the build.
+; The revision of the music programs this build was made from.
+; scripts/install-alphatex.sh names each installed bundle by the same value, so
+; the terminal, which edits songs with that bundle, can tell that it is the one
+; that goes with the server's Studio. The sandbox holds only the files the
+; script fingerprints, so a file it starts to read without being listed here
+; stops the build.
 (rule
  (target music_companion_expected.ml)
  (deps

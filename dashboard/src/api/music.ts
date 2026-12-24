@@ -15,55 +15,25 @@ import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconn
 
 type Installation = 'loading' | 'active' | 'inactive' | 'absent' | 'unavailable'
 type MusicLane = { instance_id: string; incarnation: string }
-/** Why the server could not read the revision of the companion on its PATH. */
-export type CompanionUnread =
-  | { readonly kind: 'not_on_path' }
-  | { readonly kind: 'unresolved'; readonly detail: string }
-  | { readonly kind: 'not_revisioned'; readonly detail: string }
-/**
- * The companion on the server's PATH against the revision the server was
- * built from (#57537). Studio runs in every state; the state only reports
- * which music code it runs.
- */
-export type CompanionRevision =
-  | { readonly state: 'matches'; readonly revision: string }
-  | { readonly state: 'differs'; readonly expected: string; readonly actual: string }
-  | { readonly state: 'unknown'; readonly expected: string; readonly reason: CompanionUnread }
+/** What the server lacks: Studio in its own build, or a Node program to run it. */
+export type MissingForMusic = 'studio' | 'node'
+export function missingForMusic(missing: MissingForMusic): string {
+  switch (missing) {
+    case 'studio': return '이 masc 빌드에는 Music Studio가 들어 있지 않습니다.'
+    case 'node': return '서버의 PATH에서 Node.js를 찾지 못해 Music Studio를 열 수 없습니다. Node.js 22 이상을 설치하세요.'
+  }
+}
 type ActiveMusic = {
-  state: 'active'; revision: string; lane: MusicLane; workspace?: ExpectedWorkspace; companion: CompanionRevision
+  state: 'active'; revision: string; lane: MusicLane; workspace?: ExpectedWorkspace
 }
 export type MusicCapability =
-  | { readonly state: 'absent'; readonly workspace?: ExpectedWorkspace; readonly companion: CompanionRevision }
-  | {
-    readonly state: 'inactive'; readonly revision: string; readonly workspace?: ExpectedWorkspace
-    readonly companion: CompanionRevision
-  }
+  | { readonly state: 'absent'; readonly missing: MissingForMusic; readonly workspace?: ExpectedWorkspace }
+  | { readonly state: 'inactive'; readonly revision: string; readonly workspace?: ExpectedWorkspace }
   | ActiveMusic
 const capabilityKey = 'music:capabilities'
 const laneTopics = ['lanes', 'lane_addon', 'lane_addon_exports_changed']
 
 const isRevision = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
-
-function decodeCompanionUnread(wire: Record<string, unknown>): CompanionUnread {
-  switch (wire.reason) {
-    case 'not_on_path': return { kind: 'not_on_path' }
-    case 'unresolved':
-    case 'not_revisioned':
-      if (typeof wire.detail === 'string') return { kind: wire.reason, detail: wire.detail }
-      break
-  }
-  throw new Error('Music companion revision state is unreadable')
-}
-
-function decodeCompanionRevision(raw: unknown): CompanionRevision {
-  if (!isRecord(raw)) throw new Error('Music companion revision state is unreadable')
-  if (raw.state === 'matches' && isRevision(raw.revision)) return { state: 'matches', revision: raw.revision }
-  if (raw.state === 'differs' && isRevision(raw.expected) && isRevision(raw.actual))
-    return { state: 'differs', expected: raw.expected, actual: raw.actual }
-  if (raw.state === 'unknown' && isRevision(raw.expected))
-    return { state: 'unknown', expected: raw.expected, reason: decodeCompanionUnread(raw) }
-  throw new Error('Music companion revision state is unreadable')
-}
 
 function decodeCapability(raw: unknown): MusicCapability {
   if (!raw || typeof raw !== 'object') throw new Error('Music capability is unreadable')
@@ -72,18 +42,18 @@ function decodeCapability(raw: unknown): MusicCapability {
   const scope = wire.workspace
   const workspace = isRecord(scope) && typeof scope.base_path === 'string' && typeof scope.masc_root === 'string'
     ? { base_path: scope.base_path, masc_root: scope.masc_root } : undefined
-  const companion = decodeCompanionRevision(wire.companion_revision)
-  if (wire.installed === false && wire.lanes.length === 0) return { state: 'absent', workspace, companion }
+  if (wire.installed === false && wire.lanes.length === 0 && (wire.missing === 'studio' || wire.missing === 'node'))
+    return { state: 'absent', missing: wire.missing, workspace }
   if (wire.installed !== true || !isRevision(wire.revision))
-    throw new Error('Music companion revision is unreadable')
-  if (wire.lanes.length === 0) return { state: 'inactive', revision: wire.revision, workspace, companion }
+    throw new Error('Music Studio revision is unreadable')
+  if (wire.lanes.length === 0) return { state: 'inactive', revision: wire.revision, workspace }
   const lane: unknown = wire.lanes[0]
   if (wire.lanes.length !== 1 || !lane || typeof lane !== 'object'
       || !('instance_id' in lane) || typeof lane.instance_id !== 'string' || !lane.instance_id
       || !('incarnation' in lane) || typeof lane.incarnation !== 'string' || !lane.incarnation)
     throw new Error('Music Lane identity is unreadable')
   return {
-    state: 'active', workspace, revision: wire.revision, companion,
+    state: 'active', workspace, revision: wire.revision,
     lane: { instance_id: lane.instance_id, incarnation: lane.incarnation },
   }
 }

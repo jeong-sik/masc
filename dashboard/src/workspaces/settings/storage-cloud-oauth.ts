@@ -1226,7 +1226,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
 
               ${isConfirmingDisconnect && html`
                 <div className="storage-editor" role="region" aria-label=${`${row.label} OAuth 해제 확인`}>
-                  <p><strong>${selectedKeeper}</strong>에서 <strong>${row.label}</strong> OAuth 연결을 해제합니다. 클라우드 원본 파일은 유지됩니다.</p>
+                  <p><strong>${selectedKeeper}</strong>에서 <strong>${row.label}</strong> OAuth 연결을 해제합니다. 클라우드 원본 파일은 유지됩니다. 서비스에는 로그인이 남습니다.</p>
                   ${row.otherAccounts.length > 0 && html`<p>default 계정만 해제합니다. 다른 계정 <code>${row.otherAccounts.join(', ')}</code>은 그대로 연결돼 있습니다.</p>`}
                   <div className="storage-actions">
                     <button type="button" className="btn-ghost" disabled=${busyAction === `disconnect:${row.id}`}
@@ -1241,7 +1241,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
 
               ${row.id === 'googledrive' && confirmDisconnectAccount && row.otherAccounts.includes(confirmDisconnectAccount) && html`
                 <div className="storage-editor" role="region" aria-label=${`${confirmDisconnectAccount} Google Drive 해제 확인`}>
-                  <p><strong>${selectedKeeper}</strong>에서 Google Drive <code>${confirmDisconnectAccount}</code> 계정 연결을 해제합니다. 클라우드 원본 파일과 다른 계정은 유지됩니다.</p>
+                  <p><strong>${selectedKeeper}</strong>에서 Google Drive <code>${confirmDisconnectAccount}</code> 계정 연결을 해제합니다. 클라우드 원본 파일과 다른 계정은 유지됩니다. 서비스에는 로그인이 남습니다.</p>
                   <div className="storage-actions">
                     <button type="button" className="btn-ghost" disabled=${busyAction === `disconnect:${row.id}:${confirmDisconnectAccount}`}
                       onClick=${() => setConfirmDisconnectAccount(null)}>취소</button>

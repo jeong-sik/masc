@@ -379,9 +379,12 @@ let handle_disconnect ~clock state _agent_name req reqd =
             (match field "keeper", field "provider" with
              | Some keeper, Some provider_id ->
                Result.bind (Server_keeper_oauth.account_in_body body) (fun account ->
-                 Result.bind (Server_keeper_oauth.flag_in_body body "revoke") (fun revoke ->
+                 (* Neither a yes nor a no is refused: read as "no", it would leave
+                    a token alive that the operator asked to have revoked. *)
+                 Result.bind (Json_util.optional_bool body "revoke") (fun revoke ->
                    Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id ~account
-                     ~revoke ~now:(Time_compat.now ()) ()))
+                     ~revoke:(Option.value revoke ~default:false)
+                     ~now:(Time_compat.now ()) ()))
              | _ -> Error "keeper and provider are required")
           | _ -> Error "the request body is not an object"
         in

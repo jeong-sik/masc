@@ -297,6 +297,34 @@ let test_a_malformed_revoke_choice_deletes_nothing () =
      | Ok None | Error _ -> false)
 ;;
 
+(* A Keeper with no token to revoke, so that no service is asked: the answer
+   still tells whether the choice arrived. *)
+let test_the_route_hands_over_the_revoke_choice () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock:_ ~router ~headers ->
+  let provider = provider_or_fail "slack" in
+  let revocation choice =
+    let status, answer =
+      dispatch_json ~router ~headers
+        ~path:"/api/v1/keepers/oauth/disconnect"
+        ~body:
+          (Yojson.Safe.to_string
+             (`Assoc
+               [ "keeper", `String keeper
+               ; "provider", `String provider.Keeper_oauth_provider.id
+               ; "revoke", `Bool choice
+               ]))
+        ()
+    in
+    check int "the route answers 200" 200 status;
+    member answer "revocation"
+  in
+  check bool "a yes looks for a token to revoke" true
+    (revocation true = Some (`Assoc [ "kind", `String "not_published" ]));
+  check bool "a no does not" true
+    (revocation false = Some (`Assoc [ "kind", `String "not_asked" ]))
+;;
+
 let refresh_token_of base_path provider ~account =
   match
     Masc.Keeper_secret_projection.read_file_entry ~base_path ~keeper_name:keeper
@@ -2010,6 +2038,8 @@ let () =
             test_an_unknown_keeper_or_provider_is_refused;
           Alcotest.test_case "a malformed revoke choice deletes nothing" `Quick
             test_a_malformed_revoke_choice_deletes_nothing;
+          Alcotest.test_case "the route hands over the revoke choice" `Quick
+            test_the_route_hands_over_the_revoke_choice;
           Alcotest.test_case "a finished login records the client that redeemed it" `Quick
             test_a_finished_login_records_the_client_that_redeemed_it;
           Alcotest.test_case "disconnect revokes with the login's client and forgets it"

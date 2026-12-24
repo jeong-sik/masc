@@ -15,6 +15,7 @@ import { KeeperConfigTab } from './keeper-config-tab'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetRouterForTests } from '../../routes/router'
+import { shellToasts } from '../../shell/shell-state'
 
 const STORED = 'First rule.\nSecond rule.'
 const EDITED = 'First rule.\nSecond rule.\n\n  Indented third rule.\n'
@@ -418,7 +419,7 @@ describe('Keeper connections', () => {
   })
 
   // The attached-tools reply as the server gives it, and every write with its body.
-  function setupAccounts(reply: () => unknown, refused?: (path: string) => boolean) {
+  function setupAccounts(reply: () => unknown, refused?: (path: string) => boolean, revocation?: unknown) {
     const writes: Array<{ path: string, body: unknown }> = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -433,6 +434,7 @@ describe('Keeper connections', () => {
       if (path.endsWith('/oauth-login')) {
         return json({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 60 })
       }
+      if (path.endsWith('/oauth/disconnect')) return json({ revocation })
       return json({ ok: true })
     })
     return { view: renderAlpha().view, writes }
@@ -484,6 +486,8 @@ describe('Keeper connections', () => {
     const { view, writes } = setupAccounts(() => [{ ...row, login_kept_here: true }])
     const choice = await view.findByRole('checkbox', { name: 'Slack 해제할 때 서비스에도 폐기 요청' })
     expect(view.queryByText('같은 앱으로 로그인한 다른 Keeper도 끊길 수 있습니다.')).toBeNull()
+    const hint = document.getElementById(choice.getAttribute('aria-describedby')!)
+    expect(hint?.textContent).toContain('고르지 않으면 서비스에는 로그인이 남습니다.')
     fireEvent.click(view.getByRole('button', { name: 'Slack 연결 해제' }))
     await waitFor(() => expect(writes).toHaveLength(1))
     fireEvent.click(choice)
@@ -494,6 +498,32 @@ describe('Keeper connections', () => {
       { keeper: 'alpha', provider: 'slack' },
       { keeper: 'alpha', provider: 'slack', revoke: true },
     ])
+  })
+
+  it.each([
+    [{ kind: 'failed', detail: 'HTTP 503' }, 'HTTP 503'],
+    [{ kind: 'not_sent', detail: 'no client on record' }, 'no client on record'],
+    [{ kind: 'not_published' }, '서비스가 폐기 요청을 받지 않거나, 보낼 토큰이 없었음'],
+    [undefined, '서버 답에 폐기 결과가 없음'],
+  ])('says that the service still takes the login when it answers %j', async (revocation, why) => {
+    const row = { ...slack, attached: true, enabled: true, tools: ['a'], accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }] }
+    const { view } = setupAccounts(() => [{ ...row, login_kept_here: true }], undefined, revocation)
+    fireEvent.click(await view.findByRole('checkbox', { name: 'Slack 해제할 때 서비스에도 폐기 요청' }))
+    fireEvent.click(view.getByRole('button', { name: 'Slack 연결 해제' }))
+    const alert = (await view.findByText(/서비스에서 폐기되지 않았습니다/)).closest('[role=alert]')
+    expect(alert?.textContent).toContain(`서비스의 계정 설정에서 끊으세요. (${why})`)
+  })
+
+  it('raises no alarm when the service revoked the login, or was not asked to', async () => {
+    const row = { ...slack, attached: true, enabled: true, tools: ['a'], accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }] }
+    const { view, writes } = setupAccounts(() => [{ ...row, login_kept_here: true }], undefined, { kind: 'revoked' })
+    const choice = await view.findByRole('checkbox', { name: 'Slack 해제할 때 서비스에도 폐기 요청' })
+    fireEvent.click(view.getByRole('button', { name: 'Slack 연결 해제' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    fireEvent.click(choice)
+    fireEvent.click(view.getByRole('button', { name: 'Slack 연결 해제' }))
+    await waitFor(() => expect(shellToasts.value.some(toast => toast.message.includes('폐기함'))).toBe(true))
+    expect(view.queryByText(/폐기되지 않았습니다/)).toBeNull()
   })
 
   it('offers no revoke choice for a login that masc does not keep', async () => {

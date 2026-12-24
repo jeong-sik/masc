@@ -32,6 +32,7 @@ import {
   saveKeeperOAuthClient,
   startKeeperGithubDeviceFlow,
   startKeeperOAuthPopupFlow,
+  whyNotRevoked,
   type ActiveKeeperOAuthFlow,
   type KeeperOAuthFlowHandle,
 } from '../../core/keeper-oauth-flow'
@@ -363,13 +364,23 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     if (account !== undefined) setAccountBusy(account)
-    const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account, revokeToo.has(prov.provider))
+    const revoke = revokeToo.has(prov.provider)
+    const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account, revoke)
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
     if (account !== undefined) setAccountBusy(null)
     if (!isEpochCurrent(startEpoch)) return
     if (res.ok) {
-      setOauthError(null)
-      pushShellToast(`${accountLabel(prov, account)} 연결 해제됨`, 'success')
+      const stillGood = revoke ? whyNotRevoked(res.value) : null
+      if (stillGood === null) {
+        setOauthError(null)
+        pushShellToast(`${accountLabel(prov, account)} ${revoke ? '연결 해제하고 폐기함' : '연결 해제됨'}`, 'success')
+      } else {
+        // masc has no token left to ask again with, so this stays on the screen.
+        setOauthError(
+          `${accountLabel(prov, account)} 연결은 해제했지만 서비스에서 폐기되지 않았습니다. `
+          + `서비스의 계정 설정에서 끊으세요. (${stillGood})`,
+        )
+      }
     } else {
       setOauthError(failureOf(prov, account, res.error.message))
     }

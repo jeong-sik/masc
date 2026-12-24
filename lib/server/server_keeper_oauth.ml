@@ -296,15 +296,6 @@ let account_named = function
   | Some name -> Keeper_oauth_account.of_string name
 ;;
 
-(* A choice that is there but is not a yes or a no is refused: read as "no",
-   it would leave a token alive that the operator asked to have revoked. *)
-let flag_in_body (args : Yojson.Safe.t) key =
-  match Json_util.assoc_member_opt key args with
-  | None -> Ok false
-  | Some (`Bool value) -> Ok value
-  | Some _ -> Error (Printf.sprintf "%s must be true or false" key)
-;;
-
 let account_in_body (args : Yojson.Safe.t) =
   match args with
   | `Assoc pairs ->

@@ -122,7 +122,7 @@ export interface RevokeChoiceProps {
   readonly onChange: (checked: boolean) => void
 }
 
-/** Whether a detach also asks the service to revoke the login. What that may cut off is said once it is chosen. */
+/** Whether a detach also asks the service to revoke the login. The hint says what the present choice leads to. */
 export function RevokeChoice({ providerLabel, checked, onChange }: RevokeChoiceProps): ReactElement {
   const hintId = useId()
   return html`
@@ -132,14 +132,14 @@ export function RevokeChoice({ providerLabel, checked, onChange }: RevokeChoiceP
           type="checkbox"
           checked=${checked}
           aria-label=${`${providerLabel} 해제할 때 서비스에도 폐기 요청`}
-          aria-describedby=${checked ? hintId : undefined}
+          aria-describedby=${hintId}
           onChange=${(event: SyntheticEvent<HTMLInputElement>) => onChange(event.currentTarget.checked)}
         />
         해제할 때 서비스에도 폐기 요청
       </label>
-      ${checked && html`
-        <span id=${hintId} className="kp-identity-account-problem">같은 앱으로 로그인한 다른 Keeper도 끊길 수 있습니다.</span>
-      `}
+      ${checked
+        ? html`<span id=${hintId} className="kp-identity-account-problem">같은 앱으로 로그인한 다른 Keeper도 끊길 수 있습니다.</span>`
+        : html`<span id=${hintId} className="kp-identity-account-note">고르지 않으면 서비스에는 로그인이 남습니다. 완전히 끊으려면 서비스의 계정 설정에서 끊으세요.</span>`}
     </div>
   `
 }

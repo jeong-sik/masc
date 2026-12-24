@@ -125,12 +125,8 @@ type get_request =
   | Get_model_login of { attempt : int; login : string }
   | Get_runtime_accounts
       (** The operator's accounts and their usage windows. Admin only. *)
-  | Get_runtime_config_raw
   | Get_setup_inventory
-  | Get_setup_login_status of {
-      owner : Wire_runtime.setup_login_owner;
-      login_id : string;
-    }
+  | Get_setup_login_status of { login_id : string }
   | Get_exact_lane_runs of { limit : int }
   | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
@@ -300,48 +296,23 @@ type post_request =
       (** of a login no account is on *)
   | Post_model_listing of { account : string }
       (** has the server of the account say which models it has *)
-  | Post_setup_account_key of {
-      integration_id : string;
-      key : string;
-      source_revision : string;
-      expected_scope_id : string option;
-    }
   | Post_ma_setup_account_key of {
       integration_id : string;
       key : string;
     }
   | Post_setup_account_verify of Account_store.verification_request
-  | Post_setup_account_removal_preview of {
-      request_id : int;
-      scope_id : string;  (** the operator account the preview is for *)
-      integration_id : string;
-    }
-  | Post_setup_account_remove of {
-      request_id : int;
-      scope_id : string;
-      integration_id : string;
-      revision : string;  (** the revision its preview answered with *)
-    }
   | Post_setup_login_start of {
-      owner : Wire_runtime.setup_login_owner;
       attempt : int;
           (** this start's number from {!Runtime_store.begin_setup_login};
               its stream's messages carry it back *)
       integration_id : string;
-      expected_scope_id : string option;
-          (** Selected runtime account for operator logins. Personal accounts
-              are created from a template and name no operator scope. *)
       terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
-      owner : Wire_runtime.setup_login_owner;
       login_id : string;
       input : Wire_runtime.setup_login_input;
     }
-  | Post_setup_login_cancel of {
-      owner : Wire_runtime.setup_login_owner;
-      login_id : string;
-    }
+  | Post_setup_login_cancel of { login_id : string }
   | Post_auth_keeper_create of { keeper_id : string }
   | Post_auth_keeper_assign of {
       keeper_id : string;

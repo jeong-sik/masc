@@ -119,7 +119,7 @@ type t =
   ; issue : issue option
   ; terminal : Keeper_turn_terminal.t option
   ; next_action : string option
-  ; terminal_event : Yojson.Safe.t option
+  ; terminal_event : (observed_at_unix:float -> Yojson.Safe.t) option
   }
 
 type stamp =
@@ -205,17 +205,17 @@ let decision_model json =
   | None -> json_string_opt_member "selected_model" json
 ;;
 
-let terminal_event json stamp (reason : Terminal.t) =
-  Option.map
-    (fun ts_unix ->
-      timeline_event_json ?trace_id:stamp.trace ?keeper_turn_id:stamp.number
-        ?task_id:(match json_string_opt_member "task_id" json with
-          | Some _ as id -> id
-          | None -> json_string_opt_member "current_task_id" json)
-        ~goal_ids:(goal_ids_of_json json) ?next_human_action:reason.next_action
-        ~ts_unix ~kind:"terminal_reason" ~title:"Terminal Reason"
-        ~summary:reason.summary ~severity:(Terminal.severity_to_string reason.severity) ())
-    stamp.at
+let terminal_event json stamp (reason : Terminal.t) ~observed_at_unix =
+  let ts_unix, observation_only, summary =
+    dated ~observed_at_unix ~summary:reason.summary stamp.at
+  in
+  timeline_event_json ?trace_id:stamp.trace ?keeper_turn_id:stamp.number
+    ?task_id:(match json_string_opt_member "task_id" json with
+      | Some _ as id -> id
+      | None -> json_string_opt_member "current_task_id" json)
+    ~goal_ids:(goal_ids_of_json json) ?next_human_action:reason.next_action ~observation_only
+    ~ts_unix ~kind:"terminal_reason" ~title:"Terminal Reason"
+    ~summary ~severity:(Terminal.severity_to_string reason.severity) ()
 ;;
 
 let select ~trace_id ~(actions : Receipt.operator_actions) ~(decision : decision_read)
@@ -317,7 +317,7 @@ let select ~trace_id ~(actions : Receipt.operator_actions) ~(decision : decision
   ; issue = (match store_issue with Some _ -> store_issue | None -> issue)
   ; terminal
   ; next_action
-  ; terminal_event = Option.bind source (fun (json, stamp, reason) -> terminal_event json stamp reason)
+  ; terminal_event = Option.map (fun (json, stamp, reason) -> terminal_event json stamp reason) source
   }
 ;;
 

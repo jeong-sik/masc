@@ -39,8 +39,13 @@ val timeline_call : Yojson.Safe.t -> (timeline_call, string) result
     Raw inputs, outputs and private envelope references are excluded. *)
 
 (** The events below keep a row whose recorded time is missing, repeated or
-    outside the calendar. Such an event is dated [observed_at_unix], is marked
+    outside the calendar. A decision's or a receipt's time must also be after
+    the epoch. Such an event is dated [observed_at_unix], is marked
     [observation_only], and says in its summary that the time was unreadable. *)
+
+val dated : observed_at_unix:float -> summary:string -> float option -> float * bool * string
+(** The time, the [observation_only] mark and the summary of an event, from the
+    time its own row records. *)
 
 val live_pending_approval_timeline_event :
   observed_at_unix:float -> Yojson.Safe.t -> Yojson.Safe.t
@@ -58,7 +63,8 @@ val decision_timeline_event :
 
 val transition_timeline_event : observed_at_unix:float -> Yojson.Safe.t -> Yojson.Safe.t
 
-val receipt_timeline_event : ?next_human_action:string -> Yojson.Safe.t -> Yojson.Safe.t option
+val receipt_timeline_event :
+  ?next_human_action:string -> observed_at_unix:float -> Yojson.Safe.t -> Yojson.Safe.t
 
 val blocker_timeline_event :
   ?task_id:string ->
@@ -95,7 +101,7 @@ val sort_timeline_events :
   Yojson.Safe.t list ->
   Yojson.Safe.t list
 (** Merge the completed turn, ledger calls (oldest first) and
-    other events. A terminal event precedes the last call it completed
+    other events. A dated terminal event precedes the last call it completed
     in descending order. Only explicit trace and Keeper turn numbers
     can establish this relation. Preserve every event's timestamp. *)
 

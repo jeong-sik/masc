@@ -591,9 +591,10 @@ let test_the_earlier_antigravity_host_ends_before_the_next_starts () =
            | Ok (_ : Keeper_acp_host.pool_entry) -> fail "a missing client started"
            | Error (_ : Runtime_acp_client.error) -> ());
           check bool "it ended before the next one took its folder" false
-            (Runtime_acp_client.is_alive first.client);
-          check (list string) "only the conversations are left" [ "brain"; "conversations" ]
-            (entries (Filename.concat kept_home "antigravity-cli")))))
+            (Runtime_acp_client.is_alive first.client));
+      (* The switch ends after both hosts have cleaned up. *)
+      check (list string) "only the conversations are left" [ "brain"; "conversations" ]
+        (entries (Filename.concat kept_home "antigravity-cli"))))
 ;;
 
 (* A host whose child was not reaped in time ends while the folder holds the

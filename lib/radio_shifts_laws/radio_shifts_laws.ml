@@ -46,34 +46,80 @@ type status =
 
 let same_status a b =
   match a with
-  | Invited -> (match b with
-                | Invited -> true
-                | _ -> false)
-  | Committed -> (match b with
-                  | Committed -> true
-                  | _ -> false)
-  | On_air -> (match b with
-               | On_air -> true
-               | _ -> false)
-  | Completed -> (match b with
-                  | Completed -> true
-                  | _ -> false)
-  | Declined -> (match b with
-                 | Declined -> true
-                 | _ -> false)
-  | Released -> (match b with
-                 | Released -> true
-                 | _ -> false)
-  | Superseded -> (match b with
-                   | Superseded -> true
-                   | _ -> false)
+  | Invited ->
+    (match b with
+     | Invited -> true
+     | Committed -> false
+     | On_air -> false
+     | Completed -> false
+     | Declined -> false
+     | Released -> false
+     | Superseded -> false)
+  | Committed ->
+    (match b with
+     | Invited -> false
+     | Committed -> true
+     | On_air -> false
+     | Completed -> false
+     | Declined -> false
+     | Released -> false
+     | Superseded -> false)
+  | On_air ->
+    (match b with
+     | Invited -> false
+     | Committed -> false
+     | On_air -> true
+     | Completed -> false
+     | Declined -> false
+     | Released -> false
+     | Superseded -> false)
+  | Completed ->
+    (match b with
+     | Invited -> false
+     | Committed -> false
+     | On_air -> false
+     | Completed -> true
+     | Declined -> false
+     | Released -> false
+     | Superseded -> false)
+  | Declined ->
+    (match b with
+     | Invited -> false
+     | Committed -> false
+     | On_air -> false
+     | Completed -> false
+     | Declined -> true
+     | Released -> false
+     | Superseded -> false)
+  | Released ->
+    (match b with
+     | Invited -> false
+     | Committed -> false
+     | On_air -> false
+     | Completed -> false
+     | Declined -> false
+     | Released -> true
+     | Superseded -> false)
+  | Superseded ->
+    (match b with
+     | Invited -> false
+     | Committed -> false
+     | On_air -> false
+     | Completed -> false
+     | Declined -> false
+     | Released -> false
+     | Superseded -> true)
 
 (** val holds : status -> bool **)
 
 let holds = function
+| Invited -> false
 | Committed -> true
 | On_air -> true
-| _ -> false
+| Completed -> false
+| Declined -> false
+| Released -> false
+| Superseded -> false
 
 type shift = { sh_id : string; sh_channel : string; sh_start : int;
                sh_end : int; sh_title : string; sh_host : string;
@@ -185,20 +231,37 @@ type follow =
 
 let follows was to0 aired =
   match to0 with
+  | Invited -> Nothing
+  | Committed -> Nothing
   | On_air ->
     (match was with
+     | Invited -> Resumes_its_programme
+     | Committed -> Resumes_its_programme
      | On_air -> Nothing
-     | _ -> Resumes_its_programme)
+     | Completed -> Resumes_its_programme
+     | Declined -> Resumes_its_programme
+     | Released -> Resumes_its_programme
+     | Superseded -> Resumes_its_programme)
   | Completed -> Ends_its_words
+  | Declined -> Nothing
   | Released ->
     (match was with
+     | Invited -> Nothing
+     | Committed -> Nothing
      | On_air -> if aired then Closes_its_channel else Nothing
-     | _ -> Nothing)
+     | Completed -> Nothing
+     | Declined -> Nothing
+     | Released -> Nothing
+     | Superseded -> Nothing)
   | Superseded ->
     (match was with
+     | Invited -> Nothing
+     | Committed -> Nothing
      | On_air -> if aired then Closes_its_channel else Nothing
-     | _ -> Nothing)
-  | _ -> Nothing
+     | Completed -> Nothing
+     | Declined -> Nothing
+     | Released -> Nothing
+     | Superseded -> Nothing)
 
 (** val on_duty : int -> shift -> bool **)
 
@@ -217,7 +280,10 @@ let outstanding now s =
   | Invited -> (<) now s.sh_end
   | Committed -> (<) now s.sh_end
   | On_air -> (<) now s.sh_end
-  | _ -> false
+  | Completed -> false
+  | Declined -> false
+  | Released -> false
+  | Superseded -> false
 
 type noted = { nt_key : string; nt_open : bool }
 
@@ -225,12 +291,17 @@ type noted = { nt_key : string; nt_open : bool }
 
 let observes now key last s =
   match s.sh_status with
+  | Invited -> false
+  | Committed -> false
   | On_air ->
     (&&) ((&&) ((<=) s.sh_start now) ((<) now s.sh_end))
       (match last with
        | Some n -> negb ((&&) ((=) n.nt_key key) n.nt_open)
        | None -> true)
-  | _ -> false
+  | Completed -> false
+  | Declined -> false
+  | Released -> false
+  | Superseded -> false
 
 type past = { ps_status : status; ps_since : int }
 
@@ -243,7 +314,12 @@ type tenure = { tn_shift : shift; tn_booked : bool; tn_created : int;
 let invited p =
   match p.ps_status with
   | Invited -> true
-  | _ -> false
+  | Committed -> false
+  | On_air -> false
+  | Completed -> false
+  | Declined -> false
+  | Released -> false
+  | Superseded -> false
 
 (** val accepted_by : int -> past -> bool **)
 
@@ -269,6 +345,7 @@ let held_then moment t =
 
 let held_at host moment planned t =
   match t.tn_shift.sh_status with
+  | Invited -> false
   | Committed ->
     (&&) ((=) t.tn_shift.sh_host host)
       (if t.tn_booked
@@ -287,17 +364,21 @@ let held_at host moment planned t =
        then (&&) ((<=) t.tn_created moment) (held_then moment t)
        else (||) ((<=) t.tn_created moment)
               ((&&) planned t.tn_shift.sh_roster))
-  | _ -> false
+  | Declined -> false
+  | Released -> false
+  | Superseded -> false
 
 (** val decides : string -> shift -> shift -> bool **)
 
 let decides host s was =
   match was.sh_status with
   | Invited -> false
+  | Committed ->
+  | On_air ->
   | Completed -> false
   | Declined -> false
+  | Released ->
   | Superseded -> true
-  | _ ->
     (&&) ((&&) ((=) was.sh_end s.sh_end) ((=) was.sh_title s.sh_title))
       ((=) was.sh_host host)
 
@@ -313,9 +394,12 @@ let released_before host s before =
 let released host s before =
   match s.sh_status with
   | Invited -> released_before host s before
+  | Committed -> false
+  | On_air -> false
+  | Completed -> false
   | Declined -> released_before host s before
   | Released -> (||) ((=) s.sh_host host) (released_before host s before)
-  | _ -> false
+  | Superseded -> false
 
 type answer =
 | Awaited
@@ -331,16 +415,21 @@ type offer = { of_host : string; of_answer : answer; of_updated : int;
 
 let is_accepted o =
   match o.of_answer with
+  | Awaited -> false
   | Accepted -> true
-  | _ -> false
+  | Turned_down -> false
+  | Expired -> false
+  | Cancelled -> false
 
 (** val passed_at : offer -> int option **)
 
 let passed_at o =
   match o.of_answer with
+  | Awaited -> None
+  | Accepted -> None
   | Turned_down -> Some o.of_updated
   | Expired -> Some o.of_expires
-  | _ -> None
+  | Cancelled -> None
 
 (** val passed_by : int -> offer -> bool **)
 
@@ -363,21 +452,29 @@ let answered to0 now o =
   | Awaited ->
     Some { of_host = o.of_host; of_answer = to0; of_updated = now;
       of_expires = o.of_expires }
-  | _ -> None
+  | Accepted -> None
+  | Turned_down -> None
+  | Expired -> None
+  | Cancelled -> None
 
 (** val lapsed : int -> offer -> bool **)
 
 let lapsed now o =
   match o.of_answer with
   | Awaited -> (<=) o.of_expires now
-  | _ -> false
+  | Accepted -> false
+  | Turned_down -> false
+  | Expired -> false
+  | Cancelled -> false
 
 (** val asked_already : answer -> bool **)
 
 let asked_already = function
+| Awaited -> true
 | Accepted -> false
+| Turned_down -> true
+| Expired -> true
 | Cancelled -> false
-| _ -> true
 
 type relief =
 | Comes

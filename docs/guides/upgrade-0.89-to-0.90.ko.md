@@ -1,21 +1,833 @@
 # 0.89.0에서 0.90.0으로 올리기
 
-지금은 모델 설정과 프롬프트 프리셋만 적혀 있습니다. 설치하기 전에 `runtime.toml`에서 지울
-키는 [설치 안내](../INSTALL.ko.md#업그레이드와-복구)에 있습니다.
+위에서 아래로 한 번만 따라 하면 됩니다. 0.89.0의 기본 `runtime.toml`은 고치지 않아도
+0.90.0에서 읽힙니다. 쓰지 않게 된 키 여덟 개가 들어 있어 시작할 때마다 경고가
+나올 뿐입니다. 그 줄을 지우는 명령은 3단계에 있습니다.
+
+0.88.0에서 바로 올리지 않습니다. 먼저
+[0.88.0에서 0.89.0으로 올리기](upgrade-0.88-to-0.89.ko.md)를 끝냅니다.
+
+| 단계 | 서버 | 하는 일 |
+|---|---|---|
+| [1](#1-옛-서버가-도는-동안) | 0.89.0이 도는 중 | masc 밖의 앱과 감시 도구, 고칠 파일을 찾고 기다리는 일을 끝냅니다 |
+| [2](#2-멈추고-백업하기) | 멈춤 | 전체를 백업합니다 |
+| [3](#3-설정-고치기) | 멈춤 | 설정 파일을 고칩니다 |
+| [4](#4-검사하고-설치하기) | 멈춤 | 모두 통과할 때까지 검사하고, 그다음 설치합니다 |
+| [5](#5-시작한-뒤) | 0.90.0이 도는 중 | 시작을 확인하고 남은 설정을 마칩니다 |
+| [모델 설정](#모델-설정), [프롬프트 프리셋](#프롬프트-프리셋) | 0.90.0이 도는 중 | 모델을 화면에서 고치고 싶거나 저장해 둔 프리셋이 있을 때만 합니다 |
+
+괄호 안 번호는 근거가 되는 변경의 PR 번호입니다. 자세한 설명은 `CHANGELOG.md`의
+0.90.0 절에 같은 번호로 있습니다.
+
+## 준비
+
+이 문서의 명령은 아래 변수를 씁니다. 같은 셸에서 이어서 실행하세요. `BASE`는
+`.masc` 폴더가 **들어 있는** 폴더입니다. `jq`와 `python3`가 필요합니다.
+
+**시험하지 않은 환경이 있습니다.** 백업과 되돌리기 명령은 Linux에서 bash와 dash로 돌려 봤습니다.
+macOS와 실제 Slack·Discord에 연결한 서버에서는 돌려 보지 않았습니다.
+
+```sh
+# [준비-1]
+BASE=/path/to/workspace
+M="$BASE/.masc"
+SERVER=http://127.0.0.1:8935
+ls -ld "$M"
+find "$M/" -name playground -prune -o -type l -exec ls -ld {} +
+```
+
+`SERVER`는 서버 주소입니다. 포트를 바꿨다면 고칩니다. 마지막 두 줄은 `.masc`와 그 안의
+링크를 보여 줍니다. Keeper의 작업 폴더인 `playground` 안은 보지 않습니다. 링크가 있으면
+적어 두세요. `keepers` 폴더나 그 바로 아래의 링크는 2단계에서 실제 폴더로 바꾸므로
+**복사할 디스크 여유**가 필요합니다.
+
+- **`.masc` 자체가 링크이면 그대로는 올릴 수 없습니다.** 4단계의 `validate-stores`가
+  거절합니다. 실제 폴더로 바꾸면 Add-on의 상태를 잃을 수 있으니, 먼저
+  [0.89 안내의 준비](upgrade-0.88-to-0.89.ko.md#준비)에서 `.masc`가 링크인 경우를
+  읽습니다. 작업 공간 폴더(`BASE`)가 링크인 것은 괜찮습니다.
+- **작업 공간의 실제 경로와 서버를 켜는 사용자는 바꾸지 않습니다.** 서버는 그 경로로
+  `~/.config/masc/`의 계정 기록을 찾습니다. 바꾸면 시작하지 않습니다.
+
+새 검사 도구는 설치하지 않고 따로 받습니다. 지금 설치된 0.89.0 도구는 없어진 키를
+정상으로 읽으므로 이 검사에 쓸 수 없습니다. `PLATFORM`은 `linux-x64`,
+`linux-arm64`, `macos-arm64` 가운데 하나입니다.
+
+```sh
+# [준비-2]
+TAG=v0.90.0
+PLATFORM=linux-x64
+URL="https://github.com/jeong-sik/masc/releases/download/$TAG"
+TOOLS="$(mktemp -d)"
+for f in SHA256SUMS "masc-deployment-preflight-helper-$PLATFORM" \
+         "masc-check-runtime-deployment-preflight-$PLATFORM"; do
+  curl -fsSL -o "$TOOLS/$f" "$URL/$f"
+done
+(cd "$TOOLS" && grep -E "preflight(-helper)?-$PLATFORM\$" SHA256SUMS > wanted &&
+  if command -v sha256sum >/dev/null; then sha256sum -c wanted
+  else shasum -a 256 -c wanted; fi)
+chmod u+x "$TOOLS"/masc-*
+NEW="$TOOLS/masc-deployment-preflight-helper-$PLATFORM"
+GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
+```
+
+두 파일 모두 `OK`가 나와야 합니다.
+
+## 1. 옛 서버가 도는 동안
+
+**서버: 0.89.0이 도는 중.** 이 단계의 명령은 읽기만 합니다.
+
+### 1-1. masc 밖의 앱과 감시 도구
+
+없어지는 것을 읽는 앱이나 도구가 있으면 고친 판을 준비한 뒤에 올립니다. 제때 고칠 수
+없으면 여기서 멈추고 0.89.0에 머뭅니다. 없으면 1-2로 갑니다.
+
+**GraphQL을 직접 읽는 앱.** 다음 이름이 없어집니다
+(#62204, #62215, #62224, #62225, #62416). 쿼리나 필터에 이 이름을 쓰는 앱은 요청 전체가
+거절됩니다.
+
+| 없어지는 것 | 대신 읽을 것 |
+|---|---|
+| `MergedActivitySource.SYSTEM_LOG` | 없습니다. 활동 기록에 서버 로그가 섞이지 않습니다. 로그는 대시보드 Logs의 「서버 로그」에서 봅니다 |
+| `MergedActivitySeverity.DEBUG`, `MergedActivitySeverity.ERROR` | 없습니다. 서버 로그만 쓰던 값입니다. `INFO`와 `WARN`은 남습니다 |
+| `PresetLane.available`, `slots`, `thinking` | `steps`. 단계마다 `thinking`이 있고, 기본 순서를 따르면 `null`입니다. 켜져 있는지는 전처럼 `enabled`입니다 |
+| `PresetSnapshot.preservedLaneSettings`, `skippedLanes` | 없습니다. 되돌리면 기본 순서로 가는 작업은 `PresetDetailFound.jobsBackToDefault`에 있습니다 |
+| 타입 `PresetBoolSetting`, `PresetIntSetting`, `PresetSavedSettingState`, `PresetPreservedLaneSetting`, `PresetSkippedLane` | 없습니다. 위 칸만 쓰던 타입입니다 |
+| `Query.dashboardShell`의 인자 `light`, `DashboardShell.light`, `source`, `capabilities`, `configResolution` | 없습니다 |
+| `DashboardShellCounts.tasksDone24h`, `persistedKeepers`, `totalRuntimes`, `DashboardShellScorecard.goalsCompleted24h` | 24시간 동안 끝난 Task 수는 `DashboardShellScorecard.tasksDone24h`에 있습니다. 나머지는 없습니다 |
+| `DashboardToolsReady`, `DashboardToolsWarming`, `DashboardToolsResult` | `Query.dashboardTools`가 `DashboardTools`를 바로 돌려줍니다. `... on DashboardToolsReady`를 벗기고 그 안의 칸을 바로 묻습니다 |
+| `volumeGcSummary`, `keeperCleanupSummary`, `DashboardToolInventoryEntry.registeredSchema` | 없습니다. Keeper마다 한 저장소 정리는 새 `Query.keeperCleanup`에 있습니다 |
+| `Query.runtimeDefaults` | `Query.modelSettings` |
+| `SetupInventory.defaultRuntimeId`, 그리고 `SetupIntegration`에서 `id`와 `configuredRuntimeIds`를 뺀 모든 칸 | `Query.modelSettings` |
+
+`PresetLane.maxOutputTokens`는 남지만 이제 숫자이거나 `null`입니다. `state`와 `value`를 묻는
+쿼리는 거절됩니다.
+
+`DashboardShellCounts.tasks`와 `DashboardShellScorecard`의 Task 수도 이제 `null`일 수 있습니다.
+Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으로 읽은 수를 보여 줬습니다 (#62224).
+
+Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **Hive에 기록이 없다고 쓰는
+앱이 없는 것은 아닙니다.** 기록을 보내지 않는 앱은 나오지 않으므로, 앱을 만든 사람에게
+묻거나 앱의 소스에서 위 이름을 찾습니다.
+
+**HTTP 주소, 이벤트, 지표를 읽는 도구.** 다음은 모두 없어집니다
+(#62222, #62223, #62225, #62286, #62289, #62380, #62416).
+
+| | 없어지는 것 |
+|---|---|
+| 명령 | `masc runtime-resume`, `masc runtime-probe` |
+| 주소 | `/api/v1/operator`, `/api/v1/tool-metrics`, `/api/v1/keepers/asks`. Keeper의 질문은 GraphQL `Query.keeperAsks`로 읽습니다 |
+| 주소, `/api/v1/dashboard/` 아래 | `shell`, `project-snapshot`, `execution`, `execution/publication`, `execution-trust`, `bootstrap`, `goals/candle`, `tasks/search-text`, `tasks/detail`, `tasks/deletions`, `tasks/deletions/retry`, `telemetry`, `telemetry/summary`, `tools` |
+| 주소, `/api/v1/keepers/<이름>/` 아래 | `metrics`, `board-attention/status`, `chat/history/initial-reply`, `file-changes`, `trajectory`, `transitions`, `lifecycle`, `eval`, `state-diagram`. 앞의 둘은 GraphQL로 읽습니다 |
+| 주소, `/api/v1/runtime/` 아래 | `config/assignment`, `config/routing`, `config/fusion`, `setup/resume`, `official-client/probe` |
+| 주소, `/api/v1/setup/` 아래 | `inventory`, `account-emails`, `accounts/removal`, `accounts/remove`, `host-accounts/add`, `host-accounts/models/…`, `host-accounts/unused/check`, `host-accounts/unused/add`, `host-accounts/unused/remove`, `host-providers/add`, `host-providers/models` |
+| 이벤트 | `execution_snapshot`, `operator_snapshot`, `operator_digest`, `project_snapshot`, `transport_health_snapshot`, `workspace_message_delivery_changed` |
+| 응답 헤더 | `x-masc-execution-publication-epoch` |
+| 지표 | `masc_dashboard_execution_render_phase_seconds`, `masc_dashboard_snapshot_latency_seconds`, `masc_dashboard_metric_all_zeros`, `masc_keeper_lifecycle_malformed_total`, `masc_telemetry_unified_source_read_failures_total`, `masc_tool_assignment_telemetry_failures_total`. 이 지표로 만든 알림은 더는 울리지 않습니다 |
+
+도구의 설정이나 스크립트가 있는 폴더를 `WATCHERS`에 넣고 찾습니다. 웹 화면에서만
+설정하는 도구는 그 화면에서 직접 봅니다.
+
+```sh
+# [찾기-0]
+WATCHERS=/path/to/monitoring-config
+grep -rnE \
+  -e '/api/v1/(operator|tool-metrics|keepers/asks)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/runtime/(config/(assignment|routing|fusion|raw)|setup/resume|official-client/probe)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/setup/(inventory|account-emails|credential|accounts/(removal|remove))([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/setup/host-(accounts/(add|login|models|unused/(check|add|remove))|providers/(add|models))' \
+  -e 'runtime-(resume|probe)([^a-zA-Z/_-]|$)' \
+  -e '(dashboardShell|dashboardTools|DashboardTools(Ready|Warming|Result)|runtimeDefaults|setupInventory)' \
+  -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary|tools)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/keepers/[^/]+/(metrics|board-attention/status|chat/history/initial-reply|file-changes|trajectory|transitions|lifecycle|eval|state-diagram)([^a-zA-Z/_-]|$)' \
+  -e 'MASC_KEEPER_MEMORY_OS_(RECALL|LIBRARIAN)' \
+  -e '(execution_snapshot|operator_snapshot|operator_digest|project_snapshot|transport_health_snapshot|workspace_message_delivery_changed|x-masc-execution-publication-epoch)' \
+  -e 'masc_(dashboard_execution_render_phase_seconds|dashboard_snapshot_latency_seconds|dashboard_metric_all_zeros|keeper_lifecycle_malformed_total|telemetry_unified_source_read_failures_total|tool_assignment_telemetry_failures_total)' \
+  -e '(SYSTEM_LOG|preservedLaneSettings|skippedLanes|MASC_PORT|--print-port|disconnect_account)' \
+  -e '(tasks/result|tasks/list)' \
+  "$WATCHERS"
+```
+
+아무것도 나오지 않으면 이 폴더에는 없는 것입니다. 나온 줄은 다음과 같이 고칩니다.
+
+- 서버가 살아 있는지만 보던 것이면 `/health/live`나 `/health/ready`로 바꿉니다.
+  0.89.0에도 있으므로 지금 바꿔도 됩니다. 상태를 자세히 읽던 것이면
+  `/health?full=1`을 씁니다.
+- `/api/v1/operator/digest`는 남지만 쿼리 매개변수를 받지 않습니다.
+  `/api/v1/dashboard/transport-health`의 응답에서는 `source_notification_failures`가
+  빠집니다 (#62222).
+- `dashboardShell`, `dashboardTools`, `setupInventory`는 이름은 남고 안의 칸이 줄었습니다. 위
+  표의 칸을 묻는지 봅니다.
+- 모델 설정을 바꾸거나 읽던 스크립트는 아래처럼 고칩니다 (#62416). 대신 쓸 주소와
+  `modelSettings`는 0.89.0에도 있습니다.
+
+  | 쓰던 것 | 대신 쓸 것 |
+  |---|---|
+  | `runtime/config/assignment`, `runtime/config/routing` | `POST /api/v1/runtime/models`. `[runtime.orders]`에 적습니다. `[runtime.lanes.<이름>]`으로 적힌 레인은 `POST /api/v1/runtime/config/raw`로 파일의 글을 고칩니다 |
+  | `runtime/config/fusion` | `POST /api/v1/runtime/config/raw`로 `[fusion]`을 고칩니다 |
+  | `setup/host-accounts/add`, `models`, `unused/check`, `unused/add`, `setup/host-providers/add`, `models` | `POST /api/v1/runtime/models/accounts` |
+  | `setup/host-accounts/unused/remove` | `POST /api/v1/runtime/models/logins/remove` |
+  | `setup/accounts/removal`, `setup/accounts/remove` | `POST /api/v1/runtime/models`의 `disconnect_account` |
+  | `setup/inventory`, `setup/account-emails` | GraphQL `modelSettings` |
+  | `masc runtime-resume`, `runtime/setup/resume` | 모델 화면의 **다시 읽기**나 `masc setup` |
+  | `masc runtime-probe`, `runtime/official-client/probe` | 없습니다 |
+
+- 남아 있지만 달라진 주소도 있습니다 (#62416).
+  - `/api/v1/runtime/config/raw`의 응답에서 `account_groups`, `account_emails`,
+    `model_bindings`가 빠집니다. GraphQL `modelSettings`로 읽습니다.
+  - `POST /api/v1/setup/credential`은 `expected_scope_id`를 받지 않습니다. `source_revision`이
+    지금 파일의 것이 아니면 키를 거절합니다.
+  - `POST /api/v1/setup/host-accounts/login`은 `runtime.toml`에 없는 `integration_id`를
+    거절합니다. 새 계정에 로그인할 때는 `service`를 보냅니다.
+- `POST /api/v1/runtime/models`의 `disconnect_account`를 부르는 스크립트는 `with_steps`에
+  `true`나 `false` 대신, 함께 지워도 되는 단계의 목록을 보냅니다. 예:
+  `[{"order": "main", "step": 1}]` (#62202).
+- 환경 변수 `MASC_KEEPER_MEMORY_OS_RECALL`과 `MASC_KEEPER_MEMORY_OS_LIBRARIAN`의 값이
+  `enabled`나 `disabled`이면 `true`나 `false`로 바꿉니다. 0.90.0은 두 낱말을 잘못된 값으로
+  봅니다. `true`와 `false`는 0.89.0도 읽으니 지금 바꿔도 됩니다 (#62329).
+- **환경 변수 `MASC_PORT`는 이름이 `MASC_HTTP_PORT`로 바뀌었습니다.** `install.sh`,
+  `start-masc.sh`, `scripts/run-local.sh`, `masc-tui`가 모두 새 이름만 읽습니다. 옛
+  이름을 남겨 두면 오류 없이 무시되고 작업 공간에 저장된 포트나 8935를 씁니다.
+  `start-masc.sh --print-port`는 없어졌습니다 (#62255).
+
+**직접 만든 MCP 클라이언트.** 오래 걸리는 일을 다루는 `tasks/` 메서드를 부르거나, 요청에
+`io.modelcontextprotocol/tasks`를 지원한다고 적을 때만 해당합니다 (#62345, #62437).
+
+- `tasks/result`와 `tasks/list`가 없어졌습니다. 끝난 일의 결과나 오류는 `tasks/get`의 답에
+  들어 있습니다.
+- `tools/call`의 `params.task`는 무시합니다. 보통 호출로 실행합니다.
+- `tasks/get`과 `tasks/cancel`은 요청에 `io.modelcontextprotocol/tasks`를 지원한다고 적어야
+  받습니다. 적지 않으면 `-32021`로 거절합니다.
+- `tools/call`에 지원한다고 적으면, 2초 안에 끝나지 않은 호출은 결과 대신 `taskId`를 먼저
+  받습니다. 일은 계속되고 결과는 `tasks/get`으로 읽습니다. `taskId`를 다루지 못하는
+  클라이언트는 지원한다고 적지 않습니다. 그러면 전처럼 끝난 뒤에 결과를 받습니다. 시간은
+  `[transport]`의 `mcp_task_after_sec`로 바꿉니다.
+
+### 1-2. 고칠 파일 찾기
+
+```sh
+# [찾기-1]
+echo '== 3-1 runtime.toml의 없어진 키'
+grep -nE '(^|[^A-Za-z0-9_])(listener_retry_interval_sec|refresh_interval_sec|execution_timeout_sec|execution_trust_timeout_sec|shell_timeout_sec|shell_light_timeout_sec|shell_prewarm_inner_timeout_sec|shell_prewarm_outer_timeout_sec)[[:space:]"]*=' \
+  "$M/config/runtime.toml"
+echo '== 3-2 TRPG 테이블 선언'
+if [ -d "$M/config/lane-addons" ]; then
+  find -L "$M/config/lane-addons" -type f -name '*.toml' \
+    -exec grep -nE '^[[:space:]]*manifest_path[[:space:]]*=.*trpg-table' /dev/null {} +
+fi
+echo '== 3-3 Slack 답변 조건'
+awk '/^[[:space:]]*\[/ { slack = /^[[:space:]]*\[slack\]/ }
+  slack && /trigger_policy[[:space:]]*=.*user_only/ { print FILENAME ":" FNR ": " $0 }' \
+  "$M/config/runtime.toml"
+if [ -e "$M/runtime_params.json" ]; then
+  jq -r '.. | objects | to_entries[] | select(.key == "slack.trigger_policy") | .value | tojson
+    | select(contains("user_only")) | "대시보드에서 저장한 값: \(.)"' "$M/runtime_params.json" ||
+    echo '읽지 못했습니다'
+fi
+echo '== 3-5 Candle 감정사 선언'
+if [ -d "$M/config/lane-addons" ]; then
+  find -L "$M/config/lane-addons" -type f -name '*.toml' \
+    -exec grep -nE '^[[:space:]]*(package|manifest_path)[[:space:]]*=.*candle-appraiser' /dev/null {} +
+fi
+echo '== 3-6 외부 글 규칙'
+python3 - "$M/config/patches" <<'PY'
+import os, re, sys
+
+folder = sys.argv[1]
+names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+for path in [os.path.join(folder, name) for name in names if name.endswith(".toml")]:
+    with open(path, encoding="utf-8") as f:
+        text = re.sub(r"#[^\n]*", "", f.read())
+    rules = re.split(r"(?m)^\s*\[\[\s*outside_text\s*\]\]", text)[1:]
+    if not rules and "outside_text" in text:
+        print("직접 보세요: %s" % path)
+    for rule in rules:
+        rule = re.split(r"(?m)^\s*\[", rule)[0]
+        asks = re.search(r"(?ms)^\s*ask\s*=\s*\[(.*?)\]", rule)
+        if not asks:
+            print("직접 보세요: %s" % path)
+            continue
+        found = {name for name in ("writes_outside", "sends_to_network") if name in asks.group(1)}
+        if len(found) == 1:
+            print("%s만 있음: %s" % (found.pop(), path))
+PY
+echo '== 5-2 없어진 프롬프트에 저장한 글'
+GONE='^(keeper\.(recall\.(status|body)\..*|world\.autonomous_trigger\.since_last)|librarian\.(working_context_input|turn_inputs|continuity|admission_policy|retirement_policy|absorb_.*))$'
+if [ -e "$M/prompt_overrides.json" ]; then
+  jq -r --arg gone "$GONE" '.overrides[].key | select(test($gone))' "$M/prompt_overrides.json" ||
+    echo '읽지 못했습니다'
+fi
+echo '== 끝'
+```
+
+- 「3-1」에는 대개 여덟 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던 키입니다.
+- 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「5-2」는 나온 것만 해당합니다. 적어 두세요. 3-4는 서버를 멈춘
+  뒤에 봅니다.
+- `== 끝`이 나오지 않거나, `Permission denied`나 「읽지 못했습니다」가 나오면 확인하지
+  못한 것입니다. 풀고 다시 실행합니다.
+
+없어진 키와 같은 일을 하던 환경 변수도 읽지 않습니다. 남아 있어도 서버는 시작합니다
+(#62222, #62224): `MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC`,
+`MASC_OPERATOR_REFRESH_INTERVAL_S`, `MASC_DASHBOARD_EXECUTION_TIMEOUT_SEC`,
+`MASC_DASHBOARD_EXECUTION_TRUST_TIMEOUT_SEC`, `MASC_DASHBOARD_SHELL_TIMEOUT_SEC`,
+`MASC_DASHBOARD_SHELL_LIGHT_TIMEOUT_SEC`,
+`MASC_DASHBOARD_SHELL_PREWARM_TIMEOUT_SEC`,
+`MASC_DASHBOARD_SHELL_PREWARM_OUTER_TIMEOUT_SEC`.
+
+### 1-3. 다른 서버로 설정을 옮길 계획이 있을 때
+
+**0.89.0에서 내보낸 설정 파일은 0.90.0에서 열리지 않습니다.** 비밀값을 따로 담던 파일도
+없어졌습니다 (#62205). 옮길 계획이 있으면 이 서버를 먼저 0.90.0으로 올리고 5-3에서 다시
+내보냅니다. 이미 내보낸 파일은 가져올 서버가 0.89.0일 때만 씁니다.
+
+### 1-4. 멈추기 전에 끝낼 일
+
+- **승인 요청에 답합니다.** 비밀값이 든 호출이 승인을 기다리는 동안 올리면 같은 호출을 한
+  번 더 물을 수 있습니다 (#62299).
+- **파일이 붙은 Slack·Discord 요청이 끝나기를 기다리거나 취소합니다.** 답하기 전에 올리면
+  그 요청은 채널에 아무 말 없이 실패하고, 보낸 사람이 다시 보내야 합니다 (#62305).
+- **열린 Candle 정산이 없을 때 멈춥니다.** [3-5](#3-5-candle-감정사)를 해야 할 때만
+  해당합니다. 감정사의 이름이 바뀌면 열려 있던 정산은 이어지지 않습니다 (#62377). 아래
+  명령에 목표 ID가 나오면 그 정산이 아직 열려 있는 것입니다. `== 끝`만 나올 때까지
+  기다립니다. 기한을 읽지 못해 실패로 끝난 정산(`payout_failed`)은 기다려도 이어지지 않으므로
+  나오지 않습니다.
+
+  ```sh
+  # [찾기-2]
+  if [ -e "$M/candle-ledger.jsonl" ]; then
+    jq -rs 'reduce .[] as $row ({};
+        if $row.kind == "payout_owed" then .[$row.goal_id] = true
+        elif ($row.kind | IN("paid", "unattributed", "payout_failed")) then del(.[$row.goal_id])
+        else . end) | keys[]' "$M/candle-ledger.jsonl" || echo '읽지 못했습니다'
+  fi
+  echo '== 끝'
+  ```
+
+- **TRPG 테이블이 낭독을 기다리지 않을 때 멈춥니다.** 「3-2」에 출력이 있을 때만
+  해당합니다. 기다리는 중에 올리면 「낭독이 거절됐습니다」 질문이 한 번 옵니다. 「다시
+  낭독을 청합니다」를 고르면 이어집니다 (#62186).
+- **도는 Keeper 수를 적어 둡니다.** 5-1에서 비교합니다. 로그인이 필요한 서버라면 인증
+  헤더를 더합니다.
+
+  ```sh
+  # [적어두기-1]
+  curl -fsS "$SERVER/health?full=1" | jq '.keeper_fibers'
+  ```
+
+## 2. 멈추고 백업하기
+
+```sh
+# [멈추기-1]
+masc stop --base-path "$BASE"
+```
+
+0으로 끝나야 이 작업 공간을 잡고 있는 서버가 없다는 뜻입니다. 1이면 마지막 줄에
+나온 프로세스를 먼저 확인합니다. 같은 작업 공간을 쓰는 다른 MASC 프로세스도 모두
+멈춥니다.
+
+**백업하기 전에, `keepers`나 그 바로 아래에 링크가 있으면 실제 폴더로 바꿉니다.** 서버는
+이 링크를 따라가지만 `validate-stores`는 거절합니다. 그대로 두면 4단계를 통과할 수 없고,
+그 안의 다른 거절도 보이지 않습니다. 링크가 가리키던 원래 폴더는 지우지 않습니다.
+되돌아가도 링크가 아니라 보통 폴더로 남습니다. 복사할 여유가 없으면 링크 대신 그 자리에
+볼륨을 마운트합니다. `.masc` 자체가 링크이면 아래 명령을 실행하기 전에 지금 실제 폴더로
+바꾸거나 마운트합니다.
+
+```sh
+# [고치기-링크]
+real_copy() {
+  new="$1.masc-copy"
+  old="$1.masc-link"
+  if [ -L "$old" ]; then
+    if [ -e "$1" ]; then rm "$old" && echo "$1"; else mv "$old" "$1"; fi
+  fi
+  [ -L "$1" ] || return 0
+  rm -rf "$new"
+  if [ -d "$1" ]; then mkdir "$new" && cp -Rp "$1/." "$new/"; else cp -p "$1" "$new"; fi &&
+  mv "$1" "$old" && mv "$new" "$1" && rm "$old" && echo "$1"
+}
+real_copy "$M/keepers"
+find "$M/keepers" -mindepth 1 -maxdepth 1 -type l |
+  while IFS= read -r p; do real_copy "${p%.masc-link}"; done
+echo '== 남은 링크'
+find "$M/keepers" -maxdepth 1 -type l
+```
+
+「남은 링크」 아래에 아무것도 나오지 않아야 합니다. 링크나 오류가 나오거나 중간에
+끊겼으면, 오류를 풀고 이 블록을 **다시 실행합니다.** 복사에 실패한 링크는 그대로 남아
+있고, 바꾸다가 끊긴 링크는 이름 끝에 `.masc-link`가 붙어 있습니다. 다시 실행하면 이어서
+끝냅니다.
+
+백업은 두 부분입니다. 먼저 `.masc`의 안을 담습니다. `.masc`가 다른 디스크로 가는
+링크여도 그 안을 담습니다.
+
+```sh
+# [백업-1]
+BACKUP="$BASE/masc-0.89.0-backup.tar"
+R="$(cd "$M" && pwd -P)" &&
+(umask 077 && tar -C "$R" -cf "$BACKUP" . && tar -tf "$BACKUP" > "$BACKUP.list") &&
+ls -l "$BACKUP" &&
+find "$R/keepers" -mindepth 1 -maxdepth 1 -type d | while IFS= read -r d; do
+  k="$(basename "$d")"
+  echo "$k 파일=$(find "$d" ! -type d | wc -l) 백업=$(grep -c "^\./keepers/$k/.*[^/]\$" "$BACKUP.list")"
+done
+```
+
+Keeper마다 두 숫자가 같아야 합니다. 디스크 여유가 모자라면 `BACKUP`을 다른 디스크로
+바꿉니다.
+
+`tar`는 링크만 담고 링크가 가리키는 내용은 담지 않습니다. `.masc` 밖을 가리키는 링크와
+끊어진 링크가 있는지 찾습니다.
+
+```sh
+# [백업-2]
+LINKED="${BACKUP%.tar}-linked.txt"
+: "${BASE:?[준비-1]부터 실행하세요}" "${R:?[백업-1]부터 실행하세요}" "${BACKUP:?[백업-1]부터 실행하세요}" &&
+python3 - "$R" > "$LINKED" <<'PY'
+import os, sys
+
+root = os.path.realpath(sys.argv[1])
+todo, kept = [root], []
+
+
+def inside(path, top):
+    return path == top or path.startswith(top.rstrip("/") + "/")
+
+
+while todo:
+    for here, dirs, files in os.walk(todo.pop()):
+        if here == root:
+            dirs[:] = [name for name in dirs if name != "playground"]
+        for name in dirs + files:
+            link = os.path.join(here, name)
+            target = os.path.realpath(link)
+            if not os.path.islink(link) or (inside(target, root) and os.path.exists(target)):
+                continue
+            said = f"{link} -> {target}"
+            if inside(root, target) or not (os.path.isdir(target) or os.path.isfile(target)):
+                print("담지 않음:", said, file=sys.stderr)
+                continue
+            print(said, file=sys.stderr)
+            if not any(inside(target, top) for top in kept):
+                kept = [top for top in kept if not inside(top, target)] + [target]
+                todo.append(target)
+for target in kept:
+    print(target)
+PY
+cat "$LINKED"
+```
+
+아무것도 나오지 않으면 그런 링크가 없는 것이니 [백업-3]은 건너뜁니다. 나왔으면 다음을
+봅니다.
+
+- `->`가 있는 줄은 찾은 링크와 그것이 가리키는 곳입니다.
+- `담지 않음`은 끊어진 링크이거나 이 작업 공간을 담은 폴더를 가리키는 링크입니다. 그 안에
+  기록이 있어야 한다면 먼저 고치고 [백업-1]부터 다시 합니다.
+- [고치기-링크]로 옮긴 폴더 안의 **상대 링크**는 옮기면서 끊어질 수 있습니다. 원래
+  폴더에서 그 링크가 가리키던 곳을 찾아 `ln -sfn <절대 경로> <링크>`로 다시 만듭니다.
+- 마지막에 나온 경로가 백업할 목록입니다. masc의 기록이나 설정이 아닌 것은 `$LINKED`
+  파일에서 줄을 지웁니다. 되돌릴 때 그 내용이 통째로 옛것으로 바뀝니다.
+- Keeper의 작업 폴더인 `playground` 안의 링크는 보지 않습니다.
+
+```sh
+# [백업-3]
+if [ -s "$LINKED" ]; then
+  (umask 077 && sed 's#^/##' "$LINKED" | tar -C / -cf "${BACKUP%.tar}-linked.tar" -T -) &&
+  tar -tf "${BACKUP%.tar}-linked.tar" | grep -c '[^/]$'
+fi
+```
+
+나온 숫자는 백업된 파일 수입니다. 0이거나 오류가 있으면 진행하지 않습니다.
+
+`.masc` 밖에 있는 계정 저장소도 **지금 함께** 복사합니다. 계정 서버를 따로 설정하지
+않았어도 서버를 처음 켤 때 생깁니다. 서버를 켜는 사용자로 실행합니다.
+
+```sh
+# [백업-4]
+: "${BASE:?[준비-1]부터 실행하세요}" "${BACKUP:?[백업-1]부터 실행하세요}" &&
+python3 - "$BASE" "${BACKUP%.tar}-accounts.jsonl" <<'PY'
+import hashlib, json, os, sys
+
+base, copy = os.path.realpath(sys.argv[1]), sys.argv[2]
+if not os.path.exists(os.path.join(base, ".masc/auth/authz.jsonl")):
+    sys.exit("계정 기록이 없습니다: 복사할 것이 없습니다")
+home = os.environ.get("XDG_CONFIG_HOME", "")
+home = home if os.path.isabs(home) else os.path.expanduser("~/.config")
+name = "authz-install-%s.json" % hashlib.sha256(os.fsencode(base)).hexdigest()[:16]
+record = os.path.join(home, "masc", name)
+
+
+def save(path, data):
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+        f.write(data)
+
+
+try:
+    with open(record, "rb") as f:
+        found = f.read()
+    store = json.loads(found)["external_store"]
+    with open(store, "rb") as f:
+        save(copy, f.read())
+    save(copy + ".record", found)
+    save(copy + ".paths", os.fsencode("%s\n%s\n" % (store, record)))
+except (OSError, ValueError, KeyError) as error:
+    sys.exit("복사하지 못했습니다: %s" % error)
+print("복사했습니다: %s" % store)
+PY
+```
+
+`복사했습니다`가 나와야 합니다. 「계정 기록이 없습니다」가 나오면 넘어갑니다. 「복사하지
+못했습니다」가 나오면 서버를 켜는 사용자와 `XDG_CONFIG_HOME`이 맞는지 보고 다시
+실행합니다.
+
+[백업-1]과 [백업-4]는 전에 만든 백업을 덮어씁니다. 아래에서 설정을 고쳤거나 0.90.0을 켰다면,
+되돌리기를 끝내기 전에는 다시 실행하지 않습니다. 0.89.0의 백업이 없어집니다.
+
+백업에는 자격 증명이 들어 있습니다. 공유 폴더에 두지 마세요. 되돌아가려면 이 백업들이
+모두 있어야 하고, 백업한 때와 같은 경로와 같은 사용자여야 합니다.
+
+## 3. 설정 고치기
+
+**서버: 멈춤.** 고치거나 지우기 전의 파일은 방금 만든 백업에 있습니다.
+
+### 3-1. `runtime.toml`의 없어진 키
+
+**지우지 않아도 서버는 시작합니다.** 0.90.0은 이 여덟 개를 쓰지 않고, 남아 있으면
+시작할 때마다 키마다 경고를 로그에 남깁니다 (#62222, #62224, #62353). 지우면 경고가 없어집니다.
+값을 옮길 곳은 없습니다. 이 키가 조절하던 배경 갱신이 없어졌습니다.
+
+이 여덟 개가 아닌 모르는 키는 전처럼 거절합니다. 이름을 잘못 적은 키가 있으면 4단계의
+검사가 알려 줍니다.
+
+| 표 | 지울 수 있는 키 |
+|---|---|
+| `[bootstrap]` | `listener_retry_interval_sec` |
+| `[operator]` | `refresh_interval_sec` |
+| `[dashboard]` | `execution_timeout_sec`, `execution_trust_timeout_sec`, `shell_timeout_sec`, `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec` |
+
+```sh
+# [고치기-키]
+python3 - "$M/config/runtime.toml" <<'PY'
+import os, re, shutil, sys
+
+GONE = {
+    "bootstrap": {"listener_retry_interval_sec"},
+    "operator": {"refresh_interval_sec"},
+    "dashboard": {"execution_timeout_sec", "execution_trust_timeout_sec", "shell_timeout_sec",
+                  "shell_light_timeout_sec", "shell_prewarm_inner_timeout_sec",
+                  "shell_prewarm_outer_timeout_sec"},
+}
+path = os.path.realpath(sys.argv[1])
+with open(path, encoding="utf-8", newline="") as f:
+    lines = f.read().splitlines(keepends=True)
+table, kept, dropped = "", [], []
+for number, line in enumerate(lines, 1):
+    header = re.match(r"\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?$", line)
+    if header or re.match(r"\s*\[\[", line):
+        table = header.group(1) if header else ""
+    key = re.match(r"\s*([A-Za-z0-9_-]+)\s*=", line)
+    if key and key.group(1) in GONE.get(table, ()):
+        dropped.append("%d: %s" % (number, line.strip()))
+    else:
+        kept.append(line)
+if dropped:
+    new = path + ".masc-new"
+    with open(new, "w", encoding="utf-8", newline="") as f:
+        f.writelines(kept)
+        f.flush()
+        os.fsync(f.fileno())
+    shutil.copymode(path, new)
+    os.replace(new, path)
+print("\n".join(dropped))
+print("지운 줄: %d" % len(dropped))
+PY
+```
+
+지운 줄이 모두 나옵니다. 다시 실행하면 `지운 줄: 0`이 나오고 파일은 그대로입니다. 지운 키를
+설명하던 주석은 남습니다. 이 명령은 위의 표 이름으로 적힌 것만 지웁니다. 표를 다르게 적은
+파일(예: `dashboard = { … }`)에서는 남을 수 있고, 그러면 4단계의 검사가 경고로 그 키를
+알려 줍니다. 손으로 지우거나 그대로 둡니다.
+
+### 3-2. TRPG 테이블
+
+[찾기-1]의 「3-2」에 출력이 있을 때만 합니다. 0.90.0부터 이 Add-on은 masc 안에 들어
+있습니다. 선언을 바꾸지 않으면 전에 설치한 Python 판을 계속 쓰고, 새 판은 받지 못합니다.
+`scripts/install-trpg-table.py`도 없어졌습니다 (#62186).
+
+캠페인 기록은 이어집니다. `rulesets/`에 직접 넣은 룰셋으로는 새 캠페인을 열 수 없지만,
+이미 연 캠페인은 그대로 이어집니다. 전에 설치한 판이 0.8.0보다 낮으면 바꾸기 전에
+[판을 올렸더니 캠페인이 없다](trpg-table.md#판을-올렸더니-캠페인이-없다)를 읽습니다.
+
+`TRPG`에는 [찾기-1]에 나온 파일 경로를 넣습니다. `manifest_path` 한 줄만
+`package = "trpg-table"`로 바꿉니다. `id`와 `run_id`는 바꾸지 않습니다. 바꾸면 캠페인과
+Patchbay 케이블이 이어지지 않습니다.
+
+```sh
+# [고치기-trpg]
+TRPG="$M/config/lane-addons/trpg-table.toml"
+python3 - "$TRPG" <<'PY'
+import os, re, shutil, sys
+
+path = os.path.realpath(sys.argv[1])
+with open(path, encoding="utf-8", newline="") as f:
+    text = f.read()
+moved = r'(?m)^([ \t]*)manifest_path[ \t]*=[^\r\n]*trpg-table[^\r\n]*'
+packaged = r'(?m)^[ \t]*package[ \t]*='
+count, has_package = len(re.findall(moved, text)), re.search(packaged, text) is not None
+if count == 0 and has_package:
+    sys.exit(print("이미 바꿨습니다"))
+if count != 1 or has_package:
+    sys.exit("바꾸지 않았습니다: manifest_path %d줄, package 줄 %s" % (count, "있음" if has_package else "없음"))
+print("옛 줄:", re.search(moved, text).group(0).strip())
+new = path + ".masc-new"
+with open(new, "w", encoding="utf-8", newline="") as f:
+    f.write(re.sub(moved, lambda m: m.group(1) + 'package = "trpg-table"', text))
+    f.flush()
+    os.fsync(f.fileno())
+shutil.copymode(path, new)
+os.replace(new, path)
+print("바꿨습니다:", path)
+PY
+```
+
+`바꿨습니다`나 `이미 바꿨습니다`가 나와야 합니다. 「바꾸지 않았습니다」가 나오면 파일을 열어
+봅니다. 두 줄이 함께 있으면 서버가 그 선언을 거절합니다. 옛 패키지 폴더는 지우지 않습니다.
+
+### 3-3. Slack 답변 조건
+
+[찾기-1]의 「3-3」에 출력이 있을 때만 합니다. Slack의 `trigger_policy`에서
+`user_only:<id>`가 없어졌습니다. 누구에게 답할지는 이제 앱마다 등록한 주인과 그 주인이
+초대한 손님으로 정해집니다 (#62306). Discord의 `user_only`는 그대로입니다.
+
+- **`runtime.toml`에서 나온 것은 지금 고칩니다.** `[slack]`의 `trigger_policy`를
+  `mention_only`, `mention_or_thread`, `all` 가운데 하나로 바꿉니다. 그대로 두면 서버는
+  시작하지만 Slack이 시작하지 않고 설정 오류가 보입니다.
+- **「대시보드에서 저장한 값」은 고치지 않아도 됩니다.** 0.90.0이 시작할 때 경고를 남기고
+  버리며, 그 뒤로는 `runtime.toml`의 값을 씁니다. `runtime.toml`의 값이 원하는 것인지
+  봅니다.
+
+한 사람에게만 답하게 하려고 쓰던 값이라면, 올리기 전에 앱마다 주인이 그 사람인지와 초대한
+손님이 누구인지 확인합니다. 조건이 없어지면 등록된 주인과 손님 모두에게 답합니다.
+
+### 3-4. 늦은 승인 기록
+
+기다리는 시간이 지난 뒤에 온 승인 답은 파일에 남습니다. 0.90.0은 0.89.0이 쓴 줄을 읽지
+않고, 남아 있으면 시작할 때마다 줄마다 경고를 남깁니다 (#62301). 지우기 전에, 승인은 됐지만
+**실행됐는지 알 수 없는 호출**이 있는지 봅니다. 0.90.0은 이것을 알려 주지 않습니다.
+
+```sh
+# [찾기-승인]
+LATE="${M:?[준비-1]부터 실행하세요}/gate/late-approval.log.jsonl"
+if [ -s "$LATE" ]; then
+  jq -rs '(map(select(.op == "deliver" or .op == "ack_uncertain") | .consume_id)) as $closed
+    | .[] | select(.op == "consume")
+    | select(.consume_id as $id | $closed | index($id) | not)
+    | [(.at | floor | todate), .base_path, .keeper, .tool] | @tsv' "$LATE" &&
+  echo '== 끝'
+else
+  echo '기록이 없습니다'
+fi
+```
+
+「기록이 없습니다」가 나오면 3-5로 갑니다. 나온 줄은 시각, 작업 공간, Keeper, 도구입니다. 그
+도구의 기록에서 호출이 실제로 실행됐는지 하나씩 확인합니다. `== 끝`이 나오고 확인을
+마쳤으면 파일을 지웁니다.
+
+```sh
+# [고치기-승인]
+rm "$M/gate/late-approval.log.jsonl"
+```
+
+멈추기 직전 15분 안에 한 답은 다시 물을 수 있습니다.
+
+### 3-5. Candle 감정사
+
+[찾기-1]의 「3-5」에 나온 줄에 따라 다릅니다.
+
+- `package = "candle-appraiser"`이면 아래를 합니다.
+- `manifest_path`가 masc 소스의 checkout 안을 가리키고 그 checkout도 함께 올린다면, 아래를
+  하면서 `manifest_path` 줄을 `package = "candle-appraiser"`로 바꿉니다.
+- `manifest_path`가 따로 복사해 둔 패키지를 가리키면 전처럼 자기 컨테이너로 돕니다. 지금은
+  건너뛰고 나중에 옮겨도 됩니다.
+
+0.90.0의 감정사는 컨테이너가 아니라 masc를 켜는 사용자의 프로세스로 돕니다. 컨테이너에 있던
+상태는 옮길 수 없어서 **서버를 시작하기 전에** 새 이름으로 다시 선언합니다 (#62377). 이미
+정산한 것은 Candle 장부에 그대로 있습니다.
+
+1. [찾기-1]에 나온 파일에서 `id`를 새 이름으로 바꾸고, 그 아래에 `operator_authority = true`를
+   적습니다. `[binding]` 같은 표보다 위에 있어야 합니다. 나머지 줄은 그대로 둡니다.
+
+   ```toml
+   id = "candle-appraiser-host"
+   operator_authority = true
+   ```
+
+2. `runtime.toml`에서 `[runtime.addon_exact_lanes.<옛 id>.grade]`, `.relation`, `.weights` 세
+   표의 `<옛 id>`를 새 이름으로 바꿉니다.
+
+옛 컨테이너 볼륨은 지우지 않습니다. 자세한 설명은
+[감정사의 README](../../addons/candle-appraiser/README.md#moving-an-installation-from-the-container)에
+있습니다.
+
+### 3-6. 다른 사람의 글을 읽은 뒤에 묻는 규칙
+
+[찾기-1]의 「3-6」에 출력이 있을 때만 합니다. 기본으로 주는 규칙은 두 낱말이 모두 있어서
+해당하지 않습니다.
+
+Patchbay의 `[[outside_text]]` 규칙은 `ask`에 적힌 종류의 일을 하기 전에 승인을 묻습니다. 0.89.0은
+연결된 서비스(Jira 등)의 도구를 모두 `writes_outside`로 봤습니다. 0.90.0은 서비스 선언의
+`read_tools`에 적힌 조회 도구를 `sends_to_network`로 봅니다 (#62424).
+
+- **`writes_outside만 있음`이면 조회 도구를 더는 묻지 않습니다.** 전처럼 물으려면 그 규칙의 `ask`에
+  `"sends_to_network"`를 더합니다. 그러면 웹 검색과 웹 가져오기도 묻습니다.
+- **`sends_to_network만 있음`이면 묻지 않던 조회 도구를 묻습니다.** 괜찮으면 그대로 둡니다.
+- `직접 보세요`가 나오면 파일을 열어 `ask`에 두 낱말이 있는지 봅니다.
+
+## 4. 검사하고 설치하기
+
+**서버: 멈춤.** 검사는 잃는 것이 없습니다.
+
+```sh
+# [검사-1]
+"$NEW" validate-runtime-config --base-path "$BASE" &&
+"$NEW" validate-stores --base-path "$BASE"
+```
+
+- 설정 검사는 첫 번째 거절에서 멈추고, 저장소마다 첫 번째 거절만 나옵니다. 고친 뒤
+  **0으로 끝날 때까지** 다시 실행합니다.
+- `no longer used; the line can be deleted`는 경고입니다. 3-1의 키가 남아 있다는 뜻이고,
+  검사는 통과합니다.
+- `cannot be inspected safely`나 `has kind symbolic_link`가 나오면 그 경로가 링크인지
+  봅니다. `keepers`나 그 바로 아래라면 [고치기-링크]를 다시 실행합니다.
+- 저장소가 거절되면 [저장 상태 거절 해결](DURABLE-STORE-HARD-CUT.md)을 봅니다.
+  `--accept-store-quarantine`으로 넘어가지 마세요.
+
+통과하면 전체 배포 검사도 실행합니다. 작업 공간을 잠그므로 서버가 돌고 있으면
+거절합니다.
+
+```sh
+# [검사-2]
+MASC_DEPLOYMENT_PREFLIGHT_HELPER="$NEW" "$GATE" --base-path "$BASE"
+```
+
+이 검사가 TRPG 선언(3-2), Slack 답변 조건(3-3), Candle 감정사 선언(3-5)을 보는지는 확인하지
+못했습니다. masc 밖의 앱(1-1), 늦은 승인 기록(3-4), 외부 글 규칙(3-6)은 보지 않습니다. 직접
+다시 봅니다.
+
+모두 확인했으면 설치합니다. 처음 설치할 때와 같은 `--prefix`와 `--base-path`를
+씁니다. `MASC_PORT`를 주던 스크립트로 설치한다면 `MASC_HTTP_PORT`로 바꿉니다.
+
+```sh
+# [설치-1]
+curl -fsSL -o "$TOOLS/install.sh" "$URL/install.sh"
+bash "$TOOLS/install.sh" --version "$TAG" --base-path "$BASE" --force --no-wizard
+```
+
+3-2나 3-5에서 선언을 바꿨다면 이 설치가 그 패키지도 설치합니다. 설치 끝에
+`a carried Add-on package`로 시작하는 경고가 나왔으면, 원인을 풀고 서버를 시작하기 전에
+방금 설치한 `masc`로 다시 실행합니다.
+
+```sh
+# [설치-2]
+masc carried-addon-setup --declared --base-path "$BASE"
+```
+
+## 5. 시작한 뒤
+
+**서버: 0.90.0이 도는 중.**
+
+### 5-1. 시작 확인
+
+평소 쓰던 방법으로 서버를 시작하고 확인합니다.
+
+```sh
+# [확인-1]
+masc --version
+curl -fsS "$SERVER/health?full=1" |
+  jq '{overall_status, overall_status_reasons, operator_action_required,
+       operator_action_reasons, keeper_config_schema_status, keeper_config_errors,
+       keeper_config_probe_error, keeper_config_unknown_keys, keeper_fibers,
+       runtime_startup_degradation}'
+```
+
+- `keeper_config_schema_status`가 `ok`이고 `keeper_config_probe_error`가 `null`이어야
+  합니다. `keeper_config_errors`에 Keeper가 나오면 그 설정을 고칩니다.
+- `keeper_fibers`가 [적어두기-1]의 수보다 적으면 빠진 Keeper를 찾습니다. 막 시작했다면
+  조금 뒤 다시 봅니다.
+- `operator_action_required`가 `true`이거나 `overall_status`가 `ok`가 아니면 이유를
+  읽습니다. 이번 업그레이드로 생긴 것이면 풉니다.
+
+**열려 있던 대시보드 탭은 모두 새로 고치고, 켜 둔 TUI는 0.90.0으로 올려 다시 시작합니다.** 둘 다
+꼭 해야 합니다. 옛 화면과 옛 TUI는 없어진 주소와 값을 읽어서, 그 전까지 Shell과 도구 목록 읽기가 거절됩니다
+(#62204, #62215, #62222, #62224, #62225). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 0.90.0을
+설치합니다.
+
+3-2를 했다면 대시보드의 **Lanes → Add-ons**에 `trpg-table`이 붙었고 캠페인이 보이는지
+확인합니다. 3-5를 했다면 새 이름의 감정사가 붙었는지 봅니다.
+
+**Music Studio를 쓰면 0.90.0 소스에서 `scripts/install-alphatex.sh`를 다시 실행합니다.** 새
+대시보드와 전에 설치한 Studio는 함께 재생되지 않습니다. 대시보드를 소스에서 직접 빌드한다면
+`cargo`도 필요합니다. 없으면 대시보드는 빌드되지만 Studio에서 소리가 나지 않습니다 (#62395).
+
+### 5-2. 없어진 프롬프트에 저장한 글
+
+[찾기-1]의 「5-2」에 출력이 있을 때만 합니다. 0.90.0은 쓰는 곳이 없던 프롬프트 33개를
+지웠습니다. 거기에 저장해 둔 글은 전에도 동작을 바꾸지 않았고, 서버는 그대로 시작합니다.
+다만 지울 때까지 시작할 때마다 로그에 남습니다 (#62312).
+
+대시보드의 **공유 프롬프트** 화면에서 지웁니다. 서버가 쓰지 않는 글로 표시됩니다.
+
+### 5-3. 설정을 다른 서버로 옮기기
+
+0.90.0에서 새로 내보냅니다. 설정과 비밀값이 **한 파일**에 들어가고 처음에는 모두 선택되어
+있습니다 (#62205).
+
+- **같은 것을 두 서버가 함께 돌리지 않게 합니다.** 옛 서버를 멈추거나, 일정, 패치, Lane
+  Add-on, 커넥터 토큰, OAuth 로그인을 선택에서 뺍니다. 켜져 있던 것은 켜진 채로
+  들어갑니다.
+- 파일에 비밀값이 들어 있습니다. 공유 폴더에 두지 말고, 옮긴 뒤 지웁니다.
+- 받는 서버의 `[transport]`와 `[one_password]`는 바뀌지 않습니다.
+
+### 5-4. 알아둘 것
+
+- **승인 화면에서 가려지는 것이 달라졌습니다.** 비밀값만 가리고 명령의 나머지는 보여
+  줍니다 (#62214, #62216, #62221, #62254, #62299, #62326).
+  - 가립니다: `--password` 같은 플래그의 값, `AWS_SECRET_ACCESS_KEY=` 같은 변수의 값,
+    이름이 `password` 같은 칸의 값, `Authorization:` 같은 헤더의 값, 그 Keeper에 등록한
+    비밀값.
+  - **가리지 못할 수 있습니다:** `-p` 같은 짧은 플래그의 값, 빈칸이나 셸 기호, `$`, `*`,
+    쉼표, 역슬래시가 든 값, 파일 이름인 값. 명령이 하는 일일 수 있어 그대로 보여 줍니다.
+    TUI의 미리보기는 등록한 비밀값을 찾지 않습니다.
+  - 승인 화면을 녹화하거나 공유한다면 비밀값이 보일 수 있다고 여깁니다.
+- **모델을 고치는 화면이 하나로 모였습니다.** 대시보드의 **모델** 화면이 Observability의 Model
+  Routing과 설정 원문, Settings의 Providers & Models와 Routing & Failover를 대신합니다. 옛
+  주소는 이어지지 않습니다. `runtime.toml` 원문은 **Settings → Advanced**에서 고칩니다
+  (#62206). 서버가 도는 동안 편집기로 직접 고쳤으면 모델 화면의 **다시 읽기**를 누르거나
+  `masc setup`을 실행해야 적용됩니다 (#62416). TUI에서는 `Ctrl+L`이 여는 모델 화면이
+  Quotas & Credits와 Failover Lanes 탭, `/lane` 명령, 계정 창(`@`)의 Keeper용 계정을
+  대신합니다 (#62246, #62249).
+- 0.89.0이 MCP `tasks/`로 남긴 일은 0.90.0에서 모르는 일이라고 답합니다. 끝난 일의 결과는
+  `.masc/mcp-tasks/<taskId>.json`의 `status.result`에 있으니 필요하면 옮겨 둡니다 (#62345).
+- 화면 이름이 바뀌었습니다. Logs는 「서버 로그」와 「활동 기록」으로 나뉘고, 옛
+  `?mode=merged` 주소는 「서버 로그」를 엽니다. Account → Access의 「활동 기록」은 「접근
+  변경」입니다 (#62215). 「프롬프트」는 「공유 프롬프트」, 「샌드박스」는 「샌드박스 ·
+  디스크」(#62229), Keeper가 함께 쓰는 기억 화면은 「공유 기억」입니다 (#62303).
+- Tools 화면에 있던 설정 두 개는 원래 자리에서만 합니다. 메신저는 **Settings →
+  Connectors**, Keeper의 서비스 로그인은 그 Keeper의 설정입니다 (#62207).
+- Slack 앱의 Messages 탭에 보이는 추천 질문은 그 Slack 앱의 설정에서 바꿉니다. 서버가 써
+  넣던 것은 없어졌습니다. 앱 설정에 이미 있으면 보이지 않던 것입니다 (#62307).
+- 비용 화면에서 Exact-Output 통과율과 Keeper별 도구 호출·실패 수가 없어졌습니다. 도구
+  오류는 Tools의 「호출」에서 봅니다 (#62218).
+- 다시 시작한 뒤 Board, 설정, 기억 상태를 처음 열 때는 전보다 늦을 수 있습니다. 서버가
+  시작하면서 미리 계산해 두지 않습니다 (#62222).
 
 ## 모델 설정
 
 0.90.0을 설치하고 시작한 뒤에 봅니다. 0.90.0에는 [계정과 순서](models.md)를 고치는 **모델**
 화면이 생기고, 레인을 고치던 화면은 없어집니다.
 
-먼저 설정 파일의 모양을 봅니다. `BASE`는 `.masc` 폴더가 **들어 있는** 폴더입니다. 이 절의
-명령은 같은 셸에서 이어서 실행합니다.
+먼저 설정 파일의 모양을 봅니다. 새 셸이라면 [준비-1]부터 실행합니다.
 
 ```sh
-# [준비-1]
-BASE=/path/to/workspace
-M="$BASE/.masc"
-TOOLS="$(mktemp -d)"
+# [모델-1]
 grep -cE '^[[:space:]]*(\[(models|model_sets|runtime\.lanes)\.|slots[[:space:]]*=)' "$M/config/runtime.toml"
 ```
 
@@ -54,19 +866,15 @@ grep -cE '^[[:space:]]*(\[(models|model_sets|runtime\.lanes)\.|slots[[:space:]]*
 ### 기본 파일에서 다시 시작하기
 
 **서버: 멈춤.** 팀이나 한 모델을 고정한 플러그인이 있으면 하던 의뢰를 먼저 끝냅니다. 바꾼
-뒤에는 이어지지 않습니다. 새 셸이라면 [준비-1]부터 실행합니다. 이미 파일을 바꿨다면 `0`이
-나와도 남은 번호를 이어서 합니다.
-
-```sh
-# [멈추기-1]
-masc stop --base-path "$BASE"
-```
+뒤에는 이어지지 않습니다. [멈추기-1]로 서버를 멈춥니다. 새 셸이라면 [준비-1]부터 실행합니다.
+이미 파일을 바꿨다면 [모델-1]에서 `0`이 나와도 남은 번호를 이어서 합니다.
 
 1. 옛 파일을 `.before-orders`를 붙인 이름으로 옆에 두고 기본 파일을 놓습니다.
    `runtime.toml`이 링크이면 링크가 가리키는 파일을 바꿉니다. 중간에 멈추면 원인을 풀고
    그대로 다시 실행합니다. `.new`를 붙인 파일이 남았으면 지워도 됩니다. `ln`이
-   `File exists`로 끝나면 옛 파일을 이미 옆에 둔 것이고, 아무것도 바뀌지 않습니다. 이
-   명령은 `v0.90.0` 태그가 나온 뒤부터 됩니다.
+   `File exists`로 끝나면 옛 파일을 이미 옆에 둔 것이고, 아무것도 바뀌지 않습니다. 그런데도
+   [모델-1]이 `0`이 아니면, `.before-orders` 파일을 지우지 말고 다른 이름으로 옮긴 뒤 다시
+   실행합니다. 이 명령은 `v0.90.0` 태그가 나온 뒤부터 됩니다.
 
    `FROM`에는 작업 공간을 처음 만든 버전의 태그를 적습니다. 업그레이드는 `runtime.toml`을
    새 기본 파일로 바꾸지 않습니다. 모르면 `v0.88.0`으로 둡니다. 파일을 바꾸고 나면 마지막
@@ -77,13 +885,15 @@ masc stop --base-path "$BASE"
    # [새로-1]
    FROM=v0.88.0
    RAW=https://raw.githubusercontent.com/jeong-sik/masc
+   GOT="$(mktemp -d)"
    F="$(realpath "$M/config/runtime.toml")" &&
-   curl -fsSL -o "$TOOLS/runtime-0.90.0.toml" "$RAW/v0.90.0/config/runtime.toml" &&
-   curl -fsSL -o "$TOOLS/runtime-from.toml" "$RAW/$FROM/config/runtime.toml" &&
+   curl -fsSL -o "$GOT/runtime-0.90.0.toml" "$RAW/v0.90.0/config/runtime.toml" &&
+   curl -fsSL -o "$GOT/runtime-from.toml" "$RAW/$FROM/config/runtime.toml" &&
    { [ "$F" -ef "$F.before-orders" ] || ln "$F" "$F.before-orders"; } &&
-   cp "$TOOLS/runtime-0.90.0.toml" "$F.new" &&
+   cp -p "$F" "$F.new" &&
+   cat "$GOT/runtime-0.90.0.toml" > "$F.new" &&
    mv -f "$F.new" "$F" &&
-   diff -U0 -F '^\[' "$TOOLS/runtime-from.toml" "$F.before-orders"
+   diff -U0 -F '^\[' "$GOT/runtime-from.toml" "$F.before-orders"
    ```
 
 2. `+`로 시작하는 줄이 쓰던 값입니다. 그 가운데 **모델과 상관없는 것**을 새 파일의 같은
@@ -127,7 +937,7 @@ masc stop --base-path "$BASE"
    Add-ons**에서 플러그인의 「모델 배정」을 열어 역할마다 **현재 경로로 팀 다시 배정**이나
    **현재 연결로 다시 고정**을 누르고, **변경 내용 확인**과 **배정 저장**을 누릅니다.
 
-되돌리려면 서버를 멈추고 옛 파일을 제자리에 놓은 뒤 시작합니다. 그동안 새 파일에 한
+0.90.0에 머물면서 모델 설정만 되돌리려면 서버를 멈추고 옛 파일을 제자리에 놓은 뒤 시작합니다. 그동안 새 파일에 한
 설정은 사라지고, 6번에서 다시 배정한 플러그인은 한 번 더 배정합니다.
 
 ```sh
@@ -136,8 +946,245 @@ F="$(realpath "$M/config/runtime.toml")" &&
 mv -f "$F.before-orders" "$F"
 ```
 
+0.89.0으로 돌아갈 때는 이 명령이 아니라 [되돌아가야 한다면](#되돌아가야-한다면)을 씁니다.
+
 ## 프롬프트 프리셋
 
 0.89.0이나 그 전에 저장한 [프롬프트 프리셋](PROMPT-PRESETS.md)은 읽지 못합니다
 (`schema_version` 2). 목록에는 남고 지울 수만 있습니다. 설정을 다시 맞춘 뒤 새 이름으로
 저장합니다.
+
+## 되돌아가야 한다면
+
+**서버: 멈춤.** 2단계에서 백업한 뒤에 그만둘 때는 어디서든 이 절차를 씁니다. 0.90.0이 쓴
+기록을 0.89.0이 모두 읽는지는 확인하지 않았으므로 바이너리만 바꾸지 않습니다.
+
+0.90.0을 아직 켜지 않았고 3단계의 설정만 고쳤다면 되돌릴 필요 없이 0.89.0을 다시 켜도
+됩니다. 0.89.0은 지운 키 없이도 기본값으로 시작합니다. 3-2에서 TRPG 선언을 바꿨다면
+먼저 [고치기-trpg]가 보여 준 옛 줄을 되돌려 적습니다. 3-5에서 Candle 감정사의 이름을
+바꿨다면 선언과 세 표를 옛 이름으로 되돌리고 `operator_authority` 줄을 지웁니다.
+
+**잃는 것:** 백업한 뒤에 한 일 전부입니다. 지금 기록은 이름 끝에 `.masc-0.90.0`을 붙여
+옆에 남깁니다. 백업을 푸는 동안 두 벌이 있을 디스크 여유가 필요합니다.
+
+1. [멈추기-1]로 서버를 멈춥니다. 새 셸이라면 [준비-1]부터 실행합니다. 2단계에서
+   `BACKUP`을 바꿨다면 아래에서도 바꿉니다.
+
+   **먼저 백업 목록을 봅니다.** 되돌리면 목록에 있는 경로의 내용이 백업한 때로 바뀝니다.
+
+   ```sh
+   # [되돌리기-확인]
+   BACKUP="${BASE:?[준비-1]부터 실행하세요}/masc-0.89.0-backup.tar" &&
+   echo '== 백업 목록' &&
+   { cat "${BACKUP%.tar}-linked.txt"; echo '== .masc 안의 링크'; } &&
+   find "${M:?[준비-1]부터 실행하세요}/" -name playground -prune -o -type l \
+     -exec python3 -c 'import os, sys; [print(p, "->", os.path.realpath(p)) for p in sys.argv[1:]]' {} +
+   ```
+
+   - **목록에 masc와 상관없는 경로가 있으면** 되돌리지 말고, 목록 파일에서 그 줄을 먼저
+     지웁니다. [되돌리기-1]은 목록에 남은 경로만 되돌립니다.
+   - **목록 파일이 없다고 나오면** [백업-2]를 끝내지 않은 것입니다. 빈 목록을
+     `: > "${BACKUP%.tar}-linked.txt"`로 만듭니다.
+   - **`.masc` 밖을 가리키는 링크가 있는데 그 대상이 목록에 없으면** 그 내용은 백업되지
+     않았습니다. 되돌려도 0.90.0이 쓴 그대로 남아 0.89.0이 읽지 못할 수 있습니다. 따로
+     백업한 것이 없으면 되돌리지 말고 0.90.0에 머뭅니다. 목록에 있는 폴더의 안을 가리키는
+     것은 백업된 것입니다.
+
+   ```sh
+   # [되돌리기-1]
+   BACKUP="$BASE/masc-0.89.0-backup.tar"
+   (
+     set -e
+     LINKED="${BACKUP%.tar}-linked.txt"
+     DOING="${BACKUP%.tar}-restoring.txt"
+     tar -tf "$BACKUP" > /dev/null
+     test -e "$LINKED"
+     if grep -q '^/' "$LINKED"; then tar -tf "${BACKUP%.tar}-linked.tar" > /dev/null; fi
+     if [ ! -e "$DOING" ]; then
+       R="$(cd "$M" && pwd -P)"
+       { echo "$R"; awk 1 "$LINKED"; } |
+         while IFS= read -r p; do
+           if [ -e "$p.masc-0.90.0" ]; then echo "이미 있습니다: $p.masc-0.90.0" >&2; exit 1; fi
+         done
+       echo "$R" > "$DOING.new"
+       mv "$DOING.new" "$DOING"
+     fi
+     if grep -Fxq canceling "$DOING"; then echo "그만두던 중입니다. [되돌리기-취소]를 다시 실행하세요" >&2; exit 1; fi
+     IFS= read -r R < "$DOING"
+     aside() {
+       if grep -Fxq "moved $1" "$DOING"; then
+         if [ -e "$1" ]; then mv "$1" "$1.masc-half-$(date +%s)-$$"; fi
+       elif [ -e "$1" ] && [ -e "$1.masc-0.90.0" ]; then
+         echo "둘 다 있습니다: $1, $1.masc-0.90.0" >&2; return 1
+       else
+         if [ -e "$1" ]; then mv "$1" "$1.masc-0.90.0"; fi
+         echo "moved $1" >> "$DOING"
+       fi
+     }
+     aside "$R"
+     mkdir "$R"
+     tar -C "$R" -xpf "$BACKUP"
+     while IFS= read -r p || [ -n "$p" ]; do aside "$p"; done < "$LINKED"
+     if grep -q '^/' "$LINKED"; then
+       UNPACK="${BACKUP%.tar}-linked-unpack"
+       drop_unpack() {
+         [ -d "$UNPACK" ] || return 0
+         find "$UNPACK" -type d -exec chmod u+rwx {} \;
+         rm -rf "$UNPACK"
+       }
+       drop_unpack
+       (umask 077 && mkdir "$UNPACK")
+       tar -C "$UNPACK" -xpf "${BACKUP%.tar}-linked.tar"
+       grep '^/' "$LINKED" |
+         while IFS= read -r p; do mkdir -p "$(dirname "$p")"; mv "$UNPACK$p" "$p"; done
+       drop_unpack
+     fi
+     rm "$DOING"
+     echo "되돌렸습니다: $R"
+   )
+   ```
+
+   마지막에 `되돌렸습니다`가 나와야 합니다. `.masc` 안의 기록과 링크, 링크가 가리키던
+   곳의 내용이 모두 백업한 때로 돌아옵니다. `.masc`가 링크였다면 링크는 그대로이고
+   실제 폴더의 내용이 돌아옵니다. 링크가 가리키던 곳의 백업은 백업 옆의
+   `-linked-unpack` 폴더에 푼 뒤 목록에 있는 것만 제자리로 옮기고, 그 폴더는 지웁니다.
+
+   **중간에 멈췄으면 서버를 켜지 말고, 오류를 푼 뒤 이 블록을 그대로 다시 실행합니다.**
+   이름을 손으로 바꾸지 않습니다. 이 블록은 기록을 지우지 않습니다. 반쯤 푼 것은
+   이름 끝에 `.masc-half-<숫자>`를 붙여 옆에 두고 백업에서 다시 풀므로, 그만큼 디스크
+   여유가 더 필요합니다. 되돌리기를 마치고 서버를 확인한 뒤, 안을 보고 직접 지웁니다.
+
+   「이미 있습니다」가 나오면 전에 남긴 `.masc-0.90.0`이 있다는 뜻이고, 이번에는 아무것도
+   바꾸지 않았습니다. 바로 앞에서 끝낸 되돌리기를 또 실행한 것이 아니라면 **아직 되돌리지
+   않은 것**입니다. 나온 경로를 겹치지 않는 다른 이름으로 옮기고 다시 실행합니다.
+
+   「둘 다 있습니다」가 나오면 폴더를 옮기다 멈춘 것이라 한쪽에 파일이 빠져 있을 수
+   있습니다. 어느 쪽도 지우지 말고 `diff -rq <경로> <경로>.masc-0.90.0`으로 비교합니다.
+   온전한 쪽을 원래 이름에 두고, 다른 쪽은 겹치지 않는 새 이름으로 옮긴 뒤 같은 블록을
+   다시 실행합니다. 아래 `[되돌리기-취소]`에서 나와도 같습니다.
+
+   **되돌리기를 마치지 않고 그만두려면** 아래 블록으로 지금 기록을 제자리에 돌려놓습니다.
+   `.masc`만 손으로 옮기지 않습니다. 이미 `되돌렸습니다`가 나왔다면 쓰지 않습니다.
+
+   ```sh
+   # [되돌리기-취소]
+   (
+     set -e
+     LINKED="$BASE/masc-0.89.0-backup-linked.txt"
+     DOING="$BASE/masc-0.89.0-backup-restoring.txt"
+     IFS= read -r R < "$DOING"
+     echo canceling >> "$DOING"
+     { echo "$R"; awk 1 "$LINKED"; } |
+       while IFS= read -r p; do
+         [ -e "$p.masc-0.90.0" ] || continue
+         if [ -e "$p" ]; then
+           if grep -Fxq "back $p" "$DOING" || ! grep -Fxq "moved $p" "$DOING"; then
+             echo "둘 다 있습니다: $p, $p.masc-0.90.0" >&2; exit 1
+           fi
+           mv "$p" "$p.masc-half-$(date +%s)-$$"
+         fi
+         echo "back $p" >> "$DOING"
+         mv "$p.masc-0.90.0" "$p"
+       done
+     rm "$DOING"
+     echo "그만두었습니다: $R"
+   )
+   ```
+
+   `그만두었습니다`가 나와야 합니다. 중간에 멈췄으면 같은 블록을 다시 실행합니다. 2단계에서
+   `BACKUP`을 바꿨다면 두 경로도 바꿉니다.
+
+   마운트 지점은 이름을 바꿀 수 없어 `mv`에서 멈춥니다. 그때는 그 안의 내용을 다른
+   폴더로 옮기고 손으로 풉니다. `.masc`는 `tar -C "$M" -xpf "$BACKUP"`으로 풉니다. 링크가
+   가리키던 곳은 빈 새 폴더에 `tar -C <새 폴더> -xpf "${BACKUP%.tar}-linked.tar"`로 푼 뒤,
+   목록에 있는 경로만 제자리로 옮깁니다. `-C /`로 풀면 목록에서 지운 경로까지 덮어씁니다.
+   손으로 다 풀었으면
+   `$BASE/masc-0.89.0-backup-restoring.txt`를 지웁니다.
+2. [백업-4]에서 복사한 계정 저장소도 되돌립니다. 백업한 뒤에 권한이나 자격 증명을 바꿨다면
+   `.masc`만 되돌려서는 서버가 시작하지 않습니다. [백업-4]에서 「계정 기록이 없습니다」가
+   나왔다면 건너뜁니다.
+
+   ```sh
+   # [되돌리기-계정]
+   (
+     set -e
+     ACCOUNTS="${BACKUP%.tar}-accounts.jsonl"
+     check() {
+       if [ -e "$1.masc-0.90.0" ] && [ -e "$2" ] &&
+          ! cmp -s "$2" "$1" && ! cmp -s "$2" "$1.masc-0.90.0"; then
+         echo "이미 있습니다: $1.masc-0.90.0" >&2; exit 1
+       fi
+     }
+     put() {
+       if [ -e "$2" ] && [ ! -e "$1.masc-0.90.0" ]; then
+         cp -p "$2" "$1.masc-0.90.0.new"
+         mv "$1.masc-0.90.0.new" "$1.masc-0.90.0"
+       fi
+       cp -p "$1" "$2.masc-new"
+       mv "$2.masc-new" "$2"
+     }
+     { IFS= read -r STORE; IFS= read -r RECORD; } < "$ACCOUNTS.paths"
+     check "$ACCOUNTS" "$STORE"
+     check "$ACCOUNTS.record" "$RECORD"
+     put "$ACCOUNTS" "$STORE"
+     put "$ACCOUNTS.record" "$RECORD"
+     echo "되돌렸습니다: $STORE"
+   )
+   ```
+
+   `되돌렸습니다`가 나와야 합니다. 지금 저장소는 백업 옆에 이름 끝에 `.masc-0.90.0`을 붙여
+   남깁니다. 중간에 멈췄으면 그대로 다시 실행합니다.
+
+   「이미 있습니다」가 나오면 전에 되돌릴 때 남긴 파일이 있다는 뜻이고, 이번에는 아무것도
+   바꾸지 않았습니다. 백업 옆에서 이름이 `-accounts.jsonl.masc-0.90.0`과
+   `-accounts.jsonl.record.masc-0.90.0`으로 끝나는 두 파일을 겹치지 않는 다른 이름으로
+   옮기고 다시 실행합니다.
+3. 0.90.0을 설치했다면 0.89.0을 다시 설치합니다. 처음 설치할 때와 같은 `--prefix`를
+   씁니다. `--force`는 실행 파일을 바꾸고 작업 공간의 설정은 그대로 둡니다.
+
+   ```sh
+   # [되돌리기-2]
+   OLD="$(mktemp -d)"
+   curl -fsSL -o "$OLD/install.sh" \
+     https://github.com/jeong-sik/masc/releases/download/v0.89.0/install.sh &&
+   bash "$OLD/install.sh" --version v0.89.0 --base-path "$BASE" --force --no-wizard
+   masc --version
+   ```
+
+   `0.89.0`이 나와야 합니다.
+4. **백업한 뒤에 폐기한 자격 증명과 바꾼 권한은 백업한 때의 상태로 돌아가 있습니다.**
+   폐기하거나 거둔 것이 없으면 건너뜁니다. 서비스 자격 증명은 서버를 켜기 전에 0.89.0으로
+   다시 폐기합니다. `<ID>`는 목록의 첫 칸입니다.
+
+   ```sh
+   # [되돌리기-폐기]
+   masc auth service-credential list --base-path "$BASE"
+   masc auth service-credential revoke --base-path "$BASE" --credential '<ID>'
+   ```
+
+   나머지는 서버를 켠 뒤 바로 합니다. 개인 토큰(PAT)은 토큰의 주인만 대시보드에서 폐기할 수
+   있습니다. 다른 사람의 토큰은 그 사람에게 폐기를 부탁하거나, 관리자가 그 멤버를 막습니다.
+   막는 것은 폐기가 아닙니다. 막은 것을 풀면 토큰도 다시 쓸 수 있으니, 풀면 바로 주인이
+   폐기하게 합니다. 멤버의 역할을 바꾸거나 막거나 지우는 일은 관리자가 대시보드의
+   Account → Members에서 합니다. 허용 목록은 [계정 서버 설정](account-server-setup.md)의
+   방법으로 거둡니다.
+5. 평소처럼 서버를 시작하고 `curl -fsS "$SERVER/health/ready"`가 성공하는지 봅니다.
+   `되돌렸습니다`가 나온 것만으로는 0.89.0이 시작한다는 뜻이 아닙니다.
+
+## 문제가 없으면
+
+며칠 써 보고 문제가 없으면 정리합니다. 이 뒤로는 0.89.0으로 돌아갈 수 없습니다.
+
+- `$BASE/masc-0.89.0-backup`으로 시작하는 백업 파일을 지웁니다. 모두 옛 대화와 자격
+  증명을 담고 있습니다. `BACKUP`을 다른 곳으로 바꿨다면 그곳에서 지웁니다.
+- 되돌린 적이 있으면 이름 끝에 `.masc-0.90.0`이나 `.masc-half-<숫자>`가 붙은 것도 안을
+  보고 지웁니다.
+- [고치기-링크]로 바꾼 것이 있으면, 링크가 가리키던 옛 폴더도 다른 곳에서 쓰지 않는지
+  확인하고 지웁니다.
+- [새로-1]을 실행했다면 `runtime.toml` 옆의 `runtime.toml.before-orders`를 지웁니다.
+- `.masc/tool_usage/` 폴더를 지울 수 있습니다. 0.90.0은 쓰지 않습니다. 도구 호출 기록은 전처럼
+  `.masc/tool_calls`와 `.masc/audit`에 남습니다 (#62227).
+- `.masc/mcp-tasks/`에 0.89.0이 남긴 파일은 필요한 결과를 옮긴 뒤, 이 작업 공간을 쓰는 서버를
+  모두 멈추고 지울 수 있습니다. 0.90.0이 남긴 결과도 같은 폴더에 있으면 함께 지워집니다.
+  0.90.0도 `taskId`를 준 호출의 결과를 이 폴더에 남기고 스스로 지우지 않습니다. 도구가 돌려준
+  내용이 가려지지 않은 채 들어 있습니다 (#62437).

@@ -126,7 +126,7 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으로 읽은 수를 보여 줬습니다 (#62224).
 `GateConnectorImessageConfig.pollIntervalSec`도 `null`일 수 있습니다. 서버가 설정한 확인 주기를 거절했다는
 뜻입니다. 전에는 2초라고 답했습니다 (#62553). `GET /api/v1/gate/connector/status?name=imessage`의
-`poll_interval_sec`도 같습니다.
+`imessage_config.poll_interval_sec`도 같습니다.
 
 **승인 요청의 입력은 비밀값을 가려서 보냅니다** (#62451). 이름이 그대로라 쿼리는 거절되지 않고
 값만 달라집니다. 승인 요청을 읽는 앱이 있으면 확인합니다.
@@ -236,7 +236,8 @@ grep -rnE \
 
 - 서버가 살아 있는지만 보던 것이면 `/health/live`나 `/health/ready`로 바꿉니다.
   0.89.0에도 있으므로 지금 바꿔도 됩니다. 상태를 자세히 읽던 것이면
-  `/health?full=1`을 씁니다.
+  `/health?full=1`을 씁니다. 관리자만 읽는 주소라 관리자로 로그인한 세션 쿠키를 함께 보냅니다.
+  만드는 법은 [로그인 안내의 「스크립트와 curl」](sign-in.ko.md#스크립트와-curl)에 있습니다.
 - 읽던 주소는 위 표의 GraphQL 이름으로 바꿉니다. 쓰는 요청이 남는 주소도 함께 나오니, 읽는
   요청인지 먼저 봅니다. `/api/v1/tool-metrics/series/stream`과 `/api/v1/models/metrics/stream`은
   남습니다 (#62499).

@@ -361,51 +361,52 @@ let message_origin_of_fields fields =
      | None -> Error "message.origin is unknown")
 ;;
 
-let exact_message_fields fields =
-  let required = [ "index"; "role"; "artifact"; "media" ] in
-  let expected = if List.mem_assoc "origin" fields then "origin" :: required else required in
-  exact_fields expected fields
+let message_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"message"
+      ~required:[ "index"; "role"; "artifact"; "media" ]
+      ~optional:[ "origin" ]
+      json
+  in
+  let* index_json = field "index" fields in
+  let* index = nonnegative_int "message.index" index_json in
+  let* role_json = field "role" fields in
+  let* role_text = nonempty_string "message.role" role_json in
+  let* role =
+    match Agent_core.Types.role_of_string role_text with
+    | Some role -> Ok role
+    | None -> Error "message.role is not a known provider role"
+  in
+  let* origin = message_origin_of_fields fields in
+  let* artifact_json = field "artifact" fields in
+  let* artifact = artifact_of_json artifact_json in
+  let* media_json = field "media" fields in
+  let* media = stored_media_of_json media_json in
+  Ok
+    ( index
+    , { msg_index = index
+      ; msg_role = role
+      ; msg_origin = origin
+      ; msg_artifact = artifact
+      ; msg_media = media
+      } )
 ;;
 
-let message_of_json = function
-  | `Assoc fields when exact_message_fields fields ->
-    let* index_json = field "index" fields in
-    let* index = nonnegative_int "message.index" index_json in
-    let* role_json = field "role" fields in
-    let* role_text = nonempty_string "message.role" role_json in
-    let* role =
-      match Agent_core.Types.role_of_string role_text with
-      | Some role -> Ok role
-      | None -> Error "message.role is not a known provider role"
-    in
-    let* origin = message_origin_of_fields fields in
-    let* artifact_json = field "artifact" fields in
-    let* artifact = artifact_of_json artifact_json in
-    let* media_json = field "media" fields in
-    let* media = stored_media_of_json media_json in
-    Ok
-      ( index
-      , { msg_index = index
-        ; msg_role = role
-        ; msg_origin = origin
-        ; msg_artifact = artifact
-        ; msg_media = media
-        } )
-  | `Assoc _ -> Error "message fields are not exact"
-  | _ -> Error "message must be an object"
-;;
-
-let tool_schema_of_json = function
-  | `Assoc fields when exact_fields [ "index"; "name"; "artifact" ] fields ->
-    let* index_json = field "index" fields in
-    let* index = nonnegative_int "tool_schema.index" index_json in
-    let* name_json = field "name" fields in
-    let* name = nonempty_string "tool_schema.name" name_json in
-    let* artifact_json = field "artifact" fields in
-    let* artifact = artifact_of_json artifact_json in
-    Ok (index, { ts_index = index; ts_name = name; ts_artifact = artifact })
-  | `Assoc _ -> Error "tool_schema fields are not exact"
-  | _ -> Error "tool_schema must be an object"
+let tool_schema_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"tool_schema"
+      ~required:[ "index"; "name"; "artifact" ]
+      json
+  in
+  let* index_json = field "index" fields in
+  let* index = nonnegative_int "tool_schema.index" index_json in
+  let* name_json = field "name" fields in
+  let* name = nonempty_string "tool_schema.name" name_json in
+  let* artifact_json = field "artifact" fields in
+  let* artifact = artifact_of_json artifact_json in
+  Ok (index, { ts_index = index; ts_name = name; ts_artifact = artifact })
 ;;
 
 let list_field name decode fields =
@@ -429,94 +430,110 @@ let snapshot_fields =
   ; "tool_schemas"
   ]
 
-let ordinary_digest_of_json = function
-  | `Assoc fields
-    when exact_fields [ "message_index"; "snapshot_revision"; "snapshot_sha256"; "facts" ] fields ->
-    let* index = field "message_index" fields in
-    let* captured_message_index = nonnegative_int "automatic digest message index" index in
-    let* revision = field "snapshot_revision" fields in
-    let* snapshot_revision =
-      match revision with
-      | `Int positive when positive > 0 -> Ok positive
-      | _ -> Error "automatic digest snapshot revision must be positive"
+let ordinary_digest_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"automatic digest"
+      ~required:[ "message_index"; "snapshot_revision"; "snapshot_sha256"; "facts" ]
+      json
+  in
+  let* index = field "message_index" fields in
+  let* captured_message_index = nonnegative_int "automatic digest message index" index in
+  let* revision = field "snapshot_revision" fields in
+  let* snapshot_revision =
+    match revision with
+    | `Int positive when positive > 0 -> Ok positive
+    | _ -> Error "automatic digest snapshot revision must be positive"
+  in
+  let* snapshot_hash = field "snapshot_sha256" fields in
+  let* snapshot_hash = nonempty_string "automatic digest snapshot SHA-256" snapshot_hash in
+  let* snapshot_sha256 = Agent_core.Checkpoint_objects.digest_of_hex snapshot_hash in
+  let decode_id name fields =
+    let* value = field name fields in
+    match value with
+    | `String id when Keeper_memory_os_types.is_ordinary_memory_id id -> Ok id
+    | _ -> Error ("invalid automatic digest " ^ name)
+  in
+  let decode_fact json =
+    let* fact_fields =
+      Json_decode_fields.object_fields
+        ~context:"automatic digest fact"
+        ~required:[ "memory_id"; "fact_version" ]
+        json
     in
-    let* snapshot_hash = field "snapshot_sha256" fields in
-    let* snapshot_hash = nonempty_string "automatic digest snapshot SHA-256" snapshot_hash in
-    let* snapshot_sha256 = Agent_core.Checkpoint_objects.digest_of_hex snapshot_hash in
-    let decode_id name fields =
-      let* value = field name fields in
-      match value with
-      | `String id when Keeper_memory_os_types.is_ordinary_memory_id id -> Ok id
-      | _ -> Error ("invalid automatic digest " ^ name)
-    in
-    let decode_fact = function
-      | `Assoc fact_fields when exact_fields [ "memory_id"; "fact_version" ] fact_fields ->
-        let* memory_id = decode_id "memory_id" fact_fields in
-        let* fact_version = decode_id "fact_version" fact_fields in
-        Ok ({ memory_id; fact_version } : Keeper_memory_os_recall.ordinary_fact)
-      | _ -> Error "automatic digest fact fields are not exact"
-    in
-    let* fact_values = field "facts" fields in
-    (match fact_values with
-     | `List (_ :: _ as values) ->
-       let rec decode_facts parsed = function
-         | [] -> Ok (List.rev parsed)
-         | value :: more ->
-           let* fact = decode_fact value in
-           decode_facts (fact :: parsed) more
-       in
-       let* facts = decode_facts [] values in
-       let ids = List.map (fun (fact : Keeper_memory_os_recall.ordinary_fact) -> fact.memory_id) facts in
-       if List.length (List.sort_uniq String.compare ids) <> List.length ids
-       then Error "automatic digest repeats a memory ID"
-       else Ok { captured_message_index; snapshot_revision; snapshot_sha256; facts }
-     | _ -> Error "automatic digest must carry at least one fact")
-  | _ -> Error "automatic digest fields are not exact"
-;;
-
-let world_recall_of_json = function
-  | `Assoc fields when exact_fields [ "message_index"; "facts" ] fields ->
-    let* index = field "message_index" fields in
-    let* world_message_index = nonnegative_int "World recall message index" index in
-    let fact_fields = [ "fact_id"; "claim"; "revision"; "updated_seq" ] in
-    let decode_selection_use = function
-      | None -> Ok None
-      | Some (`String value) ->
-        (match Keeper_workspace_memory_selection.use_of_string value with
-         | Some _ as use -> Ok use
-         | None -> Error "invalid World recall selection use")
-      | Some _ -> Error "invalid World recall selection use"
-    in
+    let* memory_id = decode_id "memory_id" fact_fields in
+    let* fact_version = decode_id "fact_version" fact_fields in
+    Ok ({ memory_id; fact_version } : Keeper_memory_os_recall.ordinary_fact)
+  in
+  let* fact_values = field "facts" fields in
+  match fact_values with
+  | `List (_ :: _ as values) ->
     let rec decode_facts parsed = function
       | [] -> Ok (List.rev parsed)
-      | `Assoc fact :: rest
-        when exact_fields fact_fields fact || exact_fields ("selection_use" :: fact_fields) fact ->
-        let* fact_id = field "fact_id" fact in
-        let* claim = field "claim" fact in
-        let* revision = field "revision" fact in
-        let* updated_seq = field "updated_seq" fact in
-        let* selection_use = decode_selection_use (List.assoc_opt "selection_use" fact) in
-        (match fact_id, claim, revision, updated_seq with
-         | `String fact_id, `String claim, `Int revision, `Int updated_seq
-           when World_memory_types.is_world_fact_id fact_id
-                && String.trim claim <> "" && revision > 0 && updated_seq > 0 ->
-           let fact : Keeper_workspace_memory_host_recall.delivered_fact =
-             { fact_id; claim; revision; updated_seq; selection_use }
-           in
-           decode_facts (fact :: parsed) rest
-         | _, _, _, _ -> Error "invalid World recall fact")
-      | _ :: _ -> Error "World recall fact fields are not exact"
+      | value :: more ->
+        let* fact = decode_fact value in
+        decode_facts (fact :: parsed) more
     in
-    let* fact_values = field "facts" fields in
-    (match fact_values with
-     | `List (_ :: _ as values) ->
-       let* world_facts = decode_facts [] values in
-       let ids = List.map (fun (fact : Keeper_workspace_memory_host_recall.delivered_fact) -> fact.fact_id) world_facts in
-       if List.length (List.sort_uniq String.compare ids) <> List.length ids
-       then Error "World recall repeats a fact ID"
-       else Ok { world_message_index; world_facts }
-     | _ -> Error "World recall must carry at least one fact")
-  | _ -> Error "World recall fields are not exact"
+    let* facts = decode_facts [] values in
+    let ids = List.map (fun (fact : Keeper_memory_os_recall.ordinary_fact) -> fact.memory_id) facts in
+    if List.length (List.sort_uniq String.compare ids) <> List.length ids
+    then Error "automatic digest repeats a memory ID"
+    else Ok { captured_message_index; snapshot_revision; snapshot_sha256; facts }
+  | _ -> Error "automatic digest must carry at least one fact"
+;;
+
+let world_recall_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"World recall"
+      ~required:[ "message_index"; "facts" ]
+      json
+  in
+  let* index = field "message_index" fields in
+  let* world_message_index = nonnegative_int "World recall message index" index in
+  let decode_selection_use = function
+    | None -> Ok None
+    | Some (`String value) ->
+      (match Keeper_workspace_memory_selection.use_of_string value with
+       | Some _ as use -> Ok use
+       | None -> Error "invalid World recall selection use")
+    | Some _ -> Error "invalid World recall selection use"
+  in
+  let rec decode_facts parsed = function
+    | [] -> Ok (List.rev parsed)
+    | json :: rest ->
+      let* fact =
+        Json_decode_fields.object_fields
+          ~context:"World recall fact"
+          ~required:[ "fact_id"; "claim"; "revision"; "updated_seq" ]
+          ~optional:[ "selection_use" ]
+          json
+      in
+      let* selection_use = decode_selection_use (List.assoc_opt "selection_use" fact) in
+      (match
+         ( List.assoc "fact_id" fact
+         , List.assoc "claim" fact
+         , List.assoc "revision" fact
+         , List.assoc "updated_seq" fact )
+       with
+       | `String fact_id, `String claim, `Int revision, `Int updated_seq
+         when World_memory_types.is_world_fact_id fact_id
+              && String.trim claim <> "" && revision > 0 && updated_seq > 0 ->
+         let fact : Keeper_workspace_memory_host_recall.delivered_fact =
+           { fact_id; claim; revision; updated_seq; selection_use }
+         in
+         decode_facts (fact :: parsed) rest
+       | _, _, _, _ -> Error "invalid World recall fact")
+  in
+  let* fact_values = field "facts" fields in
+  match fact_values with
+  | `List (_ :: _ as values) ->
+    let* world_facts = decode_facts [] values in
+    let ids = List.map (fun (fact : Keeper_workspace_memory_host_recall.delivered_fact) -> fact.fact_id) world_facts in
+    if List.length (List.sort_uniq String.compare ids) <> List.length ids
+    then Error "World recall repeats a fact ID"
+    else Ok { world_message_index; world_facts }
+  | _ -> Error "World recall must carry at least one fact"
 ;;
 
 let of_json = function
@@ -547,15 +564,24 @@ let of_json = function
         Ok (Some id, fields, shape)
       else Ok (None, fields, schema)
     in
+    let exact ?optional required =
+      Json_decode_fields.object_members
+        ~context:"provider-input snapshot"
+        ~required
+        ?optional
+        fields
+    in
     let* reply_request_node_id, automatic_memory_digest, automatic_world_recall =
       match schema with
-      | "masc.provider-input-snapshot.v1" when exact_fields snapshot_fields fields ->
+      | "masc.provider-input-snapshot.v1" ->
+        let* () = exact snapshot_fields in
         Ok (None, None, None)
-      | "masc.provider-input-snapshot.v2" when exact_fields bound_fields fields ->
+      | "masc.provider-input-snapshot.v2" ->
+        let* () = exact bound_fields in
         let* node = read_reply_node () in
         Ok (node, None, None)
-      | "masc.provider-input-snapshot.v3"
-        when exact_fields ("automatic_memory_digest" :: bound_fields) fields ->
+      | "masc.provider-input-snapshot.v3" ->
+        let* () = exact ("automatic_memory_digest" :: bound_fields) in
         let* node = read_reply_node () in
         (match node with
          | None -> Error "automatic digest needs a bound reply request"
@@ -563,23 +589,23 @@ let of_json = function
            let* digest = read_ordinary () in
            Ok (node, Some digest, None))
       | "masc.provider-input-snapshot.v4" ->
-        let has_ordinary = List.mem_assoc "automatic_memory_digest" fields in
-        let required = "automatic_world_recall" :: bound_fields in
-        let required = if has_ordinary then "automatic_memory_digest" :: required else required in
-        if not (exact_fields required fields) then Error "snapshot fields are not exact"
-        else
-          let* node = read_reply_node () in
-          (match node with
-           | None -> Error "World recall needs a bound reply request"
-           | Some _ ->
-             let* recall = field "automatic_world_recall" fields in
-             let* recall = world_recall_of_json recall in
-             let* ordinary = if has_ordinary then Result.map Option.some (read_ordinary ()) else Ok None in
-             Ok (node, ordinary, Some recall))
-      | "masc.provider-input-snapshot.v1"
-      | "masc.provider-input-snapshot.v2"
-      | "masc.provider-input-snapshot.v3" ->
-        Error "snapshot fields are not exact"
+        let* () =
+          exact
+            ("automatic_world_recall" :: bound_fields)
+            ~optional:[ "automatic_memory_digest" ]
+        in
+        let* node = read_reply_node () in
+        (match node with
+         | None -> Error "World recall needs a bound reply request"
+         | Some _ ->
+           let* recall = field "automatic_world_recall" fields in
+           let* recall = world_recall_of_json recall in
+           let* ordinary =
+             if List.mem_assoc "automatic_memory_digest" fields
+             then Result.map Option.some (read_ordinary ())
+             else Ok None
+           in
+           Ok (node, ordinary, Some recall))
       | unknown -> Error ("unknown schema " ^ unknown)
     in
     let* () =
@@ -1000,7 +1026,11 @@ let read_reply_message_rows ~config manifest =
       | Dated_jsonl.Parsed (`Assoc fields)
         when List.assoc_opt "reply_capture_id" fields = Some capture_json ->
         let rows =
-          if exact_fields [ "reply_capture_id"; "body_sha256"; "message_rows" ] fields
+          if Result.is_ok
+               (Json_decode_fields.object_members
+                  ~context:"reply message rows"
+                  ~required:[ "reply_capture_id"; "body_sha256"; "message_rows" ]
+                  fields)
              && List.assoc_opt "body_sha256" fields = Some (`String snapshot.wire.body_sha256)
           then Option.bind (List.assoc_opt "message_rows" fields) (fun json ->
             match Llm_provider.Request_wire_observer.message_rows_of_yojson json with

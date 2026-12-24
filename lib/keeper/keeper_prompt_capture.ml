@@ -264,17 +264,14 @@ let stored_block_to_json sb =
     ]
 ;;
 
-let stored_block_of_json = function
-  | `Assoc fields when exact_fields [ "id"; "artifact" ] fields ->
-    let* id_json = field "id" fields in
-    let* raw_id = nonempty_string "block.id" id_json in
-    let* sb_id = Prompt_block_id.of_string raw_id in
-    let* art_json = field "artifact" fields in
-    let* sb_artifact = artifact_of_json art_json in
-    Ok { sb_id; sb_artifact }
-  | `Assoc _ -> Error "block fields are not exact"
-  | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null ->
-    Error "block must be an object"
+let stored_block_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields ~context:"block" ~required:[ "id"; "artifact" ] json
+  in
+  let* raw_id = nonempty_string "block.id" (List.assoc "id" fields) in
+  let* sb_id = Prompt_block_id.of_string raw_id in
+  let* sb_artifact = artifact_of_json (List.assoc "artifact" fields) in
+  Ok { sb_id; sb_artifact }
 ;;
 
 let ordinary_memory_ids_to_json = function
@@ -337,104 +334,105 @@ let decode_stored_blocks = function
     Error "blocks must be a list"
 ;;
 
-let row_of_json = function
-  | `Assoc fields
-    when exact_fields
-           [ "schema"
-           ; "keeper"
-           ; "trace_id"
-           ; "absolute_turn"
-           ; "turn_ref"
-           ; "captured_at"
-           ; "blocks"
-           ; "assembled"
-           ; "system_prompt"
-           ; "system_prompt_partition"
-           ]
-           (List.remove_assoc "ordinary_memory_ids" fields) ->
-    let* schema_json = field "schema" fields in
-    let* schema = nonempty_string "schema" schema_json in
-    let* () =
-      if String.equal schema row_schema
-      then Ok ()
-      else Error ("unknown schema " ^ schema)
-    in
-    let* keeper_json = field "keeper" fields in
-    let* row_keeper = nonempty_string "keeper" keeper_json in
-    let* trace_json = field "trace_id" fields in
-    let* row_trace_id = nonempty_string "trace_id" trace_json in
-    let* turn_json = field "absolute_turn" fields in
-    let* row_absolute_turn = nonnegative_int "absolute_turn" turn_json in
-    let* turn_ref_json = field "turn_ref" fields in
-    let* row_turn_ref = Ids.Turn_ref.of_yojson turn_ref_json in
-    let expected_turn_ref =
-      Ids.Turn_ref.make ~trace_id:row_trace_id ~absolute_turn:row_absolute_turn
-    in
-    let* () =
-      if Ids.Turn_ref.equal row_turn_ref expected_turn_ref
-      then Ok ()
-      else Error "turn_ref does not match trace_id and absolute_turn"
-    in
-    let* captured_at_json = field "captured_at" fields in
-    let* row_captured_at =
-      match captured_at_json with
-      | `Float value when Float.is_finite value && value >= 0. -> Ok value
-      | `Int value when value >= 0 -> Ok (Float.of_int value)
-      | `Float _ | `Int _ | `Assoc _ | `List _ | `String _ | `Bool _ | `Intlit _ | `Null ->
-        Error "captured_at must be a non-negative finite number"
-    in
-    let* blocks_json = field "blocks" fields in
-    let* row_blocks = decode_stored_blocks blocks_json in
-    let* row_ordinary_memory_ids =
-      match List.assoc_opt "ordinary_memory_ids" fields with
-      | None | Some `Null -> Ok None
-      | Some (`List ids) ->
-        let rec decode acc = function
-          | [] -> Ok (Some (List.rev acc))
-          | `String id :: rest -> decode (id :: acc) rest
-          | _ :: _ -> Error "ordinary_memory_ids must contain strings"
-        in
-        decode [] ids
-      | Some _ -> Error "ordinary_memory_ids must be a list or null"
-    in
-    let* () = validate_ordinary_memory_ids row_ordinary_memory_ids
-        ~has_recall:(List.exists (fun block -> Prompt_block_id.equal block.sb_id Memory_os_recall
-          && block.sb_artifact.art_bytes > 0) row_blocks) in
-    let* assembled_json = field "assembled" fields in
-    let* row_assembled =
-      match assembled_json with
-      | `Null -> Ok None
-      | (`Assoc _ | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _) as json ->
-        Result.map Option.some (artifact_of_json json)
-    in
-    let* sys_json = field "system_prompt" fields in
-    let* part_json = field "system_prompt_partition" fields in
-    let* row_system_prompt, row_system_prompt_partition =
-      match sys_json, part_json with
-      | `Null, `Null -> Ok (None, None)
-      | (`Assoc _ as art_json), (`Assoc _ as partition)
-        when valid_system_prompt_partition partition ->
-        let* art = artifact_of_json art_json in
-        Ok (Some art, Some partition)
-      | ( (`Null | `Assoc _ | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _)
-        , (`Null | `Assoc _ | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _) ) ->
-        Error "capture system prompt and partition must be present together"
-    in
-    Ok
-      { row_keeper
-      ; row_trace_id
-      ; row_absolute_turn
-      ; row_turn_ref
-      ; row_captured_at
-      ; row_blocks
-      ; row_ordinary_memory_ids
-      ; row_assembled
-      ; row_system_prompt
-      ; row_system_prompt_partition
-      }
-  | `Assoc _ -> Error "capture row fields are not exact"
-  | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null ->
-    Error "capture row must be an object"
+let row_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"capture row"
+      ~required:
+        [ "schema"
+        ; "keeper"
+        ; "trace_id"
+        ; "absolute_turn"
+        ; "turn_ref"
+        ; "captured_at"
+        ; "blocks"
+        ; "assembled"
+        ; "system_prompt"
+        ; "system_prompt_partition"
+        ]
+      ~optional:[ "ordinary_memory_ids" ]
+      json
+  in
+  let* schema_json = field "schema" fields in
+  let* schema = nonempty_string "schema" schema_json in
+  let* () =
+    if String.equal schema row_schema
+    then Ok ()
+    else Error ("unknown schema " ^ schema)
+  in
+  let* keeper_json = field "keeper" fields in
+  let* row_keeper = nonempty_string "keeper" keeper_json in
+  let* trace_json = field "trace_id" fields in
+  let* row_trace_id = nonempty_string "trace_id" trace_json in
+  let* turn_json = field "absolute_turn" fields in
+  let* row_absolute_turn = nonnegative_int "absolute_turn" turn_json in
+  let* turn_ref_json = field "turn_ref" fields in
+  let* row_turn_ref = Ids.Turn_ref.of_yojson turn_ref_json in
+  let expected_turn_ref =
+    Ids.Turn_ref.make ~trace_id:row_trace_id ~absolute_turn:row_absolute_turn
+  in
+  let* () =
+    if Ids.Turn_ref.equal row_turn_ref expected_turn_ref
+    then Ok ()
+    else Error "turn_ref does not match trace_id and absolute_turn"
+  in
+  let* captured_at_json = field "captured_at" fields in
+  let* row_captured_at =
+    match captured_at_json with
+    | `Float value when Float.is_finite value && value >= 0. -> Ok value
+    | `Int value when value >= 0 -> Ok (Float.of_int value)
+    | `Float _ | `Int _ | `Assoc _ | `List _ | `String _ | `Bool _ | `Intlit _ | `Null ->
+      Error "captured_at must be a non-negative finite number"
+  in
+  let* blocks_json = field "blocks" fields in
+  let* row_blocks = decode_stored_blocks blocks_json in
+  let* row_ordinary_memory_ids =
+    match List.assoc_opt "ordinary_memory_ids" fields with
+    | None | Some `Null -> Ok None
+    | Some (`List ids) ->
+      let rec decode acc = function
+        | [] -> Ok (Some (List.rev acc))
+        | `String id :: rest -> decode (id :: acc) rest
+        | _ :: _ -> Error "ordinary_memory_ids must contain strings"
+      in
+      decode [] ids
+    | Some _ -> Error "ordinary_memory_ids must be a list or null"
+  in
+  let* () = validate_ordinary_memory_ids row_ordinary_memory_ids
+      ~has_recall:(List.exists (fun block -> Prompt_block_id.equal block.sb_id Memory_os_recall
+        && block.sb_artifact.art_bytes > 0) row_blocks) in
+  let* assembled_json = field "assembled" fields in
+  let* row_assembled =
+    match assembled_json with
+    | `Null -> Ok None
+    | (`Assoc _ | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _) as json ->
+      Result.map Option.some (artifact_of_json json)
+  in
+  let* sys_json = field "system_prompt" fields in
+  let* part_json = field "system_prompt_partition" fields in
+  let* row_system_prompt, row_system_prompt_partition =
+    match sys_json, part_json with
+    | `Null, `Null -> Ok (None, None)
+    | (`Assoc _ as art_json), (`Assoc _ as partition)
+      when valid_system_prompt_partition partition ->
+      let* art = artifact_of_json art_json in
+      Ok (Some art, Some partition)
+    | ( (`Null | `Assoc _ | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _)
+      , (`Null | `Assoc _ | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _) ) ->
+      Error "capture system prompt and partition must be present together"
+  in
+  Ok
+    { row_keeper
+    ; row_trace_id
+    ; row_absolute_turn
+    ; row_turn_ref
+    ; row_captured_at
+    ; row_blocks
+    ; row_ordinary_memory_ids
+    ; row_assembled
+    ; row_system_prompt
+    ; row_system_prompt_partition
+    }
 ;;
 
 let row_of_recent_entry = function

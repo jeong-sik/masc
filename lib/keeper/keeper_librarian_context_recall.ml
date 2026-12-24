@@ -25,24 +25,27 @@ let index_json index =
     ; "artifact", Tool_output.normalized_artifact_ref_to_json index.artifact
     ]
 
-let index_of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)
-      = ["artifact"; "generation"; "pocket_count"; "revision"; "source_count"] ->
-    (match List.assoc "generation" fields, List.assoc "revision" fields,
-       List.assoc "pocket_count" fields,
-       List.assoc "source_count" fields,
-       Tool_output.normalized_artifact_ref_of_json (List.assoc "artifact" fields) with
-     | `String generation, `Int revision, `Int pocket_count, `Int source_count,
-       Tool_output.Decoded_normalized_artifact_ref artifact
-       when String.trim generation <> "" && String.equal generation (String.trim generation)
-            && revision > 0 && pocket_count >= 0 && source_count >= 0 ->
-       Ok { generation; revision; pocket_count; source_count; artifact }
-     | _, _, _, _,
-       ( Tool_output.Not_normalized_artifact_ref
-       | Tool_output.Invalid_normalized_artifact_ref _
-       | Tool_output.Decoded_normalized_artifact_ref _ ) ->
-       Error "invalid working context recall index fields")
-  | _ -> Error "invalid working context recall index"
+let index_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"working context recall index"
+      ~required:["generation"; "revision"; "pocket_count"; "source_count"; "artifact"]
+      json
+  in
+  match List.assoc "generation" fields, List.assoc "revision" fields,
+     List.assoc "pocket_count" fields,
+     List.assoc "source_count" fields,
+     Tool_output.normalized_artifact_ref_of_json (List.assoc "artifact" fields) with
+   | `String generation, `Int revision, `Int pocket_count, `Int source_count,
+     Tool_output.Decoded_normalized_artifact_ref artifact
+     when String.trim generation <> "" && String.equal generation (String.trim generation)
+          && revision > 0 && pocket_count >= 0 && source_count >= 0 ->
+     Ok { generation; revision; pocket_count; source_count; artifact }
+   | _, _, _, _,
+     ( Tool_output.Not_normalized_artifact_ref
+     | Tool_output.Invalid_normalized_artifact_ref _
+     | Tool_output.Decoded_normalized_artifact_ref _ ) ->
+     Error "invalid working context recall index fields"
 
 let read file =
   if not (Sys.file_exists file) then Ok None

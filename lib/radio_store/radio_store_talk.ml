@@ -228,17 +228,29 @@ let since_the_answer =
      AND (r.rowid IS NOT NULL OR s.created_at > a.updated_at) \
      AND (s.kind = 'track' OR (s.kind = 'voice' AND s.is_panel = 0)))" ]
 
+(* Only the last callout that calls can count, and it is nearly always among
+   the first of these. *)
+let callouts_at_a_time = 16
+
 let callout db ~channel ?host ?since () =
-  let* callouts =
+  let since = Option.map Instant.parts since in
+  let batch passed =
     rows db ~extra:since_the_answer
-      "a.channel = ? AND a.callout_guest IS NOT NULL ORDER BY a.updated_at DESC, r.rowid DESC, a.turn_index DESC"
-      [ Db.text channel ]
+      "a.channel = ? AND a.callout_guest IS NOT NULL \
+       ORDER BY a.updated_at DESC, r.rowid DESC, a.turn_index DESC LIMIT ? OFFSET ?"
+      [ Db.text channel; Db.number callouts_at_a_time; Db.number passed ]
       (fun kept row ->
          let* co_next_turn = Column.flag_at row after_the_columns in
          let* co_asked_since = Column.flag_at row (after_the_columns + 1) in
          let* co_moved_on = Column.flag_at row (after_the_columns + 2) in
          Ok (kept, { Laws.co_ask = kept.ask; co_next_turn; co_asked_since; co_moved_on })) in
-  let found = Laws.called host (Option.map Instant.parts since) (List.map snd callouts) in
-  Ok (Option.bind found (fun (found : Laws.callout) ->
-      List.find_map
-        (fun (kept, _) -> if String.equal kept.ask.ak_id found.co_ask.ak_id then Some kept else None) callouts))
+  let rec look passed =
+    let* there = batch passed in
+    let callouts = List.map snd there in
+    if List.length there = callouts_at_a_time && not (List.exists (Laws.calls host since) callouts) then
+      look (passed + callouts_at_a_time)
+    else
+      Ok (Option.bind (Laws.called host since callouts) (fun (found : Laws.callout) ->
+          List.find_map
+            (fun (kept, _) -> if String.equal kept.ask.ak_id found.co_ask.ak_id then Some kept else None) there)) in
+  look 0

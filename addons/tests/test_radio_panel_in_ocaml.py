@@ -583,6 +583,16 @@ class Work:
         far = self.rng.choice((0.0, 0.0, 0.0, 0.0, WEEK))
         return ["decided early", channel, host, self.programme(channel), ask, self.now() + far]
 
+    def offers(self) -> list[Request]:
+        """Somebody is asked to take over an hour. An invitation to a talk ends that, whatever the channel."""
+        rng, channel, now = self.rng, self.channel(), self.now()
+        fields: dict[str, str | float | None] = {
+            "id": f"offer-{self.instants}", "channel": channel, "slot_start": int(now), "primary_host": "ann",
+            "relief_host": rng.choice(GUESTS), "state": rng.choice(("open", "open", "accepted")), "created_at": now,
+            "expires_at": now + WEEK, "updated_at": now}
+        values = ", ".join(sql(value) for value in fields.values())
+        return [["run", f"INSERT INTO standby_offers({', '.join(fields)}) VALUES({values})"]]
+
     def looks_at_the_floor(self, channel: str) -> list[Request]:
         programme = self.rng.choice((self.programme(channel), self.programme(channel), None))
         return [["floor", channel, self.programme(channel)], ["leave floor", channel, programme],
@@ -637,6 +647,7 @@ class Work:
             (24, lambda: self.played(channel)),
             (3, self.dropped),
             (2, self.loose),
+            (3, self.offers),
             (4, self.sources),
             (5, self.invited),
             (3, lambda: [["expire questions", channel, self.cutoff(), self.now()]]),

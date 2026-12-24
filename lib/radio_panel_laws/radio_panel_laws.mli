@@ -150,16 +150,14 @@ type decision =
 val ahead : string -> int -> int -> int option -> piece -> bool
 
 val decided_early :
-  string -> string -> int -> int -> int option -> exchange -> decision
-  option
+  string -> string -> int -> int -> int option -> exchange -> decision option
 
 type callout = { co_ask : ask; co_next_turn : bool; co_asked_since : 
                  bool; co_moved_on : bool }
 
 val calls : string option -> int option -> callout -> bool
 
-val called :
-  string option -> int option -> callout list -> callout option
+val called : string option -> int option -> callout list -> callout option
 
 type letter = { lt_channel : string option; lt_thread : string option;
                 lt_guest : string option; lt_host : string option }

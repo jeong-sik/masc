@@ -448,6 +448,7 @@
 (include stanzas/test_graphql_persisted_documents.inc)
 (include stanzas/test_vision_attachments_overhaul.inc)
 (include stanzas/test_keeper_music_render.inc)
+(include stanzas/test_soundfont_instrument.inc)
 
 (test
  (name test_server_standalone_lane_projection)

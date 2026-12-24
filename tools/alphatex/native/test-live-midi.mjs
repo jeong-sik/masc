@@ -46,12 +46,12 @@ for invalid in [#"{"kind":"endpoint","channels":[]}"#,#"{"kind":"channels","chan
 let source=UmpLiveSource(endpoint:9,uid:10);try source.check();identity=11;refuses{try source.check()};identity=10
 propertyFailure=true;refuses{try source.check()};propertyFailure=false;offline=1;refuses{try source.check()};offline=0
 func owner(_ value:UmpLivePlan=plan([route()]))throws->UmpLiveInput{let o=try UmpLiveInput(plan:value);o.sources=[9:source];o.state = .running;o.accepting=true;o.now={100};return o}
-func input(_ owner:UmpLiveInput,_ words:[UInt32],host:UInt64=100,protocolID:MIDIProtocolID = ._2_0){
+func input(_ owner:UmpLiveInput,_ words:[UInt32],host:UInt64=100,protocolID:MIDIProtocolID = ._2_0,from endpoint:Int=9){
  let size=MemoryLayout<MIDIEventList>.size+words.count*4
  let raw=UnsafeMutableRawPointer.allocate(byteCount:size,alignment:MemoryLayout<MIDIEventList>.alignment);defer{raw.deallocate()}
  let list=raw.assumingMemoryBound(to:MIDIEventList.self),first=MIDIEventListInit(list,protocolID)
  words.withUnsafeBufferPointer{_ = MIDIEventListAdd(list,size,first,host,$0.count,$0.baseAddress!)}
- owner.receive(UnsafePointer(list),context:UnsafeMutableRawPointer(bitPattern:9))
+ owner.receive(UnsafePointer(list),context:UnsafeMutableRawPointer(bitPattern:endpoint))
 }
 func close(_ owner:UmpLiveInput,_ failed:Bool=false){var ended=0;owner.onClosed={error in precondition((error != nil)==failed);ended+=1};owner.stop();pump{owner.state == .closed};precondition(ended==1 && owner.pendingWords==0 && owner.pending.isEmpty && !owner.accepting && owner.outputs.allSatisfy{$0.closed});owner.stop();precondition(ended==1)}
 // The active acknowledgement must retain its first callback, while sends stay
@@ -64,6 +64,10 @@ try startup.reviewStartup();pump{startup.pendingWords==0};precondition(sent.map{
 let latched=try owner();sent=[];input(latched,on);input(latched,[0x20903c7f],protocolID:._1_0)
 precondition(latched.firstFailure != nil && !latched.accepting);pump{latched.state == .closed}
 precondition(sent.isEmpty && latched.pendingWords==0)
+// A keyboard whose route is still opening or has just closed can call as well. It
+// reaches no route, and the keyboards that play go on.
+let joining=try owner();sent=[];input(joining,on,from:11);input(joining,on);pump{joining.pendingWords==0}
+precondition(joining.firstFailure == nil && sent.map{$0.1}==[on]);close(joining)
 // A large variable-sized event packet preserves complete messages and exact words.
 let large=try owner();sent=[];let words=Array(repeating:on+off,count:40).flatMap{$0};input(large,words)
 precondition(large.pendingWords==160);pump{large.pendingWords==0};precondition(sent.flatMap{$0.1}==words);close(large)

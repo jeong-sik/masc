@@ -278,12 +278,14 @@ final class UmpLiveInput {
     }
     func receive(_ list: UnsafePointer<MIDIEventList>, context: UnsafeMutableRawPointer?) {
         lock.lock()
-        guard accepting else { lock.unlock(); return }
-        let source = context.flatMap { sources[MIDIEndpointRef(UInt(bitPattern: $0))] }
+        // CoreMIDI calls on its own thread, so a source that `live-set` is opening
+        // or has just closed can still deliver. It has no live route: like input
+        // before startup, its packet is left out and the other routes go on.
+        guard accepting, let source = context.flatMap({ sources[MIDIEndpointRef(UInt(bitPattern: $0))] }) else { lock.unlock(); return }
         callbacks.enter(); lock.unlock()
         defer { callbacks.leave() }
-        guard list.pointee.protocol == ._2_0, let source else {
-            fail(MidiFailure("unbound live MIDI callback or protocol")); return
+        guard list.pointee.protocol == ._2_0 else {
+            fail(MidiFailure("live MIDI input did not arrive in protocol 2")); return
         }
         var packet = UnsafeRawPointer(list).advanced(by: MemoryLayout<MIDIEventList>.offset(of: \.packet)!)
         for _ in 0..<list.pointee.numPackets {

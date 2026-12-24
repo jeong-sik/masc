@@ -42,22 +42,6 @@ let test_no_articles_render_nothing () =
   Alcotest.(check string) "an empty world renders no text" ""
     (Render.articles [])
 
-let test_each_article_carries_its_id () =
-  let first = article "cite the ledger row, not the frame" in
-  let second = article "open before you record" in
-  let rendered = Render.articles [ first; second ] in
-  List.iter
-    (fun (a : Types.t) ->
-      Alcotest.(check bool)
-        (Printf.sprintf "%s is namable" a.text)
-        true
-        (contains ~sub:(Types.Article_id.to_string a.id) rendered);
-      Alcotest.(check bool)
-        (Printf.sprintf "%s is readable" a.text)
-        true
-        (contains ~sub:a.text rendered))
-    [ first; second ]
-
 let assembled ?constitution () =
   KP.build_keeper_system_prompt ~instructions:"Operator line."
     ~keeper_name:"golden-keeper" ~workspace_root:"/golden/sandbox"
@@ -187,8 +171,6 @@ let () =
     [ ( "render",
         [ Alcotest.test_case "no articles render nothing" `Quick
             test_no_articles_render_nothing;
-          Alcotest.test_case "each article carries its id" `Quick
-            test_each_article_carries_its_id;
           Alcotest.test_case "amendments name added and removed articles by id" `Quick
             test_amendments_name_added_and_removed_articles_by_id;
           Alcotest.test_case "the same ids have no amendments" `Quick

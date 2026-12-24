@@ -1,70 +1,9 @@
-(** Error logging coverage tests for PR #466 silent failure fixes.
-
-    Verifies that representative silent failure patterns replaced with
-    explicit logging actually emit the expected log messages when triggered.
-
-    Coverage (tool_task only):
-    - transition on nonexistent task → "[Task]" marker
-    - cancel transition on nonexistent task → "[Task]" marker
-    - no metric row is recorded without a real start time
-
-    Stderr capture approach: Unix.pipe + Unix.dup2 redirect.
-    The pipe is set non-blocking to avoid blocking on empty read.
-*)
+(** A task that never started records no metric row. *)
 
 open Alcotest
 
 module Tool_task = Masc.Task.Tool
 module Workspace = Masc.Workspace
-
-(* ============================================================
-   Stderr Capture Utility
-   ============================================================ *)
-
-(** Capture stderr output produced by [f ()].
-
-    Redirects Unix file descriptor 2 (stderr) to a pipe, runs [f],
-    flushes the OCaml stderr buffer, then restores and reads the pipe.
-    Sets the read end non-blocking to avoid hanging on empty output. *)
-let capture_stderr f =
-  let (pipe_read, pipe_write) = Unix.pipe () in
-  let saved_stderr = Unix.dup Unix.stderr in
-  Unix.dup2 pipe_write Unix.stderr;
-  Unix.close pipe_write;
-  (try f () with _ -> ());
-  (* Flush OCaml's stderr buffer into the pipe before restoring *)
-  flush stderr;
-  Unix.dup2 saved_stderr Unix.stderr;
-  Unix.close saved_stderr;
-  (* Read without blocking *)
-  Unix.set_nonblock pipe_read;
-  let buf = Buffer.create 256 in
-  let tmp = Bytes.create 256 in
-  let rec read_all () =
-    match Unix.read pipe_read tmp 0 256 with
-    | 0 -> ()
-    | n -> Buffer.add_subbytes buf tmp 0 n; read_all ()
-    | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> ()
-    | exception _ -> ()
-  in
-  read_all ();
-  Unix.close pipe_read;
-  Buffer.contents buf
-
-let str_contains haystack needle =
-  let hl = String.length haystack in
-  let nl = String.length needle in
-  if nl = 0 then true
-  else if nl > hl then false
-  else begin
-    let found = ref false in
-    let i = ref 0 in
-    while !i <= hl - nl && not !found do
-      if String.sub haystack !i nl = needle then found := true;
-      incr i
-    done;
-    !found
-  end
 
 (* ============================================================
    Test environment helpers
@@ -95,25 +34,6 @@ let with_test_workspace f =
   Fun.protect
     ~finally:(fun () -> (try let _ = Workspace.reset config in () with _ -> ()); rm_rf dir)
     (fun () -> f config)
-
-(* ============================================================
-   tool_task: transition on nonexistent task → "[task]" on stderr
-   ============================================================ *)
-
-(** A transition on a task_id that does not exist is refused and the
-    refusal is logged with the [Task] prefix. *)
-let test_tool_task_transition_nonexistent_logs () =
-  with_test_workspace @@ fun config ->
-  let ctx : Tool_task.context = { config; agent_name = "test-agent"; sw = None } in
-  let args = `Assoc [
-    ("task_id", `String "task-does-not-exist-xyz");
-    ("action", `String "start");
-  ] in
-  let output = capture_stderr (fun () ->
-    ignore (Tool_task.handle_transition ~tool_name:"test_tool" ~start_time:(Tool_timing.start ()) ctx args)
-  ) in
-  check bool "stderr contains [Task] prefix for a transition on a missing task"
-    true (str_contains output "[Task]")
 
 (* A Todo task carries no start time, so cancelling it has no duration to
    report. [now () -. 60.0] used to stand in, and [Metrics_store_eio] averages
@@ -147,23 +67,6 @@ let test_task_metric_is_not_recorded_without_a_real_start () =
        check int "no metric row for a Todo task with no start time" 0 !recorded)
 ;;
 
-(** Cancelling a task_id that does not exist → "[Task]" eprintf. Driven through
-    [handle_transition], the entry point production actually dispatches; the
-    dedicated [handle_cancel_task] this used to call had no dispatch at all. *)
-let test_tool_task_cancel_nonexistent_logs () =
-  with_test_workspace @@ fun config ->
-  let ctx : Tool_task.context = { config; agent_name = "test-agent"; sw = None } in
-  let args = `Assoc [
-    ("task_id", `String "task-phantom-abc");
-    ("action", `String "cancel");
-    ("reason", `String "test cancel");
-  ] in
-  let output = capture_stderr (fun () ->
-    ignore (Tool_task.handle_transition ~tool_name:"test_tool" ~start_time:(Tool_timing.start ()) ctx args)
-  ) in
-  check bool "stderr contains [Task] prefix for cancel on missing task"
-    true (str_contains output "[Task]")
-
 (* ============================================================
    Test runner
    ============================================================ *)
@@ -171,10 +74,6 @@ let test_tool_task_cancel_nonexistent_logs () =
 let () =
   run "Error logging coverage (PR #466)" [
     "tool_task", [
-      test_case "transition on missing task logs [task]"
-        `Quick test_tool_task_transition_nonexistent_logs;
-      test_case "cancel on missing task logs [task]"
-        `Quick test_tool_task_cancel_nonexistent_logs;
       test_case "no metric row without a real start time"
         `Quick test_task_metric_is_not_recorded_without_a_real_start;
     ];

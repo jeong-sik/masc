@@ -1904,48 +1904,6 @@ let test_handle_request_tools_list () =
 
   cleanup_dir base_path
 
-let test_handle_request_initialize_operator_profile () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let clock = Eio.Stdenv.clock env in
-  Eio.Switch.run @@ fun sw ->
-  let base_path = temp_dir () in
-  let state = Mcp_eio.For_testing.create_state ~base_path () in
-  let request = Yojson.Safe.to_string (`Assoc [
-    ("jsonrpc", `String "2.0");
-    ("id", `Int 11);
-    ("method", `String "initialize");
-    ("params", `Assoc [
-      ("protocolVersion", `String "2025-11-25");
-      ("capabilities", `Assoc []);
-      ("clientInfo", `Assoc [
-        ("name", `String "remote-operator");
-        ("version", `String "1.0");
-      ]);
-    ]);
-  ]) in
-  let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Operator_remote state (Mcp_request_body.parse request)
-  in
-  (match response with
-   | `Assoc fields ->
-       (match List.assoc_opt "result" fields with
-        | Some (`Assoc result_fields) ->
-            let instructions =
-              match List.assoc_opt "instructions" result_fields with
-              | Some (`String value) -> value
-              | _ -> ""
-            in
-            Alcotest.(check bool) "mentions operator profile" true
-              (String_util.contains_substring instructions "five operator tools");
-            Alcotest.(check bool) "does not mention surface audit" false
-              (String_util.contains_substring instructions "surface audit");
-            Alcotest.(check bool) "mentions confirm workflow" true
-              (String_util.contains_substring instructions "confirm_required=true")
-        | _ -> Alcotest.fail "result not an object")
-   | _ -> Alcotest.fail "response not an object");
-  cleanup_dir base_path
-
 let test_handle_request_tools_list_operator_profile () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2037,46 +1995,6 @@ let test_handle_request_tools_list_operator_profile () =
                    (digest_tool |> Yojson.Safe.Util.member "annotations"
                     |> Yojson.Safe.Util.member "openWorldHint" = `Null)
              | _ -> Alcotest.fail "tools not a list")
-        | _ -> Alcotest.fail "result not an object")
-   | _ -> Alcotest.fail "response not an object");
-  cleanup_dir base_path
-
-let test_handle_request_initialize_managed_profile () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let clock = Eio.Stdenv.clock env in
-  Eio.Switch.run @@ fun sw ->
-  let base_path = temp_dir () in
-  let state = Mcp_eio.For_testing.create_state ~base_path () in
-  let request = Yojson.Safe.to_string (`Assoc [
-    ("jsonrpc", `String "2.0");
-    ("id", `Int 111);
-    ("method", `String "initialize");
-    ("params", `Assoc [
-      ("protocolVersion", `String "2025-11-25");
-      ("capabilities", `Assoc []);
-      ("clientInfo", `Assoc [
-        ("name", `String "managed-agent");
-        ("version", `String "1.0");
-      ]);
-    ]);
-  ]) in
-  let response =
-    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~profile:Mcp_eio.Managed_agent state (Mcp_request_body.parse request)
-  in
-  (match response with
-   | `Assoc fields ->
-       (match List.assoc_opt "result" fields with
-        | Some (`Assoc result_fields) ->
-            let instructions =
-              match List.assoc_opt "instructions" result_fields with
-              | Some (`String value) -> value
-              | _ -> ""
-            in
-            Alcotest.(check bool) "mentions managed profile" true
-              (String_util.contains_substring instructions "managed-agent profile");
-            Alcotest.(check bool) "distinguishes public inventory" true
-              (String_util.contains_substring instructions "public /mcp surface")
         | _ -> Alcotest.fail "result not an object")
    | _ -> Alcotest.fail "response not an object");
   cleanup_dir base_path
@@ -5279,8 +5197,6 @@ let eio_tests = [
     test_stdio_modern_calls_do_not_reuse_legacy_identity;
   "stdio forwards external credential", `Quick,
     test_stdio_forwards_external_credential;
-  "handle initialize operator profile", `Quick,
-    test_handle_request_initialize_operator_profile;
   "handle tools/list", `Quick, test_handle_request_tools_list;
   "handle tools/list rejects empty cursor", `Quick,
     test_handle_request_tools_list_rejects_empty_cursor;
@@ -5319,8 +5235,6 @@ let eio_tests = [
     test_trimmed_uri_unsubscribe_clears_subscription;
   "handle tools/list filters requested names", `Quick,
     test_handle_request_tools_list_rejects_nonstandard_names_filter;
-  "handle initialize managed profile", `Quick,
-    test_handle_request_initialize_managed_profile;
   "handle tools/list managed profile", `Quick,
     test_handle_request_tools_list_managed_profile;
   "handle tools/list operator profile", `Quick,

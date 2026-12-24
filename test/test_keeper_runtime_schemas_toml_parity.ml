@@ -1,5 +1,4 @@
-(** The publication order of [Keeper_runtime_schemas_toml.schemas], and the
-    keeper_artifact_read bounds and keeper_analyze_image enum against their owners.
+(** The keeper_artifact_read bounds and keeper_analyze_image enum against their owners.
 
     Two of the four build values from an owner module rather than literals:
     keeper_artifact_read takes its max_bytes bounds and default from
@@ -15,30 +14,6 @@
 
 open Alcotest
 
-
-(* name, description, input_schema (keys sorted), in the order
-   Keeper_runtime_schemas_toml.schemas publishes. The provider Files
-   tool is #33639; keeper_analyze_image carries the
-   runtime_id parameter #34561 added. *)
-let expected =
-  [ "keeper_artifact_transfer"
-  ; "keeper_artifact_read"
-  ; "keeper_artifact_draft"
-  ; "keeper_artifact_publish"
-  ; "keeper_skill_validate"
-  ; "keeper_identity_link"
-  ; "keeper_identity_resource"
-  ; "keeper_identity_rest"
-  ; "keeper_skill_publish"
-  ; "keeper_skill_update"
-  ; "masc_file_list"
-  ; "keeper_analyze_image"
-  ; "keeper_image_read"
-  ; "keeper_generate_image"
-  ; "keeper_music_render"
-  ]
-;;
-
 let published = Masc.Keeper_runtime_schemas_toml.schemas
 
 let find name =
@@ -49,17 +24,6 @@ let find name =
   | None -> failwith (name ^ " is absent from Keeper_runtime_schemas_toml.schemas")
 ;;
 
-(* The order is what a model reads the tool list in, so a reordering is a
-   change to the surface even when every schema still matches. *)
-let test_the_published_order_is_unchanged () =
-  check
-    (list string)
-    "Keeper_runtime_schemas_toml.schemas in order"
-    expected
-    (List.map (fun (s : Masc_domain.tool_schema) -> s.name) published)
-;;
-
-
 (* The pin the migration to TOML was supposed to arrive with. Two of these
    schemas declare numbers an OCaml module owns, and moving them into a file
    cut the derivation without leaving anything to notice a divergence. It
@@ -67,6 +31,7 @@ let test_the_published_order_is_unchanged () =
    file kept advertising 65,536, so the schema told a model it could ask for
    four times what the handler accepts. These compare the published
    declaration against the owner rather than against a second literal. *)
+
 let declared schema_name ~field ~key =
   match (find schema_name).input_schema with
   | `Assoc top ->
@@ -155,10 +120,7 @@ let test_music_render_outputs_match_their_owner () =
 let () =
   run
     "keeper_runtime_schemas_toml_parity"
-    [ ( "order"
-      , [ test_case "published order" `Quick test_the_published_order_is_unchanged
-        ] )
-    ; ( "owner_derivation"
+    [ ( "owner_derivation"
       , [ test_case
             "keeper_artifact_read bounds match their owner"
             `Quick

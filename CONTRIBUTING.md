@@ -135,6 +135,11 @@ Tests are Alcotest suites under `test/`, registered through `test/dune` and
 `test/stanzas/*.inc`. Pure functions are tested without mocks. IO paths run
 against integration harnesses when the service they need is configured.
 
+Write a test only when its failure means the product is broken. Do not write
+tests that look for wording in a prompt, message or log line, count entries, or
+compare the code with a copy of its own list. Do not write tests that pass only
+when CI can build an image or has an extra command installed.
+
 ```bash
 scripts/dune-local.sh exec test/<test-name>.exe   # one suite
 scripts/dune-local.sh build @default              # build only

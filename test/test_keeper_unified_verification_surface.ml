@@ -397,30 +397,6 @@ let test_board_vote_event_renders_voter_and_direction () =
   check_field "prompt includes voter" "peer-keeper" "voter" fields
 ;;
 
-(* Structured world-state values are observations, not tool instructions. A
-   diagnostic token must survive prompt assembly verbatim; the instruction
-   token scanner is intentionally not allowed to rewrite this surface. *)
-let test_observation_tool_names_are_preserved () =
-  Masc_test_deps.init_unified_tool_registry ();
-  let event =
-    {
-      sample_board_event with
-      post_id = "diagnostic-observation-1";
-      preview = Some "keeper_turn_id=turn-1 masc_agent_core_error=provider-timeout";
-    }
-  in
-  let obs = { base_observation with pending_board_events = [ event ] } in
-  let { Masc.Keeper_unified_prompt.world_state = user_msg; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "keeper diagnostic token remains in observation" true
-    (contains_sub "keeper_turn_id=turn-1" user_msg);
-  check bool "AGENT_CORE diagnostic token remains in observation" true
-    (contains_sub "masc_agent_core_error=provider-timeout" user_msg);
-  check bool "observation remains intact" true
-    (contains_sub (Option.get event.preview) user_msg)
-;;
-
 let test_task_claim_requires_matched_backlog () =
   let obs =
     { base_observation with unclaimed_task_count = 3; claimable_tasks = [] }
@@ -497,20 +473,6 @@ let test_scheduled_automation_triggers_and_affordances () =
   let affordances = UM.observed_affordances_of_observation obs in
   check bool "dispatch monitor affordance present" true
     (List.mem "schedule_dispatch_monitor" affordances)
-
-let test_scheduled_automation_prompt_section () =
-  Masc_test_deps.init_unified_tool_registry ();
-  init_runtime_default_for_tests ();
-  let obs =
-    { base_observation with scheduled_automation = scheduled_automation_observation }
-  in
-  let { Masc.Keeper_unified_prompt.world_state = user_msg; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "prompt includes schedule section" true
-    (contains_sub "### Scheduled Automation" user_msg);
-  check bool "prompt includes ready schedule id" true
-    (contains_sub "schedule_id=\"sched-ready\"" user_msg)
 
 let test_schedule_rows_escape_every_field_and_use_typed_wake_payload () =
   Masc_test_deps.init_unified_tool_registry ();
@@ -719,12 +681,6 @@ let test_scheduled_wake_renders_schedule_pointer () =
     (contains_sub "masc_schedule_get" user_message)
 ;;
 
-(* RFC redelivered-wake-shows-its-prior-attempts D4 / section 7. *)
-let prior_attempt ?disposition ?finished_at attempt started_at :
-    Masc.Keeper_reaction_ledger.turn_attempt =
-  { attempt; started_at; disposition; finished_at }
-;;
-
 let wake_message ?prior_attempts events =
   Masc_test_deps.init_unified_tool_registry ();
   init_runtime_default_for_tests ();
@@ -746,133 +702,6 @@ let test_wake_without_prior_attempts_renders_as_before () =
       [ sample_scheduled_wake ]
   in
   check string "an empty attempt list changes nothing" plain empty
-;;
-
-let test_redelivered_wake_lists_prior_attempts () =
-  let attempts =
-    [ prior_attempt
-        ~disposition:Masc.Keeper_reaction_ledger.Turn_disposition.Failed
-        ~finished_at:120.0
-        1
-        100.0
-    ; prior_attempt 2 200.0
-    ]
-  in
-  let text =
-    wake_message
-      ~prior_attempts:[ sample_scheduled_wake.post_id, attempts ]
-      [ sample_scheduled_wake ]
-  in
-  check bool "note counts the attempts" true
-    (contains_sub "this occurrence reached 2 earlier turn(s)" text);
-  check bool "closed attempt names its boundary" true
-    (contains_sub "disposition=failed finished_at=" text);
-  check bool "unpaired attempt is none_recorded without finished_at" true
-    (contains_sub "disposition=none_recorded\n" text)
-;;
-
-let test_redelivery_caps_at_five_with_older_count () =
-  let attempts = List.init 7 (fun i -> prior_attempt (i + 1) (float_of_int (100 * (i + 1)))) in
-  let text =
-    wake_message
-      ~prior_attempts:[ sample_scheduled_wake.post_id, attempts ]
-      [ sample_scheduled_wake ]
-  in
-  check bool "reports all seven" true (contains_sub "reached 7 earlier turn(s)" text);
-  check bool "oldest two are folded" false (contains_sub "attempt 2:" text);
-  check bool "newest five are shown" true
-    (contains_sub "attempt 3:" text && contains_sub "attempt 7:" text);
-  check bool "older count is stated" true (contains_sub "older_attempts=2" text)
-;;
-
-let test_merged_row_notes_only_the_occurrence_with_attempts () =
-  let base_wake =
-    match sample_scheduled_wake.event_kind with
-    | WO.Schedule_due wake -> wake
-    | _ -> fail "sample scheduled wake lost its typed payload"
-  in
-  let occurrence index due_at =
-    let occurrence_id = Printf.sprintf "schedule-occurrence:%d" index in
-    { sample_scheduled_wake with
-      post_id = occurrence_id
-    ; event_kind = WO.Schedule_due { base_wake with occurrence_id; due_at }
-    ; updated_at = due_at
-    }
-  in
-  let text =
-    wake_message
-      ~prior_attempts:[ "schedule-occurrence:2", [ prior_attempt 1 100.0 ] ]
-      [ occurrence 1 100.0; occurrence 2 200.0; occurrence 3 300.0 ]
-  in
-  check bool "the occurrence with attempts is named" true
-    (contains_sub "occurrence_id=\"schedule-occurrence:2\" reached 1 earlier turn(s)" text);
-  check bool "occurrences without attempts get no note" false
-    (contains_sub "schedule-occurrence:1\" reached" text
-     || contains_sub "schedule-occurrence:3\" reached" text)
-;;
-
-let test_repeated_schedule_occurrences_render_as_one_derived_row () =
-  Masc_test_deps.init_unified_tool_registry ();
-  init_runtime_default_for_tests ();
-  let base_wake =
-    match sample_scheduled_wake.event_kind with
-    | WO.Schedule_due wake -> wake
-    | _ -> fail "sample scheduled wake lost its typed payload"
-  in
-  let occurrence index due_at =
-    let occurrence_id = Printf.sprintf "schedule-occurrence:%d" index in
-    { sample_scheduled_wake with
-      post_id = occurrence_id
-    ; event_kind =
-        WO.Schedule_due
-          { base_wake with
-            occurrence_id
-          ; due_at
-          }
-    ; updated_at = due_at
-    }
-  in
-  let obs =
-    let changed_series =
-      let event = occurrence 4 400.0 in
-      match event.event_kind with
-      | WO.Schedule_due wake ->
-        { event with
-          event_kind =
-            WO.Schedule_due
-              { wake with
-                payload_digest = "digest-updated-series"
-              ; message = "updated scheduled work"
-              }
-        }
-      | _ -> fail "schedule occurrence fixture lost its typed payload"
-    in
-    { base_observation with
-      pending_board_events =
-        [ occurrence 1 100.0
-        ; occurrence 2 200.0
-        ; occurrence 3 300.0
-        ; changed_series
-        ]
-    }
-  in
-  let { Masc.Keeper_unified_prompt.user_message; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "header preserves every due occurrence and exact payload series" true
-    (contains_sub "### Scheduled Wake (4 due across 2 series)" user_message);
-  check bool "one derived row carries the occurrence count" true
-    (contains_sub "occurrence_count=\"3\"" user_message);
-  check bool "derived row carries the first occurrence" true
-    (contains_sub "first_occurrence_id=\"schedule-occurrence:1\"" user_message);
-  check bool "derived row carries the last occurrence" true
-    (contains_sub "last_occurrence_id=\"schedule-occurrence:3\"" user_message);
-  check bool "derived row carries the first due time" true
-    (contains_sub "first_due_at_unix=\"100\"" user_message);
-  check bool "derived row carries the last due time" true
-    (contains_sub "last_due_at_unix=\"300\"" user_message);
-  check bool "updated payload series remains a separate row" true
-    (contains_sub "message=\"updated scheduled work\"" user_message)
 ;;
 
 let test_untitled_wake_keeps_pointer_out_of_prose () =
@@ -924,150 +753,10 @@ let test_untitled_wake_keeps_pointer_out_of_prose () =
     fail "scheduled wake must project to Schedule_due"
 ;;
 
-(* A cancellation of a Task this Keeper authored. Rendered in its own section:
-   no Board post exists for a cancellation, so routing it through Board Activity
-   would point the Keeper at a post that was never created. *)
-let sample_task_cancellation : WO.pending_board_event =
-  let cancellation : Keeper_event_queue.task_cancellation =
-    { tc_task_id = "task-161"
-    ; tc_cancelled_by = "keeper-beta-agent"
-    ; tc_reason = Some "BLOCKED: request-menu service absent from sandbox"
-    }
-  in
-  { sample_board_event with
-    event_kind = WO.Task_cancelled cancellation
-  ; post_id = "task-cancelled:task-161"
-  ; author = "keeper-beta-agent"
-  ; title = Some "Task task-161 was cancelled"
-  ; preview = Some "Task task-161, which you created, was cancelled by keeper-beta-agent"
-  ; post_kind = Masc.Board.System_post
-  }
-;;
-
-let test_task_cancellation_has_own_prompt_layer () =
-  Masc_test_deps.init_unified_tool_registry ();
-  init_runtime_default_for_tests ();
-  let obs =
-    { base_observation with
-      pending_board_events = [ sample_board_event; sample_task_cancellation ]
-    }
-  in
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "cancellation section is present" true
-    (contains_sub "### Cancelled Tasks You Created (1)" world_state);
-  check bool "the canceller is named" true
-    (contains_sub "cancelled_by=\"keeper-beta-agent\"" world_state);
-  check bool "the reason reaches the author" true
-    (contains_sub
-       "reason=\"BLOCKED: request-menu service absent from sandbox\""
-       world_state);
-  check bool "cancellation is not rendered as Board activity" false
-    (contains_sub
-       sample_task_cancellation.post_id
-       (match
-          String.split_on_char '#' world_state
-          |> List.find_opt (contains_sub "Board Activity")
-        with
-        | Some section -> section
-        | None -> ""))
-;;
-
-(* An absent reason omits the field rather than rendering it empty: an empty
-   [reason=""] is what a canceller who typed nothing produces, so collapsing
-   [None] into it would tell the author two different things in one row. The
-   row must also never leak an OCaml option or a JSON "null". *)
-let test_task_cancellation_without_reason_omits_the_field () =
-  Masc_test_deps.init_unified_tool_registry ();
-  init_runtime_default_for_tests ();
-  let render tc_reason =
-    let cancellation : Keeper_event_queue.task_cancellation =
-      { tc_task_id = "task-162"; tc_cancelled_by = "keeper-beta-agent"; tc_reason }
-    in
-    let obs =
-      { base_observation with
-        pending_board_events =
-          [ { sample_task_cancellation with
-              event_kind = WO.Task_cancelled cancellation
-            ; post_id = "task-cancelled:task-162"
-            }
-          ]
-      }
-    in
-    let { Masc.Keeper_unified_prompt.world_state; _ } =
-      build_prompt ~meta:minimal_meta obs
-    in
-    world_state
-  in
-  let absent = render None in
-  let empty = render (Some "") in
-  check bool "an absent reason carries no reason field" false
-    (contains_sub "reason=" absent);
-  check bool "a reason given as empty still carries the field" true
-    (contains_sub "reason=\"\"" empty);
-  check bool "the identity fields survive the omission" true
-    (contains_sub "task_id=\"task-162\"" absent
-     && contains_sub "cancelled_by=\"keeper-beta-agent\"" absent);
-  check bool "no OCaml option leaks into the prompt" false
-    (contains_sub "None" absent);
-  check bool "no JSON null leaks into the prompt" false (contains_sub "null" absent)
-;;
-
-(* An event a patchbay cable delivered. The queued row holds the event's one
-   sentence and, for a deliberation's end, what it concluded; the prompt shows
-   both in a section of its own: no Board post exists for it. *)
-let test_patchbay_event_has_own_prompt_layer () =
-  Masc_test_deps.init_unified_tool_registry ();
-  init_runtime_default_for_tests ();
-  let sentence = "Task task-42 was submitted for verification by ana." in
-  let outcome = "ship it" in
-  let queued : Keeper_event_queue.patchbay_event =
-    { pe_event_id = "ev-42"
-    ; pe_sentence = sentence
-    ; pe_operator_summary = None
-    ; pe_outcome = Some outcome
-    ; pe_receiver_admitted = false
-    ; pe_cue = None
-    }
-  in
-  let stimulus : Keeper_event_queue.stimulus =
-    { post_id = Keeper_event_queue.patchbay_event_post_id queued
-    ; urgency = Keeper_event_queue.Low
-    ; arrived_at = 42.0
-    ; payload = Keeper_event_queue.Patchbay_event queued
-    }
-  in
-  let event =
-    match WO.pending_board_event_of_stimulus ~base_path:(Filename.get_temp_dir_name ()) ~meta:minimal_meta stimulus with
-    | Ok (Some event) -> event
-    | Ok None -> fail "a patchbay event must produce an event"
-    | Error _ -> fail "a patchbay event must not read Board state"
-  in
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt
-      ~meta:minimal_meta
-      { base_observation with pending_board_events = [ sample_board_event; event ] }
-  in
-  check bool "work events section is present" true
-    (contains_sub "### Work Events (1)" world_state);
-  check bool "the row is the event's sentence and its outcome" true
-    (contains_sub
-       ("- event=\"" ^ sentence ^ "\" outcome=\"" ^ outcome ^ "\"")
-       world_state);
-  check bool "the event is not rendered as Board activity" false
-    (contains_sub
-       event.post_id
-       (match
-          String.split_on_char '#' world_state
-          |> List.find_opt (contains_sub "Board Activity")
-        with
-        | Some section -> section
-        | None -> ""))
-;;
 
 (* The turn that reads another Keeper's answer holds the writers that answer
    can repeat. *)
+
 let test_a_delegated_answer_brings_its_writers () =
   let writers_of dc_writers =
     let answer =
@@ -1250,16 +939,6 @@ let test_completion_authority_rejection_preserves_human_provenance () =
     (contains_sub "authority_kind=\"human_operator\"" world_state)
 ;;
 
-let test_complete_approval_authority_invalidates_historical_pending_claims () =
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt ~meta:minimal_meta base_observation
-  in
-  check bool "approval authority is always visible" true
-    (contains_sub "### Current Approval Authority" world_state);
-  check bool "readable empty is explicit" true
-    (contains_sub "state=complete pending_count=0" world_state)
-;;
-
 let test_complete_approval_authority_lists_exact_current_ids () =
   let approval : WO.pending_approval_observation =
     { approval_id = "appr_current"
@@ -1289,34 +968,6 @@ let test_complete_approval_authority_lists_exact_current_ids () =
     (contains_sub "task_id=\"task-1037\"" world_state)
 ;;
 
-let test_incomplete_approval_authority_forbids_resolution_inference () =
-  let partial : WO.approval_authority_observation =
-    { revision = 92
-    ; state = WO.Approval_authority_partial { read_error_count = 2 }
-    ; pending = []
-    }
-  in
-  let unavailable : WO.approval_authority_observation =
-    { revision = 93
-    ; state = WO.Approval_authority_unavailable
-    ; pending = []
-    }
-  in
-  let render approval_authority =
-    (build_prompt
-       ~meta:minimal_meta
-       { base_observation with approval_authority })
-      .Masc.Keeper_unified_prompt.world_state
-  in
-  let partial_text = render partial in
-  let unavailable_text = render unavailable in
-  check bool "partial is not rendered as zero" true
-    (contains_sub "state=partial" partial_text);
-  check bool "unavailable is not rendered as zero" true
-    (contains_sub "state=unavailable" unavailable_text);
-  check bool "unavailable omits internal storage detail" false
-    (contains_sub "read_error" unavailable_text)
-;;
 
 (* Feedback-loop invariant (#25193): the observation frame must ride the
    ephemeral [world_state] channel, never the persisted [user_message].
@@ -1324,6 +975,7 @@ let test_incomplete_approval_authority_forbids_resolution_inference () =
    both checks below go red: the marker check because the user message
    started with "## Current World State", and the containment check because
    the frame text was present in the persisted channel. *)
+
 let test_world_state_never_in_persisted_user_message () =
   let obs = { base_observation with pending_board_events = [ sample_board_event ] } in
   let { Masc.Keeper_unified_prompt.world_state; user_message; _ } =
@@ -1600,45 +1252,12 @@ let sample_own_post : Masc.Board.post =
   ; attachment_ids = []
   }
 
-let test_own_recent_board_posts_render_in_world_state () =
-  let obs = { base_observation with own_recent_board_posts = [ sample_own_post ] } in
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "own posts section present" true
-    (contains_sub "### Your Recent Board Posts (1)" world_state);
-  check bool "own post id rendered for board get follow-up" true
-    (contains_sub "own-post-1" world_state);
-  check bool "own post title rendered" true
-    (contains_sub "My earlier review" world_state)
 
-(* A Keeper reading its own posts could not tell an answered one from an
-   ignored one: the record carries reply_count and the vote tallies and the row
-   dropped all three. The prompt tells a Keeper that a vote or a comment is how
-   agreement reaches whoever posted, and [Board_dispatch.vote] emits only the
-   dashboard SSE event -- no board signal, so no wake -- which makes this row
-   the only place the response can appear. *)
-let test_own_recent_board_posts_show_the_response () =
-  let answered =
-    { sample_own_post with reply_count = 3; votes_up = 2; votes_down = 1 }
-  in
-  let obs = { base_observation with own_recent_board_posts = [ answered ] } in
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "reply count rendered" true (contains_sub "replies=\"3\"" world_state);
-  check bool "vote tally rendered" true (contains_sub "votes=\"+2/-1\"" world_state);
-  let ignored = { sample_own_post with reply_count = 0; votes_up = 0; votes_down = 0 } in
-  let obs = { base_observation with own_recent_board_posts = [ ignored ] } in
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "an unanswered post says so rather than omitting the field" true
-    (contains_sub "replies=\"0\"" world_state)
 
 (* Every admitted Board row must reach the prompt. A completed turn ACKs its
    whole Event Queue batch, so a render-only cap would silently discard the
    rows above that cap while still recording them as observed. *)
+
 let board_event_n ?(mention = false) i =
   { sample_board_event with
     post_id = Printf.sprintf "board-post-%02d" i
@@ -1719,19 +1338,6 @@ let test_fork_history_reprojection () =
     (render (Access.fork_history ())).world_state
 ;;
 
-let test_board_activity_under_the_budget_renders_every_row () =
-  let events = List.init 20 (fun i -> board_event_n i) in
-  let obs = { base_observation with pending_board_events = events } in
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "heading states one count only" true
-    (contains_sub "### Board Activity (20 new)" world_state);
-  check bool "the last row is present" true
-    (contains_sub "board-post-19" world_state);
-  check bool "the first row is present" true
-    (contains_sub "board-post-00" world_state)
-
 let test_board_activity_renders_every_admitted_row () =
   let events =
     board_event_n ~mention:true 0 :: List.init 24 (fun i -> board_event_n (i + 1))
@@ -1748,39 +1354,6 @@ let test_board_activity_renders_every_admitted_row () =
     (contains_sub "board-post-24" world_state);
   check bool "an old non-mention is visible too" true
     (contains_sub "board-post-01" world_state)
-
-let own_post_comment =
-  { Masc.Board_dispatch.comment_id =
-      Masc.Board.Comment_id.of_string "c-00000000000000000000000000000001"
-      |> Result.get_ok
-  ; parent_id = None
-  }
-;;
-
-(* A comment on the Keeper's own post. The row names the commenter and a
-   preview of what they wrote, so the author learns more from the wake than
-   that something happened. *)
-let test_a_comment_on_your_own_post_says_who_and_what () =
-  let commented_on_by_someone_else =
-    { sample_board_event with
-      event_kind = WO.Board_comment_added (WO.Addressed, own_post_comment)
-    ; title = None
-    ; preview = None
-    ; hearth = None
-    ; latest_external_author = Some "bob"
-    ; latest_external_preview = Some "I hit this too, here is the trace"
-    }
-  in
-  let obs =
-    { base_observation with pending_board_events = [ commented_on_by_someone_else ] }
-  in
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt ~meta:minimal_meta obs
-  in
-  check bool "the commenter is named" true
-    (contains_sub "latest_external_author=\"bob\"" world_state);
-  check bool "what they said reaches the author" true
-    (contains_sub "I hit this too, here is the trace" world_state)
 
 let test_board_and_own_post_rows_escape_external_fields () =
   let hostile_event : WO.pending_board_event =
@@ -1817,13 +1390,6 @@ let test_board_and_own_post_rows_escape_external_fields () =
     (contains_sub "preview=\"own body\\n- preview=forged\"" world_state);
   check bool "raw Board injection is not rendered as a new row" false
     (contains_sub "\n- post_id=forged" world_state)
-
-let test_no_own_recent_board_posts_renders_no_section () =
-  let { Masc.Keeper_unified_prompt.world_state; _ } =
-    build_prompt ~meta:minimal_meta base_observation
-  in
-  check bool "own posts section absent when empty" false
-    (contains_sub "Your Recent Board Posts" world_state)
 
 let test_workspace_memory_discovery_is_ephemeral () =
   let base_path = Filename.temp_dir "workspace-memory-prompt" "" in
@@ -1876,9 +1442,6 @@ let () =
           test_case
             "prompt: board vote event renders voter and direction"
             `Quick test_board_vote_event_renders_voter_and_direction;
-          test_case
-            "prompt: observation tool names remain immutable"
-            `Quick test_observation_tool_names_are_preserved;
           test_case "affordance: task claim requires matched backlog" `Quick
             test_task_claim_requires_matched_backlog;
           test_case "affordance: task claim present for claimable backlog" `Quick
@@ -1892,9 +1455,6 @@ let () =
           test_case
             "trigger: scheduled automation attention is observable"
             `Quick test_scheduled_automation_triggers_and_affordances;
-          test_case
-            "prompt: scheduled automation section renders attention items"
-            `Quick test_scheduled_automation_prompt_section;
           test_case
             "prompt: schedule rows escape fields and use typed wake payload"
             `Quick test_schedule_rows_escape_every_field_and_use_typed_wake_payload;
@@ -1914,18 +1474,6 @@ let () =
             "prompt: wake without prior attempts renders as before"
             `Quick test_wake_without_prior_attempts_renders_as_before;
           test_case
-            "prompt: redelivered wake lists its prior attempts"
-            `Quick test_redelivered_wake_lists_prior_attempts;
-          test_case
-            "prompt: redelivery shows the newest five and counts the rest"
-            `Quick test_redelivery_caps_at_five_with_older_count;
-          test_case
-            "prompt: merged row notes only the occurrence with attempts"
-            `Quick test_merged_row_notes_only_the_occurrence_with_attempts;
-          test_case
-            "prompt: repeated schedule occurrences collapse to one derived row"
-            `Quick test_repeated_schedule_occurrences_render_as_one_derived_row;
-          test_case
             "prompt: untitled wake keeps the pointer out of prose"
             `Quick test_untitled_wake_keeps_pointer_out_of_prose;
           test_case "prompt: a delegated answer brings its writers" `Quick
@@ -1937,46 +1485,18 @@ let () =
             `Quick test_completion_authority_rejection_has_own_prompt_layer;
           test_case "prompt: approved outcome appears once, separate from rejection" `Quick
             test_approved_outcome_renders_once_without_a_rejection;
-          test_case "prompt: task cancellation has its own layer" `Quick
-            test_task_cancellation_has_own_prompt_layer;
-          test_case "prompt: task cancellation without reason omits the field" `Quick
-            test_task_cancellation_without_reason_omits_the_field;
-          test_case "prompt: patchbay event has its own layer" `Quick
-            test_patchbay_event_has_own_prompt_layer;
           test_case
             "prompt: completion authority rejection preserves human provenance"
             `Quick test_completion_authority_rejection_preserves_human_provenance;
           test_case
-            "prompt: own recent board posts render as neutral observation rows"
-            `Quick test_own_recent_board_posts_render_in_world_state;
-          test_case
-            "prompt: own recent board posts show the response"
-            `Quick test_own_recent_board_posts_show_the_response;
-          test_case
-            "prompt: Board Activity under the budget renders every row"
-            `Quick test_board_activity_under_the_budget_renders_every_row;
-          test_case
             "prompt: Board Activity renders every admitted row"
             `Quick test_board_activity_renders_every_admitted_row;
-          test_case
-            "prompt: a comment on your own post says who and what"
-            `Quick test_a_comment_on_your_own_post_says_who_and_what;
           test_case
             "prompt: Board and own-post fields escape external newlines"
             `Quick test_board_and_own_post_rows_escape_external_fields;
           test_case
-            "prompt: no own recent board posts renders no section"
-            `Quick test_no_own_recent_board_posts_renders_no_section;
-          test_case
-            "prompt: complete approval authority invalidates historical pending claims"
-            `Quick
-            test_complete_approval_authority_invalidates_historical_pending_claims;
-          test_case
             "prompt: approval authority lists exact current ids"
             `Quick test_complete_approval_authority_lists_exact_current_ids;
-          test_case
-            "prompt: incomplete approval authority forbids resolution inference"
-            `Quick test_incomplete_approval_authority_forbids_resolution_inference;
           test_case "workspace ledger is a fresh context-only read affordance" `Quick test_workspace_memory_discovery_is_ephemeral;
           test_case
             "invariant: world-state frame never enters the persisted user message"

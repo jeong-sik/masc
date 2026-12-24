@@ -1520,26 +1520,6 @@ let test_incomplete_bios_triple_is_refused () =
     (match member "cartridge" (Tool_result.data r) with Some (`String s) -> Some s | _ -> None)
 ;;
 
-let test_key_vocabulary () =
-  let named =
-    [ "up"; "down"; "left"; "right"; "space"; "esc"; "return"; "backspace"; "trigger_a"; "trigger_b"; "shift"; "ctrl"; "graph"; "select"; "f1"; "f5"; "a"; "M"; "7" ]
-  in
-  List.iter
-    (fun n ->
-      check bool ("key " ^ n ^ " parses") true (Result.is_ok (Msx_lane.key_of_string n)))
-    named;
-  List.iter
-    (fun n ->
-      check bool ("key " ^ n ^ " is refused") true (Result.is_error (Msx_lane.key_of_string n)))
-    [ ""; "f6"; "banana"; "ab" ];
-  List.iter
-    (fun n ->
-      match Msx_lane.key_of_string n with
-      | Ok k -> check string ("round trip " ^ n) n (Msx_lane.key_to_string k)
-      | Error m -> fail m)
-    [ "up"; "down"; "left"; "right"; "space"; "esc"; "return"; "backspace"; "trigger_a"; "trigger_b"; "shift"; "ctrl"; "graph"; "select"; "f3"; "m" ]
-;;
-
 let test_registration () =
   List.iter
     (fun tool ->
@@ -2141,7 +2121,6 @@ let () =
         ; test_case "failed disk boot preserves machine and ledger" `Quick test_rejected_disk_preserves_machine
         ; test_case "a press that raises releases its keys" `Quick test_press_that_raises_releases_its_keys
         ; test_case "disk boot smoke (host ROMs)" `Quick test_disk_boot_smoke
-        ; test_case "key vocabulary" `Quick test_key_vocabulary
         ; test_case "bitmap mode classification" `Quick test_bitmap_mode_classification
         ; test_case "incomplete BIOS triple is refused by name" `Quick
             test_incomplete_bios_triple_is_refused

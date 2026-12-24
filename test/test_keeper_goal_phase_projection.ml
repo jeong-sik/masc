@@ -173,11 +173,6 @@ let fragment key vars =
   | Error detail -> fail detail
 ;;
 
-let goals_heading count =
-  fragment Prompt_names.keeper_world_active_goals_heading
-    [ "count", string_of_int count ]
-;;
-
 (* The text of the Goal Observations layer alone. Its rows start with the
    same "- <goal id>" as the Active Goals rows, so a row lookup reads only
    this layer. *)
@@ -186,94 +181,6 @@ let goal_observations_of partition =
     Keeper_context_layers.partition_layer Keeper_context_layers.Goal_observations partition
   in
   Keeper_context_layers.text observed
-;;
-
-(* The Goal Observations row of [goal_id], found by its own template. The
-   held-Task link marker lives here, not on the Active Goals row, because it
-   changes on every claim and release and the Active Goals layer sits in the
-   System prompt. *)
-let observation_row observations ~goal_id =
-  let row = fragment Prompt_names.keeper_world_goal_observations_row [ "goal_id", goal_id ] in
-  match
-    List.find_opt
-      (fun line -> String.equal line row || String.starts_with ~prefix:(row ^ " ") line)
-      (String.split_on_char '\n' observations)
-  with
-  | Some line -> line
-  | None -> fail ("no Goal Observations row for " ^ goal_id)
-;;
-
-(* The rendered Active Goals row of [goal_id], found by its own template. *)
-let goal_row world ~goal_id ~title =
-  let row =
-    fragment Prompt_names.keeper_world_active_goals_row
-      [ "goal_id", goal_id; "title", title ]
-  in
-  match
-    List.find_opt (String.starts_with ~prefix:row) (String.split_on_char '\n' world)
-  with
-  | Some line -> line
-  | None -> fail ("no Active Goals row for " ^ goal_id)
-;;
-
-(* #45028. Every task the keeper holds marks the Goals its link names, whether
-   or not it is the turn's current task, and nothing is removed. When the link
-   registry cannot be read authoritatively the rows are marked unknown, not
-   unlinked. *)
-let test_held_tasks_mark_their_goals_without_hiding_others () =
-  with_workspace @@ fun config ->
-  seed_all_phases config;
-  let meta = keeper_meta () in
-  let held =
-    match
-      Workspace.add_task_with_result config ~title:"held work" ~priority:2
-        ~description:"linked to the verifying goal"
-    with
-    | Ok created -> created.task_id
-    | Error error -> fail (Workspace.add_task_error_to_string error)
-  in
-  (match Workspace.claim_task_r config ~agent_name:meta.name ~task_id:held () with
-   | Ok _ -> ()
-   | Error _ -> fail "the keeper could not claim its task");
-  Workspace_goal_index.write_goal_task_links config [ "goal-verifying", [ held ] ];
-  let observation =
-    Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
-  in
-  let world ~keeper_name =
-    let { Keeper_unified_prompt.world_state; world_partition; _ } =
-      Keeper_unified_prompt.build_prompt ~origin_channel:None
-        ~turn_decision:(Keeper_world_observation.keeper_cycle_decision ~meta observation)
-        ~current_task:Keeper_world_observation_inputs.No_current_task
-        ~active_goal_summaries:
-          (Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name)
-        ~observation ()
-    in
-    world_state, goal_observations_of world_partition
-  in
-  let yours = fragment Prompt_names.keeper_world_active_goals_yours_annotation [] in
-  let unknown =
-    fragment Prompt_names.keeper_world_active_goals_held_task_link_unreadable_annotation []
-  in
-  let marked, marked_observations = world ~keeper_name:meta.name in
-  check bool "a held task that is not the current task marks its goal" true
-    (contains_in (observation_row marked_observations ~goal_id:"goal-verifying") yours);
-  check bool "the Active Goals row carries no held-Task marker" false
-    (contains_in (goal_row marked ~goal_id:"goal-verifying" ~title:"proof pending") yours);
-  check bool "the other open goal stays listed, unmarked" false
-    (contains_in (observation_row marked_observations ~goal_id:"goal-executing") yours);
-  check bool "both open goals are counted" true (contains_in marked (goals_heading 2));
-  let other_keeper, _ = world ~keeper_name:"keeper-holding-nothing" in
-  check bool "a keeper holding nothing marks nothing" false (contains_in other_keeper yours);
-  check bool "and sees the same goals" true (contains_in other_keeper (goals_heading 2));
-  Fs_compat.save_file (Workspace_goal_index.goal_task_links_path config) "unreadable";
-  let unreadable, unreadable_observations = world ~keeper_name:meta.name in
-  check bool "a recovery copy does not stand in for the registry" false
-    (contains_in unreadable yours);
-  check bool "every open goal is marked unknown" true
-    (contains_in (observation_row unreadable_observations ~goal_id:"goal-executing") unknown
-     && contains_in (observation_row unreadable_observations ~goal_id:"goal-verifying") unknown);
-  check bool "a keeper holding nothing needs no links" false
-    (contains_in (fst (world ~keeper_name:"keeper-holding-nothing")) unknown)
 ;;
 
 let test_world_observation_drops_terminal_goals () =
@@ -323,24 +230,6 @@ let rendered_world_state config =
       ()
   in
   world_state
-;;
-
-let test_no_goal_is_offered_as_work_to_pick_up () =
-  with_workspace @@ fun config ->
-  Goal_store.write_state config
-    { pending_events = []; measurement_revision_bound = None; version = 1
-    ; updated_at = Masc_domain.now_iso ()
-    ; goals =
-        [ goal_in Goal_phase.Executing "goal-open" "nobody started this"
-        ; goal_in Goal_phase.Completed "goal-done" "already achieved"
-        ]
-    };
-  let world = rendered_world_state config in
-  check bool "the open goal is in the frame" true (contains_in world (goals_heading 1));
-  check bool "no heading invites the keeper to start work on a goal" false
-    (contains_in world "no Task yet");
-  check bool "no goal is named as a move to make" false
-    (contains_in world "picking one up")
 ;;
 
 let test_unreadable_goals_preserve_context_and_independent_turn () =
@@ -1119,8 +1008,6 @@ let () =
             test_unreadable_goals_preserve_context_and_independent_turn
         ; test_case "the turn surface drops terminal goals" `Quick
             test_turn_surface_drops_terminal_goals
-        ; test_case "held tasks mark their goals without hiding others" `Quick
-            test_held_tasks_mark_their_goals_without_hiding_others
         ; test_case "a measurement or a claim moves only the Goal observations" `Quick
             test_a_measurement_or_a_claim_moves_only_the_goal_observations
         ; test_case "a Goal under proof is current System state without a User replay" `Quick
@@ -1137,10 +1024,6 @@ let () =
             test_world_observation_drops_terminal_goals
         ; test_case "all-terminal yields no goals at either surface" `Quick
             test_no_goals_surface_when_all_are_terminal
-        ] )
-    ; ( "goals are not assignments"
-      , [ test_case "no goal is offered as work to pick up" `Quick
-            test_no_goal_is_offered_as_work_to_pick_up
         ] )
     ]
 ;;

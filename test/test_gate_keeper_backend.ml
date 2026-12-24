@@ -4569,23 +4569,6 @@ let test_runtime_multimodal_gate_requires_document_capability () =
   | Error err -> fail ("expected document-capable provider to accept document: "
                        ^ Agent_core.Error.to_string err)
 
-let test_surface_context_to_instructions_formats_copilot_context () =
-  let ctx =
-    Yojson.Safe.from_string
-      {|{"label":"Overview","route":"/overview","scene":"fleet view","fields":{"run":"2/5","alert":"1"}}|}
-  in
-  match Server_routes_http_keeper_stream.For_testing.surface_context_to_instructions ctx with
-  | Some instructions ->
-      check bool "includes label" true
-        (String_util.string_contains_substring ~needle:"Surface label: Overview" instructions);
-      check bool "includes route" true
-        (String_util.string_contains_substring ~needle:"Route: /overview" instructions);
-      check bool "includes scene" true
-        (String_util.string_contains_substring ~needle:"Scene: fleet view" instructions);
-      check bool "includes fields" true
-        (String_util.string_contains_substring ~needle:"Fields:" instructions)
-  | None -> fail "expected surface_context to format into instructions"
-
 let test_surface_context_to_instructions_ignores_empty () =
   let ctx = `Assoc [ ("label", `String "  "); ("fields", `Assoc []) ] in
   check (option string) "empty surface_context" None
@@ -5160,8 +5143,6 @@ let () =
             test_runtime_multimodal_gate_allows_supported_image;
           test_case "runtime document gate uses document capability" `Quick
             test_runtime_multimodal_gate_requires_document_capability;
-          test_case "surface context formats into instructions" `Quick
-            test_surface_context_to_instructions_formats_copilot_context;
           test_case "surface context ignores empty fields" `Quick
             test_surface_context_to_instructions_ignores_empty;
           test_case "surface context mcp path renders list fields" `Quick

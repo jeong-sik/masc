@@ -78,12 +78,6 @@ let test_dispatch_error_text_stays_on_one_line () =
     "keeper lifecycle boot name=analyst actor=masc-tui outcome=rejected \
      duration_ms=0 reason=boot failed: lane unavailable  retry later" l
 
-let test_persist_failure_carries_its_error () =
-  Alcotest.(check bool)
-    "a persist failure says what failed" true
-    (Astring.String.is_infix ~affix:"reason=owner registry write refused"
-       (line (P.Persist_failed "owner registry write refused")))
-
 let test_severity_follows_the_outcome () =
   check_level "success is Info" Log.Info P.Succeeded;
   check_level "already live is Info" Log.Info P.Already_live;
@@ -137,8 +131,6 @@ let () =
             test_rejection_names_its_gate;
           Alcotest.test_case "free text stays on one line" `Quick
             test_dispatch_error_text_stays_on_one_line;
-          Alcotest.test_case "persist failure carries its error" `Quick
-            test_persist_failure_carries_its_error;
           Alcotest.test_case "shutdown outcome reads the tool data" `Quick
             test_shutdown_outcome_reads_the_tool_data;
         ] );

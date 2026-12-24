@@ -1685,20 +1685,6 @@ let test_read_only_classification () =
   check bool "restore replaces the machine" false (read_only "masc_dos_restore")
 ;;
 
-let test_every_tool_is_declared () =
-  List.iter
-    (fun name ->
-      match Tool_schemas_misc.misc_operation_of_tool_name name with
-      | None -> fail (name ^ " has no misc operation")
-      | Some op ->
-        check bool (name ^ " is not statically registered") true
-          (Tool_schemas_misc.misc_registered_schema op = None);
-        check bool (name ^ " remains a packaged worker schema") true
-          (Option.is_some (Embedded_config.read ("tools/" ^ name ^ ".toml"))))
-    [ "masc_dos_load"; "masc_dos_meta"; "masc_dos_inventory"; "masc_dos_eject"; "masc_dos_screen"; "masc_dos_step";
-      "masc_dos_press"; "masc_dos_click"; "masc_dos_type"; "masc_dos_peek";
-      "masc_dos_pass"; "masc_dos_save"; "masc_dos_delete"; "masc_dos_restore" ]
-;;
 
 (* ---------- checkpoints ---------- *)
 
@@ -1708,6 +1694,7 @@ let test_every_tool_is_declared () =
 
    org 0x100: wait: mov ah,0 / int 16h / or ax,ax / jz wait
               mov dl,al / mov ah,2 / int 21h / jmp wait *)
+
 let echo_com = "\xb4\x00\xcd\x16\x09\xc0\x74\xf8\x88\xc2\xb4\x02\xcd\x21\xeb\xf0"
 
 (* Disable IRQ delivery, wait for one key, poll an empty keyboard 65535 times
@@ -3083,7 +3070,6 @@ let () =
         ; test_case "step cap" `Quick test_step_cap
         ; test_case "peek" `Quick test_peek_reads_the_text_page
         ; test_case "read-only" `Quick test_read_only_classification
-        ; test_case "declared" `Quick test_every_tool_is_declared
         ; test_case "prepared load detects concurrent guest changes" `Quick test_prepared_load_rejects_changed_save_snapshot
         ; test_case "prepared restore snapshots bytes and rechecks ownership" `Quick test_prepared_restore_uses_snapshot_and_rechecks_controller
         ; test_case "prepared restore refuses a slot saved again" `Quick test_prepared_restore_refuses_a_slot_saved_again

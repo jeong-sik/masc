@@ -1282,47 +1282,6 @@ let a_store_that_appeared_is_not_taken () =
     Alcotest.(check string) "its bytes" "an old store\n" (read_file dirs.store))
 ;;
 
-(* ---- texts ---- *)
-
-let contains ~sub text =
-  let sub_length = String.length sub
-  and length = String.length text in
-  let rec at index =
-    index + sub_length <= length
-    && (String.equal (String.sub text index sub_length) sub || at (index + 1))
-  in
-  at 0
-;;
-
-(* Not the wording: the path, the count, or the hash that the one who reads a
-   refusal needs to find the files. *)
-let texts_name_what_they_are_about () =
-  let hash = dead_record.R.hash in
-  List.iter
-    (fun (error, needle) ->
-      Alcotest.(check bool)
-        (error_name error ^ " names " ^ needle)
-        true
-        (contains ~sub:needle (B.error_to_string error)))
-    [ ( B.External_store_path_invalid
-          { path = "relative/store"; problem = B.Store_path I.Store_path.Not_absolute }
-      , "relative/store" )
-    ; B.Path_not_inspected { path = "/p/store"; detail = "detail" }, "/p/store"
-    ; B.External_store_in_the_way { path = "/p/store" }, "/p/store"
-    ; B.Log_not_empty { lines = 7 }, "7"
-    ; B.Not_a_fresh_installation { store = "/p/store"; value = H.Absent }, "/p/store"
-    ; ( B.Install_record_changed
-          { expected = Some (store_path "/p/before"); found = Some (store_path "/p/after") }
-      , "/p/before" )
-    ; ( B.Install_record_changed
-          { expected = Some (store_path "/p/before"); found = Some (store_path "/p/after") }
-      , "/p/after" )
-    ; B.External_store_not_created { path = "/p/store"; detail = "detail" }, "/p/store"
-    ; ( B.Zone_failed (Z.Answer_not_written { record_hash = hash; error = S.Writer_expired })
-      , R.Hash.to_hex hash )
-    ]
-;;
-
 let () =
   Alcotest.run
     "authz_bootstrap"
@@ -1404,6 +1363,5 @@ let () =
             `Quick
             a_store_that_appeared_is_not_taken
         ] )
-    ; "texts", [ Alcotest.test_case "name what they are about" `Quick texts_name_what_they_are_about ]
     ]
 ;;

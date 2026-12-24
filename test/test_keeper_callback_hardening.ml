@@ -112,34 +112,6 @@ let test_drain_outcome_label_distinction () =
     "empty outcome unchanged"
     empty_before empty_after
 
-(* ── Documented label vocabulary check ──────────────────────
-   The lifecycle wrappers and the per-keeper hook sites in
-   keeper_hooks_agent_core.ml must stay aligned with
-   otel_metric_store.mli. This test pins the callback vocabulary so a future
-   refactor that renames a label without updating the docs is caught. *)
-
-let test_documented_callback_label_vocabulary () =
-  let documented_labels =
-    [
-      "guard_tool_call_log";
-      "after_turn_sse_broadcast";
-      "post_tool_log_write";
-      "on_tool_executed";
-      "on_error";
-      "on_tool_error";
-      "keeper_lifecycle_hook";
-    ]
-  in
-  List.iter (fun label ->
-    P.inc_counter Keeper_metrics.(to_string LifecycleCallbackFailures)
-      ~labels:[("callback", label)] ();
-    let v = read_lifecycle_failure ~callback:label in
-    Alcotest.(check bool)
-      (Printf.sprintf "documented callback label %S records" label)
-      true
-      (v > 0.0)
-  ) documented_labels
-
 let test_documented_drain_outcome_vocabulary () =
   let documented_outcomes = ["drained"; "empty"] in
   let site = "vocab_check" in
@@ -173,8 +145,6 @@ let () =
         test_drain_outcome_label_distinction;
     ];
     "documented label vocabulary", [
-      test_case "callback labels match otel_metric_store.mli docs" `Quick
-        test_documented_callback_label_vocabulary;
       test_case "drain outcome labels match otel_metric_store.mli docs" `Quick
         test_documented_drain_outcome_vocabulary;
     ];

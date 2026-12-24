@@ -67,7 +67,6 @@ let test_tool_matrix_and_legacy_actions () =
   let call args =
     Keeper_artifact_draft.handle ~base_path ~public_base:None ~keeper:"keeper-editor" ~args ()
   in
-  (* Matches test_keeper_tool_matrix_cases.ml input *)
   expect_failure ~expected_class:Tool_result.Policy_rejection
     (call
        (`Assoc

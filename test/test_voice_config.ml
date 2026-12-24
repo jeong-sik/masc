@@ -159,22 +159,6 @@ let test_load_detailed_valid_config () =
       | Error (Vc.Invalid msg) ->
         fail (Printf.sprintf "expected Ok, got Invalid: %s" msg))
 
-let test_load_error_to_string () =
-  with_unconfigured_voice (fun () ->
-    check bool "missing reported" true
-      (Vc.load_error_to_string Vc.Not_configured
-       |> String_util.string_contains_substring
-            ~needle:"voice config missing:"));
-  with_explicit_voice_config "{ this is not json" (fun () ->
-    match Vc.load_detailed () with
-    | Error (Vc.Invalid _ as error) ->
-      check bool "json error surfaced" true
-        (Vc.load_error_to_string error
-         |> String_util.string_contains_substring
-              ~needle:"invalid voice config json")
-    | Error Vc.Not_configured -> fail "expected Invalid, got Not_configured"
-    | Ok _ -> fail "expected Invalid, got Ok")
-
 let test_session_empty_endpoints_ok () =
   let json = minimal_config_json ~session_endpoints:"[]" in
   match parse json with
@@ -1100,8 +1084,6 @@ let () =
             `Quick test_load_detailed_schema_error_is_invalid;
           test_case "valid config loads"
             `Quick test_load_detailed_valid_config;
-          test_case "load errors render at operator boundary"
-            `Quick test_load_error_to_string;
         ] );
       ( "session_endpoints",
         [

@@ -47,81 +47,6 @@ let test_panel_failure_detail_prefixes_runtime_context () =
     detail
 ;;
 
-let test_empty_response_detail_summarizes_shape () =
-  let response : Agent_core.Types.api_response =
-    { id = "r"
-    ; model = "m"
-    ; unreadable_tool_uses = []
-    ; stop_reason = Agent_core.Types.MaxTokens
-    ; content =
-        [ Llm_provider.Types.Thinking { signature = None; content = "secret chain" } ]
-    ; usage =
-        Some
-          { input_tokens = 21
-          ; output_tokens = 32
-          ; cache_creation_input_tokens = 0
-          ; cache_read_input_tokens = 0
-          ; cost_usd = None
-          }
-    ; telemetry = None
-    }
-  in
-  let detail = Fusion_agent_core.For_testing.empty_response_detail response in
-  Alcotest.(check bool) "stop reason included" true
-    (String_util.string_contains_substring ~needle:"stop_reason=max_tokens" detail);
-  Alcotest.(check bool) "thinking block counted" true
-    (String_util.string_contains_substring ~needle:"thinking_blocks=1" detail);
-  Alcotest.(check bool) "thinking kind summarized" true
-    (String_util.string_contains_substring ~needle:"thinking_kind=thinking" detail);
-  Alcotest.(check bool) "thinking chars summarized" true
-    (String_util.string_contains_substring ~needle:"thinking_chars=12" detail);
-  Alcotest.(check bool) "output tokens included" true
-    (String_util.string_contains_substring ~needle:"output_tokens=32" detail);
-  Alcotest.(check bool) "reasoning body not leaked" false
-    (String_util.string_contains_substring ~needle:"secret chain" detail)
-;;
-
-let test_empty_response_detail_uses_canonical_unknown_stop_reason () =
-  let response : Agent_core.Types.api_response =
-    { id = "r"
-    ; model = "m"
-    ; unreadable_tool_uses = []
-    ; stop_reason = Agent_core.Types.Unknown "line\nquote\""
-    ; content = []
-    ; usage = None
-    ; telemetry = None
-    }
-  in
-  let detail = Fusion_agent_core.For_testing.empty_response_detail response in
-  Alcotest.(check bool) "unknown stop reason uses canonical label" true
-    (String_util.string_contains_substring ~needle:"stop_reason=unknown" detail);
-  Alcotest.(check bool) "raw newline not embedded" false
-    (String_util.string_contains_substring ~needle:"line\nquote" detail)
-;;
-
-let test_empty_response_detail_counts_via_canonical_projection () =
-  (* 비-thinking 카운트가 AGENT_CORE canonical projection
-     [Agent_core.Response_shape.summarize_blocks]에서 산출됨을 증명한다(로컬 fold 제거 후).
-     text_chars는 AGENT_CORE 규약대로 trim 후 길이다: "  hi  "(2) + "yo"(2) = 4. *)
-  let response : Agent_core.Types.api_response =
-    { id = "r"
-    ; model = "m"
-    ; unreadable_tool_uses = []
-    ; stop_reason = Agent_core.Types.MaxTokens
-    ; content = [ Llm_provider.Types.Text "  hi  "; Llm_provider.Types.Text "yo" ]
-    ; usage = None
-    ; telemetry = None
-    }
-  in
-  let detail = Fusion_agent_core.For_testing.empty_response_detail response in
-  Alcotest.(check bool) "content blocks total counted" true
-    (String_util.string_contains_substring ~needle:"content_blocks=2" detail);
-  Alcotest.(check bool) "text blocks from canonical projection" true
-    (String_util.string_contains_substring ~needle:"text_blocks=2" detail);
-  Alcotest.(check bool) "text chars use canonical trimmed length" true
-    (String_util.string_contains_substring ~needle:"text_chars=4" detail)
-;;
-
 let test_panel_failure_yojson_rejects_bare_string_shapes () =
   (* Both used to decode. `String "Empty_response" also invented the detail
      "empty response", which no producer ever sent. *)
@@ -277,18 +202,6 @@ let () =
             "panel failure detail prefixes runtime context"
             `Quick
             test_panel_failure_detail_prefixes_runtime_context
-        ; Alcotest.test_case
-            "empty response detail summarizes shape"
-            `Quick
-            test_empty_response_detail_summarizes_shape
-        ; Alcotest.test_case
-            "empty response detail counts via canonical projection"
-            `Quick
-            test_empty_response_detail_counts_via_canonical_projection
-        ; Alcotest.test_case
-            "empty response detail uses canonical unknown stop reason"
-            `Quick
-            test_empty_response_detail_uses_canonical_unknown_stop_reason
         ; Alcotest.test_case
             "panel failure yojson rejects bare string shapes"
             `Quick

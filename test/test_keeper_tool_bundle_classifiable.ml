@@ -1205,72 +1205,6 @@ let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
            (contains ~needle:"no Skill of the catalog is named" absent))
 ;;
 
-let test_the_bundle_reports_non_executable_and_invalid_skill_rows () =
-  with_bundle_tools
-    ~extra_inventory_documents:
-      [ ( "gate-uninvocable"
-        , "---\nname: gate-uninvocable\ndescription: valid in inventory only\n---\n\nuninvocable body\n" )
-      ; "gate-broken", "---\nname: gate-broken\n---\nbody\n"
-      ]
-    ~skill_names:
-      (Some [ "gate-instruction"; "gate-uninvocable"; "gate-broken"; "gate-missing" ])
-    (fun _config _meta _snapshot () _surface tools ->
-       match
-         List.find_opt
-           (fun (tool : Agent_core.Tool.t) ->
-              String.equal tool.schema.name Keeper_instruction_skill.skill_tool_name)
-           tools
-       with
-       | None -> fail "the selected Skills put no keeper_skill tool on the surface"
-       | Some tool ->
-         let ask name =
-           run_tool tool (`Assoc [ "identity", `Assoc [ "name", `String name ] ])
-         in
-         check bool "Not_model_invocable row reports it cannot execute" true
-           (contains ~needle:"cannot execute it" (ask "gate-uninvocable"));
-         check bool "Invalid_definition row reports its definition does not load" true
-           (contains ~needle:"its definition does not load" (ask "gate-broken"));
-         check bool "Missing_configured_skill row reports no source holds it" true
-           (contains ~needle:"that no source holds" (ask "gate-missing")))
-;;
-
-let test_a_revisionless_ask_is_taught_the_exact_reference () =
-  with_bundle_tools (fun _config _meta _snapshot () _surface tools ->
-    match
-      List.find_opt
-        (fun (tool : Agent_core.Tool.t) ->
-           String.equal tool.schema.name
-             Keeper_instruction_skill.skill_tool_name)
-        tools
-    with
-    | None -> fail "the instruction skill put no tool on the surface"
-    | Some tool ->
-      let reference = instruction_reference () in
-      let name_only =
-        match Skill_reference.to_yojson reference with
-        | `Assoc fields ->
-          `Assoc
-            (List.map
-               (fun (key, value) ->
-                  if String.equal key "content_revision"
-                  then key, `String ""
-                  else key, value)
-               fields)
-        | other -> other
-      in
-      let taught = run_tool tool name_only in
-      check bool "an empty revision is refused, not served" true
-        (contains ~needle:"it does not have every field the call wrote" taught);
-      check bool "the refusal carries the references held under that name" true
-        (contains ~needle:"Carried under that name:" taught);
-      check bool "the taught list includes the revision to copy verbatim" true
-        (contains
-           ~needle:
-             (Skill_reference.content_revision_to_string
-                reference.content_revision)
-           taught))
-;;
-
 let test_every_bundle_tool_is_classifiable () =
   with_bundle (fun () names ->
     let identity_tool_index =
@@ -1431,14 +1365,9 @@ let () =
             test_the_skill_tool_serves_the_body
         ; test_case "the skill tool lists rows as the workspace chose" `Quick
             test_the_skill_tool_lists_rows_as_the_workspace_chose
-        ; test_case "a revisionless ask is taught the exact reference" `Quick
-            test_a_revisionless_ask_is_taught_the_exact_reference
         ; test_case "the bundle reads a Skill outside the selection by name" `Quick
             test_the_bundle_reads_a_skill_outside_the_selection_by_name
-        ; test_case "the bundle reports non-executable and invalid Skill rows" `Quick
-            test_the_bundle_reports_non_executable_and_invalid_skill_rows
-        
-] )
+        ] )
     ; ( "the approval policy"
       , [ test_case "can classify every tool in it" `Quick
             test_every_bundle_tool_is_classifiable

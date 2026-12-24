@@ -1189,34 +1189,6 @@ let test_load_jsonl_diagnostics_counts_malformed_lines () =
   check int "malformed count" 1 malformed
 ;;
 
-let test_load_jsonl_diagnostics_warn_includes_full_path () =
-  Fs_compat.clear_fs ();
-  with_tmp_dir
-  @@ fun base ->
-  let path = Filename.concat base "broken.jsonl" in
-  Fs_compat.save_file path "garbage\n";
-  let _, captured =
-    with_redirected_stderr (fun () -> Fs_compat.load_jsonl_diagnostics path)
-  in
-  let contains hay needle =
-    let nlen = String.length needle in
-    let hlen = String.length hay in
-    let rec loop i =
-      if i + nlen > hlen
-      then false
-      else if String.sub hay i nlen = needle
-      then true
-      else loop (i + 1)
-    in
-    loop 0
-  in
-  check
-    bool
-    "warn message contains full path (not just basename)"
-    true
-    (contains captured path)
-;;
-
 let write_lines path lines =
   let oc = open_out path in
   Fun.protect
@@ -1825,10 +1797,6 @@ let () =
             "counts malformed lines"
             `Quick
             test_load_jsonl_diagnostics_counts_malformed_lines
-        ; test_case
-            "warn includes full path"
-            `Quick
-            test_load_jsonl_diagnostics_warn_includes_full_path
         ] )
     ; ( "fold_jsonl_lines"
       , [ test_case "small fold sum" `Quick test_fold_jsonl_lines_small

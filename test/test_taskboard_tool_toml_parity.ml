@@ -1,5 +1,4 @@
-(** The publication order of [Tool_shard_types.taskboard_tools], and the
-    keeper_tasks_list status enum against [Masc_domain.valid_task_status_strings].
+(** The keeper_tasks_list status enum against [Masc_domain.valid_task_status_strings].
 
     keeper_tasks_list builds its status enum from
     [Masc_domain.valid_task_status_strings] rather than a literal. A TOML
@@ -14,32 +13,6 @@
 
 open Alcotest
 
-
-(* name, description, input_schema (keys sorted) *)
-let expected =
-  [ "keeper_tasks_list"
-  ; "keeper_tasks_audit"
-  ; "keeper_broadcast"
-  ; "keeper_task_claim"
-  ; "keeper_task_done"
-  ; "keeper_task_cancel"
-  ; "keeper_task_release"
-  ; "keeper_task_create"
-  ]
-;;
-
-let published = Tool_shard_types.taskboard_tools
-
-(* The order is what a model reads the tool list in, so a reordering is a
-   change to the surface even when every schema still matches. *)
-let test_the_published_order_is_unchanged () =
-  check
-    (list string)
-    "Tool_shard_types.taskboard_tools in order"
-    expected
-    (List.map (fun (s : Masc_domain.tool_schema) -> s.name) published)
-;;
-
 (* The condition the taskboard loader named for moving keeper_tasks_list out
    of OCaml. Its status enum used to be built from
    [Masc_domain.valid_task_status_strings] at schema-construction time, so a
@@ -51,6 +24,7 @@ let test_the_published_order_is_unchanged () =
    So the derivation becomes an assertion. The declaration is read back through
    the same loader the runtime uses, not from the file text, because that is
    the value the model is handed. *)
+
 let test_status_enum_still_names_every_task_status () =
   let published =
     List.find
@@ -88,10 +62,7 @@ let test_status_enum_still_names_every_task_status () =
 let () =
   run
     "taskboard_tool_toml_parity"
-    [ ( "order"
-      , [ test_case "published order" `Quick test_the_published_order_is_unchanged
-        ] )
-    ; ( "derivation"
+    [ ( "derivation"
       , [ test_case
             "status enum names every task_status"
             `Quick

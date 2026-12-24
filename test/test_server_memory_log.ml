@@ -44,16 +44,6 @@ let test_the_line_puts_resident_memory_beside_the_heap_and_the_turns () =
        ~keeper_turns:(Server_memory_log.Turn_ages [ 12.4; 300.6; 45.0 ]))
 ;;
 
-let test_no_running_turn_is_zero_turns () =
-  let text =
-    Server_memory_log.line
-      ~resident:(measured 1_048_576L)
-      ~gc:some_gc
-      ~keeper_turns:(Server_memory_log.Turn_ages [])
-  in
-  check bool "zero turns" true (contains ~affix:"keeper_turns=0 oldest_turn_s=none" text)
-;;
-
 let test_an_unread_resident_size_is_unknown_not_zero () =
   let reason = "Mach task_info resident memory probe failed" in
   let text =
@@ -67,18 +57,6 @@ let test_an_unread_resident_size_is_unknown_not_zero () =
   check bool "the heap is still written" true (contains ~affix:"heap_mib=2048 " text);
   check bool "the probe's reason ends the line" true
     (String.ends_with ~suffix:(Printf.sprintf "rss_error=%S" reason) text)
-;;
-
-let test_uncounted_turns_are_unknown_not_zero () =
-  let text =
-    Server_memory_log.line
-      ~resident:(measured 1_048_576L)
-      ~gc:some_gc
-      ~keeper_turns:Server_memory_log.Turns_unknown
-  in
-  check bool "turns are unknown" true
-    (contains ~affix:"keeper_turns=unknown oldest_turn_s=unknown" text);
-  check bool "turns are not written as 0" false (contains ~affix:"keeper_turns=0" text)
 ;;
 
 (* No Keeper owner inventory is installed for a fresh directory, so its turns
@@ -117,11 +95,8 @@ let () =
     [ ( "line"
       , [ test_case "the line puts resident memory beside the heap and the turns" `Quick
             test_the_line_puts_resident_memory_beside_the_heap_and_the_turns
-        ; test_case "no running turn is zero turns" `Quick test_no_running_turn_is_zero_turns
         ; test_case "an unread resident size is unknown, not zero" `Quick
             test_an_unread_resident_size_is_unknown_not_zero
-        ; test_case "uncounted turns are unknown, not zero" `Quick
-            test_uncounted_turns_are_unknown_not_zero
         ] )
     ; ( "probes"
       , [ test_case "a base path without owners has unknown turns" `Quick

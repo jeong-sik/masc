@@ -29,7 +29,7 @@ benchmarks/coding/cases/<case-id>/
 | `regression` | Optional case-relative PASS_TO_PASS script |
 | `build` | Optional case-relative diagnostic build script |
 
-Contracts enforced by `test/test_coding_eval_cases.ml` (no LLM involved):
+A case must meet these conditions:
 
 1. Every `case.json` decodes.
 2. `verify.sh` on a pristine workspace copy exits non-zero — the task starts red.

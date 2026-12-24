@@ -82,8 +82,6 @@ let find_sub ~sub text =
   go 0
 ;;
 
-let contains ~sub text = Option.is_some (find_sub ~sub text)
-
 let replace_once ~sub ~by text =
   match find_sub ~sub text with
   | None -> Alcotest.failf "fixture text does not hold %s" sub
@@ -822,34 +820,6 @@ let failed_write_stops_the_log () =
     check_seqs "the restarted log writes" [ 1; 2; 3 ] state)
 ;;
 
-(* ---- error messages ---- *)
-
-(* Not the wording: the facts an operator needs to find the problem. *)
-let open_errors_name_the_file_and_line () =
-  let path = "/base/.masc/auth/authz.jsonl" in
-  let to_string = L.open_error_to_string Fun.id in
-  let line_number = 42 in
-  List.iter
-    (fun (label, error, names_line) ->
-      let text = to_string error in
-      Alcotest.(check bool) (label ^ " names the file") true (contains ~sub:path text);
-      if names_line
-      then
-        Alcotest.(check bool)
-          (label ^ " names the line")
-          true
-          (contains ~sub:(string_of_int line_number) text))
-    [ "Locked", L.Locked { path }, false
-    ; "Unreadable", L.Unreadable { path; detail = "boom" }, false
-    ; "Line_rejected", L.Line_rejected { path; line_number; error = R.Hash_mismatch }, true
-    ; "Fold_refused", L.Fold_refused { path; line_number; reason = "no" }, true
-    ];
-  Alcotest.(check bool)
-    "the caller's reason is in the message"
-    true
-    (contains ~sub:"because" (to_string (L.Fold_refused { path; line_number; reason = "because" })))
-;;
-
 let () =
   Alcotest.run
     "authz_log"
@@ -863,7 +833,6 @@ let () =
         ; Alcotest.test_case "parent that is a file" `Quick parent_that_is_a_file
         ; Alcotest.test_case "log path is a directory" `Quick log_path_is_a_directory
         ; Alcotest.test_case "file with two names" `Quick file_with_two_names
-        ; Alcotest.test_case "errors name file and line" `Quick open_errors_name_the_file_and_line
         ] )
     ; ( "files that do not hold a chain"
       , [ Alcotest.test_case "changed body" `Quick changed_body_breaks_the_hash

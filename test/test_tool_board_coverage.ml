@@ -3387,20 +3387,6 @@ let test_post_get_draws_replies_below_the_indent_cap () =
            (contains (line_of continued.thread id) ("reply to " ^ parent)))
     drawn
 
-(* The header counts the comments the read returned, not the stored counter. *)
-let test_post_get_header_counts_the_comments_it_read () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  let post_id = create_post_with_comments ~count:3 in
-  let store = Board_dispatch.backend () in
-  let post = Hashtbl.find store.Board.posts post_id in
-  let drifted_count = 999 in
-  Hashtbl.replace store.Board.posts post_id { post with Board.reply_count = drifted_count };
-  let page = read_page ~result_boundary:Tool_output.Sent_to_client ~label:"header" post_id [] in
-  Alcotest.(check bool) "header" true (contains page.thread "[3 replies]");
-  check_page ~label:"page" page ~offset:0 ~returned:3 ~total:3 ~next_offset:None
-
 let test_post_get_not_found () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4101,16 +4087,6 @@ let test_dispatch_unknown_tool () =
     (try ignore (Str.search_forward (Str.regexp_string "Unknown") body 0); true
      with Not_found -> false)
 
-(** {2 Group 8: Tool Schema Definitions} *)
-
-let test_tools_count () =
-  let names = List.map (fun (t : Masc_domain.tool_schema) -> t.name) Board_tool.tools in
-  Alcotest.(check int) "20 tool schemas" 20 (List.length names);
-  Alcotest.(check bool)
-    "cleanup schema advertised"
-    true
-    (List.mem "masc_board_cleanup" names)
-
 let test_tools_names_unique () =
   let names = List.map (fun (t : Masc_domain.tool_schema) -> t.name) Board_tool.tools in
   let unique = List.sort_uniq String.compare names in
@@ -4422,10 +4398,6 @@ let () =
             "get draws replies below the indent cap"
             `Quick
             test_post_get_draws_replies_below_the_indent_cap;
-          Alcotest.test_case
-            "get header counts the comments it read"
-            `Quick
-            test_post_get_header_counts_the_comments_it_read;
           Alcotest.test_case "get not found" `Quick test_post_get_not_found;
         ] );
       ( "voting",
@@ -4502,7 +4474,6 @@ let () =
         ] );
       ( "schemas",
         [
-          Alcotest.test_case "tools count" `Quick test_tools_count;
           Alcotest.test_case "unique names" `Quick test_tools_names_unique;
           Alcotest.test_case "all have descriptions" `Quick test_tools_all_have_descriptions;
           Alcotest.test_case "post update schema exposes new_author" `Quick

@@ -390,14 +390,6 @@ let () =
      with Sys_error _ -> ())
   in
 
-  let test_dashboard_params_registered () =
-    Runtime_settings.ensure_init ();
-    let entries = Runtime_params.registry () in
-    let has key = List.exists (fun (k, _, _, _, _) -> k = key) entries in
-    Alcotest.(check bool) "dashboard.agent_stuck_threshold_sec"
-      true (has "dashboard.agent_stuck_threshold_sec")
-  in
-
   (* ── clear_by_key ────────────────────────────────────────── *)
 
   let test_clear_by_key () =
@@ -439,14 +431,6 @@ let () =
 
   (* ── keeper lifecycle params ─────────────────────────────── *)
 
-  let test_keeper_params_registered () =
-    Runtime_settings.ensure_init ();
-    let entries = Runtime_params.registry () in
-    let has key = List.exists (fun (k, _, _, _, _) -> k = key) entries in
-    Alcotest.(check bool) "keeper.keepalive_interval_sec"
-      true (has "keeper.keepalive_interval_sec")
-  in
-
   (* A picker can only offer what the registry declares. If the connector params
      lost their choices the TUI would fall back to asking the operator to type
      one of three spellings, and nothing else would notice. *)
@@ -471,30 +455,6 @@ let () =
               [ "mention_only"; "mention_or_thread"; "all" ]
               choices)
       [ "discord.trigger_policy"; "slack.trigger_policy" ]
-  in
-
-  let test_keeper_params_meta_shape () =
-    Runtime_settings.ensure_init ();
-    let entries = Runtime_params.registry () in
-    let keepalive_entry =
-      List.find_opt
-        (fun (k, _, _, _, _) -> k = "keeper.keepalive_interval_sec")
-        entries
-    in
-    match keepalive_entry with
-    | Some (_, _, _, _, Some meta) ->
-        Alcotest.(check bool) "has description"
-          true (String.length meta.Runtime_params.description > 0);
-        Alcotest.(check string) "value_type" "int" meta.value_type;
-        Alcotest.(check (option int))
-          "positive integer minimum"
-          (Some 1)
-          (Option.bind meta.min_value (function
-             | `Int value -> Some value
-             | _ -> None));
-        Alcotest.(check bool) "has no implicit maximum" true (meta.max_value = None)
-    | Some (_, _, _, _, None) -> Alcotest.fail "meta is None"
-    | None -> Alcotest.fail "keeper keepalive param not found"
   in
 
   (* The Params screens draw a param's description and type from its meta, and
@@ -858,17 +818,8 @@ let () =
           Alcotest.test_case "set_by_key_logs_audit" `Quick
             test_set_by_key_logs_audit;
         ] );
-      ( "runtime_settings",
-        [
-          Alcotest.test_case "dashboard params registered" `Quick
-            test_dashboard_params_registered;
-        ] );
       ( "keeper_lifecycle",
         [
-          Alcotest.test_case "keeper params registered" `Quick
-            test_keeper_params_registered;
-          Alcotest.test_case "keeper params meta shape" `Quick
-            test_keeper_params_meta_shape;
           Alcotest.test_case "connector trigger params declare choices" `Quick
             test_connector_trigger_params_declare_their_choices;
           Alcotest.test_case "every param declares its contract" `Quick

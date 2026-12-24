@@ -424,7 +424,7 @@ type post_request =
   | Post_board_delete of { post_id : string; modal_submission_id : int }
   | Post_keeper_lifecycle of {
       keeper : string;
-      op : Wire_fleet.keeper_lifecycle_op;
+      op : Wire_keeper_lifecycle.keeper_lifecycle_op;
       expected_workspace : (string * string) option;
       req_seq : int;
       modal_submission_id : int option;
@@ -618,7 +618,7 @@ type delete_request =
 
 type stream_post_request =
   | Stream_keeper_chat of {
-      request : Wire_fleet.chat_submit_request;
+      request : Wire_chat_submit.chat_submit_request;
       is_btw : bool;
     }
   | Stream_github_login of { keeper : string }
@@ -748,17 +748,17 @@ let get_request_path = function
   | Get_auth_keepers -> Wire_personal_keepers.keepers_list_path
   | Get_auth_keeper_conversation { keeper_id; conversation_id } ->
       Wire_personal_keepers.conversation_read_path ~keeper_id ?conversation_id ()
-  | Get_dashboard_shell -> Wire_fleet.dashboard_shell_path
-  | Get_keepers_roster -> Wire_fleet.dashboard_keepers_path
+  | Get_dashboard_shell -> Wire_dashboard_shell.dashboard_shell_path
+  | Get_keepers_roster -> Wire_keepers_roster.dashboard_keepers_path
   | Get_keeper_row { keeper; _ } ->
-      Wire_fleet.dashboard_keeper_row_path ~keeper
-  | Get_keeper_turns -> Wire_fleet.keepers_turns_path
+      Wire_keepers_roster.dashboard_keeper_row_path ~keeper
+  | Get_keeper_turns -> Wire_keeper_turns.keepers_turns_path
   | Get_keeper_turn_records { keeper; limit } ->
-      Wire_fleet.keeper_turn_records_path ~keeper ~limit
-  | Get_chat_queue { keeper } -> Wire_fleet.chat_queue_path ~keeper ~after:None
-  | Get_chat_status { keeper; operation_id } -> Wire_fleet.chat_operation_path ~keeper ~operation_id
+      Wire_turn_context_fill.keeper_turn_records_path ~keeper ~limit
+  | Get_chat_queue { keeper } -> Wire_chat_operations.chat_queue_path ~keeper ~after:None
+  | Get_chat_status { keeper; operation_id } -> Wire_chat_operations.chat_operation_path ~keeper ~operation_id
   | Get_chat_history { keeper; limit; cursor } ->
-      Wire_fleet.keeper_chat_history_page_path ~keeper ?limit ?cursor ()
+      Wire_chat_history.keeper_chat_history_page_path ~keeper ?limit ?cursor ()
   | Get_chat_operation_events { keeper; operation_id; from } ->
       Wire_chat_journal.path ~keeper ~operation_id ~from
   | Get_planning -> Wire_planning.planning_path
@@ -984,7 +984,7 @@ let post_request_path = function
   | Post_sandbox_probe _ -> Wire_infra.infra_sandboxes_probe_path
   | Post_config_patch _ -> Wire_config.config_patch_path
   | Post_tui_preference _ -> Wire_config.tui_preferences_path
-  | Post_keeper_turn_interrupt _ -> Wire_fleet.keeper_turn_interrupt_path
+  | Post_keeper_turn_interrupt _ -> Wire_turn_interrupt.keeper_turn_interrupt_path
   | Post_board_create _ -> "/api/v1/tools/masc_board_post"
   | Post_board_comment _ -> Wire_board.board_comment_path
   | Post_board_vote _ -> Wire_board.board_vote_path
@@ -1020,8 +1020,8 @@ let post_request_path = function
   | Post_board_pin _ -> Wire_board.board_pin_path
   | Post_board_delete _ -> Wire_board.board_delete_path
   | Post_keeper_lifecycle { keeper; op; _ } ->
-      Wire_fleet.keeper_lifecycle_path ~keeper op
-  | Post_keeper_purge _ -> Wire_fleet.keeper_purge_path
+      Wire_keeper_lifecycle.keeper_lifecycle_path ~keeper op
+  | Post_keeper_purge _ -> Wire_keeper_lifecycle.keeper_purge_path
   | Post_lane_addon_attach _ -> Wire_runtime.lane_addon_attach_path
   | Post_lane_addon_detach _ -> Wire_runtime.lane_addon_detach_path
   | Post_lane_addon_action _ -> Wire_runtime.lane_addon_actions_path
@@ -1344,9 +1344,9 @@ let post_request_body = function
         req_seq = _;
         modal_submission_id = _;
       } ->
-      Wire_fleet.encode_keeper_lifecycle_body ?expected_workspace op
+      Wire_keeper_lifecycle.encode_keeper_lifecycle_body ?expected_workspace op
   | Post_keeper_purge { keeper; expected_workspace } ->
-      Wire_fleet.encode_keeper_purge ~agent_name:keeper ~expected_workspace
+      Wire_keeper_lifecycle.encode_keeper_purge ~agent_name:keeper ~expected_workspace
   | Post_lane_addon_attach { manifest_path; run_id; binding; _ } ->
       Wire_runtime.encode_lane_addon_attach ~manifest_path ~run_id ~binding
   | Post_lane_addon_detach { instance_id } ->
@@ -1695,7 +1695,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_tui_preference _
   | Post_keeper_turn_interrupt _
   | Post_keeper_lifecycle
-      { op = Wire_fleet.(Keeper_wakeup | Keeper_pause); _ }
+      { op = Wire_keeper_lifecycle.(Keeper_wakeup | Keeper_pause); _ }
   | Post_keeper_purge _
   | Post_lane_addon_attach _
   | Post_lane_addon_detach _
@@ -1771,7 +1771,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_keeper_lifecycle
       {
         op =
-          Wire_fleet.(
+          Wire_keeper_lifecycle.(
             Keeper_boot | Keeper_shutdown | Keeper_resume _ | Keeper_reset);
         _;
       } ->

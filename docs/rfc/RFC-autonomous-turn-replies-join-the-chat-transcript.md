@@ -239,7 +239,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
   - 3층 전에는 상태 행이 본문 없이 붙은 `Trace` 의 도구만 가진 행으로 보인다. 페이지는 깨지지 않는다.
 - 실패 행은 직접 대화의 실패 행과 같은 모양으로 그리고 「자율 턴」 표시를 단다.
 - TUI 는 `chat_transcript.ml` 이 `Autonomous_turn` 키를 도구 묶음에만 쓴다. 답 행이 assistant 답으로 들어가게 한다.
-- TUI 의 `Wire_fleet.chat_message`(`wire_fleet.mli`)는 `trace_tools` 는 읽지만 `Status` 블록은 읽지 않는다. 상태 종류만 담는 선택 필드를 더해 상태 행을 "답 없이 끝남" 으로 그린다. 실패 행은 이미 `Role_request_failure` 로 읽는다(`chat_transcript.ml:1568`).
+- TUI 의 `Wire_chat_history.chat_message`(`wire_chat_history.mli`)는 `trace_tools` 는 읽지만 `Status` 블록은 읽지 않는다. 상태 종류만 담는 선택 필드를 더해 상태 행을 "답 없이 끝남" 으로 그린다. 실패 행은 이미 `Role_request_failure` 로 읽는다(`chat_transcript.ml:1568`).
 
 ### D7. 읽을 때 두 저장소를 섞던 길을 지운다
 
@@ -248,7 +248,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 - 서버: 경로 `Chat_history`·`Chat_initial_reply`, `Server_keeper_chat_history_read`, `autonomous_turn_json`, `keeper_chat_initial_reply_json`
 - `Keeper_autonomous_turn_source`, `test/test_keeper_autonomous_turn_source.ml`, `test/stanzas/test_keeper_autonomous_turn_source.inc`
 - `keeper_turn_record_writer.ml` 의 자율 턴 `chat_appended` (D2)
-- TUI: `Wire_fleet.keeper_chat_history_path`, `Wire_fleet.decode_chat_history`(시험에서만 부른다)
+- TUI: `Wire_chat_history.keeper_chat_history_path`, `Wire_chat_history.decode_chat_history`(시험에서만 부른다)
 
 ## 5. 고른 이유와 버린 대안
 

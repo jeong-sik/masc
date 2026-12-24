@@ -7,13 +7,13 @@ val max_seen_positions : int
 (** Maximum number of frame positions retained in [seen_positions] per
     {!Fleet_state.chat_stream_buffer}. Older entries are pruned when this bound is exceeded. *)
 
-val current_model_content : Fleet_state.chat_stream_buffer -> Wire_fleet.model_content_channel option
+val current_model_content : Fleet_state.chat_stream_buffer -> Wire_chat_stream.model_content_channel option
 val current_tool : Fleet_state.chat_stream_buffer -> Fleet_state.active_tool_call option
 
 val apply_chat_history :
   observed_at:Clock.Mono.t ->
   keeper:string ->
-  Wire_fleet.chat_history_page ->
+  Wire_chat_history.chat_history_page ->
   Fleet_state.t ->
   Fleet_state.t
 
@@ -24,7 +24,7 @@ val apply_chat_stream_chunk :
   ?position:Chat_frame_position.t ->
   keeper:string ->
   request_id:string ->
-  Wire_fleet.chat_stream_chunk ->
+  Wire_chat_stream.chat_stream_chunk ->
   Fleet_state.t ->
   Fleet_state.t
 (** Strictly enforces [request_id] ownership on [chat_streams[keeper]]:
@@ -39,7 +39,7 @@ val apply_observer_chat_stream_chunk :
   keeper:string ->
   operation_id:string ->
   position:Chat_frame_position.t option ->
-  Wire_fleet.chat_stream_chunk ->
+  Wire_chat_stream.chat_stream_chunk ->
   Fleet_state.t ->
   Fleet_state.t
 (** Apply an AG-UI chunk received over observer SSE

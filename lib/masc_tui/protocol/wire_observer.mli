@@ -135,7 +135,7 @@ type event =
       operation_id : string;
       position : Chat_frame_position.t option;
       frame : string option;
-      chunk : Wire_fleet.chat_stream_chunk option;
+      chunk : Wire_chat_stream.chat_stream_chunk option;
       (** Decoded AG-UI chat stream chunk from [ag_ui_event], or [None] when
           [ag_ui_event] is absent, non-visual ([Chunk_ignored]), or carries an
           unrecognized inner event. *)
@@ -145,7 +145,7 @@ type event =
   | Keeper_turn_changed of { keeper : string; preview_only : bool }
   | Keeper_turn_preview of {
       keeper : string;
-      update : Wire_fleet.turn_preview_update;
+      update : Wire_keeper_turns.turn_preview_update;
     }
   | Keeper_memory_journal_appended of { keeper : string; at_unix : float }
   | Board_changed of { post_id : string option }

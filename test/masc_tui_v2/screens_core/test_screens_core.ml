@@ -7,8 +7,8 @@ open Masc_tui_store
 open Masc_tui_screens_core
 
 (* A measured context reading: [ratio] of a 200k-token window. *)
-let measured_context ratio : Wire_fleet.context_reading =
-  Wire_fleet.Context_measured
+let measured_context ratio : Wire_keepers_roster.context_reading =
+  Wire_keepers_roster.Context_measured
     {
       ratio = Some ratio;
       tokens = Float.to_int (ratio *. 200_000.0);
@@ -90,18 +90,18 @@ let assert_clean_grid ~label (grid : Cell_grid.t) =
 (* ---------- Realistic Populated Model Fixture ---------- *)
 
 let mk_keeper ~name ~company ~health ?(turns = 120) ?(ctx = 0.42) () :
-    Wire_fleet.keeper_summary =
+    Wire_keepers_roster.keeper_summary =
   {
     name;
     group = Some company;
     company;
     health;
-    paused = (match health with Wire_fleet.Keeper_paused -> true | _ -> false);
+    paused = (match health with Wire_keepers_roster.Keeper_paused -> true | _ -> false);
     keepalive_running =
       (match health with
-       | Wire_fleet.Keeper_paused | Wire_fleet.Keeper_offline -> false
+       | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_offline -> false
        | _ -> true);
-    activation_mode = Wire_fleet.Activation_autonomous;
+    activation_mode = Wire_keepers_roster.Activation_autonomous;
     runtime_id = "sonnet-med-glm";
     model_id = Some "claude-sonnet-4";
     current_task_id = Some "task-3898";
@@ -117,24 +117,24 @@ let populated_model ~cols ~rows ~lang =
   let keepers =
     [
       mk_keeper ~name:"e-masc-the-leader" ~company:"MASC Core Eng"
-        ~health:Wire_fleet.Keeper_working ~turns:412 ();
+        ~health:Wire_keepers_roster.Keeper_working ~turns:412 ();
       mk_keeper ~name:"ocaml-dev" ~company:"MASC Core Eng"
-        ~health:Wire_fleet.Keeper_healthy ~turns:285 ();
+        ~health:Wire_keepers_roster.Keeper_healthy ~turns:285 ();
       mk_keeper ~name:"code-reviewer" ~company:"Code Review Family"
-        ~health:Wire_fleet.Keeper_working ~turns:510 ();
+        ~health:Wire_keepers_roster.Keeper_working ~turns:510 ();
       mk_keeper ~name:"code-rev-brother" ~company:"Code Review Family"
-        ~health:Wire_fleet.Keeper_healthy ~turns:340 ();
+        ~health:Wire_keepers_roster.Keeper_healthy ~turns:340 ();
       mk_keeper ~name:"wkbl-growth" ~company:"WKBL Startup"
-        ~health:Wire_fleet.Keeper_failing ~turns:190 ();
+        ~health:Wire_keepers_roster.Keeper_failing ~turns:190 ();
       mk_keeper ~name:"wkbl-front" ~company:"WKBL Startup"
-        ~health:Wire_fleet.Keeper_healthy ~turns:150 ();
+        ~health:Wire_keepers_roster.Keeper_healthy ~turns:150 ();
       mk_keeper ~name:"kidsnote-ops" ~company:"KidsNote Ops"
-        ~health:Wire_fleet.Keeper_working ~turns:95 ();
+        ~health:Wire_keepers_roster.Keeper_working ~turns:95 ();
       mk_keeper ~name:"music-sensei" ~company:"Creative / R&D"
-        ~health:Wire_fleet.Keeper_paused ~turns:80 ();
+        ~health:Wire_keepers_roster.Keeper_paused ~turns:80 ();
     ]
   in
-  let scorecard : Wire_fleet.daily_scorecard =
+  let scorecard : Wire_dashboard_shell.daily_scorecard =
     {
       tasks_done_24h = obs 34;
       tasks_done_total = obs 707;
@@ -150,7 +150,7 @@ let populated_model ~cols ~rows ~lang =
       cost_24h_usd = obs 108.78;
     }
   in
-  let shell : Wire_fleet.dashboard_shell =
+  let shell : Wire_dashboard_shell.dashboard_shell =
     {
       generated_at_unix = Some now_unix;
       project = Some "masc";
@@ -159,7 +159,7 @@ let populated_model ~cols ~rows ~lang =
       groups = [];
     }
   in
-  let fleet_reading : Wire_fleet.fleet_stream_reading =
+  let fleet_reading : Wire_fleet_stream.fleet_stream_reading =
     {
       status = "ok";
       operator_action_required = true;
@@ -172,13 +172,13 @@ let populated_model ~cols ~rows ~lang =
       proactive_interval_sec = Some 60;
     }
   in
-  let chat_page : Wire_fleet.chat_history_page =
+  let chat_page : Wire_chat_history.chat_history_page =
     {
       messages =
         [
           {
             id = "m1";
-            role = Wire_fleet.Role_user;
+            role = Wire_chat_history.Role_user;
             content = "Check daily status";
             ts_unix = now_unix -. 120.0;
             turn_ref = Some "t1";
@@ -195,7 +195,7 @@ let populated_model ~cols ~rows ~lang =
           };
           {
             id = "m2";
-            role = Wire_fleet.Role_assistant;
+            role = Wire_chat_history.Role_assistant;
             content = "All 4 stack layers verified and ready.";
             ts_unix = now_unix -. 60.0;
             turn_ref = Some "t1";
@@ -220,7 +220,7 @@ let populated_model ~cols ~rows ~lang =
     |> Fleet_roster.apply_shell ~observed_at:Clock.Mono.zero shell
     |> Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero keepers
     |> Fleet_turns.apply_fleet_stream_event ~observed_at:Clock.Mono.zero
-         (Wire_fleet.Fleet_snapshot
+         (Wire_fleet_stream.Fleet_snapshot
             {
               schema = 1;
               revision = 42;
@@ -1464,7 +1464,7 @@ let test_pulse_selection_scroll_and_velocity_units () =
         mk_keeper
           ~name:(Printf.sprintf "keeper-c%02d" (i + 1))
           ~company:(Printf.sprintf "Company-%02d" (i + 1))
-          ~health:Wire_fleet.Keeper_working ())
+          ~health:Wire_keepers_roster.Keeper_working ())
   in
   let many_asks : Wire_approvals.ask_row list =
     List.init 8 (fun i : Wire_approvals.ask_row ->
@@ -1576,11 +1576,11 @@ let test_v25_pulse_4kpi_hero_and_5_companies () =
   in
   let five_co_keepers =
     [
-      mk_grouped ~group:"MASC Core" ~name:"e-masc-the-leader" ~health:Wire_fleet.Keeper_working ~turns:420;
-      mk_grouped ~group:"Code Review" ~name:"code-reviewer-son" ~health:Wire_fleet.Keeper_healthy ~turns:310;
-      mk_grouped ~group:"WKBL Startup" ~name:"wkbl-growth" ~health:Wire_fleet.Keeper_working ~turns:240;
-      mk_grouped ~group:"KidsNote Ops" ~name:"kidsnote-ops" ~health:Wire_fleet.Keeper_healthy ~turns:115;
-      mk_grouped ~group:"Creative & R&D" ~name:"music-sensei" ~health:Wire_fleet.Keeper_healthy ~turns:90;
+      mk_grouped ~group:"MASC Core" ~name:"e-masc-the-leader" ~health:Wire_keepers_roster.Keeper_working ~turns:420;
+      mk_grouped ~group:"Code Review" ~name:"code-reviewer-son" ~health:Wire_keepers_roster.Keeper_healthy ~turns:310;
+      mk_grouped ~group:"WKBL Startup" ~name:"wkbl-growth" ~health:Wire_keepers_roster.Keeper_working ~turns:240;
+      mk_grouped ~group:"KidsNote Ops" ~name:"kidsnote-ops" ~health:Wire_keepers_roster.Keeper_healthy ~turns:115;
+      mk_grouped ~group:"Creative & R&D" ~name:"music-sensei" ~health:Wire_keepers_roster.Keeper_healthy ~turns:90;
     ]
   in
   let fleet =
@@ -1908,15 +1908,15 @@ let test_attention_reserves_an_approval_strip () =
     [ Say.Lang_ko; Say.Lang_en ]
 
 let test_p1_pulse_collapsed_company_highlight_and_scroll () =
-  let mk_k group name : Wire_fleet.keeper_summary =
+  let mk_k group name : Wire_keepers_roster.keeper_summary =
     {
       name;
       group = Some group;
       company = group;
-      health = Wire_fleet.Keeper_healthy;
+      health = Wire_keepers_roster.Keeper_healthy;
       paused = false;
       keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
@@ -2380,7 +2380,7 @@ let test_render_util_redaction_linear_and_embedded_cap () =
 let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
-  let deg : Wire_fleet.fleet_degradation =
+  let deg : Wire_fleet_stream.fleet_degradation =
     { since_unix = 1795253000.0; reason = "store read timeout" }
   in
   let m_deg =

@@ -36,28 +36,28 @@ let fail_matching_modal ~keeper ~modal_submission_id ~detail (m : Model.t) =
       { m with inline_modal = Some { modal with submitting = false; error = Some (detail ()) } }
   | Some _ | None -> m
 
-let settle_resume ~keeper ~op ~req_seq (reply : Wire_fleet.keeper_lifecycle_reply) m =
+let settle_resume ~keeper ~op ~req_seq (reply : Wire_keeper_lifecycle.keeper_lifecycle_reply) m =
   match op with
-  | Wire_fleet.Keeper_resume { operator_operation_id }
+  | Wire_keeper_lifecycle.Keeper_resume { operator_operation_id }
     when reply.ok || reply.committed ->
       Model.clear_resume_op_id ~keeper ~operator_operation_id m
-  | Wire_fleet.Keeper_boot
-  | Wire_fleet.Keeper_shutdown
-  | Wire_fleet.Keeper_wakeup
-  | Wire_fleet.Keeper_pause
-  | Wire_fleet.Keeper_reset
+  | Wire_keeper_lifecycle.Keeper_boot
+  | Wire_keeper_lifecycle.Keeper_shutdown
+  | Wire_keeper_lifecycle.Keeper_wakeup
+  | Wire_keeper_lifecycle.Keeper_pause
+  | Wire_keeper_lifecycle.Keeper_reset
     when reply.ok ->
       Model.clear_resume_op_ids_for_keeper ~keeper ~before_seq:req_seq m
-  | Wire_fleet.Keeper_resume _
-  | Wire_fleet.Keeper_boot
-  | Wire_fleet.Keeper_shutdown
-  | Wire_fleet.Keeper_wakeup
-  | Wire_fleet.Keeper_pause
-  | Wire_fleet.Keeper_reset ->
+  | Wire_keeper_lifecycle.Keeper_resume _
+  | Wire_keeper_lifecycle.Keeper_boot
+  | Wire_keeper_lifecycle.Keeper_shutdown
+  | Wire_keeper_lifecycle.Keeper_wakeup
+  | Wire_keeper_lifecycle.Keeper_pause
+  | Wire_keeper_lifecycle.Keeper_reset ->
       m
 
 let committed_resume ~now ~keeper ~modal_submission_id ~pending_resume ~operator_operation_id
-    (reply : Wire_fleet.keeper_lifecycle_reply) m =
+    (reply : Wire_keeper_lifecycle.keeper_lifecycle_reply) m =
   (* A newer successful lifecycle action retires the pinned resume.
      Its late 202 still settles the form that sent it, but only a
      currently pinned operation may start a new boot. *)
@@ -99,7 +99,7 @@ let committed_resume ~now ~keeper ~modal_submission_id ~pending_resume ~operator
             Cmd.Post_keeper_lifecycle
               {
                 keeper;
-                op = Wire_fleet.Keeper_boot;
+                op = Wire_keeper_lifecycle.Keeper_boot;
                 expected_workspace = None;
                 req_seq = boot_req_seq;
                 modal_submission_id;
@@ -107,9 +107,9 @@ let committed_resume ~now ~keeper ~modal_submission_id ~pending_resume ~operator
         }
       :: View_fetches.keeper_lifecycle_refresh_fetches ~name:keeper next )
 
-let success_toast ~keeper ~op (reply : Wire_fleet.keeper_lifecycle_reply) =
+let success_toast ~keeper ~op (reply : Wire_keeper_lifecycle.keeper_lifecycle_reply) =
   match op with
-  | Wire_fleet.Keeper_boot when reply.already_live ->
+  | Wire_keeper_lifecycle.Keeper_boot when reply.already_live ->
       ( Model.Toast_info
       , Say.make
           ~ko:
@@ -118,59 +118,59 @@ let success_toast ~keeper ~op (reply : Wire_fleet.keeper_lifecycle_reply) =
           ~en:
             (Printf.sprintf "%s is already online (wakeup sent)" keeper)
       )
-  | Wire_fleet.Keeper_boot ->
+  | Wire_keeper_lifecycle.Keeper_boot ->
       ( Model.Toast_success
       , Say.make
           ~ko:(Printf.sprintf "%s 온라인 부팅 완료" keeper)
           ~en:(Printf.sprintf "%s booted online" keeper) )
-  | Wire_fleet.Keeper_shutdown when reply.already_absent ->
+  | Wire_keeper_lifecycle.Keeper_shutdown when reply.already_absent ->
       ( Model.Toast_info
       , Say.make
           ~ko:(Printf.sprintf "%s은(는) 이미 오프라인 상태입니다" keeper)
           ~en:(Printf.sprintf "%s is already offline" keeper) )
-  | Wire_fleet.Keeper_shutdown ->
+  | Wire_keeper_lifecycle.Keeper_shutdown ->
       ( Model.Toast_success
       , Say.make
           ~ko:(Printf.sprintf "%s 중지(오프라인) 완료" keeper)
           ~en:(Printf.sprintf "%s shut down (offline)" keeper) )
-  | Wire_fleet.Keeper_wakeup ->
+  | Wire_keeper_lifecycle.Keeper_wakeup ->
       ( Model.Toast_success
       , Say.make
           ~ko:(Printf.sprintf "%s 깨우기 완료" keeper)
           ~en:(Printf.sprintf "%s woken up" keeper) )
-  | Wire_fleet.Keeper_pause ->
+  | Wire_keeper_lifecycle.Keeper_pause ->
       ( Model.Toast_success
       , Say.make
           ~ko:(Printf.sprintf "%s 일시정지 완료" keeper)
           ~en:(Printf.sprintf "%s paused" keeper) )
-  | Wire_fleet.Keeper_resume _ ->
+  | Wire_keeper_lifecycle.Keeper_resume _ ->
       ( Model.Toast_success
       , Say.make
           ~ko:(Printf.sprintf "%s 재개(온라인) 완료" keeper)
           ~en:(Printf.sprintf "%s resumed online" keeper) )
-  | Wire_fleet.Keeper_reset ->
+  | Wire_keeper_lifecycle.Keeper_reset ->
       ( Model.Toast_success
       , Say.make
           ~ko:(Printf.sprintf "%s 초기화(리셋) 완료" keeper)
           ~en:(Printf.sprintf "%s reset complete" keeper) )
 
-let rejected ~now ~keeper ~op ~modal_submission_id (reply : Wire_fleet.keeper_lifecycle_reply) m =
+let rejected ~now ~keeper ~op ~modal_submission_id (reply : Wire_keeper_lifecycle.keeper_lifecycle_reply) m =
   let reason =
     Option.value reply.error ~default:"request rejected by server"
   in
   let context =
     match op with
-    | Wire_fleet.Keeper_boot ->
+    | Wire_keeper_lifecycle.Keeper_boot ->
         Say.make ~ko:"키퍼 부팅 실패" ~en:"Keeper boot failed"
-    | Wire_fleet.Keeper_shutdown ->
+    | Wire_keeper_lifecycle.Keeper_shutdown ->
         Say.make ~ko:"키퍼 중지 실패" ~en:"Keeper shutdown failed"
-    | Wire_fleet.Keeper_wakeup ->
+    | Wire_keeper_lifecycle.Keeper_wakeup ->
         Say.make ~ko:"키퍼 깨우기 실패" ~en:"Keeper wake failed"
-    | Wire_fleet.Keeper_pause ->
+    | Wire_keeper_lifecycle.Keeper_pause ->
         Say.make ~ko:"키퍼 일시정지 실패" ~en:"Keeper pause failed"
-    | Wire_fleet.Keeper_resume _ ->
+    | Wire_keeper_lifecycle.Keeper_resume _ ->
         Say.make ~ko:"키퍼 재개 실패" ~en:"Keeper resume failed"
-    | Wire_fleet.Keeper_reset ->
+    | Wire_keeper_lifecycle.Keeper_reset ->
         Say.make ~ko:"키퍼 초기화 실패" ~en:"Keeper reset failed"
   in
   let next =
@@ -188,17 +188,17 @@ let rejected ~now ~keeper ~op ~modal_submission_id (reply : Wire_fleet.keeper_li
 let failed ~now ~keeper ~op ~modal_submission_id err m =
   let context =
     match op with
-    | Wire_fleet.Keeper_boot ->
+    | Wire_keeper_lifecycle.Keeper_boot ->
         Say.make ~ko:"키퍼 부팅" ~en:"Keeper boot"
-    | Wire_fleet.Keeper_shutdown ->
+    | Wire_keeper_lifecycle.Keeper_shutdown ->
         Say.make ~ko:"키퍼 중지" ~en:"Keeper shutdown"
-    | Wire_fleet.Keeper_wakeup ->
+    | Wire_keeper_lifecycle.Keeper_wakeup ->
         Say.make ~ko:"키퍼 깨우기" ~en:"Keeper wake"
-    | Wire_fleet.Keeper_pause ->
+    | Wire_keeper_lifecycle.Keeper_pause ->
         Say.make ~ko:"키퍼 일시정지" ~en:"Keeper pause"
-    | Wire_fleet.Keeper_resume _ ->
+    | Wire_keeper_lifecycle.Keeper_resume _ ->
         Say.make ~ko:"키퍼 재개" ~en:"Keeper resume"
-    | Wire_fleet.Keeper_reset ->
+    | Wire_keeper_lifecycle.Keeper_reset ->
         Say.make ~ko:"키퍼 초기화" ~en:"Keeper reset"
   in
   let m_modal =
@@ -228,10 +228,10 @@ let apply ~now ~keeper ~op ~req_seq ~modal_submission_id result (m : Model.t) =
       let m = settle_resume ~keeper ~op ~req_seq reply m in
       let partial_resume =
         match op with
-        | Wire_fleet.Keeper_resume { operator_operation_id } when reply.committed && not reply.ok ->
+        | Wire_keeper_lifecycle.Keeper_resume { operator_operation_id } when reply.committed && not reply.ok ->
             Some operator_operation_id
-        | Wire_fleet.Keeper_resume _ | Wire_fleet.Keeper_boot | Wire_fleet.Keeper_shutdown
-        | Wire_fleet.Keeper_wakeup | Wire_fleet.Keeper_pause | Wire_fleet.Keeper_reset -> None
+        | Wire_keeper_lifecycle.Keeper_resume _ | Wire_keeper_lifecycle.Keeper_boot | Wire_keeper_lifecycle.Keeper_shutdown
+        | Wire_keeper_lifecycle.Keeper_wakeup | Wire_keeper_lifecycle.Keeper_pause | Wire_keeper_lifecycle.Keeper_reset -> None
       in
       match partial_resume with
       | Some operator_operation_id ->

@@ -332,7 +332,7 @@ let build_pending_tx_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
           if tx.attachments = [] then []
           else
             let imgs =
-              List.map Wire_fleet.retained_image_of_attachment tx.attachments
+              List.map Wire_chat_history.retained_image_of_attachment tx.attachments
             in
             Chat_media.retained_image_rows ~theme ~lang:model.lang ~width
               ~height:retained_height
@@ -357,35 +357,35 @@ let format_elapsed_since ~(model : Model.t) since_unix =
     else Some (Printf.sprintf "%dh %02dm" (s / 3600) (s mod 3600 / 60)))
   else None
 
-let format_active_turn_elapsed ~(model : Model.t) (turn : Wire_fleet.active_turn) =
+let format_active_turn_elapsed ~(model : Model.t) (turn : Wire_keeper_turns.active_turn) =
   format_elapsed_since ~model turn.started_at_unix
 
 let reach_label ~(model : Model.t) = function
-  | Wire_fleet.Open_tool { reach = Some Wire_fleet.Reach_network; _ } ->
+  | Wire_keeper_turns.Open_tool { reach = Some Wire_keeper_turns.Reach_network; _ } ->
       Some (Ops_common.say model ~ko:"외부 · 네트워크" ~en:"external · network")
-  | Wire_fleet.Open_tool { reach = Some Wire_fleet.Reach_model_provider; _ } ->
+  | Wire_keeper_turns.Open_tool { reach = Some Wire_keeper_turns.Reach_model_provider; _ } ->
       Some (Ops_common.say model ~ko:"외부 · 모델" ~en:"external · model")
-  | Wire_fleet.Open_tool { reach = Some Wire_fleet.Reach_sandbox; _ } ->
+  | Wire_keeper_turns.Open_tool { reach = Some Wire_keeper_turns.Reach_sandbox; _ } ->
       Some (Ops_common.say model ~ko:"샌드박스" ~en:"sandbox")
-  | Wire_fleet.Open_tool { reach = Some Wire_fleet.Reach_masc_state | None; _ }
-  | Wire_fleet.Open_response _ ->
+  | Wire_keeper_turns.Open_tool { reach = Some Wire_keeper_turns.Reach_masc_state | None; _ }
+  | Wire_keeper_turns.Open_response _ ->
       None
 
 (* RFC open-tool-carries-cohort-and-reach D4. The open work, one row each,
    with how long it has been in its current stage. Calls agent core planned
    to run at once sit under one header. A call that leaves MASC says so. *)
 let build_progress_rows ~(theme : Theme.t) ~(model : Model.t) ~rail_rgb
-    (turn : Wire_fleet.active_turn) =
+    (turn : Wire_keeper_turns.active_turn) =
   let activity_row ~indent activity =
     let glyph, fg =
       match activity with
-      | Wire_fleet.Open_response
-          { channel = Wire_fleet.Channel_thinking | Wire_fleet.Channel_prefill _; _ } ->
+      | Wire_keeper_turns.Open_response
+          { channel = Wire_keeper_turns.Channel_thinking | Wire_keeper_turns.Channel_prefill _; _ } ->
           (Glyph.Ai_spark, theme.status_ai)
-      | Wire_fleet.Open_response
-          { channel = Wire_fleet.Channel_text | Wire_fleet.Channel_none; _ } ->
+      | Wire_keeper_turns.Open_response
+          { channel = Wire_keeper_turns.Channel_text | Wire_keeper_turns.Channel_none; _ } ->
           (Glyph.Live_working, theme.status_active)
-      | Wire_fleet.Open_tool _ -> (Glyph.Tool_square, theme.status_active)
+      | Wire_keeper_turns.Open_tool _ -> (Glyph.Tool_square, theme.status_active)
     in
     let phrase = Say.resolve model.lang (Fleet_live_state.open_activity_phrase activity) in
     let text =
@@ -395,11 +395,11 @@ let build_progress_rows ~(theme : Theme.t) ~(model : Model.t) ~rail_rgb
     in
     let text_fg =
       match activity with
-      | Wire_fleet.Open_tool { reach = Some (Wire_fleet.Reach_network | Wire_fleet.Reach_model_provider); _ } ->
+      | Wire_keeper_turns.Open_tool { reach = Some (Wire_keeper_turns.Reach_network | Wire_keeper_turns.Reach_model_provider); _ } ->
           theme.status_attention
-      | Wire_fleet.Open_tool
-          { reach = Some (Wire_fleet.Reach_masc_state | Wire_fleet.Reach_sandbox) | None; _ }
-      | Wire_fleet.Open_response _ ->
+      | Wire_keeper_turns.Open_tool
+          { reach = Some (Wire_keeper_turns.Reach_masc_state | Wire_keeper_turns.Reach_sandbox) | None; _ }
+      | Wire_keeper_turns.Open_response _ ->
           theme.text_secondary
     in
     Keeper_transcript_rows.single_span_row ~rail_rgb
@@ -410,7 +410,7 @@ let build_progress_rows ~(theme : Theme.t) ~(model : Model.t) ~rail_rgb
       ~right_meta_fg:theme.text_muted ~bg_rgb:theme.surface_2 ~full_bleed_bg:true ()
   in
   match turn.preview with
-  | Some { Wire_fleet.open_activities = Some (_ :: _ as activities); _ } ->
+  | Some { Wire_keeper_turns.open_activities = Some (_ :: _ as activities); _ } ->
       List.concat_map
         (function
           | Chat_tool_groups.Progress_single activity -> [ activity_row ~indent:"  " activity ]
@@ -439,9 +439,9 @@ let build_progress_rows ~(theme : Theme.t) ~(model : Model.t) ~rail_rgb
                    (activity_row ~indent:("  " ^ Glyph.to_utf8 Glyph.Tree_pipe ^ " "))
                    members)
         (Chat_tool_groups.progress_pieces activities)
-  | Some { Wire_fleet.open_activities = Some [] | None; _ } | None -> []
+  | Some { Wire_keeper_turns.open_activities = Some [] | None; _ } | None -> []
 
-let short_turn_ref_tag (turn : Wire_fleet.active_turn) =
+let short_turn_ref_tag (turn : Wire_keeper_turns.active_turn) =
   match turn.turn_ref with
   | None -> None
   | Some tr -> (
@@ -451,17 +451,17 @@ let short_turn_ref_tag (turn : Wire_fleet.active_turn) =
       | Some _ | None -> None)
 
 let build_active_turn_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
-    (turn : Wire_fleet.active_turn) =
+    (turn : Wire_keeper_turns.active_turn) =
   let is_failed =
     match turn.preview with
-    | Some { activity = Wire_fleet.Preview_failed; _ } -> true
+    | Some { activity = Wire_keeper_turns.Preview_failed; _ } -> true
     | Some
         {
           activity =
-            ( Wire_fleet.Preview_preparing
-            | Wire_fleet.Preview_waiting
-            | Wire_fleet.Preview_streaming
-            | Wire_fleet.Preview_tool_observed );
+            ( Wire_keeper_turns.Preview_preparing
+            | Wire_keeper_turns.Preview_waiting
+            | Wire_keeper_turns.Preview_streaming
+            | Wire_keeper_turns.Preview_tool_observed );
           _;
         }
     | None ->

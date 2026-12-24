@@ -153,21 +153,21 @@ let test_which_keys_are_typed () =
 
 (* ---------- Through Update.step ---------- *)
 
-let sample_keeper name : Wire_fleet.keeper_summary =
+let sample_keeper name : Wire_keepers_roster.keeper_summary =
   {
     name;
     group = Some "core";
     company = "core";
-    health = Wire_fleet.Keeper_paused;
+    health = Wire_keepers_roster.Keeper_paused;
     paused = true;
     keepalive_running = false;
-    activation_mode = Wire_fleet.Activation_autonomous;
+    activation_mode = Wire_keepers_roster.Activation_autonomous;
     runtime_id = "rt-1";
     model_id = Some "claude-opus";
     current_task_id = None;
     context =
       Observed.known ~observed_at:t0
-        (Wire_fleet.Context_measured
+        (Wire_keepers_roster.Context_measured
            {
              ratio = Some 0.25;
              tokens = 50_000;
@@ -180,7 +180,7 @@ let sample_keeper name : Wire_fleet.keeper_summary =
     active_turn = None;
   }
 
-let roster_of keepers : Wire_fleet.keepers_roster =
+let roster_of keepers : Wire_keepers_roster.keepers_roster =
   { keepers; unreadable = []; declared = [] }
 
 let workspace : Wire_common.workspace_identity =
@@ -234,7 +234,7 @@ let lifecycle_requests cmds =
 
 let check_one_resume label cmds =
   match lifecycle_requests cmds with
-  | [ ("alpha", Wire_fleet.Keeper_resume _) ] -> ()
+  | [ ("alpha", Wire_keeper_lifecycle.Keeper_resume _) ] -> ()
   | [] | _ :: _ ->
       Alcotest.fail (label ^ ": exactly one resume of alpha was expected")
 

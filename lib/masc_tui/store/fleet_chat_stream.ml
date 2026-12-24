@@ -35,7 +35,7 @@ let chat_scroll_delta_for_text ~prev_text ~next_text =
   let d = count_newlines next_text - count_newlines prev_text in
   if d > 0 then d else 0
 
-let apply_chat_history ~observed_at ~keeper (page : Wire_fleet.chat_history_page)
+let apply_chat_history ~observed_at ~keeper (page : Wire_chat_history.chat_history_page)
     t =
   let chat_histories =
     let held =
@@ -51,9 +51,9 @@ let apply_chat_history ~observed_at ~keeper (page : Wire_fleet.chat_history_page
     | Some b when (not b.Fleet_state.terminal_seen) && (b.Fleet_state.from_observer || not b.Fleet_state.active) ->
         let op_ids = Fleet_state.buffer_operation_ids b in
         let retired_by_history =
-          Fleet_roster.has_persisted_op_match Wire_fleet.terminal_operation page.messages op_ids
+          Fleet_roster.has_persisted_op_match Wire_chat_history.terminal_operation page.messages op_ids
           || (b.Fleet_state.tool_only_settled
-              && Fleet_roster.has_persisted_op_match Wire_fleet.tool_operation page.messages op_ids)
+              && Fleet_roster.has_persisted_op_match Wire_chat_history.tool_operation page.messages op_ids)
         in
         if retired_by_history then
           let retired =
@@ -192,11 +192,11 @@ let merge_opt_op prev_op incoming_op =
   match incoming_op with Some _ as x -> x | None -> prev_op
 
 let is_explicit_execution_start = function
-  | Wire_fleet.Chunk_run_started _
-  | Wire_fleet.Chunk_runtime_attempt_started _ ->
+  | Wire_chat_stream.Chunk_run_started _
+  | Wire_chat_stream.Chunk_runtime_attempt_started _ ->
       true
-  | Wire_fleet.Chunk_accepted { state = Keeper_chat_operation.State_name.Running; _ } -> true
-  | Wire_fleet.Chunk_accepted
+  | Wire_chat_stream.Chunk_accepted { state = Keeper_chat_operation.State_name.Running; _ } -> true
+  | Wire_chat_stream.Chunk_accepted
       {
         state =
           ( Keeper_chat_operation.State_name.Queued
@@ -205,36 +205,36 @@ let is_explicit_execution_start = function
           | Keeper_chat_operation.State_name.Cancelled );
         _;
       }
-  | Wire_fleet.Chunk_provider_retry _
-  | Wire_fleet.Chunk_continuation_checkpoint _
-  | Wire_fleet.Chunk_native_tool_progress _
-  | Wire_fleet.Chunk_tool_approval_event _
-  | Wire_fleet.Chunk_stream_protocol_error _
-  | Wire_fleet.Chunk_text_delta _
-  | Wire_fleet.Chunk_thinking_delta _
-  | Wire_fleet.Chunk_thinking_snapshot _
-  | Wire_fleet.Chunk_model_content _
-  | Wire_fleet.Chunk_model_response_start _
-  | Wire_fleet.Chunk_model_response_stop _
-  | Wire_fleet.Chunk_tool_start _
-  | Wire_fleet.Chunk_tool_args _
-  | Wire_fleet.Chunk_tool_block_end _
-  | Wire_fleet.Chunk_tool_end _
-  | Wire_fleet.Chunk_tool_quarantined _
-  | Wire_fleet.Chunk_batch_bound _
-  | Wire_fleet.Chunk_external_effect_completed _
-  | Wire_fleet.Chunk_attachment _
-  | Wire_fleet.Chunk_media_delta _
-  | Wire_fleet.Chunk_reply_details _
-  | Wire_fleet.Chunk_turn_done _
-  | Wire_fleet.Chunk_run_cancelled _
-  | Wire_fleet.Chunk_error _
-  | Wire_fleet.Chunk_ignored ->
+  | Wire_chat_stream.Chunk_provider_retry _
+  | Wire_chat_stream.Chunk_continuation_checkpoint _
+  | Wire_chat_stream.Chunk_native_tool_progress _
+  | Wire_chat_stream.Chunk_tool_approval_event _
+  | Wire_chat_stream.Chunk_stream_protocol_error _
+  | Wire_chat_stream.Chunk_text_delta _
+  | Wire_chat_stream.Chunk_thinking_delta _
+  | Wire_chat_stream.Chunk_thinking_snapshot _
+  | Wire_chat_stream.Chunk_model_content _
+  | Wire_chat_stream.Chunk_model_response_start _
+  | Wire_chat_stream.Chunk_model_response_stop _
+  | Wire_chat_stream.Chunk_tool_start _
+  | Wire_chat_stream.Chunk_tool_args _
+  | Wire_chat_stream.Chunk_tool_block_end _
+  | Wire_chat_stream.Chunk_tool_end _
+  | Wire_chat_stream.Chunk_tool_quarantined _
+  | Wire_chat_stream.Chunk_batch_bound _
+  | Wire_chat_stream.Chunk_external_effect_completed _
+  | Wire_chat_stream.Chunk_attachment _
+  | Wire_chat_stream.Chunk_media_delta _
+  | Wire_chat_stream.Chunk_reply_details _
+  | Wire_chat_stream.Chunk_turn_done _
+  | Wire_chat_stream.Chunk_run_cancelled _
+  | Wire_chat_stream.Chunk_error _
+  | Wire_chat_stream.Chunk_ignored ->
       false
 
 let is_queued_acceptance = function
-  | Wire_fleet.Chunk_accepted { state = Keeper_chat_operation.State_name.Queued; _ } -> true
-  | Wire_fleet.Chunk_accepted
+  | Wire_chat_stream.Chunk_accepted { state = Keeper_chat_operation.State_name.Queued; _ } -> true
+  | Wire_chat_stream.Chunk_accepted
       {
         state =
           ( Keeper_chat_operation.State_name.Running
@@ -243,33 +243,33 @@ let is_queued_acceptance = function
           | Keeper_chat_operation.State_name.Cancelled );
         _;
       }
-  | Wire_fleet.Chunk_run_started _
-  | Wire_fleet.Chunk_runtime_attempt_started _
-  | Wire_fleet.Chunk_provider_retry _
-  | Wire_fleet.Chunk_continuation_checkpoint _
-  | Wire_fleet.Chunk_native_tool_progress _
-  | Wire_fleet.Chunk_tool_approval_event _
-  | Wire_fleet.Chunk_stream_protocol_error _
-  | Wire_fleet.Chunk_text_delta _
-  | Wire_fleet.Chunk_thinking_delta _
-  | Wire_fleet.Chunk_thinking_snapshot _
-  | Wire_fleet.Chunk_model_content _
-  | Wire_fleet.Chunk_model_response_start _
-  | Wire_fleet.Chunk_model_response_stop _
-  | Wire_fleet.Chunk_tool_start _
-  | Wire_fleet.Chunk_tool_args _
-  | Wire_fleet.Chunk_tool_block_end _
-  | Wire_fleet.Chunk_tool_end _
-  | Wire_fleet.Chunk_tool_quarantined _
-  | Wire_fleet.Chunk_batch_bound _
-  | Wire_fleet.Chunk_external_effect_completed _
-  | Wire_fleet.Chunk_attachment _
-  | Wire_fleet.Chunk_media_delta _
-  | Wire_fleet.Chunk_reply_details _
-  | Wire_fleet.Chunk_turn_done _
-  | Wire_fleet.Chunk_run_cancelled _
-  | Wire_fleet.Chunk_error _
-  | Wire_fleet.Chunk_ignored ->
+  | Wire_chat_stream.Chunk_run_started _
+  | Wire_chat_stream.Chunk_runtime_attempt_started _
+  | Wire_chat_stream.Chunk_provider_retry _
+  | Wire_chat_stream.Chunk_continuation_checkpoint _
+  | Wire_chat_stream.Chunk_native_tool_progress _
+  | Wire_chat_stream.Chunk_tool_approval_event _
+  | Wire_chat_stream.Chunk_stream_protocol_error _
+  | Wire_chat_stream.Chunk_text_delta _
+  | Wire_chat_stream.Chunk_thinking_delta _
+  | Wire_chat_stream.Chunk_thinking_snapshot _
+  | Wire_chat_stream.Chunk_model_content _
+  | Wire_chat_stream.Chunk_model_response_start _
+  | Wire_chat_stream.Chunk_model_response_stop _
+  | Wire_chat_stream.Chunk_tool_start _
+  | Wire_chat_stream.Chunk_tool_args _
+  | Wire_chat_stream.Chunk_tool_block_end _
+  | Wire_chat_stream.Chunk_tool_end _
+  | Wire_chat_stream.Chunk_tool_quarantined _
+  | Wire_chat_stream.Chunk_batch_bound _
+  | Wire_chat_stream.Chunk_external_effect_completed _
+  | Wire_chat_stream.Chunk_attachment _
+  | Wire_chat_stream.Chunk_media_delta _
+  | Wire_chat_stream.Chunk_reply_details _
+  | Wire_chat_stream.Chunk_turn_done _
+  | Wire_chat_stream.Chunk_run_cancelled _
+  | Wire_chat_stream.Chunk_error _
+  | Wire_chat_stream.Chunk_ignored ->
       false
 
 let buffer_matches_operation ~operation_id (b : Fleet_state.chat_stream_buffer) =
@@ -340,8 +340,8 @@ let protocol_warning kind = function
 let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
     ~request_id ~operation_id_hint chunk t =
   match chunk with
-  | Wire_fleet.Chunk_ignored -> t
-  | Wire_fleet.Chunk_model_content { operation_id; activity } ->
+  | Wire_chat_stream.Chunk_ignored -> t
+  | Wire_chat_stream.Chunk_model_content { operation_id; activity } ->
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
         (fun b ->
           match Model_activity.note_content b.Fleet_state.model_activity activity with
@@ -357,13 +357,13 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
               if model_activity == b.Fleet_state.model_activity && tools == b.Fleet_state.tools
               then b else { b with Fleet_state.model_activity; tools })
         t
-  | Wire_fleet.Chunk_model_response_start { operation_id; content_generation; stream_scope } ->
+  | Wire_chat_stream.Chunk_model_response_start { operation_id; content_generation; stream_scope } ->
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
         (fun b -> start_model_response b ~content_generation ~stream_scope) t
-  | Wire_fleet.Chunk_model_response_stop { operation_id; owner } ->
+  | Wire_chat_stream.Chunk_model_response_stop { operation_id; owner } ->
       update_model_activity ~from_observer ~keeper ~request_id ~operation_id
         (fun current -> Model_activity.stop_response current owner) t
-  | Wire_fleet.Chunk_provider_retry { operation_id; runtime_id; attempt; max_retries; retry_delay_ms; error_status } ->
+  | Wire_chat_stream.Chunk_provider_retry { operation_id; runtime_id; attempt; max_retries; retry_delay_ms; error_status } ->
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
         (fun buf ->
           let runtime = Option.fold ~none:"" ~some:(fun id -> id ^ " · ") runtime_id in
@@ -371,12 +371,12 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
           let retry_notice = Some (Printf.sprintf "%s%sretry %d/%d (%dms)"
               runtime status attempt max_retries retry_delay_ms) in
           { buf with Fleet_state.active_runtime_id = merge_opt_op buf.Fleet_state.active_runtime_id runtime_id; retry_notice }) t
-  | Wire_fleet.Chunk_continuation_checkpoint { operation_id; message; request_id = checkpoint_request } ->
+  | Wire_chat_stream.Chunk_continuation_checkpoint { operation_id; message; request_id = checkpoint_request } ->
       if Option.for_all (String.equal request_id) checkpoint_request then
         update_live_stream ~from_observer ~keeper ~request_id ~operation_id
           (fun buf -> { buf with Fleet_state.checkpoint_notice = Some message }) t
       else t
-  | Wire_fleet.Chunk_native_tool_progress { operation_id; tool_use_id; tool_name; progress_label } ->
+  | Wire_chat_stream.Chunk_native_tool_progress { operation_id; tool_use_id; tool_name; progress_label } ->
       update_stream_tool ~from_observer ~keeper ~request_id ~operation_id ~tool_use_id
         (fun tool ->
           match tool.Fleet_state.tool_state with
@@ -384,7 +384,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
               { tool with Fleet_state.progress_label = Some progress_label;
                           tool_name = Option.value tool_name ~default:tool.Fleet_state.tool_name }
           | Fleet_state.Tool_unfinished | Fleet_state.Tool_settled -> tool) t
-  | Wire_fleet.Chunk_tool_approval_event
+  | Wire_chat_stream.Chunk_tool_approval_event
       { operation_id; tool_use_id; tool_name; status_label; refresh_approvals = _ } ->
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
         (fun b ->
@@ -429,20 +429,20 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
           in
           { b with Fleet_state.tools })
         t
-  | Wire_fleet.Chunk_stream_protocol_error { operation_id; kind; reason } ->
+  | Wire_chat_stream.Chunk_stream_protocol_error { operation_id; kind; reason } ->
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
         (fun buf -> { buf with Fleet_state.protocol_warning = Some (protocol_warning kind reason) }) t
-  | Wire_fleet.Chunk_tool_quarantined { operation_id; tool_use_id; kind; reason } ->
+  | Wire_chat_stream.Chunk_tool_quarantined { operation_id; tool_use_id; kind; reason } ->
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
         (fun buf ->
           let tools = List.map (fun tool ->
               if String.equal tool.Fleet_state.tool_use_id tool_use_id then Fleet_turns.retire_pending_tool tool else tool)
             buf.Fleet_state.tools in
           { buf with tools; Fleet_state.protocol_warning = Some (protocol_warning kind reason) }) t
-  | Wire_fleet.Chunk_tool_block_end { operation_id; tool_use_id } ->
+  | Wire_chat_stream.Chunk_tool_block_end { operation_id; tool_use_id } ->
       update_stream_tool ~from_observer ~keeper ~request_id ~operation_id ~tool_use_id
         close_tool_block t
-  | Wire_fleet.Chunk_batch_bound { operation_id; execution_id } ->
+  | Wire_chat_stream.Chunk_batch_bound { operation_id; execution_id } ->
       update_live_stream ~from_observer ~keeper ~request_id
         ~operation_id:(Some operation_id)
         (fun b ->
@@ -457,16 +457,16 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
           in
           { b with Fleet_state.execution_id = Some execution_id; batch_bindings })
         t
-  | Wire_fleet.Chunk_external_effect_completed { operation_id } ->
+  | Wire_chat_stream.Chunk_external_effect_completed { operation_id } ->
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
         (fun b -> { b with Fleet_state.tool_only_settled = true })
         t
-  | Wire_fleet.Chunk_attachment { operation_id; attachment; _ } ->
-      let img = Wire_fleet.retained_image_of_attachment attachment in
+  | Wire_chat_stream.Chunk_attachment { operation_id; attachment; _ } ->
+      let img = Wire_chat_history.retained_image_of_attachment attachment in
       let append_unique (b : Fleet_state.chat_stream_buffer) =
         let exists =
           List.exists
-            (fun (x : Wire_fleet.retained_image) ->
+            (fun (x : Wire_chat_history.retained_image) ->
               String.equal x.media_path img.media_path
               || (Option.is_some x.attachment_id
                  && Option.equal String.equal x.attachment_id img.attachment_id))
@@ -476,7 +476,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
       in
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
         append_unique t
-  | Wire_fleet.Chunk_media_delta { operation_id; mime_type; url; attachment_id; _ } ->
+  | Wire_chat_stream.Chunk_media_delta { operation_id; mime_type; url; attachment_id; _ } ->
       let path_opt =
         match url, attachment_id with
         | Some u, _ when not (String.equal (String.trim u) "") -> Some (String.trim u)
@@ -487,7 +487,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
       (match path_opt with
       | None -> t
       | Some media_path ->
-          let img : Wire_fleet.retained_image =
+          let img : Wire_chat_history.retained_image =
             {
               media_path;
               caption = None;
@@ -503,7 +503,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
           let append_unique (b : Fleet_state.chat_stream_buffer) =
             let exists =
               List.exists
-                (fun (x : Wire_fleet.retained_image) ->
+                (fun (x : Wire_chat_history.retained_image) ->
                   String.equal x.media_path img.media_path
                   || (Option.is_some x.attachment_id
                      && Option.equal String.equal x.attachment_id img.attachment_id))
@@ -513,53 +513,53 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
           in
           update_live_stream ~from_observer ~keeper ~request_id ~operation_id
             append_unique t)
-  | ( Wire_fleet.Chunk_accepted _
-    | Wire_fleet.Chunk_run_started _
-    | Wire_fleet.Chunk_runtime_attempt_started _
-    | Wire_fleet.Chunk_text_delta _
-    | Wire_fleet.Chunk_thinking_delta _
-    | Wire_fleet.Chunk_thinking_snapshot _
-    | Wire_fleet.Chunk_tool_start _
-    | Wire_fleet.Chunk_tool_args _
-    | Wire_fleet.Chunk_tool_end _
-    | Wire_fleet.Chunk_reply_details _
-    | Wire_fleet.Chunk_turn_done _
-    | Wire_fleet.Chunk_run_cancelled _
-    | Wire_fleet.Chunk_error _ ) as chunk -> (
+  | ( Wire_chat_stream.Chunk_accepted _
+    | Wire_chat_stream.Chunk_run_started _
+    | Wire_chat_stream.Chunk_runtime_attempt_started _
+    | Wire_chat_stream.Chunk_text_delta _
+    | Wire_chat_stream.Chunk_thinking_delta _
+    | Wire_chat_stream.Chunk_thinking_snapshot _
+    | Wire_chat_stream.Chunk_tool_start _
+    | Wire_chat_stream.Chunk_tool_args _
+    | Wire_chat_stream.Chunk_tool_end _
+    | Wire_chat_stream.Chunk_reply_details _
+    | Wire_chat_stream.Chunk_turn_done _
+    | Wire_chat_stream.Chunk_run_cancelled _
+    | Wire_chat_stream.Chunk_error _ ) as chunk -> (
       let t =
         if from_observer then t
         else
           match chunk with
-          | Wire_fleet.Chunk_accepted { control_token = Some tok; _ } ->
+          | Wire_chat_stream.Chunk_accepted { control_token = Some tok; _ } ->
               Fleet_turns.update_chat_control_token ~keeper ~token:tok t
-          | Wire_fleet.Chunk_accepted { control_token = None; _ }
-          | Wire_fleet.Chunk_run_started _
-          | Wire_fleet.Chunk_runtime_attempt_started _
-          | Wire_fleet.Chunk_provider_retry _
-          | Wire_fleet.Chunk_continuation_checkpoint _
-          | Wire_fleet.Chunk_native_tool_progress _
-          | Wire_fleet.Chunk_tool_approval_event _
-          | Wire_fleet.Chunk_stream_protocol_error _
-          | Wire_fleet.Chunk_text_delta _
-          | Wire_fleet.Chunk_thinking_delta _
-          | Wire_fleet.Chunk_thinking_snapshot _
-          | Wire_fleet.Chunk_model_content _
-          | Wire_fleet.Chunk_model_response_start _
-          | Wire_fleet.Chunk_model_response_stop _
-          | Wire_fleet.Chunk_tool_start _
-          | Wire_fleet.Chunk_tool_args _
-          | Wire_fleet.Chunk_tool_block_end _
-          | Wire_fleet.Chunk_tool_end _
-          | Wire_fleet.Chunk_tool_quarantined _
-          | Wire_fleet.Chunk_batch_bound _
-          | Wire_fleet.Chunk_external_effect_completed _
-          | Wire_fleet.Chunk_attachment _
-          | Wire_fleet.Chunk_media_delta _
-          | Wire_fleet.Chunk_reply_details _
-          | Wire_fleet.Chunk_turn_done _
-          | Wire_fleet.Chunk_run_cancelled _
-          | Wire_fleet.Chunk_error _
-          | Wire_fleet.Chunk_ignored ->
+          | Wire_chat_stream.Chunk_accepted { control_token = None; _ }
+          | Wire_chat_stream.Chunk_run_started _
+          | Wire_chat_stream.Chunk_runtime_attempt_started _
+          | Wire_chat_stream.Chunk_provider_retry _
+          | Wire_chat_stream.Chunk_continuation_checkpoint _
+          | Wire_chat_stream.Chunk_native_tool_progress _
+          | Wire_chat_stream.Chunk_tool_approval_event _
+          | Wire_chat_stream.Chunk_stream_protocol_error _
+          | Wire_chat_stream.Chunk_text_delta _
+          | Wire_chat_stream.Chunk_thinking_delta _
+          | Wire_chat_stream.Chunk_thinking_snapshot _
+          | Wire_chat_stream.Chunk_model_content _
+          | Wire_chat_stream.Chunk_model_response_start _
+          | Wire_chat_stream.Chunk_model_response_stop _
+          | Wire_chat_stream.Chunk_tool_start _
+          | Wire_chat_stream.Chunk_tool_args _
+          | Wire_chat_stream.Chunk_tool_block_end _
+          | Wire_chat_stream.Chunk_tool_end _
+          | Wire_chat_stream.Chunk_tool_quarantined _
+          | Wire_chat_stream.Chunk_batch_bound _
+          | Wire_chat_stream.Chunk_external_effect_completed _
+          | Wire_chat_stream.Chunk_attachment _
+          | Wire_chat_stream.Chunk_media_delta _
+          | Wire_chat_stream.Chunk_reply_details _
+          | Wire_chat_stream.Chunk_turn_done _
+          | Wire_chat_stream.Chunk_run_cancelled _
+          | Wire_chat_stream.Chunk_error _
+          | Wire_chat_stream.Chunk_ignored ->
               t
       in
       let prev_opt =
@@ -597,7 +597,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
       | Some prev ->
           let updated =
             match chunk with
-            | Wire_fleet.Chunk_accepted { operation_id; state; _ } ->
+            | Wire_chat_stream.Chunk_accepted { operation_id; state; _ } ->
                 let run_started =
                   prev.Fleet_state.run_started
                   ||
@@ -624,7 +624,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                    (RFC-agui-1-0-conformance D2 「응답 머리」), so the head
                    ends nothing. *)
                 { prev with Fleet_state.operation_id = Some operation_id; run_started; active }
-            | Wire_fleet.Chunk_run_started { operation_id } ->
+            | Wire_chat_stream.Chunk_run_started { operation_id } ->
                 {
                   prev with
                   Fleet_state.operation_id = merge_opt_op prev.Fleet_state.operation_id operation_id;
@@ -639,7 +639,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   protocol_warning = None;
                   active = true;
                 }
-            | Wire_fleet.Chunk_runtime_attempt_started
+            | Wire_chat_stream.Chunk_runtime_attempt_started
                 { operation_id; runtime_id; attempt_index } ->
                 {
                   prev with
@@ -661,7 +661,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   retry_notice = None;
                   active = true;
                 }
-            | Wire_fleet.Chunk_text_delta { operation_id; delta; owner } -> (
+            | Wire_chat_stream.Chunk_text_delta { operation_id; delta; owner } -> (
                 match admit_model_bytes prev owner with
                 | Cut_reply.Append text_ownership ->
                     let response_owner =
@@ -682,17 +682,17 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                       active = true;
                     }
                 | Cut_reply.Drop -> prev)
-            | Wire_fleet.Chunk_thinking_delta { operation_id; delta; owner } ->
+            | Wire_chat_stream.Chunk_thinking_delta { operation_id; delta; owner } ->
                 apply_thinking prev ~operation_id ~owner ~thought:delta ~update:( ^ )
-            | Wire_fleet.Chunk_thinking_snapshot { operation_id; snapshot; owner } ->
+            | Wire_chat_stream.Chunk_thinking_snapshot { operation_id; snapshot; owner } ->
                 apply_thinking prev ~operation_id ~owner ~thought:snapshot ~update:(fun _ snapshot -> snapshot)
-            | Wire_fleet.Chunk_tool_start { stream_scope = Some scope; _ }
+            | Wire_chat_stream.Chunk_tool_start { stream_scope = Some scope; _ }
               when Option.exists
                      (fun (current : Wire_chat_journal.response_owner) ->
                         scope < current.stream_scope)
                      (Model_activity.response_owner prev.Fleet_state.model_activity) ->
                 prev
-            | Wire_fleet.Chunk_tool_start
+            | Wire_chat_stream.Chunk_tool_start
                 {
                   operation_id;
                   tool_use_id;
@@ -739,7 +739,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   retry_notice = None;
                   active = true;
                 }
-            | Wire_fleet.Chunk_tool_args
+            | Wire_chat_stream.Chunk_tool_args
                 { operation_id; tool_use_id; arguments } ->
                 let tools =
                   List.map
@@ -747,8 +747,8 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                       if String.equal c.Fleet_state.tool_use_id tool_use_id then
                         let args_preview =
                           match arguments with
-                          | Wire_fleet.Args_replaced text -> Some text
-                          | Wire_fleet.Args_appended delta ->
+                          | Wire_chat_stream.Args_replaced text -> Some text
+                          | Wire_chat_stream.Args_appended delta ->
                               Some (Option.value c.Fleet_state.args_preview ~default:"" ^ delta)
                         in
                         { c with Fleet_state.args_preview }
@@ -762,7 +762,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   tools;
                   active = true;
                 }
-            | Wire_fleet.Chunk_tool_end
+            | Wire_chat_stream.Chunk_tool_end
                 {
                   operation_id;
                   tool_use_id;
@@ -825,7 +825,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   tools;
                   active = true;
                 }
-            | Wire_fleet.Chunk_reply_details
+            | Wire_chat_stream.Chunk_reply_details
                 { operation_id; reply; turn_ref; turn_outcome } ->
                 let tool_only =
                   Option.equal String.equal turn_outcome (Some "external_effect_completed")
@@ -848,7 +848,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   model_activity = Model_activity.retire prev.Fleet_state.model_activity;
                   active = true;
                 }
-            | Wire_fleet.Chunk_turn_done { operation_id; turn_ref; reply } ->
+            | Wire_chat_stream.Chunk_turn_done { operation_id; turn_ref; reply } ->
                 let text =
                   match reply with
                   | Some r when not (String.equal (String.trim r) "") -> r
@@ -868,7 +868,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   interrupting = false;
                   tools = Fleet_turns.retire_pending_tools prev.Fleet_state.tools;
                 }
-            | Wire_fleet.Chunk_run_cancelled { operation_id } ->
+            | Wire_chat_stream.Chunk_run_cancelled { operation_id } ->
                 (* Cancelled while queued: before any turn, or between a
                    continuation's turns, whose text stays. There is no error
                    to show. *)
@@ -881,7 +881,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   interrupting = false;
                   tools = Fleet_turns.retire_pending_tools prev.Fleet_state.tools;
                 }
-            | Wire_fleet.Chunk_error { operation_id; message; code = _ } ->
+            | Wire_chat_stream.Chunk_error { operation_id; message; code = _ } ->
                 {
                   prev with
                   Fleet_state.operation_id = merge_opt_op prev.Fleet_state.operation_id operation_id;
@@ -892,21 +892,21 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   last_error = Some message;
                   tools = Fleet_turns.retire_pending_tools prev.Fleet_state.tools;
                 }
-            | Wire_fleet.Chunk_model_content _
-            | Wire_fleet.Chunk_model_response_start _
-            | Wire_fleet.Chunk_model_response_stop _
-            | Wire_fleet.Chunk_provider_retry _
-            | Wire_fleet.Chunk_continuation_checkpoint _
-            | Wire_fleet.Chunk_native_tool_progress _
-            | Wire_fleet.Chunk_tool_approval_event _
-            | Wire_fleet.Chunk_stream_protocol_error _
-            | Wire_fleet.Chunk_tool_quarantined _
-            | Wire_fleet.Chunk_tool_block_end _
-            | Wire_fleet.Chunk_batch_bound _
-            | Wire_fleet.Chunk_external_effect_completed _
-            | Wire_fleet.Chunk_attachment _
-            | Wire_fleet.Chunk_media_delta _
-            | Wire_fleet.Chunk_ignored -> prev
+            | Wire_chat_stream.Chunk_model_content _
+            | Wire_chat_stream.Chunk_model_response_start _
+            | Wire_chat_stream.Chunk_model_response_stop _
+            | Wire_chat_stream.Chunk_provider_retry _
+            | Wire_chat_stream.Chunk_continuation_checkpoint _
+            | Wire_chat_stream.Chunk_native_tool_progress _
+            | Wire_chat_stream.Chunk_tool_approval_event _
+            | Wire_chat_stream.Chunk_stream_protocol_error _
+            | Wire_chat_stream.Chunk_tool_quarantined _
+            | Wire_chat_stream.Chunk_tool_block_end _
+            | Wire_chat_stream.Chunk_batch_bound _
+            | Wire_chat_stream.Chunk_external_effect_completed _
+            | Wire_chat_stream.Chunk_attachment _
+            | Wire_chat_stream.Chunk_media_delta _
+            | Wire_chat_stream.Chunk_ignored -> prev
           in
           let chat_scroll_offset =
             if
@@ -957,15 +957,15 @@ let apply_chat_stream_chunk ?(allow_takeover = false) ?position ~keeper ~request
     else record_stream_position ~keeper ~from_observer:false ~request_id ~position next
 
 let is_observer_ghost_chunk = function
-  | Wire_fleet.Chunk_ignored
-  | Wire_fleet.Chunk_turn_done _
-  | Wire_fleet.Chunk_run_cancelled _
-  | Wire_fleet.Chunk_reply_details _
-  | Wire_fleet.Chunk_external_effect_completed _
-  | Wire_fleet.Chunk_batch_bound _
-  | Wire_fleet.Chunk_error _ ->
+  | Wire_chat_stream.Chunk_ignored
+  | Wire_chat_stream.Chunk_turn_done _
+  | Wire_chat_stream.Chunk_run_cancelled _
+  | Wire_chat_stream.Chunk_reply_details _
+  | Wire_chat_stream.Chunk_external_effect_completed _
+  | Wire_chat_stream.Chunk_batch_bound _
+  | Wire_chat_stream.Chunk_error _ ->
       true
-  | Wire_fleet.Chunk_accepted
+  | Wire_chat_stream.Chunk_accepted
       {
         state =
           ( Keeper_chat_operation.State_name.Queued
@@ -975,60 +975,60 @@ let is_observer_ghost_chunk = function
         _;
       } ->
       true
-  | Wire_fleet.Chunk_accepted
+  | Wire_chat_stream.Chunk_accepted
       { state = Keeper_chat_operation.State_name.Running; _ }
-  | Wire_fleet.Chunk_run_started _
-  | Wire_fleet.Chunk_runtime_attempt_started _
-  | Wire_fleet.Chunk_provider_retry _
-  | Wire_fleet.Chunk_continuation_checkpoint _
-  | Wire_fleet.Chunk_native_tool_progress _
-  | Wire_fleet.Chunk_tool_approval_event _
-  | Wire_fleet.Chunk_stream_protocol_error _
-  | Wire_fleet.Chunk_text_delta _
-  | Wire_fleet.Chunk_thinking_delta _
-  | Wire_fleet.Chunk_thinking_snapshot _
-  | Wire_fleet.Chunk_model_content _
-  | Wire_fleet.Chunk_model_response_start _
-  | Wire_fleet.Chunk_model_response_stop _
-  | Wire_fleet.Chunk_tool_start _
-  | Wire_fleet.Chunk_tool_args _
-  | Wire_fleet.Chunk_tool_block_end _
-  | Wire_fleet.Chunk_tool_end _
-  | Wire_fleet.Chunk_tool_quarantined _
-  | Wire_fleet.Chunk_attachment _
-  | Wire_fleet.Chunk_media_delta _ ->
+  | Wire_chat_stream.Chunk_run_started _
+  | Wire_chat_stream.Chunk_runtime_attempt_started _
+  | Wire_chat_stream.Chunk_provider_retry _
+  | Wire_chat_stream.Chunk_continuation_checkpoint _
+  | Wire_chat_stream.Chunk_native_tool_progress _
+  | Wire_chat_stream.Chunk_tool_approval_event _
+  | Wire_chat_stream.Chunk_stream_protocol_error _
+  | Wire_chat_stream.Chunk_text_delta _
+  | Wire_chat_stream.Chunk_thinking_delta _
+  | Wire_chat_stream.Chunk_thinking_snapshot _
+  | Wire_chat_stream.Chunk_model_content _
+  | Wire_chat_stream.Chunk_model_response_start _
+  | Wire_chat_stream.Chunk_model_response_stop _
+  | Wire_chat_stream.Chunk_tool_start _
+  | Wire_chat_stream.Chunk_tool_args _
+  | Wire_chat_stream.Chunk_tool_block_end _
+  | Wire_chat_stream.Chunk_tool_end _
+  | Wire_chat_stream.Chunk_tool_quarantined _
+  | Wire_chat_stream.Chunk_attachment _
+  | Wire_chat_stream.Chunk_media_delta _ ->
       false
 
 let apply_observer_chat_stream_chunk ~keeper ~operation_id ~position chunk t =
   match chunk with
-  | Wire_fleet.Chunk_ignored -> t
-  | Wire_fleet.Chunk_accepted _
-  | Wire_fleet.Chunk_run_started _
-  | Wire_fleet.Chunk_runtime_attempt_started _
-  | Wire_fleet.Chunk_provider_retry _
-  | Wire_fleet.Chunk_continuation_checkpoint _
-  | Wire_fleet.Chunk_native_tool_progress _
-  | Wire_fleet.Chunk_tool_approval_event _
-  | Wire_fleet.Chunk_stream_protocol_error _
-  | Wire_fleet.Chunk_text_delta _
-  | Wire_fleet.Chunk_thinking_delta _
-  | Wire_fleet.Chunk_thinking_snapshot _
-  | Wire_fleet.Chunk_model_content _
-  | Wire_fleet.Chunk_model_response_start _
-  | Wire_fleet.Chunk_model_response_stop _
-  | Wire_fleet.Chunk_tool_start _
-  | Wire_fleet.Chunk_tool_args _
-  | Wire_fleet.Chunk_tool_block_end _
-  | Wire_fleet.Chunk_tool_end _
-  | Wire_fleet.Chunk_tool_quarantined _
-  | Wire_fleet.Chunk_batch_bound _
-  | Wire_fleet.Chunk_external_effect_completed _
-  | Wire_fleet.Chunk_attachment _
-  | Wire_fleet.Chunk_media_delta _
-  | Wire_fleet.Chunk_reply_details _
-  | Wire_fleet.Chunk_turn_done _
-  | Wire_fleet.Chunk_run_cancelled _
-  | Wire_fleet.Chunk_error _ ->
+  | Wire_chat_stream.Chunk_ignored -> t
+  | Wire_chat_stream.Chunk_accepted _
+  | Wire_chat_stream.Chunk_run_started _
+  | Wire_chat_stream.Chunk_runtime_attempt_started _
+  | Wire_chat_stream.Chunk_provider_retry _
+  | Wire_chat_stream.Chunk_continuation_checkpoint _
+  | Wire_chat_stream.Chunk_native_tool_progress _
+  | Wire_chat_stream.Chunk_tool_approval_event _
+  | Wire_chat_stream.Chunk_stream_protocol_error _
+  | Wire_chat_stream.Chunk_text_delta _
+  | Wire_chat_stream.Chunk_thinking_delta _
+  | Wire_chat_stream.Chunk_thinking_snapshot _
+  | Wire_chat_stream.Chunk_model_content _
+  | Wire_chat_stream.Chunk_model_response_start _
+  | Wire_chat_stream.Chunk_model_response_stop _
+  | Wire_chat_stream.Chunk_tool_start _
+  | Wire_chat_stream.Chunk_tool_args _
+  | Wire_chat_stream.Chunk_tool_block_end _
+  | Wire_chat_stream.Chunk_tool_end _
+  | Wire_chat_stream.Chunk_tool_quarantined _
+  | Wire_chat_stream.Chunk_batch_bound _
+  | Wire_chat_stream.Chunk_external_effect_completed _
+  | Wire_chat_stream.Chunk_attachment _
+  | Wire_chat_stream.Chunk_media_delta _
+  | Wire_chat_stream.Chunk_reply_details _
+  | Wire_chat_stream.Chunk_turn_done _
+  | Wire_chat_stream.Chunk_run_cancelled _
+  | Wire_chat_stream.Chunk_error _ ->
       let apply_on base =
         apply_chat_stream_chunk_core ~from_observer:true ~allow_takeover:true
           ~keeper ~request_id:operation_id
@@ -1092,7 +1092,7 @@ let apply_observer_chat_stream_chunk ~keeper ~operation_id ~position chunk t =
             apply_on t_resumed
       | Some b when b.Fleet_state.from_observer && b.Fleet_state.active -> (
           match chunk with
-          | Wire_fleet.Chunk_batch_bound
+          | Wire_chat_stream.Chunk_batch_bound
               { operation_id = member_id; execution_id = exec_id } ->
               (* Remember sibling batch bindings arriving on other members of
                  this batch (even before the active buffer receives its own
@@ -1105,33 +1105,33 @@ let apply_observer_chat_stream_chunk ~keeper ~operation_id ~position chunk t =
                   t with
                   Fleet_state.chat_streams = Fleet_state.String_map.add keeper updated t.Fleet_state.chat_streams;
                 }
-          | Wire_fleet.Chunk_accepted _
-          | Wire_fleet.Chunk_run_started _
-          | Wire_fleet.Chunk_runtime_attempt_started _
-          | Wire_fleet.Chunk_provider_retry _
-          | Wire_fleet.Chunk_continuation_checkpoint _
-          | Wire_fleet.Chunk_native_tool_progress _
-          | Wire_fleet.Chunk_tool_approval_event _
-          | Wire_fleet.Chunk_stream_protocol_error _
-          | Wire_fleet.Chunk_text_delta _
-          | Wire_fleet.Chunk_thinking_delta _
-          | Wire_fleet.Chunk_thinking_snapshot _
-          | Wire_fleet.Chunk_model_content _
-          | Wire_fleet.Chunk_model_response_start _
-          | Wire_fleet.Chunk_model_response_stop _
-          | Wire_fleet.Chunk_tool_start _
-          | Wire_fleet.Chunk_tool_args _
-          | Wire_fleet.Chunk_tool_block_end _
-          | Wire_fleet.Chunk_tool_end _
-          | Wire_fleet.Chunk_tool_quarantined _
-          | Wire_fleet.Chunk_external_effect_completed _
-          | Wire_fleet.Chunk_attachment _
-          | Wire_fleet.Chunk_media_delta _
-          | Wire_fleet.Chunk_reply_details _
-          | Wire_fleet.Chunk_turn_done _
-          | Wire_fleet.Chunk_run_cancelled _
-          | Wire_fleet.Chunk_error _
-          | Wire_fleet.Chunk_ignored ->
+          | Wire_chat_stream.Chunk_accepted _
+          | Wire_chat_stream.Chunk_run_started _
+          | Wire_chat_stream.Chunk_runtime_attempt_started _
+          | Wire_chat_stream.Chunk_provider_retry _
+          | Wire_chat_stream.Chunk_continuation_checkpoint _
+          | Wire_chat_stream.Chunk_native_tool_progress _
+          | Wire_chat_stream.Chunk_tool_approval_event _
+          | Wire_chat_stream.Chunk_stream_protocol_error _
+          | Wire_chat_stream.Chunk_text_delta _
+          | Wire_chat_stream.Chunk_thinking_delta _
+          | Wire_chat_stream.Chunk_thinking_snapshot _
+          | Wire_chat_stream.Chunk_model_content _
+          | Wire_chat_stream.Chunk_model_response_start _
+          | Wire_chat_stream.Chunk_model_response_stop _
+          | Wire_chat_stream.Chunk_tool_start _
+          | Wire_chat_stream.Chunk_tool_args _
+          | Wire_chat_stream.Chunk_tool_block_end _
+          | Wire_chat_stream.Chunk_tool_end _
+          | Wire_chat_stream.Chunk_tool_quarantined _
+          | Wire_chat_stream.Chunk_external_effect_completed _
+          | Wire_chat_stream.Chunk_attachment _
+          | Wire_chat_stream.Chunk_media_delta _
+          | Wire_chat_stream.Chunk_reply_details _
+          | Wire_chat_stream.Chunk_turn_done _
+          | Wire_chat_stream.Chunk_run_cancelled _
+          | Wire_chat_stream.Chunk_error _
+          | Wire_chat_stream.Chunk_ignored ->
               if is_same_batch_sibling b then t
               else if is_explicit_execution_start chunk then apply_on t
               else t)

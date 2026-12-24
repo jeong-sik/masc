@@ -29,8 +29,8 @@ type pending_tx_projection = {
 }
 
 type transcript_section =
-  | Section_history of Wire_fleet.chat_message list
-  | Section_active_turn of Wire_fleet.active_turn
+  | Section_history of Wire_chat_history.chat_message list
+  | Section_active_turn of Wire_keeper_turns.active_turn
   | Section_pending of pending_tx_projection list
   | Section_stream of stream_projection
 
@@ -417,11 +417,11 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
     | _ :: _ when not expanded_tools -> 1
     | _ :: _ ->
         List.fold_left
-          (fun acc (step : Wire_fleet.trace_tool_step) ->
+          (fun acc (step : Wire_chat_history.trace_tool_step) ->
             let tool_running =
               match step.status with
-              | Some Wire_fleet.Trace_tool_pending -> true
-              | Some (Wire_fleet.Trace_tool_ok | Wire_fleet.Trace_tool_err)
+              | Some Wire_chat_history.Trace_tool_pending -> true
+              | Some (Wire_chat_history.Trace_tool_ok | Wire_chat_history.Trace_tool_err)
               | None ->
                   false
             in
@@ -440,13 +440,13 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
           let spacing = if first then 0 else 1 in
           match item with
           | Chat_tool_groups.Grouped _ -> (false, acc + spacing + 1)
-          | Chat_tool_groups.Single (msg : Wire_fleet.chat_message) ->
+          | Chat_tool_groups.Single (msg : Wire_chat_history.chat_message) ->
           let doc_embeds, remaining_media =
             match msg.role with
-            | Wire_fleet.Role_tool -> ([], msg.retained_images)
-            | Wire_fleet.Role_user | Wire_fleet.Role_peer _
-            | Wire_fleet.Role_assistant | Wire_fleet.Role_system
-            | Wire_fleet.Role_request_failure ->
+            | Wire_chat_history.Role_tool -> ([], msg.retained_images)
+            | Wire_chat_history.Role_user | Wire_chat_history.Role_peer _
+            | Wire_chat_history.Role_assistant | Wire_chat_history.Role_system
+            | Wire_chat_history.Role_request_failure ->
                 Chat_media.document_embeds_for_message ~lang:model.lang
                   ~height:retained_height
                   ~document_pages:model.fleet.document_pages
@@ -454,7 +454,7 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
           in
           let msg_r =
             match msg.role with
-            | Wire_fleet.Role_user ->
+            | Wire_chat_history.Role_user ->
                 let hdr =
                   match origin_mode with
                   | Fleet_state.Display_origin_inline -> 0
@@ -472,13 +472,13 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
                 hdr
                 + count_markdown_rows ~theme ~width ~rail_present:true ~prefix
                     ~embeds:doc_embeds msg.content
-            | Wire_fleet.Role_peer _ ->
+            | Wire_chat_history.Role_peer _ ->
                 (* Keeper_dive names the author on a header row in every
                    origin mode and draws the body with a rail and "  ". *)
                 1
                 + count_markdown_rows ~theme ~width ~rail_present:true
                     ~prefix:"  " ~embeds:doc_embeds msg.content
-            | Wire_fleet.Role_assistant ->
+            | Wire_chat_history.Role_assistant ->
                 let hdr =
                   match origin_mode with
                   | Fleet_state.Display_origin_inline -> 0
@@ -508,19 +508,19 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
                 think_r + trace_r + hdr
                 + count_markdown_rows ~theme ~width ~rail_present ~prefix
                     ~embeds:doc_embeds msg.content
-            | Wire_fleet.Role_system ->
+            | Wire_chat_history.Role_system ->
                 1
                 + count_markdown_rows ~theme ~width ~rail_present:true
                     ~prefix:"  " ~embeds:doc_embeds msg.content
-            | Wire_fleet.Role_tool ->
+            | Wire_chat_history.Role_tool ->
                 let inline_result, tool_running =
                   match msg.tool_meta with
                   | Some m ->
                       ( m.result
                       , match m.status with
-                        | Some Wire_fleet.Trace_tool_pending -> true
+                        | Some Wire_chat_history.Trace_tool_pending -> true
                         | Some
-                            (Wire_fleet.Trace_tool_ok | Wire_fleet.Trace_tool_err)
+                            (Wire_chat_history.Trace_tool_ok | Wire_chat_history.Trace_tool_err)
                         | None ->
                             false )
                   | None -> (None, false)
@@ -531,7 +531,7 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
                     ~keeper_state
                 in
                 1 + Chat_tool_groups.count_tool_detail_rows ~theme ~width sections
-            | Wire_fleet.Role_request_failure ->
+            | Wire_chat_history.Role_request_failure ->
                 let cut_reply_r =
                   match Fleet_state.String_map.find_opt msg.id cut_replies with
                   | Some text ->
@@ -634,7 +634,7 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
                     else
                       List.fold_left
                         (fun a att ->
-                          let img = Wire_fleet.retained_image_of_attachment att in
+                          let img = Wire_chat_history.retained_image_of_attachment att in
                           a + Chat_media.retained_item_row_count ~height:retained_height img)
                         0 item.tx.attachments
                   in

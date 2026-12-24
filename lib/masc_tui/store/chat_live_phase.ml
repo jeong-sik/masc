@@ -2,7 +2,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Masc_tui_ui
 
-let stream_reply_already_persisted (hist_msgs : Wire_fleet.chat_message list)
+let stream_reply_already_persisted (hist_msgs : Wire_chat_history.chat_message list)
     (buf : Fleet_state.chat_stream_buffer) =
   let op_ids = Fleet_state.buffer_operation_ids buf in
   let matches_any f row =
@@ -10,10 +10,10 @@ let stream_reply_already_persisted (hist_msgs : Wire_fleet.chat_message list)
     | Some id -> List.exists (String.equal id) op_ids
     | None -> false
   in
-  List.exists (matches_any Wire_fleet.terminal_operation) hist_msgs
+  List.exists (matches_any Wire_chat_history.terminal_operation) hist_msgs
   || (buf.terminal_seen && Option.is_none buf.last_error
       && (buf.tool_only_settled || String.equal (String.trim buf.text) "")
-      && (List.exists (matches_any Wire_fleet.tool_operation) hist_msgs
+      && (List.exists (matches_any Wire_chat_history.tool_operation) hist_msgs
           || (buf.tool_only_settled && buf.tools = []
               && String.equal (String.trim buf.text) "")))
 
@@ -27,7 +27,7 @@ type live_chat_phase =
   | Phase_tool_waiting of string
   | Phase_streaming
   | Phase_turn_running of {
-      turn : Wire_fleet.active_turn;
+      turn : Wire_keeper_turns.active_turn;
       queued_count : int;
     }
   | Phase_confirming
@@ -50,7 +50,7 @@ let equal_live_chat_phase a b =
   | Phase_failed x, Phase_failed y ->
       String.equal x y
   | Phase_turn_running x, Phase_turn_running y ->
-      Wire_fleet.equal_active_turn x.turn y.turn
+      Wire_keeper_turns.equal_active_turn x.turn y.turn
       && Int.equal x.queued_count y.queued_count
   | ( ( Phase_idle
       | Phase_sending
@@ -78,49 +78,49 @@ let equal_live_chat_phase a b =
       | Phase_failed _ ) ) -> false
 
 let turn_lane_label = function
-  | Wire_fleet.Lane_chat -> Say.make ~ko:"대화" ~en:"chat"
-  | Wire_fleet.Lane_proactive -> Say.make ~ko:"자율" ~en:"auto"
-  | Wire_fleet.Lane_schedule -> Say.make ~ko:"일정" ~en:"schedule"
-  | Wire_fleet.Lane_board -> Say.make ~ko:"보드" ~en:"board"
-  | Wire_fleet.Lane_task -> Say.make ~ko:"작업" ~en:"task"
-  | Wire_fleet.Lane_verification -> Say.make ~ko:"검증" ~en:"verify"
-  | Wire_fleet.Lane_maintenance -> Say.make ~ko:"점검" ~en:"maint"
-  | Wire_fleet.Lane_internal -> Say.make ~ko:"내부" ~en:"internal"
+  | Wire_keeper_turns.Lane_chat -> Say.make ~ko:"대화" ~en:"chat"
+  | Wire_keeper_turns.Lane_proactive -> Say.make ~ko:"자율" ~en:"auto"
+  | Wire_keeper_turns.Lane_schedule -> Say.make ~ko:"일정" ~en:"schedule"
+  | Wire_keeper_turns.Lane_board -> Say.make ~ko:"보드" ~en:"board"
+  | Wire_keeper_turns.Lane_task -> Say.make ~ko:"작업" ~en:"task"
+  | Wire_keeper_turns.Lane_verification -> Say.make ~ko:"검증" ~en:"verify"
+  | Wire_keeper_turns.Lane_maintenance -> Say.make ~ko:"점검" ~en:"maint"
+  | Wire_keeper_turns.Lane_internal -> Say.make ~ko:"내부" ~en:"internal"
 
 let preparation_phase_label = function
-  | Wire_fleet.Prep_task -> Say.make ~ko:"작업" ~en:"task"
-  | Wire_fleet.Prep_world -> Say.make ~ko:"월드" ~en:"world"
-  | Wire_fleet.Prep_context -> Say.make ~ko:"컨텍스트" ~en:"context"
-  | Wire_fleet.Prep_prompt -> Say.make ~ko:"프롬프트" ~en:"prompt"
-  | Wire_fleet.Prep_tools -> Say.make ~ko:"도구" ~en:"tools"
-  | Wire_fleet.Prep_skills -> Say.make ~ko:"스킬" ~en:"skills"
-  | Wire_fleet.Prep_lane_inputs -> Say.make ~ko:"레인 입력" ~en:"lane inputs"
-  | Wire_fleet.Prep_workspace_memory ->
+  | Wire_keeper_turns.Prep_task -> Say.make ~ko:"작업" ~en:"task"
+  | Wire_keeper_turns.Prep_world -> Say.make ~ko:"월드" ~en:"world"
+  | Wire_keeper_turns.Prep_context -> Say.make ~ko:"컨텍스트" ~en:"context"
+  | Wire_keeper_turns.Prep_prompt -> Say.make ~ko:"프롬프트" ~en:"prompt"
+  | Wire_keeper_turns.Prep_tools -> Say.make ~ko:"도구" ~en:"tools"
+  | Wire_keeper_turns.Prep_skills -> Say.make ~ko:"스킬" ~en:"skills"
+  | Wire_keeper_turns.Prep_lane_inputs -> Say.make ~ko:"레인 입력" ~en:"lane inputs"
+  | Wire_keeper_turns.Prep_workspace_memory ->
       Say.make ~ko:"작업공간 기억" ~en:"workspace memory"
-  | Wire_fleet.Prep_wiki -> Say.make ~ko:"위키" ~en:"wiki"
+  | Wire_keeper_turns.Prep_wiki -> Say.make ~ko:"위키" ~en:"wiki"
 
-let preview_with_last_tool (p : Wire_fleet.turn_preview) label =
+let preview_with_last_tool (p : Wire_keeper_turns.turn_preview) label =
   match p.last_tool with
   | Some tool ->
       Say.concat ~sep:" · "
         [ label; Say.make ~ko:("최근 도구: " ^ tool) ~en:("Last tool: " ^ tool) ]
   | None -> label
 
-let preview_short_activity (p : Wire_fleet.turn_preview) =
+let preview_short_activity (p : Wire_keeper_turns.turn_preview) =
   match p.preparation with
-  | Some { phase; state = Wire_fleet.Prep_active; _ } ->
+  | Some { phase; state = Wire_keeper_turns.Prep_active; _ } ->
       let ph = preparation_phase_label phase in
       Say.make ~ko:("준비 · " ^ ph.ko) ~en:("Prep · " ^ ph.en)
-  | Some { phase; state = Wire_fleet.Prep_prepared; _ } ->
+  | Some { phase; state = Wire_keeper_turns.Prep_prepared; _ } ->
       let ph = preparation_phase_label phase in
       Say.make ~ko:(ph.ko ^ " 준비 완료") ~en:(ph.en ^ " ready")
   | Some
       {
         phase;
         state =
-          ( Wire_fleet.Prep_rejected
-          | Wire_fleet.Prep_raised
-          | Wire_fleet.Prep_cancelled );
+          ( Wire_keeper_turns.Prep_rejected
+          | Wire_keeper_turns.Prep_raised
+          | Wire_keeper_turns.Prep_cancelled );
         _;
       } ->
       let ph = preparation_phase_label phase in
@@ -132,30 +132,30 @@ let preview_short_activity (p : Wire_fleet.turn_preview) =
       | Some work -> work.phrase
       | None -> (
           match p.activity with
-          | Wire_fleet.Preview_preparing ->
+          | Wire_keeper_turns.Preview_preparing ->
               Say.make ~ko:"턴 준비 중" ~en:"Preparing"
-          | Wire_fleet.Preview_waiting ->
+          | Wire_keeper_turns.Preview_waiting ->
               preview_with_last_tool p
                 (Say.make ~ko:"모델 응답 대기" ~en:"Waiting for model")
-          | Wire_fleet.Preview_streaming ->
+          | Wire_keeper_turns.Preview_streaming ->
               preview_with_last_tool p
                 (Say.make ~ko:"응답 수신" ~en:"Response activity")
-          | Wire_fleet.Preview_tool_observed -> (
+          | Wire_keeper_turns.Preview_tool_observed -> (
               match p.last_tool with
               | Some tool ->
                   Say.make ~ko:("최근 도구 · " ^ tool) ~en:("Last tool · " ^ tool)
               | None -> Say.make ~ko:"도구 활동" ~en:"Tool activity")
-          | Wire_fleet.Preview_failed ->
+          | Wire_keeper_turns.Preview_failed ->
               Say.make ~ko:"시도 실패" ~en:"Attempt failed"))
 
-let active_turn_short_activity (turn : Wire_fleet.active_turn) =
+let active_turn_short_activity (turn : Wire_keeper_turns.active_turn) =
   match turn.preview with
   | Some p -> preview_short_activity p
   | None -> Say.make ~ko:"진행 중" ~en:"Running"
 
 let turn_state_for ~keeper rows =
   List.find_map
-    (fun (row : Wire_fleet.keeper_turn_row) ->
+    (fun (row : Wire_keeper_turns.keeper_turn_row) ->
       if String.equal row.keeper_name keeper then Some row.state else None)
     rows
 
@@ -166,7 +166,7 @@ let fresh_turn_state ~(model : Model.t) ~keeper =
   | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _
   | Observed.Absent | Observed.Unreported | Observed.Failed _ -> None
 
-let live_turn_observed ~(model : Model.t) ~keeper (turn : Wire_fleet.active_turn) =
+let live_turn_observed ~(model : Model.t) ~keeper (turn : Wire_keeper_turns.active_turn) =
   let state =
     if Fleet_state.String_set.mem keeper model.fleet.turns_pending_lifecycle then None
     else
@@ -178,15 +178,15 @@ let live_turn_observed ~(model : Model.t) ~keeper (turn : Wire_fleet.active_turn
       | Health.Workspace_mismatch _ -> None
   in
   match state with
-  | Some (Wire_fleet.Turn_active observed) ->
+  | Some (Wire_keeper_turns.Turn_active observed) ->
       String.equal observed.interrupt_token turn.interrupt_token
-  | Some (Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _) | None -> false
+  | Some (Wire_keeper_turns.Turn_idle | Wire_keeper_turns.Turn_unavailable _) | None -> false
 
 let active_turn_for_progress ~(model : Model.t) ~keeper =
   match fresh_turn_state ~model ~keeper with
-  | Some (Wire_fleet.Turn_active turn) -> Some turn
-  | Some Wire_fleet.Turn_idle -> None
-  | Some (Wire_fleet.Turn_unavailable _) | None ->
+  | Some (Wire_keeper_turns.Turn_active turn) -> Some turn
+  | Some Wire_keeper_turns.Turn_idle -> None
+  | Some (Wire_keeper_turns.Turn_unavailable _) | None ->
       Fleet_state.active_turn_for ~keeper model.fleet
 
 let animation_frames_per_second = 8
@@ -225,7 +225,7 @@ let started_chat_wait_badge ~(model : Model.t) ~keeper =
             Say.make ~ko:"응답 대기" ~en:"Waiting for response")
   | Some _ | None -> None
 
-let active_turn_duration ~(model : Model.t) (turn : Wire_fleet.active_turn) =
+let active_turn_duration ~(model : Model.t) (turn : Wire_keeper_turns.active_turn) =
   let wall = model.freshness.last_wall_unix in
   if turn.started_at_unix <= 0.0 || wall < turn.started_at_unix
      || not (Float.is_finite turn.started_at_unix && Float.is_finite wall)
@@ -235,7 +235,7 @@ let active_turn_duration ~(model : Model.t) (turn : Wire_fleet.active_turn) =
 (* How long the current open state has been open, counted from when the
    server says it began. [None] when the server reports no open state, or
    when the wall clock cannot be read against it. *)
-let open_work_duration ~(model : Model.t) (turn : Wire_fleet.active_turn) =
+let open_work_duration ~(model : Model.t) (turn : Wire_keeper_turns.active_turn) =
   let wall = model.freshness.last_wall_unix in
   match Option.bind turn.preview (fun p -> Fleet_live_state.open_work_of_preview p) with
   | None -> None
@@ -258,9 +258,9 @@ let queued_messages_phrase count =
     ~ko:(Printf.sprintf "메시지 %d건 대기 · 지금 턴이 끝나면 실행" count)
     ~en:(Printf.sprintf "%d message(s) queued · run when this turn ends" count)
 
-let observed_turn_label ~model ~live (turn : Wire_fleet.active_turn) =
+let observed_turn_label ~model ~live (turn : Wire_keeper_turns.active_turn) =
   let lane =
-    if Wire_fleet.equal_turn_lane turn.lane Wire_fleet.Lane_proactive
+    if Wire_keeper_turns.equal_turn_lane turn.lane Wire_keeper_turns.Lane_proactive
     then Say.make ~ko:"자율 실행" ~en:"Background turn"
     else turn_lane_label turn.lane
   in
@@ -276,7 +276,7 @@ let observed_turn_label ~model ~live (turn : Wire_fleet.active_turn) =
   in
   Say.concat ~sep:" · " parts
 
-let turn_running_kind_of_turn (turn : Wire_fleet.active_turn) =
+let turn_running_kind_of_turn (turn : Wire_keeper_turns.active_turn) =
   match turn.preview with
   | None -> Composer.Turn_kind_active
   | Some p -> (
@@ -284,24 +284,24 @@ let turn_running_kind_of_turn (turn : Wire_fleet.active_turn) =
       | Some
           {
             state =
-              ( Wire_fleet.Prep_rejected
-              | Wire_fleet.Prep_raised
-              | Wire_fleet.Prep_cancelled );
+              ( Wire_keeper_turns.Prep_rejected
+              | Wire_keeper_turns.Prep_raised
+              | Wire_keeper_turns.Prep_cancelled );
             _;
           } ->
           Composer.Turn_kind_attention
-      | Some { state = Wire_fleet.Prep_active | Wire_fleet.Prep_prepared; _ } ->
+      | Some { state = Wire_keeper_turns.Prep_active | Wire_keeper_turns.Prep_prepared; _ } ->
           Composer.Turn_kind_active
       | None -> (
           match p.activity with
-          | Wire_fleet.Preview_tool_observed -> Composer.Turn_kind_tool
-          | Wire_fleet.Preview_failed -> Composer.Turn_kind_attention
-          | Wire_fleet.Preview_preparing
-          | Wire_fleet.Preview_waiting
-          | Wire_fleet.Preview_streaming ->
+          | Wire_keeper_turns.Preview_tool_observed -> Composer.Turn_kind_tool
+          | Wire_keeper_turns.Preview_failed -> Composer.Turn_kind_attention
+          | Wire_keeper_turns.Preview_preparing
+          | Wire_keeper_turns.Preview_waiting
+          | Wire_keeper_turns.Preview_streaming ->
               Composer.Turn_kind_active))
 
-let observed_turn_badges ~model ~keeper (turn : Wire_fleet.active_turn) =
+let observed_turn_badges ~model ~keeper (turn : Wire_keeper_turns.active_turn) =
   let live = live_turn_observed ~model ~keeper turn in
   let label = observed_turn_label ~model ~live turn in
   let badges glyph tone detail compact = (glyph, tone, detail), (glyph, tone, compact) in
@@ -349,10 +349,10 @@ let observed_turn_badges ~model ~keeper (turn : Wire_fleet.active_turn) =
                 Theme.Status_active
             | None -> (
                 match turn.preview with
-                | Some { activity = Wire_fleet.Preview_waiting | Wire_fleet.Preview_preparing; _ } ->
+                | Some { activity = Wire_keeper_turns.Preview_waiting | Wire_keeper_turns.Preview_preparing; _ } ->
                     Theme.Status_ai
-                | Some { activity = Wire_fleet.Preview_streaming | Wire_fleet.Preview_tool_observed
-                                        | Wire_fleet.Preview_failed; _ }
+                | Some { activity = Wire_keeper_turns.Preview_streaming | Wire_keeper_turns.Preview_tool_observed
+                                        | Wire_keeper_turns.Preview_failed; _ }
                 | None ->
                     Theme.Status_active)
           in
@@ -360,41 +360,41 @@ let observed_turn_badges ~model ~keeper (turn : Wire_fleet.active_turn) =
         else (Glyph.Live_idle, Theme.Status_historical, label), last_seen
 
 let start_reason_label = function
-  | Wire_fleet.Start_mention_pending ->
+  | Wire_keeper_turns.Start_mention_pending ->
       Say.make ~ko:"멘션 도착" ~en:"Mention received"
-  | Wire_fleet.Start_board_event_pending ->
+  | Wire_keeper_turns.Start_board_event_pending ->
       Say.make ~ko:"보드 이벤트" ~en:"Board event"
-  | Wire_fleet.Start_scope_message_pending ->
+  | Wire_keeper_turns.Start_scope_message_pending ->
       Say.make ~ko:"범위 메시지" ~en:"Scope message"
-  | Wire_fleet.Start_bootstrap_stimulus_pending | Wire_fleet.Start_never_started ->
+  | Wire_keeper_turns.Start_bootstrap_stimulus_pending | Wire_keeper_turns.Start_never_started ->
       Say.make ~ko:"첫 실행" ~en:"First run"
-  | Wire_fleet.Start_tool_result_ready_pending ->
+  | Wire_keeper_turns.Start_tool_result_ready_pending ->
       Say.make ~ko:"도구 결과 도착" ~en:"Tool result ready"
-  | Wire_fleet.Start_connector_attention_pending ->
+  | Wire_keeper_turns.Start_connector_attention_pending ->
       Say.make ~ko:"연동 이벤트" ~en:"Connector event"
-  | Wire_fleet.Start_ask_answered_pending ->
+  | Wire_keeper_turns.Start_ask_answered_pending ->
       Say.make ~ko:"질문 답변 도착" ~en:"Answer received"
-  | Wire_fleet.Start_hitl_resolved_pending ->
+  | Wire_keeper_turns.Start_hitl_resolved_pending ->
       Say.make ~ko:"도구 승인 결정" ~en:"Tool approval decision"
-  | Wire_fleet.Start_completion_authority_rejection_pending ->
+  | Wire_keeper_turns.Start_completion_authority_rejection_pending ->
       Say.make ~ko:"완료 증거 반려" ~en:"Completion evidence rejected"
-  | Wire_fleet.Start_task_outcome_pending ->
+  | Wire_keeper_turns.Start_task_outcome_pending ->
       Say.make ~ko:"Task 결과 도착" ~en:"Task outcome received"
-  | Wire_fleet.Start_task_cancellation_pending ->
+  | Wire_keeper_turns.Start_task_cancellation_pending ->
       Say.make ~ko:"Task 취소" ~en:"Task cancelled"
-  | Wire_fleet.Start_workspace_message_pending ->
+  | Wire_keeper_turns.Start_workspace_message_pending ->
       Say.make ~ko:"작업공간 메시지" ~en:"Workspace message"
-  | Wire_fleet.Start_work_event_pending ->
+  | Wire_keeper_turns.Start_work_event_pending ->
       Say.make ~ko:"패치베이 이벤트" ~en:"Patchbay event"
-  | Wire_fleet.Start_deferred_runtime_lane_pending ->
+  | Wire_keeper_turns.Start_deferred_runtime_lane_pending ->
       Say.make ~ko:"보류한 실행 재개" ~en:"Deferred run resumed"
-  | Wire_fleet.Start_scheduled_autonomous_turn ->
+  | Wire_keeper_turns.Start_scheduled_autonomous_turn ->
       Say.make ~ko:"자율 실행 주기" ~en:"Autonomous cadence"
-  | Wire_fleet.Start_scheduled_automation_due ->
+  | Wire_keeper_turns.Start_scheduled_automation_due ->
       Say.make ~ko:"예약 작업 도래" ~en:"Scheduled work due"
-  | Wire_fleet.Start_task_backlog ->
+  | Wire_keeper_turns.Start_task_backlog ->
       Say.make ~ko:"대기 중인 Task" ~en:"Task backlog"
-  | Wire_fleet.Start_unknown reason -> Say.literal reason
+  | Wire_keeper_turns.Start_unknown reason -> Say.literal reason
 
 type keeper_work_row =
   | Work_status of (Glyph.t * Theme.status_token * Say.t)
@@ -404,11 +404,11 @@ let keeper_work_overview ~(model : Model.t) ~keeper =
   let labeled ~ko ~en text = Say.concat ~sep:"  " [ Say.make ~ko ~en; text ] in
   let turn = active_turn_for_progress ~model ~keeper in
   let work_context =
-    Option.bind turn (fun (turn : Wire_fleet.active_turn) ->
+    Option.bind turn (fun (turn : Wire_keeper_turns.active_turn) ->
       Option.bind turn.preview (fun preview -> preview.work_context))
   in
   let assignment =
-    Option.map (fun (summary : Wire_fleet.keeper_summary) -> summary.current_task_id)
+    Option.map (fun (summary : Wire_keepers_roster.keeper_summary) -> summary.current_task_id)
       (Fleet_state.find_keeper ~name:keeper model.fleet)
   in
   let start_task_label = Say.make ~ko:"시작 시 Task" ~en:"Task at start" in
@@ -471,7 +471,7 @@ let keeper_work_overview ~(model : Model.t) ~keeper =
                  Say.concat ~sep:" " [ Say.literal "  ·"; start_reason_label reason ]) rest
         | Some { start_reasons = []; _ } | None ->
             let source =
-              if Wire_fleet.equal_turn_lane turn.lane Wire_fleet.Lane_chat then
+              if Wire_keeper_turns.equal_turn_lane turn.lane Wire_keeper_turns.Lane_chat then
                 Say.make ~ko:"대화 요청" ~en:"Chat request"
               else Say.make ~ko:"이 턴의 시작 이벤트 미확인" ~en:"Start event unobserved"
             in
@@ -485,7 +485,7 @@ let normalize_preview_inline s =
     (String.map (function '\n' | '\r' | '\t' -> ' ' | c -> c)
        (Chat_secrets.scrub_secrets_in_text s))
 
-let active_turn_detail_summary ~open_work_rendered (turn : Wire_fleet.active_turn) =
+let active_turn_detail_summary ~open_work_rendered (turn : Wire_keeper_turns.active_turn) =
   let lane_say = turn_lane_label turn.lane in
   let act_say =
     match turn.preview with
@@ -494,19 +494,19 @@ let active_turn_detail_summary ~open_work_rendered (turn : Wire_fleet.active_tur
            && Option.is_some (Fleet_live_state.open_work_of_preview p) -> None
     | Some p -> Some (
         match p.preparation with
-        | Some { phase; state = Wire_fleet.Prep_active; _ } ->
+        | Some { phase; state = Wire_keeper_turns.Prep_active; _ } ->
             let ph = preparation_phase_label phase in
             Say.make ~ko:("준비 중 · " ^ ph.ko) ~en:("Preparing · " ^ ph.en)
-        | Some { phase; state = Wire_fleet.Prep_prepared; _ } ->
+        | Some { phase; state = Wire_keeper_turns.Prep_prepared; _ } ->
             let ph = preparation_phase_label phase in
             Say.make ~ko:(ph.ko ^ " 준비 완료") ~en:(ph.en ^ " prepared")
         | Some
             {
               phase;
               state =
-                ( Wire_fleet.Prep_rejected
-                | Wire_fleet.Prep_raised
-                | Wire_fleet.Prep_cancelled );
+                ( Wire_keeper_turns.Prep_rejected
+                | Wire_keeper_turns.Prep_raised
+                | Wire_keeper_turns.Prep_cancelled );
               _;
             } ->
             let ph = preparation_phase_label phase in
@@ -516,22 +516,22 @@ let active_turn_detail_summary ~open_work_rendered (turn : Wire_fleet.active_tur
             | Some work -> work.phrase
             | None -> (
                 match p.activity with
-                | Wire_fleet.Preview_preparing ->
+                | Wire_keeper_turns.Preview_preparing ->
                     Say.make ~ko:"턴 준비 중" ~en:"Preparing turn"
-                | Wire_fleet.Preview_waiting ->
+                | Wire_keeper_turns.Preview_waiting ->
                     preview_with_last_tool p
                       (Say.make ~ko:"응답 대기 중" ~en:"Waiting for model")
-                | Wire_fleet.Preview_streaming ->
+                | Wire_keeper_turns.Preview_streaming ->
                     preview_with_last_tool p
                       (Say.make ~ko:"응답 수신" ~en:"Response activity")
-                | Wire_fleet.Preview_tool_observed -> (
+                | Wire_keeper_turns.Preview_tool_observed -> (
                     match p.last_tool with
                     | Some tool ->
                         Say.make
                           ~ko:("도구 활동 · " ^ tool)
                           ~en:("Tool activity · " ^ tool)
                     | None -> Say.make ~ko:"도구 활동 중" ~en:"Tool activity")
-                | Wire_fleet.Preview_failed -> (
+                | Wire_keeper_turns.Preview_failed -> (
                     let failure_detail =
                       Option.bind p.last_failure (fun detail ->
                           let clean = normalize_preview_inline detail in
@@ -554,14 +554,14 @@ let active_turn_detail_summary ~open_work_rendered (turn : Wire_fleet.active_tur
   in
   Say.concat ~sep:" · " (lane_say :: Option.to_list act_say)
 
-let active_turn_preview_tail (turn : Wire_fleet.active_turn) =
+let active_turn_preview_tail (turn : Wire_keeper_turns.active_turn) =
   match turn.preview with
   | None -> None
   | Some p ->
       let clean = normalize_preview_inline p.text_tail in
       if String.equal clean "" then None else Some clean
 
-let turn_running_badge_label ~(turn : Wire_fleet.active_turn) ~queued_count =
+let turn_running_badge_label ~(turn : Wire_keeper_turns.active_turn) ~queued_count =
   let lane_say = turn_lane_label turn.lane in
   let act_say = active_turn_short_activity turn in
   let observed = Say.make ~ko:"최근 확인" ~en:"Last observed" in
@@ -580,14 +580,14 @@ let history_msgs_for_keeper ~(model : Model.t) ~keeper =
 
 let has_persisted_failure_for_op hist_msgs op_id =
   List.exists
-    (fun (row : Wire_fleet.chat_message) ->
-       row.role = Wire_fleet.Role_request_failure
-       && Option.equal String.equal (Wire_fleet.terminal_operation row) (Some op_id))
+    (fun (row : Wire_chat_history.chat_message) ->
+       row.role = Wire_chat_history.Role_request_failure
+       && Option.equal String.equal (Wire_chat_history.terminal_operation row) (Some op_id))
     hist_msgs
 
 let has_persisted_user_for_op hist_msgs op_id ~body =
   List.exists
-    (fun row -> Option.equal String.equal (Wire_fleet.accepted_input_operation row) (Some op_id)
+    (fun row -> Option.equal String.equal (Wire_chat_history.accepted_input_operation row) (Some op_id)
                 && String.equal row.content body)
     hist_msgs
 
@@ -620,7 +620,7 @@ let live_chat_phase ~(model : Model.t) ~keeper =
   in
   let observed_interrupting =
     Option.exists
-      (fun (turn : Wire_fleet.active_turn) ->
+      (fun (turn : Wire_keeper_turns.active_turn) ->
         Fleet_turn_interrupts.is_turn_interrupting ~keeper
           ~interrupt_token:turn.interrupt_token model.fleet)
       active_turn_opt
@@ -636,8 +636,8 @@ let live_chat_phase ~(model : Model.t) ~keeper =
             Phase_tool_waiting tool_name
         | Some { tool_state = (Tool_settled | Tool_unfinished); _ } | None -> (
             match Fleet_chat_stream.current_model_content b with
-            | Some Wire_fleet.Content_text -> Phase_streaming
-            | Some Wire_fleet.Content_thinking -> Phase_thinking
+            | Some Wire_chat_stream.Content_text -> Phase_streaming
+            | Some Wire_chat_stream.Content_thinking -> Phase_thinking
             | None when b.run_started -> Phase_awaiting_turn
             | None -> (
               match active_tx_opt with
@@ -735,11 +735,11 @@ let composer_pending_tx_of_phase = function
   | Phase_interrupting -> Composer.Tx_interrupting
   | Phase_failed reason -> Composer.Tx_failed reason
 
-let observed_chat_prefill ~model ~keeper (turn : Wire_fleet.active_turn) =
-  Wire_fleet.equal_turn_lane turn.lane Wire_fleet.Lane_chat
+let observed_chat_prefill ~model ~keeper (turn : Wire_keeper_turns.active_turn) =
+  Wire_keeper_turns.equal_turn_lane turn.lane Wire_keeper_turns.Lane_chat
   && live_turn_observed ~model ~keeper turn
   && Option.exists
-       (fun (preview : Wire_fleet.turn_preview) ->
+       (fun (preview : Wire_keeper_turns.turn_preview) ->
           match Fleet_live_state.open_work_of_preview preview with
           | Some { kind = Fleet_live_state.Open_prefill; _ } -> true
           | Some
@@ -816,20 +816,20 @@ let live_chat_phase_badges ~(model : Model.t) ~keeper =
 let live_chat_phase_badge ~model ~keeper = fst (live_chat_phase_badges ~model ~keeper)
 
 let show_active_turn_summary ~(model : Model.t) ~keeper
-    (turn : Wire_fleet.active_turn) =
+    (turn : Wire_keeper_turns.active_turn) =
   model.fleet.chat_turn_details_expanded
   || (match model.fleet.chat_origin_mode with
       | Fleet_state.Display_origin_bare -> false
       | Fleet_state.Display_origin_inline | Fleet_state.Display_origin_row -> true)
   || Option.exists
-       (fun (preview : Wire_fleet.turn_preview) ->
-         Wire_fleet.equal_turn_preview_activity preview.activity
-           Wire_fleet.Preview_failed)
+       (fun (preview : Wire_keeper_turns.turn_preview) ->
+         Wire_keeper_turns.equal_turn_preview_activity preview.activity
+           Wire_keeper_turns.Preview_failed)
        turn.preview
   ||
   match status_strip_phase ~model ~keeper with
   | Phase_turn_running { turn = displayed; _ } ->
-      not (Wire_fleet.equal_active_turn displayed turn)
+      not (Wire_keeper_turns.equal_active_turn displayed turn)
   | Phase_idle | Phase_sending | Phase_queued _ | Phase_awaiting_turn
   | Phase_thinking | Phase_tool_running _ | Phase_tool_waiting _
   | Phase_streaming | Phase_confirming | Phase_interrupting | Phase_failed _ ->
@@ -844,7 +844,7 @@ let is_phase_interruptible = function
   | Phase_streaming ->
       true
   | Phase_turn_running { turn; queued_count } ->
-      Wire_fleet.equal_turn_lane turn.lane Wire_fleet.Lane_chat
+      Wire_keeper_turns.equal_turn_lane turn.lane Wire_keeper_turns.Lane_chat
       && Int.equal queued_count 0
   | Phase_idle
   | Phase_queued _
@@ -908,7 +908,7 @@ let escape_interrupt_already_attempted ~(model : Model.t) ~keeper = function
 
 let escape_interrupt_target ~(model : Model.t) ~keeper =
   match Fleet_state.active_turn_for ~keeper model.fleet with
-  | Some turn when not (Wire_fleet.equal_turn_lane turn.lane Wire_fleet.Lane_chat) ->
+  | Some turn when not (Wire_keeper_turns.equal_turn_lane turn.lane Wire_keeper_turns.Lane_chat) ->
       None
   | active_turn -> (
       match local_interrupt_target ~model ~keeper with
@@ -923,7 +923,7 @@ let escape_interrupt_target ~(model : Model.t) ~keeper =
           then None
           else
             match active_turn with
-            | Some (turn : Wire_fleet.active_turn) ->
+            | Some (turn : Wire_keeper_turns.active_turn) ->
                 let target = `Turn_token turn.interrupt_token in
                 if escape_interrupt_already_attempted ~model ~keeper target then
                   None
@@ -931,13 +931,13 @@ let escape_interrupt_target ~(model : Model.t) ~keeper =
             | None -> None)
 
 let explicit_interrupt_target ~model ~keeper
-    (active_turn : Wire_fleet.active_turn option) =
+    (active_turn : Wire_keeper_turns.active_turn option) =
   match active_turn with
-  | Some turn when Wire_fleet.equal_turn_lane turn.lane Wire_fleet.Lane_maintenance ->
+  | Some turn when Wire_keeper_turns.equal_turn_lane turn.lane Wire_keeper_turns.Lane_maintenance ->
       None
   | Some turn ->
       let observed_target = `Turn_token turn.interrupt_token in
-      if Wire_fleet.equal_turn_lane turn.lane Wire_fleet.Lane_chat then
+      if Wire_keeper_turns.equal_turn_lane turn.lane Wire_keeper_turns.Lane_chat then
         Some
           (Option.value (local_interrupt_target ~model ~keeper)
              ~default:observed_target)

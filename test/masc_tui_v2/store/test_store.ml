@@ -32,8 +32,8 @@ let awaiting_coverage : Wire_verification.verification_coverage =
   { backlog_issue = None; awaiting_unresolved_total = Some 0;
     unreadable_total = Some 0; truncated = false }
 
-let sample_keeper ?(health = Wire_fleet.Keeper_healthy) name :
-    Wire_fleet.keeper_summary =
+let sample_keeper ?(health = Wire_keepers_roster.Keeper_healthy) name :
+    Wire_keepers_roster.keeper_summary =
   {
     name;
     group = Some "core";
@@ -41,13 +41,13 @@ let sample_keeper ?(health = Wire_fleet.Keeper_healthy) name :
     health;
     paused = false;
     keepalive_running = true;
-    activation_mode = Wire_fleet.Activation_autonomous;
+    activation_mode = Wire_keepers_roster.Activation_autonomous;
     runtime_id = "rt-1";
     model_id = Some "claude-opus";
     current_task_id = None;
     context =
       Observed.known ~observed_at:t0
-        (Wire_fleet.Context_measured
+        (Wire_keepers_roster.Context_measured
            {
              ratio = Some 0.25;
              tokens = 50_000;
@@ -60,7 +60,7 @@ let sample_keeper ?(health = Wire_fleet.Keeper_healthy) name :
     active_turn = None;
   }
 
-let roster_of keepers : Wire_fleet.keepers_roster =
+let roster_of keepers : Wire_keepers_roster.keepers_roster =
   { keepers; unreadable = []; declared = [] }
 
 let roster_reply ?(started_at = t0) ?extras result =
@@ -261,7 +261,7 @@ let test_three_channel_separation () =
            epoch = m0.epoch;
            reply =
              roster_reply
-               (Ok (roster_of [ sample_keeper ~health:Wire_fleet.Keeper_healthy "alpha" ]));
+               (Ok (roster_of [ sample_keeper ~health:Wire_keepers_roster.Keeper_healthy "alpha" ]));
          })
   in
   (* Inject HTTP timeout, HTTP 500, Stream_gap, and historical Agent_failed *)
@@ -720,7 +720,7 @@ let test_compact_composer_and_drafts () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_accepted
+             Wire_chat_stream.Chunk_accepted
                {
                  operation_id = "op-1";
                  queued_count = 0;
@@ -747,7 +747,7 @@ let test_compact_composer_and_drafts () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_turn_done
+             Wire_chat_stream.Chunk_turn_done
                {
                  operation_id = Some "op-1";
                  turn_ref = Some "t-1";
@@ -778,7 +778,7 @@ let test_compact_composer_and_drafts () =
                          [
                            {
                              id = "m-1";
-                             role = Wire_fleet.Role_user;
+                             role = Wire_chat_history.Role_user;
                              content = "keep";
                              ts_unix = 100.0;
                              turn_ref = None;
@@ -865,7 +865,7 @@ let test_new_epoch_detaches_chat_streams () =
    reach the buffer. *)
 let test_settled_head_keeps_the_stream_open_until_the_run_end () =
   let accepted state =
-    Wire_fleet.Chunk_accepted
+    Wire_chat_stream.Chunk_accepted
       {
         operation_id = "op-s";
         queued_count = 0;
@@ -886,13 +886,13 @@ let test_settled_head_keeps_the_stream_open_until_the_run_end () =
   Alcotest.(check bool) "the head does not end the stream" false (buffer after_head).ended;
   let replayed =
     apply
-      (Wire_fleet.Chunk_text_delta
+      (Wire_chat_stream.Chunk_text_delta
          { operation_id = Some "op-s"; delta = "Build passed."; owner = Wire_chat_journal.Server_text })
       after_head
   in
   Alcotest.(check string) "the replayed text" "Build passed." (buffer replayed).text;
   let finished =
-    apply (Wire_fleet.Chunk_turn_done { operation_id = Some "op-s"; turn_ref = None; reply = None }) replayed
+    apply (Wire_chat_stream.Chunk_turn_done { operation_id = Some "op-s"; turn_ref = None; reply = None }) replayed
   in
   Alcotest.(check bool) "the run's end ends the stream" true
     ((buffer finished).ended && (buffer finished).terminal_seen);
@@ -900,7 +900,7 @@ let test_settled_head_keeps_the_stream_open_until_the_run_end () =
     fresh
     |> apply (accepted Keeper_chat_operation.State_name.Failed)
     |> apply
-         (Wire_fleet.Chunk_error
+         (Wire_chat_stream.Chunk_error
             {
               operation_id = Some "op-s";
               code = Some "Turn_exception";
@@ -1164,7 +1164,7 @@ let test_workspace_mismatch_recovery () =
       fleet =
         { initial.fleet with
           sandbox_profiles =
-            Fleet_state.String_map.singleton "alpha" Wire_fleet.Profile_docker };
+            Fleet_state.String_map.singleton "alpha" Wire_keepers_roster.Profile_docker };
       infra =
         Infra_store.set_keeper_sandbox ~keeper:"alpha"
           (Observed.known ~observed_at:t0 prior) infra }
@@ -1865,7 +1865,7 @@ let test_cancelled_run_settles_without_an_error () =
   in
   let m_queued, _ =
     chunk m_sent ~request_id ~is_btw:false
-      (Wire_fleet.Chunk_accepted
+      (Wire_chat_stream.Chunk_accepted
          {
            operation_id = "op-q";
            queued_count = 1;
@@ -1876,7 +1876,7 @@ let test_cancelled_run_settles_without_an_error () =
   in
   let m_cancelled, cmds =
     chunk m_queued ~request_id ~is_btw:false
-      (Wire_fleet.Chunk_run_cancelled { operation_id = Some "op-q" })
+      (Wire_chat_stream.Chunk_run_cancelled { operation_id = Some "op-q" })
   in
   let buf = Fleet_state.String_map.find "alpha" m_cancelled.fleet.chat_streams in
   Alcotest.(check bool) "the stream ended" true (buf.ended && not buf.active);
@@ -1906,7 +1906,7 @@ let test_cancelled_run_settles_without_an_error () =
   in
   let m_btw_cancelled, _ =
     chunk m_btw ~request_id:btw_id ~is_btw:true
-      (Wire_fleet.Chunk_run_cancelled { operation_id = Some "op-b" })
+      (Wire_chat_stream.Chunk_run_cancelled { operation_id = Some "op-b" })
   in
   let check_cancelled label (m : Model.t) =
     match m.drafts.btw with
@@ -1934,7 +1934,7 @@ let test_cancelled_run_settles_without_an_error () =
   in
   let m_streamed, _ =
     chunk m_btw2 ~request_id:btw2_id ~is_btw:true
-      (Wire_fleet.Chunk_text_delta
+      (Wire_chat_stream.Chunk_text_delta
          { operation_id = Some "op-b2"; delta = "checking";
            owner = Wire_chat_journal.Server_text })
   in
@@ -1947,7 +1947,7 @@ let test_cancelled_run_settles_without_an_error () =
        Alcotest.fail "expected the /btw to stream");
   let m_streamed_cancelled, _ =
     chunk m_streamed ~request_id:btw2_id ~is_btw:true
-      (Wire_fleet.Chunk_run_cancelled { operation_id = Some "op-b2" })
+      (Wire_chat_stream.Chunk_run_cancelled { operation_id = Some "op-b2" })
   in
   check_cancelled "a /btw cancelled between turns names the cancel" m_streamed_cancelled
 
@@ -2036,10 +2036,10 @@ let test_verifier_regressions () =
 
   (* P1-4: Failed_retryable not overwritten by clean EOF; duplicate prompt not
      falsely confirmed by pre-existing history; /btw finalizes cleanly on EOF *)
-  let old_user_msg : Wire_fleet.chat_message =
+  let old_user_msg : Wire_chat_history.chat_message =
     {
       id = "old-u1";
-      role = Wire_fleet.Role_user;
+      role = Wire_chat_history.Role_user;
       content = "continue";
       ts_unix = 10.0;
       turn_ref = None;
@@ -2101,7 +2101,7 @@ let test_verifier_regressions () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_accepted
+             Wire_chat_stream.Chunk_accepted
                {
                  operation_id = "op-dup";
                  queued_count = 0;
@@ -2144,7 +2144,7 @@ let test_verifier_regressions () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_error
+             Wire_chat_stream.Chunk_error
                { operation_id = Some "op-dup"; code = Some "503"; message = "busy" };
          })
   in
@@ -2188,7 +2188,7 @@ let test_verifier_regressions () =
   in
   let operation_id = Some "op-b" in
   let reply m reply =
-    chunk m (Wire_fleet.Chunk_reply_details
+    chunk m (Wire_chat_stream.Chunk_reply_details
       { reply; operation_id; turn_outcome = None; turn_ref = None })
   in
   let provisional = reply m_btw "checkpoint" in
@@ -2198,15 +2198,15 @@ let test_verifier_regressions () =
        Alcotest.(check string) "provisional reply" "checkpoint" buffer
    | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_answered _ | Drafts.Btw_failed _ ->
        Alcotest.fail "checkpoint ended /btw");
-  let cancelled = chunk provisional (Wire_fleet.Chunk_run_cancelled { operation_id }) in
+  let cancelled = chunk provisional (Wire_chat_stream.Chunk_run_cancelled { operation_id }) in
   (match cancelled.drafts.btw with
    | Drafts.Btw_failed { reason; _ } -> Alcotest.(check string) "reason" "Cancelled" reason
    | Drafts.Btw_idle | Drafts.Btw_sending _ | Drafts.Btw_streaming _ | Drafts.Btw_answered _ ->
        Alcotest.fail "cancellation was ignored");
-  let continued = chunk provisional (Wire_fleet.Chunk_run_started { operation_id }) in
+  let continued = chunk provisional (Wire_chat_stream.Chunk_run_started { operation_id }) in
   let finished =
     chunk (reply continued "final")
-      (Wire_fleet.Chunk_turn_done { operation_id; turn_ref = None; reply = None })
+      (Wire_chat_stream.Chunk_turn_done { operation_id; turn_ref = None; reply = None })
   in
   (match finished.drafts.btw with
    | Drafts.Btw_answered { reply; _ } -> Alcotest.(check string) "reply" "final" reply
@@ -2718,7 +2718,7 @@ let test_round2_store_regressions () =
   let m_k2, cmds_k2 = Update.step ~now:t2 m_k (Msg.Key_event (char_key "j")) in
   Alcotest.(check (option string)) "R2-P1-5 j moves selected keeper to beta"
     (Some "beta")
-    (Option.map (fun (k : Wire_fleet.keeper_summary) -> k.name)
+    (Option.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
        (Fleet_roster.selected_keeper_summary m_k2.fleet));
   Alcotest.(check bool) "R2-P1-5 j on Keepers auto-fetches Get_chat_history(beta)"
     true (has_get (is_chat_for "beta") cmds_k2);
@@ -3190,13 +3190,13 @@ let test_v25_data_pipeline_and_settings_2pane () =
       (Msg.Http_reply
          { epoch = m0.epoch; reply = roster_reply (Ok (roster_of [ k_masc ])) })
   in
-  let extras : Wire_fleet.keeper_roster_extras =
+  let extras : Wire_keepers_roster.keeper_roster_extras =
     {
-      sandbox_profiles = [ ("alpha-builder", Wire_fleet.Profile_microvm) ];
+      sandbox_profiles = [ ("alpha-builder", Wire_keepers_roster.Profile_microvm) ];
       candle_balances_milli = [ ("alpha-builder", 5000) ];
       candle_summary =
         Some
-          (Wire_fleet.Candle_ready
+          (Wire_keepers_roster.Candle_ready
              {
                issued_milli = "10000";
                burned_milli = "2500";
@@ -3206,7 +3206,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
         [
           ( "alpha-builder"
           , {
-              Wire_fleet.known_since = Float.of_int (wall_slot - 3600);
+              Wire_turn_pulse.known_since = Float.of_int (wall_slot - 3600);
               slots =
                 [
                   {
@@ -3349,22 +3349,22 @@ let test_v25_data_pipeline_and_settings_2pane () =
     | Some _ | None -> None
   in
   Alcotest.(check bool) "404 exposes only a current profile" true
-    (profile m4 = Some Wire_fleet.Profile_microvm);
+    (profile m4 = Some Wire_keepers_roster.Profile_microvm);
   Alcotest.(check bool) "a stale roster cannot supply an assignment" true
     (Option.is_none (profile (Model.mark_all_domains_stale m4)));
-  let ssh_extras : Wire_fleet.keeper_row_extras = {
-    sandbox_profile = Some Wire_fleet.Profile_remote_ssh; balance_milli = None;
+  let ssh_extras : Wire_keepers_roster.keeper_row_extras = {
+    sandbox_profile = Some Wire_keepers_roster.Profile_remote_ssh; balance_milli = None;
     pulse = None; diagnostics = None;
   } in
   let refresh ~started_at m row =
     update m
       (Msg.Reply_keeper_row { keeper = k_masc.name; observer_instance_id = "roster-owner";
-          started_at; result = Ok (Wire_fleet.Listed (k_masc, row), extras.candle_summary) })
+          started_at; result = Ok (Wire_keepers_roster.Listed (k_masc, row), extras.candle_summary) })
   in
   let rebuilt = refresh ~started_at:t1 m4 ssh_extras in
   check_unmeasured "a new profile cannot supply an SSH binding" rebuilt;
   Alcotest.(check bool) "the declaration follows the accepted named read" true
-    (profile rebuilt = Some Wire_fleet.Profile_remote_ssh);
+    (profile rebuilt = Some Wire_keepers_roster.Profile_remote_ssh);
   let cleared = refresh ~started_at:t2 rebuilt { ssh_extras with sandbox_profile = None } in
   Alcotest.(check bool) "a removed profile vanishes on the named read" true
     (Option.is_none (profile cleared));
@@ -3381,7 +3381,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   in
   check_unmeasured "a tool stream cannot supply SSH measurements" series_seen;
   Alcotest.(check bool) "tool updates leave the current declaration intact" true
-    (profile series_seen = Some Wire_fleet.Profile_remote_ssh);
+    (profile series_seen = Some Wire_keepers_roster.Profile_remote_ssh);
   Alcotest.(check bool) "the Candle ledger stays failed after 404" true
     (Observed.is_failed m6.work.candle_ledger);
   let mm : Wire_runtime.models_metrics_snapshot =
@@ -3589,7 +3589,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check bool) "explicit force=true still retries runtime/metrics"
     true (has_runtime_metrics cmds_forced);
   (* #143 P1-2: sync_effective_scorecard never latches stale derived cost over fresher models_metrics *)
-  let empty_shell : Wire_fleet.dashboard_shell =
+  let empty_shell : Wire_dashboard_shell.dashboard_shell =
     {
       generated_at_unix = Some 1795250000.0;
       project = Some "masc";
@@ -4999,13 +4999,13 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          | _ -> false)
        cmds_probe);
   (* 5. Keepers: active turn interrupt (Esc & Ctrl+X), Copy ([y]), [c] quick chat, Server_offline [s], /model *)
-  let chat_page : Wire_fleet.chat_history_page =
+  let chat_page : Wire_chat_history.chat_history_page =
     {
       messages =
         [
           {
             id = "m1";
-            role = Wire_fleet.Role_assistant;
+            role = Wire_chat_history.Role_assistant;
             content = "Latest assistant answer for clipboard";
             ts_unix = 100.0;
             turn_ref = None;
@@ -5045,9 +5045,9 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                  keeper_name = "alpha";
                  chat_control_token = Some "ctrl-1";
                  state =
-                   Wire_fleet.Turn_active
+                   Wire_keeper_turns.Turn_active
                      {
-                       lane = Wire_fleet.Lane_chat;
+                       lane = Wire_keeper_turns.Lane_chat;
                        turn_ref = None;
                        started_at_unix = 100.0;
                        interrupt_token = "int-tok-7";
@@ -5096,7 +5096,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       m_kchat.fleet
       |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha" ~request_id:"old-req"
       |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"old-req"
-           (Wire_fleet.Chunk_text_delta
+           (Wire_chat_stream.Chunk_text_delta
               {
                 operation_id = Some "op-old";
                 delta = "Stale previous stream text";
@@ -5198,15 +5198,15 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
 
 (* --- Comprehensive Arrow Navigation, Display Order & Symmetric Scroll Regression Suite --- *)
 
-let grouped_keeper ?(health = Wire_fleet.Keeper_healthy) ~group name :
-    Wire_fleet.keeper_summary =
+let grouped_keeper ?(health = Wire_keepers_roster.Keeper_healthy) ~group name :
+    Wire_keepers_roster.keeper_summary =
   {
     (sample_keeper ~health name) with
     group = Some group;
     company = group;
   }
 
-let pulse_at ~starts_at turns : Wire_fleet.turn_pulse =
+let pulse_at ~starts_at turns : Wire_turn_pulse.turn_pulse =
   {
     known_since = Float.of_int starts_at;
     slots =
@@ -5266,15 +5266,15 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
          }
   in
   let names_of ks =
-    List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
+    List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) ks
   in
   Alcotest.(check (list string))
-    "Fleet_companies filtered_keepers matches exact Wire_fleet.group_by_company order"
+    "Fleet_companies filtered_keepers matches exact Keeper_companies.group_by_company order"
     expected_grouped
     (names_of (Fleet_roster.filtered_keepers f0));
   let flattened_groups =
     Fleet_roster.company_groups f0
-    |> List.concat_map (fun (g : Wire_fleet.company_group) -> g.keepers)
+    |> List.concat_map (fun (g : Keeper_companies.company_group) -> g.keepers)
     |> names_of
   in
   Alcotest.(check (list string))
@@ -5356,7 +5356,7 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
      header selection survives only while that company still has a nav row. *)
   let raw_without_beta =
     List.filter
-      (fun (k : Wire_fleet.keeper_summary) ->
+      (fun (k : Wire_keepers_roster.keeper_summary) ->
         not (String.equal k.company "org-beta"))
       raw_ks
   in
@@ -5793,12 +5793,12 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
 
 let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
   let msgs =
-    List.init 40 (fun i : Wire_fleet.chat_message ->
+    List.init 40 (fun i : Wire_chat_history.chat_message ->
         {
           id = Printf.sprintf "m-%d" i;
           role =
-            (if i mod 2 = 0 then Wire_fleet.Role_user
-             else Wire_fleet.Role_assistant);
+            (if i mod 2 = 0 then Wire_chat_history.Role_user
+             else Wire_chat_history.Role_assistant);
           content = Printf.sprintf "Message line %d with enough detail" i;
           ts_unix = 1_700_000_000.0 +. float_of_int i;
           turn_ref = None;
@@ -6571,7 +6571,7 @@ let test_nav_left_right_subtab_cycling_and_guards () =
        (Some (Nav.Settings Nav.Settings_general_ui)))
 
 let test_p1_chat_transcript_ssot_exact_bounds () =
-  let mk_msg ~id ~role ~content ?tool_call_name ?provenance ts : Wire_fleet.chat_message =
+  let mk_msg ~id ~role ~content ?tool_call_name ?provenance ts : Wire_chat_history.chat_message =
     {
       id;
       role;
@@ -6595,28 +6595,28 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
   in
   let md_msgs =
     [
-      mk_msg ~id:"m-1" ~role:Wire_fleet.Role_user
+      mk_msg ~id:"m-1" ~role:Wire_chat_history.Role_user
         ~content:"TOP_MARKER_001 Please inspect board:p-1234567890 and https://example.invalid/very/long/path/for/word/wrapping/check"
         1_700_000_001.0;
-      mk_msg ~id:"m-2" ~role:Wire_fleet.Role_assistant
+      mk_msg ~id:"m-2" ~role:Wire_chat_history.Role_assistant
         ~content:"# Release Audit\n\n- First bullet with enough words to wrap across multiple narrow lines at eighty columns\n- Second bullet with `inline_code` and **bold text** for markdown expansion\n- Third bullet closing the check"
         1_700_000_002.0;
-      mk_msg ~id:"m-3" ~role:Wire_fleet.Role_tool ~tool_call_name:"inspect_json"
+      mk_msg ~id:"m-3" ~role:Wire_chat_history.Role_tool ~tool_call_name:"inspect_json"
         ~content:json_1line 1_700_000_003.0;
     ]
     @ List.init 10 (fun i ->
           mk_msg
             ~id:(Printf.sprintf "m-tail-%d" i)
             ~role:
-              (if i mod 2 = 0 then Wire_fleet.Role_user
-               else Wire_fleet.Role_assistant)
+              (if i mod 2 = 0 then Wire_chat_history.Role_user
+               else Wire_chat_history.Role_assistant)
             ~content:
               (Printf.sprintf
                  "Follow-up turn %d with long descriptive prose that definitely wraps when the viewport is narrow eighty columns wide."
                  i)
             (1_700_000_010.0 +. float_of_int i))
     @ [
-        mk_msg ~id:"m-last" ~role:Wire_fleet.Role_assistant ?provenance:(operation_provenance "op-dup" Terminal_result)
+        mk_msg ~id:"m-last" ~role:Wire_chat_history.Role_assistant ?provenance:(operation_provenance "op-dup" Terminal_result)
           ~content:"Final persisted assistant reply." 1_700_000_099.0;
       ]
   in
@@ -6826,31 +6826,31 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     ];
   let grouped_msgs =
     [
-      mk_msg ~id:"g-1" ~role:Wire_fleet.Role_user ~content:"Audit"
+      mk_msg ~id:"g-1" ~role:Wire_chat_history.Role_user ~content:"Audit"
         1_700_000_001.0;
       {
-        (mk_msg ~id:"g-2" ~role:Wire_fleet.Role_tool ~tool_call_name:"Read"
+        (mk_msg ~id:"g-2" ~role:Wire_chat_history.Role_tool ~tool_call_name:"Read"
            ~content:{|{"path":"a.ml"}|} 1_700_000_002.0)
         with
         turn_ref = Some "tr-grp-1";
       };
       {
-        (mk_msg ~id:"g-3" ~role:Wire_fleet.Role_tool ~tool_call_name:"Read"
+        (mk_msg ~id:"g-3" ~role:Wire_chat_history.Role_tool ~tool_call_name:"Read"
            ~content:{|{"path":"b.ml"}|} 1_700_000_003.0)
         with
         turn_ref = Some "tr-grp-1";
       };
       {
-        (mk_msg ~id:"g-4" ~role:Wire_fleet.Role_assistant ~content:"Done."
+        (mk_msg ~id:"g-4" ~role:Wire_chat_history.Role_assistant ~content:"Done."
            1_700_000_004.0)
         with
-        thinking = Some (Wire_fleet.Thinking_visible "Checked both files.");
+        thinking = Some (Wire_chat_history.Thinking_visible "Checked both files.");
       };
       {
-        (mk_msg ~id:"g-5" ~role:Wire_fleet.Role_assistant ~content:"Redacted."
+        (mk_msg ~id:"g-5" ~role:Wire_chat_history.Role_assistant ~content:"Redacted."
            1_700_000_005.0)
         with
-        thinking = Some Wire_fleet.Thinking_redacted;
+        thinking = Some Wire_chat_history.Thinking_redacted;
       };
     ]
   in
@@ -6903,7 +6903,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
     |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha-1" ~request_id:"r-dup"
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha-1" ~request_id:"r-dup"
-         (Wire_fleet.Chunk_turn_done
+         (Wire_chat_stream.Chunk_turn_done
             {
               operation_id = Some "op-dup";
               turn_ref = Some "t-dup";
@@ -7190,7 +7190,7 @@ let test_p1_pulse_collapsed_company_dive_and_scroll () =
     "selected_company_keeper resolves beta-1 even when org-beta is collapsed"
     (Some "beta-1")
     (Option.map
-       (fun (k : Wire_fleet.keeper_summary) -> k.name)
+       (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
        (Fleet_roster.selected_company_keeper m_on_beta.fleet));
   let m_dived, _ =
     Update.step ~now:t0 m_on_beta (Msg.Key_event (key Keymap.Input.Enter))
@@ -7776,7 +7776,7 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
 
 let test_agui_chat_stream_lifecycle_15_bugs () =
   let mk_msg ~id ~role ~content ?provenance ?failure_kind
-      ?turn_ref ts : Wire_fleet.chat_message =
+      ?turn_ref ts : Wire_chat_history.chat_message =
     {
       id;
       role;
@@ -7806,8 +7806,8 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
              {
                messages =
                  [
-                   mk_msg ~id:"old-1" ~role:Wire_fleet.Role_user ~content:"이전 질문" 10.0;
-                   mk_msg ~id:"old-2" ~role:Wire_fleet.Role_assistant ~content:"OK" 11.0;
+                   mk_msg ~id:"old-1" ~role:Wire_chat_history.Role_user ~content:"이전 질문" 10.0;
+                   mk_msg ~id:"old-2" ~role:Wire_chat_history.Role_assistant ~content:"OK" 11.0;
                  ];
                has_more = false;
                next_cursor = None;
@@ -7863,13 +7863,13 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_accepted
+             Wire_chat_stream.Chunk_accepted
                {
                  operation_id = tx_a.request_id;
                  queued_count = 0;
                  state = Keeper_chat_operation.State_name.Running;
                  interactive_outcome =
-                   Some (Wire_fleet.Interactive_applied Wire_fleet.Applied_signalled);
+                   Some (Wire_turn_interrupt.Interactive_applied Wire_turn_interrupt.Applied_signalled);
                  control_token = Some "ctrl-tok-fresh";
                };
          })
@@ -7889,7 +7889,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_thinking_delta
+             Wire_chat_stream.Chunk_thinking_delta
                { operation_id = None; delta = "reasoning...";
                  owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } };
          })
@@ -7908,7 +7908,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_tool_start
+             Wire_chat_stream.Chunk_tool_start
                {
                  operation_id = None;
                  tool_use_id = "scope-1-block-0";
@@ -7933,7 +7933,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_tool_end
+             Wire_chat_stream.Chunk_tool_end
                {
                  operation_id = None;
                  tool_use_id = "scope-1-block-0";
@@ -7954,7 +7954,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_text_delta
+             Wire_chat_stream.Chunk_text_delta
                {
                  operation_id = None;
                  delta = "OK";
@@ -7997,7 +7997,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_accepted
+             Wire_chat_stream.Chunk_accepted
                {
                  operation_id = tx_b.request_id;
                  queued_count = 1;
@@ -8064,7 +8064,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_turn_done
+             Wire_chat_stream.Chunk_turn_done
                { operation_id = Some tx_a.request_id; turn_ref = None; reply = None };
          })
   in
@@ -8091,7 +8091,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   in
   let hist_turn1_ok =
     [
-      mk_msg ~id:"hist-ok-1" ~role:Wire_fleet.Role_assistant ~content:"OK"
+      mk_msg ~id:"hist-ok-1" ~role:Wire_chat_history.Role_assistant ~content:"OK"
         ?provenance:(operation_provenance "op-ok-1" Terminal_result) 30.0;
     ]
   in
@@ -8101,7 +8101,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   let hist_turn2_ok =
     hist_turn1_ok
     @ [
-        mk_msg ~id:"hist-ok-2" ~role:Wire_fleet.Role_assistant ~content:"OK"
+        mk_msg ~id:"hist-ok-2" ~role:Wire_chat_history.Role_assistant ~content:"OK"
           ?provenance:(operation_provenance "op-ok-2" Terminal_result) 31.0;
       ]
   in
@@ -8120,7 +8120,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            request_id = tx_b.request_id;
            is_btw = false;
            position = None;
-           chunk = Wire_fleet.Chunk_run_started { operation_id = Some tx_b.request_id };
+           chunk = Wire_chat_stream.Chunk_run_started { operation_id = Some tx_b.request_id };
          })
   in
   let m_b_delta, _ =
@@ -8133,7 +8133,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_text_delta
+             Wire_chat_stream.Chunk_text_delta
                {
                  operation_id = None;
                  delta = "응답 B";
@@ -8151,7 +8151,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_error
+             Wire_chat_stream.Chunk_error
                {
                  operation_id = Some tx_a.request_id;
                  code = Some "turn_failed";
@@ -8191,11 +8191,11 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
                      {
                        messages =
                          [
-                           mk_msg ~id:"old-1" ~role:Wire_fleet.Role_user ~content:"이전 질문" 10.0;
-                           mk_msg ~id:"old-2" ~role:Wire_fleet.Role_assistant ~content:"OK" 11.0;
-                           mk_msg ~id:"srv-u-a" ~role:Wire_fleet.Role_user ~content:"음"
+                           mk_msg ~id:"old-1" ~role:Wire_chat_history.Role_user ~content:"이전 질문" 10.0;
+                           mk_msg ~id:"old-2" ~role:Wire_chat_history.Role_assistant ~content:"OK" 11.0;
+                           mk_msg ~id:"srv-u-a" ~role:Wire_chat_history.Role_user ~content:"음"
                              ?provenance:(operation_provenance tx_a.request_id Accepted_user) 20.0;
-                           mk_msg ~id:"srv-f-a" ~role:Wire_fleet.Role_request_failure
+                           mk_msg ~id:"srv-f-a" ~role:Wire_chat_history.Role_request_failure
                              ~content:"stale error from A" ?provenance:(operation_provenance tx_a.request_id Settled_failure) ~failure_kind:"turn_exception" 21.0;
                          ];
                        has_more = false;
@@ -8323,7 +8323,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_accepted
+             Wire_chat_stream.Chunk_accepted
                {
                  operation_id = tx_q.request_id;
                  queued_count = 1;
@@ -8365,12 +8365,12 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_accepted
+             Wire_chat_stream.Chunk_accepted
                {
                  operation_id = tx_q.request_id;
                  queued_count = 0;
                  state = Keeper_chat_operation.State_name.Succeeded;
-                 interactive_outcome = Some Wire_fleet.Interactive_replayed;
+                 interactive_outcome = Some Wire_turn_interrupt.Interactive_replayed;
                  control_token = None;
                };
          })
@@ -9736,7 +9736,7 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
   let fallback =
     reply { m with fleet =
               { roster with sandbox_profiles =
-                  Fleet_state.String_map.singleton "alpha" Wire_fleet.Profile_docker } }
+                  Fleet_state.String_map.singleton "alpha" Wire_keepers_roster.Profile_docker } }
       (Msg.Reply_sandboxes (Error (http 404)))
   in
   Alcotest.(check (option string)) "a declared profile is selectable on older servers"
@@ -9978,8 +9978,8 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     (List.length (roster_reads asks));
   Alcotest.(check int) "an in-flight roster coalesces subsequent 404s" 0
     (List.length (roster_reads (snd (settle waiting_roster no_route))));
-  let extras : Wire_fleet.keeper_roster_extras =
-    { sandbox_profiles = [ "alpha", Wire_fleet.Profile_remote_ssh ];
+  let extras : Wire_keepers_roster.keeper_roster_extras =
+    { sandbox_profiles = [ "alpha", Wire_keepers_roster.Profile_remote_ssh ];
       diagnostics = []; candle_balances_milli = []; candle_summary = None;
       turn_pulses = []; roster_total = Some 1; roster_truncated = false }
   in
@@ -10155,7 +10155,7 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   let changed_profile, asks =
     settle roster_with_detail
       (roster_reply ~started_at:t2
-         ~extras:{ extras with sandbox_profiles = [ "alpha", Wire_fleet.Profile_microvm ] }
+         ~extras:{ extras with sandbox_profiles = [ "alpha", Wire_keepers_roster.Profile_microvm ] }
          (Ok (roster_of [sample_keeper "alpha"])))
   in
   Alcotest.(check bool) "a changed declaration marks a retained observation stale" true
@@ -10946,7 +10946,7 @@ let keeper_costs_req = Cmd.Get_keeper_costs { window_minutes = 1440 }
 
 let test_roster_keeps_unreadable_keepers_apart () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
-  let roster : Wire_fleet.keepers_roster =
+  let roster : Wire_keepers_roster.keepers_roster =
     {
       keepers = [ sample_keeper "alpha" ];
       unreadable = [ { name = "broken"; reason = "keeper.toml: unknown field" } ];
@@ -10960,13 +10960,13 @@ let test_roster_keeps_unreadable_keepers_apart () =
   in
   Alcotest.(check (list string)) "readable rows become keepers" [ "alpha" ]
     (match Observed.to_option m1.fleet.keepers with
-    | Some ks -> List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
+    | Some ks -> List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) ks
     | None -> []);
   Alcotest.(check (list (pair string string)))
     "unreadable rows keep their name and reason"
     [ ("broken", "keeper.toml: unknown field") ]
     (List.map
-       (fun (u : Wire_fleet.unreadable_keeper) -> (u.name, u.reason))
+       (fun (u : Wire_keepers_roster.unreadable_keeper) -> (u.name, u.reason))
        m1.fleet.unreadable_keepers);
   let m2, _ =
     Update.step ~now:t1 m1
@@ -10984,27 +10984,27 @@ let test_roster_keeps_unreadable_keepers_apart () =
    counts it when it decides whether a roster accounts for every name. *)
 let test_roster_keeps_declared_keepers_apart () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
-  let imp requirements : Wire_fleet.declared_keeper = { name = "imp"; requirements } in
+  let imp requirements : Wire_keepers_roster.declared_keeper = { name = "imp"; requirements } in
   let requirement_words (m : Model.t) =
     List.map
-      (fun (d : Wire_fleet.declared_keeper) ->
+      (fun (d : Wire_keepers_roster.declared_keeper) ->
         ( d.name,
           List.map
             (function
-              | Wire_fleet.Runtime_check_required -> "runtime"
-              | Wire_fleet.Sandbox_check_required -> "sandbox"
-              | Wire_fleet.Declaration_invalid -> "invalid")
+              | Wire_keepers_roster.Runtime_check_required -> "runtime"
+              | Wire_keepers_roster.Sandbox_check_required -> "sandbox"
+              | Wire_keepers_roster.Declaration_invalid -> "invalid")
             d.requirements ))
       m.fleet.declared_keepers
   in
-  let roster : Wire_fleet.keepers_roster =
+  let roster : Wire_keepers_roster.keepers_roster =
     {
       keepers = [ sample_keeper "alpha" ];
       unreadable = [];
-      declared = [ imp [ Wire_fleet.Runtime_check_required; Wire_fleet.Sandbox_check_required ] ];
+      declared = [ imp [ Wire_keepers_roster.Runtime_check_required; Wire_keepers_roster.Sandbox_check_required ] ];
     }
   in
-  let extras : Wire_fleet.keeper_roster_extras =
+  let extras : Wire_keepers_roster.keeper_roster_extras =
     {
       sandbox_profiles = [];
       candle_balances_milli = [];
@@ -11021,7 +11021,7 @@ let test_roster_keeps_declared_keepers_apart () =
   in
   Alcotest.(check (list string)) "readable rows become keepers" [ "alpha" ]
     (match Observed.to_option m1.fleet.keepers with
-    | Some ks -> List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
+    | Some ks -> List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) ks
     | None -> []);
   Alcotest.(check (list (pair string (list string))))
     "declared rows keep their name and what they still need"
@@ -11040,7 +11040,7 @@ let test_roster_keeps_declared_keepers_apart () =
                  keeper = "imp";
                  observer_instance_id = "roster-owner";
                  started_at = t1;
-                 result = Ok (Wire_fleet.Declared_only (imp [ Wire_fleet.Declaration_invalid ]), None);
+                 result = Ok (Wire_keepers_roster.Declared_only (imp [ Wire_keepers_roster.Declaration_invalid ]), None);
                };
          })
   in
@@ -11097,7 +11097,7 @@ let test_context_tab_reads_turn_records_and_costs () =
   in
   Alcotest.(check bool) "opening straight on the Context tab reads them too" true
     (sent_get turn_records opened_cmds);
-  let records : Wire_fleet.keeper_turn_records =
+  let records : Wire_turn_context_fill.keeper_turn_records =
     {
       keeper = "alpha";
       skipped_rows = 0;
@@ -11106,8 +11106,8 @@ let test_context_tab_reads_turn_records_and_costs () =
           {
             absolute_turn = 3;
             input_tokens = Some 50_000;
-            usage_scope = Wire_fleet.Usage_per_request;
-            input_provenance = Some Wire_fleet.Input_measured_request;
+            usage_scope = Wire_turn_context_fill.Usage_per_request;
+            input_provenance = Some Wire_turn_context_fill.Input_measured_request;
             context_window = Some 200_000;
             provider_context_window = None;
           };
@@ -11125,8 +11125,8 @@ let test_context_tab_reads_turn_records_and_costs () =
   in
   Alcotest.(check (option (list int))) "the reply fills alpha's slot" (Some [ 3 ])
     (Option.map
-       (fun (r : Wire_fleet.keeper_turn_records) ->
-         List.map (fun (row : Wire_fleet.turn_record_row) -> row.absolute_turn) r.rows)
+       (fun (r : Wire_turn_context_fill.keeper_turn_records) ->
+         List.map (fun (row : Wire_turn_context_fill.turn_record_row) -> row.absolute_turn) r.rows)
        (Observed.to_option (Fleet_transcript_view.turn_records_for ~keeper:"alpha" m_ok.fleet)));
   Alcotest.(check bool) "a fresh slot is not read again" false
     (sent_get turn_records (View_fetches.fetches_for_current_view m_ok));
@@ -11191,7 +11191,7 @@ let test_keepers_view_reads_keeper_costs () =
 let test_context_display_keeps_estimates_and_reasons_apart () =
   Alcotest.(check bool) "a measured ratio is a fill" true
     (Fleet_live_state.context_display
-       (Wire_fleet.Context_measured
+       (Wire_keepers_roster.Context_measured
           {
             ratio = Some 0.42;
             tokens = 84_000;
@@ -11202,12 +11202,12 @@ let test_context_display_keeps_estimates_and_reasons_apart () =
     = Fleet_live_state.Context_fill { ratio = 0.42; estimated = false });
   Alcotest.(check bool) "the server's estimate is a fill marked as an estimate" true
     (Fleet_live_state.context_display
-       (Wire_fleet.Context_not_measured
-          { reason = Wire_fleet.Context_input_estimate; estimated_ratio = Some 0.3 })
+       (Wire_keepers_roster.Context_not_measured
+          { reason = Wire_keepers_roster.Context_input_estimate; estimated_ratio = Some 0.3 })
     = Fleet_live_state.Context_fill { ratio = 0.3; estimated = true });
   Alcotest.(check bool) "tokens without a window stay tokens" true
     (Fleet_live_state.context_display
-       (Wire_fleet.Context_measured
+       (Wire_keepers_roster.Context_measured
           {
             ratio = None;
             tokens = 84_000;
@@ -11218,9 +11218,9 @@ let test_context_display_keeps_estimates_and_reasons_apart () =
     = Fleet_live_state.Context_tokens_only 84_000);
   Alcotest.(check bool) "no measurement and no estimate keeps the reason" true
     (Fleet_live_state.context_display
-       (Wire_fleet.Context_not_measured
-          { reason = Wire_fleet.Context_cumulative_usage; estimated_ratio = None })
-    = Fleet_live_state.Context_unavailable Wire_fleet.Context_cumulative_usage)
+       (Wire_keepers_roster.Context_not_measured
+          { reason = Wire_keepers_roster.Context_cumulative_usage; estimated_ratio = None })
+    = Fleet_live_state.Context_unavailable Wire_keepers_roster.Context_cumulative_usage)
 
 let keeper_wardrobe_fixture () =
   let keeper = "alpha" in
@@ -11690,7 +11690,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
 let test_candle_ledger_failures_preserve_only_observed_data () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let roster_summary =
-    Wire_fleet.Candle_ready
+    Wire_keepers_roster.Candle_ready
       { issued_milli = "10000"; burned_milli = "2500"; circulating_milli = "7500" }
   in
   let on_candle =
@@ -11767,13 +11767,13 @@ let test_candle_ledger_failures_preserve_only_observed_data () =
    turn, never a request another client sent. *)
 let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   let keeper = "alpha" in
-  let turn_row ?(lane = Wire_fleet.Lane_chat) ~interrupt_token () :
-      Wire_fleet.keeper_turn_row =
+  let turn_row ?(lane = Wire_keeper_turns.Lane_chat) ~interrupt_token () :
+      Wire_keeper_turns.keeper_turn_row =
     {
       keeper_name = keeper;
       chat_control_token = Some "ctrl-1";
       state =
-        Wire_fleet.Turn_active
+        Wire_keeper_turns.Turn_active
           {
             lane;
             turn_ref = None;
@@ -11819,7 +11819,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
     in
     Update.step ~now:t0 typed (Msg.Key_event (key ?alt Keymap.Input.Enter))
   in
-  let one_request label cmds : Wire_fleet.chat_submit_request =
+  let one_request label cmds : Wire_chat_submit.chat_submit_request =
     match
       List.filter_map
         (function
@@ -11834,10 +11834,10 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
         Alcotest.failf "%s: expected one chat submit, got %d" label
           (List.length requests)
   in
-  let queued (request : Wire_fleet.chat_submit_request) =
+  let queued (request : Wire_chat_submit.chat_submit_request) =
     match request.mode with
-    | Wire_fleet.Follow_up -> true
-    | Wire_fleet.Steer _ | Wire_fleet.Steer_autonomous_turn _ -> false
+    | Wire_chat_submit.Follow_up -> true
+    | Wire_chat_submit.Steer _ | Wire_chat_submit.Steer_autonomous_turn _ -> false
   in
   let warned (m : Model.t) =
     match m.toast with
@@ -11868,7 +11868,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   Alcotest.(check bool) "idle Enter sends with no interrupt" true (queued a);
   let m2, _ =
     feed m1 ~request_id:a.request_id
-      (Wire_fleet.Chunk_text_delta
+      (Wire_chat_stream.Chunk_text_delta
          {
            operation_id = Some a.request_id;
            delta = "partial reply";
@@ -11891,12 +11891,12 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   (* The steer chord cuts A, the request this TUI is streaming. *)
   let m4, cmds4 = press ~alt:true "third" m3 in
   (match (one_request "own steer" cmds4).mode with
-  | Wire_fleet.Steer { control_token; operation_id } ->
+  | Wire_chat_submit.Steer { control_token; operation_id } ->
       Alcotest.(check string) "steer carries the Keeper's control token"
         "ctrl-1" control_token;
       Alcotest.(check string) "steer names A, this TUI's own request"
         a.request_id operation_id
-  | Wire_fleet.Steer_autonomous_turn _ | Wire_fleet.Follow_up ->
+  | Wire_chat_submit.Steer_autonomous_turn _ | Wire_chat_submit.Follow_up ->
       Alcotest.fail "the steer chord must cut this TUI's own streaming request");
   Alcotest.(check bool) "own steer raises no fallback warning" false (warned m4);
   (* Another sender's turn holds the Keeper; this TUI streams nothing. *)
@@ -11913,17 +11913,17 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   (* An autonomous turn holds the Keeper. Nobody waits for its reply, so the
      steer names the token the Owner published with it. *)
   let autonomous =
-    with_turn ~lane:Wire_fleet.Lane_proactive ~interrupt_token:"autonomous-turn"
+    with_turn ~lane:Wire_keeper_turns.Lane_proactive ~interrupt_token:"autonomous-turn"
       m0
   in
   let h1, cmds_h1 = press ~alt:true "change course" autonomous in
   (match (one_request "autonomous steer" cmds_h1).mode with
-  | Wire_fleet.Steer_autonomous_turn { control_token; interrupt_token } ->
+  | Wire_chat_submit.Steer_autonomous_turn { control_token; interrupt_token } ->
       Alcotest.(check string) "autonomous steer carries the control token"
         "ctrl-1" control_token;
       Alcotest.(check string) "autonomous steer names the Owner's turn token"
         "autonomous-turn" interrupt_token
-  | Wire_fleet.Steer _ | Wire_fleet.Follow_up ->
+  | Wire_chat_submit.Steer _ | Wire_chat_submit.Follow_up ->
       Alcotest.fail "the steer chord must cut a running autonomous turn");
   Alcotest.(check bool) "autonomous steer raises no fallback warning" false
     (warned h1);
@@ -11933,7 +11933,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   Alcotest.(check bool) "that queued Enter raises no warning" false (warned h2);
   (* A maintenance run is not a steer target either. *)
   let maintenance =
-    with_turn ~lane:Wire_fleet.Lane_maintenance ~interrupt_token:"maintenance-turn"
+    with_turn ~lane:Wire_keeper_turns.Lane_maintenance ~interrupt_token:"maintenance-turn"
       m0
   in
   let i1, cmds_i1 = press ~alt:true "steer attempt" maintenance in
@@ -11944,7 +11944,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
      A. The steer must not reach that turn through its token. *)
   let done_m, _ =
     feed m2 ~request_id:a.request_id
-      (Wire_fleet.Chunk_turn_done
+      (Wire_chat_stream.Chunk_turn_done
          {
            operation_id = Some a.request_id;
            turn_ref = None;
@@ -13178,7 +13178,7 @@ let test_cut_reply_follows_the_connector_fold () =
   Alcotest.(check (option string)) "no journal draws nothing" None
     (Cut_reply.text Cut_reply.no_journal)
 
-let chat_row ~id ~role ?provenance content : Wire_fleet.chat_message =
+let chat_row ~id ~role ?provenance content : Wire_chat_history.chat_message =
   {
     id;
     role;
@@ -13198,7 +13198,7 @@ let chat_row ~id ~role ?provenance content : Wire_fleet.chat_message =
   }
 
 let failure_row ~id ~operation_id =
-  chat_row ~id ~role:Wire_fleet.Role_request_failure
+  chat_row ~id ~role:Wire_chat_history.Role_request_failure
     ?provenance:(operation_provenance operation_id Settled_failure)
     "Keeper request failed: cancelled"
 
@@ -13693,7 +13693,7 @@ let test_first_chat_history_keeps_server_refusal () =
             | None -> false)
      | Some (Observed.Loading _ | Observed.Value _ | Observed.Absent | Observed.Unreported)
      | None -> Alcotest.fail "expected an initial history refusal");
-    let page : Wire_fleet.chat_history_page =
+    let page : Wire_chat_history.chat_history_page =
       { messages = []; has_more = false; next_cursor = None }
     in
     let retained =
@@ -13715,7 +13715,7 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
   let model = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let drafts = Drafts.set_active_keeper "alpha" model.drafts in
   let model, _ = Update.execute_action ~now:t0 { model with drafts } Keymap.Open_queue_context in
-  let row id : Wire_fleet.chat_operation = {
+  let row id : Wire_chat_operations.chat_operation = {
     id = Result.get_ok (Keeper_chat_operation.Operation_id.of_string id);
     state = Keeper_chat_operation.State_name.Queued;
     sequence = 1L; message = Some id; failure_detail = None;
@@ -13733,7 +13733,7 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
   let queue (m : Model.t) = Fleet_chat_stream.chat_queue_for ~keeper:"alpha" m.fleet in
   let rows m =
     List.map
-      (fun (op : Wire_fleet.chat_operation) ->
+      (fun (op : Wire_chat_operations.chat_operation) ->
         Keeper_chat_operation.Operation_id.to_string op.id)
       (queue m).operations
   in
@@ -14069,7 +14069,7 @@ let test_run_next_overtakes_the_queue_read_out () =
      | Observed.Value _ | Observed.Unreported | Observed.Absent
      | Observed.Failed _ ->
          false);
-  let op : Wire_fleet.chat_operation = {
+  let op : Wire_chat_operations.chat_operation = {
     id = Result.get_ok (Keeper_chat_operation.Operation_id.of_string "old-order");
     state = Keeper_chat_operation.State_name.Queued;
     sequence = 3L; message = Some "old"; failure_detail = None;
@@ -14094,7 +14094,7 @@ let test_reopen_keeper_queue_and_reconcile () =
     (List.exists (function
       | Cmd.Http_get { req = Cmd.Get_chat_queue { keeper = "alpha" }; _ } -> true
       | _ -> false) (Cmd.flatten cmds));
-  let op : Wire_fleet.chat_operation = {
+  let op : Wire_chat_operations.chat_operation = {
     id = Result.get_ok (Keeper_chat_operation.Operation_id.of_string "queued-from-another-session");
     state = Keeper_chat_operation.State_name.Queued;
     sequence = 11L; message = Some "prior input"; failure_detail = None;
@@ -14129,7 +14129,7 @@ let test_reopen_keeper_queue_and_reconcile () =
   let loaded = receive loaded ~keeper:"beta" ~requested_at:t2 [] (Some (Ok ())) in
   let queue, local = Model.drawer_queue ~keeper:"alpha" loaded in
   Alcotest.(check (option (list string))) "older or foreign replies leave the queued operation visible"
-    (Some ["queued-from-another-session"]) (Option.map (fun () -> List.map (fun (row : Wire_fleet.chat_operation) -> Keeper_chat_operation.Operation_id.to_string row.id) queue.operations) (Observed.to_option queue.read));
+    (Some ["queued-from-another-session"]) (Option.map (fun () -> List.map (fun (row : Wire_chat_operations.chat_operation) -> Keeper_chat_operation.Operation_id.to_string row.id) queue.operations) (Observed.to_option queue.read));
   Alcotest.(check int) "server-only row has no local claim" 0 (List.length local);
   let queue_after operations result =
     let model = receive loaded ~keeper:"alpha" ~requested_at:t2 operations (Some result) in
@@ -14193,7 +14193,7 @@ let test_reopen_keeper_queue_and_reconcile () =
     (tx_state (exact Queued (exact Running settled)) = Drafts.Delivered);
   let pending = Drafts.mark_confirming ~now:t1 ~request_id:tx.request_id pending in
   let source = Result.get_ok (Keeper_chat_delivery_identity.Request_id.of_string "another-message") in
-  let peer = chat_row ~id:"different-row" ~role:Wire_fleet.Role_user
+  let peer = chat_row ~id:"different-row" ~role:Wire_chat_history.Role_user
       ~provenance:{ delivery_key = Workspace_message source; transcript_slot = Accepted_user } tx.body in
   let pending, _ = history_reply ~keeper:"alpha" [peer] { loaded with drafts = pending } in
   let local_visible model =
@@ -14206,7 +14206,7 @@ let test_reopen_keeper_queue_and_reconcile () =
   in
   Alcotest.(check bool) "foreign same-body row keeps the session input visible" true
     (local_visible pending);
-  let accepted = chat_row ~id:"accepted-row" ~role:Wire_fleet.Role_user
+  let accepted = chat_row ~id:"accepted-row" ~role:Wire_chat_history.Role_user
       ?provenance:(operation_provenance tx.request_id Accepted_user) tx.body in
   let model, _ = history_reply ~keeper:"alpha" [accepted] pending in
   let current = Option.get (Drafts.active_tx_for_keeper ~keeper:"alpha" model.drafts) in
@@ -14275,7 +14275,7 @@ let test_exact_operation_absence_recovery () =
   let _, second_id = send missing later in
   Alcotest.(check bool) "a deliberate second POST gets a fresh request id" false (String.equal second_id id);
   let exact ?batch_execution_id state =
-    Ok Wire_fleet.{ id = op_id; sequence = 1L; state; message = None; failure_detail = None; batch_execution_id }
+    Ok Wire_chat_operations.{ id = op_id; sequence = 1L; state; message = None; failure_detail = None; batch_execution_id }
   in
   let execution_id = Result.get_ok (Keeper_chat_operation.Operation_id.of_string "batch-lead") in
   let batched = read ~started:t1 ~now:t2 (exact ~batch_execution_id:execution_id Running) detached in
@@ -14289,7 +14289,7 @@ let test_exact_operation_absence_recovery () =
   let formerly_accepted = read ~started:later ~now:later absent accepted in
   Alcotest.(check bool) "absent now, previously accepted remains distinguishable" true
     ((row formerly_accepted).state = Drafts.No_operation_record && (row formerly_accepted).operation_id = Some id);
-  let replay = chat_row ~id:"operator-accepted" ~role:Wire_fleet.Role_user
+  let replay = chat_row ~id:"operator-accepted" ~role:Wire_chat_history.Role_user
       ?provenance:(operation_provenance id Accepted_user) "one original input" in
   let old_ack, _ = history_reply ~keeper [replay] formerly_accepted in
   Alcotest.(check bool) "replaying the known accepted row leaves the absence notice in view" true
@@ -14344,12 +14344,12 @@ let test_cut_reply_reads_the_operation_journal () =
   let m0 = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let history =
     [
-      chat_row ~id:"u-cut" ~role:Wire_fleet.Role_user ?provenance:(operation_provenance "op-cut" Accepted_user)
+      chat_row ~id:"u-cut" ~role:Wire_chat_history.Role_user ?provenance:(operation_provenance "op-cut" Accepted_user)
         "question";
       failure_row ~id:"f-cut" ~operation_id:"op-cut";
       (* The same operation's settled failure: the reply is drawn once. *)
       failure_row ~id:"f-cut-settled" ~operation_id:"op-cut";
-      chat_row ~id:"a-done" ~role:Wire_fleet.Role_assistant
+      chat_row ~id:"a-done" ~role:Wire_chat_history.Role_assistant
         ?provenance:(operation_provenance "op-done" Terminal_result) "delivered reply";
       (* A failure settled after a delivered reply is not a cut. *)
       failure_row ~id:"f-done" ~operation_id:"op-done";
@@ -14625,19 +14625,19 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
       { content_generation = gen; stream_scope = scope }
   in
   let delta ~owner text =
-    Wire_fleet.Chunk_text_delta { operation_id = Some req; delta = text; owner }
+    Wire_chat_stream.Chunk_text_delta { operation_id = Some req; delta = text; owner }
   in
   let f0 =
     Fleet_state.empty
     |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:req
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
-         (Wire_fleet.Chunk_run_started { operation_id = Some req })
+         (Wire_chat_stream.Chunk_run_started { operation_id = Some req })
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
-         (Wire_fleet.Chunk_thinking_delta
+         (Wire_chat_stream.Chunk_thinking_delta
             { operation_id = Some req; delta = "attempt 1 thought";
               owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } })
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
-         (Wire_fleet.Chunk_tool_start
+         (Wire_chat_stream.Chunk_tool_start
             {
               operation_id = Some req;
               tool_use_id = "tu-1";
@@ -14647,7 +14647,7 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
               args_preview = Some "a.ml";
             })
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
-         (Wire_fleet.Chunk_tool_end
+         (Wire_chat_stream.Chunk_tool_end
             {
               operation_id = Some req;
               tool_use_id = "tu-1";
@@ -14661,7 +14661,7 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
   in
   let f1 =
     Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
-      (Wire_fleet.Chunk_runtime_attempt_started
+      (Wire_chat_stream.Chunk_runtime_attempt_started
          { operation_id = Some req; runtime_id = Some "rt-2"; attempt_index = Some 2 })
       f0
   in
@@ -14693,7 +14693,7 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
   let f3 =
     f2
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
-         (Wire_fleet.Chunk_turn_done
+         (Wire_chat_stream.Chunk_turn_done
             { operation_id = Some req; turn_ref = None; reply = None })
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 3 0) "LATE_AFTER_DONE")
@@ -14717,17 +14717,17 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
   in
   let m_btw =
     m0
-    |> (fun m -> feed_btw m (Wire_fleet.Chunk_run_started { operation_id = Some btw_id }))
+    |> (fun m -> feed_btw m (Wire_chat_stream.Chunk_run_started { operation_id = Some btw_id }))
     |> (fun m -> feed_btw m (delta ~owner:(obs 1 0) "btw attempt 1"))
     |> (fun m ->
          feed_btw m
-           (Wire_fleet.Chunk_runtime_attempt_started
+           (Wire_chat_stream.Chunk_runtime_attempt_started
               { operation_id = Some btw_id; runtime_id = None; attempt_index = None }))
     |> (fun m -> feed_btw m (delta ~owner:(obs 1 0) "stale btw"))
     |> (fun m -> feed_btw m (delta ~owner:(obs 2 0) "btw clean"))
     |> (fun m ->
          feed_btw m
-           (Wire_fleet.Chunk_turn_done
+           (Wire_chat_stream.Chunk_turn_done
               { operation_id = Some btw_id; turn_ref = None; reply = None }))
   in
   (match m_btw.drafts.btw with
@@ -14752,12 +14752,12 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
   in
   let m_d1 =
     m_d0
-    |> (fun m -> feed_pos ~seq:10 m (Wire_fleet.Chunk_run_started { operation_id = Some btw_id2 }))
+    |> (fun m -> feed_pos ~seq:10 m (Wire_chat_stream.Chunk_run_started { operation_id = Some btw_id2 }))
     |> (fun m -> feed_pos ~seq:11 m (delta ~owner:(obs 1 0) "dup-once"))
     |> (fun m -> feed_pos ~seq:11 m (delta ~owner:(obs 1 0) "dup-once"))
     |> (fun m ->
          feed_pos ~seq:12 m
-           (Wire_fleet.Chunk_turn_done
+           (Wire_chat_stream.Chunk_turn_done
               { operation_id = Some btw_id2; turn_ref = None; reply = None }))
   in
   (match m_d1.drafts.btw with
@@ -14782,15 +14782,15 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
   in
   let m_i1 =
     m_i0
-    |> (fun m -> feed_at ~seq:20 ~index:0 m (Wire_fleet.Chunk_run_started { operation_id = Some btw_id3 }))
-    |> (fun m -> feed_at ~seq:21 ~index:0 m Wire_fleet.Chunk_ignored)
+    |> (fun m -> feed_at ~seq:20 ~index:0 m (Wire_chat_stream.Chunk_run_started { operation_id = Some btw_id3 }))
+    |> (fun m -> feed_at ~seq:21 ~index:0 m Wire_chat_stream.Chunk_ignored)
     |> (fun m -> feed_at ~seq:21 ~index:1 m (delta ~owner:(obs 1 0) "first"))
-    |> (fun m -> feed_at ~seq:21 ~index:0 m Wire_fleet.Chunk_ignored)
+    |> (fun m -> feed_at ~seq:21 ~index:0 m Wire_chat_stream.Chunk_ignored)
     |> (fun m -> feed_at ~seq:21 ~index:1 m (delta ~owner:(obs 1 0) "first"))
     |> (fun m -> feed_at ~seq:22 ~index:0 m (delta ~owner:(obs 1 0) " second"))
     |> (fun m ->
          feed_at ~seq:23 ~index:0 m
-           (Wire_fleet.Chunk_turn_done
+           (Wire_chat_stream.Chunk_turn_done
               { operation_id = Some btw_id3; turn_ref = None; reply = None }))
   in
   match m_i1.drafts.btw with
@@ -14805,11 +14805,11 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
 let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   let slot_now = 1_795_251_600 in
   let now_unix = Float.of_int (slot_now + 300) in
-  let slot_expired_edge = slot_now - (48 * Wire_fleet.turn_slot_seconds) in
-  let slot_oldest_included = slot_now - (47 * Wire_fleet.turn_slot_seconds) in
-  let slot_future = slot_now + Wire_fleet.turn_slot_seconds in
-  let slot_recent = slot_now - (2 * Wire_fleet.turn_slot_seconds) in
-  let mk_slot starts_at ok failed : Wire_fleet.turn_slot =
+  let slot_expired_edge = slot_now - (48 * Wire_turn_pulse.turn_slot_seconds) in
+  let slot_oldest_included = slot_now - (47 * Wire_turn_pulse.turn_slot_seconds) in
+  let slot_future = slot_now + Wire_turn_pulse.turn_slot_seconds in
+  let slot_recent = slot_now - (2 * Wire_turn_pulse.turn_slot_seconds) in
+  let mk_slot starts_at ok failed : Wire_turn_pulse.turn_slot =
     {
       starts_at;
       ok;
@@ -14822,13 +14822,13 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
       unknown = 0;
     }
   in
-  let stale_pulse : Wire_fleet.turn_pulse =
+  let stale_pulse : Wire_turn_pulse.turn_pulse =
     {
       known_since = Float.of_int slot_expired_edge;
       slots = [ mk_slot slot_expired_edge 10 2; mk_slot slot_future 7 0 ];
     }
   in
-  let recent_pulse : Wire_fleet.turn_pulse =
+  let recent_pulse : Wire_turn_pulse.turn_pulse =
     {
       known_since = Float.of_int slot_expired_edge;
       slots =
@@ -14848,7 +14848,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
     ]
   in
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~wall_unix:now_unix () in
-  let shell_stub : Wire_fleet.dashboard_shell =
+  let shell_stub : Wire_dashboard_shell.dashboard_shell =
     {
       generated_at_unix = Some now_unix;
       project = Some "test";
@@ -14953,7 +14953,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
     (Some 4) (Fleet_roster.total_turns_24h ~now_unix fleet);
   let org_a =
     List.find
-      (fun (g : Wire_fleet.company_group) -> String.equal g.company "org-a")
+      (fun (g : Keeper_companies.company_group) -> String.equal g.company "org-a")
       (Fleet_roster.company_groups ~now_unix fleet)
   in
   Alcotest.(check int) "company turns_24h excludes >24h slots" 4 org_a.turns_24h;
@@ -14964,7 +14964,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   let f_wall = Fleet_roster.set_fleet_mode Nav.Fleet_pulse_wall fleet in
   let ordered_names =
     List.map
-      (fun (k : Wire_fleet.keeper_summary) -> k.name)
+      (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
       (Fleet_roster.filtered_keepers f_wall)
   in
   Alcotest.(check (list string))
@@ -16773,7 +16773,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   let f_chat2 =
     Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha-1"
       ~request_id:"req-1"
-      (Wire_fleet.Chunk_text_delta
+      (Wire_chat_stream.Chunk_text_delta
          {
            operation_id = None;
            delta = "\nline2\nline3";
@@ -18253,8 +18253,8 @@ let test_ux_sweep_12_fixes () =
   let chat_msgs =
     List.init 60 (fun i ->
         {
-          Wire_fleet.id = Printf.sprintf "m-%d" i;
-          role = (if i mod 2 = 0 then Wire_fleet.Role_user else Wire_fleet.Role_assistant);
+          Wire_chat_history.id = Printf.sprintf "m-%d" i;
+          role = (if i mod 2 = 0 then Wire_chat_history.Role_user else Wire_chat_history.Role_assistant);
           content = Printf.sprintf "Message line %d with enough text to wrap and scroll cleanly" i;
           ts_unix = 1000.0 +. Float.of_int i;
           turn_ref = None;
@@ -18270,15 +18270,15 @@ let test_ux_sweep_12_fixes () =
           trace_tools = [];
         })
   in
-  let keeper_alpha : Wire_fleet.keeper_summary =
+  let keeper_alpha : Wire_keepers_roster.keeper_summary =
     {
       name = "alpha";
       group = Some "core";
       company = "core";
-      health = Wire_fleet.Keeper_healthy;
+      health = Wire_keepers_roster.Keeper_healthy;
       paused = false;
       keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "glm";
       model_id = Some "glm";
       current_task_id = None;
@@ -19708,7 +19708,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
               { epoch = m.epoch; keeper; request_id; is_btw = false; position = None; chunk }))
   in
   let apply_json m json =
-    match Wire_fleet.decode_chat_stream_chunk (Yojson.Safe.from_string json) with
+    match Wire_chat_stream.decode_chat_stream_chunk (Yojson.Safe.from_string json) with
     | Ok chunk -> apply m chunk
     | Error error -> Alcotest.fail error
   in
@@ -19754,7 +19754,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   let next = content stopped ~scope:2 ~block:1 "thinking" "observed" in
   check_phase "a previous response stop cannot hide new reasoning" Phase_thinking (stop next 1);
   let other_request = apply ~request_id:"other-request" next
-      (Wire_fleet.Chunk_model_response_stop
+      (Wire_chat_stream.Chunk_model_response_stop
          { operation_id = None; owner = { content_generation = 3; stream_scope = 2 } }) in
   check_phase "a different request cannot stop this response" Phase_thinking other_request;
   let start_tool m =
@@ -19810,7 +19810,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   let buffer (m : Model.t) = Fleet_state.String_map.find keeper m.fleet.chat_streams in
   check_phase "a new prelude clears still-open reasoning from a lost stop"
     Phase_awaiting_turn (start thinking 2);
-  let fresh_run = apply model (Wire_fleet.Chunk_run_started { operation_id = None }) in
+  let fresh_run = apply model (Wire_chat_stream.Chunk_run_started { operation_id = None }) in
   check_phase "delayed activity cannot take over a prelude that has no content yet"
     Phase_awaiting_turn (content (start fresh_run 3) ~scope:2 ~block:9 "text" "observed");
   check_phase "a delayed tool start cannot reopen the retired tool"
@@ -19846,7 +19846,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   let owned_activity = content fresh_run ~scope:3 ~block:0 "thinking" "observed" in
   let matching_start = start owned_activity 3 in
   let next_attempt =
-    Wire_fleet.Chunk_runtime_attempt_started
+    Wire_chat_stream.Chunk_runtime_attempt_started
       { operation_id = None; runtime_id = None; attempt_index = None }
   in
   let matching_retry = apply matching_start next_attempt in
@@ -19867,7 +19867,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
     "current+" (buffer late).thinking;
   let retrying =
     apply next_response
-      (Wire_fleet.Chunk_provider_retry
+      (Wire_chat_stream.Chunk_provider_retry
          { operation_id = None; runtime_id = None; attempt = 1;
            max_retries = 2; retry_delay_ms = 125; error_status = None })
   in
@@ -19886,7 +19886,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
      without one is refused, never applied as a response nobody owns. *)
   List.iter (fun (label, frame) ->
       Alcotest.(check bool) label true
-        (Result.is_error (Wire_fleet.decode_chat_stream_chunk (Yojson.Safe.from_string frame))))
+        (Result.is_error (Wire_chat_stream.decode_chat_stream_chunk (Yojson.Safe.from_string frame))))
     [ "a negative generation is refused",
       {|{"type":"CUSTOM","name":"masc.KEEPER_STREAM_MESSAGE_START","value":{"content_generation":-1,"stream_scope":9},"metadata":{"masc":{}}}|}
     ; "a prelude without a generation is refused",
@@ -19917,20 +19917,20 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   check_phase "a quarantined tool occurrence is no longer pending" Phase_awaiting_turn quarantined;
   let retry =
     apply args_ended
-      (Wire_fleet.Chunk_runtime_attempt_started
+      (Wire_chat_stream.Chunk_runtime_attempt_started
          { operation_id = None; runtime_id = None; attempt_index = None })
   in
   check_phase "retry retires pending tools from the previous attempt" Phase_awaiting_turn retry
 
 let test_active_turn_preview_visibility_and_queued_followup () =
   let keeper = "e-masc-the-leader" in
-  let hist_page : Wire_fleet.chat_history_page =
+  let hist_page : Wire_chat_history.chat_history_page =
     {
       messages =
         [
           {
             id = "hist-1";
-            role = Wire_fleet.Role_assistant;
+            role = Wire_chat_history.Role_assistant;
             content = "Previous turn summary";
             ts_unix = 1795498418.0;
             turn_ref = Some "trace-1#15204";
@@ -19950,11 +19950,11 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       next_cursor = None;
     }
   in
-  let active_preview_waiting : Wire_fleet.turn_preview =
+  let active_preview_waiting : Wire_keeper_turns.turn_preview =
     {
       status_text =
         "ollama · waiting for provider response · last observed tool: Execute";
-      activity = Wire_fleet.Preview_waiting;
+      activity = Wire_keeper_turns.Preview_waiting;
       text_tail = "";
       last_tool = Some "Execute";
       last_failure = None;
@@ -19965,9 +19965,9 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       open_activities = None;
     }
   in
-  let active_turn_no_tail : Wire_fleet.active_turn =
+  let active_turn_no_tail : Wire_keeper_turns.active_turn =
     {
-      lane = Wire_fleet.Lane_proactive;
+      lane = Wire_keeper_turns.Lane_proactive;
       turn_ref = Some "trace-1#15206";
       started_at_unix = 1795503055.0;
       interrupt_token = "itok-auto-15206";
@@ -19975,11 +19975,11 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       preview = Some active_preview_waiting;
     }
   in
-  let turn_row_of turn : Wire_fleet.keeper_turn_row =
+  let turn_row_of turn : Wire_keeper_turns.keeper_turn_row =
     {
       keeper_name = keeper;
       chat_control_token = Some "ctrl-tok-1";
-      state = Wire_fleet.Turn_active turn;
+      state = Wire_keeper_turns.Turn_active turn;
     }
   in
   let m0 =
@@ -20055,7 +20055,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       drafts = Drafts.set_focus false m1.drafts;
       fleet =
         Fleet_turns.apply_turns ~observed_at:t0
-          [ turn_row_of { active_turn_no_tail with lane = Wire_fleet.Lane_maintenance } ]
+          [ turn_row_of { active_turn_no_tail with lane = Wire_keeper_turns.Lane_maintenance } ]
           m1.fleet;
     }
   in
@@ -20084,7 +20084,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_accepted
+             Wire_chat_stream.Chunk_accepted
                {
                  operation_id = tx_q.request_id;
                  queued_count = 1;
@@ -20219,7 +20219,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (Cmd.flatten cmds_int_dup));
   (* 4b. Maintenance turns cannot be interrupted via Ctrl+X. *)
   let maint_turn =
-    { active_turn_no_tail with lane = Wire_fleet.Lane_maintenance }
+    { active_turn_no_tail with lane = Wire_keeper_turns.Lane_maintenance }
   in
   let m_maint =
     {
@@ -20240,15 +20240,15 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (Cmd.flatten cmds_maint));
   (* 5. Roster refresh (apply_keepers with active_turn = None) preserves overlaid
      active_turn from fleet.turns and reflects it in keeper_live_state/counts. *)
-  let roster_row : Wire_fleet.keeper_summary =
+  let roster_row : Wire_keepers_roster.keeper_summary =
     {
       name = keeper;
       group = Some "core";
       company = "core";
-      health = Wire_fleet.Keeper_healthy;
+      health = Wire_keepers_roster.Keeper_healthy;
       paused = false;
       keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "ollama";
       model_id = Some "deepseek";
       current_task_id = None;
@@ -20481,7 +20481,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_accepted
+             Wire_chat_stream.Chunk_accepted
                {
                  operation_id = tx_q.request_id;
                  queued_count = 0;
@@ -20614,12 +20614,12 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
       (Msg.Sse_event
          { epoch = model.epoch; event = Msg.Sse_observer_delivery delivery })
   in
-  let preview revision text : Wire_fleet.turn_preview =
+  let preview revision text : Wire_keeper_turns.turn_preview =
     { status_text = "streaming"; activity = Preview_streaming; text_tail = text;
       last_tool = None; last_failure = None; updated_at_unix = 100.0; revision = Some revision;
       preparation = None; work_context = None; open_activities = None }
   in
-  let row ~keeper_name ~token ~ref_id ~revision ~text : Wire_fleet.keeper_turn_row =
+  let row ~keeper_name ~token ~ref_id ~revision ~text : Wire_keeper_turns.keeper_turn_row =
     { keeper_name; chat_control_token = Some (keeper_name ^ "-control");
       state =
         Turn_active
@@ -20628,7 +20628,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
             preview_observed_through = Some revision;
             preview = Some (preview revision text) } }
   in
-  let missing_preview (turn_row : Wire_fleet.keeper_turn_row) revision =
+  let missing_preview (turn_row : Wire_keeper_turns.keeper_turn_row) revision =
     match turn_row.state with
     | Turn_active turn ->
         { turn_row with
@@ -20670,7 +20670,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let check_preview label expected model name =
     Alcotest.(check (option string)) label expected
       (Option.bind (active model name)
-         (fun turn -> Option.map (fun p -> p.Wire_fleet.text_tail) turn.preview))
+         (fun turn -> Option.map (fun p -> p.Wire_keeper_turns.text_tail) turn.preview))
   in
   let has_fleet_read cmds =
     List.exists
@@ -20947,7 +20947,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
              is_btw = false;
              position = None;
              chunk =
-               Wire_fleet.Chunk_accepted
+               Wire_chat_stream.Chunk_accepted
                  {
                    operation_id = tx_s.request_id;
                    queued_count = 0;
@@ -21023,7 +21023,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
                     {
                       keeper_name = keeper;
                       chat_control_token = None;
-                      state = Wire_fleet.Turn_idle;
+                      state = Wire_keeper_turns.Turn_idle;
                     };
                   ]);
          })
@@ -21044,7 +21044,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_text_delta
+             Wire_chat_stream.Chunk_text_delta
                {
                  operation_id = Some request_id;
                  delta = "response in transit";
@@ -21107,7 +21107,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_accepted
+             Wire_chat_stream.Chunk_accepted
                {
                  operation_id = new_request_id;
                  queued_count = 0;
@@ -21794,7 +21794,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     Cmd.Post_keeper_lifecycle
       {
         keeper = "alpha";
-        op = Wire_fleet.Keeper_boot;
+        op = Wire_keeper_lifecycle.Keeper_boot;
         expected_workspace = Some ws_pair;
         req_seq = 1;
         modal_submission_id = None;
@@ -21808,7 +21808,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     Cmd.Post_keeper_lifecycle
       {
         keeper = "alpha";
-        op = Wire_fleet.Keeper_resume { operator_operation_id = "op-42" };
+        op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id = "op-42" };
         expected_workspace = Some ws_pair;
         req_seq = 2;
         modal_submission_id = None;
@@ -21901,9 +21901,9 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     }
   in
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
-  let k_paused = { (sample_keeper ~health:Wire_fleet.Keeper_paused "alpha") with paused = true } in
-  let k_offline = { (sample_keeper ~health:Wire_fleet.Keeper_offline "beta") with paused = false } in
-  let k_live = sample_keeper ~health:Wire_fleet.Keeper_healthy "gamma" in
+  let k_paused = { (sample_keeper ~health:Wire_keepers_roster.Keeper_paused "alpha") with paused = true } in
+  let k_offline = { (sample_keeper ~health:Wire_keepers_roster.Keeper_offline "beta") with paused = false } in
+  let k_live = sample_keeper ~health:Wire_keepers_roster.Keeper_healthy "gamma" in
   let m_keepers0 =
     {
       m0 with
@@ -21937,7 +21937,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
                  Cmd.Post_keeper_lifecycle
                    {
                      keeper = "alpha";
-                     op = Wire_fleet.Keeper_resume { operator_operation_id };
+                     op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id };
                      _;
                    };
                _;
@@ -21958,7 +21958,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              {
                req =
                  Cmd.Post_keeper_lifecycle
-                   { keeper = "beta"; op = Wire_fleet.Keeper_boot; _ };
+                   { keeper = "beta"; op = Wire_keeper_lifecycle.Keeper_boot; _ };
                _;
              } ->
              true
@@ -21991,7 +21991,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              {
                req =
                  Cmd.Post_keeper_lifecycle
-                   { keeper = "gamma"; op = Wire_fleet.Keeper_shutdown; _ };
+                   { keeper = "gamma"; op = Wire_keeper_lifecycle.Keeper_shutdown; _ };
                _;
              } ->
              true
@@ -22050,7 +22050,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
        (function
          | Cmd.Http_get { epoch; req } ->
              Epoch.equal epoch m_purge_submitting.epoch
-             && String.equal (Cmd.get_request_path req) Wire_fleet.dashboard_keepers_path
+             && String.equal (Cmd.get_request_path req) Wire_keepers_roster.dashboard_keepers_path
          | _ -> false)
        (Cmd.flatten purged_cmds));
   (* 3. Lane-Addon CRUD & Asks on 5 Runtime > Addons & Browser *)
@@ -23072,7 +23072,7 @@ let test_layer1_input_esc_focus_traps () =
              is_btw = false;
              position = None;
              chunk =
-               Wire_fleet.Chunk_accepted
+               Wire_chat_stream.Chunk_accepted
                  {
                    operation_id = tx_s.request_id;
                    queued_count = 0;
@@ -24183,21 +24183,21 @@ let test_keeper_lifecycle_controls_and_guards () =
   let exp_ws : Wire_common.expected_workspace =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in
-  let mk_k ~name ~paused ~keepalive_running ~health : Wire_fleet.keeper_summary =
+  let mk_k ~name ~paused ~keepalive_running ~health : Wire_keepers_roster.keeper_summary =
     let base = sample_keeper name in
     { base with paused; keepalive_running; health }
   in
   let k_paused =
     mk_k ~name:"alpha" ~paused:true ~keepalive_running:false
-      ~health:Wire_fleet.Keeper_paused
+      ~health:Wire_keepers_roster.Keeper_paused
   in
   let k_offline =
     mk_k ~name:"beta" ~paused:false ~keepalive_running:false
-      ~health:Wire_fleet.Keeper_offline
+      ~health:Wire_keepers_roster.Keeper_offline
   in
   let k_live =
     mk_k ~name:"gamma" ~paused:false ~keepalive_running:true
-      ~health:Wire_fleet.Keeper_healthy
+      ~health:Wire_keepers_roster.Keeper_healthy
   in
   let m0 =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
@@ -24251,7 +24251,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
            {
              keeper = "alpha";
-             op = Wire_fleet.Keeper_resume { operator_operation_id };
+             op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id };
              expected_workspace;
              req_seq;
              modal_submission_id = None;
@@ -24273,7 +24273,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                {
                  keeper = "alpha";
                  op =
-                   Wire_fleet.Keeper_resume { operator_operation_id = op_id_1 };
+                   Wire_keeper_lifecycle.Keeper_resume { operator_operation_id = op_id_1 };
                  req_seq = req_seq_1;
                  modal_submission_id = None;
                  result =
@@ -24298,7 +24298,7 @@ let test_keeper_lifecycle_controls_and_guards () =
       (Cmd.Post_keeper_lifecycle
          {
            keeper = "alpha";
-           op = Wire_fleet.Keeper_resume { operator_operation_id };
+           op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id };
            modal_submission_id = None;
            _;
          }) ->
@@ -24314,7 +24314,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
            {
              keeper = "alpha";
-             op = Wire_fleet.Keeper_resume { operator_operation_id };
+             op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id };
              req_seq;
              modal_submission_id = None;
              _;
@@ -24336,7 +24336,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                {
                  keeper = "alpha";
                  op =
-                   Wire_fleet.Keeper_resume { operator_operation_id = op_id_1 };
+                   Wire_keeper_lifecycle.Keeper_resume { operator_operation_id = op_id_1 };
                  req_seq = req_seq_retry;
                  modal_submission_id = None;
                  result =
@@ -24361,7 +24361,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
            {
              keeper = "alpha";
-             op = Wire_fleet.Keeper_boot;
+             op = Wire_keeper_lifecycle.Keeper_boot;
              req_seq;
              modal_submission_id = None;
              _;
@@ -24393,7 +24393,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
            {
              keeper = "beta";
-             op = Wire_fleet.Keeper_boot;
+             op = Wire_keeper_lifecycle.Keeper_boot;
              modal_submission_id = None;
              _;
            }) ->
@@ -24409,7 +24409,7 @@ let test_keeper_lifecycle_controls_and_guards () =
       (Cmd.Post_keeper_lifecycle
          {
            keeper = "gamma";
-           op = Wire_fleet.Keeper_wakeup;
+           op = Wire_keeper_lifecycle.Keeper_wakeup;
            expected_workspace;
            modal_submission_id = None;
            _;
@@ -24434,7 +24434,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
            {
              keeper = "gamma";
-             op = Wire_fleet.Keeper_wakeup;
+             op = Wire_keeper_lifecycle.Keeper_wakeup;
              modal_submission_id = None;
              _;
            }) ->
@@ -24450,7 +24450,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
            {
              keeper = "delta-unlisted";
-             op = Wire_fleet.Keeper_boot;
+             op = Wire_keeper_lifecycle.Keeper_boot;
              modal_submission_id = None;
              _;
            }) ->
@@ -24504,7 +24504,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
            {
              keeper = "gamma";
-             op = Wire_fleet.Keeper_shutdown;
+             op = Wire_keeper_lifecycle.Keeper_shutdown;
              modal_submission_id = None;
              _;
            }) ->
@@ -24606,7 +24606,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_up_paused with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "alpha"; op = Wire_fleet.Keeper_resume _; _ }) ->
+           { keeper = "alpha"; op = Wire_keeper_lifecycle.Keeper_resume _; _ }) ->
         true
     | _ -> false);
   let _, cmds_boot_off = run_slash m0 "/boot beta" in
@@ -24614,7 +24614,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_boot_off with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "beta"; op = Wire_fleet.Keeper_boot; _ }) ->
+           { keeper = "beta"; op = Wire_keeper_lifecycle.Keeper_boot; _ }) ->
         true
     | _ -> false);
   let _, cmds_pause_def = run_slash m_gamma "/pause" in
@@ -24622,7 +24622,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_pause_def with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "gamma"; op = Wire_fleet.Keeper_pause; _ }) ->
+           { keeper = "gamma"; op = Wire_keeper_lifecycle.Keeper_pause; _ }) ->
         true
     | _ -> false);
   let _, cmds_down_def = run_slash m_gamma "/down" in
@@ -24630,7 +24630,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_down_def with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "gamma"; op = Wire_fleet.Keeper_shutdown; _ }) ->
+           { keeper = "gamma"; op = Wire_keeper_lifecycle.Keeper_shutdown; _ }) ->
         true
     | _ -> false);
   let m_no_k_slash, cmds_no_k_slash = run_slash m_empty "/wake" in
@@ -24710,7 +24710,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "gamma";
-                 op = Wire_fleet.Keeper_boot;
+                 op = Wire_keeper_lifecycle.Keeper_boot;
                  req_seq = 1;
                  modal_submission_id = None;
                  result =
@@ -24762,7 +24762,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "gamma";
-                 op = Wire_fleet.Keeper_wakeup;
+                 op = Wire_keeper_lifecycle.Keeper_wakeup;
                  req_seq = 2;
                  modal_submission_id = None;
                  result =
@@ -24792,7 +24792,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "beta";
-                 op = Wire_fleet.Keeper_boot;
+                 op = Wire_keeper_lifecycle.Keeper_boot;
                  req_seq = 1;
                  modal_submission_id = None;
                  result =
@@ -24830,7 +24830,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "gamma";
-                 op = Wire_fleet.Keeper_shutdown;
+                 op = Wire_keeper_lifecycle.Keeper_shutdown;
                  req_seq = 2;
                  modal_submission_id = None;
                  result =
@@ -24861,7 +24861,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
           {
             keeper = "alpha";
-            op = Wire_fleet.Keeper_resume { operator_operation_id };
+            op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id };
             req_seq;
             _;
           }) ->
@@ -24878,7 +24878,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                {
                  keeper = "alpha";
                  op =
-                   Wire_fleet.Keeper_resume
+                   Wire_keeper_lifecycle.Keeper_resume
                      { operator_operation_id = op_pinned };
                  req_seq = res_p1_seq;
                  modal_submission_id = None;
@@ -24897,7 +24897,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "alpha";
-                 op = Wire_fleet.Keeper_pause;
+                 op = Wire_keeper_lifecycle.Keeper_pause;
                  req_seq = m_res_timeout.keeper_lifecycle_seq;
                  modal_submission_id = None;
                  result =
@@ -24928,7 +24928,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
           {
             keeper = "alpha";
-            op = Wire_fleet.Keeper_resume { operator_operation_id };
+            op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id };
             _;
           }) ->
         not (String.equal operator_operation_id op_pinned)
@@ -24957,7 +24957,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_c1 with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "gamma"; op = Wire_fleet.Keeper_shutdown; _ }) ->
+           { keeper = "gamma"; op = Wire_keeper_lifecycle.Keeper_shutdown; _ }) ->
         true
     | _ -> false);
   let m_c2 = type_in_composer ~now:t0 m_gamma "/down   " in
@@ -24969,7 +24969,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_c2 with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "gamma"; op = Wire_fleet.Keeper_shutdown; _ }) ->
+           { keeper = "gamma"; op = Wire_keeper_lifecycle.Keeper_shutdown; _ }) ->
         true
     | _ -> false);
   let m_c3_typed = type_in_composer ~now:t0 m_gamma "/down" in
@@ -24984,7 +24984,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_c3 with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "gamma"; op = Wire_fleet.Keeper_shutdown; _ }) ->
+           { keeper = "gamma"; op = Wire_keeper_lifecycle.Keeper_shutdown; _ }) ->
         true
     | _ -> false);
   (* Explicit Down navigation in '/down ' popup picks next candidate ('alpha') *)
@@ -25000,7 +25000,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_c4 with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "alpha"; op = Wire_fleet.Keeper_shutdown; _ }) ->
+           { keeper = "alpha"; op = Wire_keeper_lifecycle.Keeper_shutdown; _ }) ->
         true
     | _ -> false);
   (* '/boot ' and '/boot al' end-to-end *)
@@ -25012,7 +25012,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_b1 with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "gamma"; op = Wire_fleet.Keeper_boot; _ }) ->
+           { keeper = "gamma"; op = Wire_keeper_lifecycle.Keeper_boot; _ }) ->
         true
     | _ -> false);
   let m_b2 = type_in_composer ~now:t0 m_gamma "/boot al" in
@@ -25024,7 +25024,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_b2 with
     | Some
         (Cmd.Post_keeper_lifecycle
-          { keeper = "alpha"; op = Wire_fleet.Keeper_resume _; _ }) ->
+          { keeper = "alpha"; op = Wire_keeper_lifecycle.Keeper_resume _; _ }) ->
         true
     | _ -> false);
 
@@ -25058,7 +25058,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (match find_post cmds_filt_w with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "beta"; op = Wire_fleet.Keeper_boot; _ }) ->
+           { keeper = "beta"; op = Wire_keeper_lifecycle.Keeper_boot; _ }) ->
         true
     | _ -> false);
   (* Sorted roster (Fleet_attention): [W] targets top severity keeper cleanly *)
@@ -25133,7 +25133,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   in
   let expected_preview =
     Option.map
-      (fun (k : Wire_fleet.keeper_summary) -> k.name)
+      (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
       (Fleet_roster.selected_keeper_summary m_coll_p1.fleet)
   in
   Alcotest.(check (option string))
@@ -25258,7 +25258,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
            {
              keeper = "gamma";
-             op = Wire_fleet.Keeper_pause;
+             op = Wire_keeper_lifecycle.Keeper_pause;
              req_seq;
              modal_submission_id = Some sid;
              _;
@@ -25278,7 +25278,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "gamma";
-                 op = Wire_fleet.Keeper_pause;
+                 op = Wire_keeper_lifecycle.Keeper_pause;
                  req_seq = modal_req_seq;
                  modal_submission_id = Some modal_sub_id;
                  result =
@@ -25307,7 +25307,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "gamma";
-                 op = Wire_fleet.Keeper_pause;
+                 op = Wire_keeper_lifecycle.Keeper_pause;
                  req_seq = modal_req_seq;
                  modal_submission_id = Some modal_sub_id;
                  result =
@@ -25352,7 +25352,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "gamma";
-                 op = Wire_fleet.Keeper_pause;
+                 op = Wire_keeper_lifecycle.Keeper_pause;
                  req_seq = modal_req_seq;
                  modal_submission_id = Some modal_sub_id;
                  result =
@@ -25412,7 +25412,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
            {
              keeper = "alpha";
-             op = Wire_fleet.Keeper_resume { operator_operation_id };
+             op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id };
              req_seq;
              modal_submission_id = Some sid;
              _;
@@ -25434,7 +25434,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                {
                  keeper = "alpha";
                  op =
-                   Wire_fleet.Keeper_resume
+                   Wire_keeper_lifecycle.Keeper_resume
                      { operator_operation_id = modal_op_id };
                  req_seq = modal_res_seq;
                  modal_submission_id = Some modal_res_sub_id;
@@ -25458,7 +25458,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         (Cmd.Post_keeper_lifecycle
            {
              keeper = "alpha";
-             op = Wire_fleet.Keeper_boot;
+             op = Wire_keeper_lifecycle.Keeper_boot;
              req_seq;
              modal_submission_id = Some sid;
              _;
@@ -25485,7 +25485,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "alpha";
-                 op = Wire_fleet.Keeper_boot;
+                 op = Wire_keeper_lifecycle.Keeper_boot;
                  req_seq = modal_boot_seq;
                  modal_submission_id = Some modal_res_sub_id;
                  result =
@@ -25515,7 +25515,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     match find_post cmds_r1 with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "alpha"; op = Wire_fleet.Keeper_pause; req_seq; _ }) ->
+           { keeper = "alpha"; op = Wire_keeper_lifecycle.Keeper_pause; req_seq; _ }) ->
         req_seq
     | _ -> Alcotest.fail "expected R1 pause POST"
   in
@@ -25528,7 +25528,7 @@ let test_keeper_lifecycle_controls_and_guards () =
           (Cmd.Post_keeper_lifecycle
              {
                keeper = "alpha";
-               op = Wire_fleet.Keeper_resume { operator_operation_id };
+               op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id };
                req_seq;
                _;
              })
@@ -25548,7 +25548,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "alpha";
-                 op = Wire_fleet.Keeper_pause;
+                 op = Wire_keeper_lifecycle.Keeper_pause;
                  req_seq = r1_seq;
                  modal_submission_id = None;
                  result =
@@ -25574,7 +25574,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     match find_post cmds_r3 with
     | Some
         (Cmd.Post_keeper_lifecycle
-           { keeper = "alpha"; op = Wire_fleet.Keeper_pause; req_seq; _ }) ->
+           { keeper = "alpha"; op = Wire_keeper_lifecycle.Keeper_pause; req_seq; _ }) ->
         req_seq
     | _ -> Alcotest.fail "expected R3 pause POST"
   in
@@ -25588,7 +25588,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "alpha";
-                 op = Wire_fleet.Keeper_pause;
+                 op = Wire_keeper_lifecycle.Keeper_pause;
                  req_seq = r3_seq;
                  modal_submission_id = None;
                  result =
@@ -25615,7 +25615,7 @@ let test_keeper_lifecycle_controls_and_guards () =
       (Msg.Http_reply
          { epoch = model.epoch;
            reply = Msg.Reply_keeper_lifecycle
-             { keeper = "alpha"; op = Wire_fleet.Keeper_resume { operator_operation_id = r2_op_id };
+             { keeper = "alpha"; op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id = r2_op_id };
                req_seq; modal_submission_id;
                result = Ok { ok = false; action = Some "resume"; name = Some "alpha";
                              already_live = false; already_absent = false; committed = true;
@@ -25642,7 +25642,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   let req_seq, modal_submission_id =
     match find_post commands with
     | Some (Cmd.Post_keeper_lifecycle
-              { op = Wire_fleet.Keeper_resume { operator_operation_id }; req_seq;
+              { op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id }; req_seq;
                 modal_submission_id = Some id; _ }) when String.equal operator_operation_id r2_op_id ->
         req_seq, id
     | _ -> Alcotest.fail "modal retry must submit the same pinned resume"
@@ -25703,7 +25703,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "gamma";
-                 op = Wire_fleet.Keeper_pause;
+                 op = Wire_keeper_lifecycle.Keeper_pause;
                  req_seq = sub1_req_seq;
                  modal_submission_id = Some sub1_id;
                  result =
@@ -25742,7 +25742,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "gamma";
-                 op = Wire_fleet.Keeper_pause;
+                 op = Wire_keeper_lifecycle.Keeper_pause;
                  req_seq = sub1_req_seq;
                  modal_submission_id = Some sub1_id;
                  result =
@@ -25778,7 +25778,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "gamma";
-                 op = Wire_fleet.Keeper_pause;
+                 op = Wire_keeper_lifecycle.Keeper_pause;
                  req_seq = sub2_req_seq;
                  modal_submission_id = Some sub2_id;
                  result =
@@ -25814,7 +25814,7 @@ let test_keeper_lifecycle_controls_and_guards () =
              Msg.Reply_keeper_lifecycle
                {
                  keeper = "gamma";
-                 op = Wire_fleet.Keeper_pause;
+                 op = Wire_keeper_lifecycle.Keeper_pause;
                  req_seq = sub2_req_seq;
                  modal_submission_id = Some sub2_id;
                  result =
@@ -26068,7 +26068,7 @@ let test_slash_popup_keeps_draft_arguments () =
   in
   Alcotest.(check bool) "Enter stops alpha, the keeper the draft names" true
     (keeper_requests down_cmds
-     = [ ("alpha", `Lifecycle Wire_fleet.Keeper_shutdown) ]);
+     = [ ("alpha", `Lifecycle Wire_keeper_lifecycle.Keeper_shutdown) ]);
   (* After "/c" the popup ranks /ctl first. The draft spells /config, so Enter
      opens Settings with the query instead of sending "/ctl pause" to beta. *)
   let config_m, config_cmds =
@@ -26140,7 +26140,7 @@ let test_slash_popup_navigation_stays_with_its_query () =
     (fun (text, cursor, expected) ->
       let _, cmds = press (draft text cursor) Keymap.Input.Enter in
       Alcotest.(check bool) "an untouched highlight keeps the typed Keeper"
-        true (lifecycle cmds = [ (expected, Wire_fleet.Keeper_shutdown) ]))
+        true (lifecycle cmds = [ (expected, Wire_keeper_lifecycle.Keeper_shutdown) ]))
     [ ("/down\talpha-dev", 8, "alpha-dev");
       ("/down  alpha-new", 9, "alpha-new") ];
   let bare_keeper, _ = press (draft "/keeper\t" 8) Keymap.Input.Enter in
@@ -26150,13 +26150,13 @@ let test_slash_popup_navigation_stays_with_its_query () =
   let _, picked_cmds = press wake_choice Keymap.Input.Enter in
   Alcotest.(check bool) "Enter accepts an intentional Keeper choice in the same menu" true
     (match lifecycle picked_cmds with
-     | [ (keeper, Wire_fleet.Keeper_wakeup) ] -> not (String.equal keeper "beta")
+     | [ (keeper, Wire_keeper_lifecycle.Keeper_wakeup) ] -> not (String.equal keeper "beta")
      | _ -> false);
   let _, wake_cmds =
     press (next wake_choice Keymap.Input.Left) Keymap.Input.Enter
   in
   Alcotest.(check bool) "Left to the command then Enter only wakes the current Keeper" true
-    (lifecycle wake_cmds = [ ("beta", Wire_fleet.Keeper_wakeup) ]);
+    (lifecycle wake_cmds = [ ("beta", Wire_keeper_lifecycle.Keeper_wakeup) ]);
   let down =
     draft "/down alpha" 11
     |> fun model -> next model Keymap.Input.Down
@@ -26164,7 +26164,7 @@ let test_slash_popup_navigation_stays_with_its_query () =
   in
   let _, down_cmds = press down Keymap.Input.Enter in
   Alcotest.(check bool) "Changing the argument query restores the exact typed Keeper" true
-    (lifecycle down_cmds = [ ("alpha", Wire_fleet.Keeper_shutdown) ]);
+    (lifecycle down_cmds = [ ("alpha", Wire_keeper_lifecycle.Keeper_shutdown) ]);
   let chosen = next (draft "/down alpha" 11) Keymap.Input.Down in
   let refresh_roster (model : Model.t) keepers =
     fst
@@ -26176,7 +26176,7 @@ let test_slash_popup_navigation_stays_with_its_query () =
   let shifted = refresh_roster chosen [ sample_keeper "alpha-dev"; sample_keeper "beta" ] in
   let _, shifted_cmds = press shifted Keymap.Input.Enter in
   Alcotest.(check bool) "Roster refresh preserves the same choice at a different index" true
-    (lifecycle shifted_cmds = [ ("alpha-dev", Wire_fleet.Keeper_shutdown) ]);
+    (lifecycle shifted_cmds = [ ("alpha-dev", Wire_keeper_lifecycle.Keeper_shutdown) ]);
   let missing = refresh_roster chosen [ sample_keeper "alpha"; sample_keeper "beta" ] in
   let tabbed, tab_cmds = press missing Keymap.Input.Tab in
   Alcotest.(check string) "Tab preserves the draft when its choice disappears" "/down alpha"
@@ -26190,7 +26190,7 @@ let test_slash_popup_navigation_stays_with_its_query () =
     press (next submitted Keymap.Input.Down) Keymap.Input.Enter
   in
   Alcotest.(check bool) "Fresh selection lets Enter submit the visible candidate" true
-    (lifecycle reselected_cmds = [ ("alpha", Wire_fleet.Keeper_shutdown) ]);
+    (lifecycle reselected_cmds = [ ("alpha", Wire_keeper_lifecycle.Keeper_shutdown) ]);
   List.iter
     (fun (input, cursor) ->
       let edited = next (draft "/music" 3) input in
@@ -26258,10 +26258,10 @@ let test_hidden_score_command () =
        Slash.all);
   Alcotest.(check int) "a typed /score matches no listed command" 0
     (List.length (Slash.filter ~query:"/score" ~lang:Say.Lang_en));
-  let message id content : Wire_fleet.chat_message =
+  let message id content : Wire_chat_history.chat_message =
     {
       id;
-      role = Wire_fleet.Role_assistant;
+      role = Wire_chat_history.Role_assistant;
       content;
       ts_unix = 100.0;
       turn_ref = None;
@@ -26277,7 +26277,7 @@ let test_hidden_score_command () =
       trace_tools = [];
     }
   in
-  let page : Wire_fleet.chat_history_page =
+  let page : Wire_chat_history.chat_history_page =
     {
       messages =
         [
@@ -26366,25 +26366,25 @@ let test_hidden_score_command () =
        (RFC turn-activity-is-open-work D4, D5) --- *)
 
 let open_response channel since =
-  Wire_fleet.Open_response
+  Wire_keeper_turns.Open_response
     { channel; started_at_unix = since -. 1.0; since_unix = since }
 ;;
 
 let open_tool ?tool_use_id ?cohort ?reach name stage since =
-  Wire_fleet.Open_tool
+  Wire_keeper_turns.Open_tool
     { tool_use_id; name; stage; started_at_unix = since -. 2.0; since_unix = since; cohort
     ; reach }
 ;;
 
-let preview_reporting ?(activity = Wire_fleet.Preview_streaming) open_activities last_tool
-    : Wire_fleet.turn_preview =
+let preview_reporting ?(activity = Wire_keeper_turns.Preview_streaming) open_activities last_tool
+    : Wire_keeper_turns.turn_preview =
   { status_text = ""; activity; text_tail = ""; last_tool; last_failure = None; updated_at_unix = 100.0;
     revision = Some 1; preparation = None; work_context = None; open_activities }
 ;;
 
-let running_turn_with ?(activity = Wire_fleet.Preview_streaming) activities last_tool
-    : Wire_fleet.active_turn =
-  { lane = Wire_fleet.Lane_proactive; turn_ref = None; started_at_unix = 90.0;
+let running_turn_with ?(activity = Wire_keeper_turns.Preview_streaming) activities last_tool
+    : Wire_keeper_turns.active_turn =
+  { lane = Wire_keeper_turns.Lane_proactive; turn_ref = None; started_at_unix = 90.0;
     interrupt_token = "tok-open-work";
     preview_observed_through = Some 1;
     preview = Some (preview_reporting ~activity activities last_tool) }
@@ -26394,7 +26394,7 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   let keeper = "alpha" and request_id = "draining" in
   let base = Model.initial ~auth_session:Rbac.admin_session () in
   let snapshot state =
-    let row : Wire_fleet.keeper_turn_row = { keeper_name = keeper; chat_control_token = None; state } in
+    let row : Wire_keeper_turns.keeper_turn_row = { keeper_name = keeper; chat_control_token = None; state } in
     Fleet_turns.apply_turns ~observed_at:t0 [row] base.fleet
   in
   let badge_matches m glyph tone =
@@ -26403,9 +26403,9 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
     | None -> false
   in
   let draining =
-    snapshot Wire_fleet.Turn_idle
+    snapshot Wire_keeper_turns.Turn_idle
     |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id
-    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id (Wire_fleet.Chunk_run_started { operation_id = None })
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id (Wire_chat_stream.Chunk_run_started { operation_id = None })
   in
   let m = { base with fleet = draining } in
   Alcotest.(check bool) "a draining chat is awaiting its response" true
@@ -26413,15 +26413,15 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
        Chat_live_phase.Phase_awaiting_turn);
   Alcotest.(check bool) "confirmed idle does not signal active work from the draining stream" true
     (badge_matches m Glyph.Live_idle Theme.Status_active);
-  let prefill = open_response (Wire_fleet.Channel_prefill { processed_tokens = 8; total_tokens = 16 }) 95.0 in
+  let prefill = open_response (Wire_keeper_turns.Channel_prefill { processed_tokens = 8; total_tokens = 16 }) 95.0 in
   let observed =
-    { (running_turn_with ~activity:Wire_fleet.Preview_waiting (Some [prefill]) None)
-      with lane = Wire_fleet.Lane_chat }
+    { (running_turn_with ~activity:Wire_keeper_turns.Preview_waiting (Some [prefill]) None)
+      with lane = Wire_keeper_turns.Lane_chat }
   in
   let with_stream turn =
-    snapshot (Wire_fleet.Turn_active turn)
+    snapshot (Wire_keeper_turns.Turn_active turn)
     |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper ~operation_id:request_id ~position:None
-         (Wire_fleet.Chunk_run_started { operation_id = Some request_id })
+         (Wire_chat_stream.Chunk_run_started { operation_id = Some request_id })
   in
   let fleet = with_stream observed in
   let preparing_model = { base with fleet } in
@@ -26435,22 +26435,22 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
      | None -> false);
   Alcotest.(check bool) "a stale prefill cannot replace the stream wait" true
     (badge_matches { base with fleet = Fleet_transcript_view.mark_stale_all fleet } Glyph.Live_idle Theme.Status_active);
-  let other_lane = with_stream { observed with lane = Wire_fleet.Lane_proactive } in
+  let other_lane = with_stream { observed with lane = Wire_keeper_turns.Lane_proactive } in
   Alcotest.(check bool) "another lane cannot replace the chat stream wait" true
     (badge_matches { base with fleet = other_lane } Glyph.Live_idle Theme.Status_active);
   let turn = running_turn_with None None in
   let preview = preview_reporting None None in
-  let rejected : Wire_fleet.turn_preparation =
-    { phase = Wire_fleet.Prep_tools; state = Wire_fleet.Prep_rejected; started_at_unix = 90.0 }
+  let rejected : Wire_keeper_turns.turn_preparation =
+    { phase = Wire_keeper_turns.Prep_tools; state = Wire_keeper_turns.Prep_rejected; started_at_unix = 90.0 }
   in
   List.iter (fun preview ->
-      let fleet = snapshot (Wire_fleet.Turn_active { turn with preview = Some preview }) in
+      let fleet = snapshot (Wire_keeper_turns.Turn_active { turn with preview = Some preview }) in
       Alcotest.(check bool) "the current owner reports a fresh attempt requiring attention" true
         (badge_matches { base with fleet } Glyph.Action_required Theme.Status_attention);
       let stale = { base with fleet = Fleet_transcript_view.mark_stale_all fleet } in
       Alcotest.(check bool) "a retained attempt has historical provenance" true
         (badge_matches stale Glyph.Live_idle Theme.Status_historical))
-    [{ preview with activity = Wire_fleet.Preview_failed }; { preview with preparation = Some rejected }]
+    [{ preview with activity = Wire_keeper_turns.Preview_failed }; { preview with preparation = Some rejected }]
 
 let ko phrase = Say.resolve Say.Lang_ko phrase
 
@@ -26464,7 +26464,7 @@ let kind_name = function
   | Fleet_live_state.Open_nothing -> "nothing"
 
 let test_open_work_of_preview_names_what_is_open () =
-  let prefill = Wire_fleet.Channel_prefill { processed_tokens = 16; total_tokens = 26 } in
+  let prefill = Wire_keeper_turns.Channel_prefill { processed_tokens = 16; total_tokens = 26 } in
   let prefill_work =
     Fleet_live_state.open_work_of_preview
       (preview_reporting (Some [ open_response prefill 5.0 ]) None)
@@ -26475,7 +26475,7 @@ let test_open_work_of_preview_names_what_is_open () =
   (match
      Fleet_live_state.open_work_of_preview
        (preview_reporting
-          (Some [ open_response Wire_fleet.Channel_none 5.0; open_tool "Execute" Wire_fleet.Tool_executing 12.0 ])
+          (Some [ open_response Wire_keeper_turns.Channel_none 5.0; open_tool "Execute" Wire_keeper_turns.Tool_executing 12.0 ])
           None)
    with
   | Some { kind; since_unix; _ } ->
@@ -26489,21 +26489,21 @@ let test_open_work_of_preview_names_what_is_open () =
     |> Option.map (fun (work : Fleet_live_state.open_work) -> ko work.phrase)
   in
   Alcotest.(check (option string)) "a server that does not report the open work" None
-    (legacy Wire_fleet.Preview_tool_observed);
+    (legacy Wire_keeper_turns.Preview_tool_observed);
   let of_activity activity =
     Fleet_live_state.open_work_of_preview (preview_reporting ~activity (Some []) None)
     |> Option.map (fun (work : Fleet_live_state.open_work) -> ko work.phrase)
   in
   Alcotest.(check (option string)) "a failed attempt is not open work" None
-    (of_activity Wire_fleet.Preview_failed);
+    (of_activity Wire_keeper_turns.Preview_failed);
   Alcotest.(check (option string)) "a turn still preparing is not open work" None
-    (of_activity Wire_fleet.Preview_preparing);
+    (of_activity Wire_keeper_turns.Preview_preparing);
 ;;
 
 let test_wire_reads_the_open_work () =
   let owner_key = String.make 64 'a' in
   let decode open_json =
-    Wire_fleet.decode_turn_preview_update
+    Wire_keeper_turns.decode_turn_preview_update
       (`Assoc
          [ "owner_key", `String owner_key
          ; "preview",
@@ -26513,7 +26513,7 @@ let test_wire_reads_the_open_work () =
                  "revision", `Int 3; "open_activities", open_json ]
          ])
   in
-  let open_of (result : (Wire_fleet.turn_preview_update, string) result) =
+  let open_of (result : (Wire_keeper_turns.turn_preview_update, string) result) =
     match result with
     | Error detail -> Alcotest.fail detail
     | Ok update -> update.preview.open_activities
@@ -26528,18 +26528,18 @@ let test_wire_reads_the_open_work () =
                         "name", `String "Execute"; "stage", `String "executing";
                         "started_at_unix", `Float 9.0; "since_unix", `Float 11.0 ] ]))
      = Some
-         [ open_response Wire_fleet.Channel_thinking 10.0;
-           open_tool ~tool_use_id:"toolu_a" "Execute" Wire_fleet.Tool_executing 11.0 ]);
+         [ open_response Wire_keeper_turns.Channel_thinking 10.0;
+           open_tool ~tool_use_id:"toolu_a" "Execute" Wire_keeper_turns.Tool_executing 11.0 ]);
   Alcotest.(check bool) "a call with no id reads as one with no id" true
     (open_of
        (decode
           (`List [ `Assoc [ "kind", `String "tool"; "tool_use_id", `Null; "name", `String "Read";
                             "stage", `String "requested"; "started_at_unix", `Float 6.0;
                             "since_unix", `Float 8.0 ] ]))
-     = Some [ open_tool "Read" Wire_fleet.Tool_requested 8.0 ]);
+     = Some [ open_tool "Read" Wire_keeper_turns.Tool_requested 8.0 ]);
   Alcotest.(check bool) "a server that leaves the field out sent no open work" true
     (open_of
-       (Wire_fleet.decode_turn_preview_update
+       (Wire_keeper_turns.decode_turn_preview_update
           (`Assoc
              [ "owner_key", `String owner_key;
                "preview",
@@ -26562,7 +26562,7 @@ let test_wire_reads_the_open_work () =
              "since_unix", `Float 11.0 ]
            @ extra) ]
   in
-  let batch = { Wire_fleet.batch_index = 2; batch_size = 3; concurrent = true } in
+  let batch = { Wire_keeper_turns.batch_index = 2; batch_size = 3; concurrent = true } in
   Alcotest.(check bool) "a call is read with its batch and where it reaches" true
     (open_of
        (decode
@@ -26571,28 +26571,28 @@ let test_wire_reads_the_open_work () =
                `Assoc [ "batch_index", `Int 2; "batch_size", `Int 3; "concurrent", `Bool true ];
                "reach", `String "network" ]))
      = Some
-         [ open_tool ~tool_use_id:"toolu_b" ~cohort:batch ~reach:Wire_fleet.Reach_network
-             "WebFetch" Wire_fleet.Tool_executing 11.0 ]);
+         [ open_tool ~tool_use_id:"toolu_b" ~cohort:batch ~reach:Wire_keeper_turns.Reach_network
+             "WebFetch" Wire_keeper_turns.Tool_executing 11.0 ]);
   Alcotest.(check bool) "null batch and reach read as not known" true
     (open_of (decode (tool_with [ "cohort", `Null; "reach", `Null ]))
-     = Some [ open_tool ~tool_use_id:"toolu_b" "WebFetch" Wire_fleet.Tool_executing 11.0 ]);
+     = Some [ open_tool ~tool_use_id:"toolu_b" "WebFetch" Wire_keeper_turns.Tool_executing 11.0 ]);
   (match decode (tool_with [ "reach", `String "elsewhere" ]) with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "an unknown reach was accepted");
   let with_one activity = preview_reporting (Some [ activity ]) None in
   Alcotest.(check bool) "a preview whose call learned its reach is a new preview" false
-    (Wire_fleet.equal_turn_preview
-       (with_one (open_tool "WebFetch" Wire_fleet.Tool_executing 4.0))
-       (with_one (open_tool ~reach:Wire_fleet.Reach_network "WebFetch" Wire_fleet.Tool_executing 4.0)));
+    (Wire_keeper_turns.equal_turn_preview
+       (with_one (open_tool "WebFetch" Wire_keeper_turns.Tool_executing 4.0))
+       (with_one (open_tool ~reach:Wire_keeper_turns.Reach_network "WebFetch" Wire_keeper_turns.Tool_executing 4.0)));
   (* Calls planned to run at once are one piece, in the server's order; a
      lone call and the model's answer stay single. *)
-  let a = open_tool ~tool_use_id:"a" ~cohort:batch "Execute" Wire_fleet.Tool_executing 4.0 in
-  let b = open_tool ~tool_use_id:"b" ~cohort:batch "WebFetch" Wire_fleet.Tool_executing 4.0 in
+  let a = open_tool ~tool_use_id:"a" ~cohort:batch "Execute" Wire_keeper_turns.Tool_executing 4.0 in
+  let b = open_tool ~tool_use_id:"b" ~cohort:batch "WebFetch" Wire_keeper_turns.Tool_executing 4.0 in
   let lone =
     open_tool ~tool_use_id:"c" ~cohort:{ batch with batch_index = 3; batch_size = 1 } "Read"
-      Wire_fleet.Tool_executing 4.0
+      Wire_keeper_turns.Tool_executing 4.0
   in
-  let thinking = open_response Wire_fleet.Channel_thinking 3.0 in
+  let thinking = open_response Wire_keeper_turns.Channel_thinking 3.0 in
   let shape activities =
     List.map
       (function
@@ -26607,21 +26607,21 @@ let test_wire_reads_the_open_work () =
     open_tool ~tool_use_id:"d" ~cohort:{ batch with batch_index = 0; batch_size = 1 } "Grep" stage 4.0
   in
   Alcotest.(check (list string)) "calls no batch planned are one piece while they run"
-    [ "batch 2 of 2" ] (shape [ lone; beside Wire_fleet.Tool_executing ]);
+    [ "batch 2 of 2" ] (shape [ lone; beside Wire_keeper_turns.Tool_executing ]);
   Alcotest.(check (list string)) "a call that has not started runs beside nothing"
-    [ "single"; "single" ] (shape [ lone; beside Wire_fleet.Tool_requested ]);
+    [ "single"; "single" ] (shape [ lone; beside Wire_keeper_turns.Tool_requested ]);
   let with_open activities = preview_reporting (Some activities) None in
   Alcotest.(check bool) "two previews with different open work are different" false
-    (Wire_fleet.equal_turn_preview (with_open []) (with_open [ open_tool "Read" Wire_fleet.Tool_executing 4.0 ]));
+    (Wire_keeper_turns.equal_turn_preview (with_open []) (with_open [ open_tool "Read" Wire_keeper_turns.Tool_executing 4.0 ]));
   Alcotest.(check bool) "and the same open work is the same preview" true
-    (Wire_fleet.equal_turn_preview (with_open [ open_tool "Read" Wire_fleet.Tool_executing 4.0 ])
-       (with_open [ open_tool "Read" Wire_fleet.Tool_executing 4.0 ]))
+    (Wire_keeper_turns.equal_turn_preview (with_open [ open_tool "Read" Wire_keeper_turns.Tool_executing 4.0 ])
+       (with_open [ open_tool "Read" Wire_keeper_turns.Tool_executing 4.0 ]))
 ;;
 
 (* A Keeper chat with one recorded Discord row, its reply form open. *)
 let discord_reply_form content =
   let row =
-    match Wire_fleet.decode_chat_history
+    match Wire_chat_history.decode_chat_history
             (Yojson.Safe.from_string
                {|[{"id":"row","role":"user","content":"question","ts":1.0,
                    "speaker_name":"nickname","speaker_authority":"external",
@@ -27549,7 +27549,7 @@ let test_uncached_knowledge_jumps () =
     let inspected_paths =
       match m_media.image_inspector with
       | Some insp ->
-          List.map (fun (img : Wire_fleet.retained_image) -> img.media_path)
+          List.map (fun (img : Wire_chat_history.retained_image) -> img.media_path)
             insp.images
       | None -> []
     in
@@ -27732,18 +27732,18 @@ let test_uncached_knowledge_jumps () =
    [failing_since] counts only while the roster still calls it unhealthy. *)
 let test_keeper_failing_since () =
   let since = 1_795_700_000.0 in
-  let failing = sample_keeper ~health:Wire_fleet.Keeper_failing in
+  let failing = sample_keeper ~health:Wire_keepers_roster.Keeper_failing in
   let keepers =
     [
       failing "fails";
       failing "fails-no-since";
       { (failing "paused") with paused = true };
-      sample_keeper ~health:Wire_fleet.Keeper_degraded "degraded";
-      sample_keeper ~health:Wire_fleet.Keeper_healthy "recovered";
+      sample_keeper ~health:Wire_keepers_roster.Keeper_degraded "degraded";
+      sample_keeper ~health:Wire_keepers_roster.Keeper_healthy "recovered";
     ]
   in
-  let with_since = { Wire_fleet.empty_keeper_diagnostics with failing_since_unix = Some since } in
-  let extras : Wire_fleet.keeper_roster_extras =
+  let with_since = { Wire_keeper_diagnostics.empty_keeper_diagnostics with failing_since_unix = Some since } in
+  let extras : Wire_keepers_roster.keeper_roster_extras =
     {
       sandbox_profiles = [];
       candle_balances_milli = [];
@@ -27753,7 +27753,7 @@ let test_keeper_failing_since () =
         [
           ("fails", with_since);
           ( "fails-no-since",
-            { Wire_fleet.empty_keeper_diagnostics with
+            { Wire_keeper_diagnostics.empty_keeper_diagnostics with
               last_failure_cause = Some "429" } );
           ("paused", with_since);
           ("degraded", with_since);
@@ -27795,7 +27795,7 @@ let test_keeper_failing_since () =
    streak's. *)
 let test_keeper_turn_failure_streak () =
   let since = 1_795_700_000.0 in
-  let failing = sample_keeper ~health:Wire_fleet.Keeper_failing in
+  let failing = sample_keeper ~health:Wire_keepers_roster.Keeper_failing in
   let keepers =
     [
       failing "started";
@@ -27803,16 +27803,16 @@ let test_keeper_turn_failure_streak () =
       failing "restored-heartbeat";
       failing "no-streak";
       { (failing "paused") with paused = true };
-      sample_keeper ~health:Wire_fleet.Keeper_degraded "degraded";
-      sample_keeper ~health:Wire_fleet.Keeper_healthy "recovered";
+      sample_keeper ~health:Wire_keepers_roster.Keeper_degraded "degraded";
+      sample_keeper ~health:Wire_keepers_roster.Keeper_healthy "recovered";
     ]
   in
-  let started : Wire_fleet.turn_failure_streak = { count = 3; since_unix = Some since } in
-  let restored : Wire_fleet.turn_failure_streak = { count = 63; since_unix = None } in
+  let started : Wire_keeper_diagnostics.turn_failure_streak = { count = 3; since_unix = Some since } in
+  let restored : Wire_keeper_diagnostics.turn_failure_streak = { count = 63; since_unix = None } in
   let with_streak streak =
-    { Wire_fleet.empty_keeper_diagnostics with turn_failure_streak = Some streak }
+    { Wire_keeper_diagnostics.empty_keeper_diagnostics with turn_failure_streak = Some streak }
   in
-  let extras : Wire_fleet.keeper_roster_extras =
+  let extras : Wire_keepers_roster.keeper_roster_extras =
     {
       sandbox_profiles = [];
       candle_balances_milli = [];
@@ -27825,7 +27825,7 @@ let test_keeper_turn_failure_streak () =
           ( "restored-heartbeat",
             { (with_streak restored) with failing_since_unix = Some (since +. 60.0) } );
           ( "no-streak",
-            { Wire_fleet.empty_keeper_diagnostics with failing_since_unix = Some since } );
+            { Wire_keeper_diagnostics.empty_keeper_diagnostics with failing_since_unix = Some since } );
           ("paused", with_streak started);
           ("degraded", with_streak started);
           ("recovered", with_streak started);
@@ -32866,10 +32866,10 @@ let () =
                 (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_sp_collapse)
                    Slash.Tools_compact);
               (* 2. Bounded on-demand /tool-result hydration (max 6 most recent) + in-flight & keeper guards *)
-              let mk_tool_msg idx : Wire_fleet.chat_message =
+              let mk_tool_msg idx : Wire_chat_history.chat_message =
                 {
                   id = Printf.sprintf "tm-%d" idx;
-                  role = Wire_fleet.Role_tool;
+                  role = Wire_chat_history.Role_tool;
                   content = Printf.sprintf {|{"idx":%d}|} idx;
                   ts_unix = 1_700_000_000.0 +. float_of_int idx;
                   turn_ref = Some (Printf.sprintf "tr-%d" idx);
@@ -32885,10 +32885,10 @@ let () =
                   trace_tools = [];
                 }
               in
-              let asst_trace_msg : Wire_fleet.chat_message =
+              let asst_trace_msg : Wire_chat_history.chat_message =
                 {
                   id = "asst-trace-8";
-                  role = Wire_fleet.Role_assistant;
+                  role = Wire_chat_history.Role_assistant;
                   content = "Summary";
                   ts_unix = 1_700_000_020.0;
                   turn_ref = Some "tr-8";
@@ -32907,7 +32907,7 @@ let () =
                         name = "read_file";
                         tool_call_id = Some "tc-8";
                         execution_id = Some "ex-8";
-                        status = Some Wire_fleet.Trace_tool_ok;
+                        status = Some Wire_chat_history.Trace_tool_ok;
                         dur = Some "15ms";
                         args = Some {|{"path":"a.ml"}|};
                         result = None;
@@ -32915,7 +32915,7 @@ let () =
                     ];
                 }
               in
-              let hist_page : Wire_fleet.chat_history_page =
+              let hist_page : Wire_chat_history.chat_history_page =
                 {
                   messages = List.init 7 (fun i -> mk_tool_msg (i + 1)) @ [ asst_trace_msg ];
                   has_more = false;
@@ -33037,7 +33037,7 @@ let () =
                        is_btw = false;
                        position = None;
                        chunk =
-                         Wire_fleet.Chunk_tool_end
+                         Wire_chat_stream.Chunk_tool_end
                            {
                              operation_id = Some "op-live-9";
                              tool_use_id = "scope-1-block-0";
@@ -33918,9 +33918,9 @@ let () =
                              keeper_name = "alpha";
                              chat_control_token = Some "ctrl-narrow";
                              state =
-                               Wire_fleet.Turn_active
+                               Wire_keeper_turns.Turn_active
                                  {
-                                   lane = Wire_fleet.Lane_chat;
+                                   lane = Wire_keeper_turns.Lane_chat;
                                    turn_ref = None;
                                    started_at_unix = 100.0;
                                    interrupt_token = "tok-narrow-1";
@@ -35543,7 +35543,7 @@ let () =
               in
               let m_s1, _ =
                 step_chunk m0
-                  (Wire_fleet.Chunk_tool_start
+                  (Wire_chat_stream.Chunk_tool_start
                      {
                        operation_id = Some "op-apr";
                        tool_use_id = "scope-1-block-0";
@@ -35555,7 +35555,7 @@ let () =
               in
               let m_s2, _ =
                 step_chunk m_s1
-                  (Wire_fleet.Chunk_tool_start
+                  (Wire_chat_stream.Chunk_tool_start
                      {
                        operation_id = Some "op-apr";
                        tool_use_id = "scope-1-block-1";
@@ -35567,7 +35567,7 @@ let () =
               in
               let m_s3, cmds_apr1 =
                 step_chunk m_s2
-                  (Wire_fleet.Chunk_tool_approval_event
+                  (Wire_chat_stream.Chunk_tool_approval_event
                      {
                        operation_id = Some "op-apr";
                        tool_use_id = "toolu_b";
@@ -35585,7 +35585,7 @@ let () =
                    (Cmd.flatten cmds_apr1));
               let m_s4, _ =
                 step_chunk m_s3
-                  (Wire_fleet.Chunk_tool_approval_event
+                  (Wire_chat_stream.Chunk_tool_approval_event
                      {
                        operation_id = Some "op-apr";
                        tool_use_id = "toolu_b";
@@ -35617,7 +35617,7 @@ let () =
                 (Some "approval: approved") (find_label "tool_b");
               let m_s5, _ =
                 step_chunk m_s4
-                  (Wire_fleet.Chunk_tool_approval_event
+                  (Wire_chat_stream.Chunk_tool_approval_event
                      {
                        operation_id = Some "op-apr";
                        tool_use_id = "toolu_unknown";
@@ -35699,7 +35699,7 @@ let () =
               let m_ghost1, cmds_ghost1 =
                 step_observer m0 ~operation_id:"op-ghost" ~seq:(Some 1)
                   (Some
-                     (Wire_fleet.Chunk_turn_done
+                     (Wire_chat_stream.Chunk_turn_done
                         { operation_id = Some "op-ghost"; turn_ref = None; reply = None }))
               in
               Alcotest.(check bool) "lone observer RUN_FINISHED spawns no ghost buffer"
@@ -35709,7 +35709,7 @@ let () =
               let m_ghost2, _ =
                 step_observer m0 ~operation_id:"op-ghost" ~seq:(Some 2)
                   (Some
-                     (Wire_fleet.Chunk_reply_details
+                     (Wire_chat_stream.Chunk_reply_details
                         {
                           operation_id = Some "op-ghost";
                           reply = "final";
@@ -35722,19 +35722,19 @@ let () =
               (* 2. Observer frames stream live text/thinking/tools without direct POST. *)
               let m1, _ =
                 step_observer m0 ~operation_id:"op-obs-1" ~seq:(Some 1)
-                  (Some (Wire_fleet.Chunk_run_started { operation_id = Some "op-obs-1" }))
+                  (Some (Wire_chat_stream.Chunk_run_started { operation_id = Some "op-obs-1" }))
               in
               let m2, _ =
                 step_observer m1 ~operation_id:"op-obs-1" ~seq:(Some 2)
                   (Some
-                     (Wire_fleet.Chunk_thinking_delta
+                     (Wire_chat_stream.Chunk_thinking_delta
                         { operation_id = None; delta = "reasoning";
                           owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } }))
               in
               let m3, _ =
                 step_observer m2 ~operation_id:"op-obs-1" ~seq:(Some 3)
                   (Some
-                     (Wire_fleet.Chunk_tool_start
+                     (Wire_chat_stream.Chunk_tool_start
                         {
                           operation_id = None;
                           tool_use_id = "tu-obs-1";
@@ -35747,7 +35747,7 @@ let () =
               let m4, _ =
                 step_observer m3 ~operation_id:"op-obs-1" ~seq:(Some 4)
                   (Some
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = None;
                           delta = "Hel";
@@ -35758,7 +35758,7 @@ let () =
               let m4_dup, _ =
                 step_observer m4 ~operation_id:"op-obs-1" ~seq:(Some 4)
                   (Some
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = None;
                           delta = "Hel";
@@ -35768,7 +35768,7 @@ let () =
               let m5, _ =
                 step_observer m4_dup ~operation_id:"op-obs-1" ~seq:(Some 5)
                   (Some
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = None;
                           delta = "lo";
@@ -35802,7 +35802,7 @@ let () =
               let m6, cmds6 =
                 step_observer m5 ~operation_id:"op-obs-1" ~seq:(Some 6)
                   (Some
-                     (Wire_fleet.Chunk_turn_done
+                     (Wire_chat_stream.Chunk_turn_done
                         { operation_id = Some "op-obs-1"; turn_ref = None; reply = None }))
               in
               let obs_done = Fleet_state.String_map.find keeper m6.fleet.chat_streams in
@@ -35818,10 +35818,10 @@ let () =
                          String.equal k keeper
                      | _ -> false)
                    (Cmd.flatten cmds6));
-              let persisted_row : Wire_fleet.chat_message =
+              let persisted_row : Wire_chat_history.chat_message =
                 {
                   id = "m-asst-obs-1";
-                  role = Wire_fleet.Role_assistant;
+                  role = Wire_chat_history.Role_assistant;
                   content = "Hello";
                   ts_unix = 1795252095.0;
                   turn_ref = None;
@@ -35879,7 +35879,7 @@ let () =
                        is_btw = false;
                        position = None;
                        chunk =
-                         Wire_fleet.Chunk_text_delta
+                         Wire_chat_stream.Chunk_text_delta
                            {
                              operation_id = Some "op-dir-1";
                              delta = "Direct";
@@ -35890,7 +35890,7 @@ let () =
               let m_dir2, cmds_dir_obs =
                 step_observer m_dir1 ~operation_id:"op-dir-1" ~seq:(Some 1)
                   (Some
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = Some "op-dir-1";
                           delta = "Direct";
@@ -35900,7 +35900,7 @@ let () =
               let m_dir3, cmds_dir_done =
                 step_observer m_dir2 ~operation_id:"op-dir-1" ~seq:(Some 2)
                   (Some
-                     (Wire_fleet.Chunk_turn_done
+                     (Wire_chat_stream.Chunk_turn_done
                         { operation_id = Some "op-dir-1"; turn_ref = None; reply = None }))
               in
               let dir_buf = Fleet_state.String_map.find keeper m_dir3.fleet.chat_streams in
@@ -35918,7 +35918,7 @@ let () =
               let m_race1, _ =
                 step_observer m0 ~operation_id:"op-race-1" ~seq:(Some 1)
                   (Some
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = None;
                           delta = "Raced";
@@ -36034,7 +36034,7 @@ let () =
               let op_eof = "op-eof-1" in
               let m_acc, _ =
                 step_direct m_sent ~request_id:req_id ~seq:None
-                  (Wire_fleet.Chunk_accepted
+                  (Wire_chat_stream.Chunk_accepted
                      {
                        operation_id = op_eof;
                        queued_count = 0;
@@ -36045,7 +36045,7 @@ let () =
               in
               let m_d1, _ =
                 step_direct m_acc ~request_id:req_id ~seq:(Some 1)
-                  (Wire_fleet.Chunk_text_delta
+                  (Wire_chat_stream.Chunk_text_delta
                      {
                        operation_id = Some op_eof;
                        delta = "Hel";
@@ -36064,7 +36064,7 @@ let () =
               in
               let second_frame = { Chat_frame_position.seq = 1; index = 1 } in
               let more =
-                Wire_fleet.Chunk_text_delta
+                Wire_chat_stream.Chunk_text_delta
                   {
                     operation_id = Some op_eof;
                     delta = "lo";
@@ -36102,7 +36102,7 @@ let () =
               (* Observer replay of seq=1 is deduplicated with 0 cmds and no double-append. *)
               let m_obs_dup, cmds_obs_dup =
                 step_observer m_eof ~operation_id:op_eof ~seq:(Some 1)
-                  (Wire_fleet.Chunk_text_delta
+                  (Wire_chat_stream.Chunk_text_delta
                      {
                        operation_id = Some op_eof;
                        delta = "Hel";
@@ -36119,7 +36119,7 @@ let () =
               (* Observer seq=2 takes over cleanly, preserving accumulated text and ownership. *)
               let m_obs2, _ =
                 step_observer m_obs_dup ~operation_id:op_eof ~seq:(Some 2)
-                  (Wire_fleet.Chunk_text_delta
+                  (Wire_chat_stream.Chunk_text_delta
                      {
                        operation_id = Some op_eof;
                        delta = "lo";
@@ -36173,7 +36173,7 @@ let () =
               (* Observer tool_start + turn_done finish the handed-off stream cleanly. *)
               let m_obs3, _ =
                 step_observer m_obs2 ~operation_id:op_eof ~seq:(Some 3)
-                  (Wire_fleet.Chunk_tool_start
+                  (Wire_chat_stream.Chunk_tool_start
                      {
                        operation_id = Some op_eof;
                        tool_use_id = "tu-handoff-1";
@@ -36185,7 +36185,7 @@ let () =
               in
               let m_obs4, cmds_obs4 =
                 step_observer m_obs3 ~operation_id:op_eof ~seq:(Some 4)
-                  (Wire_fleet.Chunk_turn_done
+                  (Wire_chat_stream.Chunk_turn_done
                      { operation_id = Some op_eof; turn_ref = None; reply = None })
               in
               let buf_obs4 = Fleet_state.String_map.find keeper m_obs4.fleet.chat_streams in
@@ -36209,7 +36209,7 @@ let () =
                    (Cmd.flatten cmds_obs4));
               let m_obs_late, cmds_obs_late =
                 step_observer m_obs4 ~operation_id:op_eof ~seq:(Some 5)
-                  (Wire_fleet.Chunk_text_delta
+                  (Wire_chat_stream.Chunk_text_delta
                      {
                        operation_id = Some op_eof;
                        delta = "LATE";
@@ -36228,7 +36228,7 @@ let () =
                 m0.fleet
                 |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-err-eof"
                 |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-err-eof"
-                     (Wire_fleet.Chunk_accepted
+                     (Wire_chat_stream.Chunk_accepted
                         {
                           operation_id = "op-err-eof";
                           queued_count = 0;
@@ -36240,7 +36240,7 @@ let () =
                      ~error:(Some "socket reset")
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-err-eof" ~position:(Some (Chat_frame_position.first ~seq:10))
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = Some "op-err-eof";
                           delta = "Recovered";
@@ -36261,7 +36261,7 @@ let () =
                 m0.fleet
                 |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-det-1"
                 |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
-                     (Wire_fleet.Chunk_accepted
+                     (Wire_chat_stream.Chunk_accepted
                         {
                           operation_id = "op-det-1";
                           queued_count = 0;
@@ -36271,7 +36271,7 @@ let () =
                         })
                 |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
                      ~position:(Chat_frame_position.first ~seq:1)
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = Some "op-det-1";
                           delta = "Before ";
@@ -36292,7 +36292,7 @@ let () =
                 fleet_detached
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-det-1" ~position:(Some (Chat_frame_position.first ~seq:1))
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = Some "op-det-1";
                           delta = "Before ";
@@ -36300,7 +36300,7 @@ let () =
                         })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-det-1" ~position:(Some (Chat_frame_position.first ~seq:2))
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = Some "op-det-1";
                           delta = "After";
@@ -36329,7 +36329,7 @@ let () =
               in
               let m_term1, _ =
                 step_direct m_term0 ~request_id:"req-term-1" ~seq:None
-                  (Wire_fleet.Chunk_accepted
+                  (Wire_chat_stream.Chunk_accepted
                      {
                        operation_id = "op-term-1";
                        queued_count = 0;
@@ -36340,7 +36340,7 @@ let () =
               in
               let m_term2, _ =
                 step_direct m_term1 ~request_id:"req-term-1" ~seq:(Some 1)
-                  (Wire_fleet.Chunk_text_delta
+                  (Wire_chat_stream.Chunk_text_delta
                      {
                        operation_id = Some "op-term-1";
                        delta = "Direct done";
@@ -36349,7 +36349,7 @@ let () =
               in
               let m_term3, _ =
                 step_direct m_term2 ~request_id:"req-term-1" ~seq:(Some 2)
-                  (Wire_fleet.Chunk_turn_done
+                  (Wire_chat_stream.Chunk_turn_done
                      {
                        operation_id = Some "op-term-1";
                        turn_ref = None;
@@ -36363,7 +36363,7 @@ let () =
                 buf_term3.terminal_seen;
               let m_term_obs, cmds_term_obs =
                 step_observer m_term3 ~operation_id:"op-term-1" ~seq:(Some 3)
-                  (Wire_fleet.Chunk_text_delta
+                  (Wire_chat_stream.Chunk_text_delta
                      {
                        operation_id = Some "op-term-1";
                        delta = "SHOULD_IGNORE";
@@ -36390,7 +36390,7 @@ let () =
                 m0.fleet
                 |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-err-term"
                 |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-err-term"
-                     (Wire_fleet.Chunk_accepted
+                     (Wire_chat_stream.Chunk_accepted
                         {
                           operation_id = "op-err-term";
                           queued_count = 0;
@@ -36399,7 +36399,7 @@ let () =
                           control_token = None;
                         })
                 |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-err-term"
-                     (Wire_fleet.Chunk_error
+                     (Wire_chat_stream.Chunk_error
                         {
                           operation_id = Some "op-err-term";
                           code = Some "failed";
@@ -36407,7 +36407,7 @@ let () =
                         })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-err-term" ~position:(Some (Chat_frame_position.first ~seq:1))
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = Some "op-err-term";
                           delta = "NOPE";
@@ -36424,7 +36424,7 @@ let () =
               (* Inactive direct buffer on op-term-1 allows observer takeover for a NEW op-other. *)
               let m_new_op, _ =
                 step_observer m_term3 ~operation_id:"op-new-2" ~seq:(Some 1)
-                  (Wire_fleet.Chunk_text_delta
+                  (Wire_chat_stream.Chunk_text_delta
                      {
                        operation_id = Some "op-new-2";
                        delta = "New op";
@@ -36439,10 +36439,10 @@ let () =
               Alcotest.(check string) "new op text streamed" "New op" buf_new_op.text;
               (* (d) Persisted history terminal after transport EOF seals terminal_seen=true
                  so delayed observer frames do not revive an already-persisted op. *)
-              let persisted_eof_row : Wire_fleet.chat_message =
+              let persisted_eof_row : Wire_chat_history.chat_message =
                 {
                   id = "m-asst-eof-hist";
-                  role = Wire_fleet.Role_assistant;
+                  role = Wire_chat_history.Role_assistant;
                   content = "Final persisted";
                   ts_unix = 1795252110.0;
                   turn_ref = None;
@@ -36468,7 +36468,7 @@ let () =
                      }
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:op_eof ~position:(Some (Chat_frame_position.first ~seq:2))
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = Some op_eof;
                           delta = "STALE";
@@ -36492,34 +36492,34 @@ let () =
                 (* seq 0: RUN_STARTED for all 3 members *)
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:0))
-                     (Wire_fleet.Chunk_run_started
+                     (Wire_chat_stream.Chunk_run_started
                         { operation_id = Some "op-batch-1" })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:0))
-                     (Wire_fleet.Chunk_run_started
+                     (Wire_chat_stream.Chunk_run_started
                         { operation_id = Some "op-batch-2" })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:0))
-                     (Wire_fleet.Chunk_run_started
+                     (Wire_chat_stream.Chunk_run_started
                         { operation_id = Some "op-batch-3" })
                 (* seq 1: KEEPER_CHAT_BATCH_BOUND for all 3 members *)
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:1))
-                     (Wire_fleet.Chunk_batch_bound
+                     (Wire_chat_stream.Chunk_batch_bound
                         {
                           operation_id = "op-batch-1";
                           execution_id = "op-batch-1";
                         })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:1))
-                     (Wire_fleet.Chunk_batch_bound
+                     (Wire_chat_stream.Chunk_batch_bound
                         {
                           operation_id = "op-batch-2";
                           execution_id = "op-batch-1";
                         })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:1))
-                     (Wire_fleet.Chunk_batch_bound
+                     (Wire_chat_stream.Chunk_batch_bound
                         {
                           operation_id = "op-batch-3";
                           execution_id = "op-batch-1";
@@ -36527,7 +36527,7 @@ let () =
                 (* seq 2: KEEPER_RUNTIME_ATTEMPT_STARTED for all 3 members *)
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:2))
-                     (Wire_fleet.Chunk_runtime_attempt_started
+                     (Wire_chat_stream.Chunk_runtime_attempt_started
                         {
                           operation_id = Some "op-batch-1";
                           runtime_id = Some "rt-1";
@@ -36535,7 +36535,7 @@ let () =
                         })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:2))
-                     (Wire_fleet.Chunk_runtime_attempt_started
+                     (Wire_chat_stream.Chunk_runtime_attempt_started
                         {
                           operation_id = Some "op-batch-2";
                           runtime_id = Some "rt-1";
@@ -36543,7 +36543,7 @@ let () =
                         })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:2))
-                     (Wire_fleet.Chunk_runtime_attempt_started
+                     (Wire_chat_stream.Chunk_runtime_attempt_started
                         {
                           operation_id = Some "op-batch-3";
                           runtime_id = Some "rt-1";
@@ -36551,7 +36551,7 @@ let () =
                         })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:3))
-                     (Wire_fleet.Chunk_text_delta
+                     (Wire_chat_stream.Chunk_text_delta
                         {
                           operation_id = Some "op-batch-3";
                           delta = "Batch reply";
@@ -36559,7 +36559,7 @@ let () =
                         })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:4))
-                     (Wire_fleet.Chunk_turn_done
+                     (Wire_chat_stream.Chunk_turn_done
                         {
                           operation_id = Some "op-batch-3";
                           turn_ref = None;
@@ -36575,7 +36575,7 @@ let () =
               Alcotest.(check string)
                 "sibling attempt starts did not wipe batch reply text"
                 "Batch reply" buf_batch.text;
-              let primary_persisted : Wire_fleet.chat_message =
+              let primary_persisted : Wire_chat_history.chat_message =
                 {
                   persisted_eof_row with
                   id = "m-batch-primary-reply";
@@ -36596,11 +36596,11 @@ let () =
                 Fleet_state.empty
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:0))
-                     (Wire_fleet.Chunk_run_started
+                     (Wire_chat_stream.Chunk_run_started
                         { operation_id = Some "op-ext-effect" })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:1))
-                     (Wire_fleet.Chunk_tool_start
+                     (Wire_chat_stream.Chunk_tool_start
                         {
                           operation_id = Some "op-ext-effect";
                           tool_use_id = "tu-ext-1";
@@ -36611,7 +36611,7 @@ let () =
                         })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:2))
-                     (Wire_fleet.Chunk_reply_details
+                     (Wire_chat_stream.Chunk_reply_details
                         {
                           operation_id = Some "op-ext-effect";
                           reply = "discarded internal diagnostic";
@@ -36620,11 +36620,11 @@ let () =
                         })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:3))
-                     (Wire_fleet.Chunk_external_effect_completed
+                     (Wire_chat_stream.Chunk_external_effect_completed
                         { operation_id = Some "op-ext-effect" })
                 |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:4))
-                     (Wire_fleet.Chunk_turn_done
+                     (Wire_chat_stream.Chunk_turn_done
                         {
                           operation_id = Some "op-ext-effect";
                           turn_ref = None;
@@ -36639,11 +36639,11 @@ let () =
                 "" buf_tool_only.text;
               Alcotest.(check bool) "tool_only_settled is marked true" true
                 buf_tool_only.tool_only_settled;
-              let persisted_tool_row : Wire_fleet.chat_message =
+              let persisted_tool_row : Wire_chat_history.chat_message =
                 {
                   persisted_eof_row with
                   id = "m-tool-ext-1";
-                  role = Wire_fleet.Role_tool;
+                  role = Wire_chat_history.Role_tool;
                   content = "{\"ok\":true}";
                   tool_call_name = Some "masc_surface_post";
                   provenance =
@@ -36666,7 +36666,7 @@ let () =
                     let fl' =
                       Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                         ~operation_id:"op-bounded" ~position:(Some (Chat_frame_position.first ~seq:i))
-                        (Wire_fleet.Chunk_text_delta
+                        (Wire_chat_stream.Chunk_text_delta
                            {
                              operation_id = Some "op-bounded";
                              delta = "";
@@ -36795,7 +36795,7 @@ let () =
               in
               let m1, _ =
                 step_chunk m0
-                  (Wire_fleet.Chunk_tool_start
+                  (Wire_chat_stream.Chunk_tool_start
                      {
                        operation_id = Some "op-par";
                        tool_use_id = "scope-1-block-0";
@@ -36807,7 +36807,7 @@ let () =
               in
               let m2, _ =
                 step_chunk m1
-                  (Wire_fleet.Chunk_tool_start
+                  (Wire_chat_stream.Chunk_tool_start
                      {
                        operation_id = Some "op-par";
                        tool_use_id = "scope-1-block-1";
@@ -36819,7 +36819,7 @@ let () =
               in
               let m3, _ =
                 step_chunk m2
-                  (Wire_fleet.Chunk_tool_approval_event
+                  (Wire_chat_stream.Chunk_tool_approval_event
                      {
                        operation_id = Some "op-par";
                        tool_use_id = "call_second";
@@ -36848,7 +36848,7 @@ let () =
               (* 2. Direct-to-Observer handoff reopens transport-suspended tool but not quarantined tool *)
               let m_q, _ =
                 step_chunk m2
-                  (Wire_fleet.Chunk_tool_quarantined
+                  (Wire_chat_stream.Chunk_tool_quarantined
                      {
                        operation_id = Some "op-par";
                        tool_use_id = "scope-1-block-0";
@@ -36886,7 +36886,7 @@ let () =
                                       frame = None;
                                       chunk =
                                         Some
-                                          (Wire_fleet.Chunk_tool_end
+                                          (Wire_chat_stream.Chunk_tool_end
                                              {
                                                operation_id = Some "op-par";
                                                tool_use_id = "scope-1-block-1";

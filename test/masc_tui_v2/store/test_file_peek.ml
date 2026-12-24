@@ -12,21 +12,21 @@ let t0 = Clock.Mono.of_ns 1_000_000_000L
 let key k : Keymap.Input.key_event =
   { key = k; mods = { ctrl = false; alt = false; shift = false } }
 
-let keeper : Wire_fleet.keeper_summary =
+let keeper : Wire_keepers_roster.keeper_summary =
   {
     name = "alpha";
     group = Some "core";
     company = "core";
-    health = Wire_fleet.Keeper_healthy;
+    health = Wire_keepers_roster.Keeper_healthy;
     paused = false;
     keepalive_running = true;
-    activation_mode = Wire_fleet.Activation_autonomous;
+    activation_mode = Wire_keepers_roster.Activation_autonomous;
     runtime_id = "rt-1";
     model_id = Some "claude-opus";
     current_task_id = None;
     context =
       Observed.known ~observed_at:t0
-        (Wire_fleet.Context_measured
+        (Wire_keepers_roster.Context_measured
            {
              ratio = Some 0.25;
              tokens = 50_000;

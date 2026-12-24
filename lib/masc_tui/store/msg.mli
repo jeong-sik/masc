@@ -160,34 +160,34 @@ type http_reply =
       conversation_id : string;
       result : (Wire_personal_keepers.deleted_conversation, http_error) result;
     }
-  | Reply_dashboard_shell of (Wire_fleet.dashboard_shell, http_error) result
+  | Reply_dashboard_shell of (Wire_dashboard_shell.dashboard_shell, http_error) result
   | Reply_keepers_roster of {
       started_at : Clock.Mono.t;
-      result : (Wire_fleet.keepers_roster * Wire_fleet.keeper_roster_extras option * string option, http_error) result;
+      result : (Wire_keepers_roster.keepers_roster * Wire_keepers_roster.keeper_roster_extras option * string option, http_error) result;
     }
   | Reply_keeper_row of {
       keeper : string;
       observer_instance_id : string;
       started_at : Clock.Mono.t;
-      result : (Wire_fleet.named_roster_row * Wire_fleet.candle_observation option, http_error) result;
+      result : (Wire_keepers_roster.named_roster_row * Wire_keepers_roster.candle_observation option, http_error) result;
     }
   | Reply_keeper_turns of {
       started_at : Clock.Mono.t;
-      result : (Wire_fleet.keeper_turn_row list * string option, http_error) result;
+      result : (Wire_keeper_turns.keeper_turn_row list * string option, http_error) result;
     }
   | Reply_keeper_turn_records of {
       keeper : string;
-      result : (Wire_fleet.keeper_turn_records, http_error) result;
+      result : (Wire_turn_context_fill.keeper_turn_records, http_error) result;
     }
   | Reply_chat_history of {
       keeper : string;
-      result : (Wire_fleet.chat_history_page, http_error) result;
+      result : (Wire_chat_history.chat_history_page, http_error) result;
     }
   | Reply_chat_queue of {
       keeper : string;
       requested_at : Clock.Mono.t;
-      operations : Wire_fleet.chat_operation list;
-      running_batch : Wire_fleet.running_chat_batch option;
+      operations : Wire_chat_operations.chat_operation list;
+      running_batch : Wire_chat_operations.running_chat_batch option;
       result : (unit, http_error) result option;
     }
   | Reply_chat_absence of { keeper : string; operation_id : string; requested_at : Clock.Mono.t }
@@ -195,7 +195,7 @@ type http_reply =
       keeper : string;
       operation_id : string;
       requested_at : Clock.Mono.t;
-      result : (Wire_fleet.chat_operation, http_error) result;
+      result : (Wire_chat_operations.chat_operation, http_error) result;
     }
   | Reply_chat_operation_events of {
       keeper : string;
@@ -206,14 +206,14 @@ type http_reply =
   | Reply_turn_interrupt of {
       keeper : string;
       target : Cmd.keeper_turn_interrupt_target;
-      result : (Wire_fleet.turn_interrupt_response, http_error) result;
+      result : (Wire_turn_interrupt.turn_interrupt_response, http_error) result;
     }
   | Reply_keeper_lifecycle of {
       keeper : string;
-      op : Wire_fleet.keeper_lifecycle_op;
+      op : Wire_keeper_lifecycle.keeper_lifecycle_op;
       req_seq : int;
       modal_submission_id : int option;
-      result : (Wire_fleet.keeper_lifecycle_reply, http_error) result;
+      result : (Wire_keeper_lifecycle.keeper_lifecycle_reply, http_error) result;
     }
   (* Work *)
   | Reply_planning of (Wire_planning.planning_snapshot, planning_failure) result
@@ -842,12 +842,12 @@ type http_reply =
 
 val chat_status_reply :
   keeper:string -> operation_id:string -> requested_at:Clock.Mono.t ->
-  (Wire_fleet.chat_operation, http_error) result -> http_reply
+  (Wire_chat_operations.chat_operation, http_error) result -> http_reply
 
 type sse_event =
   | Sse_observer_handshake of Wire_observer.handshake_result
   | Sse_observer_delivery of Wire_observer.delivery
-  | Sse_fleet of Wire_fleet.fleet_stream_event
+  | Sse_fleet of Wire_fleet_stream.fleet_stream_event
   | Sse_log_frame of Wire_infra.system_log_frame
   | Sse_models_metrics_snapshot of Wire_runtime.models_metrics_snapshot
   | Sse_tool_series of Wire_tool_series.summary
@@ -889,7 +889,7 @@ type t =
       request_id : string;
       is_btw : bool;
       position : Chat_frame_position.t option;
-      chunk : Wire_fleet.chat_stream_chunk;
+      chunk : Wire_chat_stream.chat_stream_chunk;
     }
   | Chat_stream_decode_warning of {
       epoch : Epoch.t;

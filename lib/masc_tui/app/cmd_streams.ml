@@ -377,9 +377,9 @@ let execute_post_stream t ~epoch req =
                   note_frame_position position;
                   match Yojson.Safe.from_string frame.data with
                   | json -> (
-                      match Wire_fleet.decode_chat_stream_chunk json with
-                      | Ok Wire_fleet.Chunk_ignored -> ()
-                      | Ok (Wire_fleet.Chunk_accepted { state; _ } as chunk) ->
+                      match Wire_chat_stream.decode_chat_stream_chunk json with
+                      | Ok Wire_chat_stream.Chunk_ignored -> ()
+                      | Ok (Wire_chat_stream.Chunk_accepted { state; _ } as chunk) ->
                           Atomic.set acceptance (Some state);
                           publish_chunk ~position chunk
                       (* A refused re-POST also arrives as an error frame. It
@@ -387,36 +387,36 @@ let execute_post_stream t ~epoch req =
                          the store sends with it clears that failure once the
                          reply is persisted. *)
                       | Ok
-                          (( Wire_fleet.Chunk_turn_done _
-                           | Wire_fleet.Chunk_run_cancelled _
-                           | Wire_fleet.Chunk_error _ )
+                          (( Wire_chat_stream.Chunk_turn_done _
+                           | Wire_chat_stream.Chunk_run_cancelled _
+                           | Wire_chat_stream.Chunk_error _ )
                            as chunk) ->
                           Atomic.set terminal_seen true;
                           publish_chunk ~receipt:true ~position chunk
                       | Ok
-                          (( Wire_fleet.Chunk_run_started _
-                           | Wire_fleet.Chunk_runtime_attempt_started _
-                           | Wire_fleet.Chunk_provider_retry _
-                           | Wire_fleet.Chunk_continuation_checkpoint _
-                           | Wire_fleet.Chunk_native_tool_progress _
-                           | Wire_fleet.Chunk_tool_approval_event _
-                           | Wire_fleet.Chunk_stream_protocol_error _
-                           | Wire_fleet.Chunk_text_delta _
-                           | Wire_fleet.Chunk_thinking_delta _
-                           | Wire_fleet.Chunk_thinking_snapshot _
-                           | Wire_fleet.Chunk_model_content _
-                           | Wire_fleet.Chunk_model_response_start _
-                           | Wire_fleet.Chunk_model_response_stop _
-                           | Wire_fleet.Chunk_tool_start _
-                           | Wire_fleet.Chunk_tool_args _
-                           | Wire_fleet.Chunk_tool_block_end _
-                           | Wire_fleet.Chunk_tool_end _
-                           | Wire_fleet.Chunk_tool_quarantined _
-                           | Wire_fleet.Chunk_batch_bound _
-                           | Wire_fleet.Chunk_external_effect_completed _
-                           | Wire_fleet.Chunk_reply_details _
-                           | Wire_fleet.Chunk_attachment _
-                           | Wire_fleet.Chunk_media_delta _ ) as chunk) ->
+                          (( Wire_chat_stream.Chunk_run_started _
+                           | Wire_chat_stream.Chunk_runtime_attempt_started _
+                           | Wire_chat_stream.Chunk_provider_retry _
+                           | Wire_chat_stream.Chunk_continuation_checkpoint _
+                           | Wire_chat_stream.Chunk_native_tool_progress _
+                           | Wire_chat_stream.Chunk_tool_approval_event _
+                           | Wire_chat_stream.Chunk_stream_protocol_error _
+                           | Wire_chat_stream.Chunk_text_delta _
+                           | Wire_chat_stream.Chunk_thinking_delta _
+                           | Wire_chat_stream.Chunk_thinking_snapshot _
+                           | Wire_chat_stream.Chunk_model_content _
+                           | Wire_chat_stream.Chunk_model_response_start _
+                           | Wire_chat_stream.Chunk_model_response_stop _
+                           | Wire_chat_stream.Chunk_tool_start _
+                           | Wire_chat_stream.Chunk_tool_args _
+                           | Wire_chat_stream.Chunk_tool_block_end _
+                           | Wire_chat_stream.Chunk_tool_end _
+                           | Wire_chat_stream.Chunk_tool_quarantined _
+                           | Wire_chat_stream.Chunk_batch_bound _
+                           | Wire_chat_stream.Chunk_external_effect_completed _
+                           | Wire_chat_stream.Chunk_reply_details _
+                           | Wire_chat_stream.Chunk_attachment _
+                           | Wire_chat_stream.Chunk_media_delta _ ) as chunk) ->
                           publish_chunk ~position chunk
                       | Error reason -> publish_warning reason)
                   | exception Yojson.Json_error msg ->
@@ -425,14 +425,14 @@ let execute_post_stream t ~epoch req =
           in
           let attempt ep ~since_seq =
             let body =
-              Wire_fleet.encode_chat_submit_request { request with since_seq }
+              Wire_chat_submit.encode_chat_submit_request { request with since_seq }
               |> Yojson.Safe.to_string
             in
             Http_client.post_stream ~io:t.Executor_state.io ~clock:t.Executor_state.clock
               ~header_timeout_sec:chat_stream_header_timeout_sec
               ~content_type:"application/json" ~body ~on_response
               ~on_chunk:(on_chunk (Sse_wire.create_decoder ()))
-              ep ~path:Wire_fleet.keeper_chat_stream_path
+              ep ~path:Wire_chat_submit.keeper_chat_stream_path
             |> Result.map_error Executor_http.msg_error_of_http
           in
           let submitted_to = Executor_state.current_endpoint t in

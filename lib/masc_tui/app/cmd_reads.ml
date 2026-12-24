@@ -77,7 +77,7 @@ let read_chat_queue ~timeout_sec t ~keeper ~partial =
      operation at its last observed position. *)
   let rows acc =
     List.fold_left
-      (fun (seen, ordered) (row : Wire_fleet.chat_operation) ->
+      (fun (seen, ordered) (row : Wire_chat_operations.chat_operation) ->
          let id = Keeper_chat_operation.Operation_id.to_string row.id in
          if Fleet_state.String_set.mem id seen then seen, ordered
          else Fleet_state.String_set.add id seen, row :: ordered)
@@ -87,11 +87,11 @@ let read_chat_queue ~timeout_sec t ~keeper ~partial =
     if Atomic.get t.Executor_state.closed then
       rows acc, running_batch, Error (Msg.Transport (Health.Other_io "executor closed"))
     else
-      let path = Wire_fleet.chat_queue_path ~keeper ~after in
+      let path = Wire_chat_operations.chat_queue_path ~keeper ~after in
       let decode json =
-        Result.bind (Wire_fleet.decode_chat_queue ~after json) (fun page ->
+        Result.bind (Wire_chat_operations.decode_chat_queue ~after json) (fun page ->
           if Option.is_none after then
-            Result.map (fun batch -> (page, batch)) (Wire_fleet.decode_running_chat_batch json)
+            Result.map (fun batch -> (page, batch)) (Wire_chat_operations.decode_running_chat_batch json)
           else Ok (page, running_batch))
       in
       let page = match Http_client.get_raw ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~timeout_sec endpoint ~path with
@@ -237,25 +237,25 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_dashboard_shell
                 (fetch_and_decode_get t ~path
-                   ~decode:(Wire_fleet.decode_dashboard_shell ~observed_at))
+                   ~decode:(Wire_dashboard_shell.decode_dashboard_shell ~observed_at))
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keepers_roster ->
             let result =
               fetch_and_decode_get t ~path
-                ~decode:(Wire_fleet.decode_keepers_roster_snapshot ~observed_at)
+                ~decode:(Wire_keepers_roster.decode_keepers_roster_snapshot ~observed_at)
             in
             Msg.Http_reply { epoch; reply = Msg.Reply_keepers_roster { started_at = requested_at; result } }
         | Cmd.Get_keeper_row { keeper; observer_instance_id } ->
             let result = fetch_and_decode_get t ~path
-                ~decode:(Wire_fleet.decode_named_roster_row ~keeper ~observer_instance_id ~observed_at) in
+                ~decode:(Wire_keepers_roster.decode_named_roster_row ~keeper ~observer_instance_id ~observed_at) in
             Msg.Http_reply { epoch; reply = Msg.Reply_keeper_row { keeper; observer_instance_id; started_at = requested_at; result } }
         | Cmd.Get_keeper_turns ->
             (* A failed read must settle the reducer's in-flight reservation. *)
             let result =
               match fetch_and_decode_get t ~path ~decode:(fun json ->
-                Result.map (fun rows -> rows, Wire_fleet.keeper_turns_observer_instance_id json)
-                  (Wire_fleet.decode_keeper_turns json)) with
+                Result.map (fun rows -> rows, Wire_keeper_turns.keeper_turns_observer_instance_id json)
+                  (Wire_keeper_turns.decode_keeper_turns json)) with
               | result -> result
               | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
               | exception (Io_domain.Closed as ex) -> raise ex
@@ -266,7 +266,7 @@ let rec execute_get t ~epoch req =
         | Cmd.Get_keeper_turn_records { keeper; _ } ->
             let result =
               fetch_and_decode_get t ~path
-                ~decode:Wire_fleet.decode_keeper_turn_records
+                ~decode:Wire_turn_context_fill.decode_keeper_turn_records
             in
             Msg.Http_reply
               { epoch; reply = Msg.Reply_keeper_turn_records { keeper; result } }
@@ -282,7 +282,7 @@ let rec execute_get t ~epoch req =
             (* Preserve each exact observation until the reducer has consumed it.
                A delayed queued read cannot replace a running or terminal one. *)
             let decode json =
-              match Wire_fleet.decode_chat_operation json with
+              match Wire_chat_operations.decode_chat_operation json with
               | Ok row when String.equal (Keeper_chat_operation.Operation_id.to_string row.id) operation_id -> Ok row
               | Ok _ -> Error "chat operation returned a different id"
               | Error _ as err -> err
@@ -293,7 +293,7 @@ let rec execute_get t ~epoch req =
         | Cmd.Get_chat_history { keeper; _ } ->
             let result =
               fetch_and_decode_get t ~path
-                ~decode:Wire_fleet.decode_chat_history_page
+                ~decode:Wire_chat_history.decode_chat_history_page
             in
             Msg.Http_reply
               { epoch; reply = Msg.Reply_chat_history { keeper; result } }

@@ -10,7 +10,7 @@ type candidate_kind =
       arg : string;
       full_text : string;
     }
-  | Popup_mention of Wire_fleet.keeper_summary
+  | Popup_mention of Wire_keepers_roster.keeper_summary
 
 type candidate = {
   kind : candidate_kind;

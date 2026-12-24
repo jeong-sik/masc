@@ -221,19 +221,19 @@ let count_history_thinking_rows ~theme ~(mode : Fleet_state.thinking_display) ~w
       | Fleet_state.Thinking_hidden -> 0
       | Fleet_state.Thinking_folded -> (
           match thinking with
-          | Wire_fleet.Thinking_redacted | Wire_fleet.Thinking_partial _ -> 1
-          | Wire_fleet.Thinking_visible text ->
+          | Wire_chat_history.Thinking_redacted | Wire_chat_history.Thinking_partial _ -> 1
+          | Wire_chat_history.Thinking_visible text ->
               if String.equal (String.trim text) "" then 0 else 1)
       | Fleet_state.Thinking_full -> (
           match thinking with
-          | Wire_fleet.Thinking_redacted -> 1
-          | Wire_fleet.Thinking_visible text ->
+          | Wire_chat_history.Thinking_redacted -> 1
+          | Wire_chat_history.Thinking_visible text ->
               if String.equal (String.trim text) "" then 0
               else
                 1
                 + List.length
                     (Chat_tool_output.thinking_body_lines ~theme ~width text)
-          | Wire_fleet.Thinking_partial text ->
+          | Wire_chat_history.Thinking_partial text ->
               if String.equal (String.trim text) "" then 1
               else
                 1
@@ -690,13 +690,13 @@ let consecutive_tool_groups ~tools_mode ~same rows =
       loop [] rows
 
 let history_tool_groups ~tools_mode rows =
-  let can_group (row : Wire_fleet.chat_message) =
+  let can_group (row : Wire_chat_history.chat_message) =
     match row.role with
-    | Wire_fleet.Role_tool -> Option.is_none row.failure_kind
-    | Wire_fleet.Role_user | Wire_fleet.Role_peer _ | Wire_fleet.Role_assistant
-    | Wire_fleet.Role_system | Wire_fleet.Role_request_failure -> false
+    | Wire_chat_history.Role_tool -> Option.is_none row.failure_kind
+    | Wire_chat_history.Role_user | Wire_chat_history.Role_peer _ | Wire_chat_history.Role_assistant
+    | Wire_chat_history.Role_system | Wire_chat_history.Role_request_failure -> false
   in
-  let turn_ref (row : Wire_fleet.chat_message) =
+  let turn_ref (row : Wire_chat_history.chat_message) =
     match row.turn_ref, row.provenance with
     | Some id, _ -> Some id
     | None, Some { delivery_key = Autonomous_turn id; _ } ->
@@ -733,8 +733,8 @@ let stream_tool_groups ~tools_mode rows =
 (* RFC open-tool-carries-cohort-and-reach D4. Open work in the order the
    server lists it; calls that run at once are gathered under one piece. Row counting and drawing both read these pieces. *)
 type progress_piece =
-  | Progress_single of Wire_fleet.turn_open_activity
-  | Progress_batch of { size : int; members : Wire_fleet.turn_open_activity list }
+  | Progress_single of Wire_keeper_turns.turn_open_activity
+  | Progress_batch of { size : int; members : Wire_keeper_turns.turn_open_activity list }
 
 type progress_group =
   | Planned of int
@@ -744,17 +744,17 @@ type progress_group =
        run together. *)
 
 let concurrent_batch_of = function
-  | Wire_fleet.Open_tool { cohort = Some { Wire_fleet.concurrent = true; batch_size; batch_index }; _ }
+  | Wire_keeper_turns.Open_tool { cohort = Some { Wire_keeper_turns.concurrent = true; batch_size; batch_index }; _ }
     when batch_size > 1 ->
       Some (Planned batch_index, batch_size)
-  | Wire_fleet.Open_tool
-      { cohort = Some { Wire_fleet.concurrent = true; _ }; stage = Wire_fleet.Tool_executing; _ } ->
+  | Wire_keeper_turns.Open_tool
+      { cohort = Some { Wire_keeper_turns.concurrent = true; _ }; stage = Wire_keeper_turns.Tool_executing; _ } ->
       Some (Unplanned, 1)
-  | Wire_fleet.Open_tool
-      { cohort = Some { Wire_fleet.concurrent = true; _ }; stage = Wire_fleet.Tool_requested; _ }
-  | Wire_fleet.Open_tool { cohort = Some { Wire_fleet.concurrent = false; _ }; _ }
-  | Wire_fleet.Open_tool { cohort = None; _ }
-  | Wire_fleet.Open_response _ ->
+  | Wire_keeper_turns.Open_tool
+      { cohort = Some { Wire_keeper_turns.concurrent = true; _ }; stage = Wire_keeper_turns.Tool_requested; _ }
+  | Wire_keeper_turns.Open_tool { cohort = Some { Wire_keeper_turns.concurrent = false; _ }; _ }
+  | Wire_keeper_turns.Open_tool { cohort = None; _ }
+  | Wire_keeper_turns.Open_response _ ->
       None
 
 let same_group left right =
@@ -786,12 +786,12 @@ let progress_pieces activities =
   in
   go [] activities
 
-let progress_row_count (turn : Wire_fleet.active_turn) =
+let progress_row_count (turn : Wire_keeper_turns.active_turn) =
   match turn.preview with
-  | Some { Wire_fleet.open_activities = Some (_ :: _ as activities); _ } ->
+  | Some { Wire_keeper_turns.open_activities = Some (_ :: _ as activities); _ } ->
       List.fold_left
         (fun n -> function
           | Progress_single _ -> n + 1
           | Progress_batch { members; _ } -> n + 1 + List.length members)
         0 (progress_pieces activities)
-  | Some { Wire_fleet.open_activities = Some [] | None; _ } | None -> 0
+  | Some { Wire_keeper_turns.open_activities = Some [] | None; _ } | None -> 0

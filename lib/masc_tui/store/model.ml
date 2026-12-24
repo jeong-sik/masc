@@ -261,7 +261,7 @@ type inspector_fetched_image = {
 }
 
 type image_inspector_state = {
-  images : Wire_fleet.retained_image list;
+  images : Wire_chat_history.retained_image list;
   index : int;
   zoom : float;
   pan_x : float;
@@ -326,7 +326,7 @@ type t = {
 let current_inspected_image (st : image_inspector_state) =
   List.nth_opt st.images st.index
 
-let open_image_inspector ~read ~(images : Wire_fleet.retained_image list) ?index
+let open_image_inspector ~read ~(images : Wire_chat_history.retained_image list) ?index
     (m : t) =
   match images with
   | [] -> { m with image_inspector = None }
@@ -865,7 +865,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
 let active_inspector m = m.nav.inspector
 
 let tools_keeper_names m =
-  List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) (Fleet_state.keepers_list m.fleet)
+  List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) (Fleet_state.keepers_list m.fleet)
 
 let tools_surface_keeper m =
   Runtime_store.selected_tools_surface_keeper ~keeper_names:(tools_keeper_names m) m.runtime
@@ -900,7 +900,7 @@ let drawer_queue ~keeper m =
   let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
   let server_ids =
     queue.operations
-    |> List.fold_left (fun ids (row : Wire_fleet.chat_operation) ->
+    |> List.fold_left (fun ids (row : Wire_chat_operations.chat_operation) ->
          Fleet_state.String_set.add (Keeper_chat_operation.Operation_id.to_string row.id) ids) Fleet_state.String_set.empty
   in
   let remaining = Drafts.pending_txs_for_keeper ~keeper m.drafts
@@ -4736,7 +4736,7 @@ type pulse_hero_metrics = {
   candle_circulating_milli : string option;
 }
 
-let empty_scorecard : Wire_fleet.daily_scorecard =
+let empty_scorecard : Wire_dashboard_shell.daily_scorecard =
   {
     tasks_done_24h = Observed.unreported;
     tasks_done_total = Observed.unreported;
@@ -4755,7 +4755,7 @@ let empty_scorecard : Wire_fleet.daily_scorecard =
 let or_observed primary fallback =
   if Observed.is_value primary then primary else fallback
 
-let effective_scorecard m : Wire_fleet.daily_scorecard =
+let effective_scorecard m : Wire_dashboard_shell.daily_scorecard =
   let base, obs_at =
     match m.fleet.shell with
     | Observed.Value { data; observed_at; _ } ->
@@ -4843,7 +4843,7 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
     | None ->
         let run =
           List.fold_left
-            (fun acc (k : Wire_fleet.keeper_summary) ->
+            (fun acc (k : Wire_keepers_roster.keeper_summary) ->
               if k.keepalive_running && not k.paused then acc + 1 else acc)
             0 keepers
         in
@@ -4900,8 +4900,8 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
     | Some l -> Some l.circulating_milli
     | None -> (
         match m.fleet.candle_summary_fallback with
-        | Some (Wire_fleet.Candle_ready supply) -> Some supply.circulating_milli
-        | Some (Wire_fleet.Candle_off | Wire_fleet.Candle_disabled _) | None ->
+        | Some (Wire_keepers_roster.Candle_ready supply) -> Some supply.circulating_milli
+        | Some (Wire_keepers_roster.Candle_off | Wire_keepers_roster.Candle_disabled _) | None ->
             None)
   in
   {
@@ -5537,26 +5537,26 @@ let failing_keeper_diagnostics ~name (m : t) =
   | Some k -> (
       match (k.paused, k.health) with
       | ( false,
-          ( Wire_fleet.Keeper_failing | Wire_fleet.Keeper_degraded
-          | Wire_fleet.Keeper_recovering ) ) ->
+          ( Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_degraded
+          | Wire_keepers_roster.Keeper_recovering ) ) ->
           Fleet_roster.diagnostics_for ~keeper:name m.fleet
       | ( true,
-          ( Wire_fleet.Keeper_failing | Wire_fleet.Keeper_degraded
-          | Wire_fleet.Keeper_recovering ) )
+          ( Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_degraded
+          | Wire_keepers_roster.Keeper_recovering ) )
       | ( (true | false),
-          ( Wire_fleet.Keeper_healthy | Wire_fleet.Keeper_working
-          | Wire_fleet.Keeper_idle | Wire_fleet.Keeper_paused
-          | Wire_fleet.Keeper_offline | Wire_fleet.Keeper_booting ) ) ->
+          ( Wire_keepers_roster.Keeper_healthy | Wire_keepers_roster.Keeper_working
+          | Wire_keepers_roster.Keeper_idle | Wire_keepers_roster.Keeper_paused
+          | Wire_keepers_roster.Keeper_offline | Wire_keepers_roster.Keeper_booting ) ) ->
           None)
 
 let keeper_failing_since ~name (m : t) =
   Option.bind (failing_keeper_diagnostics ~name m)
-    (fun (d : Wire_fleet.keeper_diagnostics) -> d.failing_since_unix)
+    (fun (d : Wire_keeper_diagnostics.keeper_diagnostics) -> d.failing_since_unix)
 
 (* The run of failed turns, read under the rule of [keeper_failing_since]. *)
 let keeper_turn_failure_streak ~name (m : t) =
   Option.bind (failing_keeper_diagnostics ~name m)
-    (fun (d : Wire_fleet.keeper_diagnostics) -> d.turn_failure_streak)
+    (fun (d : Wire_keeper_diagnostics.keeper_diagnostics) -> d.turn_failure_streak)
 
 let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
   let lang = m.lang in
@@ -5571,30 +5571,30 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
           (not k.paused)
           &&
           match k.health with
-          | Wire_fleet.Keeper_paused | Wire_fleet.Keeper_offline -> false
-          | Wire_fleet.Keeper_healthy
-          | Wire_fleet.Keeper_working
-          | Wire_fleet.Keeper_idle
-          | Wire_fleet.Keeper_degraded
-          | Wire_fleet.Keeper_recovering
-          | Wire_fleet.Keeper_failing
-          | Wire_fleet.Keeper_booting ->
+          | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_offline -> false
+          | Wire_keepers_roster.Keeper_healthy
+          | Wire_keepers_roster.Keeper_working
+          | Wire_keepers_roster.Keeper_idle
+          | Wire_keepers_roster.Keeper_degraded
+          | Wire_keepers_roster.Keeper_recovering
+          | Wire_keepers_roster.Keeper_failing
+          | Wire_keepers_roster.Keeper_booting ->
               true
         in
         let unhealthy =
           runnable
           &&
           match k.health with
-          | Wire_fleet.Keeper_failing
-          | Wire_fleet.Keeper_degraded
-          | Wire_fleet.Keeper_recovering ->
+          | Wire_keepers_roster.Keeper_failing
+          | Wire_keepers_roster.Keeper_degraded
+          | Wire_keepers_roster.Keeper_recovering ->
               true
-          | Wire_fleet.Keeper_healthy
-          | Wire_fleet.Keeper_working
-          | Wire_fleet.Keeper_idle
-          | Wire_fleet.Keeper_paused
-          | Wire_fleet.Keeper_offline
-          | Wire_fleet.Keeper_booting ->
+          | Wire_keepers_roster.Keeper_healthy
+          | Wire_keepers_roster.Keeper_working
+          | Wire_keepers_roster.Keeper_idle
+          | Wire_keepers_roster.Keeper_paused
+          | Wire_keepers_roster.Keeper_offline
+          | Wire_keepers_roster.Keeper_booting ->
               false
         in
         (runnable, unhealthy)
@@ -5616,7 +5616,7 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
                  the pane's width, and the blocker summary after them can
                  carry a whole provider error message. *)
               Option.map
-                (fun (streak : Wire_fleet.turn_failure_streak) ->
+                (fun (streak : Wire_keeper_diagnostics.turn_failure_streak) ->
                   let turns =
                     say
                       ~ko:(Printf.sprintf "연속 실패 %d회" streak.count)
@@ -5698,10 +5698,10 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
       | Some d when is_runnable -> (
           let actionable_disp =
             match d.operator_disposition with
-            | Some (Wire_fleet.Disp_pass | Wire_fleet.Disp_skipped | Wire_fleet.Disp_user_cancelled)
+            | Some (Wire_keeper_diagnostics.Disp_pass | Wire_keeper_diagnostics.Disp_skipped | Wire_keeper_diagnostics.Disp_user_cancelled)
             | None ->
                 None
-            | Some (Wire_fleet.Disp_actionable disp) ->
+            | Some (Wire_keeper_diagnostics.Disp_actionable disp) ->
                 let reason =
                   match d.operator_disposition_reason with
                   | Some r -> ": " ^ r
@@ -5713,10 +5713,10 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
           | Some _ as a -> a
           | None -> (
               match d.next_action with
-              | Some (Wire_fleet.Action_none | Wire_fleet.Action_direct_message)
+              | Some (Wire_keeper_diagnostics.Action_none | Wire_keeper_diagnostics.Action_direct_message)
               | None ->
                   None
-              | Some (Wire_fleet.Action_other act) -> Some act))
+              | Some (Wire_keeper_diagnostics.Action_other act) -> Some act))
       | Some _ | None -> None
     in
     let wait_part =

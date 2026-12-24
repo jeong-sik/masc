@@ -3,7 +3,7 @@
     [Query.publishedArtifact].
 
     Exercises the exact percent-encoded [GET /graphql?query=...] URLs built by
-    [Wire_fleet.keepers_turns_path], [Wire_gate.gate_path],
+    [Wire_keeper_turns.keepers_turns_path], [Wire_gate.gate_path],
     [Wire_artifacts.published_artifacts_path], and
     [Wire_artifacts.published_artifact_detail_path] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
@@ -14,7 +14,7 @@ module Audit = Keeper_approval.Audit
 module Rules_types = Keeper_approval_queue_rules_types
 module A = Published_artifact
 module S = Published_artifact_store
-module Wire_fleet = Masc_tui_protocol.Wire_fleet
+module Wire_keeper_turns = Masc_tui_protocol.Wire_keeper_turns
 module Wire_gate = Masc_tui_protocol.Wire_gate
 module Wire_artifacts = Masc_tui_protocol.Wire_artifacts
 module Turns_query = Masc_tui_protocol.Keeper_turns_graphql_query
@@ -167,7 +167,7 @@ let test_generated_queries_and_get_paths () =
         (String.starts_with ~prefix:"/graphql?query=" path);
       Alcotest.(check bool) (label ^ " fits 7500B URL budget") true
         (String.length path <= 7500))
-    [ ("keepers_turns_path", Wire_fleet.keepers_turns_path)
+    [ ("keepers_turns_path", Wire_keeper_turns.keepers_turns_path)
     ; ("gate_path", Wire_gate.gate_path)
     ; ("published_artifacts_path", Wire_artifacts.published_artifacts_path)
     ; ("published_artifact_detail_path (latest)", detail_latest)
@@ -198,15 +198,15 @@ let test_keeper_turns_roundtrip () =
      and reads_keeper filters unreadable keepers. *)
   let before_json =
     exec_get_path ~config ~reads_keeper:(fun k -> String.equal k "alpha")
-      ~observer_instance_id:"inst-tui-turns.7" Wire_fleet.keepers_turns_path
+      ~observer_instance_id:"inst-tui-turns.7" Wire_keeper_turns.keepers_turns_path
   in
   Alcotest.(check (option string)) "observerInstanceId decoded"
     (Some "inst-tui-turns.7")
-    (Wire_fleet.keeper_turns_observer_instance_id before_json);
+    (Wire_keeper_turns.keeper_turns_observer_instance_id before_json);
   (match ok_or_fail "decode_keeper_turns before owners"
-           (Wire_fleet.decode_keeper_turns before_json)
+           (Wire_keeper_turns.decode_keeper_turns before_json)
    with
-   | [ { keeper_name = "alpha"; chat_control_token = None; state = Wire_fleet.Turn_unavailable detail } ] ->
+   | [ { keeper_name = "alpha"; chat_control_token = None; state = Wire_keeper_turns.Turn_unavailable detail } ] ->
        Alcotest.(check bool) "unavailable detail non-empty" true
          (String.length (String.trim detail) > 0)
    | _ -> Alcotest.fail "expected single Turn_unavailable row for alpha");
@@ -218,29 +218,29 @@ let test_keeper_turns_roundtrip () =
        Alcotest.fail (Keeper_owner_registry.install_error_to_string err));
   let after_json =
     exec_get_path ~config ~reads_keeper:(fun _ -> true)
-      ~observer_instance_id:"inst-tui-turns.8" Wire_fleet.keepers_turns_path
+      ~observer_instance_id:"inst-tui-turns.8" Wire_keeper_turns.keepers_turns_path
   in
   let rows =
     ok_or_fail "decode_keeper_turns after owners"
-      (Wire_fleet.decode_keeper_turns after_json)
+      (Wire_keeper_turns.decode_keeper_turns after_json)
   in
   Alcotest.(check (list string)) "sorted keeper names" [ "alpha"; "beta" ]
-    (List.map (fun (r : Wire_fleet.keeper_turn_row) -> r.keeper_name) rows);
+    (List.map (fun (r : Wire_keeper_turns.keeper_turn_row) -> r.keeper_name) rows);
   List.iter
-    (fun (r : Wire_fleet.keeper_turn_row) ->
+    (fun (r : Wire_keeper_turns.keeper_turn_row) ->
       Alcotest.(check bool) (r.keeper_name ^ " has chat_control_token") true
         (Option.is_some r.chat_control_token);
       match r.state with
-      | Wire_fleet.Turn_idle -> ()
-      | Wire_fleet.Turn_active _ | Wire_fleet.Turn_unavailable _ ->
+      | Wire_keeper_turns.Turn_idle -> ()
+      | Wire_keeper_turns.Turn_active _ | Wire_keeper_turns.Turn_unavailable _ ->
           Alcotest.failf "expected Turn_idle for %s" r.keeper_name)
     rows;
   (* Player caller without CanReadState fails closed. *)
   let denied_json =
     exec_get_path ~config ~caller:(player_caller ())
-      ~reads_keeper:(fun _ -> true) Wire_fleet.keepers_turns_path
+      ~reads_keeper:(fun _ -> true) Wire_keeper_turns.keepers_turns_path
   in
-  ignore (expect_err "player denied keeperTurns" (Wire_fleet.decode_keeper_turns denied_json))
+  ignore (expect_err "player denied keeperTurns" (Wire_keeper_turns.decode_keeper_turns denied_json))
 
 let test_dashboard_gate_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->

@@ -24,8 +24,8 @@ let payment_block : Wire_runtime_standing.t option =
       cause = Some Wire_runtime_standing.Cause_payment; until = None }
 
 (* A measured context reading: [ratio] of a 200k-token window. *)
-let measured_context ratio : Wire_fleet.context_reading =
-  Wire_fleet.Context_measured
+let measured_context ratio : Wire_keepers_roster.context_reading =
+  Wire_keepers_roster.Context_measured
     {
       ratio = Some ratio;
       tokens = Float.to_int (ratio *. 200_000.0);
@@ -179,15 +179,15 @@ let make_rich_model ~lang ~cols ~rows =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang () in
   let freshness = { m0.freshness with last_wall_unix = now_unix } in
   (* Fleet keepers + Done tasks for Company & Cost/Solved join *)
-  let keeper_a : Wire_fleet.keeper_summary =
+  let keeper_a : Wire_keepers_roster.keeper_summary =
     {
       name = "e-masc-the-leader";
       group = Some "MASC Core Eng";
       company = "MASC Core Eng";
-      health = Wire_fleet.Keeper_working;
+      health = Wire_keepers_roster.Keeper_working;
       paused = false;
       keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "claude-opus-1";
       model_id = Some "claude-opus-4";
       current_task_id = Some "task-3898";
@@ -197,7 +197,7 @@ let make_rich_model ~lang ~cols ~rows =
       active_turn = None;
     }
   in
-  let keeper_b : Wire_fleet.keeper_summary =
+  let keeper_b : Wire_keepers_roster.keeper_summary =
     {
       keeper_a with
       name = "code-reviewer";
@@ -1937,7 +1937,7 @@ let test_p1_p2_verifier_regressions () =
 
 let test_p1_7_fleet_health_counts_ssot () =
   let mk_k ~name ~health ?(paused = false) ?(keepalive_running = true) () :
-      Wire_fleet.keeper_summary =
+      Wire_keepers_roster.keeper_summary =
     {
       name;
       group = Some "MASC Core";
@@ -1945,7 +1945,7 @@ let test_p1_7_fleet_health_counts_ssot () =
       health;
       paused;
       keepalive_running;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "sonnet";
       model_id = Some "claude-sonnet-4";
       current_task_id = None;
@@ -1959,15 +1959,15 @@ let test_p1_7_fleet_health_counts_ssot () =
      5 failing (with keepalive_running=true!), 16 ordinary offline keepers. *)
   let keepers =
     List.init 3 (fun i ->
-        mk_k ~name:(Printf.sprintf "work-%d" i) ~health:Wire_fleet.Keeper_working ())
+        mk_k ~name:(Printf.sprintf "work-%d" i) ~health:Wire_keepers_roster.Keeper_working ())
     @ List.init 7 (fun i ->
-        mk_k ~name:(Printf.sprintf "ok-%d" i) ~health:Wire_fleet.Keeper_healthy ())
-    @ [ mk_k ~name:"deg-0" ~health:Wire_fleet.Keeper_degraded () ]
+        mk_k ~name:(Printf.sprintf "ok-%d" i) ~health:Wire_keepers_roster.Keeper_healthy ())
+    @ [ mk_k ~name:"deg-0" ~health:Wire_keepers_roster.Keeper_degraded () ]
     @ List.init 5 (fun i ->
-        mk_k ~name:(Printf.sprintf "fail-%d" i) ~health:Wire_fleet.Keeper_failing
+        mk_k ~name:(Printf.sprintf "fail-%d" i) ~health:Wire_keepers_roster.Keeper_failing
           ~keepalive_running:true ())
     @ List.init 16 (fun i ->
-        mk_k ~name:(Printf.sprintf "off-%d" i) ~health:Wire_fleet.Keeper_offline
+        mk_k ~name:(Printf.sprintf "off-%d" i) ~health:Wire_keepers_roster.Keeper_offline
           ~keepalive_running:false ())
   in
   let hc = Fleet_roster.fleet_health_counts keepers in
@@ -1983,8 +1983,8 @@ let test_p1_7_fleet_health_counts_ssot () =
     (hc.working + hc.healthy + hc.degraded);
   Alcotest.(check int) "total partition invariant" hc.total
     (hc.active + hc.failing + hc.paused + hc.offline);
-  let k_off = mk_k ~name:"stopped-k" ~health:Wire_fleet.Keeper_offline ~keepalive_running:false () in
-  let k_fail = mk_k ~name:"broken-k" ~health:Wire_fleet.Keeper_failing () in
+  let k_off = mk_k ~name:"stopped-k" ~health:Wire_keepers_roster.Keeper_offline ~keepalive_running:false () in
+  let k_fail = mk_k ~name:"broken-k" ~health:Wire_keepers_roster.Keeper_failing () in
   Alcotest.(check bool) "Keeper_offline maps to Health.Idle (not Down)" true
     (match Fleet_live_state.keeper_live_state k_off with
     | Health.Idle -> true
@@ -2005,15 +2005,15 @@ let test_p1_7_fleet_health_counts_ssot () =
         false)
 
 let test_p1_5_infra_sandboxes_404_fallback_honesty () =
-  let mk_k ~name ~health : Wire_fleet.keeper_summary =
+  let mk_k ~name ~health : Wire_keepers_roster.keeper_summary =
     {
       name;
       group = Some "MASC Core";
       company = "MASC Core";
       health;
       paused = false;
-      keepalive_running = (health <> Wire_fleet.Keeper_offline);
-      activation_mode = Wire_fleet.Activation_autonomous;
+      keepalive_running = (health <> Wire_keepers_roster.Keeper_offline);
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "sonnet";
       model_id = None;
       current_task_id = None;
@@ -2025,12 +2025,12 @@ let test_p1_5_infra_sandboxes_404_fallback_honesty () =
   in
   let keepers =
     List.init 5 (fun i ->
-        mk_k ~name:(Printf.sprintf "vm-ok-%02d" i) ~health:Wire_fleet.Keeper_healthy)
+        mk_k ~name:(Printf.sprintf "vm-ok-%02d" i) ~health:Wire_keepers_roster.Keeper_healthy)
     @ List.init 14 (fun i ->
-        mk_k ~name:(Printf.sprintf "vm-off-%02d" i) ~health:Wire_fleet.Keeper_offline)
+        mk_k ~name:(Printf.sprintf "vm-off-%02d" i) ~health:Wire_keepers_roster.Keeper_offline)
   in
   let profiles =
-    List.map (fun (k : Wire_fleet.keeper_summary) -> (k.name, Wire_fleet.Profile_microvm))
+    List.map (fun (k : Wire_keepers_roster.keeper_summary) -> (k.name, Wire_keepers_roster.Profile_microvm))
       keepers
   in
   let fleet = Fleet_roster.apply_keepers ~observed_at:now_mono keepers Fleet_state.empty in
@@ -2044,7 +2044,7 @@ let test_p1_5_infra_sandboxes_404_fallback_honesty () =
   Alcotest.(check bool) "Keeper health cannot supply a socket observation" true
     (Option.is_none (Infra_store.sandbox_snapshot infra)
      && List.for_all (function
-            | Infra_store.Declared { profile = Wire_fleet.Profile_microvm; _ } -> true
+            | Infra_store.Declared { profile = Wire_keepers_roster.Profile_microvm; _ } -> true
             | Infra_store.Declared _ | Infra_store.Reported _ | Infra_store.Retained _ -> false)
           view.entries)
 
@@ -2055,13 +2055,13 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   let active_keepers =
     List.init 32 (fun i ->
         {
-          Wire_fleet.name = Printf.sprintf "active-keeper-%02d" i;
+          Wire_keepers_roster.name = Printf.sprintf "active-keeper-%02d" i;
           group = Some "MASC Core";
           company = "MASC Core";
-          health = Wire_fleet.Keeper_healthy;
+          health = Wire_keepers_roster.Keeper_healthy;
           paused = false;
           keepalive_running = true;
-          activation_mode = Wire_fleet.Activation_autonomous;
+          activation_mode = Wire_keepers_roster.Activation_autonomous;
           runtime_id = "sonnet";
           model_id = None;
           current_task_id = None;
@@ -3376,7 +3376,7 @@ let test_sandbox_d5_progressive_disclosure () =
           ~entries:
             [
               Infra_store.Declared
-                { keeper = "decl-k"; profile = Wire_fleet.Profile_microvm };
+                { keeper = "decl-k"; profile = Wire_keepers_roster.Profile_microvm };
             ]));
   Alcotest.(check (list string))
     "microvm with zero metrics drops rtt and fail24"

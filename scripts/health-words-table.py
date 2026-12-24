@@ -27,7 +27,7 @@ from pathlib import Path
 
 SERVER_FILE = "lib/keeper/keeper_status_runtime.ml"
 ATTENTION_SERVER_FILE = "lib/keeper/keeper_status_bridge_blocker.ml"
-TUI_FILE = "lib/masc_tui/protocol/wire_fleet.ml"
+TUI_FILE = "lib/masc_tui/protocol/wire_keepers_roster.ml"
 GROUP_BAR_FILE = "dashboard/src/workspaces/keepers/keeper-group-bar.ts"
 DIAGNOSTICS_FILE = "dashboard/src/api/keeper-diagnostics.ts"
 PULSE_FILE = "dashboard/src/workspaces/pulse/pulse-model.ts"

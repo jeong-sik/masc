@@ -42,23 +42,23 @@ module History_rows : sig
   val rows :
     t ->
     layout:history_layout ->
-    messages:Masc_tui_protocol.Wire_fleet.chat_message list ->
+    messages:Masc_tui_protocol.Wire_chat_history.chat_message list ->
     Keeper_transcript_rows.transcript_row list
 
   val rows_array :
     t ->
     layout:history_layout ->
-    messages:Masc_tui_protocol.Wire_fleet.chat_message list ->
+    messages:Masc_tui_protocol.Wire_chat_history.chat_message list ->
     Keeper_transcript_rows.transcript_row array
 end
 
 val peer_label :
   Masc_tui_core.Say.lang ->
-  Masc_tui_protocol.Wire_fleet.chat_peer ->
-  Masc_tui_protocol.Wire_fleet.chat_surface option ->
+  Masc_tui_protocol.Wire_chat_history.chat_peer ->
+  Masc_tui_protocol.Wire_chat_history.chat_surface option ->
   string
 (** Header label for a non-operator user row, combining sanitized author and
     connector origin (e.g. [<nick> · Discord · <server> · #<channel>]),
     omitting absent or control-only parts. *)
 
-val build_history_rows : layout:history_layout -> Masc_tui_protocol.Wire_fleet.chat_message list -> Keeper_transcript_rows.transcript_row list
+val build_history_rows : layout:history_layout -> Masc_tui_protocol.Wire_chat_history.chat_message list -> Keeper_transcript_rows.transcript_row list

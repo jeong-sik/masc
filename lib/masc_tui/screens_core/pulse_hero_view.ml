@@ -5,10 +5,10 @@ open Masc_tui_protocol
 open Masc_tui_store
 let caps = Presenter.default_capabilities
 
-let fleet_sparkline_samples (groups : Wire_fleet.company_group list) =
+let fleet_sparkline_samples (groups : Keeper_companies.company_group list) =
   let max_len =
     List.fold_left
-      (fun acc (g : Wire_fleet.company_group) ->
+      (fun acc (g : Keeper_companies.company_group) ->
         Int.max acc (List.length g.sparkline_24h))
       0 groups
   in
@@ -17,7 +17,7 @@ let fleet_sparkline_samples (groups : Wire_fleet.company_group list) =
     let sums = Array.make max_len 0.0 in
     let seen = Array.make max_len false in
     List.iter
-      (fun (g : Wire_fleet.company_group) ->
+      (fun (g : Keeper_companies.company_group) ->
         let arr = Array.of_list g.sparkline_24h in
         let n = Array.length arr in
         let offset = max_len - n in
@@ -111,15 +111,15 @@ let candle_unattributed_count (m : Model.t) =
 
 (* ---------- Top 4-KPI Hero Band (h=4, surface_1 + v-hairlines, ZERO nested boxes) ---------- *)
 
-let verification_outcome_counts (scorecard : Wire_fleet.daily_scorecard) =
+let verification_outcome_counts (scorecard : Wire_dashboard_shell.daily_scorecard) =
   match Observed.to_option scorecard.verifications_passed_24h,
         Observed.to_option scorecard.verifications_rejected_24h with
   | Some passed, Some rejected -> Some (passed, rejected)
   | (None, _ | Some _, None) -> None
 
 let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) ~(groups : Wire_fleet.company_group list)
-    ~(hero : Model.pulse_hero_metrics) ~(sc : Wire_fleet.daily_scorecard) ~bp =
+    ~(model : Model.t) ~(groups : Keeper_companies.company_group list)
+    ~(hero : Model.pulse_hero_metrics) ~(sc : Wire_dashboard_shell.daily_scorecard) ~bp =
   if Rect.is_empty rect then ()
   else
     let lang = model.lang in
@@ -178,7 +178,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
       else
         let ft =
           List.fold_left
-            (fun acc (g : Wire_fleet.company_group) -> acc + g.failing_count)
+            (fun acc (g : Keeper_companies.company_group) -> acc + g.failing_count)
             0 groups
         in
         (hero.running_keepers, hero.total_keepers, ft)

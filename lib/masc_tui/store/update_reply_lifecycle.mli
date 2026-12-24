@@ -7,8 +7,8 @@ open Masc_tui_protocol
 val apply :
   now:Clock.Mono.t ->
   keeper:string ->
-  op:Wire_fleet.keeper_lifecycle_op ->
+  op:Wire_keeper_lifecycle.keeper_lifecycle_op ->
   req_seq:int ->
   modal_submission_id:int option ->
-  (Wire_fleet.keeper_lifecycle_reply, Msg.http_error) result ->
+  (Wire_keeper_lifecycle.keeper_lifecycle_reply, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list

@@ -14,10 +14,10 @@ type window = {
 }
 
 let window_hours = [ 6; 24 ]
-let slots_per_hour = 3600 / Wire_fleet.turn_slot_seconds
+let slots_per_hour = 3600 / Wire_turn_pulse.turn_slot_seconds
 
-let window ~now_unix ~hours (pulse : Wire_fleet.turn_pulse) =
-  let slot = Wire_fleet.turn_slot_seconds in
+let window ~now_unix ~hours (pulse : Wire_turn_pulse.turn_pulse) =
+  let slot = Wire_turn_pulse.turn_slot_seconds in
   let current_slot = int_of_float now_unix / slot * slot in
   let window_start = current_slot - (((hours * slots_per_hour) - 1) * slot) in
   let empty =
@@ -37,7 +37,7 @@ let window ~now_unix ~hours (pulse : Wire_fleet.turn_pulse) =
     }
   in
   List.fold_left
-    (fun acc (s : Wire_fleet.turn_slot) ->
+    (fun acc (s : Wire_turn_pulse.turn_slot) ->
       if s.starts_at < window_start then acc
       else
         {
@@ -103,5 +103,5 @@ let missing_pulse_rows = 1
 
 let block_rows = function
   | None -> hairline_rows + missing_pulse_rows + next_due_rows
-  | Some (_ : Wire_fleet.turn_pulse) ->
+  | Some (_ : Wire_turn_pulse.turn_pulse) ->
       hairline_rows + (rows_per_window * List.length window_hours) + next_due_rows

@@ -371,27 +371,27 @@ and submit_composer ~now ~mode (m : Model.t) =
                action. *)
             let effective_mode, wire_mode, steer_refusal =
               if not keeper_is_busy then
-                (Drafts.Mode_direct, Wire_fleet.Follow_up, None)
+                (Drafts.Mode_direct, Wire_chat_submit.Follow_up, None)
               else
                 match mode with
                 | Drafts.Mode_steer -> (
                     match Chat_submit.resolve_steer ~keeper m with
                     | Chat_submit.Steer_own { control_token; operation_id } ->
                         ( Drafts.Mode_steer
-                        , Wire_fleet.Steer { control_token; operation_id }
+                        , Wire_chat_submit.Steer { control_token; operation_id }
                         , None )
                     | Chat_submit.Steer_autonomous_turn
                         { control_token; interrupt_token } ->
                         ( Drafts.Mode_steer
-                        , Wire_fleet.Steer_autonomous_turn
+                        , Wire_chat_submit.Steer_autonomous_turn
                             { control_token; interrupt_token }
                         , None )
                     | Chat_submit.Steer_refused refusal ->
-                        (Drafts.Mode_follow_up, Wire_fleet.Follow_up, Some refusal))
+                        (Drafts.Mode_follow_up, Wire_chat_submit.Follow_up, Some refusal))
                 | Drafts.Mode_follow_up ->
-                    (Drafts.Mode_follow_up, Wire_fleet.Follow_up, None)
+                    (Drafts.Mode_follow_up, Wire_chat_submit.Follow_up, None)
                 | Drafts.Mode_direct ->
-                    (Drafts.Mode_direct, Wire_fleet.Follow_up, None)
+                    (Drafts.Mode_direct, Wire_chat_submit.Follow_up, None)
             in
             let drafts0 = Drafts.set_active_keeper keeper m.drafts in
             match

@@ -72,7 +72,7 @@ type hub_event =
     }
   | Observer_handshake of Wire_observer.handshake_result
   | Observer_delivery of Wire_observer.delivery
-  | Fleet_event of Wire_fleet.fleet_stream_event
+  | Fleet_event of Wire_fleet_stream.fleet_stream_event
   | Raw_frame of { stream : Stream_spec.kind; name : string option; frame : Sse_wire.frame }
 
 type t

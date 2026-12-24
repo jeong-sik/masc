@@ -52,8 +52,8 @@ type active_tool_call = {
 }
 
 type chat_queue = {
-  operations : Wire_fleet.chat_operation list;
-  running_batch : Wire_fleet.running_chat_batch option;
+  operations : Wire_chat_operations.chat_operation list;
+  running_batch : Wire_chat_operations.running_chat_batch option;
   read : unit Observed.t;
 }
 
@@ -70,7 +70,7 @@ type chat_stream_buffer = {
   thinking : string;
   model_activity : Model_activity.t;
   tools : active_tool_call list;
-  attachments : Wire_fleet.retained_image list;
+  attachments : Wire_chat_history.retained_image list;
   active_runtime_id : string option;
   attempt_index : int option;
   retry_notice : string option;
@@ -92,36 +92,36 @@ let buffer_operation_ids (buf : chat_stream_buffer) =
   | Some _ | None -> [ primary ]
 
 type t = {
-  shell : Wire_fleet.dashboard_shell Observed.t;
-  raw_shell_scorecard : Wire_fleet.daily_scorecard option;
-  keepers : Wire_fleet.keeper_summary list Observed.t;
+  shell : Wire_dashboard_shell.dashboard_shell Observed.t;
+  raw_shell_scorecard : Wire_dashboard_shell.daily_scorecard option;
+  keepers : Wire_keepers_roster.keeper_summary list Observed.t;
   roster_read_order : Roster_order.t;
-  unreadable_keepers : Wire_fleet.unreadable_keeper list;
-  declared_keepers : Wire_fleet.declared_keeper list;
-  turns : Wire_fleet.keeper_turn_row list Observed.t;
+  unreadable_keepers : Wire_keepers_roster.unreadable_keeper list;
+  declared_keepers : Wire_keepers_roster.declared_keeper list;
+  turns : Wire_keeper_turns.keeper_turn_row list Observed.t;
   turns_observer_instance_id : string option;
   turns_scope_since : Clock.Mono.t option;
   turns_background_refresh : bool;
   turns_pending_lifecycle : String_set.t;
   turns_refresh_queued : bool;
-  turn_preview_updates : Wire_fleet.turn_preview_update String_map.t;
+  turn_preview_updates : Wire_keeper_turns.turn_preview_update String_map.t;
   worked : (float * int) String_map.t;
       (** Last observed successful completion per Keeper as (Unix time, elapsed ms). *)
   interrupting_turn_tokens : string String_map.t;
   esc_attempted_turn_tokens : string String_map.t;
   esc_attempted_operation_ids : string String_map.t;
-  turn_records : Wire_fleet.keeper_turn_records Observed.t String_map.t;
+  turn_records : Wire_turn_context_fill.keeper_turn_records Observed.t String_map.t;
   chat_control_tokens : string String_map.t;
-  sandbox_profiles : Wire_fleet.keeper_sandbox_profile String_map.t;
+  sandbox_profiles : Wire_keepers_roster.keeper_sandbox_profile String_map.t;
   candle_balances_milli : int String_map.t;
-  candle_summary_fallback : Wire_fleet.candle_observation option;
-  turn_pulses : Wire_fleet.turn_pulse String_map.t;
-  keeper_diagnostics : Wire_fleet.keeper_diagnostics String_map.t;
+  candle_summary_fallback : Wire_keepers_roster.candle_observation option;
+  turn_pulses : Wire_turn_pulse.turn_pulse String_map.t;
+  keeper_diagnostics : Wire_keeper_diagnostics.keeper_diagnostics String_map.t;
   roster_total : int option;
   roster_truncated : bool;
   wall_unix : float;
-  fleet_reading : Wire_fleet.fleet_stream_reading Observed.t;
-  fleet_degradation : Wire_fleet.fleet_degradation option;
+  fleet_reading : Wire_fleet_stream.fleet_stream_reading Observed.t;
+  fleet_degradation : Wire_fleet_stream.fleet_degradation option;
   fleet_mode : Nav.keepers_fleet_mode;
   group_axis : group_axis;
   selected_index : int;
@@ -132,7 +132,7 @@ type t = {
   selected_collapsed_company : string option;
   collapsed_companies : String_set.t;
   attention_names : String_set.t;
-  chat_histories : Wire_fleet.chat_history_page Observed.t String_map.t;
+  chat_histories : Wire_chat_history.chat_history_page Observed.t String_map.t;
   chat_queues : chat_queue String_map.t;
   chat_streams : chat_stream_buffer String_map.t;
   cut_replies : Cut_reply.t Observed.t Operation_map.t;
@@ -245,7 +245,7 @@ let keepers_list t =
 
 let find_keeper ~name t =
   List.find_opt
-    (fun (k : Wire_fleet.keeper_summary) -> String.equal k.name name)
+    (fun (k : Wire_keepers_roster.keeper_summary) -> String.equal k.name name)
     (keepers_list t)
 
 let turns_list t =
@@ -254,12 +254,12 @@ let turns_list t =
 let active_turn_for ~keeper t =
   match
     List.find_opt
-      (fun (r : Wire_fleet.keeper_turn_row) ->
+      (fun (r : Wire_keeper_turns.keeper_turn_row) ->
         String.equal r.keeper_name keeper)
       (turns_list t)
   with
-  | Some { state = Wire_fleet.Turn_active turn; _ } -> Some turn
-  | Some { state = Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _; _ }
+  | Some { state = Wire_keeper_turns.Turn_active turn; _ } -> Some turn
+  | Some { state = Wire_keeper_turns.Turn_idle | Wire_keeper_turns.Turn_unavailable _; _ }
   | None -> (
       match find_keeper ~name:keeper t with
       | Some k -> k.active_turn

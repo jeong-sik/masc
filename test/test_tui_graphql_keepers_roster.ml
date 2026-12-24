@@ -1,14 +1,14 @@
 (** End-to-end TUI GraphQL contract tests for [Query.keepers].
 
     Exercises the exact percent-encoded [GET /graphql?query=...] URLs built by
-    [Wire_fleet.dashboard_keepers_path] and
-    [Wire_fleet.dashboard_keeper_row_path] against live
+    [Wire_keepers_roster.dashboard_keepers_path] and
+    [Wire_keepers_roster.dashboard_keeper_row_path] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
-    through the TUI ATD decoders ([Wire_fleet.decode_keepers_roster_snapshot] and
-    [Wire_fleet.decode_named_roster_row]). *)
+    through the TUI ATD decoders ([Wire_keepers_roster.decode_keepers_roster_snapshot] and
+    [Wire_keepers_roster.decode_named_roster_row]). *)
 
 open Masc
-module Wire_fleet = Masc_tui_protocol.Wire_fleet
+module Wire_keepers_roster = Masc_tui_protocol.Wire_keepers_roster
 module Roster_query = Masc_tui_protocol.Keepers_roster_graphql_query
 
 let ok_or_fail label = function
@@ -223,27 +223,27 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
     (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "delta")
     "[keeper]\ninstructions = \"Missing sandbox profile\"\n";
   ignore (seed_persisted_snapshot ~config "delta");
-  (* Full roster read via Wire_fleet.dashboard_keepers_path *)
+  (* Full roster read via Wire_keepers_roster.dashboard_keepers_path *)
   let roster_json =
     exec_get_path ~config ~observer_instance_id:owner
-      Wire_fleet.dashboard_keepers_path
+      Wire_keepers_roster.dashboard_keepers_path
   in
   let roster, extras, observer =
     ok_or_fail "decode_keepers_roster_snapshot"
-      (Wire_fleet.decode_keepers_roster_snapshot ~observed_at roster_json)
+      (Wire_keepers_roster.decode_keepers_roster_snapshot ~observed_at roster_json)
   in
   Alcotest.(check (option string)) "observerInstanceId matches" (Some owner) observer;
   Alcotest.(check (list string)) "ready keeper names" [ "alpha" ]
-    (List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) roster.keepers);
+    (List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) roster.keepers);
   Alcotest.(check (list string)) "declared keeper names" [ "gamma" ]
-    (List.map (fun (d : Wire_fleet.declared_keeper) -> d.name) roster.declared);
+    (List.map (fun (d : Wire_keepers_roster.declared_keeper) -> d.name) roster.declared);
   Alcotest.(check (list string)) "unreadable keeper names" [ "delta" ]
-    (List.map (fun (u : Wire_fleet.unreadable_keeper) -> u.name) roster.unreadable);
+    (List.map (fun (u : Wire_keepers_roster.unreadable_keeper) -> u.name) roster.unreadable);
   let alpha = List.hd roster.keepers in
   Alcotest.(check (option string)) "alpha group" (Some "ops") alpha.group;
   (match Masc_tui_core.Observed.to_option alpha.context with
    | Some
-       (Wire_fleet.Context_measured
+       (Wire_keepers_roster.Context_measured
           { ratio; tokens; window; absolute_turn; measured_at_unix }) ->
        Alcotest.(check (option (float 1e-9))) "measured ratio" (Some 0.2) ratio;
        Alcotest.(check int) "measured tokens" 40_000 tokens;
@@ -252,7 +252,7 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
          absolute_turn;
        Alcotest.(check (option (float 1.0))) "observedAt parsed to unix"
          (Some record_ts) measured_at_unix
-   | Some (Wire_fleet.Context_not_measured _) | None ->
+   | Some (Wire_keepers_roster.Context_not_measured _) | None ->
        Alcotest.fail "expected alpha context to decode as Context_measured");
   let extras =
     match extras with
@@ -263,53 +263,53 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
   Alcotest.(check bool) "roster_truncated = false" false extras.roster_truncated;
   Alcotest.(check bool) "alpha sandbox_profile = docker" true
     (List.assoc_opt "alpha" extras.sandbox_profiles
-     = Some Wire_fleet.Profile_docker);
+     = Some Wire_keepers_roster.Profile_docker);
   Alcotest.(check bool) "unreadable delta retains its persisted sandbox profile"
     true (List.mem_assoc "delta" extras.sandbox_profiles);
-  (* Named single-row reads via Wire_fleet.dashboard_keeper_row_path *)
+  (* Named single-row reads via Wire_keepers_roster.dashboard_keeper_row_path *)
   let decode_named keeper =
     let json =
       exec_get_path ~config ~observer_instance_id:owner
-        (Wire_fleet.dashboard_keeper_row_path ~keeper)
+        (Wire_keepers_roster.dashboard_keeper_row_path ~keeper)
     in
     ok_or_fail ("decode_named_roster_row " ^ keeper)
-      (Wire_fleet.decode_named_roster_row ~keeper ~observer_instance_id:owner
+      (Wire_keepers_roster.decode_named_roster_row ~keeper ~observer_instance_id:owner
          ~observed_at json)
   in
   (match fst (decode_named "alpha") with
-   | Wire_fleet.Listed (k, row_extras) ->
+   | Wire_keepers_roster.Listed (k, row_extras) ->
        Alcotest.(check string) "named alpha" "alpha" k.name;
        Alcotest.(check bool) "named alpha sandbox_profile" true
-         (row_extras.sandbox_profile = Some Wire_fleet.Profile_docker)
-   | Wire_fleet.Unreadable _ | Wire_fleet.Declared_only _ | Wire_fleet.Not_listed ->
+         (row_extras.sandbox_profile = Some Wire_keepers_roster.Profile_docker)
+   | Wire_keepers_roster.Unreadable _ | Wire_keepers_roster.Declared_only _ | Wire_keepers_roster.Not_listed ->
        Alcotest.fail "expected Listed for alpha");
   (match fst (decode_named "gamma") with
-   | Wire_fleet.Declared_only d ->
+   | Wire_keepers_roster.Declared_only d ->
        Alcotest.(check string) "named gamma" "gamma" d.name
-   | Wire_fleet.Listed _ | Wire_fleet.Unreadable _ | Wire_fleet.Not_listed ->
+   | Wire_keepers_roster.Listed _ | Wire_keepers_roster.Unreadable _ | Wire_keepers_roster.Not_listed ->
        Alcotest.fail "expected Declared_only for gamma");
   (match fst (decode_named "delta") with
-   | Wire_fleet.Unreadable u ->
+   | Wire_keepers_roster.Unreadable u ->
        Alcotest.(check string) "named delta" "delta" u.name
-   | Wire_fleet.Listed _ | Wire_fleet.Declared_only _ | Wire_fleet.Not_listed ->
+   | Wire_keepers_roster.Listed _ | Wire_keepers_roster.Declared_only _ | Wire_keepers_roster.Not_listed ->
        Alcotest.fail "expected Unreadable for delta");
   (match fst (decode_named "no-such-keeper") with
-   | Wire_fleet.Not_listed -> ()
-   | Wire_fleet.Listed _ | Wire_fleet.Declared_only _ | Wire_fleet.Unreadable _ ->
+   | Wire_keepers_roster.Not_listed -> ()
+   | Wire_keepers_roster.Listed _ | Wire_keepers_roster.Declared_only _ | Wire_keepers_roster.Unreadable _ ->
        Alcotest.fail "expected Not_listed for missing keeper");
   (* RBAC: Player denied CanBroadcast on Query.keepers -> GraphQL error surfaces as Error *)
   let denied_json =
     exec_get_path ~config ~caller:(player_caller ()) ~observer_instance_id:owner
-      Wire_fleet.dashboard_keepers_path
+      Wire_keepers_roster.dashboard_keepers_path
   in
   ignore
     (expect_err "Player denied Query.keepers"
-       (Wire_fleet.decode_keepers_roster ~observed_at denied_json))
+       (Wire_keepers_roster.decode_keepers_roster ~observed_at denied_json))
 
 let test_query_url_budget_and_no_bare_id () =
-  let full = Wire_fleet.dashboard_keepers_path in
+  let full = Wire_keepers_roster.dashboard_keepers_path in
   let named =
-    Wire_fleet.dashboard_keeper_row_path ~keeper:"example-keeper-name"
+    Wire_keepers_roster.dashboard_keeper_row_path ~keeper:"example-keeper-name"
   in
   Alcotest.(check bool) "full GET URL <= 7500B" true (String.length full <= 7500);
   Alcotest.(check bool) "named GET URL <= 7500B" true

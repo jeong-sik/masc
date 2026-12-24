@@ -227,7 +227,7 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
   let fleet0 =
     let in_filtered =
       List.exists
-        (fun (k : Wire_fleet.keeper_summary) -> String.equal k.name name)
+        (fun (k : Wire_keepers_roster.keeper_summary) -> String.equal k.name name)
         (Fleet_roster.filtered_keepers m.fleet)
     in
     if in_filtered || String.equal (String.trim m.fleet.filter_query) "" then

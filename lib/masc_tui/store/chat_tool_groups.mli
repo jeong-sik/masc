@@ -52,8 +52,8 @@ type 'a tool_group = Single of 'a | Grouped of 'a * 'a list
 val tools_mode : Model.t -> Slash.tools_mode
 val history_tool_groups :
   tools_mode:Slash.tools_mode ->
-  Wire_fleet.chat_message list ->
-  Wire_fleet.chat_message tool_group list
+  Wire_chat_history.chat_message list ->
+  Wire_chat_history.chat_message tool_group list
 val stream_tool_groups :
   tools_mode:Slash.tools_mode ->
   Fleet_state.active_tool_call list ->
@@ -64,13 +64,13 @@ val stream_tool_groups :
     or the overlapping calls of a client that sends them one by one, with how
     many run now. *)
 type progress_piece =
-  | Progress_single of Wire_fleet.turn_open_activity
-  | Progress_batch of { size : int; members : Wire_fleet.turn_open_activity list }
+  | Progress_single of Wire_keeper_turns.turn_open_activity
+  | Progress_batch of { size : int; members : Wire_keeper_turns.turn_open_activity list }
 
-val progress_pieces : Wire_fleet.turn_open_activity list -> progress_piece list
+val progress_pieces : Wire_keeper_turns.turn_open_activity list -> progress_piece list
 
-val count_history_thinking_rows : theme:Masc_tui_core.Theme.t -> mode:Fleet_state.thinking_display -> width:int -> Masc_tui_protocol.Wire_fleet.history_thinking option -> int
+val count_history_thinking_rows : theme:Masc_tui_core.Theme.t -> mode:Fleet_state.thinking_display -> width:int -> Masc_tui_protocol.Wire_chat_history.history_thinking option -> int
 
 val count_tool_detail_rows : theme:Masc_tui_core.Theme.t -> width:int -> tool_detail_section list -> int
 
-val progress_row_count : Masc_tui_protocol.Wire_fleet.active_turn -> int
+val progress_row_count : Masc_tui_protocol.Wire_keeper_turns.active_turn -> int

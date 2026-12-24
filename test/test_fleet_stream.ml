@@ -2,7 +2,7 @@ open Alcotest
 module F = Masc.Fleet_stream
 module Grade = Masc.Keeper_fleet_grade
 module Route = Server_routes_http_routes_fleet_stream
-module Wire = Masc_tui_protocol.Wire_fleet
+module Wire_fleet_stream = Masc_tui_protocol.Wire_fleet_stream
 
 (* Every count holds a value no other count holds, so a field read into another
    one would not give back an equal reading. *)
@@ -18,7 +18,7 @@ let fleet running_count : F.fleet =
   }
 ;;
 
-let wire_fleet running_count : Wire.fleet_stream_reading =
+let wire_fleet running_count : Wire_fleet_stream.fleet_stream_reading =
   { status = "degraded"
   ; operator_action_required = true
   ; bootable_count = 11
@@ -76,7 +76,7 @@ let read_by_the_terminal ~revision event =
     F.encode ~revision event
     |> Yojson.Safe.to_string
     |> Yojson.Safe.from_string
-    |> Wire.decode_fleet_stream_event
+    |> Wire_fleet_stream.decode_fleet_stream_event
   with
   | Ok event -> event
   | Error detail -> failf "the terminal refused a frame: %s" detail
@@ -89,7 +89,7 @@ let test_the_terminal_reads_every_event () =
     check bool label true (expected = read_by_the_terminal ~revision:7 event)
   in
   reads "a snapshot"
-    (Wire.Fleet_snapshot
+    (Wire_fleet_stream.Fleet_snapshot
        { schema = F.schema_version
        ; revision = 7
        ; measured_at_unix = 10.5
@@ -98,20 +98,20 @@ let test_the_terminal_reads_every_event () =
        })
     (F.Snapshot { measured_at = 10.5; fleet = fleet 12 });
   reads "a change"
-    (Wire.Fleet_changed { revision = 7; measured_at_unix = 10.5; reading = wire_fleet 12 })
+    (Wire_fleet_stream.Fleet_changed { revision = 7; measured_at_unix = 10.5; reading = wire_fleet 12 })
     (F.Changed { measured_at = 10.5; fleet = fleet 12 });
   reads "a first scan that failed"
-    (Wire.Fleet_unavailable_snapshot
+    (Wire_fleet_stream.Fleet_unavailable_snapshot
        { schema = F.schema_version
        ; revision = 7
        ; degradation = { since_unix = 10.5; reason = "scan_failed" }
        })
     (F.Unavailable_snapshot { since = 10.5; reason = F.Scan_failed });
   reads "an outage"
-    (Wire.Fleet_degraded
+    (Wire_fleet_stream.Fleet_degraded
        { revision = 7; degradation = { since_unix = 10.5; reason = "scan_timed_out" } })
     (F.Degraded { since = 10.5; reason = F.Scan_timed_out });
-  check string "both sides name one address" Wire.fleet_stream_path F.stream_path
+  check string "both sides name one address" Wire_fleet_stream.fleet_stream_path F.stream_path
 ;;
 
 (* What a frame says to the terminal, without the time the scan finished. *)
@@ -130,13 +130,13 @@ let said_t =
 let said bytes =
   match Sse_wire.feed (Sse_wire.create_decoder ()) bytes with
   | [ (frame : Sse_wire.frame) ] ->
-    (match Wire.decode_fleet_stream_event (Yojson.Safe.from_string frame.data) with
+    (match Wire_fleet_stream.decode_fleet_stream_event (Yojson.Safe.from_string frame.data) with
      | Error detail -> failf "the terminal refused a frame: %s" detail
-     | Ok (Wire.Fleet_snapshot { reading; _ } | Wire.Fleet_changed { reading; _ }) ->
+     | Ok (Wire_fleet_stream.Fleet_snapshot { reading; _ } | Wire_fleet_stream.Fleet_changed { reading; _ }) ->
        frame.id, Counts reading.running_count
      | Ok
-         ( Wire.Fleet_unavailable_snapshot { degradation; _ }
-         | Wire.Fleet_degraded { degradation; _ } ) -> frame.id, Outage degradation.reason)
+         ( Wire_fleet_stream.Fleet_unavailable_snapshot { degradation; _ }
+         | Wire_fleet_stream.Fleet_degraded { degradation; _ } ) -> frame.id, Outage degradation.reason)
   | frames -> failf "expected one frame, got %d" (List.length frames)
 ;;
 

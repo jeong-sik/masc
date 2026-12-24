@@ -9,12 +9,12 @@ let top_contributors_summary (m : Model.t) =
   match Observed.to_option m.fleet.keepers with
   | None | Some [] -> ""
   | Some ks ->
-      let score (k : Wire_fleet.keeper_summary) =
+      let score (k : Wire_keepers_roster.keeper_summary) =
         match Observed.to_option k.total_turns with Some n -> n | None -> 0
       in
       let rec top3 b1 b2 b3 = function
         | [] -> (b1, b2, b3)
-        | (k : Wire_fleet.keeper_summary) :: rest ->
+        | (k : Wire_keepers_roster.keeper_summary) :: rest ->
             let s = score k in
             let better b =
               match b with None -> true | Some (_, bs) -> s > bs

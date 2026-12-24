@@ -17,8 +17,8 @@ val chat_queue :
   now:Clock.Mono.t ->
   keeper:string ->
   requested_at:Clock.Mono.t ->
-  operations:Wire_fleet.chat_operation list ->
-  running_batch:Wire_fleet.running_chat_batch option ->
+  operations:Wire_chat_operations.chat_operation list ->
+  running_batch:Wire_chat_operations.running_chat_batch option ->
   (unit, Msg.http_error) result option ->
   Model.t ->
   Model.t * Cmd.t list
@@ -36,14 +36,14 @@ val chat_status :
   keeper:string ->
   operation_id:string ->
   requested_at:Clock.Mono.t ->
-  (Wire_fleet.chat_operation, Msg.http_error) result ->
+  (Wire_chat_operations.chat_operation, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val chat_history :
   now:Clock.Mono.t ->
   keeper:string ->
-  (Wire_fleet.chat_history_page, Msg.http_error) result ->
+  (Wire_chat_history.chat_history_page, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

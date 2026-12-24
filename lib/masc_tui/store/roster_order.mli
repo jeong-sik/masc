@@ -11,7 +11,7 @@ val empty : t
 val observer_instance_id : t -> string option
 (** The server that answered the last full roster. *)
 
-val candle : t -> Wire_fleet.candle_observation option
+val candle : t -> Wire_keepers_roster.candle_observation option
 
 val has_member : keeper:string -> t -> bool
 (** The last full roster accounted for every Keeper and lists this one. *)
@@ -24,7 +24,7 @@ val await_roster : since:Clock.Mono.t -> t -> t
 val admits_roster : started_at:Clock.Mono.t -> t -> bool
 val admits_row : keeper:string -> started_at:Clock.Mono.t -> t -> bool
 
-val add_row : keeper:string -> started_at:Clock.Mono.t -> Wire_fleet.named_roster_row -> t -> t
+val add_row : keeper:string -> started_at:Clock.Mono.t -> Wire_keepers_roster.named_roster_row -> t -> t
 
 val installed_row : keeper:string -> started_at:Clock.Mono.t -> before:t -> t -> bool
 (** The step from [before] added this row read, including a fresh read of the
@@ -38,19 +38,19 @@ type candle_reading =
   | Older_projection of Clock.Mono.t
       (** A later read already saw another projection, at this time. *)
 
-val note_candle : started_at:Clock.Mono.t -> Wire_fleet.candle_observation option -> t -> candle_reading
+val note_candle : started_at:Clock.Mono.t -> Wire_keepers_roster.candle_observation option -> t -> candle_reading
 
 val note_roster_candle :
   observer_instance_id:string option ->
   started_at:Clock.Mono.t ->
-  Wire_fleet.candle_observation option ->
+  Wire_keepers_roster.candle_observation option ->
   t ->
   candle_reading
 (** As {!note_candle}; an answer from another server starts a new order. *)
 
 type settled = {
   order : t;
-  newer_rows : (string * Wire_fleet.named_roster_row) list;
+  newer_rows : (string * Wire_keepers_roster.named_roster_row) list;
       (** Single rows read after this roster started, by Keeper name. *)
   newer_row_unlisted : bool;  (** Such a row names a Keeper this roster does not list. *)
 }

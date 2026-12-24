@@ -34,8 +34,8 @@ type pending_tx_projection = {
 }
 
 type transcript_section =
-  | Section_history of Wire_fleet.chat_message list
-  | Section_active_turn of Wire_fleet.active_turn
+  | Section_history of Wire_chat_history.chat_message list
+  | Section_active_turn of Wire_keeper_turns.active_turn
   | Section_pending of pending_tx_projection list
   | Section_stream of stream_projection
 

@@ -7,7 +7,7 @@ let chat_control_token_for ~keeper t =
   | None -> (
       match
         List.find_opt
-          (fun (r : Wire_fleet.keeper_turn_row) ->
+          (fun (r : Wire_keeper_turns.keeper_turn_row) ->
             String.equal r.keeper_name keeper)
           (Fleet_state.turns_list t)
       with
@@ -23,7 +23,7 @@ let update_chat_control_token ~keeper ~token t =
     in
     let turns =
       Observed.map
-        (List.map (fun (r : Wire_fleet.keeper_turn_row) ->
+        (List.map (fun (r : Wire_keeper_turns.keeper_turn_row) ->
              if String.equal r.keeper_name keeper then
                { r with chat_control_token = Some trimmed }
              else r))
@@ -39,48 +39,48 @@ let has_active_chat_stream ~keeper t =
 let owner_turn_for ~keeper t =
   match
     List.find_opt
-      (fun (r : Wire_fleet.keeper_turn_row) ->
+      (fun (r : Wire_keeper_turns.keeper_turn_row) ->
         String.equal r.keeper_name keeper)
       (Fleet_state.turns_list t)
   with
-  | Some { state = Wire_fleet.Turn_active turn; _ } -> Some turn
-  | Some { state = Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _; _ }
+  | Some { state = Wire_keeper_turns.Turn_active turn; _ } -> Some turn
+  | Some { state = Wire_keeper_turns.Turn_idle | Wire_keeper_turns.Turn_unavailable _; _ }
   | None ->
       None
 
-let overlay_turn_on_keeper rows (k : Wire_fleet.keeper_summary) =
-  match List.find_opt (fun (r : Wire_fleet.keeper_turn_row) ->
+let overlay_turn_on_keeper rows (k : Wire_keepers_roster.keeper_summary) =
+  match List.find_opt (fun (r : Wire_keeper_turns.keeper_turn_row) ->
     String.equal r.keeper_name k.name) rows with
-  | Some { state = Wire_fleet.Turn_active turn; _ } -> { k with active_turn = Some turn }
-  | Some { state = Wire_fleet.Turn_idle; _ } -> { k with active_turn = None }
-  | Some { state = Wire_fleet.Turn_unavailable _; _ } | None -> k
+  | Some { state = Wire_keeper_turns.Turn_active turn; _ } -> { k with active_turn = Some turn }
+  | Some { state = Wire_keeper_turns.Turn_idle; _ } -> { k with active_turn = None }
+  | Some { state = Wire_keeper_turns.Turn_unavailable _; _ } | None -> k
 
 let overlay_turns_on_keepers rows ks = List.map (overlay_turn_on_keeper rows) ks
 
-let with_newer_preview (preview : Wire_fleet.turn_preview)
-    (turn : Wire_fleet.active_turn) =
+let with_newer_preview (preview : Wire_keeper_turns.turn_preview)
+    (turn : Wire_keeper_turns.active_turn) =
   if Option.compare Int.compare preview.revision turn.preview_observed_through > 0
   then { turn with preview = Some preview; preview_observed_through = preview.revision }
   else turn
 
-let apply_preview (update : Wire_fleet.turn_preview_update)
-    (turn : Wire_fleet.active_turn) =
-  if Wire_fleet.preview_update_belongs_to_turn update turn
+let apply_preview (update : Wire_keeper_turns.turn_preview_update)
+    (turn : Wire_keeper_turns.active_turn) =
+  if Wire_keeper_turns.preview_update_belongs_to_turn update turn
   then with_newer_preview update.preview turn
   else turn
 
-let map_active_turn f (row : Wire_fleet.keeper_turn_row) =
+let map_active_turn f (row : Wire_keeper_turns.keeper_turn_row) =
   match row.state with
-  | Wire_fleet.Turn_active turn -> { row with state = Wire_fleet.Turn_active (f turn) }
-  | Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _ -> row
+  | Wire_keeper_turns.Turn_active turn -> { row with state = Wire_keeper_turns.Turn_active (f turn) }
+  | Wire_keeper_turns.Turn_idle | Wire_keeper_turns.Turn_unavailable _ -> row
 
-let apply_row_preview update (row : Wire_fleet.keeper_turn_row) =
+let apply_row_preview update (row : Wire_keeper_turns.keeper_turn_row) =
   map_active_turn (apply_preview update) row
 
-let apply_keeper_preview update (keeper : Wire_fleet.keeper_summary) =
+let apply_keeper_preview update (keeper : Wire_keepers_roster.keeper_summary) =
   { keeper with active_turn = Option.map (apply_preview update) keeper.active_turn }
 
-let observe_turn_preview ~keeper (update : Wire_fleet.turn_preview_update) t =
+let observe_turn_preview ~keeper (update : Wire_keeper_turns.turn_preview_update) t =
   let previous_revision =
     Option.bind (Fleet_state.String_map.find_opt keeper t.Fleet_state.turn_preview_updates)
       (fun previous -> previous.preview.revision)
@@ -91,14 +91,14 @@ let observe_turn_preview ~keeper (update : Wire_fleet.turn_preview_update) t =
     let turn_preview_updates = Fleet_state.String_map.add keeper update t.Fleet_state.turn_preview_updates in
     let turns =
       Observed.map
-        (List.map (fun (row : Wire_fleet.keeper_turn_row) ->
+        (List.map (fun (row : Wire_keeper_turns.keeper_turn_row) ->
            if String.equal row.keeper_name keeper then apply_row_preview update row
            else row))
         t.Fleet_state.turns
     in
     let keepers =
       Observed.map
-        (List.map (fun (row : Wire_fleet.keeper_summary) ->
+        (List.map (fun (row : Wire_keepers_roster.keeper_summary) ->
            if String.equal row.name keeper then apply_keeper_preview update row
            else row))
         t.Fleet_state.keepers
@@ -111,7 +111,7 @@ let clear_turn_preview_updates t =
 let clear_turns_scope ~since t =
   let keepers =
     Observed.map
-      (List.map (fun (keeper : Wire_fleet.keeper_summary) -> { keeper with active_turn = None }))
+      (List.map (fun (keeper : Wire_keepers_roster.keeper_summary) -> { keeper with active_turn = None }))
       t.Fleet_state.keepers
   in
   { t with
@@ -147,12 +147,12 @@ let enrich_scorecard f t =
     | Some _ as r -> r
     | None ->
         Option.map
-          (fun (sh : Wire_fleet.dashboard_shell) -> sh.scorecard_24h)
+          (fun (sh : Wire_dashboard_shell.dashboard_shell) -> sh.scorecard_24h)
           (Observed.to_option t.Fleet_state.shell)
   in
   let shell =
     Observed.map
-      (fun (sh : Wire_fleet.dashboard_shell) ->
+      (fun (sh : Wire_dashboard_shell.dashboard_shell) ->
         let raw = Option.value ~default:sh.scorecard_24h raw_shell_scorecard in
         { sh with scorecard_24h = f raw })
       t.Fleet_state.shell
@@ -169,7 +169,7 @@ let observe_worked ~keeper ~at_unix ~elapsed_ms t =
   { t with Fleet_state.worked }
 
 let apply_turns ?observer_instance_id ~observed_at rows t =
-  let preserve_current_preview keeper (turn : Wire_fleet.active_turn) =
+  let preserve_current_preview keeper (turn : Wire_keeper_turns.active_turn) =
     match Fleet_state.active_turn_for ~keeper t with
     | Some previous when String.equal previous.interrupt_token turn.interrupt_token
       && Option.compare Int.compare previous.preview_observed_through
@@ -179,7 +179,7 @@ let apply_turns ?observer_instance_id ~observed_at rows t =
     | Some _ | None -> turn
   in
   let rows =
-    List.map (fun (row : Wire_fleet.keeper_turn_row) ->
+    List.map (fun (row : Wire_keeper_turns.keeper_turn_row) ->
       let row = map_active_turn (preserve_current_preview row.keeper_name) row in
       match Fleet_state.String_map.find_opt row.keeper_name t.Fleet_state.turn_preview_updates with
       | Some update -> apply_row_preview update row
@@ -187,7 +187,7 @@ let apply_turns ?observer_instance_id ~observed_at rows t =
   in
   let chat_control_tokens =
     List.fold_left
-      (fun acc (r : Wire_fleet.keeper_turn_row) ->
+      (fun acc (r : Wire_keeper_turns.keeper_turn_row) ->
         match r.chat_control_token with
         | Some tok when not (String.equal (String.trim tok) "") ->
             Fleet_state.String_map.add r.keeper_name (String.trim tok) acc
@@ -199,14 +199,14 @@ let apply_turns ?observer_instance_id ~observed_at rows t =
       (fun keeper tok ->
         match
           List.find_opt
-            (fun (r : Wire_fleet.keeper_turn_row) ->
+            (fun (r : Wire_keeper_turns.keeper_turn_row) ->
               String.equal r.keeper_name keeper)
             rows
         with
-        | Some { state = Wire_fleet.Turn_active turn; _ } ->
+        | Some { state = Wire_keeper_turns.Turn_active turn; _ } ->
             String.equal turn.interrupt_token tok
-        | Some { state = Wire_fleet.Turn_idle; _ } -> false
-        | Some { state = Wire_fleet.Turn_unavailable _; _ } | None -> true)
+        | Some { state = Wire_keeper_turns.Turn_idle; _ } -> false
+        | Some { state = Wire_keeper_turns.Turn_unavailable _; _ } | None -> true)
       tokens
   in
   let interrupting_turn_tokens = prune_turn_tokens t.Fleet_state.interrupting_turn_tokens in
@@ -233,28 +233,28 @@ let apply_turns ?observer_instance_id ~observed_at rows t =
 
 let apply_fleet_stream_event ~observed_at ev t =
   match ev with
-  | Wire_fleet.Fleet_snapshot { reading; degraded; _ } ->
+  | Wire_fleet_stream.Fleet_snapshot { reading; degraded; _ } ->
       {
         t with
         Fleet_state.fleet_reading =
           Observed.settle (Observed.answer ~observed_at reading) t.Fleet_state.fleet_reading;
         fleet_degradation = degraded;
       }
-  | Wire_fleet.Fleet_changed { reading; _ } ->
+  | Wire_fleet_stream.Fleet_changed { reading; _ } ->
       {
         t with
         Fleet_state.fleet_reading =
           Observed.settle (Observed.answer ~observed_at reading) t.Fleet_state.fleet_reading;
         fleet_degradation = None;
       }
-  | Wire_fleet.Fleet_unavailable_snapshot { degradation; _ }
-  | Wire_fleet.Fleet_degraded { degradation; _ } ->
+  | Wire_fleet_stream.Fleet_unavailable_snapshot { degradation; _ }
+  | Wire_fleet_stream.Fleet_degraded { degradation; _ } ->
       { t with Fleet_state.fleet_degradation = Some degradation }
 
 let apply_heartbeat ~keeper ~in_turn ~at_unix t =
   let keepers =
     Observed.map
-      (List.map (fun (k : Wire_fleet.keeper_summary) ->
+      (List.map (fun (k : Wire_keepers_roster.keeper_summary) ->
            if not (String.equal k.name keeper) then k
            else
              let active_turn =

@@ -794,9 +794,9 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             incr y
           end;
           let tasks = Work_store.tasks model.work in
-          let company_done_count (grp : Wire_fleet.company_group) =
+          let company_done_count (grp : Keeper_companies.company_group) =
             let names =
-              List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) grp.keepers
+              List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) grp.keepers
             in
             List.fold_left
               (fun acc (tk : Wire_tasks.task) ->
@@ -825,7 +825,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               1 sorted_groups
           in
           List.iteri
-            (fun idx (grp : Wire_fleet.company_group) ->
+            (fun idx (grp : Keeper_companies.company_group) ->
               if !y < bot then begin
                 let done_n = company_done_count grp in
                 let rank_name = Printf.sprintf "%d. %s" (idx + 1) grp.company in
@@ -896,7 +896,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             incr y
           end;
           let keepers = Fleet_roster.filtered_keepers unfiltered_fleet in
-          let keeper_score (k : Wire_fleet.keeper_summary) =
+          let keeper_score (k : Wire_keepers_roster.keeper_summary) =
             let done_t =
               List.fold_left
                 (fun acc (tk : Wire_tasks.task) ->
@@ -928,7 +928,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               keepers
           in
           List.iteri
-            (fun idx (k : Wire_fleet.keeper_summary) ->
+            (fun idx (k : Wire_keepers_roster.keeper_summary) ->
               if !y < bot then begin
                 let d_n, t_n = keeper_score k in
                 let c_str =

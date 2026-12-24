@@ -11,8 +11,8 @@ val document_embeds_for_message :
   height:int ->
   document_pages:int Fleet_state.String_map.t ->
   content:string ->
-  Wire_fleet.retained_image list ->
-  Markdown.embed list * Wire_fleet.retained_image list
+  Wire_chat_history.retained_image list ->
+  Markdown.embed list * Wire_chat_history.retained_image list
 (** Partition rendition-capable [/api/v1/attachments/<id>] document attachments
     referenced as standalone CommonMark image paragraphs in [content]
     ({!Markdown.standalone_image_targets}) into {!Markdown.Embed_document}
@@ -25,24 +25,24 @@ val retained_image_rows :
   width:int ->
   height:int ->
   ?document_pages:int Fleet_state.String_map.t ->
-  Wire_fleet.retained_image list ->
+  Wire_chat_history.retained_image list ->
   Markdown.rendered_line list
 
 val collect_chat_images :
-  model:Model.t -> keeper:string -> Wire_fleet.retained_image list
+  model:Model.t -> keeper:string -> Wire_chat_history.retained_image list
 (** All raster images across persisted history, live stream, and pending user
     transmissions for [keeper], deduplicated in transcript order. *)
 
 val collect_chat_playable_media :
-  model:Model.t -> keeper:string -> Wire_fleet.retained_image list
+  model:Model.t -> keeper:string -> Wire_chat_history.retained_image list
 (** All playable audio, MIDI, and video attachments across persisted history,
     live stream, and pending user transmissions for [keeper], deduplicated in
     chronological order. *)
 
 val collect_chat_documents :
-  model:Model.t -> keeper:string -> Wire_fleet.retained_image list
+  model:Model.t -> keeper:string -> Wire_chat_history.retained_image list
 (** All 9-format document attachments across persisted history, live stream,
     and pending user transmissions for [keeper], deduplicated in chronological
     order for [/page <n>]. *)
 
-val retained_item_row_count : height:int -> Masc_tui_protocol.Wire_fleet.retained_image -> int
+val retained_item_row_count : height:int -> Masc_tui_protocol.Wire_chat_history.retained_image -> int

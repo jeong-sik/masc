@@ -19,7 +19,7 @@ type candidate_kind =
       arg : string;
       full_text : string;
     }
-  | Popup_mention of Wire_fleet.keeper_summary
+  | Popup_mention of Wire_keepers_roster.keeper_summary
 
 type candidate = {
   kind : candidate_kind;
@@ -199,12 +199,12 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
             None
       in
       Fleet_state.keepers_list m.fleet
-      |> List.filter (fun (k : Wire_fleet.keeper_summary) ->
+      |> List.filter (fun (k : Wire_keepers_roster.keeper_summary) ->
              Text_util.contains_ci ~needle:arg_raw k.name
              || Text_util.contains_ci ~needle:arg_raw k.company)
       |> order_name_matches ?preferred:preferred_keeper ~query:arg_raw
-           ~name:(fun (k : Wire_fleet.keeper_summary) -> k.name)
-      |> List.map (fun (k : Wire_fleet.keeper_summary) ->
+           ~name:(fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
+      |> List.map (fun (k : Wire_keepers_roster.keeper_summary) ->
              let full_text = cmd_prefix ^ " " ^ k.name in
              {
                kind = Popup_slash_arg { spec; arg = k.name; full_text };
@@ -360,15 +360,15 @@ let resolve (m : Model.t) : t =
           else
             let keepers =
               Fleet_roster.filtered_keepers { m.fleet with filter_query = "" }
-              |> List.filter (fun (k : Wire_fleet.keeper_summary) ->
+              |> List.filter (fun (k : Wire_keepers_roster.keeper_summary) ->
                      Text_util.contains_ci ~needle:after k.name
                      || Text_util.contains_ci ~needle:after k.company)
               |> order_name_matches ~query:after
-                   ~name:(fun (k : Wire_fleet.keeper_summary) -> k.name)
+                   ~name:(fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
             in
             let items =
               List.map
-                (fun (k : Wire_fleet.keeper_summary) ->
+                (fun (k : Wire_keepers_roster.keeper_summary) ->
                   {
                     kind = Popup_mention k;
                     trigger = "@" ^ k.name;

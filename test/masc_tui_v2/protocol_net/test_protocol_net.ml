@@ -263,7 +263,7 @@ let test_wire_common () =
   Alcotest.(check (option string)) "observed_workspace_sha256"
     (Some "sha256-xyz") api_err.observed_workspace_sha256
 
-(* 2. Wire_fleet: Query.dashboardShell, Fleet_stream, turns, chat allowlist & history *)
+(* 2. Query.dashboardShell, Fleet_stream, turns, chat allowlist & history *)
 let test_wire_fleet () =
   let shell_json =
     parse_json
@@ -295,12 +295,12 @@ let test_wire_fleet () =
         }
       }|}
   in
-  let shell = expect_ok "dashboard shell" (Wire_fleet.decode_dashboard_shell ~observed_at:t0 shell_json) in
+  let shell = expect_ok "dashboard shell" (Wire_dashboard_shell.decode_dashboard_shell ~observed_at:t0 shell_json) in
   Alcotest.(check (option int)) "scorecard tasks_done_24h" (Some 14)
     (Observed.to_option shell.scorecard_24h.tasks_done_24h);
   Alcotest.(check (list (option string))) "shell group identities"
     [ Some "review"; Some "wkbl"; None ]
-    (List.map (fun (row : Wire_fleet.shell_group) -> row.group) shell.groups);
+    (List.map (fun (row : Wire_dashboard_shell.shell_group) -> row.group) shell.groups);
   (* Roster + company grouping *)
   let mk_gql_keeper ?(group = `Null) ~name ~health ~paused ~keepalive_running ~activation_mode ~runtime_id () =
     `Assoc
@@ -381,17 +381,17 @@ let test_wire_fleet () =
       ]
   in
   let keepers =
-    (expect_ok "roster" (Wire_fleet.decode_keepers_roster ~observed_at:t0 roster_json))
+    (expect_ok "roster" (Wire_keepers_roster.decode_keepers_roster ~observed_at:t0 roster_json))
       .keepers
   in
-  let companies = Wire_fleet.group_by_company keepers in
+  let companies = Keeper_companies.group_by_company keepers in
   Alcotest.(check (list string)) "company grouping"
     [ "review"; "wkbl-startup"; "Other" ]
-    (List.map (fun (c : Wire_fleet.company_group) -> c.company) companies);
+    (List.map (fun (c : Keeper_companies.company_group) -> c.company) companies);
   (* Real Fleet_stream events: snapshot, changed, unavailable_snapshot, degraded *)
   let fleet_snap =
     expect_ok "fleet snapshot"
-      (Wire_fleet.decode_fleet_stream_event
+      (Wire_fleet_stream.decode_fleet_stream_event
          (parse_json
             {|{
               "event": "snapshot",
@@ -413,13 +413,13 @@ let test_wire_fleet () =
             }|}))
   in
   (match fleet_snap with
-  | Wire_fleet.Fleet_snapshot { revision = 3; degraded = None; _ } -> ()
-  | Wire_fleet.Fleet_snapshot _ | Wire_fleet.Fleet_changed _
-  | Wire_fleet.Fleet_unavailable_snapshot _ | Wire_fleet.Fleet_degraded _ ->
+  | Wire_fleet_stream.Fleet_snapshot { revision = 3; degraded = None; _ } -> ()
+  | Wire_fleet_stream.Fleet_snapshot _ | Wire_fleet_stream.Fleet_changed _
+  | Wire_fleet_stream.Fleet_unavailable_snapshot _ | Wire_fleet_stream.Fleet_degraded _ ->
       Alcotest.fail "expected Fleet_snapshot");
   let fleet_unavail =
     expect_ok "fleet unavailable_snapshot"
-      (Wire_fleet.decode_fleet_stream_event
+      (Wire_fleet_stream.decode_fleet_stream_event
          (parse_json
             {|{
               "event": "unavailable_snapshot",
@@ -430,11 +430,11 @@ let test_wire_fleet () =
             }|}))
   in
   (match fleet_unavail with
-  | Wire_fleet.Fleet_unavailable_snapshot
+  | Wire_fleet_stream.Fleet_unavailable_snapshot
       { revision = 4; degradation = { reason = "store_unreadable"; _ }; _ } ->
       ()
-  | Wire_fleet.Fleet_snapshot _ | Wire_fleet.Fleet_changed _
-  | Wire_fleet.Fleet_unavailable_snapshot _ | Wire_fleet.Fleet_degraded _ ->
+  | Wire_fleet_stream.Fleet_snapshot _ | Wire_fleet_stream.Fleet_changed _
+  | Wire_fleet_stream.Fleet_unavailable_snapshot _ | Wire_fleet_stream.Fleet_degraded _ ->
       Alcotest.fail "expected Fleet_unavailable_snapshot");
   (* Query.keeperTurns with real CHAT_OPERATION and MAINTENANCE lanes *)
   let turns_json =
@@ -475,10 +475,10 @@ let test_wire_fleet () =
         }
       }|}
   in
-  let turns = expect_ok "keeper turns" (Wire_fleet.decode_keeper_turns turns_json) in
+  let turns = expect_ok "keeper turns" (Wire_keeper_turns.decode_keeper_turns turns_json) in
   Alcotest.(check int) "2 turn rows" 2 (List.length turns);
   Alcotest.(check (option string)) "keeperTurns observerInstanceId" (Some "obs-1")
-    (Wire_fleet.keeper_turns_observer_instance_id turns_json);
+    (Wire_keeper_turns.keeper_turns_observer_instance_id turns_json);
   (* Query.keeperTurns with live server turn.preview & turnRef *)
   let turns_with_preview_json =
     parse_json
@@ -522,24 +522,24 @@ let test_wire_fleet () =
   in
   (match
      expect_ok "keeper turns with preview"
-       (Wire_fleet.decode_keeper_turns turns_with_preview_json)
+       (Wire_keeper_turns.decode_keeper_turns turns_with_preview_json)
    with
   | [
       {
         keeper_name = "e-masc-the-leader";
         chat_control_token = Some "ctrl-9";
-        state = Wire_fleet.Turn_active turn;
+        state = Wire_keeper_turns.Turn_active turn;
       };
     ] -> (
       Alcotest.(check bool) "autonomous lane decoded" true
-        (Wire_fleet.equal_turn_lane turn.lane Wire_fleet.Lane_proactive);
+        (Wire_keeper_turns.equal_turn_lane turn.lane Wire_keeper_turns.Lane_proactive);
       Alcotest.(check (option string)) "turn_ref decoded" (Some "trace-1#15206")
         turn.turn_ref;
       match turn.preview with
       | Some prev -> (
           Alcotest.(check bool) "preview activity decoded" true
-            (Wire_fleet.equal_turn_preview_activity prev.activity
-               Wire_fleet.Preview_waiting);
+            (Wire_keeper_turns.equal_turn_preview_activity prev.activity
+               Wire_keeper_turns.Preview_waiting);
           Alcotest.(check (option string)) "preview last_tool decoded"
             (Some "Execute") prev.last_tool;
           Alcotest.(check string) "preview text_tail decoded"
@@ -547,11 +547,11 @@ let test_wire_fleet () =
           match prev.preparation with
           | Some prep ->
               Alcotest.(check bool) "preparation phase decoded" true
-                (Wire_fleet.equal_turn_preparation_phase prep.phase
-                   Wire_fleet.Prep_prompt);
+                (Wire_keeper_turns.equal_turn_preparation_phase prep.phase
+                   Wire_keeper_turns.Prep_prompt);
               Alcotest.(check bool) "preparation state decoded" true
-                (Wire_fleet.equal_turn_preparation_state prep.state
-                   Wire_fleet.Prep_active)
+                (Wire_keeper_turns.equal_turn_preparation_state prep.state
+                   Wire_keeper_turns.Prep_active)
           | None -> Alcotest.fail "expected decoded preview preparation")
       | None -> Alcotest.fail "expected decoded turn.preview")
   | _ -> Alcotest.fail "expected single active turn row with preview");
@@ -593,7 +593,7 @@ let test_wire_fleet () =
       }|}
   in
   Alcotest.(check bool) "unknown preview activity fails decode" true
-    (Result.is_error (Wire_fleet.decode_keeper_turns bad_activity_json));
+    (Result.is_error (Wire_keeper_turns.decode_keeper_turns bad_activity_json));
   let bad_prep_json =
     parse_json
       {|{
@@ -635,17 +635,17 @@ let test_wire_fleet () =
       }|}
   in
   Alcotest.(check bool) "unknown preparation phase fails decode" true
-    (Result.is_error (Wire_fleet.decode_keeper_turns bad_prep_json));
+    (Result.is_error (Wire_keeper_turns.decode_keeper_turns bad_prep_json));
   (* Strict allowlist on POST /api/v1/keepers/chat/stream *)
   let steer_json =
-    Wire_fleet.encode_chat_submit_request
+    Wire_chat_submit.encode_chat_submit_request
       {
         request_id = "op-123";
         keeper_name = "wkbl-growth";
         message = "Focus on Q4 launch";
-        origin = Wire_fleet.Origin_bare;
+        origin = Wire_chat_submit.Origin_bare;
         mode =
-          Wire_fleet.Steer
+          Wire_chat_submit.Steer
             { control_token = "ctrl-42"; operation_id = "op-122" };
         turn_instructions = None;
         since_seq = None;
@@ -664,13 +664,13 @@ let test_wire_fleet () =
     (json_field "operation_id" ai = `String "op-122"
     && json_field "interrupt_token" ai = `Null);
   let followup_json =
-    Wire_fleet.encode_chat_submit_request
+    Wire_chat_submit.encode_chat_submit_request
       {
         request_id = "op-124";
         keeper_name = "wkbl-growth";
         message = "Queue me";
-        origin = Wire_fleet.Origin_bare;
-        mode = Wire_fleet.Follow_up;
+        origin = Wire_chat_submit.Origin_bare;
+        mode = Wire_chat_submit.Follow_up;
         turn_instructions = None;
         since_seq = None;
         attachments = [];
@@ -682,14 +682,14 @@ let test_wire_fleet () =
   (* Bare JSON array /chat/history + paginated /chat/history/page *)
   let hist =
     expect_ok "bare chat history"
-      (Wire_fleet.decode_chat_history
+      (Wire_chat_history.decode_chat_history
          (parse_json
             {|[{"id":"m-1","role":"user","content":"hi","ts":1795252000.0}]|}))
   in
   Alcotest.(check int) "1 chat msg" 1 (List.length hist);
   let page =
     expect_ok "chat history page"
-      (Wire_fleet.decode_chat_history_page
+      (Wire_chat_history.decode_chat_history_page
          (parse_json
             {|{
               "schema": "masc.keeper_chat_history.page.v2",
@@ -2604,7 +2604,7 @@ let test_wire_observer_keeper_chat_operation_event () =
            operation_id = "op-1";
            position = Some { Chat_frame_position.seq = 1; index = 0 };
            frame = Some "TEXT_MESSAGE_CONTENT";
-           chunk = Some (Wire_fleet.Chunk_text_delta { delta = "Hello"; _ });
+           chunk = Some (Wire_chat_stream.Chunk_text_delta { delta = "Hello"; _ });
            _;
          }) ->
       ()
@@ -2619,7 +2619,7 @@ let test_wire_observer_keeper_chat_operation_event () =
          {
            position = Some { Chat_frame_position.seq = 2; index = 0 };
            frame = Some "REASONING_MESSAGE_CONTENT";
-           chunk = Some (Wire_fleet.Chunk_thinking_delta { delta = "plan"; _ });
+           chunk = Some (Wire_chat_stream.Chunk_thinking_delta { delta = "plan"; _ });
            _;
          }) ->
       ()
@@ -2636,7 +2636,7 @@ let test_wire_observer_keeper_chat_operation_event () =
            frame = Some "TOOL_CALL_START";
            chunk =
              Some
-               (Wire_fleet.Chunk_tool_start
+               (Wire_chat_stream.Chunk_tool_start
                   { tool_use_id = "tc-1"; tool_name = "masc_status"; _ });
            _;
          }) ->
@@ -2652,7 +2652,7 @@ let test_wire_observer_keeper_chat_operation_event () =
          {
            position = Some { Chat_frame_position.seq = 4; index = 0 };
            frame = Some "RUN_FINISHED";
-           chunk = Some (Wire_fleet.Chunk_turn_done { operation_id = Some "op-1"; _ });
+           chunk = Some (Wire_chat_stream.Chunk_turn_done { operation_id = Some "op-1"; _ });
            _;
          }) ->
       ()
@@ -4205,7 +4205,7 @@ let test_v25_data_pipeline_decoders () =
   (* 5. A Shell whose numbers were not counted + sparklines + 5 companies *)
   let uncounted_shell =
     expect_ok "a Shell whose numbers were not counted"
-      (Wire_fleet.decode_dashboard_shell ~observed_at:t0
+      (Wire_dashboard_shell.decode_dashboard_shell ~observed_at:t0
          (parse_json
             {|{
               "data": {
@@ -4304,7 +4304,7 @@ let test_v25_data_pipeline_decoders () =
   in
   let ks =
     (expect_ok "live keeper decode"
-       (Wire_fleet.decode_keepers_roster ~observed_at:t0 live_keeper_json))
+       (Wire_keepers_roster.decode_keepers_roster ~observed_at:t0 live_keeper_json))
       .keepers
   in
   let k0 = List.hd ks in
@@ -4312,13 +4312,13 @@ let test_v25_data_pipeline_decoders () =
     (Some 77) (Observed.to_option k0.total_turns);
   let extras =
     expect_ok "decode_keepers_roster_extras"
-      (Wire_fleet.decode_keepers_roster_extras live_keeper_json)
+      (Wire_keepers_roster.decode_keepers_roster_extras live_keeper_json)
   in
   Alcotest.(check bool) "sandbox_profile = microvm" true
     (List.assoc_opt "alpha-builder" extras.sandbox_profiles
-     = Some Wire_fleet.Profile_microvm);
+     = Some Wire_keepers_roster.Profile_microvm);
   (match List.assoc_opt "alpha-builder" extras.turn_pulses with
-   | Some ({ Wire_fleet.slots = [ older; newer ]; known_since } as pulse) ->
+   | Some ({ Wire_turn_pulse.slots = [ older; newer ]; known_since } as pulse) ->
        Alcotest.(check (float 0.5)) "pulse known_since" 1795166000.0 known_since;
        Alcotest.(check (list int)) "older slot causes: own"
          [ 0; 0; 0; 1; 0 ]
@@ -4328,7 +4328,7 @@ let test_v25_data_pipeline_decoders () =
          [ newer.scheduled; newer.reacted; newer.chat; newer.own; newer.unknown ];
        (* Issue #54536: 24h sparkline and turn sum anchor to now_unix, not newest_slot. *)
        let spark_at_newer =
-         Wire_fleet.sparkline_24h_of_pulse ~now_unix:1795252000.0 pulse
+         Wire_turn_pulse.sparkline_24h_of_pulse ~now_unix:1795252000.0 pulse
        in
        Alcotest.(check int) "sparkline always spans 48 half-hour slots" 48
          (List.length spark_at_newer);
@@ -4339,10 +4339,10 @@ let test_v25_data_pipeline_decoders () =
          "at newer slot: last 3 slots are [1.0; 0.0; 4.0]"
          [ 1.0; 0.0; 4.0 ] tail3;
        Alcotest.(check int) "turns_24h_of_pulse counts both in-window slots" 5
-         (Wire_fleet.turns_24h_of_pulse ~now_unix:1795252000.0 pulse);
+         (Wire_turn_pulse.turns_24h_of_pulse ~now_unix:1795252000.0 pulse);
        (* Two hours later: quiet trailing hours appear as 0.0s. *)
        let spark_2h_later =
-         Wire_fleet.sparkline_24h_of_pulse ~now_unix:(1795251600.0 +. 7200.0) pulse
+         Wire_turn_pulse.sparkline_24h_of_pulse ~now_unix:(1795251600.0 +. 7200.0) pulse
        in
        let tail7 = List.filteri (fun i _ -> i >= 41) spark_2h_later in
        Alcotest.(check (list (float 0.01)))
@@ -4351,17 +4351,17 @@ let test_v25_data_pipeline_decoders () =
        (* Two days later: old slots drop out completely -> 0 turns and 48 zeros. *)
        let now_2d_later = 1795251600.0 +. (48.0 *. 3600.0) in
        Alcotest.(check int) "turns_24h_of_pulse is 0 after 2 quiet days" 0
-         (Wire_fleet.turns_24h_of_pulse ~now_unix:now_2d_later pulse);
+         (Wire_turn_pulse.turns_24h_of_pulse ~now_unix:now_2d_later pulse);
        Alcotest.(check bool) "sparkline is all zeros after 2 quiet days" true
          (List.for_all (fun v -> Float.equal v 0.0)
-            (Wire_fleet.sparkline_24h_of_pulse ~now_unix:now_2d_later pulse))
+            (Wire_turn_pulse.sparkline_24h_of_pulse ~now_unix:now_2d_later pulse))
    | Some _ | None -> Alcotest.fail "expected alpha-builder's two pulse slots, oldest first");
   Alcotest.(check (option string)) "candle circulating fallback" (Some "8000")
     (match extras.candle_summary with
-     | Some (Wire_fleet.Candle_ready c) -> Some c.circulating_milli
-     | Some (Wire_fleet.Candle_off | Wire_fleet.Candle_disabled _) | None -> None);
+     | Some (Wire_keepers_roster.Candle_ready c) -> Some c.circulating_milli
+     | Some (Wire_keepers_roster.Candle_off | Wire_keepers_roster.Candle_disabled _) | None -> None);
   let companies =
-    Wire_fleet.group_by_company ~sandbox_profiles:extras.sandbox_profiles
+    Keeper_companies.group_by_company ~sandbox_profiles:extras.sandbox_profiles
       ~keeper_costs_24h:[ ("alpha-builder", 0.35) ]
       ~now_unix:1795252000.0 ~turn_pulses:extras.turn_pulses
       ks
@@ -4373,7 +4373,7 @@ let test_v25_data_pipeline_decoders () =
   Alcotest.(check int) "company sparkline_24h has 48 slots" 48
     (List.length cg.sparkline_24h);
   let companies_2d_later =
-    Wire_fleet.group_by_company ~sandbox_profiles:extras.sandbox_profiles
+    Keeper_companies.group_by_company ~sandbox_profiles:extras.sandbox_profiles
       ~keeper_costs_24h:[ ("alpha-builder", 0.35) ]
       ~now_unix:(1795251600.0 +. (48.0 *. 3600.0))
       ~turn_pulses:extras.turn_pulses
@@ -4588,7 +4588,7 @@ let test_keeper_efficiency_wire () =
       : string)
 
 let test_p1_7_wire_fleet_offline_vs_failing_ssot () =
-  let mk ~name ~health ~paused ~keepalive_running : Wire_fleet.keeper_summary =
+  let mk ~name ~health ~paused ~keepalive_running : Wire_keepers_roster.keeper_summary =
     {
       name;
       group = Some "MASC Core";
@@ -4596,7 +4596,7 @@ let test_p1_7_wire_fleet_offline_vs_failing_ssot () =
       health;
       paused;
       keepalive_running;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "sonnet";
       model_id = Some "claude-sonnet-4";
       current_task_id = None;
@@ -4608,33 +4608,33 @@ let test_p1_7_wire_fleet_offline_vs_failing_ssot () =
   in
   let keepers =
     [
-      mk ~name:"k-working" ~health:Wire_fleet.Keeper_working ~paused:false
+      mk ~name:"k-working" ~health:Wire_keepers_roster.Keeper_working ~paused:false
         ~keepalive_running:true;
-      mk ~name:"k-healthy" ~health:Wire_fleet.Keeper_healthy ~paused:false
+      mk ~name:"k-healthy" ~health:Wire_keepers_roster.Keeper_healthy ~paused:false
         ~keepalive_running:true;
-      mk ~name:"k-degraded" ~health:Wire_fleet.Keeper_degraded ~paused:false
+      mk ~name:"k-degraded" ~health:Wire_keepers_roster.Keeper_degraded ~paused:false
         ~keepalive_running:true;
       (* Live 8935 bug: failing keeper with keepalive_running=true MUST NOT inflate running_count *)
-      mk ~name:"k-failing" ~health:Wire_fleet.Keeper_failing ~paused:false
+      mk ~name:"k-failing" ~health:Wire_keepers_roster.Keeper_failing ~paused:false
         ~keepalive_running:true;
       (* Ordinary stopped/offline keepers MUST NOT inflate failing_count or running_count *)
-      mk ~name:"k-offline-1" ~health:Wire_fleet.Keeper_offline ~paused:false
+      mk ~name:"k-offline-1" ~health:Wire_keepers_roster.Keeper_offline ~paused:false
         ~keepalive_running:false;
-      mk ~name:"k-offline-2" ~health:Wire_fleet.Keeper_offline ~paused:false
+      mk ~name:"k-offline-2" ~health:Wire_keepers_roster.Keeper_offline ~paused:false
         ~keepalive_running:true;
-      mk ~name:"k-paused" ~health:Wire_fleet.Keeper_paused ~paused:true
+      mk ~name:"k-paused" ~health:Wire_keepers_roster.Keeper_paused ~paused:true
         ~keepalive_running:false;
       (* Verifier #243 finding 4: paused=true must match Fleet_store.fleet_health_counts precedence
          without double-counting into working_count or failing/offline into paused_count. *)
-      mk ~name:"k-work-paused" ~health:Wire_fleet.Keeper_working ~paused:true
+      mk ~name:"k-work-paused" ~health:Wire_keepers_roster.Keeper_working ~paused:true
         ~keepalive_running:true;
-      mk ~name:"k-fail-paused" ~health:Wire_fleet.Keeper_failing ~paused:true
+      mk ~name:"k-fail-paused" ~health:Wire_keepers_roster.Keeper_failing ~paused:true
         ~keepalive_running:false;
-      mk ~name:"k-off-paused" ~health:Wire_fleet.Keeper_offline ~paused:true
+      mk ~name:"k-off-paused" ~health:Wire_keepers_roster.Keeper_offline ~paused:true
         ~keepalive_running:false;
     ]
   in
-  let groups = Wire_fleet.group_by_company keepers in
+  let groups = Keeper_companies.group_by_company keepers in
   Alcotest.(check int) "1 company group" 1 (List.length groups);
   let cg = List.hd groups in
   Alcotest.(check int) "running_count excludes failing/offline/paused" 3
@@ -4818,13 +4818,13 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
 let test_chat_queue_pages () =
   let page = parse_json
       {|{"state":"Queued","operations":[{"operation_id":"op-x","sequence":"101","state":"Queued","input":{"message":"hello"}}]}|} in
-  let rows = expect_ok "server queue after sequence" (Wire_fleet.decode_chat_queue ~after:(Some 100L) page) in
+  let rows = expect_ok "server queue after sequence" (Wire_chat_operations.decode_chat_queue ~after:(Some 100L) page) in
   Alcotest.(check (list string)) "server ids" ["op-x"]
-    (List.map (fun (op : Wire_fleet.chat_operation) -> Keeper_chat_operation.Operation_id.to_string op.id) rows);
+    (List.map (fun (op : Wire_chat_operations.chat_operation) -> Keeper_chat_operation.Operation_id.to_string op.id) rows);
   Alcotest.(check bool) "a repeated cursor cannot advance a read" true
-    (Result.is_error (Wire_fleet.decode_chat_queue ~after:(Some 101L) page));
+    (Result.is_error (Wire_chat_operations.decode_chat_queue ~after:(Some 101L) page));
   Alcotest.(check bool) "incomplete provenance is rejected" true
-    (Result.is_error (Wire_fleet.decode_chat_history (parse_json
+    (Result.is_error (Wire_chat_history.decode_chat_history (parse_json
       {|[{"id":"row","role":"user","content":"hi","ts":42,"delivery_key":{"kind":"operation","operation_id":"op-x"}}]|})))
 
 let test_agui_chat_stream_and_history_provenance () =
@@ -4833,7 +4833,7 @@ let test_agui_chat_stream_and_history_provenance () =
      (RFC-agui-1-0-conformance D2 「응답 머리」). *)
   let accepted_running =
     expect_ok "RUN_STARTED with a running interactive acceptance"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "RUN_STARTED",
@@ -4857,13 +4857,13 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match accepted_running with
-  | Wire_fleet.Chunk_accepted
+  | Wire_chat_stream.Chunk_accepted
       {
         operation_id = "tui-99-1";
         queued_count = 0;
         state = Keeper_chat_operation.State_name.Running;
         interactive_outcome =
-          Some (Wire_fleet.Interactive_applied Wire_fleet.Applied_signalled);
+          Some (Wire_turn_interrupt.Interactive_applied Wire_turn_interrupt.Applied_signalled);
         control_token = Some "ctrl-tok-77";
       } ->
       ()
@@ -4871,7 +4871,7 @@ let test_agui_chat_stream_and_history_provenance () =
   (* A Steer that cut nothing carries the server's reason; a receipt that
      reports two interrupt results is refused. *)
   let steer_receipt fields =
-    Wire_fleet.decode_chat_stream_chunk
+    Wire_chat_stream.decode_chat_stream_chunk
       (parse_json
          (Printf.sprintf
             {|{"type": "RUN_STARTED", "timestamp": 1795252000100,
@@ -4884,12 +4884,12 @@ let test_agui_chat_stream_and_history_provenance () =
   in
   (match steer_receipt {|"signalled": false, "interruptSkipped": "not_current"|} with
   | Ok
-      (Wire_fleet.Chunk_accepted
+      (Wire_chat_stream.Chunk_accepted
         {
           interactive_outcome =
             Some
-              (Wire_fleet.Interactive_applied
-                (Wire_fleet.Applied_skipped Wire_fleet.Skipped_not_current));
+              (Wire_turn_interrupt.Interactive_applied
+                (Wire_turn_interrupt.Applied_skipped Wire_turn_interrupt.Skipped_not_current));
           _;
         }) ->
       ()
@@ -4899,7 +4899,7 @@ let test_agui_chat_stream_and_history_provenance () =
        (steer_receipt {|"signalled": true, "interruptSkipped": "settling"|}));
   let accepted_queued =
     expect_ok "RUN_STARTED with a queued acceptance"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "RUN_STARTED",
@@ -4917,7 +4917,7 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match accepted_queued with
-  | Wire_fleet.Chunk_accepted
+  | Wire_chat_stream.Chunk_accepted
       {
         operation_id = "tui-99-2";
         queued_count = 1;
@@ -4931,12 +4931,12 @@ let test_agui_chat_stream_and_history_provenance () =
      it is the /ag-ui/events prime, which is not a chat chunk. *)
   Alcotest.(check bool) "RUN_STARTED without the acceptance is refused" true
     (Result.is_error
-       (Wire_fleet.decode_chat_stream_chunk
+       (Wire_chat_stream.decode_chat_stream_chunk
           (parse_json
              {|{"type":"RUN_STARTED","timestamp":1,"threadId":"default","runId":"session-1","protocolVersion":"1.0"}|})));
   let turn_started =
     expect_ok "KEEPER_TURN_STARTED strips keeper-operation-run- prefix"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -4952,12 +4952,12 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match turn_started with
-  | Wire_fleet.Chunk_run_started { operation_id = Some "tui-99-1" } -> ()
+  | Wire_chat_stream.Chunk_run_started { operation_id = Some "tui-99-1" } -> ()
   | _ -> Alcotest.fail "expected Chunk_run_started with stripped operation_id");
   (* Finding #5: unprefixed arbitrary runId must NOT be treated as operation_id *)
   let turn_started_unprefixed =
     expect_ok "KEEPER_TURN_STARTED with unprefixed runId yields operation_id=None"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -4973,25 +4973,25 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match turn_started_unprefixed with
-  | Wire_fleet.Chunk_run_started { operation_id = None } -> ()
+  | Wire_chat_stream.Chunk_run_started { operation_id = None } -> ()
   | _ -> Alcotest.fail "expected operation_id=None for unprefixed runId");
   (* A turn's end is not the run's: the run ends with RUN_FINISHED or
      RUN_ERROR from the operation record. *)
   List.iter
     (fun name ->
       match
-        Wire_fleet.decode_chat_stream_chunk
+        Wire_chat_stream.decode_chat_stream_chunk
           (parse_json
              (Printf.sprintf
                 {|{"type":"CUSTOM","timestamp":1,"name":%S,"value":{},"metadata":{"masc":{"threadId":"keeper:alpha-leader","runId":"keeper-operation-run-tui-99-1"}}}|}
                 name))
       with
-      | Ok Wire_fleet.Chunk_ignored -> ()
+      | Ok Wire_chat_stream.Chunk_ignored -> ()
       | Ok _ | Error _ -> Alcotest.failf "%s is not ignored" name)
     [ "masc.KEEPER_TURN_FINISHED"; "masc.KEEPER_TURN_FAILED" ];
   let text_delta =
     expect_ok "TEXT_MESSAGE_CONTENT without operation_id"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "TEXT_MESSAGE_CONTENT",
@@ -5007,7 +5007,7 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match text_delta with
-  | Wire_fleet.Chunk_text_delta
+  | Wire_chat_stream.Chunk_text_delta
       {
         operation_id = Some "tui-99-1";
         delta = "안녕하세요";
@@ -5017,12 +5017,12 @@ let test_agui_chat_stream_and_history_provenance () =
   | _ -> Alcotest.fail "expected Chunk_text_delta");
   let text_delta_no_run =
     expect_ok "TEXT_MESSAGE_CONTENT without runId or operation_id"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{"type":"TEXT_MESSAGE_CONTENT","timestamp":1.0,"delta":"!","metadata":{"masc":{"threadId":"t"}}}|}))
   in
   (match text_delta_no_run with
-  | Wire_fleet.Chunk_text_delta
+  | Wire_chat_stream.Chunk_text_delta
       {
         operation_id = None;
         delta = "!";
@@ -5033,7 +5033,7 @@ let test_agui_chat_stream_and_history_provenance () =
   (* Issue #54530: runtime attempt boundary & textResponse *)
   let attempt_started =
     expect_ok "CUSTOM KEEPER_RUNTIME_ATTEMPT_STARTED decodes as Chunk_runtime_attempt_started"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -5052,7 +5052,7 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match attempt_started with
-  | Wire_fleet.Chunk_runtime_attempt_started
+  | Wire_chat_stream.Chunk_runtime_attempt_started
       {
         operation_id = Some "tui-99-1";
         runtime_id = Some "rt-2";
@@ -5062,7 +5062,7 @@ let test_agui_chat_stream_and_history_provenance () =
   | _ -> Alcotest.fail "expected Chunk_runtime_attempt_started with runtime_id & attempt_index");
   let text_delta_owned =
     expect_ok "TEXT_MESSAGE_CONTENT decodes textResponse"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "TEXT_MESSAGE_CONTENT",
@@ -5081,7 +5081,7 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match text_delta_owned with
-  | Wire_fleet.Chunk_text_delta
+  | Wire_chat_stream.Chunk_text_delta
       {
         operation_id = Some "tui-99-1";
         delta = "attempt 2";
@@ -5093,7 +5093,7 @@ let test_agui_chat_stream_and_history_provenance () =
   | _ -> Alcotest.fail "expected Observed_response on TEXT_MESSAGE_CONTENT");
   let server_text =
     expect_ok "TEXT_MESSAGE_CONTENT without textResponse is server text"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "TEXT_MESSAGE_CONTENT",
@@ -5107,7 +5107,7 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match server_text with
-  | Wire_fleet.Chunk_text_delta
+  | Wire_chat_stream.Chunk_text_delta
       {
         operation_id = None;
         delta = "reconcile";
@@ -5117,7 +5117,7 @@ let test_agui_chat_stream_and_history_provenance () =
   | _ -> Alcotest.fail "expected Server_text on TEXT_MESSAGE_CONTENT");
   ignore
     (expect_err "TEXT_MESSAGE_CONTENT rejects a textResponse named twice"
-       (Wire_fleet.decode_chat_stream_chunk
+       (Wire_chat_stream.decode_chat_stream_chunk
           (parse_json
              {|{
                "type": "TEXT_MESSAGE_CONTENT",
@@ -5142,27 +5142,27 @@ let test_agui_chat_stream_and_history_provenance () =
   in
   let think_delta =
     expect_ok "REASONING_MESSAGE_CONTENT"
-      (Wire_fleet.decode_chat_stream_chunk (parse_json (reasoning_frame "REASONING_MESSAGE_CONTENT")))
+      (Wire_chat_stream.decode_chat_stream_chunk (parse_json (reasoning_frame "REASONING_MESSAGE_CONTENT")))
   in
   (match think_delta with
-  | Wire_fleet.Chunk_thinking_delta { operation_id = Some "tui-99-1"; delta = "checking logs"; owner = _ }
+  | Wire_chat_stream.Chunk_thinking_delta { operation_id = Some "tui-99-1"; delta = "checking logs"; owner = _ }
     ->
       ()
   | _ -> Alcotest.fail "expected Chunk_thinking_delta");
   List.iter
     (fun kind ->
-      match Wire_fleet.decode_chat_stream_chunk (parse_json (reasoning_frame kind)) with
-      | Ok Wire_fleet.Chunk_ignored -> ()
+      match Wire_chat_stream.decode_chat_stream_chunk (parse_json (reasoning_frame kind)) with
+      | Ok Wire_chat_stream.Chunk_ignored -> ()
       | Ok _ | Error _ -> Alcotest.failf "expected %s to decode as Chunk_ignored" kind)
     [ "REASONING_START"; "REASONING_MESSAGE_START"; "REASONING_MESSAGE_END"; "REASONING_END" ];
   (match
-     Wire_fleet.decode_chat_stream_chunk
+     Wire_chat_stream.decode_chat_stream_chunk
        (parse_json (reasoning_frame ~masc_extra:"" "REASONING_MESSAGE_CONTENT"))
    with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "reasoning content without reasoningResponse decoded");
   (match
-     Wire_fleet.decode_chat_stream_chunk
+     Wire_chat_stream.decode_chat_stream_chunk
        (parse_json
           {|{"type":"CUSTOM","timestamp":1,"name":"masc.KEEPER_THINKING_DELTA","value":{"index":0,"delta":"x"},"metadata":{"masc":{"threadId":"t"}}}|})
    with
@@ -5170,7 +5170,7 @@ let test_agui_chat_stream_and_history_provenance () =
   | Ok _ -> Alcotest.fail "the removed thinking CUSTOM decoded");
   let think_snap =
     expect_ok "CUSTOM KEEPER_THINKING_SNAPSHOT"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -5189,12 +5189,12 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match think_snap with
-  | Wire_fleet.Chunk_thinking_snapshot { snapshot = "full thought"; _ } -> ()
+  | Wire_chat_stream.Chunk_thinking_snapshot { snapshot = "full thought"; _ } -> ()
   | _ -> Alcotest.fail "expected Chunk_thinking_snapshot");
   (* TOOL_CALL_START / TOOL_CALL_ARGS / TOOL_CALL_END without toolCallId correlate by scope+block *)
   let tc_start =
     expect_ok "TOOL_CALL_START without toolCallId"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "TOOL_CALL_START",
@@ -5210,13 +5210,13 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match tc_start with
-  | Wire_fleet.Chunk_tool_start
+  | Wire_chat_stream.Chunk_tool_start
       { tool_use_id = "scope-2-block-1"; tool_name = "masc_read_file"; _ } ->
       ()
   | _ -> Alcotest.fail "expected Chunk_tool_start with scope-2-block-1");
   let tc_args =
     expect_ok "TOOL_CALL_ARGS"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "TOOL_CALL_ARGS",
@@ -5232,9 +5232,9 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match tc_args with
-  | Wire_fleet.Chunk_tool_args
+  | Wire_chat_stream.Chunk_tool_args
       { tool_use_id = "scope-2-block-1"
-      ; arguments = Wire_fleet.Args_appended "{\"path\":\"README.md\"}"; _ }
+      ; arguments = Wire_chat_stream.Args_appended "{\"path\":\"README.md\"}"; _ }
     ->
       ()
   | _ -> Alcotest.fail "expected Chunk_tool_args");
@@ -5242,7 +5242,7 @@ let test_agui_chat_stream_and_history_provenance () =
      value names the same occurrence; it replaces the row's arguments. *)
   (match
      expect_ok "masc.KEEPER_TOOL_CALL_ARGS_REPLACED"
-       (Wire_fleet.decode_chat_stream_chunk
+       (Wire_chat_stream.decode_chat_stream_chunk
           (parse_json
              {|{
                "type": "CUSTOM",
@@ -5258,13 +5258,13 @@ let test_agui_chat_stream_and_history_provenance () =
                "metadata": { "masc": { "threadId": "keeper:alpha-leader" } }
              }|}))
    with
-   | Wire_fleet.Chunk_tool_args
+   | Wire_chat_stream.Chunk_tool_args
        { tool_use_id = "scope-2-block-1"
-       ; arguments = Wire_fleet.Args_replaced "{\"path\":\"CHANGELOG.md\"}"; _ } -> ()
+       ; arguments = Wire_chat_stream.Args_replaced "{\"path\":\"CHANGELOG.md\"}"; _ } -> ()
    | _ -> Alcotest.fail "expected Chunk_tool_args replacing the arguments");
   let tc_end =
     expect_ok "TOOL_CALL_END closes arguments before result settlement"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "TOOL_CALL_END",
@@ -5279,11 +5279,11 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match tc_end with
-  | Wire_fleet.Chunk_tool_block_end { tool_use_id = "scope-2-block-1"; _ } -> ()
+  | Wire_chat_stream.Chunk_tool_block_end { tool_use_id = "scope-2-block-1"; _ } -> ()
   | _ -> Alcotest.fail "argument end must leave the tool unsettled");
   let tool_res =
     expect_ok "CUSTOM KEEPER_TOOL_RESULT_READY"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -5302,7 +5302,7 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match tool_res with
-  | Wire_fleet.Chunk_tool_end
+  | Wire_chat_stream.Chunk_tool_end
       {
         tool_use_id = "scope-2-block-1";
         execution_id = Some "ex-1";
@@ -5316,7 +5316,7 @@ let test_agui_chat_stream_and_history_provenance () =
         "expected Chunk_tool_end with execution_id=Some ex-1 from KEEPER_TOOL_RESULT_READY");
   let native_start =
     expect_ok "CUSTOM KEEPER_NATIVE_TOOL_START"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -5337,7 +5337,7 @@ let test_agui_chat_stream_and_history_provenance () =
   in
   let native_occurrence =
     match native_start with
-    | Wire_fleet.Chunk_tool_start
+    | Wire_chat_stream.Chunk_tool_start
         { tool_use_id; tool_name = "Bash"; stream_scope = Some 1; _ } ->
         tool_use_id
     | _ -> Alcotest.fail "expected scoped Chunk_tool_start from KEEPER_NATIVE_TOOL_START"
@@ -5346,7 +5346,7 @@ let test_agui_chat_stream_and_history_provenance () =
     "native:scope-1-block-0" native_occurrence;
   let native_end =
     expect_ok "CUSTOM KEEPER_NATIVE_TOOL_END error_reported -> ok=Some false"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -5370,14 +5370,14 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match native_end with
-  | Wire_fleet.Chunk_tool_end
+  | Wire_chat_stream.Chunk_tool_end
       { tool_use_id; tool_name = Some "Bash"; ok = Some false; _ } ->
       Alcotest.(check string) "native tool completion settles its original occurrence"
         native_occurrence tool_use_id
   | _ -> Alcotest.fail "expected native Chunk_tool_end with ok=Some false");
   let native_nonzero =
     expect_ok "CUSTOM KEEPER_NATIVE_TOOL_END completion_reported with nonzero exit_code -> ok=Some false"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -5399,11 +5399,11 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match native_nonzero with
-  | Wire_fleet.Chunk_tool_end { tool_use_id = "native:nt-2"; ok = Some false; _ } -> ()
+  | Wire_chat_stream.Chunk_tool_end { tool_use_id = "native:nt-2"; ok = Some false; _ } -> ()
   | _ -> Alcotest.fail "expected ok=Some false for nonzero native exit_code");
   let approval_req =
     expect_ok "CUSTOM KEEPER_TOOL_APPROVAL_REQUESTED decodes Chunk_tool_approval_event"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -5425,13 +5425,13 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match approval_req with
-  | Wire_fleet.Chunk_tool_approval_event
+  | Wire_chat_stream.Chunk_tool_approval_event
       { tool_use_id = "tc-apr-1"; tool_name = Some "masc_git_push"; refresh_approvals = true; _ } ->
       ()
   | _ -> Alcotest.fail "expected Chunk_tool_approval_event for KEEPER_TOOL_APPROVAL_REQUESTED");
   let provider_only =
     expect_ok "native tool without occurrence coordinates"
-      (Wire_fleet.decode_chat_stream_chunk (parse_json
+      (Wire_chat_stream.decode_chat_stream_chunk (parse_json
          {|{
               "type": "CUSTOM",
               "name": "masc.KEEPER_NATIVE_TOOL_START",
@@ -5445,12 +5445,12 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match provider_only with
-  | Wire_fleet.Chunk_tool_start { tool_use_id; stream_scope = None; _ } ->
+  | Wire_chat_stream.Chunk_tool_start { tool_use_id; stream_scope = None; _ } ->
       Alcotest.(check string) "provider ID identifies an unscoped native tool" "native:nt-1" tool_use_id
   | _ -> Alcotest.fail "expected unscoped native Chunk_tool_start");
   let reply_details =
     expect_ok "CUSTOM KEEPER_REPLY_DETAILS"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -5470,7 +5470,7 @@ let test_agui_chat_stream_and_history_provenance () =
             }|}))
   in
   (match reply_details with
-  | Wire_fleet.Chunk_reply_details
+  | Wire_chat_stream.Chunk_reply_details
       {
         operation_id = Some "tui-99-1";
         reply = "안녕하세요!";
@@ -5480,7 +5480,7 @@ let test_agui_chat_stream_and_history_provenance () =
       ()
   | _ -> Alcotest.fail "expected Chunk_reply_details");
   let run_finished outcome =
-    Wire_fleet.decode_chat_stream_chunk
+    Wire_chat_stream.decode_chat_stream_chunk
       (parse_json
          (Printf.sprintf
             {|{
@@ -5493,23 +5493,23 @@ let test_agui_chat_stream_and_history_provenance () =
             outcome))
   in
   (match expect_ok "RUN_FINISHED success" (run_finished "success") with
-  | Wire_fleet.Chunk_turn_done
+  | Wire_chat_stream.Chunk_turn_done
       { operation_id = Some "tui-99-1"; turn_ref = None; reply = None } ->
       ()
   | _ -> Alcotest.fail "expected Chunk_turn_done from RUN_FINISHED success");
   (match expect_ok "RUN_FINISHED cancelled" (run_finished "cancelled") with
-  | Wire_fleet.Chunk_run_cancelled { operation_id = Some "tui-99-1" } -> ()
+  | Wire_chat_stream.Chunk_run_cancelled { operation_id = Some "tui-99-1" } -> ()
   | _ -> Alcotest.fail "expected Chunk_run_cancelled from RUN_FINISHED cancelled");
   Alcotest.(check bool) "an unknown run outcome is refused" true
     (Result.is_error (run_finished "interrupted"));
   Alcotest.(check bool) "RUN_FINISHED without an outcome is refused" true
     (Result.is_error
-       (Wire_fleet.decode_chat_stream_chunk
+       (Wire_chat_stream.decode_chat_stream_chunk
           (parse_json
              {|{"type":"RUN_FINISHED","threadId":"t","timestamp":1,"runId":"keeper-operation-run-tui-99-1"}|})));
   let run_err =
     expect_ok "RUN_ERROR"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "RUN_ERROR",
@@ -5521,7 +5521,7 @@ let test_agui_chat_stream_and_history_provenance () =
   (* RUN_ERROR names no run; the store keeps the operation the stream
      already has. *)
   (match run_err with
-  | Wire_fleet.Chunk_error
+  | Wire_chat_stream.Chunk_error
       {
         operation_id = None;
         code = Some "turn_failed";
@@ -5532,7 +5532,7 @@ let test_agui_chat_stream_and_history_provenance () =
   (* A frame with runId and its stream fields at the top, the shape before
      AG-UI 1.0, is refused: they belong in metadata.masc. *)
   (match
-     Wire_fleet.decode_chat_stream_chunk
+     Wire_chat_stream.decode_chat_stream_chunk
        (parse_json
           {|{"type":"TEXT_MESSAGE_CONTENT","delta":"x","runId":"keeper-operation-run-tui-99-1"}|})
    with
@@ -5542,40 +5542,40 @@ let test_agui_chat_stream_and_history_provenance () =
      The row is named by the occurrence, and the provider's id comes from
      metadata.masc.providerToolCallId only. *)
   let tool_start masc =
-    Wire_fleet.decode_chat_stream_chunk
+    Wire_chat_stream.decode_chat_stream_chunk
       (parse_json
          (Printf.sprintf
             {|{"type":"TOOL_CALL_START","timestamp":1,"toolCallId":"keeper-tool-keeper-operation-run-op-1-17-2-0","toolCallName":"Read","metadata":{"masc":%s}}|}
             masc))
   in
   (match tool_start {|{"threadId":"t","toolStreamScope":2,"toolCallBlockIndex":0,"providerToolCallId":"toolu_7"}|} with
-  | Ok (Wire_fleet.Chunk_tool_start
+  | Ok (Wire_chat_stream.Chunk_tool_start
           { tool_use_id = "scope-2-block-0"; provider_tool_call_id = Some "toolu_7"; _ }) -> ()
   | _ -> Alcotest.fail "expected the provider id from metadata.masc.providerToolCallId");
   (match tool_start {|{"threadId":"t","toolStreamScope":2,"toolCallBlockIndex":0}|} with
-  | Ok (Wire_fleet.Chunk_tool_start
+  | Ok (Wire_chat_stream.Chunk_tool_start
           { tool_use_id = "scope-2-block-0"; provider_tool_call_id = None; _ }) -> ()
   | _ -> Alcotest.fail "the server toolCallId was read as the provider id");
   (* Known non-visual frames decode to Chunk_ignored; unknown frames return Error *)
   Alcotest.(check bool) "TEXT_MESSAGE_START -> Chunk_ignored" true
     (expect_ok "text start"
-       (Wire_fleet.decode_chat_stream_chunk
+       (Wire_chat_stream.decode_chat_stream_chunk
           (parse_json {|{"type":"TEXT_MESSAGE_START","timestamp":1.0,"messageId":"m1","role":"assistant","metadata":{"masc":{"threadId":"t"}}}|}))
-    = Wire_fleet.Chunk_ignored);
+    = Wire_chat_stream.Chunk_ignored);
   Alcotest.(check bool) "KEEPER_STREAM_PING -> Chunk_ignored" true
     (expect_ok "ping"
-       (Wire_fleet.decode_chat_stream_chunk
+       (Wire_chat_stream.decode_chat_stream_chunk
           (parse_json {|{"type":"CUSTOM","timestamp":1.0,"name":"masc.KEEPER_STREAM_PING","value":null,"metadata":{"masc":{"threadId":"t"}}}|}))
-    = Wire_fleet.Chunk_ignored);
+    = Wire_chat_stream.Chunk_ignored);
   ignore
     (expect_err "unknown CUSTOM rejected"
-       (Wire_fleet.decode_chat_stream_chunk
+       (Wire_chat_stream.decode_chat_stream_chunk
           (parse_json {|{"type":"CUSTOM","timestamp":1.0,"name":"MYSTERY_FRAME","value":{},"metadata":{"masc":{"threadId":"t"}}}|}))
       : string);
   (* BUG-2 & BUG-7: /chat/history/page with role=request_failure, delivery_key, transcript_slot, failure_kind *)
   let page =
     expect_ok "history page with request_failure & provenance"
-      (Wire_fleet.decode_chat_history_page
+      (Wire_chat_history.decode_chat_history_page
          (parse_json
             {|{
               "messages": [
@@ -5605,15 +5605,15 @@ let test_agui_chat_stream_and_history_provenance () =
   Alcotest.(check int) "2 history rows decoded" 2 (List.length page.messages);
   let u_msg = List.nth page.messages 0 in
   let f_msg = List.nth page.messages 1 in
-  Alcotest.(check (option string)) "user operation_id" (Some "tui-99-1") (Wire_fleet.accepted_input_operation u_msg);
+  Alcotest.(check (option string)) "user operation_id" (Some "tui-99-1") (Wire_chat_history.accepted_input_operation u_msg);
   Alcotest.(check bool) "failure role is Role_request_failure" true
-    (f_msg.role = Wire_fleet.Role_request_failure);
-  Alcotest.(check (option string)) "failure operation_id" (Some "tui-99-1") (Wire_fleet.terminal_operation f_msg);
+    (f_msg.role = Wire_chat_history.Role_request_failure);
+  Alcotest.(check (option string)) "failure operation_id" (Some "tui-99-1") (Wire_chat_history.terminal_operation f_msg);
   Alcotest.(check (option string)) "failure_kind" (Some "turn_exception") f_msg.failure_kind;
   (* Persisted blocks thinking & trace extraction (visible, redacted, partial, fail-closed) *)
   let thinking_page =
     expect_ok "history page with thinking and trace blocks"
-      (Wire_fleet.decode_chat_history_page
+      (Wire_chat_history.decode_chat_history_page
          (parse_json
             {|{
               "messages": [
@@ -5672,30 +5672,30 @@ let test_agui_chat_stream_and_history_provenance () =
   Alcotest.(check string) "retained media preserves original reply" "Done." reply.content;
   Alcotest.(check (list (pair string (option string)))) "only canonical workspace image is retained"
     [ ("/api/v1/media/" ^ String.make 64 'a', Some "Report") ]
-    (List.map (fun (image : Wire_fleet.retained_image) -> image.media_path, image.caption)
+    (List.map (fun (image : Wire_chat_history.retained_image) -> image.media_path, image.caption)
        reply.retained_images);
   (match (List.nth thinking_page.messages 0).thinking with
-  | Some (Wire_fleet.Thinking_visible s) ->
+  | Some (Wire_chat_history.Thinking_visible s) ->
       Alcotest.(check string) "blocks thinking extracted"
         "Plan step 1\n\nInspect file\n\nCheck diff\n2 hunks" s
-  | Some (Wire_fleet.Thinking_redacted | Wire_fleet.Thinking_partial _) | None ->
+  | Some (Wire_chat_history.Thinking_redacted | Wire_chat_history.Thinking_partial _) | None ->
       Alcotest.fail "expected Thinking_visible");
   (match (List.nth thinking_page.messages 1).thinking with
-  | Some Wire_fleet.Thinking_redacted -> ()
-  | Some (Wire_fleet.Thinking_visible _ | Wire_fleet.Thinking_partial _) | None ->
+  | Some Wire_chat_history.Thinking_redacted -> ()
+  | Some (Wire_chat_history.Thinking_visible _ | Wire_chat_history.Thinking_partial _) | None ->
       Alcotest.fail "expected Thinking_redacted");
   (match (List.nth thinking_page.messages 2).thinking with
-  | Some (Wire_fleet.Thinking_partial s) ->
+  | Some (Wire_chat_history.Thinking_partial s) ->
       Alcotest.(check string) "mixed visible+withheld preserves partial signal"
         "Visible thought" s
-  | Some (Wire_fleet.Thinking_visible _ | Wire_fleet.Thinking_redacted) | None ->
+  | Some (Wire_chat_history.Thinking_visible _ | Wire_chat_history.Thinking_redacted) | None ->
       Alcotest.fail "expected Thinking_partial");
   Alcotest.(check bool) "non-bool redacted fails closed without exposing content"
     true (Option.is_none (List.nth thinking_page.messages 3).thinking);
   (* Turn interrupt response decoder *)
   let int_resp =
     expect_ok "turn interrupt response"
-      (Wire_fleet.decode_turn_interrupt_response
+      (Wire_turn_interrupt.decode_turn_interrupt_response
          (parse_json
             {|{"request_id":"tui-99-1","chat_control_token":"ctrl-88","signalled":true}|}))
   in
@@ -6118,7 +6118,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
 let test_chat_history_speaker () =
   let rows =
     expect_ok "user rows by speaker"
-      (Wire_fleet.decode_chat_history
+      (Wire_chat_history.decode_chat_history
          (parse_json
             {|[
               {"id":"u-1","role":"user","content":"a","ts":1.0,
@@ -6142,60 +6142,60 @@ let test_chat_history_speaker () =
             ]|}))
   in
   let role_of id =
-    (List.find (fun (m : Wire_fleet.chat_message) -> String.equal m.id id) rows)
+    (List.find (fun (m : Wire_chat_history.chat_message) -> String.equal m.id id) rows)
       .role
   in
   Alcotest.(check bool) "owner row is the operator's" true
-    (role_of "u-1" = Wire_fleet.Role_user);
+    (role_of "u-1" = Wire_chat_history.Role_user);
   Alcotest.(check bool) "keeper broadcast names the keeper and the route" true
     (role_of "u-2"
-    = Wire_fleet.Role_peer
+    = Wire_chat_history.Role_peer
         {
-          peer = Wire_fleet.Peer_keeper "leader-1";
-          surface = Some Wire_fleet.Surface_broadcast;
+          peer = Wire_chat_history.Peer_keeper "leader-1";
+          surface = Some Wire_chat_history.Surface_broadcast;
         });
   Alcotest.(check bool) "keeper without a name is named by its id" true
     (role_of "u-3"
-    = Wire_fleet.Role_peer
+    = Wire_chat_history.Role_peer
         {
-          peer = Wire_fleet.Peer_keeper "reviewer-2";
-          surface = Some Wire_fleet.Surface_agent;
+          peer = Wire_chat_history.Peer_keeper "reviewer-2";
+          surface = Some Wire_chat_history.Surface_agent;
         });
   Alcotest.(check bool) "connector author keeps its name and route" true
     (role_of "u-4"
-    = Wire_fleet.Role_peer
+    = Wire_chat_history.Role_peer
         {
-          peer = Wire_fleet.Peer_external "slack-author";
+          peer = Wire_chat_history.Peer_external "slack-author";
           surface =
             Some
-              (Wire_fleet.Surface_slack
+              (Wire_chat_history.Surface_slack
                  { server_name = None; channel_name = None });
         });
   Alcotest.(check bool) "row without an authority is unresolved, not the operator's"
     true
     (role_of "u-5"
-    = Wire_fleet.Role_peer
-        { peer = Wire_fleet.Peer_unresolved (Some "someone"); surface = None });
+    = Wire_chat_history.Role_peer
+        { peer = Wire_chat_history.Peer_unresolved (Some "someone"); surface = None });
   Alcotest.(check bool) "operator role is the operator's" true
-    (role_of "u-6" = Wire_fleet.Role_user);
+    (role_of "u-6" = Wire_chat_history.Role_user);
   Alcotest.(check bool) "agent session keeps the name it gave, not the operator's"
     true
     (role_of "u-8"
-    = Wire_fleet.Role_peer
+    = Wire_chat_history.Role_peer
         {
-          peer = Wire_fleet.Peer_agent_session "codex-session";
-          surface = Some Wire_fleet.Surface_agent;
+          peer = Wire_chat_history.Peer_agent_session "codex-session";
+          surface = Some Wire_chat_history.Surface_agent;
         });
   ignore
     (expect_err "unknown speaker_authority rejected"
-       (Wire_fleet.decode_chat_history
+       (Wire_chat_history.decode_chat_history
           (parse_json
              {|[{"id":"u-7","role":"user","content":"g","ts":7.0,
                  "speaker_authority":"admin"}]|}))
       : string);
   ignore
     (expect_err "unknown surface kind on a peer row rejected"
-       (Wire_fleet.decode_chat_history
+       (Wire_chat_history.decode_chat_history
           (parse_json
              {|[{"id":"u-8","role":"user","content":"h","ts":8.0,
                  "speaker_id":"leader-1","speaker_authority":"keeper",
@@ -6205,7 +6205,7 @@ let test_chat_history_speaker () =
 let test_connector_location_wire_decoding () =
   let rows =
     expect_ok "decode connector surfaces with locations"
-      (Wire_fleet.decode_chat_history
+      (Wire_chat_history.decode_chat_history
          (parse_json
             {|
               [
@@ -6237,16 +6237,16 @@ let test_connector_location_wire_decoding () =
             |}))
   in
   let role_of id =
-    (List.find (fun (m : Wire_fleet.chat_message) -> String.equal m.id id) rows).role
+    (List.find (fun (m : Wire_chat_history.chat_message) -> String.equal m.id id) rows).role
   in
   Alcotest.(check bool) "discord keeps reply_origin AND location" true
     (role_of "d-full"
-    = Wire_fleet.Role_peer
+    = Wire_chat_history.Role_peer
         {
-          peer = Wire_fleet.Peer_external "minsu";
+          peer = Wire_chat_history.Peer_external "minsu";
           surface =
             Some
-              (Wire_fleet.Surface_discord
+              (Wire_chat_history.Surface_discord
                  {
                    reply_origin =
                      Some
@@ -6257,36 +6257,36 @@ let test_connector_location_wire_decoding () =
                        };
                    location =
                      {
-                       Wire_fleet.server_name = Some "연구실";
+                       Wire_chat_history.server_name = Some "연구실";
                        channel_name = Some "general";
                      };
                  });
         });
   Alcotest.(check bool) "discord keeps location even when reply_origin is None" true
     (role_of "d-no-origin"
-    = Wire_fleet.Role_peer
+    = Wire_chat_history.Role_peer
         {
-          peer = Wire_fleet.Peer_external "minsu";
+          peer = Wire_chat_history.Peer_external "minsu";
           surface =
             Some
-              (Wire_fleet.Surface_discord
+              (Wire_chat_history.Surface_discord
                  {
                    reply_origin = None;
                    location =
                      {
-                       Wire_fleet.server_name = Some "연구실";
+                       Wire_chat_history.server_name = Some "연구실";
                        channel_name = Some "general";
                      };
                  });
         });
   Alcotest.(check bool) "discord null/blank location fields decode as None" true
     (role_of "d-partial"
-    = Wire_fleet.Role_peer
+    = Wire_chat_history.Role_peer
         {
-          peer = Wire_fleet.Peer_external "minsu";
+          peer = Wire_chat_history.Peer_external "minsu";
           surface =
             Some
-              (Wire_fleet.Surface_discord
+              (Wire_chat_history.Surface_discord
                  {
                    reply_origin = None;
                    location = { server_name = None; channel_name = None };
@@ -6294,32 +6294,32 @@ let test_connector_location_wire_decoding () =
         });
   Alcotest.(check bool) "slack decodes workspace server_name and channel_name" true
     (role_of "s-full"
-    = Wire_fleet.Role_peer
+    = Wire_chat_history.Role_peer
         {
-          peer = Wire_fleet.Peer_external "alice";
+          peer = Wire_chat_history.Peer_external "alice";
           surface =
             Some
-              (Wire_fleet.Surface_slack
+              (Wire_chat_history.Surface_slack
                  { server_name = Some "Acme"; channel_name = Some "ops" });
         });
   Alcotest.(check bool) "telegram gate decodes into closed Surface_telegram" true
     (role_of "tg-group"
-    = Wire_fleet.Role_peer
+    = Wire_chat_history.Role_peer
         {
-          peer = Wire_fleet.Peer_external "bob";
+          peer = Wire_chat_history.Peer_external "bob";
           surface =
             Some
-              (Wire_fleet.Surface_telegram
+              (Wire_chat_history.Surface_telegram
                  { server_name = Some "운영팀 그룹"; channel_name = None });
         });
   Alcotest.(check bool) "other gate preserves label and location" true
     (role_of "gate-other"
-    = Wire_fleet.Role_peer
+    = Wire_chat_history.Role_peer
         {
-          peer = Wire_fleet.Peer_external "carol";
+          peer = Wire_chat_history.Peer_external "carol";
           surface =
             Some
-              (Wire_fleet.Surface_gate
+              (Wire_chat_history.Surface_gate
                  {
                    label = "imessage";
                    location = { server_name = None; channel_name = Some "family" };
@@ -6329,7 +6329,7 @@ let test_connector_location_wire_decoding () =
   List.iter
     (fun (label, payload) ->
       ignore
-        (expect_err label (Wire_fleet.decode_chat_history (parse_json payload))
+        (expect_err label (Wire_chat_history.decode_chat_history (parse_json payload))
           : string))
     [
       ( "discord server_name int rejected",
@@ -8680,7 +8680,7 @@ let test_wave4_layer1_wire_codecs () =
   (* 1. AG-UI retry, checkpoint, native tool progress, stream protocol error *)
   let retry =
     expect_ok "decode KEEPER_PROVIDER_RETRY"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -8707,7 +8707,7 @@ let test_wave4_layer1_wire_codecs () =
             }|}))
   in
   (match retry with
-  | Wire_fleet.Chunk_provider_retry
+  | Wire_chat_stream.Chunk_provider_retry
       {
         operation_id = Some "op-1";
         runtime_id = Some "claude-main";
@@ -8720,7 +8720,7 @@ let test_wave4_layer1_wire_codecs () =
   | _ -> Alcotest.fail "expected Chunk_provider_retry");
   let ckpt =
     expect_ok "decode KEEPER_CONTINUATION_CHECKPOINT"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -8737,7 +8737,7 @@ let test_wave4_layer1_wire_codecs () =
             }|}))
   in
   (match ckpt with
-  | Wire_fleet.Chunk_continuation_checkpoint
+  | Wire_chat_stream.Chunk_continuation_checkpoint
       {
         operation_id = Some "op-1";
         message = "saved after tool batch";
@@ -8747,7 +8747,7 @@ let test_wave4_layer1_wire_codecs () =
   | _ -> Alcotest.fail "expected Chunk_continuation_checkpoint");
   let prog =
     expect_ok "decode KEEPER_NATIVE_TOOL_PROGRESS"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -8770,7 +8770,7 @@ let test_wave4_layer1_wire_codecs () =
             }|}))
   in
   (match prog with
-  | Wire_fleet.Chunk_native_tool_progress
+  | Wire_chat_stream.Chunk_native_tool_progress
       {
         operation_id = Some "op-1";
         tool_use_id = "native:scope-1-block-0";
@@ -9022,7 +9022,7 @@ let test_keeper_turn_records_wire () =
     ^ Wire_common.percent_encode
         (Printf.sprintf {|{"keeper":"%s","limit":%d}|} keeper limit)
   in
-  let path ~keeper ~limit = Wire_fleet.keeper_turn_records_path ~keeper ~limit in
+  let path ~keeper ~limit = Wire_turn_context_fill.keeper_turn_records_path ~keeper ~limit in
   Alcotest.(check bool) "the read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" (path ~keeper:"alpha" ~limit:60));
   Alcotest.(check bool) "the trimmed Keeper and the limit travel as variables"
@@ -9061,9 +9061,9 @@ let test_keeper_turn_records_wire () =
   in
   let decoded =
     expect_ok "decode_keeper_turn_records"
-      (Wire_fleet.decode_keeper_turn_records (answer rows))
+      (Wire_turn_context_fill.decode_keeper_turn_records (answer rows))
   in
-  let expected : Wire_fleet.keeper_turn_records =
+  let expected : Wire_turn_context_fill.keeper_turn_records =
     {
       keeper = "alpha";
       skipped_rows = 2;
@@ -9107,7 +9107,7 @@ let test_keeper_turn_records_wire () =
   Alcotest.(check bool) "the rows decode as the server answers them, in order"
     true (decoded = expected);
   let refuses name json =
-    match Wire_fleet.decode_keeper_turn_records json with
+    match Wire_turn_context_fill.decode_keeper_turn_records json with
     | Error _ -> ()
     | Ok _ -> Alcotest.fail (name ^ " must not decode")
   in
@@ -10329,29 +10329,29 @@ let test_keeper_lifecycle_wire_codecs () =
   (* Path encoding including special characters *)
   Alcotest.(check string) "boot path plain"
     "/api/v1/keepers/alpha-1/boot"
-    (Wire_fleet.keeper_lifecycle_path ~keeper:"alpha-1" Wire_fleet.Keeper_boot);
+    (Wire_keeper_lifecycle.keeper_lifecycle_path ~keeper:"alpha-1" Wire_keeper_lifecycle.Keeper_boot);
   Alcotest.(check string) "boot path percent-encodes special chars"
     "/api/v1/keepers/ops%20team%2F1%25/boot"
-    (Wire_fleet.keeper_lifecycle_path ~keeper:"ops team/1%"
-       Wire_fleet.Keeper_boot);
+    (Wire_keeper_lifecycle.keeper_lifecycle_path ~keeper:"ops team/1%"
+       Wire_keeper_lifecycle.Keeper_boot);
   Alcotest.(check string) "shutdown path percent-encodes special chars"
     "/api/v1/keepers/ops%20team%2F1/shutdown"
-    (Wire_fleet.keeper_lifecycle_path ~keeper:"ops team/1"
-       Wire_fleet.Keeper_shutdown);
+    (Wire_keeper_lifecycle.keeper_lifecycle_path ~keeper:"ops team/1"
+       Wire_keeper_lifecycle.Keeper_shutdown);
   Alcotest.(check string) "directive path percent-encodes special chars"
     "/api/v1/keepers/ops%20team%2F1/directive"
-    (Wire_fleet.keeper_lifecycle_path ~keeper:"ops team/1"
-       Wire_fleet.Keeper_wakeup);
+    (Wire_keeper_lifecycle.keeper_lifecycle_path ~keeper:"ops team/1"
+       Wire_keeper_lifecycle.Keeper_wakeup);
   (* Directive body encoding with & without expected_workspace *)
   let ws = ("/tmp/ws", "/tmp/ws/.masc") in
   let wake_no_ws =
-    Wire_fleet.encode_keeper_lifecycle_body Wire_fleet.Keeper_wakeup
+    Wire_keeper_lifecycle.encode_keeper_lifecycle_body Wire_keeper_lifecycle.Keeper_wakeup
   in
   Alcotest.(check string) "wakeup without ws"
     {|{"action":"wakeup"}|} (Yojson.Safe.to_string wake_no_ws);
   let pause_ws =
-    Wire_fleet.encode_keeper_lifecycle_body ~expected_workspace:ws
-      Wire_fleet.Keeper_pause
+    Wire_keeper_lifecycle.encode_keeper_lifecycle_body ~expected_workspace:ws
+      Wire_keeper_lifecycle.Keeper_pause
   in
   Alcotest.(check string) "pause action" "pause"
     (match Yojson.Safe.Util.member "action" pause_ws with
@@ -10362,8 +10362,8 @@ let test_keeper_lifecycle_wire_codecs () =
     | `Assoc _ -> true
     | _ -> false);
   let resume_ws =
-    Wire_fleet.encode_keeper_lifecycle_body ~expected_workspace:ws
-      (Wire_fleet.Keeper_resume { operator_operation_id = "op-123" })
+    Wire_keeper_lifecycle.encode_keeper_lifecycle_body ~expected_workspace:ws
+      (Wire_keeper_lifecycle.Keeper_resume { operator_operation_id = "op-123" })
   in
   Alcotest.(check string) "resume action" "resume"
     (match Yojson.Safe.Util.member "action" resume_ws with
@@ -10376,7 +10376,7 @@ let test_keeper_lifecycle_wire_codecs () =
   (* Lifecycle reply decoding: 200 ok, already_live, already_absent, 202 partial, ok=false error, invalid *)
   let r_live =
     expect_ok "decode already_live"
-      (Wire_fleet.decode_keeper_lifecycle_reply
+      (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
          (parse_json
             {|{"ok":true,"action":"boot","name":"alpha","already_live":true}|}))
   in
@@ -10385,14 +10385,14 @@ let test_keeper_lifecycle_wire_codecs () =
   Alcotest.(check bool) "already_absent false" false r_live.already_absent;
   let r_absent =
     expect_ok "decode already_absent"
-      (Wire_fleet.decode_keeper_lifecycle_reply
+      (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
          (parse_json
             {|{"ok":true,"action":"shutdown","name":"alpha","already_absent":true}|}))
   in
   Alcotest.(check bool) "already_absent true" true r_absent.already_absent;
   let r_202 =
     expect_ok "decode 202 partial resume"
-      (Wire_fleet.decode_keeper_lifecycle_reply
+      (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
          (parse_json
             {|{"ok":false,"action":"resume","operation":"resume_owner","name":"alpha","committed":true,"error":"projection timeout"}|}))
   in
@@ -10402,7 +10402,7 @@ let test_keeper_lifecycle_wire_codecs () =
     (Some "projection timeout") r_202.error;
   let r_err =
     expect_ok "decode ok=false error"
-      (Wire_fleet.decode_keeper_lifecycle_reply
+      (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
          (parse_json {|{"ok":false,"error":"keeper is operator-paused"}|}))
   in
   Alcotest.(check bool) "err ok=false" false r_err.ok;
@@ -10411,7 +10411,7 @@ let test_keeper_lifecycle_wire_codecs () =
     (Some "keeper is operator-paused") r_err.error;
   Alcotest.(check bool) "rejects payload without ok" true
     (Result.is_error
-       (Wire_fleet.decode_keeper_lifecycle_reply
+       (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
           (parse_json {|{"action":"boot","name":"alpha"}|})));
   (* HTTP 202 Accepted is classified as Ok body (never dropped as HTTP error) *)
   let ep = Http_client.make_endpoint ~host:"127.0.0.1" ~port:8935 () in
@@ -10552,16 +10552,16 @@ let test_keeper_diagnostics_turn_failure_streak () =
   in
   let extras =
     expect_ok "decode_keepers_roster_extras turn failure streak"
-      (Wire_fleet.decode_keepers_roster_extras roster_json)
+      (Wire_keepers_roster.decode_keepers_roster_extras roster_json)
   in
   let streak_of name =
     Option.bind (List.assoc_opt name extras.diagnostics)
-      (fun (d : Wire_fleet.keeper_diagnostics) -> d.turn_failure_streak)
+      (fun (d : Wire_keeper_diagnostics.keeper_diagnostics) -> d.turn_failure_streak)
   in
   Alcotest.(check bool) "a restored streak keeps its count and has no start" true
-    (streak_of "restored" = Some { Wire_fleet.count = 63; since_unix = None });
+    (streak_of "restored" = Some { Wire_keeper_diagnostics.count = 63; since_unix = None });
   Alcotest.(check bool) "a streak with a start" true
-    (streak_of "started" = Some { Wire_fleet.count = 1; since_unix = Some 1795253000.0 });
+    (streak_of "started" = Some { Wire_keeper_diagnostics.count = 1; since_unix = Some 1795253000.0 });
   List.iter
     (fun name ->
       Alcotest.(check bool) (name ^ " is no streak") true (streak_of name = None);
@@ -10575,7 +10575,7 @@ let test_keeper_diagnostics_turn_failure_streak () =
   List.iter
     (fun (label, bad_streak) ->
       match
-        Wire_fleet.decode_keepers_roster_extras
+        Wire_keepers_roster.decode_keepers_roster_extras
           (wrap [ row ~name:label ~phase:"running" ~streak:bad_streak () ])
       with
       | Error _ -> ()
@@ -10713,7 +10713,7 @@ let test_layer2_keeper_diagnostics_and_observer () =
   in
   let extras =
     expect_ok "decode_keepers_roster_extras diagnostics"
-      (Wire_fleet.decode_keepers_roster_extras roster_json)
+      (Wire_keepers_roster.decode_keepers_roster_extras roster_json)
   in
   Alcotest.(check (option int)) "roster_total = Some 10" (Some 10)
     extras.roster_total;
@@ -10727,7 +10727,7 @@ let test_layer2_keeper_diagnostics_and_observer () =
     (Some "HTTP 401 unauthorized") diag.last_failure_cause;
   Alcotest.(check bool) "turn failure streak decoded with its start" true
     (diag.turn_failure_streak
-    = Some { Wire_fleet.count = 4; since_unix = Some 1795253000.0 });
+    = Some { Wire_keeper_diagnostics.count = 4; since_unix = Some 1795253000.0 });
   Alcotest.(check int) "lane_failures decoded" 1 (List.length diag.lane_failures);
   Alcotest.(check bool) "runtime_path_rest status = resting" true
     (match diag.runtime_path_rest with
@@ -10735,7 +10735,7 @@ let test_layer2_keeper_diagnostics_and_observer () =
      | None -> false);
   let pulse = List.assoc "alpha" extras.turn_pulses in
   let ok_n, rested_n, failed_n =
-    Wire_fleet.turn_outcome_breakdown_24h ~now_unix pulse
+    Wire_turn_pulse.turn_outcome_breakdown_24h ~now_unix pulse
   in
   Alcotest.(check int) "24h ok" 4 ok_n;
   Alcotest.(check int) "24h rested" 2 rested_n;
@@ -10983,7 +10983,7 @@ let test_tool_result_ready_and_trace_tools_dedup () =
   (* 1. KEEPER_TOOL_RESULT_READY preserves executionId / execution_id and optional toolCallName *)
   let ready_snake =
     expect_ok "KEEPER_TOOL_RESULT_READY snake_case"
-      (Wire_fleet.decode_chat_stream_chunk
+      (Wire_chat_stream.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "CUSTOM",
@@ -11003,7 +11003,7 @@ let test_tool_result_ready_and_trace_tools_dedup () =
             }|}))
   in
   (match ready_snake with
-  | Wire_fleet.Chunk_tool_end
+  | Wire_chat_stream.Chunk_tool_end
       {
         tool_use_id = "scope-3-block-2";
         tool_name = Some "masc_read_file";
@@ -11080,7 +11080,7 @@ let test_tool_result_ready_and_trace_tools_dedup () =
   in
   let page =
     expect_ok "decode_chat_history_page with blocks[].trace[kind=tool]"
-      (Wire_fleet.decode_chat_history_page history_json)
+      (Wire_chat_history.decode_chat_history_page history_json)
   in
   Alcotest.(check int) "2 history messages decoded" 2 (List.length page.messages);
   let tool_msg = List.nth page.messages 0 in
@@ -11092,7 +11092,7 @@ let test_tool_result_ready_and_trace_tools_dedup () =
   Alcotest.(check string) "Role_tool enriched empty args content from trace"
     {|{"path":"README.md"}|} tool_msg.content;
   (match tool_msg.tool_meta with
-  | Some { status = Some Wire_fleet.Trace_tool_ok; dur = Some "120ms"; result = Some "file contents line 1" } ->
+  | Some { status = Some Wire_chat_history.Trace_tool_ok; dur = Some "120ms"; result = Some "file contents line 1" } ->
       ()
   | _ ->
       Alcotest.fail "Role_tool must receive enriched tool_meta (status/dur/result) from matching trace step");
@@ -11105,7 +11105,7 @@ let test_tool_result_ready_and_trace_tools_dedup () =
   Alcotest.(check (option string)) "remaining trace tool tool_call_id"
     (Some "call-only-trace") trace_only.tool_call_id;
   Alcotest.(check bool) "remaining trace tool status = Trace_tool_err" true
-    (trace_only.status = Some Wire_fleet.Trace_tool_err);
+    (trace_only.status = Some Wire_chat_history.Trace_tool_err);
   Alcotest.(check (option string)) "remaining trace tool dur"
     (Some "45ms") trace_only.dur;
   Alcotest.(check (option string)) "remaining trace tool args"
@@ -11165,40 +11165,40 @@ let test_tool_result_ready_and_trace_tools_dedup () =
   in
   let settled_page =
     expect_ok "decode_chat_history_page pending->settled merge"
-      (Wire_fleet.decode_chat_history_page pending_then_settled)
+      (Wire_chat_history.decode_chat_history_page pending_then_settled)
   in
   let settled_tools = (List.hd settled_page.messages).trace_tools in
   Alcotest.(check int) "2 merged trace steps" 2 (List.length settled_tools);
   Alcotest.(check bool) "pending + ok resolves to Trace_tool_ok" true
-    ((List.nth settled_tools 0).status = Some Wire_fleet.Trace_tool_ok);
+    ((List.nth settled_tools 0).status = Some Wire_chat_history.Trace_tool_ok);
   Alcotest.(check bool) "pending + err resolves to Trace_tool_err" true
-    ((List.nth settled_tools 1).status = Some Wire_fleet.Trace_tool_err)
+    ((List.nth settled_tools 1).status = Some Wire_chat_history.Trace_tool_err)
 
 let test_r2_pr7_closed_sum_decoders () =
-  (* 1. Wire_fleet start_reason / operator_disposition / next_action *)
+  (* 1. Turn start_reason / operator_disposition / next_action *)
   Alcotest.(check bool) "start_reason known roundtrip" true
-    (Wire_fleet.equal_start_reason
-       (Wire_fleet.start_reason_of_string " scheduled_automation_due ")
-       Wire_fleet.Start_scheduled_automation_due);
+    (Wire_keeper_turns.equal_start_reason
+       (Wire_keeper_turns.start_reason_of_string " scheduled_automation_due ")
+       Wire_keeper_turns.Start_scheduled_automation_due);
   Alcotest.(check string) "start_reason unknown preserved" "future_reason"
-    (Wire_fleet.start_reason_to_string
-       (Wire_fleet.start_reason_of_string "future_reason"));
-  (match Wire_fleet.operator_disposition_of_string "PASS" with
-  | Wire_fleet.Disp_pass -> ()
-  | Wire_fleet.Disp_skipped
-  | Wire_fleet.Disp_user_cancelled
-  | Wire_fleet.Disp_actionable _ ->
+    (Wire_keeper_turns.start_reason_to_string
+       (Wire_keeper_turns.start_reason_of_string "future_reason"));
+  (match Wire_keeper_diagnostics.operator_disposition_of_string "PASS" with
+  | Wire_keeper_diagnostics.Disp_pass -> ()
+  | Wire_keeper_diagnostics.Disp_skipped
+  | Wire_keeper_diagnostics.Disp_user_cancelled
+  | Wire_keeper_diagnostics.Disp_actionable _ ->
       Alcotest.fail "expected Disp_pass");
-  (match Wire_fleet.operator_disposition_of_string "operator_action_required" with
-  | Wire_fleet.Disp_actionable "operator_action_required" -> ()
-  | Wire_fleet.Disp_pass
-  | Wire_fleet.Disp_skipped
-  | Wire_fleet.Disp_user_cancelled
-  | Wire_fleet.Disp_actionable _ ->
+  (match Wire_keeper_diagnostics.operator_disposition_of_string "operator_action_required" with
+  | Wire_keeper_diagnostics.Disp_actionable "operator_action_required" -> ()
+  | Wire_keeper_diagnostics.Disp_pass
+  | Wire_keeper_diagnostics.Disp_skipped
+  | Wire_keeper_diagnostics.Disp_user_cancelled
+  | Wire_keeper_diagnostics.Disp_actionable _ ->
       Alcotest.fail "expected Disp_actionable");
-  (match Wire_fleet.next_action_of_string " direct_message " with
-  | Wire_fleet.Action_direct_message -> ()
-  | Wire_fleet.Action_none | Wire_fleet.Action_other _ ->
+  (match Wire_keeper_diagnostics.next_action_of_string " direct_message " with
+  | Wire_keeper_diagnostics.Action_direct_message -> ()
+  | Wire_keeper_diagnostics.Action_none | Wire_keeper_diagnostics.Action_other _ ->
       Alcotest.fail "expected Action_direct_message");
 
   (* 2. Turn flow status *)
@@ -11783,7 +11783,7 @@ let () =
             `Quick test_layer2_keeper_diagnostics_and_observer;
           Alcotest.test_case "unfold_json_strings_bounded" `Quick
             test_unfold_json_strings_bounded;
-          Alcotest.test_case "wire_fleet" `Quick test_wire_fleet;
+          Alcotest.test_case "dashboard shell, fleet stream, turn and chat wires" `Quick test_wire_fleet;
           Alcotest.test_case "queued operation pages" `Quick test_chat_queue_pages;
           Alcotest.test_case "agui_chat_stream_and_history_provenance" `Quick
             test_agui_chat_stream_and_history_provenance;
@@ -11823,7 +11823,7 @@ let () =
             test_v25_data_pipeline_decoders;
           Alcotest.test_case "keeper_efficiency_wire" `Quick
             test_keeper_efficiency_wire;
-          Alcotest.test_case "P1-7 wire_fleet offline vs failing SSOT" `Quick
+          Alcotest.test_case "P1-7 offline vs failing SSOT" `Quick
             test_p1_7_wire_fleet_offline_vs_failing_ssot;
           Alcotest.test_case "Memory OS internals, effort labels, capability keys & setup codecs" `Quick
             test_tui_memory_os_and_runtime_setup_codecs;
@@ -11865,7 +11865,7 @@ let () =
             test_host_storage_follows_the_server_judgement;
           Alcotest.test_case "tools dashboard: visibility and requiredPermission per row" `Quick
             test_tools_dashboard_access_fields;
-          Alcotest.test_case "Connector location wire decoding (Wire_fleet & Wire_observer)" `Quick
+          Alcotest.test_case "Connector location wire decoding (chat history & Wire_observer)" `Quick
             test_connector_location_wire_decoding;
         ] );
       ( "net"

@@ -378,35 +378,35 @@ let keeper_attention_badge =
 let keeper_idle_badge =
   (Glyph.Live_idle, Theme.Status_historical, Say.make ~ko:"유휴" ~en:"Idle")
 
-let keeper_live_status ~has_attention (k : Wire_fleet.keeper_summary) =
+let keeper_live_status ~has_attention (k : Wire_keepers_roster.keeper_summary) =
   if has_attention then keeper_attention_badge
   else
     match k.health with
-    | Wire_fleet.Keeper_failing ->
+    | Wire_keepers_roster.Keeper_failing ->
         ( Glyph.Live_failing
         , Theme.Status_critical
         , Say.make ~ko:"실행 실패" ~en:"Failing" )
-    | Wire_fleet.Keeper_offline ->
+    | Wire_keepers_roster.Keeper_offline ->
         ( Glyph.Live_failing
         , Theme.Status_critical
         , Say.make ~ko:"오프라인" ~en:"Offline" )
-    | Wire_fleet.Keeper_working ->
+    | Wire_keepers_roster.Keeper_working ->
         ( Glyph.Live_working
         , Theme.Status_active
         , Say.make ~ko:"작업 중" ~en:"Working" )
-    | Wire_fleet.Keeper_booting ->
+    | Wire_keepers_roster.Keeper_booting ->
         ( Glyph.Live_working
         , Theme.Status_active
         , Say.make ~ko:"시작 중" ~en:"Booting" )
-    | Wire_fleet.Keeper_degraded ->
+    | Wire_keepers_roster.Keeper_degraded ->
         ( Glyph.Live_working
         , Theme.Status_attention
         , Say.make ~ko:"성능 저하" ~en:"Degraded" )
-    | Wire_fleet.Keeper_recovering ->
+    | Wire_keepers_roster.Keeper_recovering ->
         ( Glyph.Live_working
         , Theme.Status_attention
         , Say.make ~ko:"복구 중" ~en:"Recovering" )
-    | Wire_fleet.Keeper_healthy -> (
+    | Wire_keepers_roster.Keeper_healthy -> (
         match k.active_turn with
         | Some _ ->
             ( Glyph.Live_working
@@ -416,11 +416,11 @@ let keeper_live_status ~has_attention (k : Wire_fleet.keeper_summary) =
             ( Glyph.Live_healthy
             , Theme.Status_ok
             , Say.make ~ko:"정상" ~en:"Healthy" ))
-    | Wire_fleet.Keeper_paused ->
+    | Wire_keepers_roster.Keeper_paused ->
         ( Glyph.Live_paused
         , Theme.Status_historical
         , Say.make ~ko:"일시 정지" ~en:"Paused" )
-    | Wire_fleet.Keeper_idle -> (
+    | Wire_keepers_roster.Keeper_idle -> (
         match k.active_turn with
         | Some _ ->
             ( Glyph.Live_working
@@ -429,19 +429,19 @@ let keeper_live_status ~has_attention (k : Wire_fleet.keeper_summary) =
         | None -> keeper_idle_badge)
 
 let activation_label = function
-  | Wire_fleet.Activation_autonomous -> Say.make ~ko:"자율" ~en:"AUTO"
-  | Wire_fleet.Activation_on_demand -> Say.make ~ko:"호출" ~en:"ON-DEMAND"
-  | Wire_fleet.Activation_manual -> Say.make ~ko:"수동" ~en:"MANUAL"
+  | Wire_keepers_roster.Activation_autonomous -> Say.make ~ko:"자율" ~en:"AUTO"
+  | Wire_keepers_roster.Activation_on_demand -> Say.make ~ko:"호출" ~en:"ON-DEMAND"
+  | Wire_keepers_roster.Activation_manual -> Say.make ~ko:"수동" ~en:"MANUAL"
 
 let turn_lane_label = function
-  | Wire_fleet.Lane_chat -> Say.make ~ko:"대화" ~en:"chat"
-  | Wire_fleet.Lane_proactive -> Say.make ~ko:"자율" ~en:"proactive"
-  | Wire_fleet.Lane_schedule -> Say.make ~ko:"일정" ~en:"schedule"
-  | Wire_fleet.Lane_board -> Say.make ~ko:"보드" ~en:"board"
-  | Wire_fleet.Lane_task -> Say.make ~ko:"작업" ~en:"task"
-  | Wire_fleet.Lane_verification -> Say.make ~ko:"검증" ~en:"verify"
-  | Wire_fleet.Lane_maintenance -> Say.make ~ko:"점검" ~en:"maint"
-  | Wire_fleet.Lane_internal -> Say.make ~ko:"내부" ~en:"internal"
+  | Wire_keeper_turns.Lane_chat -> Say.make ~ko:"대화" ~en:"chat"
+  | Wire_keeper_turns.Lane_proactive -> Say.make ~ko:"자율" ~en:"proactive"
+  | Wire_keeper_turns.Lane_schedule -> Say.make ~ko:"일정" ~en:"schedule"
+  | Wire_keeper_turns.Lane_board -> Say.make ~ko:"보드" ~en:"board"
+  | Wire_keeper_turns.Lane_task -> Say.make ~ko:"작업" ~en:"task"
+  | Wire_keeper_turns.Lane_verification -> Say.make ~ko:"검증" ~en:"verify"
+  | Wire_keeper_turns.Lane_maintenance -> Say.make ~ko:"점검" ~en:"maint"
+  | Wire_keeper_turns.Lane_internal -> Say.make ~ko:"내부" ~en:"internal"
 
 let keeper_sandbox_status ~model:(m : Model.t) ~select name =
   let row = match Infra_store.observed_sandbox_row ~keeper:name m.infra with
@@ -463,7 +463,7 @@ let keeper_sandbox_tag ~model name =
 let keeper_sandbox_label ~model name =
   keeper_sandbox_status ~model ~select:(fun s -> s.label) name
 
-let human_runtime_label ~(model : Model.t) (k : Wire_fleet.keeper_summary) =
+let human_runtime_label ~(model : Model.t) (k : Wire_keepers_roster.keeper_summary) =
   let runtimes = Runtime_store.runtime_options model.runtime in
   let raw =
     match k.model_id with
@@ -499,7 +499,7 @@ let keeper_candle_milli ~(model : Model.t) name =
 
 (* A running turn's elapsed time rides the row so a turn stuck for hours
    does not read like one that just began. *)
-let keeper_turn_summary ~(model : Model.t) (k : Wire_fleet.keeper_summary) =
+let keeper_turn_summary ~(model : Model.t) (k : Wire_keepers_roster.keeper_summary) =
   match k.active_turn with
   | Some turn ->
       let activity =

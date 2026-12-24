@@ -23,7 +23,7 @@ val apply_chat_stream_chunk :
   request_id:string ->
   is_btw:bool ->
   ?position:Chat_frame_position.t ->
-  chunk:Wire_fleet.chat_stream_chunk ->
+  chunk:Wire_chat_stream.chat_stream_chunk ->
   Model.t ->
   Model.t * Cmd.t list
 

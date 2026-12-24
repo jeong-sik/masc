@@ -135,14 +135,14 @@ type event =
       operation_id : string;
       position : Chat_frame_position.t option;
       frame : string option;
-      chunk : Wire_fleet.chat_stream_chunk option;
+      chunk : Wire_chat_stream.chat_stream_chunk option;
       at_unix : float;
     }
   | Keeper_roster_changed of string option
   | Keeper_turn_changed of { keeper : string; preview_only : bool }
   | Keeper_turn_preview of {
       keeper : string;
-      update : Wire_fleet.turn_preview_update;
+      update : Wire_keeper_turns.turn_preview_update;
     }
   | Keeper_memory_journal_appended of { keeper : string; at_unix : float }
   | Board_changed of { post_id : string option }
@@ -419,38 +419,38 @@ let decode_typed_event type_name json =
         let chunk =
           match inner_opt with
           | Some inner -> (
-              match Wire_fleet.decode_chat_stream_chunk inner with
+              match Wire_chat_stream.decode_chat_stream_chunk inner with
               | Error _ -> None
               | Ok c -> (
                   match c with
-                  | Wire_fleet.Chunk_ignored -> None
-                  | Wire_fleet.Chunk_accepted _
-                  | Wire_fleet.Chunk_run_started _
-                  | Wire_fleet.Chunk_runtime_attempt_started _
-                  | Wire_fleet.Chunk_provider_retry _
-                  | Wire_fleet.Chunk_continuation_checkpoint _
-                  | Wire_fleet.Chunk_native_tool_progress _
-                  | Wire_fleet.Chunk_tool_approval_event _
-                  | Wire_fleet.Chunk_stream_protocol_error _
-                  | Wire_fleet.Chunk_text_delta _
-                  | Wire_fleet.Chunk_thinking_delta _
-                  | Wire_fleet.Chunk_thinking_snapshot _
-                  | Wire_fleet.Chunk_model_content _
-                  | Wire_fleet.Chunk_model_response_start _
-                  | Wire_fleet.Chunk_model_response_stop _
-                  | Wire_fleet.Chunk_tool_start _
-                  | Wire_fleet.Chunk_tool_args _
-                  | Wire_fleet.Chunk_tool_block_end _
-                  | Wire_fleet.Chunk_tool_end _
-                  | Wire_fleet.Chunk_tool_quarantined _
-                  | Wire_fleet.Chunk_batch_bound _
-                  | Wire_fleet.Chunk_external_effect_completed _
-                  | Wire_fleet.Chunk_attachment _
-                  | Wire_fleet.Chunk_media_delta _
-                  | Wire_fleet.Chunk_reply_details _
-                  | Wire_fleet.Chunk_turn_done _
-                  | Wire_fleet.Chunk_run_cancelled _
-                  | Wire_fleet.Chunk_error _ ->
+                  | Wire_chat_stream.Chunk_ignored -> None
+                  | Wire_chat_stream.Chunk_accepted _
+                  | Wire_chat_stream.Chunk_run_started _
+                  | Wire_chat_stream.Chunk_runtime_attempt_started _
+                  | Wire_chat_stream.Chunk_provider_retry _
+                  | Wire_chat_stream.Chunk_continuation_checkpoint _
+                  | Wire_chat_stream.Chunk_native_tool_progress _
+                  | Wire_chat_stream.Chunk_tool_approval_event _
+                  | Wire_chat_stream.Chunk_stream_protocol_error _
+                  | Wire_chat_stream.Chunk_text_delta _
+                  | Wire_chat_stream.Chunk_thinking_delta _
+                  | Wire_chat_stream.Chunk_thinking_snapshot _
+                  | Wire_chat_stream.Chunk_model_content _
+                  | Wire_chat_stream.Chunk_model_response_start _
+                  | Wire_chat_stream.Chunk_model_response_stop _
+                  | Wire_chat_stream.Chunk_tool_start _
+                  | Wire_chat_stream.Chunk_tool_args _
+                  | Wire_chat_stream.Chunk_tool_block_end _
+                  | Wire_chat_stream.Chunk_tool_end _
+                  | Wire_chat_stream.Chunk_tool_quarantined _
+                  | Wire_chat_stream.Chunk_batch_bound _
+                  | Wire_chat_stream.Chunk_external_effect_completed _
+                  | Wire_chat_stream.Chunk_attachment _
+                  | Wire_chat_stream.Chunk_media_delta _
+                  | Wire_chat_stream.Chunk_reply_details _
+                  | Wire_chat_stream.Chunk_turn_done _
+                  | Wire_chat_stream.Chunk_run_cancelled _
+                  | Wire_chat_stream.Chunk_error _ ->
                       Some c))
           | None -> None
         in
@@ -468,7 +468,7 @@ let decode_typed_event type_name json =
         let* keeper = required_nonblank_string json "name" in
         if has_field json "observation" then
           let* observation = required_object_field json "observation" in
-          let* update = Wire_fleet.decode_turn_preview_update observation in
+          let* update = Wire_keeper_turns.decode_turn_preview_update observation in
           Ok (Keeper_turn_preview { keeper; update })
         else Ok (Keeper_turn_changed { keeper; preview_only = true })
     | "keeper_memory_journal_appended" ->

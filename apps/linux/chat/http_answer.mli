@@ -21,7 +21,7 @@ val stream_input : status:int -> content_type:string option -> Chat_operation.in
 
 val confirms_absence : keeper:string -> request_id:string -> string -> bool
 (** keeper_chat_operation_read.ml [confirms_absence], the rule the TUI reads
-    a lookup 404 with (wire_fleet.ml:3387): the server's error envelope, the
+    a lookup 404 with (wire_chat_operations.ml [is_absent_operation_error]): the server's error envelope, the
     unknown_operation code, and [absent_operation] naming this Keeper and
     this operation. The envelope has no type in keeper_chat_wire.atd yet
     (RFC stage 2), so it is read here. *)

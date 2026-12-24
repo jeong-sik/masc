@@ -247,22 +247,22 @@ let test_wire_attachment_sniff_and_paths () =
              "image/png";
              "application/zip" ])
 
-(* --- 2. Wire_fleet: user_blocks + attachment_id, SSE media, history --- *)
+(* --- 2. Chat wires: user_blocks + attachment_id, SSE media, history --- *)
 
 let test_wire_fleet_bidirectional_media () =
-  let req : Wire_fleet.chat_submit_request =
+  let req : Wire_chat_submit.chat_submit_request =
     {
       keeper_name = "alpha";
       message = "Describe this screenshot";
       request_id = "tui-1";
-      origin = Wire_fleet.Origin_bare;
-      mode = Wire_fleet.Follow_up;
+      origin = Wire_chat_submit.Origin_bare;
+      mode = Wire_chat_submit.Follow_up;
       turn_instructions = None;
       since_seq = None;
       attachments = [ sample_attachment ];
     }
   in
-  let body = Wire_fleet.encode_chat_submit_request req in
+  let body = Wire_chat_submit.encode_chat_submit_request req in
   let body_str = Yojson.Safe.to_string body in
   check bool "no inline base64 data field in submit payload" false
     (contains_sub ~needle:"data:image" ~haystack:body_str);
@@ -282,7 +282,7 @@ let test_wire_fleet_bidirectional_media () =
 
   (* Attachment-only send omits empty text block *)
   let img_only =
-    Wire_fleet.encode_chat_submit_request { req with message = "   " }
+    Wire_chat_submit.encode_chat_submit_request { req with message = "   " }
     |> member "user_blocks" |> to_list
   in
   check int "attachment-only send emits 1 block (no empty text)" 1
@@ -298,8 +298,8 @@ let test_wire_fleet_bidirectional_media () =
          {|{"type":"CUSTOM","name":"masc.KEEPER_ATTACHMENT","value":{"attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/webp","kind":"image","width":1024,"height":768,"bytes":9999,"filename":"gen.webp"},"metadata":{"masc":{}}}|}
          sample_att_id sample_att_id)
   in
-  (match Wire_fleet.decode_chat_stream_chunk custom_att_sse with
-  | Ok (Wire_fleet.Chunk_attachment { attachment = att; _ }) ->
+  (match Wire_chat_stream.decode_chat_stream_chunk custom_att_sse with
+  | Ok (Wire_chat_stream.Chunk_attachment { attachment = att; _ }) ->
       check string "AG-UI CUSTOM KEEPER_ATTACHMENT id" sample_att_id
         att.attachment_id;
       check string "AG-UI CUSTOM KEEPER_ATTACHMENT mime" "image/webp"
@@ -315,8 +315,8 @@ let test_wire_fleet_bidirectional_media () =
          {|{"type":"CUSTOM","name":"masc.KEEPER_MEDIA_DELTA","value":{"mime_type":"image/png","url":"/api/v1/attachments/%s","width":512,"height":512},"metadata":{"masc":{}}}|}
          sample_att_id)
   in
-  (match Wire_fleet.decode_chat_stream_chunk custom_media_delta_sse with
-  | Ok (Wire_fleet.Chunk_media_delta { mime_type; url; _ }) ->
+  (match Wire_chat_stream.decode_chat_stream_chunk custom_media_delta_sse with
+  | Ok (Wire_chat_stream.Chunk_media_delta { mime_type; url; _ }) ->
       check (option string) "AG-UI CUSTOM KEEPER_MEDIA_DELTA url"
         (Some ("/api/v1/attachments/" ^ sample_att_id)) url;
       check string "AG-UI CUSTOM KEEPER_MEDIA_DELTA mime" "image/png" mime_type
@@ -330,7 +330,7 @@ let test_wire_fleet_bidirectional_media () =
          {|{"type":"masc.KEEPER_ATTACHMENT","attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/webp","kind":"image","bytes":9999}|}
          sample_att_id sample_att_id)
   in
-  (match Wire_fleet.decode_chat_stream_chunk bare_att_sse with
+  (match Wire_chat_stream.decode_chat_stream_chunk bare_att_sse with
   | Error _ -> ()
   | Ok _ -> fail "expected bare top-level masc.KEEPER_ATTACHMENT type to be refused");
 
@@ -340,7 +340,7 @@ let test_wire_fleet_bidirectional_media () =
          {|{"type":"masc.KEEPER_MEDIA_DELTA","mime_type":"image/png","url":"/api/v1/attachments/%s","width":512,"height":512}|}
          sample_att_id)
   in
-  (match Wire_fleet.decode_chat_stream_chunk bare_media_delta_sse with
+  (match Wire_chat_stream.decode_chat_stream_chunk bare_media_delta_sse with
   | Error _ -> ()
   | Ok _ -> fail "expected bare top-level masc.KEEPER_MEDIA_DELTA type to be refused");
 
@@ -390,7 +390,7 @@ let test_wire_fleet_bidirectional_media () =
          }|}
          att_u att_u att_u att_u att_t att_t att_a)
   in
-  match Wire_fleet.decode_chat_history_page hist_json with
+  match Wire_chat_history.decode_chat_history_page hist_json with
   | Error err -> fail ("decode_chat_history failed: " ^ err)
   | Ok page ->
       check int "3 history rows" 3 (List.length page.messages);
@@ -1015,7 +1015,7 @@ let test_compose_paste_and_inspector_flow () =
            is_btw = false;
            position = Some (Chat_frame_position.first ~seq:1);
            chunk =
-             Wire_fleet.Chunk_attachment
+             Wire_chat_stream.Chunk_attachment
                {
                  operation_id = None;
                  attachment = sample_attachment;
@@ -1162,7 +1162,7 @@ let fleet_with_alpha_and_beta () =
          {|{"data":{"keepers":{"observerInstanceId":"obs-1","members":[%s,%s],"total":2,"truncated":false,"name":null,"candle":null}}}|}
          (mk_keeper "alpha") (mk_keeper "beta"))
   in
-  match Wire_fleet.decode_keepers_roster ~observed_at:t0 json with
+  match Wire_keepers_roster.decode_keepers_roster ~observed_at:t0 json with
   | Error err -> fail ("decode_keepers_roster failed: " ^ err)
   | Ok roster -> Fleet_roster.apply_keepers ~observed_at:t0 roster.keepers Fleet_state.empty
 
@@ -1627,7 +1627,7 @@ let test_inspector_cached_decode_and_halfblock_max_px () =
     Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en
       ~cols:120 ~rows:36 ()
   in
-  let img = Wire_fleet.retained_image_of_attachment sample_attachment in
+  let img = Wire_chat_history.retained_image_of_attachment sample_attachment in
   let m1 = Model.open_image_inspector ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) ~images:[ img ] m0 in
   let m2, _ =
     Nav_open.open_overlay m1 (Nav.System_gate Nav.Media_viewer)
@@ -1942,7 +1942,7 @@ let test_rich_media_pele_alphatex_and_playback () =
   let vid_id = "att_" ^ String.make 64 'v' in
   let mid_id = "att_" ^ String.make 64 'm' in
   let wav_id = "att_" ^ String.make 64 'w' in
-  let vid_img : Wire_fleet.retained_image =
+  let vid_img : Wire_chat_history.retained_image =
     {
       media_path = "/api/v1/attachments/" ^ vid_id;
       caption = None;
@@ -1955,7 +1955,7 @@ let test_rich_media_pele_alphatex_and_playback () =
       kind = Wire_attachment.Kind_video;
     }
   in
-  let mid_img : Wire_fleet.retained_image =
+  let mid_img : Wire_chat_history.retained_image =
     {
       media_path = "/api/v1/attachments/" ^ mid_id;
       caption = None;
@@ -1968,7 +1968,7 @@ let test_rich_media_pele_alphatex_and_playback () =
       kind = Wire_attachment.Kind_audio;
     }
   in
-  let wav_img : Wire_fleet.retained_image =
+  let wav_img : Wire_chat_history.retained_image =
     {
       media_path = "/api/v1/attachments/" ^ wav_id;
       caption = None;
@@ -2014,10 +2014,10 @@ let test_rich_media_pele_alphatex_and_playback () =
     (Slash.parse "/play 2" = Ok (Slash.Play (Some "2")));
   check bool "Slash.parse /stop" true (Slash.parse "/stop" = Ok Slash.Stop);
   let keeper = "alpha" in
-  let hist_msg : Wire_fleet.chat_message =
+  let hist_msg : Wire_chat_history.chat_message =
     {
       id = "msg-rich-1";
-      role = Wire_fleet.Role_assistant;
+      role = Wire_chat_history.Role_assistant;
       content = "Here are your files";
       ts_unix = 1764288000.0;
       turn_ref = None;
@@ -2033,7 +2033,7 @@ let test_rich_media_pele_alphatex_and_playback () =
       trace_tools = [];
     }
   in
-  let page : Wire_fleet.chat_history_page =
+  let page : Wire_chat_history.chat_history_page =
     {
       messages = [ hist_msg ];
       has_more = false;
@@ -2578,7 +2578,7 @@ let test_9format_document_preview_and_slash_page () =
   let hwpx_id = "att_" ^ String.make 64 'e' in
   let docx_url = "/api/v1/attachments/" ^ docx_id in
   let hwpx_url = "/api/v1/attachments/" ^ hwpx_id in
-  let docx_img : Wire_fleet.retained_image =
+  let docx_img : Wire_chat_history.retained_image =
     {
       media_path = docx_url;
       caption = None;
@@ -2593,7 +2593,7 @@ let test_9format_document_preview_and_slash_page () =
       kind = Wire_attachment.Kind_document;
     }
   in
-  let hwpx_img : Wire_fleet.retained_image =
+  let hwpx_img : Wire_chat_history.retained_image =
     {
       media_path = hwpx_url;
       caption = None;
@@ -2695,7 +2695,7 @@ let test_9format_document_preview_and_slash_page () =
       ("height <= 1 disables inline embed dedupe", "![spec.docx](" ^ docx_url ^ ")", [ docx_img ], 1);
     ];
   (* /api/v1/media/<tok> documents stay 1-row chips and NEVER synthesize /pages/1. *)
-  let media_pdf_img : Wire_fleet.retained_image =
+  let media_pdf_img : Wire_chat_history.retained_image =
     {
       media_path = "/api/v1/media/tok_flat_pdf_123";
       caption = None;
@@ -2727,10 +2727,10 @@ let test_9format_document_preview_and_slash_page () =
     (List.length media_rem);
   (* /page <n> via Update.step updates model.fleet.document_pages for latest & named docs. *)
   let keeper = "alpha" in
-  let hist_msg : Wire_fleet.chat_message =
+  let hist_msg : Wire_chat_history.chat_message =
     {
       id = "msg-docs-1";
-      role = Wire_fleet.Role_assistant;
+      role = Wire_chat_history.Role_assistant;
       content = "Attached two documents";
       ts_unix = 1764288100.0;
       turn_ref = None;
@@ -2746,7 +2746,7 @@ let test_9format_document_preview_and_slash_page () =
       trace_tools = [];
     }
   in
-  let page : Wire_fleet.chat_history_page =
+  let page : Wire_chat_history.chat_history_page =
     { messages = [ hist_msg ]; has_more = false; next_cursor = None }
   in
   let m0 =
@@ -2793,17 +2793,17 @@ let test_9format_document_preview_and_slash_page () =
   (* Role_tool messages do not render msg.content via markdown embeds, so standalone
      image syntax in tool content must still keep the document preview in remaining_media. *)
   let make_tool_model retained =
-    let tool_msg : Wire_fleet.chat_message =
+    let tool_msg : Wire_chat_history.chat_message =
       {
         hist_msg with
         id = "msg-tool-doc";
-        role = Wire_fleet.Role_tool;
+        role = Wire_chat_history.Role_tool;
         content = "![spec.docx](" ^ docx_url ^ ")";
         tool_call_name = Some "read_doc";
         retained_images = retained;
       }
     in
-    let tool_page : Wire_fleet.chat_history_page =
+    let tool_page : Wire_chat_history.chat_history_page =
       { messages = [ tool_msg ]; has_more = false; next_cursor = None }
     in
     let m_t, _ =
@@ -3100,7 +3100,7 @@ let () =
         [
           test_case "Wire_attachment MIME sniff, paths, upload decode" `Quick
             test_wire_attachment_sniff_and_paths;
-          test_case "Wire_fleet user_blocks, live SSE media, user/tool/asst history" `Quick
+          test_case "Chat user_blocks, live SSE media, user/tool/asst history" `Quick
             test_wire_fleet_bidirectional_media;
           test_case "Wire_chat_journal preserves all 4 media events" `Quick
             test_wire_chat_journal_media_events;

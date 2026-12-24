@@ -2,7 +2,7 @@
     [Query.keeperAsks], and [Query.scheduledAutomation] (page + detail).
 
     Exercises the exact percent-encoded [GET /graphql?query=...] URLs built by
-    [Wire_fleet.dashboard_shell_path], [Wire_approvals.keeper_asks_path],
+    [Wire_dashboard_shell.dashboard_shell_path], [Wire_approvals.keeper_asks_path],
     [Wire_schedules.schedules_path], [Wire_schedules.schedule_page_path], and
     [Wire_schedules.schedule_history_path] against live [Masc.Graphql_api.handle_query]
     and decodes the server's JSON responses through the TUI ATD decoders. *)
@@ -14,7 +14,7 @@ module Keeper_ask = Masc.Keeper_ask
 module Keeper_ask_store = Masc.Keeper_ask_store
 module Surface_ref = Masc.Surface_ref
 module Schedule_dispatch_receipt = Masc.Schedule_dispatch_receipt
-module Wire_fleet = Masc_tui_protocol.Wire_fleet
+module Wire_dashboard_shell = Masc_tui_protocol.Wire_dashboard_shell
 module Wire_schedules = Masc_tui_protocol.Wire_schedules
 module Wire_approvals = Masc_tui_protocol.Wire_approvals
 module Shell_query = Masc_tui_protocol.Dashboard_shell_graphql_query
@@ -160,7 +160,7 @@ let test_generated_queries_and_get_paths () =
   Alcotest.(check bool) "detail atd mentions scheduledAutomation" true
     (contains_name ~name:"scheduledAutomation" detail_atd);
   let paths =
-    [ ("dashboard_shell_path", Wire_fleet.dashboard_shell_path)
+    [ ("dashboard_shell_path", Wire_dashboard_shell.dashboard_shell_path)
     ; ("keeper_asks_path fleet", Wire_approvals.keeper_asks_path ())
     ; ( "keeper_asks_path single"
       , Wire_approvals.keeper_asks_path ~keeper:"alpha" ~include_resolved:true () )
@@ -215,8 +215,8 @@ let test_live_dashboard_shell_roundtrip () =
       : string);
   let shell =
     ok_or_fail "decode the Shell"
-      (Wire_fleet.decode_dashboard_shell ~observed_at
-         (exec_get_path ~config Wire_fleet.dashboard_shell_path))
+      (Wire_dashboard_shell.decode_dashboard_shell ~observed_at
+         (exec_get_path ~config Wire_dashboard_shell.dashboard_shell_path))
   in
   Alcotest.(check bool) "generated_at_unix present" true
     (Option.is_some shell.generated_at_unix);
@@ -577,7 +577,7 @@ let test_fail_closed_and_error_envelopes () =
       {|{ "errors": [{ "message": "forbidden" }], "data": null }|}
   in
   ignore (expect_err "shell gql error"
-            (Wire_fleet.decode_dashboard_shell ~observed_at gql_err) : string);
+            (Wire_dashboard_shell.decode_dashboard_shell ~observed_at gql_err) : string);
   ignore (expect_err "asks gql error"
             (Wire_approvals.decode_asks_snapshot gql_err) : string);
   ignore (expect_err "schedule page gql error"

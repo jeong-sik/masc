@@ -7,14 +7,14 @@ let retained_image_height ~(model : Model.t) ~keeper ~width =
   let _ = (model, keeper) in
   if width >= 16 then 6 else 1
 
-let is_inline_retained_image (img : Wire_fleet.retained_image) =
+let is_inline_retained_image (img : Wire_chat_history.retained_image) =
   match img.kind, img.mime_type with
   | Wire_attachment.Kind_image, None -> true
   | Wire_attachment.Kind_image, Some m -> Wire_attachment.is_raster_image_mime m
   | (Wire_attachment.Kind_audio | Wire_attachment.Kind_video | Wire_attachment.Kind_document), _ ->
       false
 
-let is_video_retained (img : Wire_fleet.retained_image) =
+let is_video_retained (img : Wire_chat_history.retained_image) =
   match img.kind, img.mime_type with
   | Wire_attachment.Kind_video, _ -> true
   | (Wire_attachment.Kind_image | Wire_attachment.Kind_audio | Wire_attachment.Kind_document), Some m ->
@@ -22,28 +22,28 @@ let is_video_retained (img : Wire_fleet.retained_image) =
   | (Wire_attachment.Kind_image | Wire_attachment.Kind_audio | Wire_attachment.Kind_document), None ->
       false
 
-let is_playable_retained (img : Wire_fleet.retained_image) =
+let is_playable_retained (img : Wire_chat_history.retained_image) =
   match img.kind, img.mime_type with
   | (Wire_attachment.Kind_audio | Wire_attachment.Kind_video), _ -> true
   | (Wire_attachment.Kind_image | Wire_attachment.Kind_document), Some m ->
       Wire_attachment.is_playable_media_mime m
   | (Wire_attachment.Kind_image | Wire_attachment.Kind_document), None -> false
 
-let is_document_retained (img : Wire_fleet.retained_image) =
+let is_document_retained (img : Wire_chat_history.retained_image) =
   match img.mime_type with
   | Some m -> Wire_attachment.is_document_mime m
   | None -> false
 
-let is_rendition_document_retained (img : Wire_fleet.retained_image) =
+let is_rendition_document_retained (img : Wire_chat_history.retained_image) =
   is_document_retained img
   && Wire_attachment.is_attachment_store_path img.media_path
 
-let has_inline_preview_slots (img : Wire_fleet.retained_image) =
+let has_inline_preview_slots (img : Wire_chat_history.retained_image) =
   is_inline_retained_image img
   || (is_video_retained img && Wire_attachment.is_attachment_path img.media_path)
   || is_rendition_document_retained img
 
-let retained_item_row_count ~height (img : Wire_fleet.retained_image) =
+let retained_item_row_count ~height (img : Wire_chat_history.retained_image) =
   if has_inline_preview_slots img then Int.max 1 height else 1
 
 let format_retained_bytes = function
@@ -53,7 +53,7 @@ let format_retained_bytes = function
       else Some (Printf.sprintf "%.1fMB" (float_of_int n /. (1024.0 *. 1024.0)))
   | Some _ | None -> None
 
-let retained_base_name ~lang (img : Wire_fleet.retained_image) =
+let retained_base_name ~lang (img : Wire_chat_history.retained_image) =
   let default_name =
     match img.kind with
     | Wire_attachment.Kind_image ->
@@ -71,7 +71,7 @@ let retained_base_name ~lang (img : Wire_fleet.retained_image) =
       Filename.basename f
   | (Some _ | None), (Some _ | None) -> default_name
 
-let document_caption_line ~lang ~page (img : Wire_fleet.retained_image) =
+let document_caption_line ~lang ~page (img : Wire_chat_history.retained_image) =
   let badge =
     match img.mime_type with
     | Some m -> Wire_attachment.document_format_badge m
@@ -103,7 +103,7 @@ let document_embeds_for_message ~lang ~height ~document_pages ~content images =
       let rev_embeds = ref [] in
       let rev_remaining = ref [] in
       List.iter
-        (fun (img : Wire_fleet.retained_image) ->
+        (fun (img : Wire_chat_history.retained_image) ->
           let url = img.media_path in
           if
             is_rendition_document_retained img
@@ -151,7 +151,7 @@ let document_embeds_for_message ~lang ~height ~document_pages ~content images =
 let retained_image_rows ~(theme : Theme.t) ~lang ~width ~height
     ?(document_pages = Fleet_state.String_map.empty) images =
   List.concat_map
-    (fun (img : Wire_fleet.retained_image) ->
+    (fun (img : Wire_chat_history.retained_image) ->
       let base_name = retained_base_name ~lang img in
       let dims_part =
         match img.width, img.height with
@@ -304,7 +304,7 @@ let retained_image_rows ~(theme : Theme.t) ~lang ~width ~height
 let collect_chat_media_matching ~predicate ~(model : Model.t) ~keeper =
   let seen = Hashtbl.create 16 in
   let rev_acc = ref [] in
-  let add (img : Wire_fleet.retained_image) =
+  let add (img : Wire_chat_history.retained_image) =
     if predicate img then
       let key =
         match img.attachment_id with
@@ -323,12 +323,12 @@ let collect_chat_media_matching ~predicate ~(model : Model.t) ~keeper =
     | None -> []
   in
   List.iter
-    (fun (msg : Wire_fleet.chat_message) -> List.iter add msg.retained_images)
+    (fun (msg : Wire_chat_history.chat_message) -> List.iter add msg.retained_images)
     hist_msgs;
   List.iter
     (fun (tx : Drafts.pending_message) ->
       List.iter
-        (fun att -> add (Wire_fleet.retained_image_of_attachment att))
+        (fun att -> add (Wire_chat_history.retained_image_of_attachment att))
         tx.attachments)
     (Drafts.pending_txs_for_keeper ~keeper model.drafts);
   (match Fleet_state.String_map.find_opt keeper model.fleet.chat_streams with

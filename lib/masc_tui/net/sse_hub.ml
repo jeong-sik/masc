@@ -26,7 +26,7 @@ module Stream_spec = struct
 
   let path = function
     | Observer -> Wire_observer.observer_stream_path
-    | Fleet -> Wire_fleet.fleet_stream_path
+    | Fleet -> Wire_fleet_stream.fleet_stream_path
     | Model_metrics -> Wire_runtime.models_metrics_stream_path
     | Tool_metrics_series -> "/api/v1/tool-metrics/series/stream"
     | Logs { since_seq } -> Wire_infra.system_logs_stream_path ?since_seq ()
@@ -171,7 +171,7 @@ type hub_event =
     }
   | Observer_handshake of Wire_observer.handshake_result
   | Observer_delivery of Wire_observer.delivery
-  | Fleet_event of Wire_fleet.fleet_stream_event
+  | Fleet_event of Wire_fleet_stream.fleet_stream_event
   | Raw_frame of { stream : Stream_spec.kind; name : string option; frame : Sse_wire.frame }
 
 type active_entry = {
@@ -227,14 +227,14 @@ let dispatch_frame ~emit (spec : Stream_spec.t)
   | Stream_spec.Fleet -> (
       match Yojson.Safe.from_string frame.data with
       | json -> (
-          match Wire_fleet.decode_fleet_stream_event json with
+          match Wire_fleet_stream.decode_fleet_stream_event json with
           | Ok ev ->
               let rev =
                 match ev with
-                | Wire_fleet.Fleet_snapshot { revision; _ }
-                | Wire_fleet.Fleet_changed { revision; _ }
-                | Wire_fleet.Fleet_unavailable_snapshot { revision; _ }
-                | Wire_fleet.Fleet_degraded { revision; _ } ->
+                | Wire_fleet_stream.Fleet_snapshot { revision; _ }
+                | Wire_fleet_stream.Fleet_changed { revision; _ }
+                | Wire_fleet_stream.Fleet_unavailable_snapshot { revision; _ }
+                | Wire_fleet_stream.Fleet_degraded { revision; _ } ->
                     revision
               in
               Atomic.set revision_ref rev;

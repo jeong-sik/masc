@@ -166,7 +166,7 @@ type sandbox_entry = Wire_infra.keeper_sandbox_detail
 type sandbox_row =
   | Reported of sandbox_entry
   | Retained of sandbox_entry
-  | Declared of { keeper : string; profile : Wire_fleet.keeper_sandbox_profile }
+  | Declared of { keeper : string; profile : Wire_keepers_roster.keeper_sandbox_profile }
 
 type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
 
@@ -358,7 +358,7 @@ let reported_search_haystack = function
   | Wire_infra.Sandbox_microvm g -> g.keeper ^ " " ^ g.guest_name ^ " " ^ g.backend
   | Wire_infra.Sandbox_ssh_keeper { pool = p; session = ks } ->
       String.concat " " [ks.keeper; p.pool_name; p.host; p.unix_user;
-                         Wire_fleet.sandbox_profile_label Profile_remote_ssh]
+                         Wire_keepers_roster.sandbox_profile_label Profile_remote_ssh]
   | Wire_infra.Sandbox_ssh_unbound u ->
       String.concat " " [u.keeper; u.backend; "ssh"; Wire_infra.ssh_binding_name u.binding_state;
                          Option.value ~default:"" u.remote_endpoint]
@@ -366,7 +366,7 @@ let reported_search_haystack = function
 
 let entry_search_haystack = function
   | Reported entry | Retained entry -> reported_search_haystack entry
-  | Declared { keeper; profile } -> keeper ^ " " ^ Wire_fleet.sandbox_profile_label profile
+  | Declared { keeper; profile } -> keeper ^ " " ^ Wire_keepers_roster.sandbox_profile_label profile
 
 let keeper_sandbox_detail read =
   match read.observation with
@@ -511,9 +511,9 @@ let sandbox_view ~(fleet : Fleet_state.t) t =
         match fleet.keepers with
         | Observed.Value { data; freshness = Observed.Fresh; _ } ->
             List.filter_map
-              (fun (k : Wire_fleet.keeper_summary) ->
+              (fun (k : Wire_keepers_roster.keeper_summary) ->
                 match Fleet_roster.sandbox_profile_of ~keeper:k.name fleet with
-                | Some (Wire_fleet.Profile_microvm | Profile_docker | Profile_remote_ssh as profile) ->
+                | Some (Wire_keepers_roster.Profile_microvm | Profile_docker | Profile_remote_ssh as profile) ->
                     Some (Declared { keeper = k.name; profile })
                 | None | Some (Profile_other _) -> None)
               data

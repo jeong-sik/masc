@@ -30,18 +30,18 @@ let resolve_steer ~keeper (m : Model.t) =
           Steer_own { control_token; operation_id = s.request_id })
   | Some _ | None -> (
       match Fleet_turns.owner_turn_for ~keeper m.fleet with
-      | Some { Wire_fleet.lane = Wire_fleet.Lane_proactive; interrupt_token; _ } ->
+      | Some { Wire_keeper_turns.lane = Wire_keeper_turns.Lane_proactive; interrupt_token; _ } ->
           (* The Owner names an autonomous turn "autonomous", which the turn
              row decodes to [Lane_proactive]. *)
           with_control_token (fun control_token ->
               Steer_autonomous_turn { control_token; interrupt_token })
       | Some
           {
-            Wire_fleet.lane =
-              ( Wire_fleet.Lane_chat | Wire_fleet.Lane_maintenance
-              | Wire_fleet.Lane_schedule | Wire_fleet.Lane_board
-              | Wire_fleet.Lane_task | Wire_fleet.Lane_verification
-              | Wire_fleet.Lane_internal );
+            Wire_keeper_turns.lane =
+              ( Wire_keeper_turns.Lane_chat | Wire_keeper_turns.Lane_maintenance
+              | Wire_keeper_turns.Lane_schedule | Wire_keeper_turns.Lane_board
+              | Wire_keeper_turns.Lane_task | Wire_keeper_turns.Lane_verification
+              | Wire_keeper_turns.Lane_internal );
             _;
           } ->
           (* The Owner's turn row only carries autonomous, chat_operation and
@@ -52,12 +52,12 @@ let resolve_steer ~keeper (m : Model.t) =
 
 let build_chat_submit_cmd (m : Model.t) (tx : Drafts.pending_message) ~mode
     ~is_btw =
-  let req : Wire_fleet.chat_submit_request =
+  let req : Wire_chat_submit.chat_submit_request =
     {
       request_id = tx.request_id;
       keeper_name = tx.keeper;
       message = tx.body;
-      origin = Wire_fleet.Origin_bare;
+      origin = Wire_chat_submit.Origin_bare;
       mode;
       turn_instructions = None;
       since_seq = None;
@@ -88,13 +88,13 @@ let start_btw_query ~now ~prompt (m : Model.t) =
         let drafts, request_id =
           Drafts.start_btw ~now ~keeper ~prompt:trimmed m.drafts
         in
-        let req : Wire_fleet.chat_submit_request =
+        let req : Wire_chat_submit.chat_submit_request =
           {
             request_id;
             keeper_name = keeper;
             message = trimmed;
-            origin = Wire_fleet.Origin_bare;
-            mode = Wire_fleet.Follow_up;
+            origin = Wire_chat_submit.Origin_bare;
+            mode = Wire_chat_submit.Follow_up;
             turn_instructions =
               Some "Answer concisely as an ephemeral /btw side-query.";
             since_seq = None;
@@ -206,15 +206,15 @@ let queue_run_next_target (m : Model.t) =
              let interrupt_token =
                match m.fleet.turns with
                | Observed.Value { freshness = Observed.Fresh; data; _ } ->
-                   List.find_map (fun (row : Wire_fleet.keeper_turn_row) ->
+                   List.find_map (fun (row : Wire_keeper_turns.keeper_turn_row) ->
                      if not (String.equal keeper row.keeper_name) then None
                      else match row.state with
-                       | Wire_fleet.Turn_active turn ->
+                       | Wire_keeper_turns.Turn_active turn ->
                            if Fleet_turn_interrupts.is_turn_interrupting ~keeper
                                 ~interrupt_token:turn.interrupt_token m.fleet
                            then None
                            else Some turn.interrupt_token
-                       | Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _ -> None)
+                       | Wire_keeper_turns.Turn_idle | Wire_keeper_turns.Turn_unavailable _ -> None)
                      data
                | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _
                | Observed.Absent | Observed.Unreported | Observed.Failed _ -> None

@@ -15,11 +15,11 @@ val reset_chat_scroll : Fleet_state.t -> Fleet_state.t
 val mark_stale_all : Fleet_state.t -> Fleet_state.t
 
 val turn_records_for :
-  keeper:string -> Fleet_state.t -> Wire_fleet.keeper_turn_records Observed.t
+  keeper:string -> Fleet_state.t -> Wire_turn_context_fill.keeper_turn_records Observed.t
 (** [Unreported] when the keeper's turn records were never read. *)
 
 val set_turn_records :
-  keeper:string -> Wire_fleet.keeper_turn_records Observed.t -> Fleet_state.t -> Fleet_state.t
+  keeper:string -> Wire_turn_context_fill.keeper_turn_records Observed.t -> Fleet_state.t -> Fleet_state.t
 
 val cut_reply_for :
   keeper:string -> operation_id:string -> Fleet_state.t -> Cut_reply.t Observed.t

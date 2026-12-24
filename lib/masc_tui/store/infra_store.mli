@@ -146,7 +146,7 @@ type sandbox_entry = Wire_infra.keeper_sandbox_detail
 type sandbox_row =
   | Reported of sandbox_entry
   | Retained of sandbox_entry
-  | Declared of { keeper : string; profile : Wire_fleet.keeper_sandbox_profile }
+  | Declared of { keeper : string; profile : Wire_keepers_roster.keeper_sandbox_profile }
 
 type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
 

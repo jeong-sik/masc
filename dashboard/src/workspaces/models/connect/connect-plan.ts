@@ -152,9 +152,14 @@ export function quotedNames(names: readonly BilingualCopy[]): BilingualCopy {
   return rest > 0 ? { ko: `${ko} 외 ${rest}개`, en: `${en} and ${rest} more` } : { ko, en }
 }
 
-/** What becomes of the account besides its connection. */
-export function planWords(plan: CallPlan): BilingualCopy {
-  const alone: BilingualCopy = { ko: '연결만 합니다. 순서에 넣기 전에는 Keeper가 부르지 않습니다.', en: 'It is only connected. No Keeper calls it until it is in an order.' }
+/** What becomes of the account besides its connection. The server saves no file without an order. */
+export function planWords(settings: ModelSettings, plan: CallPlan): BilingualCopy {
+  const alone: BilingualCopy = settings.orders.length === 0
+    ? {
+      ko: '설정 파일에 순서가 없어서 계정만 연결할 수는 없습니다. 「새 순서」부터 만드세요.',
+      en: 'The settings file has no order, so an account alone cannot be connected. Make a new order first.',
+    }
+    : { ko: '연결만 합니다. 순서에 넣기 전에는 Keeper가 부르지 않습니다.', en: 'It is only connected. No Keeper calls it until it is in an order.' }
   switch (plan.kind) {
     case 'called': {
       const orders = quotedNames(plan.orders.map((name) => ({ ko: name, en: name })))

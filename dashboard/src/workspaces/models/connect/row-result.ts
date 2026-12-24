@@ -49,7 +49,7 @@ function verdictFor(check: Check, name: string, settings: ModelSettings): Verdic
 }
 
 /** Where on the screen behind a person puts it into an order, when that cannot be done here. */
-function elsewhereWords(settings: ModelSettings, plan: CallPlan, hasModel: boolean): string | null {
+function elsewhereWords(plan: CallPlan, hasModel: boolean): string | null {
   if (plan.kind === 'called') {
     return say(
       '이 서비스를 쓰는 모델마다 부를 계정을 따로 골라 두었습니다. 여기를 닫고 순서 카드에서 그 모델에 이 계정도 고르세요.',
@@ -58,9 +58,7 @@ function elsewhereWords(settings: ModelSettings, plan: CallPlan, hasModel: boole
   }
   // Only the server knows its models, and the list to pick one from is on the screen behind.
   if (hasModel || plan.kind !== 'left_out') return null
-  return settings.orders.length === 0
-    ? say('여기를 닫고 「새 순서」에서 이 서버의 모델을 고르세요.', 'Close this, and pick a model of this server under “New order”.')
-    : say('여기를 닫고 순서 카드에서 이 서버의 모델을 더하세요.', 'Close this, and add a model of this server on the card of an order.')
+  return say('여기를 닫고 순서 카드에서 이 서버의 모델을 더하세요.', 'Close this, and add a model of this server on the card of an order.')
 }
 
 /** The Keepers answer from here on, so the one thing left is to talk to one. */
@@ -132,7 +130,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
     setRemoval('asks')
     void flow.takeBack(row, loses)
   }
-  const elsewhere = plan && elsewhereWords(stored, plan, account.first !== null)
+  const elsewhere = plan && elsewhereWords(plan, account.first !== null)
   return html`
     <div ref=${holder} className="mdl-result" tabIndex=${-1} role="group" aria-label=${label} data-testid="connect-result">
       <div role="status">
@@ -169,9 +167,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
       ${isAskingBack && html`<${TakeOutAsk} places=${loses} isWaiting=${isWaiting} onTake=${takeBack} onKeep=${() => setRemoval('kept')} />`}
       ${phase.kind !== 'signing_in' && !isAskingBack && html`
         <div className="mdl-form-acts">
-          ${(plan?.kind === 'join' || plan?.kind === 'begin') && html`<${Press} look="primary" saves=${true} isWaiting=${isWaiting} onPress=${() => { void flow.place(row, plan) }}>${
-            plan.kind === 'begin' ? say('첫 순서 만들기', 'Make the first order') : say('순서에 넣기', 'Put it into the order')
-          }<//>`}
+          ${plan?.kind === 'join' && html`<${Press} look="primary" saves=${true} isWaiting=${isWaiting} onPress=${() => { void flow.place(row, plan) }}>${say('순서에 넣기', 'Put it into the order')}<//>`}
           ${account.put?.kind === 'begin' && verdict?.tone === 'ok' && html`<${NextStep} />`}
           ${toSee !== null && html`<${SeeOrders} order=${toSee} />`}
           ${back?.kind === 'login' && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => { void flow.signInAgain(row, name) }}>${say('다시 로그인', 'Sign in again')}<//>`}

@@ -223,7 +223,7 @@ export function OwnServerRow({ session, server }: { readonly session: ConnectSes
           void session.flow.connect(OWN_SERVER_ROW, { connecting: { with: address, label: name }, plan: ALONE, first: null })
         }}
       />
-      <p className="mdl-hint">${resolveCopy(planWords(ALONE))}</p>
+      <p className="mdl-hint">${resolveCopy(planWords(stored, ALONE))}</p>
     <//>
   `
 }

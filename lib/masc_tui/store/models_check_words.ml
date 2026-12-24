@@ -126,14 +126,6 @@ let called_by settings account ~put ({ orders; jobs; seats } : Wire_models_answe
 let not_called settings check =
   match Models_check.follow_up settings check with
   | Nothing_left -> []
-  | First_order ->
-      [
-        Models_sentence.urgent
-          ~ko:"아직 순서가 없습니다. 이 계정으로 첫 순서를 만들면 Keeper가 답할 수 있습니다."
-          ~en:
-            "There is no order yet. Make the first one with this account, and your Keepers \
-             can answer.";
-      ]
   | Into_order _ ->
       [
         Models_sentence.urgent

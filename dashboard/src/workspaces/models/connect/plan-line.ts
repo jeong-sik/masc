@@ -88,7 +88,7 @@ export interface PlanLineProps {
 export function PlanLine(props: PlanLineProps) {
   const { settings, placeable, plan, turn } = props
   const [isChoosing, setChoosing] = useState(false)
-  const says = [planWords(plan), ...(turn === null ? [] : [turn])]
+  const says = [planWords(settings, plan), ...(turn === null ? [] : [turn])]
   const drop = dropFor(settings, placeable, plan)
   const canChoose = plan.kind !== 'called' && placeable.suggested !== null
   return html`

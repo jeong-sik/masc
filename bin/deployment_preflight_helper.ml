@@ -943,9 +943,8 @@ let report_unclassified_scope_entries base_path =
    Refusals name the file and its store-specific fresh state requirements; a
    coupled original is not repaired by moving one file. *)
 let validate_stores ~jobs base_path =
-  (* The scans decode short-lived JSON like server and pool work, so they
-     collect on the server's heap; an operator's OCAMLRUNPARAM remains
-     authoritative. *)
+  (* The scans decode short-lived JSON, so they collect on a larger heap than
+     the runtime's; an operator's OCAMLRUNPARAM remains authoritative. *)
   Minor_heap.apply Minor_heap.Tuned;
   let print_store (name, on_refusal, result) =
     match result with

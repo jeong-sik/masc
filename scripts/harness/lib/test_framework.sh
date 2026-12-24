@@ -90,26 +90,6 @@ call_tool() {
   mcp_call_tool "$id" "$name" "$args_json"
 }
 
-extract_text() {
-  jq -r 'if ._harness_error? then empty else try (.result.content[0].text) catch empty end'
-}
-
-# Extract .result from MCP tool response content.
-# Usage: echo "$response" | extract_result
-extract_result() {
-  jq -c '
-    if ._harness_error? then
-      empty
-    else
-      try (
-        .result.content[0].text
-        | fromjson
-        | if has("result") and .result != null then .result else . end
-      ) catch empty
-    end
-  '
-}
-
 # Extract error message from MCP tool response.
 # Usage: echo "$response" | extract_error
 extract_error() {

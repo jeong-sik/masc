@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # MCP tool-call helpers for scripts/harness_coding_eval.sh. Depends on
-# call_tool / extract_result / extract_error and
+# call_tool / mcp_extract_result / extract_error and
 # CURL_TIMEOUT_SEC from scripts/harness/lib/test_framework.sh, which callers
 # source first.
 #
@@ -40,7 +40,7 @@ call_mcp_tool() {
 }
 
 tool_result_json() {
-  printf '%s' "${LAST_TOOL_RAW}" | extract_result
+  printf '%s' "${LAST_TOOL_RAW}" | mcp_extract_result
 }
 
 tool_error_text() {

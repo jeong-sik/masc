@@ -11,6 +11,7 @@ import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
+import { copyWithToast } from '../../shell/copy-with-toast'
 import { pushShellToast } from '../../shell/shell-state'
 import { WebhookReceipts } from './addon-webhook-receipts'
 import type { WebhookProtocol } from './addon-inputs'
@@ -62,19 +63,6 @@ export interface AddonWebhooksPanelProps {
   readonly onEditDeclaration: (change: WebhookEditorChange, expectedSourceRevision: string) => Promise<boolean>
   readonly onRefreshInventory: () => void
   readonly onCredentialProvisioned: () => void
-}
-
-async function copyText(label: string, text: string): Promise<void> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      pushShellToast(`${label} 복사됨`, 'success')
-      return
-    }
-  } catch {
-    // Fall through to toast below.
-  }
-  pushShellToast('클립보드에 복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'info')
 }
 
 const DYNAMIC_INBOUND_PORT_SUGGESTIONS = [
@@ -583,7 +571,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                     <div className="rack-wh-meta-line">
                       <span className="rack-wh-meta-k">수신 URL</span>
                       <code className="mono rack-wh-code">POST ${fullUrl}</code>
-                      <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyText('수신 URL', fullUrl)}>복사</button>
+                      <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyWithToast('수신 URL', fullUrl)}>복사</button>
                     </div>
                   `}
                   ${binding.destination !== null && html`
@@ -609,7 +597,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                   <div className="rack-wh-meta-line">
                     <span className="rack-wh-meta-k">Patchbay</span>
                     <code className="mono rack-wh-code">${binding.patchbayJack}</code>
-                    <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyText('Patchbay 잭', binding.patchbayJack)}>복사</button>
+                    <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyWithToast('Patchbay 잭', binding.patchbayJack)}>복사</button>
                   </div>
                   ${binding.credentialStatus !== 'ready' && html`
                     <div className="rack-wh-status-hint" data-tone=${statusInfo.tone}>${statusInfo.detail}</div>
@@ -729,7 +717,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                   <div className="rack-wh-curl-box" data-testid=${`webhook-curl-box-${binding.id}`}>
                     <div className="rack-wh-key-head">
                       <strong>${binding.id} 로컬 테스트 명령 (${binding.protocol})</strong>
-                      <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyText('curl 명령', curlSnippet)}>명령 복사</button>
+                      <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyWithToast('curl 명령', curlSnippet)}>명령 복사</button>
                     </div>
                     <pre className="rack-wh-curl-pre"><code>${curlSnippet}</code></pre>
                   </div>
@@ -779,7 +767,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                         }}
                       >${prompt.action}</button>`}
                       ${keyValue !== '' && html`
-                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyText('서명 키', keyValue)}>
+                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyWithToast('서명 키', keyValue)}>
                           키 복사
                         </button>
                       `}

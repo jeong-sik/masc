@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'r
 import { Activity, Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
 import { apiGet, apiMutate } from '../../core'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { copyWithToast } from '../../shell/copy-with-toast'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   decodeDeclarationDocument,
@@ -47,14 +48,14 @@ import {
 import { AddonWebhooksPanel } from '../runtime/addon-webhooks-panel'
 import { PatchbayTriggerLogsPanel } from './patchbay-trigger-logs'
 import { PatchbayWebhookTunnelStrip } from './patchbay-webhook-tunnel-strip'
-import {
-  PatchbayTriggerWizard,
-  type WizardGroupOption,
-  type WizardPatchTarget,
-  type WizardPatchActionOutcome,
-  type WizardPatchActionTarget,
-  type WizardWireOutcome,
-} from './patchbay-trigger-wizard'
+import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
+import type { WizardGroupOption } from './patchbay-wizard-draft'
+import type {
+  WizardPatchActionOutcome,
+  WizardPatchActionTarget,
+  WizardPatchTarget,
+  WizardWireOutcome,
+} from './patchbay-wizard-wire'
 import type { PatchbayTriggersTab } from '../../routes/paths'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
@@ -107,19 +108,6 @@ function buildWebhookDeclarationToml(input: {
     'sources = []',
     '',
   ].join('\n')
-}
-
-async function copyText(label: string, text: string): Promise<void> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      pushShellToast(`${label} 복사됨`, 'success')
-      return
-    }
-  } catch {
-    // Fall through to toast below.
-  }
-  pushShellToast('클립보드에 복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'info')
 }
 
 function settingKey(installation: WebhookSource, bindingId: string, port: string): string {
@@ -812,7 +800,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                 className="pb-btn pb-btn--sm pb-btn--primary"
                 data-testid="pb-sig-copy-bundle"
                 disabled=${invalidBundle}
-                onClick=${() => void copyText(`묶음 실행 스크립트 (${bundled.length}개)`, buildSignalHubBundleCommand(routes))}
+                onClick=${() => void copyWithToast(`묶음 실행 스크립트 (${bundled.length}개)`, buildSignalHubBundleCommand(routes))}
               >
                 <${Copy} size=${13} aria-hidden="true" />
                 묶음 실행 명령 복사 (${bundled.length}개)
@@ -965,7 +953,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                             <button
                               type="button"
                               className="pb-btn pb-btn--sm pb-btn--quiet"
-                              onClick=${() => void copyText(`${tr.label} 브리지 명령`, bridgeCmd)}
+                              onClick=${() => void copyWithToast(`${tr.label} 브리지 명령`, bridgeCmd)}
                             >
                               <${Copy} size=${13} aria-hidden="true" /> 실행 명령 복사
                             </button>

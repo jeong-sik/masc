@@ -31,7 +31,7 @@ import type {
   WizardPatchActionTarget,
   WizardPatchTarget,
   WizardWireOutcome,
-} from './patchbay-trigger-wizard'
+} from './patchbay-wizard-wire'
 
 /** What the wizard's writes read of the rack. They read it when they run, not when their button was drawn. */
 interface WizardRack {

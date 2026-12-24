@@ -103,11 +103,13 @@ interface GateRequest {
   readonly tool: string
   readonly effect: string | null
   readonly sources: readonly string[]
-  /** The whole input, with its secret values masked by the server. */
+  /** The input with its secret values masked by the server. Of a call held over outside text, that call's arguments. */
   readonly input: string | null
   readonly inputMasked: boolean
   /** Null when nothing is masked, and for a reader that may not decide. */
   readonly original: string | null
+  /** The whole input of a call held over outside text, for the card draws only parts of it. */
+  readonly whole: { readonly masked: string; readonly original: string | null } | null
   /** What the Auto Judge wrote for the person it handed the row to: its summary, its questions, its reason. */
   readonly judge: readonly string[]
 }
@@ -150,6 +152,7 @@ async function readGateRequests(signal: AbortSignal): Promise<Result<ReadonlyMap
       input: held?.args ?? input,
       inputMasked: row.inputMasked,
       original: outsideTextQuestion(row.toolName, original)?.args ?? original,
+      whole: held?.args && input !== null ? { masked: input, original } : null,
       judge: judged ? [judged.contextSummary, ...judged.keyQuestions, judged.rationale] : [],
     })
   }
@@ -529,7 +532,7 @@ export function KeeperChatApprovals(props: {
                 <div className="kp-approval-request">
                   ${request
                     ? html`<${GateInputPreview} ...${preview} input=${input} inputMasked=${request.inputMasked}
-                        original=${request.original} />`
+                        original=${request.original} whole=${request.whole} />`
                     : html`<${ApprovalInputPreview} ...${preview} source=${input} />`}
                 </div>
               `}

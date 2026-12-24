@@ -37,8 +37,13 @@ val redact_command : string -> string
     {!Secret_patterns.is_sensitive_key} knows. [--no-password], [--ask-password]
     and [--show-password] take no value. *)
 
+val names_command : string -> bool
+(** Whether the value of a JSON key is what runs: [command], [cmd], [argv], [args],
+    and a name that ends in [_command] or [_cmd], as [password_command]. Any case,
+    trimmed, with [-] for [_]. *)
+
 val redact_json : Yojson.Safe.t -> Yojson.Safe.t
-(** {!redact_command} on every string under the key [command], [cmd], [argv] or
-    [args], at any depth. In a list, the argument after a secret flag is its
+(** {!redact_command} on every string under a key that {!names_command}, at any
+    depth. In a list, the argument after a secret flag is its
     value, and is masked under the same conditions. All other text is left as it
     is. *)

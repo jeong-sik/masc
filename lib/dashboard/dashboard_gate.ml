@@ -71,11 +71,7 @@ let queue_items ~base_path ~keepers ~decides =
          List.filter (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
            Names.mem entry.keeper_name names) entries
        in
-       let input =
-         match decides with
-         | Some decides -> Keeper_approval_queue_projection.Masked_and_original_input { decides }
-         | None -> Keeper_approval_queue_projection.No_input
-       in
+       let input = Keeper_approval_queue_projection.Masked_and_original_input { decides } in
        let rows = List.map (fun entry ->
          `Assoc (Keeper_approval_queue_projection.pending_entry_json_fields ~input entry))
            visible

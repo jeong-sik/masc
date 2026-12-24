@@ -114,6 +114,11 @@ function formatPayloadBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
+/** Whether a key names a command, whose value is what runs. Mirrors OCaml `Command_secret_mask.names_command`. */
+export function isCommandJsonKey(key: string): boolean {
+  return /^arg[sv]$|(?:^|[_-])(?:command|cmd)$/.test(key.trim().toLowerCase())
+}
+
 /** Mirrors OCaml `Secret_key_name.is_secret`. */
 export function isSecretJsonKey(key: string): boolean {
   const lower = key.trim().toLowerCase()

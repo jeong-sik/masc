@@ -2,8 +2,8 @@
     {!Secret_patterns.is_sensitive_key}: a name that only holds such a word counts
     too ([db_password], [github_token], [signing_key]).
 
-    For a screen that can also show the original. [password_command] counts as
-    well, and its value may be what a call runs. The dashboard's [isSecretJsonKey]
+    [password_command] counts as well. Only {!mask_json} leaves its value, for an
+    approval has to show what the call runs. The dashboard's [isSecretJsonKey]
     is the same rule; [test/fixtures/secret-display.json] holds both to it. *)
 
 val is_secret : string -> bool
@@ -12,9 +12,15 @@ val is_secret : string -> bool
     no secrets. *)
 
 val mask_json : Yojson.Safe.t -> Yojson.Safe.t
-(** Every string, number, boolean and null at or below such a name as
+(** For an approval. Every string, number, boolean and null at or below such a name as
     [[REDACTED]]. The names, the objects and the lists stay, and so does every
-    other string: a command can read as JSON and still run what is in it. *)
+    other string: a command can read as JSON and still run what is in it. The
+    text a name of a command holds, alone or in a list, stays too, also below the
+    name of a secret ([{"db_credentials":{"command":"./run"}}]):
+    {!Command_secret_mask.redact_json} masks the secrets that command is given. An
+    object there is no command ([{"db_credentials":{"args":{"value":...}}}]). An
+    approval still masks the whole value of a name
+    {!Secret_patterns.is_sensitive_key} knows, as [credentials]. *)
 
 val mask_json_text : string -> string
 (** {!mask_json} of the JSON a text holds. A text with nothing to mask, or that

@@ -191,6 +191,25 @@ let test_a_key_name_says_its_value_is_a_secret () =
   check string "every value below the name"
     {|{"db_password":"[REDACTED]","credentials":{"user":"[REDACTED]","pins":["[REDACTED]"]},"run":"./next.sh"}|}
     (masked {|{"db_password":"fake one","credentials":{"user":"a","pins":[7]},"run":"./next.sh"}|});
+  (* What a name of a command holds is what runs. *)
+  let commands =
+    {|{"password_command":"pass show db; ./run.sh","db_credentials":{"command":["./helper.sh","--all"],"user":"a"}}|} in
+  check string "a command below the name of a secret"
+    {|{"password_command":"pass show db; ./run.sh","db_credentials":{"command":["./helper.sh","--all"],"user":"[REDACTED]"}}|}
+    (masked commands);
+  check string "and the secrets that command is given"
+    {|{"password_command":"tool --password [REDACTED]; ./run.sh","db_credentials":{"args":["--password","[REDACTED]","run"]}}|}
+    (Yojson.Safe.from_string
+       {|{"password_command":"tool --password Hunter2; ./run.sh","db_credentials":{"args":["--password","Hunter2","run"]}}|}
+     |> Secret_key_name.mask_json |> Command_secret_mask.redact_json |> Yojson.Safe.to_string);
+  (* Only a text, alone or in a list, is what runs. *)
+  check string "an object below the name of a command is no command"
+    {|{"db_credentials":{"args":{"value":"[REDACTED]"},"argv":["./run.sh",{"value":"[REDACTED]"},"[REDACTED]",["[REDACTED]"]]},"secret_command":{"value":"[REDACTED]","argv":["./run.sh"]},"password_cmd":"[REDACTED]"}|}
+    (masked
+       {|{"db_credentials":{"args":{"value":"fake one"},"argv":["./run.sh",{"value":"fake one"},7,["fake one"]]},"secret_command":{"value":"fake one","argv":["./run.sh"]},"password_cmd":7}|});
+  check string "without the name of a secret it stays"
+    {|{"args":{"value":"a","password":"[REDACTED]"}}|}
+    (masked {|{"args":{"value":"a","password":"fake one"}}|});
   check string "the text of an object"
     {|{"db_password":"[REDACTED]","run":"./next.sh"}|}
     (Secret_key_name.mask_json_text {|{"db_password": "fake one", "run": "./next.sh"}|});

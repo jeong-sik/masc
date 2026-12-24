@@ -44,7 +44,17 @@ let rec mask_json ~under_secret = function
     `Assoc
       (List.map
          (fun (key, value) ->
-            key, mask_json ~under_secret:(under_secret || is_secret key) value)
+            let mask = mask_json ~under_secret:(under_secret || is_secret key) in
+            (* Only a text, alone or in a list, is what runs. *)
+            let mask_argument = function
+              | `String _ as text -> text
+              | other -> mask other
+            in
+            ( key
+            , match Command_secret_mask.names_command key, value with
+              | true, `List arguments -> `List (List.map mask_argument arguments)
+              | true, value -> mask_argument value
+              | false, value -> mask value ))
          fields)
   | `List items -> `List (List.map (mask_json ~under_secret) items)
   | (`String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) as leaf ->

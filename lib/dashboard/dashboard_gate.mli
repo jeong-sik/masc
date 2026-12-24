@@ -3,16 +3,16 @@
 val scoped_json :
   base_path:string ->
   keepers:string list ->
-  decides:(string -> bool) option ->
+  decides:(string -> bool) ->
   principal:(string -> string option) ->
   limit:int ->
   window_minutes:int ->
   Yojson.Safe.t
 (** The Gate queue and the decisions of the last [window_minutes], capped at
     [limit] rows, of [keepers]: the Keepers the caller may read. Workspace
-    rules, judge configuration and storage diagnostics are left out. Without
-    [decides] the rows hold no input. With it they hold the masked input, and
-    the original of the Keepers whose requests the caller may decide.
+    rules, judge configuration and storage diagnostics are left out. Every row
+    holds the masked input. It holds the original only when [decides] says of
+    its Keeper that the caller may decide its requests.
     [principal] names whom each Keeper acts as, for the identity labels in
     ["identity_operations"].
 

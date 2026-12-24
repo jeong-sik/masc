@@ -305,6 +305,13 @@ let redact_argument arg =
 ;;
 
 let command_keys = [ "argv"; "command"; "cmd"; "args" ]
+let command_key_suffixes = [ "_command"; "-command"; "_cmd"; "-cmd" ]
+
+let names_command key =
+  let key = String.lowercase_ascii (String.trim key) in
+  List.exists (String.equal key) command_keys
+  || List.exists (fun suffix -> String.ends_with ~suffix key) command_key_suffixes
+;;
 
 let rec redact_json = function
   | `Assoc fields -> `Assoc (List.map redact_field fields)
@@ -313,7 +320,7 @@ let rec redact_json = function
 
 and redact_field (key, value) =
   let value =
-    match List.exists (String.equal key) command_keys, value with
+    match names_command key, value with
     | true, `String command -> `String (redact_command command)
     | true, `List arguments -> `List (redact_arguments arguments)
     | true, (`Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _) | false, _ ->

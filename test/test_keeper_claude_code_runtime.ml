@@ -7968,7 +7968,7 @@ let superseding_start_carries_the_address_form ~failure ~detail =
           (Store.claim ~base_path ~keeper_name:R.keeper_name ~expected:None
              ~client_kind:Store.Claude_code ~owner_epoch:(Store.process_epoch ())
              ~runtime_id:"claude.claude-fixture"
-             ~tool_surface_sha256:Agent_core_sha256.(to_hex (digest_string "refused-surface"))
+             ~tool_surface_sha256:(Agent_core_sha256.digest_string "refused-surface")
              ~updated_at:now)
       in
       match
@@ -8202,7 +8202,7 @@ let test_p0_4_minimal_anchor_only_latched_across_memory_retry () =
        let () =
          Eio_main.run (fun env ->
            Fs_compat.set_fs env#fs;
-           let sha256 = Agent_core_sha256.(to_hex (digest_string "seed-sha")) in
+           let sha256 = Agent_core_sha256.digest_string "seed-sha" in
            let claimed =
              match
                Store.claim
@@ -8415,7 +8415,7 @@ let test_p0_4_minimal_anchor_only_commits_anchor_despite_librarian_front () =
        let () =
          Eio_main.run (fun env ->
            Fs_compat.set_fs env#fs;
-           let sha256 = Agent_core_sha256.(to_hex (digest_string "seed-sha-librarian")) in
+           let sha256 = Agent_core_sha256.digest_string "seed-sha-librarian" in
            let claimed =
              match
                Store.claim

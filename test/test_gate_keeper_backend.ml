@@ -4093,7 +4093,7 @@ let test_continuation_preserves_completed_delivery_without_completing_operation 
        (Some canonical.payload_json) canonical.visible_reply = None);
   let checkpoint : Keeper_semantic_execution.official_client_checkpoint =
     { client_kind = Codex; runtime_id = "codex.test"; session_id = "original-thread";
-      turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a';
+      turn_id = "yielded-turn"; tool_surface_sha256 = Agent_core_sha256.digest_string "original tools";
       frame = Keeper_repetition_snapshot.empty } in
   let execution = Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
       ~failure_issue:None

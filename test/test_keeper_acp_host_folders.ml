@@ -560,7 +560,7 @@ let test_an_antigravity_start_that_fails ~earlier ~earlier_stays () =
           let key : Keeper_acp_pool.key =
             { keeper_name
             ; runtime_id
-            ; tool_surface_sha256 = "tools"
+            ; tool_surface_sha256 = Agent_core_sha256.digest_string "tools"
             ; process_config_sha256 = "config"
             ; cwd = Keeper_acp_pool.Isolated_per_spawn
             ; dangerously_skip_permissions = false

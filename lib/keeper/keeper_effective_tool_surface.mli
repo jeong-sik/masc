@@ -55,7 +55,7 @@ type t =
             call"; a skill left out is absent from that answer, and absence
             with no reason beside it reads as a skill nobody wrote. *)
   ; tools : tool list
-  ; tool_surface_sha256 : string option
+  ; tool_surface_sha256 : Agent_core_sha256.t option
         (** Pure descriptor/posture projection. The session endpoint exposes
             its account-bound digest separately as [session_binding_sha256]. *)
   }

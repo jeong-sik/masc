@@ -8671,7 +8671,7 @@ tools-support = false
                ~user_message:"Finish the original research" admission ~transmitted:wrong.text with
              | Error _ -> () | Ok () -> fail "unrelated replay identity was admitted"));
          let before = Fs_compat.load_file capture in
-         let changed = {continuation with tool_surface_sha256=String.make 64 'f'} in
+         let changed = {continuation with tool_surface_sha256=Agent_core_sha256.digest_string "changed tools"} in
          let refused = run ~continuation:changed ~on_runtime_ready:check_runtime_selection ~goal:model.text ~on_transmitted:(fun _ -> fail "changed contract transmitted") () in
          let module Refusal = Keeper_official_client_session_refusal in
          let refusal = match refused.Masc.Keeper_codex_runtime.outcome.result with
@@ -9184,7 +9184,7 @@ let test_peer_delegate_schema_reaches_model_wires () =
         ~description:plain.schema.description ~parameters:plain.schema.parameters
         (fun _ -> Ok { Agent_core.Types.content = "unused"; content_blocks = None; _meta = None }) in
     let fingerprint tool = Masc.Keeper_official_client_session_store.tool_surface_sha256
-        ~native_posture:Runtime_native_tools.Native_read [tool] in
+        ~native_posture:Runtime_native_tools.Native_read [tool] |> Agent_core_sha256.to_hex in
     check bool "client session identity detects lost nested artifact contract" true
       (fingerprint plain <> fingerprint erased);
     check string "same delegate contract has one client session identity"

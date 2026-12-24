@@ -9,7 +9,7 @@
 import {
   configInvalidReason as slackConfigInvalidReason, everySlackAppListed, isConnectorDisabled as isSlackDisabled, slackConnectionSummary,
 } from './connector-status'
-import { useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
@@ -44,9 +44,9 @@ export function SlackConnectorSection({
   const openButton = useRef<HTMLButtonElement>(null)
   const picker = useRef<HTMLSelectElement>(null)
   const addedNotice = useRef<HTMLDivElement>(null)
-  // The pressed button leaves with what it did, so the focus goes to what took its place.
+  // The pressed button leaves with what it did, so the focus goes to what took its place, before that is painted.
   const nextFocus = useRef<{ readonly current: HTMLElement | null } | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     nextFocus.current?.current?.focus()
     nextFocus.current = null
   }, [formOpen, addedKeeper])

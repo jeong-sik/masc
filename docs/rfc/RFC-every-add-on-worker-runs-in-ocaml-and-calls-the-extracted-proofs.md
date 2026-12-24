@@ -183,7 +183,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 | music-studio | 7층. 워커가 OCaml 이 된 뒤 |
 | radio | 8층. 핵심이 OCaml 이 된 뒤 |
 
-마지막 층에서 복사하는 길을 닫는다. 실린 패키지와 `id` 가 같은 패키지를 `manifest_path` 로 적은 선언은 읽을 때 거절하고, 고칠 줄을 알려 준다. DOS·MSX 는 컨테이너 manifest 가 실린 것과 `id` 가 같으므로, 그 층이 둘을 어떻게 할지 먼저 정한다.
+15층에서 복사하는 길을 닫는다(§4). 실린 패키지와 `id` 가 같은 패키지를 `manifest_path` 로 적은 선언은 읽을 때 거절하고, 고칠 줄을 알려 준다. DOS·MSX 는 컨테이너 manifest 가 실린 것과 `id` 가 같으므로, 그 층이 둘을 어떻게 할지 먼저 정한다.
 
 `RFC-an-installed-radio-station-follows-the-masc-install` 의 `install-radio.py upgrade` 는 만들지 않는다. 컨트롤러는 여기서 정한 대로 masc 를 따라간다. masc 밖에서 도는 방송국 서비스와 공개 수신기가 안전한 순간에 스스로 갈아타는 부분은 그 RFC 에 남는다. 무엇을 보고 새 판인지 알지는 8층에서 다시 정한다.
 
@@ -216,6 +216,8 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 - 4·6·7·8층은 Python 의 판단을 OCaml 로 옮겨 쓰지 않는다. 바로 묶음으로 쓰고 뽑는다.
 
 9~14층은 이미 OCaml 로 도는 워커다. 언어는 그대로 두고 손으로 쓴 판단만 바꾼다. 0~8층을 기다리지 않는다.
+
+15층은 실린 패키지의 사본을 가리키는 선언을 거절한다(§3.1). §3.1 의 표에 있는 설치를 모두 옮긴 뒤 마지막으로 한다.
 
 | 층 | 묶음 | 같이 지우는 것 |
 |---|---|---|
@@ -280,8 +282,10 @@ radio 는 이 RFC 의 일반 절차(§5)를 따르지 않는다. radio RFC §6 �
 
 - radio RFC 3~5층 동안은 Python 핵심과 OCaml 핵심이 둘 다 있다. 3층 실행기가 같은 시나리오를 두 워커에 넣어 비교하고, 5층의 되돌리기는 워커 명령을 되돌리는 것이다. 이 RFC 의 「두 벌 없음」은 radio 에 걸지 않는다.
 - Python 핵심과 그 시험은 radio RFC 6층에서 지운다. 옮긴 자식 21개의 Python 파일과 시험도 같이 지운다. 이 RFC 의 8층은 그 6층과 같은 PR 이다.
-- 설치 스크립트는 남는다(§3). 스크립트의 시계 잠금 확인(`scripts/install-radio.py:440~470`)도 남는다. 소켓 없이 게시한 컨트롤러는 embedded clock 을 띄운다. 따로 도는 방송국이 잠금을 쥐고 있으면 붙을 때마다 끝난다. 그래서 OCaml 워커도 같은 확인을 거친 명령으로만 뜬다.
-- 서비스 관리자가 `.radio.published/current/` 에서 띄우는 `public_receiver.py` 와 `station_service.py`(`docs/rfc/RFC-an-installed-radio-station-follows-the-masc-install.md:146`, `:221~224`)도 radio RFC 5층의 전환 때 OCaml 명령으로 바꾼다. 바꾸지 않으면 옛 Python 프로세스가 계속 돈다.
+- 시계를 누가 맡는지는 선언의 `arguments` 가 말한다. `--station-socket` 이 있으면 그 방송국이, 없으면 MASC 안의 워커가 맡는다.
+  - 지금은 게시할 때마다 설치 스크립트가 명령을 새로 써서, 소켓을 빠뜨리면 시계가 말없이 옮겨 갈 수 있다. 그것을 막는 것이 `scripts/install-radio.py` 의 `_keep_clock_owner` 다. masc 를 새로 깔아도 선언은 그대로이므로 이 확인은 스크립트의 게시와 함께 없어진다.
+  - 소켓을 적지 않은 워커는 시계 잠금을 잡지 못하면 끝난다. 다른 방송국이 잠금을 쥐고 있고 `arguments` 에 `--station-socket` 을 적으면 된다고 이유에 적는다.
+- 서비스 관리자가 따로 띄우는 `public_receiver.py` 와 `station_service.py`(`docs/rfc/RFC-an-installed-radio-station-follows-the-masc-install.md:146`, `:221~224`)도 radio RFC 5층의 전환 때 OCaml 명령으로 바꾼다. 바꾸지 않으면 옛 Python 프로세스가 계속 돈다. 어느 폴더의 프로그램을 띄우고 새 판을 무엇으로 아는지는 이 층에서 정한다.
 - radio RFC §5 의 Python 자식 27개 가운데 음성 합성 여섯 파일만 Python 으로 남는다. 나머지 21개는 OCaml 로 옮긴다. 파일마다의 행선지는 아래 표에 있다.
 - `addons/tests/keeper_fork_station.py` 는 `test/test_keeper_fork_timeline.ml:336` 의 짝으로 방송국 역할을 한다. 이 층에서 같은 일을 OCaml 시험 도우미가 맡고, `docs/guides/KEEPER-FORKS.md` 의 실행 절차를 고친다.
 - `stdio_fixture.py` 는 이 층에서 지운다. `scripts/ci/addon-tests-each-file.sh` 는 남는 시험 하나를 돌리므로 둔다. 브라우저 시험 다섯(`.cjs` `.mjs`)도 남는다.

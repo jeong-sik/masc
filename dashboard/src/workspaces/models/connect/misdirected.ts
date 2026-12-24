@@ -32,7 +32,7 @@ function commandWords(settings: ModelSettings, { label, connected, misdirectedAc
 export function Misdirected({ session, service }: { readonly session: ConnectSession; readonly service: ConnectableService }) {
   const { stored } = useModels()
   return service.misdirectedAccounts.length > 0 && html`
-    <p>${commandWords(stored, service)}</p>
+    <p data-testid="connect-misdirected">${commandWords(stored, service)}</p>
     <div className="mdl-form-acts"><${LookAgain} session=${session} /></div>
   `
 }

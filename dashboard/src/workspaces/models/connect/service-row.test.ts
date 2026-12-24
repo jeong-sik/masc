@@ -44,7 +44,7 @@ async function open(over: Partial<ConnectableService>) {
 }
 const headline = () => document.querySelector('.mdl-headline')?.textContent
 const signInAgain = () => screen.queryByRole('button', { name: '다시 로그인' })
-const aboutCommand = () => screen.queryByText(/command를 고치세요/)
+const aboutCommand = () => screen.queryByTestId('connect-misdirected')
 const lookAgain = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 찾기' })) })
 
 it('takes the word of a missing program off the screen behind it, once that is installed and looked for again', async () => {

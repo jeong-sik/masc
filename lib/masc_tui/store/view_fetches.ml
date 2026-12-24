@@ -600,17 +600,8 @@ let fetches_for_overlay ~force (m : Model.t) =
            (Cmd.Get_config_schema m.config.target)
   | Some (Nav.Queue_context Nav.Drawer_context) ->
       let drawer_reqs = fetches_for_context_drawer ~force m in
-      let target =
-        match Drafts.target_keeper_key m.drafts with
-        | k
-          when not (String.equal (String.trim k) "")
-               && (not (String.equal k "fleet"))
-               && not (String.equal k Drafts.default_keeper_key) ->
-            Some k
-        | _ -> Model.target_keeper m
-      in
       let ctx_reqs =
-        match target with
+        match Model.target_keeper m with
         | Some name ->
             fetches_for_keeper_context ~include_cache_outcome:true ~force ~name m
         | None -> []

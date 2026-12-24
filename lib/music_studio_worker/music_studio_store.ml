@@ -75,12 +75,19 @@ let within db start act =
 
 let using db act = Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () -> act db)
 
+(* A writer makes the file first and its tables after it. *)
+let has_tables db =
+  let* counted = rows db "SELECT COUNT(*) FROM sqlite_master" [] (fun row -> number_at row 0) in
+  Result.map (fun count -> count > 0) (only counted)
+
 let read path act =
   caught path (fun () -> match Unix.stat path with
       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
       | _ ->
         let* db = Sqlite_file.open_reader (Sqlite_file.Owned Sqlite_file.Wal) path in
-        using db (fun db -> Result.map Option.some (within db "BEGIN" act)))
+        using db (fun db -> within db "BEGIN" (fun db ->
+            let* made = has_tables db in
+            if made then Result.map Option.some (act db) else Ok None)))
 
 let only_for_us = 0o700
 let file_only_for_us = 0o600

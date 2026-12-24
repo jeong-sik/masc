@@ -1933,20 +1933,19 @@ describe('workspaces/runtime', () => {
     }
   })
 
-  it('explains companion revision mismatch on a live Music Studio Lane when Studio is inactive', async () => {
-    const oldRev = 'a'.repeat(64)
-    const newRev = 'b'.repeat(64)
+  it('says what the declaration needs when a live Music Studio Lane does not hold the songs here', async () => {
+    const revision = 'b'.repeat(64)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/api/v1/music/capabilities') return jsonResponse({
-        protocol: 1, installed: true, revision: newRev, lanes: [],
-        companion_revision: { state: 'matches', revision: newRev },
+        protocol: 1, installed: true, revision, lanes: [],
+        companion_revision: { state: 'matches', revision },
         workspace: { base_path: '/tmp/ws', masc_root: '/tmp/ws/.masc' },
       })
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: null, rows: [], coverage: [], instances: [{
           instance_id: 'music-worker', incarnation: 'music-worker', addon_id: 'music-studio', run_id: 'music-studio',
-          title: 'Music Studio', revision: oldRev, observation_seq: 1, rows_count: 1, action_schema: null,
+          title: 'Music Studio', revision: '0.2.0', observation_seq: 1, rows_count: 1, action_schema: null,
           runtime_presence: 'live', stopping: false, phase: { kind: 'attached' },
         }],
       }))
@@ -1962,9 +1961,8 @@ describe('workspaces/runtime', () => {
       (entry) => entry.textContent?.trim() === 'Music Studio 열기',
     )
     expect(openBtn).toBeUndefined()
-    expect(diagnostic.textContent).toContain(newRev.slice(0, 12))
-    expect(diagnostic.textContent).toContain(oldRev.slice(0, 12))
-    expect(diagnostic.textContent).toContain('--base-path /tmp/ws --update-existing')
+    expect(diagnostic.textContent).toContain('package = "music-studio"')
+    expect(diagnostic.textContent).toContain('arguments = ["--project-root", "/tmp/ws/.masc/music/projects"]')
   })
 
   it('keeps the public action control on a live Add-on that declares a schema', async () => {

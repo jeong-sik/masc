@@ -42,7 +42,8 @@ let installs_every_package_once () = with_workspace (fun ~base_path ->
 
 (* The packages masc-addon-worker runs, which every install writes. *)
 let every_install =
-  ["candle-appraiser"; "webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"; "vst-phrase"]
+  ["candle-appraiser"; "webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"; "vst-phrase";
+   "music-studio"]
 
 (* RFC server-carries-its-machine-addon-packages 3.4: a package is written
    without a request only when its worker comes with every masc. *)
@@ -98,7 +99,8 @@ let a_changed_folder_is_left_as_it_is () = with_workspace (fun ~base_path ->
       | Carried.Candle_appraiser, (Ok _ | Error _) -> fail (Setup.report_line report)
       (* A changed folder stops only its own package. *)
       | ( Carried.Dos_machine_host | Carried.Msx_machine_host | Carried.Webhook | Carried.Camera
-        | Carried.Operator_quiz | Carried.Signal_triggers | Carried.Trpg_table | Carried.Vst_phrase ), _ ->
+        | Carried.Operator_quiz | Carried.Signal_triggers | Carried.Trpg_table | Carried.Vst_phrase
+        | Carried.Music_studio ), _ ->
           ignore (installed report))
     (reports ~host_packages:Setup.Write_host_packages ~base_path ());
   check string "the folder is not rewritten" changed (read schema))
@@ -121,7 +123,8 @@ let declared_installs_what_the_declarations_name () =
   | Error error -> fail (Setup.error_message error)
   | Ok { Setup.reports; unread; not_requested = _; pruned = _ } ->
       check (list string) "a package a declaration names, and those every install writes"
-        ["candle-appraiser"; "dos-machine-host"; "webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"; "vst-phrase"]
+        ["candle-appraiser"; "dos-machine-host"; "webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"; "vst-phrase";
+         "music-studio"]
         (List.map (fun (report : Setup.report) -> Carried.name report.package) reports);
       List.iter (fun report -> ignore (installed report)) reports;
       check (list string) "a declaration whose package choice does not read is named"

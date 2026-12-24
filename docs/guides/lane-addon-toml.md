@@ -61,7 +61,7 @@ arguments = ["--port", "19500"]
 ### 서버가 가진 패키지
 
 `package = "candle-appraiser"`처럼 이름을 적으면 서버 빌드가 함께 가진 패키지를 쓴다.
-이름은 아홉이다.
+이름은 열이다.
 
 | 이름 | 실행 방식 | 싣는 파일 |
 |---|---|---|
@@ -73,6 +73,7 @@ arguments = ["--port", "19500"]
 | `signal-triggers` | `host_process`, `masc-addon-worker signal-triggers` | `addons/signal-triggers/lane.toml` |
 | `trpg-table` | `host_process`, `masc-addon-worker trpg-table` | `addons/trpg-table/lane.toml`과 `schemas/` 아래 `.json`, `skills/` 아래 `.md` 파일 |
 | `vst-phrase` | `host_process`, `masc-addon-worker vst-phrase` | `addons/vst-phrase/lane.toml` |
+| `music-studio` | `host_process`, `masc-addon-worker music-studio` | `addons/music-studio/lane.toml` |
 
 서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>-<digest>/` 폴더로 바꿔 읽는다.
 `<revision>`은 그 서버 빌드가 가진 manifest의 값이다.
@@ -82,7 +83,7 @@ arguments = ["--port", "19500"]
 
 `masc carried-addon-setup --base-path <base-path>`가 그 폴더를 쓴다.
 `scripts/install-local-build.sh`는 설치 끝에 이 명령을 부른다.
-`--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 일곱 package를
+`--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 여덟 package를
 설치한다. 선언은 서버와 같은 규칙으로 읽고, 폴더가 아직 없어도 이름은 센다. 릴리스 설치(`scripts/install.sh`)는
 설치마다 이렇게 부른다.
 

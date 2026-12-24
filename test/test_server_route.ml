@@ -1191,23 +1191,23 @@ let test_music_companion_revision () =
 
 let test_music_lane_selection () =
   let module Lane = Lane_addon_runtime in
-  let name = "music-studio" and revision = String.make 64 'a' in
-  let bundle = "/installed/" ^ revision in
-  let manifest workspace = workspace ^ "/.masc/packages/music-studio/" ^ revision ^ "/lane.toml" in
-  let command workspace companion = ["/bin/python3"; "-B"; "server.py"; "--node"; "/bin/node";
-    "--companion"; companion; "--project-root"; workspace ^ "/.masc/music/projects"] in
-  let bound manifest_path command = Server_routes_http_routes_music.For_testing.matches_workspace_manifest
-      ~masc_root:"/B/.masc" ~companion:bundle ~manifest_path ~command in
-  check bool "B's installed package and library" true (bound (manifest "/B") (command "/B" bundle));
-  check bool "A's declaration copied into B" false (bound (manifest "/A") (command "/A" bundle));
-  check bool "copied package still writes A" false (bound (manifest "/B") (command "/A" bundle));
-  check bool "different companion with same basename" false (bound (manifest "/B") (command "/B" ("/other/" ^ revision)));
+  let name = "music-studio" in
+  let carried = Lane_addon_config.Carried Lane_addon_carried.Music_studio in
+  let worker = ["masc-addon-worker"; name] in
+  let songs_of workspace = ["--project-root"; workspace ^ "/.masc/music/projects"] in
+  let bound package_source command = Server_routes_http_routes_music.For_testing.holds_these_songs
+      ~masc_root:"/B/.masc" ~package_source ~command in
+  check bool "this build's worker with B's songs" true (bound carried (worker @ songs_of "/B"));
+  check bool "A's declaration copied into B" false (bound carried (worker @ songs_of "/A"));
+  check bool "no songs named" false (bound carried worker);
+  check bool "a copy that the operator placed" false
+    (bound Lane_addon_config.Manifest_path (worker @ songs_of "/B"));
   let owner = Lane.{id=name;source_path="/workspace/music.toml";revision="applied"} in
   let live : Lane.inventory_instance = {
     instance_id="worker";incarnation="worker";run_id=name;package_id=name;title="Music Studio";
-    package_revision=revision;ui_category=None;configuration=Some owner;presence=Live;phase=Attached } in
+    package_revision="0.2.0";ui_category=None;configuration=Some owner;presence=Live;phase=Attached } in
   let select ?(ready=true) instances =
-    Server_routes_http_routes_music.For_testing.active_lane ~revision ~ready:(fun _ -> ready) instances
+    Server_routes_http_routes_music.For_testing.active_lane ~ready:(fun _ -> ready) instances
     |> Option.map (fun (i : Lane.inventory_instance) -> i.instance_id) in
   check (option string) "matching current worker" (Some "worker") (select [live]);
   check (option string) "during observation" (Some "worker") (select [{live with phase=Observing}]);
@@ -1218,7 +1218,7 @@ let test_music_lane_selection () =
      "stopped", {live with phase=Detached}; "failed", {live with phase=Failed "worker exited"};
      "manually attached", {live with configuration=None}; "other run", {live with run_id="other"};
      "other declaration", {live with configuration=Some {owner with id="other"}};
-     "other package", {live with package_id="other"}; "old companion", {live with package_revision="old"}]
+     "other package", {live with package_id="other"}]
 ;;
 
 (* The status each kind answers with no credential, a Player credential, a

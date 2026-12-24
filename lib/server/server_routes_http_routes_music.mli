@@ -2,10 +2,10 @@
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
 
 module For_testing : sig
-  val matches_workspace_manifest : masc_root:string -> companion:string ->
-    manifest_path:string -> command:string list -> bool
+  val holds_these_songs : masc_root:string -> package_source:Lane_addon_config.package_source ->
+    command:string list -> bool
   val active_lane :
-    revision:string -> ready:(Lane_addon_runtime.inventory_instance -> bool) ->
+    ready:(Lane_addon_runtime.inventory_instance -> bool) ->
     Lane_addon_runtime.inventory_instance list -> Lane_addon_runtime.inventory_instance option
 
   val read_instrument :

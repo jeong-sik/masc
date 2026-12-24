@@ -164,8 +164,8 @@ let key =
 
 let exact_name =
   that (fun name ->
-      if String.equal name (String.trim name) then Ok name
-      else Error "Use the exact Keeper name without surrounding whitespace")
+      if Shape.blank_at_an_end name then Error "Use the exact Keeper name without surrounding whitespace"
+      else Ok name)
     (need "keeper" Request.name)
 
 let kinds = [

@@ -83,6 +83,8 @@ let caught act = match act () with
   | value -> Ok value
   | exception (Eio.Io _ as problem) -> Error (Printexc.to_string problem)
   | exception End_of_file -> Error "it ended"
+  (* How Eio says that the system cannot run the file. *)
+  | exception Failure why -> Error why
   | exception Eio.Buf_read.Buffer_limit_exceeded -> Error "it sent a line that is too long"
 
 let start ~sw env ~songs ~max_reply_bytes (place : Music_companion.place) =

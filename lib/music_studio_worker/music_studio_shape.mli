@@ -11,6 +11,9 @@ val read : 'a t -> string -> Yojson.Safe.t -> ('a, string) result
 val text : string t
 (** Not blank, and UTF-8. *)
 
+val blank_at_an_end : string -> bool
+(** The text begins or ends with a blank. *)
+
 val at_most : int -> string t
 (** A {!text} of at most this many characters. *)
 

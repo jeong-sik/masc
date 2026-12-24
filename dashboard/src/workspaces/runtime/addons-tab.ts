@@ -794,12 +794,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     if (musicCap.state === 'absent') {
       return '서버 PATH에 masc-alphatex 동반 프로그램이 없어 Music Studio를 열 수 없습니다. scripts/install-alphatex.sh 를 실행한 뒤 다시 확인하세요.'
     }
-    if (selectedInstance.revision !== musicCap.revision) {
-      const workspacePath = musicCap.workspace?.base_path ?? '<workspace>'
-      return `설치된 동반 프로그램(${musicCap.revision.slice(0, 12)})과 실행 중인 Lane 패키지(${selectedInstance.revision.slice(0, 12)}) 리비전이 달라 Music Studio가 비활성화되었습니다. scripts/install-music-studio-lane.py --base-path ${workspacePath} --update-existing 를 실행해 선언을 갱신하세요.`
-    }
     if (musicCap.state === 'inactive') {
-      return '이 인스턴스는 현재 워크스페이스의 활성 Music Studio Lane 조건(선언 ID·run_id "music-studio" 및 워크스페이스 매니페스트)과 일치하지 않습니다.'
+      const songs = `${musicCap.workspace?.masc_root ?? '<workspace>/.masc'}/music/projects`
+      return `이 워커는 이 워크스페이스의 곡을 맡고 있지 않아 Music Studio를 열 수 없습니다. 선언의 id와 run_id는 "music-studio"로, 패키지는 package = "music-studio"로, 곡 폴더는 arguments = ["--project-root", "${songs}"]로 적으세요.`
     }
     return null
   })()

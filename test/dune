@@ -4682,9 +4682,9 @@
  (name runtest)
  (deps (alias runtest-test_install_local_build_pele)))
 
-; A local install refreshes the Music companion its prefix already holds, and
-; the workspace's music-studio declaration with it (#57537). The suite
-; borrows the build fixtures of test_install_local_build.py.
+; A local install refreshes the Music companion its prefix already holds
+; (#57537). The suite borrows the build fixtures of
+; test_install_local_build.py.
 (rule
  (alias runtest-test_install_local_build_alphatex)
  (deps

@@ -137,10 +137,10 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
   - 2층부터 `masc-addon-worker` 로 도는 host 패키지는 `--host-packages` 없이 깐다. 어느 패키지인지는 `Lane_addon_carried.needs_host_packages` 의 match 가 정한다.
   - 이 워커는 모든 설치가 masc 와 한 빌드에서 masc 옆에 둔다. `install-local-build.sh` 는 `--no-browser-addon` 이어도 깐다. 그래서 새 패키지가 옛 워커를 만나지 않는다.
   - 설치가 플래그를 주는 길은 쓰지 않는다. 플래그는 어느 워커를 깔았는지 말하지 못한다. 그 설치가 깔지 않은 DOS·MSX 워커 옆에도 새 패키지를 쓰게 되는데, 머신 Add-on RFC 3.4 가 막는 일이다.
-- 실린 패키지는 서버 빌드의 파일과 바이트까지 같아야 한다(`docs/guides/lane-addon-toml.md:59`, `:74~75`). 설치마다 다른 실행 인자는 선언이 준다(§3.1). radio 와 music-studio 도 워커가 OCaml 이 되면 싣는다.
+- 실린 패키지는 서버 빌드의 파일과 바이트까지 같아야 한다(`docs/guides/lane-addon-toml.md:59`, `:74~75`). 설치마다 다른 실행 인자는 선언이 준다(§3.1). music-studio 는 7층부터 실렸고, radio 도 워커가 OCaml 이 되면 싣는다.
   - radio 의 설치 스크립트는 명령에 설치별 인자 20여 개(경로, 포트, 키 파일, `--voice-python` 등)를 붙인다(`scripts/install-radio.py:640~708`).
-  - music-studio 의 설치 스크립트도 `--node`·`--companion`·`--project-root` 를 붙이고 revision 을 바꾼다(`scripts/install-music-studio-lane.py:72~79`).
-  - 두 스크립트가 붙이는 인자는 선언의 `arguments` 로 옮긴다. manifest 를 고쳐 쓰는 일은 없어진다.
+  - 이 인자는 선언의 `arguments` 로 옮긴다. manifest 를 고쳐 쓰는 일은 없어진다.
+  - music-studio 의 선언은 `--project-root` 하나만 준다. Node 와 음악 프로그램은 워커가 `PATH` 에서 찾는다.
   - 나머지 Add-on 의 설치 스크립트(`scripts/install-trpg-table.py` 등)는 명령을 바꾸지 않으므로 그 층에서 지운다.
 - MCP 는 `Mcp_protocol_eio.Server` 로 한다.
 - 옮기는 9개는 호스트 모델을 부르지 않는다. 그 manifest 에 `model_access` 가 없다. host_process 와 `model_access = "host_sampling"` 을 함께 쓰면 시작을 거절하는데(`lib/lane_addon/lane_addon_runtime.ml:2131~2133`), 그렇게 쓰던 fusion-compute 는 1층에서 지운다.
@@ -171,7 +171,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 - 값의 뜻은 워커의 인자 파서가 안다. 서버는 옵션 이름을 모른다. 옵션마다 설정 키나 스키마를 만들지 않는다.
 - 권한은 늘지 않는다. host_process 는 지금도 `operator_authority = true` 인 선언에서만 뜨고, 그 선언은 이미 `manifest_path` 로 어떤 명령이든 띄울 수 있다.
 - 비밀값은 적지 않는다. 지금처럼 키 파일의 경로를 적는다.
-- 판마다 바뀌는 경로도 적지 않는다. 적어 두면 그 값이 옛 판에 묶인다. music-studio 의 `--companion` 은 판마다 다른 폴더를 가리키므로, 7층에서 워커가 masc 옆의 것을 찾게 한다. 화면과 명령이 패키지에 담기면(§3.2) 찾을 것도 없어진다.
+- 판마다 바뀌는 경로도 적지 않는다. 적어 두면 그 값이 옛 판에 묶인다. music-studio 의 음악 프로그램은 판마다 다른 폴더에 있으므로, 워커가 `PATH` 의 `masc-alphatex` 가 가리키는 폴더를 물을 때마다 찾는다. 화면과 명령이 패키지에 담기면(§3.2) 찾을 것도 없어진다.
 
 복사본을 옮기는 순서다.
 
@@ -180,7 +180,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 | camera | `arguments` 를 아는 masc 를 깐 뒤 |
 | vst-phrase | 7층의 패키지를 실은 masc 를 깐 뒤 |
 | candle-appraiser | 진행 중인 지급이 없을 때. 새 설치 ID 가 필요하다(§5) |
-| music-studio | 7층. 워커가 OCaml 이 된 뒤 |
+| music-studio | 7층의 패키지를 실은 masc 를 깐 뒤 |
 | radio | 8층. 핵심이 OCaml 이 된 뒤 |
 
 15층에서 복사하는 길을 닫는다(§4). 실린 패키지와 `id` 가 같은 패키지를 `manifest_path` 로 적은 선언은 읽을 때 거절하고, 고칠 줄을 알려 준다. DOS·MSX 는 컨테이너 manifest 가 실린 것과 `id` 가 같으므로, 그 층이 둘을 어떻게 할지 먼저 정한다.
@@ -218,7 +218,6 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 지우는 것:
 
 - 두 판을 비교하던 것: `music_companion_expected` 규칙(`lib/server/dune`), 응답의 `companion_revision`, 대시보드의 알림.
-- `scripts/install-music-studio-lane.py`, 그리고 설치 스크립트들이 Studio 선언을 고치던 부분.
 
 그대로 두는 것:
 
@@ -315,7 +314,7 @@ candle-appraiser 는 서버가 싣는 컨테이너 패키지다(`lib/lane_addon/
 - 그래서 이렇게 선언한 설치는 이 순서로 넘긴다. 옛 masc 를 멈춘다. 새 설치 ID 와 `operator_authority = true` 를 적은 새 선언을 쓴다. 새 masc 를 깔고 띄운다.
   - 옛 masc 가 새 선언으로 그 설치를 띄우면 상태가 컨테이너 실행기에 묶인다. 그러면 새 masc 가 같은 설치 ID 를 거절한다(`lib/lane_addon/lane_addon_runtime.ml:4045~4054`).
 - 되돌리기는 옛 masc 판을 다시 까는 것이다. `manifest_path` 로 복사한 폴더를 가리키는 설치는 §5 를 따른다.
-- vst-phrase 는 상태 없는 컨테이너, music-studio 는 설치 스크립트로 까는 host_process 다(§3).
+- vst-phrase 는 상태 없는 컨테이너, music-studio 는 host_process 다(§3).
 - music-studio 는 둘로 나눠 옮긴다. 워커를 먼저 OCaml 로 바꾼다. 그 뒤 화면과 명령을 패키지에 담는다(§3.2). 둘째가 들어가기 전까지 워커는 따로 깐 폴더의 명령을 부른다.
 - 이 층에서 지우는 것: 컨테이너로 싣던 길(`lib/embedded_carried_addons/dune:83~91` 의 `exact_worker.py`·`protocol.py` 의존), `carried-addon-setup` 의 Docker 이미지 길(`lib/carried_addon_setup.ml:43~113`). 이 층 뒤에는 실린 컨테이너 패키지가 없다.
 
@@ -381,7 +380,7 @@ radio RFC §5 는 자식 27개를 네 묶음으로 나눈다. 가르는 기준�
 - `manifest_path` 가 저장소 밖에 복사한 패키지 폴더를 가리키는 설치는 새 masc 판을 깔아도 그 폴더의 Python 워커로 돈다. 복사본을 모두 옮긴 뒤 이 길을 닫는다(§3.1). 호스트와 워커 사이의 MCP 와 act 답 형식은 이 RFC 에서 바뀌지 않는다.
 - 넘기기는 운영자가 선언 한 줄을 `package = "<id>"` 로 바꾸는 일이다. 그래서 여러 층의 넘기기를 모아 한 번에 할 수 있다.
 - 선언을 바꾼 뒤에는 `masc carried-addon-setup --declared` 를 다시 돌린다. `--declared` 는 선언에 적힌 이름만 깐다(`docs/guides/lane-addon-toml.md:63~64`).
-- radio·music-studio 는 실린 패키지가 될 때까지 `manifest_path` 를 두고 설치 스크립트를 다시 돌린다(§3.1).
+- radio 는 실린 패키지가 될 때까지 `manifest_path` 를 두고 설치 스크립트를 다시 돌린다(§3.1).
 
 상태 파일은 그대로 둔다.
 
@@ -393,7 +392,7 @@ host_process 에서 host_process 로(webhook, camera, trpg-table, signal-trigger
 
 - 설치 ID 와 패키지 `id` 가 같으면 상태 폴더도 같다(`lib/lane_addon/lane_addon_runtime.ml:390~398`).
 - 설치 ID 마다 native lease 가 있어서 옛 워커와 새 워커가 같은 폴더를 동시에 쓰지 않는다(`:2120~2122`).
-- 되돌리기: 선언을 옛 `manifest_path` 줄로 되돌린다. 설치 스크립트와 복사한 폴더는 옛 폴더를 지우지 않는다(`scripts/install-trpg-table.py:202`, `scripts/install-music-studio-lane.py:106~109`, `:293`).
+- 되돌리기: 선언을 옛 `manifest_path` 줄로 되돌린다. 설치 스크립트와 복사한 폴더는 옛 폴더를 지우지 않는다(`scripts/install-trpg-table.py:202`).
 
 container 에서 host_process 로(operator-quiz, candle-appraiser, vst-phrase):
 

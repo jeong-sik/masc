@@ -296,7 +296,8 @@ let a_change_whose_answer_is_too_long_is_in_doubt songs =
   let studio = a_studio () in
   let worker = with_a_phrase ~max_reply_bytes:4000 studio songs in
   studio.saving <- (fun () -> confirmed (`Assoc [ "revision", `String (String.make 5000 'r') ]));
-  check "in doubt" "outcome_unknown" (status (musician worker "apply_arrangement" request))
+  check "in doubt" "outcome_unknown" (status (musician worker "apply_arrangement" request));
+  check "a look at it did nothing" "invalid" (code (musician worker "get_arrangement" request))
 
 let what_is_not_offered_is_refused songs =
   let studio = a_studio () in
@@ -309,6 +310,7 @@ let what_is_not_offered_is_refused songs =
   refused "no part to add to" "music_add_phrase" [ song; "revision", `String "r1"; List.nth (phrase ()) 1 ];
   refused "a number that is too large" "music_inspect" [ song; "offset", `Int 9007199254740992 ];
   check "another kind" "invalid" (code (musician worker "delete" [ song ]));
+  check "a title of wide blanks" "invalid" (code (musician worker "create" [ "title", `String "\u{3000}" ]));
   Alcotest.(check int) "nothing was asked" before (List.length studio.asked);
   let direct = State.answer worker "music_inspect" (Some (`Assoc [ song ])) in
   Alcotest.(check (option bool)) "not without the host" (Some true) direct.is_error
@@ -334,15 +336,49 @@ let the_lane_shows_the_songs_and_what_was_done songs =
     Alcotest.check json "the same row again" library (List.hd (observe worker))
   | [] -> Alcotest.fail "no rows"
 
+let a_record_that_was_only_begun_is_empty songs =
+  let folder = Filename.concat songs ".studio-diagnostics" in
+  List.iter (fun path -> Unix.mkdir path 0o700) [ songs; folder ];
+  Out_channel.with_open_bin (Filename.concat folder "events.sqlite3") ignore;
+  Alcotest.(check int) "only the library" 1 (List.length (observe (worker (a_studio ()) songs)))
+
+(* -- How it is started. -- *)
+
+let started_with arguments = match Music_studio_worker.options_of_args arguments with
+  | Ok (_ : Music_studio_worker.options) -> "started"
+  | Error why -> why
+
+let the_worker_reads_its_manifest songs =
+  check "with a folder" "started" (started_with [ "--project-root"; songs ]);
+  List.iter (fun arguments ->
+      Alcotest.(check bool) "without one" true (String.starts_with ~prefix:"usage: " (started_with arguments)))
+    [ []; [ "--project-root" ]; [ "--project-root"; "songs" ] ]
+
+(* The editors tell a diagnostic that is wrong from one that was not kept. *)
+let the_editors_learn_how_recording_ended songs =
+  let event reason = Printf.sprintf
+      {|{"surface":"tui","event":"cpr_open","outcome":"ok","reason":"%s"}|} reason in
+  let record ?(arguments = [ songs ]) sent =
+    let path = Filename.concat (Filename.dirname songs) "sent.json" in
+    Out_channel.with_open_text path (fun out -> output_string out sent);
+    In_channel.with_open_text path (fun sent -> Music_studio_worker.diagnostic arguments sent ~now:0.) in
+  Alcotest.(check int) "kept" 0 (record (event "inspected"));
+  Alcotest.(check int) "it is there" 2 (List.length (observe (worker (a_studio ()) songs)));
+  Alcotest.(check int) "no such diagnostic" 2 (record (event "C#4 was moved"));
+  Alcotest.(check int) "no JSON" 2 (record "{");
+  Alcotest.(check int) "no folder" 1 (record ~arguments:[] (event "inspected"));
+  let in_the_way = Filename.concat (Filename.dirname songs) "sent.json" in
+  Alcotest.(check int) "it cannot be kept" 1 (record ~arguments:[ in_the_way ] (event "inspected"))
+
 (* -- A program that really runs. -- *)
 
-let with_program script run songs =
+let with_program ?(node = Fun.const "/bin/sh") script run songs =
   let bundle = Filename.concat (Filename.dirname songs) "programs" in
   Unix.mkdir bundle 0o700;
   Out_channel.with_open_text (Filename.concat bundle Companion.file) (fun out -> output_string out script);
   Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->
-          let place = { Music_companion.node = "/bin/sh"; bundle } in
+          let place = { Music_companion.node = node bundle; bundle } in
           let companion = Companion.create ~find:(fun () -> Ok place)
               ~start:(Companion.start ~sw env ~songs ~max_reply_bytes:200) in
           run (State.create ~songs ~max_reply_bytes:65536 ~now:(fun () -> 0.) ~companion);
@@ -377,6 +413,16 @@ echo|} (fun worker ->
       check "a line that is too long" "failed_before_effect" (status (inspect worker));
       check "a new one again" "confirmed" (status (inspect worker)))
 
+let a_program_that_cannot_run_changed_nothing =
+  let node bundle =
+    let path = Filename.concat bundle "node" in
+    Out_channel.with_open_text path (fun out -> output_string out "not a program");
+    Unix.chmod path 0o700;
+    path in
+  with_program ~node "" (fun worker ->
+      check "nothing happened" "failed_before_effect" (status (create worker));
+      check "it says why" "unavailable" (code (inspect worker)))
+
 let () =
   let test name run = Alcotest.test_case name `Quick (with_folder run) in
   Alcotest.run "music_studio_worker" [
@@ -396,7 +442,12 @@ let () =
       test "a request that cannot be read is not kept" a_request_that_its_keeper_cannot_read_is_not_kept;
       test "an answer that is too long" a_change_whose_answer_is_too_long_is_in_doubt;
       test "what is not offered" what_is_not_offered_is_refused ];
-    "the Lane", [ test "songs and diagnostics" the_lane_shows_the_songs_and_what_was_done ];
+    "the Lane", [ test "songs and diagnostics" the_lane_shows_the_songs_and_what_was_done;
+      test "a record that was only begun" a_record_that_was_only_begun_is_empty ];
+    "how it is started", [
+      test "with its manifest" the_worker_reads_its_manifest;
+      test "the editors' own program" the_editors_learn_how_recording_ended ];
     "the program", [
       test "answers line by line" a_program_answers_line_by_line;
-      test "is started again" a_program_that_breaks_off_is_started_again ] ]
+      test "is started again" a_program_that_breaks_off_is_started_again;
+      test "cannot be run" a_program_that_cannot_run_changed_nothing ] ]

@@ -107,23 +107,6 @@ type payload =
   (** For durable execution, the owning turn has committed [Succeeded], including
       its tool/output settlement. The envelope is that canonical close event.
       Store-free execution reports successful assistant collection instead. *)
-  | HandoffRequested of
-      { from_agent : string
-      ; to_agent : string
-      ; reason : string
-      }
-  (** Agent-to-agent handoff has been requested. Emitted when an
-          agent delegates control to another agent (e.g. via a handoff
-          tool). Mirrors OpenAI Agents SDK [handoff_requested].
-          @since 0.154.0 *)
-  | HandoffCompleted of
-      { from_agent : string
-      ; to_agent : string
-      ; elapsed : float
-      }
-  (** Handoff target finished its run. Mirrors OpenAI Agents SDK
-          [handoff_occurred].
-          @since 0.154.0 *)
   | ElicitationCompleted of
       { agent_name : string
       ; question : string

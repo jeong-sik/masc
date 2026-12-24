@@ -17,8 +17,7 @@ let calling () = Eio.Fiber.get key
 
 let with_scope (agent : Agent_types.t) ~busy f =
   let token : Agent_types.invocation = {
-    worker_run = Atomic.make None; handoffs = Atomic.make Tool_set.empty
-  } in
+    worker_run = Atomic.make None } in
   let isolated run =
     match calling () with
     | None -> run ()
@@ -38,49 +37,6 @@ let with_scope (agent : Agent_types.t) ~busy f =
         isolated (fun () ->
           Eio.Fiber.with_binding key token (fun () ->
             f (fun () -> Atomic.get token.worker_run))))
-;;
-
-let install_handoffs (agent : Agent_types.t) targets ~delegate =
-  let names = List.map (fun (target : Handoff.handoff_target) -> target.name) targets in
-  let check () =
-    let conflict name =
-      Tool_set.mem name agent.tools || Tool_set.mem name agent.eager_tools ||
-      List.exists (fun (tool : Tool.t) -> String.equal name tool.schema.name)
-        agent.options.deferred_tools
-    in
-    let invalid detail =
-      Error (Error.Config (Error.InvalidConfig {field="handoff targets"; detail})) in
-    match Agent_lifecycle_laws.Handoff.validate String.equal "" conflict names with
-    | Available -> Ok ()
-    | Empty -> invalid "target name must not be empty"
-    | Duplicate name -> invalid (Printf.sprintf "duplicate target name: %s" name)
-    | Conflict name ->
-      invalid (Printf.sprintf "target name conflicts with an existing tool: %s" name)
-  in
-  match Atomic.get agent.invocation, check () with
-  | _, Error error -> Error error
-  | None, Ok () -> Error (Error.Internal "handoff without an active invocation")
-  | Some owner, Ok () ->
-    (* A caller can keep an old [Agent.tools] value. Its delegate must
-       never run on a later invocation or with a closed switch. *)
-    let make target =
-      Handoff.make_handoff_tool target ~delegate:(fun prompt ->
-        match Atomic.get agent.invocation with
-        | Some current when current == owner &&
-            Agent_lifecycle_laws.Authority.permitted ( == ) Delegate (Some current) (calling ()) ->
-          delegate target prompt
-        | Some _ | None ->
-          Error { message = "handoff invocation has ended"
-                ; recoverable = false
-                ; error_class = Some Deterministic })
-    in
-    (* A guidance callback can run while tools are built. Check for new
-       extensions under the same lock as [extend_tools] before publishing. *)
-    let delegates = Tool_set.of_list (List.map make targets) in
-    Eio.Mutex.use_rw ~protect:true agent.mu (fun () ->
-      match check () with
-      | Error _ as error -> error
-      | Ok () -> Atomic.set owner.handoffs delegates; Ok ())
 ;;
 
 let record_trace (agent : Agent_types.t) id =

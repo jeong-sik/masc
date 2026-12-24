@@ -59,12 +59,6 @@ let binding_tag_for_provider ~runtimes provider_id =
         | Some _ | None -> None)
     runtimes
 
-let is_raw_slug_display ~raw_id disp =
-  let d = String.trim disp in
-  String.equal d ""
-  || String.equal d raw_id
-  || Option.is_some (split_trailing_hex8 d)
-
 let title_case_provider_id raw =
   String.split_on_char '_' raw
   |> List.concat_map (String.split_on_char '-')
@@ -74,92 +68,37 @@ let title_case_provider_id raw =
 
 let human_provider_id_label ?(runtimes = []) ?display_name provider_id =
   let raw = String.trim provider_id in
-  let low = String.lowercase_ascii raw in
-  match low with
-  | "glm-coding" -> "Z.AI Coding"
-  | "openrouter" -> "OpenRouter"
-  | "ollama_cloud" -> "Ollama Cloud"
-  | "kimi_coding" -> "Kimi Coding"
-  | "opencode_go" -> "OpenCode Go"
-  | "mistral" -> "Mistral"
-  | "tinker" -> "Tinker"
-  | "openai-responses" -> (
-      match display_name with
-      | Some d when not (is_raw_slug_display ~raw_id:raw d) -> String.trim d
-      | Some _ | None -> "OpenAI API")
-  | _ -> (
+  match Option.map String.trim display_name with
+  | Some name when not (String.equal name "" || String.equal name raw) -> name
+  | Some _ | None -> (
       match split_trailing_hex8 raw with
       | Some (base, hex8) -> (
           let short4 = String.sub hex8 0 4 in
-          let explicit_display =
-            match display_name with
-            | Some d ->
-                let trimmed = String.trim d in
-                let low_d = String.lowercase_ascii trimmed in
-                if
-                  (not (is_raw_slug_display ~raw_id:raw trimmed))
-                  && (not (String.equal low_d "claude code"))
-                  && (not (String.equal low_d (String.lowercase_ascii base)))
-                then Some trimmed
-                else None
-            | None -> None
-          in
-          match explicit_display with
-          | Some d -> d
-          | None -> (
-              match String.lowercase_ascii base with
-              | "claude_code" -> (
-                  match binding_tag_for_provider ~runtimes raw with
-                  | Some tag -> Printf.sprintf "Claude Code (%s)" tag
-                  | None -> Printf.sprintf "Claude Code #%s" short4)
-              | "codex" -> "Codex CLI"
-              | other ->
-                  Printf.sprintf "%s #%s" (title_case_provider_id other) short4))
-      | None -> (
-          match display_name with
-          | Some d ->
-              let trimmed = String.trim d in
-              if String.equal (String.lowercase_ascii trimmed)
-                   "kimi for coding subscription"
-              then "Kimi Coding"
-              else if not (is_raw_slug_display ~raw_id:raw trimmed) then trimmed
-              else title_case_provider_id raw
-          | None -> title_case_provider_id raw))
+          match String.lowercase_ascii base with
+          | "claude_code" -> (
+              match binding_tag_for_provider ~runtimes raw with
+              | Some tag -> Printf.sprintf "Claude Code (%s)" tag
+              | None -> Printf.sprintf "Claude Code #%s" short4)
+          | "codex" -> "Codex CLI"
+          | other ->
+              Printf.sprintf "%s #%s" (title_case_provider_id other) short4)
+      | None -> title_case_provider_id raw)
 
-let base_account_label ~lang ~runtimes (acc : Wire_account_usage.account_usage) =
-  let codex_count =
-    List.fold_left
-      (fun n (p : Wire_account_usage.usage_provider_ref) ->
-        let low = String.lowercase_ascii p.Wire_account_usage.id in
-        if String.equal low "codex" || String.starts_with ~prefix:"codex_" low then
-          n + 1
-        else n)
-      0 acc.Wire_account_usage.providers
-  in
-  if
-    codex_count > 1
-    || (String.equal (String.lowercase_ascii (String.trim acc.Wire_account_usage.scope)) "codex"
-       && List.length acc.Wire_account_usage.providers > 1)
-  then
-    let n = List.length acc.Wire_account_usage.providers in
-    match lang with
-    | Say.Lang_ko -> Printf.sprintf "Codex CLI (%d계정)" n
-    | Say.Lang_en -> Printf.sprintf "Codex CLI (%d accounts)" n
-  else
-    match acc.Wire_account_usage.providers with
-    | p :: _ ->
-        human_provider_id_label ~runtimes ~display_name:p.Wire_account_usage.display_name p.Wire_account_usage.id
-    | [] ->
-        human_provider_id_label ~runtimes acc.Wire_account_usage.scope
+let base_account_label ~runtimes (acc : Wire_account_usage.account_usage) =
+  match acc.providers with
+  | p :: _ ->
+      human_provider_id_label ~runtimes ~display_name:p.display_name p.id
+  | [] ->
+      human_provider_id_label ~runtimes acc.scope
 
-let human_provider_label ?(lang = Say.Lang_ko) ?(runtimes = [])
-    ?(all_accounts = []) (acc : Wire_account_usage.account_usage) =
-  let base = base_account_label ~lang ~runtimes acc in
+let human_provider_label ?lang:_ ?(runtimes = []) ?(all_accounts = [])
+    (acc : Wire_account_usage.account_usage) =
+  let base = base_account_label ~runtimes acc in
   let collides =
     List.exists
       (fun (other : Wire_account_usage.account_usage) ->
         (not (String.equal other.Wire_account_usage.scope_id acc.Wire_account_usage.scope_id))
-        && String.equal (base_account_label ~lang ~runtimes other) base)
+        && String.equal (base_account_label ~runtimes other) base)
       all_accounts
   in
   if not collides then base

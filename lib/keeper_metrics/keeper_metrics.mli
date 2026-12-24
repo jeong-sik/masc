@@ -160,16 +160,6 @@ type t =
   | WorkingStateNotCarried
   | WorkspaceMemoryBriefingBytes (* gauge: briefing summary bytes observed at the keeper turn boundary *)
   | WorkspaceMemoryLedgerClaims  (* gauge: classified ledger claim count observed at the keeper turn boundary *)
-  | MemoryRecallRequests        (* counter: recall judgment requests, by question kind and result *)
-  | MemoryRecallInputBytes      (* counter: bytes of the request records the recall judgment saved before sending *)
-  | MemoryRecallRequestSeconds  (* histogram: seconds a recall judgment request took, from sending to its result *)
-  | MemoryRecallTotal           (* counter: recall judgments, by outcome *)
-  | MemoryRecallSelected        (* counter: candidates a recall judgment carried *)
-  | MemoryRecallJudgmentSeconds (* histogram: seconds a recall judgment took, from its first request to its saved outcome *)
-  | MemoryRecallPreparationFailures (* counter: recall preparation failures, by bounded reason; no judgment is implied *)
-  | MemoryChanges               (* counter: memory IDs a store commit added, absorbed, superseded or dropped, by keeper, pass and change *)
-  | MemoryFacts                 (* gauge: facts in a keeper's Memory after its last rewriting commit *)
-  | MemorySnapshotBytes         (* gauge: rendered fact bytes of a keeper's Memory after its last rewriting commit *)
   | LibrarianLateAnswers        (* counter: Librarian answers that arrived after their ask had stopped being the writer's current one, by keeper; none is committed *)
   | LibrarianRoomOutcomes       (* counter: how each Librarian question that makes room ended, by keeper and outcome; only an answer that changes Memory or the working state writes a line *)
 

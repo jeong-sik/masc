@@ -1439,6 +1439,77 @@ let test_runtime_comes_before_its_key () =
         Alcotest.(check bool) "and nothing is missing" true (last.notes = [])))
 ;;
 
+let test_runtime_of_another_release () =
+  let exported settings =
+    with_place (fun first ->
+      put first.config_root "runtime.toml" (with_key_file "/fixture/other.key" ^ settings);
+      (captured first [ Item.Runtime ]).bundle)
+  in
+  let older = exported "[bootstrap]\ngone_sec = 0.25\nstartup_stall_sec = 240.0\n" in
+  let wrong = exported "[bootstrap]\ngone_sec = 0.25\nstartup_stall_sec = 1.0\n" in
+  with_place (fun second ->
+    Masc_test_deps.with_process_env
+      "XDG_CONFIG_HOME"
+      (Some (Filename.concat second.base "xdg"))
+      (fun () ->
+        let config = Masc.Workspace.default_config second.base in
+        put second.config_root "runtime.toml" runtime;
+        let row bundle =
+          match Plan.plan ~config ~bundled_skills:[] bundle with
+          | [ row ] -> row
+          | rows -> Alcotest.failf "%d rows for runtime.toml" (List.length rows)
+        in
+        (match (row wrong).standing with
+         | Plan.Refused reason ->
+           Alcotest.(check bool)
+             "a setting this server has is still refused for its value"
+             true
+             (String.starts_with ~prefix:"bootstrap.startup_stall_sec: " reason)
+         | Plan.Add | Plan.Same | Plan.Change _ -> Alcotest.fail "expected the value to be refused");
+        let first = row older in
+        Alcotest.(check (list string))
+          "the setting this server does not have is named"
+          [ "bootstrap.gone_sec" ]
+          (List.concat_map
+             (function
+               | Masc.Settings_arrival.Settings_left_out settings -> settings
+               | Masc.Settings_arrival.Next_due _
+               | Masc.Settings_arrival.Goals_dropped _
+               | Masc.Settings_arrival.Tables_of_this_server _
+               | Masc.Settings_arrival.Key_files_of_this_server _ -> [])
+             first.changes);
+        Alcotest.check
+          names
+          "and the rest is saved"
+          [ "written" ]
+          (Apply.apply
+             ~config
+             ~agent:"operator"
+             ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+             ~bundled_skills:[]
+             older
+             [ { Apply.item = first.item
+               ; name = Bundle.Document_name.to_string first.name
+               ; seen = first.seen
+               }
+             ]
+           |> List.map outcome_word);
+        let saved = read second.config_root "runtime.toml" in
+        Alcotest.(check bool)
+          "the next start takes the saved file"
+          true
+          (Keeper_runtime_config.validation_report_is_valid
+             (ok "settings" (Keeper_runtime_config.validate_source_text saved)));
+        Alcotest.(check bool)
+          "with the setting both have"
+          true
+          (String.ends_with ~suffix:"[bootstrap]\nstartup_stall_sec = 240.0\n" saved);
+        Alcotest.(check string)
+          "the same file again has nothing left to write"
+          "same"
+          (standing_word (row older))))
+;;
+
 let test_secrets () =
   let set place ~scope ~keeper_name name value =
     ok name (Secret_store.set_env_entry ~base_path:place.base ~keeper_name ~scope ~name ~value)
@@ -1695,6 +1766,10 @@ let () =
             "runtime.toml comes before its key"
             `Quick
             test_runtime_comes_before_its_key
+        ; Alcotest.test_case
+            "runtime.toml of another release"
+            `Quick
+            test_runtime_of_another_release
         ; Alcotest.test_case
             "references require 1Password configuration"
             `Quick

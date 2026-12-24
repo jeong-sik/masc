@@ -6,6 +6,7 @@ type change =
   | Goals_dropped of string list
   | Tables_of_this_server of string list
   | Key_files_of_this_server of string list
+  | Settings_left_out of string list
 
 type t =
   { text : string
@@ -122,6 +123,51 @@ let with_key_files ~key_file text =
     (key_files text)
 ;;
 
+(* One setting of another release would refuse the whole file here, and no
+   reader of this server asks for it. A retired one would only warn, at every
+   start, and goes with them. A known setting with a wrong value stays in the
+   text, for the check of the save to refuse. *)
+let without_unknown_settings text =
+  let* report = Keeper_runtime_config.validate_source_text text in
+  let unknown =
+    List.filter_map
+      (fun (issue : Keeper_runtime_config.validation_issue) ->
+        match issue.kind, issue.severity with
+        | Keeper_runtime_config.Unknown_key, Keeper_runtime_config.Error
+        | ( Keeper_runtime_config.Retired_key
+          , (Keeper_runtime_config.Error | Keeper_runtime_config.Warning) ) -> Some issue.key
+        | Keeper_runtime_config.Unknown_key, Keeper_runtime_config.Warning
+        | ( ( Keeper_runtime_config.Invalid_schema_version
+            | Keeper_runtime_config.Type_mismatch
+            | Keeper_runtime_config.Out_of_range )
+          , (Keeper_runtime_config.Error | Keeper_runtime_config.Warning) ) -> None)
+      report.issues
+  in
+  let removal key =
+    match Option.map List.rev (Editor.key_path_of_line (key ^ " = 0")) with
+    | Some (field :: table) -> Ok (List.rev table, field, None)
+    | Some [] | None -> Error (key ^ " does not read as the name of a setting")
+  in
+  let* removals =
+    List.fold_right
+      (fun key rest ->
+        let* rest = rest in
+        let* removal = removal key in
+        Ok (removal :: rest))
+      unknown
+      (Ok [])
+  in
+  let* text =
+    Editor.edit_nested_values text removals
+    |> Result.map_error (fun error ->
+      Printf.sprintf
+        "this server does not know %s, and the file cannot be written without it: %s"
+        (String.concat ", " unknown)
+        (Editor.nested_edit_error_message error))
+  in
+  Ok (text, unknown)
+;;
+
 let runtime ~here ~key_file incoming =
   let here = Option.value here ~default:"" in
   let* incoming_sections = sections incoming in
@@ -150,12 +196,15 @@ let runtime ~here ~key_file incoming =
     let replaced = by_key own_incoming <> by_key own_here in
     let names = List.sort_uniq String.compare (List.map fst (own_incoming @ own_here)) in
     let* text, moved = with_key_files ~key_file text in
+    let* text, left_out = without_unknown_settings text in
     Ok
       { text
       ; changes =
-          (if replaced then [ Tables_of_this_server names ] else [])
-          @
-          if moved = [] then [] else [ Key_files_of_this_server (List.rev moved) ]
+          List.concat
+            [ (if replaced then [ Tables_of_this_server names ] else [])
+            ; (if moved = [] then [] else [ Key_files_of_this_server (List.rev moved) ])
+            ; (if left_out = [] then [] else [ Settings_left_out left_out ])
+            ]
       })
 ;;
 

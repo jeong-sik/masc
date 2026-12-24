@@ -13,6 +13,9 @@ type change =
           this server has none. *)
   | Key_files_of_this_server of string list
       (** Providers whose key is read from this server's file. *)
+  | Settings_left_out of string list
+      (** Keeper settings of runtime.toml, as [table.key], that this release
+          does not have. *)
 
 type t =
   { text : string  (** What is written. *)
@@ -32,9 +35,13 @@ val runtime :
     [\[transport\]], which says where this server listens and with which
     certificates, and [\[one_password\]], which says where [op] and its token
     are on this machine. The other tables keep their text and comments, except
-    that a provider gets the path [key_file] has for it. [Error] when either
-    text does not parse, or writes one of the two outside a section of its own,
-    where no line edit can take it out. *)
+    that a provider gets the path [key_file] has for it, and that a Keeper
+    setting {!Keeper_runtime_config} does not know, or lists as retired, is
+    taken out: the check of the save refuses the whole file for an unknown one,
+    and every start warns about a retired one. The comments above such a setting
+    stay. [Error] when either text does not parse, or writes one of the two
+    tables outside a section of its own, or a setting to take out in a form no
+    line edit can remove. *)
 
 val schedule_text : Schedule_domain.schedule_request -> string
 val schedule_of_text : id:string -> string -> (Schedule_domain.schedule_request, string) result

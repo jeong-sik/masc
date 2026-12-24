@@ -74,6 +74,7 @@ export type ArrivalChange =
   | { readonly kind: 'goals_dropped'; readonly goals: readonly string[] }
   | { readonly kind: 'tables_of_this_server'; readonly tables: readonly string[] }
   | { readonly kind: 'key_files_of_this_server'; readonly providers: readonly string[] }
+  | { readonly kind: 'settings_left_out'; readonly settings: readonly string[] }
 
 /** What an account of runtime.toml needs from the machine and does not find. */
 export type AccountNotReady =
@@ -200,6 +201,8 @@ function decodeChange(raw: unknown): ArrivalChange {
       return { kind: raw.kind, providers: decodeTexts(raw.providers, 'the providers') }
     case 'tables_of_this_server':
       return { kind: raw.kind, tables: decodeTexts(raw.tables, 'table names') }
+    case 'settings_left_out':
+      return { kind: raw.kind, settings: decodeTexts(raw.settings, 'the names of settings') }
     default:
       throw new Error('Expected a known change of a document')
   }

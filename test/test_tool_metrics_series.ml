@@ -1466,7 +1466,7 @@ let test_series_follows_the_table_between_reads () =
       insert_exn ~masc_root ~record_id ~ts ~tool_name:record_id ~disposition:"completed" 1.
     in
     let tools since =
-      let window = window_exn ~since:(at since) ~until:(at 9.) ~width:S.Hour ~offset:0 in
+      let window = window_exn ~since:(at since) ~until:(at 12.) ~width:S.Hour ~offset:0 in
       (read_series_exn ~masc_root ~window ()).top_by_time
       |> List.map (fun (tool : S.tool_usage) -> tool.name)
       |> List.sort String.compare
@@ -1487,7 +1487,18 @@ let test_series_follows_the_table_between_reads () =
     exec_exn ~masc_root "DELETE FROM tool_metric_events";
     check "an emptied table" [] 0.;
     insert "e" (at 7.);
-    check "the first row after it" [ "e" ] 0.)
+    check "the first row after it" [ "e" ] 0.;
+    insert "f" (at 1.);
+    insert "g" (at 7.5);
+    check "an old row and a new one" [ "e"; "f"; "g" ] 0.;
+    exec_exn ~masc_root (Printf.sprintf "DELETE FROM tool_metric_events WHERE ts < %f" (at 2.));
+    insert "older" (at 0.5);
+    check "a deletion nobody read before an older row came" [ "e"; "g"; "older" ] 0.;
+    insert "h" (at 8.);
+    check "a short window in the next hour" [ "e"; "g"; "h" ] 4.;
+    insert "i" (at 9.);
+    check "and in the hour after it" [ "e"; "g"; "h"; "i" ] 4.;
+    check "an earlier start once its hours were dropped" [ "e"; "g"; "h"; "i"; "older" ] 0.)
 ;;
 
 let () =

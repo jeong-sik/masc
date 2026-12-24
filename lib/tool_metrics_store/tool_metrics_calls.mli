@@ -19,8 +19,9 @@ val read
     one that reaches further back than the ones before, reads every row from
     [since]. It blocks its thread.
 
-    Held calls that no read asked for during a whole hour are dropped when the
-    next hour's first call arrives. *)
+    Held calls that no read asked for during a whole hour are dropped by the
+    read that finds the next hour's first call. Without reads they stay: a
+    month of a million calls holds about 150 MB. *)
 
 val iter
   :  t

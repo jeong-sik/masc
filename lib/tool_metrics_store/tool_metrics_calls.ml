@@ -71,24 +71,19 @@ let sample_of_statement ~names statement =
     }
 ;;
 
+(* Rows are only ever added, under a rowid above every other, or deleted by
+   age. *)
 type row = { rowid : int; record_id : string }
 
-(* What the table holds in one snapshot. Rows are only ever added, under a
-   rowid above every other, or deleted by age. *)
-type extent = { last_row : row; first_ts : float }
+type t = Tool_metrics_series.sample list Hours.t
 
 type held =
   { file : Sqlite_database_file.t
   ; first_hour : int  (** every stored call of this hour and later is in [hours] *)
   ; read_to : row  (** the last row of the table when it was read *)
   ; asked_hour : int  (** the first hour a read asked for since [hours] last lost any *)
-  ; hours : Tool_metrics_series.sample list Hours.t
+  ; hours : t
   ; names : (string, string) Hashtbl.t
-  }
-
-type t =
-  { calls : Tool_metrics_series.sample list Hours.t
-  ; stored_from : float  (** older calls in [calls] are no longer in the table *)
   }
 
 (* [held] is replaced, and its [names] added to, only under [lock]. Everything
@@ -109,24 +104,39 @@ let in_snapshot db f =
     error
 ;;
 
-let extent db =
-  let operation = "read the extent of tool metrics" in
+let last_row db =
+  let operation = "find the last tool metric" in
   with_statement
     db
     ~operation
-    "SELECT rowid, record_id, (SELECT MIN(ts) FROM tool_metric_events) \
-     FROM tool_metric_events ORDER BY rowid DESC LIMIT 1"
+    "SELECT rowid, record_id FROM tool_metric_events ORDER BY rowid DESC LIMIT 1"
     (fun statement ->
        let found = ref None in
        let* (_ : int) =
          fold_statement db statement ~operation ~f:(fun row ->
-           let last_row =
-             { rowid = Sqlite3.column_int row 0; record_id = Sqlite3.column_text row 1 }
-           in
-           found := Some { last_row; first_ts = Sqlite3.column_double row 2 };
+           found
+           := Some { rowid = Sqlite3.column_int row 0; record_id = Sqlite3.column_text row 1 };
            Ok ())
        in
        Ok !found)
+;;
+
+(* The time of the oldest call still stored among the rows up to [row]. *)
+let oldest_up_to db { rowid; record_id = _ } =
+  let operation = "find the oldest tool metric read" in
+  with_statement
+    db
+    ~operation
+    "SELECT ts FROM tool_metric_events WHERE rowid <= ?1 ORDER BY ts LIMIT 1"
+    (fun statement ->
+       let* () = bind_all db statement ~operation [ Sqlite3.Data.INT (Int64.of_int rowid) ] in
+       let oldest = ref None in
+       let* (_ : int) =
+         fold_statement db statement ~operation ~f:(fun row ->
+           oldest := Some (Sqlite3.column_double row 0);
+           Ok ())
+       in
+       Ok !oldest)
 ;;
 
 let still_stored db { rowid; record_id } =
@@ -164,10 +174,10 @@ let add_rows db ~names ~where values hours =
 
 (* Every call from [hour] on. [None] when the table is empty. *)
 let load db ~file ~hour =
-  let* extent = extent db in
-  match extent with
+  let* last_row = last_row db in
+  match last_row with
   | None -> Ok None
-  | Some { last_row; first_ts } ->
+  | Some read_to ->
     let names = Hashtbl.create 256 in
     let* hours =
       add_rows
@@ -177,22 +187,32 @@ let load db ~file ~hour =
         [ Sqlite3.Data.FLOAT (start_of_hour hour) ]
         Hours.empty
     in
-    Ok
-      (Some
-         ( { file; first_hour = hour; read_to = last_row; asked_hour = hour; hours; names }
-         , first_ts ))
+    Ok (Some { file; first_hour = hour; read_to; asked_hour = hour; hours; names })
 ;;
 
 let last_hour hours = Option.map fst (Hours.max_binding_opt hours)
 
-(* [kept] with the rows added since. Finding its last row again says that the
+let without_calls_before ts hours =
+  let hour = hour_of ts in
+  let _, at_hour, later = Hours.split hour hours in
+  match at_hour with
+  | None -> later
+  | Some calls ->
+    Hours.add
+      hour
+      (List.filter (fun (call : Tool_metrics_series.sample) -> call.ts >= ts) calls)
+      later
+;;
+
+(* [kept] as the table has it now. Finding its last row again says that the
    table was not rebuilt and that every row added since has a higher rowid.
    [None] when that row is gone. *)
 let extend db (kept : held) ~hour =
-  let* extent = extent db in
+  let* last_row = last_row db in
   let* same_table = still_stored db kept.read_to in
-  match extent with
-  | Some { last_row; first_ts } when same_table ->
+  let* oldest = oldest_up_to db kept.read_to in
+  match last_row, oldest with
+  | Some last_row, Some oldest when same_table ->
     let* hours =
       (* [+e.ts] keeps SQLite on the rowid range, which is the short one. *)
       add_rows
@@ -202,22 +222,21 @@ let extend db (kept : held) ~hour =
         [ Sqlite3.Data.INT (Int64.of_int kept.read_to.rowid)
         ; Sqlite3.Data.FLOAT (start_of_hour kept.first_hour)
         ]
-        kept.hours
+        (without_calls_before oldest kept.hours)
     in
     let asked_hour = Int.min hour kept.asked_hour in
-    let kept =
-      if Option.equal Int.equal (last_hour hours) (last_hour kept.hours)
-      then { kept with read_to = last_row; asked_hour; hours }
-      else
-        { kept with
-          read_to = last_row
-        ; first_hour = asked_hour
-        ; asked_hour = hour
-        ; hours = Hours.filter (fun held_hour _ -> held_hour >= asked_hour) hours
-        }
-    in
-    Ok (Some (kept, first_ts))
-  | Some _ | None -> Ok None
+    Ok
+      (Some
+         (if Option.equal Int.equal (last_hour hours) (last_hour kept.hours)
+          then { kept with read_to = last_row; asked_hour; hours }
+          else
+            { kept with
+              read_to = last_row
+            ; first_hour = asked_hour
+            ; asked_hour = hour
+            ; hours = Hours.filter (fun held_hour _ -> held_hour >= asked_hour) hours
+            }))
+  | (Some _ | None), (Some _ | None) -> Ok None
 ;;
 
 let reaches kept ~file ~hour =
@@ -231,7 +250,7 @@ let extend_held db ~file ~hour =
     match !held with
     | Some kept when reaches kept ~file ~hour ->
       let* extended = in_snapshot db (fun () -> extend db kept ~hour) in
-      held := Option.map fst extended;
+      held := extended;
       Ok extended
     | Some _ | None -> Ok None)
 ;;
@@ -241,7 +260,7 @@ let extend_held db ~file ~hour =
 let load_and_hold db ~file ~hour =
   let* loaded = in_snapshot db (fun () -> load db ~file ~hour) in
   Option.iter
-    (fun (kept, _) ->
+    (fun kept ->
        Mutex.protect lock (fun () ->
          match !held with
          | Some other when reaches other ~file ~hour -> ()
@@ -260,15 +279,14 @@ let read ~file db ~since =
   in
   Ok
     (match current with
-     | Some (kept, first_ts) -> { calls = kept.hours; stored_from = first_ts }
-     | None -> { calls = Hours.empty; stored_from = since })
+     | Some kept -> kept.hours
+     | None -> Hours.empty)
 ;;
 
-let iter { calls; stored_from } ~since ~f =
-  let from = Float.max since stored_from in
+let iter calls ~since ~f =
   let rec each : Tool_metrics_series.sample list -> _ = function
     | [] -> Ok ()
-    | call :: rest when call.ts < from -> each rest
+    | call :: rest when call.ts < since -> each rest
     | call :: rest ->
       (match f call with
        | Ok () -> each rest

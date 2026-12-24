@@ -127,8 +127,8 @@ let change writing sql values =
   if writing.over then Error "the transaction of this change is over"
   else Db.caught (fun () -> Db.change writing.file sql values)
 
-let fresh_id db =
-  Result.bind (rows db "SELECT lower(hex(randomblob(32)))" [] (fun row -> Db.text_at row 0)) Db.only
+let fresh_id writing =
+  Result.bind (rows (reading writing) "SELECT lower(hex(randomblob(32)))" [] (fun row -> Db.text_at row 0)) Db.only
 
 let meta db key =
   let* found = rows db "SELECT value FROM meta WHERE key = ?" [ Db.text key ] (fun row -> Db.text_at row 0) in

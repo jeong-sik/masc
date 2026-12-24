@@ -1,5 +1,6 @@
-(** The [works_on] tables of a service declaration: what a call to the service
-    worked on, read from the call's own arguments. *)
+(** What a service declaration says of the service's tools: the [works_on]
+    tables, which name what a call worked on from the call's own arguments, and
+    the [read_tools] list. *)
 
 module Subject = Keeper_call_subject
 
@@ -113,6 +114,40 @@ let test_a_table_that_cannot_name_a_thing_is_refused () =
       , table [ {|id = "{item}"|}; {|title = "Item"|} ]
     ]
 
+let test_the_reads_a_service_declares () =
+  let reads lines =
+    match load lines with
+    | Ok provider -> String.concat " " provider.Keeper_oauth_provider.read_tools
+    | Error error -> Keeper_oauth_provider.error_to_string error
+  in
+  List.iter
+    (fun (expected, lines) -> Alcotest.(check string) expected expected (reads lines))
+    [ "", []
+    ; "getItem search", [ {|read_tools = ["getItem", "search"]|} ]
+    ; "read_tools must be an array of strings", [ {|read_tools = "getItem"|} ]
+    ; "read_tools must be an array of strings", [ {|read_tools = [1]|} ]
+    ]
+
+let test_atlassian_declares_reads_and_no_writes () =
+  let declared =
+    List.find_map
+      (function
+        | Keeper_oauth_declarations.Declared provider
+          when String.equal provider.Keeper_oauth_provider.id "atlassian" ->
+            Some provider.Keeper_oauth_provider.read_tools
+        | Keeper_oauth_declarations.Declared _
+        | Keeper_oauth_declarations.Unreadable _ -> None)
+      (Keeper_oauth_declarations.all ())
+  in
+  let reads = Option.value declared ~default:[] in
+  let has name = List.mem name reads in
+  Alcotest.(check bool) "a search is a read" true (has "searchJiraIssuesUsingJql");
+  List.iter
+    (fun name -> Alcotest.(check bool) name false (has name))
+    [ "createJiraIssue"; "editJiraIssue"; "addOrEditJiraIssueComment"; "executeRead"
+    ; "executeWrite"; "executeDestructive"
+    ]
+
 let () =
   Alcotest.run "keeper_call_subject"
     [ ( "works_on"
@@ -124,5 +159,11 @@ let () =
             test_a_value_stays_inside_its_place_in_the_address
         ; Alcotest.test_case "a table that cannot name a thing is refused" `Quick
             test_a_table_that_cannot_name_a_thing_is_refused
+        ] )
+    ; ( "read_tools"
+      , [ Alcotest.test_case "a declaration lists the reads of its service" `Quick
+            test_the_reads_a_service_declares
+        ; Alcotest.test_case "the shipped Atlassian file lists no write" `Quick
+            test_atlassian_declares_reads_and_no_writes
         ] )
     ]

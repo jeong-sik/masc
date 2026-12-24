@@ -8,7 +8,7 @@ let unclassifiable_because = "no descriptor declares what this tool does"
 
 type undescribed =
   | Control
-  | Attached_service
+  | Attached_service of Keeper_identity_tool_index.use
   | Unknown
 
 let descriptor_for tool_name =
@@ -97,22 +97,25 @@ let undescribed_kind ~identity_tool_index tool_name =
   if String.equal tool_name Keeper_instruction_skill.skill_tool_name
      || String.equal tool_name Tools.identity_tool_search_schema.name
   then Control
-  else if Keeper_identity_tool_index.mem identity_tool_index ~tool_name
-  then Attached_service
-  else Unknown
+  else (
+    match Keeper_identity_tool_index.find identity_tool_index ~tool_name with
+    | Some use -> Attached_service use
+    | None -> Unknown)
 ;;
 
 let undescribed_effect ~identity_tool_index ~tool_name =
   match undescribed_kind ~identity_tool_index tool_name with
   | Control -> Outside_text_laws.Within
-  | Attached_service | Unknown -> Outside_text_laws.Writes_outside
+  (* As [Tool_identity_resource]: a query the model chose goes to the service. *)
+  | Attached_service Declared_read -> Outside_text_laws.Sends_to_network
+  | Attached_service Undeclared | Unknown -> Outside_text_laws.Writes_outside
 ;;
 
 let verdict_for ~identity_tool_index ~tool_name ~input =
   match descriptor_for tool_name with
   | None ->
     (match undescribed_kind ~identity_tool_index tool_name with
-     | Control | Attached_service -> Run
+     | Control | Attached_service (Declared_read | Undeclared) -> Run
      | Unknown -> Ask { because = unclassifiable_because })
   | Some descriptor ->
     if producer_authorizes descriptor ~input
@@ -131,7 +134,7 @@ let classifies ~identity_tool_index ~tool_name =
   | Some _ -> true
   | None ->
     (match undescribed_kind ~identity_tool_index tool_name with
-     | Control | Attached_service -> true
+     | Control | Attached_service (Declared_read | Undeclared) -> true
      | Unknown -> false)
 ;;
 

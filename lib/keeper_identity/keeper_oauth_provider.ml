@@ -81,6 +81,7 @@ type t = {
   authorize_params : (string * string) list;
   rest : Keeper_rest_surface.t option;
   works_on : Keeper_call_subject.declared list;
+  read_tools : string list;
 }
 
 open Result.Syntax
@@ -513,7 +514,8 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
         ~known:[ "id"; "client_group"; "label"; "client_name"; "oauth"; "keywords"
                ; "mcp_url"; "access_token_env"; "expires_at_env"; "refresh_token_file"
                ; "renew_before_sec"; "credential_source"; "credential_source_host"
-               ; "callback"; "client_setup"; "authorize_params"; "rest"; "works_on" ]
+               ; "callback"; "client_setup"; "authorize_params"; "rest"; "works_on"
+               ; "read_tools" ]
         pairs
     in
     let* id = string_field pairs "id" in
@@ -601,14 +603,15 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
     let* expires_at_env = string_field pairs "expires_at_env" in
     let* refresh_token_file = string_field pairs "refresh_token_file" in
     let* renew_before_sec = int_field pairs "renew_before_sec" in
-    (* [rest] and [works_on] are read last. A declaration that was refused for a
-       reason of its own is refused for that reason still when one of them is
-       wrong. *)
+    (* [rest], [works_on] and [read_tools] are read last. A declaration that was
+       refused for a reason of its own is refused for that reason still when one
+       of them is wrong. *)
     if renew_before_sec < 0
     then Error (Wrong_type { field = "renew_before_sec"; expected = "a non-negative integer" })
     else
       let* rest = rest_field pairs in
       let* works_on = table_list_field pairs "works_on" works_on_table in
+      let* read_tools = string_list_field pairs "read_tools" in
       Ok
         { id
         ; client_group
@@ -626,6 +629,7 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
         ; authorize_params
         ; rest
         ; works_on
+        ; read_tools
         }
   | Ok
       ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _

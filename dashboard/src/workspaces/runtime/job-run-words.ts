@@ -103,6 +103,8 @@ export function jobRunKeeper(run: LaneRunSummary): string | null {
       return run.actor
     // Its actor is the path of the installation.
     case 'candle_appraiser':
+    // This build does not know what the actor of any other job is.
+    default:
       return null
   }
 }

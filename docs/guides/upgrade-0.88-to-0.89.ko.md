@@ -548,6 +548,7 @@ Keeper마다 두 숫자가 같아야 합니다. 디스크 여유가 모자라면
 ```sh
 # [백업-2]
 LINKED="${BACKUP%.tar}-linked.txt"
+: "${BASE:?[준비-1]부터 실행하세요}" "${R:?[백업-1]부터 실행하세요}" "${BACKUP:?[백업-1]부터 실행하세요}" &&
 python3 - "$R" > "$LINKED" <<'PY'
 import os, sys
 
@@ -609,6 +610,7 @@ fi
 
 ```sh
 # [백업-4]
+: "${BASE:?[준비-1]부터 실행하세요}" "${BACKUP:?[백업-1]부터 실행하세요}" &&
 python3 - "$BASE" "${BACKUP%.tar}-accounts.jsonl" <<'PY'
 import hashlib, json, os, sys
 
@@ -1163,6 +1165,28 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
 1. [멈추기-1]로 서버를 멈춥니다. 새 셸이라면 [준비-1]부터 실행합니다. 2-1에서
    `BACKUP`을 바꿨다면 아래에서도 바꿉니다.
 
+   **먼저 백업 목록을 봅니다.** 이 안내의 [백업-2]는 한동안 새 셸에서 실행하면 `.masc`가
+   아니라 그때 있던 폴더를 살폈습니다. 그렇게 만든 목록으로 되돌리면 masc와 상관없는
+   파일이 옛 내용으로 바뀝니다 (#62349).
+
+   ```sh
+   # [되돌리기-확인]
+   BACKUP="${BASE:?[준비-1]부터 실행하세요}/masc-0.88.0-backup.tar" &&
+   echo '== 백업 목록' &&
+   { cat "${BACKUP%.tar}-linked.txt"; echo '== .masc 안의 링크'; } &&
+   find "${M:?[준비-1]부터 실행하세요}/" -name playground -prune -o -type l \
+     -exec python3 -c 'import os, sys; [print(p, "->", os.path.realpath(p)) for p in sys.argv[1:]]' {} +
+   ```
+
+   - **목록에 masc와 상관없는 경로가 있으면** 되돌리지 말고, 목록 파일에서 그 줄을 먼저
+     지웁니다. [되돌리기-1]은 목록에 남은 경로만 되돌립니다.
+   - **목록 파일이 없다고 나오면** [백업-2]가 그때 있던 폴더에 `-linked.txt`를 만든 것입니다.
+     그 파일은 쓰지 않습니다. 빈 목록을 `: > "${BACKUP%.tar}-linked.txt"`로 만듭니다.
+   - **`.masc` 밖을 가리키는 링크가 있는데 그 대상이 목록에 없으면** 그 내용은 백업되지
+     않았습니다. 되돌려도 0.89.0이 쓴 그대로 남아 0.88.0이 읽지 못할 수 있습니다. 따로
+     백업한 것이 없으면 되돌리지 말고 0.89.0에 머뭅니다. 목록에 있는 폴더의 안을 가리키는
+     것은 백업된 것입니다.
+
    ```sh
    # [되돌리기-1]
    BACKUP="$BASE/masc-0.88.0-backup.tar"
@@ -1172,7 +1196,7 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      DOING="${BACKUP%.tar}-restoring.txt"
      tar -tf "$BACKUP" > /dev/null
      test -e "$LINKED"
-     if [ -s "$LINKED" ]; then tar -tf "${BACKUP%.tar}-linked.tar" > /dev/null; fi
+     if grep -q '^/' "$LINKED"; then tar -tf "${BACKUP%.tar}-linked.tar" > /dev/null; fi
      if [ ! -e "$DOING" ]; then
        R="$(cd "$M" && pwd -P)"
        { echo "$R"; awk 1 "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
@@ -1198,7 +1222,20 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      mkdir "$R"
      tar -C "$R" -xpf "$BACKUP"
      while IFS= read -r p || [ -n "$p" ]; do aside "$p"; done < "$LINKED"
-     if [ -s "$LINKED" ]; then tar -C / -xpf "${BACKUP%.tar}-linked.tar"; fi
+     if grep -q '^/' "$LINKED"; then
+       UNPACK="${BACKUP%.tar}-linked-unpack"
+       drop_unpack() {
+         [ -d "$UNPACK" ] || return 0
+         find "$UNPACK" -type d -exec chmod u+rwx {} \;
+         rm -rf "$UNPACK"
+       }
+       drop_unpack
+       (umask 077 && mkdir "$UNPACK")
+       tar -C "$UNPACK" -xpf "${BACKUP%.tar}-linked.tar"
+       grep '^/' "$LINKED" |
+         while IFS= read -r p; do mkdir -p "$(dirname "$p")"; mv "$UNPACK$p" "$p"; done
+       drop_unpack
+     fi
      aside "$BASE/masc-0.88.0-aside"
      rm "$DOING"
      echo "되돌렸습니다: $R"
@@ -1207,7 +1244,8 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
 
    마지막에 `되돌렸습니다`가 나와야 합니다. `.masc` 안의 기록과 링크, 링크가 가리키던
    곳의 내용이 모두 백업한 때로 돌아옵니다. `.masc`가 링크였다면 링크는 그대로이고
-   실제 폴더의 내용이 돌아옵니다.
+   실제 폴더의 내용이 돌아옵니다. 링크가 가리키던 곳의 백업은 백업 옆의
+   `-linked-unpack` 폴더에 푼 뒤 목록에 있는 것만 제자리로 옮기고, 그 폴더는 지웁니다.
 
    **중간에 멈췄으면 서버를 켜지 말고, 오류를 푼 뒤 이 블록을 그대로 다시 실행합니다.**
    이름을 손으로 바꾸지 않습니다. 이 블록은 기록을 지우지 않습니다. 반쯤 푼 것은
@@ -1255,7 +1293,10 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
    `BACKUP`을 바꿨다면 두 경로도 바꿉니다.
 
    마운트 지점은 이름을 바꿀 수 없어 `mv`에서 멈춥니다. 그때는 그 안의 내용을 다른
-   폴더로 옮기고 같은 `tar` 명령으로 풉니다. 손으로 다 풀었으면
+   폴더로 옮기고 손으로 풉니다. `.masc`는 `tar -C "$M" -xpf "$BACKUP"`으로 풉니다. 링크가
+   가리키던 곳은 빈 새 폴더에 `tar -C <새 폴더> -xpf "${BACKUP%.tar}-linked.tar"`로 푼 뒤,
+   목록에 있는 경로만 제자리로 옮깁니다. `-C /`로 풀면 목록에서 지운 경로까지 덮어씁니다.
+   손으로 다 풀었으면
    `$BASE/masc-0.88.0-backup-restoring.txt`를 지웁니다.
 2. [백업-4]에서 복사한 계정 저장소도 되돌립니다. 백업한 뒤에 권한이나 자격 증명을 바꿨다면
    `.masc`만 되돌려서는 서버가 시작하지 않습니다. [백업-4]에서 「계정 기록이 없습니다」가

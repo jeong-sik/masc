@@ -252,9 +252,9 @@ let test_restore_call_of_arguments () =
     (Result.is_error (C.restore_call_of_arguments ~machine:C.Dos ~restore_only:[] (`List [])))
 ;;
 
-(* A machine keeps a fixed number of named slots: the count is taken over the
-   files the caller says count, a new name past it is refused with the count,
-   and nothing is removed to make room. A slot goes only when it is removed. *)
+(* A machine keeps a fixed number of named slots: the names it writes itself
+   are not counted, a new name past the cap is refused with the count, and
+   nothing is removed to make room. A slot goes only when it is removed. *)
 let test_room_and_remove () =
   with_dir (fun dir ->
     let cap n =
@@ -264,28 +264,28 @@ let test_room_and_remove () =
     in
     check bool "a cap of 0 is refused" true (Result.is_error (C.slot_cap_of_int 0));
     List.iter (fun s -> write_ok dir s (header ())) [ "a"; "b"; "autosave" ];
-    let named s = not (String.equal (C.slot_to_string s) "autosave") in
-    let room n counted = C.room (cap n) ~there:false ~dir ~suffix:C.extension ~counted in
+    let machines = [ slot "autosave" ] in
+    let room n own = C.room (cap n) ~there:false ~dir ~suffix:C.extension ~own in
     check bool "two named slots fill a cap of two" true
-      (match room 2 named with
+      (match room 2 machines with
        | Error (C.Full { kept = 2; cap = _; to_free = 1 }) -> true
        | Ok () | Error (C.Full _ | C.Uncounted _) -> false);
-    check bool "the lane's own slot is not counted" true (Result.is_ok (room 3 named));
-    check bool "counting every file fills a cap of three" true
-      (match room 3 (fun _ -> true) with
+    check bool "the machine's own slot is not counted" true (Result.is_ok (room 3 machines));
+    check bool "a machine that keeps no name counts every file" true
+      (match room 3 [] with
        | Error (C.Full { kept = 3; cap = _; to_free = 1 }) -> true
        | Ok () | Error (C.Full _ | C.Uncounted _) -> false);
     check bool "the refusal removed nothing" true (Sys.file_exists (file dir "a"));
     check bool "a removal" true (Result.is_ok (C.remove ~dir ~suffix:C.extension (slot "a")));
     check bool "takes the file" false (Sys.file_exists (file dir "a"));
-    check bool "and makes room" true (Result.is_ok (room 2 named));
+    check bool "and makes room" true (Result.is_ok (room 2 machines));
     check bool "a second removal finds nothing" true
       (match C.remove ~dir ~suffix:C.extension (slot "a") with
        | Error (C.Nothing_saved s) -> C.slot_to_string s = "a"
        | Ok () | Error (C.Not_removed _) -> false);
     Unix.symlink "loop.ckpt" (file dir "loop");
     check bool "a file that will not stat leaves the count unknown, not empty" true
-      (match room 100 named with
+      (match room 100 machines with
        | Error (C.Uncounted _) -> true
        | Ok () | Error (C.Full _) -> false))
 ;;
@@ -443,7 +443,8 @@ let test_read_meta_refusals_match_read () =
       (match read_meta dir "flip" with Error (C.Corrupt _) -> true | _ -> false))
 ;;
 
-(* The slot a checkpoint call names. *)
+(* The slot a checkpoint call names. Both machines' save tools read their
+   arguments through this one definition. *)
 let test_slot_of_arguments () =
   let named json =
     match C.slot_of_arguments ~default:"quick" json with

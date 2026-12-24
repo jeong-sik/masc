@@ -89,7 +89,7 @@ let schemas () = List.map (fun tool ->
    and the observation effect the host reads on the private effect port before
    it skips the observation that otherwise follows a call. A seat that polls
    the screen then does not copy a frame each time. *)
-let declarations tool = match Controller.call_effect tool with
+let declarations tool = match Controller.tool_effect tool with
   | Controller.Reads_only -> true, Lane_addon_call_context.Reads_only
   | Controller.Changes_state -> false, Lane_addon_call_context.May_change
 
@@ -165,7 +165,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
       | Keeper name | Authenticated_agent name | Host_actor name ->
           Validation.Id_shape.parse name |> Result.map (fun _ -> Some name)
       | Operator | Anonymous -> Ok None in
-    let* freed = match Controller.controller_need tool with
+    let* freed = match Controller.controller_need tool call.arguments with
       | Controller.Takes_controller -> admit ~caller ~ask:Pad.Play call
       | Controller.Hands_controller ->
           admit ~caller ~ask:(Controller.asked_pass (Machine.pass_target call.arguments)) call
@@ -336,7 +336,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
                   ~start_time message)
               | Ok (actor, released) ->
                   freed := released;
-                  flush_events := (Controller.call_effect tool = Controller.Changes_state);
+                  flush_events := (Controller.call_effect tool call.arguments = Controller.Changes_state);
                   if tool = Controller.Dos_screen then screen ~arguments ()
                   else invoke ~freed:released ~actor ~tool ~arguments
             with
@@ -344,8 +344,8 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
             | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
             | exception exn ->
                 response (tell_of_release !freed
-                  (failed_by_exception ~tool_name:call.tool ~can:(Controller.call_effect tool)
-                    ~start_time exn)) in
+                  (failed_by_exception ~tool_name:call.tool
+                    ~can:(Controller.call_effect tool call.arguments) ~start_time exn)) in
           if !flush_events then Machine.flush_announcements ();
           let metadata = match answer.S._meta with Some (`Assoc fields) -> fields | _ -> [] in
           Ok { answer with S._meta = Some (`Assoc

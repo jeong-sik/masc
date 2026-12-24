@@ -1,6 +1,8 @@
 
 val sub : int -> int -> int
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 type 'text word =
@@ -69,6 +71,10 @@ type 'reason room =
 | Cannot_tell of 'reason
 
 val room_for : bool -> int -> (unit -> 'a1 counted) -> 'a1 room
+
+val callers_own : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 -> 'a1 option
+
+val counting : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list
 
 val first_of : ('a1 -> 'a2) -> ('a2 -> 'a2 -> bool) -> 'a1 list -> 'a1 option
 

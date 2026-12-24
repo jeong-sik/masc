@@ -758,6 +758,37 @@ let test_arcade_relay_posts_once_per_medium_change () =
   check posts "a rejected disk boot is not announced" expected (arcade_posts ())
 ;;
 
+(* A restore that brings another game is announced as a load is, so the board's
+   last word names the game on the screen. A save, and a restore or a load of
+   the game that is there already, announce nothing. *)
+let test_a_restore_announces_the_game_it_brings () =
+  with_workspace @@ fun base_path ->
+  let carts = carts_dir base_path in
+  Fs_compat.mkdir_p carts;
+  List.iter (fun name -> write_cart carts name (String.make 0x4000 '\000')) [ "hero.rom"; "big" ];
+  with_board base_path @@ fun () ->
+  ignore (Msx_lane.eject () : (unit, Msx_lane.error) result);
+  let completes what name args =
+    check bool what true (is_completed (dispatch ~base_path name args)) in
+  let load name =
+    completes (name ^ " loads") "masc_msx_load"
+      [ ("roms_dir", `String (blank_bios_dir base_path)); ("cart", `String name) ] in
+  let restore () = completes "hero is restored" "masc_msx_restore" [ ("slot", `String "hero") ] in
+  let posts what expected =
+    check (list string) what (List.sort String.compare expected) (arcade_posts ()) in
+  let hero = announced ~name:"hero.rom" ~kind:"카트리지" in
+  let big = announced ~name:"big" ~kind:"카트리지" in
+  load "hero";
+  completes "hero is saved" "masc_msx_save" [ ("slot", `String "hero") ];
+  load "big";
+  posts "the loads are announced and the save is not" [ hero; big ];
+  restore ();
+  posts "a restore of another game is announced" [ hero; big; hero ];
+  load "hero";
+  restore ();
+  posts "the game that is there already is not" [ hero; big; hero ]
+;;
+
 (* The Board relay may yield and be cancelled after the machine is installed.
    The activity callback must have run before that optional side effect starts. *)
 let test_load_activity_precedes_board_relay () =
@@ -1034,6 +1065,44 @@ let test_delete_and_slot_cap () =
   check bool "and takes its file" false (kept "b");
   check bool "machine loaded again" true (is_completed (boot_machine base_path));
   check bool "the freed place takes a new name" true (is_completed (save "c"))
+;;
+
+(* The backup of a disk change is the machine's own. A save or a delete to its
+   name is refused, so a disk change never replaces what a caller saved. It
+   takes no room from callers, and it is listed and restored like any slot. *)
+let test_the_disk_change_backup_is_the_machines_own () =
+  with_workspace @@ fun base_path ->
+  let carts = carts_dir base_path in
+  Fs_compat.mkdir_p carts;
+  List.iter (fun name -> write_cart carts name (String.make (720 * 1024) '\xf9'))
+    [ "war.dsk"; "peace.dsk" ];
+  let one =
+    match Machine_checkpoint.slot_cap_of_int 1 with
+    | Ok cap -> cap
+    | Error message -> fail message
+  in
+  let call name args = dispatch ~base_path ~slot_cap:one name args in
+  let backup = "before-disk-change" in
+  let listed () = listed_slots (call "masc_msx_restore" []) in
+  check bool "a disk boots" true
+    (is_completed
+       (call "masc_msx_load"
+          [ "roms_dir", `String (blank_bios_dir base_path); "cart", `String "war.dsk" ]));
+  List.iter
+    (fun name ->
+      check bool ("a save as " ^ name ^ " is refused") true
+        (rejected (call "masc_msx_save" [ "slot", `String name ])))
+    [ backup; "Before-Disk-Change" ];
+  check (list string) "and writes nothing" [] (listed ());
+  check bool "the disk changes" true
+    (is_completed (call "masc_msx_change_disk" [ "disk", `String "peace.dsk" ]));
+  check (list string) "the backup is listed" [ backup ] (listed ());
+  check bool "a delete of it is refused" true
+    (rejected (call "masc_msx_delete" [ "slot", `String backup ]));
+  check bool "the one place is still free for a caller" true
+    (is_completed (call "masc_msx_save" [ "slot", `String "mine" ]));
+  check bool "the backup restores" true
+    (is_completed (call "masc_msx_restore" [ "slot", `String backup ]))
 ;;
 
 let test_restore_listing_names_only_regular_slot_files () =
@@ -2047,6 +2116,8 @@ let () =
         ; test_case "the lane boots an image only with a BIOS value" `Quick test_lane_boot_needs_a_bios_value
         ; test_case "arcade relay posts once per medium change" `Quick
             test_arcade_relay_posts_once_per_medium_change
+        ; test_case "a restore announces the game it brings" `Quick
+            test_a_restore_announces_the_game_it_brings
         ; test_case "load activity precedes Board relay" `Quick
             test_load_activity_precedes_board_relay
         ; test_case "concurrent loads announce the medium once" `Quick
@@ -2057,6 +2128,8 @@ let () =
         ; test_case "restore without a slot lists and restores nothing" `Quick
             test_restore_without_a_slot_lists_and_restores_nothing
         ; test_case "delete and slot cap" `Quick test_delete_and_slot_cap
+        ; test_case "the backup of a disk change is the machine's own" `Quick
+            test_the_disk_change_backup_is_the_machines_own
         ; test_case "restore listing names only regular slot files" `Quick
             test_restore_listing_names_only_regular_slot_files
         ; test_case "restore refuses arguments that are not one slot" `Quick

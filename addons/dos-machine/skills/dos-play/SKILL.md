@@ -18,8 +18,9 @@ The observation's `controller` names who may move the machine. Only the
 holder can `masc_dos_load`, `masc_dos_eject`, `masc_dos_step`,
 `masc_dos_press`, `masc_dos_click` or `masc_dos_type`; anyone else is refused
 before anything happens. Watching (`masc_dos_screen`, `masc_dos_peek`) needs
-no controller. A free controller goes to whoever next moves the machine, and
-a load hands it to the loader.
+no controller, and neither does a list: `masc_dos_load` with no `program`,
+`masc_dos_restore` with no `slot`. A free controller goes to whoever next
+moves the machine, and a load hands it to the loader.
 
 In a hotseat game several human players share the machine. When the screen
 asks the next player for input — a ruler name, "player 2", a colour — your

@@ -28,6 +28,16 @@ type slot = private string
 val slot_of_string : string -> (slot, string) result
 val slot_to_string : slot -> string
 
+val same_slot : slot -> slot -> bool
+(** The names differ in letter case at most. A filesystem that folds case
+    keeps one file for both. *)
+
+val callers_own : own:slot list -> slot -> slot option
+(** The slot, when a caller may save under it and delete it. [own] are the
+    names that the machine writes itself: one of those ({!same_slot}) is
+    [None]. Everybody can still list, read and restore it, and {!room} does
+    not count it. *)
+
 val slot_of_arguments : default:string -> Yojson.Safe.t -> (slot, string) result
 (** The slot a checkpoint call names: an object whose only field, if any, is
     ["slot"] holding one string. No field means [default]. The name is checked
@@ -118,10 +128,10 @@ val entries : dir:string -> suffix:string -> (entry list, string) result
 (** {2 Keeping}
 
     A machine keeps at most a fixed number of slots under names a caller
-    chose. The number is the worker's, read from its Add-on manifest. A save
-    under a new name past it is refused and names how many are kept; nothing
-    is ever removed to make room. A save over a name already kept needs no
-    room. A slot goes only when a caller removes it. *)
+    chose ({!callers_own}). The number is the worker's, read from its Add-on
+    manifest. A save under a new name past it is refused and names how many
+    are kept; nothing is ever removed to make room. A save over a name already
+    kept needs no room. A slot goes only when a caller removes it. *)
 
 type slot_cap = private int
 (** The most slots a machine keeps under names a caller chose: 1 or more. *)
@@ -133,8 +143,8 @@ type full = {
   cap : slot_cap;
   to_free : int;
       (** How many kept slots must go before a new name fits. More than one
-          when the slots were saved before the cap, or by a writer the cap
-          does not count. *)
+          when the slots were saved before the cap, or by another worker over
+          the same directory. *)
 }
 
 type no_room =
@@ -144,10 +154,10 @@ type no_room =
           is not written: an unknown count is never read as room *)
 
 val room :
-  slot_cap -> there:bool -> dir:string -> suffix:string -> counted:(slot -> bool) ->
+  slot_cap -> there:bool -> dir:string -> suffix:string -> own:slot list ->
   (unit, no_room) result
 (** [Ok] when the slot is [there] already, or fewer than the cap of {!entries}
-    under [dir] satisfy [counted]. They are read only for a new slot. The
+    under [dir] are {!callers_own}. They are read only for a new slot. The
     caller holds the lock its saves share, so two saves in one worker cannot
     both take the last place. Two processes over one directory can each
     pass. *)

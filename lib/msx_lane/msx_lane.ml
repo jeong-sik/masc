@@ -1225,7 +1225,19 @@ type checkpoint_effect = {
   observation : observation;
   mark : change_mark;
   checkpoint_sha256 : string;
+  transition : transition;
 }
+
+(* The slot a disk change writes the outgoing machine to: the one name this
+   machine writes itself. *)
+let disk_change_backup_slot =
+  match Machine_checkpoint.slot_of_string "before-disk-change" with
+  | Ok slot -> slot
+  | Error message -> failwith message
+;;
+
+let own_slots = [ disk_change_backup_slot ]
+let callers_own slot = Machine_checkpoint.callers_own ~own:own_slots slot
 
 let save ~path ~cap =
   locked (fun () ->
@@ -1234,7 +1246,7 @@ let save ~path ~cap =
     | Some st ->
       let room =
         Machine_checkpoint.room cap ~there:(Sys.file_exists path) ~dir:(Filename.dirname path)
-          ~suffix:(Filename.extension path) ~counted:(fun _ -> true)
+          ~suffix:(Filename.extension path) ~own:own_slots
         |> Result.map_error (fun no_room -> No_room no_room)
       in
       let* () = room in
@@ -1242,9 +1254,11 @@ let save ~path ~cap =
         let contents = Yojson.Safe.to_string (checkpoint_json st) in
         let checkpoint_sha256 = Agent_core_sha256.(to_hex (digest_string contents)) in
         let* () = atomic_write path contents in
+        let medium = medium_of !state in
         Ok { observation = observe st;
              mark = { count = !change_count; incarnation = st.incarnation };
-             checkpoint_sha256 }
+             checkpoint_sha256;
+             transition = { before = medium; after = medium } }
       with
       | Sys_error message -> Error (Unreadable message)
       | Unix.Unix_error (error, operation, path) ->
@@ -1334,11 +1348,13 @@ let restore ~path ~ledger_dir =
         let st = {m; incarnation = fresh_incarnation (); pixels = None; frame;
                   cart; disk; disk_id; media; ledger_path; entries = List.rev entries;
                   input_count = List.length entries; sound = start_sound m} in
+        let before = medium_of !state in
         state := Some st;
         mark_change ();
         Ok { observation = observe st;
              mark = { count = !change_count; incarnation = st.incarnation };
-             checkpoint_sha256 }
+             checkpoint_sha256;
+             transition = { before; after = medium_of !state } }
       with
       | Sys_error message -> Error (Unreadable message)
       | Unix.Unix_error (error, operation, path) ->

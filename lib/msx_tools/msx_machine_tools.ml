@@ -319,11 +319,12 @@ let resolve_cart ~base_path name =
 let is_dsk_path path = String.ends_with ~suffix:".dsk" (String.lowercase_ascii path)
 ;;
 
-(* The board hears about a change of medium, not about a load: a keeper that
-   reloads the disk already in the drive says nothing, and every post is a
-   board_signal to the whole fleet. The decision reads only the transition
-   the lane captured under its lock, so two loads that serialised there
-   announce the medium once between them. A bare machine announces
+(* The board hears about a change of medium, not about a load or a restore: a
+   keeper that reloads the disk already in the drive says nothing, and every
+   post is a board_signal to the whole fleet. A restore that puts another game
+   on the screen says so as a load does. The decision reads only the
+   transition the lane captured under its lock, so two calls that serialised
+   there announce the medium once between them. A bare machine announces
    nothing. *)
 let arcade_announcement ~agent_name
     ({ Msx_lane.before; after } : Msx_lane.transition) =
@@ -536,7 +537,8 @@ let run_checkpoint ~restore ~base_path ~slot_cap ~slot =
    and restores nothing. cursor and limit page that list; beside a slot they
    would mean nothing, so that pair is refused.
    The arguments are read once here, so the handler cannot list and restore
-   from two different readings of them. *)
+   from two different readings of them. A save under the name a disk change
+   writes is refused: the next change would replace it. *)
 type checkpoint_call =
   | List_slots of Machine_checkpoint.listing
   | Slot of string
@@ -550,7 +552,20 @@ let checkpoint_call ~restore args =
     | Ok (Machine_checkpoint.List_slots listing) -> Ok (List_slots listing)
     | Ok (Machine_checkpoint.Restore slot) -> Ok (Slot (Machine_checkpoint.slot_to_string slot))
     | Error message -> Error message
-  else Result.map (fun slot -> Slot slot) (checkpoint_slot args)
+  else
+    match
+      Machine_checkpoint.slot_of_arguments ~default:Msx_tool.default_checkpoint_slot args
+    with
+    | Error message -> Error message
+    | Ok slot ->
+      (match Msx_lane.callers_own slot with
+       | Some named -> Ok (Slot (Machine_checkpoint.slot_to_string named))
+       | None ->
+         Error
+           (Printf.sprintf
+              "%s is written by each disk change, so a save cannot take it: save under another \
+               name"
+              (Machine_checkpoint.slot_to_string slot)))
 
 (* One page of the slots a restore can name: the regular files under saves/
    whose name is a valid slot, newest first. Reads nothing from the files and
@@ -586,14 +601,18 @@ let handle_checkpoint_list ~tool_name ~start_time ~base_path listing =
 
 (* The completion travels with the observation: the checkpoint's server-side
    receipt settles from these fields, and only the worker that ran the
-   checkpoint knows its change mark. *)
-let handle_checkpoint ~restore ~tool_name ~start_time ~base_path ~slot_cap args =
+   checkpoint knows its change mark. A save leaves the medium as it was, so
+   only a restore has a game to announce. *)
+let handle_checkpoint ~relay ~agent_name ~restore ~tool_name ~start_time ~base_path ~slot_cap
+    args =
   match checkpoint_call ~restore args with
   | Error message -> reject ~tool_name ~start_time message
   | Ok (List_slots listing) -> handle_checkpoint_list ~tool_name ~start_time ~base_path listing
   | Ok (Slot slot) ->
     match run_checkpoint ~restore ~base_path ~slot_cap ~slot with
     | Ok (completed : Msx_lane.checkpoint_effect) ->
+      Option.iter (relay ~author:agent_name)
+        (arcade_announcement ~agent_name completed.transition);
       Tool_result.make_ok ~tool_name ~start_time
         ~data:(`Assoc (observation_fields completed.observation
                @ [ "slot", `String slot
@@ -607,21 +626,30 @@ let handle_checkpoint ~restore ~tool_name ~start_time ~base_path ~slot_cap args 
 
 (* masc_msx_delete — removes one saved slot, whatever its file holds, to
    make room under the cap a save past it names. No default slot: a delete
-   names the one it removes. *)
+   names the one it removes. The backup of a disk change is the machine's own
+   and is refused like a save to it. *)
 let handle_delete ~tool_name ~start_time ~base_path args =
   match Machine_checkpoint.slot_to_remove_of_arguments args with
   | Error message -> reject ~tool_name ~start_time message
   | Ok slot ->
-    (match Msx_lane.delete ~dir:(saves_dir ~base_path) ~suffix:slot_file_suffix ~slot with
-     | Ok () ->
-       Tool_result.make_ok ~tool_name ~start_time
-         ~data:(`Assoc [ ("deleted", `String (Machine_checkpoint.slot_to_string slot)) ])
-         ()
-     | Error (Machine_checkpoint.Nothing_saved _ as e) ->
-       reject ~tool_name ~start_time (Machine_checkpoint.removal_error_to_string e)
-     | Error (Machine_checkpoint.Not_removed _ as e) ->
-       refuse ~class_:Tool_result.Runtime_failure ~tool_name ~start_time
-         (Machine_checkpoint.removal_error_to_string e))
+    (match Msx_lane.callers_own slot with
+     | None ->
+       reject ~tool_name ~start_time
+         (Printf.sprintf
+            "%s is written by each disk change, which keeps the machine from before it there, \
+             so a delete cannot take it"
+            (Machine_checkpoint.slot_to_string slot))
+     | Some slot ->
+       (match Msx_lane.delete ~dir:(saves_dir ~base_path) ~suffix:slot_file_suffix ~slot with
+        | Ok () ->
+          Tool_result.make_ok ~tool_name ~start_time
+            ~data:(`Assoc [ ("deleted", `String (Machine_checkpoint.slot_to_string slot)) ])
+            ()
+        | Error (Machine_checkpoint.Nothing_saved _ as e) ->
+          reject ~tool_name ~start_time (Machine_checkpoint.removal_error_to_string e)
+        | Error (Machine_checkpoint.Not_removed _ as e) ->
+          refuse ~class_:Tool_result.Runtime_failure ~tool_name ~start_time
+            (Machine_checkpoint.removal_error_to_string e)))
 ;;
 
 (* masc_msx_meta — which core this server linked, as [Msx_lane.core] reports
@@ -704,7 +732,7 @@ let handle_change_disk ~tool_name ~start_time ~base_path args =
     | Error message -> reject ~tool_name ~start_time message
     | Ok path when not (is_dsk_path path) -> reject ~tool_name ~start_time "disk must be a .dsk image"
     | Ok path ->
-      let backup_slot = "before-disk-change" in
+      let backup_slot = Machine_checkpoint.slot_to_string Msx_lane.disk_change_backup_slot in
       let backup_path = slot_path ~base_path backup_slot in
       of_lane ~tool_name ~start_time ~extra:["backup_slot", `String backup_slot]
         (Msx_lane.change_disk ~path ~backup_path))
@@ -739,9 +767,13 @@ let dispatch ~relay ~base_path ~slot_cap ~agent ~(tool : Msx_tool.t) ~arguments 
   match tool with
   | T.Load -> handle_load ~relay ~tool_name ~start_time ~base_path ~agent_name:agent arguments
   | T.Eject -> handle_eject ~relay ~tool_name ~start_time ~agent_name:agent arguments
-  | T.Save -> handle_checkpoint ~restore:false ~tool_name ~start_time ~base_path ~slot_cap arguments
+  | T.Save ->
+    handle_checkpoint ~relay ~agent_name:agent ~restore:false ~tool_name ~start_time ~base_path
+      ~slot_cap arguments
   | T.Delete -> handle_delete ~tool_name ~start_time ~base_path arguments
-  | T.Restore -> handle_checkpoint ~restore:true ~tool_name ~start_time ~base_path ~slot_cap arguments
+  | T.Restore ->
+    handle_checkpoint ~relay ~agent_name:agent ~restore:true ~tool_name ~start_time ~base_path
+      ~slot_cap arguments
   | T.Export_disk -> handle_export_disk ~tool_name ~start_time ~base_path arguments
   | T.Change_disk -> handle_change_disk ~tool_name ~start_time ~base_path arguments
   | T.Meta -> handle_meta ~tool_name ~start_time

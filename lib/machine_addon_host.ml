@@ -46,6 +46,7 @@ let event_batch ~principal ~name =
       Some (Machine_addon_events.create ~author ~relay:Machine_msx_host_events.relay)
   | Some (Lane_addon_sources.Tool_completed) | None | Some (Lane_addon_sources.Browser_changed) -> None
 
+(* The machine that must be switched on for the call. *)
 let execution_machine operation arguments =
   match operation with
   | Some (Tool_schemas_misc.Misc_msx tool) ->
@@ -55,7 +56,12 @@ let execution_machine operation arguments =
        | Msx_tool.(Eject | Export_disk | Save | Delete | Screen | Meta | Checkpoint_info | Peek
                  | Ram_diff) ->
            None)
-  | Some (Tool_schemas_misc.Misc_dos_load | Misc_dos_restore | Misc_dos_step
+  | Some ((Tool_schemas_misc.Misc_dos_load | Misc_dos_restore) as operation) ->
+      (* One that only lists runs nothing. *)
+      (match Tool_schemas_misc.dos_controller_need operation arguments with
+       | No_controller -> None
+       | Takes_controller | Hands_controller -> Some Machine_lane.Dos)
+  | Some (Tool_schemas_misc.Misc_dos_step
       | Misc_dos_press | Misc_dos_click | Misc_dos_type) -> Some Machine_lane.Dos
   | Some Tool_schemas_misc.Misc_dos_pass ->
       (match pass_target arguments with Ok None -> None | Ok (Some _) | Error _ -> Some Machine_lane.Dos)
@@ -98,7 +104,7 @@ let call_with_participation ~webhook_check ~principal ~config ~participation ~ac
   let operation = Tool_schemas_misc.misc_operation_of_tool_name name in
   let authorize = match operation with
     | Some operation ->
-        (match Tool_schemas_misc.dos_controller_need operation with
+        (match Tool_schemas_misc.dos_controller_need operation arguments with
          | Takes_controller ->
              Some (mediation ~config ~principal ~participation ~arguments ~handoff:false)
          | Hands_controller ->

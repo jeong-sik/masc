@@ -13,7 +13,6 @@ Print Assumptions a_restart_brings_back_only_the_game_that_was_running.
 Print Assumptions an_ejected_game_does_not_come_back.
 Print Assumptions a_saved_game_comes_back.
 Print Assumptions a_refused_eject_changes_nothing.
-Print Assumptions the_machines_own_files_are_not_the_callers.
 
 Print Assumptions Composition.a_call_told_nothing_left_the_game_and_its_files.
 Print Assumptions Composition.a_lost_mark_is_told.

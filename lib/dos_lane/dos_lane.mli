@@ -577,9 +577,14 @@ val checkpoint_format : int
 type named_slot
 (** A slot name a caller chose: never one the lane writes itself. *)
 
+val callers_own : Machine_checkpoint.slot -> named_slot option
+(** The slot, when a caller may save under it and delete it
+    ({!Machine_checkpoint.callers_own}). [None] for {!autosave_slot} and
+    {!autosave_prev_slot}, in any letter case. *)
+
 val classify_slot : Machine_checkpoint.slot -> named_slot Dos_save_laws.slot
-(** {!autosave_slot} and {!autosave_prev_slot} are the lane's own in any letter
-    case. *)
+(** What a restore of the slot continues. {!autosave_slot} and
+    {!autosave_prev_slot} are the lane's own in any letter case. *)
 
 type replaced =
   | Fresh_slot

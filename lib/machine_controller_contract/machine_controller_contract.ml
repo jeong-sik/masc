@@ -88,25 +88,63 @@ let dos_tool_name = function
 let dos_tool_of_name name =
   List.find_opt (fun tool -> String.equal (dos_tool_name tool) name) all_of_dos_tool
 
+let discard_previous_autosave_field = "discard_previous_autosave"
+
+let restore_call arguments =
+  Machine_checkpoint.restore_call_of_arguments ~machine:Machine_checkpoint.Dos
+    ~restore_only:[ discard_previous_autosave_field ] arguments
+
+let program_to_load = function
+  | `Assoc fields ->
+    (match List.assoc_opt "program" fields with
+     | None | Some (`String "") -> Ok None
+     | Some (`String name) -> Ok (Some name)
+     | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+       Error "program must be one string")
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "arguments must be an object"
+
+(* A load or a restore that names nothing only lists what there is. One that
+   cannot be read is asked like one that names something, and refused by the
+   tool. *)
+let only_lists tool arguments =
+  match tool with
+  | Dos_load ->
+    (match program_to_load arguments with
+     | Ok None -> true
+     | Ok (Some _) | Error _ -> false)
+  | Dos_restore ->
+    (match restore_call arguments with
+     | Ok (Machine_checkpoint.List_slots _) -> true
+     | Ok (Machine_checkpoint.Restore _) | Error _ -> false)
+  | Dos_eject | Dos_pass | Dos_meta | Dos_inventory | Dos_screen | Dos_step | Dos_press
+  | Dos_click | Dos_type | Dos_peek | Dos_save | Dos_delete -> false
+
 type controller_need =
   | Takes_controller
   | Hands_controller
   | No_controller
 
-let controller_need = function
-  | Dos_load | Dos_eject | Dos_step | Dos_press | Dos_click | Dos_type
-  | Dos_restore -> Takes_controller
-  | Dos_pass -> Hands_controller
-  | Dos_meta | Dos_inventory | Dos_screen | Dos_peek | Dos_save | Dos_delete -> No_controller
+let controller_need tool arguments =
+  if only_lists tool arguments then No_controller
+  else
+    match tool with
+    | Dos_load | Dos_eject | Dos_step | Dos_press | Dos_click | Dos_type
+    | Dos_restore -> Takes_controller
+    | Dos_pass -> Hands_controller
+    | Dos_meta | Dos_inventory | Dos_screen | Dos_peek | Dos_save | Dos_delete -> No_controller
 
 type call_effect = Machine_pad_laws.call_effect =
   | Reads_only
   | Changes_state
 
-let call_effect = function
+let tool_effect = function
   | Dos_meta | Dos_inventory | Dos_screen | Dos_peek -> Reads_only
   | Dos_load | Dos_eject | Dos_pass | Dos_step | Dos_press | Dos_click | Dos_type
   | Dos_save | Dos_delete | Dos_restore -> Changes_state
+
+let call_effect tool arguments =
+  if only_lists tool arguments then Reads_only else tool_effect tool
 
 (* The recipient of a hand-off. [to] left out (or null) frees the controller;
    that is the only way to free it. An empty or blank [to] is an error: a

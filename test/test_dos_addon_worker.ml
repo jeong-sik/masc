@@ -162,6 +162,22 @@ let test_stdio_controller () =
                 [ "masc_dos_save", Lane_addon_call_context.Anonymous
                 ; "masc_dos_delete", Lane_addon_call_context.Anonymous
                 ; "masc_dos_delete", Lane_addon_call_context.Operator ];
+              (* A call that only lists moves nothing: a caller without a name
+                 gets it, and a holder who was paused keeps the pad. *)
+              List.iter
+                (fun (tool, listed) ->
+                  let lists what (answer : S.tool_result) =
+                    check bool (tool ^ " lists for " ^ what) true
+                      (answer.is_error <> Some true && member listed answer <> `Null);
+                    check bool (tool ^ " leaves the pad with its holder") true
+                      (snapshot () = `String "fixture") in
+                  lists "a caller without a name"
+                    (call ~principal:Lane_addon_call_context.Anonymous tool (`Assoc []));
+                  lists "somebody else while the holder is paused"
+                    (call ~principal:(Lane_addon_call_context.Keeper "watcher")
+                       ~controller:(admission ~release:C.Keeper_stopped (Some "fixture"))
+                       tool (`Assoc [])))
+                [ "masc_dos_load", "programs_available"; "masc_dos_restore", "checkpoints" ];
               let screen = call ~principal:Lane_addon_call_context.Anonymous "masc_dos_screen" (`Assoc []) in
               check bool "pad detail remains opt-in" true (member "pad" screen = `Null);
               check bool "seat saves name comes from worker observation" true

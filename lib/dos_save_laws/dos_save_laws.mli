@@ -4,8 +4,6 @@ type 'name slot =
 | Current_autosave
 | Previous_autosave
 
-val callers_own : 'a1 slot -> 'a1 option
-
 type consent =
 | Keep_previous_autosave
 | Discard_previous_autosave

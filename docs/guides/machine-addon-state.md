@@ -65,10 +65,11 @@ Each worker is also told how many named slots it keeps. Both manifests pass
 `--max-saved-slots 100` as a literal; no placeholder fills it. A save under a
 new name past that many is refused and says how many are kept and how many
 must go, and nothing is removed to make room: the caller saves over a kept
-name or deletes with `masc_dos_delete` or `masc_msx_delete`. The count is
-what a delete can remove: DOS leaves `autosave` and `autosave-prev` out, and
-neither can be deleted; MSX counts its `before-disk-change` backup, which can.
-The count runs under each worker's lane lock, so two saves in one worker
+name or deletes with `masc_dos_delete` or `masc_msx_delete`. A machine keeps
+the names it writes itself: `autosave` and `autosave-prev` on DOS,
+`before-disk-change` on MSX. They are not counted, and a caller can list and
+restore them but not save over or delete them. So the count is what a delete
+can remove. It runs under each worker's lane lock, so two saves in one worker
 cannot both take the last place; two workers over one state directory can.
 
 On 2026-12-19 one workspace held 4,119 named DOS checkpoints in 13.0 GB, about

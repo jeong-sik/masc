@@ -30,4 +30,5 @@
   ; Tool_name owns the Goal vocabulary the schema list is built from.
   masc.masc_tool_dispatch
   masc.machine_controller_contract
-  masc.msx_tool))
+  masc.msx_tool
+  yojson))

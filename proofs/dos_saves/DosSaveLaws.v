@@ -24,15 +24,6 @@ Arguments Named {name} chosen.
 Arguments Current_autosave {name}.
 Arguments Previous_autosave {name}.
 
-(** The name that a caller may save over or delete. The machine's own two files
-    are not among them. *)
-Definition callers_own {name} (s : slot name) : option name :=
-  match s with
-  | Named chosen => Some chosen
-  | Current_autosave => None
-  | Previous_autosave => None
-  end.
-
 (** ---- What a new game would discard ---- *)
 
 Inductive consent :=
@@ -683,10 +674,3 @@ Proof.
 Qed.
 
 End History.
-
-(** A caller cannot save over the machine's own files or delete them. *)
-Theorem the_machines_own_files_are_not_the_callers :
-  forall name (s : slot name) chosen, callers_own s = Some chosen <-> s = Named chosen.
-Proof.
-  intros name [n| |] chosen; cbn; split; intros H; congruence.
-Qed.

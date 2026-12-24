@@ -2447,7 +2447,8 @@ let test_machine_dependencies_reject_cycles () = with_fixture (fun env _sw confi
 
 let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw config dir state ->
   let names = ["masc_msx_step";"masc_msx_press";"masc_msx_screen";"masc_msx_save";"masc_msx_eject";
-    "masc_dos_step";"masc_dos_screen";"masc_dos_save";"masc_dos_eject";"masc_dos_pass"] in
+    "masc_dos_step";"masc_dos_screen";"masc_dos_save";"masc_dos_eject";"masc_dos_pass";
+    "masc_dos_load";"masc_dos_restore"] in
   let path = manifest dir "machine-activity" in
   let original = In_channel.with_open_bin path In_channel.input_all in
   write path (original ^ "\n[world.tools]\nexport = [" ^ String.concat "," (List.map (Printf.sprintf "%S") names) ^ "]\n");
@@ -2485,6 +2486,11 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
      "masc_dos_screen";"masc_dos_save";"masc_dos_eject"];
   check bool "off still permits returning the controller" true
     (Result.is_ok (call "masc_dos_pass" (`Assoc [])));
+  check bool "off still lists the programs and the saves" true
+    (List.for_all (fun name -> Result.is_ok (call name (`Assoc []))) ["masc_dos_load";"masc_dos_restore"]);
+  check bool "off refuses the restore of a save" true
+    (match call "masc_dos_restore" (`Assoc ["slot",`String "kept"]) with
+     | Error (Runtime.Host_refusal (Lane_addon_call_context.Activity_disabled _)) -> true | _ -> false);
   write runtime_path (machine_runtime_config ~enabled:true);
   ignore (unwrap (Host_runtime.init_default ~config_path:runtime_path));
   check bool "reenabling resumes the same attached worker" true (Result.is_ok (call "masc_msx_step" (`Assoc [])));
@@ -2497,12 +2503,13 @@ let test_machine_export_host_admission () = with_fixture (fun env _sw config dir
   (
     let path = manifest dir "dos-export" in
     let original = In_channel.with_open_bin path In_channel.input_all in
-    write path (original ^ "\n[world.tools]\nexport = [\"masc_dos_pass\", \"masc_dos_step\"]\n");
+    write path (original ^ "\n[world.tools]\nexport = [\"masc_dos_pass\", \"masc_dos_step\", \
+      \"masc_dos_load\", \"masc_dos_restore\"]\n");
     let id = unwrap (dispatch config Runtime.Attach ["manifest_path", `String path;
       "run_id", `String "world"; "binding", `Assoc ["sources", `List []]]) |> text "instance_id" in
     let access = Lane_addon_sources.Operator_configuration in
     let exports () = (Runtime.tool_export_snapshot ~config ~access ~reserved:[]).exports in
-    await clock (fun () -> List.length (exports ()) = 2);
+    await clock (fun () -> List.length (exports ()) = 4);
     let call ~principal name arguments =
       let export = List.find (fun (export : Runtime.tool_export) -> export.tool.name = name) (exports ()) in
       Machine_addon_host.call ~principal ~config ~access ~reserved:[] ~export ~arguments in
@@ -2524,6 +2531,20 @@ let test_machine_export_host_admission () = with_fixture (fun env _sw config dir
                 release=Some No_credential; handoff_target=None})] -> true
        | [Some (Lane_addon_call_context.Controller _ | Webhook_recipient _ | Checked_webhook_recipient _)]
        | [None] | [] | _ :: _ :: _ -> false);
+    (* A call that only lists asks for no controller: its caller needs no name,
+       and the worker hears of nobody who left. *)
+    List.iter (fun name ->
+      List.iter (fun principal ->
+        check bool (name ^ " that only lists reaches the worker") true
+          (Result.is_ok (call ~principal name (`Assoc [])));
+        check bool (name ^ " that only lists carries no word on the holder") true
+          (match !(state.admissions) with None :: _ -> true | Some _ :: _ | [] -> false))
+        [principal; Lane_addon_call_context.Anonymous])
+      ["masc_dos_load"; "masc_dos_restore"];
+    check bool "a restore of a named save is still a move" true
+      (match call ~principal:Lane_addon_call_context.Anonymous "masc_dos_restore"
+               (`Assoc ["slot", `String "kept"]) with
+       | Error (Runtime.Host_refusal (Lane_addon_call_context.Rejected _)) -> true | _ -> false);
     detach config id; await_phase clock config id "detached"))
 
 let test_machine_notices_keep_effect_order () =

@@ -91,7 +91,7 @@ let bluetooth t part =
 let thunderbolt_usb t part =
   devices t Kind.Thunderbolt_usb part (fun () ->
       Programs.one_of (Delivery.env t) "Thunderbolt and USB need system_profiler or lsusb"
-        [ [ "system_profiler"; "SPThunderboltDataType"; "SPUSBDataType"; "SPUSBHostDataType"; "-json" ],
+        [ [ "system_profiler"; "SPThunderboltDataType"; "SPUSBHostDataType"; "-json" ],
           Readings.ports_of_system_profiler;
           [ "lsusb" ], Readings.ports_of_lsusb ])
 

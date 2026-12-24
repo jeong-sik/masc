@@ -14,8 +14,7 @@ val bluetooth_of_bluetoothctl : string -> device list
 
 val ports_of_system_profiler : string -> device list
 (** Thunderbolt and USB devices in [system_profiler SPThunderboltDataType
-    SPUSBDataType SPUSBHostDataType -json]. Up to macOS 15 the USB ones are in
-    the second listing, later in the third. *)
+    SPUSBHostDataType -json]. *)
 
 val ports_of_lsusb : string -> device list
 

@@ -22,30 +22,12 @@ let host_detail_of_caller caller =
 let sanitize_store_error ~host_detail (error : Store.error) =
   match host_detail with
   | Shown -> Store.error_message error
-  | Withheld -> (
-      match error with
-      | Store.Unavailable raw ->
-          Log.Misc.warn "GraphQL published artifacts store unavailable: %s" raw;
-          withheld_message
-      | Store.Commit_uncertain { id = _; revision = _; message = raw } ->
-          Log.Misc.warn "GraphQL published artifacts commit uncertain: %s" raw;
-          withheld_message
-      | Store.Invalid _ | Store.Missing | Store.Conflict _ ->
-          Store.error_message error)
+  | Withheld -> Store.error_message (Store.withhold ~message:withheld_message error)
 
 let sanitize_share_error ~host_detail (error : Store.share_error) =
   match host_detail with
   | Shown -> Store.share_error_message error
-  | Withheld -> (
-      match error with
-      | Store.Share_unavailable raw ->
-          Log.Misc.warn "GraphQL published artifact share unavailable: %s" raw;
-          withheld_message
-      | Store.Share_invalid _
-      | Store.Share_missing
-      | Store.Share_operation_reused
-      | Store.Share_commit_uncertain _ ->
-          Store.share_error_message error)
+  | Withheld -> Store.share_error_message (Store.withhold_share ~message:withheld_message error)
 
 let sanitize_diagnostic ~host_detail (file, message) =
   match host_detail with

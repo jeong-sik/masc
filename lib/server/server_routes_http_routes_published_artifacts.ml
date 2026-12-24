@@ -135,23 +135,14 @@ let withheld_message = "artifact store unavailable"
 let error_for host_detail (error : Store.error) =
   match host_detail with
   | Shown -> error
-  | Withheld ->
-    (match error with
-     | Store.Unavailable _ -> Store.Unavailable withheld_message
-     | Store.Commit_uncertain { id; revision; message = _ } ->
-       Store.Commit_uncertain { id; revision; message = withheld_message }
-     | Store.Invalid _ | Store.Missing | Store.Conflict _ -> error)
+  | Withheld -> Store.withhold ~message:withheld_message error
 
 let public_error_response error = error_response (error_for Withheld error)
 
 let share_error_for host_detail (error : Store.share_error) =
   match host_detail with
   | Shown -> error
-  | Withheld ->
-    (match error with
-     | Store.Share_unavailable _ -> Store.Share_unavailable withheld_message
-     | Store.Share_invalid _ | Store.Share_missing | Store.Share_operation_reused
-     | Store.Share_commit_uncertain _ -> error)
+  | Withheld -> Store.withhold_share ~message:withheld_message error
 
 let check_error_response error =
   let module Checks = Published_artifact_check_store in

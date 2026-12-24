@@ -588,7 +588,8 @@ let reload_scope_for_ops ~target ops =
          match target with
          | Target_runtime ->
            (match Registry.find_by_toml_key full_key with
-            | Some (_ : Registry.setting) -> Restart_required
+            | Some { Registry.applies = Registry.On_save; _ } -> Hot_reload
+            | Some { Registry.applies = Registry.After_restart; _ } -> Restart_required
             | None -> classify_runtime_key_reload_scope full_key)
          | Target_group _ ->
            (* A group file is read again when a member's next system prompt is built. *)

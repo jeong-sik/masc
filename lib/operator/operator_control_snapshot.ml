@@ -141,11 +141,11 @@ let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
     | Error detail -> [], Keeper_snapshot_unread.Unreadable detail
   in
   let keeper_keepalive_interval_s =
-    Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec
+    Env_config_keeper.KeeperKeepalive.interval_sec ()
     |> float_of_int
   in
   let keeper_snapshot_interval_s =
-    Runtime_params.get Runtime_settings.keeper_snapshot_sec |> float_of_int
+    Env_config_keeper.KeeperRuntime.snapshot_sec () |> float_of_int
   in
   (* Parallel keeper I/O with concurrency cap: at most
      _keeper_snapshot_max_concurrency fibers run simultaneously.

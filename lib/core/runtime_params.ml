@@ -219,7 +219,11 @@ let restore ~base_path =
             List.iter
               (fun (key, json) ->
                 match Hashtbl.find_opt registry_tbl key with
-                | None -> () (* param not registered yet; skip *)
+                | None ->
+                    Log.Config.warn
+                      "Runtime_params.restore: this build has no parameter %s; its saved value %s is not used"
+                      key
+                      (Yojson.Safe.to_string json)
                 | Some erased -> (
                     match erased.restore_from_json json with
                     | Ok () -> ()

@@ -944,10 +944,8 @@ let test_patchbay_recurring_wake ~reply () =
 
 let test_patchbay_next_tick ~cancel () =
   with_workspace @@ fun config ->
-  let param = Runtime_settings.keeper_turn_tick_sec in
-  Fun.protect ~finally:(fun () -> Runtime_params.clear param) (fun () ->
-    (match Runtime_params.set param (Env_config_keeper.KeeperKeepalive.Every 60.) with
-     | Ok () -> () | Error why -> fail why);
+  Masc_test_deps.with_saved_value
+    Env_config_keeper.KeeperKeepalive.turn_tick_sec_env "60" (fun () ->
     let request, _ = patchbay_clock ~wake:"at_tick" ~channel:(radio_channel ()) config in
     let boundary = Keeper_keepalive_signal.next_turn_tick ~now:request.due_at ~keeper_name:"schedule-keeper" in
     let before = tick_ok config ~now:request.due_at in

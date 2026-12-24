@@ -130,7 +130,7 @@ Older split ledgers may still have a `note_last_written_at` key. The current
 reader ignores that derived value and the next schedule ledger write drops it.
 The Schedule runner uses the current instance's last finished wake and the
 schedule's latest committed note for its retention pass. The window is
-`schedule.terminal_retention_days`, which defaults to seven days. The runner
+`maintenance.terminal_schedule_retention_days`, which defaults to seven days. The runner
 skips deletion on a tick when it cannot read the note log and still marks due
 work. A local log must be a uniquely linked regular file.
 

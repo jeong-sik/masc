@@ -65,6 +65,9 @@ val parse : key:string -> value:string -> (change, error) result
 val toml_key : change -> string
 (** The dotted key the change writes. *)
 
+val applies : change -> Keeper_runtime_setting_registry.applies
+(** When a running server that saved the change uses the new value. *)
+
 val edit_text : change list -> string -> (string, error) result
 (** The runtime.toml text with every change applied, by the same rules as
     {!apply}, without reading or writing a file: a command that saves through

@@ -2452,11 +2452,8 @@ let test_status_follows_param_set_clear_and_failed_audit () =
       Connector_trigger_params.set_discord_configured Gw.Mention_or_thread;
       let key = Runtime_params.key Connector_trigger_params.discord in
       let mutate f =
-        match
-          Server_routes_http_routes_activity.mutate_runtime_param_with_effects
-            ~base_path ~param_key:key f
-        with
-        | Ok ((_ : Runtime_params.json_change), (_ : (string * Yojson.Safe.t) list)) -> ()
+        match f () with
+        | Ok (_ : Runtime_params.json_change) -> ()
         | Error detail -> fail ("param mutation rejected: " ^ detail)
       in
       let check_surfaces expected =

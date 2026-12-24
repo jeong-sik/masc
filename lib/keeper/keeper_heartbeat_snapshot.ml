@@ -9,9 +9,7 @@ open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 
-let keepalive_interval_sec () =
-  Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec
-;;
+let keepalive_interval_sec = Env_config_keeper.KeeperKeepalive.interval_sec
 
 let write_heartbeat_snapshot
       ~(ctx : _ context)

@@ -1630,7 +1630,8 @@ accepted and waits in the durable queue until an operator starts the Keeper.
 approval continuations, and due schedules remain requested work in every mode;
 operator pause and shutdown still prevent execution. The global
 `autonomous.enabled` setting controls automatic startup and spontaneous work.
-The live periodic interval is `keeper.keepalive_interval_sec`; wake hints do
+The periodic interval is `heartbeat.interval_sec` in `runtime.toml`, and a
+saved value holds at once. Wake hints do
 not reset its pending deadline or create work by themselves. A completed
 turn serves a schedule once every entry in its final dispatched batch has
 a confirmed acknowledgement. The next self-wake is one base interval after

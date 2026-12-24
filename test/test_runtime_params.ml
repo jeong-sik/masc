@@ -429,8 +429,6 @@ let () =
     | Ok () -> Alcotest.fail "should reject unknown key"
   in
 
-  (* ── keeper lifecycle params ─────────────────────────────── *)
-
   (* A picker can only offer what the registry declares. If the connector params
      lost their choices the TUI would fall back to asking the operator to type
      one of three spellings, and nothing else would notice. *)
@@ -475,94 +473,6 @@ let () =
       (Runtime_params.registry ())
   in
 
-  let test_keeper_param_override_persist_restore () =
-    let tmp_dir = Filename.temp_dir "masc_keeper_restore_" "" in
-    let masc_dir = Filename.concat tmp_dir Common.masc_dirname in
-    (try Sys.mkdir masc_dir 0o755 with Sys_error _ -> ());
-    (match Runtime_params.set Runtime_settings.keeper_keepalive_interval_sec 0 with
-     | Error _ -> ()
-     | Ok () -> Alcotest.fail "non-positive heartbeat interval was accepted");
-    (* Preserve a valid operator cadence beyond the removed 300-second cap. *)
-    (match Runtime_params.set Runtime_settings.keeper_keepalive_interval_sec 3600 with
-     | Ok () -> ()
-     | Error msg -> Alcotest.fail msg);
-    Alcotest.(check int) "overridden without upper clamp" 3600
-      (Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec);
-    (* Persist, clear, restore *)
-    Runtime_params.persist ~base_path:tmp_dir;
-    Runtime_params.clear Runtime_settings.keeper_keepalive_interval_sec;
-    Alcotest.(check bool) "cleared to default" true
-      (Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec <> 3600);
-    Runtime_params.restore ~base_path:tmp_dir;
-    Alcotest.(check int) "restored from disk" 3600
-      (Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec);
-    (* Restore default for other tests *)
-    Runtime_params.clear Runtime_settings.keeper_keepalive_interval_sec;
-    (try
-       Sys.remove (Filename.concat masc_dir "runtime_params.json");
-       Sys.rmdir masc_dir;
-       Sys.rmdir tmp_dir
-     with Sys_error _ -> ())
-  in
-
-  (* The tick length is typed. The store holds off or a positive number of
-     seconds, and the wire text is the runtime.toml text. *)
-  let test_turn_tick_holds_off_or_a_positive_length () =
-    Runtime_settings.ensure_init ();
-    let param = Runtime_settings.keeper_turn_tick_sec in
-    let key = Runtime_params.key param in
-    let get () = Runtime_params.get param in
-    Alcotest.(check string) "the wake RFC names the key" "keeper.turn_tick_sec" key;
-    let default =
-      match Env_config_keeper.KeeperKeepalive.turn_tick_sec () with
-      | Ok tick -> tick
-      | Error detail -> Alcotest.fail detail
-    in
-    Alcotest.(check bool) "the default is what the file reader returns" true
-      (get () = default);
-    (match Runtime_params.set_by_key key (`String "off") with
-     | Ok () -> ()
-     | Error msg -> Alcotest.fail msg);
-    Alcotest.(check bool) "off is read back as off" true
-      (get () = Env_config_keeper.KeeperKeepalive.Off);
-    (match Runtime_params.set_by_key key (`String "60") with
-     | Ok () -> ()
-     | Error msg -> Alcotest.fail msg);
-    Alcotest.(check bool) "60 is read back as sixty seconds" true
-      (get () = Env_config_keeper.KeeperKeepalive.Every 60.0);
-    (* The TUI reads a bare argument as JSON first, so a typed number arrives
-       as a JSON number. It is the same seconds. *)
-    (match Runtime_params.set_by_key key (`Int 45) with
-     | Ok () -> ()
-     | Error msg -> Alcotest.fail msg);
-    Alcotest.(check bool) "a JSON integer is read back as seconds" true
-      (get () = Env_config_keeper.KeeperKeepalive.Every 45.0);
-    (match Runtime_params.set_by_key key (`Float 30.) with
-     | Ok () -> ()
-     | Error msg -> Alcotest.fail msg);
-    Alcotest.(check bool) "a JSON float is read back as seconds" true
-      (get () = Env_config_keeper.KeeperKeepalive.Every 30.0);
-    List.iteri
-      (fun index json ->
-         match Runtime_params.set_by_key key json with
-         | Ok () -> Alcotest.failf "candidate %d was accepted" index
-         | Error _ ->
-           Alcotest.(check bool) "a refused set leaves thirty seconds" true
-             (get () = Env_config_keeper.KeeperKeepalive.Every 30.0))
-      [ `String "0"; `String "-5"; `String "nan"; `String "soon"; `String ""
-      ; `String "0x10"; `String "1_000"
-      ; `Float nan; `Float (-1.5); `Bool true
-      ];
-    (* A JSON float keeps every digit on its way in. *)
-    (match Runtime_params.set_by_key key (`Float (0.1 +. 0.2)) with
-     | Ok () -> ()
-     | Error msg -> Alcotest.fail msg);
-    Alcotest.(check bool) "a JSON float keeps every digit" true
-      (get () = Env_config_keeper.KeeperKeepalive.Every (0.1 +. 0.2));
-    Runtime_params.clear param;
-    Alcotest.(check bool) "clearing puts the default back" true (get () = default)
-  in
-
   (* ── crash persistence ───────────────────────────────────── *)
 
   (* The crash store reaches [store_mu] through [Eio_guard], and the guard
@@ -601,50 +511,6 @@ let () =
       Alcotest.(check int) "override from a raw Domain" 9 (read_in_raw_domain ());
       Runtime_params.clear p;
       Alcotest.(check int) "default again after clear" 7 (read_in_raw_domain ()))
-  in
-
-  (* The bounds are written twice -- [register_int]'s ~min/~max validate, and
-     the [meta] a settings screen draws its picker from -- so a test that reads
-     one of them would not notice the other moving. These assert the behaviour:
-     what a fresh process answers, and which values [set] takes. *)
-  let schedule_retention_default_days = 7 in
-  let schedule_retention_shortest_days = 1 in
-  let schedule_retention_longest_days = 365 in
-
-  let test_schedule_retention_default_and_bounds () =
-    (* An assertion that fails inside this case would otherwise leave its
-       override standing for the rest of the executable. *)
-    Fun.protect
-      ~finally:(fun () ->
-        Runtime_params.clear Runtime_settings.schedule_terminal_retention_days)
-    @@ fun () ->
-    Alcotest.(check int) "a process with no override keeps a finished schedule this long"
-      schedule_retention_default_days
-      (Runtime_params.get Runtime_settings.schedule_terminal_retention_days);
-    let refuses days =
-      match Runtime_params.set Runtime_settings.schedule_terminal_retention_days days with
-      | Error _ -> ()
-      | Ok () ->
-        Runtime_params.clear Runtime_settings.schedule_terminal_retention_days;
-        Alcotest.fail
-          (Printf.sprintf "%d days was accepted as a retention window" days)
-    in
-    let accepts days =
-      match Runtime_params.set Runtime_settings.schedule_terminal_retention_days days with
-      | Ok () ->
-        Alcotest.(check int) "reads back what was set" days
-          (Runtime_params.get Runtime_settings.schedule_terminal_retention_days)
-      | Error detail -> Alcotest.fail detail
-    in
-    (* Zero would forget a schedule the moment its wake finished. *)
-    refuses (schedule_retention_shortest_days - 1);
-    refuses (schedule_retention_longest_days + 1);
-    accepts schedule_retention_shortest_days;
-    accepts schedule_retention_longest_days;
-    Runtime_params.clear Runtime_settings.schedule_terminal_retention_days;
-    Alcotest.(check int) "clearing puts the default back"
-      schedule_retention_default_days
-      (Runtime_params.get Runtime_settings.schedule_terminal_retention_days)
   in
 
   (* The bounds are written twice -- [register_int]'s ~min/~max validate, and
@@ -824,12 +690,6 @@ let () =
             test_connector_trigger_params_declare_their_choices;
           Alcotest.test_case "every param declares its contract" `Quick
             test_every_param_declares_its_contract;
-          Alcotest.test_case "keeper param override persist/restore" `Quick
-            test_keeper_param_override_persist_restore;
-          Alcotest.test_case "turn tick holds off or a positive length" `Quick
-            test_turn_tick_holds_off_or_a_positive_length;
-          Alcotest.test_case "schedule retention default and bounds" `Quick
-            test_schedule_retention_default_and_bounds;
           Alcotest.test_case "checkpoint history default and bounds" `Quick
             test_checkpoint_history_default_and_bounds;
           Alcotest.test_case "checkpoint save min interval default and bounds" `Quick

@@ -283,6 +283,17 @@ let with_file_owned_values values f =
   Fun.protect ~finally:Config_boot_overrides.reset_for_tests f
 ;;
 
+(* Runs [f] with one more value in the boot store, as a save puts it there, and
+   puts back what the store held. *)
+let with_saved_value name value f =
+  let previous = Config_boot_overrides.get_typed_opt name in
+  Config_boot_overrides.set name value;
+  Fun.protect f ~finally:(fun () ->
+    match previous with
+    | Some value -> Config_boot_overrides.set_typed name value
+    | None -> Config_boot_overrides.clear name)
+;;
+
 (** The [typesafeai] table of the runtime.toml this build carries, which a
     runtime.toml without the table reads. A test that needs a whole policy
     starts from it and changes what it is about. *)

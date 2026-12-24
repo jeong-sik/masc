@@ -65,6 +65,15 @@ type category =
   | Dashboard
   | Shutdown
 
+(** When a value saved to runtime.toml takes effect. [On_save]: every reader
+    calls the row's accessor at each use, and
+    {!Keeper_runtime_config.apply_saved} puts the saved value where that
+    accessor reads it. [After_restart]: a reader keeps the value it read when
+    the server or its own loop started, so a saved value waits for one. *)
+type applies =
+  | On_save
+  | After_restart
+
 (** Where the operator surface reads a row's default from. [Shown] restates it
     here: a value, or a phrase such as ["(none)"]. [Shipped key] is the value
     the config/runtime.toml of this masc build holds at [key], read when it is
@@ -84,6 +93,7 @@ type setting =
             of the text the boot load stores for the key, with the reason it
             refuses. The row's reader decides by the same function, so
             validating the file's text and reading the value agree. *)
+  ; applies : applies
   ; default : default
   ; consumers : string list
   ; category : category
@@ -95,6 +105,10 @@ val all : setting list
 
 val toml_settings : setting list
 (** The rows that own a TOML key. *)
+
+val on_save_settings : setting list
+(** The rows of [toml_settings] whose saved value holds without a restart
+    ([On_save]). *)
 
 val file_owned_env_names : string list
 (** The [env_name] of every row whose only input is its TOML key ([Toml_only]).

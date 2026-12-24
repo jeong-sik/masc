@@ -11,12 +11,15 @@
     [masc browser-lane-setup] and [masc models connect] save through them
     while this server runs, and write the file in their own process only when
     no server of this workspace answers (RFC-0482).
-    [install ~sw] forks a fiber on [sw] that waits for each move without
-    polling and sends {!Runtime_config_changed_event} to the observers. Commits that land together send one signal. An edit
+    [install ~sw ~base_path] forks a fiber on [sw] that waits for each move
+    without polling, puts the values that hold without a restart in force
+    ({!Keeper_runtime_config.apply_saved}) and sends
+    {!Runtime_config_changed_event} to the observers. Commits that land together send one signal. An edit
     made to the file outside the server has no writer here and is not
     announced.
 
     A failed broadcast is counted on [keeper_sse_broadcast_failures] and logged
-    at WARN; the fiber keeps waiting. *)
+    at WARN. Values that could not be put in force are logged at ERROR and the
+    ones already in force stay. The fiber keeps waiting either way. *)
 
-val install : sw:Eio.Switch.t -> unit
+val install : sw:Eio.Switch.t -> base_path:string -> unit

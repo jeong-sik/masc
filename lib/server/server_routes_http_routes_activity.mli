@@ -9,24 +9,3 @@ val http_keeper_caller : unit -> Keeper_access.caller
 (** Who asks on the current request's fiber, for a Keeper tool the route runs:
     the caller its gate admitted, and {!Keeper_access.Unresolved_turn} when
     there is none in a server with accounts. *)
-
-val wake_keepers_after_runtime_param_change :
-  base_path:string ->
-  param_key:string ->
-  previous_interval_s:int ->
-  new_interval_s:int ->
-  Yojson.Safe.t option
-(** For the Keeper cadence parameter, signals exact admitted [Running]
-    sleepers only when the effective interval decreases. Lengthened,
-    unchanged, in-flight, and inactive lanes remain explicit in the returned
-    operator-visible summary. Other runtime parameters return [None]. *)
-
-val mutate_runtime_param_with_effects :
-  base_path:string ->
-  param_key:string ->
-  (unit -> (Runtime_params.json_change, string) result) ->
-  (Runtime_params.json_change * (string * Yojson.Safe.t) list, string) result
-(** Run a string-keyed parameter mutation and derive its wake effects as one
-    serialized operation for the Keeper cadence key. Other keys remain
-    independent and do not contend on the cadence side-effect lock. *)
-

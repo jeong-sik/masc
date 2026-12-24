@@ -53,8 +53,7 @@ work_as_heartbeat = true
 # When an input marked at_tick wakes its Keeper: "off" wakes at once, or a
 # positive number of seconds puts the wake on that Keeper's next tick
 # boundary. A Patchbay cable with wake = "at_tick" waits for the same
-# boundary. Read from this file only; the runtime setting
-# keeper.turn_tick_sec changes it while the server runs.
+# boundary. A save takes effect at once. Read from this file only.
 turn_tick_sec = "300"
 # Optional total HTTP body-consumption deadline for non-streaming provider
 # calls, in seconds, from 10 to 600. Unset leaves non-streaming calls without
@@ -346,8 +345,7 @@ schedule_runner_interval_sec = 15.0
 # everything forever, and 1 or more prunes files older than that many days.
 runtime_manifest_retention_days = 0
 # Days a finished schedule stays in the schedule ledger after the wake that
-# ended it, at least 1. Runtime parameter schedule.terminal_retention_days
-# overrides this live (1 to 365).
+# ended it, at least 1. A save takes effect at the next schedule check.
 terminal_schedule_retention_days = 7
 
 # Operator tuning.

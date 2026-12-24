@@ -551,6 +551,18 @@ let is_restart_only_runtime_key ~segs_norm ~leaf_norm =
   any_seg_is_restart || leaf_is_restart
 ;;
 
+let registry_reload_scope (row : Registry.setting) : reload_scope =
+  match row.applies with
+  | Registry.On_save -> Hot_reload
+  | Registry.After_restart -> Restart_required
+;;
+
+let saved_value_holds_at_once full_key =
+  match Registry.find_by_toml_key full_key with
+  | Some { Registry.applies = Registry.On_save; _ } -> true
+  | Some { Registry.applies = Registry.After_restart; _ } | None -> false
+;;
+
 let classify_runtime_key_reload_scope (full_key : string) : reload_scope =
   let segs = split_dotted_key_segments full_key |> List.map strip_toml_quotes in
   let segs_norm =
@@ -565,6 +577,7 @@ let classify_runtime_key_reload_scope (full_key : string) : reload_scope =
   (* Read at each use. A Fusion preset carries the operator's own name, so a
      preset called [server] is not one of the restart-only names below. *)
   | ("keeper_readers" | "fusion") :: _ -> Hot_reload
+  | _ when saved_value_holds_at_once full_key -> Hot_reload
   | _ when is_restart_only_runtime_key ~segs_norm ~leaf_norm -> Restart_required
   | _ ->
     let is_hot_reload_section =
@@ -1116,7 +1129,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                       match registry_default_value row with
                       | Ok value -> value
                       | Error text -> Val_string text))
-                 ~provenance ~reload_scope:Restart_required ~secret:is_cred ~writable
+                 ~provenance ~reload_scope:(registry_reload_scope row) ~secret:is_cred ~writable
                  ~description:row.description ()))
          Registry.all;
        (* 3. Project additional declared runtime.toml keys with redaction *)

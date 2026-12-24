@@ -728,7 +728,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Keeper_registry.install_state_change_observer Keeper_fork_workspace.owner_changed;
   Server_schedule_invalidation.start ~sw ~mono_clock;
   Server_runtime_assignment_broadcast.install ~sw;
-  Server_runtime_config_broadcast.install ~sw;
+  Server_runtime_config_broadcast.install ~sw ~base_path;
   Server_candle_broadcast.install ();
   Server_keeper_event_queue_broadcast.install ~sw;
   Skill_catalog_snapshot_service.install_publication_observer

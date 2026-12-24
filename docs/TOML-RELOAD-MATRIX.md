@@ -27,7 +27,8 @@ The key distinction is:
 
 | File | Purpose | Load point | Reload trigger | Reload class | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `<base_path>/.masc/config/runtime.toml` | startup env seeding for `MASC_KEEPER_*` and WebSearch knobs | server bootstrap before env-backed consumers initialize | none | `boot_static` | values are recorded in a process-local boot override store; edits require restart |
+| `<base_path>/.masc/config/runtime.toml` | settings rows the registry marks `After_restart` | server bootstrap before their consumers initialize | none | `boot_static` | values are recorded in a process-local boot override store |
+| `<base_path>/.masc/config/runtime.toml` | settings rows the registry marks `On_save`, such as `heartbeat.interval_sec` | server bootstrap, then each committed write | a committed write (`Keeper_runtime_config.apply_saved`) | `request_dynamic` | a hand edit is read at the next committed write or restart; a file that does not validate changes nothing |
 | `<resolved-config-root>/keepers/*.toml` | declarative keeper profile defaults | keeper create/up, explicit keeper operations, supervisor reconcile | next supervisor sweep or next keeper create/up | `sweep_dynamic` | running keepers re-sync declarative fields; no standalone file watcher |
 | `<resolved-config-root>/lane-addons/*.toml` | declarative observer installations | independent Lane configuration Pulse | startup, existing maintenance cadence, and owned worker cleanup | `maintenance_dynamic` | malformed declarations preserve their applied installations; complete removal detaches the owned worker and preserves history |
 | `<resolved-config-root>/runtime.toml` | accounts, services, orders and jobs: which model answers, with which account | server bootstrap (`Runtime.init_default_*`); a committed write (CanAdmin): `POST /api/v1/runtime/models`, `POST /api/v1/runtime/models/accounts`, `POST /api/v1/runtime/config/raw` | process restart, a committed write, or **Read again** on the Models screen | `boot_static` | a hand edit is not read by a running server until a restart or **Read again**, which is a write of the current file with no changes; a committed write publishes the text it wrote; a text that does not load is not saved |
@@ -49,8 +50,12 @@ The key distinction is:
 
 Operational meaning:
 
-- This file is a startup default injector, not a live runtime tuning plane.
-- If live tuning is needed, the correct target is `Runtime_params`.
+- A setting has one place. A `runtime.toml` key is not also a
+  `Runtime_params` parameter.
+- `applies` in
+  [`keeper_runtime_setting_registry.ml`](../lib/config/keeper_runtime_setting_registry.ml)
+  says when a saved value takes effect. A row is `On_save` when every consumer
+  calls its accessor at each use.
 
 ### `keepers/*.toml`
 

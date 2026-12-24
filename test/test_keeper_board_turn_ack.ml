@@ -564,10 +564,9 @@ data: [DONE]
   let loop_held, release_loop_held = hold () in
   submit_chat "kmsg-holds-the-slot-for-the-loop";
   within (fun () -> Eio.Promise.await loop_held);
-  (match Runtime_params.set Runtime_settings.keeper_keepalive_interval_sec 1 with
-   | Ok () -> () | Error detail -> failwith detail);
-  Eio.Switch.on_release sw (fun () ->
-    Runtime_params.clear Runtime_settings.keeper_keepalive_interval_sec);
+  let interval = Env_config_keeper.KeeperKeepalive.interval_sec_env in
+  Config_boot_overrides.set interval "1";
+  Eio.Switch.on_release sw (fun () -> Config_boot_overrides.clear interval);
   let presence () = Otel_metric_store.metric_value_or_zero
     Keeper_metrics.(to_string HeartbeatSuccesses) ~labels:[ "keeper", keeper_name ] () in
   let stop = Atomic.make false in

@@ -1484,13 +1484,13 @@ let test_supervisor_and_rotation_bounds_reach_boot () =
       [ "MASC_KEEPER_SUPERVISOR_SWEEP_SEC", raw ]
     @@ fun () ->
     check (float 0.) "boot value respects scheduler bounds" expected
-      (Runtime_params.get Runtime_settings.keeper_supervisor_sweep_sec))
+      (Env_config_keeper.KeeperSupervisor.sweep_interval_sec ()))
     ["0", 10.; "121", 120.];
   List.iter (fun raw ->
     Masc_test_deps.with_file_owned_values
       [ "MASC_KEEPER_SUPERVISOR_SWEEP_SEC", raw ]
     @@ fun () ->
-    match Runtime_params.get Runtime_settings.keeper_supervisor_sweep_sec with
+    match Env_config_keeper.KeeperSupervisor.sweep_interval_sec () with
     | _ -> failf "non-finite %s must raise Config_error" raw
     | exception Env_config_core.Config_error _ -> ())
     ["nan"; "infinity"];
@@ -1572,14 +1572,6 @@ let test_boot_settings_reach_consumers_and_projection () =
     ; "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC", "23"; "MASC_KEEPER_SNAPSHOT_SEC", "45"
     ; "MASC_KEEPER_WORK_AS_HEARTBEAT", "false"; "MASC_KEEPER_SLEEP_CHUNK_SEC", "1.5"
     ; "MASC_KEEPER_SUPERVISOR_SWEEP_SEC", "11"; "MASC_KEEPER_DEBUG", "true" ];
-  check int "heartbeat runtime parameter reads the boot setting" 23
-    (Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec);
-  check int "snapshot runtime parameter reads the boot setting" 45
-    (Runtime_params.get Runtime_settings.keeper_snapshot_sec);
-  check bool "work heartbeat runtime parameter reads the boot setting" false
-    (Runtime_params.get Runtime_settings.keeper_work_as_hb_enabled);
-  check (float 0.) "supervisor runtime parameter reads the boot setting" 11.
-    (Runtime_params.get Runtime_settings.keeper_supervisor_sweep_sec);
   check bool "debug reads boot configuration" true (Env_config.KeeperRuntime.debug ());
   check (float 0.0001) "sleep chunk reads boot configuration" 1.5
     (Env_config.KeeperKeepalive.sleep_chunk_sec ());
@@ -1633,6 +1625,50 @@ let test_boot_settings_reach_consumers_and_projection () =
     first (Fs_compat.load_file (path ^ ".1"));
   check string "the appended row starts the fresh file"
     "{\"boot\":true}\n" (Fs_compat.load_file path)
+;;
+
+let test_a_save_puts_only_the_values_read_at_each_use_in_force () =
+  with_env "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC" None @@ fun () ->
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  let interval_sec = Env_config_keeper.KeeperKeepalive.interval_sec in
+  let sweep_sec = Env_config_keeper.KeeperSupervisor.sweep_interval_sec in
+  let shipped_interval_sec = interval_sec () in
+  let save toml =
+    write_toml base_path toml;
+    Keeper_runtime_config.apply_saved ~base_path
+  in
+  let saved toml =
+    match save toml with
+    | Ok () -> ()
+    | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure)
+  in
+  let status toml key =
+    let open Yojson.Safe.Util in
+    Keeper_runtime_config.settings_projection_to_yojson (parse_or_fail toml)
+    |> to_list
+    |> List.find (fun row -> row |> member "key" = `String key)
+    |> member "application_status"
+    |> to_string
+  in
+  write_toml base_path "[heartbeat]\ninterval_sec = 23\n[supervisor]\nsweep_sec = 11.0\n";
+  (match Keeper_runtime_config.load_and_apply ~base_path with
+   | Ok (_ : int) -> ()
+   | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
+  let edited = "[heartbeat]\ninterval_sec = 31\n[supervisor]\nsweep_sec = 12.0\n" in
+  saved edited;
+  check int "the interval holds from the save on" 31 (interval_sec ());
+  check string "and is said to hold" "applied" (status edited "heartbeat.interval_sec");
+  saved (edited ^ "[turn]\ntemperature = 0.4\n");
+  check int "saving another key keeps it" 31 (interval_sec ());
+  check (float 0.) "and puts the other key in force" 0.4 (Env_config_keeper.KeeperTurn.temperature ());
+  check (float 0.) "the sweep keeps the boot value" 11. (sweep_sec ());
+  check string "and is said to wait" "pending_restart" (status edited "supervisor.sweep_sec");
+  check bool "a value out of range is refused" true
+    (Result.is_error (save "[heartbeat]\ninterval_sec = 0\n"));
+  check int "and leaves the one in force" 31 (interval_sec ());
+  saved "[supervisor]\nsweep_sec = 12.0\n";
+  check int "a removed key goes back to the build's value" shipped_interval_sec (interval_sec ())
 ;;
 
 let test_zero_retention_toml_reaches_legacy_jsonl_rotation () =
@@ -1729,6 +1765,8 @@ let () =
         ; test_case "load_and_apply records boot override" `Quick test_load_and_apply_records_boot_override
         ; test_case "boot settings reach consumers and projection" `Quick
             test_boot_settings_reach_consumers_and_projection
+        ; test_case "a save puts only the values read at each use in force" `Quick
+            test_a_save_puts_only_the_values_read_at_each_use_in_force
         ; test_case "every failure kind has a label" `Quick
             test_every_failure_kind_has_a_label
         ; test_case "removed TOML overlay is pending restart" `Quick

@@ -163,8 +163,8 @@ type stage_timing = {
 val stage_timing_ring_size : unit -> int
 
 val create_stage_timing : unit -> stage_timing
-(** Empty rings of [stage_timing_ring_size ()] samples each. The size is read
-    here, so a changed setting applies at the next lane start. *)
+(** Empty rings of [stage_timing_ring_size ()] samples each. The size is
+    read here; a changed setting reaches it after the server restarts. *)
 
 val record_stage : stage_ring -> started:float -> finished:float -> unit
 (** Keep one run of a stage; a full ring drops its oldest sample. *)
@@ -200,7 +200,7 @@ val next_staggered_tick :
 
 val next_turn_tick_opt : now:float -> keeper_name:string -> float option
 (** The next tick boundary for the Keeper after [now], on the tick length the
-    [keeper.turn_tick_sec] setting names. [None] when the tick is off. *)
+    runtime.toml [heartbeat.turn_tick_sec] names. [None] when the tick is off. *)
 
 val next_turn_tick : now:float -> keeper_name:string -> float
 (** [next_turn_tick_opt] without the option: [now] when the tick is off, so an

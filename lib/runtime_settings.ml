@@ -151,126 +151,7 @@ let dashboard_min_border_length =
             min_value = Some (`Int 20); max_value = Some (`Int 200); choices = [] }
     ()
 
-(** Threshold for surfacing a stuck-agent warning in dashboard labels. *)
-let dashboard_agent_stuck_threshold_sec =
-  register_float
-    ~key:"dashboard.agent_stuck_threshold_sec"
-    ~default:(fun () -> Env_config_runtime.Dashboard.agent_stuck_threshold_sec ())
-    ~min:60.0 ~max:(7.0 *. Masc_time_constants.day)
-    ~meta:{
-      description = "대시보드 STUCK 상태 임계값(초)";
-      value_type = "float";
-      min_value = Some (`Float 60.0);
-      max_value = Some (`Float (7.0 *. Masc_time_constants.day)); choices = [] }
-    ()
-
-(* ── keeper_lifecycle surface ────────────────────────────────── *)
-
-let keeper_supervisor_sweep_sec =
-  register_float
-    ~key:"keeper.supervisor_sweep_sec"
-    ~default:Env_config_keeper.KeeperSupervisor.sweep_interval_sec
-    ~min:Env_config_keeper.KeeperSupervisor.sweep_interval_min_sec
-    ~max:Env_config_keeper.KeeperSupervisor.sweep_interval_max_sec
-    ~meta:{ description = "Supervisor sweep 주기(초)";
-            value_type = "float";
-            min_value = Some (`Float Env_config_keeper.KeeperSupervisor.sweep_interval_min_sec);
-            max_value = Some (`Float Env_config_keeper.KeeperSupervisor.sweep_interval_max_sec); choices = [] }
-    ()
-
-let keeper_keepalive_interval_sec =
-  Runtime_params.register
-    ~key:"keeper.keepalive_interval_sec"
-    ~default:Env_config_keeper.KeeperKeepalive.interval_sec
-    ~validate:(fun interval_sec ->
-      if interval_sec > 0
-      then Ok ()
-      else Error "keeper.keepalive_interval_sec must be a positive integer")
-    ~serialize:(fun interval_sec -> `Int interval_sec)
-    ~deserialize:deserialize_int
-    ~meta:
-      { description = "Heartbeat 주기(초)"
-      ; value_type = "int"
-      ; min_value = Some (`Int 1)
-      ; max_value = None
-      ; choices = []
-      }
-    ()
-
-(* The wire form, the runtime.toml form and the picker label are one
-   vocabulary. The Keeper wake RFC names the setting keeper.turn_tick_sec and
-   runtime.toml holds it under heartbeat.turn_tick_sec with the same text.
-   The domain is only partly closed: the picker offers [off], and the tick
-   length is typed. *)
-let keeper_turn_tick_sec =
-  let parse text =
-    Result.map_error
-      (fun detail -> "keeper.turn_tick_sec: " ^ detail)
-      (Env_config_keeper.KeeperKeepalive.turn_tick_of_string text)
-  in
-  Runtime_params.register
-    ~key:"keeper.turn_tick_sec"
-    ~default:(fun () ->
-      match Env_config_keeper.KeeperKeepalive.turn_tick_sec () with
-      | Ok tick -> tick
-      | Error detail -> raise (Env_config_core.Config_error detail))
-    (* The reader's parser is the judge. A value that does not read back is
-       not one this param holds, whatever handed it over. *)
-    ~validate:(fun tick ->
-      match
-        Env_config_keeper.KeeperKeepalive.turn_tick_of_string
-          (Env_config_keeper.KeeperKeepalive.turn_tick_to_string tick)
-      with
-      | Ok (_ : Env_config_keeper.KeeperKeepalive.turn_tick) -> Ok ()
-      | Error detail -> Error ("keeper.turn_tick_sec: " ^ detail))
-    ~serialize:(fun tick ->
-      `String (Env_config_keeper.KeeperKeepalive.turn_tick_to_string tick))
-    (* The TUI reads a bare argument as JSON first, so a typed [60] arrives as
-       an [Int]. It is the same seconds. *)
-    ~deserialize:(function
-      | `String text -> parse text
-      | `Int seconds -> parse (string_of_int seconds)
-      | `Float seconds ->
-          (* The spelling that reads back to the same number. *)
-          parse
-            (Config_boot_overrides.typed_value_to_string
-               (Config_boot_overrides.Float seconds))
-      | other ->
-          Error
-            (Printf.sprintf
-               "keeper.turn_tick_sec: expected the text off or a number of seconds, got %s"
-               (Json_util.kind_name other)))
-    ~meta:
-      { description =
-          "at_tick 입력이 Keeper 를 깨우는 간격(초). off 면 바로 깨우고, 숫자면 그 Keeper 의 다음 틱 경계에 깨운다"
-      ; value_type = "enum"
-      ; min_value = None
-      ; max_value = None
-      ; choices = [ "off" ]
-      }
-    ()
-
 (* ── keeper_diagnostics surface ───────────────────────────────── *)
-
-let keeper_snapshot_sec =
-  register_int
-    ~key:"keeper.snapshot_sec"
-    ~default:Env_config_keeper.KeeperRuntime.snapshot_sec
-    ~min:15 ~max:Masc_time_constants.hour_int
-    ~meta:{ description = "Snapshot 캡처 주기(초)";
-            value_type = "int";
-            min_value = Some (`Int 15);
-            max_value = Some (`Int Masc_time_constants.hour_int); choices = [] }
-    ()
-
-let keeper_work_as_hb_enabled =
-  register_bool
-    ~key:"keeper.work_as_hb_enabled"
-    ~default:Env_config_keeper.WorkAsHeartbeat.enabled
-    ~meta:{ description = "Work-as-heartbeat 활성화 여부";
-            value_type = "bool";
-            min_value = None; max_value = None; choices = [] }
-    ()
 
 (* Retention: how much of a keeper's past a store keeps. An operator reads the
    disk it costs and the history it wants to be able to look at, and those pull
@@ -309,16 +190,6 @@ let keeper_checkpoint_save_min_interval_sec =
             min_value = Some (`Float 0.0); max_value = Some (`Float 600.0); choices = [] }
     ()
 
-let keeper_stage_timing_ring_size =
-  register_int
-    ~key:"keeper.stage_timing_ring_size"
-    ~default:(fun () -> Env_config_keeper.KeeperProactive.stage_timing_ring_size ())
-    ~min:10 ~max:1000
-    ~meta:{ description = "Stage timing ring buffer 크기 (fiber restart 시 적용)";
-            value_type = "int";
-            min_value = Some (`Int 10); max_value = Some (`Int 1000); choices = [] }
-    ()
-
 (* Whether identity scalars (a `user:` login in a GitHub hosts.yml) mined
    from keeper secret files are masked as [REDACTED] in chat text and tool
    output. Credential-shaped values are always masked
@@ -339,36 +210,12 @@ let keeper_chat_redact_identity_scalars =
             min_value = None; max_value = None; choices = [] }
     ()
 
-(* ── schedule retention surface ──────────────────────────────── *)
-
-(* How long a finished schedule stays in the ledger after the wake that ended
-   it. Every mutation rewrites the ledger whole, so this is what a tick's write
-   costs: a live ledger held 1,250 finished schedules against 22 live ones,
-   4.3 MB (2026-09-16). Keeping less writes less and looks back less far, and
-   which side matters is the operator's call, so the pass reads this rather
-   than a number the binary carried. *)
-let schedule_terminal_retention_days =
-  register_int
-    ~key:"schedule.terminal_retention_days"
-    ~default:(fun () ->
-      Env_config_runtime_services.Maintenance.terminal_schedule_retention_days ())
-    ~min:1 ~max:365
-    ~meta:{ description =
-              "끝난 스케줄을 원장에 며칠 더 두는지. 그동안 아무 것도 더 \
-               쓰이지 않으면 그 스케줄과 깨움 기록이 사라지고, 남긴 메모는 \
-               그대로 있는다. 한 번도 실행되지 않은 스케줄은 여기서 지워지지 \
-               않는다";
-            value_type = "int";
-            min_value = Some (`Int 1); max_value = Some (`Int 365); choices = [] }
-    ()
-
 (* ── task archive retention surface ──────────────────────────── *)
 
 (* How long a terminal task stays in the live backlog before the periodic
    archive pass moves it to tasks-archive.json. [Workspace_gc.archive_terminal_tasks]
    deliberately has no default retention policy — the caller owns the
-   horizon — so the default lives here at the composition root, next to the
-   schedule retention surface the same maintenance block already reads.
+   horizon — so the default lives here at the composition root.
    Aligned with maintenance.jsonl_retention_days (30d as shipped). *)
 let task_archive_retention_days =
   register_int
@@ -476,7 +323,6 @@ let ensure_init () =
   let (_ : _) = Runtime_params.get dashboard_max_pending_tasks in
   let (_ : _) = Runtime_params.get dashboard_max_recent_messages in
   let (_ : _) = Runtime_params.get dashboard_min_border_length in
-  let (_ : _) = Runtime_params.get dashboard_agent_stuck_threshold_sec in
   let (_ : _) = Runtime_params.get Connector_trigger_params.discord in
   let (_ : _) = Runtime_params.get Connector_trigger_params.slack in
   Keeper_config.ensure_runtime_params_init ()

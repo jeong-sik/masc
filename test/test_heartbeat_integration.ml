@@ -1607,15 +1607,10 @@ let test_fresh_lane_serves_immediate_patchbay_before_warmup () =
    before proactive work is due. The turn tick is off, so only the wake check
    can end the lane's sleep in time. *)
 let test_fresh_lane_waits_for_starting_addons () =
-  let tick = Masc.Runtime_settings.keeper_turn_tick_sec in
-  Fun.protect
-    ~finally:(fun () -> Runtime_params.clear tick)
-    (fun () ->
-      (match Runtime_params.set tick Env_config_keeper.KeeperKeepalive.Off with
-       | Ok () -> ()
-       | Error detail -> failf "the turn tick was refused: %s" detail);
-      serve_immediate_patchbay_before_warmup ~addon_starting:true
-        ~keeper_name:"fresh-lane-patchbay-addons" ())
+  Masc_test_deps.with_saved_value
+    Env_config_keeper.KeeperKeepalive.turn_tick_sec_env "off"
+    (serve_immediate_patchbay_before_warmup ~addon_starting:true
+       ~keeper_name:"fresh-lane-patchbay-addons")
 
 (* #34673: a fiber that starts with a failure streak left by earlier turns must
    not report a failed turn before it has run one. After a server restart the

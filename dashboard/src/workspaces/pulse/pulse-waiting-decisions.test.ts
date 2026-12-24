@@ -3,7 +3,6 @@ import type { ReviewObservation, ReviewStopCause } from '../../lib/review-observ
 import type {
   HitlSourceStatusMap,
   PendingApprovalItem,
-  PendingAskItem,
   PendingGateItem,
   PendingGoalConfirmItem,
   PendingVerificationItem,
@@ -14,6 +13,7 @@ import {
   waitingDecisionSourceNotes,
   waitingElsewhereNote,
 } from './pulse-waiting-decisions'
+import { makePendingAsk } from '../../test-support/pending-ask'
 
 const T0_SEC = 1_795_000_000
 
@@ -216,15 +216,7 @@ describe('workspaces/pulse waiting decisions', () => {
   })
 
   it('orders the shell rows with the rest of the queue: held calls first, then the longest wait', () => {
-    const ask: PendingAskItem = {
-      askId: 'ask-1',
-      keeper: 'sample-keeper',
-      prompt: 'Which branch?',
-      questionCount: 1,
-      askedAt: T0_SEC + 30,
-      workspaceId: 'default', pushedToOperator: null,
-      revision: 'a-1',
-    }
+    const ask = makePendingAsk({ askedAt: T0_SEC + 30 })
     const ordered = orderAttentionRows([
       ...buildAttentionQueue({ approvals: [], asks: [ask], keepers: [] }),
       ...buildWaitingDecisionRows({

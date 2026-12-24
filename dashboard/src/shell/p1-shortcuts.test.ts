@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuickPeekDrawer } from '../components/primitives/quick-peek-drawer'
 import { activeWorkspaceId, authSession, resetAuthStateForTests } from '../core/auth'
 import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
+import { makePendingAsk } from '../test-support/pending-ask'
 import { App, cycleWorkspaceSubtab, focusCurrentSearchInput } from '../app'
 import { resetRouterForTests, currentRoute } from '../routes/router'
 import { useKeyboardListNav } from '../lib/use-keyboard-list-nav'
@@ -578,22 +579,11 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(document.activeElement).toBe(view.getByTestId('shortcut-search'))
   })
 
-  it('keeps bare j and Korean ㅓ for list navigation when FastApprovalStrip has a pending Ask and jumps on Shift+J / Alt+J', async () => {
-    const ws = activeWorkspaceId.peek()
-    const askId = 'ask-shift-j'
+  it('keeps bare j and Korean ㅓ for list navigation when FastApprovalStrip has a pending Ask, and opens and closes it on Shift+J / Alt+J', async () => {
+    // The form is a file of its own, read here so that no key below waits for it.
+    await import('./ask-strip-panel')
     resetRouterForTests('/lanes')
-    pendingAsks.value = [
-      {
-        askId,
-        keeper: 'writer',
-        prompt: 'Pick one option?',
-        questionCount: 1,
-        askedAt: 1_700_000_000,
-        workspaceId: ws,
-        pushedToOperator: null,
-        revision: 'r1',
-      },
-    ]
+    pendingAsks.value = [makePendingAsk({ workspaceId: activeWorkspaceId.peek() })]
 
     const items = ['alpha', 'beta', 'gamma'] as const
     function ListWithStripHarness() {
@@ -615,36 +605,31 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     await act(async () => { await Promise.resolve() })
     const options = view.getAllByRole('option')
     expect(options[0]?.getAttribute('data-kbd-active')).toBe('true')
-    expect(view.container.querySelector('.ap-fast-strip--ask .ap-kbd')?.textContent).toBe('Shift+J')
+    const question = () => view.queryByRole('region', { name: /의 질문$/ })
 
-    // Bare j and Korean ㅓ move the list cursor down without jumping to /work/inbox.
+    // Bare j and Korean ㅓ move the list cursor down and open nothing.
     fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' })
-    expect(currentRoute.peek().path).toBe('/lanes')
     expect(options[1]?.getAttribute('data-kbd-active')).toBe('true')
-
     fireEvent.keyDown(window, { key: 'ㅓ', code: 'KeyJ' })
-    expect(currentRoute.peek().path).toBe('/lanes')
     expect(options[2]?.getAttribute('data-kbd-active')).toBe('true')
+    await act(async () => { await Promise.resolve() })
+    expect(question()).toBeNull()
 
-    // Shift+J and Korean Shift+ㅓ jump directly to the pending Ask in Inbox.
+    // Shift+J opens the question on this screen, and Korean Shift+ㅓ is the same key.
     fireEvent.keyDown(window, { key: 'J', code: 'KeyJ', shiftKey: true })
-    expect(currentRoute.peek().path).toBe('/work/inbox/' + askId)
-    expect(currentRoute.peek().entityId).toBe(askId)
-
-    act(() => { resetRouterForTests('/lanes') })
+    await waitFor(() => { expect(question()).not.toBeNull() })
     fireEvent.keyDown(window, { key: 'ㅓ', code: 'KeyJ', shiftKey: true })
-    expect(currentRoute.peek().path).toBe('/work/inbox/' + askId)
-    expect(currentRoute.peek().entityId).toBe(askId)
+    expect(question()).toBeNull()
 
-    // While typing in an input, Alt+Shift+J is ignored and Alt+J jumps to Inbox.
-    act(() => { resetRouterForTests('/lanes') })
+    // While typing in an input, Alt+Shift+J is ignored and Alt+J opens it.
     const input = view.getByTestId('list-composer')
     input.focus()
+    fireEvent.keyDown(input, { key: 'J', code: 'KeyJ', shiftKey: true })
     fireEvent.keyDown(input, { key: 'Ô', code: 'KeyJ', altKey: true, shiftKey: true })
-    expect(currentRoute.peek().path).toBe('/lanes')
-
+    await act(async () => { await Promise.resolve() })
+    expect(question()).toBeNull()
     fireEvent.keyDown(input, { key: '∆', code: 'KeyJ', altKey: true })
-    expect(currentRoute.peek().path).toBe('/work/inbox/' + askId)
-    expect(currentRoute.peek().entityId).toBe(askId)
-  })
+    await waitFor(() => { expect(question()).not.toBeNull() })
+    expect(currentRoute.peek().path).toBe('/lanes')
+  }, 60_000)
 })

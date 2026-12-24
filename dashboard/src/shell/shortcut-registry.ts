@@ -158,10 +158,10 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     id: 'approval-jump',
     group: 'approval',
     keys: ['Shift+J'],
-    label: { ko: '기다리는 승인 · 질문 열기', en: 'Open pending item in Inbox' },
+    label: { ko: '기다리는 승인 · 질문 열기', en: 'Open the waiting item' },
     description: {
-      ko: '기다리는 항목이 있는 「승인 · 질문」 화면으로 갑니다 (입력 중에는 Alt+J).',
-      en: 'Jump directly to Inbox for the pending ask, approval, or gate (Alt+J while typing).',
+      ko: '기다리는 질문을 지금 화면에서 펼치고, 다른 항목은 「승인 · 질문」 화면에서 엽니다 (입력 중에는 Alt+J).',
+      en: 'Unfold the waiting question on this screen, or open any other item in Inbox (Alt+J while typing).',
     },
     keywords: ['j', 'shift', 'alt', 'inbox', 'ask', 'approval', 'gate', '답변', '인박스', '질문'],
     workspaces: ['work'],

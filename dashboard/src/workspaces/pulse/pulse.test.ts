@@ -1,6 +1,7 @@
 import { QUIET_LOOP, quietPulseResponse } from '../../test-support/pulse-graphql'
 import { pulseKeeperRows } from '../../test-support/keeper-rows'
 import { graphqlOperation } from '../../test-support/graphql-request'
+import { makePendingAsk } from '../../test-support/pending-ask'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import {
   isKeepersRosterGqlUrl,
@@ -131,16 +132,7 @@ function heldCall(over: Partial<PendingApprovalItem> = {}): PendingApprovalItem 
 
 /** A Keeper ask the shell holds as open. */
 function openAsk(over: Partial<PendingAskItem> = {}): PendingAskItem {
-  return {
-    askId: 'ask-1',
-    keeper: 'sample-keeper',
-    prompt: 'Which branch?',
-    questionCount: 1,
-    askedAt: 1_700_000_000,
-    workspaceId: 'default', pushedToOperator: null,
-    revision: 'a-1',
-    ...over,
-  }
+  return makePendingAsk({ keeper: 'sample-keeper', prompt: 'Which branch?', askedAt: 1_700_000_000, ...over })
 }
 
 const USAGE_NOW = 1_700_000_000

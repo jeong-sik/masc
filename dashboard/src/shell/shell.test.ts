@@ -96,6 +96,7 @@ import {
   isKeeperAsksOpenRead,
   isScheduledAutomationPageRead,
 } from '../test-support/gate-graphql'
+import { makePendingAsk } from '../test-support/pending-ask'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 
 const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
@@ -379,7 +380,7 @@ describe('Proposal A+ Shell components', () => {
       expect(container.textContent).toContain('Awaiting Verifications (조회 실패)')
     })
     expect(container.textContent).not.toContain(askEmpty)
-    expect(strip()?.textContent).toContain('일부 미확인')
+    expect(strip()).toBeNull()
     expect(inboxBadge()).toBe('?')
 
     recovered = true
@@ -389,10 +390,11 @@ describe('Proposal A+ Shell components', () => {
     expect(inboxBadge()).toBe('0')
   })
 
-  it('opens the pending Ask by its ID and skips only the answer currently visible in this session', async () => {
-    const ask = { askId: 'first', keeper: 'writer', prompt: 'Review this?', questionCount: 1, askedAt: 1, workspaceId: 'default', pushedToOperator: null, revision: 'r1' }
-    const other = { ...ask, askId: 'a/b #2' }
+  it('on a phone, opens the pending Ask by its ID and skips only the answer currently visible in this session', async () => {
+    const ask = makePendingAsk({ askId: 'first' })
+    const other = makePendingAsk({ askId: 'a/b #2' })
     await act(async () => {
+      viewportWidth.value = 390
       pendingAsks.value = [ask, other]
       visibleInboxAsk.value = { epoch: sessionEpoch.peek(), askId: ask.askId }
       render(h(FastApprovalStrip, {}), { container })
@@ -409,9 +411,8 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('ignores a retired Inbox Ask shortcut before the shell effect updates', async () => {
-    const ask = { askId: 'old-ask', keeper: 'writer', prompt: 'Review this?', questionCount: 1, askedAt: 1, workspaceId: 'default', pushedToOperator: null, revision: 'r1' }
     await act(async () => {
-      pendingAsks.value = [ask]
+      pendingAsks.value = [makePendingAsk()]
       render(h(FastApprovalStrip, {}), { container })
     })
     navigate('/observability/pulse')
@@ -680,14 +681,15 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       render(h(FastApprovalStrip, {}), { container })
     })
-    expect(container.textContent).toContain('GATE · 2')
+    const tag = () => container.querySelector('.ap-fast-pill')?.textContent
+    expect(tag()).toContain('2')
     expect(container.textContent).toContain('masc_git_push')
 
     pendingGateApprovals.value = []
     await act(async () => {
       render(h(FastApprovalStrip, {}), { container })
     })
-    expect(container.textContent).toContain('GOAL CONFIRM · 1')
+    expect(tag()).not.toMatch(/\d/)
     expect(container.textContent).toContain('Release v0.83')
 
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
@@ -1143,7 +1145,7 @@ describe('Proposal A+ Shell components', () => {
     expect(strip?.querySelector('[data-testid="fast-approval-locked"]')?.textContent).toContain('답할 권한 없음')
     expect(strip?.querySelector('.ap-fast-deny')).toBeNull()
 
-    // 3. Source failure surfaces explicit (조회 실패) in Quick-Peek & FastApprovalStrip
+    // 3. Source failure surfaces explicit (조회 실패) in Quick-Peek
     resetShellStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const failFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

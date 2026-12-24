@@ -26,7 +26,7 @@ import {
 } from '../core/auth'
 import { graphql, readInlineData } from 'relay-runtime'
 import { readDashboardGateQueue } from '../api/dashboard-gate-read'
-import { readOpenKeeperAsks } from '../api/keeper-asks-read'
+import { readOpenKeeperAsks, type OpenKeeperAsk } from '../api/keeper-asks-read'
 import { readKeeperToolApprovals, toolApprovalRefusalMessage, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
 import { fetchRelayQuery } from '../core/relay-environment'
 import { apiGet, apiMutate, type ApiError } from '../core/transport'
@@ -1055,17 +1055,10 @@ function pendingApprovalsOf(
   return items
 }
 
-export interface PendingAskItem {
-  readonly askId: string
-  readonly keeper: string
+export interface PendingAskItem extends Omit<OpenKeeperAsk, 'promptSummary'> {
+  /** The first question's text, for a line that names the whole ask. */
   readonly prompt: string
-  readonly questionCount: number
-  readonly askedAt: number | null
   readonly workspaceId: string
-  readonly revision: string
-  /** Whether the server pushes this wait to the browsers of the operator's
-   *  Admin accounts; null when it cannot say whose Keeper asks. */
-  readonly pushedToOperator: boolean | null
 }
 
 export interface PendingGateItem {
@@ -1198,12 +1191,6 @@ export const inboxPendingCount = computed<number>(
     + pendingGoalConfirmations.value.length,
 )
 
-export const hasFastApprovalStripContent = computed<boolean>(
-  () =>
-    inboxPendingCount.value > 0
-    || (canAccessMemberWorkspace(authSession.value) && inboxUncheckedSources.value.length > 0),
-)
-
 export const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
 /** The read behind each list, as the server's notices name it. */
 const HITL_SOURCE_READS: Readonly<Record<HitlSourceKey, ServerRead>> = {
@@ -1327,15 +1314,10 @@ function fetchSingleHitlSource(
         if (asksRes.ok) {
           acceptHitlAnswer('asks')
           clearHitlIncident('asks')
-          pendingAsks.value = asksRes.value.map((ask) => ({
-            askId: ask.askId,
-            keeper: ask.keeper,
-            prompt: ask.promptSummary ?? 'Keeper awaiting operator answer',
-            questionCount: ask.questionCount,
-            askedAt: ask.askedAt,
+          pendingAsks.value = asksRes.value.map(({ promptSummary, ...ask }) => ({
+            ...ask,
+            prompt: promptSummary ?? 'Keeper awaiting operator answer',
             workspaceId,
-            revision: ask.revision,
-            pushedToOperator: ask.pushedToOperator,
           }))
           setHitlSourceState('asks', { kind: 'ok' })
         } else {

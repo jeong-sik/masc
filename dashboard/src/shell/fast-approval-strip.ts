@@ -1,37 +1,35 @@
 /**
- * Conditional 1-Row Fast-Path Approval Strip (`Proposal A+` + `code-reviewer-sister` K4).
+ * The line under the top bar: the first thing that waits on the operator, handled where they are.
  *
- * - Shows pending actions or incomplete Inbox reads and collapses after a confirmed empty read.
+ * - A tool approval comes first, then a Keeper's question, a Channel Gate request and a Goal to confirm.
+ *   With nothing waiting there is no line.
  * - Wraps every approve/deny mutation in `TargetLockedAction` displaying immutable
  *   `(workspace_id, keeper, request_id, revision)` and auto-locking on revision or epoch drift.
- * - Supports `[Y]` Approve, `[N]` Deny, `[Shift+J]` Jump to Inbox (`Alt+Y` / `Alt+N` / `Alt+J` while typing).
- * - Adapts cleanly to the phone layout as a 1-line compact triage banner (`<=2` taps).
+ * - A question is answered here (`ask-strip.ts`). A phone answers it in the Inbox.
+ * - Supports `[Y]` Approve, `[N]` Deny, `[Shift+J]` open the question or the Inbox (`Alt+Y` / `Alt+N` / `Alt+J` while typing).
  */
 
 import { html } from '../lib/html'
 import {
-  type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
-  useCallback,
   useEffect,
   useRef,
   useState,
 } from 'react'
+import { KeeperBadge } from '../components/keeper-badge'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
-import { isEditableTarget, preventRepeatedEnter } from '../lib/keyboard'
+import { isDismissEscape, isEditableTarget } from '../lib/keyboard'
 import {
   activeWorkspaceId,
-  authSession,
-  canAccessMemberWorkspace,
   sessionEpoch,
 } from '../core/auth'
 import { TargetLockedAction, type TargetLockState } from '../components/primitives/target-locked-action'
 import { navigate } from '../routes/router'
+import { AskStripForm, AskStripRow, useAskStrip } from './ask-strip'
 import {
   commandPaletteOpen,
-  formatInboxPendingCount,
-  hitlLoading,
-  inboxUncheckedSources,
+  inboxPendingCount,
   isMobileViewport,
   isPhoneOnItsSide,
   mobileMoreOpen,
@@ -42,21 +40,19 @@ import {
   pushShellToast,
   readPendingHitlNow,
   submitFastToolApproval,
-  toggleQueueContextOverlay,
-  uncheckedHitlStatusLabel,
   visibleInboxAsk,
   type PendingApprovalItem,
 } from './shell-state'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import { ROUTE, entityPath } from '../routes/paths'
 
+/** A row another person answers must not hide one this session can answer. */
+function firstToAnswer<T extends { readonly viewerCanAnswer: boolean }>(rows: readonly T[]): T | null {
+  return rows.find(row => row.viewerCanAnswer) ?? rows[0] ?? null
+}
+
 export function FastApprovalStrip(): ReactElement | null {
-  const session = authSession.value
-  const approvals = pendingApprovals.value
-  const asks = pendingAsks.value
-  const gates = pendingGateApprovals.value
-  const goalConfirms = pendingGoalConfirmations.value
-  const inboxUnchecked = inboxUncheckedSources.value
+  const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
   const [submittingId, setSubmittingId] = useState<string | null>(null)
   const submittingRef = useRef<string | null>(null)
@@ -64,20 +60,25 @@ export function FastApprovalStrip(): ReactElement | null {
   const [capturedApprovalId, setCapturedApprovalId] = useState<string | null>(null)
   const [capturedRevision, setCapturedRevision] = useState<string | null>(null)
 
-  // A row another person answers must not hide one this session can answer.
-  const headApproval = approvals.find(row => row.viewerCanAnswer) ?? approvals[0] ?? null
-  const inboxEpoch = sessionEpoch.value
+  const headApproval = firstToAnswer(pendingApprovals.value)
   const displayed = visibleInboxAsk.value
-  const headAsk = asks.find(ask => displayed?.epoch !== inboxEpoch || displayed.askId !== ask.askId) ?? null
-  const inboxPath = !headApproval && headAsk ? entityPath(ROUTE.workInbox, headAsk.askId) : ROUTE.workInbox
+  const shownInInbox = displayed?.epoch === epoch ? displayed.askId : null
+  const askStrip = useAskStrip(epoch, shownInInbox)
+  const openAsk = mobile ? null : askStrip.openAsk
+  const headAsk = openAsk ?? firstToAnswer(pendingAsks.value.filter(ask => ask.askId !== shownInInbox))
+  const headGate = pendingGateApprovals.value[0] ?? null
+  // A phone shows the line only while a Keeper waits. A Goal to confirm waits in Inbox, which its Work tab counts.
+  const headGoalConfirm = mobile ? null : pendingGoalConfirmations.value[0] ?? null
+
   // Called for a click React hands over and for a key the window listener below hears.
-  const openInbox = useCallback((event: Pick<Event, 'preventDefault'>) => {
-    if (sessionEpoch.peek() !== inboxEpoch) return
+  const jump = (event: Pick<Event, 'preventDefault'>) => {
+    if (sessionEpoch.peek() !== epoch) return
     event.preventDefault()
-    navigate(inboxPath)
-  }, [inboxEpoch, inboxPath])
-  const headGate = gates[0] ?? null
-  const headGoalConfirm = goalConfirms[0] ?? null
+    if (openAsk) askStrip.close()
+    else if (headApproval || !headAsk) navigate(ROUTE.workInbox)
+    else if (mobile) navigate(entityPath(ROUTE.workInbox, headAsk.askId))
+    else askStrip.show(headAsk)
+  }
 
   useEffect(() => {
     if (headApproval && headApproval.approvalId !== capturedApprovalId) {
@@ -118,16 +119,10 @@ export function FastApprovalStrip(): ReactElement | null {
       })
   }
 
-  // One press answers one approval. Once it is answered, the next one has the
-  // same keys and buttons before anyone has read it, so what is left of the press
-  // is not taken: the repeats of a held key, and the second click of a double one.
-  const decideOnClick = (approval: PendingApprovalItem, decision: 'approve' | 'deny') => (event: ReactMouseEvent) => {
-    if (event.detail <= 1) submitDecision(approval, decision)
-  }
+  const empty = !headApproval && !headAsk && !headGate && !headGoalConfirm
 
   useEffect(() => {
-    // The keys follow the strip: a phone hides a Goal confirmation, so Shift+J waits too.
-    if (!headApproval && !headAsk && !headGate && (mobile || !headGoalConfirm)) return
+    if (empty) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (commandPaletteOpen.peek() || mobileMoreOpen.peek()) return
@@ -141,16 +136,22 @@ export function FastApprovalStrip(): ReactElement | null {
       const key = event.altKey && codeKey ? codeKey : event.key.toLowerCase()
       const typing = isEditableTarget(event.target)
 
+      if (openAsk && !typing && isDismissEscape(event)) {
+        jump(event)
+        return
+      }
       const jumpNotTyping = !typing && event.shiftKey && !event.altKey && (codeKey === 'j' || key === 'j')
       const jumpWhileTyping = event.altKey && !event.shiftKey && codeKey === 'j'
       if (jumpNotTyping || jumpWhileTyping) {
-        openInbox(event)
+        jump(event)
         return
       }
       if (!headApproval) return
+      // A letter meant for the open answer must not decide the approval above it.
+      const answering = typing || (event.target instanceof Node && askStrip.panelRef.current?.contains(event.target))
       const allowedWhileTyping = event.altKey && !event.shiftKey && (key === 'y' || key === 'n')
-      if (typing && !allowedWhileTyping) return
-      if (!typing && event.altKey && key !== 'y' && key !== 'n') return
+      if (answering && !allowedWhileTyping) return
+      if (!answering && event.altKey && key !== 'y' && key !== 'n') return
 
       // Respect the row's answer right + TargetLockedAction epoch, revision & workspace fence before firing keyboard action
       if (!headApproval.viewerCanAnswer) return
@@ -167,213 +168,123 @@ export function FastApprovalStrip(): ReactElement | null {
 
       if (key === 'y') {
         event.preventDefault()
-        if (!event.repeat) submitDecision(headApproval, 'approve')
+        submitDecision(headApproval, 'approve')
       } else if (key === 'n') {
         event.preventDefault()
-        if (!event.repeat) submitDecision(headApproval, 'deny')
+        submitDecision(headApproval, 'deny')
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [headApproval, headAsk, headGate, headGoalConfirm, mobile, capturedEpoch, lockedRevision, submittingId, openInbox])
+  })
 
-  const loadingHitl = hitlLoading.value
-  const visibleUnchecked = loadingHitl
-    ? inboxUnchecked.filter((source) => source.state.kind !== 'unread')
-    : inboxUnchecked
-  const totalPending = approvals.length + asks.length + gates.length + goalConfirms.length
-  const countTag = formatInboxPendingCount(totalPending, inboxUnchecked.length > 0)
+  if (empty) return null
 
-  // A phone shows the strip only while a Keeper waits on the operator: a tool
-  // approval, an ask or a gate. Goal confirmations and unread sources wait in
-  // Inbox, which the phone's Work tab counts and opens.
-  if (mobile && !headApproval && !headAsk && !headGate) return null
+  const kind = headApproval ? '도구 승인' : headAsk ? '질문' : headGate ? '채널 게이트' : '목표 확정'
+  const pending = inboxPendingCount.value
+  const tag = html`<span className="ap-fast-pill">${pending > 1 ? `${kind} · ${pending}건 대기` : kind}</span>`
+  const jumpsToForm = openAsk !== null || (!mobile && !headApproval && headAsk !== null)
 
-  // 0px when genuinely clear with all inbox HITL sources observed, or while initial reads are still in flight.
-  if (!headApproval && !headAsk && !headGate && !headGoalConfirm) {
-    if (!canAccessMemberWorkspace(session) || visibleUnchecked.length === 0) return null
-    const detailText = visibleUnchecked
-      .map((source) => `${source.label}(${uncheckedHitlStatusLabel(source.state)})`)
-      .join(' · ')
+  /** What Shift+J does, as the line's last button. While a form is open it closes it. */
+  const jumpButton = (label: string, tone: 'btn-primary' | 'btn-ghost') => html`
+    <button
+      ref=${askStrip.openerRef}
+      type="button"
+      className=${`${openAsk ? 'btn-ghost' : tone} ap-fast-btn`}
+      aria-expanded=${jumpsToForm ? openAsk !== null : undefined}
+      aria-controls=${jumpsToForm ? askStrip.panelId : undefined}
+      onClick=${jump}
+    >
+      ${openAsk ? '접기' : label}${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
+    </button>
+  `
+
+  const approvalLine = (approval: PendingApprovalItem) => {
+    const busy = submittingId === approval.approvalId
     return html`
-      <section
-        className="ap-fast-strip ap-fast-strip--ask"
-        role="status"
-        aria-label="승인 · 질문 일부 미확인"
-        data-testid="fast-approval-strip"
-        data-hitl-unchecked="true"
+      <${TargetLockedAction}
+        className="ap-fast-tla"
+        target=${{
+          workspaceId: approval.workspaceId,
+          keeper: approval.keeper,
+          requestId: approval.approvalId,
+          revision: lockedRevision ?? approval.revision,
+        }}
+        currentRevision=${approval.revision}
+        lockedEpoch=${capturedEpoch}
+        onRefresh=${() => {
+          setCapturedRevision(approval.revision)
+          setCapturedEpoch(sessionEpoch.peek())
+          void readPendingHitlNow()
+        }}
       >
-        <div className="ap-fast-row">
-          <div className="ap-fast-summary">
-            <span className="ap-fast-pill">승인 · 질문 · ${countTag}</span>
-            <span className="ap-fast-question">
-              미확인 소스: ${detailText}
-            </span>
-          </div>
-          <div className="ap-fast-actions">
-            <button
-              type="button"
-              className="btn-ghost ap-fast-btn"
-              onClick=${() => toggleQueueContextOverlay()}
-            >
-              Quick-Peek
-            </button>
-          </div>
-        </div>
-      </section>
-    `
-  }
-
-  if (headApproval) {
-    const busy = submittingId === headApproval.approvalId
-    return html`
-      <section
-        className=${`ap-fast-strip${mobile ? ' is-mobile' : ''}`}
-        role="region"
-        aria-label="긴급 도구 승인 대기"
-        data-testid="fast-approval-strip"
-      >
-        <${TargetLockedAction}
-          className="ap-fast-tla"
-          target=${{
-            workspaceId: headApproval.workspaceId,
-            keeper: headApproval.keeper,
-            requestId: headApproval.approvalId,
-            revision: lockedRevision ?? headApproval.revision,
-          }}
-          currentRevision=${headApproval.revision}
-          lockedEpoch=${capturedEpoch}
-          onRefresh=${() => {
-            setCapturedRevision(headApproval.revision)
-            setCapturedEpoch(sessionEpoch.peek())
-            void readPendingHitlNow()
-          }}
-        >
-          ${(lockState: TargetLockState) => html`
-            <div className="ap-fast-row">
-              <div className="ap-fast-summary">
-                <span className="ap-fast-pill">APPROVAL · ${countTag}</span>
-                <strong className="ap-fast-keeper">${headApproval.keeper}</strong>
-                <code className="ap-fast-tool">${headApproval.tool || headApproval.toolCallId}</code>
-                ${!mobile && headApproval.question && html`
-                  <span className="ap-fast-question">${headApproval.question}</span>
-                `}
-              </div>
-              <div className="ap-fast-actions" onKeyDown=${preventRepeatedEnter}>
-                ${headApproval.viewerCanAnswer
-                  ? html`
-                      <button
-                        type="button"
-                        className="btn-primary ap-fast-btn"
-                        disabled=${lockState.locked || busy}
-                        onClick=${decideOnClick(headApproval, 'approve')}
-                      >
-                        승인${!mobile && html` <kbd className="ap-kbd">Y</kbd>`}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-ghost ap-fast-btn ap-fast-deny"
-                        disabled=${lockState.locked || busy}
-                        onClick=${decideOnClick(headApproval, 'deny')}
-                      >
-                        거절${!mobile && html` <kbd className="ap-kbd">N</kbd>`}
-                      </button>
-                    `
-                  : html`<span className="ap-fast-question" data-testid="fast-approval-locked" title=${KEEPER_ANSWER_LOCKED}>답할 권한 없음</span>`}
-                <button
-                  type="button"
-                  className="btn-ghost ap-fast-btn"
-                  onClick=${() => navigate(ROUTE.workInbox)}
-                >
-                  ${resolveCopy(NAV_SUBTAB_COPY.inbox)}${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
-                </button>
-              </div>
+        ${(lockState: TargetLockState) => html`
+          <div className="ap-fast-row">
+            <div className="ap-fast-summary">
+              ${tag}
+              <${KeeperBadge} id=${approval.keeper} portrait=${true} />
+              <code className="ap-fast-tool">${approval.tool || approval.toolCallId}</code>
+              ${!mobile && approval.question && html`
+                <span className="ap-fast-question">${approval.question}</span>
+              `}
             </div>
-          `}
-        <//>
-      </section>
-    `
-  }
-
-  if (headAsk) {
-    return html`
-      <section
-        className=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}${isPhoneOnItsSide.value ? ' is-sideways' : ''}`}
-        role="region"
-        aria-label="Keeper 질문 대기"
-        data-testid="fast-approval-strip"
-      >
-        <div className="ap-fast-row">
-          <div className="ap-fast-summary">
-            <span className="ap-fast-pill">ASK · ${countTag}</span>
-            <strong className="ap-fast-keeper">${headAsk.keeper}</strong>
-            <span className="ap-fast-question" title=${headAsk.prompt}>${headAsk.prompt}</span>
+            <div className="ap-fast-actions">
+              ${approval.viewerCanAnswer
+                ? html`
+                    <button
+                      type="button"
+                      className="btn-primary ap-fast-btn"
+                      disabled=${lockState.locked || busy}
+                      onClick=${() => submitDecision(approval, 'approve')}
+                    >
+                      승인${!mobile && html` <kbd className="ap-kbd">Y</kbd>`}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost ap-fast-btn ap-fast-deny"
+                      disabled=${lockState.locked || busy}
+                      onClick=${() => submitDecision(approval, 'deny')}
+                    >
+                      거절${!mobile && html` <kbd className="ap-kbd">N</kbd>`}
+                    </button>
+                  `
+                : html`<span className="ap-fast-question" data-testid="fast-approval-locked" title=${KEEPER_ANSWER_LOCKED}>답할 권한 없음</span>`}
+              ${jumpButton(resolveCopy(NAV_SUBTAB_COPY.inbox), 'btn-ghost')}
+            </div>
           </div>
-          <div className="ap-fast-actions">
-            <button
-              type="button"
-              className="btn-primary ap-fast-btn"
-              onClick=${openInbox}
-            >
-              답변하기${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
-            </button>
-          </div>
-        </div>
-      </section>
-    `
-  }
-
-  if (headGate) {
-    return html`
-      <section
-        className=${`ap-fast-strip${mobile ? ' is-mobile' : ''}`}
-        role="region"
-        aria-label="Channel Gate 승인 대기"
-        data-testid="fast-approval-strip"
-      >
-        <div className="ap-fast-row">
-          <div className="ap-fast-summary">
-            <span className="ap-fast-pill">GATE · ${countTag}</span>
-            <strong className="ap-fast-keeper">${headGate.keeper}</strong>
-            <code className="ap-fast-tool">${headGate.toolName}</code>
-          </div>
-          <div className="ap-fast-actions">
-            <button
-              type="button"
-              className="btn-primary ap-fast-btn"
-              onClick=${() => navigate(ROUTE.workInbox)}
-            >
-              ${resolveCopy(NAV_SUBTAB_COPY.inbox)}${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
-            </button>
-          </div>
-        </div>
-      </section>
+        `}
+      <//>
     `
   }
 
   return html`
     <section
-      className="ap-fast-strip ap-fast-strip--ask"
+      className=${`ap-fast-strip${headApproval || (headGate && !headAsk) ? '' : ' ap-fast-strip--ask'}${mobile ? ' is-mobile' : ''}${isPhoneOnItsSide.value ? ' is-sideways' : ''}`}
       role="region"
-      aria-label="Goal 완료 확인 대기"
+      aria-label=${`${kind} 대기`}
       data-testid="fast-approval-strip"
+      onKeyDown=${(event: ReactKeyboardEvent) => {
+        // Before the page's own listeners on the window, which clear a list's selection or close a drawer.
+        if (openAsk && isDismissEscape(event)) jump(event)
+      }}
     >
-      <div className="ap-fast-row">
-        <div className="ap-fast-summary">
-          <span className="ap-fast-pill">GOAL CONFIRM · ${countTag}</span>
-          <strong className="ap-fast-keeper">${headGoalConfirm!.goalId}</strong>
-          <span className="ap-fast-question">${headGoalConfirm!.title}</span>
-        </div>
-        <div className="ap-fast-actions">
-          <button
-            type="button"
-            className="btn-primary ap-fast-btn"
-            onClick=${() => navigate(ROUTE.workInbox)}
-          >
-            ${resolveCopy(NAV_SUBTAB_COPY.inbox)}${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
-          </button>
-        </div>
-      </div>
+      ${headApproval
+        ? approvalLine(headApproval)
+        : headAsk
+          ? html`<${AskStripRow} ask=${headAsk} tag=${tag} strip=${askStrip} jumpButton=${jumpButton} />`
+          : html`
+              <div className="ap-fast-row">
+                <div className="ap-fast-summary">
+                  ${tag}
+                  ${headGate && html`<${KeeperBadge} id=${headGate.keeper} portrait=${true} />`}
+                  ${headGate
+                    ? html`<code className="ap-fast-tool">${headGate.toolName}</code>`
+                    : html`<span className="ap-fast-question">${headGoalConfirm?.title}</span>`}
+                </div>
+                <div className="ap-fast-actions">${jumpButton(resolveCopy(NAV_SUBTAB_COPY.inbox), 'btn-primary')}</div>
+              </div>
+            `}
+      ${openAsk && html`<${AskStripForm} ask=${openAsk} strip=${askStrip} />`}
     </section>
   `
 }

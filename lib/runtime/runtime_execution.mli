@@ -18,6 +18,8 @@ type codex_app_server =
 
 type claude_code =
   { cli_path : string
+      (** The command as the settings declare it. Where the program is can change
+          while the server runs, so each start looks for it. *)
   ; account_home : Runtime_official_account.claude_code Runtime_account_access.sealed
   ; model : string option
   ; timeout_s : float

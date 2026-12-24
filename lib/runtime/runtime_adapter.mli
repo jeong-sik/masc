@@ -219,8 +219,9 @@ val materialize_execution
 
     Official-client credentials retain their adapter-specific interpretation.
     The command is spawned from where {!Runtime_official_cli_install.locate}
-    finds it at this call: PATH first, then the vendor installer's directory
-    for the client's own name. A command found nowhere is kept as configured;
+    finds it: PATH first, then the vendor installer's directory for the
+    client's own name. Codex and an ACP client are looked for at this call,
+    Claude Code at each start. A command found nowhere is kept as configured;
     its absence surfaces when the client is spawned, not here. *)
 
 val materialize_person_execution

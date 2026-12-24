@@ -1509,16 +1509,17 @@ let materialize_provider_binding ~construction cfg binding =
   materialize_provider_binding_with ~person_account:None ~construction cfg binding
 ;;
 
-(* The official-client executions spawn the path
+(* The Codex and ACP executions spawn the path
    {!Runtime_official_cli_install.locate} finds for the configured command:
    on PATH as the shell finds it, else in the vendor installer's directory
    when the command is the client's own name. Found here, at materialization,
-   for the seed's [command = "claude"] and the wizard's stored path alike; a
+   for the seed's [command = "codex"] and the wizard's stored path alike; a
    client nowhere at that time is spawned as configured and the spawn names
-   it. Before this the runtime spawned the configured name through PATH
-   alone, so a shell without ~/.local/bin on PATH -- the one the installer was
-   run from -- could pick the client in the wizard and then fail to start it
-   (masc #37747). *)
+   it. A Claude Code execution keeps the command, and {!Runtime_claude_code}
+   looks for it the same way at each start. Before this the runtime spawned the
+   configured name through PATH alone, so a shell without ~/.local/bin on
+   PATH -- the one the installer was run from -- could pick the client in the
+   wizard and then fail to start it (masc #37747). *)
 let validate_codex_provider (provider : Runtime_schema.provider) =
   match provider.transport with
   | Http _ ->
@@ -1643,9 +1644,9 @@ let validate_claude_provider (provider : Runtime_schema.provider) =
      | Some (Runtime_schema.File path) -> Ok (command, Key_file path))
 ;;
 
-let claude_code_execution_of ~cli_path ~account_home ~(spec : Runtime_schema.model_spec) =
+let claude_code_execution_of ~command ~account_home ~(spec : Runtime_schema.model_spec) =
   Runtime_execution.Claude_code
-    { cli_path
+    { cli_path = command
     ; account_home
     ; model = Some spec.api_name
     ; timeout_s = Runtime_claude_code.default_admission_timeout_s
@@ -1656,11 +1657,10 @@ let claude_code_execution (provider : Runtime_schema.provider)
     (spec : Runtime_schema.model_spec) : (Runtime_execution.t, string) result =
   let open Result.Syntax in
   let* command, credential = validate_claude_provider provider in
-  let* cli_path = official_cli_path Claude ~command in
   match credential with
   | No_claude_credential ->
     let* captured = Runtime_official_account.capture ~client:Claude_code ~declaration:provider.account_home in
-    Ok (claude_code_execution_of ~cli_path ~account_home:(Runtime_account_access.seal captured) ~spec)
+    Ok (claude_code_execution_of ~command ~account_home:(Runtime_account_access.seal captured) ~spec)
   | Key_file path ->
     (* The key goes the way of the declaration of the provider (RFC
        a-persons-api-key-is-their-own-provider-account 3.4): read by the
@@ -1675,7 +1675,7 @@ let claude_code_execution (provider : Runtime_schema.provider)
          ~key_file:path
      with
      | Ok captured ->
-       Ok (claude_code_execution_of ~cli_path ~account_home:(Runtime_account_access.seal captured) ~spec)
+       Ok (claude_code_execution_of ~command ~account_home:(Runtime_account_access.seal captured) ~spec)
      | Error (Runtime_official_account.Key_not_read error) ->
        let+ account_home =
          seal_unread_account
@@ -1684,7 +1684,7 @@ let claude_code_execution (provider : Runtime_schema.provider)
            provider
            (Runtime_account_fault.Key_file error)
        in
-       claude_code_execution_of ~cli_path ~account_home ~spec
+       claude_code_execution_of ~command ~account_home ~spec
      | Error (Runtime_official_account.Key_not_captured detail) -> Error detail)
 ;;
 
@@ -1706,7 +1706,6 @@ let claude_code_person_execution
           credentials in runtime configuration"
          provider.id)
   | No_claude_credential ->
-    let* cli_path = official_cli_path Claude ~command in
     let* home = Runtime_account_home.of_string account_home in
     let account_home =
       Runtime_account_access.seal_person
@@ -1715,7 +1714,7 @@ let claude_code_person_execution
         ~integration_id
         ~account_home:home
     in
-    Ok (claude_code_execution_of ~cli_path ~account_home ~spec)
+    Ok (claude_code_execution_of ~command ~account_home ~spec)
 ;;
 
 let acp_execution (provider : Runtime_schema.provider)

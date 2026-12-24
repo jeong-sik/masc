@@ -144,18 +144,11 @@ let test_a_cli_command_resolves_to_another_path () =
   install second;
   let path = String.concat ":" [ first; second; Sys.getenv "PATH" ] in
   Masc_test_deps.with_process_env "PATH" (Some path) @@ fun () ->
-  with_registry (runtime_toml ~lane:mixed_lane ~command ()) @@ fun ~root registry ->
-  let check_path expected =
-    match (Option.get (Runtime.get_runtime_by_id cli)).execution with
-    | Claude_code { cli_path; _ } ->
-      check string "materialized command" (Filename.concat expected command) cli_path
-    | Codex_app_server _ | Acp _ | Agent_core _ -> fail "unexpected client"
-  in
-  check_path second;
+  with_registry (runtime_toml ~lane:mixed_lane ~command ()) @@ fun ~root:_ registry ->
   let before = resolve registry |> require_ok "before" in
+  check bool "it stays the same where it is" true
+    (Lane.equal before (resolve registry |> require_ok "again"));
   install first;
-  replace_cli root command;
-  check_path first;
   let after = resolve registry |> require_ok "after" in
   check bool "the same declared command can move" false (Lane.equal before after)
 

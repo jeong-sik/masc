@@ -11,9 +11,10 @@ let pp_cli_binding fmt (_ : cli_binding) = Format.pp_print_string fmt "<cli bind
 
 (* Project the materialized inputs used by Keeper_lane_cli_oneshot and
    Fusion_official_client. The declared command may resolve to a different
-   executable after a reload. Account paths and arguments never escape
-   the digests. Routing comes from the captured account, never a fresh
-   environment lookup. *)
+   executable after a reload. That of Claude Code may at any time, since each
+   start looks for it, so it is looked for here too. Account paths and
+   arguments never escape the digests. Routing comes from the captured account,
+   never a fresh environment lookup. *)
 let cli_binding (runtime : Runtime_instance.t) =
   let text value = `String value in
   let strings values = `List (List.map text values) in
@@ -25,7 +26,10 @@ let cli_binding (runtime : Runtime_instance.t) =
     match execution with
     | Runtime_execution.Agent_core _ -> []
     | Claude_code config ->
-      [ text config.cli_path
+      let command = config.cli_path in
+      [ text
+          (Option.value ~default:command
+             (Runtime_official_cli_install.locate Runtime_official_cli_install.Claude ~command))
       ; text (Runtime_account_access.prompt_route_fingerprint config.account_home)
       ; effort (Option.map Runtime_claude_code.cli_admitted_reasoning_effort model_effort)
       ]

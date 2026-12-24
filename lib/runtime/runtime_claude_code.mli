@@ -38,6 +38,8 @@ val autocompact_window : int -> (autocompact_window, string) result
 
 type config =
   { cli_path : string
+    (** The client command. {!probe_subscription} and {!run_turn} look for it at
+        each start ({!Runtime_official_cli_install.spawn_path}). *)
   ; cwd : string
   ; model : string option
   ; system_prompt : string option
@@ -682,7 +684,7 @@ val purge_project :
     ({{:https://code.claude.com/docs/en/cli-reference} claude purge}). Old
     copies of [.claude.json] under [backups/] can keep the entry until they
     rotate out. [project] is the real path the turns of the project started
-    in. It asks [claude --version] first, and starts [claude purge --yes]
+    in. [cli_path] is the client command, looked for as a turn does. It asks [claude --version] first, and starts [claude purge --yes]
     only on 2.1.288 or later, with the environment of a turn and no settings
     layer. [timeout_s] bounds the two together. [cwd] is where the CLI starts
     and the directory capability its stdout file is opened through, as for

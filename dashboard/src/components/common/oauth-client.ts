@@ -131,7 +131,7 @@ export function useOAuthFocus(providers: readonly unknown[] | null, client: OAut
 }
 
 /** Whether a guide draws the callback address itself, so its form need not show it again. */
-export function setupShowsCallback(setup: OAuthClientSetup | null): boolean {
+function setupShowsCallback(setup: OAuthClientSetup | null): boolean {
   return setup?.steps.some(step => step.look === 'type_in' && step.entry.kind === 'callback_url') ?? false
 }
 
@@ -197,7 +197,7 @@ function StepShot({ step, callbackUrl, onCopy }: {
 }
 
 /** The steps a provider declares for making its app, each drawn the way the provider's page shows it. */
-export function OAuthClientSetupGuide({ providerLabel, setup, callbackUrl, compact = false }: SetupGuideProps) {
+function OAuthClientSetupGuide({ providerLabel, setup, callbackUrl, compact = false }: SetupGuideProps) {
   const [copyResult, setCopyResult] = useState('')
   const [expanded, setExpanded] = useState(false)
   const detailed = !compact || expanded

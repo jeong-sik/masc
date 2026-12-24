@@ -253,7 +253,7 @@ Calendly는 계속 HTTPS 콜백이 필요합니다. 원격으로 연결할 때�
 
 **2. Google Workspace 개인용 빠른 설정**
 
-1. 원하는 Google 서비스의 **앱 설정** 또는 설정 → 공유 폴더의 **Google Drive OAuth 앱 설정**을
+1. Keeper의 **설정 → 외부 연결 · 시크릿**에서 원하는 Google 서비스의 **앱 설정**을
    엽니다. 새 계정이면 먼저 별칭을 정하세요. 계정을 바꾸면 이전에 입력한 앱 정보가 지워집니다.
 2. **앱 만들기 페이지 열기**에서 [Google 개인용 설정](https://developers.google.com/workspace/guides/configure-mcp-servers)을 시작합니다.
    **Web application**을 확인하고, **Authorized redirect URIs**에 화면의 Callback URL을

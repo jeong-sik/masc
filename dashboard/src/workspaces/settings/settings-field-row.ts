@@ -6,13 +6,12 @@ import { configChoiceWord } from '../../lib/config-choice-words'
 import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { RUNTIME_TOML_PATH } from '../../routes/paths'
-import { changeValueText, numberAfterSave, reloadScopeIcon, secretValueText, variableAfterSave } from './settings-change-preview'
+import { changeValueText, numberAfterSave, ReloadPill, secretValueText, variableAfterSave } from './settings-change-preview'
 import type { FieldDraft } from './settings-drafts'
 import { isChanged, isOwnValue } from './settings-field-state'
 import { scalesOf, unitWord } from './settings-number-format'
 import { invalidNumberText, NumberInScale, type TypedNumber } from './settings-number-input'
 import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
-import { reloadScopeNotice } from './types'
 
 /** Text longer than this gets the whole width of the row under its name. */
 const LONG_TEXT = 40
@@ -49,6 +48,8 @@ interface FieldRowProps {
   readonly field: ConfigField
   readonly draft: FieldDraft | undefined
   readonly showKey: boolean
+  /** The heading over this row already says when a save applies. */
+  readonly reloadOnHeading: boolean
   readonly copied: boolean
   /** A save is on its way. */
   readonly saving: boolean
@@ -67,7 +68,7 @@ export function revertButtonId(fieldId: string): string {
  *  means in a picture under the line once a person starts on it, and keeps the picture, so no control moves
  *  away from under a press. */
 export function SettingsFieldRow({
-  id, field, draft, showKey, copied, saving, onCopyKey, onChange, onTypedNumber, onRevert,
+  id, field, draft, showKey, reloadOnHeading, copied, saving, onCopyKey, onChange, onTypedNumber, onRevert,
 }: FieldRowProps) {
   const [pictured, setPictured] = useState(false)
   const title = field.label || field.key
@@ -204,8 +205,6 @@ export function SettingsFieldRow({
     </div>
   `
 
-  const reload = reloadScopeNotice(field.reload_scope)
-  const ReloadIcon = reloadScopeIcon(field.reload_scope)
   const isNumber = kind.type === 'integer' || kind.type === 'float'
   const canReset = draft === undefined && isOwnValue(field) && field.writable && field.table !== ''
 
@@ -223,11 +222,7 @@ export function SettingsFieldRow({
           ${field.provenance === 'env_override'
             ? html`<span className="set-pill set-pill--env">환경변수</span>`
             : isChanged(field) && html`<span className="set-pill set-pill--changed">기본값과 다름</span>`}
-          ${field.reload_scope !== 'restart_required' && html`
-            <span className="set-pill set-pill--reload" title=${reload.detail}>
-              <${ReloadIcon} size=${12} aria-hidden="true" />${reload.label}
-            </span>
-          `}
+          ${!reloadOnHeading && field.reload_scope !== 'restart_required' && html`<${ReloadPill} scope=${field.reload_scope} />`}
         </div>
         ${keyShown && html`
           <div className="set-field-key-row">

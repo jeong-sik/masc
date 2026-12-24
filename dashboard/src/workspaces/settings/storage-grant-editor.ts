@@ -88,7 +88,7 @@ export function StorageGrantEditor({ folder, target, addons, fixed, busy, blocke
           </div>
         ` : !isAddon && !read.received ? html`<p role="status">할당 가능한 Keeper 확인 중…</p>`
           : existing && !candidate ? html`<p role="alert">이 ${subject}의 현재 설정으로는 권한을 변경할 수 없습니다. 기존 권한은 회수할 수 있습니다.</p>`
-          : !available.length ? html`<p role="status">추가로 할당할 수 있는 ${subject}가 없습니다.</p>`
+          : !available.length ? html`<p role="status">할당할 수 있는 ${subject}${isAddon ? '이' : '가'} 더 없습니다.</p>`
           : html`
             <fieldset disabled=${busy}>
               <legend>공유 권한</legend>

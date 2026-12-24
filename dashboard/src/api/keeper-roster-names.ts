@@ -60,8 +60,3 @@ export function fetchKeeperRosterRowsGql(opts?: RosterOptions & { readonly withO
     },
   )
 }
-
-export async function fetchKeeperRosterNamesGql(opts?: RosterOptions): Promise<Result<readonly string[], ApiError>> {
-  const res = await fetchKeeperRosterRowsGql(opts)
-  return res.ok ? mapRelayKeeperRosterNames(res.value.keepers) : res
-}

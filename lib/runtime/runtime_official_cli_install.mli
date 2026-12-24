@@ -7,7 +7,7 @@ val source_url : client -> string
 (** {1 Where a client runs from}
 
     One lookup for the official clients. The runtime spawns what it
-    answers ({!Runtime_adapter}), the vendor installer checks its result with
+    answers at each start, the vendor installer checks its result with
     it, and the setup wizard shows and stores it ([masc runtime-client-path]),
     so the list, the selection, the verification and the turn agree on
     whether a client is there (masc #37747). *)

@@ -37,6 +37,7 @@ let pending view =
     obligations
 ;;
 
+let may_owe_another view = History.may_owe_another view.rows.history
 let is_missing view = Fs_compat.Private_jsonl_cursor.is_missing view.cursor
 
 type read_error =

@@ -28,6 +28,9 @@ let request_pass runtime reason =
 let request reason = match Atomic.get active with None -> () | Some runtime -> request_pass runtime reason
 let wake () = request Laws.Event
 let pulse () = request Laws.Pulse
+let after_confirmation config goal verdict confirmation =
+  Candle_payout_owed.record ~now:Time_compat.now config goal verdict confirmation
+  |> Result.map (fun wrote -> if wrote then wake ())
 let report = function
   | Candle_appraise.Settled goal_id -> Log.Candle.info "payout settled goal_id=%s" goal_id
   | Candle_appraise.Failed {goal_id;detail} -> Log.Candle.warn "payout failed goal_id=%s: %s" goal_id detail
@@ -104,6 +107,11 @@ let prune_owners owners waiting =
       if owner.in_flight || Hashtbl.mem open_goals goal_id then Some owner else None) owners)
 
 let pass ~sw runtime reason =
+  (* First the rows, so that this pass prepares and judges the payouts they
+     open. *)
+  (match Candle_payout_owed.record_later_runs ~now:Time_compat.now runtime.config with
+   | Ok () -> ()
+   | Error detail -> Log.Candle.warn "later confirmed run not recorded, will retry: %s" detail);
   (* Preserve the Task observation while the appraiser is unavailable too.
      Model execution still passes the separate availability gate below. *)
   let reason, preparation = match Candle_candidates.drain_once ~now:Time_compat.now runtime.config with

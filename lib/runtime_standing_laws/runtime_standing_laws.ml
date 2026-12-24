@@ -723,6 +723,12 @@ module Walk =
     Goes_on (failure,
       (filter (fun s -> negb (spent same held called s)) remaining))
   | Stop reason -> Stopped (reason, busy)
+
+  (** val stays_open : ('a1 -> bool) -> 'a1 list -> bool **)
+
+  let stays_open later left_behind = match left_behind with
+  | [] -> true
+  | _ :: _ -> existsb later left_behind
  end
 
 module ModelPool =

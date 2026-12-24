@@ -2025,6 +2025,52 @@ Proof.
   specialize (Each e I). destruct e as [s until|s|s failure]; simpl in Each |- *;
     [left; eauto|now apply Full in I|right; eauto].
 Qed.
+
+(** Whether a request that no slot answered stays open. [later] tells of what
+    a passed slot left behind whether the same request may still be taken
+    there. A walk that reached no slot learned nothing about the request, so
+    that one stays open too. *)
+Definition stays_open {P : Type} (later : P -> bool) (left_behind : list P) :=
+  match left_behind with
+  | [] => true
+  | _ :: _ => existsb later left_behind
+  end.
+
+(** What an entry leaves behind for the request. A slot that was not called
+    leaves [uncalled]. A failure leaves nothing when its slot can never take
+    such a request. *)
+Definition leaves {P : Type} (uncalled : P) (said : Failure -> list P) e :=
+  match e with
+  | Held _ _ | Seats_full _ => [uncalled]
+  | Failed _ failure => said failure
+  end.
+
+(** An exhausted walk that ends its request leaves no slot to wait for. It came
+    to every slot of the lane, and nothing that a slot left behind may still
+    pass. *)
+Theorem ended_request_leaves_no_slot_to_wait_for
+    {P : Type} (uncalled : P) said later slots passed s :
+  told_apart slots -> walk slots [] (Exhausted passed) ->
+  later uncalled = true ->
+  stays_open later (flat_map (leaves uncalled said) passed) = false -> In s slots ->
+  exists failure, In (Failed s failure) passed /\
+    forall p, In p (said failure) -> later p = false.
+Proof.
+  intros Apart Walked Waits Ends I.
+  destruct (exhausted_walk_left_no_slot_busy _ _ Apart Walked) as [Cover _].
+  assert (Over : existsb later (flat_map (leaves uncalled said) passed) = false).
+  { unfold stays_open in Ends.
+    destruct (flat_map (leaves uncalled said) passed); [discriminate|exact Ends]. }
+  apply (Permutation_in _ (Permutation_sym Cover)), in_map_iff in I as [e [<- I]].
+  assert (Each : forall p, In p (leaves uncalled said e) -> later p = false).
+  { intros p H. apply not_true_iff_false. intro Open.
+    rewrite <- not_true_iff_false, existsb_exists in Over. apply Over.
+    exists p. split; [apply in_flat_map; eauto|exact Open]. }
+  destruct e as [s until|s|s failure]; simpl in Each |- *;
+    [now rewrite (Each uncalled (or_introl eq_refl)) in Waits
+    |now rewrite (Each uncalled (or_introl eq_refl)) in Waits
+    |eauto].
+Qed.
 End Steps.
 
 (** Slot 0 has no free seat, and the accounts of 1 and 2 refuse at once.

@@ -595,7 +595,7 @@ let test_a_phase_that_could_not_be_saved_after_the_row_leaves_one_row () =
   let goal = stored_goal config goal_id in
   let verdict = current_verdict config goal_id in
   let refuse_after_the_row g v c =
-    match Candle_payout_owed.after_confirmation config g v c with
+    match Candle_payout_worker.after_confirmation config g v c with
     | Ok () -> Error "the phase could not be saved"
     | Error _ as refused -> refused
   in
@@ -676,17 +676,8 @@ let test_a_confirmation_wakes_the_worker_that_prepares_the_payout () =
     (rows config)
 ;;
 
-(* The positive lifecycle uses production Goal, Task, Keeper and ledger
-   readers/writers. Only the appraiser's model decisions are injected. A Done
-   Task is a persisted fixture; no Candle fact is manufactured by this test. *)
-let test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart () =
-  with_workspace_and_env
-  @@ fun env config ->
-  with_appraiser_availability
-  @@ fun set_available ->
-  enable_candle config;
-  set_available true;
-  let keeper = "paid-flow-keeper" in
+(* A Goal with one linked Task that the Keeper of this config has finished. *)
+let goal_with_a_finished_task env (config : Workspace.config) ~keeper ~task_title =
   let keeper_path =
     Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:config.base_path keeper
   in
@@ -697,7 +688,6 @@ let test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart () =
     Out_channel.output_string oc
       "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = \"Complete the linked Task.\"\n");
   let goal_id = make_goal config in
-  let task_title = "Persist the Goal's Candle ledger" in
   let task_id =
     match Task.Goal_assignment.add_task_with_result ~goal_id ~created_by:"planner"
       config ~title:task_title ~priority:3 ~description:"Implement the promised ledger"
@@ -723,6 +713,21 @@ let test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart () =
         else task) backlog.tasks };
   (* A whole-second completion equal to confirmation has unknown ordering. *)
   Eio.Time.sleep_until clock (Float.floor (Eio.Time.now clock) +. 1.);
+  goal_id, task_id, completed_at
+;;
+
+(* The positive lifecycle uses production Goal, Task, Keeper and ledger
+   readers/writers. Only the appraiser's model decisions are injected. A Done
+   Task is a persisted fixture; no Candle fact is manufactured by this test. *)
+let test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart () =
+  with_workspace_and_env
+  @@ fun env config ->
+  with_appraiser_availability
+  @@ fun set_available ->
+  enable_candle config;
+  set_available true;
+  let keeper = "paid-flow-keeper" and task_title = "Persist the Goal's Candle ledger" in
+  let goal_id, task_id, completed_at = goal_with_a_finished_task env config ~keeper ~task_title in
   transition config goal_id "request_complete";
   during_appraiser_detachment set_available config (fun () ->
     pass ~verification_run_id:"paid-flow-first-verifier" config goal_id;
@@ -888,6 +893,66 @@ let test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart () =
     ["grade";"relation";"weights"] (List.rev !calls)
 ;;
 
+(* A person confirms a second run while the payout of the first is open. That run
+   gets no row then. The model slots refuse the first one when the worker comes
+   to it. [meanwhile] is what happens to the Goal before that. *)
+let rows_after_the_first_run_was_given_up ~meanwhile =
+  with_workspace_and_env
+  @@ fun env config ->
+  enable_candle config;
+  let keeper = "later-run-keeper" in
+  let goal_id, _, _ = goal_with_a_finished_task env config ~keeper ~task_title:"Write the ledger" in
+  let passed_and_confirmed verification_run_id =
+    transition config goal_id "request_complete";
+    pass ~verification_run_id config goal_id;
+    confirmed config goal_id;
+    (current_verdict config goal_id).Goal_verification.request_id
+  in
+  let first = passed_and_confirmed "first-run" in
+  transition config goal_id "reopen";
+  let second = passed_and_confirmed "second-run" in
+  check int "the second confirmation finds the first payout open" 1 (count_kind config "payout_owed");
+  meanwhile config goal_id;
+  let appraise (_ : Candle_payout_laws.wake) ~(identity : A.identity) request =
+    if String.equal identity.verification_run_id "first-run"
+    then Error (A.Judgment_refused { appraisal_id = "refused"; detail = "every model slot refused the input" })
+    else (
+      let decision =
+        match request with
+        | A.Grade _ -> A.Grade_decided (Option.get (Candle_grade.of_string "small"))
+        | A.Relation _ -> A.Relation_decided A.Related
+        | A.Weights _ -> A.Weights_decided [ keeper, 1 ]
+      in
+      Ok { A.decision; trace = { run_id = "later-run-" ^ A.stage request; slot_id = "fixture.appraiser" } })
+  in
+  Eio.Switch.run (fun sw ->
+    Candle_payout_worker.start ~appraise ~sw ~config ();
+    Candle_payout_worker.For_testing.await_idle ());
+  let named = [ first, "first"; second, "second" ] in
+  List.map (fun (kind, _, request_id) -> kind, List.assoc request_id named) (rows config)
+;;
+
+let given_up_first_run =
+  [ "snapshot", "first"; "payout_owed", "first"; "snapshot", "second"
+  ; "candidates", "first"; "payout_failed", "first" ]
+;;
+
+let test_a_run_confirmed_over_an_open_payout_is_paid_once_that_one_is_given_up () =
+  check
+    (list (pair string string))
+    "the run that completed the Goal is owed and paid"
+    (given_up_first_run @ [ "payout_owed", "second"; "candidates", "second"; "paid", "second" ])
+    (rows_after_the_first_run_was_given_up ~meanwhile:(fun _ _ -> ()))
+;;
+
+let test_a_goal_reopened_since_is_not_owed_for_its_last_confirmed_run () =
+  check
+    (list (pair string string))
+    "a reopened Goal is completed by no run"
+    given_up_first_run
+    (rows_after_the_first_run_was_given_up ~meanwhile:(fun config goal_id -> transition config goal_id "reopen"))
+;;
+
 let () =
   run
     "candle_goal_flow"
@@ -933,6 +998,10 @@ let () =
             test_a_confirmation_wakes_the_worker_that_prepares_the_payout
         ; test_case "publication resumes a confirmed payout once across reopen and restart" `Quick
             test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart
+        ; test_case "a run confirmed over an open payout is paid once that one is given up" `Quick
+            test_a_run_confirmed_over_an_open_payout_is_paid_once_that_one_is_given_up
+        ; test_case "a goal reopened since is not owed for its last confirmed run" `Quick
+            test_a_goal_reopened_since_is_not_owed_for_its_last_confirmed_run
         ] )
     ]
 ;;

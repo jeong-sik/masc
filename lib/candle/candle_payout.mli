@@ -39,7 +39,7 @@ val owed_pass :
   -> passed_at:string
   -> Candle_event.t list
   -> Candle_time.t option
-(** The pass a new [PayoutOwed] is written for when the operator confirms the
+(** The pass a new [PayoutOwed] is written for once the operator confirmed the
     result of [verification_run_id] for [request_id], made at [passed_at] (the text the verification
     ledger holds). [Some] carries the pass time as the Goal's [Snapshot] wrote
     it. [None] when nothing is to be written:
@@ -206,6 +206,11 @@ module History : sig
   val map_waiting : t -> (waiting -> Candle_event.t list -> 'a) -> 'a list
   (** Call the function once per open payout, in {!waiting} order, with
       only that Goal's records from this snapshot. *)
+
+  val may_owe_another : t -> string list
+  (** The Goals that owed a payout before and may owe one for another run
+      ([Candle_payout_laws.may_owe]): the last payout was given up, and a
+      Snapshot names a run that was not. In {!waiting} order. *)
 end
 
 val decide_candidates :

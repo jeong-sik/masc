@@ -151,6 +151,7 @@ let confirm ?verdict ?confirmation config =
   let verdict = Option.value verdict ~default:(make_verdict ()) in
   let confirmation = Option.value confirmation ~default:(make_confirmation ()) in
   Candle_payout_owed.record ~now:(fun () -> clock) config (make_goal ()) verdict confirmation
+  |> Result.map (fun (_ : bool) -> ())
 ;;
 
 let is_ok label = function

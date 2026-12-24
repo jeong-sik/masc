@@ -303,11 +303,12 @@ val webhook_availability : config:Workspace.config -> access:Lane_addon_sources.
 
 val retain_tool_request_owner : config:Workspace.config -> access:Lane_addon_sources.access ->
   reserved:string list -> export:tool_export -> scope:string -> request_id:string -> summary:Yojson.Safe.t ->
-  request:Yojson.Safe.t -> (unit, tool_call_error) result
+  request:Yojson.Safe.t -> (Lane_addon_tool_request_owner.holder, tool_call_error) result
 (** Trusted host consumer boundary, before any RPC for an original request.
     Durably binds its scope/ID and captured request to this logical installation,
     package and tool. A restarted worker on that installation retains ownership;
-    a replacement installation cannot claim absence and cause redispatch.
+    a replacement installation cannot claim absence and cause redispatch, and is
+    told [Another_installation] ({!Lane_addon_tool_request_owner.hold}).
     Current export authority is checked here and still rechecked by each call.
     This binding neither executes work nor uses an observer receipt as authority. *)
 type tool_request_destination = private {

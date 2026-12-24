@@ -104,6 +104,7 @@ Print Assumptions Walk.failure_leaves_fewer_slots.
 Print Assumptions Walk.exhausted_walk_left_no_slot_busy.
 Print Assumptions Walk.busy_slot_only_beside_an_end.
 Print Assumptions Walk.resting_walk_rests_at_every_slot.
+Print Assumptions Walk.ended_request_leaves_no_slot_to_wait_for.
 Print Assumptions Walk.busy_slot_answers_witness.
 Print Assumptions Walk.dropped_busy_slot_mutant.
 Print Assumptions Composition.Curator.held_iff.

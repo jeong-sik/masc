@@ -631,7 +631,10 @@ let test_original_tool_destination_survives_replacement_and_reattachment () =
     let bind export = Runtime.retain_tool_request_owner ~config ~access ~reserved:[] ~export
       ~scope:"original-consumer" ~request_id:"original-request" ~summary:`Null
       ~request:(`Assoc ["input",`String "original"]) in
-    let accepted = function Ok () -> () | Error _ -> fail "the original installation lost its binding" in
+    let accepted = function
+      | Ok Lane_addon_tool_request_owner.This_installation -> ()
+      | Ok Lane_addon_tool_request_owner.Another_installation | Error _ ->
+        fail "the original installation lost its binding" in
     accepted (bind original);
     let directory = Filename.concat root ".masc/config/lane-addons" in
     let source = Filename.concat directory "quiz.toml" in
@@ -647,8 +650,9 @@ sources=[]
       | None -> false);
     let replacement = Option.get (current ()) in
     (match bind replacement with
-     | Error (Runtime.Host_refusal (Lane_addon_call_context.Rejected _)) -> ()
-     | Ok () | Error (Runtime.Unavailable _ | Runtime.Outcome_unknown _ | Runtime.Host_refusal _) ->
+     | Ok Lane_addon_tool_request_owner.Another_installation -> ()
+     | Ok Lane_addon_tool_request_owner.This_installation
+     | Error (Runtime.Unavailable _ | Runtime.Outcome_unknown _ | Runtime.Host_refusal _) ->
        fail "a replacement installation claimed original request ownership");
     write source declaration;
     ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
@@ -658,7 +662,7 @@ sources=[]
     accepted (bind (Option.get (current ())));
     (match bind original with
      | Error (Runtime.Unavailable _) -> ()
-     | Ok () | Error (Runtime.Outcome_unknown _ | Runtime.Host_refusal _) -> fail "a stale worker handle retained authority");
+     | Ok _ | Error (Runtime.Outcome_unknown _ | Runtime.Host_refusal _) -> fail "a stale worker handle retained authority");
     check int "binding never invokes a worker tool" 0 !calls)
 
 let test_capture_factory_uses_actual_live_declaration_before_any_rpc () =

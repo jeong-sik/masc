@@ -140,7 +140,7 @@ let deliver worker ~request_id final =
 (* The production consumer over that worker. *)
 let consumer (package : Lane_addon_types.package) worker ~base_path ~store ~installation_id ~slot_endings
     registry why ~identity request =
-  let retain ~request_id ~request = Lane_addon_tool_request_owner.retain ~store
+  let retain ~request_id ~request = Lane_addon_tool_request_owner.hold ~store
     ~scope:"candle-appraisals" ~request_id ~installation_id
     ~package_id:package.id ~tool:"candle_appraise" ~summary:`Null ~request
     |> Result.map_error (fun error -> Lane_addon_runtime.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in

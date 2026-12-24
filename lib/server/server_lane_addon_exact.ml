@@ -27,32 +27,33 @@ let input_refusal = function
   | Failure.Context_overflow -> Addon.Context_overflow
   | Failure.Input_capacity -> Addon.Input_capacity
 
-(* A refusal that may pass outranks one that cannot: the slot that refused for
+(* [stays_open] (proofs/runtime_standing) decides whether the request ends. A
+   refusal that may pass outranks one that cannot: the slot that refused for
    now may answer on the next trigger. Among those, the reason shown is the
    one most likely to clear by itself. An input refusal ends the request only
    when no slot may still pass, with the kind [Failure.ending_input_refusal]
    chooses; [invalid_output] only when every slot answered. *)
-let ending = function
-  | [] ->
-    (* A walk that reached no slot leaves no evidence about the input or the
-       answer, so it cannot end the request. *)
+let ending failures =
+  let has failure = List.exists (fun f -> f.failure = failure) failures in
+  if Runtime_standing_laws.Walk.stays_open (fun f -> may_pass f.failure) failures
+  then
     Addon.Call_refused
-      (Addon.Provider_configuration_refused { detail = "no slot the request can use reported an outcome" })
-  | failures ->
-    let detail = failures_text failures in
-    let has failure = List.exists (fun f -> f.failure = failure) failures in
-    if List.exists (fun f -> may_pass f.failure) failures
-    then
-      Addon.Call_refused
-        (if has Failure.Transient then Addon.Provider_unavailable { detail }
+      (match failures with
+       (* A walk that reached no slot leaves no evidence about the input or the
+          answer, so it cannot end the request. *)
+       | [] -> Addon.Provider_configuration_refused { detail = "no slot the request can use reported an outcome" }
+       | _ :: _ ->
+         let detail = failures_text failures in
+         if has Failure.Transient then Addon.Provider_unavailable { detail }
          else if has Failure.Configuration_refused then Addon.Provider_configuration_refused { detail }
          else Addon.Provider_auth_refused { detail })
-    else
-      match Failure.ending_input_refusal (List.map (fun f -> f.failure) failures) with
-      | Some kind -> Addon.Call_ended (Addon.Input_refused (input_refusal kind))
-      | None ->
-        if has Failure.Output_limit then Addon.Call_ended (Addon.Output_limit_reached {detail})
-        else Addon.Call_ended (Addon.Invalid_output { detail })
+  else
+    match Failure.ending_input_refusal (List.map (fun f -> f.failure) failures) with
+    | Some kind -> Addon.Call_ended (Addon.Input_refused (input_refusal kind))
+    | None ->
+      let detail = failures_text failures in
+      if has Failure.Output_limit then Addon.Call_ended (Addon.Output_limit_reached {detail})
+      else Addon.Call_ended (Addon.Invalid_output { detail })
 
 let raw_excerpt = Keeper_exact_flow_detail.raw_response_excerpt
 

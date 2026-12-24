@@ -1,0 +1,19 @@
+From MascRadioSchedule Require Import RadioScheduleLaws.
+
+Print Assumptions apart_excludes.
+Print Assumptions one_show_covers_an_hour.
+Print Assumptions the_covering_show_is_found.
+Print Assumptions the_listed_order_does_not_matter.
+Print Assumptions a_reading_has_no_host.
+Print Assumptions a_closed_channel_has_no_host.
+Print Assumptions no_clash_leaves_the_taken_alone.
+Print Assumptions no_clash_keeps_channels_apart.
+Print Assumptions no_first_clash_at_any_hour.
+Print Assumptions nobody_presents_two_channels.
+Print Assumptions a_clash_names_two_channels.
+Print Assumptions the_first_clash_is_one_of_an_hour.
+Print Assumptions a_refused_schedule_shares_a_presenter.
+Print Assumptions an_empty_hour_has_no_panel.
+Print Assumptions a_closed_channel_has_no_panel.
+Print Assumptions minutes_ok_pairs.
+Print Assumptions timed_windows_never_meet.

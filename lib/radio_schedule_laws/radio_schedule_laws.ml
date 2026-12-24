@@ -1,0 +1,224 @@
+
+module Nat =
+ struct
+ end
+
+(** val seq : int -> int -> int list **)
+
+let rec seq start len =
+  (fun z s n -> if n <= 0 then z () else s (n - 1))
+    (fun _ -> [])
+    (fun len0 -> start :: (seq (Stdlib.Int.succ start) len0))
+    len
+
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
+(** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
+
+let find f =
+  let rec find0 = function
+  | [] -> None
+  | x :: tl -> if f x then Some x else find0 tl
+  in find0
+
+type 'a show = { sh_start : int; sh_end : int; sh_reads : bool;
+                 sh_host : string option; sh_panel : string list;
+                 sh_about : 'a }
+
+(** val covers : int -> 'a1 show -> bool **)
+
+let covers h s =
+  (&&) ((<=) s.sh_start h) ((<) h s.sh_end)
+
+(** val show_at : int -> 'a1 show list -> 'a1 show option **)
+
+let show_at h shows =
+  find (covers h) shows
+
+(** val within_day : 'a1 show -> bool **)
+
+let within_day s =
+  (&&) ((<) s.sh_start s.sh_end)
+    ((<=) s.sh_end (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))))))))))))))))))))))))
+
+(** val apart : 'a1 show -> 'a1 show -> bool **)
+
+let apart a b =
+  (||) ((<=) a.sh_end b.sh_start) ((<=) b.sh_end a.sh_start)
+
+(** val schedule_ok : 'a1 show list -> bool **)
+
+let rec schedule_ok = function
+| [] -> true
+| s :: rest ->
+  (&&) ((&&) (within_day s) (forallb (apart s) rest)) (schedule_ok rest)
+
+type 'a channel = { ch_enabled : bool; ch_default : string option;
+                    ch_shows : 'a show list }
+
+(** val host_during : 'a1 channel -> 'a1 show option -> string option **)
+
+let host_during c on =
+  if c.ch_enabled
+  then (match on with
+        | Some s ->
+          if s.sh_reads
+          then None
+          else (match s.sh_host with
+                | Some p -> Some p
+                | None -> c.ch_default)
+        | None -> c.ch_default)
+  else None
+
+(** val host_at : int -> 'a1 channel -> string option **)
+
+let host_at h c =
+  host_during c (show_at h c.ch_shows)
+
+(** val clash_in :
+    int -> string list -> 'a1 channel list -> string option **)
+
+let rec clash_in h taken = function
+| [] -> None
+| c :: rest ->
+  (match host_at h c with
+   | Some p ->
+     if existsb ((=) p) taken then Some p else clash_in h (p :: taken) rest
+   | None -> clash_in h taken rest)
+
+(** val first_clash :
+    int list -> 'a1 channel list -> (int * string) option **)
+
+let rec first_clash hours cs =
+  match hours with
+  | [] -> None
+  | h :: later ->
+    (match clash_in h [] cs with
+     | Some p -> Some (h, p)
+     | None -> first_clash later cs)
+
+(** val double_booked : 'a1 channel list -> (int * string) option **)
+
+let double_booked cs =
+  first_clash (seq 0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))))))))))))))))))))))) cs
+
+(** val panel_during :
+    'a1 channel -> string list -> 'a1 show option -> string list **)
+
+let panel_during c everyone on =
+  if c.ch_enabled
+  then (match on with
+        | Some s -> s.sh_panel
+        | None -> (match c.ch_shows with
+                   | [] -> everyone
+                   | _ :: _ -> []))
+  else []
+
+(** val minutes_apart : int -> int -> int -> bool **)
+
+let minutes_apart window a b =
+  (&&)
+    ((<) window
+      (( * ) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+        ((+) ((fun a b -> if a <= b then 0 else a - b) a b)
+          ((fun a b -> if a <= b then 0 else a - b) b a))))
+    ((<) window
+      (( * ) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+        ((fun a b -> if a <= b then 0 else a - b) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+          ((+) ((fun a b -> if a <= b then 0 else a - b) a b)
+            ((fun a b -> if a <= b then 0 else a - b) b a)))))
+
+(** val minutes_ok : int -> int list -> bool **)
+
+let rec minutes_ok window = function
+| [] -> true
+| m :: rest ->
+  (&&)
+    ((&&) ((<) m (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (forallb (minutes_apart window m) rest))
+    (minutes_ok window rest)

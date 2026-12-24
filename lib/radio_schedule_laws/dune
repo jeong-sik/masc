@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted radio schedule decision laws
+;; (proofs/radio_schedule).
+
+(library
+ (name masc_radio_schedule_laws)
+ (public_name masc.radio_schedule_laws)
+ (wrapped false))

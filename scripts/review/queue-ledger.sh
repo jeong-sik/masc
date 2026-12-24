@@ -17,20 +17,27 @@ case "$fmt" in tsv|md);; *) exit 2;; esac
 tab=$(printf '\t')
 # ---------------------------------------------------------------- pairs mode
 if [ "$mode" = pairs ]; then
-  # file \t start \t end \t pr, from each PR's diff against its merge base.
+  # file \t start \t end \t pr, from each PR's diff against its merge base. A PR
+  # whose diff cannot be read is named and fails the run: left out in silence,
+  # it would read as one that overlaps with nothing.
   nums=$("$GH" pr list --repo "$repo" --state open --limit "$limit" --json number,isDraft \
     --jq '.[] | select(.isDraft|not) | .number') || exit 1
-  hunks=$(for n in $nums; do
-    "$GH" pr diff "$n" --repo "$repo" 2>/dev/null | awk -v pr="$n" '
+  hunks=""; status=0
+  for n in $nums; do
+    if ! diff=$("$GH" pr diff "$n" --repo "$repo"); then
+      echo "queue-ledger: the diff of #$n could not be read; the table is without it" >&2
+      status=1; continue
+    fi
+    hunks+=$(printf '%s\n' "$diff" | awk -v pr="$n" '
       /^--- a\// { f=substr($0,7) } /^--- \/dev\/null/ { f="" }
       /^@@ / && f!="" { split($2,a,","); s=substr(a[1],2)+0; l=(a[2]==""?1:a[2]+0);
-                        printf "%s\t%d\t%d\t%s\n", f, s, s+(l>0?l-1:0), pr }'
-  done | sort -t "$tab" -k1,1 -k2,2n)
+                        printf "%s\t%d\t%d\t%s\n", f, s, s+(l>0?l-1:0), pr }')$'\n'
+  done
   printf 'file\tpr_a\tpr_b\tlines\n'
-  printf '%s\n' "$hunks" | awk -F'\t' '
+  printf '%s' "$hunks" | sort -t "$tab" -k1,1 -k2,2n | awk -F'\t' '
     NF { if ($1==f) for (i=1;i<=k;i++) if (e[i]>=$2 && p[i]!=$4) printf "%s\t#%s\t#%s\t%d-%d\n", $1, p[i], $4, $2, (e[i]<$3?e[i]:$3)
          if ($1!=f) { f=$1; k=0 } k++; e[k]=$3; p[k]=$4 }' | sort -u
-  exit 0
+  exit "$status"
 fi
 
 source "$here/ci-checks.sh"

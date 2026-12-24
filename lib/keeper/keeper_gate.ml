@@ -460,7 +460,7 @@ let defer_review ~authorize ~channel (request : request) =
           Ok (Deferred { operation = request.operation; approval_id = id
                        ; reason; audit_receipts = [] })
       in
-      match authorize ~answer:review.answer ~approved_input:review.reviewed_entry.input with
+      match authorize ~answer:review.answer ~approved:review.reviewed_entry with
       | Eligible -> remaining ()
       | Unverified -> Error Authority_unverified
       | Ineligible ->
@@ -497,7 +497,7 @@ let decide_review ?cycle_grant ~authorize (request : request) =
           | Ok None -> Error Approval_not_applicable
           | Ok (Some review) ->
             let current () =
-              authorize ~answer:review.answer ~approved_input:review.reviewed_entry.input
+              authorize ~answer:review.answer ~approved:review.reviewed_entry
             in
             match current () with
             | Unverified -> Error Authority_unverified

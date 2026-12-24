@@ -81,17 +81,10 @@ type admission_intent = Queue_only | Interactive of {
 (** Who sent a request besides the route's own speaker. Only a durable
     operation source names one; the HTTP body cannot: the parser always yields
     [Route_speaker]. *)
-type request_sender =
+type request_sender = Keeper_request_speaker.sender =
   | Route_speaker
-      (** The route speaks for itself: the operator, or the connector person
-          in [channel_user_id]. *)
   | Sender_keeper of Keeper_identity.Keeper_id.t
-      (** A Keeper's own turn sent it ([Keeper_dispatch_ref.Turn_caller]). A
-          caller over MCP or HTTP never does, whatever name it gives. *)
   | Agent_session of string
-      (** A tool call on the agent channel that is not a Keeper's own turn:
-          an MCP client or an HTTP tool route, carrying the name it gave or
-          its route resolved. Nothing verified that name. *)
 
 type keeper_chat_stream_request = {
   admission_intent : admission_intent;
@@ -123,10 +116,7 @@ type keeper_chat_stream_request = {
 
 val request_sender_of_source :
   Keeper_chat_operation_payload.decoded_source -> request_sender
-(** Who sent a durable operation, read from its typed source. A sender Keeper
-    wins. The Agent surface without one was written by a tool caller that is
-    not a Keeper's own turn ([Keeper_tool_surface_ops.Named_caller]), named by
-    [submitted_by]. Every other surface is the route's own speaker. *)
+(** {!Keeper_request_speaker.sender_of_source}. *)
 (** Parsed payload of a keeper chat-stream HTTP request.
     [message] retains the nonblank request text verbatim, or uses a text fallback
     when it is blank; [user_blocks] preserves semantic text/media input for the

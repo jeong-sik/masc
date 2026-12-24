@@ -11,7 +11,11 @@ val create :
   continuation:Keeper_continuation_channel.t option ->
   chat_writer:Keeper_chat_writer.t Lazy.t ->
   principal:Outside_text_writer.principal ->
+  asked_for:(Keeper_approval_origin.t -> Outside_text_writer.principal) ->
   t
+(** [principal] is whom this turn works for. [asked_for] is whom an earlier
+    question was asked for ({!Keeper_turn_principal.of_question}). Only
+    {!gate} asks it, for an approval this turn holds. *)
 
 type decision = Run | Reject of string | Ask of review
 

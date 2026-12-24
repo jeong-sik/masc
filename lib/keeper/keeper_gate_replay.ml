@@ -885,6 +885,20 @@ let approved_resolution_fragment ~approval_id ~tool_name ~input =
            [ Printf.sprintf "- approval_id: %s" approval_id
            ; Printf.sprintf "- operation: %s" tool_name
            ])
+  | None when Keeper_gate_types.is_scoped_review tool_name ->
+    (* The host cannot run this call itself. Its approval is spent only when
+       the Keeper makes the call in the turn it woke. *)
+    let reviewed_call = Yojson.Safe.to_string input in
+    render_gate_replay_prompt
+      Prompt_names.keeper_gate_replay_resolution_reviewed_call
+      [ "approval_id", approval_id; "reviewed_call", reviewed_call ]
+      ~fallback:
+        (String.concat
+           "\n"
+           [ Printf.sprintf "- approval_id: %s" approval_id
+           ; "- decision: approved, not run yet"
+           ; reviewed_call
+           ])
   | None ->
     let exact_input = Yojson.Safe.to_string input in
     render_gate_replay_prompt

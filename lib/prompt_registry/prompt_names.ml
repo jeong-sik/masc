@@ -549,6 +549,10 @@ let keeper_gate_replay_resolution_exact_input =
   "keeper.gate_replay.resolution_exact_input"
 ;;
 
+let keeper_gate_replay_resolution_reviewed_call =
+  "keeper.gate_replay.resolution_reviewed_call"
+;;
+
 (* HITL context-summary canonical output contract — the schema is data the
    caller supplies; the contract sentence lives in the template. *)
 let judge_effect_output_contract = "judge.effect.output_contract"

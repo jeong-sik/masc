@@ -1083,6 +1083,12 @@ let run_turn
   in
   let outside_text =
     Keeper_outside_text.create ~config ~config_root ~meta ~principal ~chat_writer
+      ~asked_for:
+        (Keeper_turn_principal.of_question ~keeper_name:meta.name ~walk_owner ~chat_writer ~principal
+           ~read_operation:(fun operation_id ->
+             Keeper_owner_registry.operation_of_draining_child ~base_path:config.base_path
+               ~keeper_name:meta.name operation_id
+             |> Result.map_error Keeper_owner_registry.command_error_to_string))
       ~continuation:continuation_channel
   in
   let setup = match native_scope with

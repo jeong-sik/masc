@@ -38,6 +38,8 @@ Print Assumptions target_matches_exactly.
 Print Assumptions grant_holds_only_for_what_it_saw.
 Print Assumptions no_grant_without_a_record.
 Print Assumptions grant_holds_for_the_session_it_saw.
+Print Assumptions a_resumed_question_takes_its_grant.
+Print Assumptions an_autonomous_wake_takes_no_persons_grant.
 Print Assumptions a_managers_later_words_keep_the_grant.
 Print Assumptions only_a_manager_answers.
 Print Assumptions an_account_whose_words_ask_cannot_answer.

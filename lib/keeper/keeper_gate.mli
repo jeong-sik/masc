@@ -113,7 +113,7 @@ val decide_review :
   ?cycle_grant:cycle_grant ->
   authorize:
     (answer:Keeper_approval_queue_grant.review_answer ->
-     approved_input:Yojson.Safe.t ->
+     approved:Keeper_approval_queue_rules_types.pending_approval ->
      review_authority) ->
   request ->
   (decision, review_refusal) result
@@ -129,8 +129,8 @@ val decide_review :
     A Keeper asking for itself without a channel receives its own wake.
     An explicitly unrouted request is refused. With a grant, bind the
     original Keeper, workspace and exact continuation
-    route, then ask [authorize] to compare the approved call, effect, writers,
-    principal and answer with the live request. The callback runs outside
+    route, then ask [authorize] to compare the approved question ([approved], with
+    the request it was asked in as its [origin]) and answer with the live request. The callback runs outside
     locks before consumption and immediately before returning the effect.
     A refusal never creates another request. A grant spent before the second
     check stays spent even if that check refuses or cannot verify the effect. *)

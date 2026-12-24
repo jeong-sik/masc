@@ -606,6 +606,16 @@ Gate resolution delivered:
 ```
 The one-shot authorization belongs to this exact operation and input. Other external effects follow the ordinary Gate independently.
 
+### gate_replay.resolution_reviewed_call (vars: approval_id, reviewed_call)
+Gate resolution delivered:
+- approval_id: {{approval_id}}
+- decision: approved
+- the call as it was reviewed:
+```json
+{{reviewed_call}}
+```
+This call has not run. To run it, call `tool` once in this turn with the same arguments as the held call. `arguments` shows them with secrets masked. The approval covers this call only and ends with this turn.
+
 ### gate_replay.resolution_without_replay_outcome (vars: approval_id, operation)
 Gate resolution delivered:
 - approval_id: {{approval_id}}

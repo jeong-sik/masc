@@ -390,6 +390,7 @@ val keeper_gate_replay_evidence_indeterminate : string
 val keeper_gate_replay_repair_required : string
 val keeper_gate_replay_resolution_without_replay_outcome : string
 val keeper_gate_replay_resolution_exact_input : string
+val keeper_gate_replay_resolution_reviewed_call : string
 
 (** HITL context-summary canonical output contract — the schema is data the
     caller supplies; the contract sentence lives in the template. Variable:

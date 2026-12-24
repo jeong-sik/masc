@@ -99,3 +99,31 @@ let of_turn ~walk_owner ~turn_speaker ~dashboard_sender ~chat_writer =
   | Spoke input_speaker -> principal_of_speaker input_speaker
   | Resumes resumed -> Laws.principal_of (Laws.Resumed (principal_of_speaker resumed))
 ;;
+
+let of_question ~keeper_name ~walk_owner ~chat_writer ~principal ~read_operation
+    (origin : Keeper_approval_origin.t) =
+  match origin.source with
+  | Admitted_sources _ | No_admitted_source -> principal
+  | Direct_operation operation_id ->
+    let source =
+      Result.bind (read_operation operation_id) (function
+        | None -> Error "the request is no longer stored"
+        | Some (operation : Keeper_chat_operation.t) ->
+          Keeper_chat_operation_payload.source_of_json operation.source)
+    in
+    (match source with
+     | Error detail ->
+       Log.Keeper.warn ~keeper_name
+         "whom an approved question was asked for is unknown; its approval is compared \
+          for whom this turn works operation=%s: %s"
+         (Keeper_operation_id.to_string operation_id) detail;
+       principal
+     | Ok (source : Keeper_chat_operation_payload.decoded_source) ->
+       let speaker =
+         Keeper_request_speaker.person_of_source ~chat_writer:(Lazy.force chat_writer) source
+       in
+       of_turn ~walk_owner
+         ~turn_speaker:(Resumes (Keeper_input_speaker.Person speaker))
+         ~dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
+         ~chat_writer)
+;;

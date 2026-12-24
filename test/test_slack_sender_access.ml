@@ -1830,6 +1830,58 @@ let the_console_works_for_the_operator_only_without_accounts () =
     check string "accounts off" "operator" (fleet_principal ~input_speaker:dashboard ()))
 ;;
 
+(* The chat request an approved question was asked in, and whom the question is
+   read as asked for. *)
+let asked_request ?dashboard_sender ?(account = "") ?workspace_id ?sender_keeper ~route ~surface
+      ~channel () =
+  let source =
+    match
+      Keeper_chat_operation_payload.source_to_json_with_dashboard_sender ~dashboard_sender
+        ~submitted_by:"sender" ~thread_id:("keeper:" ^ operator_keeper)
+        ~continuation_channel:route ~surface ~channel ~channel_user_id:account
+        ~channel_user_name:account
+        ~channel_workspace_id:(Option.value ~default:"" workspace_id)
+        ~conversation_id:None ~external_message_id:None ~workspace_id ~extra_mentions:[]
+        ~sender_keeper ~user_row_origin:Keeper_chat_store.Needs_append
+    with
+    | Ok source -> source
+    | Error detail -> failf "no source: %s" detail
+  in
+  { Keeper_chat_operation.operation_id = get (Keeper_operation_id.of_string "asked")
+  ; batch_membership = None; admission_digest = ""; execution_digest = ""; sequence = 1L
+  ; source; input = None; state = Keeper_chat_operation.Queued; created_at = 1.0 }
+;;
+
+let asked_in_chat =
+  Keeper_approval_origin.direct_operation
+    ~operation_id:(get (Keeper_operation_id.of_string "asked"))
+    ~turn_ref:(Ids.Turn_ref.make ~trace_id:"trace" ~absolute_turn:1)
+;;
+
+let asked_for ?(origin = asked_in_chat) ?(principal = L.Nobody) ~route stored =
+  principal_label
+    (Keeper_turn_principal.of_question ~keeper_name:operator_keeper
+      ~walk_owner:(Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper })
+      ~chat_writer:(lazy (Keeper_chat_writer.of_route ~keeper_name:operator_keeper (Some route)))
+      ~principal
+      ~read_operation:(fun operation_id ->
+        check string "the question's own operation" "asked"
+          (Keeper_operation_id.to_string operation_id);
+        stored)
+      origin)
+;;
+
+let console_route =
+  get (Keeper_continuation_channel.dashboard ~thread_id:("keeper:" ^ operator_keeper))
+;;
+
+let asked_on_the_dashboard person =
+  Ok
+    (Some
+       (asked_request ~dashboard_sender:person ~route:console_route
+          ~surface:(Surface_ref.Dashboard { session_id = None }) ~channel:"" ()))
+;;
+
 (* A disable the store gave up holds its person: the log still calls them
    active, and the message they left waiting works for nobody. *)
 let a_held_person_works_for_nobody () =
@@ -1839,7 +1891,12 @@ let a_held_person_works_for_nobody () =
     let principal () =
       fleet_principal ~dashboard_sender:t.worker_user_id ~input_speaker:dashboard ()
     in
+    let approved_question () =
+      asked_for ~route:console_route (asked_on_the_dashboard t.worker_user_id)
+    in
     check string "before the disable" (person t.worker_user_id) (principal ());
+    check string "their question before the disable" (person t.worker_user_id)
+      (approved_question ());
     let t =
       blocked t (fun t ->
         Result.is_ok
@@ -1859,7 +1916,9 @@ let a_held_person_works_for_nobody () =
          ; base_path = t.base_path
          ; now = (fun () -> Float.of_int (t.now_ms ()) /. 1000.)
          })
-      (fun () -> check string "while the disable is held" "nobody" (principal ())))
+      (fun () ->
+        check string "while the disable is held" "nobody" (principal ());
+        check string "their question while it is held" "nobody" (approved_question ())))
 ;;
 
 (* The dashboard person rides in the durable operation, so the turn reads
@@ -1914,6 +1973,43 @@ let the_dashboard_sender_travels_with_the_operation () =
     (read (without_field ~schema:"masc.keeper_chat_operation.source.v3"));
   check string "this schema without the field" "refused"
     (read (without_field ~schema:"masc.keeper_chat_operation.source.v5"))
+;;
+
+(* An approval wakes an autonomous turn. Whom its question was asked for is
+   read from the stored request, as the turn that asked read it, and judged
+   again: a person disabled since is nobody. *)
+let an_approved_question_names_who_asked_it () =
+  with_installation (fun t ->
+    check string "a dashboard person" (person t.admin_user_id)
+      (asked_for ~route:console_route (asked_on_the_dashboard t.admin_user_id));
+    let worker = asked_on_the_dashboard t.worker_user_id in
+    check string "a colleague" (person t.worker_user_id) (asked_for ~route:console_route worker);
+    disable t t.worker_user_id;
+    check string "the colleague, disabled since" "nobody" (asked_for ~route:console_route worker);
+    let slack account =
+      let route = dm_route t operator_keeper account in
+      asked_for ~route
+        (Ok (Some (asked_request ~account ~workspace_id:team ~route ~channel:"slack"
+           ~surface:(Surface_ref.Slack
+             { team_id = Some team; channel_id = "D0WORKER"; channel_name = None; thread_ts = None })
+           ())))
+    in
+    check string "the Admin over Slack" (person t.admin_user_id) (slack "U0ADMIN1");
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    check string "a Slack guest" "nobody" (slack "U0STRANGER");
+    let other_keeper = Option.get (Keeper_identity.Keeper_id.of_string "other") in
+    check string "another Keeper" "nobody"
+      (asked_for ~route:console_route
+         (Ok (Some (asked_request ~sender_keeper:other_keeper ~route:console_route ~surface:Surface_ref.Agent
+           ~channel:"agent" ()))));
+    let running = L.Person t.admin_user_id in
+    check string "a request no longer stored" (person t.admin_user_id)
+      (asked_for ~principal:running ~route:console_route (Ok None));
+    check string "a question no chat request asked" (person t.admin_user_id)
+      (asked_for ~origin:Keeper_approval_origin.unavailable ~principal:running ~route:console_route
+         (Error "not read"));
+    check string "a request that cannot be read" (person t.admin_user_id)
+      (asked_for ~principal:running ~route:console_route (Error "closed")))
 ;;
 
 (* An official-client resume works for the principal of the turn it
@@ -2011,6 +2107,8 @@ let () =
         ; test_case "a Slack turn" `Quick a_slack_turn_works_for_the_linked_person
         ; test_case "the console" `Quick the_console_works_for_the_operator_only_without_accounts
         ; test_case "a held person" `Quick a_held_person_works_for_nobody
+        ; test_case "the person an approved question was asked for" `Quick
+            an_approved_question_names_who_asked_it
         ; test_case "the dashboard person in the operation" `Quick
             the_dashboard_sender_travels_with_the_operation
         ; test_case "a resume" `Quick a_resume_works_for_the_turn_it_continues

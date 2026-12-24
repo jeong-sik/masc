@@ -17,6 +17,12 @@ from urllib.error import HTTPError, URLError
 
 BINARY = None
 
+# A line v0.89.0's shipped file carried and nothing reads any more.
+RETIRED = '''
+[dashboard]
+execution_timeout_sec = 120.0
+'''
+
 # The default is one model and no order, so the internal jobs have none to follow.
 WITHOUT_JOBS = '''[runtime]
 default = "claude-code.opus"
@@ -155,15 +161,17 @@ class OwnerWithoutModel(unittest.TestCase):
                         self.assertIn(rejected.exception.code, (401, 403))
                         if registry:
                             # The save that corrects the file starts what waited for
-                            # a model, whether or not the file has internal jobs.
+                            # a model, whether or not the file has internal jobs. A
+                            # retired setting in the file does not refuse the save.
                             raw = get('/api/v1/runtime/config/raw', session_get)[1]
-                            body = {'source_text': shipped if registry == started else WITHOUT_JOBS,
+                            body = {'source_text': shipped if registry == started else WITHOUT_JOBS + RETIRED,
                                     'expected_source_revision': raw['source_revision'],
                                     'expected_source_path': raw['path']}
                             with urlopen(Request(url + '/api/v1/runtime/config/raw', data=json.dumps(body).encode(),
                                                  headers=session_post), timeout=10) as response:
                                 saved = json.load(response)
                             self.assertEqual(saved['application']['exact_output_registry'], registry)
+                            self.assertEqual(runtime.read_text(), body['source_text'])
                             self.assertEqual(get('/health', session_get)[1]['startup']['model_runtime'],
                                              {'status': 'available', 'reason': None, 'message': None})
                         # Model settings are saved by another process, exactly as the CLI

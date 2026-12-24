@@ -812,11 +812,9 @@ Before upgrading past `v0.88.0`, remove
 from `[maintenance]` in `runtime.toml`. The shipped file carried both. The new
 server does not know them and does not boot while they are there.
 
-Before upgrading past `v0.89.0`, remove these keys from `runtime.toml`. The
-shipped file carried all of them. The new server does not know them and does
-not boot while one is there. A settings file exported from `v0.89.0` does not
-open in the newer dashboard: remove the keys on the server it came from as
-well, upgrade that server, and export the file again.
+Versions after `v0.89.0` no longer use these keys of `runtime.toml`. The file
+`v0.89.0` shipped carried all of them. A server whose file still holds one starts
+and logs a warning for each. Delete the lines to stop the warnings.
 
 - `[bootstrap]`: `listener_retry_interval_sec`
 - `[operator]`: `refresh_interval_sec`

@@ -193,7 +193,8 @@ let test_current_schema_unknown_keeper_key_is_rejected () =
 
 (* A key whose row left the registry (turn.capacity_limit, removed with its
    consumer) is an unknown key under an owned namespace: rejected on the
-   current schema like any other typo, with no tombstone to name it. *)
+   current schema like any other typo. Only the keys an earlier shipped file
+   carried are named as retired. *)
 let test_removed_keeper_key_is_unknown () =
   let report =
     Keeper_runtime_config.validate_doc
@@ -208,6 +209,64 @@ let test_removed_keeper_key_is_unknown () =
     check bool "removed key rejects" true
       (issue.severity = Keeper_runtime_config.Error)
   | issues -> failf "expected one issue, got %d" (List.length issues)
+
+(* The lines v0.89.0's shipped file carried and nothing reads any more. *)
+let retired_lines =
+  {|[bootstrap]
+listener_retry_interval_sec = 0.25
+[operator]
+refresh_interval_sec = 60.0
+[dashboard]
+execution_timeout_sec = 120.0
+execution_trust_timeout_sec = 30.0
+shell_light_timeout_sec = 8.0
+shell_prewarm_inner_timeout_sec = 30.0
+shell_prewarm_outer_timeout_sec = 35.0
+|}
+
+let test_retired_keys_warn_and_the_file_loads () =
+  let report = Keeper_runtime_config.validate_doc (parse_or_fail retired_lines) in
+  check bool "the file is valid" true
+    (Keeper_runtime_config.validation_report_is_valid report);
+  check bool "every issue is a retired key" true
+    (List.for_all
+       (fun (issue : Keeper_runtime_config.validation_issue) ->
+          issue.kind = Keeper_runtime_config.Retired_key)
+       report.issues);
+  let gone = "no longer used; the line can be deleted" in
+  check (list string) "each key has its own warning"
+    [ "bootstrap.listener_retry_interval_sec: " ^ gone
+    ; "dashboard.execution_timeout_sec: " ^ gone
+    ; "dashboard.execution_trust_timeout_sec: " ^ gone
+    ; "dashboard.shell_light_timeout_sec: " ^ gone
+    ; "dashboard.shell_prewarm_inner_timeout_sec: " ^ gone
+    ; "dashboard.shell_prewarm_outer_timeout_sec: " ^ gone
+    ; "operator.refresh_interval_sec: " ^ gone
+    ]
+    (List.sort String.compare (Keeper_runtime_config.validation_warnings report));
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  write_toml base_path (retired_lines ^ "[memory_os]\nfacts_max_bytes = 4096\n");
+  match Keeper_runtime_config.load_and_apply ~base_path with
+  | Error failure ->
+    failf "the file was refused: %s" (Keeper_runtime_config.load_failure_to_string failure)
+  | Ok count -> check int "only the live setting is applied" 1 count
+
+(* Being retired is a fact about one key in one table. *)
+let test_a_retired_name_elsewhere_is_unknown () =
+  List.iter
+    (fun (key, text) ->
+       let report = Keeper_runtime_config.validate_doc (parse_or_fail text) in
+       match report.issues with
+       | [ issue ] ->
+         check string "the key is named" key issue.key;
+         check bool (key ^ " is refused") true
+           (issue.kind = Keeper_runtime_config.Unknown_key
+            && issue.severity = Keeper_runtime_config.Error)
+       | issues -> failf "%s: expected one issue, got %d" key (List.length issues))
+    [ "turn.refresh_interval_sec", "[turn]\nrefresh_interval_sec = 60.0\n"
+    ; "dashboard.execution_timeout", "[dashboard]\nexecution_timeout = 120.0\n"
+    ]
 
 let test_future_schema_unknown_keeper_key_is_warning () =
   let report =
@@ -1663,6 +1722,10 @@ let () =
             test_current_schema_unknown_keeper_key_is_rejected
         ; test_case "removed Keeper key is unknown" `Quick
             test_removed_keeper_key_is_unknown
+        ; test_case "retired keys warn and the file loads" `Quick
+            test_retired_keys_warn_and_the_file_loads
+        ; test_case "a retired name elsewhere is unknown" `Quick
+            test_a_retired_name_elsewhere_is_unknown
         ; test_case "future schema preserves unknown key as warning" `Quick
             test_future_schema_unknown_keeper_key_is_warning
         ; test_case "unrelated namespaces remain separately owned" `Quick

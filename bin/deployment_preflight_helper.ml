@@ -1236,6 +1236,9 @@ let judge_runtime_config ~base_path path =
           Error
             ("Keeper setting refused: " ^ String.concat "; " (keeper_setting_errors report))
       in
+      List.iter
+        (Printf.printf "runtime.toml warning path=%s: %s\n%!" path)
+        (Keeper_runtime_config.validation_warnings report);
       let* () = Runtime.validate_config_text ~runtime_config_path:path source_text in
       let* (_ : Fusion_policy.t) = Masc.Fusion_config_loader.load ~base_path in
       let* () =

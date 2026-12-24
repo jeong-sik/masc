@@ -87,8 +87,8 @@ let catalog_denied_prefixes () =
 ;;
 
 (* Exact credential variable names derived from MASC's shipped credential SSOTs
-   ([Runtime_model_services.shipped] and [Web_search_provider]), excluding
-   allowed OS/TLS/OpenAI/Codex/AWS keys. *)
+   ([Runtime_model_services_file.key_variables] and [Web_search_provider]),
+   excluding allowed OS/TLS/OpenAI/Codex/AWS keys. *)
 let ssot_denied_exact_keys : string list Lazy.Mutexed.t =
   Lazy.Mutexed.from_fun (fun () ->
     let keys = ref [] in
@@ -97,13 +97,7 @@ let ssot_denied_exact_keys : string list Lazy.Mutexed.t =
       if not (String.equal upper "") && not (child_environment_key_allowed upper)
       then add_unique keys upper
     in
-    List.iter
-      (fun (row : Runtime_model_services.t) ->
-         match row.way with
-         | Runtime_model_services.Key { variable; page = _; billing = _ } ->
-           record variable
-         | Runtime_model_services.Login | Runtime_model_services.Open -> ())
-      (Runtime_model_services.shipped ()).services;
+    List.iter record (Runtime_model_services_file.key_variables ());
     List.iter
       (fun provider ->
          match Web_search_provider.admission provider with
@@ -117,7 +111,7 @@ let ssot_denied_exact_keys : string list Lazy.Mutexed.t =
    declares the variable in [model_providers.*.env_key] or [env_http_headers].
    Provider prefixes come from the ids and aliases of the embedded default model
    catalog and the live [Llm_provider.Catalog_snapshot] together, and exact
-   credential names come from [Runtime_model_services.shipped] and
+   credential names come from [Runtime_model_services_file.key_variables] and
    [Web_search_provider], so a key that does not start with its provider's id
    (such as [CO_API_KEY]) or belongs to a custom catalog provider is blocked too,
    while no catalog can shrink the baseline or block an allowed OS/TLS/OpenAI/

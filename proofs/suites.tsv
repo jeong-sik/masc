@@ -81,3 +81,4 @@ proofs/music_notes	MascMusicNotes	MusicNotesLaws.v	music_notes_laws	lib/music_no
 proofs/music_stages	MascMusicStages	MusicStagesLaws.v	music_stages_laws	lib/music_stages_laws	8
 proofs/soundfont_reading	MascSoundfontReading	SoundfontReadingLaws.v	soundfont_reading_laws	lib/soundfont_reading_laws	9
 proofs/object_fields	MascObjectFields	ObjectFieldsLaws.v	object_fields_laws	lib/json_field	9
+proofs/kept_requests	MascKeptRequests	KeptRequestLaws.v	kept_request_laws	lib/kept_request_laws	9

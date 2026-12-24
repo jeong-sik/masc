@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { QuickPeekDrawer } from '../components/primitives/quick-peek-drawer'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../core/auth'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { h } from '../lib/html'
@@ -62,6 +63,24 @@ const button = (name: string, area: HTMLElement | null = line()) => within(area!
 const press = (target: HTMLElement | null) => act(async () => { fireEvent.click(target!) })
 const key = (target: Element | Window, init: KeyboardEventInit) => act(async () => { fireEvent.keyDown(target, init) })
 const SHIFT_J = { key: 'J', code: 'KeyJ', shiftKey: true }
+const inboxShows = (askId: string | null) =>
+  act(() => { visibleInboxAsk.value = askId === null ? null : { askId, epoch: sessionEpoch.peek() } })
+const tones = () => shellToasts.value.map((toast) => toast.tone)
+
+/** Keeps each answer on its way until the test gives the server's reply to it. */
+function holdAnswers() {
+  const waiting = new Map<unknown, (reply: Response) => void>()
+  takeAnswer = () => new Promise((resolve) => { waiting.set(posted.at(-1)!.body.ask_id, resolve) })
+  return {
+    record: (askId: string) => act(async () => {
+      asks = asks.filter((row) => row.askId !== askId)
+      waiting.get(askId)!(json({ ask_id: askId, recorded: true }))
+    }),
+    refuse: (askId: string) => act(async () => {
+      waiting.get(askId)!(json({ ask_id: askId, state: 'keeper_shutting_down', recorded: false }, 503))
+    }),
+  }
+}
 
 async function openForm(): Promise<HTMLElement> {
   await press(opener())
@@ -320,14 +339,184 @@ describe('a question on the line under the top bar', () => {
 
   it('leaves the question the Inbox shows to the Inbox, and keeps what was put down for it here', async () => {
     await show(ask(), secondAsk)
-    await press(button('배포', await openForm()))
-    act(() => { visibleInboxAsk.value = { askId: 'ask-1', epoch: sessionEpoch.peek() } })
+    const panel = await openForm()
+    panel.blur()
+    inboxShows('ask-1')
     expect(form()).toBeNull()
     expect(line()?.textContent).toContain('writer')
 
-    act(() => { visibleInboxAsk.value = null })
+    inboxShows(null)
     expect(form()).toBeNull()
+    await press(button('배포'))
+    inboxShows('ask-1')
+    expect(line()?.textContent).toContain('writer')
+    inboxShows(null)
     expect(button('배포')?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it.each([
+    ['the operator is in it', '', true],
+    ['it holds an answer', '내일이 낫', false],
+  ])('keeps the open form when the Inbox moves to its question and %s', async (_why, text, focused) => {
+    await show(ask(), secondAsk)
+    const panel = await openForm()
+    const box = within(panel).getByRole('textbox')
+    box.focus()
+    fireEvent.input(box, { target: { value: text } })
+    if (!focused) box.blur()
+    inboxShows('ask-1')
+    expect(form()).toBe(panel)
+    expect(box).toMatchObject({ value: text, disabled: false })
+    expect(document.activeElement === box).toBe(focused)
+
+    // Once it is closed, the question is the Inbox's.
+    await press(opener())
+    expect(form()).toBeNull()
+    expect(line()?.textContent).toContain('writer')
+  })
+
+  it('leaves the focus in the form of another question when an answer sent before is recorded', async () => {
+    await show(ask(), secondAsk)
+    const answers = holdAnswers()
+    await press(button('배포'))
+    await press(button('보내기'))
+    inboxShows('ask-1')
+    const panel = await openForm()
+    const box = within(panel).getByRole('textbox')
+    box.focus()
+
+    await answers.record('ask-1')
+    expect(tones()).toEqual(['success'])
+    expect(form()).toBe(panel)
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('tells a refused answer also while the form of another question is open, and in its own form later', async () => {
+    await show(ask(), secondAsk)
+    const answers = holdAnswers()
+    await press(button('배포'))
+    await press(button('보내기'))
+    inboxShows('ask-1')
+    const panel = await openForm()
+
+    await answers.refuse('ask-1')
+    expect(tones()).toEqual(['error'])
+    expect(form()).toBe(panel)
+    expect(within(panel).queryByRole('alert')).toBeNull()
+
+    await press(opener())
+    inboxShows(null)
+    expect(button('배포')?.getAttribute('aria-pressed')).toBe('true')
+    expect(within(await openForm()).getByRole('alert').textContent).not.toBe('')
+  })
+
+  it('keeps two answers on their way apart', async () => {
+    await show(ask(), secondAsk)
+    const answers = holdAnswers()
+    await press(button('배포'))
+    await press(button('보내기'))
+    inboxShows('ask-1')
+    await press(button('보류'))
+    await press(button('보내기'))
+
+    // The Inbox has a form of its own for the refused question, so none opens here.
+    await answers.refuse('ask-1')
+    expect(tones()).toEqual(['error'])
+    expect(form()).toBeNull()
+    expect(line()?.textContent).toContain('writer')
+    expect(button('보내기')).toMatchObject({ disabled: true })
+
+    await answers.record('ask-2')
+    expect(tones()).toEqual(['error', 'success'])
+    inboxShows(null)
+    expect(button('배포')).toMatchObject({ disabled: false })
+    expect(within(await openForm()).getByRole('alert').textContent).not.toBe('')
+  })
+
+  it('sends one answer for a double press, also when an older mark waits on the next question', async () => {
+    await show(ask(), secondAsk)
+    inboxShows('ask-1')
+    await press(button('보류'))
+    inboxShows(null)
+    await press(button('배포'))
+    for (const detail of [1, 2]) await act(async () => { fireEvent.click(button('보내기')!, { detail }) })
+    expect(posted.map((post) => post.body.ask_id)).toEqual(['ask-1'])
+    expect(line()?.textContent).toContain('writer')
+    expect(button('보류')?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('keeps the focus on the line after an answer sent from it', async () => {
+    await show(ask(), secondAsk)
+    await press(button('배포'))
+    button('보내기')!.focus()
+    await press(button('보내기'))
+    expect(line()?.textContent).toContain('writer')
+    expect(document.activeElement).toBe(line())
+  })
+
+  it('leaves the focus where the operator went while the answer was on its way', async () => {
+    await show(ask())
+    const answers = holdAnswers()
+    const elsewhere = document.body.appendChild(document.createElement('input'))
+    await press(button('배포'))
+    button('보내기')!.focus()
+    await press(button('보내기'))
+    elsewhere.focus()
+    await answers.refuse('ask-1')
+    expect(form()).not.toBeNull()
+    expect(document.activeElement).toBe(elsewhere)
+    elsewhere.remove()
+  })
+
+  it('goes on taking the answer while the session cannot be read', async () => {
+    await show(ask())
+    const box = within(await openForm()).getByRole('textbox')
+    fireEvent.input(box, { target: { value: '내일이 낫' } })
+    authSession.value = { kind: 'unavailable', reason: 'restarting' }
+    await readAsks()
+    expect(pendingAsks.value).toEqual([])
+    expect(within(form()!).queryByRole('alert')).toBeNull()
+    expect(box).toMatchObject({ value: '내일이 낫', disabled: false })
+  })
+
+  it('keeps the keys pressed in the form from the screen behind it', async () => {
+    await show(ask())
+    const panel = await openForm()
+    const heard = vi.fn()
+    window.addEventListener('keydown', heard)
+    for (const pressed of ['ArrowDown', 'End', 'j', 'Enter']) await key(panel, { key: pressed })
+    window.removeEventListener('keydown', heard)
+    expect(heard).not.toHaveBeenCalled()
+
+    await key(panel, SHIFT_J)
+    expect(form()).toBeNull()
+  })
+
+  it('takes a held key for one press', async () => {
+    await show(ask())
+    await key(window, SHIFT_J)
+    for (let repeats = 0; repeats < 3; repeats += 1) await key(form() ?? window, { ...SHIFT_J, repeat: true })
+    expect(form()).not.toBeNull()
+    expect(fireEvent.keyDown(opener(), { key: 'Enter', repeat: true })).toBe(false)
+  })
+
+  it('leaves an Escape pressed in the side drawer to the drawer', async () => {
+    await show(ask())
+    await openForm()
+    const closeDrawer = vi.fn()
+    render(h(QuickPeekDrawer, { open: true, mode: 'push', title: '알림', onClose: closeDrawer, children: null }))
+    await key(screen.getByRole('button', { name: '닫기' }), { key: 'Escape' })
+    expect(closeDrawer).toHaveBeenCalledTimes(1)
+    expect(form()).not.toBeNull()
+  })
+
+  it('tells on the line that the Keeper wrote an explanation', async () => {
+    await show(ask())
+    const without = opener().textContent
+    asks = [ask({ context: '심사는 목요일에 끝납니다.' })]
+    await readAsks()
+    expect(opener().textContent).not.toBe(without)
+    expect((await openForm()).textContent).toContain('심사는 목요일에 끝납니다.')
   })
 
   it.each([

@@ -1,11 +1,12 @@
 /** The form that opens under the top bar's line for a Keeper's question, with the editor the Inbox uses. */
 
 import { html } from '../lib/html'
-import { useLayoutEffect, type RefObject } from 'react'
+import { useLayoutEffect, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { MarkdownContent } from '../components/common/markdown-renderer'
 import { KeeperBadge } from '../components/keeper-badge'
 import { askReturnNote } from '../lib/ask-return-note'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
+import { isUnmodifiedKeyDown } from '../lib/keyboard'
 import { answersOf, type AskAnswerDraft, type AskDraft } from '../workspaces/work/ask-answer'
 import { AskQuestionEditor } from '../workspaces/work/ask-question-editor'
 import type { PendingAskItem } from './shell-state'
@@ -38,20 +39,26 @@ export function AskStripPanel({ id, panelRef, ask, draft, locked, message, onAns
       role="region"
       aria-label=${`${ask.keeper}의 질문`}
       tabIndex=${-1}
+      onKeyDown=${(event: ReactKeyboardEvent) => {
+        // The screen behind has keys of its own: arrows, j and k move through its list.
+        if (isUnmodifiedKeyDown(event) && event.key !== 'Escape') event.stopPropagation()
+      }}
     >
       <${KeeperBadge} id=${ask.keeper} variant="persona" size="sm" portrait=${true} />
       ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
       ${note && html`<p className="wk-notice wk-notice--info">${note}</p>`}
       <${AskQuestionEditor} questions=${ask.questions} draft=${draft} locked=${locked || !ask.viewerCanAnswer} onAnswer=${onAnswer} />
-      ${message && html`<div className="wk-notice wk-notice--err" role="alert">${message}</div>`}
-      ${ask.viewerCanAnswer
-        ? html`
-            <div className="ap-fast-send">
-              ${answered.kind === 'missing' && ask.questions.length > 1 && html`<span className="ap-muted">${answered.count}개 남음</span>`}
-              <button type="button" className="btn-primary" disabled=${locked || answered.kind === 'missing'} onClick=${onSend}>보내기</button>
-            </div>
-          `
-        : html`<div className="wk-notice wk-notice--info" role="status">${KEEPER_ANSWER_LOCKED}</div>`}
+      <div className="ap-fast-foot">
+        ${message && html`<div className="wk-notice wk-notice--err" role="alert">${message}</div>`}
+        ${ask.viewerCanAnswer
+          ? html`
+              <div className="ap-fast-send">
+                ${answered.kind === 'missing' && ask.questions.length > 1 && html`<span className="ap-muted">${answered.count}개 남음</span>`}
+                <button type="button" className="btn-primary" disabled=${locked || answered.kind === 'missing'} onClick=${onSend}>보내기</button>
+              </div>
+            `
+          : html`<div className="wk-notice wk-notice--info" role="status">${KEEPER_ANSWER_LOCKED}</div>`}
+      </div>
     </section>
   `
 }

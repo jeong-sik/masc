@@ -19,7 +19,7 @@ import {
 } from 'react'
 import { KeeperBadge } from '../components/keeper-badge'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
-import { isDismissEscape, isEditableTarget } from '../lib/keyboard'
+import { isDismissEscape, isEditableTarget, preventRepeatedEnter } from '../lib/keyboard'
 import {
   activeWorkspaceId,
   sessionEpoch,
@@ -77,7 +77,7 @@ export function FastApprovalStrip(): ReactElement | null {
     if (openAsk) askStrip.close()
     else if (headApproval || !headAsk) navigate(ROUTE.workInbox)
     else if (mobile) navigate(entityPath(ROUTE.workInbox, headAsk.askId))
-    else askStrip.show(headAsk)
+    else void askStrip.show(headAsk)
   }
 
   useEffect(() => {
@@ -136,14 +136,18 @@ export function FastApprovalStrip(): ReactElement | null {
       const key = event.altKey && codeKey ? codeKey : event.key.toLowerCase()
       const typing = isEditableTarget(event.target)
 
-      if (openAsk && !typing && isDismissEscape(event)) {
+      // An Escape pressed in the side drawer closes the drawer.
+      const inDrawer = event.target instanceof Element && event.target.closest('[role="complementary"]') !== null
+      if (openAsk && !typing && !inDrawer && isDismissEscape(event)) {
         jump(event)
         return
       }
       const jumpNotTyping = !typing && event.shiftKey && !event.altKey && (codeKey === 'j' || key === 'j')
       const jumpWhileTyping = event.altKey && !event.shiftKey && codeKey === 'j'
       if (jumpNotTyping || jumpWhileTyping) {
-        jump(event)
+        // A held key is one press.
+        if (event.repeat) event.preventDefault()
+        else jump(event)
         return
       }
       if (!headApproval) return
@@ -193,6 +197,7 @@ export function FastApprovalStrip(): ReactElement | null {
       className=${`${openAsk ? 'btn-ghost' : tone} ap-fast-btn`}
       aria-expanded=${jumpsToForm ? openAsk !== null : undefined}
       aria-controls=${jumpsToForm ? askStrip.panelId : undefined}
+      onKeyDown=${preventRepeatedEnter}
       onClick=${jump}
     >
       ${openAsk ? '접기' : label}${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
@@ -259,6 +264,8 @@ export function FastApprovalStrip(): ReactElement | null {
 
   return html`
     <section
+      ref=${askStrip.sectionRef}
+      tabIndex=${-1}
       className=${`ap-fast-strip${headApproval || (headGate && !headAsk) ? '' : ' ap-fast-strip--ask'}${mobile ? ' is-mobile' : ''}${isPhoneOnItsSide.value ? ' is-sideways' : ''}`}
       role="region"
       aria-label=${`${kind} 대기`}

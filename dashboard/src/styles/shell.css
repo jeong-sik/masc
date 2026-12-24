@@ -730,6 +730,11 @@
   min-width: 0;
 }
 
+/* Inside its edge: the bar above and the page below lie over what is drawn outside it. */
+.ap-fast-strip:focus-visible {
+  outline-offset: -2px;
+}
+
 .ap-fast-strip--ask {
   background: color-mix(in oklch, var(--info-soft) 50%, var(--bg-1));
   border-bottom-color: var(--info-border);
@@ -859,8 +864,13 @@
   font-size: var(--fs-12);
 }
 
+/* A tool approval that takes the line puts its three buttons in this room, the padding in px and the words in em, so
+   none of them comes up where a choice stood. */
 .ap-fast-choices + .ap-fast-actions {
+  min-width: calc(var(--sp-6) * 3 + 14em);
   margin-left: auto;
+  justify-content: flex-end;
+  font-size: var(--fs-12);
 }
 
 .ap-fast-choices > [aria-pressed="true"] {
@@ -876,6 +886,24 @@
   max-height: 70dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* The side drawer that stands in the page has the right side. */
+.ap-shell:has(.qpeek[data-mode="push"]) .ap-fast-panel {
+  right: auto;
+  left: var(--sp-3);
+}
+
+/* What came of sending, and the button that sends, stay in sight while the question scrolls. */
+.ap-fast-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--sp-3));
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0 calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3));
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  background: var(--bg-2);
 }
 
 .ap-fast-send {

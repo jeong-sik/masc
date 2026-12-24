@@ -6,7 +6,7 @@
  */
 
 import { html } from '../lib/html'
-import { useId, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import { flushSync } from 'react-dom'
 import { KeeperBadge } from '../components/keeper-badge'
 import { isEpochCurrent } from '../core/auth'
@@ -27,6 +27,7 @@ import {
 import type { AskQuestionItem } from '../workspaces/work/types'
 import type { AskStripPanelProps } from './ask-strip-panel'
 import {
+  hitlSourceStatus,
   isMobileViewport,
   pendingAsks,
   pushShellToast,
@@ -42,25 +43,34 @@ const askPanel = createPreloadableLazy<AskStripPanelProps>(async () => (await im
 /** How much of a question stays readable beside its choices: about twenty letters. */
 const QUESTION_MIN_PX = 240
 
+/** What is put down for one question, and what came of sending it. */
+interface AskProgress {
+  readonly draft: AskDraft
+  readonly sending: boolean
+  readonly refusal: AskAnswerRefusal | null
+}
+
+const UNTOUCHED: AskProgress = { draft: EMPTY_ASK_DRAFT, sending: false, refusal: null }
+
 interface AskStripState {
   readonly epoch: number
   /** The question whose form is open, as it was read then. The list can drop it meanwhile. */
   readonly open: PendingAskItem | null
-  readonly drafts: Readonly<Record<string, AskDraft>>
-  readonly sending: string | null
-  readonly refusal: (AskAnswerRefusal & { readonly askId: string }) | null
+  readonly progress: Readonly<Record<string, AskProgress>>
 }
 
-const nothingPutDown = (epoch: number): AskStripState => ({ epoch, open: null, drafts: {}, sending: null, refusal: null })
+const nothingPutDown = (epoch: number): AskStripState => ({ epoch, open: null, progress: {} })
 
 export type AskStrip = ReturnType<typeof useAskStrip>
 
 export function useAskStrip(epoch: number, shownInInbox: string | null) {
   const [state, setState] = useState(() => nothingPutDown(epoch))
   if (state.epoch !== epoch) setState(nothingPutDown(epoch))
-  // The Inbox has a form of its own for the question it shows.
-  else if (state.open && state.open.askId === shownInInbox) setState({ ...state, open: null })
+  // What is on screen, for an answer or a file that arrives after the render that asked for it.
+  const drawn = useRef({ open: state.open, shownInInbox })
+  drawn.current = { open: state.open, shownInInbox }
 
+  const sectionRef = useRef<HTMLElement>(null)
   const openerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLElement>(null)
   const panelId = useId()
@@ -68,65 +78,86 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
   const update = (change: (now: AskStripState) => AskStripState) => {
     if (isEpochCurrent(epoch)) setState(change)
   }
-  const draftOf = (ask: PendingAskItem) => state.drafts[ask.askId] ?? EMPTY_ASK_DRAFT
-  const isSending = (ask: PendingAskItem) => state.sending === ask.askId
+  const progressOf = (ask: PendingAskItem) => state.progress[ask.askId] ?? UNTOUCHED
+  const updateProgress = (ask: PendingAskItem, change: (now: AskProgress) => AskProgress) =>
+    update((now) => ({
+      ...now,
+      progress: { ...now.progress, [ask.askId]: change(now.progress[ask.askId] ?? UNTOUCHED) },
+    }))
 
-  // The focus moves to what the change draws, so the change is drawn first.
-  const open = async (ask: PendingAskItem) => {
-    try {
-      await askPanel.preload()
-    } catch {
-      // The server can have moved on to a newer build. The Inbox opens the same question, or offers to load the page again.
-      if (isEpochCurrent(epoch)) navigate(entityPath(ROUTE.workInbox, ask.askId))
-      return
-    }
-    flushSync(() => update((now) => ({ ...now, open: now.open ?? ask })))
+  // The Inbox has a form of its own for the question it shows, so an open one gives way to it. But the Inbox also moves
+  // to a question by itself, when the one before is answered: a form that holds an answer or the focus stays.
+  useLayoutEffect(() => {
+    if (state.open === null || state.open.askId !== shownInInbox) return
+    if (progressOf(state.open).draft.size > 0 || panelRef.current?.contains(document.activeElement)) return
+    update((now) => ({ ...now, open: null }))
+  }, [shownInInbox])
+
+  /**
+   * Opens the question's form, unless another one is open or the Inbox shows the question. Resolves, once it is drawn,
+   * to whether it is the open one.
+   */
+  const open = async (ask: PendingAskItem): Promise<boolean> => {
+    await askPanel.preload()
+    if (drawn.current.shownInInbox !== ask.askId) flushSync(() => update((now) => ({ ...now, open: now.open ?? ask })))
+    return drawn.current.open?.askId === ask.askId
+  }
+
+  /** In the question's form, or in a toast when that form cannot be the open one. */
+  const tellRefusal = async (ask: PendingAskItem, refusal: AskAnswerRefusal) => {
+    const opened = await open(ask).catch(() => false)
+    if (!isEpochCurrent(epoch)) return
+    if (!opened) pushShellToast(`${ask.keeper} 질문: ${refusal.message}`, 'error')
+    // A focus that went elsewhere on the page meanwhile stays there.
+    else if (document.activeElement === document.body || document.activeElement === sectionRef.current) panelRef.current?.focus()
   }
 
   return {
     openAsk: state.open,
+    sectionRef,
     openerRef,
     panelRef,
     panelId,
-    draftOf,
-    isSending,
-    refusalOf: (ask: PendingAskItem) => (state.refusal?.askId === ask.askId ? state.refusal : null),
-    show: (ask: PendingAskItem) => void open(ask).then(() => panelRef.current?.focus()),
+    progressOf,
+    async show(ask: PendingAskItem) {
+      try {
+        if (await open(ask)) panelRef.current?.focus()
+      } catch {
+        // The server can have moved on to a newer build. The Inbox opens the same question, or offers to load the page again.
+        if (isEpochCurrent(epoch)) navigate(entityPath(ROUTE.workInbox, ask.askId))
+      }
+    },
     close() {
       flushSync(() => update((now) => ({ ...now, open: null })))
       openerRef.current?.focus()
     },
     put(ask: PendingAskItem, questionId: string, answer: AskAnswerDraft | null) {
-      update((now) => ({
-        ...now,
-        drafts: { ...now.drafts, [ask.askId]: withAnswer(now.drafts[ask.askId] ?? EMPTY_ASK_DRAFT, questionId, answer) },
-      }))
+      updateProgress(ask, (now) => ({ ...now, draft: withAnswer(now.draft, questionId, answer) }))
     },
     async send(ask: PendingAskItem) {
-      const answered = answersOf(ask.questions, draftOf(ask))
+      const answered = answersOf(ask.questions, progressOf(ask).draft)
       if (answered.kind === 'missing' || !isEpochCurrent(epoch)) return
-      update((now) => ({ ...now, sending: ask.askId, refusal: null }))
+      updateProgress(ask, (now) => ({ ...now, sending: true, refusal: null }))
       const outcome = await sendAskAnswer(ask, answered.answers)
       if (!isEpochCurrent(epoch)) return
       const recorded = outcome.kind === 'recorded'
       const over = recorded || outcome.kind === 'closed'
-      const fromPanel = panelRef.current?.contains(document.activeElement)
+      const closes = recorded && drawn.current.open?.askId === ask.askId
+      const fromPanel = closes && panelRef.current?.contains(document.activeElement)
       flushSync(() => {
         if (over) pendingAsks.value = pendingAsks.peek().filter((row) => row.askId !== ask.askId)
-        update((now) => ({
-          ...now,
-          open: recorded && now.open?.askId === ask.askId ? null : now.open,
-          drafts: over ? { ...now.drafts, [ask.askId]: EMPTY_ASK_DRAFT } : now.drafts,
-          sending: now.sending === ask.askId ? null : now.sending,
-          refusal: recorded ? null : { ...outcome, askId: ask.askId },
+        if (closes) update((now) => ({ ...now, open: null }))
+        updateProgress(ask, (now) => ({
+          draft: over ? EMPTY_ASK_DRAFT : now.draft,
+          sending: false,
+          refusal: recorded ? null : outcome,
         }))
       })
       if (recorded) {
         pushShellToast(`${ask.keeper} 질문에 답변을 기록했습니다.`, 'success')
         if (fromPanel) openerRef.current?.focus()
       } else {
-        // The line's choices go as the form opens, and the focus with them. A focus that is elsewhere stays there.
-        void open(ask).then(() => { if (document.activeElement === document.body) panelRef.current?.focus() })
+        void tellRefusal(ask, outcome)
       }
       rereadHitlAfterDecision(['asks'])
       resourceCache.invalidateTopic('ask')
@@ -161,9 +192,14 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
     if (question && text && text.clientWidth < Math.min(text.scrollWidth, QUESTION_MIN_PX)) setCrowdedLine(line)
   }, [line, question === null])
 
-  const answer = question && strip.draftOf(ask).get(question.questionId)
+  const { draft, sending } = strip.progressOf(ask)
+  const answer = question && draft.get(question.questionId)
   const chosen = answer?.kind === 'chose' ? question?.choices.find((choice) => choice.choiceId === answer.choiceIds[0]) : undefined
-  const sending = strip.isSending(ask)
+  const choicesRef = useRef<HTMLDivElement>(null)
+  // A disabled button drops the focus to the page. The strip takes it, so Tab goes on to what has the line next.
+  useLayoutEffect(() => {
+    if (sending && choicesRef.current?.contains(document.activeElement)) strip.sectionRef.current?.focus()
+  }, [sending])
   // What the choice commits to and who hears the answer, to be read before it is sent.
   const notes = chosen ? [chosen.description, askReturnNote(ask.returnsTo)].filter((note) => note !== null) : []
   return html`
@@ -174,7 +210,7 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
         <span ref=${textRef} className="ap-fast-question" title=${ask.prompt}>${ask.prompt}</span>
       </div>
       ${question && html`
-        <div className="ap-fast-choices" role="group" aria-label=${question.header}>
+        <div key=${ask.askId} ref=${choicesRef} className="ap-fast-choices" role="group" aria-label=${question.header}>
           ${question.choices.map((choice) => html`
             <button
               key=${choice.choiceId}
@@ -192,13 +228,18 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
             style=${{ visibility: chosen ? undefined : 'hidden' }}
             aria-describedby=${notes.length > 0 ? noteId : undefined}
             disabled=${sending}
-            onClick=${() => void strip.send(ask)}
+            onClick=${(event: ReactMouseEvent) => {
+              // The second press of a double press can land on the question that has the line by then.
+              if (event.detail <= 1) void strip.send(ask)
+            }}
           >보내기</button>
           ${notes.length > 0 && html`<div id=${noteId} className="ap-popover">${notes.map((note) => html`<p key=${note}>${note}</p>`)}</div>`}
         </div>
       `}
       <div className="ap-fast-actions">
-        ${ask.viewerCanAnswer && !question ? jumpButton('답하기', 'btn-primary') : jumpButton('펼치기', 'btn-ghost')}
+        ${ask.viewerCanAnswer && !question
+          ? jumpButton('답하기', 'btn-primary')
+          : jumpButton(ask.context ? '설명 보기' : '펼치기', 'btn-ghost')}
       </div>
     </div>
   `
@@ -206,18 +247,18 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
 
 /** The open form. It stays when an approval takes the line, and when the question leaves the list, until it is closed. */
 export function AskStripForm({ ask, strip }: { readonly ask: PendingAskItem; readonly strip: AskStrip }) {
-  const waits = pendingAsks.value.some((row) => row.askId === ask.askId)
-  const sending = strip.isSending(ask)
-  const refusal = strip.refusalOf(ask)
-  const closedElsewhere = !waits && !sending && refusal?.kind !== 'closed'
+  const { draft, sending, refusal } = strip.progressOf(ask)
+  // Only a list that was read tells that the question is gone. A session that cannot be read empties the list.
+  const gone = !sending && hitlSourceStatus.value.asks.kind === 'ok' && !pendingAsks.value.some((row) => row.askId === ask.askId)
+  const closed = refusal?.kind === 'closed' ? refusal.message : gone ? '이미 답했거나 철회된 질문입니다.' : null
   return html`
     <${askPanel.Component}
       id=${strip.panelId}
       panelRef=${strip.panelRef}
       ask=${ask}
-      draft=${strip.draftOf(ask)}
-      locked=${!waits || sending}
-      message=${closedElsewhere ? '이미 답했거나 철회된 질문입니다.' : refusal?.message ?? null}
+      draft=${draft}
+      locked=${sending || closed !== null}
+      message=${closed ?? refusal?.message ?? null}
       onAnswer=${(questionId: string, answer: AskAnswerDraft | null) => strip.put(ask, questionId, answer)}
       onSend=${() => void strip.send(ask)}
     />

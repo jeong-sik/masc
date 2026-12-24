@@ -565,9 +565,11 @@
 }
 
 @media (min-width: 1440px) {
+  /* It stands in the page here, so what opens from the bars above lies over it. */
   .qpeek[data-mode="push"] {
     position: relative;
     top: 0;
+    z-index: var(--z-sticky);
     box-shadow: none;
     height: 100%;
     flex: 0 0 480px;

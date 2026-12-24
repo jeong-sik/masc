@@ -17,21 +17,17 @@ import {
 import { sanitizeHtml } from '../../lib/dompurify'
 import {
   loadAlphaTab,
-  loadSoundFontBytes,
   measureScoreRenderWidth,
-  parseSmfBytes,
   renderScoreToSvgChunks,
   resolveAlphaTabThemePalette,
-  WebAudioSynthOutput,
   type ScoreProfileChoice,
 } from '../../components/common/alphatab-score'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
-import { studioNotePreview, type NoteSound, type NoteTiming } from './music-preview'
-import { studioSynth } from './music-player'
-import { swapSong } from './music-song-swap'
+import { fontWith } from '../../lib/music-player/instruments'
+import { MusicPlayer, type Listener } from '../../lib/music-player/player'
 
 /** Where the running Music lane's studio lives, as seen from one address. */
 type Placement =
@@ -182,13 +178,10 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
           remember: (id: string, snapshot: unknown, unsaved: boolean) => {
             if (epoch === currentSessionEpoch()) rememberMusicDraft(id, snapshot, unsaved)
           },
-          previewMidi: (channel: number, sound: NoteSound, pitch: number, velocity: number, timing?: NoteTiming) =>
-            studioNotePreview(engine, channel, sound, pitch, velocity, timing),
           command,
           keeperAccess,
           recordDiagnostic,
           follow,
-          playingState: engine.synth.PlayerState.Playing,
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
           drawScore: (
             target: HTMLElement,
@@ -209,11 +202,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
             target.innerHTML = sanitizeHtml(svg.join(''))
             return bars
           },
-          createSynth: () => studioSynth(engine, new WebAudioSynthOutput(), 320),
-          swapSong: (synth: InstanceType<typeof engine.synth.AlphaSynth>, song: InstanceType<typeof engine.midi.MidiFile>) =>
-            swapSong(engine, synth, song),
-          loadSoundFont: loadSoundFontBytes,
-          readSmf: (bytes: Uint8Array) => parseSmfBytes(engine, bytes).midiFile,
+          createPlayer: (listener: Listener) => new MusicPlayer(listener, fontWith),
         })
       })
       .catch((reason) => {

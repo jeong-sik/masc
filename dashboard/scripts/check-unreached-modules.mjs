@@ -30,17 +30,7 @@ const TEST_SUPPORT_SUFFIX = '.test-fixture.ts'
 // imports it from a live screen. The check fails when an entry becomes
 // reachable or is deleted, so the entry leaves with its reason; the PR that
 // wires a module in removes its line here.
-const STUDIO = 'Music Studio plays with it in the next PR of the stack'
-const PENDING = new Map([
-  ['src/lib/music-player/arithmetic.ts', STUDIO],
-  ['src/lib/music-player/core.ts', STUDIO],
-  ['src/lib/music-player/instruments.ts', STUDIO],
-  ['src/lib/music-player/player.ts', STUDIO],
-  ['src/lib/music-player/protocol.ts', STUDIO],
-  ['src/lib/music-player/smf.ts', STUDIO],
-  ['src/lib/music-player/song.ts', STUDIO],
-  ['src/lib/music-player/worklet.ts', STUDIO],
-])
+const PENDING = new Map([])
 
 const fromDashboard = path => relative(dashboard, resolve(path)).split(sep).join('/')
 const message = diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')

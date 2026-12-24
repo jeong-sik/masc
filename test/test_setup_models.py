@@ -121,7 +121,9 @@ class Screen(unittest.TestCase):
             'revision': 'first', 'services': SERVICES, 'found': [], 'jobs': [], 'silent': {}, 'used_up': [],
             'refusals': [], 'served': [], 'serving': {'context': 32768, 'tools': True}, 'calls': [],
             # How many answers each check gives before the server stops, and whether it is away at each look.
-            'stops': [], 'away': []},
+            'stops': [], 'away': [],
+            # Whether the server that saves is of a version before `keys_left`.
+            'is_earlier': False},
             **dict(first_settings(), **said))))
 
     def later(self, **said):
@@ -282,6 +284,11 @@ class TwoStops(Screen):
         self.assertNotIn(KEY, shown)
         self.assertNotIn(KEY, json.dumps([arguments for arguments, _ in json.loads(
             (self.root / 'workspace.json').read_text())['calls']]))
+
+    def test_an_answer_of_an_earlier_server_ends_in_words(self):
+        self.workspace(is_earlier=True)
+        with self.assertRaisesRegex(SETUP.SetupError, 'may be connected already.*restart the server'):
+            self.connect('3', secrets=[KEY])
 
     def test_a_missing_program_is_installed_signed_in_and_asked_again(self):
         self.workspace(silent={'codex': 'client_not_authenticated'})

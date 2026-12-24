@@ -76,8 +76,8 @@ def connect(workspace, request):
                           if row['name'] == change['account'] and row.get('has_key_file')]
             workspace['accounts'] = [row for row in workspace['accounts'] if row['name'] != change['account']]
     workspace['revision'] += '+'
-    say({'ok': True, 'revision': workspace['revision'], 'undo': None, 'keys_left': keys_left, 'warnings': [],
-         'accounts': made})
+    say(dict({'ok': True, 'revision': workspace['revision'], 'undo': None, 'warnings': [], 'accounts': made},
+             **({} if workspace['is_earlier'] else {'keys_left': keys_left})))
     return 0
 
 

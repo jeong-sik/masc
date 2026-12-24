@@ -572,6 +572,8 @@ type pass = {
     (Patchbay_engine.dispatched_effect * Patchbay_keeper_delivery.delivery_outcome) list;
 }
 
+(* What the source of a kept row does with the row when a receiver refused
+   its event. *)
 type on_refusal = Source.policy =
   | Keep_every_refusal
       (* The source hands the row over again on any refusal, including a

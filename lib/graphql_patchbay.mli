@@ -1,4 +1,27 @@
-(** x *)
+(** GraphQL Patchbay & Keeper Groups projection and mutation resolvers.
+
+    Private helper module owned by {!Graphql_api}. Reads and mutates server-owned
+    TOML configurations under the workspace's resolved config root
+    ([Config_dir_resolver.resolve_for_base_path]):
+    - [<config_root>/groups/<id>.toml] via {!Keeper_group_config}
+    - [<config_root>/patches/<id>.toml] via {!Patchbay_toml}
+    - [<config_root>/patchbay-goal-producer.json] via
+      {!Patchbay_goal_producer.stopped} ([goalProducerHold]: why the last
+      pass stopped, as a ledger that could not be read or a pass that raised,
+      or why the file cannot be read; [null] while the producer reads on)
+    - [<config_root>/lane-addons/*.toml] (declarative read-only; never starts
+      workers), the MCP tool names, the Keeper profiles, the goals, the
+      sub-boards and the schedules via {!Patchbay_offered_jacks.load}, which
+      names the jacks outside a patch. The person's MCP tool
+      [masc_my_patch_jacks] offers the same out jacks and refused group and
+      add-on files for the same access and reader; an Admin's browser reads
+      as the operator, a PAT never does.
+
+    Every GraphQL enum exposed here is a payload-free closed sum annotated with
+    [[@@deriving enumerate]] because [graphql] 0.14.0 compares enum values by
+    physical equality ([==]).
+
+    Blocking filesystem work runs inside {!Domain_pool_ref.submit_io_or_inline}. *)
 
 val make_fields :
   authorize_read:

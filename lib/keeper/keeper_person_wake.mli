@@ -11,7 +11,7 @@
     A message and a due schedule are also read outside the queue, and there they
     start no cycle either ([Keeper_world_observation.keeper_cycle_decision]).
     A schedule that a cable joins to the Keeper arrives as that cable's row
-    ({!Patchbay_runtime.schedule_tick}). *)
+    ({!Patchbay_kept_sources.schedule_tick}). *)
 
 val row_opens_a_turn : Keeper_event_queue.stimulus_payload -> bool
 (** The first start does, and a Patchbay row whose patch had authority at the

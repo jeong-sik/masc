@@ -134,6 +134,9 @@ let keeper_receiver keeper_name =
 let keeper_receiver_in reading keeper_name =
   receiver_of (Runtime_account_access.engine_keeper_admission_of reading keeper_name)
 
+(* A Keeper is its declaration. A failed lookup for its name settles
+   absence only if the parent can still be searched. The declaration
+   itself may be unreadable even though this Keeper has a durable queue. *)
 let keeper_declaration ~(config : Workspace.config) keeper_name =
   let path =
     Config_dir_resolver.keeper_toml_path_for_base_path

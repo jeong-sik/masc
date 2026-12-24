@@ -1,4 +1,9 @@
-(** x *)
+(** Connects the sources of events to the patchbay: Task moves, turn ends,
+    group idleness, Goals, webhooks and add-ons.
+
+    After {!install}, an observation a declared add-on commits is published as
+    [addon:<run_id>/<installation_id>.out.<output_id>] for each output its
+    package declares. *)
 
 val goal_producer_file_path : config_root:string -> string
 (** What the Goal ledger producer has read:

@@ -1,4 +1,53 @@
-(** One routing pass: reads the patches, asks the engine where an event goes, and runs the effects it names. *)
+(** One routing pass: reads the patches, asks the engine where an event goes, and runs the effects it names.
+
+    Evaluates {!Patchbay_engine.step_trigger} against the live rosters and
+    Task ownership and runs the effects it answers with. It keeps nothing
+    between events: what waits is a row in a Keeper's queue, and what
+    happened is a line of the passage record.
+    - [Wake_keeper] -> one row in the receiving Keeper's event queue
+      ({!Patchbay_keeper_delivery.deliver_to_keeper}). Every wake takes this path; the cable's wake
+      decides only when the Keeper is woken for the row.
+    - [Withheld_from_keeper] -> nothing is delivered. A person's Keeper takes
+      rows only from a patch with authority over it
+      ({!Patchbay_loop_laws.Recipients.admission};
+      {!Runtime_account_access.engine_keeper_admission} names whose Keeper
+      it is, {!Runtime_account_access.patch_owner_standing_of} whether the
+      patch's owner is active, both from one reading of the records). The line says why, as the engine's [held]
+      gives it. While whose Keeper or patch it is cannot be read, the patch
+      waits, and the line says the owner was not read. A kept source retries
+      unless the Keeper's file is known to be absent.
+    - [Withheld_delivery_unread] -> the group cannot fill its open
+      seats safely or the sending Keeper's membership is unknown.
+      A kept source can retry. An incomplete roster records
+      [Group_members_unread]. An uncertain prior delivery records a refusal.
+    - [Withheld_goal_links_unread] -> nothing is delivered. The cable asks
+      for a Goal pointer and the Goal links of the event's Task were not
+      read. An undecided filter or gate holds a kept pass for another
+      reading. A closed gate lets the source move on.
+    - [Withheld_no_member] -> the group has no member to take this row.
+    - [Withheld_loop] -> nothing is delivered. The event is a turn's end or a
+      group falling idle, and the wake, the add-on action or the add-on's new
+      reading would start work whose end leads back to that turn with nobody
+      choosing a step.
+    - [Trigger_addon_refresh] -> live [Observe] dispatch via
+      {!Lane_addon_runtime} (non-fatal if no worker is running).
+    - [Trigger_addon_act] -> one [Act] to the add-on's live worker through
+      {!Patchbay_addon_host}, recorded in a receipt under
+      [<masc_dir>/patchbay/addon-receipts]. Nothing is sent unless exactly one
+      live instance belongs to the add-on. When the worker confirms the
+      action, [addon:<run_id>/<installation_id>.out.action_completed:<action_id>]
+      is published as a routing pass of its own.
+
+    Each effect adds one line to the passage record
+    ({!Patchbay_passage_store}) for each cable it came from: whom the event
+    was for and what became of the delivery. A line that cannot be written is
+    logged and the delivery stands.
+
+    Announces {!Workspace_dataset_event.Patchbay} after the effects of a
+    routing step ran, and also when one of them was cancelled: the lines
+    already added stand, and the screens read them.
+
+    No numeric hop or turn caps are imposed. *)
 
 val boot_nonce : string
 (** 16-character lowercase hex nonce sampled once at process boot ([RFC §7.6]). *)

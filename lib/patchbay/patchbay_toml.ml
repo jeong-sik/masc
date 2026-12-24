@@ -1095,7 +1095,7 @@ let outside_text_problems ~keeper rows =
             "%s의 내장 도구는 승인 없이 외부에서 작업할 수 있습니다. 실행 도구 설정에서 내장 도구를 읽기 전용으로 바꾸거나 꺼 주세요."
             name)
       | Refused (No_writers | No_asks | Asks_inward) ->
-          Some "글의 출처와 승인할 외부 작업을 선택해 주세요."
+          Some "글의 출처와 승인할 작업을 선택해 주세요."
     in
     match lookup name with
     | Not_registered -> check false Native_none
@@ -1137,7 +1137,7 @@ let parse_outside_text idx entries =
       let* rule_ask = names "ask" Outside_text_vocabulary.effect_named in
       let rule = Outside_text_laws.{ rule_keeper; rule_writers; rule_ask } in
       if Outside_text_laws.row_shape_ok rule then Ok rule
-      else invalid "choose writers and effects outside the current conversation"
+      else invalid "choose writers, and effects other than within"
 
 (* Split out the policy independently of the graph. A bad cable cannot
    erase a request for human approval in the same file. *)

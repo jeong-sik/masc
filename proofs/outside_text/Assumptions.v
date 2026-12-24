@@ -8,7 +8,8 @@ Print Assumptions rule_is_enforced.
 Print Assumptions ask_has_a_reason.
 Print Assumptions no_rows_run.
 Print Assumptions own_text_runs.
-Print Assumptions inward_runs.
+Print Assumptions reading_runs.
+Print Assumptions an_answer_asks_only_where_a_row_names_it.
 Print Assumptions more_writers_only_add_asks.
 Print Assumptions more_rows_only_add_asks.
 Print Assumptions unread_rows_ask_at_least.

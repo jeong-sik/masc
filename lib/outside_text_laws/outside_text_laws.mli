@@ -145,6 +145,8 @@ val target_matches :
 
 val outward : effect_kind -> bool
 
+val askable : effect_kind -> bool
+
 val mem_standing : standing list -> standing -> bool
 
 val mem_effect : effect_kind list -> effect_kind -> bool

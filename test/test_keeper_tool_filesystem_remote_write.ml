@@ -314,6 +314,29 @@ let test_patch_reads_then_replaces () =
   check string "patched body" "let x = 2\nlet y = 1\n" stdin
 ;;
 
+(* A text capture keeps the first 8 MiB and the last 256 KiB of an output, and
+   a patch writes the whole file back. *)
+let test_patch_keeps_every_byte_of_a_source_past_the_text_capture () =
+  with_eio @@ fun () ->
+  let f = fixture ~mode:"ok" in
+  let rest =
+    String.init
+      (Common.max_process_capture_head_bytes + Common.max_process_capture_tail_bytes + 1)
+      (fun i -> if i mod 80 = 0 then '\n' else Char.chr (Char.code 'a' + (i mod 26)))
+  in
+  save (f.frame_path ^ ".source") ("let x = 1" ^ rest);
+  let result =
+    handle f
+      [ "path", `String "src/a.ml"; "mode", `String "patch"
+      ; "old_string", `String "let x = 1"; "new_string", `String "let x = 2" ]
+  in
+  check bool "completed" true (completed result);
+  let _, stdin = write_frame f in
+  let expected = "let x = 2" ^ rest in
+  check int "length of the written file" (String.length expected) (String.length stdin);
+  check bool "every byte is written back" true (String.equal expected stdin)
+;;
+
 let test_remote_patch_arguments_recover_but_write_failure_stays_runtime () =
   with_eio @@ fun () ->
   List.iter (fun mode ->
@@ -1183,6 +1206,8 @@ let () =
           ; test_case "patch arguments recover and I/O stays runtime" `Quick test_remote_patch_arguments_recover_but_write_failure_stays_runtime
           ; test_case "identical remote patch does not write" `Quick test_identical_remote_patch_does_not_write
           ; test_case "patch reads then replaces" `Quick test_patch_reads_then_replaces
+          ; test_case "patch keeps every byte of a source past the text capture" `Quick
+              test_patch_keeps_every_byte_of_a_source_past_the_text_capture
           ; test_case "SSH successes name the endpoint file" `Quick test_ssh_success_names_the_endpoint_file
           ; test_case "declared root write lands when the Gate allows" `Quick
               test_declared_root_write_lands_when_the_gate_allows

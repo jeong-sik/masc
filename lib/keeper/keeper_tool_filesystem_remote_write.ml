@@ -183,8 +183,12 @@ let describe_status = function
   | Unix.WSTOPPED signal -> Printf.sprintf "stopped %d" signal
 ;;
 
-let run ~endpoint ~cwd ~argv ~stdin =
-  let runner = Keeper_sandbox_remote.runner ~timeout_sec:(timeout_sec ()) endpoint in
+(* Each command names its capture. [Text_capture] is a preview: it drops the
+   middle of a long output, and a patch source is written back as the file. *)
+let run ~stdout_mode ~endpoint ~cwd ~argv ~stdin =
+  let runner =
+    Keeper_sandbox_remote.runner ~stdout_mode ~timeout_sec:(timeout_sec ()) endpoint
+  in
   runner ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:(Some stdin)
     ~argv ~env:[||] ~cwd:(Some cwd)
 ;;
@@ -401,7 +405,8 @@ let handle_content_with_endpoint
              in
              let status, _stdout, stderr =
                Masc_exec.Sandbox_target.status_tuple
-                 (run ~endpoint ~cwd:keeper_root ~argv ~stdin:body)
+                 (run ~stdout_mode:Keeper_sandbox_remote.Text_capture ~endpoint
+                   ~cwd:keeper_root ~argv ~stdin:body)
              in
              match status, declared_roots with
              | Unix.WEXITED code, Some roots when code = declared_root_escape_exit ->
@@ -528,7 +533,8 @@ let handle_content_with_endpoint
                  in
                  let status, current, stderr =
                    Masc_exec.Sandbox_target.status_tuple
-                     (run ~endpoint ~cwd:keeper_root ~argv ~stdin:"")
+                     (run ~stdout_mode:Keeper_sandbox_remote.Binary_bytes ~endpoint
+                        ~cwd:keeper_root ~argv ~stdin:"")
                  in
                  (match status with
                   | Unix.WEXITED 0 ->

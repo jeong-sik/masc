@@ -8,7 +8,6 @@ type transfer = Lane_action_laws.transfer =
   | Not_attempted
   | Started
   | Completed
-[@@deriving enumerate]
 
 let status_name = function
   | Package_confirmed -> "confirmed"

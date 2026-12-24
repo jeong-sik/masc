@@ -322,9 +322,10 @@ let record_runtime_mcp_keeper_trajectory
     ~(execution_id : Ids.Execution_id.t) : unit =
   let trace_id = Option.value ~default:"runtime-mcp" ctx.trace_id in
   let masc_root = runtime_mcp_masc_root ~base_path in
-  let safe_input = Observability_redact.redact_json_value arguments in
-  let safe_output =
-    Observability_redact.redact_preview ~max_len:4000 message
+  let safe_input, safe_output =
+    Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+      ( Observability_redact.redact_json_value arguments
+      , Observability_redact.redact_preview ~max_len:4000 message ))
   in
   let turn = Option.value ~default:0 ctx.turn in
   let round =

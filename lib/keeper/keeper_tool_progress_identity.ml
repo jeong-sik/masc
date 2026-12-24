@@ -347,9 +347,15 @@ let stored_marker output_text =
 ;;
 
 let digest_tool_io ?base_path ~tool_name ~input ~output_text () =
+  (* Masking, serialising and hashing the whole input and output. The history
+     walk is already on the pool and computes in place. *)
+  let compute () =
+    Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+      compute_tool_io ~base_path ~tool_name ~input ~output_text)
+  in
   (* A blob can disappear or change while the marker stays identical. Never
      memoize verification of external evidence. *)
-  if stored_marker output_text then compute_tool_io ~base_path ~tool_name ~input ~output_text
+  if stored_marker output_text then compute ()
   else
   let key = { Io_memo.base_path; tool_name; input; output_text } in
   match Io_memo.find key with
@@ -358,7 +364,7 @@ let digest_tool_io ?base_path ~tool_name ~input ~output_text () =
     (* Computed outside the lock: this is the serialising and hashing the
        memo exists to stop repeating, and holding the lock across it would
        serialise every keeper's walk behind one of them. *)
-    let answer = compute_tool_io ~base_path ~tool_name ~input ~output_text in
+    let answer = compute () in
     Io_memo.add key answer;
     answer
 ;;

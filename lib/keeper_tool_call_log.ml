@@ -991,6 +991,15 @@ let recorded_input_form row =
   Option.bind (Safe_ops.json_string_opt input_form_key row) input_form_of_string
 ;;
 
+(* The pool builds the row and the caller appends it. A caller cancelled
+   between the two still gets its row written: when the caller's fiber built
+   the row itself, no cancellation could arrive there. *)
+let to_the_end write =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Cancel.protect write
+  | Eio_guard.Non_eio -> write ()
+;;
+
 let log_call
       ~keeper_name
       ~tool_name
@@ -1069,6 +1078,12 @@ let log_call
       record_unavailable_coverage_gap ~keeper_name ~tool_name ?trace_id ();
       if requires_commit then raise Commit_required_but_store_unavailable
     | Some (store, canonical_masc_root, base_path) ->
+      let ts = Time_compat.now () in
+      let committed =
+      to_the_end @@ fun () ->
+      (* The row is a function of the call: masking, bounding and repairing
+         its texts reads no state that changes. *)
+      let safe_json = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       (* No ambient turn-context fallback. Both production
          callers (keeper_hooks_agent_core, mcp_server_eio_call_tool) pass their
          run identity explicitly; filling [None] from a keeper-name-keyed
@@ -1462,7 +1477,7 @@ let log_call
          rows of some tools parses the others no further than their name. *)
       let json =
         `Assoc
-          ([ "ts", `Float (Time_compat.now ())
+          ([ "ts", `Float ts
            ; "record_kind", `String (record_kind_to_string record_kind)
            ; "keeper", `String keeper_name
            ; "tool", `String tool_name
@@ -1525,18 +1540,26 @@ let log_call
          byte sequences (truncated UTF-8, binary output from subprocess
          captures) that would corrupt the JSONL file and cause downstream
          readers — including the dashboard — to silently skip entire rows. *)
-      let safe_json = Inference_utils.sanitize_json_utf8 json in
+      Inference_utils.sanitize_json_utf8 json)
+      in
       let entry = { store; base_path; canonical_masc_root; keeper_name; tool_name; trace_id; json = safe_json } in
-      if requires_commit then
-        (match append_to_store_result ~committed:(ref false) entry with
-         | Ok () ->
-           Option.iter (fun observer -> notify_commit observer
-             {record_kind; keeper_name; tool_name; execution_id; tool_use_id;
-              trace_id; task_id; keeper_turn_id; composition_node_id; parent_tool_use_id})
-             commit_observer;
-           Option.iter (fun notify -> notify ()) on_committed
-         | Error exn -> raise exn)
-      else append_or_enqueue entry
+      if requires_commit
+      then Some (append_to_store_result ~committed:(ref false) entry)
+      else (
+        append_or_enqueue entry;
+        None)
+      in
+      (* Whoever is told of the commit may wait for a reader, and a stopped
+         turn does not wait with it. *)
+      (match committed with
+       | None -> ()
+       | Some (Ok ()) ->
+         Option.iter (fun observer -> notify_commit observer
+           {record_kind; keeper_name; tool_name; execution_id; tool_use_id;
+            trace_id; task_id; keeper_turn_id; composition_node_id; parent_tool_use_id})
+           commit_observer;
+         Option.iter (fun notify -> notify ()) on_committed
+       | Some (Error exn) -> raise exn)
 ;;
 
 let keeper_matches name json =

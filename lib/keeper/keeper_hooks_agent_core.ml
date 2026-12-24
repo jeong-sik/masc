@@ -1041,13 +1041,10 @@ let make_hooks
          | Some acc ->
            let keeper_name = (!meta_ref).name in
            let trace_id = acc.Trajectory.trace_id in
-           let safe_input =
-             Observability_redact.redact_json_value input
-           in
-           let safe_output =
-             Observability_redact.redact_preview
-               ~max_len:4000
-               observed_output
+           let safe_input, safe_output =
+             Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+               ( Observability_redact.redact_json_value input
+               , Observability_redact.redact_preview ~max_len:4000 observed_output ))
            in
            let runtime_contract =
              Keeper_tool_call_log.runtime_observability_contract_json_for_call

@@ -51,7 +51,7 @@ let serve ~sw ~clock ~owner ~request ~may_read reqd =
           in
           match result with
           | Error detail -> ignore (send (Sse_wire.format_event_yojson (`Assoc ["error", `String detail])))
-          | Ok snapshot -> if send (Sse_wire.format_event_yojson snapshot.json) then wait snapshot.next_change_at
+          | Ok snapshot -> if send snapshot.frame then wait snapshot.next_change_at
       and wait deadline =
         let remaining = max 0.0 (deadline -. Time_compat.now ()) in
         let action = Eio.Fiber.first

@@ -133,7 +133,7 @@ let tool_series_request req =
   Ok request
 ;;
 
-type tool_series_snapshot = { json : Yojson.Safe.t; next_change_at : float }
+type tool_series_snapshot = { frame : string; next_change_at : float }
 
 let observe_tool_series ~config ~request ~now =
   let open Result.Syntax in
@@ -142,8 +142,9 @@ let observe_tool_series ~config ~request ~now =
     ~window ?tool_name:request.tool_name ()
 ;;
 
-(* Keep the expensive scan in the pool. Only SQLite knows when a commit
-   changed the rows. Only the query knows when the moving window changes. *)
+(* Keep the expensive scan in the pool, and with it the writing of its answer
+   as text. Only SQLite knows when a commit changed the rows. Only the query
+   knows when the moving window changes. *)
 let tool_series_snapshot ~config ~request ~clock =
   Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
     let open Result.Syntax in
@@ -154,7 +155,7 @@ let tool_series_snapshot ~config ~request ~clock =
         ~public_names:Keeper_tool_descriptor_resolution.public_names_for_internal
         observed.series
     in
-    Ok { json; next_change_at = observed.next_change_at }))
+    Ok { frame = Sse_wire.format_event_yojson json; next_change_at = observed.next_change_at }))
 ;;
 
 let tool_series_view

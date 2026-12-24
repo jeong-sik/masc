@@ -53,8 +53,13 @@ let test_native_snapshots_expire_rows_without_writes () =
         utc_offset_min = 0; tool_name = Some "read" } in
     let get_ok = function Ok value -> value | Error error -> Alcotest.fail error in
     let observe now = Api.tool_series_snapshot ~config ~request ~clock:(fun () -> now) |> get_ok in
-    let total snapshot = Yojson.Safe.Util.(snapshot.Api.json |> member "total"
-      |> member "call_count" |> to_int) in
+    let total snapshot =
+      let data = match String.split_on_char '\n' snapshot.Api.frame with
+        | [line; ""; ""] when String.starts_with ~prefix:"data: " line ->
+            String.sub line 6 (String.length line - 6)
+        | _ -> Alcotest.failf "not one data line: %S" snapshot.Api.frame in
+      Yojson.Safe.Util.(Yojson.Safe.from_string data |> member "total"
+        |> member "call_count" |> to_int) in
     Alcotest.(check int) "first REST read" 0 (total (observe now));
     Tool_metrics_store.insert ~masc_root:(Masc.Workspace.masc_dir config)
       ~result_bytes:0

@@ -29,9 +29,12 @@ holds four kinds of alert.
   the steps of the spare order included, rests until a time its service
   stated. It clears when one of them can be called again or when the Keepers
   move to another order.
-- `verifier_lane_blocked`: nothing can check finished work. Every step of the
-  job that does (`verifier_exact`) rests, has used up its limit or waits for a
-  person at its account, or the last check found none that could answer.
+- `verifier_lane_blocked`: nothing can check finished work. The job that does
+  (`verifier_exact`) has no account that can do it, for example because the ones
+  it calls are off. Or every step of it rests, has used up its limit or waits
+  for a person at its account, or the last check found none that could answer.
+  A job that is turned off raises no alert. Neither does a server that could
+  not load its model settings: it knows no job to look at.
 - `outside_mac_login`: official clients that keep their sign-in in the
   keychain, such as Claude Code, report that they are not signed in, and no
   open Mac login holds the server. macOS ties a process to the login it was
@@ -122,7 +125,8 @@ server sees them again. The list does not report them as cleared.
   `runtime_ids` lists the ones that call the account, and `slot_ids` the ones of
   the job.
 - `models` are the models of the job, each with the name of its account:
-  `gpt-6.2-sol (Codex A)`. Two efforts of one model are one name.
+  `gpt-6.2-sol (Codex A)`. Two efforts of one model are one name. `slot_ids`
+  and `models` are empty when the job has no account to call.
 - `assignment_id` is the name of the order.
 - `release_at` is Unix seconds: the earliest release a service stated.
   `release_runtime_id` is what can be called again then, and `release_model` is
@@ -136,7 +140,8 @@ server sees them again. The list does not report them as cleared.
   as new and report what it holds once.
 - The server answers `503` when its authorization records have stopped. It
   then cannot tell which running Keepers belong to the operator, and that
-  lasts until a restart reads the records again. Keep the last list you read.
+  lasts until a restart reads the records again. It also answers `503` while a
+  save of the model settings is being written. Keep the last list you read.
 
 ## Watching an unattended install
 

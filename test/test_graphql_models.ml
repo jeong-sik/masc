@@ -475,7 +475,8 @@ let check_no_client_starts id =
 
 let causes_the_operator_is_told config =
   match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
-  | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
+  | Error Server_runtime_alerts.(Authorization_unreadable | Lane_registry_being_replaced) ->
+    fail "the alerts could not be read"
   | Ok alerts ->
     Server_runtime_alerts.to_json ~instance_id:"" alerts
     |> member "alerts"
@@ -1094,7 +1095,8 @@ steps = [{ service = "codex", model = "gpt-6.2-sol" }]
     (job "librarian_memory" |> member "lacks");
   match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
   | Ok alerts -> check int "and no account is said to need a person" 0 (List.length alerts)
-  | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
+  | Error Server_runtime_alerts.(Authorization_unreadable | Lane_registry_being_replaced) ->
+    fail "the alerts could not be read"
 ;;
 
 let test_the_jobs_of_masc_and_of_its_add_ons () =

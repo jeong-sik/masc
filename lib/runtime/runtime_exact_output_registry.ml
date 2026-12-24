@@ -142,7 +142,7 @@ let published : publication option Atomic.t = Atomic.make None
 let publication_mutex = Mutex.create ()
 let active_reservation : reservation option ref = ref None
 
-(* Whether [current] turned a reader away with [Publication_busy] while the
+(* Whether [read] turned a reader away with [Being_replaced] while the
    active fence stood. Such a reader parked work it could not admit, and the
    fence's end is what lets it in again, whatever the write's outcome. *)
 let busy_reader_refused = ref false
@@ -483,18 +483,29 @@ let unpublish () =
     | None -> Atomic.set published None; Ok ())
 ;;
 
-let current () =
+type unread =
+  | Not_published
+  | Being_replaced
+
+let read () =
   with_publication_lock
   @@ fun () ->
   match !active_reservation with
   | Some _ ->
     busy_reader_refused := true;
-    Error Publication_busy
+    Error Being_replaced
   | None ->
     (match Atomic.get published with
      | Some snapshot -> Ok snapshot.registry
-     | None -> Error Registry_not_published)
+     | None -> Error Not_published)
 ;;
+
+let publication_error_of_unread = function
+  | Not_published -> Registry_not_published
+  | Being_replaced -> Publication_busy
+;;
+
+let current () = Result.map_error publication_error_of_unread (read ())
 
 let await_current () =
   Eio.Condition.loop_no_mutex fence_closed (fun () ->
@@ -585,7 +596,7 @@ let same_reservation left right = left.identity == right.identity
 
 (* The subscribers to wake as a fence closes: those whose lane the commit
    changed, or every subscriber when a reader was refused during the fence,
-   since [current] cannot say which lane that reader asked about. Called under
+   since [read] cannot say which lane that reader asked about. Called under
    the publication lock, once the reservation is gone; it reads and resets the
    refusal, and lets the readers in [await_current] look again. *)
 let fence_close_subscribers changed =

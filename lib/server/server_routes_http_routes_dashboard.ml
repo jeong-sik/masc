@@ -153,11 +153,16 @@ let add_routes ~sw ~clock router =
            Http.Response.json_value ~compress:true ~request:req
              ~extra_headers:[ Sse_wire.instance_header, instance_id ]
              (Server_runtime_alerts.to_json ~instance_id alerts) reqd
-         | Ok ((_ : string), Error Server_runtime_alerts.Authorization_unreadable) ->
+         | Ok ((_ : string), Error unread) ->
+           let reason =
+             match unread with
+             | Server_runtime_alerts.Authorization_unreadable ->
+               "the authorization zone cannot say which Keepers are the operator's"
+             | Server_runtime_alerts.Lane_registry_being_replaced ->
+               "the model settings are being saved; read the list again"
+           in
            Http.Response.json_value ~status:`Service_unavailable ~request:req
-             (`Assoc
-                [ "error", `String "the authorization zone cannot say which Keepers are the operator's" ])
-             reqd
+             (`Assoc [ "error", `String reason ]) reqd
          | Error error ->
            let status, code =
              match error with

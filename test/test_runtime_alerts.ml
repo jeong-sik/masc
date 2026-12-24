@@ -97,7 +97,8 @@ let cause_name = function
 let current_alerts ~config =
   match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
   | Ok alerts -> alerts
-  | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alert list could not be read"
+  | Error Server_runtime_alerts.(Authorization_unreadable | Lane_registry_being_replaced) ->
+    fail "the alert list could not be read"
 ;;
 
 let accounts_needing_a_person ~config =
@@ -841,6 +842,45 @@ model_id = "wide-model"
       check (list (pair string (list string))) "cleared lane drops alert" [] (verifier_alerts ()))
 ;;
 
+(* The catalog has no provider for the accounts of [runtime_toml], so none of
+   them does an internal job. The lane that checks finished work follows the
+   default order, and a boot publishes it with no slot. *)
+let test_a_lane_nobody_can_do_alerts_until_it_is_off () =
+  with_fiber @@ fun ~config ~path ~expect_notice ~expect_quiet ~expect_told ~told ->
+  Fun.protect ~finally:(fun () -> ignore (Runtime_exact_output_registry.unpublish ()))
+  @@ fun () ->
+  let expect_change label expected =
+    expect_notice label;
+    check string label expected (change_name (expect_told label))
+  in
+  Server_runtime_bootstrap.publish_exact_output_registry ();
+  expect_change "a boot publishes it" "raised: verifier_lane verifier_exact []";
+  let kept =
+    match Runtime_exact_output_registry.prepare_retention () with
+    | Some kept -> kept
+    | None -> fail "no registry is published"
+  in
+  (match
+     Runtime_exact_output_registry.transact_replacement kept ~apply_write:(fun () ->
+       (match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
+        | Error Server_runtime_alerts.Lane_registry_being_replaced -> ()
+        | Error Server_runtime_alerts.Authorization_unreadable | Ok _ ->
+          fail "a list was read while the lanes were being replaced");
+       Runtime_candidate_backpressure.notify_rest_recorded ();
+       expect_quiet "a wake during the write";
+       Runtime_exact_output_registry.Not_committed ())
+   with
+   | Ok (Runtime_exact_output_registry.Not_committed ()) -> ()
+   | Ok (Runtime_exact_output_registry.Committed ()) | Error _ -> fail "the write did not run");
+  expect_quiet "the same list once the write ended";
+  load_runtime
+    ~toml:(runtime_toml ^ "\n[runtime.exact_output_lanes.verifier_exact]\nenabled = false\n")
+    path;
+  Server_runtime_bootstrap.publish_exact_output_registry ();
+  expect_change "the lane is turned off" "cleared: verifier_lane verifier_exact []";
+  check int "nothing else is told" 0 (Eio.Stream.length told)
+;;
+
 let test_review_admission_error_lane_blocking () =
   let check_blocking label expected refusal =
     let core = Keeper_review_admission_error.core_error refusal in
@@ -913,6 +953,8 @@ let () =
             test_verifier_lane_blocked_wire_and_changes
         ; test_case "verifier_exact alerts while observed exhausted and clears" `Quick
             test_verifier_lane_blocked_when_observed_exhausted
+        ; test_case "a lane nobody can do alerts until it is off" `Quick
+            test_a_lane_nobody_can_do_alerts_until_it_is_off
         ; test_case "typed review admission errors classify lane blocking without strings" `Quick
             test_review_admission_error_lane_blocking
         ] )

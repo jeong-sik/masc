@@ -449,4 +449,19 @@ describe('NotificationDiffer · runtime alerts', () => {
     const cleared = read(differ, 'inst-2', [], OBSERVED + 4)
     expect(cleared.map((seed) => seed.title)).toEqual(['내부 작업 알림 풀림 · 작업 검증'])
   })
+
+  it('reads a list that says no account can check finished work', () => {
+    const differ = new NotificationDiffer()
+    read(differ, 'inst-1', [])
+    const { alerts } = decodeRuntimeAlerts({
+      instance_id: 'inst-1',
+      alerts: [{
+        kind: 'verifier_lane_blocked', lane_id: 'verifier_exact', slot_ids: [], models: [],
+        release_at: null, release_runtime_id: null, release_model: null,
+      }],
+    })
+    expect(read(differ, 'inst-1', alerts, OBSERVED + 1).map((seed) => seed.id)).toEqual([
+      `runtime:raised:inst-1:verifier_lane:verifier_exact:${OBSERVED + 1}`,
+    ])
+  })
 })

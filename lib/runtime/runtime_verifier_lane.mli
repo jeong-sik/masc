@@ -34,6 +34,18 @@ type verifier_exact_lane_slots =
   ; slot_rejections : verifier_slot_rejection list
   }
 
+(** Why the published lane has no slot to split. *)
+type verifier_exact_lane_error =
+  | Verifier_registry_unread of Runtime_exact_output_registry.unread
+  | Verifier_lane_unresolved of
+      { error : Runtime_exact_output_registry.lane_resolution_error
+      ; declared_slot_ids : string list
+            (** The slots the lane declares. Empty when nobody of its steps does
+                its work, or when nothing declares the lane. *)
+      }
+
+val verifier_exact_lane_error_to_string : verifier_exact_lane_error -> string
+
 val verifier_slot_rejection_to_string : verifier_slot_rejection -> string
 
 val verifier_catalog_slot_admission : runtime_id:string -> (unit, string) result
@@ -52,7 +64,8 @@ val verifier_exact_lane_admission
     is skipped rather than rejected again: publication already reports it,
     with a cause this module cannot see. *)
 
-val verifier_exact_lane_resolution : unit -> (verifier_exact_lane_slots, string) result
+val verifier_exact_lane_resolution :
+  unit -> (verifier_exact_lane_slots, verifier_exact_lane_error) result
 (** {!verifier_exact_lane_admission} applied to the published lane. The
     registry carries the ids verbatim because only this module holds the
     runtime table that answers admission. *)

@@ -49,15 +49,17 @@ type alert =
           provider stated, so the walk calls nothing. *)
   | Verifier_lane_blocked of
       { lane_id : string
-      ; slot_ids : string list  (** declared or admitted slots, sorted *)
+      ; slot_ids : string list
+            (** declared or admitted slots, sorted; empty when no account of the
+                lane's steps does its work *)
       ; release_at : float option
             (** Unix seconds: the earliest stated release when one is known *)
       ; release_runtime_id : string option
       }
-      (** Every slot on the [verifier_exact] completion-review lane is rejected
-          at admission, resting/exhausted, or holding an unreadable/refused
-          account, or the most recent review walk exhausted every attempted
-          slot without a reply. *)
+      (** The [verifier_exact] completion-review lane is on and has no slot, or
+          every slot on it is rejected at admission, resting/exhausted, or
+          holding an unreadable/refused account, or the most recent review walk
+          exhausted every attempted slot without a reply. *)
   | Outside_mac_login of { accounts : string list; runtime_ids : string list }
       (** Official clients that keep their sign-in in the keychain report that
           they are not signed in while no open Mac login holds the server
@@ -66,14 +68,20 @@ type alert =
           [Account_needs_person] each. [accounts] are their names, and
           [runtime_ids] the runtimes that use them, each sorted. *)
 
-(** The list cannot be read: the authorization zone cannot say which running
-    Keepers are the operator's, so which assignments their walks hold is
-    unknown. *)
-type unread = Authorization_unreadable
+(** Why the list cannot be read. *)
+type unread =
+  | Authorization_unreadable
+      (** the authorization zone cannot say which running Keepers are the
+          operator's, so which assignments their walks hold is unknown *)
+  | Lane_registry_being_replaced
+      (** a write of runtime.toml is under way, and until it ends nobody can say
+          what the completion-review lane calls *)
 
 val current : config:Workspace.config -> now:float -> (alert list, unread) result
 (** The alerts that hold at [now]: [Outside_mac_login], then account alerts by
-    scope id, then assignment alerts by assignment id.
+    scope id, then assignment alerts by assignment id, then
+    [Verifier_lane_blocked]. The last is read from the published lanes, so a
+    server that could publish none does not list it.
 
     An account is configured when a runtime uses it. A missing key or a home
     that cannot be used is named first; without either,

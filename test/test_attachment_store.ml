@@ -1579,6 +1579,50 @@ let test_concurrent_store_locks_under_eio_do_not_deadlock () =
          done))
 ;;
 
+(* Jobs of the function [name] that a worker took. Work done in place is not
+   counted. *)
+let jobs_on_the_pool name =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:name (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+let test_a_save_is_one_job_on_the_pool () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+  @@ fun () ->
+  with_temp_base_path (fun base_path ->
+    let store = A.create ~base_path in
+    let save ~now seed =
+      match
+        A.put ~ephemeral_max_entries:1 ~now ~origin:A.Tool_capture ~created_by:"k"
+          ~retention:(A.Ephemeral { keeper = "k" }) store
+          ~bytes:(make_png ~width:4 ~height:4 ~seed)
+      with
+      | Ok meta -> meta.A.sha256
+      | Error err -> Alcotest.fail (A.put_error_to_string err)
+    in
+    let jobs () = jobs_on_the_pool "Attachment_store.put" in
+    let before = jobs () in
+    let first = save ~now:1. 21 in
+    Alcotest.(check int) "a save" 1 (jobs () - before);
+    let second = save ~now:2. 22 in
+    Alcotest.(check int) "a save that evicts" 2 (jobs () - before);
+    Alcotest.(check bool) "the first is evicted" true
+      (A.evicted_marker_exists store ~sha256:first);
+    Alcotest.(check bool) "the second is kept" true
+      (A.has_ephemeral_pin store ~keeper:"k" ~sha256:second))
+;;
+
 (* The dashboard reads the same rows (attachments.test.ts): a name the store
    takes is never refused before the upload. *)
 let test_declared_names_match_the_dashboard () =
@@ -1614,6 +1658,7 @@ let () =
         ; Alcotest.test_case "a put's eviction sweeps aged markers" `Quick test_eviction_sweeps_stale_marker_on_put
         ; Alcotest.test_case "an unlink error is reported, not raised" `Quick test_eviction_sweep_unlink_error_is_reported_not_raised
         ; Alcotest.test_case "concurrent store locks under Eio do not deadlock" `Quick test_concurrent_store_locks_under_eio_do_not_deadlock
+        ; Alcotest.test_case "a save is one job on the pool" `Quick test_a_save_is_one_job_on_the_pool
         ] )
     ]
 ;;

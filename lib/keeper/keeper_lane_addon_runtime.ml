@@ -31,6 +31,8 @@ let content_block (content : Mcp_protocol.Mcp_types.tool_content) =
    bytes. A failed result has no [content_blocks]; the DOS and MSX workers
    attach images to successful replies only. *)
 let persist_media_block ~base_path ~keeper_name ~mime_type ~data =
+  (* Decoding and saving are one job. *)
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   match Base64.decode data with
   | Error (`Msg _) -> None
   | Ok bytes ->

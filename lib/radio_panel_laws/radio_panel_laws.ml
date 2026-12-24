@@ -579,8 +579,8 @@ let decided_early host programme oldest closed stopped e =
     else None
   | None -> None
 
-type callout = { co_ask : ask; co_next_turn : bool; co_asked_since : bool;
-                 co_moved_on : bool }
+type callout = { co_ask : ask; co_next_turn : bool; co_asked_since : 
+                 bool; co_moved_on : bool }
 
 (** val calls : string option -> int option -> callout -> bool **)
 

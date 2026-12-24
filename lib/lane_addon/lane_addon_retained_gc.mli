@@ -7,15 +7,14 @@
     yet have been atomically published, but callers must still exclude
     concurrent writers during a sweep.
 
-    Phases 1–3 (mark, transitive closure, and pre-sweep candidate validation)
-    fail closed before any deletion happens; in Phase 4, a pre-unlink identity
-    mismatch, validation failure, or [Unix.unlink] error (other than [ENOENT])
-    stops and returns [Error] after any earlier Phase 4 unlinks. Blocking
-    filesystem calls run synchronously; call off the Eio server domain (e.g. via
-    [Eio_unix.run_in_systhread]). *)
+    Phases 1–3 (read the records, read the retained files, choose and validate
+    what goes) fail closed before any deletion happens; in Phase 4, a pre-unlink
+    identity mismatch, validation failure, or [Unix.unlink] error (other than
+    [ENOENT]) stops and returns [Error] after any earlier Phase 4 unlinks.
+    Blocking filesystem calls run synchronously; call outside the Eio loop of
+    the server, on a domain of its own. *)
 
 type report = {
-  reachable_digests : int;
   kept_files : int;
   protected_in_flight : int;
   deleted_evidence_files : int;
@@ -27,6 +26,8 @@ type report = {
 val sweep_unreachable :
   ?now:float ->
   ?in_flight_grace_sec:float ->
+  ?domains:int ->
+  ?go_on:(unit -> (unit, string) result) ->
   lane_addons_root:string ->
   unit ->
   (report, string) result
@@ -36,22 +37,37 @@ val sweep_unreachable :
     [evidence/] and [sequences/] (both sharded and flat layouts), then delete
     unreachable matching retained files whose [st_mtime] is older than
     [now -. in_flight_grace_sec] (default [in_flight_grace_sec = 300.0]).
+    {!Reference_sweep_laws.verdicts} says which files these are
+    ([proofs/reference_sweep]).
+
+    A digest that only a worker's own files in [native-state] hold, or only a
+    caller outside the store, protects nothing here. Evidence that the host
+    promises to keep for either of them needs a record of its own
+    ({!Lane_addon_store.preserve}).
+
+    The whole store is read once, on [domains] domains with the calling one
+    (default: one for each core). The call starts the others and joins them
+    before it returns, so OCaml refuses [Unix.fork] in this process afterwards.
+    [go_on] is asked before each file that is read and each that is deleted, on
+    the domain that has the file. Its [Error] ends the sweep there and comes back
+    (default: always [Ok]).
 
     Callers must exclude concurrent writers: [in_flight_grace_sec] only
     protects newly written files by [st_mtime], not a pre-existing old blob
-    referenced by a new live record published after the Phase 1 mark.
+    referenced by a new live record published after Phase 1. The server does it
+    in [Server_lane_evidence_sweep].
 
     Returns a zero report when [lane_addons_root] does not exist. Rejects
     non-finite [now], negative or non-finite [in_flight_grace_sec], unreadable
-    directories or files (except [ENOENT] from concurrent settlement/unlink),
-    symlinks and special files ([S_CHR], [S_BLK], [S_FIFO], [S_SOCK]) in the
+    directories or files, an entry that is gone since it was listed (evidence that
+    is read through the store can move from its area into a shard), symlinks and
+    special files ([S_CHR], [S_BLK], [S_FIFO], [S_SOCK]) in the
     live area and in retained [evidence/]/[sequences/] directories (including
-    shard directories), and unreachable non-regular files, multi-hardlink files,
-    or files not owned by [Unix.geteuid ()]. Phases 1–3 fail closed before any
-    unlink; Phase 4 pre-unlink identity mismatches or [Unix.unlink] errors
-    (other than [ENOENT]) stop and return [Error] after any earlier Phase 4
-    unlinks. Empty 2-hex shard subdirectories are pruned after unlinking inside
-    them. *)
+    shard directories), and unreachable multi-hardlink files or files not owned
+    by [Unix.geteuid ()]. Phases 1–3 fail closed before any unlink; Phase 4
+    pre-unlink identity mismatches or [Unix.unlink] errors (other than [ENOENT])
+    stop and return [Error] after any earlier Phase 4 unlinks. Empty 2-hex shard
+    subdirectories are pruned after unlinking inside them. *)
 
 val prune_unclaimed_native_state :
   lane_addons_root:string ->

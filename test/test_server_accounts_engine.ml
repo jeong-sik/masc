@@ -226,6 +226,14 @@ let within_the_stall_limit ~clock what promise =
 
 (* ---- the engine that comes up ---- *)
 
+(* The path of evidence with this digest in the Lane store of [base]. *)
+let lane_evidence ~lane_addons digest =
+  List.fold_left
+    Filename.concat
+    lane_addons
+    [ "evidence"; String.sub digest 0 2; digest ^ ".json" ]
+;;
+
 let test_the_engine_comes_up_on_the_access_of_the_installation () =
   listen_on_loopback_alone ();
   with_installation
@@ -237,6 +245,22 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
      gate refuses both (401 Legacy_credential_forbidden). *)
   let old_bearer = Auth.generate_token () in
   let old_internal_token = Auth.generate_token () in
+  (* Evidence of a Lane Add-on from long ago: a record names the first, and
+     none names the second. *)
+  let lane_addons =
+    Lane_addon_store.directory ~masc_dir:(Common.masc_dir_from_base_path ~base_path:base)
+  in
+  let named = String.make 64 'a' in
+  let unnamed = String.make 64 'b' in
+  List.iter
+    (fun digest ->
+      let path = lane_evidence ~lane_addons digest in
+      write_file path "{}";
+      Unix.utimes path 1.0 1.0)
+    [ named; unnamed ];
+  write_file
+    (Filename.concat (Filename.concat lane_addons Lane_addon_store.preserved_directory) "one.json")
+    (Printf.sprintf {|{"evidence":"%s"}|} named);
   with_the_process_of_a_server installation
   @@ fun ~env ~runtime_sw ~sw lease ->
   let port = free_port () in
@@ -283,6 +307,12 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
   let state = within_the_stall_limit ~clock "the state of the engine" engine in
   let startup = Server_startup_state.snapshot () in
   Alcotest.(check bool) "the engine is ready" true startup.Server_startup_state.state_ready;
+  Alcotest.(check (list bool))
+    "the start deleted the evidence that no record names, and no other"
+    [ true; false ]
+    (List.map
+       (fun digest -> Sys.file_exists (lane_evidence ~lane_addons digest))
+       [ named; unnamed ]);
   (match startup.Server_startup_state.phase with
    | Server_startup_state.Ready | Server_startup_state.Lazy -> ()
    | Server_startup_state.Blocking -> Alcotest.fail "the engine answered while still blocking"

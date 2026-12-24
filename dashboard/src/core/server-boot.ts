@@ -29,6 +29,7 @@ export const SERVER_BOOT_STEPS = [
   'reconciling_keeper_stores',
   'recovering_transcript_tails',
   'closing_open_turns',
+  'removing_unnamed_evidence',
   'starting_executors',
   'settling_restarts',
   'activating_owner_state',

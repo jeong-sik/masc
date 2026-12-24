@@ -46,6 +46,13 @@ val write_sampling_blob : t -> string -> (Lane_addon_types.evidence, string) res
     directory if the ordinary blob location fails. Both readers resolve the
     same immutable address. Success requires a durable write. Canonical and
     recovery publication use the same digest of this call's original bytes. *)
+val preserve : t -> Lane_addon_types.evidence -> (unit, string) result
+(** Keeps retained evidence for a holder whose own note of the address
+    {!Lane_addon_retained_gc.sweep_unreachable} does not read: a caller that got
+    a path, or a worker that logs the digest in its state directory. Writes a
+    durable record that names the evidence below {!preserved_directory}, so the
+    evidence, and everything it names, stays until that record is deleted, which
+    MASC never does. Write the evidence first. *)
 val read_blob : ?max_bytes:int -> t -> Lane_addon_types.evidence -> (string, string) result
 (** [max_bytes] rejects a retained file before allocating its complete body.
     When the canonical 2-hex shard is absent, a verified pre-existing flat file
@@ -100,17 +107,6 @@ val retain_jsonl : t -> history:string -> entry_count:int -> newest_first:'a lis
 val read_jsonl : t -> Lane_addon_types.evidence -> (string, string) result
 (** Reads a complete retained sequence, oldest first, validating every node.
     Explicit full-history reads allocate the requested result; capture does not. *)
-val migrate_flat_retained_files : t -> (int, string) result
-(** Promote pre-existing flat content-addressed files under
-    [evidence/<64-hex>{.json,.png,.wav}] and [sequences/<64-hex>.json] into
-    their canonical 2-hex shard directories via same-filesystem [rename].
-    Missing [evidence/] or [sequences/] directories yield [Ok 0].
-    Each flat file is checked through the owned directory chain, single-link
-    [lstat], and streaming SHA-256 verification before promotion. If a valid
-    canonical shard copy already exists, the duplicate flat file is unlinked
-    after verifying the shard digest. Non-matching filenames and subdirectories
-    are left untouched. Returns the number of promoted or deduplicated files,
-    stopping on the first error. *)
 val bindings_directory : string
 val actions_directory : string
 val exact_requests_directory : string
@@ -257,55 +253,11 @@ val load_tool_request : t -> scope:string -> request_id:string ->
   (('record * string option) option, string) result
 (** One original: its record, decoded by [name_body] into the caller's value
     and the digest naming its body, and that body's bytes. Both are read under
-    one hold of the scope serializer that publication and
-    {!settle_tool_request} use, so an original is read whole or found gone.
-    The same owned-descriptor checks as {!load_tool_request_owner} apply to
-    both files. [None] means no record; a body that is not there is [None]
-    beside the record, and the caller compares the bytes with its digest. *)
-val tool_request_archive_directory : string
-val tool_request_archive_record_path : scope:string -> date:string -> request_id:string -> string
-(** Where a settled original's record lives, relative to {!root}:
-    [tool-request-owners-settled/<scope digest>/<date>/records/]. A settle keeps
-    no body here. *)
-val with_tool_request_settlement_barrier : t -> (unit -> 'a) -> ('a, string) result
-(** Serialize a whole-store sweep with the record moves and body removals of
-    cooperating settles in this process. [work] may re-enter individual scope
-    readers and may delete files the originals do not hold, but must not
-    invoke a settle. For Eio callers, admission can be
-    cancelled, and admitted blocking work finishes on a system thread before
-    the barrier is released. Cancellation after admission does not establish
-    that a move did not happen. This is not a cross-process lock or an atomic
-    inventory snapshot; cooperative writers hold the workspace process lease. *)
-val settle_tool_request : t -> scope:string -> date:string -> request_id:string -> request_digest:string ->
-  check_record:(Yojson.Safe.t option -> (bool, string) result) -> (bool, string) result
-(** Move one original's record from the scope into the settled archive under
-    [date], syncing both directories after the rename, then remove its body
-    and sync the body's directory. The record leaves first, the reverse of
-    publication, so an interrupted settle leaves a body no record names, never
-    a record without its body. A record already in the archive counts as moved
-    only after reconfirming both directories' synchronization, and a body
-    already gone counts as removed after its surviving parent is synced, so
-    settling again completes an interrupted settle; a record in neither place
-    is an error. Only single-link regular files this process owns are moved or
-    removed. Same scope serializer as publication. The
-    [check_record] checks the current record under the same scope serializer
-    as the move; [false] moves nothing. The caller checks that no other record
-    names the body. The store barrier is acquired before the scope serializer. *)
-val tool_request_settled : t -> scope:string -> date:string -> request_id:string -> (bool, string) result
-(** Whether the archive holds the owned record of [request_id] under [date].
-    A positive observation synchronizes the archive directory and the live
-    record directory, or its nearest existing ancestor if that directory is
-    gone. A failed synchronization returns an error, so recovery cannot treat
-    an interrupted move as confirmed. This observes the record only; it does
-    not remove or require the removal of the body. *)
-val load_settled_tool_request_owner : t -> scope:string -> date:string -> request_id:string ->
-  (Yojson.Safe.t option, string) result
-(** Read an archived record, without its removed request body, through the
-    owned-descriptor verifier and the original scope serializer. A positive
-    read synchronizes the same source/archive directories as a repeated
-    settle. [None] means no archive record; changed, malformed or unowned
-    records are errors. This is metadata observation, never domain completion
-    or permission to move an original. *)
+    one hold of the scope serializer that publication uses, so no writer runs
+    between the two reads. The same owned-descriptor checks as
+    {!load_tool_request_owner} apply to both files. [None] means no record; a
+    body that is not there is [None] beside the record, and the caller compares
+    the bytes with its digest. *)
 val tool_request_owner_inventory : t -> scope:string -> ((string * Yojson.Safe.t) list, string) result
 (** Complete sorted published [.json] records in one scope, with filenames for
     the consumer's exact key/schema validation. Missing descendants under an
@@ -360,15 +312,6 @@ val fold_tool_request_owner_inventory_all :
     fold. Scope membership is checked again before return; individual scope
     reads are serialized, not one cross-scope atomic snapshot. No Keeper
     metadata/profile list is needed and no state is created. *)
-val fold_startup_tool_request_owners :
-  t -> init:'a ->
-  f:('a -> directory_name:string -> file_name:string -> Yojson.Safe.t -> ('a, string) result) ->
-  ('a, string) result
-(** The same complete inventory while the caller holds the process lease and
-    excludes all original writers. Avoids the per-scope serializer at this
-    quiescent boundary. Staged entries must be owned regular single-link files,
-    although their incomplete contents are not parsed. *)
-
 val prune_empty_tool_request_body_scopes : t -> (int, string) result
 (** Remove empty 64-hex scope directories under [tool-request-bodies] using
     [rmdir] (never recursively). Returns [Ok 0] when [tool-request-bodies] is
@@ -464,6 +407,8 @@ val freeze : t -> instance_id:string -> binding:Yojson.Safe.t ->
   row_ids:string list -> (Yojson.Safe.t, string) result
 (** Refuses a row whose sequence is above the [binding]'s [observation_seq]:
     only committed observations are evidence.
+    The bundle and the records it names are preserved ({!preserve}): they stay
+    when the instance's own records are removed.
     The receipt includes [instance_id] and the exact validated [row_ids] from
     the frozen bundle, alongside its reference and row count. Publication keeps
     those selection coordinates; neither receipt implies delivery or reading. *)
@@ -516,6 +461,9 @@ end
 
 val broadcasts_directory : string
 (** The directory prepared broadcasts sit in below the store root. *)
+
+val preserved_directory : string
+(** The directory the records of {!preserve} sit in below the store root. *)
 
 val observations_directory : string
 (** The directory observations sit in below the store root. *)

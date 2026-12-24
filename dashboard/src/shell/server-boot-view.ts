@@ -26,6 +26,7 @@ const STEP_COPY: Record<ServerBootStep, string> = {
   reconciling_keeper_stores: '이 빌드가 읽지 못하는 Keeper 저장소를 가려내는 중입니다',
   recovering_transcript_tails: '지난번에 열어 둔 도구 호출을 정리하는 중입니다',
   closing_open_turns: '끝내지 못한 턴을 닫는 중입니다',
+  removing_unnamed_evidence: '더 쓰지 않는 Add-on 파일을 지우는 중입니다',
   starting_executors: '일꾼(executor)을 깨우는 중입니다',
   settling_restarts: '지난번에 끝내지 못한 작업을 마무리하는 중입니다',
   activating_owner_state: '프롬프트, 도구, MCP 자산을 올리는 중입니다',

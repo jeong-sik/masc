@@ -24,6 +24,9 @@ type step =
   | Reconciling_keeper_stores  (** Stores this build cannot decode. *)
   | Recovering_transcript_tails  (** Tool cycles the previous process left open. *)
   | Closing_open_turns  (** The turn log line of each Keeper. *)
+  | Removing_unnamed_evidence
+      (** What is left of the sweep of Lane evidence, which ran beside the steps
+          above. *)
   | Starting_executors  (** Domain pools and the execution runtime. *)
   | Settling_restarts  (** Operations the previous process left unsettled. *)
   | Activating_owner_state  (** Prompt, tool and MCP assets, gate state, lazy tasks. *)

@@ -281,55 +281,6 @@ let resolve_or_promote_retained_path t kind hash = protect (fun () ->
     Ok canonical_kind)
 let canonical_blob_kind t format hash =
   resolve_or_promote_retained_path t (Blob format) hash
-let match_flat_retained_name name ~ext kind =
-  if String.length name = 64 + String.length ext
-     && Filename.check_suffix name ext
-  then
-    let hash = String.sub name 0 64 in
-    if String_util.is_lowercase_sha256_hex hash then Some (kind, hash) else None
-  else None
-let retained_kind_of_flat_evidence_name name =
-  match match_flat_retained_name name ~ext:".json" (Blob Json) with
-  | Some _ as matched -> matched
-  | None ->
-    (match match_flat_retained_name name ~ext:".png" (Blob Png) with
-     | Some _ as matched -> matched
-     | None -> match_flat_retained_name name ~ext:".wav" (Blob Wav))
-let retained_kind_of_flat_sequence_name name =
-  match_flat_retained_name name ~ext:".json" Sequence
-let migrate_flat_dir t ~dir ~classify =
-  let dir_abs = Filename.concat t.root dir in
-  let* chain =
-    Fs_compat.inspect_owned_directory_chain ~ownership_root:t.root dir_abs
-    |> Result.map_error Fs_compat.owned_directory_chain_rejection_to_string
-  in
-  match chain with
-  | Fs_compat.Owned_directory_missing -> Ok 0
-  | Fs_compat.Owned_directory _ ->
-    let* names =
-      Fs_compat.read_owned_directory ~ownership_root:t.root dir_abs
-      |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
-    in
-    List.fold_left
-      (fun acc name ->
-         let* count = acc in
-         match classify name with
-         | None -> Ok count
-         | Some (kind, hash) ->
-           let* outcome = promote_flat_retained_file t kind hash in
-           (match outcome with
-            | Flat_promoted | Flat_deduplicated -> Ok (count + 1)
-            | Flat_not_present _ -> Ok count))
-      (Ok 0)
-      names
-let migrate_flat_retained_files t = protect (fun () ->
-  let* evidence_count =
-    migrate_flat_dir t ~dir:evidence_directory ~classify:retained_kind_of_flat_evidence_name
-  in
-  let* sequence_count =
-    migrate_flat_dir t ~dir:sequences_directory ~classify:retained_kind_of_flat_sequence_name
-  in
-  Ok (evidence_count + sequence_count))
 let blob_reference_of_hash format hash =
   { uri = retained_uri (Blob format) hash; sha256 = Some hash }
 let blob_reference bytes = blob_reference_of_hash Json (digest bytes)
@@ -374,6 +325,15 @@ let retained_address (reference : evidence) =
   | Some hash, Some kind when String_util.is_lowercase_sha256_hex hash
       && reference.uri = retained_uri kind hash -> Ok (kind, hash)
   | _ -> Error "evidence is not retained in this Lane store"
+(* Somebody outside this store holds the address of this evidence, and the sweep
+   of a server start keeps only what a record names. This is that record. It is
+   named by the digest, so preserving the same evidence again writes the same
+   record. *)
+let preserved_directory = "preserved"
+let preserve t reference =
+  let* _, hash = retained_address reference in
+  write t (sharded_path preserved_directory (hash ^ ".json") hash)
+    (Yojson.Safe.to_string (evidence_to_json reference))
 type read_budget = { mutable remaining : int }
 type bounded_read_error = Read_limit_exceeded | Read_missing of string | Read_failed of string
 let read_budget ~max_bytes = { remaining = max 0 max_bytes }
@@ -698,28 +658,6 @@ let with_tool_request_owner_directory_serialization t ~directory_name work =
   File_lock_eio.with_mutex key work
 let with_tool_request_owner_serialization t ~scope work =
   with_tool_request_owner_directory_serialization t ~directory_name:(digest scope) work
-(* A wake scans all scopes and can re-enter their readers. This separate
-   store-wide mutex keeps a settle from moving a listed record until that
-   scan has finished without holding any scope mutex across its callbacks.
-   Like the scope mutex, it relies on the caller's workspace process lease. *)
-let with_tool_request_settlement_barrier t work =
-  let key () =
-    let parent = Unix.realpath (Filename.dirname t.root) in
-    Filename.concat parent
-      (Filename.concat (Filename.basename t.root) "tool-request-settlement-barrier") in
-  match Fs_compat.execution_context () with
-  | Fs_compat.Non_eio -> protect (fun () -> Ok (File_lock_eio.with_mutex (key ()) work))
-  | Fs_compat.Eio_fiber ->
-    let key = Systhread_host.run ~label:"addon-settlement-barrier-key" (fun () ->
-      protect (fun () -> Ok (key ()))) in
-    Eio.Fiber.check ();
-    let* key = key in
-    (* Waiting is cancellable. Once admitted, the system-thread work must
-       finish before releasing the mutex, even if its caller is cancelled. *)
-    let result = protect (fun () -> Ok (File_lock_eio.with_mutex key (fun () ->
-      Eio.Fiber.check ();
-      Eio.Cancel.protect (fun () -> Systhread_host.run ~label:"addon-original-wake-sweep" work)))) in
-    Eio.Fiber.check (); result
 let save_tool_request_owner t ~scope ~request_id json =
   protect (fun () -> with_tool_request_owner_serialization t ~scope (fun () ->
     save_record_with ~sync_parent:sync_parent_directory t (tool_request_owner_path ~scope ~request_id) json))
@@ -1058,13 +996,13 @@ let load_exact_request = load_exact_request_with ~sync_file:Unix.fsync ~sync_par
 let owned_result value = Result.map_error Fs_compat.owned_regular_file_read_error_to_string value
 (* One scope directory of [namespace] (records or request bodies). The caller
    holds the per-scope serializer that publication uses. *)
-let read_tool_request_directory ~relative ~sync_parent t fn =
+let read_tool_request_scope ~namespace ~sync_parent t ~scope fn =
   let* result = Fs_compat.with_owned_inventory_root (Filename.dirname t.root) (fun anchor ->
     let result =
       let owner_uid = Unix.geteuid () in
       let parent = Fs_compat.owned_inventory_root_path anchor in
       let root = Filename.concat parent (Filename.basename t.root) in
-      let directory = Filename.concat root relative in
+      let directory = Filename.concat root (Filename.concat namespace (digest scope)) in
       let* observed = Fs_compat.with_owned_directory_inventory_if_present ~owner_uid
         ~inventory_root:anchor ~sync_directory:sync_parent directory (fun held names ->
           let* value = fn ~owner_uid held names in
@@ -1077,14 +1015,11 @@ let read_tool_request_directory ~relative ~sync_parent t fn =
       | Some result -> Result.map Option.some result in
     Ok result) |> owned_result in
   result
-let read_tool_request_scope ~namespace ~sync_parent t ~scope fn =
-  read_tool_request_directory ~relative:(Filename.concat namespace (digest scope))
-    ~sync_parent t fn
 (* Run [work] under the scope serializer, on a system thread for an Eio
    caller. The thread is the system-thread host's ([Systhread_host]): [work]
-   decodes, hashes and re-serializes whole records, and the Librarian calls
-   this from a fiber of the main domain, whose lock a thread of its own would
-   hold meanwhile. *)
+   decodes, hashes and re-serializes whole records, and a caller can be a
+   fiber of the main domain, whose lock a thread of its own would hold
+   meanwhile. *)
 let serialized_tool_request_read t ~scope work =
   let blocking () = protect (fun () -> with_tool_request_owner_serialization t ~scope work) in
   match Fs_compat.execution_context () with
@@ -1108,22 +1043,6 @@ let read_owned_tool_request_bytes ?scratch ~sync_file ~sync_parent ~owner_uid he
 let read_owned_tool_request ?scratch ~sync_file ~sync_parent ~owner_uid held name =
   let* bytes = read_owned_tool_request_bytes ?scratch ~sync_file ~sync_parent ~owner_uid held name in
   protect (fun () -> Ok (Llm_provider.Compact_json.from_string bytes))
-let read_startup_tool_request ~owner_uid held name =
-  let* relative = Fs_compat.owned_relative_path [name] in
-  let* result = Fs_compat.with_owned_inventory_regular_file ~owner_uid held relative
-    (fun ~file ~parent ~stat:_ -> protect (fun () ->
-      Unix.fsync file;
-      Unix.fsync parent;
-      let copy = Unix.dup ~cloexec:true file in
-      let input = Unix.in_channel_of_descr copy in
-      let json = Fun.protect ~finally:(fun () -> close_in input)
-        (fun () -> Yojson.Safe.from_channel input) in
-      Ok json)) |> owned_result in
-  result
-let inspect_staged_tool_request ~owner_uid held name =
-  let* relative = Fs_compat.owned_relative_path [name] in
-  Fs_compat.with_owned_inventory_regular_file ~owner_uid held relative
-    (fun ~file ~parent ~stat:_ -> Unix.fsync file; Unix.fsync parent) |> owned_result
 let tool_request_owner_record t ~scope ~request_id =
   let name = digest request_id ^ ".json" in
   let* result = read_tool_request_scope ~namespace:tool_request_owners_directory ~sync_parent:Unix.fsync t ~scope
@@ -1148,8 +1067,8 @@ let tool_request_body t ~scope ~request_digest =
   Ok (Option.join body)
 let load_tool_request_body t ~scope ~request_digest =
   serialized_tool_request_read t ~scope (fun () -> tool_request_body t ~scope ~request_digest)
-(* The record and the body it names under one hold of the serializer that a
-   settle moves both under, so an original is read whole or found gone. *)
+(* The record and the body it names under one hold of the scope's serializer,
+   so no writer runs between the two reads. *)
 let load_tool_request t ~scope ~request_id ~name_body =
   serialized_tool_request_read t ~scope (fun () ->
     let* record = tool_request_owner_record t ~scope ~request_id in
@@ -1174,115 +1093,14 @@ let save_tool_request_body t ~scope ~request_digest bytes =
       if observed=bytes then Ok () else Error "existing request body differs from its content digest"
     | None ->
       write_with ~sync_parent:sync_parent_directory t (tool_request_body_path ~scope ~request_digest) bytes))
-(* Settled originals: each record, under the date its chain began. The body
-   its record names does not move here; the settle removes it. *)
-let tool_request_archive_directory = "tool-request-owners-settled"
-(* A day names a directory, so only [YYYY-MM-DD] is accepted. *)
-let settled_day date =
-  let digit index = match date.[index] with '0' .. '9' -> true | _ -> false in
-  if String.length date = 10 && date.[4] = '-' && date.[7] = '-'
-     && List.for_all digit [0; 1; 2; 3; 5; 6; 8; 9] then Ok ()
-  else Error "a settled date is written YYYY-MM-DD"
-let tool_request_archive_path ~scope ~date kind name =
-  Filename.concat tool_request_archive_directory
-    (Filename.concat (digest scope) (Filename.concat date (Filename.concat kind name)))
-let tool_request_archive_record_path ~scope ~date ~request_id =
-  tool_request_archive_path ~scope ~date "records" (digest request_id ^ ".json")
-let owned_regular_file (stat : Unix.stats) =
-  stat.st_kind = Unix.S_REG && stat.st_nlink = 1 && stat.st_uid = Unix.geteuid ()
-(* A rename may have happened before a directory sync failed. Both a repeated
-   move and recovery's positive archive observation must discharge that same
-   obligation. A removed live directory leaves its existing ancestor to sync. *)
-let sync_settlement_directories ~source ~target =
-  sync_parent_directory (Filename.dirname target);
-  sync_existing_parent ~sync_parent:sync_parent_directory (Filename.dirname source)
-(* Move one published file into the archive, or find it already there. Both
-   directories are synced after the rename. *)
-let move_into_archive t ~source ~target =
-  let source = Filename.concat t.root source and target = Filename.concat t.root target in
-  match Unix.lstat source with
-  | stat when owned_regular_file stat ->
-    durable_directory t ~sync_parent:sync_parent_directory (Filename.dirname target);
-    Unix.rename source target;
-    sync_settlement_directories ~source ~target;
-    Ok ()
-  | _ -> Error ("an original request file to settle is not a regular file this process owns: " ^ source)
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-    match Unix.lstat target with
-    | stat when owned_regular_file stat ->
-      sync_settlement_directories ~source ~target;
-      Ok ()
-    | _ -> Error ("a settled original request file is not a regular file this process owns: " ^ target)
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-      Error ("an original request file is in neither its scope nor the settled archive: " ^ source)
-(* Unlinks a request body.
-   Remove one settled original's body, or find it gone. An unlink may have
-   happened before its directory sync failed, so a body already gone still
-   syncs its first surviving parent. Empty scope directories are removed with
-   [rmdir] (never recursively) so settled scopes do not accumulate. *)
+(* [rmdir] alone, never recursively: true when the directory was there and
+   empty. *)
 let remove_empty_directory directory =
   try
     Unix.rmdir directory;
     true
   with
   | Unix.Unix_error ((Unix.ENOTEMPTY | Unix.ENOENT | Unix.EEXIST), _, _) -> false
-let remove_settled_body t ~source =
-  let source = Filename.concat t.root source in
-  let scope_dir = Filename.dirname source in
-  let finish () =
-    if remove_empty_directory scope_dir then
-      forget_synced_directory_tree t scope_dir;
-    sync_existing_parent ~sync_parent:sync_parent_directory scope_dir
-  in
-  match Unix.lstat source with
-  | stat when owned_regular_file stat -> Unix.unlink source; finish (); Ok ()
-  | _ -> Error ("an original request body to settle is not a regular file this process owns: " ^ source)
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> finish (); Ok ()
-let settle_tool_request t ~scope ~date ~request_id ~request_digest ~check_record =
-  let* () = settled_day date in
-  let* outcome = with_tool_request_settlement_barrier t (fun () ->
-    protect (fun () -> with_tool_request_owner_serialization t ~scope (fun () ->
-    let* record = tool_request_owner_record t ~scope ~request_id in
-    let* matches = check_record record in
-    if not matches then Ok false else
-    (* The record first, the reverse of publication: an interrupted settle
-       leaves a body no record names, as an interrupted retain does, never a
-       record without its body. *)
-    let* () = move_into_archive t ~source:(tool_request_owner_path ~scope ~request_id)
-        ~target:(tool_request_archive_record_path ~scope ~date ~request_id) in
-    let* () = remove_settled_body t ~source:(tool_request_body_path ~scope ~request_digest) in
-    Ok true))) in
-  outcome
-let tool_request_settled t ~scope ~date ~request_id =
-  let* () = settled_day date in
-  protect (fun () ->
-  let path = Filename.concat t.root (tool_request_archive_record_path ~scope ~date ~request_id) in
-  let source = Filename.concat t.root (tool_request_owner_path ~scope ~request_id) in
-  match Unix.lstat path with
-  | stat when owned_regular_file stat ->
-    sync_settlement_directories ~source ~target:path;
-    Ok true
-  | _ -> Error ("a settled original request record is not a regular file this process owns: " ^ path)
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false)
-
-let load_settled_tool_request_owner t ~scope ~date ~request_id =
-  let* () = settled_day date in
-  serialized_tool_request_read t ~scope (fun () ->
-    let relative = tool_request_archive_record_path ~scope ~date ~request_id in
-    let name=Filename.basename relative in
-    let* record = read_tool_request_directory ~relative:(Filename.dirname relative)
-      ~sync_parent:Unix.fsync t (fun ~owner_uid held names ->
-        if not (List.mem name names) then Ok None
-        else read_owned_tool_request ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
-          ~owner_uid held name |> Result.map Option.some) in
-    let record=Option.join record in
-    match record with
-    | None -> Ok None
-    | Some _ -> protect (fun () ->
-      sync_settlement_directories
-        ~source:(Filename.concat t.root (tool_request_owner_path ~scope ~request_id))
-        ~target:(Filename.concat t.root relative);
-      Ok record))
 
 type namespace_entry = Record_entry | Staged_entry | Unknown_entry
 let tool_request_owner_entry name =
@@ -1308,12 +1126,11 @@ let tool_request_owner_inventory = tool_request_owner_inventory_with
   ~after_listing:(fun _ -> ()) ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
 
 (* The records [choose] names out of a scope's directory, each with the body it
-   names, under one hold of the scope's serializer: a settle moves a record and
-   its body under that hold, so an original is read whole or found gone. Each
-   file is read as [load_tool_request] reads it. Each directory is inventoried
-   once for the whole read; [load_tool_request] inventories both again for
-   every record. A record whose body is not there comes back with [None]; what
-   that means is the reader's to decide. *)
+   names, under one hold of the scope's serializer, so no writer runs between
+   the two directories. Each file is read as [load_tool_request] reads it. Each
+   directory is inventoried once for the whole read; [load_tool_request]
+   inventories both again for every record. A record whose body is not there
+   comes back with [None]; what that means is the reader's to decide. *)
 let tool_requests_with_bodies t ~scope ~request_digest_of ~choose =
   let scratch = Bytes.create Sys.io_buffer_size in
   let read_records ~owner_uid held names =
@@ -1417,7 +1234,7 @@ let observe_tool_request_owner_metadata_with ~after_listing ~sync_file ~sync_par
 let observe_tool_request_owner_metadata = observe_tool_request_owner_metadata_with
   ~after_listing:(fun _ -> ()) ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
 
-let fold_tool_request_owner_inventory_all_with ~check_staged ~serialize_scopes t ~init ~f =
+let fold_tool_request_owner_inventory_all t ~init ~f =
   let blocking () = protect (fun () ->
     let* result=Fs_compat.with_owned_inventory_root (Filename.dirname t.root) (fun anchor ->
       let owner_uid=Unix.geteuid () in
@@ -1446,14 +1263,11 @@ let fold_tool_request_owner_inventory_all_with ~check_staged ~serialize_scopes t
                         if current=files then Ok acc
                         else Error "original request scope changed during inventory"
                       | file_name::tail -> match tool_request_owner_entry file_name with
-                        | Staged_entry ->
-                          let* () = if check_staged then inspect_staged_tool_request ~owner_uid held file_name else Ok () in
-                          read acc tail
+                        | Staged_entry -> read acc tail
                         | Unknown_entry -> Error "unknown entry in original request namespace"
                         | Record_entry ->
-                          let* json = if serialize_scopes then
-                              read_owned_tool_request ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held file_name
-                            else read_startup_tool_request ~owner_uid held file_name in
+                          let* json =
+                            read_owned_tool_request ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held file_name in
                           let* acc=f acc ~directory_name ~file_name json in
                           read acc tail in
                     read acc files) |> owned_result in
@@ -1461,9 +1275,7 @@ let fold_tool_request_owner_inventory_all_with ~check_staged ~serialize_scopes t
                   | None -> Error "listed original request scope disappeared during inventory"
                   | Some result -> result in
                 Ok acc in
-                let* acc = if serialize_scopes then
-                    with_tool_request_owner_directory_serialization t ~directory_name read_scope
-                  else read_scope () in
+                let* acc = with_tool_request_owner_directory_serialization t ~directory_name read_scope in
                 scopes acc rest in
           scopes init names) |> owned_result in
       Ok observed) |> owned_result in
@@ -1474,12 +1286,6 @@ let fold_tool_request_owner_inventory_all_with ~check_staged ~serialize_scopes t
   | Fs_compat.Eio_fiber ->
     let result=Systhread_host.run ~label:"addon-original-request-sweep" blocking in
     Eio.Fiber.check ();result
-
-let fold_tool_request_owner_inventory_all t ~init ~f =
-  fold_tool_request_owner_inventory_all_with ~check_staged:false ~serialize_scopes:true t ~init ~f
-
-let fold_startup_tool_request_owners t ~init ~f =
-  fold_tool_request_owner_inventory_all_with ~check_staged:true ~serialize_scopes:false t ~init ~f
 
 let inventory_blocking ~label work =
   let blocking () = protect work in
@@ -1899,6 +1705,7 @@ let freeze t ~instance_id ~binding ~row_ids =
          history or assembling multiple full bodies in one memory buffer. *)
       let bytes = Yojson.Safe.to_string (base_bundle observations) in
       let* reference = write_blob t bytes in
+      let* () = preserve t reference in
       let path = Filename.concat t.root (blob_path Json (digest bytes)) in
       Ok (`Assoc ["instance_id", `String instance_id;
         "row_ids", `List (List.map (fun id -> `String id) row_ids);

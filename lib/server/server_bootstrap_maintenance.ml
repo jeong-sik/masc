@@ -459,7 +459,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     Server_skill_snapshot_runtime.publish_lane_skills;
   Server_lane_addon_sampling.register ~config ~net;
   Lane_addon_host_cycle.register_exact_runner
-    ~authorize_request:(Server_lane_addon_exact.authorize_request ~base_path:config.base_path)
     (Server_lane_addon_exact.runner ~base_path:config.base_path);
   Lane_addon_host_cycle.register_web_search_runner Tool_misc_web_search.addon_search_runner;
   Lane_addon_host_cycle.register_github_reader

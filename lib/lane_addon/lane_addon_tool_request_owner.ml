@@ -327,8 +327,7 @@ let request_digest_of = function
   | _ -> Error "invalid original request record"
 (* The originals one read of the store brought back, each checked as [load]
    checks one. The records and the bodies they name are read under one hold of
-   the serializer, so a settle between them cannot leave a record whose body
-   looks lost. Each record is read once: there is no listing to compare a
+   the serializer. Each record is read once: there is no listing to compare a
    second read with. *)
 let restore ~scope ~job rows =
   let rec originals found = function
@@ -494,14 +493,6 @@ let advance_events ~store ~expected ~events =
   advance_events_with ~save:Lane_addon_store.save_tool_request_owner ~store ~expected ~events
 let advance ~store ~expected ~event =
   advance_events ~store ~expected ~events:[event]
-(* What a worker call checks of the original it carries: the record of that ID
-   still names the same installation, package, tool, digest and summary. *)
-let confirm_listed ~store (expected : Record.t) =
-  let* record = load_record ~store ~scope:expected.scope ~request_id:expected.request_id in
-  match record with
-  | Some record when same_identity record expected -> Ok ()
-  | Some _ -> Error Binding_conflict
-  | None -> Error (Store_unavailable "an original request named by a worker call has no record")
 module For_testing = struct
   let fold_all ~store ~(after_inventory : unit -> unit) ~init ~f =
     fold_all_with ~after_inventory ~store ~init ~f
@@ -509,36 +500,6 @@ module For_testing = struct
     fold_all_records_with ~after_inventory ~store ~init ~f
   let advance_events = advance_events_with
 end
-type settle_error = Settle_unavailable of string | Settle_changed
-let settle ~store ~date (expected : Record.t) =
-  let unavailable detail = Settle_unavailable detail in
-  with_record_write_lock ~store ~scope:expected.scope ~request_id:expected.request_id (fun () ->
-    let check_record = function
-      (* An absent record was settled already, or is in neither place, which the
-         store reports. *)
-      | None -> Ok true
-      | Some json ->
-        let* stored = decode ~scope:expected.scope ~request_id:expected.request_id json in
-        Ok (same_listed stored expected) in
-    let* moved = Lane_addon_store.settle_tool_request store ~scope:expected.scope ~date
-        ~request_id:expected.request_id ~request_digest:expected.request_digest ~check_record
-      |> Result.map_error unavailable in
-    if moved then Ok () else Error Settle_changed)
-let settled ~store ~scope ~date ~request_id =
-  Lane_addon_store.tool_request_settled store ~scope ~date ~request_id
-  |> Result.map_error (fun detail -> Store_unavailable detail)
-let load_settled ~store ~scope ~date ~request_id =
-  let unavailable detail = Store_unavailable detail in
-  let* () = validate_identity ["scope",scope;"request_id",request_id] in
-  let* record = Lane_addon_store.load_settled_tool_request_owner store ~scope ~date ~request_id
-    |> Result.map_error unavailable in
-  match record with
-  | None -> Ok None
-  | Some json -> Result.map Option.some (decode ~scope ~request_id json)
-    |> Result.map_error unavailable
-let settle_error_to_string = function
-  | Settle_unavailable detail -> "Add-on request ownership unavailable: " ^ detail
-  | Settle_changed -> "Original Add-on request changed before it was settled"
 let error_to_string = function
   | Binding_conflict -> "Original Add-on request is bound to another installation, tool or captured input"
   | Store_unavailable detail -> "Add-on request ownership unavailable: " ^ detail

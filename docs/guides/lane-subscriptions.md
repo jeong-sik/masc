@@ -47,8 +47,10 @@ Reader position is persisted under the workspace Lane store and belongs to an
 installation/output/run/Keeper tuple. A new worker incarnation starts its own
 sequence. A stale receipt cannot acknowledge the replacement or another record.
 Repeated reads before acknowledgement return the same record, allowing recovery
-when a tool response is lost. Original row evidence remains accessible through
-the existing Lane evidence and artifact paths.
+when a tool response is lost. The evidence of the original rows can be read
+through the Lane evidence and artifact paths while the records of the producer's
+instance remain. After those are removed, a server start deletes the evidence
+that no other record names.
 
 Acknowledgement publication distinguishes a failure before rename from one
 following rename. Before rename, the next unread receipt remains unchanged.

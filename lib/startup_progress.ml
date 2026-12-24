@@ -7,6 +7,7 @@ type step =
   | Reconciling_keeper_stores
   | Recovering_transcript_tails
   | Closing_open_turns
+  | Removing_unnamed_evidence
   | Starting_executors
   | Settling_restarts
   | Activating_owner_state
@@ -21,6 +22,7 @@ let step_to_string = function
   | Reconciling_keeper_stores -> "reconciling_keeper_stores"
   | Recovering_transcript_tails -> "recovering_transcript_tails"
   | Closing_open_turns -> "closing_open_turns"
+  | Removing_unnamed_evidence -> "removing_unnamed_evidence"
   | Starting_executors -> "starting_executors"
   | Settling_restarts -> "settling_restarts"
   | Activating_owner_state -> "activating_owner_state"

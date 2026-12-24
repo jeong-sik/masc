@@ -154,8 +154,11 @@ let measures_row sessions (items : Grading.item list) zone observed_at evidence 
 type export = { id : string; mime_type : string; data_base64 : string }
 type output = { rows : Row.t list; export : export option }
 
+(* An export is a backup, so the host is asked to keep it longer than the
+   records of the instance that made it. *)
 let export_to_json export =
-  `Assoc [ "id", `String export.id; "mime_type", `String export.mime_type; "data_base64", `String export.data_base64 ]
+  `Assoc [ "id", `String export.id; "mime_type", `String export.mime_type; "data_base64", `String export.data_base64;
+           "preserve", `Bool true ]
 
 let output_to_json output =
   let artifacts = match output.export with

@@ -833,42 +833,19 @@ module Tool_request_consumer = Server_tool_request_consumer
 
 (* Each check is the decoding that consumer's own reader applies, so a hard
    cut of its records stops the install instead of stopping that consumer on
-   its first pass after the deploy (#49587). Every consumer decodes only the
-   original's own body, so the scan's other readers are not asked. *)
-let validate_tool_request () =
-  let decoded = function
-    | Ok () -> L.Payload_valid
-    | Error detail -> L.Payload_invalid detail
-  in
-  fun ~read:_ ~read_scope:_ ~read_records:_ ~read_body:_ ~read_archive:_
-    (original : L.original) ->
-    match Tool_request_consumer.classify_scope (Masc.Lane_addon_tool_request_owner.Record.scope original.record) with
-    | Some (Tool_request_consumer.Active consumer) ->
-      (match original.restore () with
-       | Error detail -> L.Body_unreadable detail
-       | Ok record ->
-         match consumer with
-         | Tool_request_consumer.Completion_review -> decoded (Masc.Verifier_review_owner.check_retained record)
-         | Goal_proof_review -> decoded (Masc.Goal_verifier_worker.check_retained record)
-         | Media_reading -> decoded (Masc.Keeper_media_reading_owner.check_retained record)
-         (* Candle reads its originals back by request ID and decodes nothing
-            past the owner and body restoration above. *)
-         | Candle_appraisal -> L.Payload_valid)
-    (* Retired historical scopes have no active reader schema in this build,
-       but body restoration still validates that the retained payload is intact
-       rather than corrupt. *)
-    | Some (Tool_request_consumer.Retired _) ->
-      (match original.restore () with
-       | Error detail -> L.Body_unreadable detail
-       | Ok _ -> L.Payload_valid)
-    (* No active or retired consumer of this build recognizes this scope, so
-       fresh state deletes it. The refusal's fresh-state line names the scope's
-       directories; the detail does not list them again. *)
-    | None ->
-      (match original.restore () with
-       | Error detail -> L.Body_unreadable detail
-       | Ok _ -> L.Payload_invalid
-           "no consumer of this build reads tool request originals of this scope")
+   its first pass after the deploy (#49587). *)
+let validate_tool_request (original : Masc.Lane_addon_tool_request_owner.retained) =
+  match Tool_request_consumer.of_scope original.scope with
+  | Some Tool_request_consumer.Completion_review -> Masc.Verifier_review_owner.check_retained original
+  | Some Goal_proof_review -> Masc.Goal_verifier_worker.check_retained original
+  | Some Media_reading -> Masc.Keeper_media_reading_owner.check_retained original
+  (* Candle reads its originals back by request ID and decodes nothing past
+     the record and body the scan restored. *)
+  | Some Candle_appraisal -> Ok ()
+  (* No consumer of this build recognizes this scope, so fresh state deletes
+     it. The refusal's fresh-state line names the scope's directories; the
+     detail does not list them again. *)
+  | None -> Error "no consumer of this build reads tool request originals of this scope"
 ;;
 
 let run_scan ~base_path = function

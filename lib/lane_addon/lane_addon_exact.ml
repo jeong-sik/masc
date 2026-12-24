@@ -266,32 +266,18 @@ type call_final =
   | Input_refused of input_refusal
   | Output_limit_reached of { detail : string }
 
-type not_allowed_reason =
-  | Permission_refused of { detail : string }
-  | Replaced_declaration
-
-let not_allowed_reason_detail = function
-  | Permission_refused { detail } -> detail
-  | Replaced_declaration -> "the declaration this request was captured for has been replaced"
-
 type final =
   | Call_final of call_final
   | Outcome_unknown
-  | Not_allowed of { reason : not_allowed_reason }
+  | Not_allowed of { reason : string }
   | Request_id_reused
 
+(* Why a started attempt has no retained outcome. The record keeps it and a
+   worker is told only [Outcome_unknown]. [Interrupted]: another server
+   incarnation left the started marker. [Cut]: this process started the attempt
+   and no longer runs it. [Raised]: the call raised after the marker was
+   written. *)
 type unknown_cause = Interrupted | Cut | Raised
-type retained_final =
-  | Retained_call of call_final
-  | Retained_unknown of unknown_cause
-  | Retained_not_allowed of { reason : not_allowed_reason }
-  | Retained_request_id_reused
-
-let delivered = function
-  | Retained_call final -> Call_final final
-  | Retained_unknown (Interrupted | Cut | Raised) -> Outcome_unknown
-  | Retained_not_allowed {reason} -> Not_allowed {reason}
-  | Retained_request_id_reused -> Request_id_reused
 
 let cause_to_string = function Interrupted -> "interrupted" | Cut -> "cut" | Raised -> "raised"
 let cause_of_json = function
@@ -355,10 +341,7 @@ let final_to_json final =
     `Assoc [ status; "kind", `String (input_refusal_to_string kind) ]
   | Call_final (Output_limit_reached { detail }) -> `Assoc [ status; "detail", `String detail ]
   | Outcome_unknown -> `Assoc [ status ]
-  | Not_allowed { reason = Permission_refused { detail } } ->
-      `Assoc [ status; "reason", `String detail ]
-  | Not_allowed { reason = Replaced_declaration } ->
-      `Assoc [ status; "cause", `String "declaration_replaced" ]
+  | Not_allowed { reason } -> `Assoc [ status; "reason", `String reason ]
   | Request_id_reused -> `Assoc [ status ]
 
 (* The retained record reads back only what this module wrote; anything else is
@@ -389,12 +372,7 @@ let worker_final_shape json =
     Option.to_result ~none:"final kind" (input_refusal_of_string kind)
     |> Result.map (fun kind -> Call_final (Input_refused kind))
   | "outcome_unknown" -> Ok Outcome_unknown
-  | "not_allowed" ->
-    let* reason = match field "cause" with
-      | None -> let+ detail = text "reason" in Permission_refused { detail }
-      | Some (`String "declaration_replaced") -> Ok Replaced_declaration
-      | Some _ -> Error "unknown Exact refusal cause" in
-    Ok (Not_allowed { reason })
+  | "not_allowed" -> let* reason = text "reason" in Ok (Not_allowed { reason })
   | "request_id_reused" -> Ok Request_id_reused
   | other -> Error ("final status " ^ other)
 
@@ -414,9 +392,9 @@ let final_of_json ~schema json =
   | Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _) | Outcome_unknown | Not_allowed _ | Request_id_reused -> Ok final
 
 (* A granted consumer schema is a provider requirement with a partial shape
-   guard, not a Declared_schema input contract. Original proofs and observations use
-   the same meaning as initial validation. Delivery independently rechecks the
-   current package baseline and original consumer authority. *)
+   guard, not a Declared_schema input contract. Original proofs use the same
+   meaning as initial validation. Delivery independently rechecks the current
+   package baseline and the original request's shape. *)
 let original_final_of_json ~schema request json =
   match request.schema with
   | None -> final_of_json ~schema json
@@ -428,12 +406,6 @@ let original_final_of_json ~schema request json =
           Ok (Call_final (Answered {output;slot;usage}))
       | Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _)
       | Outcome_unknown | Not_allowed _ | Request_id_reused -> Ok final
-
-let retained_final_to_json = function
-  | Retained_unknown cause ->
-      `Assoc ["status", `String "outcome_unknown"; "cause", `String (cause_to_string cause)]
-  | (Retained_call _ | Retained_not_allowed _ | Retained_request_id_reused) as retained ->
-      final_to_json (delivered retained)
 
 let not_final_reason = function
   | Lane_unavailable Lane_unconfigured -> "lane_unconfigured"
@@ -499,15 +471,9 @@ type call_outcome =
 
 type execution_result = { outcome : call_outcome; receipt : Keeper_exact_walk_receipt.t }
 type call = validate:(Yojson.Safe.t -> (checked, string) result) -> execution_result
-type dispatch_veto = Not_now of { detail : string } | Declaration_replaced
-type dispatch_guard = unit -> (unit, dispatch_veto) result
-let dispatch_veto_detail = function
-  | Not_now { detail } -> detail
-  | Declaration_replaced -> not_allowed_reason_detail Replaced_declaration
 type dispatch = Measurement | Generation
 type runner = before_dispatch:(dispatch -> (unit, string) result) ->
   after_failed_call:(string -> unit) ->
-  admission_class:Agent_core.Llm_provider.Admission_class.t ->
   lane_key:string -> schema:Yojson.Safe.t ->
   size_refused:Keeper_exact_walk_receipt.http_slot list -> request -> (call, lane_unavailable) result
 
@@ -521,16 +487,16 @@ type recorded_attempt =
   | Delivery_refused of { reason : string }
   | Reused
 
-let recorded_attempt_to_json = function
+let recorded_attempt_to_json =
+  let unknown cause = ["status", `String "outcome_unknown"; "cause", `String (cause_to_string cause)] in
+  function
   | Started incarnation -> `Assoc ["started", `String incarnation]
   | Deferred reason -> not_final_to_json reason
   | Completed_call final -> final_to_json (Call_final final)
-  | Unknown_interrupted -> retained_final_to_json (Retained_unknown Interrupted)
-  | Unknown_cut -> retained_final_to_json (Retained_unknown Cut)
-  | Unknown_raised text ->
-      `Assoc ["status", `String "outcome_unknown"; "cause", `String "raised"; "exception", `String text]
-  | Delivery_refused {reason=detail} ->
-      final_to_json (Not_allowed {reason=Permission_refused {detail}})
+  | Unknown_interrupted -> `Assoc (unknown Interrupted)
+  | Unknown_cut -> `Assoc (unknown Cut)
+  | Unknown_raised text -> `Assoc (unknown Raised @ ["exception", `String text])
+  | Delivery_refused {reason} -> final_to_json (Not_allowed {reason})
   | Reused -> final_to_json Request_id_reused
 
 let recorded_attempt_of_json json =
@@ -553,9 +519,7 @@ let recorded_attempt_of_json json =
         let* final = final_shape_of_json normalized in
         (match final with
          | Call_final final -> Ok (Completed_call final)
-         | Not_allowed {reason=Permission_refused {detail=reason}} -> Ok (Delivery_refused {reason})
-         | Not_allowed {reason=Replaced_declaration} ->
-             Error "declaration replacement is not an execution attempt"
+         | Not_allowed {reason} -> Ok (Delivery_refused {reason})
          | Request_id_reused -> Ok Reused
          | Outcome_unknown -> Error "unknown Exact attempt has no host cause")
     | `Assoc _ -> let* reason = not_final_of_json normalized in Ok (Deferred reason)
@@ -630,7 +594,6 @@ let bound_record ~declaration_id bound wire =
       else Error "retained Exact record differs from the original request or digest" in
     Ok record
 
-type retained_observation = Retained_absent | Retained_open | Retained_terminal of retained_final
 let original_schema ~declaration_id ~schema request =
   let* _ = Runtime_schema.addon_lane ~declaration_id ~output:request.output in
   let* schema = Lane_addon_action.canonical schema in
@@ -641,97 +604,47 @@ let original_schema ~declaration_id ~schema request =
     | Some _ | None -> Ok () in
   Ok schema
 
-let validate_record ~request ~schema record =
-  let decode_final = match schema with
-    | None -> final_shape_of_json
-    | Some schema -> original_final_of_json ~schema request in
+(* The attempts of a record agree with its final: every attempt before the one
+   that decided was deferred, and the final is what that attempt says. Without
+   a final only the last attempt may still be started. *)
+let validate_record record =
   let rec deferred_only = function
     | [] -> Ok ()
     | Deferred _ :: rest -> deferred_only rest
     | (Started _ | Completed_call _ | Unknown_interrupted | Unknown_cut | Unknown_raised _
       | Delivery_refused _ | Reused) :: _ -> Error "original Exact request has inconsistent attempt order" in
-  let retained = function
-    | Completed_call final -> Ok (Retained_call final)
-    | Unknown_interrupted -> Ok (Retained_unknown Interrupted)
-    | Unknown_cut -> Ok (Retained_unknown Cut)
-    | Unknown_raised _ -> Ok (Retained_unknown Raised)
-    | Delivery_refused {reason=detail} ->
-        Ok (Retained_not_allowed {reason=Permission_refused {detail}})
-    | Reused -> Ok Retained_request_id_reused
-    | Started _ | Deferred _ -> Error "original Exact final has no completed determining attempt" in
   let rec without_delivery_refusals = function
     | Delivery_refused _ :: rest -> without_delivery_refusals rest
     | ([] | (Started _ | Deferred _ | Completed_call _ | Unknown_interrupted | Unknown_cut
         | Unknown_raised _ | Reused) :: _) as attempts -> attempts in
   match record.final with
   | None ->
-      let* () = match List.rev record.attempts with
-        | Started _ :: earlier -> deferred_only earlier
-        | ([] | (Deferred _ | Completed_call _ | Unknown_interrupted | Unknown_cut | Unknown_raised _
-            | Delivery_refused _ | Reused) :: _) as attempts -> deferred_only attempts in
-      Ok Retained_open
+      (match List.rev record.attempts with
+       | Started _ :: earlier -> deferred_only earlier
+       | ([] | (Deferred _ | Completed_call _ | Unknown_interrupted | Unknown_cut | Unknown_raised _
+           | Delivery_refused _ | Reused) :: _) as attempts -> deferred_only attempts)
   | Some final ->
-      let* final = decode_final (final_to_json final) in
       let attempts = match final with
         | Call_final _ | Outcome_unknown | Request_id_reused ->
             without_delivery_refusals (List.rev record.attempts)
         | Not_allowed _ -> List.rev record.attempts in
-      let* observed = match attempts, final with
-        | (Completed_call _ | Unknown_interrupted | Unknown_cut | Unknown_raised _
-          | Delivery_refused _ | Reused as decisive) :: earlier, _ ->
-            let* () = deferred_only earlier in retained decisive
-        | ([], Not_allowed {reason}) | (Deferred _ :: _, Not_allowed {reason}) ->
-            let* () = deferred_only attempts in Ok (Retained_not_allowed {reason})
-        | [], (Call_final _ | Outcome_unknown | Request_id_reused)
-        | (Started _ :: _), _ | (Deferred _ :: _), (Call_final _ | Outcome_unknown | Request_id_reused) ->
-            Error "original Exact final has no completed determining attempt" in
-      let* actual = Lane_addon_action.canonical (final_to_json (delivered observed)) in
-      let* expected = Lane_addon_action.canonical (final_to_json final) in
-      if Yojson.Safe.equal actual expected then Ok (Retained_terminal observed)
-      else Error "original Exact final differs from its determining attempt"
-
-type recovery_error =
-  | Recovery_unavailable of string
-  | Recovery_invalid of string
-
-let describe_recovery_error = function
-  | Recovery_unavailable detail -> detail
-  | Recovery_invalid detail -> detail
-;;
-
-(* A record this read could not reach may appear later; a record it reached and
-   refused cannot turn into a different record by waiting. Keeping the two
-   apart is what lets the caller refuse instead of retrying forever.
-   Written as functions, not as [Result.map_error] values: a partially applied
-   [map_error] is not generalized, so the first use would pin the error type and
-   every other call site would fail to type. *)
-let unreadable result =
-  Result.map_error (fun detail -> Recovery_unavailable detail) result
-let invalid result =
-  Result.map_error (fun detail -> Recovery_invalid detail) result
-
-(* What the original's record shows: [wire] is the JSON it holds, [None] when
-   there is no record, and [schema] the one [original_schema] checked. *)
-let observation ~declaration_id ~schema bound = function
-  | None -> Ok Retained_absent
-  | Some wire ->
-    let* record = bound_record ~declaration_id bound wire in
-    validate_record ~request:(Digested.request bound) ~schema:(Some schema) record
-
-let observe_retained_classified ~store ~declaration_id ~schema bound =
-  let request = Digested.request bound in
-  (* [original_schema] reads no record: it validates the caller's own schema and
-     compares it with the grant kept in the request. A mismatch there cannot be
-     cured by reading again, so it is an invalid original rather than an
-     unreachable one. *)
-  let* schema = invalid (original_schema ~declaration_id ~schema request) in
-  let* wire = unreadable (Lane_addon_store.load_exact_request store ~declaration_id
-    ~request_id:request.request_id) in
-  invalid (observation ~declaration_id ~schema bound wire)
-
-let observe_retained ~store ~declaration_id ~schema request =
-  Result.map_error describe_recovery_error
-    (observe_retained_classified ~store ~declaration_id ~schema (Digested.make request))
+      let decided_by ~earlier decided =
+        let* () = deferred_only earlier in
+        let* actual = Lane_addon_action.canonical (final_to_json decided) in
+        let* expected = Lane_addon_action.canonical (final_to_json final) in
+        if Yojson.Safe.equal actual expected then Ok ()
+        else Error "original Exact final differs from its determining attempt" in
+      match attempts, final with
+      | Completed_call call :: earlier, _ -> decided_by ~earlier (Call_final call)
+      | (Unknown_interrupted | Unknown_cut | Unknown_raised _) :: earlier, _ ->
+          decided_by ~earlier Outcome_unknown
+      | Delivery_refused {reason} :: earlier, _ -> decided_by ~earlier (Not_allowed {reason})
+      | Reused :: earlier, _ -> decided_by ~earlier Request_id_reused
+      | ([] | Deferred _ :: _), Not_allowed _ -> deferred_only attempts
+      | [], (Call_final _ | Outcome_unknown | Request_id_reused)
+      | Started _ :: _, _
+      | Deferred _ :: _, (Call_final _ | Outcome_unknown | Request_id_reused) ->
+          Error "original Exact final has no completed determining attempt"
 
 (* The host link belongs to the original request owner, not to a worker
    evidence address. Canonical tagged tuples keep both ID spaces unambiguous. *)
@@ -748,6 +661,7 @@ let proof_key ~declaration_id bound =
   proof_instance_id ~declaration_id,
   proof_request_key ~request_id:(Digested.request bound).request_id
     ~digest:(Digested.digest bound)
+
 let proof_directory ~declaration_id =
   Lane_addon_store.host_result_directory ~instance_id:(proof_instance_id ~declaration_id)
 
@@ -852,14 +766,6 @@ let proofs_to_json ~store ~declaration_id bound proofs =
     "executions",`List (List.map (fun (attempt_ordinal,schema,execution) ->
       proof_to_json ~store ~declaration_id bound ~schema ~attempt_ordinal execution) proofs)]
 
-(* The proof link is read from disk and then decoded. Callers that must tell a
-   transient read failure from a permanently invalid link use these two steps
-   apart; [load_proofs] keeps them together for callers that need only the
-   result. *)
-let load_proof_wire ~store ~declaration_id bound =
-  let instance_id,request_id=proof_key ~declaration_id bound in
-  Lane_addon_store.load_host_result store ~instance_id ~request_id
-
 let decode_proofs ~store ~declaration_id bound = function
   | None -> Ok []
   | Some wire ->
@@ -885,7 +791,8 @@ let decode_proofs ~store ~declaration_id bound = function
     else Error "original execution link has unknown or conflicting fields"
 
 let load_proofs ~store ~declaration_id bound =
-  let* wire=load_proof_wire ~store ~declaration_id bound in
+  let instance_id,request_id=proof_key ~declaration_id bound in
+  let* wire=Lane_addon_store.load_host_result store ~instance_id ~request_id in
   decode_proofs ~store ~declaration_id bound wire
 
 let selected_proof ~attempt_ordinal proofs =
@@ -911,9 +818,6 @@ let proof_matches_attempt record (ordinal,_schema,execution) =
      | Call_ended _, (None | Some (Outcome_unknown | Not_allowed _ | Request_id_reused)) ->
        Error "completed terminal attempt has no matching original final")
 
-(* Binding a proof to its attempt compares two values that are already decoded,
-   so a mismatch is permanent: reading the same two records again cannot make
-   them agree. *)
 let bind_proofs record proofs =
   List.fold_left (fun state proof -> let* ()=state in proof_matches_attempt record proof) (Ok ()) proofs
 
@@ -942,7 +846,6 @@ module Retained_key = struct
       ~request_id:(proof_request_key ~request_id:key.request_id ~digest:key.digest)
 end
 
-
 let proof_store_roots = function
   | `Assoc fields ->
     (match List.assoc_opt "executions" fields with
@@ -969,7 +872,7 @@ let check_retained_record ~store ~first ~proof ~second =
   let bound = Digested.make original in
   let* _ = bound_record ~declaration_id bound first in
   let* record = bound_record ~declaration_id bound second in
-  let* _ = validate_record ~request:original ~schema:None record in
+  let* () = validate_record record in
   let* proofs = decode_proofs ~store ~declaration_id bound proof in
   bind_proofs record proofs
 
@@ -1018,36 +921,8 @@ let retain_proof ~store ~declaration_id bound ~schema ~attempt_ordinal execution
   if Yojson.Safe.equal expected confirmed then Ok ()
   else Error "original execution proof changed before durable confirmation"
 
-type original_execution = No_completed_original | Completed_original of execution_result
-let read_original_execution ~store ~declaration_id ~schema ~attempt_ordinal request =
-  if attempt_ordinal <= 0 then Error "original execution attempt ordinal must be positive"
-  else
-    let* schema=original_schema ~declaration_id ~schema request in
-    let bound=Digested.make request in
-    let* wire=Lane_addon_store.load_exact_request store ~declaration_id ~request_id:request.request_id in
-    match wire with
-    | None ->
-      let* proofs=load_proofs ~store ~declaration_id bound in
-      if proofs=[] then Ok No_completed_original
-      else Error "original execution proof has no original Exact request"
-    | Some wire ->
-      let* record=bound_record ~declaration_id bound wire in
-      let* _=validate_record ~request ~schema:None record in
-      let* proofs=bound_proofs ~store ~declaration_id bound record in
-      (match selected_proof ~attempt_ordinal proofs with
-       | None -> Ok No_completed_original
-       | Some (retained_schema,execution) ->
-         if Yojson.Safe.equal schema retained_schema then Ok (Completed_original execution)
-         else Error "original execution proof differs from the supplied original schema")
-
-type latest_execution =
-  | Not_retained
-  | Without_proof
-  | Executed of { attempt_ordinal : int; schema : Yojson.Safe.t; execution : execution_result }
-
-(* The latest completed attempt the original's record and proof link show,
-   with the schema [original_schema] checked. [proof] reads the link. It is
-   called after the record checks, which is when a store read reads it. *)
+(* The ordinal of the attempt that decided the record, or of its last attempt
+   when none did. A later refusal to deliver is an attempt of its own. *)
 let latest_attempt_ordinal (record:record) =
   let rec last ordinal = function
     | Delivery_refused _ :: earlier -> last (ordinal-1) earlier
@@ -1058,41 +933,37 @@ let latest_attempt_ordinal (record:record) =
   | Some (Call_final _ | Outcome_unknown | Request_id_reused) -> last length (List.rev record.attempts)
   | None | Some (Not_allowed _) -> length
 
-let latest_bound ~store ~declaration_id ~schema bound ~record ~proof =
+type latest_execution =
+  | Not_retained
+  | Without_proof
+  | Executed of { attempt_ordinal : int; schema : Yojson.Safe.t; execution : execution_result }
+
+let latest_execution ~store ~declaration_id ~schema bound =
   let request = Digested.request bound in
-  let proofs () =
-    let* wire=proof () in
-    decode_proofs ~store ~declaration_id bound wire in
-  match record with
+  let* schema=original_schema ~declaration_id ~schema request in
+  let* wire=Lane_addon_store.load_exact_request store ~declaration_id ~request_id:request.request_id in
+  match wire with
   | None ->
-    let* proofs=proofs () in
+    let* proofs=load_proofs ~store ~declaration_id bound in
     if proofs=[] then Ok Not_retained
     else Error "original execution proof has no original Exact request"
   | Some wire ->
     let* record=bound_record ~declaration_id bound wire in
-    let* _=validate_record ~request ~schema:None record in
-    let* proofs=proofs () in
-    let* ()=bind_proofs record proofs in
+    let* ()=validate_record record in
+    let* proofs=bound_proofs ~store ~declaration_id bound record in
     let attempt_ordinal=latest_attempt_ordinal record in
     match selected_proof ~attempt_ordinal proofs with
     | None -> Ok Without_proof
-    | Some (retained_schema,execution) ->
-      if Yojson.Safe.equal schema retained_schema then Ok (Executed {attempt_ordinal;schema;execution})
-      else Error "original execution proof differs from the supplied original schema"
-
-let read_latest_bound ~store ~declaration_id ~schema bound =
-  let request = Digested.request bound in
-  let* schema=original_schema ~declaration_id ~schema request in
-  let* record=Lane_addon_store.load_exact_request store ~declaration_id ~request_id:request.request_id in
-  latest_bound ~store ~declaration_id ~schema bound ~record
-    ~proof:(fun () -> load_proof_wire ~store ~declaration_id bound)
+    | Some (retained_schema,_) when not (Yojson.Safe.equal schema retained_schema) ->
+      Error "original execution proof differs from the supplied original schema"
+    | Some (_,execution) -> Ok (Executed {attempt_ordinal;schema;execution})
 
 let read_latest_execution ~store ~declaration_id ~schema request =
-  read_latest_bound ~store ~declaration_id ~schema (Digested.make request)
+  latest_execution ~store ~declaration_id ~schema (Digested.make request)
 
 let read_latest_slot_observations ~store ~declaration_id ~schema request =
   let bound = Digested.make request in
-  let* latest=read_latest_bound ~store ~declaration_id ~schema bound in
+  let* latest=latest_execution ~store ~declaration_id ~schema bound in
   match latest with
   | Not_retained | Without_proof -> Ok None
   | Executed {attempt_ordinal;schema;execution} ->
@@ -1139,76 +1010,6 @@ let finish_record prior = function
   | Call_refused refusal ->
       {prior with attempts=prior.attempts @ [Deferred (Provider_refused refusal)]}
 
-type recovery =
-  | Recovered of retained_observation
-  | Finish_from_proof of record
-
-(* What recovery does with the original's record and proof link, with the
-   schema [original_schema] checked. [proof] reads the link after the record
-   checks, and [invalid_error] names a record or link that can never become a
-   trustworthy original. An open record whose latest started attempt has a
-   completed proof is finished from that proof. *)
-let recovery ~store ~declaration_id ~schema ~invalid_error bound ~record ~proof =
-  let request = Digested.request bound in
-  let invalid result = Result.map_error invalid_error result in
-  let proofs () =
-    let* wire = proof () in
-    invalid (decode_proofs ~store ~declaration_id bound wire) in
-  match record with
-  | None ->
-      let* proofs = proofs () in
-      if proofs = [] then Ok (Recovered Retained_absent)
-      else invalid (Error "original execution proof has no original Exact request")
-  | Some wire ->
-      let* record = invalid (bound_record ~declaration_id bound wire) in
-      let* observed = invalid (validate_record ~request ~schema:(Some schema) record) in
-      let* proofs = proofs () in
-      let* () = invalid (bind_proofs record proofs) in
-      match record.final, List.rev record.attempts with
-      | None, Started _ :: earlier ->
-          (match selected_proof ~attempt_ordinal:(List.length record.attempts) proofs with
-           | None -> Ok (Recovered observed)
-           | Some (retained_schema, execution) ->
-               if not (Yojson.Safe.equal schema retained_schema) then
-                 invalid (Error "original execution proof differs from the supplied original schema")
-               else
-                 (match execution.outcome with
-                  | Call_refused _ -> Ok (Recovered observed)
-                  | Call_ended _ ->
-                      Ok (Finish_from_proof
-                            (finish_record {record with attempts=List.rev earlier} execution.outcome))))
-      | None, ([] | (Deferred _ | Completed_call _ | Unknown_interrupted | Unknown_cut
-          | Unknown_raised _ | Delivery_refused _ | Reused) :: _)
-      | Some (Call_final _ | Outcome_unknown | Not_allowed _ | Request_id_reused), _ ->
-          Ok (Recovered observed)
-
-let recover_claimed ~store ~declaration_id ~schema bound =
-    let request=Digested.request bound in
-    let* record = unreadable (Lane_addon_store.load_exact_request store ~declaration_id
-      ~request_id:request.request_id) in
-    (* The proof link is read from disk and then decoded. A read that fails may
-       succeed later; a link that decodes to something else never will. *)
-    let* recovered = recovery ~store ~declaration_id ~schema
-        ~invalid_error:(fun detail -> Recovery_invalid detail) bound ~record
-        ~proof:(fun () -> unreadable (load_proof_wire ~store ~declaration_id bound)) in
-    match recovered with
-    | Recovered observed -> Ok observed
-    | Finish_from_proof finished ->
-        let* () = unreadable (Lane_addon_store.save_exact_request store ~declaration_id
-          ~request_id:request.request_id
-          (record_to_json ~declaration_id ~request_id:request.request_id finished)) in
-        observe_retained_classified ~store ~declaration_id ~schema bound
-
-let recover_retained ~store ~declaration_id ~schema request =
-  (* Same split as [observe_retained]: the schema is the caller's own, so a
-     mismatch is permanent. *)
-  let* schema = invalid (original_schema ~declaration_id ~schema request) in
-  let bound = Digested.make request in
-  let* key = unreadable (claim_key ~store ~declaration_id ~request_id:request.request_id) in
-  if not (claim key) then observe_retained_classified ~store ~declaration_id ~schema bound
-  else Fun.protect ~finally:(fun () -> release key) (fun () ->
-    recover_claimed ~store ~declaration_id ~schema bound)
-
 (* Created once before the first started marker, shared by all roots and
    domains in this process. The lock guards only this short initialization;
    no Eio operation or caller-supplied function runs under it. *)
@@ -1222,117 +1023,7 @@ let incarnation () = Mutex.protect incarnation_lock (fun () ->
       process_incarnation := Some incarnation;
       incarnation)
 
-type output_validator = Yojson.Safe.t -> (unit, string) result
-type execution_scope = (unit -> (attempt, string) result) -> (attempt, string) result
-type request_authorization = {
-  admission_class : Agent_core.Llm_provider.Admission_class.t;
-  validate_output : output_validator;
-  before_dispatch : dispatch_guard;
-  with_execution : execution_scope;
-}
-type authority_refusal =
-  | Unowned of { reason : string }
-  | Undecided of { detail : string }
-type execution_authority =
-  store:Lane_addon_store.t -> declaration_id:string -> package:Lane_addon_types.package ->
-  request -> (request_authorization, authority_refusal) result
-
-type replacement_pending =
-  | Replacement_claim_busy
-  | Declaration_current
-  | Declaration_unavailable of {detail:string}
-  | Execution_unresolved
-type replacement_reconciliation =
-  | Reconciled_terminal of retained_final
-  | Reconciliation_pending of replacement_pending
-
-let reconcile_replaced ~store ~declaration_id ~schema ~(package:Lane_addon_types.package)
-    ~authorize_request request =
-  let declared ()=invalid (Option.to_result ~none:"Original Exact output is not declared by its package"
-    (List.find_opt (fun (output:Lane_addon_types.exact_output) -> output.name=request.output)
-      package.exact_outputs)) in
-  let* schema=invalid (original_schema ~declaration_id ~schema request) in
-  let bound=Digested.make request in
-  let* key=unreadable (claim_key ~store ~declaration_id ~request_id:request.request_id) in
-  if not (claim key) then Ok (Reconciliation_pending Replacement_claim_busy) else
-  Fun.protect ~finally:(fun () -> release key) (fun () ->
-    let io work=Systhread_host.run ~label:"addon-exact-reconcile-replaced" work in
-    let* observed=io (fun () -> recover_claimed ~store ~declaration_id ~schema bound) in
-    match observed with
-    | Retained_terminal final -> Ok (Reconciled_terminal final)
-    | Retained_absent | Retained_open ->
-      let* previous=io (fun () ->
-        let* wire=unreadable (Lane_addon_store.load_exact_request store ~declaration_id
-          ~request_id:request.request_id) in
-        match wire with
-        | None -> Ok {digest=Digested.digest bound;request=request_to_json request;attempts=[];final=None}
-        | Some wire -> invalid (bound_record ~declaration_id bound wire)) in
-      let* previous=io (fun () ->
-        let* _=invalid (validate_record ~request ~schema:(Some schema) previous) in
-        let* proofs=invalid (bound_proofs ~store ~declaration_id bound previous) in
-        match List.rev previous.attempts with
-        | Started _ :: earlier ->
-          (match selected_proof ~attempt_ordinal:(List.length previous.attempts) proofs with
-           | Some (_, ({outcome=Call_refused _;_} as execution)) ->
-             Ok (finish_record {previous with attempts=List.rev earlier} execution.outcome)
-           | Some (_, {outcome=Call_ended _;_}) ->
-             invalid (Error "Original completed execution changed during replacement reconciliation")
-           | None -> Ok previous)
-        | [] | (Deferred _ | Completed_call _ | Unknown_interrupted | Unknown_cut
-            | Unknown_raised _ | Delivery_refused _ | Reused) :: _ -> Ok previous) in
-      let* observed=invalid (validate_record ~request ~schema:(Some schema) previous) in
-      match observed with
-      | Retained_terminal final -> Ok (Reconciled_terminal final)
-      | Retained_absent | Retained_open ->
-        match List.rev previous.attempts with
-        | Started _ :: _ -> Ok (Reconciliation_pending Execution_unresolved)
-        | [] | (Deferred _ | Completed_call _ | Unknown_interrupted | Unknown_cut
-            | Unknown_raised _ | Delivery_refused _ | Reused) :: _ ->
-          let* output=declared () in
-          let* _=invalid (schema_for_request ~output request) in
-          let* authorization=match authorize_request ~store ~declaration_id ~package request with
-            | Ok authorization -> Ok authorization
-            | Error (Unowned {reason}) -> invalid (Error reason)
-            | Error (Undecided {detail}) -> unreadable (Error detail) in
-          match authorization.before_dispatch () with
-          | Ok () -> Ok (Reconciliation_pending Declaration_current)
-          | Error (Not_now {detail}) -> Ok (Reconciliation_pending (Declaration_unavailable {detail}))
-          | Error Declaration_replaced ->
-            let refusal=Not_allowed {reason=Replaced_declaration} in
-            let expected=record_to_json ~declaration_id ~request_id:request.request_id
-              {previous with final=Some refusal} in
-            let confirm ()=io (fun () ->
-              let* actual=unreadable (Lane_addon_store.load_exact_request store ~declaration_id
-                ~request_id:request.request_id) in
-              let* actual=invalid (Option.to_result ~none:"Original Exact ending disappeared before readback" actual) in
-              let* actual=invalid (Lane_addon_action.canonical actual) in
-              let* expected=invalid (Lane_addon_action.canonical expected) in
-              let* ()=invalid (if Yojson.Safe.equal actual expected then Ok ()
-                else Error "Original Exact ending bytes changed before readback") in
-              let* confirmed=recover_claimed ~store ~declaration_id ~schema bound in
-              match confirmed with
-              | Retained_terminal (Retained_not_allowed {reason=Replaced_declaration} as final) -> Ok final
-              | Retained_absent | Retained_open
-              | Retained_terminal (Retained_call _ | Retained_unknown _
-                  | Retained_not_allowed {reason=Permission_refused _} | Retained_request_id_reused) ->
-                invalid (Error "Original Exact replacement ending changed before strict readback")) in
-            let* result=unreadable (authorization.with_execution (fun () ->
-              Eio.Fiber.check ();
-              let* ()=match authorization.before_dispatch () with
-                | Error Declaration_replaced -> Ok ()
-                | Error (Not_now {detail}) -> Error detail
-                | Ok () -> Error "Original Exact declaration became current before ending" in
-              let* ()=io (fun () -> Lane_addon_store.save_exact_request store ~declaration_id
-                ~request_id:request.request_id expected) in
-              let+ _=confirm () |> Result.map_error describe_recovery_error in Final refusal)) in
-            match result with
-            | Final (Not_allowed {reason=Replaced_declaration}) ->
-              let+ final=confirm () in Reconciled_terminal final
-            | Final (Call_final _ | Outcome_unknown | Not_allowed {reason=Permission_refused _} | Request_id_reused)
-            | Not_final _ -> invalid (Error "Original Exact ending lifetime returned another outcome"))
-
-
-let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~authorize_request request =
+let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner request =
   let request_id = request.request_id in
   let* key = claim_key ~store ~declaration_id ~request_id in
   (* Identity precedes permission: even a refused request owns its id. *)
@@ -1353,7 +1044,7 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
         let* () = if String.equal original.request_id request_id then Ok ()
           else Error "retained Exact record has a different original request ID" in
         let* stored = bound_record ~declaration_id (Digested.make original) json in
-        let* _ = validate_record ~request:original ~schema:None stored in
+        let* () = validate_record stored in
         Ok (Some stored) in
     match retained with
     | Some record when not (String.equal record.digest (Digested.digest bound)) -> Ok (Final Request_id_reused)
@@ -1385,7 +1076,7 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
                  | Delivery_refused _ | Reused) :: _ -> Ok (previous,None))
         | Some (Call_final _ | Outcome_unknown | Not_allowed _ | Request_id_reused) -> Ok (previous,None) in
       let deny reason =
-        let refusal = Not_allowed {reason=Permission_refused {detail=reason}} in
+        let refusal = Not_allowed {reason} in
         let record = match previous.final with
           | None -> {previous with final = Some refusal}
           | Some (Not_allowed _) -> previous
@@ -1402,44 +1093,22 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
         match schema_for_request ~output:declared request with
         | Error reason -> deny reason
         | Ok schema ->
-        match authorize_request ~store ~declaration_id ~package request with
-        | Error (Unowned {reason}) -> deny reason
-        | Error (Undecided {detail}) -> Error detail
-        | Ok authorization ->
         let* lane = Runtime_schema.addon_lane ~declaration_id ~output:request.output in
         let lane_key = Runtime_schema.exact_lane_key (Runtime_schema.Addon lane) in
-        let validate answer =
-          let* checked = validate_answer ~output:declared request answer in
-          let* () = authorization.validate_output (checked_json checked) in
-          Ok checked in
+        let validate = validate_answer ~output:declared request in
         let deliver = function
           | Call_final (Answered {output; slot; usage}) ->
               (match validate (checked_json output) with
                | Ok output -> Call_final (Answered {output; slot; usage})
                | Error detail -> Call_final (Invalid_output
-                   {detail = "the retained answer does not match the package, original request or consumer semantics: " ^ detail}))
+                   {detail = "the retained answer does not match the package or the original request: " ^ detail}))
           | (Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _) | Outcome_unknown | Not_allowed _ | Request_id_reused)
             as final -> final in
         match previous.final, recovered with
         | Some final, (None | Some _) -> Ok (Final (deliver final))
         | None, Some attempt -> Ok attempt
-        | None, None -> authorization.with_execution (fun () ->
+        | None, None ->
           Eio.Fiber.check ();
-          match authorization.before_dispatch () with
-          | Error Declaration_replaced ->
-            (* The request has no result and no open attempt, and the
-               declaration it was captured for was replaced. End it: an ended
-               request stays ended when that declaration is put back, and its
-               consumer asks again under the declaration of now. *)
-            let refusal=Not_allowed {reason=Replaced_declaration} in
-            let* ()=save {previous with final=Some refusal} in
-            Ok (Final refusal)
-          | Error (Not_now {detail}) -> Error detail
-          | Ok () ->
-          (* Inside the walk either veto only stops it. The stopped attempt
-             stays deferred and the next run reads the veto at the start. *)
-          let guard_walk () =
-            authorization.before_dispatch () |> Result.map_error dispatch_veto_detail in
           (* The started marker says a generation request may be in flight, or
              that a call is publishing its proof. It is written when the call
              reaches a generation dispatch: after any provider admission wait,
@@ -1471,15 +1140,14 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
                    goes on, because a slot that is left may still answer. *)
                 Log.Misc.warn "Exact started marker was not taken back: %s" detail) in
           let before_dispatch = function
-            | Measurement -> guard_walk ()
+            | Measurement -> Ok ()
             | Generation ->
-              let* () = mark_started () in
+              let+ () = mark_started () in
               (* The save yields. A retiring incarnation must not send after
                  it returns. A cancelled started attempt remains unknown. *)
-              Eio.Fiber.check ();
-              guard_walk () in
-          match runner ~before_dispatch ~after_failed_call ~admission_class:authorization.admission_class
-                  ~lane_key ~schema ~size_refused:(size_refused_slots ~schema proofs) request with
+              Eio.Fiber.check () in
+          match runner ~before_dispatch ~after_failed_call ~lane_key ~schema
+                  ~size_refused:(size_refused_slots ~schema proofs) request with
           | Error unavailable ->
             (match request.unconfigured, unavailable with
              | Refuse_when_unconfigured, Lane_unconfigured ->
@@ -1539,9 +1207,9 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
              | Some _, _ | None, (Error _ | Ok (_, _, None)) -> log_failed_calls "ended without a proof");
             match !marker_failure with
             | Some detail ->
-              (* The marker save reported a failure, so the guard stopped the
-                 call before its dispatch. That is the host's own write
-                 failure, not an outcome of the call. *)
+              (* The marker save reported a failure, which stopped the call
+                 before its dispatch. That is the host's own write failure,
+                 not an outcome of the call. *)
               Error detail
             | None ->
             let* attempt, recorded, execution = called in
@@ -1576,4 +1244,4 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
                 | Not_final _ ->
                     {previous with attempts = previous.attempts @ [recorded]} in
               let* () = save finished in
-              Ok attempt)))
+              Ok attempt))

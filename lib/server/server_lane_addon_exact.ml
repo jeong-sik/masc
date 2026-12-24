@@ -241,7 +241,7 @@ let provider_message message =
     in
     make_message ~role:User (text_block text :: List.map image images)
 
-let call ~before_dispatch ~after_failed_call ~admission_class ~cli_runner ~base_path ~slots ~size_refused
+let call ~before_dispatch ~after_failed_call ~cli_runner ~base_path ~slots ~size_refused
     ~schema ~input (request : Addon.request) ~validate =
   let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Exact.Json_syntax in
   let messages =
@@ -280,7 +280,8 @@ let call ~before_dispatch ~after_failed_call ~admission_class ~cli_runner ~base_
       run ~images:cli_images ~on_refusal) cli_runner
     in
     let result =
-      Slots.walk ?runner ?cli_model_guard ~net ~clock ~base_dir:base_path ~admission_class ~messages ~requirement
+      Slots.walk ?runner ?cli_model_guard ~net ~clock ~base_dir:base_path
+        ~admission_class:(Standalone_lane.admission_class_of_caller Lane_addon) ~messages ~requirement
         ~cli_request ~cli_images
         ~before_measurement_dispatch:(fun _ -> guard Addon.Measurement)
         ~on_measurement_terminal:(fun _ -> Ok ())
@@ -362,7 +363,7 @@ let route_matches guard slots =
     Option.fold ~none:true ~some:same_slots guard.slots && List.for_all same_model slots
 
 let runner_with ~cli_runner ~base_path : Addon.runner =
-  fun ~before_dispatch ~after_failed_call ~admission_class ~lane_key ~schema ~size_refused request ->
+  fun ~before_dispatch ~after_failed_call ~lane_key ~schema ~size_refused request ->
   Result.bind (resolve ~lane_key) (fun resolved ->
     let slots = Slots.of_resolved_lane resolved in
     let open Result.Syntax in
@@ -371,7 +372,7 @@ let runner_with ~cli_runner ~base_path : Addon.runner =
     in
     let input = input_of_messages request.messages in
     let call ~validate =
-      call ~before_dispatch ~after_failed_call ~admission_class ~cli_runner ~base_path ~slots ~size_refused
+      call ~before_dispatch ~after_failed_call ~cli_runner ~base_path ~slots ~size_refused
         ~schema ~input request ~validate
     in
     match Eio_context.get_clock_opt () with
@@ -386,11 +387,6 @@ let runner_with ~cli_runner ~base_path : Addon.runner =
        | None -> Ok call))
 
 let runner ~base_path = runner_with ~cli_runner:None ~base_path
-(* No carried package checks its answers or its dispatch: the schema check is
-   the only one. *)
-let authorize_request ~base_path:_ ~store:_ ~declaration_id:_ ~package:_ _request =
-  Ok {Addon.admission_class=Standalone_lane.admission_class_of_caller Lane_addon;
-      validate_output=(fun _ -> Ok ()); before_dispatch=(fun () -> Ok ()); with_execution=(fun run -> run ())}
 
 module For_testing = struct
   let runner_with_selection ~base_path ~cli_runner = runner_with ~cli_runner:(Some cli_runner) ~base_path

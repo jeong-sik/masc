@@ -3,7 +3,7 @@ rfc: "exact-request-skips-a-slot-that-refused-its-input"
 title: "exact 요청은 기다리는 slot 이 있는 동안 자기 입력을 거절한 slot 을 다시 부르지 않고, 실행 증거는 요청 본문을 다시 담지 않는다"
 status: Draft
 created: 2026-11-12
-updated: 2026-11-13
+updated: 2026-12-24
 author: claude
 supersedes: []
 superseded_by: null
@@ -14,7 +14,7 @@ related: ["exact-lane-walks-one-slot-list", "operator-quiz-lane", "host-cycle-ru
 
 이슈 #51559 의 설계다. 코드 줄 번호는 main `fe02caf20e0a` 기준이다. 인용한 줄은 main `1157fd7b7b96` 에서도 같다. L1 을 다루는 §2.1·§2.2·§2.5·§2.6·§3.1·§3.2·§3.5 는 예외다. 그 절이 인용한 일곱 파일의 줄은 L1 을 넣기 전인 main `55d2bb205b11` 기준이다. `lane_addon_exact.ml`, `server_lane_addon_exact.ml`, `exact_lane_failure.ml`, `keeper_exact_walk_receipt.ml`, `keeper_librarian_admission_parts.ml`, `keeper_memory_execution_availability.ml`, `lane-addon-host-requests.ts` 다.
 
-이 글이 `read_latest_original_execution` 이라고 부르는 읽기는 지금 `read_latest_execution` 이다. 기록이 없는 요청과 증거가 없는 시도를 나눠서 답한다.
+이 글에 나오는 Librarian 과 workspace-curator 는 이 글을 쓴 2026년 11월에 있던 add-on 이다. 지금은 둘 다 서버 안에서 돌고, Lane Add-on 저장소에 원본을 두지 않는다. 그래서 그 원본을 이어 가던 읽기(`recover_retained`, `observe_retained`, `read_latest_original_execution`)도 지금 코드에는 없다. 지금 실행 증거를 읽는 곳은 `run`, `read_latest_execution`, `read_latest_slot_observations`, 배포 preflight 다.
 
 ## 0. 요약
 

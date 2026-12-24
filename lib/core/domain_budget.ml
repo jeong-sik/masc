@@ -35,9 +35,12 @@ let read_pool_fallback_domains = 2
    go to the codec runtime or the read pool. *)
 let shared_pool_kept_first = 2
 
+let limit ~recommended = Int.max 1 (recommended - 1)
+let room ~recommended ~fixed = limit ~recommended - fixed
+
 let plan ~recommended ~fixed ~override =
-  let limit = Int.max 1 (recommended - 1) in
-  let room = limit - fixed in
+  let room = room ~recommended ~fixed in
+  let limit = limit ~recommended in
   (* Short of room, the read pool steps down from 4 to 2 first, then the codec
      runtime gives up its second domain, then the read pool drops to 1; each
      pool keeps one worker even on a host too small for the limit, so the

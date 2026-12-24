@@ -47,9 +47,10 @@ type read =
       (** The final result body:
           [{"status": "records", "source_id", "records", "next_cursor",
           "complete", "sha256"}]. The records array is retained as a
-          content-addressed blob in the Lane store before it is answered, and
-          [sha256] names that blob, so a quote from a post edited or expired
-          later stays checkable. *)
+          content-addressed blob in the Lane store and preserved there
+          ({!Lane_addon_store.preserve}) before it is answered, and [sha256]
+          names that blob, so a quote from a post edited or expired later stays
+          checkable. *)
   | Not_allowed of string
       (** The source is not granted, [after] is not a cursor this host gave, or
           what it asks for is larger than the host reads. *)
@@ -142,6 +143,6 @@ val read_file :
 (** One file's bytes at a commit the default branch's head reaches, under the
     grant's [paths]: [{"status": "file", "source_id", "commit", "path",
     "encoding", "content", "bytes", "sha256"}]. [encoding] is [utf-8] for text
-    and [base64] otherwise. The bytes are retained as a blob first, and
-    [sha256] names it. A [board], [wiki] or [github_pulls] source is not
+    and [base64] otherwise. The bytes are retained as a blob and preserved
+    first, and [sha256] names it. A [board], [wiki] or [github_pulls] source is not
     allowed, nor is a file larger than one process capture keeps. *)

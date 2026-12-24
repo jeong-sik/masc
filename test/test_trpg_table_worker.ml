@@ -111,6 +111,20 @@ let too_long folder =
   check "refused" "failed_before_effect" (status (opens worker "first"));
   Alcotest.(check (list string)) "nothing was written" [] (lines (log narrow))
 
+(* -- An export. -- *)
+
+(* The host keeps an artifact for good only when its package marks it. *)
+let an_export_stays folder =
+  let worker = start folder in
+  check "a campaign is open" "confirmed" (status (opens worker "first"));
+  let exported = body (act worker "export" [ "kind", `String "export" ]) in
+  match get "artifacts" (get "output" exported) with
+  | `List [ artifact ] ->
+    check "the whole log" (String.concat "" (List.map (fun line -> line ^ "\n") (lines (log folder))))
+      (Base64.decode_exn (string (get "data_base64" artifact)));
+    Alcotest.(check bool) "marked to stay" true (get "preserve" artifact = `Bool true)
+  | _ -> Alcotest.fail "an export hands over one artifact"
+
 (* -- What the table shows. -- *)
 
 (* A campaign of the fixture whose two seats declare in turn. In each round
@@ -269,6 +283,7 @@ let () = Alcotest.run "trpg_table_worker" [
       Alcotest.test_case "a Keeper's call whose line did not sync" `Quick (with_folder unsynced_call);
       Alcotest.test_case "a campaign without a seed" `Quick (with_folder without_a_seed);
       Alcotest.test_case "an answer that would not fit" `Quick (with_folder too_long);
+      Alcotest.test_case "an export is marked to stay" `Quick (with_folder an_export_stays);
     ];
     "views", [ Alcotest.test_case "as a round goes by" `Quick (with_folder as_a_round_goes) ];
     "screen", [

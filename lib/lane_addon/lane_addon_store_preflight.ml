@@ -40,28 +40,6 @@ let decoder_name = function
   | Tool_request_owner -> "Lane_addon_tool_request_owner.Published_reader.read"
   | Tool_request_payload -> "consumer original request payload"
 
-type tool_request_reader = scope:string -> request_id:string ->
-  (Lane_addon_tool_request_owner.retained option, string) result
-type request_body_reader = scope:string -> request_digest:string -> (Yojson.Safe.t, string) result
-type tool_request_scope_reader = scope:string ->
-  (Lane_addon_tool_request_owner.retained list, string) result
-type tool_request_records_reader = scope:string ->
-  (Lane_addon_tool_request_owner.Record.t list, string) result
-type tool_request_archive_reader = scope:string -> date:string -> request_id:string ->
-  (Lane_addon_tool_request_owner.Record.t option, string) result
-type payload_verdict =
-  | Payload_valid
-  | Body_unreadable of string
-  | Payload_invalid of string
-type original = {
-  record : Lane_addon_tool_request_owner.Record.t;
-  restore : unit -> (Lane_addon_tool_request_owner.retained, string) result;
-}
-
-type payload_validator = read:tool_request_reader -> read_scope:tool_request_scope_reader ->
-  read_records:tool_request_records_reader -> read_body:request_body_reader ->
-  read_archive:tool_request_archive_reader -> original -> payload_verdict
-
 type refusal =
   { path : string
   ; decoder : decoder
@@ -101,7 +79,8 @@ let on_refusal = function
   | Tool_request_owners ->
     "an unreadable owner record can prevent listing the scope, and an \
      unreadable original prevents restoring that request. Preflight also \
-     refuses an original whose payload its active consumer cannot decode"
+     refuses an original whose payload its consumer cannot decode, and one \
+     that no consumer reads"
 
 let fresh_state_step refusal =
   Printf.sprintf "stop the server, delete %s, start the new build"
@@ -159,8 +138,7 @@ type 'a read =
 
 (* One store file: read and parse it as the store's readers do, then hand it
    to [decode]. A file removed between the listing and the read is gone, and
-   so is one removed while it was checked: a running server settles an
-   original by moving its record and then the body the check reads next. *)
+   so is one removed while it was checked. *)
 let read_file ~after_read ~delete ~path decode =
   match Fs_compat.load_file_opt path with
   | exception Sys_error detail -> Unreadable { path; decoder = Json; detail; delete = delete path }
@@ -467,19 +445,13 @@ let read_slot_observations ~after_read store ~root report ~declaration_id =
   in
   Ok (List.rev owned, report)
 
-(* What the Exact scan does with one record stored under its own key. *)
-type record_judgment =
-  | Record_gone
-  | Record_kept
-  | Record_deleted of refusal
-
 (* One record with its proof link: the record, the link, then the record
    again. Fresh state deletes a refused record with its link and the slot
    observations of its request: [run] reads that link with the record, and the
    observations are read with that link. A link the startup sweep stops at is
    judged before it is opened, and fresh state deletes it; like a link [run]
    cannot read, it takes the record with it. *)
-let judge_record ~after_read store ~root ~observations { record_path; first; key } =
+let check_record ~after_read store ~root ~observations report { record_path; first; key } =
   let link = Filename.concat root (Exact.Retained_key.proof_path key) in
   let { Exact.Retained_key.request_id; _ } = key in
   let delete _ =
@@ -491,33 +463,22 @@ let judge_record ~after_read store ~root ~observations { record_path; first; key
     record_path :: List.filter exists (link :: observed)
   in
   let read_second proof =
-    match
-      read_file ~after_read ~delete ~path:record_path (fun second ->
-        decoded Exact_record (Exact.check_retained_record ~store ~first ~proof ~second))
-    with
-    | Gone -> Ok Record_gone
-    | Unreadable refusal -> Ok (Record_deleted refusal)
-    | Read () -> Ok Record_kept
+    Ok
+      (read_record ~after_read ~delete report ~path:record_path (fun second ->
+         decoded Exact_record (Exact.check_retained_record ~store ~first ~proof ~second)))
   in
   let* left = left_at link in
   match left with
   | Nothing_left -> read_second None
   | Entry_refused detail ->
-    Ok (Record_deleted { path = link; decoder = Exact_directory_entry; detail; delete = delete link })
+    Ok (refused report { path = link; decoder = Exact_directory_entry; detail; delete = delete link })
   | File_left ->
     (match read_file ~after_read ~delete ~path:link Result.ok with
      | Gone -> read_second None
-     | Unreadable refusal -> Ok (Record_deleted refusal)
+     | Unreadable refusal -> Ok (refused report refusal)
      | Read proof ->
        let* () = same_store store ~path:link (Exact.proof_store_roots proof) in
        read_second (Some proof))
-
-let check_record ~after_read store ~root ~observations report record =
-  let+ judgment = judge_record ~after_read store ~root ~observations record in
-  match judgment with
-  | Record_gone -> report
-  | Record_kept -> counted report
-  | Record_deleted refusal -> refused report refusal
 
 let link_name key = Filename.basename (Exact.Retained_key.proof_path key)
 
@@ -632,19 +593,15 @@ let scan_exact_requests ~after_read root =
     (Ok empty)
     groups
 
-(* The namespaces of one tool request scope, each under the scope's digest:
-   owner records and request bodies. *)
-let scope_namespaces =
-  [ Lane_addon_store.tool_request_owners_directory
-  ; Lane_addon_store.tool_request_bodies_directory
-  ]
+(* The directories of one tool request scope below the store root, each under
+   the scope's digest: owner records and request bodies. *)
+let scope_directories ~root ~group =
+  List.map (fun namespace -> Filename.concat root (Filename.concat namespace group))
+    [ Lane_addon_store.tool_request_owners_directory
+    ; Lane_addon_store.tool_request_bodies_directory
+    ]
 
-let scope_group_directories ~root ~group namespaces =
-  List.map (fun namespace -> Filename.concat root (Filename.concat namespace group)) namespaces
-
-let scan_with ?(validate_tool_request=(fun () ~read:_ ~read_scope:_ ~read_records:_ ~read_body:_ ~read_archive:_
-    original ->
-      match original.restore () with Ok _ -> Payload_valid | Error detail -> Body_unreadable detail))
+let scan_with ?(validate_tool_request=(fun (_ : Lane_addon_tool_request_owner.retained) -> Ok ()))
     ~after_read store ~base_path =
   let root = Lane_addon_store.directory ~masc_dir:(Common.masc_dir_from_base_path ~base_path) in
   let report =
@@ -659,137 +616,42 @@ let scan_with ?(validate_tool_request=(fun () ~read:_ ~read_scope:_ ~read_record
     | Exact_requests ->
       scan_exact_requests ~after_read root
     | Tool_request_owners ->
-      (* One validator serves the whole scan, so it can keep what it already
-         proved about an owner whose records it meets again. *)
-      let validate_tool_request = validate_tool_request () in
-      let archive_store=Lane_addon_store.create ~root in
-      let read_archive ~scope ~date ~request_id =
-        Lane_addon_tool_request_owner.load_settled ~store:archive_store ~scope ~date ~request_id
-        |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
+      let module Owner = Lane_addon_tool_request_owner in
       (* A record is checked with the body it names: present, named by its
          digest, canonical JSON. Like records, the body is read by path; the
          owner, mode and link checks stay with the runtime reader. *)
-      let read_text path =
+      let read_body ~scope ~request_digest =
+        let path = Filename.concat root (Lane_addon_store.tool_request_body_path ~scope ~request_digest) in
         try Ok (Fs_compat.load_file_opt path) with
         | Sys_error detail -> Error (path ^ ": " ^ detail)
         | Unix.Unix_error (error, operation, _) ->
           Error (path ^ ": " ^ operation ^ ": " ^ Unix.error_message error) in
-      let read_body_bytes ~scope ~request_digest =
-        read_text (Filename.concat root (Lane_addon_store.tool_request_body_path ~scope ~request_digest)) in
-      (* Discovery reads a scope as a whole and fails it on one record it
-         cannot read, so fresh state deletes the scope: its owner records and
-         its request bodies. *)
-      let scope_directories ~group ~group_dir:_ _ =
-        List.filter exists (scope_group_directories ~root ~group scope_namespaces) in
       scan_groups root Lane_addon_store.tool_request_owners_directory
         (fun report ~group ~group_dir ->
           let* names = entries group_dir in
-          let delete = scope_directories ~group ~group_dir in
+          (* Discovery reads a scope as a whole and fails it on one record it
+             cannot read, so fresh state deletes the scope: its owner records
+             and its request bodies. *)
+          let delete _ = List.filter exists (scope_directories ~root ~group) in
           (* Share verified body decoding while checking this physical scope.
-             Every parent/body/scope read still observes the current bytes.
-             Discard these retained bytes and JSON before the next group. *)
-          let module Reader=Lane_addon_tool_request_owner.Published_reader in
-          let reader=Reader.create ~read_body:read_body_bytes in
-          let read_body ~scope ~request_digest =
-            Reader.request reader ~scope ~request_digest
-            |> Result.map_error (fun detail ->
-              Filename.concat root (Lane_addon_store.tool_request_body_path ~scope ~request_digest) ^ ": " ^ detail) in
-          (* A record read again from the bytes it was decoded from is the
-             record decoded then, while its body also reads the bytes it was
-             verified from. A check can then tell a parent that reads the same
-             by identity, and does not decode it again for each record that
-             names it. Both files are still read each time. *)
-          let read_before=Hashtbl.create 16 in
-          let read_name ~scope ~name =
-            let group=Lane_addon_store.digest scope in
-            let path=Filename.concat root (Filename.concat Lane_addon_store.tool_request_owners_directory
-              (Filename.concat group name)) in
-            let* bytes=read_text path in
-            match bytes with
-            | None -> Hashtbl.remove read_before path; Ok None
-            | Some bytes ->
-              let same_body (record:Lane_addon_tool_request_owner.retained) =
-                match Reader.request reader ~scope:record.scope ~request_digest:record.request_digest with
-                | Ok request -> request == record.request
-                | Error _ -> false in
-              let result =
-                let* record=match Hashtbl.find_opt read_before path with
-                  | Some (seen,record) when String.equal seen bytes && same_body record -> Ok record
-                  | Some _ | None ->
-                    Hashtbl.remove read_before path;
-                    let* json=try Ok (Yojson.Safe.from_string bytes) with Yojson.Json_error detail -> Error detail in
-                    let+ record=Reader.read reader ~directory_name:group ~file_name:name json in
-                    Hashtbl.replace read_before path (bytes,record);
-                    record in
-                if record.scope=scope then Ok (Some record)
-                else Error "original parent belongs to another scope" in
-              Result.map_error (fun detail -> path ^ ": " ^ detail) result
-          in
-          let read ~scope ~request_id =
-            let* record=read_name ~scope ~name:(Lane_addon_store.digest request_id ^ ".json") in
-            match record with
-            | Some record when record.request_id<>request_id -> Error "original parent belongs to another request"
-            | None | Some _ -> Ok record in
-          let read_scope ~scope =
-            let directory=Filename.concat root (Filename.concat Lane_addon_store.tool_request_owners_directory
-              (Lane_addon_store.digest scope)) in
-            let* names=entries directory in
-            List.fold_right (fun name rest ->
-              let* rest=rest in
-              match tool_request_owner_entry name with
-              | Skipped -> Ok rest
-              | Refused (_,detail) -> Error (Filename.concat directory name ^ ": " ^ detail)
-              | Record -> let* record=read_name ~scope ~name in
-                Ok (Option.fold ~none:rest ~some:(fun record -> record::rest) record)) names (Ok []) in
-          let read_records ~scope =
-            let group=Lane_addon_store.digest scope in
-            let directory=Filename.concat root (Filename.concat Lane_addon_store.tool_request_owners_directory group) in
-            let* names=entries directory in
-            List.fold_right (fun name rest ->
-              let* rest=rest in
-              let path=Filename.concat directory name in
-              match tool_request_owner_entry name with
-              | Skipped -> Ok rest
-              | Refused (_,detail) -> Error (path ^ ": " ^ detail)
-              | Record ->
-                let* bytes=read_text path in
-                match bytes with
-                | None -> Ok rest
-                | Some bytes ->
-                  let* json=try Ok (Yojson.Safe.from_string bytes) with Yojson.Json_error detail -> Error (path ^ ": " ^ detail) in
-                  let* record=Lane_addon_tool_request_owner.decode_published ~directory_name:group ~file_name:name json
-                    |> Result.map_error (fun detail -> path ^ ": " ^ detail) in
-                  if Lane_addon_tool_request_owner.Record.scope record=scope then Ok (record::rest)
-                  else Error (path ^ ": original metadata belongs to another scope")) names (Ok []) in
-          fold_entries ~delete report ~dir:group_dir ~entry:tool_request_owner_entry names
-            ~record:(fun report ~name ~path ->
-              match
-                read_file ~after_read ~delete ~path (fun json ->
-                  let+ record=Lane_addon_tool_request_owner.decode_published ~directory_name:group ~file_name:name json
-                    |> decoded Tool_request_owner in
-                  {record;restore=(fun () -> Reader.read reader ~directory_name:group ~file_name:name json)})
-              with
-              | Gone -> Ok report
-              | Unreadable refusal -> Ok (refused report refusal)
-              | Read original ->
-                let record=original.record in
-                let module Record=Lane_addon_tool_request_owner.Record in
-                (* A record settled while its consumer check read it is gone,
-                   as [read_file] finds a record removed while it was decoded. *)
-                let refuse decoder detail delete =
-                  if removed path then report
-                  else
-                    refused report
-                      { path; decoder; delete
-                      ; detail = Printf.sprintf "scope=%S request_id=%S request_digest=%s: %s"
-                          (Record.scope record) (Record.request_id record) (Record.request_digest record) detail } in
-                (match
-                   validate_tool_request ~read ~read_scope ~read_records ~read_body ~read_archive
-                     original
-                 with
-                 | Payload_valid -> Ok (counted report)
-                 | Body_unreadable detail -> Ok (refuse Tool_request_owner detail (delete path))
-                 | Payload_invalid detail -> Ok (refuse Tool_request_payload detail (delete path)))))
+             Every body read still observes the current bytes. Discard these
+             retained bytes and JSON before the next group. *)
+          let reader = Owner.Published_reader.create ~read_body in
+          read_entries ~after_read ~delete report ~dir:group_dir ~entry:tool_request_owner_entry
+            (fun ~name ~path:_ json ->
+              let* record =
+                Owner.decode_published ~directory_name:group ~file_name:name json
+                |> decoded Tool_request_owner in
+              let of_this_record detail =
+                Printf.sprintf "scope=%S request_id=%S request_digest=%s: %s"
+                  (Owner.Record.scope record) (Owner.Record.request_id record)
+                  (Owner.Record.request_digest record) detail in
+              let* original =
+                Owner.Published_reader.read reader ~directory_name:group ~file_name:name json
+                |> Result.map_error of_this_record |> decoded Tool_request_owner in
+              validate_tool_request original
+              |> Result.map_error of_this_record |> decoded Tool_request_payload)
+            names)
   in
   Result.map finish report
 

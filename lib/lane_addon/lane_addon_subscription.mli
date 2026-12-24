@@ -33,6 +33,9 @@ val operation_of_args : Yojson.Safe.t -> (operation, string) result
     [acknowledge]. Any other value, or none, is an error. *)
 val filename : string
 (** The subscription file below the config root. *)
+val cursors_directory : string
+(** The directory below the Lane Add-on store root that keeps, per subscription,
+    the last position its Keeper acknowledged. *)
 val key : subscription -> string
 (** Deterministic SHA-256 identity derived strictly from the 4-tuple
     [(keeper_name, run_id, installation_id, output_id)]. Toggling [wake]

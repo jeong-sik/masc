@@ -307,12 +307,11 @@ let acquire_base_path_lock ~previous_owner ~lease_root base_path =
            (Server_startup_takeover.base_path_lock_rejection_to_string rejection));
       exit 1
 
-(* Pre-Keeper boot sweeps run under the held BasePath writer lease, before any
-   engine or Keeper fiber can start. [Server_accounts] runs its Keeper
-   definition/journal checks later, while these 2 passes (retained checkpoints
-   and settled archive) run cleanly before any Keeper resumes. The server
-   listens after them, so a pass that can run beside Keepers belongs in the
-   maintenance loop: the checkpoint object sweep is there. *)
+(* Runs under the held BasePath writer lease, before any engine or Keeper fiber
+   can start. The server listens after it, so a pass that can run beside Keepers
+   belongs in the maintenance loop (the checkpoint object sweep is there), and a
+   pass that can run beside the initialization belongs there (the sweep of Lane
+   evidence, in [Server_runtime_bootstrap]). *)
 let sweep_pre_keeper_state (judged : Server_runtime_bootstrap.judged) =
   let canonical_base_path =
     Authz_boot_mode_read.multi_account_base_path judged.Server_runtime_bootstrap.booted
@@ -337,27 +336,7 @@ let sweep_pre_keeper_state (judged : Server_runtime_bootstrap.judged) =
          removed removed_bytes live_references (List.length failures);
        List.iter
          (fun failure -> Log.Server.warn "[Startup] retained checkpoint sweep: %s" failure)
-         failures);
-    (* The settled-archive pass deletes under the same lease, before any settle
-       can run. *)
-    let sweep_started = Unix.gettimeofday () in
-    (match Server_settled_archive_sweep.run_at_startup ~base_path:canonical_base_path with
-     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-     | exception exn ->
-       Log.Server.warn "[Startup] settled archive sweep unavailable elapsed_s=%.3f: %s"
-         (Unix.gettimeofday () -. sweep_started) (Printexc.to_string exn)
-     | Error error ->
-       Log.Server.warn "[Startup] %s elapsed_s=%.3f"
-         (Server_settled_archive_sweep.error_to_string error) (Unix.gettimeofday () -. sweep_started)
-     | Ok Server_settled_archive_sweep.Nothing_archived ->
-       Log.Server.info "[Startup] settled archive sweep: nothing archived elapsed_s=%.3f"
-         (Unix.gettimeofday () -. sweep_started)
-     | Ok (Server_settled_archive_sweep.Swept report) ->
-       Log.Server.info
-         "[Startup] settled archive sweep: live_records=%d named_ids=%d kept_records=%d removed_records=%d removed_record_bytes=%Ld removed_bodies=%d removed_body_bytes=%Ld elapsed_s=%.3f"
-         report.live_records report.named_ids report.kept_records report.removed_records
-         report.removed_record_bytes report.removed_bodies report.removed_body_bytes
-         (Unix.gettimeofday () -. sweep_started))
+         failures)
 ;;
 
 (* [prepare_identity] runs in the process that serves, after the runtime events

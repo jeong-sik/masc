@@ -4,8 +4,8 @@ module String_set = Set.Make (String)
 open Result.Syntax
 
 exception Host_cycle_stopped
-let exact_runner : (Lane_addon_exact.runner * Lane_addon_exact.execution_authority) option ref = ref None
-let register_exact_runner ~authorize_request runner = exact_runner := Some (runner, authorize_request)
+let exact_runner : Lane_addon_exact.runner option ref = ref None
+let register_exact_runner runner = exact_runner := Some runner
 (* Secret-free web-search port (task-2527 E11): the injected runner wraps the
    host tool's provider chain; no key, cache key or provider plan crosses
    this seam — the envelope carries only what the tool already published. *)
@@ -14,48 +14,6 @@ let web_search_runner : (access:Lane_addon_sources.access -> query:string -> lim
 let register_web_search_runner runner = web_search_runner := Some runner
 let github_reader : Lane_addon_records.github ref = ref (fun ~repository_id:_ -> Error "this host has no GitHub reader")
 let register_github_reader reader = github_reader := reader
-
-let authorize_captured_exact_dispatch ~store ~declaration_id ~package_id ~configuration_revision =
-  let not_now detail = Error (Lane_addon_exact.Not_now { detail }) in
-  Eio_context.run_on_owner_domain (fun () ->
-    match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_store.root store) with
-    | None -> not_now "Original Add-on Runtime owner is unavailable"
-    | Some m ->
-    (* Host cycles already belong to their entry. Re-entering action_mutex can
-       deadlock an RPC that is awaiting that cycle. The configuration serializer
-       is sufficient for this local admission; release it before provider I/O. *)
-    Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
-      match m.Lane_addon_instance.configuration_status with
-      | None -> not_now "Original Add-on configuration has not been observed"
-      | Some reading ->
-      let snapshot=Lane_addon_instance.offload (fun () -> Lane_addon_config.load ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory:reading.Lane_addon_instance.directory) in
-      if not snapshot.complete
-      then not_now "Original Exact dispatch requires a complete fresh Add-on configuration"
-      else
-      match List.filter (fun (d : Lane_addon_config.declaration) ->
-          d.id=declaration_id) snapshot.declarations with
-      | [] | _::_::_ -> not_now "Original Exact semantic configuration no longer permits dispatch"
-      | [declaration] ->
-      if not (declaration.enabled && declaration.package.id=package_id)
-      then not_now "Original Exact semantic configuration no longer permits dispatch"
-      else
-      (* The worker attached for the declaration as it reads now. A file that
-         was edited and not yet reconciled has none: the request waits. *)
-      let live=List.filter (fun (e : Lane_addon_instance.entry) ->
-        not e.Lane_addon_instance.stopping && Option.is_some e.Lane_addon_instance.connection
-        && (match e.Lane_addon_instance.configuration with
-          | Some owner -> owner.Lane_addon_retained_binding.id=declaration_id && owner.Lane_addon_retained_binding.source_path=declaration.source_path
-            && owner.Lane_addon_retained_binding.revision=declaration.revision
-          | None -> false)
-        (* Last: it serializes both packages, so it runs only for an entry the
-           identity checks above already selected. *)
-        && same_execution_package declaration.package e.Lane_addon_instance.package) (Lane_addon_instance.entries m) in
-      match live with
-      | [] | _::_::_ -> not_now "Original Exact configured incarnation is unavailable or ambiguous"
-      | [_] ->
-        if declaration.revision=configuration_revision
-        then (Eio.Fiber.check (); Ok ())
-        else Error Lane_addon_exact.Declaration_replaced))
 
 let host_issue_kind = function
   | Lane_addon_instance.Listing_failed _ -> "listing_failed"
@@ -192,7 +150,7 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
               (* A manual Attach has no declaration id, so it owns no add-on lane. *)
               Ok (Lane_addon_exact.Not_final (Lane_addon_exact.Lane_unavailable Lane_addon_exact.Lane_unconfigured))
           | Some _, None -> Error Lane_addon_instance.No_exact_runner
-          | Some owner, Some (runner, authorize_request) ->
+          | Some owner, Some runner ->
              (* One line per ended attempt (RFC host-cycle-runs-exact-requests-
                 side-by-side 3.6): hourly throughput, time per request and
                 overlap are counted from it. It carries no request body. *)
@@ -218,7 +176,7 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
                  Fun.protect ~finally:(fun () -> Hashtbl.remove e.Lane_addon_instance.cancel_exact exact.request_id) (fun () ->
                    check_live ();
                    Lane_addon_exact.run ~store:m.Lane_addon_instance.store ~declaration_id:owner.Lane_addon_retained_binding.id ~package:e.Lane_addon_instance.package
-                     ~runner ~authorize_request exact))
+                     ~runner exact))
                with
                | Eio.Cancel.Cancelled Lane_addon_instance.Worker_detached ->
                  (* Consume only retirement of this exact call. Worker/root

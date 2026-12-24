@@ -954,6 +954,16 @@ let warn_fusion_seats_on_no_order text =
   | Error detail -> Log.Server.warn "The Fusion seats could not be read: %s" detail
 ;;
 
+(* The domains of the process that no pool owns. The calling domain counts as
+   one; the systhread host, the snapshot codec and the optional serving domain
+   each report their own. *)
+let fixed_domains () =
+  let main_domain = 1 in
+  main_domain + Systhread_host.domain_count
+  + Keeper_event_queue_snapshot_codec.domain_count
+  + (if Env_config.Transport.serving_domain_enabled () then 1 else 0)
+;;
+
 let initialize_owner_state_blocking
       ~sw
       ~runtime_sw
@@ -1017,6 +1027,17 @@ let initialize_owner_state_blocking
     raise
       (Owner_initialization_failed
          (Startup_path_guard_rejected path_diagnostics));
+  (* Beside the steps below, with the cores that the executor pools get later. *)
+  let evidence_sweep =
+    Server_lane_evidence_sweep.start
+      ~sw
+      ~domain_mgr:(Minor_heap.domain_mgr minor_heap domain_mgr)
+      ~domains:
+        (Domain_budget.room
+           ~recommended:(Domain.recommended_domain_count ())
+           ~fixed:(fixed_domains ()))
+      ~base_path
+  in
   Fs_compat.set_fs fs;
   Startup_progress.enter Startup_progress.Restoring_records;
   (* Restore durable configuration before constructing any state from it.
@@ -1320,20 +1341,15 @@ let initialize_owner_state_blocking
        hours
        stale_threshold_hours
    | _ -> ());
+  (* What can write a Lane record starts below this line. *)
+  Startup_progress.enter Startup_progress.Removing_unnamed_evidence;
+  Server_lane_evidence_sweep.finish evidence_sweep;
   Startup_progress.enter Startup_progress.Starting_executors;
-  (* One budget for every domain of the process. The calling
-     domain counts as one; the systhread host, the snapshot codec and the
-     optional serving domain each report their own. *)
-  let main_domain = 1 in
-  let fixed_domains =
-    main_domain + Systhread_host.domain_count
-    + Keeper_event_queue_snapshot_codec.domain_count
-    + (if Env_config.Transport.serving_domain_enabled () then 1 else 0)
-  in
+  (* One budget for every domain of the process. *)
   let budget =
     match
       Domain_budget.plan ~recommended:(Domain.recommended_domain_count ())
-        ~fixed:fixed_domains ~override:(Env_config.Executor.domain_count_override ())
+        ~fixed:(fixed_domains ()) ~override:(Env_config.Executor.domain_count_override ())
     with
     | Ok budget -> budget
     | Error error -> raise (Owner_initialization_failed (Domain_budget_exceeded error))

@@ -127,9 +127,10 @@ let export worker request_id campaign =
   let* data = Option.fold ~none:(Ok "") ~some:file path in
   let* shown = Flow.shown worker.flow in
   let data = whole_lines data in
+  (* An export has to stay after the records of the instance that made it are gone. *)
   let artifact : Yojson.Safe.t =
     `Assoc [ "id", `String "log"; "mime_type", `String "application/x-ndjson";
-             "data_base64", `String (Base64.encode_string data) ] in
+             "data_base64", `String (Base64.encode_string data); "preserve", `Bool true ] in
   let result : Yojson.Safe.t =
     `Assoc [ "sha256", `String Digestif.SHA256.(to_hex (digest_string data)); "bytes", `Int (String.length data);
              "request_id", `String request_id ] in

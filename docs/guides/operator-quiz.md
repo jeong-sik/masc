@@ -269,7 +269,7 @@ grep -lF '["operator-quiz","operator-quiz"]' <작업 공간>/.masc/lane-addons/n
 
 그 안에 `operator-quiz/log.jsonl` 과, log 가 이름으로 부르는 요청 본문(`requests/`)과 읽은 페이지(`pages/`)가 있다. 선언을 지워도 host 는 이 폴더를 지우지 않는다.
 
-`export` action 은 로그 전체를 host Lane store 에 artifact 로 보관하고 그 SHA-256 을 돌려준다. 주기적으로 받으려면 `{"installation_id": "operator-quiz", "action": {"kind": "export"}}` Schedule 을 따로 만든다. 기본으로 만들어지는 Schedule 은 없다. 내보낸 로그로 패키지를 되살리는 기능은 아직 없다.
+`export` action 은 로그 전체를 host Lane store 에 artifact 로 보관하고 그 SHA-256 을 돌려준다. 파일은 `<작업 공간>/.masc/lane-addons/evidence/<SHA-256 앞 두 글자>/<SHA-256>.json` 이다. 서버를 다시 켜거나 설치를 지워도 이 파일은 남는다. 필요 없어지면 `lane-addons/preserved/` 아래에서 이름이 같은 기록을 지운다. 이 파일을 가리키는 다른 기록이 없으면 다음에 서버를 켤 때 파일도 지워진다. 주기적으로 받으려면 `{"installation_id": "operator-quiz", "action": {"kind": "export"}}` Schedule 을 따로 만든다. 기본으로 만들어지는 Schedule 은 없다. 내보낸 로그로 패키지를 되살리는 기능은 아직 없다.
 
 ## 지금의 한계
 

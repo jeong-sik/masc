@@ -143,7 +143,6 @@ let test_gc_missing_root_and_invalid_grace () =
     (match Gc.sweep_unreachable ~lane_addons_root:missing () with
      | Error detail -> Alcotest.fail detail
      | Ok r ->
-         Alcotest.(check int) "reachable digests" 0 r.reachable_digests;
          Alcotest.(check int) "kept files" 0 r.kept_files;
          Alcotest.(check int) "protected in flight" 0 r.protected_in_flight;
          Alcotest.(check int) "deleted evidence" 0 r.deleted_evidence_files;
@@ -190,7 +189,6 @@ let test_gc_flat_and_sharded_retention_deletion_and_shard_prune () =
     match Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root () with
     | Error detail -> Alcotest.fail detail
     | Ok r ->
-        Alcotest.(check int) "reachable digests" 5 r.reachable_digests;
         Alcotest.(check int) "kept files" 5 r.kept_files;
         Alcotest.(check int) "protected in flight" 0 r.protected_in_flight;
         Alcotest.(check int) "deleted evidence files" 4 r.deleted_evidence_files;
@@ -249,7 +247,6 @@ let test_gc_transitive_frozen_bundle_and_sequence_chain () =
     match Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root () with
     | Error detail -> Alcotest.fail detail
     | Ok r ->
-        Alcotest.(check int) "reachable digests" 7 r.reachable_digests;
         Alcotest.(check int) "kept files" 7 r.kept_files;
         Alcotest.(check int) "deleted evidence files" 2 r.deleted_evidence_files;
         Alcotest.(check int) "deleted sequence files" 0 r.deleted_sequence_files;
@@ -260,6 +257,25 @@ let test_gc_transitive_frozen_bundle_and_sequence_chain () =
         List.iter
           (fun path -> Alcotest.(check bool) (path ^ " deleted") false (Sys.file_exists path))
           [ p_orphan; p_orphan_child ])
+
+(* The files are read in pieces of 64 KiB. *)
+let test_gc_reads_a_digest_that_two_reads_cut () =
+  let now = 10_000.0 in
+  let cut = make_digest "11" 'a' in
+  let part_of_a_longer_run = make_digest "22" 'b' in
+  with_temp_root "lane-retained-gc-cut-" (fun root ->
+    ignore
+      (write_text ~root "observations/inst/1.jsonl"
+         (String.make (65536 - 10) ' ' ^ cut ^ " " ^ part_of_a_longer_run ^ "0"));
+    let p_cut = write_text ~root ("evidence/11/" ^ cut ^ ".png") "png" in
+    let p_longer = write_text ~root ("evidence/22/" ^ part_of_a_longer_run ^ ".png") "png" in
+    List.iter (fun path -> set_mtime path (now -. 600.0)) [ p_cut; p_longer ];
+    match Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root () with
+    | Error detail -> Alcotest.fail detail
+    | Ok (_ : Gc.report) ->
+        Alcotest.(check bool) "the cut digest keeps its file" true (Sys.file_exists p_cut);
+        Alcotest.(check bool) "a longer run of digits names no file" false
+          (Sys.file_exists p_longer))
 
 let test_gc_in_flight_grace_protects_recent_unreachable_only () =
   let now = 10_000.0 in
@@ -439,6 +455,72 @@ let test_prune_unclaimed_native_state () =
         (Sys.file_exists d_dir);
       Alcotest.(check bool) "outside symlink target untouched" true (Sys.file_exists outside)))
 
+(* Sweeps on one domain, so that the files come in the same order each time.
+   [at n] runs before each of them, where [n] came before it. Also answers how
+   often it ran. *)
+let sweep_step_by_step ?in_flight_grace_sec ~at root =
+  let steps = ref 0 in
+  let go_on () =
+    let before = !steps in
+    incr steps;
+    at before
+  in
+  let swept =
+    Gc.sweep_unreachable ?in_flight_grace_sec ~domains:1 ~go_on ~lane_addons_root:root ()
+  in
+  (swept, !steps)
+
+let every_step (_ : int) = Ok ()
+
+let test_gc_ends_where_it_is_told_to () =
+  with_temp_root "lane-retained-gc-stop-" (fun root ->
+    let path = write_text ~root ("evidence/aa/" ^ make_digest "aa" '1' ^ ".json") "{}" in
+    set_mtime path 1.0;
+    (* With this grace no file is old enough to go, so the sweep only reads. *)
+    let _, reads = sweep_step_by_step ~in_flight_grace_sec:Float.max_float ~at:every_step root in
+    List.iter
+      (fun last ->
+        let swept, _ =
+          sweep_step_by_step ~at:(fun before -> if before = last then Error "stop" else Ok ()) root
+        in
+        Alcotest.(check bool) "the sweep ends" true (Result.is_error swept);
+        Alcotest.(check bool) "and leaves the file to the next one" true (Sys.file_exists path))
+      (List.init (reads + 1) Fun.id);
+    let swept, _ = sweep_step_by_step ~at:every_step root in
+    Alcotest.(check bool) "a sweep that may go on ends well" true (Result.is_ok swept);
+    Alcotest.(check bool) "and deletes the file" false (Sys.file_exists path))
+
+(* Evidence that is read through the store moves from the area into its shard.
+   Whenever that happens during a sweep, what the evidence names stays. *)
+let test_gc_keeps_what_moving_evidence_names () =
+  let listing = make_digest "aa" '1' in
+  let picture = make_digest "bb" '1' in
+  let store root =
+    ignore (write_text ~root "actions/one.json" (Printf.sprintf {|{"evidence":"%s"}|} listing));
+    let flat =
+      write_text ~root ("evidence/" ^ listing ^ ".json")
+        (Printf.sprintf {|{"picture":"%s"}|} picture)
+    in
+    let named = write_text ~root ("evidence/bb/" ^ picture ^ ".png") "png" in
+    mkdir_p (Filename.concat root "evidence/aa");
+    List.iter (fun path -> set_mtime path 1.0) [ flat; named ];
+    (flat, named)
+  in
+  let sweep_with_move moment =
+    with_temp_root "lane-retained-gc-move-" (fun root ->
+      let flat, named = store root in
+      let moved = Filename.concat root ("evidence/aa/" ^ listing ^ ".json") in
+      let at before =
+        if Some before = moment then Unix.rename flat moved;
+        Ok ()
+      in
+      let _, steps = sweep_step_by_step ~at root in
+      Alcotest.(check bool) "the picture stays" true (Sys.file_exists named);
+      steps)
+  in
+  let steps = sweep_with_move None in
+  List.iter (fun moment -> ignore (sweep_with_move (Some moment))) (List.init steps Fun.id)
+
 let () =
   Alcotest.run "lane addon superseded"
     [ ( "section 4.1",
@@ -467,6 +549,8 @@ let () =
             test_gc_flat_and_sharded_retention_deletion_and_shard_prune;
           Alcotest.test_case "transitive frozen bundle and sequence chain" `Quick
             test_gc_transitive_frozen_bundle_and_sequence_chain;
+          Alcotest.test_case "a digest that two reads cut" `Quick
+            test_gc_reads_a_digest_that_two_reads_cut;
           Alcotest.test_case "in-flight grace protects recent unreachable only" `Quick
             test_gc_in_flight_grace_protects_recent_unreachable_only;
           Alcotest.test_case "fail closed on unreadable record" `Quick
@@ -476,4 +560,8 @@ let () =
           Alcotest.test_case "fail closed on live and shard symlinks" `Quick
             test_gc_fail_closed_on_live_and_shard_symlinks;
           Alcotest.test_case "prune unclaimed native-state" `Quick
-            test_prune_unclaimed_native_state ] ) ]
+            test_prune_unclaimed_native_state;
+          Alcotest.test_case "ends at the file where it is told to" `Quick
+            test_gc_ends_where_it_is_told_to;
+          Alcotest.test_case "evidence that moves during the sweep" `Quick
+            test_gc_keeps_what_moving_evidence_names ] ) ]

@@ -149,7 +149,6 @@ type exclusion =
   | Truncated_copies
       (** Tool results cut to 500 bytes. A cut reference cannot be decoded,
           and no code reads one back. *)
-  | Settled_archive  (** Archived request bodies no code reads back. *)
   | Finder_metadata  (** A [.DS_Store] the macOS Finder writes. *)
   | Other_media_store  (** A store its own maintenance command sweeps. *)
   | Operator_config  (** Configuration an operator edits. *)

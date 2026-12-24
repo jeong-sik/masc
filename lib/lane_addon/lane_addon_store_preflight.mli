@@ -6,9 +6,7 @@
     long after the deploy: a native claim whose cleanup descriptor no longer
     decodes kept its installation [failed] and refused every new start
     (#45106), and old-shape bindings failed a declaration (#44651). Reports
-    name every refused file and its store-specific fresh-state requirements.
-    Generic records can name individual move scopes; a Librarian original
-    requires review of its complete linked bundle.
+    name every refused file and what fresh state deletes for it.
 
     The scan only lists directories and reads files. It takes no slot gate or
     store lock, syncs nothing, and creates, moves or writes nothing, so it can
@@ -51,49 +49,7 @@ type decoder =
           or at this path that should be such a directory. *)
   | Tool_request_inventory  (** {!Lane_addon_store.tool_request_owner_entry} *)
   | Tool_request_owner  (** {!Lane_addon_tool_request_owner.Published_reader.read} *)
-  | Tool_request_payload (** The consumer's current pure payload decoder. *)
-
-type tool_request_reader = scope:string -> request_id:string ->
-  (Lane_addon_tool_request_owner.retained option, string) result
-type request_body_reader = scope:string -> request_digest:string -> (Yojson.Safe.t, string) result
-type tool_request_scope_reader = scope:string ->
-  (Lane_addon_tool_request_owner.retained list, string) result
-type tool_request_records_reader = scope:string ->
-  (Lane_addon_tool_request_owner.Record.t list, string) result
-(** Strict whole-scope metadata discovery, with the same physical key,
-    canonical summary and progress checks, without reading request bodies. *)
-type tool_request_archive_reader = scope:string -> date:string -> request_id:string ->
-  (Lane_addon_tool_request_owner.Record.t option, string) result
-
-type payload_verdict =
-  | Payload_valid
-  | Body_unreadable of string
-      (** Restoring the original body failed. Classified as
-          [Tool_request_owner], as in the strict original reader. *)
-  | Payload_invalid of string
-      (** Fresh state deletes the record's scope: its owner records and
-          request bodies. *)
-
-type original = {
-  record : Lane_addon_tool_request_owner.Record.t;
-  restore : unit -> (Lane_addon_tool_request_owner.retained, string) result;
-}
-(** The strictly decoded published record and restoration of its exact body.
-    The body is read only when the consumer needs it. A consumer that needs
-    the body must propagate restoration failure as [Body_unreadable]; the
-    default validator restores every original. Metadata alone never grants
-    execution, repair, consumption or ACK authority. *)
-
-type payload_validator = read:tool_request_reader -> read_scope:tool_request_scope_reader ->
-  read_records:tool_request_records_reader -> read_body:request_body_reader ->
-  read_archive:tool_request_archive_reader -> original -> payload_verdict
-(** Explicit read-only metadata, parent, scope inventory and body ports. [read] and [read_scope] return complete originals whose physical
-    record identity, canonical bodies and digests were checked. [read_records]
-    checks only metadata; [original.restore] checks that original's body.
-
-    {!scan} asks for a new validator once per scan, never once per record. A
-    validator may remember what it proved about an owner while that scan runs,
-    so the many records one owner has do not each prove it again. *)
+  | Tool_request_payload  (** {!scan}'s [validate_tool_request]. *)
 
 val decoder_name : decoder -> string
 
@@ -111,11 +67,10 @@ type refusal =
             the instance never took.
             For a native claim it is the slot directory, then the
             binding and observations of the instance the slot names, when that
-            could be read and they exist. For a tool request owner or a
-            history resolution record it is the scope's directories that
-            exist: owner records, request bodies, history fences and history
-            resolution records. For an Exact record stored under its own key it is that file, its proof
-            link and the slot observation files of its request, those that
+            could be read and they exist. For a tool request owner it is the
+            scope's directories that exist: owner records and request bodies.
+            For an Exact record stored under its own key it is that file, its
+            proof link and the slot observation files of its request, those that
             exist; that holds too when its proof link is an entry the startup
             sweep stops at. For any other Exact directory, or entry of one, the
             startup sweep stops at it is that path. *)
@@ -140,22 +95,25 @@ val fresh_state_step : refusal -> string
 (** The fresh-state line the preflight prints: stop the server, delete
     [delete], start the new build. *)
 
-val scan : ?validate_tool_request:(unit -> payload_validator) ->
+val scan :
+  ?validate_tool_request:(Lane_addon_tool_request_owner.retained -> (unit, string) result) ->
   Store.t -> base_path:string -> (report, string) result
 (** Read every record of the store under [base_path] with this build's
     decoders. A missing store directory is an empty store. [Error] means a
     directory exists and cannot be listed, or an Exact proof link or slot
-    observation names another store root than the one below [base_path] (in
-    the Tool owners scan, one an original's consumer check reads); the message
-    names both roots. [base_path] is read as given: the server
+    observation names another store root than the one below [base_path]; the
+    message names both roots. [base_path] is read as given: the server
     resolves its workspace with {!Workspace_root.resolve_current}, so a caller
     resolves it the same way. The scan runs beside a live server and takes
     none of its locks: a record removed before it is read, or while it is
-    checked, is absent, since a settle moves an original's record and then the
-    body its check reads. *)
+    checked, is absent.
+
+    Every tool request original is read with the body it names.
+    [validate_tool_request] then decodes that original as its consumer does. *)
 
 module For_testing : sig
-  val scan : ?validate_tool_request:(unit -> payload_validator) ->
+  val scan :
+    ?validate_tool_request:(Lane_addon_tool_request_owner.retained -> (unit, string) result) ->
     after_read:(string -> unit) ->
     Store.t -> base_path:string -> (report, string) result
   (** The same scan, calling [after_read] with each record's path once its

@@ -55,7 +55,6 @@ let lane_addons =
     ; entries =
         [ (* Prepared evidence stays owned before its message commits. *)
           tree Lane_addon_store.broadcasts_directory
-        ; excluded M.Settled_archive Lane_addon_store.tool_request_archive_directory
           (* Evidence retains original packet bytes as well as JSON input
              and model output. Scan embedded tool blob references without
              requiring arbitrary packet payloads to be JSON records. *)
@@ -70,11 +69,13 @@ let lane_addons =
         ; tree Lane_addon_store.tool_request_owners_directory
         ; tree Lane_addon_store.tool_request_bodies_directory
         ; no_reference Lane_addon_store.observations_directory
+        ; no_reference Lane_addon_store.preserved_directory
         ; no_reference Lane_addon_store.sequences_directory
         ; no_reference Lane_addon_asks.dirname
         ; no_reference Lane_addon_document_owner.dirname
         ; no_reference Lane_addon_native_claim.kept_files_dirname
         ; no_reference Lane_addon_native_claim.native_claims_directory
+        ; no_reference Lane_addon_subscription.cursors_directory
         ; no_reference Lane_addon_worker_state.native_state_directory
         ; finder_metadata
         ; unpublished_writes

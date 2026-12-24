@@ -54,6 +54,7 @@ proofs/quiz_questions	MascQuizQuestions	QuizQuestionLaws.v	quiz_question_laws	li
 proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_action_laws	31
 proofs/conversation_start	MascConversationStart	ConversationStartLaws.v	conversation_start_laws	lib/keeper	26
 proofs/lane_host_progress	MascLaneHostProgress	LaneHostProgressLaws.v	lane_host_progress_laws	lib/lane_host_progress_laws	20
+proofs/reference_sweep	MascReferenceSweep	ReferenceSweepLaws.v	reference_sweep_laws	lib/reference_sweep_laws	2
 proofs/patchbay_addon_chain	MascPatchbayAddonChain	PatchbayAddonChainLaws.v	patchbay_addon_chain_laws	lib/patchbay_addon_chain_laws	31
 proofs/trpg_rules	MascTrpgRules	TrpgRulesLaws.v	trpg_rules_laws	lib/trpg_rules_laws	31
 proofs/trpg_scenes	MascTrpgScenes	TrpgSceneLaws.v	trpg_scene_laws	lib/trpg_scene_laws	11

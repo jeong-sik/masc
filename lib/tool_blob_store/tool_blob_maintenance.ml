@@ -1065,7 +1065,6 @@ type exclusion =
   | Blob_store
   | Sweep_record
   | Truncated_copies
-  | Settled_archive
   | Finder_metadata
   | Other_media_store
   | Operator_config
@@ -1167,7 +1166,6 @@ let rec attachment_only_paths_of ~dir entries =
                   ( Blob_store
                   | Sweep_record
                   | Truncated_copies
-                  | Settled_archive
                   | Finder_metadata
                   | Other_media_store
                   | Operator_config
@@ -1198,7 +1196,6 @@ let rec blob_body_paths_of ~dir entries =
                   ( Blob_store
                   | Sweep_record
                   | Truncated_copies
-                  | Settled_archive
                   | Finder_metadata
                   | Other_media_store
                   | Operator_config

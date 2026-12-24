@@ -148,18 +148,6 @@ let test_tuning_pragmas_batch_indexing_and_query_parity () =
          ~source_id:"s-1" ~init:0 ~f:(fun n _ -> Ok (n + 1)))
   in
   Alcotest.(check int) "answer_sources indexed across days" 2 src_count;
-  let batch1 =
-    require_ok "rows_after empty"
-      (Keeper_tool_call_index.rows_after ~store ~keeper_name:"alpha"
-         ~after:Keeper_tool_call_index.empty_frontier ~project:(fun _ -> Some ()))
-  in
-  Alcotest.(check int) "rows_after scans all 4 alpha rows across 3 days" 4 (List.length batch1.rows);
-  let batch2 =
-    require_ok "rows_after incremental"
-      (Keeper_tool_call_index.rows_after ~store ~keeper_name:"alpha"
-         ~after:batch1.frontier ~project:(fun _ -> Some ()))
-  in
-  Alcotest.(check int) "incremental rows_after sees 0 new rows" 0 (List.length batch2.rows);
   (* Remove 2 day files at once to exercise batch stale-path deletion with reused statements. *)
   Sys.remove d1;
   Sys.remove d2;
@@ -413,14 +401,6 @@ let test_source_does_not_imply_execution () =
   let source = "answer_source_ids", `List [`String "input"] in
   let (_ : string) = write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
       [row "alpha" 100. [source]; row "alpha" 101. [source; "execution_id", `String "done"]] in
-  let batch =
-    Keeper_tool_call_index.rows_after ~store ~keeper_name:"alpha"
-      ~after:Keeper_tool_call_index.empty_frontier
-      ~project:(fun json -> Some Yojson.Safe.Util.(json |> member "execution_id" |> to_string_option))
-    |> require_ok "read every row in append order"
-  in
-  Alcotest.(check (list (option string))) "descending offsets with nullable identities"
-    [Some "done"; None] (List.map (fun item -> item.Keeper_tool_call_index.value) batch.rows);
   let rows =
     Keeper_tool_call_index.fold_by_answer_source ~store ~keeper_name:"alpha"
       ~source_id:"input" ~init:[]
@@ -587,7 +567,7 @@ let () =
         ] );
       ( "sqlite tuning and direct decoders",
         [
-          Alcotest.test_case "tuning PRAGMAs, batch indexing, multi-day rows_after, and stale deletion parity" `Quick
+          Alcotest.test_case "tuning PRAGMAs, batch indexing, and stale deletion parity" `Quick
             test_tuning_pragmas_batch_indexing_and_query_parity;
           Alcotest.test_case "unexpected column types fail closed and rebuild cleanly" `Quick
             test_unexpected_column_type_triggers_clean_rebuild;

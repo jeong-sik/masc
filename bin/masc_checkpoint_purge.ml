@@ -95,8 +95,7 @@ let purge_error_text = function
       "purge produced an invalid structure — this is a bug in \
        keeper_checkpoint_purge, nothing was written: %s"
       (structural_error_text structural)
-  | ( Purge.Repetition_boundary_invalid _
-    | Purge.Atom_count_changed _ ) as purge_error ->
+  | Purge.Atom_count_changed _ as purge_error ->
     Purge.purge_error_to_string purge_error
 
 let timestamp_utc () =

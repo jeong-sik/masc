@@ -1553,13 +1553,6 @@ let index_rows ?keeper_name ~n () : (Yojson.Safe.t list, index_error) result =
         (Keeper_tool_call_index.recent_rows ~store ?keeper_name ~n ()))
 ;;
 
-let current_frontier ~keeper_name =
-  match store () with
-  | None -> Error (Index_unavailable "tool-call ledger is not initialized")
-  | Some store ->
-    Keeper_tool_call_index.current_frontier ~store ~keeper_name
-    |> Result.map_error (fun detail -> Index_unavailable detail)
-
 let read_addressed ~base_path ~codebase ?keeper_name ~limit ~offset () =
   try
     let store = Dated_jsonl.open_store

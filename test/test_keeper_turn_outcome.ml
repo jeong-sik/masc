@@ -544,57 +544,6 @@ let test_extra_context_receipt_follows_latest_assembly () =
   observe None
 ;;
 
-let test_judged_boundary_rides_the_context () =
-  let module Judged = Masc.Keeper_repetition_judged in
-  let module Context = Agent_core.Context in
-  let held context =
-    Context.get_session context Judged.context_key
-  in
-  let record context history_pairs =
-    Judged.record context { history_generation = Judged.Initial; history_pairs; ledger_frontier = Keeper_tool_call_index.empty_frontier } in
-  let restore ~source ~target =
-    Judged.restore ~source ~target |> Result.map (fun boundary -> boundary.Judged.history_pairs) in
-  let source = Context.create_sync () in
-  let target = Context.create_sync () in
-  (match restore ~source ~target with
-   | Ok 0 -> ()
-   | Ok n -> failf "a context holding no record read as %d judged" n
-   | Error error -> fail (Judged.error_to_string error));
-  check bool "no record leaves the target without one" true (Option.is_none (held target));
-  record source 5;
-  (match restore ~source ~target with
-   | Ok 5 -> ()
-   | Ok n -> failf "the recorded boundary read as %d" n
-   | Error error -> fail (Judged.error_to_string error));
-  check bool "the boundary rides into the run's context" true
-    (Option.equal ( = ) (held source) (held target));
-  (* A yield on a lane that persists no checkpoint records into the live
-     context only. The durable count behind it must not pull the boundary
-     back down: restore keeps the larger. *)
-  record target 7;
-  (match restore ~source ~target with
-   | Ok 7 -> ()
-   | Ok n -> failf "the live boundary was pulled back to %d" n
-   | Error error -> fail (Judged.error_to_string error));
-  check bool "and the live context keeps its own" true
-    (Option.equal ( = ) (Some (`Assoc [ ("history_generation", `Null); ("history_pairs", `Int 7); ("ledger_frontier", `List []) ])) (held target));
-  (* When the durable count is the larger, it is what the run's context
-     ends up holding. *)
-  record source 9;
-  (match restore ~source ~target with
-   | Ok 9 -> ()
-   | Ok n -> failf "the durable boundary read as %d" n
-   | Error error -> fail (Judged.error_to_string error));
-  check bool "the run's context is raised to it" true
-    (Option.equal ( = ) (held source) (held target));
-  let malformed = Context.create_sync () in
-  Context.set_session malformed Judged.context_key
-    (`Assoc [ ("history_pairs", `String "five") ]);
-  match restore ~source:malformed ~target:(Context.create_sync ()) with
-  | Error (Judged.Invalid_record _) -> ()
-  | Ok n -> failf "a record that does not decode read as %d rather than an error" n
-;;
-
 let test_autonomous_yield_boundary_contract () =
   check bool "terminal tool yield settles as completion" true
     (match
@@ -895,8 +844,6 @@ let () =
             test_tool_io_digest_keeps_similar_calls_apart;
           test_case "tool io digest survives eviction" `Quick
             test_tool_io_digest_survives_eviction;
-          test_case "the judged boundary rides the context" `Quick
-            test_judged_boundary_rides_the_context;
           test_case "autonomous yield boundary contract" `Quick
             test_autonomous_yield_boundary_contract;
           test_case "terminal externalization failure contract" `Quick

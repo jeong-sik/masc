@@ -34,6 +34,7 @@ import type {
   PresetDetailQuery$data,
 } from '../../__generated__/PresetDetailQuery.graphql'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
+import { stepBody } from '../models/changes'
 import { Chip } from './prompt-chip'
 import { DefaultPromptsLine } from './preset-restore-report'
 import { noteStyle } from './prompt-styles'
@@ -118,8 +119,6 @@ export const presetDetailQuery = graphql`
 `
 
 type Found = Extract<PresetDetailQuery$data['preset'], { readonly __typename: 'PresetDetailFound' }>
-type FoundPreset = Found['preset']
-type FoundStep = NonNullable<FoundPreset['lanes'][number]['steps']>[number]
 type PresetStep = NonNullable<PresetSnapshot['lanes'][number]['steps']>[number]
 
 // Undefined for a value this client does not know.
@@ -136,19 +135,6 @@ function mapLack(
       return value
     default:
       return undefined
-  }
-}
-
-function mapStep(step: FoundStep): PresetStep {
-  return {
-    service: step.service,
-    model: step.model,
-    ...(typeof step.effort === 'string' && { effort: step.effort }),
-    ...(typeof step.thinking === 'boolean' && { thinking: step.thinking }),
-    ...(step.ownAccounts && { accounts: [...step.ownAccounts] }),
-    ...(step.request.length > 0 && {
-      request: Object.fromEntries(step.request.map(({ key, valueJson }): [string, unknown] => [key, JSON.parse(valueJson)])),
-    }),
   }
 }
 
@@ -245,7 +231,7 @@ export function mapPresetDetailResult(
           lanes: result.preset.lanes.map((lane) => ({
             job: lane.laneId,
             enabled: lane.enabled,
-            steps: lane.steps?.map(mapStep) ?? null,
+            steps: lane.steps?.map(stepBody) ?? null,
             max_output_tokens: lane.maxOutputTokens ?? null,
           })),
         },

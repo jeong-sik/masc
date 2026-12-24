@@ -1222,7 +1222,8 @@ let test_only_the_operator_reads_it () =
 let connections_query =
   {|{ modelConnections {
       found { service label source keptLogin variable login sameLoginAs }
-      services { service label billing by command installed page connected takesAnother
+      services { service label billing by command installed misdirectedAccounts page connected
+        takesAnother
         suggested { model effort } offers { model } unknownModelEfforts }
     } }|}
 ;;
@@ -1299,8 +1300,10 @@ let test_what_this_computer_has_can_be_connected () =
   let computer = temp_dir () in
   let folder name = Filename.concat computer name in
   let bin = folder "bin" in
-  Unix.mkdir bin 0o700;
+  let apart = folder "apart" in
+  List.iter (fun folder -> Unix.mkdir folder 0o700) [ bin; apart ];
   List.iter (program bin) [ "claude"; "muse" ];
+  program apart "grok";
   sign_in (folder "declared") ~person:"ann";
   sign_in (folder "inherited") ~person:"ann";
   let text =
@@ -1322,6 +1325,27 @@ protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
 |}
+    ^ Printf.sprintf
+        {|
+[providers.grok]
+protocol = "acp"
+driver = "grok_build"
+command = %S
+
+[providers.moved]
+protocol = "claude-code"
+command = %S
+account-home = "/nowhere/moved"
+
+[providers.moved-and-off]
+protocol = "claude-code"
+command = %S
+account-home = "/nowhere/moved-and-off"
+enabled = false
+|}
+        (Filename.concat apart "grok")
+        (Filename.concat apart "claude")
+        (Filename.concat apart "claude")
   in
   let set = Masc_test_deps.with_process_env in
   set "PATH" (Some (bin ^ ":" ^ Option.value (Sys.getenv_opt "PATH") ~default:""))
@@ -1389,6 +1413,8 @@ command = "vibe-acp"
     | Some row -> row
     | None -> failf "%s is not listed" (Yojson.Safe.to_string service)
   in
+  (* Grok is found only by the command of its account. The client of the account
+     that moved is there by its name, and nobody calls the one that is off. *)
   List.iter
     (fun (service, expected) ->
        let row = row service in
@@ -1396,22 +1422,31 @@ command = "vibe-acp"
          (`Assoc
              (List.map
                 (fun key -> key, member key row)
-                [ "billing"; "by"; "command"; "installed"; "connected"; "takesAnother" ])))
+                [ "billing"
+                ; "by"
+                ; "command"
+                ; "installed"
+                ; "misdirectedAccounts"
+                ; "connected"
+                ; "takesAnother"
+                ])))
     [ ( `String "claude-code"
-      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":true,"connected":4,"takesAnother":true}|} )
+      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":true,"misdirectedAccounts":["moved"],"connected":6,"takesAnother":true}|} )
     ; ( `String "muse_code"
-      , {|{"billing":"SUBSCRIPTION","by":"TERMINAL","command":"muse login","installed":true,"connected":0,"takesAnother":true}|} )
+      , {|{"billing":"SUBSCRIPTION","by":"TERMINAL","command":"muse login","installed":true,"misdirectedAccounts":[],"connected":0,"takesAnother":true}|} )
     ; ( `String "kimi_code"
-      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":false,"connected":0,"takesAnother":true}|} )
+      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":false,"misdirectedAccounts":[],"connected":0,"takesAnother":true}|} )
+    ; ( `String "grok_build"
+      , {|{"billing":"SUBSCRIPTION","by":"TERMINAL","command":"grok login","installed":true,"misdirectedAccounts":[],"connected":1,"takesAnother":false}|} )
     ; ( `String "mistral_vibe"
-      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":false,"connected":1,"takesAnother":false}|} )
+      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":false,"misdirectedAccounts":["vibe"],"connected":1,"takesAnother":false}|} )
     ; ( `String "glm-coding"
-      , {|{"billing":"SUBSCRIPTION","by":"KEY","command":null,"installed":null,"connected":0,"takesAnother":true}|} )
+      , {|{"billing":"SUBSCRIPTION","by":"KEY","command":null,"installed":null,"misdirectedAccounts":[],"connected":0,"takesAnother":true}|} )
     ; ( `String "openrouter"
-      , {|{"billing":"API_KEY","by":"KEY","command":null,"installed":null,"connected":1,"takesAnother":true}|} )
+      , {|{"billing":"API_KEY","by":"KEY","command":null,"installed":null,"misdirectedAccounts":[],"connected":1,"takesAnother":true}|} )
     ; ( `String "ollama"
-      , {|{"billing":"LOCAL","by":"OPEN","command":null,"installed":null,"connected":0,"takesAnother":true}|} )
-    ; `Null, {|{"billing":"LOCAL","by":"ADDRESS","command":null,"installed":null,"connected":1,"takesAnother":true}|}
+      , {|{"billing":"LOCAL","by":"OPEN","command":null,"installed":null,"misdirectedAccounts":[],"connected":0,"takesAnother":true}|} )
+    ; `Null, {|{"billing":"LOCAL","by":"ADDRESS","command":null,"installed":null,"misdirectedAccounts":[],"connected":1,"takesAnother":true}|}
     ];
   check
     (list json)

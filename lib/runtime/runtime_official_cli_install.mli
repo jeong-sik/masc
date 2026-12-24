@@ -40,6 +40,10 @@ val locate : client -> command:string -> string option
 (** {!locate} for the client's own name. *)
 val executable : client -> string option
 
+val finder : unit -> client -> command:string -> bool
+(** Whether {!locate} finds it. Make one for each view: it looks for each command
+    once, and does not see a program that is installed or removed after that. *)
+
 (** What to spawn for a configured [command]. A path is anchored to the lookup
     cwd so a later workspace cannot redirect it. A bare command with no match
     is returned unchanged. If anchoring is necessary and the working directory

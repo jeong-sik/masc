@@ -40,7 +40,13 @@ type connectable =
   ; label : string
   ; billing : Models_account_view.billing
   ; by : by
-  ; installed : bool option  (** [None] for a service without a client. *)
+  ; installed : bool option
+    (** Whether the client is on this computer: found by its name, or by the
+        command of an account the file has of it. [None] for a service without a
+        client. *)
+  ; misdirected_accounts : string list
+    (** The accounts of it that are switched on and whose own command finds no
+        program. *)
   ; signed_in : bool option
     (** Whether the client is signed in here. [None] for a client whose login
         masc cannot read, and for a service without one. *)

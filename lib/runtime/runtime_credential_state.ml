@@ -124,19 +124,11 @@ let program_of (runtime : Runtime_instance.t) =
 ;;
 
 let look_for_programs () =
-  let looked_for = Hashtbl.create 4 in
+  let is_here = Runtime_official_cli_install.finder () in
   fun runtime ->
     match program_of runtime with
     | None -> true
-    | Some ((client, command) as program) ->
-      (match Hashtbl.find_opt looked_for program with
-       | Some is_here -> is_here
-       | None ->
-         let is_here =
-           Option.is_some (Runtime_official_cli_install.locate client ~command)
-         in
-         Hashtbl.add looked_for program is_here;
-         is_here)
+    | Some (client, command) -> is_here client ~command
 ;;
 
 (* An account blocks each of its runtimes, so one whose program is here keeps the

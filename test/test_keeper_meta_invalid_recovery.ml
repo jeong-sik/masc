@@ -220,6 +220,50 @@ let test_every_persisted_outcome_decodes_exactly () =
 ;;
 
 
+let snapshot_pool_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with
+      ~suffix:"Keeper_fs.save_encoded_durable_atomic_from_with"
+      (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+(* A long-lived Keeper's snapshot is tens of kilobytes. The write encodes it on
+   the pool, and the file holds the same bytes as one written without a pool. *)
+let test_snapshot_is_encoded_on_the_pool () =
+  with_temp_workspace
+  @@ fun config ->
+  let name = "meta-pool-canary" in
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ ("name", `String name) ]) with
+    | Ok meta -> meta
+    | Error detail -> failf "fixture meta: %s" detail
+  in
+  let path = keeper_meta_path config name in
+  let write () =
+    match Keeper_meta_store.replace_snapshot config meta with
+    | Ok () -> Masc_test_deps.read_file path
+    | Error detail -> failf "the Owner write failed: %s" detail
+  in
+  let inline = write () in
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+  @@ fun () ->
+  let before = snapshot_pool_jobs () in
+  let pooled = write () in
+  check int "one pool job encodes the snapshot" 1 (snapshot_pool_jobs () - before);
+  check string "the same bytes" inline pooled
+;;
+
 let test_scan_warns_on_state_transitions_only () =
   with_temp_workspace @@ fun config ->
   let name = "meta-dedupe-canary" in
@@ -448,6 +492,10 @@ let () =
             "every persisted outcome decodes exactly"
             `Quick
             test_every_persisted_outcome_decodes_exactly
+        ; test_case
+            "a snapshot is encoded on the pool"
+            `Quick
+            test_snapshot_is_encoded_on_the_pool
         ; test_case
             "scan WARN is emitted on state transitions only"
             `Quick

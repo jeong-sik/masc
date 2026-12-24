@@ -39,7 +39,7 @@ let rec remove path =
     end
     else Unix.unlink path
 
-let with_record f =
+let with_record ?(pooled = false) f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Time_compat.set_clock (Eio.Stdenv.clock env);
@@ -51,7 +51,13 @@ let with_record f =
     (fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
-      f ~masc_root:(Workspace.masc_dir config))
+      let run () = f ~masc_root:(Workspace.masc_dir config) in
+      if pooled then
+        (* [Pool_work] submits to the pool of [Executor_pool_ref]. *)
+        Eio.Switch.run (fun sw ->
+          let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+          Executor_pool_ref.For_testing.with_pool (Domain_pool.executor_pool pool) run)
+      else run ())
 
 (* The line routing writes when a cable adds a row to [keeper]'s queue. *)
 let delivered ~at ~keeper ~event_id : Patchbay_passage.t =
@@ -132,6 +138,27 @@ let test_a_taken_cable_row_sends_one_notice () =
   check int "the turn took the row" 1 !(w.notices);
   w.compute ();
   check int "the same rows send nothing again" 1 !(w.notices)
+
+let judged_on_the_pool () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+         String.ends_with ~suffix:"Patchbay_cable_line_watch.judge"
+           (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+let test_a_reading_is_judged_on_the_pool () =
+  with_record ~pooled:true @@ fun ~masc_root ->
+  let w = harness ~masc_root in
+  append ~masc_root (delivered ~at:(Unix.gettimeofday ()) ~keeper:"solo" ~event_id:"ev-1");
+  let before = judged_on_the_pool () in
+  w.compute ();
+  check int "the taken row is news" 1 !(w.notices);
+  w.compute ();
+  check int "the same reading is not" 1 !(w.notices);
+  check int "each was judged by one pool job" 2 (judged_on_the_pool () - before)
 
 (* The queue commits a row before routing writes its passage line, and the
    line itself sends no input. *)
@@ -250,6 +277,8 @@ let () =
         [
           test_case "a taken cable row sends one notice" `Quick
             test_a_taken_cable_row_sends_one_notice;
+          test_case "a reading is judged on the pool" `Quick
+            test_a_reading_is_judged_on_the_pool;
           test_case "a row read before its passage line" `Quick
             test_a_row_read_before_its_passage_line;
           test_case "a queue not read" `Quick test_a_queue_not_read;

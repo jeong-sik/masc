@@ -734,7 +734,7 @@ let timeout_error =
   Agent_core.Error.Api
     (Llm_provider.Retry.Timeout
        { message = "fixture response body stopped"
-       ; phase = Some Llm_provider.Http_client.Non_streaming_body
+       ; phase = Some Llm_provider.Http_error.Non_streaming_body
        })
 ;;
 

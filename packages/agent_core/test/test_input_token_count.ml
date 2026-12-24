@@ -101,8 +101,8 @@ let test_responses_usage_envelope_is_required () =
 
 let test_transport_error_is_preserved () =
   let transport =
-    Http_client.TimeoutError
-      { message = "provider deadline"; phase = Http_client.First_token }
+    Http_error.TimeoutError
+      { message = "provider deadline"; phase = Http_error.First_token }
   in
   match
     decode_transport_result
@@ -110,9 +110,9 @@ let test_transport_error_is_preserved () =
       ~model_id:"transport-model"
       (Error transport)
   with
-  | Error (Transport (Http_client.TimeoutError { message; phase })) ->
+  | Error (Transport (Http_error.TimeoutError { message; phase })) ->
     check string "message" "provider deadline" message;
-    check bool "phase" true (phase = Http_client.First_token)
+    check bool "phase" true (phase = Http_error.First_token)
   | Error (Unsupported _ | Invalid_response _ | Transport _) ->
     fail "transport error shape changed"
   | Ok _ -> fail "transport error was silently accepted"

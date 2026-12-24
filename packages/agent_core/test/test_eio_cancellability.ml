@@ -1,7 +1,7 @@
 (** Regression guard for AGENT_CORE HTTP cancellation assumption.
 
-    AGENT_CORE streaming code (lib/llm_provider/http_client.ml [read_sse],
-    [read_ndjson], [post_sync], [with_post_stream]) relies on
+    AGENT_CORE streaming code (lib/llm_provider/http_stream_reader.ml [read_sse],
+    [read_ndjson], and http_client.ml [post_sync], [with_post_stream]) relies on
     [Eio.Time.with_timeout_exn] to interrupt slow / hung HTTP body reads.
     For that to actually work, [Eio.Buf_read.line] / [Buf_read.take_all]
     on top of [Eio.Net]-backed flows must propagate cancellation into
@@ -82,7 +82,7 @@ let connect_and_consume_headers ~sw ~net port =
   reader
 ;;
 
-(* AGENT_CORE read_sse loop structure (mirrors lib/llm_provider/http_client.ml). *)
+(* AGENT_CORE read_sse loop structure (mirrors lib/llm_provider/http_stream_reader.ml). *)
 let read_sse_loop reader ~on_data =
   let rec loop () =
     match Eio.Buf_read.line reader with

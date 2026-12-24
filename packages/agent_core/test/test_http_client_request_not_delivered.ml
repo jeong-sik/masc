@@ -78,7 +78,7 @@ let with_cache ?tls_config f =
     f
       ~sw
       ~net:env#net
-      ~cache:(Http_client.create_cache ~sw ~mono_clock:env#mono_clock ?tls_config ());
+      ~cache:(Http_connection.create_cache ~sw ~mono_clock:env#mono_clock ?tls_config ());
     Eio.Switch.fail sw Exit
   with
   | Exit -> ()
@@ -101,7 +101,7 @@ let post ~cache ~net ~url body =
    several calls. *)
 let large_body = String.make (16 * 1024 * 1024) 'x'
 
-let describe_http_error : Http_client.http_error -> string = function
+let describe_http_error : Http_error.http_error -> string = function
   | HttpError { code; _ } -> Printf.sprintf "HttpError %d" code
   | NetworkError { message; _ } -> "NetworkError: " ^ message
   | Connect_failed { message; _ } -> "Connect_failed: " ^ message
@@ -119,7 +119,7 @@ let describe_post_error : Http_client.post_sync_once_error -> string = function
 ;;
 
 let expect_dispatch_network_error label = function
-  | Error (Http_client.Dispatch_started_error (Http_client.NetworkError _)) -> ()
+  | Error (Http_client.Dispatch_started_error (Http_error.NetworkError _)) -> ()
   | Ok _ -> Alcotest.failf "%s: the request was answered" label
   | Error error ->
     Alcotest.failf "%s: expected a network error after dispatch started, got %s" label
@@ -139,7 +139,7 @@ let test_reset_after_the_request_was_read () =
       reset_on_close flow)
   in
   expect_dispatch_network_error "reset after the read" (post ~cache ~net ~url "{}");
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "the server received the request once" 1 (Atomic.get requests);
   Alcotest.(check int) "closed as a failed request" 1 stats.closed_total.request_failed;
   Alcotest.(check int)
@@ -163,7 +163,7 @@ let test_reset_during_a_large_request () =
       reset_on_close flow)
   in
   expect_dispatch_network_error "reset during the write" (post ~cache ~net ~url large_body);
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "one connection reached the server" 1 (Atomic.get accepted);
   Alcotest.(check int) "one connection was opened" 1 stats.create_count_total;
   Alcotest.(check int)
@@ -193,7 +193,7 @@ let test_a_reused_connection_cut_off_during_a_large_write () =
    | Ok { status = 200; _ } -> ()
    | Ok _ | Error _ -> Alcotest.fail "the first request should be answered");
   expect_dispatch_network_error "the reused connection" (post ~cache ~net ~url large_body);
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "the second request reused the connection" 1 stats.reuse_count_total;
   Alcotest.(check int) "no second connection was opened" 1 stats.create_count_total;
   Alcotest.(check int) "the server accepted one connection" 1 (Atomic.get accepted);
@@ -227,11 +227,11 @@ let test_a_streamed_request_cut_off_while_written () =
        ~f:(fun ~pre_header_elapsed_s:_ reader -> Eio.Buf_read.take_all reader)
        ()
    with
-   | Error (Http_client.NetworkError _) -> ()
+   | Error (Http_error.NetworkError _) -> ()
    | Ok _ -> Alcotest.fail "the streamed request was answered"
    | Error error ->
      Alcotest.failf "expected a network error, got %s" (describe_http_error error));
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "one connection reached the server" 1 (Atomic.get accepted);
   Alcotest.(check int)
     "closed as not delivered"
@@ -271,11 +271,11 @@ let test_only_a_named_peer_close_is_not_delivered () =
   in
   List.iter
     (fun (label, exn) ->
-       Alcotest.(check bool) label true (Http_client.transport_named_peer_close exn))
+       Alcotest.(check bool) label true (Http_connection.transport_named_peer_close exn))
     named;
   List.iter
     (fun (label, exn) ->
-       Alcotest.(check bool) label false (Http_client.transport_named_peer_close exn))
+       Alcotest.(check bool) label false (Http_connection.transport_named_peer_close exn))
     unnamed
 ;;
 
@@ -358,7 +358,7 @@ let test_https_reset_during_a_large_request () =
       reset_on_close flow)
   in
   expect_dispatch_network_error "reset during the write" (post ~cache ~net ~url large_body);
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "one connection reached the server" 1 (Atomic.get accepted);
   Alcotest.(check int)
     "closed as not delivered"
@@ -380,7 +380,7 @@ let test_https_reset_after_the_request_was_read () =
       reset_on_close flow)
   in
   expect_dispatch_network_error "reset after the read" (post ~cache ~net ~url "{}");
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "closed as a failed request" 1 stats.closed_total.request_failed;
   Alcotest.(check int)
     "not counted as not delivered"
@@ -400,7 +400,7 @@ let test_https_reused_connection_cut_off_during_a_large_write () =
    | Ok { status = 200; _ } -> ()
    | Ok _ | Error _ -> Alcotest.fail "the first request should be answered");
   expect_dispatch_network_error "the reused connection" (post ~cache ~net ~url large_body);
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "the second request reused the connection" 1 stats.reuse_count_total;
   Alcotest.(check int) "the server accepted one connection" 1 (Atomic.get accepted);
   Alcotest.(check int)
@@ -431,11 +431,11 @@ let test_https_streamed_request_cut_off_while_written () =
        ~f:(fun ~pre_header_elapsed_s:_ reader -> Eio.Buf_read.take_all reader)
        ()
    with
-   | Error (Http_client.NetworkError _) -> ()
+   | Error (Http_error.NetworkError _) -> ()
    | Ok _ -> Alcotest.fail "the streamed request was answered"
    | Error error ->
      Alcotest.failf "expected a network error, got %s" (describe_http_error error));
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "one connection reached the server" 1 (Atomic.get accepted);
   Alcotest.(check int)
     "closed as not delivered"
@@ -464,11 +464,11 @@ let test_tls_config_decides_which_certificate_is_trusted () =
         Eio.Flow.copy_string ok_response tls)
     in
     let cache_with ?tls_config () =
-      Http_client.create_cache ~sw ~mono_clock:env#mono_clock ?tls_config ()
+      Http_connection.create_cache ~sw ~mono_clock:env#mono_clock ?tls_config ()
     in
     (match post ~cache:(cache_with ()) ~net ~url "{}" with
      | Ok _ -> Alcotest.fail "the system trust store accepted a self-signed certificate"
-     | Error (Http_client.Before_dispatch_error (Http_client.Connect_failed _)) -> ()
+     | Error (Http_client.Before_dispatch_error (Http_error.Connect_failed _)) -> ()
      | Error error ->
        Alcotest.failf
          "expected the handshake to fail before dispatch, got %s"
@@ -485,7 +485,7 @@ let test_tls_config_decides_which_certificate_is_trusted () =
   | Exit -> ()
 ;;
 
-(* [Http_client.make_connection] gives cohttp this flow's writes unchanged, so
+(* [Http_connection.make_connection] gives cohttp this flow's writes unchanged, so
    the errno that [Request_wire] looks for is the one tls-eio raises. If a
    tls-eio update wraps it, the count reads zero for every https provider. *)
 let test_tls_passes_a_failed_writes_errno_through () =
@@ -602,9 +602,9 @@ let serve ~sw ~net ~server_config = function
 ;;
 
 let stage_of_result = function
-  | Error (Http_client.Before_dispatch_error (Http_client.Connect_failed _)) ->
+  | Error (Http_client.Before_dispatch_error (Http_error.Connect_failed _)) ->
     Some Connect_failed_before_dispatch
-  | Error (Http_client.Dispatch_started_error (Http_client.NetworkError _)) ->
+  | Error (Http_client.Dispatch_started_error (Http_error.NetworkError _)) ->
     Some Network_error_after_dispatch
   | Ok _
   | Error

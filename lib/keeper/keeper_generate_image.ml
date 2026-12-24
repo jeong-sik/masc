@@ -9,7 +9,7 @@ type endpoint_generate_fn =
   config:Llm_provider.Provider_config.t ->
   dialect:Llm_provider.Capabilities.images_api_dialect ->
   request ->
-  (Llm_provider.Image_gen.generation_result, Llm_provider.Http_client.http_error) result
+  (Llm_provider.Image_gen.generation_result, Llm_provider.Http_error.http_error) result
 
 type remote_fetch_fn =
   net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
@@ -317,39 +317,39 @@ let terminal_error ~failure_class detail =
    when the failure is guaranteed to have occurred before the provider accepted
    and billed the request. Post-dispatch errors (timeouts, 400/422, 500/504,
    connection resets, response-body-too-large, parse errors) fail closed. *)
-let classify_http_error (err : Llm_provider.Http_client.http_error) : target_failure_kind =
+let classify_http_error (err : Llm_provider.Http_error.http_error) : target_failure_kind =
   match err with
-  | Llm_provider.Http_client.Connect_failed _ -> Pre_dispatch_failover
+  | Llm_provider.Http_error.Connect_failed _ -> Pre_dispatch_failover
   (* By the time an open connection fails, the request may have gone out. *)
-  | Llm_provider.Http_client.NetworkError _ ->
+  | Llm_provider.Http_error.NetworkError _ ->
     Terminal_no_failover Tool_result.Dependency_unavailable
-  | Llm_provider.Http_client.HttpError { code; _ } ->
+  | Llm_provider.Http_error.HttpError { code; _ } ->
     (match code with
      | 401 | 403 | 429 | 503 -> Pre_dispatch_failover
      | 400 | 404 | 422 -> Terminal_no_failover Tool_result.Policy_rejection
      | _ -> Terminal_no_failover Tool_result.Dependency_unavailable)
-  | Llm_provider.Http_client.TimeoutError _ ->
+  | Llm_provider.Http_error.TimeoutError _ ->
     Terminal_no_failover Tool_result.Dependency_unavailable
-  | Llm_provider.Http_client.AcceptRejected _ ->
+  | Llm_provider.Http_error.AcceptRejected _ ->
     Terminal_no_failover Tool_result.Policy_rejection
-  | Llm_provider.Http_client.ProviderTerminal _ ->
+  | Llm_provider.Http_error.ProviderTerminal _ ->
     Terminal_no_failover Tool_result.Runtime_failure
-  | Llm_provider.Http_client.ProviderFailure { kind; _ } ->
+  | Llm_provider.Http_error.ProviderFailure { kind; _ } ->
     (match kind with
-     | Llm_provider.Http_client.Capacity_exhausted _
-     | Llm_provider.Http_client.Hard_quota _
-     | Llm_provider.Http_client.Cli_startup_failed _ -> Pre_dispatch_failover
-     | Llm_provider.Http_client.Capability_mismatch _
-     | Llm_provider.Http_client.Cli_policy_invalid _ ->
+     | Llm_provider.Http_error.Capacity_exhausted _
+     | Llm_provider.Http_error.Hard_quota _
+     | Llm_provider.Http_error.Cli_startup_failed _ -> Pre_dispatch_failover
+     | Llm_provider.Http_error.Capability_mismatch _
+     | Llm_provider.Http_error.Cli_policy_invalid _ ->
        Terminal_no_failover Tool_result.Policy_rejection
-     | Llm_provider.Http_client.Response_body_too_large _
-     | Llm_provider.Http_client.Provider_parse_error _
-     | Llm_provider.Http_client.Provider_wire_error _
-     | Llm_provider.Http_client.Provider_reported_error _
-     | Llm_provider.Http_client.Provider_interrupted
-     | Llm_provider.Http_client.Empty_completion _
-     | Llm_provider.Http_client.Context_overflow _
-     | Llm_provider.Http_client.Unknown_provider_failure _ ->
+     | Llm_provider.Http_error.Response_body_too_large _
+     | Llm_provider.Http_error.Provider_parse_error _
+     | Llm_provider.Http_error.Provider_wire_error _
+     | Llm_provider.Http_error.Provider_reported_error _
+     | Llm_provider.Http_error.Provider_interrupted
+     | Llm_provider.Http_error.Empty_completion _
+     | Llm_provider.Http_error.Context_overflow _
+     | Llm_provider.Http_error.Unknown_provider_failure _ ->
        Terminal_no_failover Tool_result.Runtime_failure)
 
 let classify_official_failure (failure : Fusion_official_client.failure)
@@ -1055,15 +1055,15 @@ let render_postcard ?scene ?check_inputs ?candidates ?generate_endpoint ?complet
          A queue timeout occurs before the shared admission permit. *)
       let map_http_error transport error =
         match transport, error with
-        | Image_endpoint, Llm_provider.Http_client.Connect_failed _
-        | Image_in_turn, Llm_provider.Http_client.TimeoutError { phase = Queue; _ } ->
+        | Image_endpoint, Llm_provider.Http_error.Connect_failed _
+        | Image_in_turn, Llm_provider.Http_error.TimeoutError { phase = Queue; _ } ->
           Provider_not_dispatched
         | Image_endpoint,
-          Llm_provider.Http_client.(
+          Llm_provider.Http_error.(
             HttpError _ | NetworkError _ | TimeoutError _ | AcceptRejected _
             | ProviderTerminal _ | ProviderFailure _)
         | Image_in_turn,
-          Llm_provider.Http_client.(
+          Llm_provider.Http_error.(
             HttpError _ | NetworkError _ | Connect_failed _ | AcceptRejected _
             | ProviderTerminal _ | ProviderFailure _
             | TimeoutError

@@ -241,8 +241,8 @@ let make_transport response : Llm_transport.t =
 
 let check_typed_empty_completion expected = function
   | Error
-      (Http_client.ProviderFailure
-         { kind = Http_client.Empty_completion { stop_reason }; _ }) ->
+      (Http_error.ProviderFailure
+         { kind = Http_error.Empty_completion { stop_reason }; _ }) ->
     check bool "typed stop reason" true (stop_reason = expected)
   | Ok _ -> fail "expected empty completion error, got Ok"
   | Error _ -> fail "expected typed empty completion provider failure"
@@ -435,13 +435,13 @@ let test_complete_stream_openai_captures_llama_server_timings () =
          (Printf.sprintf
             "expected Ok, got %s"
             (match err with
-             | Http_client.NetworkError { message; _ }
-             | Http_client.Connect_failed { message; _ }
-             | Http_client.TimeoutError { message; _ } -> message
-             | Http_client.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
-             | Http_client.AcceptRejected { reason } -> reason
-             | Http_client.ProviderTerminal { message; _ } -> message
-             | Http_client.ProviderFailure { message; _ } -> message)));
+             | Http_error.NetworkError { message; _ }
+             | Http_error.Connect_failed { message; _ }
+             | Http_error.TimeoutError { message; _ } -> message
+             | Http_error.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
+             | Http_error.AcceptRejected { reason } -> reason
+             | Http_error.ProviderTerminal { message; _ } -> message
+             | Http_error.ProviderFailure { message; _ } -> message)));
     Eio.Switch.fail sw Exit
   with
   | Exit -> ()
@@ -509,7 +509,7 @@ let test_complete_http_error () =
     let config = make_config url in
     match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok _ -> fail "expected Error"
-    | Error (Http_client.HttpError { code; _ }) ->
+    | Error (Http_error.HttpError { code; _ }) ->
       check int "status 400" 400 code;
       Eio.Switch.fail sw Exit
     | Error _ -> fail "expected HttpError"
@@ -594,7 +594,7 @@ let test_complete_invalid_uri_rejects_before_wire_observation () =
       ~messages
       ()).Llm_provider.Completion_outcome.result
   with
-  | Error (Http_client.NetworkError { kind = Http_client.Unknown; _ }) ->
+  | Error (Http_error.NetworkError { kind = Http_error.Unknown; _ }) ->
     check int "invalid URI produces no wire observation" 0 !observed_request_count
   | Ok _ -> fail "invalid URI reached provider dispatch"
   | Error _ -> fail "invalid URI returned the wrong typed error"
@@ -663,7 +663,7 @@ let test_complete_http_empty_error_body_has_context () =
     in
     match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok _ -> fail "expected Error"
-    | Error (Http_client.HttpError { code; body = Http_client.Received body; _ }) ->
+    | Error (Http_error.HttpError { code; body = Http_error.Received body; _ }) ->
       check int "status 404" 404 code;
       check
         string
@@ -733,22 +733,22 @@ let refusal_on
      seen
      := (match result with
          | Error
-             (Http_client.ProviderFailure
-                { kind = Http_client.Hard_quota { retry_after = None }; _ }) ->
+             (Http_error.ProviderFailure
+                { kind = Http_error.Hard_quota { retry_after = None }; _ }) ->
            "hard quota without a stated reset"
          | Error
-             (Http_client.ProviderFailure
-                { kind = Http_client.Hard_quota { retry_after = Some seconds }; _ }) ->
+             (Http_error.ProviderFailure
+                { kind = Http_error.Hard_quota { retry_after = Some seconds }; _ }) ->
            Printf.sprintf "hard quota resting %.0fs" seconds
          | Error
-             (Http_client.ProviderFailure { kind = Http_client.Context_overflow _; _ }) ->
+             (Http_error.ProviderFailure { kind = Http_error.Context_overflow _; _ }) ->
            "context overflow"
-         | Error (Http_client.HttpError { code; _ }) -> Printf.sprintf "HTTP %d" code
+         | Error (Http_error.HttpError { code; _ }) -> Printf.sprintf "HTTP %d" code
          | Error
-             ( Http_client.NetworkError _ | Http_client.Connect_failed _
-             | Http_client.TimeoutError _
-             | Http_client.AcceptRejected _ | Http_client.ProviderTerminal _
-             | Http_client.ProviderFailure _ ) -> "another failure"
+             ( Http_error.NetworkError _ | Http_error.Connect_failed _
+             | Http_error.TimeoutError _
+             | Http_error.AcceptRejected _ | Http_error.ProviderTerminal _
+             | Http_error.ProviderFailure _ ) -> "another failure"
          | Ok _ -> "an answer");
      Eio.Switch.fail sw Exit
    with
@@ -896,8 +896,8 @@ let test_an_html_error_page_is_not_kept_on_both_seams () =
            page
        with
        | Some
-           (Http_client.HttpError
-              { code = 520; body = Http_client.Received_not_json { media_type; bytes }; _ } as
+           (Http_error.HttpError
+              { code = 520; body = Http_error.Received_not_json { media_type; bytes }; _ } as
             failure) ->
          check string (label "declared media type") "text/html" media_type;
          check int (label "length of the page") (String.length page) bytes;
@@ -913,16 +913,16 @@ let test_an_html_error_page_is_not_kept_on_both_seams () =
            false
            (Agent_core_strings.contains_substring ~haystack:record ~needle:"<")
        | Some
-           (Http_client.HttpError
-              { body = Http_client.Received _ | Http_client.Not_received_in_window; _ }) ->
+           (Http_error.HttpError
+              { body = Http_error.Received _ | Http_error.Not_received_in_window; _ }) ->
          fail (label "the HTML page was kept as the refusal body")
        | Some
-           (Http_client.HttpError { code; body = Http_client.Received_not_json _; _ }) ->
+           (Http_error.HttpError { code; body = Http_error.Received_not_json _; _ }) ->
          failf "%s: HTTP %d instead of 520" (seam_label seam) code
        | Some
-           ( Http_client.NetworkError _ | Http_client.Connect_failed _
-           | Http_client.TimeoutError _ | Http_client.AcceptRejected _
-           | Http_client.ProviderTerminal _ | Http_client.ProviderFailure _ ) ->
+           ( Http_error.NetworkError _ | Http_error.Connect_failed _
+           | Http_error.TimeoutError _ | Http_error.AcceptRejected _
+           | Http_error.ProviderTerminal _ | Http_error.ProviderFailure _ ) ->
          fail (label "the refusal became another failure")
        | None -> fail (label "an HTML 520 completed"))
     both_seams
@@ -1159,14 +1159,14 @@ let test_complete_stream_openai_responses_ok () =
     | Error error ->
       failf "expected Ok for Responses streaming, got %s"
         (match error with
-         | Http_client.NetworkError { message; _ }
-         | Http_client.Connect_failed { message; _ }
-         | Http_client.TimeoutError { message; _ }
-         | Http_client.ProviderTerminal { message; _ }
-         | Http_client.ProviderFailure { message; _ } -> message
-         | Http_client.HttpError { code; body; _ } ->
-           Printf.sprintf "HTTP %d: %s" code (Http_client.refusal_body_text body)
-         | Http_client.AcceptRejected { reason } -> reason)
+         | Http_error.NetworkError { message; _ }
+         | Http_error.Connect_failed { message; _ }
+         | Http_error.TimeoutError { message; _ }
+         | Http_error.ProviderTerminal { message; _ }
+         | Http_error.ProviderFailure { message; _ } -> message
+         | Http_error.HttpError { code; body; _ } ->
+           Printf.sprintf "HTTP %d: %s" code (Http_error.refusal_body_text body)
+         | Http_error.AcceptRejected { reason } -> reason)
   with
   | Exit -> ()
 ;;
@@ -1671,7 +1671,7 @@ let test_complete_non_retryable () =
     let config = make_config url in
     match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok _ -> fail "expected Error"
-    | Error (Http_client.HttpError { code; _ }) ->
+    | Error (Http_error.HttpError { code; _ }) ->
       check int "401" 401 code;
       Eio.Switch.fail sw Exit
     | Error _ -> fail "expected HttpError"
@@ -1746,7 +1746,7 @@ let test_complete_stream_http_error_metrics_uses_fallback () =
          ()
        |> fun outcome -> outcome.Completion_outcome.result
      with
-     | Error (Http_client.HttpError { code = 400; _ }) -> ()
+     | Error (Http_error.HttpError { code = 400; _ }) -> ()
      | Error _ -> fail "expected streaming HTTP 400"
      | Ok _ -> fail "expected streaming HTTP error");
     (match !status_calls with
@@ -2267,9 +2267,9 @@ let test_complete_stream_refused_frame_diagnostics () =
           try
             Eio.Switch.run @@ fun sw ->
             let content_type, body, config = match format with
-              | Http_client.Sse ->
+              | Http_error.Sse ->
                   "text/event-stream", "data: " ^ raw ^ "\n\n", (fun url -> make_config url)
-              | Http_client.Ndjson ->
+              | Http_error.Ndjson ->
                   "application/x-ndjson", raw ^ "\n",
                   make_config ~kind:Provider_config.Ollama ~request_path:"/api/chat" in
             let url = start_sse_server ~sw ~net:env#net ~content_type body in
@@ -2277,9 +2277,9 @@ let test_complete_stream_refused_frame_diagnostics () =
             let summaries = ref [] in
             let on_event = function
               | Types.SSEParseFailed { reason; raw } ->
-                  failures := (Http_client.Sse, reason, raw, read_dump ()) :: !failures
+                  failures := (Http_error.Sse, reason, raw, read_dump ()) :: !failures
               | Types.NDJSONParseFailed { reason; raw } ->
-                  failures := (Http_client.Ndjson, reason, raw, read_dump ()) :: !failures
+                  failures := (Http_error.Ndjson, reason, raw, read_dump ()) :: !failures
               | _ -> () in
             let on_telemetry = function
               | Telemetry_event.Streaming_summary { terminal; _ } ->
@@ -2289,9 +2289,9 @@ let test_complete_stream_refused_frame_diagnostics () =
               (Complete.complete_stream ~sw ~net:env#net ~config:(config url)
                 ~messages ~on_event ~on_telemetry ()).Llm_provider.Completion_outcome.result
             with
-              | Error (Http_client.ProviderFailure
-                  { kind = Http_client.Provider_wire_error
-                      { format = actual; kind = Http_client.Malformed_payload }; message }) ->
+              | Error (Http_error.ProviderFailure
+                  { kind = Http_error.Provider_wire_error
+                      { format = actual; kind = Http_error.Malformed_payload }; message }) ->
                   check bool "diagnostic preserves the returned wire format" true (actual = format);
                   message
               | Error _ -> fail "diagnostic changed the typed malformed-frame error"
@@ -2303,7 +2303,7 @@ let test_complete_stream_refused_frame_diagnostics () =
                   check string "failure event precedes diagnostic append" before at_failure;
                   reason
               | _ -> fail "expected exactly one malformed-frame event" in
-            let label = Http_client.provider_wire_format_to_string format in
+            let label = Http_error.provider_wire_format_to_string format in
             let excerpt =
               if String.length redacted <= 256 then redacted
               else String.sub redacted 0 256 ^ "...(truncated)" in
@@ -2342,7 +2342,7 @@ let test_complete_stream_refused_frame_diagnostics () =
         run ~destination:(Some path) ~writes:true ~raw ~redacted ~verbatim:false;
         (* A directory fails even when tests run with elevated filesystem privileges. *)
         run ~destination:(Some dir) ~writes:false ~raw ~redacted ~verbatim:false))
-    [Http_client.Sse; Http_client.Ndjson]
+    [Http_error.Sse; Http_error.Ndjson]
 ;;
 
 let test_complete_injected_http_transport_preserves_stream_status_metrics () =
@@ -2693,10 +2693,10 @@ let test_complete_stream_malformed_payload_is_wire_error () =
          ()).Llm_provider.Completion_outcome.result
      with
      | Error
-         (Http_client.ProviderFailure
+         (Http_error.ProviderFailure
             { kind =
-                Http_client.Provider_wire_error
-                  { format = Http_client.Sse; kind = Http_client.Malformed_payload }
+                Http_error.Provider_wire_error
+                  { format = Http_error.Sse; kind = Http_error.Malformed_payload }
             ; _
             }) -> ()
      | Error _ -> fail "expected typed malformed SSE payload"
@@ -2737,8 +2737,8 @@ let test_complete_provider_error_envelope_is_not_a_wire_error () =
          ()).Llm_provider.Completion_outcome.result
      with
      | Error
-         (Http_client.ProviderFailure
-            { kind = Http_client.Provider_reported_error { error_type = Some _ }; _ }) ->
+         (Http_error.ProviderFailure
+            { kind = Http_error.Provider_reported_error { error_type = Some _ }; _ }) ->
        ()
      | Error _ -> fail "expected a typed provider-reported error"
      | Ok _ -> fail "a provider error envelope must not complete successfully");
@@ -2788,8 +2788,8 @@ let test_complete_declared_provider_condition_is_that_http_error () =
          ()).Llm_provider.Completion_outcome.result
      with
      | Error
-         (Http_client.HttpError
-            { code = 502; body = Http_client.Received body; retry_after_header = None }) ->
+         (Http_error.HttpError
+            { code = 502; body = Http_error.Received body; retry_after_header = None }) ->
        check
          string
          "the refusal body is the error object alone"
@@ -2835,10 +2835,10 @@ let test_complete_ollama_malformed_ndjson_is_wire_error () =
          ()).Llm_provider.Completion_outcome.result
      with
      | Error
-         (Http_client.ProviderFailure
+         (Http_error.ProviderFailure
             { kind =
-                Http_client.Provider_wire_error
-                  { format = Http_client.Ndjson; kind = Http_client.Malformed_payload }
+                Http_error.Provider_wire_error
+                  { format = Http_error.Ndjson; kind = Http_error.Malformed_payload }
             ; _
             }) -> ()
      | Error _ -> fail "expected typed malformed NDJSON payload"
@@ -2887,8 +2887,8 @@ let test_complete_ollama_provider_error_is_not_wire_error () =
          ()).Llm_provider.Completion_outcome.result
      with
      | Error
-         (Http_client.ProviderFailure
-            { kind = Http_client.Provider_reported_error { error_type = None }; _ }) -> ()
+         (Http_error.ProviderFailure
+            { kind = Http_error.Provider_reported_error { error_type = None }; _ }) -> ()
      | Error _ -> fail "expected a typed provider-reported error"
      | Ok _ -> fail "a provider error envelope must not complete successfully");
     let ndjson_errors =
@@ -2958,10 +2958,10 @@ let test_complete_ollama_missing_required_ndjson_field_is_wire_error () =
          ()).Llm_provider.Completion_outcome.result
      with
      | Error
-         (Http_client.ProviderFailure
+         (Http_error.ProviderFailure
             { kind =
-                Http_client.Provider_wire_error
-                  { format = Http_client.Ndjson; kind = Http_client.Malformed_payload }
+                Http_error.Provider_wire_error
+                  { format = Http_error.Ndjson; kind = Http_error.Malformed_payload }
             ; _
             }) -> ()
      | Error _ -> fail "expected typed malformed NDJSON payload"
@@ -2997,10 +2997,10 @@ let test_complete_ollama_incomplete_ndjson_preserves_wire_format () =
          ()).Llm_provider.Completion_outcome.result
      with
      | Error
-         (Http_client.ProviderFailure
+         (Http_error.ProviderFailure
             { kind =
-                Http_client.Provider_wire_error
-                  { format = Http_client.Ndjson; kind = Http_client.Incomplete_stream }
+                Http_error.Provider_wire_error
+                  { format = Http_error.Ndjson; kind = Http_error.Incomplete_stream }
             ; _
             }) -> ()
      | Error _ -> fail "expected typed incomplete NDJSON stream"
@@ -3427,13 +3427,13 @@ let test_complete_stream_active_chunks_can_exceed_idle_timeout_total () =
         (Printf.sprintf
            "expected active stream to complete, got %s"
            (match err with
-            | Http_client.NetworkError { message; _ }
-            | Http_client.Connect_failed { message; _ }
-            | Http_client.TimeoutError { message; _ } -> message
-            | Http_client.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
-            | Http_client.AcceptRejected { reason } -> reason
-            | Http_client.ProviderTerminal { message; _ } -> message
-            | Http_client.ProviderFailure { message; _ } -> message))
+            | Http_error.NetworkError { message; _ }
+            | Http_error.Connect_failed { message; _ }
+            | Http_error.TimeoutError { message; _ } -> message
+            | Http_error.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
+            | Http_error.AcceptRejected { reason } -> reason
+            | Http_error.ProviderTerminal { message; _ } -> message
+            | Http_error.ProviderFailure { message; _ } -> message))
   with
   | Exit -> ()
 ;;
@@ -3479,10 +3479,10 @@ let check_stream_stall ~frames ~received ~budget ~expected_phase ~expected_timeo
         ~on_telemetry:(fun event -> telemetry := event :: !telemetry) ()
     in
     match result.Llm_provider.Completion_outcome.result with
-    | Error (Http_client.TimeoutError { phase; message }) ->
+    | Error (Http_error.TimeoutError { phase; message }) ->
       check bool "the intended frame was read" true (Eio.Promise.is_resolved seen);
-      check string "timeout phase" (Http_client.timeout_phase_to_label expected_phase)
-        (Http_client.timeout_phase_to_label phase);
+      check string "timeout phase" (Http_error.timeout_phase_to_label expected_phase)
+        (Http_error.timeout_phase_to_label phase);
       check_message message;
       check (list (testable Telemetry_event.pp_timeout_type ( = )))
         "matching timeout telemetry" [ expected_timeout ] (timeout_telemetry telemetry);
@@ -3501,8 +3501,8 @@ let test_complete_stream_idle_after_output_keeps_the_production_state () =
             ; anthropic_sse_frame_usage_only ]
     ~received:(function Types.MessageDelta { stop_reason = Some _; _ } -> true | _ -> false)
     ~budget:(`Idle 0.08)
-    ~expected_phase:(Http_client.Stream_idle Http_client.Streaming_answer)
-    ~expected_timeout:(Telemetry_event.Stream_idle Http_client.Streaming_answer)
+    ~expected_phase:(Http_error.Stream_idle Http_error.Streaming_answer)
+    ~expected_timeout:(Telemetry_event.Stream_idle Http_error.Streaming_answer)
     ~check_message:(check string "idle budget and state"
       "stream_idle_timeout_s deadline exceeded while streaming_answer")
 ;;
@@ -3510,14 +3510,14 @@ let test_complete_stream_idle_after_output_keeps_the_production_state () =
 let test_complete_stream_first_event_timeout_telemetry_is_ttft () =
   check_stream_stall ~frames:[ anthropic_sse_frame_message_start ]
     ~received:(function Types.MessageStart _ -> true | _ -> false)
-    ~budget:(`First 0.08) ~expected_phase:Http_client.First_token
+    ~budget:(`First 0.08) ~expected_phase:Http_error.First_token
     ~expected_timeout:Telemetry_event.Ttft_exceeded ~check_message:ignore
 ;;
 
 let test_complete_stream_idle_timeout_still_fires () =
   check_stream_stall ~frames:[]
     ~received:(function Types.Connected -> true | _ -> false)
-    ~budget:(`Idle 0.03) ~expected_phase:Http_client.First_token
+    ~budget:(`Idle 0.03) ~expected_phase:Http_error.First_token
     ~expected_timeout:Telemetry_event.Ttft_exceeded
     ~check_message:(fun message ->
       check bool "idle budget" true
@@ -3594,11 +3594,11 @@ let test_complete_stream_responses_prelude_keeps_first_event_budget () =
     | Ok resp ->
       check string "text" "late" (text_of_response resp);
       Eio.Switch.fail sw Exit
-    | Error (Http_client.TimeoutError { message; phase; _ }) ->
+    | Error (Http_error.TimeoutError { message; phase; _ }) ->
       fail
         (Printf.sprintf
            "the opening frame ended the first-event wait (phase %s): %s"
-           (Http_client.timeout_phase_to_label phase)
+           (Http_error.timeout_phase_to_label phase)
            message)
     | Error _ -> fail "expected the Responses stream to complete"
   with
@@ -3655,13 +3655,13 @@ let test_complete_stream_long_thinking_is_not_cut_off () =
         (Printf.sprintf
            "long thinking must stream to completion, got %s"
            (match err with
-            | Http_client.NetworkError { message; _ }
-            | Http_client.Connect_failed { message; _ }
-            | Http_client.TimeoutError { message; _ } -> message
-            | Http_client.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
-            | Http_client.AcceptRejected { reason } -> reason
-            | Http_client.ProviderTerminal { message; _ } -> message
-            | Http_client.ProviderFailure { message; _ } -> message))
+            | Http_error.NetworkError { message; _ }
+            | Http_error.Connect_failed { message; _ }
+            | Http_error.TimeoutError { message; _ } -> message
+            | Http_error.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
+            | Http_error.AcceptRejected { reason } -> reason
+            | Http_error.ProviderTerminal { message; _ } -> message
+            | Http_error.ProviderFailure { message; _ } -> message))
   with
   | Exit -> ()
 ;;
@@ -3788,7 +3788,7 @@ let test_clock_jump_fixture_fires_explicit_idle_timeout () =
             | _ -> ())
           ()).Llm_provider.Completion_outcome.result)
     with
-    | Error (Http_client.TimeoutError { phase = Http_client.First_token; _ }) ->
+    | Error (Http_error.TimeoutError { phase = Http_error.First_token; _ }) ->
       Eio.Switch.fail sw Exit
     | Ok _ -> fail "explicit idle timeout must fire across the clock jump"
     | Error _ -> fail "expected typed first-token timeout"
@@ -4189,7 +4189,7 @@ let test_complete_stream_transport_arm_idle_timeout () =
         ~on_event:(fun _ -> ())
         ()).Llm_provider.Completion_outcome.result
     with
-    | Error (Http_client.TimeoutError { phase = Http_client.First_token; _ }) ->
+    | Error (Http_error.TimeoutError { phase = Http_error.First_token; _ }) ->
       Eio.Switch.fail sw Exit
     | Ok _ -> fail "expected idle timeout via the Some-t dispatch — carrier dropped?"
     | Error _ -> fail "expected TimeoutError{phase=First_token} via the transport arm"
@@ -4229,7 +4229,7 @@ let test_complete_body_timeout_fires () =
      with
      | Ok _ -> fail "expected Error (body_timeout_s should have fired)"
      | Error
-         (Http_client.TimeoutError { phase = Http_client.Non_streaming_body; message }) ->
+         (Http_error.TimeoutError { phase = Http_error.Non_streaming_body; message }) ->
        let elapsed = Unix.gettimeofday () -. t0 in
        check bool "fires under server delay" true (elapsed < 1.5);
        check
@@ -4330,7 +4330,7 @@ let test_complete_sync_uses_only_outer_body_timeout () =
        | Ok response when not expect_timeout ->
          check string "body" "slow body" (text_of_response response)
        | Ok _ -> fail "received a body past its deadline"
-       | Error (Http_client.TimeoutError { phase = Http_client.Non_streaming_body; _ })
+       | Error (Http_error.TimeoutError { phase = Http_error.Non_streaming_body; _ })
          when expect_timeout -> ()
        | Error error ->
          fail (Llm_provider.Error.to_string (Llm_provider.Error.of_http_error error)));
@@ -4360,7 +4360,7 @@ let test_complete_body_timeout_without_clock_rejected_before_request () =
     (match
        (Complete.complete ~sw ~net:env#net ~config ~messages ~body_timeout_s:60.0 ()).Llm_provider.Completion_outcome.result
      with
-     | Error (Http_client.AcceptRejected _) ->
+     | Error (Http_error.AcceptRejected _) ->
        check int "request rejected before HTTP I/O" 0 !request_count
      | Ok _ -> fail "expected AcceptRejected for body_timeout_s without clock"
      | Error _ -> fail "expected typed AcceptRejected for body_timeout_s without clock");
@@ -4404,7 +4404,7 @@ let test_complete_body_timeout_requires_finite_positive_value_before_request () 
              ~body_timeout_s
              ()).Llm_provider.Completion_outcome.result
          with
-         | Error (Http_client.AcceptRejected _) ->
+         | Error (Http_error.AcceptRejected _) ->
            check int (label ^ " rejected before HTTP I/O") 0 !request_count
          | Ok _ -> failf "%s timeout was accepted" label
          | Error _ -> failf "%s timeout returned the wrong typed error" label)
@@ -4517,7 +4517,7 @@ let test_complete_injected_transport_rejects_invalid_deadlines_before_call () =
        ~body_timeout_s:1.0
        ()).Llm_provider.Completion_outcome.result
    with
-   | Error (Http_client.AcceptRejected _) -> ()
+   | Error (Http_error.AcceptRejected _) -> ()
    | Ok _ -> fail "injected timeout without clock was accepted"
    | Error _ -> fail "injected timeout without clock returned the wrong typed error");
   let invalid_cases =
@@ -4541,7 +4541,7 @@ let test_complete_injected_transport_rejects_invalid_deadlines_before_call () =
            ~body_timeout_s
            ()).Llm_provider.Completion_outcome.result
        with
-       | Error (Http_client.AcceptRejected _) -> ()
+       | Error (Http_error.AcceptRejected _) -> ()
        | Ok _ -> failf "%s injected timeout was accepted" label
        | Error _ -> failf "%s injected timeout returned the wrong typed error" label)
     invalid_cases;
@@ -4617,7 +4617,7 @@ let test_complete_injected_transport_timeout_is_typed () =
       ~body_timeout_s:0.01
       ()).Llm_provider.Completion_outcome.result
   with
-  | Error (Http_client.TimeoutError { phase = Http_client.Non_streaming_body; message })
+  | Error (Http_error.TimeoutError { phase = Http_error.Non_streaming_body; message })
     ->
     check
       string
@@ -4693,7 +4693,7 @@ let test_complete_deadline_preflight_precedes_cache_hit () =
       ~request_wire_observer:(fun _ -> incr observations; Ok ())
       ()).Llm_provider.Completion_outcome.result
   with
-  | Error (Http_client.AcceptRejected _) ->
+  | Error (Http_error.AcceptRejected _) ->
     check int "deadline preflight precedes cache lookup" 0 !cache_reads;
     check int "deadline preflight precedes dispatch observation" 0 !observations
   | Ok _ -> fail "cache hit silently bypassed invalid deadline contract"
@@ -4701,7 +4701,7 @@ let test_complete_deadline_preflight_precedes_cache_hit () =
 ;;
 
 let check_accept_rejected ~label ~needle = function
-  | Error (Http_client.AcceptRejected { reason }) ->
+  | Error (Http_error.AcceptRejected { reason }) ->
     check bool (label ^ " reason") true (Agent_core_strings.contains_substring ~needle:needle ~haystack:reason)
   | Ok _ -> failf "%s unexpectedly succeeded" label
   | Error _ -> failf "%s returned a non-AcceptRejected error" label
@@ -5055,7 +5055,7 @@ let test_refresh_failure_prevents_http () =
         let result = if stream then (Complete.complete_stream ~sw ~net:env#net ~config ~messages
           ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result else (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result in
         match result with
-        | Error (Http_client.AcceptRejected { reason }) ->
+        | Error (Http_error.AcceptRejected { reason }) ->
           check string "safe refusal" "Provider credential refresh is unavailable" reason
         | _ -> fail "refresh failure must reject before dispatch") [false; true];
       check int "no stale or anonymous request" 0 !calls;
@@ -5177,7 +5177,7 @@ let test_native_completion_outcome ?(public = false) ~via_transport () =
               response, outcome.request_provenance
           in
           (match succeeds, response with
-           | true, Ok _ | false, Error (Http_client.HttpError {code=400;_}) -> ()
+           | true, Ok _ | false, Error (Http_error.HttpError {code=400;_}) -> ()
            | _ -> fail "native outcome changed the provider result");
           let body = match !captured with Some body -> body
             | None -> fail "peer did not receive the generation body" in
@@ -5302,13 +5302,13 @@ let test_native_completion_before_serialization () =
       ~config ~messages ~tools:[] () in
   check_provenance sync.request_provenance;
   (match fst sync.result with
-   | Error (Http_client.AcceptRejected _) -> ()
+   | Error (Http_error.AcceptRejected _) -> ()
    | Error _ | Ok _ -> fail "missing required limit must fail before dispatch");
   let stream = Complete_stream.complete_stream_http ~sw ~net:env#net
       ~config ~messages ~tools:[] ~on_event:(fun _ -> ()) () in
   check_provenance stream.request_provenance;
   match stream.result with
-  | Error (Http_client.AcceptRejected _) -> ()
+  | Error (Http_error.AcceptRejected _) -> ()
   | Error _ | Ok _ -> fail "missing required stream limit must fail before dispatch"
 ;;
 
@@ -5341,7 +5341,7 @@ let test_public_unobserved_and_preflight () =
      | Completion_outcome.External_unobserved | Completion_outcome.Interrupted_unobserved ->
        fail "public rejection invented a receipt");
     match outcome.result with
-    | Error (Http_client.AcceptRejected _) -> ()
+    | Error (Http_error.AcceptRejected _) -> ()
     | Error _ | Ok _ -> fail "missing required output must reject") [false; true]
 ;;
 
@@ -5360,7 +5360,7 @@ let test_prepared_rejection_retains_serialization () =
       Complete.complete_serialized ~sw ~net:env#net serialized
         ~call_timeout_s:(-1.) () in
     (match outcome.result with
-     | Error (Http_client.AcceptRejected _) -> ()
+     | Error (Http_error.AcceptRejected _) -> ()
      | Error _ | Ok _ -> fail "invalid declared deadline must reject before dispatch");
     match outcome.request_provenance with
     | Completion_outcome.Serialized request ->
@@ -5384,7 +5384,7 @@ let test_prepared_wrong_mode_retains_serialization () =
     else Complete.complete_stream_serialized ~sw ~net:env#net serialized
       ~on_event:(fun _ -> ()) () in
     (match outcome.result with
-     | Error (Http_client.AcceptRejected _) -> ()
+     | Error (Http_error.AcceptRejected _) -> ()
      | Error _ | Ok _ -> fail "wrong streaming shape must reject before dispatch");
     match outcome.request_provenance with
     | Completion_outcome.Serialized _ -> ()
@@ -5499,7 +5499,7 @@ let test_prepared_work_timeout_retains_serialization () =
     let outcome = Complete.complete_serialized ~sw ~net:env#net ~clock
       ~call_timeout_s:1. serialized () in
     (match outcome.result with
-     | Error (Http_client.TimeoutError {phase=Http_client.Non_streaming_body;_}) -> ()
+     | Error (Http_error.TimeoutError {phase=Http_error.Non_streaming_body;_}) -> ()
      | Error _ | Ok _ -> fail "peer-triggered clock must expire the provider round trip");
     (match outcome.request_provenance with
      | Completion_outcome.Serialized request ->
@@ -6317,7 +6317,7 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
         check int "both physical dispatches entered" !gen_calls observed.dispatched;
         check int "only the 401 headers arrived within the window" 1 observed.response_headers_received;
         (match res with
-         | Error (Http_client.TimeoutError { phase = Http_client.First_token; _ }) -> ()
+         | Error (Http_error.TimeoutError { phase = Http_error.First_token; _ }) -> ()
          | _ -> fail "non-cached stream 401 retry must deduct elapsed time and time out");
         check (float 1e-9) "the retry kept the turn's first-event deadline"
           first_event_timeout_s (Eio.Time.now clock);
@@ -6383,7 +6383,7 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
               ())
              .Llm_provider.Completion_outcome.result
          with
-         | Error (Http_client.AcceptRejected _) -> ()
+         | Error (Http_error.AcceptRejected _) -> ()
          | _ -> fail "non-positive first_event_timeout_s must fail with AcceptRejected");
         (match
            (Complete.complete_stream
@@ -6397,7 +6397,7 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
               ())
              .Llm_provider.Completion_outcome.result
          with
-         | Error (Http_client.AcceptRejected _) -> ()
+         | Error (Http_error.AcceptRejected _) -> ()
          | _ -> fail "negative body_timeout_s must fail with AcceptRejected");
         check int "invalid streaming deadlines never call POST /cachedContents" 0 !create_calls;
         (* 2b: body_timeout_s-only exhaustion carries body_timeout_s_exceeded terminal label *)
@@ -6420,7 +6420,7 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
               ())
              .Llm_provider.Completion_outcome.result
          with
-         | Error (Http_client.TimeoutError { phase = Http_client.First_token; message }) ->
+         | Error (Http_error.TimeoutError { phase = Http_error.First_token; message }) ->
            check bool "message names body_timeout_s" true
              (String.starts_with ~prefix:"body_timeout_s" message)
          | _ -> fail "body_timeout_s-only exhaustion must return First_token TimeoutError");
@@ -6785,7 +6785,7 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
             .Llm_provider.Completion_outcome.result
         in
         (match res with
-         | Error (Http_client.TimeoutError { phase = Http_client.Non_streaming_body; _ }) -> ()
+         | Error (Http_error.TimeoutError { phase = Http_error.Non_streaming_body; _ }) -> ()
          | _ -> fail "sync: expected Non_streaming_body TimeoutError when cache exhausts budget");
         check int "sync: generateContent skipped when body budget exhausted" 0 !gen_calls;
         (* Stream: first_event_timeout_s exhausted during /cachedContents -> First_token TimeoutError, 0 generateContent *)
@@ -6803,7 +6803,7 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
             .Llm_provider.Completion_outcome.result
         in
         (match sres with
-         | Error (Http_client.TimeoutError { phase = Http_client.First_token; _ }) -> ()
+         | Error (Http_error.TimeoutError { phase = Http_error.First_token; _ }) -> ()
          | _ -> fail "stream: expected First_token TimeoutError when cache exhausts budget");
         check int "stream: streamGenerateContent skipped when first_event budget exhausted"
           0 !gen_calls;
@@ -6868,7 +6868,7 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
                    .Llm_provider.Completion_outcome.result
                in
                match res with
-               | Error (Http_client.TimeoutError { phase = Http_client.First_token; _ }) -> ()
+               | Error (Http_error.TimeoutError { phase = Http_error.First_token; _ }) -> ()
                | _ -> fail "stream: expected First_token TimeoutError from deducted budget")
              else (
                let res =
@@ -6883,7 +6883,7 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
                    .Llm_provider.Completion_outcome.result
                in
                match res with
-               | Error (Http_client.TimeoutError { phase = Http_client.Non_streaming_body; _ }) -> ()
+               | Error (Http_error.TimeoutError { phase = Http_error.Non_streaming_body; _ }) -> ()
                | _ -> fail "sync: expected Non_streaming_body TimeoutError from deducted budget");
              Eio.Switch.fail sw Exit)
          with Exit -> ()))

@@ -11,17 +11,17 @@
    cannot name ([Unknown]; both also carry file-system errors), is [None]:
    not known to be a transport failure. *)
 let transport_error_kind_of_exception exn =
-  match Llm_provider.Http_client.classify_network_exn exn with
-  | Some (Llm_provider.Http_client.NetworkError { kind; _ }) ->
-    Llm_provider.Http_client.known_network_error_kind kind
-  | Some (Llm_provider.Http_client.TimeoutError _) ->
-    Some Llm_provider.Http_client.Timeout
+  match Llm_provider.Http_error.classify_network_exn exn with
+  | Some (Llm_provider.Http_error.NetworkError { kind; _ }) ->
+    Llm_provider.Http_error.known_network_error_kind kind
+  | Some (Llm_provider.Http_error.TimeoutError _) ->
+    Some Llm_provider.Http_error.Timeout
   | Some
-      ( Llm_provider.Http_client.HttpError _
-      | Llm_provider.Http_client.Connect_failed _
-      | Llm_provider.Http_client.AcceptRejected _
-      | Llm_provider.Http_client.ProviderTerminal _
-      | Llm_provider.Http_client.ProviderFailure _ )
+      ( Llm_provider.Http_error.HttpError _
+      | Llm_provider.Http_error.Connect_failed _
+      | Llm_provider.Http_error.AcceptRejected _
+      | Llm_provider.Http_error.ProviderTerminal _
+      | Llm_provider.Http_error.ProviderFailure _ )
   | None -> None
 ;;
 

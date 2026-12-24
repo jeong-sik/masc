@@ -1,4 +1,4 @@
-let to_message (err : Llm_provider.Http_client.http_error) =
+let to_message (err : Llm_provider.Http_error.http_error) =
   let labelled label message =
     match String_util.collapse_whitespace message with
     | "" -> label
@@ -10,17 +10,17 @@ let to_message (err : Llm_provider.Http_client.http_error) =
   | HttpError { code; body = (Received _ | Received_not_json _) as body; _ } ->
     labelled
       (Printf.sprintf "HTTP %d" code)
-      (Llm_provider.Http_client.refusal_body_text body)
+      (Llm_provider.Http_error.refusal_body_text body)
   | NetworkError { message; _ } -> labelled "network error" message
   | Connect_failed { message; _ } -> labelled "connection failed" message
   | TimeoutError { message; phase } ->
     labelled
-      (Printf.sprintf "timeout (%s)" (Llm_provider.Http_client.timeout_phase_to_label phase))
+      (Printf.sprintf "timeout (%s)" (Llm_provider.Http_error.timeout_phase_to_label phase))
       message
   | AcceptRejected { reason } -> labelled "request rejected" reason
   | ProviderTerminal { message; _ } -> labelled "provider terminal" message
   | ProviderFailure { kind; message } ->
-    Llm_provider.Http_client.provider_failure_to_string
+    Llm_provider.Http_error.provider_failure_to_string
       ~kind
       ~message:(String_util.collapse_whitespace message)
 ;;

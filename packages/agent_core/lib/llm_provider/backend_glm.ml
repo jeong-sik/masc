@@ -191,17 +191,17 @@ let check_glm_error body : glm_error option =
    parsed; the failure carries only the wait the response stated elsewhere
    ([retry_after]), and the provider's declared usage read dates the reset. *)
 let provider_failure_of_glm_error ~retry_after (error : glm_error)
-  : Http_client.http_error option
+  : Http_error.http_error option
   =
   match error.error_class with
   | Some Glm_context_overflow ->
     Some
-      (Http_client.ProviderFailure
-         { kind = Http_client.Context_overflow { limit = None }; message = error.message })
+      (Http_error.ProviderFailure
+         { kind = Http_error.Context_overflow { limit = None }; message = error.message })
   | Some Glm_quota_exceeded ->
     Some
-      (Http_client.ProviderFailure
-         { kind = Http_client.Hard_quota { retry_after }
+      (Http_error.ProviderFailure
+         { kind = Http_error.Hard_quota { retry_after }
          ; message =
              (match error.code with
               | Some code -> Printf.sprintf "Glm error %s: %s" code error.message
@@ -221,27 +221,27 @@ let%test "glm quota envelopes promote to hard quota" =
       | Some error ->
         (match provider_failure_of_glm_error ~retry_after:None error with
          | Some
-             (Http_client.ProviderFailure
-                { kind = Http_client.Hard_quota { retry_after = None }; _ }) -> true
-         | Some (Http_client.HttpError _) | None | Some (Http_client.NetworkError _ | Http_client.Connect_failed _)
-         | Some (Http_client.TimeoutError _) | Some (Http_client.AcceptRejected _)
-         | Some (Http_client.ProviderTerminal _)
+             (Http_error.ProviderFailure
+                { kind = Http_error.Hard_quota { retry_after = None }; _ }) -> true
+         | Some (Http_error.HttpError _) | None | Some (Http_error.NetworkError _ | Http_error.Connect_failed _)
+         | Some (Http_error.TimeoutError _) | Some (Http_error.AcceptRejected _)
+         | Some (Http_error.ProviderTerminal _)
          | Some
-             (Http_client.ProviderFailure
+             (Http_error.ProviderFailure
                 { kind =
-                    ( Http_client.Hard_quota { retry_after = Some _ }
-                    | Http_client.Capacity_exhausted _
-                    | Http_client.Capability_mismatch _
-                    | Http_client.Cli_policy_invalid _
-                    | Http_client.Cli_startup_failed _
-                    | Http_client.Provider_parse_error _
-                    | Http_client.Provider_wire_error _
-                    | Http_client.Provider_reported_error _
-                    | Http_client.Provider_interrupted
-                    | Http_client.Response_body_too_large _
-                    | Http_client.Empty_completion _
-                    | Http_client.Context_overflow _
-                    | Http_client.Unknown_provider_failure _ )
+                    ( Http_error.Hard_quota { retry_after = Some _ }
+                    | Http_error.Capacity_exhausted _
+                    | Http_error.Capability_mismatch _
+                    | Http_error.Cli_policy_invalid _
+                    | Http_error.Cli_startup_failed _
+                    | Http_error.Provider_parse_error _
+                    | Http_error.Provider_wire_error _
+                    | Http_error.Provider_reported_error _
+                    | Http_error.Provider_interrupted
+                    | Http_error.Response_body_too_large _
+                    | Http_error.Empty_completion _
+                    | Http_error.Context_overflow _
+                    | Http_error.Unknown_provider_failure _ )
                 ; _
                 }) -> false)
       | None -> false)
@@ -309,7 +309,7 @@ let parse_response_with_json
      agent-core boundary P1#2: return the typed parse outcome instead of collapsing an
      [Empty_completion] into a stop_reason-less [glm_parse_error]. Preserving
      the typed empty completion lets [Complete_sync]'s Glm_chat seam route it
-     through [Http_client.empty_completion_error ~stop_reason] exactly like the
+     through [Http_error.empty_completion_error ~stop_reason] exactly like the
      sibling Openai_chat seam, so an overflow empty turn reaches
      [Retry.verdict_of_empty_completion] as [ContextWindowExceeded] rather
      than provider-parse-failure (the #2659/#2696 classifier was previously

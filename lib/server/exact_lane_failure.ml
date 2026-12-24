@@ -1,5 +1,5 @@
 module Exact = Agent_core.Exact_output
-module Http = Agent_core.Llm_provider.Http_client
+module Http_error = Agent_core.Llm_provider.Http_error
 module Retry = Agent_core.Llm_provider.Retry
 
 type input_refusal =
@@ -50,30 +50,30 @@ let refusal ~retry_after_s = function
    when AGENT_CORE's retry policy says so; otherwise they keep the class their
    variant names. A failure with no named cause then reads as
    [Configuration_refused] (see the mli). *)
-let completion (error : Http.http_error) =
+let completion (error : Http_error.http_error) =
   let unless_retryable failure =
     if Agent_core.Llm_provider.Error.is_retryable (Agent_core.Llm_provider.Error.of_http_error error)
     then Transient
     else failure
   in
   match error with
-  | Http.ProviderFailure { kind = Http.Hard_quota { retry_after }; _ } -> account_refusal retry_after
-  | Http.ProviderFailure
-      { kind = Http.Capacity_exhausted _ | Http.Provider_interrupted | Http.Provider_reported_error _; _ } ->
+  | Http_error.ProviderFailure { kind = Http_error.Hard_quota { retry_after }; _ } -> account_refusal retry_after
+  | Http_error.ProviderFailure
+      { kind = Http_error.Capacity_exhausted _ | Http_error.Provider_interrupted | Http_error.Provider_reported_error _; _ } ->
     Transient
-  | Http.HttpError _ | Http.NetworkError _ | Http.Connect_failed _ | Http.TimeoutError _
-  | Http.AcceptRejected _ | Http.ProviderTerminal _
-  | Http.ProviderFailure
+  | Http_error.HttpError _ | Http_error.NetworkError _ | Http_error.Connect_failed _ | Http_error.TimeoutError _
+  | Http_error.AcceptRejected _ | Http_error.ProviderTerminal _
+  | Http_error.ProviderFailure
       { kind =
-          ( Http.Capability_mismatch _ | Http.Cli_policy_invalid _ | Http.Cli_startup_failed _
-          | Http.Unknown_provider_failure _ )
+          ( Http_error.Capability_mismatch _ | Http_error.Cli_policy_invalid _ | Http_error.Cli_startup_failed _
+          | Http_error.Unknown_provider_failure _ )
       ; _ } -> unless_retryable Configuration_refused
-  | Http.ProviderFailure
+  | Http_error.ProviderFailure
       { kind =
-          ( Http.Provider_parse_error _ | Http.Provider_wire_error _ | Http.Response_body_too_large _
-          | Http.Empty_completion _  )
+          ( Http_error.Provider_parse_error _ | Http_error.Provider_wire_error _ | Http_error.Response_body_too_large _
+          | Http_error.Empty_completion _  )
       ; _ } -> unless_retryable Output_unusable
-  | Http.ProviderFailure { kind = Http.Context_overflow _; _ } -> unless_retryable (Input_refused Context_overflow)
+  | Http_error.ProviderFailure { kind = Http_error.Context_overflow _; _ } -> unless_retryable (Input_refused Context_overflow)
 
 let execution = function
   | Exact.Provider_response_refused { refusal = provider_refusal; retry_after_s; _ } ->

@@ -18,7 +18,7 @@
 module Provider_config = Llm_provider.Provider_config
 module Model_catalog = Llm_provider.Model_catalog
 module Reasoning_effort = Llm_provider.Reasoning_effort
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 module Types = Llm_provider.Types
 
 let default_model_id = "claude-haiku-5-5"
@@ -99,16 +99,16 @@ let seen_of_blocks blocks =
     blocks
 ;;
 
-let describe_error (e : Http_client.http_error) =
+let describe_error (e : Http_error.http_error) =
   match e with
-  | Http_client.HttpError { code; body; _ } ->
-    Printf.sprintf "HTTP %d: %s" code (Http_client.refusal_body_text body)
-  | Http_client.NetworkError { message; _ } -> "network: " ^ message
-  | Http_client.Connect_failed { message; _ } -> "connect failed: " ^ message
-  | Http_client.TimeoutError { message; _ } -> "timeout: " ^ message
-  | Http_client.AcceptRejected { reason } -> "refused before dispatch: " ^ reason
-  | Http_client.ProviderTerminal { message; _ } -> "provider terminal: " ^ message
-  | Http_client.ProviderFailure { message; _ } -> "provider failure: " ^ message
+  | Http_error.HttpError { code; body; _ } ->
+    Printf.sprintf "HTTP %d: %s" code (Http_error.refusal_body_text body)
+  | Http_error.NetworkError { message; _ } -> "network: " ^ message
+  | Http_error.Connect_failed { message; _ } -> "connect failed: " ^ message
+  | Http_error.TimeoutError { message; _ } -> "timeout: " ^ message
+  | Http_error.AcceptRejected { reason } -> "refused before dispatch: " ^ reason
+  | Http_error.ProviderTerminal { message; _ } -> "provider terminal: " ^ message
+  | Http_error.ProviderFailure { message; _ } -> "provider failure: " ^ message
 ;;
 
 let describe_response (response : Types.api_response) =
@@ -278,7 +278,7 @@ let () =
        ~config:{ config with Provider_config.tool_choice = Some Types.Any }
        [ Types.user_msg lookup_prompt ]
    with
-   | Error (Http_client.AcceptRejected { reason })
+   | Error (Http_error.AcceptRejected { reason })
      when not caps.supports_required_tool_choice ->
      pass label ("refused before dispatch: " ^ reason)
    | Error e -> fail label (describe_error e)

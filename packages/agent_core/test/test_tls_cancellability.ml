@@ -126,7 +126,7 @@ let tls_connect_and_consume_headers ~sw ~net port =
   reader
 ;;
 
-(* read_sse loop structure (mirrors lib/llm_provider/http_client.ml). *)
+(* read_sse loop structure (mirrors lib/llm_provider/http_stream_reader.ml). *)
 let read_sse_loop reader ~on_data =
   let rec loop () =
     match Eio.Buf_read.line reader with

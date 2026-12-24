@@ -16,7 +16,7 @@
     typed [stop_reason] reaches the classifier as [ContextOverflow]. *)
 
 open Agent_core
-module Http = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 module Types = Llm_provider.Types
 module Wire = Llm_provider.Stop_reason_wire
 module Parse = Llm_provider.Backend_openai_parse
@@ -107,7 +107,7 @@ let test_attribution_end_to_end () =
   let body = empty_completion_body ~finish_reason:overflow_token in
   let stop_reason = empty_completion_stop_reason "glm" (Glm.parse_response_result body) in
   match
-    Attribution.core_error_of_http_error (Http.empty_completion_error ~stop_reason)
+    Attribution.core_error_of_http_error (Http_error.empty_completion_error ~stop_reason)
   with
   | Error.Api (Retry.ContextOverflow { limit = None; _ }) -> ()
   | other -> Alcotest.failf "expected Api ContextOverflow, got %s" (Error.to_string other)
@@ -126,7 +126,7 @@ let test_non_overflow_control () =
     Types.EndTurn
     stop_reason;
   match
-    Attribution.core_error_of_http_error (Http.empty_completion_error ~stop_reason)
+    Attribution.core_error_of_http_error (Http_error.empty_completion_error ~stop_reason)
   with
   | Error.Provider (Llm_provider.Error.EmptyCompletion _) -> ()
   | other ->

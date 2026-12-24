@@ -49,7 +49,7 @@ let deadline_of ~clock ~timeout_s =
       ~timeout_s
   with
   | Ok deadline -> deadline
-  | Error (Http_client.AcceptRejected { reason }) -> failwith reason
+  | Error (Http_error.AcceptRejected { reason }) -> failwith reason
   | Error _ ->
     failwith "test_complete_admitted_window: the fixture deadline was refused for another reason"
 ;;
@@ -167,7 +167,7 @@ let complete_admitted_under_a_spent_window ~stream =
     result, !reached
   in
   (match result with
-   | Error (Http_client.TimeoutError { phase = Http_client.Queue; _ }) -> ()
+   | Error (Http_error.TimeoutError { phase = Http_error.Queue; _ }) -> ()
    | Error _ -> fail "a spent window ended the completion somewhere other than the permit"
    | Ok _ -> fail "a spent window still completed the request");
   check bool "the transport was never reached" false reached

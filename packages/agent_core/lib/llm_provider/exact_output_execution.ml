@@ -38,7 +38,7 @@ type one_dispatch_receipt =
 
 type execute_once_error_cause =
   | Response_body_deadline_exceeded
-  | Provider_error of Http_client.http_error
+  | Provider_error of Http_error.http_error
   | Output_normalization_failed of output_normalization_error
 
 type pricing_provenance = Pricing_annotation_omitted
@@ -54,7 +54,7 @@ type normalized_outcome =
 type raw_response_evidence =
   { raw_body : string
   ; raw_body_sha256 : string
-  ; response_header_evidence : Http_client.response_header_evidence
+  ; response_header_evidence : Http_response_headers.response_header_evidence
   ; responses_lifecycle : Backend_openai_responses.lifecycle_observation option
   ; usage : Types.api_usage option
   }
@@ -144,9 +144,9 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
       Reserved_exn.reraise_if_reserved exn;
       Error
         (Http_client.Dispatch_started_error
-           (Http_client.ProviderFailure
+           (Http_error.ProviderFailure
               { kind =
-                  Http_client.Unknown_provider_failure
+                  Http_error.Unknown_provider_failure
                     { reason = Some (Printexc.to_string exn) }
               ; message = "unclassified transport exception"
               }))
@@ -155,7 +155,7 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
    | Error
        (Http_client.Response_received_error
           { status
-          ; error = Http_client.TimeoutError { phase = Http_client.Wall_clock; _ }
+          ; error = Http_error.TimeoutError { phase = Http_error.Wall_clock; _ }
           })
      when Http_client.is_success_status status ->
      (* The transport closes the incomplete response before returning this
@@ -169,25 +169,25 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
         | Http_client.Response_received_error
             { status = _
             ; error =
-                ( Http_client.HttpError _
-                | Http_client.NetworkError _ | Http_client.Connect_failed _
-                | Http_client.TimeoutError
+                ( Http_error.HttpError _
+                | Http_error.NetworkError _ | Http_error.Connect_failed _
+                | Http_error.TimeoutError
                     { message = _
                     ; phase =
-                        ( Http_client.Queue
-                        | Http_client.First_token
-                        | Http_client.Wall_clock
-                        | Http_client.Capacity_backpressure
-                        | Http_client.Http_operation
-                        | Http_client.Non_streaming_body
-                        | Http_client.Stream_body
-                        | Http_client.Stream_idle _
-                        | Http_client.Provider_step
-                        | Http_client.Unknown_timeout )
+                        ( Http_error.Queue
+                        | Http_error.First_token
+                        | Http_error.Wall_clock
+                        | Http_error.Capacity_backpressure
+                        | Http_error.Http_operation
+                        | Http_error.Non_streaming_body
+                        | Http_error.Stream_body
+                        | Http_error.Stream_idle _
+                        | Http_error.Provider_step
+                        | Http_error.Unknown_timeout )
                     }
-                | Http_client.AcceptRejected _
-                | Http_client.ProviderTerminal _
-                | Http_client.ProviderFailure _ )
+                | Http_error.AcceptRejected _
+                | Http_error.ProviderTerminal _
+                | Http_error.ProviderFailure _ )
             } ) as transport_error) ->
      let receipt, provider_error = transport_error_receipt transport_error in
      error receipt (Provider_error provider_error)
@@ -195,28 +195,28 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
      let raw = receipt.response in
      let raw_response =
        match receipt.body_receipt with
-       | Http_client.Received _ | Http_client.Received_not_json _ ->
+       | Http_error.Received _ | Http_error.Received_not_json _ ->
          Some (raw_response_evidence raw receipt.response_header_evidence)
-       | Http_client.Not_received_in_window -> None
+       | Http_error.Not_received_in_window -> None
      in
      let provider_error =
        Complete_common.provider_refusal
          ~http_codec:(Exact_output_plan.response_codec plan)
-         (Http_client.HttpError
+         (Http_error.HttpError
             { code = raw.status;
               body =
-                Http_client.refusal_body_of_response
+                Http_error.refusal_body_of_response
                   ~content_type:raw.content_type receipt.body_receipt;
               retry_after_header = raw.retry_after_header })
      in
      error ?raw_response (response_received_receipt raw.status)
        (Provider_error provider_error)
-   | Ok { response = raw; body_receipt = Http_client.Not_received_in_window; _ } ->
+   | Ok { response = raw; body_receipt = Http_error.Not_received_in_window; _ } ->
      (* A successful status without its complete body cannot produce raw-body
         evidence or a parsed lifecycle, even if a transport returned it. *)
      error (response_received_receipt raw.status) Response_body_deadline_exceeded
    | Ok
-       ({ body_receipt = Http_client.Received _ | Http_client.Received_not_json _; _ }
+       ({ body_receipt = Http_error.Received _ | Http_error.Received_not_json _; _ }
         as receipt) ->
      let raw = receipt.response in
      let raw_response =

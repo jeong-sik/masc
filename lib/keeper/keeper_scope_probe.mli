@@ -63,7 +63,7 @@ val probe_request :
 
 val outcome_of_result :
   provider:string ->
-  (Agent_core.Types.api_response, Llm_provider.Http_client.http_error) result ->
+  (Agent_core.Types.api_response, Llm_provider.Http_error.http_error) result ->
   outcome
 
 val probe :

@@ -845,7 +845,7 @@ let review_by_native_slots ~refuse_from ~first_calls = with_runtime (fun env sw 
       if String.equal runtime_id first_slot then (
         run ~refuse_from first_calls;
         let error = Agent_core.Error.Api (Agent_core.Error.Retry.NetworkError
-          {message="the reply was lost";kind=Llm_provider.Http_client.End_of_file}) in
+          {message="the reply was lost";kind=Llm_provider.Http_error.End_of_file}) in
         on_runtime_attempt_error ~runtime_id ~attempt:0
           ~dispatch:Runtime_attempt_dispatch.Dispatched error;
         Error error)

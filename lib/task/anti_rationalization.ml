@@ -736,15 +736,15 @@ type candidate_failure =
   | Producer_must_act
 
 let is_local_resource_exhaustion_kind = function
-  | Llm_provider.Http_client.Local_resource_exhaustion -> true
-  | Llm_provider.Http_client.Connection_refused
-  | Llm_provider.Http_client.Dns_failure
-  | Llm_provider.Http_client.Unreachable
-  | Llm_provider.Http_client.Tls_error
-  | Llm_provider.Http_client.Timeout
-  | Llm_provider.Http_client.Connection_reset
-  | Llm_provider.Http_client.End_of_file
-  | Llm_provider.Http_client.Unknown -> false
+  | Llm_provider.Http_error.Local_resource_exhaustion -> true
+  | Llm_provider.Http_error.Connection_refused
+  | Llm_provider.Http_error.Dns_failure
+  | Llm_provider.Http_error.Unreachable
+  | Llm_provider.Http_error.Tls_error
+  | Llm_provider.Http_error.Timeout
+  | Llm_provider.Http_error.Connection_reset
+  | Llm_provider.Http_error.End_of_file
+  | Llm_provider.Http_error.Unknown -> false
 ;;
 
 let is_local_resource_exhaustion = function

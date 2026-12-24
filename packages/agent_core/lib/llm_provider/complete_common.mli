@@ -38,8 +38,8 @@ val has_no_output : Types.api_response -> bool
     incomplete response) leaves nothing here. *)
 
 val ensure_nonempty_completion
-  :  (Types.api_response, Http_client.http_error) result
-  -> (Types.api_response, Http_client.http_error) result
+  :  (Types.api_response, Http_error.http_error) result
+  -> (Types.api_response, Http_error.http_error) result
 
 val patch_telemetry
   :  Types.api_response
@@ -95,7 +95,7 @@ val thinking_control_request_rejection_reason
 val validate_all_with_thinking_control
   :  anthropic_thinking_control:Capabilities.anthropic_thinking_control option
   -> Provider_config.t
-  -> (unit, Http_client.http_error) result
+  -> (unit, Http_error.http_error) result
 
 val request_admission : Provider_config.t -> (unit, string) result
 (** The admission every non-exact request meets before dispatch: request path,
@@ -105,8 +105,8 @@ val request_admission : Provider_config.t -> (unit, string) result
     a binding's own thinking declaration makes, so a binding the turn would
     refuse is refused when its configuration is read. *)
 
-val validate_all : Provider_config.t -> (unit, Http_client.http_error) result
-(** [request_admission] with its reason as [Http_client.AcceptRejected]. *)
+val validate_all : Provider_config.t -> (unit, Http_error.http_error) result
+(** [request_admission] with its reason as [Http_error.AcceptRejected]. *)
 
 (** {1 Request serialization} *)
 
@@ -129,7 +129,7 @@ val retained_prefix_reasoning_indices
   -> (int list option, Reasoning_history_projection.error) result
 
 val generation_before_send :
-  Generation_dispatch.attempt option -> (unit -> (unit, Http_client.http_error) result) option
+  Generation_dispatch.attempt option -> (unit -> (unit, Http_error.http_error) result) option
 
 (** A single backend-built generation artifact. The output-token decision is
     extracted from the same opaque backend artifact as [body], never recomputed
@@ -153,7 +153,7 @@ val serialize_http_request_body_with_thinking_control
   -> config:Provider_config.t
   -> messages:Types.message list
   -> tools:Yojson.Safe.t list
-  -> (string, Http_client.http_error) result
+  -> (string, Http_error.http_error) result
 
 (** {!serialize_http_request_body_with_thinking_control} with the thinking
     control resolved from [config]. *)
@@ -162,7 +162,7 @@ val serialize_http_request_body
   -> config:Provider_config.t
   -> messages:Types.message list
   -> tools:Yojson.Safe.t list
-  -> (string, Http_client.http_error) result
+  -> (string, Http_error.http_error) result
 
 (** Serialize a Gemini [generateContent] request referencing an explicit
     [cachedContent] resource name, sealing its body digest and output-token
@@ -173,21 +173,21 @@ val serialize_gemini_cached_http_request
   -> config:Provider_config.t
   -> messages:Types.message list
   -> tools:Yojson.Safe.t list
-  -> (serialized_http_request, Http_client.http_error) result
+  -> (serialized_http_request, Http_error.http_error) result
 
 val serialize_http_request
   :  stream:bool
   -> config:Provider_config.t
   -> messages:Types.message list
   -> tools:Yojson.Safe.t list
-  -> (serialized_http_request, Http_client.http_error) result
+  -> (serialized_http_request, Http_error.http_error) result
 
 val serialize_final_http_request_unadmitted
   :  stream:bool
   -> config:Provider_config.t
   -> messages:Types.message list
   -> tools:Yojson.Safe.t list
-  -> (serialized_http_request, Http_client.http_error) result
+  -> (serialized_http_request, Http_error.http_error) result
 
 (** The pre-dispatch observation of [serialized]: its byte count and the
     digest the record already carries. Equal to
@@ -241,5 +241,5 @@ val http_error_diagnostic_body
     as the envelope. Redact only what is shown or logged. *)
 val provider_refusal
   :  http_codec:Provider_http_codec.t
-  -> Http_client.http_error
-  -> Http_client.http_error
+  -> Http_error.http_error
+  -> Http_error.http_error

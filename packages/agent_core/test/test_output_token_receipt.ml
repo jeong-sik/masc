@@ -584,16 +584,16 @@ let test_final_body_matches_the_reparsed_body () =
   let cases
     : (PC.provider_kind
        * string
-       * (string -> (string, Http_client.body_injection_error) result))
+       * (string -> (string, Stream_request_fields.body_injection_error) result))
         list
     =
-    [ OpenAI_compat, "/v1/chat/completions", Http_client.inject_stream_and_options
+    [ OpenAI_compat, "/v1/chat/completions", Stream_request_fields.inject_stream_and_options
     ; OpenAI_compat, "/v1/responses", as_built
-    ; Anthropic, "/v1/messages", Http_client.inject_stream_param
-    ; Kimi, "/v1/messages", Http_client.inject_stream_param
+    ; Anthropic, "/v1/messages", Stream_request_fields.inject_stream_param
+    ; Kimi, "/v1/messages", Stream_request_fields.inject_stream_param
     ; Gemini, "/v1beta/models/m:generateContent", as_built
-    ; Ollama, "/api/chat", Http_client.inject_stream_param
-    ; Glm, "/v1/chat/completions", Http_client.inject_stream_and_options
+    ; Ollama, "/api/chat", Stream_request_fields.inject_stream_param
+    ; Glm, "/v1/chat/completions", Stream_request_fields.inject_stream_and_options
     ]
   in
   List.iter (fun (kind, request_path, reparse) ->

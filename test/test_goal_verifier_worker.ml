@@ -311,7 +311,7 @@ let test_unknown_and_cancellation_never_redispatch () =
         ~attempt_continuation ~on_runtime_attempt_error () ->
       incr calls;
       let error = Agent_core.Error.Api (Agent_core.Error.Retry.NetworkError
-        {message="Goal reply lost"; kind=Llm_provider.Http_client.Connection_reset}) in
+        {message="Goal reply lost"; kind=Llm_provider.Http_error.Connection_reset}) in
       Alcotest.(check bool) "unknown certainty may dispatch the next slot" true
         (attempt_continuation ~dispatch:Runtime_attempt_dispatch.Dispatched error = Runtime_attempt_dispatch.Next_may_dispatch);
       on_runtime_attempt_error ~runtime_id:"goal-reviewer" ~attempt:0 ~dispatch:Runtime_attempt_dispatch.Dispatched error;
@@ -1567,7 +1567,7 @@ let test_actual_explicit_retry_after_provider_failure () =
       Alcotest.(check int) (kind ^ " explicit request links the refused original and its successor")
         2 (List.length rows))) in
   exercise "unknown certainty" (Agent_core.Error.Retry.NetworkError
-    {message="reply lost"; kind=Llm_provider.Http_client.Connection_reset});
+    {message="reply lost"; kind=Llm_provider.Http_error.Connection_reset});
   exercise "definite refusal" (Agent_core.Error.Retry.NotFound {message="candidate removed"})
 
 (* The verifier's retained judgment has already crossed the model boundary

@@ -123,11 +123,11 @@ let test_rate_limit_hint_survives_persisted_walk () =
 let test_admission_wait_survives_persisted_walk () =
   let timeout phase =
     Agent_core.Error.Api (Agent_core.Retry.Timeout {message="timed out";phase=Some phase}) in
-  let waited=observe 0 "queued.runtime" (timeout Llm_provider.Http_client.Queue)
-  and slow=observe 1 "slow.runtime" (timeout Llm_provider.Http_client.First_token) in
+  let waited=observe 0 "queued.runtime" (timeout Llm_provider.Http_error.Queue)
+  and slow=observe 1 "slow.runtime" (timeout Llm_provider.Http_error.First_token) in
   let evidence=decode {Evidence.failures=[waited;slow];
     terminal=Evidence.observe_terminal ~checked_waits:[] ~runtime_id:"slow.runtime" ~attempt:1 ~held:[]
-      (timeout Llm_provider.Http_client.First_token)} in
+      (timeout Llm_provider.Http_error.First_token)} in
   match evidence.failures with
   | [waited;slow] ->
     check bool "MASC's own admission wait reads back as itself" true
@@ -140,9 +140,9 @@ let test_admission_wait_survives_persisted_walk () =
    apart from a transport failure after the request went out. *)
 let test_unopened_connection_survives_persisted_walk () =
   let refused = Agent_core.Error.Api (Agent_core.Retry.Connect_failed
-      {message="connection refused";kind=Llm_provider.Http_client.Connection_refused})
+      {message="connection refused";kind=Llm_provider.Http_error.Connection_refused})
   and reset = Agent_core.Error.Api (Agent_core.Retry.NetworkError
-      {message="connection reset";kind=Llm_provider.Http_client.Connection_reset}) in
+      {message="connection reset";kind=Llm_provider.Http_error.Connection_reset}) in
   let unopened=observe 0 "unopened.runtime" refused
   and dropped=observe 1 "dropped.runtime" reset in
   let evidence=decode {Evidence.failures=[unopened;dropped];

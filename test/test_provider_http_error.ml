@@ -1,4 +1,4 @@
-module Http = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 
 let check_message label expected error =
   Alcotest.(check string) label expected (Masc.Provider_http_error.to_message error)
@@ -16,7 +16,7 @@ let test_transport_errors () =
 ;;
 
 let test_http_body () =
-  let http body = Http.HttpError { code = 400; body; retry_after_header = None } in
+  let http body = Http_error.HttpError { code = 400; body; retry_after_header = None } in
   let long = String.make 900 'x' in
   check_message "a long body is whole" ("HTTP 400: " ^ long) (http (Received long));
   check_message "an empty body" "HTTP 400" (http (Received ""));

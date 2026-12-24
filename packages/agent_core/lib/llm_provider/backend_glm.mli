@@ -81,7 +81,7 @@ val check_glm_error : string -> glm_error option
 val provider_failure_of_glm_error
   :  retry_after:float option
   -> glm_error
-  -> Http_client.http_error option
+  -> Http_error.http_error option
 
 (** Build a Glm chat completion request body.
     Delegates to {!Backend_openai.build_request} and injects

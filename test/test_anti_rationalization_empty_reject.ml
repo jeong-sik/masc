@@ -272,7 +272,7 @@ let test_local_resource_exhaustion_stays_retryable () =
        Error
          (Agent_core.Error.Api
             (Llm_provider.Retry.NetworkError
-               { kind = Llm_provider.Http_client.Local_resource_exhaustion
+               { kind = Llm_provider.Http_error.Local_resource_exhaustion
                ; message = "Can't assign requested address"
                })))
     (fun () ->

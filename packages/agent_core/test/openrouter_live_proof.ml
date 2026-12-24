@@ -122,16 +122,16 @@ let () =
   with
   | Error e ->
     let described =
-      match (e : Llm_provider.Http_client.http_error) with
-      | Llm_provider.Http_client.HttpError { code; body; _ } ->
-        Printf.sprintf "HTTP %d: %s" code (Llm_provider.Http_client.refusal_body_text body)
-      | Llm_provider.Http_client.NetworkError { message; _ } -> "network: " ^ message
-      | Llm_provider.Http_client.Connect_failed { message; _ } -> "connect failed: " ^ message
-      | Llm_provider.Http_client.TimeoutError { message; _ } -> "timeout: " ^ message
-      | Llm_provider.Http_client.AcceptRejected { reason } -> "rejected: " ^ reason
-      | Llm_provider.Http_client.ProviderTerminal { message; _ } ->
+      match (e : Llm_provider.Http_error.http_error) with
+      | Llm_provider.Http_error.HttpError { code; body; _ } ->
+        Printf.sprintf "HTTP %d: %s" code (Llm_provider.Http_error.refusal_body_text body)
+      | Llm_provider.Http_error.NetworkError { message; _ } -> "network: " ^ message
+      | Llm_provider.Http_error.Connect_failed { message; _ } -> "connect failed: " ^ message
+      | Llm_provider.Http_error.TimeoutError { message; _ } -> "timeout: " ^ message
+      | Llm_provider.Http_error.AcceptRejected { reason } -> "rejected: " ^ reason
+      | Llm_provider.Http_error.ProviderTerminal { message; _ } ->
         "provider terminal: " ^ message
-      | Llm_provider.Http_client.ProviderFailure { message; _ } ->
+      | Llm_provider.Http_error.ProviderFailure { message; _ } ->
         "provider failure: " ^ message
     in
     Printf.eprintf "stream failed: %s\n" described;

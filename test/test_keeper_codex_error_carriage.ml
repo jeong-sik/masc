@@ -22,15 +22,15 @@ let class_of (err : Agent_core.Error.t) =
   | Agent_core.Error.Provider (Llm_provider.Error.HardQuota _) -> "provider:hard_quota"
   | Agent_core.Error.Provider (Llm_provider.Error.RateLimit _) -> "provider:rate_limit"
   | Agent_core.Error.Provider
-      (Llm_provider.Error.NetworkError { kind = Llm_provider.Http_client.End_of_file; _ }) ->
+      (Llm_provider.Error.NetworkError { kind = Llm_provider.Http_error.End_of_file; _ }) ->
     "provider:network:end_of_file"
   | Agent_core.Error.Provider
-      (Llm_provider.Error.NetworkError { kind = Llm_provider.Http_client.Unknown; _ }) ->
+      (Llm_provider.Error.NetworkError { kind = Llm_provider.Http_error.Unknown; _ }) ->
     "provider:network:unknown"
   | Agent_core.Error.Provider (Llm_provider.Error.ProviderUnavailable _) ->
     "provider:unavailable"
   | Agent_core.Error.Provider
-      (Llm_provider.Error.CapacityExhausted { scope = Llm_provider.Http_client.Failure_scope_provider; _ }) ->
+      (Llm_provider.Error.CapacityExhausted { scope = Llm_provider.Http_error.Failure_scope_provider; _ }) ->
     "provider:capacity"
   | Agent_core.Error.Provider (Llm_provider.Error.ParseError _) ->
     "provider:parse_error"

@@ -2,7 +2,7 @@ open Alcotest
 module Window = Runtime_quota_window
 module Refusal = Runtime_credential_refusal
 module Probe = Masc.Keeper_scope_probe
-module Http = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 module Fixture = Exact_output_fixture
 
 let provider = "payment-fixture"
@@ -114,7 +114,7 @@ let test_no_observed_payment () =
 ;;
 
 let refused ?retry_after_header ~code body =
-  let error = Http.HttpError { code; body = Http.Received body; retry_after_header } in
+  let error = Http_error.HttpError { code; body = Http_error.Received body; retry_after_header } in
   Probe.outcome_of_result ~provider (Error error)
 ;;
 

@@ -4,7 +4,7 @@ module Stream = Http_request_stream
 let policies = [ Stream.Stream_only; Stream.Stream_with_usage ]
 
 type outcome =
-  | Returned of (string, Http_client.body_injection_error) result
+  | Returned of (string, Stream_request_fields.body_injection_error) result
   | Json_error of string
   | Invalid_argument_error of string
 
@@ -17,8 +17,8 @@ let observe operation =
 let textual_oracle fields json =
   let body = Yojson.Safe.to_string json in
   match fields with
-  | Stream.Stream_only -> Http_client.inject_stream_param body
-  | Stream.Stream_with_usage -> Http_client.inject_stream_and_options body
+  | Stream.Stream_only -> Stream_request_fields.inject_stream_param body
+  | Stream.Stream_with_usage -> Stream_request_fields.inject_stream_and_options body
 ;;
 
 let check_parity label json =
@@ -62,7 +62,7 @@ let test_nonobject_refusal () =
        check_parity "nonobject refusal" json;
        List.iter (fun fields ->
          Alcotest.(check bool) "nonobject stays an error" true
-           (Stream.encode ~fields json = Error Http_client.Body_not_object))
+           (Stream.encode ~fields json = Error Stream_request_fields.Body_not_object))
          policies)
     [ `Null; `Bool false; `Int 1; `Float 1.25; `String "{}"
     ; `String "\255\254\128"; `List [] ]
@@ -82,7 +82,7 @@ let test_literal_validation_and_normalization () =
   List.iter (fun fields ->
     let json = `Assoc [ "schema", `Assoc [ "default", `Intlit "00123" ] ] in
     Alcotest.(check bool) "malformed literal cannot bypass refusal" true
-      (Stream.encode ~fields json = Error Http_client.Body_not_json)) policies
+      (Stream.encode ~fields json = Error Stream_request_fields.Body_not_json)) policies
 ;;
 
 let test_overwritten_literals_are_still_validated () =

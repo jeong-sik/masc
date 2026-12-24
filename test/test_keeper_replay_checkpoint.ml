@@ -1341,7 +1341,7 @@ let test_default_thinking_preservation_survives_restore () =
               ~config ~messages ~tools:[]) in
         match serialized with
         | Ok artifact -> Yojson.Safe.from_string artifact.body
-        | Error (Provider.Http_client.AcceptRejected {reason}) -> Alcotest.fail reason
+        | Error (Provider.Http_error.AcceptRejected {reason}) -> Alcotest.fail reason
         | Error _ -> Alcotest.fail "GLM restored request serialization failed"
       in
       let open Yojson.Safe.Util in

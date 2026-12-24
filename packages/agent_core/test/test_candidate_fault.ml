@@ -44,21 +44,21 @@ let expected_of_api_error (api : Llm_provider.Retry.api_error)
      written. The decision is the operator's (§3.5, 2026-11-15). *)
   | Llm_provider.Retry.Connect_failed _ -> Llm_provider.Candidate_fault.Not_sent
   | Llm_provider.Retry.Timeout
-      { phase = Some (Llm_provider.Http_client.Queue | Llm_provider.Http_client.Capacity_backpressure)
+      { phase = Some (Llm_provider.Http_error.Queue | Llm_provider.Http_error.Capacity_backpressure)
       ; message = _ } ->
     Llm_provider.Candidate_fault.Local_admission
   | Llm_provider.Retry.Timeout
       { phase =
           ( None
           | Some
-              ( Llm_provider.Http_client.First_token
-              | Llm_provider.Http_client.Wall_clock
-              | Llm_provider.Http_client.Http_operation
-              | Llm_provider.Http_client.Non_streaming_body
-              | Llm_provider.Http_client.Stream_body
-              | Llm_provider.Http_client.Stream_idle _
-              | Llm_provider.Http_client.Provider_step
-              | Llm_provider.Http_client.Unknown_timeout ) )
+              ( Llm_provider.Http_error.First_token
+              | Llm_provider.Http_error.Wall_clock
+              | Llm_provider.Http_error.Http_operation
+              | Llm_provider.Http_error.Non_streaming_body
+              | Llm_provider.Http_error.Stream_body
+              | Llm_provider.Http_error.Stream_idle _
+              | Llm_provider.Http_error.Provider_step
+              | Llm_provider.Http_error.Unknown_timeout ) )
       ; message = _ } ->
     Llm_provider.Candidate_fault.Binding Llm_provider.Candidate_fault.Deadline
 ;;
@@ -157,25 +157,25 @@ let api_cases : (string * Llm_provider.Retry.api_error) list =
         { message = ""; reason = Llm_provider.Retry.Unclassified_status { status = 409 } } )
   ; ( "network_error"
     , Llm_provider.Retry.NetworkError
-        { message = ""; kind = Llm_provider.Http_client.Connection_refused } )
+        { message = ""; kind = Llm_provider.Http_error.Connection_refused } )
   ; ( "connect_failed_refused"
     , Llm_provider.Retry.Connect_failed
-        { message = ""; kind = Llm_provider.Http_client.Connection_refused } )
+        { message = ""; kind = Llm_provider.Http_error.Connection_refused } )
   ; ( "connect_failed_tls"
     , Llm_provider.Retry.Connect_failed
-        { message = ""; kind = Llm_provider.Http_client.Tls_error } )
+        { message = ""; kind = Llm_provider.Http_error.Tls_error } )
   ; ( "connect_failed_dns"
     , Llm_provider.Retry.Connect_failed
-        { message = ""; kind = Llm_provider.Http_client.Dns_failure } )
+        { message = ""; kind = Llm_provider.Http_error.Dns_failure } )
   ; "timeout", Llm_provider.Retry.Timeout { message = ""; phase = None }
   ; ( "timeout_first_token"
     , Llm_provider.Retry.Timeout
-        { message = ""; phase = Some Llm_provider.Http_client.First_token } )
+        { message = ""; phase = Some Llm_provider.Http_error.First_token } )
   ; ( "timeout_queue"
-    , Llm_provider.Retry.Timeout { message = ""; phase = Some Llm_provider.Http_client.Queue } )
+    , Llm_provider.Retry.Timeout { message = ""; phase = Some Llm_provider.Http_error.Queue } )
   ; ( "timeout_capacity_backpressure"
     , Llm_provider.Retry.Timeout
-        { message = ""; phase = Some Llm_provider.Http_client.Capacity_backpressure } )
+        { message = ""; phase = Some Llm_provider.Http_error.Capacity_backpressure } )
   ]
 ;;
 

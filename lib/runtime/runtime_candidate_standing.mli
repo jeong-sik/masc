@@ -183,7 +183,7 @@ val observe_at :
 val observe_http_error :
   now:float -> candidate:Runtime_candidate_backpressure.candidate ->
   quota_scope:Runtime_quota_window.scope ->
-  Llm_provider.Http_client.http_error -> unit
+  Llm_provider.Http_error.http_error -> unit
 (** HTTP 402 / typed Hard_quota, and HTTP 400/403/422/429 structured
     account-quota envelopes, record account-scoped [Hard_quota] facts; other
     429 responses record candidate-only rate facts using the existing

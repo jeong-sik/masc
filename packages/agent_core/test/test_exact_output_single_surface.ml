@@ -1769,8 +1769,8 @@ let test_empty_output_limit_classes () =
             cause names the stop. *)
          | Types.Refusal, EO.Incomplete_output { stop = EO.Refusal } -> ()
          | Types.Unknown _, EO.Completion_failed
-             { error = Http_client.ProviderFailure
-                 { kind = Http_client.Empty_completion { stop_reason }; _ }
+             { error = Http_error.ProviderFailure
+                 { kind = Http_error.Empty_completion { stop_reason }; _ }
              ; dispatch = EO.Generation_dispatch_started } ->
            check bool "non-limit empty stop reason remains intact" true (stop_reason = expected)
          | _ -> fail "empty output stop reason was collapsed or misclassified")

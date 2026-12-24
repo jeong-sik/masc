@@ -21,7 +21,7 @@ val gemini_count_tokens_body
   :  config:Provider_config.t
   -> messages:Types.message list
   -> tools:Yojson.Safe.t list
-  -> (string, Http_client.http_error) result
+  -> (string, Http_error.http_error) result
 
 (** Exact provider-owned measurement of one fully prepared completion request.
 
@@ -60,7 +60,7 @@ type completion_request_error =
 val supports_completion_request_measurement : Provider_config.t -> bool
 
 val measure_completion_request
-  :  ?connection_cache:Http_client.cache
+  :  ?connection_cache:Http_connection.cache
   -> ?clock:_ Eio.Time.clock
   -> ?timeout_s:float
   -> sw:Eio.Switch.t

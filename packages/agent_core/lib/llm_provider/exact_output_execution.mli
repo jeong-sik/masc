@@ -38,7 +38,7 @@ type one_dispatch_receipt =
 
 type execute_once_error_cause =
   | Response_body_deadline_exceeded
-  | Provider_error of Http_client.http_error
+  | Provider_error of Http_error.http_error
   | Output_normalization_failed of output_normalization_error
 
 type pricing_provenance = Pricing_annotation_omitted
@@ -54,7 +54,7 @@ type normalized_outcome =
 type raw_response_evidence =
   { raw_body : string
   ; raw_body_sha256 : string
-  ; response_header_evidence : Http_client.response_header_evidence
+  ; response_header_evidence : Http_response_headers.response_header_evidence
   ; responses_lifecycle : Backend_openai_responses.lifecycle_observation option
   ; usage : Types.api_usage option
     (** Report from this body’s response parser, before output normalization. *)

@@ -11,6 +11,7 @@
     reader arms what the pre-header phase left of the first-event budget, not
     a second full one. *)
 
+module Http_error = Llm_provider.Http_error
 module Http_client = Llm_provider.Http_client
 
 let outer_budget_s = 10.0
@@ -128,7 +129,7 @@ let start_late_headers_server ~sw ~net ~clock ~headers_after_s =
 ;;
 
 type outcome =
-  | Ended of (unit, Http_client.http_error) result
+  | Ended of (unit, Http_error.http_error) result
   | Hung
 
 let run ~clock ~net ~scheme ~port ?connect_timeout_s ?first_event_timeout_s () =
@@ -156,24 +157,24 @@ let run ~clock ~net ~scheme ~port ?connect_timeout_s ?first_event_timeout_s () =
 let describe = function
   | Hung -> Printf.sprintf "hung past the %.0fs guard" outer_budget_s
   | Ended (Ok ()) -> "returned Ok"
-  | Ended (Error (Http_client.TimeoutError { phase; message })) ->
-    Printf.sprintf "TimeoutError phase=%s (%s)" (Http_client.timeout_phase_to_label phase) message
-  | Ended (Error (Http_client.NetworkError { message; _ })) -> "NetworkError " ^ message
-  | Ended (Error (Http_client.Connect_failed { message; _ })) -> "Connect_failed " ^ message
-  | Ended (Error (Http_client.AcceptRejected { reason })) -> "AcceptRejected " ^ reason
-  | Ended (Error (Http_client.HttpError { code; _ })) -> Printf.sprintf "HttpError %d" code
-  | Ended (Error (Http_client.ProviderTerminal _ | Http_client.ProviderFailure _)) ->
+  | Ended (Error (Http_error.TimeoutError { phase; message })) ->
+    Printf.sprintf "TimeoutError phase=%s (%s)" (Http_error.timeout_phase_to_label phase) message
+  | Ended (Error (Http_error.NetworkError { message; _ })) -> "NetworkError " ^ message
+  | Ended (Error (Http_error.Connect_failed { message; _ })) -> "Connect_failed " ^ message
+  | Ended (Error (Http_error.AcceptRejected { reason })) -> "AcceptRejected " ^ reason
+  | Ended (Error (Http_error.HttpError { code; _ })) -> Printf.sprintf "HttpError %d" code
+  | Ended (Error (Http_error.ProviderTerminal _ | Http_error.ProviderFailure _)) ->
     "a provider error"
 ;;
 
 let check_timeout_phase ~label ~expected ~budget_s (outcome, elapsed) =
   (match outcome with
-   | Ended (Error (Http_client.TimeoutError { phase; _ })) when phase = expected -> ()
+   | Ended (Error (Http_error.TimeoutError { phase; _ })) when phase = expected -> ()
    | other ->
      Alcotest.failf
        "[%s] expected TimeoutError phase=%s, got %s after %.6fs (budget %.6fs)"
        label
-       (Http_client.timeout_phase_to_label expected)
+       (Http_error.timeout_phase_to_label expected)
        (describe other)
        elapsed
        budget_s);
@@ -209,7 +210,7 @@ let test_the_first_event_budget_stands_in_front_of_the_headers () =
   run ~clock ~net ~scheme:"http" ~port ~first_event_timeout_s:0.5 ()
   |> check_timeout_phase
        ~label:"first-event budget only"
-       ~expected:Http_client.First_token
+       ~expected:Http_error.First_token
        ~budget_s:0.5
 ;;
 
@@ -219,7 +220,7 @@ let test_a_narrower_connect_budget_names_itself () =
   run ~clock ~net ~scheme:"http" ~port ~connect_timeout_s:0.3 ~first_event_timeout_s:5.0 ()
   |> check_timeout_phase
        ~label:"connect budget narrower"
-       ~expected:Http_client.Http_operation
+       ~expected:Http_error.Http_operation
        ~budget_s:0.3
 ;;
 
@@ -229,7 +230,7 @@ let test_a_wider_connect_budget_yields_to_the_first_event_budget () =
   run ~clock ~net ~scheme:"http" ~port ~connect_timeout_s:5.0 ~first_event_timeout_s:0.4 ()
   |> check_timeout_phase
        ~label:"first-event budget narrower"
-       ~expected:Http_client.First_token
+       ~expected:Http_error.First_token
        ~budget_s:0.4
 ;;
 
@@ -251,7 +252,7 @@ let test_the_budget_covers_the_tls_handshake () =
     run ~clock ~net ~scheme:"https" ~port ~connect_timeout_s:0.5 ()
     |> check_timeout_phase
          ~label:"TLS handshake stall"
-         ~expected:Http_client.Http_operation
+         ~expected:Http_error.Http_operation
          ~budget_s:0.5
 ;;
 
@@ -267,13 +268,13 @@ let test_a_refusal_whose_body_never_arrives_is_still_the_refusal () =
   let port = start_refusing_server ~sw ~net ~sends_body:false in
   let budget_s = 0.5 in
   match run ~clock ~net ~scheme:"http" ~port ~first_event_timeout_s:budget_s () with
-  | Ended (Error (Http_client.HttpError { code = 429; body; retry_after_header })), elapsed ->
+  | Ended (Error (Http_error.HttpError { code = 429; body; retry_after_header })), elapsed ->
     (match body with
-     | Http_client.Not_received_in_window -> ()
-     | (Http_client.Received _ | Http_client.Received_not_json _) as body ->
+     | Http_error.Not_received_in_window -> ()
+     | (Http_error.Received _ | Http_error.Received_not_json _) as body ->
        Alcotest.failf
          "no body arrived, yet one is reported: %S"
-         (Http_client.refusal_body_text body));
+         (Http_error.refusal_body_text body));
     (* And the classification says the cause is unread, not that the
        provider named none. *)
     (match
@@ -308,13 +309,13 @@ let test_a_complete_refusal_is_still_the_typed_http_error () =
   with_env @@ fun ~sw ~clock ~net ->
   let port = start_refusing_server ~sw ~net ~sends_body:true in
   match run ~clock ~net ~scheme:"http" ~port ~first_event_timeout_s:5.0 () with
-  | Ended (Error (Http_client.HttpError { code = 429; body; _ })), elapsed ->
+  | Ended (Error (Http_error.HttpError { code = 429; body; _ })), elapsed ->
     (match body with
-     | Http_client.Received body ->
+     | Http_error.Received body ->
        Alcotest.(check string) "the refusal body is the one the peer sent" refusal_body body
-     | Http_client.Received_not_json { media_type; _ } ->
+     | Http_error.Received_not_json { media_type; _ } ->
        Alcotest.failf "the peer's body was not kept, as a %s body" media_type
-     | Http_client.Not_received_in_window ->
+     | Http_error.Not_received_in_window ->
        Alcotest.fail "the peer sent a body; it is not reported as one that never arrived");
     if elapsed >= slack_s
     then Alcotest.failf "a complete refusal took %.2fs; it must not wait on the budget" elapsed
@@ -380,7 +381,7 @@ let test_the_first_event_budget_is_one_window_across_the_headers () =
   in
   let elapsed = Eio.Time.now clock -. started in
   (match outcome with
-   | Ended (Error (Http_client.TimeoutError { phase = Http_client.First_token; _ })) -> ()
+   | Ended (Error (Http_error.TimeoutError { phase = Http_error.First_token; _ })) -> ()
    | other ->
      Alcotest.failf "expected TimeoutError phase=first_token, got %s after %.2fs" (describe other) elapsed);
   if not !reader_entered

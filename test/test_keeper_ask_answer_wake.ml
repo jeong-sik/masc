@@ -271,6 +271,7 @@ let test_a_recorded_answer_is_a_success () =
 ;;
 
 module Wake = Keeper_ask_answer_wake
+module Followup = Keeper_ask_followup
 module Queue = Keeper_registry_event_queue
 
 let with_persistence_clock f =
@@ -1585,216 +1586,71 @@ let test_withdrawn_question_has_a_distinct_conflict_receipt () =
   | Ok _ -> fail "answer was recorded after the question was withdrawn"
 ;;
 
-let test_followup_publishes_sources_before_join () =
-  with_persistence @@ fun config ensure_keeper ->
-  let base_path=config.Workspace.base_path and keeper_name="alpha" in
-  ensure_keeper keeper_name;
-  let task_id = match Workspace_task_create.add_task_with_result config ~created_by:keeper_name
-      ~title:"original streamed Task" ~priority:3 ~description:"source delivery fixture" with
-    | Ok created -> created.task_id
-    | Error error -> fail (Workspace_task_create.add_task_error_to_string error) in
-  let ask = persist_answer ~base_path ~keeper_name ~ask_id:"streamed-original" ~task_id () in
-  let resolution = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
-    | Ok (Keeper_ask_store.Stored_rows rows) -> snd (List.assoc ask.ask_id rows)
-    | Ok Missing_log | Error _ -> fail "stream source lost its canonical answer" in
-  let task_ready,task_resolve = Eio.Promise.create () in
-  let release,release_resolve = Eio.Promise.create () in
-  let started = ref None and joined = ref false in
-  let observed,_ = Eio.Fiber.pair
-      (fun () ->
-        let result = Wake.observe_followup ~base_path ~keeper_name ~ask ~resolution
-            ~on_started:(fun identity ->
-              check bool "one canonical answer capture starts the source stream" true (Option.is_none !started);
-              started := Some identity)
-            ~on_source:(fun identity source ->
-              (match !started with
-               | Some original -> check bool "every source retains the original answer" true
-                   (original=identity)
-               | None -> fail "source preceded canonical identity");
-              match source with
-              | Wake.Reaction_evidence _ -> Eio.Promise.await release
-              | Tool_results _ -> ()
-              | Linked_task (Wake.Task_observed value) ->
-                check string "early Task belongs to the original question" task_id value.task_id;
-                Eio.Promise.resolve task_resolve ()
-              | Linked_task (Task_unlinked | Task_missing _ | Task_unavailable _) ->
-                fail "original streamed Task was unavailable") () in
-        joined := true;
-        result)
-      (fun () ->
-        Eio.Promise.await task_ready;
-        check bool "a usable Task source arrives before the aggregate settles" false !joined;
-        Eio.Promise.resolve release_resolve ()) in
-  check bool "all source readers still settle the aggregate" true (Result.is_ok observed);
-  check int "streaming observations create no wake" 0 (List.length (pending_asks ~base_path ~keeper_name))
+let turn_name : Followup.turn -> string = function
+  | Not_started -> "not started"
+  | Taken_without_turn _ -> "taken without a turn"
+  | Started _ -> "started"
+  | Finished { disposition; at = _ } ->
+    "finished: " ^ Keeper_reaction_ledger.Turn_disposition.to_string disposition
+  | Cancelled _ -> "cancelled"
 ;;
 
-let test_followup_reads_exact_source_without_waking () =
+let test_the_turn_after_an_answer_is_that_answers_own () =
   with_persistence @@ fun config ensure_keeper ->
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
   ensure_keeper keeper_name;
   let ask = record_open_ask ~base_path ~keeper_name ~ask_id:"followup-original" () in
-  (match answer_as_the_route ~base_path ~keeper_name ~ask_id:ask.ask_id ~now:200. with
+  let answered_at = 200. in
+  (match answer_as_the_route ~base_path ~keeper_name ~ask_id:ask.ask_id ~now:answered_at with
    | Ok _ -> () | Error failure -> fail (refusal_text failure));
-  let resolution = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
-    | Ok (Keeper_ask_store.Stored_rows rows) -> snd (List.assoc ask.ask_id rows)
-    | Ok Missing_log -> fail "canonical answer disappeared"
-    | Error error -> fail (Keeper_ask_store.read_error_to_string error) in
-  let observe () = Wake.observe_followup ~base_path ~keeper_name ~ask ~resolution ()
-      |> function Ok value -> value | Error detail -> fail detail in
-  let before = observe () in
-  check bool "no turn is invented from recording the answer" true
-    (Yojson.Safe.Util.member "turn_started_at"
-       (Yojson.Safe.Util.member "reaction_evidence" (Wake.followup_to_json before)) = `Null);
+  let observed () = Followup.turn ~base_path ~keeper_name ~ask ~answered_at in
+  let turn label expected =
+    check (result string string) label (Ok expected) (Result.map turn_name (observed ())) in
+  turn "recording an answer starts no turn" "not started";
   let source = match pending_asks ~base_path ~keeper_name with
     | [source, _] -> source | _ -> fail "the answer's pointer did not persist exactly once" in
-  check string "the followup source is the queued pointer"
-    (Keeper_reaction_ledger.stimulus_id_of_event_queue source) before.stimulus_id;
   Keeper_reaction_ledger.record_event_queue_turn_started ~base_path ~keeper_name source;
-  let entered = observe () |> Wake.followup_to_json in
-  check bool "original source turn entry is observed" true
-    (Yojson.Safe.Util.member "turn_started_at" (Yojson.Safe.Util.member "reaction_evidence" entered) <> `Null);
-  let left, right = Eio.Fiber.pair observe observe in
-  check string "concurrent native reader results retain the same exact source"
-    left.stimulus_id right.stimulus_id;
+  turn "the turn that took the answer" "started";
   let other_payload = {Keeper_event_queue.ask_id="other-question"; channel=ask.continuation} in
   let other = {source with post_id=Keeper_event_queue.ask_answered_post_id other_payload;
       payload=Keeper_event_queue.Ask_answered other_payload} in
-  Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path ~keeper_name
-    ~disposition:Keeper_reaction_ledger.Turn_disposition.Completed other;
-  let unrelated = observe () |> Wake.followup_to_json in
-  check bool "another question cannot supply a turn boundary" true
-    (Yojson.Safe.Util.member "turn_finished_at" (Yojson.Safe.Util.member "reaction_evidence" unrelated) = `Null);
-  Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path ~keeper_name
-    ~disposition:Keeper_reaction_ledger.Turn_disposition.Completed source;
-  let finished = observe () |> Wake.followup_to_json in
-  check bool "the original turn boundary is observed" true
-    (Yojson.Safe.Util.member "turn_finished_at" (Yojson.Safe.Util.member "reaction_evidence" finished) <> `Null);
-  check int "repeated observation never duplicates the pending source" 1
-    (List.length (pending_asks ~base_path ~keeper_name));
-  check bool "another Keeper cannot inherit this question's source" true
-    (Result.is_error (Wake.observe_followup ~base_path ~keeper_name:"beta" ~ask ~resolution ()));
-  List.iter (fun field -> check bool "followup metadata carries no human content or invented action" true
-    (Yojson.Safe.Util.member field finished = `Null)) ["answers";"questions";"responder";"tool_action";"quarantine_reason"];
+  let finish disposition source =
+    Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path ~keeper_name
+      ~disposition source in
+  finish Keeper_reaction_ledger.Turn_disposition.Completed other;
+  turn "another question's turn does not end this one" "started";
+  finish Keeper_reaction_ledger.Turn_disposition.Failed source;
+  turn "how the turn ended" "finished: failed";
+  Keeper_reaction_ledger.record_event_queue_turn_started ~base_path ~keeper_name source;
+  turn "a failed turn is tried again" "started";
+  finish Keeper_reaction_ledger.Turn_disposition.Completed source;
+  turn "the second try's end" "finished: completed";
+  check int "reading queues nothing" 1 (List.length (pending_asks ~base_path ~keeper_name));
+  let stimulus_id = Keeper_reaction_ledger.stimulus_id_of_event_queue source in
   Dated_jsonl.append (Dated_jsonl.open_store (Keeper_reaction_ledger.location ~base_path ~keeper_name))
-    (`Assoc ["stimulus_id", `String left.stimulus_id; "record_kind", `String "reaction"]);
-  let quarantined = observe () |> Wake.followup_to_json in
-  check bool "quarantined matching row marks evidence incomplete" false
-    (Yojson.Safe.Util.member "evidence_complete" (Yojson.Safe.Util.member "reaction_evidence" quarantined) |> Yojson.Safe.Util.to_bool);
-  check bool "quarantined matching row exposes its quarantine reason code" true
-    (match Yojson.Safe.Util.member "quarantine_reason" (Yojson.Safe.Util.member "reaction_evidence" quarantined) with
-     | `String reason -> String.length reason > 0
-     | _ -> false)
+    (`Assoc ["stimulus_id", `String stimulus_id; "record_kind", `String "reaction"]);
+  check bool "a damaged row for this answer is not read past" true (Result.is_error (observed ()))
 ;;
 
-let test_followup_keeps_original_task_through_archive_and_read_failure () =
-  with_persistence @@ fun config ensure_keeper ->
-  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
-  ensure_keeper keeper_name;
-  let create title = match Workspace_task_create.add_task_with_result config
-      ~title ~priority:3 ~description:"private Task description" with
-    | Ok created -> created.task_id
-    | Error error -> fail (Workspace_task_create.add_task_error_to_string error) in
-  let original_id = create "original question Task" in
-  let unrelated_id = create "a later unrelated Task" in
-  let backlog () = Workspace_backlog.read_backlog_r config |> Result.get_ok in
-  let original = List.find (fun (task : Masc_domain.task) -> task.id = original_id) (backlog ()).tasks in
-  let unrelated = List.find (fun (task : Masc_domain.task) -> task.id = unrelated_id) (backlog ()).tasks in
-  let replace tasks = Workspace_utils.with_file_lock config (Workspace_backlog.backlog_lock_path config)
-      (fun () -> Workspace_backlog.write_backlog config {(backlog ()) with tasks}) in
-  let at = "2026-10-17T00:00:00Z" in
-  let done_status : Masc_domain.task_status = Done {assignee="other-worker";completed_at=at;notes=Some "private notes"} in
-  let in_progress : Masc_domain.task_status = InProgress {assignee="replacement-worker";started_at=at} in
-  replace [{original with task_status=in_progress};{unrelated with task_status=done_status}];
-  let ask = persist_answer ~base_path ~keeper_name ~ask_id:"original-task" ~task_id:original_id () in
-  let resolution ask = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
-    | Ok (Keeper_ask_store.Stored_rows rows) -> snd (List.assoc ask.Keeper_ask.ask_id rows)
-    | Ok Missing_log -> fail "canonical answer disappeared"
-    | Error error -> fail (Keeper_ask_store.read_error_to_string error) in
-  let observe ask = match Wake.observe_followup ~base_path ~keeper_name ~ask ~resolution:(resolution ask) () with
-    | Ok value -> value | Error detail -> fail detail in
-  let check_status label location status = match (observe ask).linked_task with
-    | Wake.Task_observed value ->
-        check string (label ^ " original Task") original_id value.task_id;
-        check bool (label ^ " phase and source") true
-          (value.location=location && value.status=status && Float.is_finite value.observed_at)
-    | Task_unlinked | Task_missing _ | Task_unavailable _ -> fail (label ^ ": Task not observed") in
-  check_status "different worker and unrelated Done" Workspace_query.Task_backlog in_progress;
-  let submitted : Masc_domain.task_status = AwaitingVerification
-      {assignee="replacement-worker";started_at=at;submitted_at=at;verification_id="verification-original"} in
-  replace [{original with task_status=submitted}];
-  check_status "submission is awaiting verification" Workspace_query.Task_backlog submitted;
-  let archived = {original with task_status=done_status} in
-  Workspace_task_id.append_archive_tasks config [archived] |> Result.get_ok;
-  replace [{unrelated with task_status=done_status}];
-  let done_metadata : Masc_domain.task_status = Done {assignee="other-worker";completed_at=at;notes=None} in
-  check_status "archived original" Workspace_query.Task_archive done_metadata;
-  let wire = Wake.followup_to_json (observe ask) |> Yojson.Safe.to_string in
-  List.iter (fun secret -> check bool "free text excluded" false (contains wire secret))
-    ["private notes";"private Task description";"original question Task"];
-  let cancelled : Masc_domain.task_status = Cancelled {cancelled_by="operator";cancelled_at=at;reason=None} in
-  Workspace_task_id.append_archive_tasks config [{original with task_status=cancelled}] |> Result.get_ok;
-  check_status "archive rewrite invalidates index" Workspace_query.Task_archive cancelled;
-  Workspace_task_id.drop_archive_tasks config ~ids:[original_id] |> Result.get_ok;
-  check bool "missing remains unobserved" true
-    (match (observe ask).linked_task with Task_missing id -> id=original_id
-     | Task_unlinked | Task_observed _ | Task_unavailable _ -> false);
-  let write_archive rows = Workspace_utils.write_json config (Workspace_utils.archive_path config)
-      (`Assoc ["tasks",`List rows;"last_updated",`String at]) in
-  let original_json = Masc_domain.task_to_yojson archived in
-  write_archive [original_json;`Assoc ["id",`String unrelated_id;"status",`String "corrupt"]];
-  check_status "unrelated known-id corrupt row" Workspace_query.Task_archive done_metadata;
-  write_archive [original_json;original_json];
-  check bool "duplicate original identity is unavailable" true
-    (match (observe ask).linked_task with Task_unavailable {task_id;_} -> task_id=original_id
-     | Task_unlinked | Task_observed _ | Task_missing _ -> false);
-  write_archive [`Assoc ["status",`String "done"]];
-  check bool "unidentified row cannot prove absence" true
-    (match (observe ask).linked_task with Task_unavailable _ -> true
-     | Task_unlinked | Task_observed _ | Task_missing _ -> false);
-  replace [{original with task_status=in_progress}];
-  Workspace_task_id.drop_archive_tasks config ~ids:[original_id] |> Result.get_ok;
-  check_status "restored primary" Workspace_query.Task_backlog in_progress;
-  replace [{original with task_status=done_status}];
-  write_archive [original_json];
-  Workspace_utils.write_json config (Workspace_backlog.backlog_path config) (`String "broken primary");
-  check bool "recovery and archive cannot replace unreadable primary" true
-    (match (observe ask).linked_task with Task_unavailable _ -> true
-     | Task_unlinked | Task_observed _ | Task_missing _ -> false);
-  let unlinked = persist_answer ~base_path ~keeper_name ~ask_id:"no-task" () in
-  check bool "unlinked question does not need Task storage" true
-    (match (observe unlinked).linked_task with Task_unlinked -> true
-     | Task_unavailable _ | Task_observed _ | Task_missing _ -> false);
-  check int "observation never enqueued an answer" 0 (List.length (pending_asks ~base_path ~keeper_name))
-;;
-
-let test_followup_queue_settlement_does_not_invent_a_turn () =
+let test_a_settled_queue_entry_is_not_a_turn () =
   with_persistence @@ fun config ensure_keeper ->
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
   ensure_keeper keeper_name;
   let ask = record_open_ask ~base_path ~keeper_name ~ask_id:"queue-only" () in
   (match answer_as_the_route ~base_path ~keeper_name ~ask_id:ask.ask_id ~now:200. with
    | Ok _ -> () | Error failure -> fail (refusal_text failure));
-  let resolution = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
-    | Ok (Keeper_ask_store.Stored_rows rows) -> snd (List.assoc ask.ask_id rows)
-    | Ok Missing_log -> fail "answer disappeared"
-    | Error error -> fail (Keeper_ask_store.read_error_to_string error) in
   let selection = match select_queue_entry ~base_path ~keeper_name ~now:300. ~ready:(fun _ -> true) with
     | Ok (Some selection) -> selection
     | Ok None -> fail "original wake not selected" | Error detail -> fail detail in
   (match Queue.terminalize_pending_turn_completed_result ~base_path keeper_name ~applied_at:301. ~selection with
    | Ok (Queue.Turn_source_acked _) -> ()
    | Ok Queue.Turn_selection_withdrawn -> fail "original selection withdrawn" | Error detail -> fail detail);
-  let observed = match Wake.observe_followup ~base_path ~keeper_name ~ask ~resolution () with
-    | Ok observed -> Wake.followup_to_json observed | Error detail -> fail detail in
-  check bool "queue settlement is an independent positive fact" true
-    (Yojson.Safe.Util.member "queue_settled_at" (Yojson.Safe.Util.member "reaction_evidence" observed) <> `Null);
-  check bool "queue settlement supplies neither turn entry nor boundary" true
-    (Yojson.Safe.Util.member "turn_started_at" (Yojson.Safe.Util.member "reaction_evidence" observed) = `Null
-     && Yojson.Safe.Util.member "turn_finished_at" (Yojson.Safe.Util.member "reaction_evidence" observed) = `Null)
+  check (result string string) "the entry left the queue and no turn is recorded"
+    (Ok "taken without a turn")
+    (Result.map turn_name (Followup.turn ~base_path ~keeper_name ~ask ~answered_at:200.))
 ;;
 
-let test_followup_matches_committed_answer_input_tool_rows () =
+let test_tool_results_belong_to_the_answer_in_the_input () =
   with_persistence @@ fun config ensure_keeper ->
   Eio.Switch.run @@ fun sw ->
   Keeper_tool_call_log.reset_for_testing ();
@@ -1804,16 +1660,11 @@ let test_followup_matches_committed_answer_input_tool_rows () =
     Keeper_tool_call_log.reset_for_testing ());
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
   ensure_keeper keeper_name;
-  let task_id = match Workspace_task_create.add_task_with_result config ~created_by:keeper_name
-      ~title:"original followup Task" ~priority:3 ~description:"independent observation fixture" with
-    | Ok created -> created.task_id
-    | Error error -> fail (Workspace_task_create.add_task_error_to_string error) in
-  let ask = persist_answer ~base_path ~keeper_name ~ask_id:"tool-source" ~task_id () in
-  let answers, answered_at, resolution = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
+  let ask = persist_answer ~base_path ~keeper_name ~ask_id:"tool-source" () in
+  let answers, answered_at = match Keeper_ask_store.rows_result ~base_path ~keeper_name with
     | Ok (Keeper_ask_store.Stored_rows rows) ->
         (match snd (List.assoc ask.ask_id rows) with
-         | Keeper_ask.Answered_by ({answers;answered_at;_} as answer) ->
-             answers, answered_at, Keeper_ask.Answered_by answer
+         | Keeper_ask.Answered_by {answers;answered_at;_} -> answers, answered_at
          | Keeper_ask.Open | Keeper_ask.Withdrawn_because _ -> fail "answer was not canonical")
     | Ok Missing_log -> fail "canonical answer disappeared"
     | Error error -> fail (Keeper_ask_store.read_error_to_string error) in
@@ -1831,11 +1682,15 @@ let test_followup_matches_committed_answer_input_tool_rows () =
   let other_source = Keeper_ask.answer_source_id ~ask_id:ask.ask_id ~answered_at:(answered_at+.1.)
       |> Option.get in
   Keeper_tool_call_log.init ~base_path ();
-  let observe () = match Wake.observe_followup ~base_path ~keeper_name ~ask ~resolution () with
-    | Ok value -> value | Error detail -> fail detail in
-  let actions () = match (observe ()).tool_actions with
-    | Ok actions -> actions | Error detail -> fail detail in
-  check int "an initialized ledger does not invent a Tool result" 0 (actions ()).observed_count;
+  let observed () =
+    Followup.tool_results ~base_path ~keeper_name ~ask_id:ask.ask_id ~answered_at in
+  let results () = match observed () with
+    | Ok results -> results | Error detail -> fail detail in
+  let counts () =
+    let (r : Followup.tool_results) = results () in
+    [ r.succeeded; r.failed; r.unconfirmed ] in
+  let counted = check (list int) in
+  counted "an empty log holds no result" [0; 0; 0] (counts ());
   let original = Keeper_tool_call_log.create_turn_ctx_cell ()
   and interleaved = Keeper_tool_call_log.create_turn_ctx_cell () in
   Keeper_tool_call_log.set_turn_context ~cell:original ~trace_id:"original-trace"
@@ -1850,56 +1705,25 @@ let test_followup_matches_committed_answer_input_tool_rows () =
       ~tool_use_id:"repeated-provider-id" ~turn:(Sys.opaque_identity 1)
       ~schedule:{planned_index=0;batch_index=0;batch_size=1;execution_mode=Serial}
       ~completion:Agent_core.Tool_contract.Continue_after_success in
-  let emit ?disposition ~invocation ~cell ~keeper_name ~execution_id ~wire_outcome () =
+  let emit ?disposition ?(tool_name="Read") ~invocation ~cell ~keeper_name ~execution_id ~wire_outcome () =
     let context = Keeper_tool_call_log_context.get_turn_context_record ~cell () in
-    Keeper_tool_call_log.log_call ~keeper_name ~tool_name:"Read"
+    Keeper_tool_call_log.log_call ~keeper_name ~tool_name
       ~input:(`Assoc []) ~output_text:"private result" ~duration_ms:1. ~wire_outcome ?disposition
       ~execution_id:(Ids.Execution_id.of_string execution_id)
       ~physical_execution_id:(Keeper_tool_call_log.invocation_execution_id ~invocation)
       ?trace_id:context.trace_id ?keeper_turn_id:context.keeper_turn_id
       ~answer_source_ids:context.answer_source_ids ~on_committed:(fun () -> ()) () in
-  let original_invocation = invocation () in
-  emit ~invocation:original_invocation ~cell:original ~keeper_name ~execution_id:"original-tool" ~wire_outcome:Tool_result.Ok ();
+  emit ~invocation:(invocation ()) ~cell:original ~keeper_name ~execution_id:"original-tool" ~wire_outcome:Tool_result.Ok ();
   emit ~invocation:(invocation ()) ~cell:interleaved ~keeper_name ~execution_id:"other-answer-time" ~wire_outcome:Tool_result.Ok ();
   emit ~invocation:(invocation ()) ~cell:original ~keeper_name:"beta" ~execution_id:"other-keeper" ~wire_outcome:Tool_result.Ok ();
-  let observed = actions () in
-  check int "only the original canonical answer input supplies a Tool result" 1 observed.observed_count;
-  (match observed.latest with
-   | Some action ->
-       check string "the original logical identity survives interleaved context" "original-tool" action.execution_id;
-       check string "the physical invocation survives repeated access"
-         (Ids.Execution_id.to_string (Keeper_tool_call_log.invocation_execution_id ~invocation:original_invocation))
-         action.physical_execution_id;
-       check string "the original input turn remains exact" "original-trace" action.trace_id;
-       check int "the original Keeper turn remains exact" 17 action.keeper_turn_id
-   | None -> fail "physical Tool identity was lost");
-  let reaction_path = Keeper_reaction_ledger.store_dir ~base_path ~keeper_name in
-  let detached = reaction_path ^ ".fixture-detached" in
-  let had_reactions = Sys.file_exists reaction_path in
-  if had_reactions then Unix.rename reaction_path detached;
-  Fs_compat.mkdir_p (Filename.dirname reaction_path);
-  Fun.protect ~finally:(fun () ->
-      Unix.unlink reaction_path;
-      if had_reactions then Unix.rename detached reaction_path) (fun () ->
-    Out_channel.with_open_bin reaction_path (fun channel -> output_string channel "unreadable reaction directory\n");
-    let partial = observe () in
-    check bool "reaction storage failure stays explicit" true (Result.is_error partial.reactions);
-    check int "reaction storage failure cannot hide a committed Tool result" 1
-      (match partial.tool_actions with Ok actions -> actions.observed_count | Error detail -> fail detail);
-    check bool "reaction storage failure cannot hide the original Task" true
-      (match partial.linked_task with
-       | Wake.Task_observed value -> value.task_id=task_id && value.status=Masc_domain.Todo
-       | Task_unlinked | Task_missing _ | Task_unavailable _ -> false);
-    let wire = Wake.followup_to_json partial in
-    check bool "reaction failure is an unavailable branch, not empty turn evidence" true
-      (Yojson.Safe.Util.member "reaction_evidence" wire = `Assoc ["state", `String "unavailable"]);
-    check int "partial evidence observation does not enqueue a wake" 0
-      (List.length (pending_asks ~base_path ~keeper_name)));
+  counted "only a call that read this answer counts" [1; 0; 0] (counts ());
   let failed_invocation = invocation () in
-  emit ~invocation:failed_invocation ~cell:original ~keeper_name ~execution_id:"failed-tool" ~wire_outcome:Tool_result.Error ();
-  check int "observed errors are results, not proof of successful effects" 2 (actions ()).observed_count;
+  emit ~tool_name:"Bash" ~invocation:failed_invocation ~cell:original ~keeper_name ~execution_id:"failed-tool" ~wire_outcome:Tool_result.Error ();
+  counted "a failed call" [1; 1; 0] (counts ());
+  check (option string) "the last call" (Some "Bash")
+    (Option.map (fun (call : Followup.tool_call) -> call.tool) (results ()).latest);
   emit ~invocation:(invocation ()) ~cell:original ~keeper_name ~execution_id:"failed-tool" ~wire_outcome:Tool_result.Ok ();
-  check int "a fresh recheck of one logical node is a distinct physical result" 3 (actions ()).observed_count;
+  counted "a second run of one step is a second call" [2; 1; 0] (counts ());
   emit ~disposition:(Tool_result.Completed ()) ~invocation:(invocation ()) ~cell:original
     ~keeper_name ~execution_id:"typed-completed" ~wire_outcome:Tool_result.Error ();
   emit ~disposition:(Tool_result.Deferred ()) ~invocation:(invocation ()) ~cell:original
@@ -1923,35 +1747,21 @@ let test_followup_matches_committed_answer_input_tool_rows () =
   let channel = open_out_gen [Open_wronly;Open_append;Open_binary] 0o600 path in
   Fun.protect ~finally:(fun () -> close_out channel) (fun () ->
     output_string channel (Yojson.Safe.to_string malformed ^ "\n"));
-  let classified = actions () in
-  check int "every original physical result remains observed" 8 classified.observed_count;
-  check int "typed completion wins over a failed wire delivery" 3 classified.outcomes.succeeded;
-  check int "typed and wire failures remain failures" 2 classified.outcomes.failed;
-  check int "typed deferral is not flattened into wire failure" 1 classified.outcomes.deferred;
-  check int "unknown outcome remains separate" 1 classified.outcomes.unsettled;
-  check int "malformed outcome retains its physical observation" 1 classified.outcomes.malformed;
-  check bool "Tool outcomes cannot advance the original Task" true
-    (match (observe ()).linked_task with
-     | Wake.Task_observed value -> value.task_id=task_id && value.status=Masc_domain.Todo
-     | Task_unlinked | Task_missing _ | Task_unavailable _ -> false);
+  counted "the typed end wins over the wire's, and an end the row does not say stays apart"
+    [3; 2; 3] (counts ());
   Keeper_tool_call_log.log_call ~keeper_name ~tool_name:"native-operand"
     ~input:(`Assoc []) ~output_text:"logical value" ~duration_ms:0. ~wire_outcome:Tool_result.Ok
     ~execution_id:(Ids.Execution_id.of_string "logical-only")
     ~answer_source_ids:[source] ~on_committed:(fun () -> ()) ();
-  check int "a logical-only row neither invents a call nor hides known physical results" 8 (actions ()).observed_count;
-  check int "observing Tool rows does not enqueue an answer again" 0
-    (List.length (pending_asks ~base_path ~keeper_name));
+  counted "a value kept under the answer without a run is no call" [3; 2; 3] (counts ());
   emit ~invocation:failed_invocation ~cell:original ~keeper_name ~execution_id:"failed-tool" ~wire_outcome:Tool_result.Error ();
-  check bool "duplicate execution evidence cannot become a confident count" true
-    (Result.is_error (observe ()).tool_actions);
+  check bool "a repeated execution is not counted" true (Result.is_error (observed ()));
   let path = Keeper_tool_call_log.current_log_path () |> Option.get in
   Fs_compat.save_file path "";
   emit ~invocation:(invocation ()) ~cell:interleaved ~keeper_name ~execution_id:"replacement-unrelated" ~wire_outcome:Tool_result.Ok ();
-  check int "ledger shrink rebuilds source membership instead of inheriting stale offsets" 0
-    (actions ()).observed_count;
+  counted "a replaced log is read from its start" [0; 0; 0] (counts ());
   Keeper_tool_call_log.init ~base_path:(Filename.concat base_path "other-workspace") ();
-  check bool "another workspace cannot supply a Tool observation" true
-    (Result.is_error (observe ()).tool_actions)
+  check bool "another workspace's log is not read" true (Result.is_error (observed ()))
 ;;
 
 let () =
@@ -1961,16 +1771,12 @@ let () =
             test_ask_producer_keeps_frozen_source_through_answer
         ; test_case "original question input uses canonical store and preserves absent bindings" `Quick
             test_original_question_input_uses_canonical_store_and_keeps_unlinked_state
-        ; test_case "original linked Task survives archive and read failure" `Quick
-            test_followup_keeps_original_task_through_archive_and_read_failure
-        ; test_case "Tool followup binds exact canonical answer inputs and committed rows" `Quick
-            test_followup_matches_committed_answer_input_tool_rows
-        ; test_case "queue settlement does not invent a turn" `Quick
-            test_followup_queue_settlement_does_not_invent_a_turn
-        ; test_case "followup reads exact source without waking" `Quick
-            test_followup_reads_exact_source_without_waking
-        ; test_case "followup publishes original Task source before aggregate join" `Quick
-            test_followup_publishes_sources_before_join
+        ; test_case "tool results belong to the answer in the input" `Quick
+            test_tool_results_belong_to_the_answer_in_the_input
+        ; test_case "a settled queue entry is not a turn" `Quick
+            test_a_settled_queue_entry_is_not_a_turn
+        ; test_case "the turn after an answer is that answer's own" `Quick
+            test_the_turn_after_an_answer_is_that_answers_own
         ; test_case "the wake survives the queue" `Quick test_the_wake_survives_the_queue
         ; test_case "the wake is keyed by the question" `Quick
             test_the_wake_is_keyed_by_the_question

@@ -46,7 +46,6 @@ type row = string * (Keeper_ask.ask * Keeper_ask.resolution)
 type rows_snapshot = Missing_log | Stored_rows of row list
 
 val read_error_to_string : read_error -> string
-val read_error_path : read_error -> string
 
 val rows_result :
   base_path:string -> keeper_name:string -> (rows_snapshot, read_error) result
@@ -140,8 +139,7 @@ val settled :
 val open_ask_count : base_path:string -> keeper_name:string -> int
 (** How many questions this Keeper is waiting on. Counts the stored rows
     without loading every ask into the caller; the ask tool handlers and the
-    [/api/v1/keepers/asks] route report it, the waiting inventory does not
-    read it. *)
+    answer route report it, the waiting inventory does not read it. *)
 
 module For_testing : sig
   val answer_with_interleaving :

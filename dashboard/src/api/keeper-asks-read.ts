@@ -17,13 +17,31 @@ import type { KeeperAskResolutionQuery } from '../__generated__/KeeperAskResolut
 import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
-import type {
-  DecodedKeeperAskChoiceWire,
-  DecodedKeeperAskQuestionWire,
-  DecodedKeeperAskWire,
-} from './hitl-decoders'
 
-export type OpenKeeperAsk = DecodedKeeperAskWire & {
+interface OpenKeeperAskChoice {
+  readonly choiceId: string
+  readonly label: string
+  readonly description: string | null
+}
+
+interface OpenKeeperAskQuestion {
+  readonly questionId: string
+  readonly header: string
+  readonly prompt: string
+  readonly mode: 'single' | 'multi'
+  readonly freeTextHint: string | null
+  readonly choices: readonly OpenKeeperAskChoice[]
+}
+
+export interface OpenKeeperAsk {
+  readonly askId: string
+  readonly keeper: string
+  readonly askedAt: number | null
+  readonly context: string | null
+  readonly promptSummary: string | null
+  readonly questionCount: number
+  readonly questions: readonly OpenKeeperAskQuestion[]
+  readonly revision: string
   readonly returnsTo: KeeperAskReturnsTo
   /** Whether the server pushes this wait to the browsers of the operator's
    *  Admin accounts; null when it cannot say whose Keeper asks. */
@@ -211,7 +229,7 @@ export function mapRelayOpenKeeperAsksResult(
         if (!askId || !keeper) continue
 
         const rawQuestions = Array.isArray(row.questions as unknown) ? row.questions : []
-        const questions: DecodedKeeperAskQuestionWire[] = []
+        const questions: OpenKeeperAskQuestion[] = []
         let fallbackQuestionPrompt: string | null = null
         for (const q of rawQuestions) {
           const qPrompt = asNonEmptyString(q.prompt)
@@ -220,7 +238,7 @@ export function mapRelayOpenKeeperAsksResult(
           if (!qid || !qPrompt) continue
           const mode = mapKeeperAskMode(q.mode)
           if (mode === null) continue
-          const choices: DecodedKeeperAskChoiceWire[] = []
+          const choices: OpenKeeperAskChoice[] = []
           if (Array.isArray(q.choices as unknown)) {
             for (const c of q.choices) {
               const cid = asNonEmptyString(c.choiceId)

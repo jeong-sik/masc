@@ -808,12 +808,12 @@ let test_late_verdict_respects_actual_terminal_authority () =
            | _ -> fail "a resolved conflict must not be recovered again");
           check bool "no shared retry batch was armed" false
             (Masc.Completion_authority_agent.For_testing.retry_pending ~task_id:task.id ~verification_id);
-          match Workspace.read_task_status_r config ~task_id:task.id with
-          | Ok (Some {status;_}) -> check bool "late verdict preserves the operator decision" true
-              (match terminal,status with
+          match find_task config task.id with
+          | Some {task_status;_} -> check bool "late verdict preserves the operator decision" true
+              (match terminal,task_status with
                | `Done,Masc_domain.Done _ | `Cancelled,Cancelled _ | `Rejected,InProgress _ -> true
                | _ -> false)
-          | Ok None | Error _ -> fail "authoritative final Task state is unavailable")) in
+          | None -> fail "authoritative final Task state is unavailable")) in
   List.iter exercise [`Done; `Cancelled; `Rejected]
 
 module V = Masc.Verifier_review_original

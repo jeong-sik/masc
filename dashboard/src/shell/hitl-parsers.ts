@@ -6,17 +6,13 @@
  * while `shell-state.ts` still re-exports the pure parsers for tests.
  */
 
-import { decodeKeeperAsksWire } from '../api/hitl-decoders'
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
 import { decodeReviewObservation } from '../lib/review-observation'
 import { decodeVerificationCoverage } from '../lib/verification-coverage'
-import type {
-  PendingAskItem,
-  PendingVerificationItem,
-} from './shell-state'
+import type { PendingVerificationItem } from './shell-state'
 
-export { decodeKeeperAsksWire, decodeVerificationCoverage }
+export { decodeVerificationCoverage }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -24,25 +20,6 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function asNonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
-}
-
-export function parseKeeperAsksPayload(
-  raw: unknown,
-  workspaceId: string,
-): readonly PendingAskItem[] {
-  const decoded = decodeKeeperAsksWire(raw)
-  if (!decoded.ok) return []
-  return decoded.asks.map((ask) => ({
-    askId: ask.askId,
-    keeper: ask.keeper,
-    prompt: ask.promptSummary ?? 'Keeper awaiting operator answer',
-    questionCount: ask.questionCount,
-    askedAt: ask.askedAt,
-    workspaceId,
-    revision: ask.revision,
-    // The REST wire carries no such field.
-    pushedToOperator: null,
-  }))
 }
 
 export function parsePendingVerificationsPayload(

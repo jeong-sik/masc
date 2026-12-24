@@ -52,10 +52,7 @@ import type { ReviewObservation } from '../lib/review-observation'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 import { clearShellNotifications } from './notifications/store'
 
-export {
-  parseKeeperAsksPayload,
-  parsePendingVerificationsPayload,
-} from './hitl-parsers'
+export { parsePendingVerificationsPayload } from './hitl-parsers'
 
 const shellAwaitingGoalFragment = graphql`
   fragment ShellAwaitingGoal_goal on Goal @inline {

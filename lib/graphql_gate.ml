@@ -60,11 +60,27 @@ let ask_returns_to (ask : Keeper_ask.ask) =
       Returns_elsewhere
 
 type ask_row_view =
-  { ask_keeper : string
+  { ask_base_path : string
+  ; ask_keeper : string
   ; ask_id : string
   ; ask : Keeper_ask.ask
   ; resolution : Keeper_ask.resolution
   }
+
+type answered_ask =
+  { row : ask_row_view
+  ; answers : Keeper_ask.answer list
+  ; answered_at : float
+  }
+
+(* [Keeper_ask_followup.turn] without what each point carries, so GraphQL can
+   list its values. *)
+type ask_turn_state =
+  | Ask_turn_not_started
+  | Ask_turn_taken_without_turn
+  | Ask_turn_started
+  | Ask_turn_finished
+  | Ask_turn_cancelled
 
 type asks_list_view =
   { scope : ask_scope
@@ -110,6 +126,13 @@ let sanitize_ask_read_error (err : Keeper_ask_store.read_error) =
   | Keeper_ask_store.Log_decode_failed { line; _ } ->
       Printf.sprintf "keeper ask log contains an unreadable row at line %d" line
 
+let after_answer ~keeper_name ~source = function
+  | Ok observed -> Some observed
+  | Error reason ->
+      Log.Keeper.warn ~keeper_name "graphql KeeperAskAnswered: %s unreadable: %s"
+        source reason;
+      None
+
 (* [keeperAsks] of one Keeper and the [KeeperAsk] Node read that Keeper's log
    here. *)
 let read_keeper_ask_rows ~base_path keeper_name =
@@ -122,10 +145,10 @@ let read_keeper_ask_rows ~base_path keeper_name =
           else Single_not_found
       | Ok (Keeper_ask_store.Stored_rows rows) -> Single_rows rows)
 
-let ask_row_view ~keeper_name ask_id (ask, resolution) =
-  { ask_keeper = keeper_name; ask_id; ask; resolution }
+let ask_row_view ~base_path ~keeper_name ask_id (ask, resolution) =
+  { ask_base_path = base_path; ask_keeper = keeper_name; ask_id; ask; resolution }
 
-let project_ask_rows ~include_resolved ~keeper_name
+let project_ask_rows ~base_path ~include_resolved ~keeper_name
     (rows : Keeper_ask_store.row list) =
   let open_count =
     List.fold_left
@@ -137,7 +160,7 @@ let project_ask_rows ~include_resolved ~keeper_name
     rows
     |> List.filter (fun (_, (_, resolution)) ->
            include_resolved || ask_is_open resolution)
-    |> List.map (fun (ask_id, row) -> ask_row_view ~keeper_name ask_id row)
+    |> List.map (fun (ask_id, row) -> ask_row_view ~base_path ~keeper_name ask_id row)
   in
   open_count, projected
 
@@ -159,7 +182,8 @@ let load_keeper_ask (auth : authorized)
             match List.assoc_opt ask_id rows with
             | None -> Graphql_node_ref.Hidden
             | Some row ->
-                Graphql_node_ref.Found (ask_row_view ~keeper_name ask_id row)))
+                Graphql_node_ref.Found
+                  (ask_row_view ~base_path ~keeper_name ask_id row)))
 
 (* ------------------------------------------------------------------------- *)
 (* Scheduled Automation projection types and helpers                          *)
@@ -1856,17 +1880,119 @@ let make_bundle (type ctx)
             ~resolve:(fun _ () -> true)
         ]
   in
+  let schedule_turn_disposition_enum =
+    Schema.enum "ScheduleTurnDisposition"
+      ~values:
+        [ Schema.enum_value "COMPLETED"
+            ~value:Keeper_reaction_ledger.Turn_disposition.Completed
+        ; Schema.enum_value "CHECKPOINTED"
+            ~value:Keeper_reaction_ledger.Turn_disposition.Checkpointed
+        ; Schema.enum_value "INPUT_REQUIRED"
+            ~value:Keeper_reaction_ledger.Turn_disposition.Input_required
+        ; Schema.enum_value "CANCELLED"
+            ~value:Keeper_reaction_ledger.Turn_disposition.Cancelled
+        ; Schema.enum_value "SKIPPED"
+            ~value:Keeper_reaction_ledger.Turn_disposition.Skipped
+        ; Schema.enum_value "FAILED"
+            ~value:Keeper_reaction_ledger.Turn_disposition.Failed
+        ; Schema.enum_value "RESTED"
+            ~value:Keeper_reaction_ledger.Turn_disposition.Rested
+        ]
+  in
+  let keeper_ask_turn_state_enum =
+    Schema.enum "KeeperAskTurnState"
+      ~values:
+        [ Schema.enum_value "NOT_STARTED" ~value:Ask_turn_not_started
+        ; Schema.enum_value "TAKEN_WITHOUT_TURN" ~value:Ask_turn_taken_without_turn
+        ; Schema.enum_value "STARTED" ~value:Ask_turn_started
+        ; Schema.enum_value "FINISHED" ~value:Ask_turn_finished
+        ; Schema.enum_value "CANCELLED" ~value:Ask_turn_cancelled
+        ]
+  in
+  let keeper_ask_turn_typ =
+    Schema.obj "KeeperAskTurn"
+      ~fields:
+        [ Schema.field "state" ~typ:(Schema.non_null keeper_ask_turn_state_enum)
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Keeper_ask_followup.turn) ->
+              match turn with
+              | Not_started -> Ask_turn_not_started
+              | Taken_without_turn _ -> Ask_turn_taken_without_turn
+              | Started _ -> Ask_turn_started
+              | Finished _ -> Ask_turn_finished
+              | Cancelled _ -> Ask_turn_cancelled)
+        ; Schema.field "at" ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ (turn : Keeper_ask_followup.turn) ->
+              match turn with
+              | Not_started -> None
+              | Taken_without_turn at | Started at | Cancelled at
+              | Finished { at; disposition = _ } -> Some at)
+        ; Schema.field "disposition" ~typ:schedule_turn_disposition_enum
+            ~args:Arg.[]
+            ~resolve:(fun _ (turn : Keeper_ask_followup.turn) ->
+              match turn with
+              | Finished { disposition; at = _ } -> Some disposition
+              | Not_started | Taken_without_turn _ | Started _ | Cancelled _ -> None)
+        ]
+  in
+  let keeper_ask_tool_call_typ =
+    Schema.obj "KeeperAskToolCall"
+      ~fields:
+        [ Schema.field "tool" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (call : Keeper_ask_followup.tool_call) -> call.tool)
+        ; Schema.field "at" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (call : Keeper_ask_followup.tool_call) -> call.at)
+        ]
+  in
+  let keeper_ask_tool_results_typ =
+    Schema.obj "KeeperAskToolResults"
+      ~fields:
+        [ Schema.field "succeeded" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+            ~resolve:(fun _ (r : Keeper_ask_followup.tool_results) -> r.succeeded)
+        ; Schema.field "failed" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+            ~resolve:(fun _ (r : Keeper_ask_followup.tool_results) -> r.failed)
+        ; Schema.field "unconfirmed" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+            ~resolve:(fun _ (r : Keeper_ask_followup.tool_results) -> r.unconfirmed)
+        ; Schema.field "latest" ~typ:keeper_ask_tool_call_typ ~args:Arg.[]
+            ~resolve:(fun _ (r : Keeper_ask_followup.tool_results) -> r.latest)
+        ]
+  in
   let keeper_ask_answered_typ =
     Schema.obj "KeeperAskAnswered"
       ~fields:
         [ Schema.field "answeredAt" ~typ:(Schema.non_null Schema.float)
             ~args:Arg.[]
-            ~resolve:(fun _ ((answered_at, _) : float * string list) ->
-              answered_at)
+            ~resolve:(fun _ (r : answered_ask) -> r.answered_at)
         ; Schema.field "answeredQuestionIds"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ ((_, ids) : float * string list) -> ids)
+            ~resolve:(fun _ (r : answered_ask) ->
+              List.map (fun (a : Keeper_ask.answer) -> a.question_id) r.answers)
+        ; Schema.io_field "turn"
+            ~doc:
+              "How far the turn that took this answer has gone; null when its \
+               record cannot be read."
+            ~typ:keeper_ask_turn_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : answered_ask) ->
+              let keeper_name = r.row.ask_keeper in
+              Ok
+                (after_answer ~keeper_name ~source:"turn"
+                   (Keeper_ask_followup.turn ~base_path:r.row.ask_base_path
+                      ~keeper_name ~ask:r.row.ask ~answered_at:r.answered_at)))
+        ; Schema.io_field "toolResults"
+            ~doc:
+              "Results of the tool calls made with this answer in the turn's \
+               input; null when the tool-call log cannot be read."
+            ~typ:keeper_ask_tool_results_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : answered_ask) ->
+              let keeper_name = r.row.ask_keeper in
+              Ok
+                (after_answer ~keeper_name ~source:"tool results"
+                   (Keeper_ask_followup.tool_results
+                      ~base_path:r.row.ask_base_path ~keeper_name
+                      ~ask_id:r.row.ask_id ~answered_at:r.answered_at)))
         ]
   in
   let keeper_ask_withdrawn_typ =
@@ -1941,10 +2067,7 @@ let make_bundle (type ctx)
               | Keeper_ask.Open -> ask_res_as_open ()
               | Keeper_ask.Answered_by { answers; answered_at; _ } ->
                   ask_res_as_answered
-                    ( answered_at
-                    , List.map
-                        (fun (a : Keeper_ask.answer) -> a.question_id)
-                        answers )
+                    ({ row = r; answers; answered_at } : answered_ask)
               | Keeper_ask.Withdrawn_because { reason; withdrawn_at } ->
                   ask_res_as_withdrawn (reason, withdrawn_at))
         ; Schema.field "pushedToOperator"
@@ -2048,7 +2171,7 @@ let make_bundle (type ctx)
                            })
                   | Single_rows rows ->
                       let open_count, asks =
-                        project_ask_rows ~include_resolved ~keeper_name rows
+                        project_ask_rows ~base_path ~include_resolved ~keeper_name rows
                       in
                       Ok
                         (asks_as_list
@@ -2096,7 +2219,7 @@ let make_bundle (type ctx)
                       List.fold_left
                         (fun (total, all) (keeper_name, rows) ->
                           let count, projected =
-                            project_ask_rows ~include_resolved ~keeper_name rows
+                            project_ask_rows ~base_path ~include_resolved ~keeper_name rows
                           in
                           total + count, all @ projected)
                         (0, []) admitted
@@ -2261,25 +2384,6 @@ let make_bundle (type ctx)
             ~value:Schedule_contract_values.Reaction_invalid_stimulus_id
         ; Schema.enum_value "UNRECOGNIZED_RECEIPT"
             ~value:Schedule_contract_values.Reaction_unrecognized_receipt
-        ]
-  in
-  let schedule_turn_disposition_enum =
-    Schema.enum "ScheduleTurnDisposition"
-      ~values:
-        [ Schema.enum_value "COMPLETED"
-            ~value:Keeper_reaction_ledger.Turn_disposition.Completed
-        ; Schema.enum_value "CHECKPOINTED"
-            ~value:Keeper_reaction_ledger.Turn_disposition.Checkpointed
-        ; Schema.enum_value "INPUT_REQUIRED"
-            ~value:Keeper_reaction_ledger.Turn_disposition.Input_required
-        ; Schema.enum_value "CANCELLED"
-            ~value:Keeper_reaction_ledger.Turn_disposition.Cancelled
-        ; Schema.enum_value "SKIPPED"
-            ~value:Keeper_reaction_ledger.Turn_disposition.Skipped
-        ; Schema.enum_value "FAILED"
-            ~value:Keeper_reaction_ledger.Turn_disposition.Failed
-        ; Schema.enum_value "RESTED"
-            ~value:Keeper_reaction_ledger.Turn_disposition.Rested
         ]
   in
   let schedule_keeper_wake_urgency_enum =

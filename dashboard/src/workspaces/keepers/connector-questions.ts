@@ -11,6 +11,7 @@ const query = graphql`
       ... on KeeperAsksList {
         returned
         asks {
+          id
           askId
           keeperName
           askedAt

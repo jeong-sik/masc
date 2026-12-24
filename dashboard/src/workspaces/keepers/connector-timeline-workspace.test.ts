@@ -21,6 +21,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { recentRange, timelinePreferenceKey } from './connector-timeline-preferences'
+import { toolText, turnText } from './connector-ask-followup'
 import { decodeSelections } from './connector-recorded-answers'
 import { useTimelineDecisions } from './connector-decision-read'
 import { connectorTimeline } from './connector-timeline-entry'
@@ -79,8 +80,9 @@ const gateSnapshot = (queue: unknown[] = [], resolved: unknown[] = []) => ({
     judge_lane: { status: 'available', lane_id: 'gate-judge', slots: ['judge'] },
   },
 })
-const asksResponse = (...asks: unknown[]) => Response.json({ data: { keeperAsks: {
-  __typename: 'KeeperAsksList', returned: asks.length, asks,
+const askNode = (row: { keeperName: string; askId: string }) => `${row.keeperName}/${row.askId}`
+const asksResponse = <Row extends { keeperName: string; askId: string }>(...asks: readonly Row[]) => Response.json({ data: { keeperAsks: {
+  __typename: 'KeeperAsksList', returned: asks.length, asks: asks.map(row => ({ ...row, id: askNode(row) })),
 } } })
 const question = {
   questionId: 'q1', header: '여행 경로', prompt: '첫 목적지는 어디인가요?', mode: 'SINGLE',
@@ -122,7 +124,6 @@ function network(options: {
       return Response.json({ schema: 'masc.tool_decisions.v1', entries: [], next: null })
     }
     if (pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
-    if (pathname === '/api/v1/keepers/asks') return Response.json({ asks: [] })
     if (pathname === '/api/v1/external-activity/mine') return activityPage([])
     if (pathname === '/graphql' && url.searchParams.get('operationName') === 'ConnectorPatchActivityQuery') {
       return options.patchbay?.() ?? Response.json({ data: { patchbay: {
@@ -296,6 +297,13 @@ describe('Keeper workspace connector timeline', () => {
           { question_id: 'q4', kind: 'skipped', choice_ids: [] },
         ] })
       }
+      if (url.searchParams.get('operationName') === 'ConnectorAskFollowupQuery') {
+        expect(JSON.parse(url.searchParams.get('variables')!)).toEqual({ id: askNode(ask) })
+        return Response.json({ data: { node: { __typename: 'KeeperAsk', id: askNode(ask), resolution: {
+          __typename: 'KeeperAskAnswered', turn: { state: 'FINISHED', at: 700, disposition: 'FAILED' },
+          toolResults: { succeeded: 2, failed: 1, unconfirmed: 0, latest: { tool: 'Bash', at: 690 } },
+        } } } })
+      }
       if (url.pathname === '/api/v1/keepers/ask-answer') {
         sent.push(JSON.parse(String(init?.body)))
         answered = true
@@ -348,10 +356,19 @@ describe('Keeper workspace connector timeline', () => {
     expect(offered.textContent).toContain('해안 쪽')
     expect(offered.querySelector('.ct-selection')).toBeNull()
     expect(view.container.textContent).not.toContain('not saved locally')
+    await view.findByText(/답을 받은 턴이 실패했습니다/)
+    view.getByText(/도구 호출 성공 2번, 실패 1번 · 마지막 Bash/)
+  })
+
+  it('says an unread record is unread, not that nothing followed', () => {
+    expect(turnText(null)).toBe('턴 기록을 읽지 못했습니다')
+    expect(toolText(null)).toBe('도구 기록을 읽지 못했습니다')
+    expect(turnText({ state: 'NOT_STARTED', at: null, disposition: null })).toBe('아직 답을 받은 턴이 없습니다')
+    expect(toolText({ succeeded: 0, failed: 0, unconfirmed: 0, latest: null })).toBe('도구를 부른 기록이 없습니다')
   })
 
   it('refuses to display a stale, ambiguous or unknown selection as a recorded answer', () => {
-    const closed = { ...ask, questions: [{ ...question, mode: 'SINGLE' as const }],
+    const closed = { ...ask, id: askNode(ask), questions: [{ ...question, mode: 'SINGLE' as const }],
       resolution: { __typename: 'KeeperAskAnswered' as const, answeredAt: 600, answeredQuestionIds: ['q1'] } }
     const choice = { question_id: 'q1', kind: 'chose', choice_ids: ['c1'] }
     const body = { keeper: ask.keeperName, ask_id: ask.askId, asked_at: 400, answered_at: 600, selections: [choice] }

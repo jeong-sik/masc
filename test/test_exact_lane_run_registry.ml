@@ -927,6 +927,40 @@ let test_replay_removes_payload_files_no_row_names () =
   remove_if_exists path
 ;;
 
+(* The completion a producer appended names the files it wrote, so a start
+   leaves that directory shut. A run the restart settled may hold an output
+   whose completion never reached the log. *)
+let test_replay_opens_the_directories_of_runs_it_settled () =
+  let path = fresh_log_path "exact-lane-settled-directories-" in
+  let registry = R.create ~path () in
+  let register run_id =
+    R.register_running registry ~run_id ~lane:R.Librarian ~actor:"fixture"
+      ~started_at:1.0 ~input:(R.Exact_input (`String run_id))
+  in
+  register "finished";
+  mark_completed_exn registry ~run_id:"finished" ~outcome:R.Succeeded ~elapsed_s:0.1
+    ~output:(`String "output");
+  register "interrupted";
+  let leave_unnamed_output run_id =
+    let leaf = Filename.concat (payload_run_dir path ~run_id) "output-0.json" in
+    Fs_compat.save_file leaf "{}";
+    leaf
+  in
+  let in_finished = leave_unnamed_output "finished" in
+  let in_interrupted = leave_unnamed_output "interrupted" in
+  let replayed = R.replay path in
+  check bool "the interrupted run loses the output no row names" false
+    (Sys.file_exists in_interrupted);
+  check bool "the finished run's directory was not opened" true
+    (Sys.file_exists in_finished);
+  [ "finished"; "interrupted" ]
+  |> List.iter (fun run_id ->
+    let run = R.get replayed ~run_id |> Option.get in
+    check bool (run_id ^ " run keeps its input") true
+      (run.input_availability = R.Available));
+  remove_if_exists path
+;;
+
 let registration_row lane_key =
   Printf.sprintf
     {|{"event":"register","id":"exact-lane-pin","started_at":30.0,"registration":{"lane":%S,"actor":"keeper-a","input":{"kind":"file","bytes":20,"sha256":"4f8c3b7d2a1e9f6c5b0a8d7e6f5c4b3a2918273645546372819a0b1c2d3e4f50"}}}|}
@@ -2086,6 +2120,8 @@ let () =
             test_a_changed_payload_file_is_refused_not_served
         ; test_case "replay removes payload files no row names" `Quick
             test_replay_removes_payload_files_no_row_names
+        ; test_case "replay opens the directories of the runs it settled" `Quick
+            test_replay_opens_the_directories_of_runs_it_settled
         ; test_case "a partial replay leaves payload files alone" `Quick
             test_a_partial_replay_leaves_payload_files_alone
         ; test_case "a replay that skipped an unreadable row leaves payload files alone" `Quick

@@ -583,7 +583,8 @@ let payload_path ~log_path ~run_id kind ~sha256 =
 
 (* Written before the row that points at it, so a durable row always names a
    file that exists. A row whose append then fails leaves the file behind for
-   the replay sweep. *)
+   the replay sweep. When the producer completes the run later, the sweep does
+   not open its directory, and the file goes when the run is evicted. *)
 let write_payload ~log_path ~run_id kind value =
   let text = Yojson.Safe.to_string value in
   let sha256 = Agent_core_sha256.(digest_string text |> to_hex) in
@@ -949,14 +950,27 @@ let sweep_payload_dirs t ~log_path =
   let root = Filename.concat (Filename.dirname log_path) payload_dirname in
   let sweep parent =
     let names = Payload_directory.names parent in
+    let entries = Store.list_entries t.store in
     let referenced =
       List.fold_left
         (fun acc (entry : Store.entry) ->
           String_map.add entry.id (referenced_leaves entry) acc)
         String_map.empty
-        (Store.list_entries t.store)
+        entries
     in
     let retired_ids = String_set.of_list (Store.retired_ids t.store) in
+    (* The completion a producer appended names the files it wrote, so the
+       directory of such a run is not opened: every start would otherwise open
+       the directory of every retained run. An output whose completion never
+       reached the log belongs to a run the replay settled itself. *)
+    let completed_by_producer =
+      entries
+      |> List.filter_map (fun (entry : Store.entry) ->
+        match entry.status with
+        | Store.Completed { Payload.origin = Producer; _ } -> Some entry.id
+        | Store.Completed { Payload.origin = Restart_replay; _ } | Store.Running -> None)
+      |> String_set.of_list
+    in
     (* These counters belong only to this synchronous startup sweep. Increment
        immediately after each joined operation acknowledges its successful
        effect, so a later failure cannot erase earlier successful removals. *)
@@ -966,7 +980,7 @@ let sweep_payload_dirs t ~log_path =
     let on_unlink () = incr unlinked_entries in
     let on_directory_removed () = incr removed_run_directories in
     let sweep_entry name =
-      if String_set.mem name retired_ids
+      if String_set.mem name retired_ids || String_set.mem name completed_by_producer
       then Ok ()
       else
         match Payload_directory.with_child parent name (fun directory ->

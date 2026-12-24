@@ -468,29 +468,31 @@ let find_at_ends held ends =
 let under by_cable ~patch_id ~cable_id =
   Option.value (Cable_map.find_opt (patch_id, cable_id) by_cable) ~default:[]
 
-type tallies = (Patchbay_signal.cable_ends * tally) list Cable_map.t
-
-let no_tallies = Cable_map.empty
-
-let tally_line tallies (line : t) =
+let add_line ~merge by_cable (line : t) added =
   Cable_map.update
     (line.patch_id, line.cable_id)
     (fun held ->
       Some
-        (add_at_ends ~merge:merge_tally
-           (Option.value held ~default:[])
-           line.ends (tally_of_line line)))
-    tallies
+        (add_at_ends ~merge (Option.value held ~default:[]) line.ends added))
+    by_cable
 
-let merge_tallies a b =
+let union_at_ends ~merge a b =
   Cable_map.union
     (fun _ held added ->
       Some
         (List.fold_left
-           (fun held (ends, tally) ->
-             add_at_ends ~merge:merge_tally held ends tally)
+           (fun held (ends, value) -> add_at_ends ~merge held ends value)
            held added))
     a b
+
+type tallies = (Patchbay_signal.cable_ends * tally) list Cable_map.t
+
+let no_tallies = Cable_map.empty
+
+let tally_line tallies line =
+  add_line ~merge:merge_tally tallies line (tally_of_line line)
+
+let merge_tallies a b = union_at_ends ~merge:merge_tally a b
 
 let sum_tallies = function
   | [] -> None
@@ -515,6 +517,52 @@ let row_keepers tallies =
              List.rev_append tally.row_keepers names)
            names by_ends)
        tallies [])
+
+(* --- Deliveries by half hour --- *)
+
+module Slot_map = Map.Make (Int)
+
+type slot_counts =
+  (Patchbay_signal.cable_ends * int Slot_map.t) list Cable_map.t
+
+let no_slot_counts = Cable_map.empty
+
+let add_slots a b = Slot_map.union (fun _ held added -> Some (held + added)) a b
+
+let count_slot counts (line : t) =
+  match line.outcome with
+  | Delivered _ ->
+      add_line ~merge:add_slots counts line
+        (Slot_map.singleton (Half_hour_slots.start_of line.at) 1)
+  | Already_held _ | Refused _ | Not_delivered _ -> counts
+
+let merge_slot_counts a b = union_at_ends ~merge:add_slots a b
+
+let slots_of_day counts ~now =
+  let first = Half_hour_slots.first_of_day ~now
+  and last = Half_hour_slots.start_of now in
+  Cable_map.map
+    (List.map (fun (ends, slots) ->
+         ( ends,
+           Slot_map.filter
+             (fun starts_at _ -> first <= starts_at && starts_at <= last)
+             slots )))
+    counts
+
+type delivery_slot = { slot_starts_at : int; slot_delivered : int }
+
+let delivery_slots counts ~patch_id (cable : Patchbay_signal.cable) =
+  match
+    find_at_ends
+      (under counts ~patch_id ~cable_id:cable.id)
+      (Patchbay_signal.ends_of_cable cable)
+  with
+  | None -> []
+  | Some slots ->
+      List.map
+        (fun (slot_starts_at, slot_delivered) ->
+          { slot_starts_at; slot_delivered })
+        (Slot_map.bindings slots)
 
 (* --- Rows still waiting --- *)
 

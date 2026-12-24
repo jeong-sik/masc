@@ -538,12 +538,11 @@ let filter_ordinary_snapshot_for_reader
   then snap, 0
   else (
     let store_ready =
-      String.equal (Board_dispatch.backend_name ()) "jsonl"
-      &&
-      match base_path with
-      | None -> true
-      | Some bp ->
-        Result.is_ok (Board_dispatch.check_store_workspace ~base_path:bp (Board_dispatch.backend ()))
+      match Board_dispatch.started (), base_path with
+      | None, _ -> false
+      | Some _, None -> true
+      | Some store, Some base_path ->
+        Result.is_ok (Board_dispatch.check_store_workspace ~base_path store)
     in
     let board_cache : (string, bool) Hashtbl.t = Hashtbl.create 16 in
     let can_read_post_id (pid : Board_types.Post_id.t) =

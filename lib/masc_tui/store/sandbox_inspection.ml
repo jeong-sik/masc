@@ -5,6 +5,7 @@ open Wire_infra
 type section = Resources | Metrics | Events
 
 type cleanup =
+  | Not_run_yet
   | Declaration_unread of string
   | Still_running
   | Finished of Sandboxes_graphql_t.keeper_cleanup_result
@@ -98,27 +99,31 @@ let summary ~lang = function
       in
       "24h · " ^ scope ^ calls_label ~lang m, tone
 
+(* No row for a Keeper means a pass ran and had nothing to say about it. *)
 let cleanup_of ~keeper (cleanup : Sandboxes_graphql_t.keeper_cleanup) =
-  let passed_over =
-    match cleanup.cleanup_pass with
-    | None -> []
-    | Some pass ->
-        List.filter_map
-          (fun (unread : Sandboxes_graphql_t.keeper_cleanup_unreadable) ->
-            if String.equal unread.cu_keeper keeper then
-              Some (Declaration_unread unread.cu_reason)
+  match cleanup with
+  | { cleanup_pass = None; cleanup_results = [] } -> [ Not_run_yet ]
+  | { cleanup_pass; cleanup_results } ->
+      let passed_over =
+        match cleanup_pass with
+        | None -> []
+        | Some pass ->
+            List.filter_map
+              (fun (unread : Sandboxes_graphql_t.keeper_cleanup_unreadable) ->
+                if String.equal unread.cu_keeper keeper then
+                  Some (Declaration_unread unread.cu_reason)
+                else None)
+              pass.cleanup_unreadable
+            @ if List.exists (String.equal keeper) pass.cleanup_still_running then
+                [ Still_running ]
+              else []
+      in
+      passed_over
+      @ List.filter_map
+          (fun (result : Sandboxes_graphql_t.keeper_cleanup_result) ->
+            if String.equal result.cr_keeper keeper then Some (Finished result)
             else None)
-          pass.cleanup_unreadable
-        @ if List.exists (String.equal keeper) pass.cleanup_still_running then
-            [ Still_running ]
-          else []
-  in
-  passed_over
-  @ List.filter_map
-      (fun (result : Sandboxes_graphql_t.keeper_cleanup_result) ->
-        if String.equal result.cr_keeper keeper then Some (Finished result)
-        else None)
-      cleanup.cleanup_results
+          cleanup_results
 
 let cleanup_to_check (cleanup : Sandboxes_graphql_t.keeper_cleanup) =
   let passed_over =

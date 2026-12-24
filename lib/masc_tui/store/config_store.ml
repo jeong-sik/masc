@@ -185,25 +185,16 @@ let field_label ~lang (f : Wire_config.schema_field) =
   | "tui.language" -> Say.resolve lang (Say.make ~ko:"UI 언어" ~en:"UI Language")
   | "tui.board_sort" ->
       Say.resolve lang (Say.make ~ko:"보드 기본 정렬" ~en:"Default Board Sort")
-  | "tui.candle" -> Say.resolve lang (Say.make ~ko:"캔들 스타일" ~en:"Candle Style")
   | "tui.hints_visible" ->
       Say.resolve lang (Say.make ~ko:"하단 단축키 힌트" ~en:"Footer Key Hints")
   | "tui.reduce_motion" ->
       Say.resolve lang (Say.make ~ko:"모션 줄이기" ~en:"Reduce Motion")
-  | "tui.opening" ->
-      Say.resolve lang (Say.make ~ko:"시작 화면" ~en:"Startup View")
-  | "tui.help_hint_shown" ->
-      Say.resolve lang (Say.make ~ko:"도움말 힌트 표시 완료" ~en:"Help Hint Shown")
   | "tui.audio_input_device" ->
       Say.resolve lang (Say.make ~ko:"음성 입력 장치" ~en:"Audio Input Device")
   | _ -> Wire_config.field_leaf_label ~lang f
 
 let valid_board_sort_values =
   List.map Wire_board.board_sort_to_string Wire_board.all_board_sorts
-
-let valid_candle_values = [ "painted"; "dotted" ]
-
-let valid_opening_values = [ "overview"; "last"; "keeper" ]
 
 let canonical_theme_name_opt (s : string) =
   let trimmed = String.trim s in
@@ -223,22 +214,6 @@ let tui_friendly_description ~(full_key : string) ~(default : string)
       if String.equal trimmed "" || String.equal trimmed placeholder then
         Some default
       else existing
-
-let normalize_enum_field_value ~allowed (v : Wire_config.field_value) :
-    Wire_config.field_value =
-  match v with
-  | Wire_config.Val_string s ->
-      let norm = String.lowercase_ascii (String.trim s) in
-      if List.exists (String.equal norm) allowed then Wire_config.Val_string norm
-      else v
-  | Wire_config.Val_bool _
-  | Wire_config.Val_int _
-  | Wire_config.Val_float _
-  | Wire_config.Val_string_list _
-  | Wire_config.Val_structured _
-  | Wire_config.Val_secret _
-  | Wire_config.Val_null ->
-      v
 
 let normalize_tui_schema_field ~(prefs : Wire_config.tui_preferences option)
     (f : Wire_config.schema_field) : Wire_config.schema_field =
@@ -311,36 +286,6 @@ let normalize_tui_schema_field ~(prefs : Wire_config.tui_preferences option)
             f.description;
         value;
       }
-  | "tui.candle" ->
-      let value =
-        normalize_enum_field_value ~allowed:valid_candle_values f.value
-      in
-      {
-        f with
-        kind = Wire_config.Field_enum valid_candle_values;
-        reload_scope = Wire_config.Hot_reload;
-        description =
-          tui_friendly_description ~full_key:f.full_key
-            ~default:"Candle illustration style (painted or dotted)"
-            f.description;
-        value;
-      }
-  | "tui.opening" ->
-      let value =
-        normalize_enum_field_value ~allowed:valid_opening_values f.value
-      in
-      {
-        f with
-        kind = Wire_config.Field_enum valid_opening_values;
-        reload_scope = Wire_config.Restart_required;
-        description =
-          tui_friendly_description ~full_key:f.full_key
-            ~default:
-              "Initial screen opened on launch (overview, last, or keeper; \
-               takes effect on next TUI start)"
-            f.description;
-        value;
-      }
   | "tui.hints_visible" ->
       {
         f with
@@ -357,15 +302,6 @@ let normalize_tui_schema_field ~(prefs : Wire_config.tui_preferences option)
         description =
           tui_friendly_description ~full_key:f.full_key
             ~default:"Reduce spinner and animation frame cadence" f.description;
-      }
-  | "tui.help_hint_shown" ->
-      {
-        f with
-        reload_scope = Wire_config.Hot_reload;
-        description =
-          tui_friendly_description ~full_key:f.full_key
-            ~default:"Whether the initial help key hint has been retired"
-            f.description;
       }
   | "tui.audio_input_device" ->
       {

@@ -119,8 +119,8 @@ let handle_runtime_config_raw_post state agent_name req reqd body_str =
    [tui] table of runtime.toml, parsed at the door (RFC-0482 §3.1). The edit
    goes through Runtime's config write lock and commit, so the commit
    announces runtime_config_changed like every other save. A change that
-   leaves the text as it is -- a second visit to the same chat, a hint
-   already retired -- writes, audits and announces nothing. The [tui] keys
+   leaves the text as it is, such as the theme already stored, writes, audits
+   and announces nothing. The [tui] keys
    are not read by the Skill catalog, so, as when the terminal wrote them
    itself, the commit does not republish it. The answer carries the commit
    receipt and not the file: the reader already holds its choice. *)

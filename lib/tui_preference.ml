@@ -1,50 +1,32 @@
 (* The [tui] table of runtime.toml and the changes a terminal reader makes to
-   it (RFC-0482 §3.1). The server parses a change at its door and writes it
-   with [edit]; the terminal reads the same keys back through [Key]. *)
+   it (RFC-0482 §3.1). The server parses a change at its door, writes it with
+   [edit] and reads the table back with [read_settings]. *)
 
 let table = Runtime_toml_namespace.(key Tui)
 
-module Key = struct
-  type t =
-    | Opening
-    | Opening_keeper
-    | Last_chat_keeper
-    | Theme
-    | Language
-    | Board_sort
-    | Candle
-    | Help_hint_shown
-    | Reduce_motion
-    | Lift_colours
-    | Table_frame
-    | Hints_visible
-    | Coalesce_queued_input
-    | User_input_priority_next
-    | Midi_soundfont
-    | Audio_input_device
-    | Pele_timeout_s
+type key =
+  | Theme
+  | Language
+  | Board_sort
+  | Reduce_motion
+  | Hints_visible
+  | Coalesce_queued_input
+  | Midi_soundfont
+  | Audio_input_device
+  | Pele_timeout_s
 
-  let name = function
-    | Opening -> "opening"
-    | Opening_keeper -> "opening_keeper"
-    | Last_chat_keeper -> "last_chat_keeper"
-    | Theme -> "theme"
-    | Language -> "language"
-    | Board_sort -> "board_sort"
-    | Candle -> "candle"
-    | Help_hint_shown -> "help_hint_shown"
-    | Reduce_motion -> "reduce_motion"
-    | Lift_colours -> "lift_colours"
-    | Table_frame -> "table_frame"
-    | Hints_visible -> "hints_visible"
-    | Coalesce_queued_input -> "coalesce_queued_input"
-    | User_input_priority_next -> "user_input_priority_next"
-    | Midi_soundfont -> "midi_soundfont"
-    | Audio_input_device -> "audio_input_device"
-    | Pele_timeout_s -> "pele_timeout_s"
+let key_name = function
+  | Theme -> "theme"
+  | Language -> "language"
+  | Board_sort -> "board_sort"
+  | Reduce_motion -> "reduce_motion"
+  | Hints_visible -> "hints_visible"
+  | Coalesce_queued_input -> "coalesce_queued_input"
+  | Midi_soundfont -> "midi_soundfont"
+  | Audio_input_device -> "audio_input_device"
+  | Pele_timeout_s -> "pele_timeout_s"
 
-  let doc_path key = table ^ "." ^ name key
-end
+let doc_path key = table ^ "." ^ key_name key
 
 type language =
   | Lang_ko
@@ -59,178 +41,61 @@ let language_of_string value =
   let value = String.lowercase_ascii (String.trim value) in
   List.find_opt (fun language -> String.equal (language_to_string language) value) all_of_language
 
-type candle =
-  | Painted
-  | Dotted
-[@@deriving enumerate]
-
-let candle_to_string = function
-  | Painted -> "painted"
-  | Dotted -> "dotted"
-
-let candle_of_string value =
-  List.find_opt (fun candle -> String.equal (candle_to_string candle) value) all_of_candle
-
-type opening =
-  | Overview
-  | Last of Keeper_id.Keeper_name.t option
-  | Keeper of Keeper_id.Keeper_name.t
-
-let keeper_name_of_doc doc key =
-  let path = Key.doc_path key in
-  match List.assoc_opt path doc with
-  | None -> Ok None
-  | Some (Keeper_toml_loader.Toml_string name) ->
-    (match Keeper_id.Keeper_name.of_string name with
-     | Ok name -> Ok (Some name)
-     | Error reason -> Error (Printf.sprintf "Invalid [%s].%s: %s" table (Key.name key) reason))
-  | Some (Keeper_toml_loader.Toml_int _)
-  | Some (Keeper_toml_loader.Toml_float _)
-  | Some (Keeper_toml_loader.Toml_bool _)
-  | Some (Keeper_toml_loader.Toml_string_array _)
-  | Some (Keeper_toml_loader.Toml_array _)
-  | Some (Keeper_toml_loader.Toml_table _)
-  | Some (Keeper_toml_loader.Toml_inline_table _)
-  | Some (Keeper_toml_loader.Toml_table_array _)
-  | Some (Keeper_toml_loader.Toml_offset_datetime _)
-  | Some (Keeper_toml_loader.Toml_local_datetime _)
-  | Some (Keeper_toml_loader.Toml_local_date _)
-  | Some (Keeper_toml_loader.Toml_local_time _) ->
-    Error (Printf.sprintf "[%s].%s must be a Keeper name string" table (Key.name key))
-
-let opening_keeper_of_doc doc = keeper_name_of_doc doc Key.Opening_keeper
-let last_chat_keeper_of_doc doc = keeper_name_of_doc doc Key.Last_chat_keeper
-
-let opening_of_doc doc =
-  match List.assoc_opt (Key.doc_path Key.Opening) doc with
-  | None | Some (Keeper_toml_loader.Toml_string "overview") -> Ok Overview
-  | Some (Keeper_toml_loader.Toml_string "last") ->
-    (match last_chat_keeper_of_doc doc with
-     | Ok (Some name) -> Ok (Last (Some name))
-     | Ok None -> Result.map (fun name -> Last name) (opening_keeper_of_doc doc)
-     | Error reason -> Error reason)
-  | Some (Keeper_toml_loader.Toml_string "keeper") ->
-    (match opening_keeper_of_doc doc with
-     | Ok (Some name) -> Ok (Keeper name)
-     | Ok None -> Error "[tui].opening = keeper needs opening_keeper"
-     | Error reason -> Error reason)
-  | Some (Keeper_toml_loader.Toml_string value) -> Error ("Unknown [tui].opening: " ^ value)
-  | Some (Keeper_toml_loader.Toml_int _)
-  | Some (Keeper_toml_loader.Toml_float _)
-  | Some (Keeper_toml_loader.Toml_bool _)
-  | Some (Keeper_toml_loader.Toml_string_array _)
-  | Some (Keeper_toml_loader.Toml_array _)
-  | Some (Keeper_toml_loader.Toml_table _)
-  | Some (Keeper_toml_loader.Toml_inline_table _)
-  | Some (Keeper_toml_loader.Toml_table_array _)
-  | Some (Keeper_toml_loader.Toml_offset_datetime _)
-  | Some (Keeper_toml_loader.Toml_local_datetime _)
-  | Some (Keeper_toml_loader.Toml_local_date _)
-  | Some (Keeper_toml_loader.Toml_local_time _) ->
-    Error "[tui].opening must be overview, last, or keeper"
-
 type change =
-  | Chat_visited of Keeper_id.Keeper_name.t
   | Theme_chosen of string option
   | Language_chosen of language
   | Board_sort_chosen of Board_dispatch.sort_order
-  | Candle_chosen of candle
-  | Help_hint_retired
-
-let scalar content key value = Toml_line_editor.edit_table_scalar content ~path:table ~key:(Key.name key) ~value
 
 let edit change content =
-  match change with
-  | Chat_visited keeper ->
-    let name = Some (Keeper_id.Keeper_name.to_string keeper) in
-    Result.bind (scalar content Key.Last_chat_keeper name) (fun content ->
-      (* Remember the target as the opening one only while the reader opens on
-         the last chat; the other openings keep their own target. *)
-      match Keeper_toml_loader.parse_toml content with
-      | Ok doc ->
-        (match opening_of_doc doc with
-         | Ok (Last _) -> scalar content Key.Opening_keeper name
-         | Ok (Overview | Keeper _) | Error _ -> Ok content)
-      | Error _ -> Ok content)
-  | Theme_chosen theme -> scalar content Key.Theme theme
-  | Language_chosen language -> scalar content Key.Language (Some (language_to_string language))
-  | Board_sort_chosen sort ->
-    scalar content Key.Board_sort (Some (Board_dispatch.sort_order_to_string sort))
-  | Candle_chosen candle -> scalar content Key.Candle (Some (candle_to_string candle))
-  | Help_hint_retired ->
-    Toml_line_editor.edit_table_bool content ~path:table ~key:(Key.name Key.Help_hint_shown)
-      ~value:true
+  let key, value =
+    match change with
+    | Theme_chosen theme -> Theme, theme
+    | Language_chosen language -> Language, Some (language_to_string language)
+    | Board_sort_chosen sort -> Board_sort, Some (Board_dispatch.sort_order_to_string sort)
+  in
+  Toml_line_editor.edit_table_scalar content ~path:table ~key:(key_name key) ~value
 
-(* The wire form: one object per change, its kind in [change] and, for a
-   kind that carries a value, one more field. *)
-type valued_kind =
-  | Chat_visited_kind
+(* The wire form: one object per change, its kind in [change] and its value in
+   the field that kind names. *)
+type kind =
   | Theme_kind
   | Language_kind
   | Board_sort_kind
-  | Candle_kind
 [@@deriving enumerate]
 
-type kind =
-  | Valued of valued_kind
-  | Help_hint_kind
-[@@deriving enumerate]
-
-let valued_kind_name = function
-  | Chat_visited_kind -> "chat_visited"
+let kind_name = function
   | Theme_kind -> "theme"
   | Language_kind -> "language"
   | Board_sort_kind -> "board_sort"
-  | Candle_kind -> "candle"
 
-let kind_name = function
-  | Valued valued -> valued_kind_name valued
-  | Help_hint_kind -> "help_hint_retired"
-
-let valued_field = function
-  | Chat_visited_kind -> "keeper"
+let value_field = function
   | Theme_kind -> "theme"
   | Language_kind -> "language"
   | Board_sort_kind -> "sort"
-  | Candle_kind -> "candle"
 
 let kind_of_change = function
-  | Chat_visited _ -> Valued Chat_visited_kind
-  | Theme_chosen _ -> Valued Theme_kind
-  | Language_chosen _ -> Valued Language_kind
-  | Board_sort_chosen _ -> Valued Board_sort_kind
-  | Candle_chosen _ -> Valued Candle_kind
-  | Help_hint_retired -> Help_hint_kind
+  | Theme_chosen _ -> Theme_kind
+  | Language_chosen _ -> Language_kind
+  | Board_sort_chosen _ -> Board_sort_kind
 
 let kind_field_name = "change"
 let change_kind change = kind_name (kind_of_change change)
-
-let key_of_change = function
-  | Chat_visited _ -> Key.Last_chat_keeper
-  | Theme_chosen _ -> Key.Theme
-  | Language_chosen _ -> Key.Language
-  | Board_sort_chosen _ -> Key.Board_sort
-  | Candle_chosen _ -> Key.Candle
-  | Help_hint_retired -> Key.Help_hint_shown
 
 let optional_string = function
   | None -> `Null
   | Some value -> `String value
 
 let change_to_yojson change =
-  let valued kind value = [ valued_field kind, value ] in
-  let value_fields =
+  let value =
     match change with
-    | Chat_visited keeper ->
-      valued Chat_visited_kind (`String (Keeper_id.Keeper_name.to_string keeper))
-    | Theme_chosen theme -> valued Theme_kind (optional_string theme)
-    | Language_chosen language -> valued Language_kind (`String (language_to_string language))
-    | Board_sort_chosen sort ->
-      valued Board_sort_kind (`String (Board_dispatch.sort_order_to_string sort))
-    | Candle_chosen candle -> valued Candle_kind (`String (candle_to_string candle))
-    | Help_hint_retired -> []
+    | Theme_chosen theme -> optional_string theme
+    | Language_chosen language -> `String (language_to_string language)
+    | Board_sort_chosen sort -> `String (Board_dispatch.sort_order_to_string sort)
   in
-  `Assoc ((kind_field_name, `String (change_kind change)) :: value_fields)
+  `Assoc
+    [ kind_field_name, `String (change_kind change)
+    ; value_field (kind_of_change change), value
+    ]
 
 let ( let* ) = Result.bind
 
@@ -258,9 +123,6 @@ let parsed ~field of_string value =
 
 let change_of_value kind ~field value =
   match kind with
-  | Chat_visited_kind ->
-    let* name = string_value ~field value in
-    Result.map (fun keeper -> Chat_visited keeper) (Keeper_id.Keeper_name.of_string name)
   | Theme_kind -> Result.map (fun theme -> Theme_chosen theme) (name_or_null ~field value)
   | Language_kind ->
     Result.map (fun language -> Language_chosen language) (parsed ~field language_of_string value)
@@ -268,7 +130,6 @@ let change_of_value kind ~field value =
     Result.map
       (fun sort -> Board_sort_chosen sort)
       (parsed ~field Board_dispatch.sort_order_of_string_opt value)
-  | Candle_kind -> Result.map (fun candle -> Candle_chosen candle) (parsed ~field candle_of_string value)
 
 let rec first_repeated = function
   | [] -> None
@@ -290,53 +151,54 @@ let change_of_yojson = function
          | Some kind -> Ok kind
          | None -> Error ("unknown change " ^ name))
     in
-    (match kind, List.remove_assoc kind_field_name fields with
-     | Help_hint_kind, [] -> Ok Help_hint_retired
-     | Valued valued, [ (name, value) ] when String.equal name (valued_field valued) ->
-       change_of_value valued ~field:name value
-     | Valued valued, [] -> Error (valued_field valued ^ " is required")
-     | (Help_hint_kind | Valued _), (name, _) :: _ ->
-       Error (Printf.sprintf "unknown field %s for %s" name (kind_name kind)))
+    let field = value_field kind in
+    (match List.assoc_opt field fields, List.remove_assoc field (List.remove_assoc kind_field_name fields) with
+     | _, (name, _) :: _ -> Error (Printf.sprintf "unknown field %s for %s" name (kind_name kind))
+     | None, [] -> Error (field ^ " is required")
+     | Some value, [] -> change_of_value kind ~field value)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "a change must be an object"
 
-(* The read side: what a terminal reader starts with. The rules are the ones
-   the terminal used when it read the file itself, so moving the read to the
-   server changes where the file is found, not what it says. *)
 type settings =
-  { opening : (opening, string) result
-  ; last_chat_keeper : (Keeper_id.Keeper_name.t option, string) result
-  ; theme : string option
+  { theme : string option
   ; language : string option
   ; board_sort : string option
-  ; candle : string option
   ; reduce_motion : bool option
-  ; lift_colours : bool option
-  ; table_frame : bool option
   ; hints_visible : bool option
-  ; help_hint_shown : bool option
   ; coalesce_queued_input : bool option
   ; send_on_stop : bool option
-  ; user_input_priority_next : bool option
   ; midi_soundfont : string option
   ; audio_input_device : string option
   ; pele_timeout_s : float option
   }
 
-let string_of_doc doc key = Keeper_toml_loader.toml_string_opt doc (Key.doc_path key)
-let bool_of_doc doc key = Keeper_toml_loader.toml_bool_opt doc (Key.doc_path key)
+let nothing_stored =
+  { theme = None
+  ; language = None
+  ; board_sort = None
+  ; reduce_motion = None
+  ; hints_visible = None
+  ; coalesce_queued_input = None
+  ; send_on_stop = None
+  ; midi_soundfont = None
+  ; audio_input_device = None
+  ; pele_timeout_s = None
+  }
+
+let string_of_doc doc key = Keeper_toml_loader.toml_string_opt doc (doc_path key)
+let bool_of_doc doc key = Keeper_toml_loader.toml_bool_opt doc (doc_path key)
 
 (* A blank device is "no stored pick", like an absent one: a blank name passed
    on would reach the capture as a device to open. *)
 let audio_input_device_of_doc doc =
-  match string_of_doc doc Key.Audio_input_device with
+  match string_of_doc doc Audio_input_device with
   | Some device when not (String.equal (String.trim device) "") -> Some (String.trim device)
   | Some _ | None -> None
 
 let valid_pele_timeout seconds = Float.is_finite seconds && seconds >= 0.0
 
 let pele_timeout_of_doc doc =
-  match Keeper_toml_loader.toml_float_opt doc (Key.doc_path Key.Pele_timeout_s) with
+  match Keeper_toml_loader.toml_float_opt doc (doc_path Pele_timeout_s) with
   | Some seconds when valid_pele_timeout seconds -> Some seconds
   | Some _ | None -> None
 
@@ -349,82 +211,43 @@ let send_on_stop_of_text text =
   | Ok (Some config) -> Option.map (fun stt -> stt.Voice_config.send_on_stop) config.Voice_config.stt
   | Ok None | Error _ -> None
 
-let settings_of_reading reading =
-  let text =
-    match reading with
-    | Ok text -> text
-    | Error _ -> None
-  in
-  (* The reason the history is unavailable says which step failed and no
-     more: a parse error quotes the file's own keys and tables, and a read
-     error names its path, neither of which belongs to the [tui] table this
-     answer is limited to. The server logs the detail. *)
-  let doc_reading =
-    match reading with
-    | Ok None -> Ok None
-    | Error _ -> Error "runtime.toml could not be read"
-    | Ok (Some text) ->
-      (match Keeper_toml_loader.parse_toml text with
-       | Ok doc -> Ok (Some doc)
-       | Error detail ->
-         Log.Server.warn "tui preferences: runtime.toml does not parse: %s" detail;
-         Error "runtime.toml does not parse")
-  in
-  let doc =
-    match doc_reading with
-    | Ok doc -> doc
-    | Error _ -> None
-  in
-  let read extract = Option.bind doc extract in
-  { opening =
-      (match doc with
-       | Some doc -> opening_of_doc doc
-       | None -> Ok Overview)
-  ; last_chat_keeper =
-      (match doc_reading with
-       | Ok (Some doc) -> last_chat_keeper_of_doc doc
-       | Ok None -> Ok None
-       | Error reason -> Error ("Conversation history unavailable: " ^ reason))
-  ; theme = read (fun doc -> string_of_doc doc Key.Theme)
-  ; language = read (fun doc -> string_of_doc doc Key.Language)
-  ; board_sort = read (fun doc -> string_of_doc doc Key.Board_sort)
-  ; candle = read (fun doc -> string_of_doc doc Key.Candle)
-  ; reduce_motion = read (fun doc -> bool_of_doc doc Key.Reduce_motion)
-  ; lift_colours = read (fun doc -> bool_of_doc doc Key.Lift_colours)
-  ; table_frame = read (fun doc -> bool_of_doc doc Key.Table_frame)
-  ; hints_visible = read (fun doc -> bool_of_doc doc Key.Hints_visible)
-  ; help_hint_shown = read (fun doc -> bool_of_doc doc Key.Help_hint_shown)
-  ; coalesce_queued_input = read (fun doc -> bool_of_doc doc Key.Coalesce_queued_input)
-  ; send_on_stop = Option.bind text send_on_stop_of_text
-  ; user_input_priority_next = read (fun doc -> bool_of_doc doc Key.User_input_priority_next)
-  ; midi_soundfont = read (fun doc -> string_of_doc doc Key.Midi_soundfont)
-  ; audio_input_device = read audio_input_device_of_doc
-  ; pele_timeout_s = read pele_timeout_of_doc
-  }
+let settings_of_text text =
+  Keeper_toml_loader.parse_toml text
+  |> Result.map (fun doc ->
+    { theme = string_of_doc doc Theme
+    ; language = string_of_doc doc Language
+    ; board_sort = string_of_doc doc Board_sort
+    ; reduce_motion = bool_of_doc doc Reduce_motion
+    ; hints_visible = bool_of_doc doc Hints_visible
+    ; coalesce_queued_input = bool_of_doc doc Coalesce_queued_input
+    ; send_on_stop = send_on_stop_of_text text
+    ; midi_soundfont = string_of_doc doc Midi_soundfont
+    ; audio_input_device = audio_input_device_of_doc doc
+    ; pele_timeout_s = pele_timeout_of_doc doc
+    })
 
 let settings_cache : settings File_version_cache.Strict.t =
   File_version_cache.Strict.create ~max_entries:16 ()
 
-let read_settings_uncached ~path =
-  let reading =
-    match Unix.stat path with
-    | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Ok None
-    | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
-    | (_ : Unix.stats) ->
-      (try Ok (Some (Fs_compat.load_file path)) with
-       | Sys_error reason -> Error reason)
-  in
-  (match reading with
-   | Error detail -> Log.Server.warn "tui preferences: %s could not be read: %s" path detail
-   | Ok (Some _ | None) -> ());
-  let settings = settings_of_reading reading in
-  match reading, settings.opening, settings.last_chat_keeper with
-  | Ok (Some _), Ok _, Ok _ -> Ok settings
-  | (Ok (Some _ | None) | Error _), (Ok _ | Error _), (Ok _ | Error _) -> Error settings
+let load_settings path =
+  match Unix.stat path with
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Ok nothing_stored
+  | exception Unix.Unix_error (error, _, _) ->
+    Error ("could not be read: " ^ Unix.error_message error)
+  | (_ : Unix.stats) ->
+    (match Fs_compat.load_file path with
+     | exception Sys_error reason -> Error ("could not be read: " ^ reason)
+     | text ->
+       Result.map_error (fun detail -> "does not parse: " ^ detail) (settings_of_text text))
 
+(* The cache keeps only what a present file said, so a file that failed is
+   read again. The terminal is told nothing of the failure: a parse error
+   quotes the file's other tables and a read error names its path. *)
 let read_settings ~path =
   match
-    File_version_cache.Strict.load_regular settings_cache path ~decode:(fun () ->
-      read_settings_uncached ~path)
+    File_version_cache.Strict.load_regular settings_cache path ~decode:(fun () -> load_settings path)
   with
-  | Ok settings | Error settings -> settings
+  | Ok settings -> settings
+  | Error detail ->
+    Log.Server.warn "tui preferences: %s %s" path detail;
+    nothing_stored

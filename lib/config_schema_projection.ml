@@ -607,9 +607,8 @@ let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : 
       | ("providers" | "models" | "runtime" | "media_readers"
         | "browser" | "machines" | "typesafeai") :: _ -> true
       | "lsp" :: "servers" :: _ -> true
-      (* The TUI applies its own settings as they are saved. The screen it
-         opens on is read once, when it starts. *)
-      | "tui" :: leaf -> leaf <> [ "opening" ]
+      (* The TUI applies its own settings as they are saved. *)
+      | "tui" :: _ -> true
       | _ ->
         (match segs with
          | [ "slack"; ("enabled" | "trigger_policy") ] -> true

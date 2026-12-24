@@ -35,7 +35,7 @@ async function changeSchedules(page: Page) {
   await page.locator('#schedule-title').fill('제목만 변경')
   await submit()
   await detail.getByText('제목만 변경', { exact: true }).first().waitFor()
-  await detail.getByText('매일 11:30:00 Asia/Seoul', { exact: true }).first().waitFor()
+  await detail.getByText('매일 11:30 Asia/Seoul', { exact: true }).first().waitFor()
   const previousEdit = page.url()
 
   // The edited instance only exists until reload. Its address must not

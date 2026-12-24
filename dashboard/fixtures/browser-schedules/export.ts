@@ -25,6 +25,8 @@ function dashboardLink(value: string | undefined): string {
 const link = dashboardLink(values.dashboard)
 const result = await build({
   root, configFile: false, envFile: false, publicDir: false,
+  // The dashboard build's constants. Without a bundle hash the page sends query text, not a document id.
+  define: { __MASC_SOURCE_IDENTITY__: 'null', __MASC_DASHBOARD_BUNDLE_HASH__: 'null' },
   plugins: [dashboardRelayPlugin(), tailwindcss()],
   resolve: { alias: { '/dashboard/assets/fonts': resolve(root, 'public/assets/fonts') } },
   build: {

@@ -914,16 +914,20 @@ Proof.
   - intros [H | H]; discriminate.
 Qed.
 
-(** A part that the header names rightly, and that no zone moves, stays as it is. *)
-Theorem a_part_named_rightly_stays : forall samples h inner,
+(** A part that the header names rightly, and that no zone moves, stays as it is,
+    whichever way the zone has it go round. *)
+Theorem a_part_named_rightly_stays : forall samples h inner way,
   begins h <= turns_from h -> turns_from h + 2 <= turns_at h ->
   turns_at h <= ends h -> ends h <= samples ->
   offset inner turn_from_fine = 0%Z -> offset inner turn_from_coarse = 0%Z ->
   offset inner turn_at_fine = 0%Z -> offset inner turn_at_coarse = 0%Z ->
-  said turning (settings inner) = Some 1 ->
-  turns_of samples h inner = Always (turns_from h) (turns_at h).
+  said turning (settings inner) = Some way ->
+  turns_of samples h inner =
+    if way mod 4 =? 1 then Always (turns_from h) (turns_at h)
+    else if way mod 4 =? 3 then While_held (turns_from h) (turns_at h)
+    else Never.
 Proof.
-  intros samples h inner H1 H2 H3 H4 E1 E2 E3 E4 Eway.
+  intros samples h inner way H1 H2 H3 H4 E1 E2 E3 E4 Eway.
   assert (Hnamed : forall p own, begins h <= p -> p <= ends h ->
     named_place samples h p own = p).
   { intros p own Hp Hq. unfold named_place.

@@ -410,14 +410,16 @@ let test_work_and_board_crud_requests_and_guards () =
     (List.length (Keymap.collisions ()));
   (* 2. MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)
   (match Wire_goals.parse_goal_measure_input ~kind:"done_when" ~spec:"All CRUD wired" with
-  | Ok (Wire_goals.Measure_done_when { condition = "All CRUD wired" }) -> ()
+  | Ok (Goal_measure.Done_when { condition })
+    when String.equal (condition :> string) "All CRUD wired" -> ()
   | _ -> Alcotest.fail "done_when measure parse failed");
   (match Wire_goals.parse_goal_measure_input ~kind:"count" ~spec:"14 files" with
-  | Ok (Wire_goals.Measure_count { noun = "files"; total = 14 }) -> ()
+  | Ok (Goal_measure.Count { noun; total })
+    when String.equal (noun :> string) "files" && (total :> int) = 14 -> ()
   | _ -> Alcotest.fail "count measure parse failed");
   (match Wire_goals.parse_goal_measure_input ~kind:"quantity" ~spec:"<= 100 ms" with
-  | Ok (Wire_goals.Measure_quantity { unit = "ms"; direction = Wire_goals.At_most; target })
-    when Float.equal target 100.0 -> ()
+  | Ok (Goal_measure.Quantity { unit; direction = Goal_measure.At_most; target })
+    when String.equal (unit :> string) "ms" && Float.equal (target :> float) 100.0 -> ()
   | _ -> Alcotest.fail "quantity measure parse failed");
   Alcotest.(check bool) "invalid count measure refused" true
     (Result.is_error (Wire_goals.parse_goal_measure_input ~kind:"count" ~spec:"0 files"));
@@ -453,7 +455,11 @@ let test_work_and_board_crud_requests_and_guards () =
       {
         id = None;
         title = "Ship TUI CRUD";
-        measure = Some (Wire_goals.Measure_done_when { condition = "All routes tested" });
+        measure =
+          Some
+            (Result.get_ok
+               (Wire_goals.parse_goal_measure_input ~kind:"done_when"
+                  ~spec:"All routes tested"));
         procedure = "Check board:post-1 and test suite";
         priority = Some 2;
         due_date = None;
@@ -715,14 +721,14 @@ let test_work_and_board_crud_requests_and_guards () =
                    {
                      id = None;
                      title = "New Goal";
-                     measure = Some (Wire_goals.Measure_count { noun = "PRs"; total = 3 });
+                     measure = Some (Goal_measure.Count { noun; total });
                      procedure = "Verify Stack C PRs";
                      priority = Some 1;
                      _;
                    };
                _;
              } ->
-             true
+             String.equal (noun :> string) "PRs" && (total :> int) = 3
          | _ -> false)
        (Cmd.flatten gc_cmds));
   let m_ge_open, _ = Update.step ~now:t0 m_goals (Msg.Key_event (char_key "e")) in

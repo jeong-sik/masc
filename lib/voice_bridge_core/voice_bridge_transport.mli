@@ -20,7 +20,7 @@ val make_audio_file : format:Voice_bridge_core.clip_format -> string
     128-bit token is also the HTTP capability the dashboard fetches it by. *)
 
 val run_voice_status
-  :  ?timeout_sec:float
+  :  timeout_sec:float
   -> ?stdin_content:string
   -> string list
   -> Unix.process_status * string
@@ -45,7 +45,10 @@ type synthesis_failure =
 
 (** The HTTP calls below send [api_key], the key the endpoint names, which
     the caller resolves: this transport reads no credential of the host. An
-    endpoint that names no key takes the empty key. *)
+    endpoint that names no key takes the empty key.
+
+    One clip or one transcription may take the endpoint's [timeout_seconds],
+    or [voice_bridge.http_request_timeout_sec] when it names none. *)
 val speak_via_http_tts_to_file
   :  Voice_config.endpoint
   -> api_key:string
@@ -104,7 +107,7 @@ val speak_via_command_to_file
     (WebM, Ogg Opus, AIFF, MP4) is refused before the command runs, with the
     container named; so is a file that cannot be read.
 
-    The command uses the configured per-call process timeout. *)
+    The command has the same time limit as {!transcribe_via_http_stt}. *)
 val transcribe_via_command
   :  Voice_config.endpoint
   -> audio_file:string

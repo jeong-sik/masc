@@ -279,6 +279,44 @@ let test_catalogue_credentials_reach_stdin_and_never_argv () =
     Alcotest.(check string) "only stdin carries the fixture credential"
       "xi-api-key: fixture-catalogue-secret\n" (read "stdin"))
 
+(* A slow local speech server gets its time from the endpoint, or from the
+   workspace when the endpoint names none. *)
+let test_a_speech_request_takes_the_configured_limit () =
+  with_catalogue_processes (fun ~read ->
+    let limit_of_last_request () =
+      let rec limit = function
+        | "--max-time" :: seconds :: _ -> float_of_string seconds
+        | _ :: rest -> limit rest
+        | [] -> Alcotest.fail "the request has no time limit"
+      in
+      limit (String.split_on_char '\n' (read "argv"))
+    in
+    List.iter
+      (fun (timeout_seconds, expected) ->
+        let endpoint =
+          { (endpoint ~kind:Voice_config.Openai_compat
+               ~base_url:(Some "https://voice.invalid/v1")) with
+            Voice_config.timeout_seconds
+          }
+        in
+        (match
+           Voice_bridge_transport.transcribe_via_http_stt endpoint ~api_key:""
+             ~audio_file:"recording.wav" ~model:"fixture"
+             ~hints:Voice_transcription_hints.none
+         with
+         | Ok (_ : Yojson.Safe.t) -> ()
+         | Error message -> Alcotest.fail message);
+        Alcotest.(check (float 0.)) "transcription" expected (limit_of_last_request ());
+        (match
+           Voice_bridge_transport.speak_via_http_tts_to_file endpoint ~api_key:""
+             ~agent_id:"reader" ~message:"hello" ~voice:"fixture" ~model:"fixture"
+             ~output_file:"never-written.mp3"
+         with
+         | Error (_ : Voice_bridge_transport.synthesis_failure * string) -> ()
+         | Ok (_ : int) -> Alcotest.fail "the stand-in curl wrote no clip");
+        Alcotest.(check (float 0.)) "speech" expected (limit_of_last_request ()))
+      [ None, Env_config_runtime.Voice.http_request_timeout_sec (); Some 90., 90. ])
+
 let test_catalogue_requests_dispatch_every_endpoint_kind () =
   with_catalogue_processes (fun ~read:_ ->
     List.iter
@@ -445,6 +483,8 @@ let () =
             test_declared_kind_selects_the_same_transport_as_the_request
         ; Alcotest.test_case "credentials reach stdin and never argv" `Quick
             test_catalogue_credentials_reach_stdin_and_never_argv
+        ; Alcotest.test_case "a speech request takes the configured limit" `Quick
+            test_a_speech_request_takes_the_configured_limit
         ; Alcotest.test_case "catalogue requests dispatch every endpoint kind" `Quick
             test_catalogue_requests_dispatch_every_endpoint_kind
         ; Alcotest.test_case "catalogue credentials are typed" `Quick

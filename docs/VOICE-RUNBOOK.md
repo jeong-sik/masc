@@ -663,9 +663,9 @@ without them, and the answer says `"hints":"not_taken"`. Without either option
 the answer has no `hints`.
 
 The server takes a request of up to `transport.max_body_bytes`, 20 MiB unless
-it is changed: about 11 minutes of 16 kHz mono WAV. An HTTP endpoint has 30
-seconds to answer, or `voice_bridge.http_request_timeout_sec` when that is
-shorter. Send a long recording as MP3, or in parts.
+it is changed: about 11 minutes of 16 kHz mono WAV. Send a longer recording as
+MP3, or in parts. [How long one request may take](#how-long-one-request-may-take)
+says when an endpoint that is still working on it is given up.
 
 Measured 2026-12-25 by uploading to OpenAI directly, not with this command:
 `gpt-transcribe` on the first ten minutes of one
@@ -688,6 +688,13 @@ can send it twice, and stderr says so. `--status-fd` gets a code for the reason;
 `masc voice-transcribe --help` lists them. Interrupting the command does not
 call back a recording the server has received. A mistake in the arguments ends
 with 124, or 2 for an unusable `--status-fd`, and writes no code.
+
+### How long one request may take
+
+An endpoint's `timeout_seconds` ends one clip or one transcription there,
+whether the endpoint answers over HTTP or by a command. An endpoint that names
+none takes `[voice_bridge] http_request_timeout_sec`. A `voice_mcp` call that
+names none waits five seconds.
 
 ### There is no retry count
 

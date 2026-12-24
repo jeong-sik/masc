@@ -48,12 +48,24 @@ let command_failure_reason output =
 
 let write_text path content = Fs_compat.save_file path content
 
-let run_voice_status ?(timeout_sec = 35.0) ?(stdin_content = "") argv =
+let run_voice_status ~timeout_sec ?(stdin_content = "") argv =
   Process_eio.run_argv_with_stdin_and_status
     ~timeout_sec
     ~stdin_content
     argv
 ;;
+
+(* How long one clip or one transcription may take: the endpoint's own limit,
+   else the workspace's. *)
+let speech_time_limit_sec (endpoint : Voice_config.endpoint) =
+  Option.value
+    endpoint.timeout_seconds
+    ~default:(Env_config_runtime.Voice.http_request_timeout_sec ())
+;;
+
+(* The digits after the point stay: curl 8.13 and later refuse "35.", which is
+   how [string_of_float] writes 35 seconds. *)
+let curl_time_limit timeout_sec = [ "--max-time"; Printf.sprintf "%.3f" timeout_sec ]
 
 (* A voice command run with a refusal kept apart from an exit.
 
@@ -186,7 +198,7 @@ let check_http_audio ~metadata output_file =
   | None | Some _ -> Error (Provider Request_failed, "No valid HTTP status from TTS")
 ;;
 
-let run_audio_http_request_to_file ~url ~headers ~body_json ~output_file =
+let run_audio_http_request_to_file ~timeout_sec ~url ~headers ~body_json ~output_file =
   (* Only preparation is known to precede curl. Once curl starts, a local
      write error can mean the provider already synthesized the clip. *)
   let prepare f =
@@ -202,14 +214,14 @@ let run_audio_http_request_to_file ~url ~headers ~body_json ~output_file =
     (fun () ->
        let* () = prepare (fun () -> write_text body_file (Yojson.Safe.to_string body_json)) in
        let argv =
-         [ "curl"; "-sS"; "--max-time"; "30"; "-X"; "POST"; url
-         ; "--header"; "@-"; "--data-binary"; "@" ^ body_file
-         ; "-o"; output_file; "-w"; "%{http_code}\n%{content_type}" ]
+         [ "curl"; "-sS" ]
+         @ curl_time_limit timeout_sec
+         @ [ "-X"; "POST"; url
+           ; "--header"; "@-"; "--data-binary"; "@" ^ body_file
+           ; "-o"; output_file; "-w"; "%{http_code}\n%{content_type}" ]
        in
        let status, metadata =
-         run_voice_status
-           ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
-           ~stdin_content:(headers_on_stdin headers) argv
+         run_voice_status ~timeout_sec ~stdin_content:(headers_on_stdin headers) argv
        in
        match Process_eio.exit_reason_of_status status with
        | Completed 0 -> check_http_audio ~metadata output_file
@@ -236,6 +248,7 @@ let speak_via_http_tts_to_file endpoint ~api_key ~agent_id ~message ~voice ~mode
   in
   try
     run_audio_http_request_to_file
+      ~timeout_sec:(speech_time_limit_sec endpoint)
       ~url:request.url
       ~headers:request.headers
       ~body_json:request.body_json
@@ -248,13 +261,13 @@ let speak_via_http_tts_to_file endpoint ~api_key ~agent_id ~message ~voice ~mode
    rather than an address. The file it produces is judged the same way the HTTP
    path judges its download: a command can exit 0 and write nothing, and a
    caller told "spoke" about an empty file has been told the wrong thing. *)
-let run_audio_command_to_file (req : Voice_runtime_overlay.command_request) ~output_file =
+let run_audio_command_to_file
+      ~timeout_sec
+      (req : Voice_runtime_overlay.command_request)
+      ~output_file
+  =
   let command = command_name req.Voice_runtime_overlay.argv in
-  match
-    run_voice_command
-      ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
-      req.Voice_runtime_overlay.argv
-  with
+  match run_voice_command ~timeout_sec req.Voice_runtime_overlay.argv with
   | Error refusal -> Error (command_refusal_reason ~command refusal)
   | Ok (status, output) ->
   match status with
@@ -284,7 +297,8 @@ let speak_via_command_to_file endpoint ~message ~voice ~output_file =
   let* request =
     Voice_runtime_overlay.tts_command_for_endpoint endpoint ~voice ~message ~output_file
   in
-  run_audio_command_to_file request ~output_file
+  run_audio_command_to_file
+    ~timeout_sec:(speech_time_limit_sec endpoint) request ~output_file
 ;;
 
 (* Transcribing by running a command. The transcript is the command's own
@@ -318,7 +332,7 @@ let transcribe_via_command endpoint ~audio_file ~model =
   in
   match
     run_voice_command
-      ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
+      ~timeout_sec:(speech_time_limit_sec endpoint)
       request.Voice_runtime_overlay.argv
   with
   | Error refusal -> Error (command_refusal_reason ~command refusal)
@@ -359,7 +373,7 @@ let list_voices_via_command endpoint =
     Error (Printf.sprintf "%s stopped by signal %d" command sig_num)
 ;;
 
-let run_stt_multipart_request (req : Voice_runtime_overlay.stt_request) =
+let run_stt_multipart_request ~timeout_sec (req : Voice_runtime_overlay.stt_request) =
   let form_args =
     List.concat_map
       (* Not [-F], which reads a value that starts with [@] or [<] as a file
@@ -370,14 +384,14 @@ let run_stt_multipart_request (req : Voice_runtime_overlay.stt_request) =
   let field_name, file_path = req.file_field in
   let file_arg = [ "-F"; Printf.sprintf "%s=@%s" field_name file_path ] in
   let argv =
-    [ "curl"; "-sS"; "--fail-with-body"; "--max-time"; "30"; "-X"; "POST"; req.url
-    ; "--header"; "@-" ]
+    [ "curl"; "-sS"; "--fail-with-body" ]
+    @ curl_time_limit timeout_sec
+    @ [ "-X"; "POST"; req.url; "--header"; "@-" ]
     @ form_args
     @ file_arg
   in
   let status, body =
-    run_voice_status ~timeout_sec:(Env_config_runtime.Voice.http_request_timeout_sec ())
-      ~stdin_content:(headers_on_stdin req.headers) argv
+    run_voice_status ~timeout_sec ~stdin_content:(headers_on_stdin req.headers) argv
   in
   match Process_eio.exit_reason_of_status status with
   | Completed 0 ->
@@ -403,9 +417,9 @@ let run_stt_multipart_request (req : Voice_runtime_overlay.stt_request) =
 let run_voice_listing_request ~timeout_sec (req : Voice_runtime_overlay.voice_listing_request) =
   let stdin_content = headers_on_stdin req.listing_headers in
   let argv =
-    [ "curl"; "-sS"; "--fail-with-body"; "--max-time"; string_of_float timeout_sec
-    ; "--header"; "@-"; req.listing_url
-    ]
+    [ "curl"; "-sS"; "--fail-with-body" ]
+    @ curl_time_limit timeout_sec
+    @ [ "--header"; "@-"; req.listing_url ]
   in
   let status, body =
     run_voice_status ~timeout_sec ~stdin_content argv
@@ -514,5 +528,5 @@ let transcribe_via_http_stt endpoint ~api_key ~audio_file ~model ~hints =
   let* request =
     Voice_runtime_overlay.stt_request_for_endpoint endpoint ~api_key ~audio_file ~model ~hints
   in
-  run_stt_multipart_request request
+  run_stt_multipart_request ~timeout_sec:(speech_time_limit_sec endpoint) request
 ;;

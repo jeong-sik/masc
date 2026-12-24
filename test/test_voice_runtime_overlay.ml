@@ -705,26 +705,27 @@ let test_prepared_stt_keeps_its_configuration () =
       let first_identity = Masc.Voice_bridge.transcription_identity first in
       check string "same configuration has the same identity" first_identity
         (Masc.Voice_bridge.transcription_identity (prepare_stt_exn ()));
-      let endpoint ~id ~command ~model =
-        `Assoc [ "id", `String id; "kind", `String "whisper_cli"
-               ; "command", `String command; "model", `String model
-               ; "enabled", `Bool true ] in
+      let endpoint ?(own = []) ~id ~command ~model () =
+        `Assoc ([ "id", `String id; "kind", `String "whisper_cli"
+                ; "command", `String command; "model", `String model
+                ; "enabled", `Bool true ] @ own) in
       let set_endpoints endpoints =
         write_file (Voice_config.config_path ())
           (Yojson.Safe.to_string (`Assoc [ "stt", `Assoc [ "endpoints", `List endpoints ] ])) in
-      let a = endpoint ~id:"first" ~command:first_cmd ~model:"fake.bin" in
-      let b = endpoint ~id:"second" ~command:second_cmd ~model:"fake.bin" in
+      let a = endpoint ~id:"first" ~command:first_cmd ~model:"fake.bin" () in
+      let b = endpoint ~id:"second" ~command:second_cmd ~model:"fake.bin" () in
       List.iter (fun (label, endpoints) ->
         set_endpoints endpoints;
         check bool (label ^ " changes the reading identity") false
           (String.equal first_identity
              (Masc.Voice_bridge.transcription_identity (prepare_stt_exn ()))))
-        [ "endpoint", [endpoint ~id:"renamed" ~command:first_cmd ~model:"fake.bin"; b]
-        ; "model", [endpoint ~id:"first" ~command:first_cmd ~model:"changed.bin"; b]
-        ; "command", [endpoint ~id:"first" ~command:second_cmd ~model:"fake.bin"; b]
+        [ "endpoint", [endpoint ~id:"renamed" ~command:first_cmd ~model:"fake.bin" (); b]
+        ; "model", [endpoint ~id:"first" ~command:first_cmd ~model:"changed.bin" (); b]
+        ; "command", [endpoint ~id:"first" ~command:second_cmd ~model:"fake.bin" (); b]
+        ; "time limit", [endpoint ~own:["timeout_seconds", `Float 5.] ~id:"first" ~command:first_cmd ~model:"fake.bin" (); b]
         ; "order", [b; a]
         ];
-      set_endpoints [endpoint ~id:"second" ~command:second_cmd ~model:"next.bin"; a];
+      set_endpoints [endpoint ~id:"second" ~command:second_cmd ~model:"next.bin" (); a];
       let next = prepare_stt_exn () in
       let heard_first = transcribe_prepared_exn first ~audio in
       check string "prepared A keeps its command and model" "first-fake.bin" heard_first.text;

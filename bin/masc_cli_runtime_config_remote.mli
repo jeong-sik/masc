@@ -146,6 +146,7 @@ type voice_ground =
   { revision : string
   ; standalone : string option
   ; speaking : (string * Voice_config.endpoint_kind option) list
+  ; hearing : (string * Voice_config.endpoint_kind option) list
   }
 
 val fetch_voice_ground :

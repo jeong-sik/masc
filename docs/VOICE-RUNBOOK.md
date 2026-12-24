@@ -130,6 +130,11 @@ base path:
 The writer is the one the HTTP setup route uses: the same revision guard, and
 the same refusal to publish a section the loader would reject.
 
+`--voice` goes to the endpoint `macos-say` and `--model` to `whisper-local`.
+When an endpoint of another kind has that id, as the one in
+[Local STT](#local-stt) does, the command answers that the id already names
+another provider, exits 1 and writes nothing.
+
 `--voice` is looked up in the list `--list-voices` prints before anything is
 written, ignoring ASCII case as `say` does. `say` would speak a name it does not
 print in another voice and exit 0, so a name that is not in the list is

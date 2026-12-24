@@ -398,13 +398,16 @@ let voice_local_endpoint ~id ~kind =
   ; model = None
   }
 
+let local_speaker = voice_local_endpoint ~id:"macos-say" ~kind:Voice_config.Macos_say
+let local_listener = voice_local_endpoint ~id:"whisper-local" ~kind:Voice_config.Whisper_cli
+
 (** Print the voices macOS [say] has as one JSON object; returns an exit code.
     Talks to no server. *)
 let voice_local_voices_exit () =
   match
     Masc.Voice_bridge.list_voices
       ~account_request:Runtime_account_access.Operator_call
-      (voice_local_endpoint ~id:"macos-say" ~kind:Voice_config.Macos_say)
+      local_speaker
   with
   | Error message ->
     prerr_endline message;
@@ -415,6 +418,22 @@ let voice_local_voices_exit () =
          (`Assoc
            [ "voices", `List (List.map Masc.Voice_bridge.catalogue_voice_json voices) ]));
     0
+
+(* [local], unless an endpoint of another kind has its id: the writer edits the
+   entry with that id whatever its kind is. *)
+let unless_taken ~refuse (local : Voice_config.endpoint) stored =
+  if
+    List.exists
+      (fun (id, kind) ->
+        String.equal id local.Voice_config.id && kind <> Some local.Voice_config.kind)
+      stored
+  then
+    Error
+      (refuse
+         (Printf.sprintf
+            "The endpoint %s already names another provider; nothing was written."
+            local.Voice_config.id))
+  else Ok local
 
 (* The changes voice-local-setup makes, decided against [ground]: the
    observation of the writer they go to. [Error] carries the exit code after
@@ -427,17 +446,12 @@ let voice_local_changes ~refuse (ground : Masc_cli_runtime_config_remote.voice_g
   | Some path ->
     Error (refuse (Voice_setup.error_message (Voice_setup.Standalone_source_active path)))
   | None ->
-    if Option.is_some speak_voice
-      && List.exists
-           (fun (id, kind) ->
-             String.equal id "macos-say" && kind <> Some Voice_config.Macos_say)
-           ground.speaking then
-      Error (refuse "The endpoint macos-say already names another provider; nothing was written.")
-    else
-      let speaking =
+      let open Result.Syntax in
+      let* speaking =
         match speak_voice with
-        | None -> []
+        | None -> Ok []
         | Some voice ->
+          let* speaker = unless_taken ~refuse local_speaker ground.speaking in
           (* Where the choice is written decides whether per-keeper voices
              still reach this endpoint. {!Voice_setup.voice_placement} carries
              the reason and the measurement. *)
@@ -448,25 +462,19 @@ let voice_local_changes ~refuse (ground : Masc_cli_runtime_config_remote.voice_g
             | Voice_setup.On_the_section ->
               None, [ Voice_setup.Set_tts_default_voice voice ]
           in
-          let endpoint =
-            { (voice_local_endpoint ~id:"macos-say" ~kind:Voice_config.Macos_say)
-              with default_voice = endpoint_voice }
-          in
-          (Voice_setup.Put_endpoint (Voice_setup.Tts, endpoint) :: section)
+          let endpoint = { speaker with default_voice = endpoint_voice } in
+          Ok (Voice_setup.Put_endpoint (Voice_setup.Tts, endpoint) :: section)
       in
-      let hearing =
+      let* hearing =
         match hear_model with
-        | None -> []
+        | None -> Ok []
         | Some model ->
+          let* listener = unless_taken ~refuse local_listener ground.hearing in
           (* The file goes on the whisper-cli endpoint. Written as the
              section's default_model it became the model name every provider
              endpoint in the section was asked for, which is why this used to
              refuse whenever one was there. *)
-          [ Voice_setup.Put_endpoint
-              ( Voice_setup.Stt
-              , { (voice_local_endpoint ~id:"whisper-local" ~kind:Voice_config.Whisper_cli)
-                  with model = Some model } )
-          ]
+          Ok [ Voice_setup.Put_endpoint (Voice_setup.Stt, { listener with model = Some model }) ]
       in
       match speaking @ hearing with
       | [] ->
@@ -501,6 +509,10 @@ let voice_local_setup_locally ~refuse ~base_path
   match Voice_setup.observe ~runtime_config_path ~standalone_path with
   | Error error -> refuse (Voice_setup.error_message error)
   | Ok (revision, active) ->
+    let ids_and_kinds =
+      List.map (fun (endpoint : Voice_config.endpoint) ->
+        endpoint.Voice_config.id, Some endpoint.Voice_config.kind)
+    in
     let ground =
       { Masc_cli_runtime_config_remote.revision
       ; standalone =
@@ -510,11 +522,11 @@ let voice_local_setup_locally ~refuse ~base_path
       ; speaking =
           (match Option.bind active (fun (_, config) -> config.Voice_config.tts) with
            | None -> []
-           | Some (tts : Voice_config.tts_config) ->
-             List.map
-               (fun (endpoint : Voice_config.endpoint) ->
-                 endpoint.Voice_config.id, Some endpoint.Voice_config.kind)
-               tts.Voice_config.endpoints)
+           | Some (tts : Voice_config.tts_config) -> ids_and_kinds tts.Voice_config.endpoints)
+      ; hearing =
+          (match Option.bind active (fun (_, config) -> config.Voice_config.stt) with
+           | None -> []
+           | Some (stt : Voice_config.stt_config) -> ids_and_kinds stt.Voice_config.endpoints)
       }
     in
     match voice_local_changes ~refuse ground speak_voice hear_model with
@@ -542,11 +554,11 @@ let voice_local_setup_locally ~refuse ~base_path
     Otherwise this process writes the runtime.toml of [base_path].
     Nothing is written and 1 is returned when the writer cannot be found or
     read, when the workspace has no runtime.toml to write into, when a
-    standalone voice file is in use, when a speaking voice is asked for and
-    [macos-say] already names another provider, or when the writer refuses the
-    change. 1 is also returned, with no claim about what was stored, when the
-    server's answer to a setup request does not arrive. The empty request
-    returns 2 only after those earlier checks have passed. *)
+    standalone voice file is in use, when the endpoint a voice ([macos-say]) or
+    a model ([whisper-local]) goes to already names another provider, or when
+    the writer refuses the change. 1 is also returned, with no claim about what
+    was stored, when the server's answer to a setup request does not arrive. The
+    empty request returns 2 only after those earlier checks have passed. *)
 let voice_local_setup_exit ~base_path ~port
     speak_voice hear_model =
   let base_path = Env_config.normalize_masc_base_path_input base_path in

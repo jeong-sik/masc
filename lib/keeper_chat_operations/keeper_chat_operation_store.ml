@@ -1749,24 +1749,25 @@ let claim_next ?(may_start=fun _ -> true) ?batch store ~now =
        _ -> Error error)
 ;;
 
-(* [created_at] never changes, while a requeue gives the operation another
-   sequence and start time. A turn that runs again therefore reads the same
-   operation. *)
-let last_answered_before store ~operation_id =
+(* A requeued operation can settle after input admitted later, so completion
+   gives the order. A failure of another kind can carry the reference of a
+   turn that wrote no reply. *)
+let last_delivery store =
   let* () = ensure_open store in
-  let* operation = operation_or_unknown store.db operation_id in
-  with_statement store.db ~operation:"read the last answered operation"
+  let operation = "read the last settled delivery" in
+  with_statement store.db ~operation
     ("SELECT " ^ Rows.operation_columns ^ " FROM operations \
-      WHERE outcome_ref IS NOT NULL AND created_at < ? \
-      ORDER BY created_at DESC, sequence DESC LIMIT 1")
+      WHERE state = 'succeeded' OR (failure_kind = ? AND outcome_ref IS NOT NULL) \
+      ORDER BY completed_at DESC, sequence DESC LIMIT 1")
     (fun stmt ->
       let* () =
-        bind_float store.db stmt ~operation:"bind admission time" 1 operation.Operation.created_at
+        bind_text store.db stmt ~operation:"bind the delivery failure kind" 1
+          (Operation.failure_kind_to_string Operation.Delivery_failed)
       in
       let rc = Sqlite3.step stmt in
       if rc = Sqlite3.Rc.DONE then Ok None
       else if rc = Sqlite3.Rc.ROW then Rows.operation stmt |> Result.map Option.some
-      else Error (Store_unavailable (sqlite_error store.db "read the last answered operation" rc)))
+      else Error (Store_unavailable (sqlite_error store.db operation rc)))
 ;;
 
 let list_queued store ~after_sequence ~limit =

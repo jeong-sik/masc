@@ -99,7 +99,7 @@ In the user message, a line the host wrote opens with input_marker and a space: 
 [{{index}}/{{total}} · {{speaker}} · {{surface}} · {{received_at}} · reply: {{reply_to}}]
 
 ### context.undelivered_reply (vars: received_at, reply_to, reason)
-[Earlier reply not delivered] Your reply to the input received at {{received_at}} (reply: {{reply_to}}) is recorded as a failed delivery: {{reason}}. Its text is in your history, but nothing confirms that the people it was for saw it.
+[Earlier reply not delivered] Your reply to the input received at {{received_at}} (reply: {{reply_to}}) is recorded as a failed delivery: {{reason}}. Your history can hold its text all the same, but nothing confirms that the people it was for saw it.
 
 ### context.reply_delivery
 [Reply delivery]

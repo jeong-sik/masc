@@ -1184,7 +1184,6 @@ let test_a_channel_name_cannot_open_a_host_line () =
          in
          match
            Server_routes_http_keeper_stream.For_testing.connector_turn_input
-             ~undelivered_reply:None
              ~base_path
              ~clock:(Eio.Stdenv.clock env)
              ~keeper_name
@@ -1328,7 +1327,6 @@ let test_the_operation_prompt_carries_the_quote () =
     in
     match
       Server_routes_http_keeper_stream.For_testing.connector_turn_input
-        ~undelivered_reply:None
         ~base_path
         ~clock:(Eio.Stdenv.clock env)
         ~keeper_name
@@ -1382,89 +1380,97 @@ let test_the_operation_prompt_carries_the_quote () =
         (Option.map (fun (quote : Store.passive_quote) -> quote.through_row_id) quote))
 ;;
 
-(* The answer of an earlier operation that a review held, as the store reads
-   it back, and what the next input says about it. *)
-let answered_operation ~state =
-  { Keeper_chat_operation.operation_id =
-      ok (Keeper_chat_operation.Operation_id.of_string "kmsg-earlier-answer")
-  ; batch_membership = None
-  ; admission_digest = ""
-  ; execution_digest = ""
-  ; sequence = 1L
-  ; source = discord_source_json ~trigger_message_id:"150" ()
-  ; input = None
-  ; state
-  ; created_at = 1_765_999_000.
-  }
-;;
-
-let failed_answer kind =
-  answered_operation
-    ~state:
-      (Keeper_chat_operation.Failed
-         { completed_at = 1_765_999_030.
-         ; failure =
-             { kind; detail = "its review blocked it"; issue = None; outcome_ref = Some "turn" }
-         })
-;;
-
+(* From the stored operation to the prompt of the next turn. The Owner has no
+   runner, so the test settles each operation through a handle of its own. *)
 let test_the_next_input_says_the_last_reply_was_not_delivered () =
-  let note operation =
-    Option.map Entry.quoted_text (Entry.undelivered_reply operation)
+  let module Registry = Masc.Keeper_owner_registry in
+  let module Operations = Keeper_chat_operation_store in
+  let module Operation = Keeper_chat_operation in
+  let stored result = ok (Result.map_error Operations.error_to_string result) in
+  let input message =
+    Masc.Keeper_chat_operation_payload.input_to_json ~message ~user_blocks:[]
+      ~turn_instructions:None ~surface_context:None ~attachments:[]
   in
-  List.iter
-    (fun kind ->
-       check bool (Keeper_chat_operation.failure_kind_to_string kind)
-         (kind = Keeper_chat_operation.Delivery_failed)
-         (Option.is_some (note (failed_answer kind))))
-    Keeper_chat_operation.all_failure_kinds;
-  check (option string) "a delivered reply adds no line" None
-    (note
-       (answered_operation
-          ~state:
-            (Keeper_chat_operation.Succeeded { completed_at = 1_765_999_030.; outcome_ref = "turn" })));
-  with_transcript "discord-undelivered-reply" (fun base_path ->
+  with_transcript "discord-undelivered-reply" (fun root ->
     with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
-    Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
+    Adopted_workspace.with_adopted (Some root) @@ fun () ->
     Eio_main.run @@ fun env ->
-    match
-      Server_routes_http_keeper_stream.For_testing.connector_turn_input
-        ~undelivered_reply:
-          (Entry.undelivered_reply (failed_answer Keeper_chat_operation.Delivery_failed))
-        ~base_path
-        ~clock:(Eio.Stdenv.clock env)
-        ~keeper_name
-        ~operation_id:(ok (Keeper_chat_operation.Operation_id.of_string "kmsg-after-held-reply"))
-        ~received_at:1_766_000_000.
-        ~source:(discord_source_json ~trigger_message_id:"200" ())
-        ~input:
-          (Masc.Keeper_chat_operation_payload.input_to_json
-             ~message:"did you answer me"
-             ~user_blocks:[]
-             ~turn_instructions:None
-             ~surface_context:None
-             ~attachments:[])
-    with
-    | Error detail -> fail detail
-    | Ok (prompt, _quote, _writers, marker) ->
-      let host = Masc.Keeper_input_marker.to_string marker ^ " " in
-      (match
-         List.filter
-           (Astring.String.is_infix ~affix:"[Earlier reply not delivered]")
-           (Masc.Keeper_line_break.lines prompt)
-       with
-       | [ line ] ->
-         check bool "the host wrote the line" true (String.starts_with ~prefix:host line);
-         List.iter
-           (fun (what, affix) ->
-              check bool what true (Astring.String.is_infix ~affix line))
-           [ "it names when the input came", "2025-12-17T19:16:40"
-           ; "it names where the reply went", "300000000000000001"
-           ; "it gives the recorded reason", "its review blocked it"
-           ]
-       | lines -> failf "expected one line about the earlier reply, got %d" (List.length lines));
-      check bool "the message closes its input" true
-        (String.ends_with ~suffix:"\ndid you answer me" prompt))
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Eio.Switch.run @@ fun sw ->
+    let config = Masc.Workspace.default_config root in
+    let base_path = config.base_path in
+    ignore (Masc.Workspace.init config ~agent_name:(Some "test") : string);
+    (match Registry.install_from_store ~sw ~operation_runner:None config with
+     | Ok (_ : int) -> ()
+     | Error error -> fail (Registry.install_error_to_string error));
+    (match
+       Registry.create_meta ~base_path
+         (ok (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper_name ])))
+     with
+     | Ok (Some _) -> ()
+     | Ok None -> fail "the Keeper was not created"
+     | Error error -> fail (Registry.command_error_to_string error));
+    let store =
+      stored
+        (Operations.open_existing
+           ~path:
+             (Operations.path_for_keeper
+                ~keepers_runtime_dir:(Masc.Workspace.keepers_runtime_dir config)
+                ~keeper_name))
+    in
+    Fun.protect ~finally:(fun () -> stored (Operations.close store)) @@ fun () ->
+    let settle name ~now finish =
+      let operation_id = ok (Operation.Operation_id.of_string name) in
+      ignore
+        (stored
+           (Operations.submit store ~now ~operation_id
+              ~source:(discord_source_json ~trigger_message_id:"150" ())
+              ~input:(input name)));
+      ignore (stored (Operations.claim_next store ~now:(now +. 1.)));
+      ignore (stored (finish ~now:(now +. 2.) ~operation_id))
+    in
+    let failed kind ~now ~operation_id =
+      Operations.fail_running store ~now ~operation_id ~kind ~detail:"its review blocked it"
+        ~outcome_ref:(Some "turn")
+    in
+    let delivered ~now ~operation_id =
+      Operations.succeed_running store ~now ~operation_id ~outcome_ref:"turn"
+    in
+    let host_lines_about_the_reply () =
+      match
+        Server_routes_http_keeper_stream.For_testing.connector_turn_input ~base_path
+          ~clock:(Eio.Stdenv.clock env) ~keeper_name
+          ~operation_id:(ok (Operation.Operation_id.of_string "kmsg-next-input"))
+          ~received_at:1_766_000_000.
+          ~source:(discord_source_json ~trigger_message_id:"200" ())
+          ~input:(input "did you answer me")
+      with
+      | Error detail -> fail detail
+      | Ok (prompt, _quote, _writers, marker) ->
+        let host = Masc.Keeper_input_marker.to_string marker ^ " " in
+        List.filter
+          (String.starts_with ~prefix:(host ^ "[Earlier reply not delivered]"))
+          (Masc.Keeper_line_break.lines prompt)
+    in
+    let no_line what = check (list string) what [] (host_lines_about_the_reply ()) in
+    let one_line what =
+      match host_lines_about_the_reply () with
+      | [ line ] ->
+        List.iter
+          (fun affix ->
+             check bool (what ^ ": the line gives " ^ affix) true
+               (Astring.String.is_infix ~affix line))
+          (* When the input came, where its reply went and the recorded reason. *)
+          [ "2025-12-17T19:16:40"; "300000000000000001"; "its review blocked it" ]
+      | lines -> failf "%s: expected one line, got %d" what (List.length lines)
+    in
+    no_line "nothing was answered yet";
+    settle "kmsg-held" ~now:1_765_999_000. (failed Operation.Delivery_failed);
+    one_line "after a held reply";
+    settle "kmsg-crashed" ~now:1_765_999_010. (failed Operation.Turn_exception);
+    one_line "after a turn that ended before delivery";
+    settle "kmsg-delivered" ~now:1_765_999_020. delivered;
+    no_line "after a delivered reply")
 ;;
 
 (* The reaction already present in the transcript uses the delivery identity

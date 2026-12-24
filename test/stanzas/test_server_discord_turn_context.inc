@@ -17,6 +17,7 @@
   masc.masc_core
   masc.outside_text_laws
   masc.server
+  masc_test_deps
   sqlite3
   unix
   yojson))

@@ -162,8 +162,8 @@ let tag ~index ~total entry =
     Log.Keeper.warn "keeper context prompt %s did not render: %s" key detail;
     key ^ ": " ^ detail
 
-(* The other failures end a turn without an answer, so the history holds no
-   reply that could be taken as sent. *)
+(* The other failures end before delivery, so no reply could be taken as
+   sent. *)
 let undelivered_reply (operation : Keeper_chat_operation.t) =
   match operation.state with
   | Queued | Running _ | Succeeded _ | Cancelled _
@@ -188,7 +188,7 @@ let undelivered_reply (operation : Keeper_chat_operation.t) =
         Prompt_registry.render_prompt_template key
           [ "received_at", Masc_domain.iso8601_of_unix_seconds operation.created_at
           ; "reply_to", reply_value reply_to
-          ; "reason", detail
+          ; "reason", Keeper_request_failure.sanitize_person_text detail
           ]
       with
       | Ok text -> String.trim text

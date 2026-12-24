@@ -404,8 +404,7 @@ type _ command =
       { matches : Yojson.Safe.t -> bool; authorize : unit -> (bool, string) result }
       -> (pending_stop, error) result command
   | Batch_operations : Chat_operation.Operation_id.t -> (Chat_operation.t list, error) result command
-  | Last_answered_before :
-      Chat_operation.Operation_id.t -> (Chat_operation.t option, error) result command
+  | Last_delivery : (Chat_operation.t option, error) result command
   | Claim_next_operation : Keeper_interrupt_token.t option -> (Chat_operation.t option, error) result command
   | Succeed_running_operation :
       { operation_id : Operation_id.t
@@ -802,7 +801,7 @@ let answer : type response. response command -> answer = function
   | Cancel_queued_operation _ -> Possibly_when_the_child_finishes
   | Stop_matching_operations _ -> In_its_drain_step
   | Batch_operations _ -> In_its_drain_step
-  | Last_answered_before _ -> In_its_drain_step
+  | Last_delivery -> In_its_drain_step
   | Claim_next_operation _ -> In_its_drain_step
   | Succeed_running_operation _ -> In_its_drain_step
   | Observe_runtime_retry_waits | Wake_operation_drain | Complete_restart_settlement _ -> In_its_drain_step
@@ -3589,9 +3588,9 @@ let start_impl
             Chat_operation_store.batch_operations t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response;
           loop state
-        | Command (Last_answered_before operation_id, resolve) ->
-          let response = run_operation_read t ~label:"read the last answered chat operation" (fun () ->
-            Chat_operation_store.last_answered_before t.operation_store ~operation_id) in
+        | Command (Last_delivery, resolve) ->
+          let response = run_operation_read t ~label:"read the last chat delivery" (fun () ->
+            Chat_operation_store.last_delivery t.operation_store) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Claim_next_operation caller, resolve) ->
@@ -4154,7 +4153,7 @@ let await_operation_stop = function
 ;;
 
 let batch_operations t operation_id = request t (Batch_operations operation_id)
-let last_answered_before t operation_id = request t (Last_answered_before operation_id)
+let last_delivery t = request t Last_delivery
 let claim_next_operation t = request t (Claim_next_operation None)
 
 let succeed_running_operation t ~operation_id ~outcome_ref =

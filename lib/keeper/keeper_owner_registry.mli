@@ -208,10 +208,9 @@ val batch_operations : base_path:string -> keeper_name:string ->
   Keeper_chat_operation.Operation_id.t ->
   (Keeper_chat_operation.t list, command_error) result
 
-val last_answered_before : base_path:string -> keeper_name:string ->
-  Keeper_chat_operation.Operation_id.t ->
+val last_delivery : base_path:string -> keeper_name:string ->
   (Keeper_chat_operation.t option, command_error) result
-(** {!Keeper_chat_operation_store.last_answered_before}. *)
+(** {!Keeper_chat_operation_store.last_delivery}. *)
 
 val exact_operation
   :  base_path:string

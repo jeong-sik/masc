@@ -803,19 +803,19 @@ let operation_succeeded ~base_path ~keeper_name request_id =
          operation.Keeper_chat_operation.state)
 ;;
 
-(* The history holds the reply of the turn before this one as if it had been
-   sent. Say so when its delivery is recorded as failed. A read that fails
-   leaves the line out: the turn still answers its own input. *)
-let undelivered_reply ~base_path ~keeper_name operation_id =
-  match Keeper_owner_registry.last_answered_before ~base_path ~keeper_name operation_id with
-  | Ok answered -> Option.bind answered Keeper_input_entry.undelivered_reply
+(* The history can hold the last reply as if it had been sent. Say so when its
+   delivery is recorded as failed. A read that fails leaves the line out: the
+   turn still answers its own input. *)
+let undelivered_reply ~base_path ~keeper_name =
+  match Keeper_owner_registry.last_delivery ~base_path ~keeper_name with
+  | Ok settled -> Option.bind settled Keeper_input_entry.undelivered_reply
   | Error error ->
     Log.Server.warn "the delivery of the last reply was not read (keeper=%s): %s" keeper_name
       (Keeper_owner_registry.command_error_to_string error);
     None
 ;;
 
-let operation_payload_of_json ?base_path ?connector_source ?batch ~undelivered_reply
+let operation_payload_of_json ?base_path ?connector_source ?batch
     ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at ~source
     ~input () =
   let open Result.Syntax in
@@ -909,6 +909,11 @@ let operation_payload_of_json ?base_path ?connector_source ?batch ~undelivered_r
            ~channel:source.channel
            ~metadata
            ~quoted:(quoted @ Server_discord_turn_context.passive_lines passive))
+  in
+  let undelivered_reply =
+    match connector_source with
+    | Some (base_path, _) -> undelivered_reply ~base_path ~keeper_name
+    | None -> None
   in
   let turn_instructions =
     combined_turn_instructions
@@ -3070,7 +3075,6 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
         | None -> Error "active batch member has no original input" in
       let* decoded = operation_payload_of_json
         ~base_path:base_dir
-        ~undelivered_reply:None
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path:base_dir)
         ~keeper_name ~operation_id:operation.operation_id ~input_marker ~chat_writer
         ~received_at:operation.created_at
@@ -3321,8 +3325,6 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
          (match
             operation_payload_of_json ~connector_source:(base_path, clock)
               ?batch:batch_inputs
-              ~undelivered_reply:
-                (undelivered_reply ~base_path ~keeper_name operation.operation_id)
               ~received_at:operation.created_at
               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
               ~keeper_name
@@ -4453,8 +4455,7 @@ let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request r
 (** Build routes for MCP server *)
 
 module For_testing = struct
-  let build_connector_turn ~undelivered_reply ~base_path ~clock ~keeper_name ~operation_id ~received_at
-      ~source ~input =
+  let build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
     let open Result.Syntax in
     let* input_marker =
       input_marker_of_operation ~base_path operation_id
@@ -4463,7 +4464,6 @@ module For_testing = struct
     let* _, chat_writer = operation_chat_writer ~clock ~keeper_name source in
     operation_payload_of_json
       ~connector_source:(base_path, clock)
-      ~undelivered_reply
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~keeper_name
       ~operation_id
@@ -4476,16 +4476,13 @@ module For_testing = struct
   ;;
 
   let connector_turn_payload ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
-    build_connector_turn ~undelivered_reply:None ~base_path ~clock ~keeper_name ~operation_id
-      ~received_at ~source ~input
+    build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input
     |> Result.map (fun built -> built.payload, built.source.user_row_origin)
     |> Result.map_error operation_payload_failure
   ;;
 
-  let connector_turn_input ~undelivered_reply ~base_path ~clock ~keeper_name ~operation_id ~received_at
-      ~source ~input =
-    build_connector_turn ~undelivered_reply ~base_path ~clock ~keeper_name ~operation_id ~received_at
-      ~source ~input
+  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+    build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input
     |> Result.map (fun built ->
       ( Keeper_invocation_contract.direct_message_prompt built.payload.direct_message
       , built.passive_quote

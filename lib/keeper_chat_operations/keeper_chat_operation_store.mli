@@ -321,13 +321,10 @@ val operations_beginning_with
   -> counted:(source:Yojson.Safe.t -> bool)
   -> (id_prefix_match, error) result
 
-val last_answered_before
-  :  t
-  -> operation_id:Operation.Operation_id.t
-  -> (Operation.t option, error) result
-(** Among the operations admitted before this one, the last admitted that
-    ended with an answer, whether or not the answer was delivered. An
-    operation that ended without an answer is passed over. *)
+val last_delivery : t -> (Operation.t option, error) result
+(** The operation whose delivery settled last: it succeeded, or its turn ended
+    and the store records [Delivery_failed]. An operation that failed before
+    delivery is passed over. *)
 
 val list_failed : t -> (Operation.t list, error) result
 (** Every durable [Failed] record, including settled batch members, in queue

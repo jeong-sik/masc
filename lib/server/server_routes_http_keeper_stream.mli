@@ -462,7 +462,6 @@ module For_testing : sig
       row records, the writers its turn records and the mark its host lines
       open with, built as the executor builds them. *)
   val connector_turn_input :
-    undelivered_reply:Keeper_input_entry.quoted option ->
     base_path:string ->
     clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     keeper_name:string ->

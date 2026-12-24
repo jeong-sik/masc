@@ -2991,18 +2991,18 @@ let prerequisite_actions_cmd =
   let action = Arg.(value & opt (some string) None & info ["execute"]
     ~doc:"Execute this explicitly selected action from the current host catalog.") in
   Cmd.v (Cmd.info "prerequisite-actions" ~doc:"Show installation actions for a sandbox, official client, pdf-tools, presentation-tools, ego-browser, or searxng.")
-    (* Resolved on demand: only presentation-tools and searxng are scoped to a workspace, and
-       an operator installing Codex or Docker has not made one yet. Taking the
-       resolving [base_path] term here refused every dependency with "no
-       workspace" -- advice that does not install anything. *)
+    (* Resolved on demand: only presentation-tools and searxng need a workspace,
+       and whisper reads the settings of one that is there. An operator
+       installing Codex or Docker has not made one yet. Taking the resolving
+       [base_path] term here refused every dependency with "no workspace" --
+       advice that does not install anything. *)
     Term.(const (fun base_path dependency action ->
       Masc_cli_prerequisites.run
-        ~base_path:(fun () ->
-          match Workspace_root.resolve_current ~flag:base_path with
-          | Ok workspace ->
+        ~workspace:(fun () ->
+          Workspace_root.resolve_current ~flag:base_path
+          |> Result.map (fun (workspace : Workspace_root.t) ->
             publish_workspace_root workspace;
-            workspace.Workspace_root.root
-          | Error error -> prerr_endline (Workspace_root.error_message error); exit 1)
+            workspace.root))
         ~dependency ~action)
       $ run_base_path $ dependency $ action)
 

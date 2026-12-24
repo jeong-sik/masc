@@ -246,7 +246,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
          a file that never exists after a successful download. *)
       commands ~writes:final ~id:"whisper_model_download"
         ~label:"Download the whisper model masc asks for"
-        ~detail:("Fetches " ^ file_name ^ ", the model runtime.toml names in voice_bridge.whisper_model_url. The voice configuration names this path as the section's model.")
+        ~detail:("Fetches " ^ file_name ^ ", the model runtime.toml names in voice_bridge.whisper_model_url. A model can be up to 2.9 GiB; the source page lists the size of each. The voice configuration names this path as the section's model.")
         ~source_url:whisper_models_source ~requires_admin:false
         [ (* -f, or an HTTP error body is written under the model's name and
              curl still exits 0: the plan then reports the prerequisite done

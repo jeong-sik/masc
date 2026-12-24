@@ -577,6 +577,32 @@ class Journey(StepByStep):
                 self.assertEqual(len(calls.read_text().splitlines()), 2 if install_renderer else 1)
 
     @unittest.skipUnless(BINARY, 'requires CI-built native executable')
+    def test_native_whisper_model_comes_from_the_workspace_when_there_is_one(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = {name: value for name, value in os.environ.items() if not name.startswith('MASC_')}
+            env.update(HOME=home, XDG_CONFIG_HOME=home)
+
+            def fetched(*workspace):
+                result = subprocess.run([BINARY, 'prerequisite-actions', 'whisper', *workspace],
+                    env=env, cwd=home, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                actions = json.loads(result.stdout)['actions']
+                download = next(row for row in actions if row['id'] == 'whisper_model_download')
+                return download['effect']['argv_steps'][0][-1]
+
+            shipped = fetched()
+            self.assertTrue(shipped.startswith('https://'), shipped)
+            base = Path(home) / 'workspace'
+            config = base / '.masc/config'
+            config.mkdir(parents=True)
+            settings = config / 'runtime.toml'
+            settings.write_text('')
+            self.assertEqual(fetched('--base-path', str(base)), shipped)
+            own = 'https://models.example/ggml-small.bin'
+            settings.write_text('[voice_bridge]\nwhisper_model_url = "' + own + '"\n')
+            self.assertEqual(fetched('--base-path', str(base)), own)
+
+    @unittest.skipUnless(BINARY, 'requires CI-built native executable')
     def test_native_official_client_install_rechecks_without_auth_or_model(self):
         import shlex
         import sys

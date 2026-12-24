@@ -26,28 +26,36 @@ let searxng_config_dir ~base_path () =
   | None, None, None ->
     let base_path = Env_config.normalize_masc_base_path_input (base_path ()) in
     Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.searxng_dirname
-(* This workspace's runtime.toml, applied the way the server applies it. A file
-   the loader refuses is reported, not read as one that sets nothing. *)
-let apply_settings ~base_path =
+(* The runtime.toml of the workspace at [root], applied the way the server
+   applies it. A file the loader refuses is reported, not read as one that sets
+   nothing. *)
+let apply_settings root =
   match Keeper_runtime_config.load_and_apply
-          ~base_path:(Env_config.normalize_masc_base_path_input (base_path ())) with
+          ~base_path:(Env_config.normalize_masc_base_path_input root) with
   | Error failure -> Error (Keeper_runtime_config.load_failure_to_string failure)
   | Ok (_ : int) -> Ok ()
 (* SearXNG is started and looked at where [web_search.searxng_url] says it
    answers. *)
 let searxng_url ~base_path =
-  Result.bind (apply_settings ~base_path) (fun () ->
+  Result.bind (apply_settings (base_path ())) (fun () ->
     Web_search_provider.configured_address Web_search_provider.Searxng)
+(* The model to download is [voice_bridge.whisper_model_url]. Hearing is set up
+   before there is a workspace too, and then it is the shipped one. *)
+let whisper ~workspace =
+  let settings =
+    match workspace () with
+    | Ok root -> apply_settings root
+    | Error (Workspace_root.No_workspace _) -> Ok ()
+    | Error (Workspace_root.Unanchored _ as error) -> Error (Workspace_root.error_message error) in
+  Result.map (fun () -> Prerequisites.Whisper_cli) settings
 (* [None] for a name no catalog has; [Error] when the dependency is known and
    what it needs from the workspace could not be read. *)
-let dependency ~base_path = function
+let dependency ~workspace ~base_path = function
   | "pdf-tools" -> Some (Ok Prerequisites.Pdf_tools)
   | "presentation-tools" ->
     Some (Ok (Prerequisites.Presentation_tools
                 { base_path = Env_config.normalize_masc_base_path_input (base_path ()) }))
-  (* The model to download is [voice_bridge.whisper_model_url]. *)
-  | "whisper" ->
-    Some (Result.map (fun () -> Prerequisites.Whisper_cli) (apply_settings ~base_path))
+  | "whisper" -> Some (whisper ~workspace)
   | "ego-browser" -> Some (Ok Prerequisites.Ego_browser)
   | "searxng" ->
     Some (Result.map (fun url -> Prerequisites.Searxng { config_dir = searxng_config_dir ~base_path (); url })
@@ -267,8 +275,12 @@ let searxng_receipt ~url receipt =
   `Assoc (("readiness",`String (if ready then "tools_available" else "unavailable")) ::
     ("dependency_readiness",Masc.Searxng_runtime_dependency.to_json check) :: fields),
   (if ready then 0 else 1)
-let run ~base_path ~dependency:name ~action =
-  match dependency ~base_path name with
+let run ~workspace ~dependency:name ~action =
+  let base_path () =
+    match workspace () with
+    | Ok root -> root
+    | Error error -> prerr_endline (Workspace_root.error_message error); exit 1 in
+  match dependency ~workspace ~base_path name with
   | None -> prerr_endline "Unknown prerequisite. Choose a dependency from the setup catalog."; 1
   | Some (Error detail) -> prerr_endline detail; 1
   | Some (Ok dependency) ->

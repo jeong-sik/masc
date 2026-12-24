@@ -14,7 +14,7 @@ val say : t -> ('a, unit, string, unit) format4 -> 'a
 (** A line on the standard error output, with the route's id. *)
 
 val admit : t -> bool
-(** Whether one more signal passes now ({!Signal_flow_laws.admit}): 40 at once,
+(** Whether one more signal passes now ({!Signal_flow_laws.spend}): 40 at once,
     then 20 a second. *)
 
 type signal = Signal_triggers.Kind.t * (string * Yojson.Safe.t) list

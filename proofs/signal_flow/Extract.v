@@ -11,4 +11,4 @@ Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.min".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "signal_flow_laws.ml" admit retry.
+Extraction "signal_flow_laws.ml" spend retry.

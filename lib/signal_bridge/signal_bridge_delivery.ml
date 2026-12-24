@@ -33,7 +33,7 @@ let now t = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime.span t.since (clock_now
 let say t format = Printf.ksprintf (fun text -> Printf.eprintf "signal %s: %s\n%!" t.route.id text) format
 
 let admit t =
-  let passes, budget = Flow.admit signal_cost burst (now t) t.budget in
+  let passes, budget = Flow.spend signal_cost burst (now t) t.budget in
   t.budget <- budget;
   passes
 

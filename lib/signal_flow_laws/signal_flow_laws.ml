@@ -11,9 +11,9 @@ module Nat =
 
 type budget = { left_over : int; counted : int }
 
-(** val admit : int -> int -> int -> budget -> bool * budget **)
+(** val spend : int -> int -> int -> budget -> bool * budget **)
 
-let admit cost most now has =
+let spend cost most now has =
   let left =
     Stdlib.min most
       (add has.left_over ((fun n m -> Stdlib.max 0 (n-m)) now has.counted))

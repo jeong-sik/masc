@@ -1,0 +1,341 @@
+// The player as a page uses it. The page says which song it wants to hear, how, and from where. The
+// player reads the song, brings the instruments, and tells the audio thread.
+import program from 'virtual:masc-sound'
+import workletUrl from './worklet.ts?worker&url'
+import { PLAYER, type Setup, type ToAudio, type ToPage } from './protocol'
+import { readSmf } from './smf'
+import { instrumentsOf, songOf, TempoMap, type Instrument, type Song, type Wish } from './song'
+
+/** A SoundFont, and the name that the player keeps it under. */
+export interface FontFile {
+  readonly id: string
+  readonly bytes: Uint8Array
+}
+
+export interface Listener {
+  /** The song that was asked for begins. */
+  began(): void
+  /** The tick that is heard. */
+  place(tick: number): void
+  /** The song came to its end. */
+  ended(): void
+  /** So many instruments are still on their way. What plays goes on until they are here. */
+  loading(count: number): void
+  /** What was asked for cannot be heard. `playing` says whether the song before it goes on. */
+  failed(error: Error, playing: boolean): void
+}
+
+/** Makes the song, as a MIDI file. */
+export type Make = () => Promise<Uint8Array>
+
+const nameOf = ({ bank, program: number }: Instrument) => `${bank}:${number}`
+
+// ---- The audio context ----
+
+interface Shared {
+  readonly context: AudioContext
+  readonly level: AudioNode
+  readonly module: Promise<void>
+  readonly awake: Set<MusicPlayer>
+}
+
+/** One for the page. It rests while no player needs it, and the listener's click wakes it. */
+let shared: Shared | null = null
+
+/**
+ * The arithmetic is as loud as FluidSynth, which leaves room for hundreds of notes at once. Songs
+ * of a band peak at 0.05 to 0.15 there, and here at 0.2 to 0.6.
+ */
+const LEVEL = 4
+
+function room() {
+  if (shared !== null) return shared
+  if (typeof AudioWorkletNode === 'undefined') {
+    throw new Error('이 주소에서는 브라우저가 재생을 허락하지 않습니다. localhost나 https:// 주소로 열어 주세요.')
+  }
+  // The song is made in larger pieces, so that a busy moment of the computer is not heard.
+  const context = new AudioContext({ latencyHint: 'playback' })
+  const module = context.audioWorklet.addModule(workletUrl).catch((error: unknown) => {
+    // A context does not ask again for a file that it could not read. The next click makes a new one.
+    shared = null
+    void context.close()
+    throw error
+  })
+  const level = context.createGain()
+  level.gain.value = LEVEL
+  level.connect(context.destination)
+  shared = { context, level, module, awake: new Set() }
+  return shared
+}
+
+function rest(player: MusicPlayer): void {
+  if (shared === null) return
+  shared.awake.delete(player)
+  if (shared.awake.size === 0) void shared.context.suspend()
+}
+
+let arithmetic: Promise<ArrayBuffer> | null = null
+
+function arithmeticProgram(): Promise<ArrayBuffer> {
+  if ('missing' in program) return Promise.reject(new Error(`이 대시보드는 음악 재생기 없이 빌드됐습니다. ${program.missing}`))
+  const { url } = program
+  arithmetic ??= fetch(url).then(answer => {
+    if (!answer.ok) throw new Error(`음악 재생기를 받지 못했습니다. (${answer.status})`)
+    return answer.arrayBuffer()
+  }).catch((error: unknown) => {
+    arithmetic = null
+    throw error
+  })
+  return arithmetic
+}
+
+// ---- One player ----
+
+interface Line {
+  readonly node: AudioWorkletNode
+  /** The instruments that the audio thread has or that are on their way. */
+  readonly instruments: Map<string, Promise<void>>
+  /** The fonts that it has. */
+  readonly fonts: Set<string>
+}
+
+interface Report {
+  readonly at: number
+  readonly song: number
+  readonly frame: number | null
+}
+
+/** Where a song begins, and whether a bar may be counted before it. */
+interface Start {
+  readonly tick: number
+  readonly counts: boolean
+}
+
+export class MusicPlayer {
+  private line: Promise<Line> | null = null
+  /** Settles when no song is being made. */
+  private made: Promise<unknown> = Promise.resolve()
+  private songs = 0
+  /** The song that was last told to begin. What is still said of an earlier one is old. */
+  private begun = 0
+  private readonly maps = new Map<number, TempoMap>()
+  /** Where the next song begins, unless it goes on in the place of one that plays. */
+  private start: Start | null = null
+  private sounding = false
+  /** The bar before the song is heard. */
+  private counting = false
+  /** Places that are not heard yet, and the last one that is. */
+  private reports: Report[] = []
+  private heard: Report | null = null
+  private coming = 0
+  private tick = 0
+  private picture = 0
+
+  constructor(
+    private readonly listener: Listener,
+    private readonly fontWith: (instrument: Instrument) => Promise<FontFile>,
+  ) {}
+
+  /** Plays the song from a tick on. */
+  play(make: Make, wish: Wish, tick: number): void {
+    this.start = { tick, counts: true }
+    void this.tell(make, wish)
+  }
+
+  /** Goes on with this song, or with this way to play it, where the music is. */
+  change(make: Make, wish: Wish): void {
+    if (this.busy) void this.tell(make, wish)
+  }
+
+  /** Goes on from another tick. A bar is counted before it only while one is counted. */
+  move(make: Make, wish: Wish, tick: number): void {
+    if (!this.busy) return
+    this.start = { tick, counts: this.start?.counts ?? this.counting }
+    void this.tell(make, wish)
+  }
+
+  /** Stops the sound, and forgets what was on its way. */
+  stop(): void {
+    this.songs += 1
+    this.start = null
+    this.quiet()
+    void this.line?.then(({ node }) => this.post(node, { kind: 'stop' }), () => undefined)
+  }
+
+  /** Nothing is heard from this player any more. */
+  close(): void {
+    this.stop()
+    const { line } = this
+    this.line = null
+    rest(this)
+    void line?.then(({ node }) => {
+      this.post(node, { kind: 'close' })
+      node.disconnect()
+    }, () => undefined)
+  }
+
+  private get busy(): boolean {
+    return this.start !== null || this.sounding
+  }
+
+  /** Of all that is asked for, only the last is heard. */
+  private async tell(make: Make, wish: Wish): Promise<void> {
+    const id = ++this.songs
+    const latest = () => id === this.songs
+    try {
+      const { context, awake } = room()
+      awake.add(this)
+      // Only the click that asked for the sound may wake it, so nothing is awaited before.
+      const woken = context.resume()
+      this.line ??= this.open()
+      // Songs are made one at a time, and of those that wait only the last.
+      const making = this.made.then(() => (latest() ? make() : null))
+      this.made = making.catch(() => null)
+      const [midi, line] = await Promise.all([making, this.line, woken])
+      if (midi === null || !latest()) return
+      const smf = readSmf(midi)
+      const map = new TempoMap(smf.clock, smf.tempos, context.sampleRate)
+      const countIn = wish.countIn && (this.start?.counts ?? true)
+      const song = songOf(id, smf, map, { ...wish, countIn }, this.start?.tick ?? this.tick)
+      await Promise.all(instrumentsOf(song).map(instrument => this.bring(line, instrument)))
+      // The song that was to be changed can have ended meanwhile.
+      if (!latest() || !this.busy) return
+      this.maps.set(id, map)
+      if (this.start === null) this.post(line.node, { kind: 'change', song })
+      else this.begin(line.node, song, map.frameAt(this.start.tick), this.start.tick)
+    } catch (error) {
+      if (!latest()) return
+      const playing = this.start === null && this.sounding
+      if (!playing) this.stop()
+      this.listener.failed(error instanceof Error ? error : new Error(String(error)), playing)
+    }
+  }
+
+  private begin(node: AudioWorkletNode, song: Song, from: number, tick: number): void {
+    this.post(node, { kind: 'play', song, from })
+    this.tick = tick
+    this.begun = song.id
+    this.start = null
+    this.counting = song.countIn.end > 0
+    this.quiet()
+    this.sounding = true
+    this.follow()
+    this.listener.began()
+  }
+
+  private async open(): Promise<Line> {
+    try {
+      const { context, level, module } = room()
+      const [bytes] = await Promise.all([arithmeticProgram(), module])
+      const setup: Setup = { program: bytes }
+      // A module that failed while it was read has made no such processor, and this throws.
+      const node = new AudioWorkletNode(context, PLAYER, { numberOfInputs: 0, outputChannelCount: [2], processorOptions: setup })
+      node.port.onmessage = ({ data }: MessageEvent<ToPage>) => this.hear(data)
+      node.onprocessorerror = () => this.fail(new Error('소리 스레드가 멈췄습니다.'))
+      node.connect(level)
+      return { node, instruments: new Map(), fonts: new Set() }
+    } catch (error) {
+      this.line = null
+      rest(this)
+      throw error
+    }
+  }
+
+  /** Each instrument is brought once. */
+  private bring(line: Line, instrument: Instrument): Promise<void> {
+    const name = nameOf(instrument)
+    const known = line.instruments.get(name)
+    if (known !== undefined) return known
+    const brought = this.fetch(line, instrument).catch((error: unknown) => {
+      line.instruments.delete(name)
+      throw error
+    })
+    line.instruments.set(name, brought)
+    return brought
+  }
+
+  private async fetch({ node, fonts }: Line, instrument: Instrument): Promise<void> {
+    this.listener.loading((this.coming += 1))
+    try {
+      const { id, bytes } = await this.fontWith(instrument)
+      if (!fonts.has(id)) {
+        // The audio thread gets a copy to keep, and so does not have to make one.
+        const own = bytes.slice()
+        this.post(node, { kind: 'font', id, bytes: own }, [own.buffer])
+        fonts.add(id)
+      }
+      this.post(node, { kind: 'instrument', font: id, ...instrument })
+    } finally {
+      this.listener.loading((this.coming -= 1))
+    }
+  }
+
+  private post(node: AudioWorkletNode, message: ToAudio, given: Transferable[] = []): void {
+    node.port.postMessage(message, given)
+  }
+
+  private hear(message: ToPage): void {
+    switch (message.kind) {
+      case 'place':
+        if (message.where.song >= this.begun) this.reports.push({ at: message.at, ...message.where })
+        // A hidden page draws no pictures, and the places would pile up.
+        this.listen()
+        return
+      case 'ended':
+        // The next song may have begun, or be about to.
+        if (!this.sounding || this.start !== null || message.song < this.begun) return
+        this.quiet()
+        this.listener.ended()
+        return
+      case 'silent':
+        if (!this.busy) rest(this)
+        return
+      case 'failed':
+        this.fail(new Error(message.why))
+        return
+      default:
+        return message satisfies never
+    }
+  }
+
+  /** The audio thread can do nothing more for this player. The next song gets a new one. */
+  private fail(error: Error): void {
+    this.close()
+    this.listener.failed(error, false)
+  }
+
+  private quiet(): void {
+    this.sounding = false
+    this.reports = []
+    this.heard = null
+    cancelAnimationFrame(this.picture)
+  }
+
+  /** Finds the place that is heard. The audio thread is ahead of it by what the device has in store. */
+  private listen(): void {
+    if (shared === null) return
+    const { context } = shared
+    const now = (context.getOutputTimestamp().contextTime ?? 0) * context.sampleRate
+    while (this.reports.length > 0 && this.reports[0]!.at <= now) this.heard = this.reports.shift()!
+  }
+
+  private follow(): void {
+    this.picture = requestAnimationFrame(() => {
+      this.listen()
+      // While the music is about to begin elsewhere, the page shows that place.
+      if (this.heard !== null && this.start === null) this.show(this.heard)
+      this.follow()
+    })
+  }
+
+  private show({ song, frame }: Report): void {
+    const map = this.maps.get(song)
+    if (map === undefined || frame === null) return
+    this.counting = false
+    for (const id of this.maps.keys()) if (id < song) this.maps.delete(id)
+    const tick = map.tickAt(frame)
+    if (tick === this.tick) return
+    this.tick = tick
+    this.listener.place(tick)
+  }
+}

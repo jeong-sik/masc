@@ -14,3 +14,8 @@ declare module '*config/remote-mcp.toml' {
   const config: ReturnType<typeof import('../dev/remote-mcp').parseRemoteMcp>
   export default config
 }
+
+declare module 'virtual:masc-sound' {
+  const program: import('../dev/sound-program-plugin').SoundProgram
+  export default program
+}

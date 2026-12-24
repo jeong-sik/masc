@@ -2970,8 +2970,12 @@ let decode_skills_snapshot json =
                   | Some package_id -> package_id
                   | None -> rj.source_id
                 in
-                Printf.sprintf "%s: %s" subject
-                  (skill_rejection_kind_token rj.kind))
+                let reason =
+                  match rj.diagnostics with
+                  | [] -> skill_rejection_kind_token rj.kind
+                  | sentences -> String.concat ", " sentences
+                in
+                Printf.sprintf "%s: %s" subject reason)
               r.rejections;
         } : skills_snapshot)
 

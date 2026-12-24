@@ -177,6 +177,6 @@ rejection으로 격리한다. 격리된 Skill은 턴 목록에서 빠지고, 올
 ## 5. 관측
 
 - `GET /api/v1/skills` — 발행 스냅샷의 valid entry와 typed rejection을 돌려준다.
-- document rejection은 안정적인 diagnostic `code`와 사람용 `message`를 함께 내보낸다.
-  Monitor › Skills는 valid Skill이 하나도 없어도 source candidate별 code를 표시하며,
-  message 문자열을 재파싱해 상태를 추측하지 않는다.
+- GraphQL `Query.skills`의 `rejections`는 빠진 Skill마다 종류(`kind`)를 준다. 문서가
+  규칙에 맞지 않으면 무엇이 틀렸는지 문장(`diagnostics`)도 준다. 대시보드의 스킬 화면과
+  TUI의 Skills 화면은 유효한 Skill이 하나도 없어도 이것을 보여 준다.

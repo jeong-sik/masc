@@ -951,6 +951,20 @@ let make_fields (type ctx)
               ~args:Arg.[]
               ~resolve:(fun _ (rejection : Skill_catalog_snapshot.rejection) ->
                 skill_rejection_kind_of rejection.reason)
+          ; Schema.field "diagnostics"
+              ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+              ~args:Arg.[]
+              ~doc:
+                "What is wrong with a DOCUMENT_REJECTED SKILL.md, one sentence \
+                 each. Empty for the other kinds."
+              ~resolve:(fun _ (rejection : Skill_catalog_snapshot.rejection) ->
+                match rejection.reason with
+                | Skill_catalog_snapshot.Document_rejected diagnostics ->
+                    List.map Agent_core.Skill_document.diagnostic_to_string
+                      diagnostics
+                | Skill_catalog_snapshot.Document_unreadable _
+                | Skill_catalog_snapshot.Exact_identity_duplicate _
+                | Skill_catalog_snapshot.Invalid_package_id _ -> [])
           ]
 
     let skill_catalog_ready_typ =

@@ -600,6 +600,22 @@ let name_violation_to_string = function
     "contains a character that is not a Unicode letter, number, or hyphen"
 ;;
 
+(* A name in quotes as the author wrote it. [%S] writes every byte outside
+   ASCII as a number, which leaves nothing to read of a Korean name. *)
+let quoted text =
+  let buffer = Buffer.create (String.length text + 2) in
+  Buffer.add_char buffer '"';
+  String.iter
+    (function
+      | '"' -> Buffer.add_string buffer "\\\""
+      | ('\\' | '\000' .. '\031' | '\127') as c ->
+        Buffer.add_string buffer (Char.escaped c)
+      | c -> Buffer.add_char buffer c)
+    text;
+  Buffer.add_char buffer '"';
+  Buffer.contents buffer
+;;
+
 let diagnostic_to_string = function
   | Missing_frontmatter -> "SKILL.md must start with YAML frontmatter"
   | Byte_order_mark ->
@@ -609,28 +625,29 @@ let diagnostic_to_string = function
   | Malformed_yaml detail -> "SKILL.md frontmatter is invalid YAML: " ^ detail
   | Frontmatter_not_mapping -> "SKILL.md frontmatter must be a YAML mapping"
   | Duplicate_field field ->
-    Printf.sprintf "SKILL.md frontmatter duplicates %S" (field_to_string field)
+    Printf.sprintf "SKILL.md frontmatter duplicates %s" (quoted (field_to_string field))
   | Duplicate_metadata_key key ->
-    Printf.sprintf "SKILL.md metadata duplicates %S" key
+    Printf.sprintf "SKILL.md metadata duplicates %s" (quoted key)
   | Unexpected_frontmatter_field field ->
-    Printf.sprintf "SKILL.md frontmatter field %S is not in the specification" field
+    Printf.sprintf "SKILL.md frontmatter field %s is not in the specification" (quoted field)
   | Missing_name -> "SKILL.md frontmatter is missing required field name"
   | Missing_description ->
     "SKILL.md frontmatter is missing required non-empty field description"
   | Invalid_field_type { field; expected } ->
     Printf.sprintf
-      "SKILL.md frontmatter field %S must be %s"
-      (field_to_string field)
+      "SKILL.md frontmatter field %s must be %s"
+      (quoted (field_to_string field))
       (expected_shape_to_string expected)
   | Invalid_name { name; violations } ->
     Printf.sprintf
-      "SKILL.md name %S %s"
-      name
+      "SKILL.md name %s %s"
+      (quoted name)
       (violations
        |> List.map name_violation_to_string
        |> String.concat "; ")
   | Name_mismatch { declared; directory } ->
-    Printf.sprintf "SKILL.md name %S does not match directory %S" declared directory
+    Printf.sprintf "SKILL.md name %s does not match directory %s" (quoted declared)
+      (quoted directory)
   | Description_too_long { length } ->
     Printf.sprintf
       "SKILL.md description has %d characters; maximum is %d"
@@ -643,7 +660,7 @@ let diagnostic_to_string = function
       length
       Spec_limits.compatibility
   | Invalid_metadata_value { key } ->
-    Printf.sprintf "SKILL.md metadata value for %S must be a string" key
+    Printf.sprintf "SKILL.md metadata value for %s must be a string" (quoted key)
 ;;
 
 let diagnostic_code = function

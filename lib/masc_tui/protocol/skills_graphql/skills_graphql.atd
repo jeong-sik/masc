@@ -53,6 +53,7 @@ type skill_rejection = {
   source_id <json name="sourceId"> : string;
   package_id <json name="packageId"> : string nullable;
   kind : rejection_kind;
+  diagnostics : string list;
 }
 
 type catalog_ready = {

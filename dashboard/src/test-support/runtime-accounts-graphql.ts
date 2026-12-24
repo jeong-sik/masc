@@ -192,16 +192,9 @@ function historyUnitGql(unit: unknown): string {
   }
 }
 
-/**
- * Converts a legacy `/api/v1/dashboard/provider-usage-history` JSON payload
- * into the GraphQL wire envelope of `ProviderUsageHistoryReadQuery`.
- */
-export function providerUsageHistoryFromLegacy(raw: Record<string, unknown>) {
-  if (raw.state === 'unavailable') {
-    return providerUsageHistoryUnavailableGqlBody(
-      typeof raw.reason === 'string' ? raw.reason : 'unavailable',
-    )
-  }
+/** The answer of `ProviderUsageHistoryReadQuery` for the values a test gives;
+ *  what it leaves out is filled with an empty history. */
+export function providerUsageHistoryReadyGqlBody(raw: Record<string, unknown>) {
   const points = Array.isArray(raw.points) ? raw.points : []
   const reportedNoWindows = Array.isArray(raw.reported_no_windows) ? raw.reported_no_windows : []
   return {

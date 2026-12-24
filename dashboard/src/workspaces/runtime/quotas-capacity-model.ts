@@ -16,9 +16,8 @@ import {
   utilizationToPct,
   windowDurationSec,
   type EnrichedQuotaScope,
-  type RuntimeCallMetricRow,
-  type RuntimeMetrics24hSnapshot,
 } from './quota-scope-view'
+import type { RuntimeCallMetricRow, RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import type { AccountQuotaRow, ProviderPoolRow } from './quotas-overview-model'
 import { inputParts, tokenTotals } from './quotas-tokens-model'
 import {

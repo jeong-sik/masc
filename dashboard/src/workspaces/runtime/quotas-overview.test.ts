@@ -2,7 +2,8 @@
 import { html } from '../../lib/html'
 import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { decodeRuntimeMetrics24h, enrichQuotaScopes } from './quota-scope-view'
+import { readyRuntimeMetrics } from '../../test-support/runtime-metrics'
+import { enrichQuotaScopes } from './quota-scope-view'
 import { QuotasLimitsOverview, QuotasUsageOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload } from './types'
@@ -118,20 +119,16 @@ describe('Quotas overview tabs', () => {
       history: null,
       nowUnix: NOW,
     })
-    const metrics = decodeRuntimeMetrics24h({
-      history: {
-        state: 'ready',
-        window_minutes: 1440,
-        observed_at: NOW,
-        runtimes: [{
-          runtime_id: 'claude_code_ac22c1f2.opus',
-          entry_count: 100,
-          reading_count: 250,
-          total_input_tokens: 100_000_000,
-          total_output_tokens: 500_000,
-          cached_input: { input_tokens: 100_000_000, cache_read_tokens: 90_000_000, sample_count: 250 },
-        }],
-      },
+    const metrics = readyRuntimeMetrics({
+      observedAt: NOW,
+      runtimes: [{
+        runtime_id: 'claude_code_ac22c1f2.opus',
+        entry_count: 100,
+        reading_count: 250,
+        total_input_tokens: 100_000_000,
+        total_output_tokens: 500_000,
+        cached_input: { input_tokens: 100_000_000, cache_read_tokens: 90_000_000, sample_count: 250 },
+      }],
     })
 
     const keeperCosts = {
@@ -296,19 +293,15 @@ describe('Quotas overview tabs', () => {
       history: null,
       nowUnix: NOW,
     })
-    const metrics = decodeRuntimeMetrics24h({
-      history: {
-        state: 'ready',
-        window_minutes: 1440,
-        observed_at: NOW,
-        runtimes: [{
-          runtime_id: 'or.opus',
-          entry_count: 50,
-          reading_count: 50,
-          total_input_tokens: 50_000,
-          total_output_tokens: 5_000,
-        }],
-      },
+    const metrics = readyRuntimeMetrics({
+      observedAt: NOW,
+      runtimes: [{
+        runtime_id: 'or.opus',
+        entry_count: 50,
+        reading_count: 50,
+        total_input_tokens: 50_000,
+        total_output_tokens: 5_000,
+      }],
     })
 
     act(() => {

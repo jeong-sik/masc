@@ -22,7 +22,8 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import type { WorkspaceInspectPayload } from '../types'
 import { formatLocalReleaseTime, formatReleaseSummary } from './quota-rest-groups'
 import { formatObservedClock, formatObservedInstant } from './quotas-freshness'
-import type { EnrichedQuotaScope, RuntimeMetrics24hSnapshot } from './quota-scope-view'
+import type { EnrichedQuotaScope } from './quota-scope-view'
+import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import {
   computeSevenDayCapacity,
   computeTurnEconomics,

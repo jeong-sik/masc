@@ -12,7 +12,7 @@ import {
 } from '../core/relay-environment'
 import {
   isProviderUsageHistoryGqlUrl,
-  providerUsageHistoryFromLegacy,
+  providerUsageHistoryReadyGqlBody,
   providerUsageHistoryUnavailableGqlBody,
   runtimeAccountsForbiddenGqlBody,
 } from '../test-support/runtime-accounts-graphql'
@@ -126,7 +126,7 @@ describe('fetchProviderUsageHistory', () => {
       expect(isProviderUsageHistoryGqlUrl(String(input), 14)).toBe(true)
       return new Response(
         JSON.stringify(
-          providerUsageHistoryFromLegacy({
+          providerUsageHistoryReadyGqlBody({
             days: 14,
             generated_at: 1_800_000_000,
             sampling: 'latest_provider_report_per_utc_day',

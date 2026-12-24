@@ -176,9 +176,8 @@ let sanitize_header_value s =
     let code = Char.code c in
     if code < 0x20 || code = 0x7f then '_' else c) s
 
-(* Single SSOT encoding of the workspace source variant. Used by
-   [source_header] (HTTP header — sanitized there) and by the
-   tree/blame/diff cache keys (internal string, no sanitization). *)
+(* Which tree an answer came from. The names come from the request, so
+   [source_header] sanitizes the word before it sends it. *)
 let source_to_string = function
   | `Project -> "project"
   | `Repository repo_id -> "repository:" ^ repo_id
@@ -199,8 +198,6 @@ let json_response_with_source ~status ~source req reqd json =
   Http.Response.json_value ~status ~extra_headers:(source_header source)
     ~request:req json reqd
 
-(* A cached workspace read goes out as the bytes the cache kept with the
-   entry, under the same source headers as an uncached answer. *)
 (* Reads and encodes on a worker; the serving fiber only writes the bytes. *)
 let respond_work_with_source ~source ?(extra_headers = []) req reqd work =
   Http.Response.json_value_of_work ~request:req

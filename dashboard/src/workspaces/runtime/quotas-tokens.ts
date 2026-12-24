@@ -17,7 +17,7 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { formatTimestampKo } from '../../lib/format-time'
 import { isDismissEscape } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import type { RuntimeMetrics24hSnapshot } from './quota-scope-view'
+import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
 import {
   hourInput,

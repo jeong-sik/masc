@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<91f8a9ebc4dad05f2e3313ec4d919a75>>
- * @relayHash c5bbe0bce24460bbfe7c5550726ee051
+ * @generated SignedSource<<88f36df22405b8af7e0745dc6cf48df0>>
+ * @relayHash acf8964ab97d9cde3b8f6703ff0ff785
  * @lightSyntaxTransform
  */
 
@@ -8,12 +8,12 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 371db445d33f0bd4dbd2cc9f6dde1132881e56f88a20fb996bdc1cb808fdbc52
+// @relayRequestID 802c200309375c4eed78486919f29e3a2d431073d0be5b3fadaa2eaaede21693
 
 import { ConcreteRequest } from 'relay-runtime';
 export type RuntimeMetricsUnavailableCause = "DIRECTORY_UNAVAILABLE" | "FILES_UNREADABLE" | "ROWS_INVALID" | "%future added value";
-export type PulseDataRuntimeMetricsQuery$variables = Record<PropertyKey, never>;
-export type PulseDataRuntimeMetricsQuery$data = {
+export type RuntimeMetricsReadQuery$variables = Record<PropertyKey, never>;
+export type RuntimeMetricsReadQuery$data = {
   readonly runtimeMetrics: {
     readonly __typename: "RuntimeMetricsReady";
     readonly attributedEntries: number;
@@ -60,9 +60,9 @@ export type PulseDataRuntimeMetricsQuery$data = {
     readonly __typename: "%other";
   };
 };
-export type PulseDataRuntimeMetricsQuery = {
-  response: PulseDataRuntimeMetricsQuery$data;
-  variables: PulseDataRuntimeMetricsQuery$variables;
+export type RuntimeMetricsReadQuery = {
+  response: RuntimeMetricsReadQuery$data;
+  variables: RuntimeMetricsReadQuery$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -295,7 +295,7 @@ return {
     "argumentDefinitions": [],
     "kind": "Fragment",
     "metadata": null,
-    "name": "PulseDataRuntimeMetricsQuery",
+    "name": "RuntimeMetricsReadQuery",
     "selections": (v5/*:: as any*/),
     "type": "Query",
     "abstractKey": null
@@ -304,20 +304,20 @@ return {
   "operation": {
     "argumentDefinitions": [],
     "kind": "Operation",
-    "name": "PulseDataRuntimeMetricsQuery",
+    "name": "RuntimeMetricsReadQuery",
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "c5bbe0bce24460bbfe7c5550726ee051",
-    "id": "371db445d33f0bd4dbd2cc9f6dde1132881e56f88a20fb996bdc1cb808fdbc52",
+    "cacheID": "acf8964ab97d9cde3b8f6703ff0ff785",
+    "id": "802c200309375c4eed78486919f29e3a2d431073d0be5b3fadaa2eaaede21693",
     "metadata": {},
-    "name": "PulseDataRuntimeMetricsQuery",
+    "name": "RuntimeMetricsReadQuery",
     "operationKind": "query",
-    "text": "query PulseDataRuntimeMetricsQuery {\n  runtimeMetrics {\n    __typename\n    ... on RuntimeMetricsReady {\n      observedAt\n      windowMinutes\n      bucketMinutes\n      attributedEntries\n      attributedReadings\n      unattributedEntries\n      runtimes {\n        runtimeId\n        entryCount\n        readingCount\n        errorCount\n        totalInputTokens\n        totalOutputTokens\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n        totalCostUsd\n        p50LatencyMs\n        p95LatencyMs\n        buckets {\n          tsStart\n          entryCount\n          errorCount\n          inputTokens\n          outputTokens\n          cacheReadTokens\n          cachedInput {\n            inputTokens\n            cacheReadTokens\n            sampleCount\n          }\n        }\n      }\n    }\n    ... on RuntimeMetricsUnavailable {\n      cause\n    }\n  }\n}\n"
+    "text": "query RuntimeMetricsReadQuery {\n  runtimeMetrics {\n    __typename\n    ... on RuntimeMetricsReady {\n      observedAt\n      windowMinutes\n      bucketMinutes\n      attributedEntries\n      attributedReadings\n      unattributedEntries\n      runtimes {\n        runtimeId\n        entryCount\n        readingCount\n        errorCount\n        totalInputTokens\n        totalOutputTokens\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n        totalCostUsd\n        p50LatencyMs\n        p95LatencyMs\n        buckets {\n          tsStart\n          entryCount\n          errorCount\n          inputTokens\n          outputTokens\n          cacheReadTokens\n          cachedInput {\n            inputTokens\n            cacheReadTokens\n            sampleCount\n          }\n        }\n      }\n    }\n    ... on RuntimeMetricsUnavailable {\n      cause\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "d44a1398b6153c8ec80cad5af22c20a8";
+(node as any).hash = "d83c4d9013937cc3788645fd9a1e6b07";
 
 export default node;

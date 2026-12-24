@@ -1,7 +1,7 @@
 # 0.89.0에서 0.90.0으로 올리기
 
 위에서 아래로 한 번만 따라 하면 됩니다. 0.89.0의 기본 `runtime.toml`은 고치지 않아도
-0.90.0에서 읽힙니다. 쓰지 않게 된 키 여덟 개가 들어 있어 시작할 때마다 경고가
+0.90.0에서 읽힙니다. 쓰지 않게 된 키 열한 개가 들어 있어 시작할 때마다 경고가
 나올 뿐입니다. 그 줄을 지우는 명령은 3단계에 있습니다.
 
 **0.49.0이나 그보다 오래된 버전에서부터 쓰던 작업 공간이면 꼭 고쳐야 하는 키가 있을 수
@@ -86,7 +86,7 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 없으면 여기서 멈추고 0.89.0에 머뭅니다. 없으면 1-2로 갑니다.
 
 **GraphQL을 직접 읽는 앱.** 다음 이름이 없어집니다
-(#62204, #62215, #62224, #62225, #62416). 쿼리나 필터에 이 이름을 쓰는 앱은 요청 전체가
+(#62204, #62215, #62224, #62225, #62416, #62506). 쿼리나 필터에 이 이름을 쓰는 앱은 요청 전체가
 거절됩니다.
 
 | 없어지는 것 | 대신 읽을 것 |
@@ -101,6 +101,7 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 | `DashboardToolsReady`, `DashboardToolsWarming`, `DashboardToolsResult` | `Query.dashboardTools`가 `DashboardTools`를 바로 돌려줍니다. `... on DashboardToolsReady`를 벗기고 그 안의 칸을 바로 묻습니다 |
 | `volumeGcSummary`, `keeperCleanupSummary`, `DashboardToolInventoryEntry.registeredSchema` | 없습니다. Keeper마다 한 저장소 정리는 새 `Query.keeperCleanup`에 있습니다 |
 | `Query.runtimeDefaults` | `Query.modelSettings` |
+| `Query.cacheStats`, 이름이 `DashboardCache`로 시작하는 타입 | 없습니다. 이 칸이 보여 주던 응답 캐시가 없어졌습니다 |
 | `SetupInventory.defaultRuntimeId`, 그리고 `SetupIntegration`에서 `id`와 `configuredRuntimeIds`를 뺀 모든 칸 | `Query.modelSettings` |
 
 `PresetLane.maxOutputTokens`는 남지만 이제 숫자이거나 `null`입니다. `state`와 `value`를 묻는
@@ -112,11 +113,11 @@ Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으�
 **승인 요청의 입력은 비밀값을 가려서 보냅니다** (#62451). 이름이 그대로라 쿼리는 거절되지 않고
 값만 달라집니다. 승인 요청을 읽는 앱이 있으면 확인합니다.
 
-- GraphQL `DashboardGatePendingApproval.inputJson`과 `inputPreview`, 그리고
-  `GET /api/v1/dashboard/gate`의 `input`과 `input_preview`는 가린 입력입니다. 가린 것이 있는지는
-  `inputMasked`(`input_masked`)로 봅니다.
-- 원문이 필요하면 `originalInputJson`(`original_input`)을 읽습니다. 가린 것이 없으면
-  `null`이고, 그때는 `inputJson`이 원문입니다.
+- GraphQL `DashboardGatePendingApproval.inputJson`과 `inputPreview`는 가린 입력입니다. 가린 것이
+  있는지는 `inputMasked`로 봅니다. `GET /api/v1/dashboard/gate`는 없어지니 GraphQL
+  `Query.dashboardGate`로 읽습니다 (#62486).
+- 원문이 필요하면 `originalInputJson`을 읽습니다. 가린 것이 없으면 `null`이고, 그때는
+  `inputJson`이 원문입니다.
 - 원문은 그 요청에 답할 수 있는 사람이 로그인한 세션으로 읽을 때만 옵니다. 관리자도 남의 개인
   Keeper가 한 요청에서는 `null`을 받습니다. **개인 액세스 토큰이나 서비스 자격으로 읽는 앱은 관리자
   권한이 있어도 늘 `null`을 받습니다.** `inputMasked`가 참인데 원문이 `null`이면 이 경우입니다.
@@ -126,19 +127,46 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 묻거나 앱의 소스에서 위 이름을 찾습니다.
 
 **HTTP 주소, 이벤트, 지표를 읽는 도구.** 다음은 모두 없어집니다
-(#62222, #62223, #62225, #62286, #62289, #62380, #62416).
+(#62222, #62223, #62225, #62286, #62289, #62380, #62416, #62486~#62490, #62492, #62493, #62499,
+#62500, #62506).
 
 | | 없어지는 것 |
 |---|---|
 | 명령 | `masc runtime-resume`, `masc runtime-probe` |
 | 주소 | `/api/v1/operator`, `/api/v1/tool-metrics`, `/api/v1/keepers/asks`. Keeper의 질문은 GraphQL `Query.keeperAsks`로 읽습니다 |
-| 주소, `/api/v1/dashboard/` 아래 | `shell`, `project-snapshot`, `execution`, `execution/publication`, `execution-trust`, `bootstrap`, `goals/candle`, `tasks/search-text`, `tasks/detail`, `tasks/deletions`, `tasks/deletions/retry`, `telemetry`, `telemetry/summary`, `tools` |
+| 주소, `/api/v1/dashboard/` 아래 | `shell`, `project-snapshot`, `execution`, `execution/publication`, `execution-trust`, `bootstrap`, `goals/candle`, `tasks/search-text`, `tasks/detail`, `tasks/deletions`, `tasks/deletions/retry`, `telemetry`, `telemetry/summary`, `tools`, `board`, `config`, `exact-lane-runs`, `exact-lane-runs/<번호>`, `gate`, `keeper-costs`, `nav-event`, `provider-usage-history`, `runtime-probe`, `scheduled-automation`, `standalone-lanes`, `tool-quality`, `workspace`, `workspace-memory-context`, `workspace-memory-inventory`, `workspace-memory-ledger` |
 | 주소, `/api/v1/keepers/<이름>/` 아래 | `metrics`, `board-attention/status`, `chat/history/initial-reply`, `file-changes`, `trajectory`, `transitions`, `lifecycle`, `eval`, `state-diagram`. 앞의 둘은 GraphQL로 읽습니다 |
-| 주소, `/api/v1/runtime/` 아래 | `config/assignment`, `config/routing`, `config/fusion`, `setup/resume`, `official-client/probe` |
+| 주소, `/api/v1/runtime/` 아래 | `config/assignment`, `config/routing`, `config/fusion`, `setup/resume`, `official-client/probe`, `accounts`, `metrics`, `resolved` |
+| 주소, `/api/v1/board/` 아래 | `karma/ledger`를 뺀 모든 읽기, `sub-boards`에 쓰는 요청, `context-inference`. `/api/v1/board`도 없어집니다. 반응을 다는 `POST /api/v1/board/reactions`는 남습니다 |
+| 주소, `/api/v1/msx/` 아래 | `activity`, `carts`, `load`, `save`, `restore`, `disk`, `checkpoint-operation` |
+| 주소, `/api/v1/` 아래 | `agent-activity`, `async-requests`, `async-requests/status`, `attribution/recent`, `attribution/summary`, `auth/integrations`, `auth/provider-accounts`, `candle/ledger`, `infra/sandboxes`, `infra/sandboxes/<이름>`, `keeper-efficiency`, `keepers/turns`, `lane-addons/broadcast-principal`, `lanes`, `memory/world`, `models/metrics`, `presets/show`, `repositories/pulls`, `skills`, `tool-metrics/series`, `verification/requests`, `wiki/log`, `wiki/search`, `wiki/lint`, `workspace/tree` |
+| 읽는 요청(`GET`)만. 같은 주소에 쓰는 요청은 남습니다 | `/api/v1/` 아래의 `presets`, `prompts`, `published-artifact-checks`, `published-artifacts`, `repositories`, `runtime/params`, `tui/preferences`, `wiki`, `wiki/<이름>` |
 | 주소, `/api/v1/setup/` 아래 | `inventory`, `account-emails`, `accounts/removal`, `accounts/remove`, `host-accounts/add`, `host-accounts/models/…`, `host-accounts/unused/check`, `host-accounts/unused/add`, `host-accounts/unused/remove`, `host-providers/add`, `host-providers/models` |
-| 이벤트 | `execution_snapshot`, `operator_snapshot`, `operator_digest`, `project_snapshot`, `transport_health_snapshot`, `workspace_message_delivery_changed` |
+| 이벤트 | `execution_snapshot`, `operator_snapshot`, `operator_digest`, `project_snapshot`, `transport_health_snapshot`, `workspace_message_delivery_changed`, `lanes` |
 | 응답 헤더 | `x-masc-execution-publication-epoch` |
-| 지표 | `masc_dashboard_execution_render_phase_seconds`, `masc_dashboard_snapshot_latency_seconds`, `masc_dashboard_metric_all_zeros`, `masc_keeper_lifecycle_malformed_total`, `masc_telemetry_unified_source_read_failures_total`, `masc_tool_assignment_telemetry_failures_total`. 이 지표로 만든 알림은 더는 울리지 않습니다 |
+| 지표 | `masc_dashboard_execution_render_phase_seconds`, `masc_dashboard_snapshot_latency_seconds`, `masc_dashboard_metric_all_zeros`, `masc_keeper_lifecycle_malformed_total`, `masc_telemetry_unified_source_read_failures_total`, `masc_tool_assignment_telemetry_failures_total`, `masc_operator_snapshot_stale_served_total`, `masc_telemetry_summary_cache_rescans_total`, `masc_cache_hits_total`, `masc_cache_misses_total`, `masc_cache_stuck_evictions_total`, `masc_cache_stuck_elapsed_seconds`. 이 지표로 만든 알림은 더는 울리지 않습니다 |
+
+읽는 주소는 대부분 GraphQL에 같은 내용이 있습니다. 아래 이름은 0.89.0에도 있으므로 지금 바꿔도
+됩니다. 여기에 없는 주소는 대신 읽을 곳이 없습니다.
+
+| 읽던 주소 | GraphQL `Query`의 이름 |
+|---|---|
+| `dashboard/board`, `board`, `board/<번호>`, `board/hearths`, `board/sub-boards` | `boardPosts`, `boardPost`, `boardHearths`, `boardSubBoards` |
+| `dashboard/gate` | `dashboardGate` |
+| `dashboard/exact-lane-runs` | `laneRunsPage`, `laneRun` |
+| `dashboard/keeper-costs`, `keeper-efficiency`, `keepers/turns` | `keeperCosts`, `keeperEfficiency`, `keeperTurns` |
+| `dashboard/provider-usage-history`, `runtime/accounts` | `providerUsageHistory`, `runtimeAccounts` |
+| `dashboard/runtime-probe`, `runtime/resolved`, `runtime/metrics`, `runtime/params` | `runtimeProbe`, `runtimeResolved`, `runtimeMetrics`, `runtimeParams` |
+| `dashboard/scheduled-automation`, `async-requests` | `scheduledAutomation`, `asyncRequests` |
+| `dashboard/tool-quality`, `tool-metrics/series`, `models/metrics` | `toolQuality`, `toolSeries`, `modelsMetrics` |
+| `dashboard/workspace-memory-ledger`, `dashboard/workspace-memory-context`, `memory/world` | `workspaceMemoryLedger`, `workspaceMemoryContext`, `worldMemory` |
+| `wiki`, `wiki/<이름>`, `wiki/log`, `wiki/search`, `wiki/lint` | `wikiIndex`, `wikiPage`, `wikiLog`, `wikiSearch`, `wikiLint` |
+| `auth/provider-accounts`, `auth/integrations` | `providerAccounts`, `personIntegrations` |
+| `infra/sandboxes`, `infra/sandboxes/<이름>` | `sandboxes`, `keeperSandbox` |
+| `repositories`, `repositories/pulls` | `repositories`, `repositoryPulls` |
+| `published-artifacts`, `published-artifact-checks` | `publishedArtifacts`, `publishedArtifactChecks` |
+| `presets`, `presets/show`, `prompts`, `skills` | `presets`, `preset`, `prompts`, `skills` |
+| `candle/ledger`, `tui/preferences`, `verification/requests` | `candleLedger`, `tuiPreferences`, `verificationRequests` |
 
 도구의 설정이나 스크립트가 있는 폴더를 `WATCHERS`에 넣고 찾습니다. 웹 화면에서만
 설정하는 도구는 그 화면에서 직접 봅니다.
@@ -148,20 +176,25 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 WATCHERS=/path/to/monitoring-config
 grep -rnE \
   -e '/api/v1/(operator|tool-metrics|keepers/asks)([^a-zA-Z/_-]|$)' \
-  -e '/api/v1/runtime/(config/(assignment|routing|fusion|raw)|setup/resume|official-client/probe)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/runtime/(config/(assignment|routing|fusion|raw)|setup/resume|official-client/probe|accounts|metrics|resolved|params)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/(agent-activity|async-requests|attribution|board|candle/ledger|infra/sandboxes|keeper-efficiency|keepers/turns|lanes|memory/world|models/metrics|msx|presets|prompts|published-artifact-checks|published-artifacts|repositories|repositories/pulls|skills|tool-metrics/series|tui/preferences|verification/requests|wiki|workspace/tree)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/(attribution|board|infra/sandboxes|msx|wiki)/' \
+  -e '/api/v1/(async-requests/status|auth/(integrations|provider-accounts)|lane-addons/broadcast-principal|presets/show)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/keepers/[^/]+/config([^a-zA-Z/_-]|$)' \
   -e '/api/v1/setup/(inventory|account-emails|credential|accounts/(removal|remove))([^a-zA-Z/_-]|$)' \
   -e '/api/v1/setup/host-(accounts/(add|login|models|unused/(check|add|remove))|providers/(add|models))' \
   -e 'runtime-(resume|probe)([^a-zA-Z/_-]|$)' \
   -e '(masc_keeper_event_bus_drain_total|background_poll|masc_keeper_clear|session_record_started)' \
   -e '(dashboardShell|dashboardTools|DashboardTools(Ready|Warming|Result)|runtimeDefaults|setupInventory)' \
-  -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary|tools)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary|tools|board|config|exact-lane-runs|gate|keeper-costs|nav-event|provider-usage-history|runtime-probe|scheduled-automation|standalone-lanes|tool-quality|workspace|workspace-memory-(context|inventory|ledger))([^a-zA-Z_-]|$)' \
   -e '/api/v1/keepers/[^/]+/(metrics|board-attention/status|chat/history/initial-reply|file-changes|trajectory|transitions|lifecycle|eval|state-diagram)([^a-zA-Z/_-]|$)' \
   -e 'MASC_KEEPER_MEMORY_OS_(RECALL|LIBRARIAN)' \
   -e '(execution_snapshot|operator_snapshot|operator_digest|project_snapshot|transport_health_snapshot|workspace_message_delivery_changed|x-masc-execution-publication-epoch)' \
-  -e 'masc_(dashboard_execution_render_phase_seconds|dashboard_snapshot_latency_seconds|dashboard_metric_all_zeros|keeper_lifecycle_malformed_total|telemetry_unified_source_read_failures_total|tool_assignment_telemetry_failures_total)' \
+  -e 'masc_(dashboard_execution_render_phase_seconds|dashboard_snapshot_latency_seconds|dashboard_metric_all_zeros|keeper_lifecycle_malformed_total|telemetry_unified_source_read_failures_total|tool_assignment_telemetry_failures_total|operator_snapshot_stale_served_total|telemetry_summary_cache_rescans_total|cache_(hits_total|misses_total|stuck_evictions_total|stuck_elapsed_seconds))' \
   -e '(SYSTEM_LOG|preservedLaneSettings|skippedLanes|MASC_PORT|--print-port|disconnect_account)' \
   -e '(tasks/result|tasks/list)' \
-  -e '(dashboardGate|DashboardGatePendingApproval|/api/v1/dashboard/gate)([^a-zA-Z/_-]|$)' \
+  -e '(dashboardGate|DashboardGatePendingApproval)([^a-zA-Z/_-]|$)' \
+  -e '(cacheStats|DashboardCache|projection_diagnostics)' \
   "$WATCHERS"
 ```
 
@@ -170,13 +203,22 @@ grep -rnE \
 - 서버가 살아 있는지만 보던 것이면 `/health/live`나 `/health/ready`로 바꿉니다.
   0.89.0에도 있으므로 지금 바꿔도 됩니다. 상태를 자세히 읽던 것이면
   `/health?full=1`을 씁니다.
-- `/api/v1/operator/digest`는 남지만 쿼리 매개변수를 받지 않습니다.
+- 읽던 주소는 위 표의 GraphQL 이름으로 바꿉니다. 쓰는 요청이 남는 주소도 함께 나오니, 읽는
+  요청인지 먼저 봅니다. `/api/v1/tool-metrics/series/stream`과 `/api/v1/models/metrics/stream`은
+  남습니다 (#62499).
+- `/api/v1/keepers/<이름>/config`를 읽으면 `name`, `config_revision`, `metrics`만 오고, 고치면
+  `runtime_sync`와 `config_write`만 옵니다. Keeper의 상태는 MCP 도구 `masc_keeper_status`로
+  읽습니다 (#62503).
+- `/api/v1/msx/press`는 `ok`와 `message`로 답하고 `expected_workspace`를 받지 않습니다 (#62500).
+- `/api/v1/operator/digest`는 남지만 쿼리 매개변수를 받지 않습니다. `projection_diagnostics`도
+  없어졌습니다. 읽지 못한 것의 이름은 `read_errors`에 있습니다. MCP 도구 `masc_operator_digest`도
+  같고, 인자 `target_id`와 `include_workers`를 받지 않습니다 (#62490).
   `/api/v1/dashboard/transport-health`의 응답에서는 `source_notification_failures`가
   빠집니다 (#62222).
 - `dashboardShell`, `dashboardTools`, `setupInventory`는 이름은 남고 안의 칸이 줄었습니다. 위
   표의 칸을 묻는지 봅니다.
-- `dashboardGate`나 `/api/v1/dashboard/gate`가 나오면, 승인 요청의 입력을 원문으로 쓰는지
-  봅니다. 쓴다면 위의 설명대로 고칩니다 (#62451).
+- `dashboardGate`가 나오거나 `/api/v1/dashboard/gate`를 읽었으면, 승인 요청의 입력을 원문으로
+  쓰는지 봅니다. 쓴다면 위의 설명대로 고칩니다 (#62451).
 - 모델 설정을 바꾸거나 읽던 스크립트는 아래처럼 고칩니다 (#62416). 대신 쓸 주소와
   `modelSettings`는 0.89.0에도 있습니다.
 
@@ -235,8 +277,10 @@ grep -rnE \
 ```sh
 # [찾기-1]
 echo '== 3-1 runtime.toml의 없어진 키'
-grep -nE '(^|[^A-Za-z0-9_])(listener_retry_interval_sec|refresh_interval_sec|execution_timeout_sec|execution_trust_timeout_sec|shell_timeout_sec|shell_light_timeout_sec|shell_prewarm_inner_timeout_sec|shell_prewarm_outer_timeout_sec)[[:space:]"]*=' \
+grep -nE '(^|[^A-Za-z0-9_])(listener_retry_interval_sec|refresh_interval_sec|execution_timeout_sec|execution_trust_timeout_sec|shell_timeout_sec|shell_light_timeout_sec|shell_prewarm_inner_timeout_sec|shell_prewarm_outer_timeout_sec|cache_stale_grace_factor|cache_background_revalidate)[[:space:]"]*=' \
   "$M/config/runtime.toml"
+awk '/^[[:space:]]*\[/ { operator = /^[[:space:]]*\[operator\]/ }
+  operator && /^[[:space:]]*cache_ttl_sec[[:space:]]*=/ { print FNR ":" $0 }' "$M/config/runtime.toml"
 echo '== 3-1 runtime.toml에서 꼭 고칠 키'
 grep -niE '^[^#]*(max-prompt-bytes|supports-reasoning-budget|no[-_]thinking[-_]control)' \
   "$M/config/runtime.toml"
@@ -295,7 +339,7 @@ fi
 echo '== 끝'
 ```
 
-- 「3-1 runtime.toml의 없어진 키」에는 대개 여덟 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던
+- 「3-1 runtime.toml의 없어진 키」에는 대개 열한 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던
   키입니다.
 - **「3-1 runtime.toml에서 꼭 고칠 키」에 나온 것이 있으면 3-1을 건너뛸 수 없습니다.**
 - 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「3-7」, 「5-2」는 나온 것만 해당합니다. 적어 두세요. 3-4는
@@ -304,12 +348,13 @@ echo '== 끝'
   못한 것입니다. 풀고 다시 실행합니다.
 
 없어진 키와 같은 일을 하던 환경 변수도 읽지 않습니다. 남아 있어도 서버는 시작합니다
-(#62222, #62224): `MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC`,
+(#62222, #62224, #62490): `MASC_KEEPER_BOOTSTRAP_LISTENER_RETRY_INTERVAL_SEC`,
 `MASC_OPERATOR_REFRESH_INTERVAL_S`, `MASC_DASHBOARD_EXECUTION_TIMEOUT_SEC`,
 `MASC_DASHBOARD_EXECUTION_TRUST_TIMEOUT_SEC`, `MASC_DASHBOARD_SHELL_TIMEOUT_SEC`,
 `MASC_DASHBOARD_SHELL_LIGHT_TIMEOUT_SEC`,
 `MASC_DASHBOARD_SHELL_PREWARM_TIMEOUT_SEC`,
-`MASC_DASHBOARD_SHELL_PREWARM_OUTER_TIMEOUT_SEC`.
+`MASC_DASHBOARD_SHELL_PREWARM_OUTER_TIMEOUT_SEC`, `MASC_OPERATOR_CACHE_TTL`,
+`MASC_OPERATOR_CACHE_STALE_GRACE_FACTOR`, `MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE`.
 
 ### 1-3. 다른 서버로 설정을 옮길 계획이 있을 때
 
@@ -652,9 +697,9 @@ PY
 | `[models.<이름>.capabilities]` | `supports-reasoning-budget`을 지웁니다 |
 | `[models.<이름>.capabilities]` | `thinking-control-format = "no-thinking-control"`을 `"none"`으로 바꿉니다 |
 
-**지우지 않아도 되는 것.** 0.90.0은 아래 여덟 개를 쓰지 않고, 남아 있으면
-시작할 때마다 키마다 경고를 로그에 남깁니다 (#62222, #62224, #62353). 지우면 경고가 없어집니다.
-값을 옮길 곳은 없습니다. 이 키가 조절하던 배경 갱신이 없어졌습니다.
+**지우지 않아도 되는 것.** 0.90.0은 아래 열한 개를 쓰지 않고, 남아 있으면
+시작할 때마다 키마다 경고를 로그에 남깁니다 (#62222, #62224, #62353, #62490). 지우면 경고가
+없어집니다. 값을 옮길 곳은 없습니다. 이 키가 조절하던 배경 갱신과 캐시가 없어졌습니다.
 
 위의 두 표에 없는 모르는 키는 전처럼 거절합니다. 이름을 잘못 적은 키가 있으면 4단계의
 검사가 알려 줍니다.
@@ -662,8 +707,10 @@ PY
 | 표 | 지울 수 있는 키 |
 |---|---|
 | `[bootstrap]` | `listener_retry_interval_sec` |
-| `[operator]` | `refresh_interval_sec` |
+| `[operator]` | `refresh_interval_sec`, `cache_ttl_sec`, `cache_stale_grace_factor`, `cache_background_revalidate` |
 | `[dashboard]` | `execution_timeout_sec`, `execution_trust_timeout_sec`, `shell_timeout_sec`, `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec` |
+
+`[web_search]`의 `cache_ttl_sec`는 지금도 쓰는 키이니 지우지 않습니다. 아래 명령도 그대로 둡니다.
 
 아래 명령이 두 가지를 모두 고칩니다.
 
@@ -674,7 +721,8 @@ import os, re, shutil, sys
 
 GONE = {
     "bootstrap": {"listener_retry_interval_sec"},
-    "operator": {"refresh_interval_sec"},
+    "operator": {"refresh_interval_sec", "cache_ttl_sec", "cache_stale_grace_factor",
+                 "cache_background_revalidate"},
     "dashboard": {"execution_timeout_sec", "execution_trust_timeout_sec", "shell_timeout_sec",
                   "shell_light_timeout_sec", "shell_prewarm_inner_timeout_sec",
                   "shell_prewarm_outer_timeout_sec"},
@@ -1189,7 +1237,11 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
 - Slack 앱의 Messages 탭에 보이는 추천 질문은 그 Slack 앱의 설정에서 바꿉니다. 서버가 써
   넣던 것은 없어졌습니다. 앱 설정에 이미 있으면 보이지 않던 것입니다 (#62307).
 - 비용 화면에서 Exact-Output 통과율과 Keeper별 도구 호출·실패 수가 없어졌습니다. 도구
-  오류는 Tools의 「호출」에서 봅니다 (#62218).
+  오류는 Tools의 「호출」에서 봅니다 (#62218). 응답 캐시 칸도 없어졌습니다 (#62506).
+- TUI의 설정에서 시작 화면, Candle 모양, 도움말 힌트가 없어졌습니다. 골라도 바뀌는 것이 없던
+  설정입니다 (#62502).
+- `.masc/dated-jsonl-count-cache.json`과 `.masc/msx/checkpoint-operations.sqlite3`은 쓰지 않습니다.
+  0.89.0으로 되돌아갈 일이 없어지면 지워도 됩니다 (#62487, #62500).
 - 다시 시작한 뒤 Board, 설정, 기억 상태를 처음 열 때는 전보다 늦을 수 있습니다. 서버가
   시작하면서 미리 계산해 두지 않습니다 (#62222).
 

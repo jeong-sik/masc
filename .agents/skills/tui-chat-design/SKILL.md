@@ -1,124 +1,84 @@
 ---
 name: tui-chat-design
-description: "MASC TUI의 채팅·입력·Ask/승인·원본 요청/Task/검증 증거·로딩 가시성을 바꿀 때 쓴다. 비동기·공유 조회의 부분/종단 수신과 마지막 관측, workspace/ticket 소유권·입력 보존·worker/caller/UI/paint 구분을 다룬다. 시작·인증·설정·음성·Tools/Runtime/Board 등 상세 규칙은 본문의 주제별 reference를 선택해 읽는다."
+description: "MASC TUI(lib/masc_tui)의 채팅 화면을 고치기 전에 본다. 대화 줄과 표시 방식, 초안과 전송 상태, 작은 화면, 중단, 질문(Ask) 답변, 서버 조회와 저장을 바꿀 때 여러 모듈을 함께 고쳐야 하는 규칙과 볼 파일을 알려 준다. lib/masc_tui 의 screens_ops·store·keymap·ui·app 을 고칠 때 쓴다."
 ---
 
-# 대화를 먼저 읽는 채팅
+# MASC TUI 채팅 화면을 고칠 때
 
-정본은 v2.6 OCaml 5.5 + Eio TUI 모듈인 `lib/masc_tui/screens_ops/{keeper_chat_view,keeper_transcript_rows,keeper_history_rows,keeper_live_turn_rows}.ml`,
-`lib/masc_tui/store/{fleet_store,drafts,update_key,update_paste,update_mouse,update_nav,update_nav_move,subscriptions}.ml`,
-`lib/masc_tui/keymap/keymap.ml`, `lib/masc_tui/screens_core/chrome.ml`이다.
-코드와 다르면 이 문서도 함께 고친다.
+이 문서에는 여러 모듈에 걸친 규칙만 둔다. 나머지는 아래 두 곳이 정본이다.
 
-## 주제별 파일
+- 키와 화면 동작: [docs/TUI-GUIDE.md](../../../docs/TUI-GUIDE.md)
+- 기능 하나의 설계: 그 모듈의 `.mli`
 
-본문에는 화면 전체에 걸리는 규칙만 둔다. 아래 일을 바꿀 때는 그 파일을 먼저 연다.
-Keeper 는 `keeper_skill` 을 같은 `identity` 에 `file = "references/<파일>"` 로 부른다.
+아래 경로는 모두 `lib/masc_tui/` 기준이다. 코드와 다르면 이 문서도 함께 고친다.
 
-| 바꾸는 일 | 파일 |
+## 볼 파일
+
+| 바꾸는 것 | 파일 |
 |---|---|
-| 시작 입력·늦은 터미널 응답, workspace JSON 조회와 이력, Tools 구성 조회 | [references/startup-and-workspace-reads.md](references/startup-and-workspace-reads.md) |
-| 원본 비동기 요청 상세·음성 보정과 입력 관측, Connector 조회와 페이지 | [references/async-request-detail.md](references/async-request-detail.md) |
-| 복합 조회의 부분 수신 | [references/composite-partial-reads.md](references/composite-partial-reads.md) |
-| 에디터 준비, Keeper 설정·Sandbox 저장, Runtime 할당·catalogue·폼·원문·snapshot·source 준비 | [references/keeper-and-runtime-settings.md](references/keeper-and-runtime-settings.md) |
-| 입력 주변: 진행줄·준비 미리보기·준비 상세·응답 활동 | [references/input-progress-and-preparation.md](references/input-progress-and-preparation.md) |
-| 입력 주변: Ask 답변·승인 요약·원본 inspector·상태줄·footer·메뉴 | [references/input-ask-and-approvals.md](references/input-ask-and-approvals.md) |
-| 입력 주변: 시작·workspace 재확인, Keeper 생성, 상세 활동·Logs, live-context, 응답 JSON 파싱 worker | [references/input-shared-io.md](references/input-shared-io.md) |
+| 대화 줄 그리기 | `screens_ops/keeper_chat_view`, `keeper_history_rows`, `keeper_live_turn_rows`, `keeper_transcript_rows` |
+| 대화 순서, 줄 수, 스크롤 끝 | `store/chat_transcript` |
+| 진행 상태와 중단 대상 | `store/chat_live_phase`, `store/fleet_chat_stream` |
+| 표시 방식(`Ctrl+F`, `Ctrl+O`, `Alt+T`) | `store/fleet_state`, `store/fleet_transcript_view`, `keymap/slash` |
+| 초안과 전송 상태 | `store/drafts`, `ui/composer` |
+| 키와 붙여넣기 | `keymap/keymap`, `store/update_key`, `store/update_paste`, `store/typing_guard` |
+| 큐·컨텍스트·예약 서랍 | `store/update_key_queue_context`, `screens_core/overlay_queue_context` |
+| 질문 답변 창 | `store/update_key_ask_answer`, `screens_core/overlay_ask_answer`, `store/update_action_requests` |
+| 서버 조회 | `store/view_fetches`, `app/cmd_reads`, `store/update_http*`, `core/observed` |
+| 서버에 쓰기 | `app/cmd_writes`, `store/update_action_ack`, `store/update_reply_*` |
+| 기호와 색 | `core/glyph`, `core/theme` |
 
-## 기본 화면
+## 대화 줄
 
-- `Origin_bare`가 기본이다. 운영자 `›`, Keeper `●`, 외부 발신자 `◀`를 작은 여백에 둔다.
-- 외부 발신자는 본문 위에 이름·출처를 남긴다. 운영자와 다른 발신자를 합치지 않는다.
-- 본문 시작 열은 동일하다. 시계·넓은 역할 열·턴 레일·TOOLS 같은 종류 라벨은 기본으로 그리지 않는다.
-- 도구 본문은 이미 호출 이름과 결과 기호를 갖는다. 별도 `■ TOOLS` 열을 반복하지 않는다.
-- 한국어·이모지·결합문자는 터미널에 표시되는 셀 폭으로 센다.
-- 채팅 최소 폭은 기본 bare 행의 실제 frame 여백·본문 indent·화자 기호와 20셀 본문으로 계산한다.
-  폭이나 이력 높이가 부족해 resize 안내만 보이면 일반 입력과 붙여넣기·파일 드롭은 숨은 초안을
-  바꾸지 않는다. 열린 별도 검색·폼의 붙여넣기 소유권은 유지한다.
-- 대화 사이의 한 줄 여백은 `Spacing`이다. 대화 맨 끝에는 여백을 세지 않으며, 큰 메시지를 잘라 보여줄 때는 첫 줄과 최신 본문을 보존한다.
-- 사용자와 Keeper 본문은 원문이다. 요청 ID, TURN 번호, 처리 확인·시각 안내를 본문에 덧붙이지 않는다.
-  시간은 여백·헤더에, 기술 식별자는 본문 뒤에 오는 명시적 진단에 둔다.
-  그룹 키·인과 관계·검색과 스크롤의 원본 identity는 그대로 유지한다.
-- 아직 처리되지 않은 입력은 `전송 대기`·`전송 중`·`응답 대기`·`전송 확인 중` 상태를 계속 표시한다(공유 라벨 정본: `lib/masc_tui/ui/composer.ml`의 `Masc_tui_ui.Composer.pending_tx_label`, `Drafts.tx_state_label`이 위임). 접수를 턴 반영으로 바꾸어 말하지 않는다.
-- 글꼴 크기·자간·행간은 터미널 에뮬레이터의 설정이다. 앱은 셀 배치와 여백을 제어한다.
+- 줄을 세는 코드와 그리는 코드가 따로 있다. 줄이 늘거나 줄면 `Chat_transcript.count_transcript_rows` 와
+  `screens_ops` 의 그리는 코드를 함께 고친다. 한쪽만 고치면 스크롤 끝이 어긋난다.
+- 표시 방식은 `Display_origin_bare`(기본), `Display_origin_inline`, `Display_origin_row` 셋이다.
+  너비가 56칸보다 좁으면 inline 은 row 로 그린다. 이 판단도 위의 두 곳에 있다.
+- 운영자가 아닌 사람의 글은 어느 표시 방식에서도 이름 줄을 남긴다. 강조색 세로줄은 운영자 글에만 쓴다.
+- 본문은 보낸 글 그대로 둔다. 요청 ID, 턴 번호, 처리 안내를 본문에 덧붙이지 않는다.
+- 너비는 글자 수가 아니라 `Grapheme` 으로 잰 칸 수다.
+- 기호는 `Glyph` 에서 꺼낸다. 그래야 ASCII 터미널에서도 보인다.
+- 글자색은 `Theme` 에서 고른다. `Theme` 이 배경과의 대비 4.5:1 을 지킨다.
 
-## 보기 전환
+## 초안과 전송
 
-| 키 | 순서 | 기본 |
-|---|---|---|
-| `Ctrl+F` | 대화 → inline metadata → origin heading → 대화 | `Origin_bare` |
-| `Ctrl+O` / `/tools [compact\|results\|full]` | compact → results → full → compact | `Tools_compact` |
-| `Alt+T` | folded → full → hidden → folded | `Reasoning_folded` |
-| `Space` (Keeper Chat 비포커스) | 턴 상세 접기/펼치기 | 기존 상태 유지 |
-| `Ctrl+T` / `/queue` / `/context` | 현재 Keeper 큐·컨텍스트·일정 3-탭 서랍 열기 | 대화와 초안 보존 |
+- 초안은 Keeper 마다 따로 있다. Keeper 목록에서 커서를 옮기면 보낼 대상도 그 Keeper 로 바뀐다.
+- 전송 상태 문구는 `Composer.pending_tx_label` 에서 만든다. `Drafts.tx_state_label` 도 이것을 부른다.
+  서버에 기록이 없을 때의 `상태 기록 없음` 만 `Drafts` 에 있다.
+- 서버가 접수한 글은 아직 턴에 들어간 글이 아니다. 턴이 시작되기 전에는 `응답 대기` 로 보여 준다.
+- 보이지 않는 초안은 바뀌지 않는다. 40x12 보다 작으면 종료 키만 받는다. 80x24 보다 작으면
+  `Update_key` 의 `micro_allowed` 에 있는 키만 받는다. 붙여넣기는 `Update_paste` 에서 따로 막는다.
+  40x12 이상이면 열려 있는 오버레이는 키와 붙여넣기를 받는다.
+- 음성으로 받아 적은 글은 녹음을 시작할 때의 Keeper 초안에 넣는다. 지금 보는 Keeper 가 아니다.
+- `Esc` 는 대화 턴만, 같은 턴에 한 번만 중단한다. 그다음 `Esc` 는 화면을 나간다.
+  점검 턴은 `Ctrl+X` 로도 멈추지 않는다.
 
-기본 설정을 알리는 `metadata:off`, `journal:off` 배지를 붙이지 않는다.
-사용자가 연 상세 모드만 제목 옆에 표시한다. 모든 단축키는 `lib/masc_tui/keymap/keymap.ml` SSOT와 `?` 도움말에서 찾는다.
+## 질문(Ask) 답변
 
-## 상세 레이아웃
+- 선택지 키 하나로 답이 바로 나가는 경우는, 질문이 하나이고 하나만 고르는 질문일 때뿐이다.
+  나머지는 그 선택지를 골라 둔 채 답변 창을 연다.
+- 승인 줄에서 질문에 `N` 을 누르면 닫히기만 하는 것이 아니다. 모든 질문을 「건너뜀」으로 서버에 보낸다.
+- 답을 보내지 못하면 답변 창, 고른 답, 쓴 글을 그대로 두고 이유를 보여 준다.
+  작업 공간이 달라졌거나 서버에 연결되지 않으면 창을 닫는다.
+- 답변 창의 크기는 `Overlay_ask_answer` 와 `Update_key_ask_answer.ask_modal_prompt_max_scroll` 이
+  따로 계산한다. 크기를 바꾸면 둘 다 고친다.
 
-`Origin_inline`은 시계, 화자 열, 턴 레일을 표시한다. 같은 분의 시계와 같은 화자의 이름은 반복하지 않는다.
-전체 rail·시계·화자 열과 본문 20셀이 함께 들어가지 않으면 기존 origin heading으로 옮긴다.
-외부 발신자의 indent도 계산하며, 넓히면 선택한 inline 표시로 복귀한다. 검색·스크롤·본문 측정은
-같은 결정으로 행을 만든다. 별도 헤더는 행 높이를 더 쓸 수 있다.
-`Origin_row`는 화자와 시각을 별도 헤더에 표시한다. 소유 Keeper의 이름은 대화 제목과 중복하지 않는다.
+## 서버 조회와 저장
 
-상세 표식: 운영자 `▶`, 외부 발신자 `◀`, Keeper `●`, 상태 `○`, 로컬 명령 `›`,
-저널 `◈`, 도구 `■`, 추론 `·`, 오류 `✗`. 스킬은 상태에 따라 `◇ ◆ △ ✗`를 쓴다.
-색이 없어도 의미를 구별할 수 있어야 한다.
+- TUI 는 Keeper 상태, Task, 대화 기록을 디스크에서 읽지 않는다. HTTP 와 SSE 로만 받는다.
+  일정한 간격으로 다시 조회하지도 않는다. 화면에 들어갈 때, SSE 알림이 올 때, 저장한 뒤,
+  `r` 을 누를 때 읽는다.
+- `Epoch` 는 세션이나 작업 공간이 바뀐 뒤에 온 답을 버린다. 같은 세션에서 대상, 정렬, 필터를 바꾼
+  경우는 거르지 못한다. 그런 조회는 답에 대상 이름이나 generation 을 싣고, 지금 것과 같을 때만 넣는다.
+  예: `Update_http_work.verifications`
+- 칸을 채우는 GET 을 새로 만들면 보낼 때 `Observed.reserve` 로 표시한다. 한데 모은 곳은 `Update` 의
+  `reserve_first_reads` 다. 빠뜨려도 컴파일은 되고, 조회 중인데 「불러오는 중」이 나오지 않는다.
+- 답을 기다린다는 표시(`submitting` 등)를 새로 만들면 `Update.leave_old_epoch` 에서도 푼다.
+  세션이 바뀌면 답을 버리므로, 풀지 않으면 계속 기다리는 화면으로 남는다.
+- runtime.toml 편집 초안은 디스크 저장이 확인되거나 초안이 서버 원문과 같아졌을 때만 지운다.
+  충돌, 거절, 결과를 모르는 경우에는 남긴다. 저절로 다시 보내지 않는다.
 
-턴 레일은 `╭ │ ├ ╶ ╰`로 같은 턴의 인접 행을 연결한다. 외부 도착은 `───┤`,
-저널은 `╌╌╌┤`로 구분한다. 원본 identity로 묶으며 표시 문자열로 그룹을 결정하지 않는다.
+## 확인
 
-## 정보의 밝기
-
-- 대화 본문은 전경색이다. 사용자가 보낸 글의 배경은 본문 영역 안에만 둔다.
-- 도구·스킬·추론·저널은 recede 전경색이다. 일반 텍스트의 4.5:1 대비를 색상 투영 뒤에도 유지한다.
-  팔레트·색상 지원을 확인할 수 없거나 대비가 부족하면 기본 전경색을 쓴다. SGR dim을 겹치지 않는다.
-  강조나 링크가 닫힌 뒤에도 원래 전경색을 복원한다.
-- 제목·시계·상태 크롬은 recede다. 진행줄 전체를 밝은 청록색과 대문자로 강조하지 않는다.
-- 실패와 조치 요청은 보이게 남긴다. 내용을 보고 오류인지 추측하지 않고 타입을 사용한다.
-- 실제 도구 결과는 `Ctrl+O`(또는 `/tools results|full`)로 펼친다. 결과 수신 `↩`는 성공 판정이 아니다.
-
-## 입력 주변
-
-입력창 주변의 진행·질문·조회 규칙은 세 파일로 나눠 둔다. 위 표의 `입력 주변:` 행을 본다.
-
-큐 화면은 독립 조회의 실패와 변경 영수증을 분리해 표시한다. 선택은 실제 메시지 ID,
-이벤트 원본과 incarnation, 또는 예약 ID와 instance에 결속한다. 로컬 이동은 기존
-전송·편집·보류 권한을 유지한다. 서버 메시지의 다음 순서는 현재 턴을 중단하지 않고,
-이벤트의 immediate/low는 정확한 실행 순서가 아닌 긴급도다. 미래 예약은 예정 시각을
-앞당기는 기능 없이 읽기 전용으로 표시한다. 그룹의 모든 정확한 주소가 확인된 경우에만
-개별 회차를 선택한다. Enter 상세는 본문과 첨부 정보를 보여 주며, Esc는 초안을 보존한다.
-Enter와 `n`/`l`은 마지막으로 표시된 선택과 현재 ID·본문·읽기 권한이 일치할 때만 처리한다.
-선택 표시와 비공백 본문 일부가 화면에 들어와야 하며, 서버 상세는 조회 실패 시 이전
-본문을 현재인 것처럼 보이지 않는다. 로컬 상세는 서버 조회와 독립적이다.
-Queue와 Agenda의 `?`는 그 패널 위에 Help를 열고, Help의 Esc는 선택과 스크롤을 보존한
-원래 패널로 돌아간다. 채팅 위에 보이는 명령 전용 패널은 한글 두벌식 단일 키를 명령으로
-읽되, 조합 문자를 여러 큐 변경으로 재생하거나 텍스트 입력을 변환하지 않는다.
-
-## 검증
-
-렌더러와 row budget은 같은 projection을 사용한다. 검색·스크롤·화면 너비·메모 캐시도
-같은 origin mode와 실제 행을 사용해야 한다. 복사는 원본 응답에서 한다.
-
-- 채팅의 현재 상태 행·접힌 행 수·상세 안내·예약 높이는 같은 동기 draw의 원래 상태
-  projection을 공유한다. 명령 메뉴 높이·Activity의 펼치기 키·실제 상태 표시도 같은 값을
-  쓴다. 원래 실행이 없거나 다른 Keeper의 실행이면 빈 frame을 그대로 전달한다.
-  이 값은 state·worker·다음 frame에 보관하지 않고 다음 draw에서 현재 선택을 다시 읽는다.
-  원래 준비·실패·승인·중단 진단을 유지하며 생성 호출 수 감소를 CPU·paint·Loading 지연의
-  실측 개선으로 부르지 않는다. 호출 횟수·문구·행 순서를 검증하는 새 검사는 만들지 않는다.
-- 같은 frame은 대기 입력의 batch 진단·Activity·관측된 중단 행도 높이 계산과 표시가 함께
-  사용한다. batch는 실제 실행 ID로 인덱싱하고 첫 등장 순서·원래 가장 이른 입력·재확인 수를
-  보존한다. 같은 시각의 대표 입력을 바꾸지 않으며 frame 밖 인덱스·행 캐시를 만들지 않는다.
-- 원래 전송·로컬 대기·우선순위 영수증의 membership은 요청 ID·Keeper·본문 세 값을 모두
-  쓰는 동일한 identity로 인덱싱한다. 본문을 정규화·복사·해시하거나 ID만으로 합치지 않는다.
-  저장 이력의 소비 확인은 기존의 선택 Keeper·정식 persisted user row 조건을 유지한다.
-  임시 control 영수증을 확정으로 올리지 않고 실패·진행·전체/부분 영수증의 판정 순서를
-  유지한다. 집합은 membership만 제공하며 원래 요청의 순서·개수·전송 권한을 대신하지 않는다.
-
-폭·기호·기본 모드를 바꾸면 기존 unit 기대값도 함께 갱신한다. 좁은 화면의 첫/마지막
-본문, 외부 발신자 이름, 한글·이모지 줄바꿈, 전송 결과 미확인·중단 실패를 확인한다.
-
-소스 projection 미리보기와 실제 TUI 실행 화면은 구분한다. 로컬 Dune 빌드와 CI 실행 시점은
-constitution의 execution_protocol을 따른다.
+- 시험은 `test/masc_tui_v2/` 에 있다. 키, 상태, 답변 창은 `store/`, 채팅 줄은 `screens_ops/` 다.
+- 빌드와 시험을 어디서 돌릴지는 `docs/constitution.xml` 의 `execution_protocol` 을 따른다.

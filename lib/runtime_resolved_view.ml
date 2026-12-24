@@ -38,7 +38,6 @@ type runtime =
   ; provider : string
   ; provider_id : string
   ; model : string
-  ; model_table_id : string
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; exact_slot_kind : exact_slot_kind
@@ -325,7 +324,6 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
   ; provider = rt.provider.display_name
   ; provider_id = rt.provider.id
   ; model = rt.model.api_name
-  ; model_table_id = rt.model.id
   ; declared_reasoning_effort =
       Option.map Llm_provider.Reasoning_effort.to_string rt.model.reasoning_effort
   ; transport =

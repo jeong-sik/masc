@@ -7665,7 +7665,6 @@ type RuntimeResolvedRuntime {
   provider: String!
   providerId: String!
   model: String!
-  modelTableId: String!
   declaredReasoningEffort: String
   transport: RuntimeTransport!
   exactSlotKind: ExactSlotKind!

@@ -60,8 +60,6 @@ type runtime =
   ; provider : string
   ; provider_id : string
   ; model : string
-  ; model_table_id : string
-        (** The model of the runtime id, the half after the account. *)
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; exact_slot_kind : exact_slot_kind

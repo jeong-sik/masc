@@ -33,7 +33,6 @@ const runtimeRow = (id: string, providerId: string, model: string): RuntimeResol
   provider: providerId,
   provider_id: providerId,
   model,
-  model_table_id: model,
   effective_max_context: 200_000,
   max_context_source: 'capability',
   max_output_tokens: null,

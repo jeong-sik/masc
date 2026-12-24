@@ -257,7 +257,7 @@ awk '/^[[:space:]]*\[/ { search = /^[[:space:]]*\[web_search\]/ }
 ## 「다시 시작하지 않고 바꾸는 값」에 저장한 설정
 
 0.90.0은 몇몇 설정을 `.masc/runtime_params.json`에 따로 저장하고 `runtime.toml`보다 앞세웠습니다.
-0.91.0은 아래 설정을 `runtime.toml`에서만 읽습니다 (#62713, #@@). **`runtime_params.json`에 저장한
+0.91.0은 아래 설정을 `runtime.toml`에서만 읽습니다 (#62713, #62724). **`runtime_params.json`에 저장한
 값이 있으면 0.91.0을 처음 켜기 전에 옮겨 적습니다.** 옮기지 않은 값은 쓰이지 않고, 서버가 켜질 때
 로그에 이름과 값만 남습니다.
 

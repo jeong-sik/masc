@@ -14,6 +14,10 @@
 open Alcotest
 
 let url = Host_address.trim_trailing_slashes
+
+(* agent_core does not depend on the library that owns [url], so it has the
+   rule again. *)
+let agent_core_url = Agent_core_strings.trim_trailing_slashes
 let path = Env_config_core.strip_path_trailing_slashes
 
 (* Every input the two rules can disagree on, plus the ordinary ones. *)
@@ -27,7 +31,8 @@ let inputs =
 let test_url_strips_every_trailing_slash () =
   List.iter
     (fun (input, expected) ->
-      check string (Printf.sprintf "url %S" input) expected (url input))
+      check string (Printf.sprintf "url %S" input) expected (url input);
+      check string (Printf.sprintf "agent_core url %S" input) expected (agent_core_url input))
     [ "", ""
     ; "/", ""
     ; "///", ""

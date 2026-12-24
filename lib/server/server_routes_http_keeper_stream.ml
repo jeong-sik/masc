@@ -3579,7 +3579,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                         settle_delivery
                           (Result.map_error
                              (fun error ->
-                                Format.asprintf "%a" Keeper_chat_slack.pp_error error)
+                                Format.asprintf "%a" Keeper_chat_slack_post.pp_error error)
                              result))
                       ())
                 | Error token_error ->

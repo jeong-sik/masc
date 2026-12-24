@@ -22,7 +22,7 @@ let compose ~base_path ~keeper (address : D.address) raw =
     let* () = check (text <> "") "the answer is empty without its secrets" in
     let wire, limit = match address.route with
       | Slack _ ->
-        Keeper_chat_slack.markdown_of_text ~mentionable:[address.speaker] text,
+        Keeper_chat_slack_text.markdown_of_text ~mentionable:[address.speaker] text,
         Slack_limits.markdown_text_chars
       | Discord _ -> text, Discord_rest_client.message_content_limit in
     let* () = check (snd (Discord_rest_client.split_at_codepoint wire ~limit) = "")
@@ -32,7 +32,7 @@ let compose ~base_path ~keeper (address : D.address) raw =
 
 let slack_failure (error : Slack_rest_client.error) =
   let detail = Format.asprintf "%a" Slack_rest_client.pp_error error in
-  match Keeper_chat_slack.effect_disposition error with
+  match Keeper_chat_slack_post.effect_disposition error with
   | Proven_pre_effect -> Runner.Not_applied detail
   | Proven_post_effect | Effect_outcome_unknown -> Runner.Unconfirmed detail
 ;;

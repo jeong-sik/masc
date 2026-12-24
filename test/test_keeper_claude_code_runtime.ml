@@ -488,8 +488,7 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
     ?on_refused_model_input
     ?(system_prompt = "pre-dispatch fixture system prompt")
     ?keeper_toml_tail
-    ?on_request_attribution ?official_client_continuation ?session_id ?input_source ?accept
-    ?(after_settings = fun () -> ()) ~base_path ~cli_path ~goal () =
+    ?on_request_attribution ?official_client_continuation ?session_id ?input_source ?accept ~base_path ~cli_path ~goal () =
   let input_source = match input_source with
     | Some input_source -> input_source
     | None -> Masc.Keeper_request_source.Keeper_history
@@ -522,7 +521,6 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
                   match Runtime.init_default ~config_path:runtime_path with
                   | Error error -> fail error
                   | Ok () ->
-                    after_settings ();
                     let context =
                       match tools with
                       | [] -> None
@@ -2146,47 +2144,6 @@ let test_turn_runs_in_the_keeper_folder_outside_the_base_path () =
              let base = Unix.realpath base_path in
              check bool "the Keeper folder lies outside the base path" false
                (String.equal cwd base || String.starts_with ~prefix:(base ^ "/") cwd)))
-;;
-
-(* A person installs the client while the server runs, or takes it away and
-   installs it somewhere else. The settings are not read again. *)
-let test_a_turn_starts_the_client_where_it_is_now () =
-  let answer ~was_here =
-    let base_path = temp_workspace () in
-    let computer = temp_workspace () in
-    let vendor_folder = Filename.concat computer ".local/bin" in
-    let other_folder = Filename.concat computer "bin" in
-    List.iter Fs_compat.mkdir_p [ vendor_folder; other_folder ];
-    let claude folder = Filename.concat folder "claude" in
-    Fun.protect
-      ~finally:(fun () -> List.iter cleanup_tree [ base_path; computer ])
-      (fun () ->
-         with_fixture
-           [ Emit (assistant ~turn_id:"turn-installed" "MASC_CLAUDE_INSTALLED")
-           ; Emit (result ~turn_id:"turn-installed" "MASC_CLAUDE_INSTALLED")
-           ]
-           (fun stand_in ->
-             if was_here then Unix.link stand_in (claude other_folder);
-             let after_settings () =
-               if was_here
-               then Unix.rename (claude other_folder) (claude vendor_folder)
-               else Unix.link stand_in (claude vendor_folder)
-             in
-             let set = Masc_test_deps.with_process_env in
-             set "HOME" (Some computer)
-             @@ fun () ->
-             set "PATH" (Some (other_folder ^ ":/usr/bin:/bin"))
-             @@ fun () ->
-             match
-               run_keeper_turn ~after_settings ~base_path ~cli_path:"claude" ~goal:"INSTALLED" ()
-             with
-             | Error error -> fail (Agent_core.Error.to_string error)
-             | Ok turn -> keeper_response_text turn))
-  in
-  check string "one that was not here when the settings were read" "MASC_CLAUDE_INSTALLED"
-    (answer ~was_here:false);
-  check string "one that was somewhere else then" "MASC_CLAUDE_INSTALLED"
-    (answer ~was_here:true)
 ;;
 
 let test_tools_support_false_passes_an_empty_strict_mcp_set () =
@@ -8766,12 +8723,7 @@ let () =
         ; test_case
             "the turn runs in the Keeper folder outside the base path"
             `Quick
-            test_turn_runs_in_the_keeper_folder_outside_the_base_path
-        ; test_case
-            "a turn starts the client where it is now"
-            `Quick
-            test_a_turn_starts_the_client_where_it_is_now
-        ; test_case
+            test_turn_runs_in_the_keeper_folder_outside_the_base_path        ; test_case
             "tools-support false passes an empty strict MCP set"
             `Quick
             test_tools_support_false_passes_an_empty_strict_mcp_set

@@ -168,16 +168,6 @@ let environment ~home_dir ~runtime_root =
 ;;
 
 let read_in ~host ~cli_path ~oauth_source runtime_root =
-  let* cli_path =
-    Runtime_official_cli_install.spawn_path
-      Runtime_official_cli_install.Antigravity
-      ~command:cli_path
-    |> Result.map_error (fun error ->
-      Command_refused
-        { phase = Version_probe
-        ; detail = Runtime_official_cli_install.path_error_message error
-        })
-  in
   let* home =
     Runtime_antigravity_home.prepare ~host ~runtime_root ~owner_leaf:"usage-read" ~oauth_source
     |> Result.map_error (fun (_ : Runtime_antigravity_home.error) -> Private_home_unavailable)

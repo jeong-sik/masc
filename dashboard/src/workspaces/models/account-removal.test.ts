@@ -21,7 +21,7 @@ const { server } = await vi.hoisted(async () => {
 })
 vi.mock('./models-read', async () => {
   const { createSaveLine } = await import('./save-line')
-  return { modelsLine: createSaveLine(server), modelsRead: { refresh: () => Promise.resolve() }, rereadSettings: server.reread }
+  return { modelsLine: createSaveLine(server), modelsRead: { refresh: () => Promise.resolve() } }
 })
 
 const sol = makeStep('codex', 'sol', { calls: [makeCall('work', null)] })

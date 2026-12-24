@@ -325,7 +325,7 @@ let review_model_of_runtime
     })
 ;;
 
-let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravity_rows (rt : Runtime_instance.t) : runtime =
+let read_runtime ~read_standing ~admission_of ~catalog ~antigravity_rows (rt : Runtime_instance.t) : runtime =
   let effective_max_context, max_context_source =
     match Runtime_instance.resolve_max_context_of_runtime rt with
     | Some resolution -> resolution
@@ -338,8 +338,7 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
   let media_caps = Runtime_instance.effective_media_capabilities rt in
   let credential_state = Runtime_credential_state.of_runtime rt in
   let evidence : Runtime_standing.runtime_reading =
-    read_standing
-      ~credential:(Runtime_credential_state.for_standing ~finds_program credential_state [ rt ])
+    read_standing ~credential:(Runtime_credential_state.for_standing credential_state [ rt ])
       ~scope:(Runtime_instance.quota_scope_of_runtime rt) rt.candidate_backpressure
   in
   { runtime_id = rt.id
@@ -389,8 +388,7 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
 
 let runtime_reader ~now ~admission_of ~catalog ~antigravity_rows =
   let read_standing = Runtime_standing.reader ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec in
-  let finds_program = Runtime_credential_state.look_for_programs () in
-  read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravity_rows
+  read_runtime ~read_standing ~admission_of ~catalog ~antigravity_rows
 ;;
 
 let runtime_of ~now rt =

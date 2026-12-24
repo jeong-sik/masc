@@ -6,12 +6,10 @@ import { openConnect } from './connect/opening'
 import { wayBackIn } from './connect/way-back-in'
 import type { ModelAccount, ModelService } from './model-types'
 import { useModels } from './models-view'
-import { hasNoProgram } from './standing-words'
 import { say } from './words'
 
-/** What the press is called, `null` for an account that nothing on this screen can let in. The window shows how to install a program that is not there. */
+/** What the press is called, `null` for an account that nothing on this screen can let in. */
 export function wayInWords(service: ModelService, account: ModelAccount): string | null {
-  if (hasNoProgram(account)) return say('설치 방법 보기', 'How to install it')
   switch (wayBackIn(service, account).kind) {
     case 'login':
     case 'terminal':

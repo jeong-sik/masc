@@ -129,7 +129,7 @@ let line_refused (settings : Wire_models.t) (action : Models_save.action) ~on re
 
 (* What a panel that opens by itself has to ask for. *)
 let fills : Models_panel.t -> Models_request.t list = function
-  | Connect (Reading _) -> [ Connections ]
+  | Connect Reading -> [ Connections ]
   | Connect (Unread _ | Open _)
   | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Get_in _ | Joining _ | Check _
   | Disconnect _ | Remove_login _ ->

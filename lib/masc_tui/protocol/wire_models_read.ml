@@ -24,7 +24,6 @@ let standing_causes =
     (Standing.Cause_connection, "CONNECTION");
     (Standing.Cause_request, "REQUEST");
     (Standing.Cause_key_missing, "KEY_MISSING");
-    (Standing.Cause_program_missing, "PROGRAM_MISSING");
   ]
 
 let until_authors =

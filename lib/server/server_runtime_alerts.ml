@@ -28,18 +28,14 @@ let account_cause (account : Runtime_accounts_view.account) =
   match account.runtime_ids with
   | [] -> None
   | _ :: _ ->
-    (* Not [declared_credential]: a program that is not here is no cause (the
-       Models screen says it, with how to install it), and it stands there in
-       place of a cause that still holds, whose alert would read as cleared. *)
-    if Runtime_credential_state.key_missing account.credential_state
-    then Some Key_unreadable
-    else if account.home_unread
-    then Some Home_unusable
-    else (
-      match Runtime_credential_refusal.held_for_person ~scope:account.scope with
-      | Some Runtime_credential_refusal.Rejected_credential -> Some Credential_rejected
-      | Some Runtime_credential_refusal.Refused_smallest_request -> Some Every_request_refused
-      | None -> None)
+    (match account.declared_credential with
+     | No_key -> Some Key_unreadable
+     | No_login -> Some Home_unusable
+     | Usable ->
+       (match Runtime_credential_refusal.held_for_person ~scope:account.scope with
+        | Some Runtime_credential_refusal.Rejected_credential -> Some Credential_rejected
+        | Some Runtime_credential_refusal.Refused_smallest_request -> Some Every_request_refused
+        | None -> None))
 ;;
 
 (* By scope id, and each account's runtimes by id: the accounts view starts

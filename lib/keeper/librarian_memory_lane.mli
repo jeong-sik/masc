@@ -12,7 +12,7 @@
     change of order, execution target or effective window changes the lane.
     Republishing the same bindings under new display names does not. *)
 
-(** Opaque SHA-256 of the client, its declared command, account location,
+(** Opaque SHA-256 of the resolved client, command, account location,
     model, schema channel and applicable execution settings. The digest
     excludes display labels, credentials and mutable backpressure. *)
 type cli_binding = Agent_core.Checkpoint_objects.digest

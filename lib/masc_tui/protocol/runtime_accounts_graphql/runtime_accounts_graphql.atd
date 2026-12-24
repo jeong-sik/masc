@@ -38,7 +38,6 @@ type standing_cause = [
   | Connection <json name="CONNECTION">
   | Request <json name="REQUEST">
   | Key_missing <json name="KEY_MISSING">
-  | Program_missing <json name="PROGRAM_MISSING">
 ] <ocaml repr="classic">
 
 type standing_until_by = [

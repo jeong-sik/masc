@@ -17,7 +17,6 @@ import type { WayIn } from './connect-account'
 import type { ConnectableService, OwnServer } from './connections-read'
 import { AddressForm, KeyForm } from './key-forms'
 import { LoginForm } from './login-form'
-import { LookAgain, Misdirected } from './misdirected'
 import { PerhapsMine } from './perhaps-mine'
 import { PlanLine } from './plan-line'
 import { RowResult } from './row-result'
@@ -74,7 +73,6 @@ function Fold({ session, row, state, label, side, connectable, body: kind, child
   }, [isOpen, kind])
   useFocusAfter(connected !== null, item, '.mdl-way-head')
   useFocusAfter(state.phase.kind === 'busy', item, '.mdl-way-head')
-  useFocusAfter(connectable !== undefined && connectable.misdirectedAccounts.length > 0, item, '.mdl-way-head')
   return html`
     <li ref=${item} className="mdl-way" data-open=${isOpen ? 'true' : undefined} data-row=${row} data-testid="connect-service">
       <button
@@ -110,13 +108,14 @@ function Fold({ session, row, state, label, side, connectable, body: kind, child
 
 /** Its program is not on the computer the server runs on. */
 function NotHere({ session, service }: { readonly session: ConnectSession; readonly service: ConnectableService }) {
+  const { isLooking } = session.look.value
   return html`
     <p>${say(
       `이 컴퓨터에 ${service.label} 프로그램이 없습니다. 설치한 뒤 다시 찾으세요.`,
       `${service.label} is not on this computer. Install it, then look again.`,
     )}</p>
     <div className="mdl-form-acts">
-      <${LookAgain} session=${session} look="primary" />
+      <${Press} look="primary" isWaiting=${isLooking} waits=${say('찾는 중', 'Looking')} onPress=${() => { void session.lookAgain() }}>${say('다시 찾기', 'Look again')}<//>
       ${service.page !== null && html`<${PageLink} href=${service.page}>${say('설치 안내', 'How to install it')}<//>`}
     </div>
   `
@@ -132,14 +131,11 @@ interface ServiceBodyProps {
 function OnlyOne({ session, service }: ServiceBodyProps) {
   const { stored } = useModels()
   const named = serviceNamed(stored, service.service)
+  const account = named?.accounts.find(({ name }) => name === session.account) ?? named?.accounts.find((one) => askedOf(named.kind, one)) ?? named?.accounts[0]
   if (service.way.kind === 'open') return html`<p>${say('이 서버는 이미 연결했습니다.', 'This server is connected already.')}</p>`
-  const misdirected = html`<${Misdirected} session=${session} service=${service} />`
-  const accounts = named?.accounts.filter(({ name }) => !service.misdirectedAccounts.includes(name)) ?? []
-  const account = accounts.find(({ name }) => name === session.account) ?? accounts.find((one) => named && askedOf(named.kind, one)) ?? accounts[0]
-  if (!named || !account) return misdirected
+  if (!named || !account) return null
   const asked = askedOf(named.kind, account)
   return html`
-    ${misdirected}
     <p>${asked === null
       ? say('로그인은 하나만 둘 수 있습니다. 바꾸려면 그 계정에서 다시 로그인하세요.', 'It keeps one login. To change it, sign in again to that account.')
       : waitingWords(stored, named.kind, account, asked)}</p>

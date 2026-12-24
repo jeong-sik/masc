@@ -148,7 +148,7 @@ let says_only view title_words says =
 let connect view (connect : Models_connect.t) =
   let connecting = Say.make ~ko:"모델 계정 연결" ~en:"Connect a model account" in
   match connect with
-  | Reading _ ->
+  | Reading ->
       says_only view connecting
         [
           Models_sentence.calm ~ko:"이 컴퓨터에 있는 로그인과 키를 찾는 중입니다."

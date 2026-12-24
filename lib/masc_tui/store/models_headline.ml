@@ -221,14 +221,6 @@ let everybody (settings : Wire_models.t) =
           ~ko:(Printf.sprintf "계정 %d개가 거절됐습니다." count)
           ~en:(Printf.sprintf "%d accounts were refused." count))
   in
-  let absent =
-    List.filter
-      (fun (s : service) -> List.exists Models_standing.has_no_program s.accounts)
-      settings.services
-    |> List.map (fun service ->
-           let says = Models_standing.not_here service in
-           { urgent = true; says = Say.map (fun words -> words ^ ".") says })
-  in
   let to_change =
     if misfits = 0 then []
     else
@@ -242,8 +234,8 @@ let everybody (settings : Wire_models.t) =
   in
   List.concat
     [
-      halted settings; unknown; all; cannot; no_model; may_not; not_told; later; absent; login;
-      key; keyless; refused; to_change;
+      halted settings; unknown; all; cannot; no_model; may_not; not_told; later; login; key;
+      keyless; refused; to_change;
     ]
 
 let stuck ~clock settings (order : order) =

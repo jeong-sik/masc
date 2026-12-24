@@ -1794,11 +1794,6 @@ let test_muse_read () =
     (fun (folder, (_ : string)) ->
        check bool "the working folder is removed after the read" false (Sys.file_exists folder))
     calls;
-  Masc_test_deps.with_process_env "PATH" (Some "/usr/bin:/bin") (fun () ->
-    Masc_test_deps.with_process_env "MUSE_INSTALL_DIR" (Some (Filename.dirname cli_path))
-      (fun () ->
-         check bool "a bare command is looked for as a turn looks for it" true
-           (Result.is_ok (Runtime_muse_usage.read ~cli_path:"muse" ~strip_env:[]))));
   let old_cli, old_log = fake_muse ~version_line:"Muse Code 1.4.24 (1.4.24-R1)" in
   (match Runtime_muse_usage.read ~cli_path:old_cli ~strip_env:[] with
    | Error (Runtime_muse_usage.Version_too_old "1.4.24") -> ()

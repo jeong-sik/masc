@@ -9,12 +9,11 @@ type standing = float L.standing
 
 type declared_credential =
   | Usable
-  | No_program
   | No_key
   | No_login
 
-(* When each fact about the account was last noted. What a
-   [declared_credential] says is not here: no call notes it. *)
+(* When each fact about the account was last noted. What the configuration
+   alone says of the credential is not here: no call notes it. *)
 type noted =
   { credential : float option
   ; payment : float option
@@ -62,15 +61,13 @@ let read_scope ~now ~credential ~scope =
   }
 
 let facts { declared; noted; _ } =
-  let no_program, no_key, no_login =
+  let no_key, no_login =
     match declared with
-    | Usable -> false, false, false
-    | No_program -> true, false, false
-    | No_key -> false, true, false
-    | No_login -> false, false, true
+    | Usable -> false, false
+    | No_key -> true, false
+    | No_login -> false, true
   in
-  { L.af_program_missing = no_program
-  ; af_key_missing = no_key
+  { L.af_key_missing = no_key
   ; af_credential_refused = no_login || Option.is_some noted.credential
   ; af_payment_refused_undated = Option.is_some noted.payment
   ; af_quota_refused_undated = Option.is_some noted.window
@@ -83,14 +80,9 @@ let account_fact_noted_at reading =
   | Some L.Cause_payment -> reading.noted.payment
   | Some L.Cause_window -> reading.noted.window
   | Some L.Cause_request -> reading.noted.every_request
-  (* No call notes a missing program or key, and the law names none of the other
-     three for an account. *)
-  | Some
-      ( L.Cause_program_missing
-      | L.Cause_key_missing
-      | L.Cause_rate
-      | L.Cause_provider
-      | L.Cause_connection )
+  (* No call notes a missing key, and the law names none of the other three
+     for an account. *)
+  | Some (L.Cause_key_missing | L.Cause_rate | L.Cause_provider | L.Cause_connection)
   | None -> None
 
 let usage reading = reading.usage
@@ -172,7 +164,6 @@ let cause_to_wire : L.cause -> string = function
   | L.Cause_connection -> "connection"
   | L.Cause_request -> "request"
   | L.Cause_key_missing -> "key_missing"
-  | L.Cause_program_missing -> "program_missing"
 
 let until_by_to_wire : L.until_by -> string = function
   | L.By_provider -> "provider"

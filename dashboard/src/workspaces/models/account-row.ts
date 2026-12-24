@@ -20,7 +20,7 @@ import { areRanked, type ModelAccount, type ModelService } from './model-types'
 import { useModels, type ModelsView } from './models-view'
 import { readCount, type Reading } from './readings'
 import { CardNote } from './save-note'
-import { accountWords, askedOf, hasNoProgram, toneOf } from './standing-words'
+import { accountWords, askedOf, toneOf } from './standing-words'
 import { UsageLines } from './usage-lines'
 import { wayInWords } from './way-in'
 import { agoWords, say } from './words'
@@ -172,7 +172,7 @@ export function AccountRow(props: AccountRowProps) {
         ${account.login && account.login !== account.label && html`<span className="mdl-account-login" title=${account.login}>${account.login}</span>`}
         <span className=${account.enabled && account.standing?.state === 'VERIFIED' ? 'sr-only' : 'mdl-account-state'}>
           ${tone === 'bad' && typeof account.accountFactNotedAt === 'number' && html`<${RefusedAt} at=${account.accountFactNotedAt} />${' '}`}
-          ${(asked !== null && !isKeptOutside) || hasNoProgram(account)
+          ${asked !== null && !isKeptOutside
             ? html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(service.name, account.name)}>${state}</button>`
             : state}
         </span>

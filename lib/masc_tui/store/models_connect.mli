@@ -56,12 +56,12 @@ type page =
   | Own of own
 
 type t =
-  | Reading of string option  (** The service whose line it opens on. *)
+  | Reading
   | Unread of Say.t
   | Open of { connections : Wire_model_connections.t; page : page }
 
-val read : ?service:string -> Wire_model_connections.t -> t
-(** The whole list, on the line of this service, or else on the first. *)
+val read : Wire_model_connections.t -> t
+(** The whole list, on its first line. *)
 
 (** {1 What there is} *)
 
@@ -84,8 +84,6 @@ type next =
   | Only_one of string
       (** The client of this service keeps one login, and an account is on
           it. *)
-  | Misdirected of { service : Wire_model_connections.service; account : string }
-      (** The same, but the command of that account finds no program. *)
   | Already_here
 
 val next : Wire_models.t -> Wire_model_connections.t -> choosing -> item -> next

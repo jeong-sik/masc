@@ -662,8 +662,7 @@ let standing_of_accounts_graphql (s : Accounts_gql.standing) :
           | Accounts_gql.Provider -> Wire_runtime_standing.Cause_provider
           | Accounts_gql.Connection -> Wire_runtime_standing.Cause_connection
           | Accounts_gql.Request -> Wire_runtime_standing.Cause_request
-          | Accounts_gql.Key_missing -> Wire_runtime_standing.Cause_key_missing
-          | Accounts_gql.Program_missing -> Wire_runtime_standing.Cause_program_missing)
+          | Accounts_gql.Key_missing -> Wire_runtime_standing.Cause_key_missing)
         s.cause;
     until =
       Option.map

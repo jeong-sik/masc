@@ -40,15 +40,7 @@ type connectable =
   ; label : string
   ; billing : Models_account_view.billing
   ; by : by
-  ; installed : bool option
-    (** Whether what this row offers can be started here. A new account is
-        called by the name of the client, so where one can be connected
-        ([takes_another]) the name has to find it. Where none can, the command of
-        the account the file has finds it too. [None] for a service without a
-        client. *)
-  ; misdirected_accounts : string list
-    (** The accounts of it that are switched on and whose own command finds no
-        program. *)
+  ; installed : bool option  (** [None] for a service without a client. *)
   ; signed_in : bool option
     (** Whether the client is signed in here. [None] for a client whose login
         masc cannot read, and for a service without one. *)

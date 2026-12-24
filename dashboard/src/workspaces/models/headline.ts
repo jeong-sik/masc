@@ -1,11 +1,10 @@
 /** Whether everybody can answer, in a sentence or two, and what a person has to do about it. */
 
-import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { openConnect } from './connect/opening'
 import { callAt, haltOf, hasNoModel, isAwaited, isInUse, isStuck, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
-import { askedOf, hasNoProgram, notHereWords, outlookOf, renewalOf, type Renewal } from './standing-words'
+import { askedOf, outlookOf, renewalOf, type Renewal } from './standing-words'
 import { outlookOfTurn } from './walk'
 import { accountName, counted, say } from './words'
 
@@ -126,10 +125,6 @@ export function Headline() {
         `순서 ${passedOn}개는 앞 모델이 답하지 못해 다음 모델이 답합니다.`,
         `In ${counted(passedOn, 'order')} the first model cannot answer, so a later one does.`,
       )}</span>`}
-      ${stored.services.map(({ name, label, accounts }) => {
-        const first = accounts.find(hasNoProgram)
-        return first && html`<button key=${name} type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(name, first.name)}>${resolveCopy(notHereWords(label))}.</button>`
-      })}
       ${WAITS.map((wait) => {
         const those = waiting.filter((entry) => entry.wait === wait)
         const [first] = those

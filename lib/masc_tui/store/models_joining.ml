@@ -14,9 +14,9 @@ let try_again account t =
 let connections result : step =
  fun t ->
   match t.panel, result, Observed.to_option t.settings with
-  | Some (Connect (Reading _)), Error why, _ -> change (Connect (Unread why)) t
-  | Some (Connect (Reading service)), Ok connections, _ ->
-      change (Connect (Models_connect.read ?service connections)) t
+  | Some (Connect Reading), Error why, _ -> change (Connect (Unread why)) t
+  | Some (Connect Reading), Ok connections, _ ->
+      change (Connect (Models_connect.read connections)) t
   | ( Some (Get_in { entry = { into = Again account; way = Key _ } as entry; behind })
     , Ok connections
     , Some settings ) ->
@@ -67,7 +67,7 @@ let signed_in into id : step =
   match into with
   | Models_entry.New fresh ->
       Models_store.ask_from
-        (Some (Connect (Reading None)))
+        (Some (Connect Reading))
         (Connect (Models_entry.joining fresh (Finished_login id)))
   | Again account -> try_again account
 
@@ -170,7 +170,7 @@ let login_removed ~attempt ~service result : step =
   let t = Models_store.tell says t in
   match t.panel with
   | Some (Remove_login { attempt = Some waits; _ }) when Int.equal waits attempt ->
-      (Models_store.show (Connect (Reading None)) t, [ Models_request.Connections ])
+      (Models_store.show (Connect Reading) t, [ Models_request.Connections ])
   | Some
       ( Remove_login _
       | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
@@ -271,7 +271,7 @@ let lost ~reason t =
   let t = Models_store.lost ~reason t in
   let after (t, (_ : Models_request.t list)) = t in
   match t.panel with
-  | Some (Connect (Reading _)) -> after (connections (Error reason) t)
+  | Some (Connect Reading) -> after (connections (Error reason) t)
   | Some (Get_in { entry = { way = Login { attempt; id = None; _ }; _ }; _ }) ->
       after (login_ended ~attempt (Error reason) t)
   | Some (Get_in { entry = { way = Login { attempt; id = Some login; _ }; _ }; _ }) ->

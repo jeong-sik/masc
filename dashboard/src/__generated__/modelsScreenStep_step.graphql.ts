@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d70cacf1a7a703578cfe9ed64c3bc4dc>>
+ * @generated SignedSource<<23bf9b53f6963089f556ea7c800e5450>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import { ReaderFragment } from 'relay-runtime';
-export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROGRAM_MISSING" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
+export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
 export type RuntimeStandingState = "BLOCKED" | "BLOCKED_ACCOUNT" | "DEFERRED" | "UNVERIFIED" | "VERIFIED" | "%future added value";
 export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value";
 import { FragmentRefs } from "relay-runtime";

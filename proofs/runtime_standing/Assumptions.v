@@ -16,7 +16,6 @@ Print Assumptions cell_is_its_definition.
 Print Assumptions the_next_change_is_ahead.
 Print Assumptions standing_holds_until_the_next_change.
 Print Assumptions an_account_fact_blocks_every_runtime.
-Print Assumptions a_missing_program_is_named_first.
 Print Assumptions an_unseen_runtime_is_unverified.
 Print Assumptions a_scope_rest_defers_an_unseen_runtime.
 Print Assumptions an_account_without_runtimes_has_no_standing.

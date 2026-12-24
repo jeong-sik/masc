@@ -229,7 +229,7 @@ let test_a_paste_beside_the_field_of_a_key () =
   let asked = Models_check.start ~attempt:1 Got_into (Account "openrouter-home") [] in
   let without_a_field : (string * Models_panel.t) list =
     [
-      ("while what can be connected is read", Connect (Reading None));
+      ("while what can be connected is read", Connect Reading);
       ("when that could not be read", Connect (Unread why));
       ("when the key was sent", get_in (Models_entry.sent (Some 1) key));
       ("before a login begins", get_in (Models_entry.login ~attempt:1 (Again "claude-home")));

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<36964c0afb6ad86f2838abca3b07fd1a>>
+ * @generated SignedSource<<aaab63bc3bbb3cbe89ac1bb0e3a6bdd3>>
  * @lightSyntaxTransform
  */
 
@@ -14,7 +14,7 @@ export type RuntimeAttemptFailure = "NETWORK_TRANSIENT" | "PROVIDER_CAPACITY" | 
 export type RuntimeCredentialState = "CLIENT_MANAGED" | "CONFIGURED" | "MISSING" | "NOT_REQUIRED" | "PERSON_SCOPED" | "UNCONFIGURED" | "%future added value";
 export type RuntimeQuotaRestCause = "PAYMENT_REFUSED" | "PROVIDER_QUOTA_REFUSED" | "USAGE_READ" | "%future added value";
 export type RuntimeReviewModelStatus = "EFFORT_INVALID" | "ELIGIBLE" | "MODEL_UNSPECIFIED" | "MODEL_UNSUPPORTED" | "%future added value";
-export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROGRAM_MISSING" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
+export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
 export type RuntimeStandingState = "BLOCKED" | "BLOCKED_ACCOUNT" | "DEFERRED" | "UNVERIFIED" | "VERIFIED" | "%future added value";
 export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value";
 import { FragmentRefs } from "relay-runtime";

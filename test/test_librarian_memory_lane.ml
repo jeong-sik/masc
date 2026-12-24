@@ -131,7 +131,7 @@ let test_a_cli_binding_belongs_to_its_size_fact () =
     check (list string) "a new declaration admits the new runtime" [ fast; cli ]
       (List.map Exact_lane_slots.id (Lane.matching_slots after resolved)))
 
-let test_a_client_that_is_installed_or_moved_is_the_same_slot () =
+let test_a_cli_command_resolves_to_another_path () =
   let root = Filename.temp_dir "librarian-bin-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
   let first = Filename.concat root "first" in
@@ -141,23 +141,23 @@ let test_a_client_that_is_installed_or_moved_is_the_same_slot () =
     Fs_compat.mkdir_p dir;
     Unix.symlink "/usr/bin/true" (Filename.concat dir command)
   in
+  install second;
   let path = String.concat ":" [ first; second; Sys.getenv "PATH" ] in
   Masc_test_deps.with_process_env "PATH" (Some path) @@ fun () ->
-  with_registry (runtime_toml ~lane:mixed_lane ~command ()) @@ fun ~root:_ registry ->
-  let lane, resolved =
-    Lane.resolve ~prompt:"memory prompt" ~answer_schemas:schemas registry |> require_ok "declared"
+  with_registry (runtime_toml ~lane:mixed_lane ~command ()) @@ fun ~root registry ->
+  let check_path expected =
+    match (Option.get (Runtime.get_runtime_by_id cli)).execution with
+    | Claude_code { cli_path; _ } ->
+      check string "materialized command" (Filename.concat expected command) cli_path
+    | Codex_app_server _ | Acp _ | Agent_core _ -> fail "unexpected client"
   in
-  let is_asked at =
-    check (list string) at [ fast; cli ]
-      (List.map Exact_lane_slots.id (Lane.matching_slots lane resolved));
-    check bool (at ^ ", the lane is the same") true
-      (Lane.equal lane (resolve registry |> require_ok at))
-  in
-  is_asked "it is nowhere yet";
-  install second;
-  is_asked "it is installed after the lane was declared";
+  check_path second;
+  let before = resolve registry |> require_ok "before" in
   install first;
-  is_asked "it is found somewhere else"
+  replace_cli root command;
+  check_path first;
+  let after = resolve registry |> require_ok "after" in
+  check bool "the same declared command can move" false (Lane.equal before after)
 
 let test_the_cli_visit_uses_its_seat_runtime () =
   let module Slots = Exact_lane_slots in
@@ -372,8 +372,8 @@ let () =
             test_a_cli_slot_without_a_runtime_leaves_no_value
         ; test_case "a CLI binding belongs to its size fact" `Quick
             test_a_cli_binding_belongs_to_its_size_fact
-        ; test_case "a client that is installed or moved is the same slot" `Quick
-            test_a_client_that_is_installed_or_moved_is_the_same_slot
+        ; test_case "a CLI command resolves to another path" `Quick
+            test_a_cli_command_resolves_to_another_path
         ; test_case "the CLI visit uses its seat runtime" `Quick test_the_cli_visit_uses_its_seat_runtime
         ; test_case "a lane with no admitted slot" `Quick test_a_lane_with_no_admitted_slot
         ; test_case "a table without a reserve" `Quick test_a_table_without_a_reserve

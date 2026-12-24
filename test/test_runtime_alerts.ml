@@ -125,23 +125,14 @@ let observed_refusal scope =
   | None -> fail "no refusal to probe"
 ;;
 
-(* The server comes up past an account it cannot use. A strict load refuses it. *)
-let boot ~config_path =
-  match Runtime.init_default_degraded_report ~config_path with
-  | Ok Runtime.Initialized -> Ok ()
-  | Ok (Initialized_degraded degradation) ->
-    Error (Runtime.startup_degradation_to_string degradation)
-  | Error error -> Error (Runtime.strict_init_error_to_string error)
-;;
-
-let load_runtime ?(toml = runtime_toml) ?(init = Runtime.init_default) path =
+let load_runtime ?(toml = runtime_toml) path =
   Out_channel.with_open_bin path (fun oc -> output_string oc toml);
-  match init ~config_path:path with
+  match Runtime.init_default ~config_path:path with
   | Ok () -> ()
   | Error detail -> failf "runtime.toml did not load: %s" detail
 ;;
 
-let with_runtime ?toml ?init f =
+let with_runtime ?toml f =
   let saved = Runtime.For_testing.snapshot () in
   let base_path = Unix.realpath (Filename.temp_dir "runtime-alerts-" "") in
   Fun.protect
@@ -150,7 +141,7 @@ let with_runtime ?toml ?init f =
       Runtime_quota_window.reset_for_testing ();
       Fs_compat.remove_tree base_path)
     (fun () ->
-      load_runtime ?toml ?init (Filename.concat base_path "runtime.toml");
+      load_runtime ?toml (Filename.concat base_path "runtime.toml");
       f ~config:(Workspace.default_config base_path))
 ;;
 
@@ -380,169 +371,6 @@ let test_a_server_outside_the_mac_login_says_so_in_place_of_its_accounts () =
        | Open_at_start _ -> "open at start"));
   check int "the accounts that are gone with the alert are cleared" 4
     (List.length (Server_runtime_alerts.changes ~before:inside ~after:[]))
-;;
-
-(* An account whose program goes is still blocked by what blocked it, so the
-   operator is not told that its alert cleared. They are once that is repaired. *)
-let test_an_alert_outlives_the_program_of_its_account () =
-  let computer = Unix.realpath (Filename.temp_dir "runtime-alerts-programs-" "") in
-  Fun.protect
-    ~finally:(fun () ->
-      ignore (Runtime_exact_output_registry.unpublish ());
-      Fs_compat.remove_tree computer)
-  @@ fun () ->
-  let at name = Filename.concat computer name in
-  let programs = [ at "claude"; at "codex" ] in
-  List.iter (Unix.symlink "/usr/bin/true") programs;
-  Unix.mkdir (at "codex-home") 0o700;
-  Out_channel.with_open_bin
-    (Filename.concat (at "codex-home") "config.toml")
-    (fun oc -> output_string oc "model_providers = ");
-  let toml =
-    Printf.sprintf
-      {|
-[runtime]
-default = "main"
-
-[providers.working]
-display-name = "Working"
-protocol = "claude-code"
-command = %S
-account-home = "/nowhere/working"
-
-[providers.refused]
-display-name = "Refused"
-protocol = "claude-code"
-command = %S
-account-home = "/nowhere/refused"
-
-[providers.keyless]
-display-name = "Keyless"
-protocol = "claude-code"
-command = %S
-account-home = "/nowhere/keyless"
-
-[providers.keyless.credentials]
-type = "file"
-path = %S
-
-[providers.homeless]
-display-name = "Homeless"
-protocol = "codex-app-server"
-command = %S
-account-home = %S
-
-[runtime.orders.main]
-steps = [
-  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
-  { service = "codex", model = "gpt-6.2-sol" },
-]
-
-[runtime.services.claude-code]
-accounts = ["working", "refused", "keyless"]
-
-[runtime.services.claude-code.models.claude-opus-5-6]
-max-context = 1000000
-|}
-      (at "claude") (at "claude") (at "claude") (at "no-such-key") (at "codex")
-      (at "codex-home")
-  in
-  with_runtime ~toml ~init:boot @@ fun ~config ->
-  let refused = scope_of "refused.claude-opus-5-6-high" in
-  Runtime_credential_refusal.note_refused ~scope:refused ~at:1. Credential_rejected;
-  (* The refused account alone checks finished work. *)
-  (match
-     Agent_core.Exact_output.load_resolver_snapshot
-       ~target_binding_policy:Agent_core.Exact_output.Exclude_unbound_targets ()
-   with
-   | Error _ -> fail "the embedded catalog did not load"
-   | Ok snapshot ->
-     let slot_ids = [ "refused.claude-opus-5-6-high" ] in
-     (match
-        Runtime.publish_exact_output_registry ~cli_runtime_ids:slot_ids
-          ~lanes:
-            [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
-              ; enabled = true
-              ; steps = Own []
-              ; slot_ids
-              ; max_output_tokens = Some 4096
-              ; thinking = None
-              }
-            ]
-          snapshot
-      with
-      | Error detail -> failf "publish exact output registry failed: %s" detail
-      | Ok _ -> ()));
-  let work_goes_unchecked () =
-    current_alerts ~config
-    |> List.exists (function
-      | Server_runtime_alerts.Verifier_lane_blocked _ -> true
-      | Account_needs_person _ | No_callable_candidate _ | Outside_mac_login _ -> false)
-  in
-  let read mac_login =
-    let now = Unix.gettimeofday () in
-    let accounts = (Runtime_accounts_view.load ~now).accounts in
-    ( List.length
-        (List.filter
-           (fun (account : Runtime_accounts_view.account) ->
-              match account.declared_credential with
-              | Runtime_standing.No_program -> true
-              | Usable | No_key | No_login -> false)
-           accounts)
-    , Server_runtime_alerts.accounts_needing_a_person
-        ~mac_login:(fun () -> mac_login)
-        ~accounts ~now )
-  in
-  let names alerts =
-    alerts
-    |> List.map (function
-      | Server_runtime_alerts.Account_needs_person { runtime_ids; cause; scope_id = (_ : string) } ->
-        String.concat "," runtime_ids ^ " " ^ cause_name cause
-      | Outside_mac_login { runtime_ids } -> "outside " ^ String.concat "," runtime_ids
-      | No_callable_candidate _ | Verifier_lane_blocked _ -> fail "not an account alert")
-    |> List.sort String.compare
-  in
-  let blocked =
-    [ "homeless.gpt-6.2-sol home_unusable"
-    ; "keyless.claude-opus-5-6-high key_unreadable"
-    ; "refused.claude-opus-5-6-high credential_rejected"
-    ]
-  in
-  let blocked_outside =
-    [ "homeless.gpt-6.2-sol home_unusable"
-    ; "keyless.claude-opus-5-6-high key_unreadable"
-    ; "outside refused.claude-opus-5-6-high"
-    ]
-  in
-  let missing, before = read Mac_login_session.Inside in
-  let (_ : int), before_outside = read Mac_login_session.Outside in
-  check int "every program is here" 0 missing;
-  check (list string) "three accounts need a person" blocked (names before);
-  check (list string) "outside the Mac login, the sign-in of one cannot be read" blocked_outside
-    (names before_outside);
-  check bool "nobody checks finished work" true (work_goes_unchecked ());
-  List.iter Sys.remove programs;
-  let missing, after = read Mac_login_session.Inside in
-  let (_ : int), after_outside = read Mac_login_session.Outside in
-  check int "no program is here" 4 missing;
-  check (list string) "the same three do, and the working one is not added" blocked (names after);
-  check (list string) "nor has the login changed" blocked_outside (names after_outside);
-  check bool "nor is there anybody to check finished work" true (work_goes_unchecked ());
-  List.iter
-    (fun (before, after) ->
-       check int "so the operator is told nothing" 0
-         (List.length (Server_runtime_alerts.changes ~before ~after)))
-    [ before, after; before_outside, after_outside ];
-  List.iter (Unix.symlink "/usr/bin/true") programs;
-  Runtime_credential_refusal.note_answered_at ~answered_at:2. ~scope:refused;
-  let (_ : int), answered = read Mac_login_session.Inside in
-  check bool "an account that answers again checks it" false (work_goes_unchecked ());
-  match Server_runtime_alerts.changes ~before:after ~after:answered with
-  | [ Server_runtime_alerts.Cleared alert ] ->
-    check (list string) "an account that answers again is told as cleared, once"
-      [ "refused.claude-opus-5-6-high credential_rejected" ]
-      (names [ alert ])
-  | _ -> fail "not one alert that cleared"
 ;;
 
 let register_keeper ~base_path name =
@@ -857,8 +685,6 @@ let () =
             test_a_reasonless_refusal_holds_no_account_by_itself
         ; test_case "a payment refusal raises no alert" `Quick
             test_a_payment_refusal_raises_no_alert
-        ; test_case "an alert outlives the program of its account" `Quick
-            test_an_alert_outlives_the_program_of_its_account
         ; test_case "a server outside the Mac login says so in place of its accounts" `Quick
             test_a_server_outside_the_mac_login_says_so_in_place_of_its_accounts
         ] )

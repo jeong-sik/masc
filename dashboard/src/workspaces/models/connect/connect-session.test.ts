@@ -51,12 +51,6 @@ it('does not go on from a login that was done once it is connected from the list
   expect(login()).toBeNull()
 })
 
-it('shows what there is to connect while the settings are still being read', async () => {
-  const session = openConnectSession(serverWith({ reread: () => new Promise(() => {}) }), async () => ok({ found: [found('codex')], services: [], ownServer: null }))
-  await session.lookAgain()
-  expect(session.look.value).toMatchObject({ isLooking: false, connections: { found: [found('codex')] } })
-})
-
 it('ends the login of a row when another one is unfolded, and does not connect what it had begun', async () => {
   const connect = vi.fn()
   const seen: AbortSignal[] = []

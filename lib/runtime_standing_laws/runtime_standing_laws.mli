@@ -36,7 +36,6 @@ type cause =
 | Cause_connection
 | Cause_request
 | Cause_key_missing
-| Cause_program_missing
 
 val all_causes : cause list
 
@@ -81,9 +80,8 @@ val attempt_failure_cause : attempt_failure -> cause
 
 val scope_rest_cause_cause : scope_rest_cause -> cause
 
-type account_facts = { af_program_missing : bool; af_key_missing : bool;
-                       af_credential_refused : bool;
-                       af_payment_refused_undated : bool;
+type account_facts = { af_key_missing : bool; af_credential_refused : 
+                       bool; af_payment_refused_undated : bool;
                        af_quota_refused_undated : bool;
                        af_every_request_refused : bool }
 

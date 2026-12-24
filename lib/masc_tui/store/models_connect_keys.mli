@@ -5,13 +5,12 @@ open Masc_tui_protocol
 open Wire_models
 
 val look : Models_binding.act
-(** Opens the window and has what can be connected read anew, and the settings. *)
+(** Opens the window and has what can be connected read anew. *)
 
 val again : service -> account -> Models_binding.t
 (** Gets into an account that is connected: with another login of its client,
     which a person does at a terminal when the server says so, or with another
-    key. When its program is not on the computer of the server, {!look} instead,
-    at the line of its service. *)
+    key. *)
 
 val connect : Wire_models.t -> Models_connect.t -> Models_binding.t list
 

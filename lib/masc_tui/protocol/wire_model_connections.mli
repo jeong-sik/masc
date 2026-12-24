@@ -39,8 +39,6 @@ type service = {
   billing : billing;
   way : way;
   installed : bool option;  (** [None] when it needs no client here. *)
-  misdirected_accounts : string list;
-      (** Those that are on and whose own command finds no program. *)
   page : string option;
       (** How to install the client, or where a key is made. *)
   connected : int;

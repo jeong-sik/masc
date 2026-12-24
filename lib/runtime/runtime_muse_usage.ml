@@ -125,16 +125,6 @@ let run ~phase ~env ~cwd argv =
 ;;
 
 let read_in ~cli_path ~env cwd =
-  let* cli_path =
-    Runtime_official_cli_install.spawn_path
-      Runtime_official_cli_install.Muse_code
-      ~command:cli_path
-    |> Result.map_error (fun error ->
-      Command_refused
-        { phase = Version_probe
-        ; detail = Runtime_official_cli_install.path_error_message error
-        })
-  in
   let* printed = run ~phase:Version_probe ~env ~cwd [ cli_path; "--version" ] in
   let* () =
     match parse_version printed with

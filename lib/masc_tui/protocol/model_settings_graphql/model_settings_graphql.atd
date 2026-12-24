@@ -205,7 +205,6 @@ type connectable_service = {
   by : string;
   command : string nullable;
   installed : bool nullable;
-  misdirected_accounts <json name="misdirectedAccounts"> : string list;
   page : string nullable;
   connected : int;
   takes_another <json name="takesAnother"> : bool;

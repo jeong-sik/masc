@@ -387,8 +387,6 @@ val takes_compaction_point : driver -> bool
 type config =
   { driver : driver
   ; cli_path : string
-      (** The client command, looked for at each start
-          ({!Runtime_official_cli_install.spawn_path}). *)
   ; args : string list
   ; strip_env : string list
   ; skills_dirs : string list
@@ -448,7 +446,7 @@ val record_observed_image_prompt : driver:driver -> cli_path:string -> bool -> u
 
 val observed_image_prompt : driver:driver -> cli_path:string -> bool option
 (** Last live [promptCapabilities.image] observed for [(driver, cli_path)],
-    or [None] before any handshake has completed for that command. *)
+    or [None] before any handshake has completed for that binary. *)
 
 type config_option =
   { id : string

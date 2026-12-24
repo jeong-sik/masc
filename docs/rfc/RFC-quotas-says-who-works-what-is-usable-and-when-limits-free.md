@@ -230,7 +230,7 @@ Keeper       확인된 계정 없음 e
 
 | 순서 | 상태 | 조건 | 화면 |
 |---|---|---|---|
-| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. 계정의 프로그램(`claude`·`codex` 등)이 이 컴퓨터에 없다(프로그램 없음), `credential_state` 가 `missing`·`unconfigured`(키 없음), 인증이 거절됐다(quota scope 단위), 날짜 없는 결제·창 소진이 남아 있다(거절로 왔든 usage-read 로 왔든 같다), 또는 최소 요청까지 이유 없이 거절됐다(`Every_request_refused`, Q1). 그 scope 의 답이 오거나 날짜 있는 창이 적히면 지워진다. usage-read 가 말한 소진과 그 쉼이 끝나기 전의 거절은 뒤의 usage-read 가 여유를 찾아도 지워진다. 인증 거절은 운영자가 다시 로그인해도 지워진다 | 원인(프로그램 없음·키 없음·인증·결제·사용 창·모든 요청 거절)과 그 원인이 마지막으로 적힌 시각, 「다시 확인 HH:MM」(쉼이 남았을 때), 계정 설정 링크 |
+| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), 인증이 거절됐다(quota scope 단위), 날짜 없는 결제·창 소진이 남아 있다(거절로 왔든 usage-read 로 왔든 같다), 또는 최소 요청까지 이유 없이 거절됐다(`Every_request_refused`, Q1). 그 scope 의 답이 오거나 날짜 있는 창이 적히면 지워진다. usage-read 가 말한 소진과 그 쉼이 끝나기 전의 거절은 뒤의 usage-read 가 여유를 찾아도 지워진다. 인증 거절은 운영자가 다시 로그인해도 지워진다 | 원인(키 없음·인증·결제·사용 창·모든 요청 거절)과 그 원인이 마지막으로 적힌 시각, 「다시 확인 HH:MM」(쉼이 남았을 때), 계정 설정 링크 |
 | 2 | 미룸 | 디스패처의 부류가 `Told_to_rest` 다. 제공사가 날짜를 밝힌 scope 의 쉼(사용 창·결제)이나 런타임의 429 쉼이 지금 남아 있다(`runtime_candidate_standing.ml:62-68`). 계정의 거절은 끝났는데 MASC 가 정한 쉼이 남은 scope 도 여기다 | 원인 갈래, 「HH:MM 까지 다른 계정 먼저」, 그 시각을 누가 정했는지 |
 | 3 | 막힘 | 디스패처의 부류가 `Failed_without_rest` 다. 걸음이 남긴 실패 표시가 그대로 있다(아래 표의 「막힘」 원인) | 원인과 그 시각 |
 | 4 | 확인됨 | 마지막 성공이 있다 | 그 시각 |
@@ -273,10 +273,10 @@ Keeper       확인된 계정 없음 e
 - 서버 필드(A1):
   - `/api/v1/runtime/resolved` 의 런타임에 `standing` 을 더한다. `{ "state", "cause", "until", "until_by" }` 이다.
     - `state` 는 닫힌 합 `blocked_account | deferred | blocked | verified | unverified` 다. 위 표의 순서 1~5 다.
-    - `cause` 는 막힘·미룸의 원인이다. 다른 상태에서는 `null` 이다. 값은 아래 원인 일곱에 `key_missing`(키 없음)과 `program_missing`(프로그램 없음)을 더한 닫힌 합이다. 계정 사실이 여럿이면 프로그램 없음 > 키 없음 > 인증 > 결제 > 사용 창 > 모든 요청 거절 순서로 하나를 고른다. 제공사가 밝힌 원인을 MASC 가 미루어 안 원인보다 먼저 보인다.
+    - `cause` 는 막힘·미룸의 원인이다. 다른 상태에서는 `null` 이다. 값은 아래 원인 일곱에 `key_missing`(키 없음)을 더한 닫힌 합이다. 계정 사실이 여럿이면 키 없음 > 인증 > 결제 > 사용 창 > 모든 요청 거절 순서로 하나를 고른다. 제공사가 밝힌 원인을 MASC 가 미루어 안 원인보다 먼저 보인다.
     - 모든 요청 거절의 원인은 `request` 다. 제공사가 이유를 대지 않았으니 인증이나 결제로 바꿔 적지 않는다. 다른 상태의 `request` 는 덧붙이는 말이지만, 막힘(계정)의 `request` 는 「모든 요청 거절」로 적는다.
     - `until`·`until_by` 는 남은 쉼 가운데 가장 늦게 끝나는 것의 시각과 그 시각을 정한 쪽(`provider | masc`)이다. 미룸과 막힘(계정)에서만 값이 있고, 쉼이 없으면 `null` 이다. 디스패처도 쉼이 모두 끝나야 그 후보를 미루지 않는다.
-  - `standing` 옆에 `account_fact_noted_at` 을 더한다. 계정을 막은 원인이 마지막으로 적힌 시각이다. 거절된 호출이나 창 소진을 찾은 usage-read 가 적는다. 계정 사실이 여럿이면 `cause` 가 고른 사실의 시각이라, 나중에 적힌 다른 사실이 옛 원인을 새것처럼 보이게 하지 않는다. 키 없음과 프로그램 없음은 적은 호출이 없어 `null` 이다.
+  - `standing` 옆에 `account_fact_noted_at` 을 더한다. 계정을 막은 원인이 마지막으로 적힌 시각이다. 거절된 호출이나 창 소진을 찾은 usage-read 가 적는다. 계정 사실이 여럿이면 `cause` 가 고른 사실의 시각이라, 나중에 적힌 다른 사실이 옛 원인을 새것처럼 보이게 하지 않는다. 키 없음은 적은 호출이 없어 `null` 이다.
   - `/api/v1/runtime/accounts` 의 계정 줄에도 같은 함수로 정한 `standing` 을 더한다. 계정 상태는 같은 읽기 안에서 정한 런타임 상태로 정한다. 두 응답은 따로 읽으므로 `now` 가 다를 수 있다.
   - 근거도 더한다. `last_success`(`null` 또는 `{ "started_at", "at" }`)와 `last_failure`(`null` 또는 `{ "cause", "started_at", "at" }`)다. `last_failure` 는 원인과 상관없는 마지막 실패이고, 줄 끝에 덧붙이는 말에만 쓴다. 상태 3 은 이것이 아니라 실패 표시를 읽는다.
   - 근거 필드는 방송할지 견주는 standing 투영에서 뺀다. admission 수를 뺀 것과 같은 이유다(`server_dashboard_runtime_resolved_json.ml:627-630`). 넣으면 답마다 방송한다. `account_fact_noted_at` 도 뺀다. 넣으면 막힌 계정이 다시 거절할 때마다 방송한다. 그래서 「확인됨 HH:MM」과 막힘(계정)의 시각은 화면이 마지막으로 읽은 값이다.
@@ -313,7 +313,7 @@ Keeper       확인된 계정 없음 e
   - 새 suite 는 `verify.sh` 의 `SUITES`(`:61-75`)에 닫힌 정리 수와 같이 올린다. 올리지 않은 suite 는 검사를 받지 않는다.
   - CI `rocq-proofs.yml` 은 경로로 걸러 도는 검사이고 필수 검사가 아니다(`rocq-proofs.yml:6-8`). 그래서 A1·R PR 은 이 run 의 성공을 리뷰 근거로 남긴다.
 - Rocq 에 두는 것:
-  - 닫힌 타입. 실패 원인 일곱과 `key_missing`·`program_missing`, 계정 사실의 이유, 상태 다섯, 부류 셋이다.
+  - 닫힌 타입. 실패 원인 일곱과 `key_missing`, 계정 사실의 이유, 상태 다섯, 부류 셋이다.
   - 관측 칸과 관측을 더하는 함수. 지금 `runtime_candidate_backpressure_state.ml` 의 `note_rate_limit`·`note_failed_attempt`·`clear_before_answered_attempt`·`observe`(읽을 때 Retry-After 가 지난 429 를 지움)가 하는 일이다.
     - 실패 표시는 남긴 Keeper(recorder)를 갖는다.
     - 칸의 실패는 지금처럼 `attempt_failure` 넷이다(`runtime_candidate_backpressure_state.ml:4-8`). 원인으로 옮기면 `Network_transient` 는 connection, 나머지 셋은 provider 다.
@@ -641,7 +641,7 @@ Keeper       확인된 계정 없음 e
 
 이 RFC 가 위 답에서 끌어낸 것(운영자 검토 대상):
 - 「쉬는 중」이라 부르지 않는다. 서버는 쉬는 런타임을 빼지 않고 뒤로 미룰 뿐이라 사실과 다르다. 화면에는 「뒤로 밀림」으로 적는다.
-- 계정 단위 사실(프로그램 없음·키 없음·인증 거절·날짜 없는 결제·창 거절)은 런타임의 마지막 결과보다 먼저 막힘으로 판정한다.
+- 계정 단위 사실(키 없음·인증 거절·날짜 없는 결제·창 거절)은 런타임의 마지막 결과보다 먼저 막힘으로 판정한다.
 - 429·요청 거절·리셋이 지난 창 소진은 상태를 「막힘」으로 바꾸지 않는다. 미룸이 끝나면 덧붙이는 말로만 보인다. 미룸이 끝난 뒤에는 서버도 이것들을 나중 턴의 근거로 쓰지 않는다.
 - admission 슬롯 표시와 서버 필드는 지운다. 런타임 일함을 턴 미리보기로 세기로 한 1차 답의 결과다.
 - RunPod 시간당 지출은 넣지 않는다.

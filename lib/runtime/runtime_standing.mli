@@ -12,12 +12,9 @@ type scope_reading
 (** One read of what holds for a quota scope at [now]: its account facts,
     its rest and the usage report. Every runtime of the scope in one response reads the same one. *)
 
-(** What is known of the credential before any call. No call notes it. *)
+(** What the configuration alone says of the credential. No call notes it. *)
 type declared_credential =
   | Usable
-  | No_program
-      (** The program of the client is not on this computer, so neither a key nor a
-          login helps. *)
   | No_key  (** There is no key, or no credential is declared at all. *)
   | No_login
       (** The home of the client cannot be used, and neither can its login. *)
@@ -88,7 +85,7 @@ val to_json : standing -> Yojson.Safe.t
     [blocked_account], [deferred], [blocked], [verified], [unverified].
     [cause] names why a runtime is blocked or deferred and is [null]
     otherwise: [rate], [window], [payment], [credential], [provider],
-    [connection], [request], [key_missing] or [program_missing]. [until] is the end of the
+    [connection], [request] or [key_missing]. [until] is the end of the
     latest rest that holds it and [until_by] who set that time, [provider]
     or [masc]; both are [null] without a rest. *)
 

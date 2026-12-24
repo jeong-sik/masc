@@ -54,8 +54,7 @@ val read
   :  cli_path:string
   -> strip_env:string list
   -> (float * Runtime_provider_usage_window.report, error) result
-(** Look for the client command [cli_path] as a turn does, check the version,
-    run [usage --json], and decode the answer with
+(** Check the CLI version, run [usage --json], and decode the answer with
     {!Runtime_provider_usage_window.decode_muse_usage}: the moment the host
     took it, in epoch seconds, and the windows. [strip_env] is the binding's
     own [strip-env]. Nothing is recorded here. *)

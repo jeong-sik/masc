@@ -52,8 +52,6 @@ export interface ConnectableService {
   readonly way: ServiceWay
   /** `null` for a service that needs no program here. */
   readonly installed: boolean | null
-  /** Its accounts that are on and whose own command finds no program. */
-  readonly misdirectedAccounts: readonly string[]
   /** Where its program is installed from, or where its keys are made. */
   readonly page: string | null
   readonly connected: number
@@ -124,14 +122,13 @@ function serviceWay({ by, command }: ReadService): ServiceWay | null {
 function readService(read: ReadService): ConnectableService | null {
   const way = serviceWay(read)
   if (way === null || typeof read.service !== 'string') return null
-  const { label, billing, installed, misdirectedAccounts, page, connected, takesAnother, suggested, offers } = read
+  const { label, billing, installed, page, connected, takesAnother, suggested, offers } = read
   return {
     service: read.service,
     label,
     billing,
     way,
     installed: installed ?? null,
-    misdirectedAccounts,
     page: page ?? null,
     connected,
     takesAnother,
@@ -172,7 +169,6 @@ const connectionsReadQueryNode = graphql`
         by
         command
         installed
-        misdirectedAccounts
         page
         connected
         takesAnother

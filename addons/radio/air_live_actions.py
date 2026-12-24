@@ -14,7 +14,14 @@ from typing import assert_never
 import reserve_desk
 from air_playback import _Booth, _safe_unlink
 from chapter_break import ChapterAd, ChapterSignal
-from inputs import NoAirtime, Refusal, RetryableRefusal, SpeechUnavailable
+from inputs import (
+    NoAirtime,
+    PermanentRefusal,
+    PermanentRefusalCode,
+    Refusal,
+    RetryableRefusal,
+    SpeechUnavailable,
+)
 from models import (
     PRIVATE_NOTE_MAX,
     AskState,
@@ -57,12 +64,18 @@ class AirLiveActionsMixin:
     def _check_intro(self, channel: str, track: dict | None, previous_id: str | None, *, now: float) -> None:
         """Recheck inside the enqueue transaction after asynchronous synthesis."""
         if previous_id is not None and self._preceding_track(channel, now)["id"] != previous_id:
-            raise ValueError("{previous_song} changed during synthesis; refresh the introduction")
+            raise RetryableRefusal(
+                "previous_song_changed",
+                "{previous_song} changed during synthesis; refresh the introduction",
+            )
         if track is not None:
             latest = self.store.get_track(track["id"])
             fields = ("source", "artist", "title", "seconds", "url", "local_path")
             if latest is None or any(track[k] != latest[k] for k in fields):
-                raise ValueError("Selected recording changed during synthesis; review the introduction")
+                raise RetryableRefusal(
+                    "recording_changed",
+                    "Selected recording changed during synthesis; review the introduction",
+                )
 
     @asynccontextmanager
     async def _host_turn(self, channel: str, track_id: str | None):
@@ -89,7 +102,7 @@ class AirLiveActionsMixin:
     def _check_turn(self, channel: str, turn: _Booth):
         booth = self._host_turns.get(channel)
         if self._shutting_down or booth is None or booth.session is not turn.session:
-            raise ValueError("Channel stopped while preparing the broadcast")
+            raise RetryableRefusal("channel_stopped", "Channel stopped while preparing the broadcast")
 
     def _check_presenter_opening(self, ch: ChannelConfig, now: float, *, duration: float | None = 0.0,
                                  handoff: bool = False, requested_seconds: float = 0.0,
@@ -218,7 +231,10 @@ class AirLiveActionsMixin:
         renderer = self.dialogue_voice
         if profile and profile.models:
             if renderer is None:
-                raise ValueError("No renderer available for the configured speaker models")
+                raise PermanentRefusal(
+                    PermanentRefusalCode.SPEECH_RENDERER_UNAVAILABLE,
+                    "No renderer available for the configured speaker models",
+                )
             return renderer
         if dialogue and (not isinstance(renderer, DialogueVoices) or renderer.default is not None):
             return renderer
@@ -485,7 +501,10 @@ class AirLiveActionsMixin:
             if approval is not None:
                 self.scripts.check_approval(approval, at)
                 if clean_guest and self.config.station.review_prepared_replies and not self._preparation_wired(clean_guest):
-                    raise ValueError("A prepared answer requires the guest's direct panel output and --prepare-panel")
+                    raise PermanentRefusal(
+                        PermanentRefusalCode.PREPARED_REPLY_UNWIRED,
+                        "A prepared answer requires the guest's direct panel output and --prepare-panel",
+                    )
             else:
                 if actor and track and reserve_desk.origin(self, current, actor, track, at):
                     raise ValueError("An offered recording requires a scripted introduction and independent review")
@@ -516,14 +535,14 @@ class AirLiveActionsMixin:
             channel = station.channel(ch.id)
             self._check_host_authority(station, channel, actor, at)
             if self._programme_key(channel, at) != issued:
-                raise ValueError("Programme changed during speech synthesis")
+                raise RetryableRefusal("programme_changed", "Programme changed during speech synthesis")
             if thread_id is not None and not self.thread_current(effective_thread_id, channel, at):
-                raise ValueError("Panel exchange changed during speech synthesis")
+                raise RetryableRefusal("panel_exchange_changed", "Panel exchange changed during speech synthesis")
             check_panel_turn(station, channel, at)
             if clean_guest and not station.panel_allowed(channel, at, clean_guest):
-                raise ValueError("The guest is no longer on the panel roster")
+                raise RetryableRefusal("guest_unavailable", "The guest is no longer on the panel roster")
             if clean_guest is not None and clean_guest in self.busy_hosts(station, at, channel.id):
-                raise ValueError(f"'{clean_guest}' is now hosting another channel")
+                raise RetryableRefusal("guest_unavailable", f"'{clean_guest}' is now hosting another channel")
             return station, channel
 
         def eligible():
@@ -1018,7 +1037,7 @@ class AirLiveActionsMixin:
                     not preparing or not self.question_preparing(ask, post_ts)):
                 raise ValueError("The queued panel question is no longer available")
             if issued is None or self._programme_key(ch_post, post_ts) != issued:
-                raise ValueError("Programme changed during panel speech synthesis")
+                raise RetryableRefusal("programme_changed", "Programme changed during panel speech synthesis")
             if not ch_post.enabled:
                 raise ValueError(f"Channel '{ch_id}' was disabled while synthesizing")
             check_callout(st_post, post_ts)
@@ -1455,7 +1474,10 @@ class AirLiveActionsMixin:
             if not channel.enabled or self.store.mode() != PlaybackMode.LIVE:
                 raise ValueError(f"Channel '{ch.id}' is no longer live")
             if self._programme_key(channel, at) != issued:
-                raise ValueError("Missing newsroom audio or programme changed during synthesis")
+                raise RetryableRefusal(
+                    "programme_changed",
+                    "Missing newsroom audio or programme changed during synthesis",
+                )
             if actor and actor in self.busy_hosts(station, at, ch.id):
                 raise ValueError("Newsroom presenter is busy on another channel")
             if actor is not None and not station.is_newsroom(actor):
@@ -1468,10 +1490,16 @@ class AirLiveActionsMixin:
                 latest = self.store.get_newsroom_item(item["id"])
                 if (not latest or latest["status"] not in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
                         or self.store.wire_edition(latest) != self.store.wire_edition(item)):
-                    raise ValueError("The newsroom item or its edition changed during synthesis")
+                    raise RetryableRefusal(
+                        "newsroom_changed",
+                        "The newsroom item or its edition changed during synthesis",
+                    )
                 latest = selected_article(self, latest, at, allow_stored=True, commit=duration is not None)
                 if latest is None:
-                    raise ValueError("The original feed was removed during synthesis")
+                    raise RetryableRefusal(
+                        "newsroom_changed",
+                        "The original feed was removed during synthesis",
+                    )
                 credit, deadline = latest.get("source"), self.store.news_deadline(latest)
                 if credit and credit["published_at"] > at:
                     raise RetryableRefusal("publication_in_future", "Publication is in the future")

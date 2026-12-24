@@ -155,10 +155,14 @@ jobs:
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: |
+          set -euo pipefail
+          binary_list="$(python3 -c 'import json; print("\n".join(e["build_target"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["builder"] == "dune"))')"
+          test -n "$binary_list"
           binaries=()
           while IFS= read -r target; do
             [ -n "$target" ] && binaries+=("$target")
-          done < <(python3 -c 'import json; print("\n".join(e["build_target"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["builder"] == "dune"))')
+          done <<< "$binary_list"
+          test "${#binaries[@]}" -gt 0
           opam exec -- dune build --release "${binaries[@]}" \
             test/hold_workspace_announcement.exe
 
@@ -230,10 +234,14 @@ jobs:
       - name: Collect OCaml dependency notices (macOS)
         if: runner.os == 'macOS'
         run: |
+          set -euo pipefail
+          binary_list="$(python3 -c 'import json; print("\n".join(e["build_target"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["macos_notice"]))')"
+          test -n "$binary_list"
           binaries=()
           while IFS= read -r target; do
             [ -n "$target" ] && binaries+=("$target")
-          done < <(python3 -c 'import json; print("\n".join(e["build_target"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["macos_notice"]))')
+          done <<< "$binary_list"
+          test "${#binaries[@]}" -gt 0
           opam exec -- python3 scripts/collect-ocaml-notices.py \
             --out "$RUNNER_TEMP/masc-ocaml-notices" "${binaries[@]}"
 
@@ -370,16 +378,20 @@ jobs:
         env:
           RELEASE_ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
           chmod +x scripts/check-glibc-floor.sh
           # Asked of the build script rather than repeated here. Two literals
           # drift one at a time, and raising only this one checks the shipped
           # assets against a floor nothing was built at, while raising only the
           # other ships below the floor this asserts -- both pass quietly.
           floor="$(bash scripts/build-linux-release.sh --print-floor)"
+          glibc_bin_list="$(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["glibc_checked"]))')"
+          test -n "$glibc_bin_list"
           glibc_bins=()
           while IFS= read -r name; do
             [ -n "$name" ] && glibc_bins+=("dist/${name}-${RELEASE_ARCH}")
-          done < <(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["glibc_checked"]))')
+          done <<< "$glibc_bin_list"
+          test "${#glibc_bins[@]}" -gt 0
           scripts/check-glibc-floor.sh "$floor" "${glibc_bins[@]}"
 
       - name: Bundle relocatable macOS libraries and Python
@@ -402,13 +414,17 @@ jobs:
         env:
           RELEASE_ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
           git diff --exit-code
           runtime_args=(--runtime-archive "dist/masc-runtime-${RELEASE_ARCH}.tar.gz"
                         --runtime-root "$RUNNER_TEMP/masc-portable-stage")
+          companions="$(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["kind"] == "companion"))')"
+          test -n "$companions"
           companion_args=()
           while IFS= read -r name; do
             [ -n "$name" ] && companion_args+=(--companion "$name" "dist/${name}-${RELEASE_ARCH}")
-          done < <(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["kind"] == "companion"))')
+          done <<< "$companions"
+          test "${#companion_args[@]}" -gt 0
           python3 scripts/release-dashboard-bundle.py package \
             --binary "dist/masc-${RELEASE_ARCH}" \
             --binary-asset "masc-${RELEASE_ARCH}" \
@@ -595,13 +611,17 @@ jobs:
 
       - name: Verify advertised release assets
         run: |
+          set -euo pipefail
           mkdir -p release-assets
           cp scripts/install.sh release-assets/install.sh
           cp scripts/install-runtime-setup.py release-assets/install-runtime-setup.py
+          executable_list="$(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"]))')"
+          test -n "$executable_list"
           executables=()
           while IFS= read -r name; do
             [ -n "$name" ] && executables+=("$name")
-          done < <(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"]))')
+          done <<< "$executable_list"
+          test "${#executables[@]}" -gt 0
           for arch in macos-arm64 linux-x64 linux-arm64; do
             assets=()
             for name in "${executables[@]}"; do

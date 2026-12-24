@@ -311,10 +311,13 @@ jobs:
           test "$(uname -m)" = arm64
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           scripts/check-version-truth.sh
+          dune_target_list="$(python3 -c 'import json; print("\n".join(e["build_target"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["builder"] == "dune"))')"
+          test -n "$dune_target_list"
           dune_targets=()
           while IFS= read -r target; do
             [ -n "$target" ] && dune_targets+=("$target")
-          done < <(python3 -c 'import json; print("\n".join(e["build_target"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["builder"] == "dune"))')
+          done <<< "$dune_target_list"
+          test "${#dune_targets[@]}" -gt 0
           opam exec -- dune build --release "${dune_targets[@]}"
           (cd tools/result-filter && rustup toolchain install && cargo build --release --locked)
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -353,15 +356,18 @@ jobs:
           grep -q -- '--endpoint' "$PROBE_OUT/ssh-bootstrap-help.txt"
           grep -q -- '--keeper' "$PROBE_OUT/ssh-bootstrap-help.txt"
           cp "$PROBE_STAGE/runtime-provenance.json" "$PROBE_OUT/"
+          otool_bin_list="$(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["otool_checked"]))')"
+          test -n "$otool_bin_list"
+          otool_bins=()
+          while IFS= read -r name; do
+            [ -n "$name" ] && otool_bins+=("$PROBE_STAGE/$name")
+          done <<< "$otool_bin_list"
+          test "${#otool_bins[@]}" -gt 0
           {
             uname -a
             opam exec -- ocamlc -version
             opam list --installed --columns=name,version
             brew list --versions
-            otool_bins=()
-            while IFS= read -r name; do
-              [ -n "$name" ] && otool_bins+=("$PROBE_STAGE/$name")
-            done < <(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["otool_checked"]))')
             for binary in "${otool_bins[@]}" "$PROBE_STAGE"/lib/*; do
               otool -L "$binary"
             done

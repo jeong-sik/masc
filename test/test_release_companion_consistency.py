@@ -312,6 +312,7 @@ class CompanionListConsistency(unittest.TestCase):
                 body = RELEASE_WORKFLOW_STEPS[step_name]
                 self.assertIn(MANIFEST_NAME, body)
                 self.assertIn(selector, body)
+                self.assertNotIn('< <(', body)
 
     def test_probe_workflow_reads_manifest_including_otool_check(self):
         expected_filters = {
@@ -324,6 +325,7 @@ class CompanionListConsistency(unittest.TestCase):
                 body = PROBE_WORKFLOW_STEPS[step_name]
                 self.assertIn(MANIFEST_NAME, body)
                 self.assertIn(selector, body)
+                self.assertNotIn('< <(', body)
 
     def test_installer_installs_and_uninstalls_every_companion(self):
         self.assertSameNames(self.companions(), INSTALLER_COMPANIONS,

@@ -35,9 +35,9 @@ let of_json ~expected json =
   let* state = Json.string_field "state" fields in
   if kind <> "sample_receipt" || not (String.equal id expected) then Error "Unexpected sample receipt"
   else
-    let* input = match Digest.consistent_of_hex_opt digest with
-      | Some input when String.equal digest (Digest.to_hex input) -> Ok input
-      | Some _ | None -> Error "Invalid sample input digest"
+    let* input =
+      Digest.of_hex digest
+      |> Result.map_error (fun (_ : Digest.hex_error) -> "Invalid sample input digest")
     in
     let* state = match state with
       | "unsettled" -> Ok Unsettled | "succeeded" -> Ok (Finished true)

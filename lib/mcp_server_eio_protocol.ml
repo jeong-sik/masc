@@ -179,16 +179,19 @@ let resource_id_of_uri uri =
   resource_id
 ;;
 
-let affected_resource_ids_for_tool = function
-  | "masc_add_task"
-  | "masc_transition"
-  | "masc_update_priority"
-  | "masc_plan_set_task"
-  | "masc_plan_clear_task" -> task_resource_ids
-  | "masc_heartbeat" -> agent_resource_ids
-  | "masc_broadcast" ->
-    message_resource_ids
-  | _ -> core_status_resource_ids
+let affected_resource_ids_for_tool tool_name =
+  match Tool_name.Task_name.of_string tool_name with
+  | Some Tool_name.Task_name.(Add_task | Batch_add_tasks | Transition | Update_priority) ->
+    task_resource_ids
+  (* A goal link is kept outside the backlog that the task resources show. *)
+  | Some Tool_name.Task_name.(Task_set_goal | Task_history | Tasks) ->
+    core_status_resource_ids
+  | None ->
+    (match tool_name with
+     | "masc_plan_set_task" | "masc_plan_clear_task" -> task_resource_ids
+     | "masc_heartbeat" -> agent_resource_ids
+     | "masc_broadcast" -> message_resource_ids
+     | _ -> core_status_resource_ids)
 ;;
 
 let maybe_emit_resource_notifications ~success ~tool_name =

@@ -13,7 +13,7 @@ let between = 3
 
 let of_account (view : view) = Models_usage.of_account ~now:view.clock.now
 
-let of_service (view : view) (service : Wire_models.service) =
+let of_service ~is_short (view : view) (service : Wire_models.service) =
   let name = function
     | Models_usage.Part { name; _ } -> Some (Say.resolve view.lang name)
     | Balance _ -> None
@@ -22,7 +22,11 @@ let of_service (view : view) (service : Wire_models.service) =
   {
     view;
     names = column ~least:4 ~most:24 names;
-    bar = (if is_wide view then 14 else 10);
+    bar =
+      (match is_wide view, is_short with
+       | true, false -> 14
+       | true, true | false, false -> 10
+       | false, true -> 5);
   }
 
 let slot { names; bar; _ } = names + 1 + bar + percent_width + 1 + clock_width
@@ -65,6 +69,8 @@ let rec side_by_side t when_full = function
       let pieces = window t when_full usage in
       let short = Int.max 0 (slot t - T.width pieces) in
       pieces @ (T.gap (short + between) :: side_by_side t when_full rest)
+
+let width t account = T.width (side_by_side t Same_day (of_account t.view account))
 
 type windows = Every | Not_used_up
 

@@ -91,4 +91,4 @@ let lines view =
     @ List.map (seat view columns) view.settings.media
   with
   | [] -> []
-  | _ :: _ as works -> (head :: between view) @ spaced view works
+  | _ :: _ as works -> head @ between view @ spaced view works

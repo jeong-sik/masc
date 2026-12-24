@@ -2,7 +2,8 @@
    argument picks the add-on (add-on OCaml RFC #60623 §3). A release installs
    it beside masc, where a carried host package's command is looked up. *)
 
-let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | candle-appraiser | vst-phrase [options]"
+let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | \
+             candle-appraiser | vst-phrase | signal-hub | signal-send [options]"
 
 let () =
   match List.tl (Array.to_list Sys.argv) with
@@ -34,4 +35,7 @@ let () =
     Eio_main.run (fun env ->
       Addon_worker.run (Signal_triggers_worker.server ())
         ~stdin:(Eio.Stdenv.stdin env) ~stdout:(Eio.Stdenv.stdout env))
+  (* The operator starts these two beside a signal source. *)
+  | "signal-hub" :: arguments -> exit (Eio_main.run (fun env -> Signal_bridge.hub env arguments))
+  | "signal-send" :: arguments -> exit (Eio_main.run (fun env -> Signal_bridge.send env arguments))
   | _ -> prerr_endline usage; exit 2

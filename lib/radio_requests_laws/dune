@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted radio request decision laws
+;; (proofs/radio_requests).
+
+(library
+ (name masc_radio_requests_laws)
+ (public_name masc.radio_requests_laws)
+ (wrapped false))

@@ -1,0 +1,12 @@
+From MascRadioRequests Require Import RadioRequestsLaws.
+
+Print Assumptions a_settled_request_stays.
+Print Assumptions what_is_on_its_way_is_left_alone.
+Print Assumptions a_piece_fits_its_request.
+Print Assumptions nobody_is_forgotten.
+Print Assumptions who_waits_holds_airtime.
+Print Assumptions a_request_ends_when_its_answer_starts.
+Print Assumptions the_inbox_has_a_limit.
+Print Assumptions any_two_requests_have_an_order.
+Print Assumptions the_order_has_no_circles.
+Print Assumptions this_programme_is_read_first.

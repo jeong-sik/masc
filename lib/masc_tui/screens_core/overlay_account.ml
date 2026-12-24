@@ -577,7 +577,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                  ~en:"Clear token armed: press [c] again to confirm  ·  [Esc] cancel")
           else if Rbac.is_allowed session Rbac.Manage_own_provider then
             let login_extra =
-              if Option.is_some (Runtime_store.active_setup_login_id model.runtime)
+              if Option.is_some (Runtime_accounts_store.active_setup_login_id model.runtime)
               then
                 (if Option.is_some model.runtime.setup_login_auth_url then " · [o] Page"
                  else "")

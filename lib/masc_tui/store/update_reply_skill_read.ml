@@ -9,7 +9,7 @@ let creating (m : Model.t) =
 let selected ~reference ~reference_json (m : Model.t) =
   Option.equal Nav.equal_inspector m.nav.inspector (Some (Nav.Skill_inspector reference))
   && not (Observed.is_stale m.runtime.skills)
-  && match Runtime_store.find_skill_surface ~reference m.runtime with
+  && match Runtime_skills_store.find_skill_surface ~reference m.runtime with
      | Some { reference_json = Some current; _ } -> Yojson.Safe.equal current reference_json
      | Some { reference_json = None; _ } | None -> false
 
@@ -21,7 +21,7 @@ let superseded ~now ~context result m =
 
 let accept_source ~now ~reference (source : Wire_runtime.skill_editor_loaded) (m : Model.t) =
   let runtime =
-    Runtime_store.apply_skill_editor_loaded ~observed_at:now ~reference source m.runtime
+    Runtime_skills_store.apply_skill_editor_loaded ~observed_at:now ~reference source m.runtime
   in
   let runtime =
     match Observed.to_option m.runtime.skill_editor_loaded with
@@ -64,7 +64,7 @@ let source ~now ~reference ~reference_json result m =
 let settle_preview ~now ~context result (m : Model.t) =
   match result with
   | Ok preview ->
-      let runtime = Runtime_store.apply_skill_editor_preview ~observed_at:now preview m.runtime in
+      let runtime = Runtime_skills_store.apply_skill_editor_preview ~observed_at:now preview m.runtime in
       let diag_n = List.length preview.diagnostics in
       let toast =
         if diag_n = 0 then
@@ -93,7 +93,7 @@ let superseded_preview ~now ~context result m =
       superseded ~now ~context result m
 
 let preview_source ~reference (m : Model.t) =
-  match Runtime_store.skill_editor_loaded_for ~reference m.runtime with
+  match Runtime_skills_store.skill_editor_loaded_for ~reference m.runtime with
   | Some loaded when not (creating m)
                      && not (Observed.is_stale m.runtime.skill_editor_loaded)
                      && selected ~reference ~reference_json:loaded.reference_json m ->

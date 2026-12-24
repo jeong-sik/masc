@@ -405,7 +405,7 @@ let navigate_menu_target ?(keep_sidebar_focus = false) (m : Model.t)
   | Nav.Menu_runtime tab ->
       let runtime =
         if Nav.equal_runtime_tab m.runtime.active_tab tab then m.runtime
-        else Runtime_store.set_tab tab m.runtime
+        else Runtime_state.set_tab tab m.runtime
       in
       Nav_jump.switch_workspace { m with runtime } Nav.Runtime |> preserve_sidebar
   | Nav.Menu_infra tab ->

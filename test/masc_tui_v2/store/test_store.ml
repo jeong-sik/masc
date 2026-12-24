@@ -1418,7 +1418,7 @@ let test_subscriptions_bounded_and_zero_polling () =
         {
           base with
           nav = { base.nav with workspace = Nav.Runtime };
-          runtime = Runtime_store.set_tab tab base.runtime;
+          runtime = Runtime_state.set_tab tab base.runtime;
         }
       in
       let expected_view =
@@ -2895,7 +2895,7 @@ let test_round2_store_regressions () =
          })
   in
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"beta"
        m_status.runtime
    with
    | Observed.Value { data = read; _ } when read = beta_status -> ()
@@ -2915,7 +2915,7 @@ let test_round2_store_regressions () =
          })
   in
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"beta"
        m_status_failed.runtime
    with
    | Observed.Failed _ -> ()
@@ -2964,14 +2964,14 @@ let test_round2_store_regressions () =
          })
   in
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"beta"
        m_beta_failed_after_alpha.runtime
    with
    | Observed.Failed _ -> ()
    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
        Alcotest.fail "beta's failed read after alpha's success was masked");
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"alpha"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"alpha"
        m_beta_failed_after_alpha.runtime
    with
    | Observed.Value { data = read; _ } when read = alpha_status -> ()
@@ -2997,7 +2997,7 @@ let test_round2_store_regressions () =
          })
   in
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"alpha"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"alpha"
        m_alpha_forbidden.runtime
    with
    | Observed.Failed { Observed.retryable = false; _ } -> ()
@@ -3012,7 +3012,7 @@ let test_round2_store_regressions () =
     Update.step ~now:t2 m_alpha_forbidden (Msg.Key_event (char_key "j"))
   in
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"beta"
        m_beta_after_alpha_err.runtime
    with
    | Observed.Absent -> ()
@@ -3448,14 +3448,14 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check (option string)) "Pulse displays the roster Candle supply" (Some "7500")
     hero.candle_circulating_milli;
   Alcotest.(check int) "cache_hit_series_24h has 1 bucket" 1
-    (List.length (Runtime_store.cache_hit_series_24h m7.runtime));
+    (List.length (Runtime_spend_store.cache_hit_series_24h m7.runtime));
   Alcotest.(check bool) "velocity_series_24h uses Velocity_tokens" true
-    (match Runtime_store.velocity_series_24h m7.runtime with
-    | Runtime_store.Velocity_tokens [ _ ] -> true
-    | Runtime_store.Velocity_tokens _
-    | Runtime_store.Velocity_calls_and_spend _
-    | Runtime_store.Velocity_tool_calls_and_p95 _
-    | Runtime_store.Velocity_empty ->
+    (match Runtime_spend_store.velocity_series_24h m7.runtime with
+    | Runtime_spend_store.Velocity_tokens [ _ ] -> true
+    | Runtime_spend_store.Velocity_tokens _
+    | Runtime_spend_store.Velocity_calls_and_spend _
+    | Runtime_spend_store.Velocity_tool_calls_and_p95 _
+    | Runtime_spend_store.Velocity_empty ->
         false);
   let unpriced_mm =
     { mm with
@@ -3474,13 +3474,13 @@ let test_v25_data_pipeline_and_settings_2pane () =
          { epoch = m6.epoch; reply = Msg.Reply_models_metrics (Ok unpriced_mm) })
   in
   Alcotest.(check bool) "unpriced cost keeps the call bucket and timestamp" true
-    (match Runtime_store.velocity_series_24h m8.runtime with
-    | Runtime_store.Velocity_calls_and_spend [ (ts, calls, None) ] ->
+    (match Runtime_spend_store.velocity_series_24h m8.runtime with
+    | Runtime_spend_store.Velocity_calls_and_spend [ (ts, calls, None) ] ->
         ts = 1795250000.0 && calls = 40.0
-    | Runtime_store.Velocity_calls_and_spend _
-    | Runtime_store.Velocity_tokens _
-    | Runtime_store.Velocity_tool_calls_and_p95 _
-    | Runtime_store.Velocity_empty -> false);
+    | Runtime_spend_store.Velocity_calls_and_spend _
+    | Runtime_spend_store.Velocity_tokens _
+    | Runtime_spend_store.Velocity_tool_calls_and_p95 _
+    | Runtime_spend_store.Velocity_empty -> false);
   (* 5. Settings 2-Pane Tree -> Inspector + '/' search *)
   let mk_field table key value : Wire_config.schema_field =
     {
@@ -3654,7 +3654,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     (Some 2.40)
     (Observed.to_option (Model.effective_scorecard m_mm_fresh).cost_24h_usd);
   (* #143 P2-5: per-keeper fallback never stamps fleet-wide cache_hit_pct onto individual keepers *)
-  let rows_fb = Runtime_store.keeper_spend_rows m_mm_fresh.runtime in
+  let rows_fb = Runtime_spend_store.keeper_spend_rows m_mm_fresh.runtime in
   Alcotest.(check int) "1 fallback keeper spend row" 1 (List.length rows_fb);
   Alcotest.(check (option (float 0.1)))
     "per-keeper fallback cache_hit_pct stays Unreported (not fleet 94.5%)"
@@ -5535,12 +5535,12 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
       m2 with
       nav = { m2.nav with workspace = Nav.Runtime };
       runtime =
-        Runtime_store.set_tab Nav.Runtime_efficiency_spend m2.runtime;
+        Runtime_state.set_tab Nav.Runtime_efficiency_spend m2.runtime;
     }
   in
   let display_names =
-    Runtime_store.keeper_spend_display_rows m_rt.runtime
-    |> List.map (fun (r : Runtime_store.keeper_spend_row) -> r.keeper)
+    Runtime_spend_store.keeper_spend_display_rows m_rt.runtime
+    |> List.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
   in
   Alcotest.(check (list string))
     "keeper_spend_display_rows follows company total USD desc then member USD desc"
@@ -5553,14 +5553,14 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
         Update.step ~now:t1 m (Msg.Key_event (key Keymap.Input.Down))
       in
       let sel =
-        Option.map (fun (r : Runtime_store.keeper_spend_row) -> r.keeper)
-          (Runtime_store.selected_keeper_spend_row m'.runtime)
+        Option.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
+          (Runtime_spend_store.selected_keeper_spend_row m'.runtime)
       in
       walk_down m' (steps - 1) (sel :: acc)
   in
   let initial_sel =
-    Option.map (fun (r : Runtime_store.keeper_spend_row) -> r.keeper)
-      (Runtime_store.selected_keeper_spend_row m_rt.runtime)
+    Option.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
+      (Runtime_spend_store.selected_keeper_spend_row m_rt.runtime)
   in
   let trace = walk_down m_rt 4 [ initial_sel ] in
   Alcotest.(check (list (option string)))
@@ -5569,7 +5569,7 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
     trace
 
 let test_company_cache_hit_uses_paired_tokens () =
-  let mk name calls paired_input paired_read : Runtime_store.keeper_spend_row =
+  let mk name calls paired_input paired_read : Runtime_spend_store.keeper_spend_row =
     let cache_hit_pct =
       match paired_input, paired_read with
       | Some input, Some read when input > 0 ->
@@ -5598,7 +5598,7 @@ let test_company_cache_hit_uses_paired_tokens () =
     ]
   in
   Alcotest.(check (option (float 0.001))) "sum paired tokens before dividing"
-    (Some 86.0) (Runtime_store.cache_hit_pct_of_spend_rows rows);
+    (Some 86.0) (Runtime_spend_store.cache_hit_pct_of_spend_rows rows);
   let one =
     { (mk "one" 1 None None) with cache_hit_pct = Observed.known ~observed_at:t0 50.0 }
   in
@@ -5606,9 +5606,9 @@ let test_company_cache_hit_uses_paired_tokens () =
     { (mk "two" 1 None None) with cache_hit_pct = Observed.known ~observed_at:t0 90.0 }
   in
   Alcotest.(check (option (float 0.001))) "single legacy ratio remains usable"
-    (Some 50.0) (Runtime_store.cache_hit_pct_of_spend_rows [ one ]);
+    (Some 50.0) (Runtime_spend_store.cache_hit_pct_of_spend_rows [ one ]);
   Alcotest.(check (option (float 0.001))) "no unweighted legacy average"
-    None (Runtime_store.cache_hit_pct_of_spend_rows [ one; two ])
+    None (Runtime_spend_store.cache_hit_pct_of_spend_rows [ one; two ])
 
 let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   let mk_post ?chain id title ts : Wire_board.board_post =
@@ -6120,10 +6120,10 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 0 };
       runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_connectors
-        |> Runtime_store.apply_connectors ~observed_at:t0 conns6
-        |> Runtime_store.apply_mcp_clients ~observed_at:t0
+        Runtime_state.empty
+        |> Runtime_state.set_tab Nav.Runtime_connectors
+        |> Runtime_connectors_store.apply_connectors ~observed_at:t0 conns6
+        |> Runtime_mcp_store.apply_mcp_clients ~observed_at:t0
              { Wire_runtime.clients = mcps2; read_failures = [] };
     }
   in
@@ -6141,10 +6141,10 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
     [ { (List.hd conns6) with configured_bindings = Some (Wire_runtime.Bindings_read bindings) } ]
   in
   let shrunk =
-    { (Runtime_store.apply_connectors ~observed_at:t0 (with_bindings 3) Runtime_store.empty) with
+    { (Runtime_connectors_store.apply_connectors ~observed_at:t0 (with_bindings 3) Runtime_state.empty) with
       connector_binding_selected_index = 2
     }
-    |> Runtime_store.apply_connectors ~observed_at:t0 (with_bindings 2)
+    |> Runtime_connectors_store.apply_connectors ~observed_at:t0 (with_bindings 2)
   in
   Alcotest.(check int) "the binding selection follows a shorter list" 1
     shrunk.connector_binding_selected_index;
@@ -7306,10 +7306,10 @@ let test_p2_grouped_top_header_row0_restoration () =
     }
   in
   let rt0 =
-    Runtime_store.empty
-    |> Runtime_store.sync_keeper_companies fleet_ks
-    |> Runtime_store.set_tab Nav.Runtime_efficiency_spend
-    |> Runtime_store.apply_efficiency ~observed_at:t0 eff
+    Runtime_state.empty
+    |> Runtime_spend_store.sync_keeper_companies fleet_ks
+    |> Runtime_state.set_tab Nav.Runtime_efficiency_spend
+    |> Runtime_spend_store.apply_efficiency ~observed_at:t0 eff
   in
   let rt_deep =
     List.fold_left
@@ -12084,9 +12084,9 @@ let test_feature_wave1_store_and_polish_nits () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 1 };
       runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_addons_browser
-        |> Runtime_store.apply_browser_lane ~observed_at:t0
+        Runtime_state.empty
+        |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_browser_store.apply_browser_lane ~observed_at:t0
              {
                ok = true;
                available = true;
@@ -12135,7 +12135,7 @@ let test_feature_wave1_store_and_polish_nits () =
   Alcotest.(check bool) "stale Reply_browser_tabs ignored" true
     (Option.is_none
        (Observed.to_option
-          (Runtime_store.browser_tabs_for ~client_id:"ego-other"
+          (Runtime_browser_store.browser_tabs_for ~client_id:"ego-other"
              m_ab_stale.runtime)));
   let m_ab_tabs, _ =
     Update.step ~now:t1 m_ab
@@ -12409,7 +12409,7 @@ let test_feature_wave1_store_and_polish_nits () =
     {
       m_live with
       nav = { m_live.nav with workspace = Nav.Runtime };
-      runtime = Runtime_store.set_tab Nav.Runtime_efficiency_spend m_live.runtime;
+      runtime = Runtime_state.set_tab Nav.Runtime_efficiency_spend m_live.runtime;
       freshness =
         {
           m_live.freshness with
@@ -12532,10 +12532,10 @@ let test_feature_wave1_store_and_polish_nits () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 1 };
       runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_addons_browser
-        |> Runtime_store.apply_browser_lane ~observed_at:t0 bl_snap
-        |> Runtime_store.apply_browser_tabs ~observed_at:t0
+        Runtime_state.empty
+        |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 bl_snap
+        |> Runtime_browser_store.apply_browser_tabs ~observed_at:t0
              ~client_id:"ego-client-focus-1" tabs_snap;
     }
   in
@@ -12632,9 +12632,9 @@ let test_pr54465_p2_fixes () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 1 };
       runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_addons_browser
-        |> Runtime_store.apply_browser_lane ~observed_at:t0 bl;
+        Runtime_state.empty
+        |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 bl;
     }
   in
   let m_bl_err, _ =
@@ -12653,10 +12653,10 @@ let test_pr54465_p2_fixes () =
                };
          })
   in
-  (match Runtime_store.browser_tabs_for ~client_id:"ego-a" m_bl_err.runtime with
+  (match Runtime_browser_store.browser_tabs_for ~client_id:"ego-a" m_bl_err.runtime with
   | Observed.Failed _ -> ()
   | _ -> Alcotest.fail "P2-1: expected ego-a browser_tabs slot to be Failed");
-  (match Runtime_store.browser_tabs_for ~client_id:"ego-b" m_bl_err.runtime with
+  (match Runtime_browser_store.browser_tabs_for ~client_id:"ego-b" m_bl_err.runtime with
   | Observed.Absent -> ()
   | _ -> Alcotest.fail "P2-1: expected ego-b browser_tabs slot to stay Absent");
 
@@ -12890,10 +12890,10 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 1 };
       runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_addons_browser
-        |> Runtime_store.apply_browser_lane ~observed_at:t0 bl
-        |> Runtime_store.mark_browser_tabs_failed ~at:t0 ~client_id:"ego-2"
+        Runtime_state.empty
+        |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 bl
+        |> Runtime_browser_store.mark_browser_tabs_failed ~at:t0 ~client_id:"ego-2"
              ~reason:"HTTP 403" ~retryable:false;
     }
   in
@@ -17192,7 +17192,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 0 };
       runtime =
-        Runtime_store.set_tab Nav.Runtime_addons_browser m0.runtime;
+        Runtime_state.set_tab Nav.Runtime_addons_browser m0.runtime;
     }
   in
   let m_addons_o, addons_o_cmds = step m_addons (char_key "o") in
@@ -17246,9 +17246,9 @@ let test_ux_batch4_knowledge_runtime_infra () =
   in
   let rt_tabs =
     m0.runtime
-    |> Runtime_store.set_tab Nav.Runtime_addons_browser
-    |> Runtime_store.apply_browser_lane ~observed_at:t0 br_lane
-    |> Runtime_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
+    |> Runtime_state.set_tab Nav.Runtime_addons_browser
+    |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 br_lane
+    |> Runtime_browser_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
          {
            client_id = Some "cli-1";
            tabs = [ tab_row 10 "https://a.test"; tab_row 20 "https://b.test" ];
@@ -17256,11 +17256,11 @@ let test_ux_batch4_knowledge_runtime_infra () =
            unavailable_count = 0;
            error = None;
          }
-    |> Runtime_store.toggle_browser_right_focus
+    |> Runtime_browser_store.toggle_browser_right_focus
     |> Runtime_store.move_selection ~pane_index:1 ~delta:1
   in
   let rt_tabs_refreshed =
-    Runtime_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
+    Runtime_browser_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
       {
         client_id = Some "cli-1";
         tabs =
@@ -22058,7 +22058,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     {
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; sidebar_focused = false };
-      runtime = Runtime_store.set_tab Nav.Runtime_addons_browser m0.runtime;
+      runtime = Runtime_state.set_tab Nav.Runtime_addons_browser m0.runtime;
     }
   in
   let addon_fetches =
@@ -22933,7 +22933,7 @@ let test_skill_mutation_reference () =
   let catalog surfaces =
     let snap : Wire_runtime.skills_snapshot =
       { state = "ready"; snapshot_revision = Some "rev"; surfaces; shadows = []; rejections = [] } in
-    { initial with runtime = Runtime_store.apply_skills ~observed_at:now snap initial.runtime }
+    { initial with runtime = Runtime_skills_store.apply_skills ~observed_at:now snap initial.runtime }
   in
   let available = catalog [alpha; beta] in
   let beta_json = reference_json beta.reference "team" "rev" in
@@ -22942,7 +22942,7 @@ let test_skill_mutation_reference () =
       snapshot_revision = "rev"; source_text = "before"; access }
   in
   let cached ?(reference_json = beta_json) access =
-    { available with runtime = Runtime_store.apply_skill_editor_loaded ~observed_at:now
+    { available with runtime = Runtime_skills_store.apply_skill_editor_loaded ~observed_at:now
         ~reference:"compile" (loaded reference_json access) available.runtime }
   in
   let submit m kind text =
@@ -23624,9 +23624,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let runtime =
       base.runtime
-      |> Runtime_store.set_tab Nav.Runtime_tools_usage
-      |> Runtime_store.set_tools_subview Runtime_store.Tools_usage_calls
-      |> Runtime_store.map_tool_usage (Tool_usage.publish ~observed_at:t0 summary)
+      |> Runtime_state.set_tab Nav.Runtime_tools_usage
+      |> Runtime_state.set_tools_subview Runtime_state.Tools_usage_calls
+      |> Runtime_tools_store.map_tool_usage (Tool_usage.publish ~observed_at:t0 summary)
     in
     { base with nav = { base.nav with workspace = Nav.Runtime }; runtime }
   in
@@ -23643,7 +23643,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let runtime =
       base.runtime
-      |> Runtime_store.map_tool_usage (fun usage ->
+      |> Runtime_tools_store.map_tool_usage (fun usage ->
         let query = Option.get (Tool_usage.for_tool usage "bash") in
         match Tool_usage.receive ~started_at:t0 ~observed_at:t0 ~inspector:(Some "bash")
                 query (Ok {summary with tool_filter = Some "bash"}) usage with
@@ -23930,7 +23930,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       nav = { base.nav with workspace = Nav.Runtime };
       runtime =
         {
-          (Runtime_store.set_tab Nav.Runtime_addons_browser base.runtime) with
+          (Runtime_state.set_tab Nav.Runtime_addons_browser base.runtime) with
           addon_catalog_mode = true;
         };
     }
@@ -24101,9 +24101,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     let runtime =
       {
         (base.runtime
-        |> Runtime_store.set_tab Nav.Runtime_tools_usage
-        |> Runtime_store.set_tools_subview Runtime_store.Tools_keeper_skills
-        |> Runtime_store.apply_tools_dashboard ~observed_at:t0 tools_snap)
+        |> Runtime_state.set_tab Nav.Runtime_tools_usage
+        |> Runtime_state.set_tools_subview Runtime_state.Tools_keeper_skills
+        |> Runtime_tools_store.apply_tools_dashboard ~observed_at:t0 tools_snap)
         with
         scroll_offset = 3;
       }
@@ -28168,9 +28168,9 @@ let test_keeper_runtime_account_email () =
     Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
   in
   let loaded =
-    Runtime_store.apply_setup_inventory ~observed_at:t0 inventory m0.runtime
+    Runtime_accounts_store.apply_setup_inventory ~observed_at:t0 inventory m0.runtime
   in
-  let email = Runtime_store.runtime_account_email in
+  let email = Runtime_accounts_store.runtime_account_email in
   Alcotest.(check (option string)) "a read login names its email"
     (Some "alice@example.com")
     (email loaded "claude_code_ac22e641.claude-opus");
@@ -28469,9 +28469,9 @@ let test_runtime_usability_partition_and_currency_summary () =
     }
   in
   let rt =
-    Runtime_store.empty
-    |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
-    |> Runtime_store.apply_usage_windows ~observed_at:t0
+    Runtime_state.empty
+    |> Runtime_spend_store.apply_runtime_resolved ~observed_at:t0 resolved
+    |> Runtime_accounts_store.apply_usage_windows ~observed_at:t0
          {
             accounts =
               [
@@ -28503,17 +28503,17 @@ let test_runtime_usability_partition_and_currency_summary () =
   let scoped = { resolved with runtimes = [ shared; { shared with id = "sibling" } ] } in
   let scoped_store =
     rt
-    |> Runtime_store.apply_runtime_resolved ~observed_at:t0 scoped
-    |> Runtime_store.apply_usage_windows ~observed_at:t0
+    |> Runtime_spend_store.apply_runtime_resolved ~observed_at:t0 scoped
+    |> Runtime_accounts_store.apply_usage_windows ~observed_at:t0
          { accounts = [ blocked; ready ] }
   in
   Alcotest.(check bool) "a sibling using the same provider stays ready" true
-    (Runtime_store.account_usability scoped_store ready
-     = Runtime_store.Usable_api_unreported Runtime_store.Api_configured_unreported);
+    (Runtime_accounts_store.account_usability scoped_store ready
+     = Runtime_accounts_store.Usable_api_unreported Runtime_accounts_store.Api_configured_unreported);
   Alcotest.(check bool) "the refused account is held back by its own standing" true
-    (Runtime_store.account_usability scoped_store blocked
-     = Runtime_store.Held_back credential_refused);
-  let up = Runtime_store.partition_accounts_by_usability ~now_unix rt in
+    (Runtime_accounts_store.account_usability scoped_store blocked
+     = Runtime_accounts_store.Held_back credential_refused);
+  let up = Runtime_accounts_store.partition_accounts_by_usability ~now_unix rt in
   Alcotest.(check int) "3 usable credits/overage (openrouter, deepseek, claude_code)"
     3 (List.length up.usable_credits);
   Alcotest.(check int) "2 usable subs (zai + post-reset ollama_cloud)"
@@ -28526,38 +28526,38 @@ let test_runtime_usability_partition_and_currency_summary () =
     [ "kimi"; "anthropic_bad"; "xai" ]
     (List.map (fun ((a : Wire_runtime.account_usage), _) -> a.scope_id) up.unusable);
   Alcotest.(check bool) "openai_key is Api_configured_unreported" true
-    (Runtime_store.account_usability rt acc_openai_key
-     = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_configured_unreported);
+    (Runtime_accounts_store.account_usability rt acc_openai_key
+     = Runtime_accounts_store.Usable_api_unreported
+         Runtime_accounts_store.Api_configured_unreported);
   Alcotest.(check bool) "local ollama with token is Api_local_runtime" true
-    (Runtime_store.account_usability rt acc_ollama_local
-     = Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime);
+    (Runtime_accounts_store.account_usability rt acc_ollama_local
+     = Runtime_accounts_store.Usable_api_unreported Runtime_accounts_store.Api_local_runtime);
   Alcotest.(check bool) "remote not_required is Api_no_credential_required" true
-    (Runtime_store.account_usability rt acc_remote_open
-     = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_no_credential_required);
+    (Runtime_accounts_store.account_usability rt acc_remote_open
+     = Runtime_accounts_store.Usable_api_unreported
+         Runtime_accounts_store.Api_no_credential_required);
   Alcotest.(check bool) "a spent limit the server does not hold back stays a subscription" true
-    (Runtime_store.account_usability rt acc_ollama_post_reset
-     = Runtime_store.Usable_subscription);
+    (Runtime_accounts_store.account_usability rt acc_ollama_post_reset
+     = Runtime_accounts_store.Usable_subscription);
   Alcotest.(check bool) "kimi, deferred on its window, is held back" true
-    (Runtime_store.account_usability rt acc_exhausted_sub
-     = Runtime_store.Held_back window_spent);
+    (Runtime_accounts_store.account_usability rt acc_exhausted_sub
+     = Runtime_accounts_store.Held_back window_spent);
   Alcotest.(check bool) "anthropic_bad, blocked on its credential, is held back" true
-    (Runtime_store.account_usability rt acc_refused
-     = Runtime_store.Held_back credential_refused);
+    (Runtime_accounts_store.account_usability rt acc_refused
+     = Runtime_accounts_store.Held_back credential_refused);
   Alcotest.(check bool) "xai, blocked for its missing key, is held back" true
-    (Runtime_store.account_usability rt acc_xai_missing
-     = Runtime_store.Held_back key_missing);
+    (Runtime_accounts_store.account_usability rt acc_xai_missing
+     = Runtime_accounts_store.Held_back key_missing);
   Alcotest.(check bool) "an account no runtime uses is No_runtime" true
-    (Runtime_store.account_usability rt { acc_openai_key with standing = None }
-     = Runtime_store.No_runtime);
+    (Runtime_accounts_store.account_usability rt { acc_openai_key with standing = None }
+     = Runtime_accounts_store.No_runtime);
   Alcotest.(check bool) "a spent window alone holds nothing back (D4)" true
-    (Runtime_store.account_usability rt
+    (Runtime_accounts_store.account_usability rt
        { acc_exhausted_sub with standing = verified_standing }
-     = Runtime_store.Usable_subscription);
+     = Runtime_accounts_store.Usable_subscription);
   Alcotest.(check (list string)) "multi-currency credit totals (USD first, RMB->CNY; excludes kimi booster)"
     [ "$42.50"; "CNY 50.00" ]
-    (Runtime_store.summarize_credit_balances_of_partition ~now_unix up);
+    (Runtime_accounts_store.summarize_credit_balances_of_partition ~now_unix up);
   (* A credit plan read before its period ended: the $12.00 left of the
      included credit went with the period, the purchased $5.00 did not. *)
   let included_of_last_period =
@@ -28577,7 +28577,7 @@ let test_runtime_usability_partition_and_currency_summary () =
   in
   Alcotest.(check (list string)) "credit totals leave out a window past its reset"
     [ "$5.00" ]
-    (Runtime_store.account_credit_balances_summary ~now_unix
+    (Runtime_accounts_store.account_credit_balances_summary ~now_unix
        (mk_acc ~id:"ollama_cloud_refilled"
           ~cred:(Some Wire_runtime.Credential_configured)
           ~state:
@@ -28661,7 +28661,7 @@ let test_antigravity_subscription_gates () =
     | Wire_runtime.Account_not_reported_since_start
     | Wire_runtime.Account_reported_no_windows _ -> false
   in
-  let usability = Runtime_store.account_usability Runtime_store.empty in
+  let usability = Runtime_accounts_store.account_usability Runtime_state.empty in
   let left = bucket ~group:0 ~at:(reset +. 60.) "left" 1.0 in
   let remaining = bucket ~group:1 "another" 0.5 in
   let groups = account [ remaining; left; bucket ~group:1 "short" 1.0 ] in
@@ -28678,7 +28678,7 @@ let test_antigravity_subscription_gates () =
   Alcotest.(check bool) "a nearly spent window is not exhausted" false
     (spent_at ~now_unix (account [left; bucket ~group:1 "partial" 0.999]));
   Alcotest.(check bool) "a grouped report leaves the server's standing in charge" true
-    (usability groups = Runtime_store.Usable_subscription);
+    (usability groups = Runtime_accounts_store.Usable_subscription);
   Alcotest.(check bool) "one remaining Antigravity bucket leaves the plan open"
     false (spent_at ~now_unix partial);
   Alcotest.(check bool) "every Antigravity bucket spent is a spent limit"
@@ -28688,7 +28688,7 @@ let test_antigravity_subscription_gates () =
   Alcotest.(check bool) "a spent shared subscription gate is a spent limit"
     true (spent_at ~now_unix independently_blocked);
   Alcotest.(check bool) "a spent report the server does not hold back stays usable"
-    true (usability all_spent = Runtime_store.Usable_subscription)
+    true (usability all_spent = Runtime_accounts_store.Usable_subscription)
 
 let test_runtime_ids_separate_accounts_sharing_a_provider () =
   let t0 = Clock.Mono.of_ns 2_000_000_000L in
@@ -28804,25 +28804,25 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
     }
   in
   let rt =
-    Runtime_store.empty
-    |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
-    |> Runtime_store.apply_usage_windows ~observed_at:t0 usage
-    |> Runtime_store.apply_runtime_metrics ~observed_at:t0 metrics
+    Runtime_state.empty
+    |> Runtime_spend_store.apply_runtime_resolved ~observed_at:t0 resolved
+    |> Runtime_accounts_store.apply_usage_windows ~observed_at:t0 usage
+    |> Runtime_spend_store.apply_runtime_metrics ~observed_at:t0 metrics
   in
   Alcotest.(check bool)
     "team-a stays usable while the other openai account is refused" true
-    (Runtime_store.account_usability rt acc_team_a
-     = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_configured_unreported);
+    (Runtime_accounts_store.account_usability rt acc_team_a
+     = Runtime_accounts_store.Usable_api_unreported
+         Runtime_accounts_store.Api_configured_unreported);
   Alcotest.(check bool)
     "team-b is held back by the standing the server sends with it" true
-    (Runtime_store.account_usability rt acc_team_b
-     = Runtime_store.Held_back payment_refused);
+    (Runtime_accounts_store.account_usability rt acc_team_b
+     = Runtime_accounts_store.Held_back payment_refused);
   Alcotest.(check bool)
     "an account names its key from the runtimes it lists" true
-    (Runtime_store.account_usability rt acc_legacy
-     = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_configured_unreported);
+    (Runtime_accounts_store.account_usability rt acc_legacy
+     = Runtime_accounts_store.Usable_api_unreported
+         Runtime_accounts_store.Api_configured_unreported);
   let observed_at = Clock.Mono.after_ms t0 1 in
   let reconfigured =
     {
@@ -28837,7 +28837,7 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
     }
   in
   let after_reconfigure =
-    Runtime_store.apply_runtime_resolved ~observed_at reconfigured rt
+    Runtime_spend_store.apply_runtime_resolved ~observed_at reconfigured rt
   in
   Alcotest.(check bool)
     "calls and costs stay on their recorded runtime IDs after credential changes"
@@ -28861,7 +28861,7 @@ let test_held_back_accounts_order () =
     }
   in
   let rt =
-    Runtime_store.apply_usage_windows ~observed_at:t0
+    Runtime_accounts_store.apply_usage_windows ~observed_at:t0
       {
         accounts =
           [
@@ -28876,13 +28876,13 @@ let test_held_back_accounts_order () =
                     ~until:(now_unix +. 60.0) Wire_runtime_standing.Deferred));
           ];
       }
-      Runtime_store.empty
+      Runtime_state.empty
   in
   Alcotest.(check (list string)) "dated hold, undated hold, unused account"
     [ "c-deferred"; "b-blocked"; "a-unused" ]
     (List.map
        (fun ((a : Wire_runtime.account_usage), _) -> a.scope_id)
-       (Runtime_store.partition_accounts_by_usability ~now_unix rt).unusable)
+       (Runtime_accounts_store.partition_accounts_by_usability ~now_unix rt).unusable)
 
 (* The account read carries the standing the server decided (RFC quotas D4):
    an object, or null for an account no runtime uses. A word the TUI does not
@@ -30553,9 +30553,9 @@ let () =
                   nav = { m1.nav with workspace = Nav.Runtime };
                   runtime =
                     m1.runtime
-                    |> Runtime_store.set_tab Nav.Runtime_tools_usage
-                    |> Runtime_store.set_tools_subview
-                         Runtime_store.Tools_quality_gate;
+                    |> Runtime_state.set_tab Nav.Runtime_tools_usage
+                    |> Runtime_state.set_tools_subview
+                         Runtime_state.Tools_quality_gate;
                 }
               in
               let vf = View_fetches.fetches_for_current_view m_rt in
@@ -30970,10 +30970,10 @@ let () =
                 in
                 let runtime =
                   m1.runtime
-                  |> Runtime_store.set_tab Nav.Runtime_tools_usage
-                  |> Runtime_store.set_tools_subview
-                       Runtime_store.Tools_keeper_skills
-                  |> Runtime_store.apply_skill_editor_sources ~observed_at:t0
+                  |> Runtime_state.set_tab Nav.Runtime_tools_usage
+                  |> Runtime_state.set_tools_subview
+                       Runtime_state.Tools_keeper_skills
+                  |> Runtime_skills_store.apply_skill_editor_sources ~observed_at:t0
                        [ "workspace" ]
                 in
                 { m1 with nav; runtime }
@@ -31015,7 +31015,7 @@ let () =
                 {
                   m_d with
                   runtime =
-                    Runtime_store.apply_skill_editor_loaded ~observed_at:t0
+                    Runtime_skills_store.apply_skill_editor_loaded ~observed_at:t0
                       ~reference:"my-skill" ro_loaded m_d.runtime;
                 }
               in
@@ -31065,7 +31065,7 @@ let () =
                 {
                   m_p with
                   runtime =
-                    Runtime_store.apply_presets_listing ~observed_at:t0
+                    Runtime_prompts_store.apply_presets_listing ~observed_at:t0
                       presets_snap m_p.runtime;
                 }
               in
@@ -31289,7 +31289,7 @@ let () =
               Alcotest.(check bool)
                 "a new session drops the answer, so the outcome is not known" true
                 (match m_renewed.runtime.preset_restore with
-                | Some ("beta", Runtime_store.Restore_unknown _) -> true
+                | Some ("beta", Runtime_state.Restore_unknown _) -> true
                 | Some _ | None -> false);
               let autosave =
                 {
@@ -31338,8 +31338,8 @@ let () =
                   nav = { m0.nav with workspace = Nav.Runtime; pane_index = 0 };
                   runtime =
                     m0.runtime
-                    |> Runtime_store.set_tab Nav.Runtime_job_runs
-                    |> Runtime_store.apply_exact_lane_runs ~observed_at:t0
+                    |> Runtime_state.set_tab Nav.Runtime_job_runs
+                    |> Runtime_lane_runs_store.apply_exact_lane_runs ~observed_at:t0
                          [
                            {
                              run_id = "run-42";
@@ -31430,7 +31430,7 @@ let () =
               in
               Alcotest.(check bool) "stale exact_run_detail ignored" true
                 (Option.is_none
-                   (Runtime_store.exact_run_detail_for ~run_id:"run-other" m_stale.runtime));
+                   (Runtime_lane_runs_store.exact_run_detail_for ~run_id:"run-other" m_stale.runtime));
               (* Addons & Browser Operator mode *)
               let inst : Wire_runtime.addon_instance =
                 {
@@ -31488,15 +31488,15 @@ let () =
                   nav = { m1.nav with pane_index = 0 };
                   runtime =
                     m1.runtime
-                    |> Runtime_store.set_tab Nav.Runtime_addons_browser
-                    |> Runtime_store.apply_lane_addons ~observed_at:t0
+                    |> Runtime_state.set_tab Nav.Runtime_addons_browser
+                    |> Runtime_addons_store.apply_lane_addons ~observed_at:t0
                          {
                            configuration_complete = true;
                            instances = [ inst ];
                            declarations = [];
                            issues = [];
                          }
-                    |> Runtime_store.apply_browser_lane ~observed_at:t0
+                    |> Runtime_browser_store.apply_browser_lane ~observed_at:t0
                          {
                            ok = true;
                            available = true;
@@ -31508,7 +31508,7 @@ let () =
                            issues = [];
                            detail = None;
                          }
-                    |> Runtime_store.apply_browser_tabs ~observed_at:t0
+                    |> Runtime_browser_store.apply_browser_tabs ~observed_at:t0
                          ~client_id:"cl-1"
                          {
                            client_id = Some "cl-1";
@@ -31566,7 +31566,7 @@ let () =
                    cmds_sl);
               let refresh_addon (m : Model.t) =
                 let snapshot = Option.get (Observed.to_option m.runtime.lane_addons) in
-                let runtime = Runtime_store.apply_lane_addons ~observed_at:t1
+                let runtime = Runtime_addons_store.apply_lane_addons ~observed_at:t1
                     {snapshot with instances = [{inst with instance_id = "later-instance"}]} m.runtime in
                 {m with runtime}
               in
@@ -32370,7 +32370,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Runtime };
                   runtime =
-                    Runtime_store.set_tab Nav.Runtime_job_runs base.runtime;
+                    Runtime_state.set_tab Nav.Runtime_job_runs base.runtime;
                 }
               in
               Alcotest.(check bool) "Runtime_job_runs stays non-zoomable" false
@@ -32380,7 +32380,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Runtime };
                   runtime =
-                    Runtime_store.set_tab Nav.Runtime_efficiency_spend
+                    Runtime_state.set_tab Nav.Runtime_efficiency_spend
                       base.runtime;
                 }
               in
@@ -34849,9 +34849,9 @@ let () =
                   nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 };
                   runtime =
                     {
-                      (Runtime_store.set_tab Nav.Runtime_tools_usage base.runtime)
+                      (Runtime_state.set_tab Nav.Runtime_tools_usage base.runtime)
                       with
-                      tools_subview = Runtime_store.Tools_keeper_skills;
+                      tools_subview = Runtime_state.Tools_keeper_skills;
                     };
                 }
               in
@@ -35177,7 +35177,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 };
                   runtime =
-                    Runtime_store.set_tab Nav.Runtime_connectors base.runtime;
+                    Runtime_state.set_tab Nav.Runtime_connectors base.runtime;
                 }
               in
               let m_rt_ce, _ = step_k m_rt_c (char_key "e") in
@@ -35484,11 +35484,11 @@ let () =
                   runtime =
                     {
                       (m0.runtime
-                      |> Runtime_store.set_tab Nav.Runtime_tools_usage
-                      |> Runtime_store.set_tools_subview
-                           Runtime_store.Tools_prompts_presets)
+                      |> Runtime_state.set_tab Nav.Runtime_tools_usage
+                      |> Runtime_state.set_tools_subview
+                           Runtime_state.Tools_prompts_presets)
                       with
-                      pp_section = Runtime_store.Sec_async_requests;
+                      pp_section = Runtime_state.Sec_async_requests;
                       async_requests =
                         Observed.known ~observed_at:t0
                           {
@@ -36951,14 +36951,14 @@ let () =
                    (Cmd.flatten cmds_modes));
               (* 5. Per-keeper waiting inventory 404 does not poison other keepers *)
               let rt_404 =
-                Runtime_store.mark_keeper_waiting_inventory_absent ~keeper:"gone"
+                Runtime_tools_store.mark_keeper_waiting_inventory_absent ~keeper:"gone"
                   m0.runtime
               in
               Alcotest.(check bool) "404 keeper marked absent" true
-                (Runtime_store.is_keeper_waiting_inventory_absent ~keeper:"gone"
+                (Runtime_tools_store.is_keeper_waiting_inventory_absent ~keeper:"gone"
                    rt_404);
               Alcotest.(check bool) "other keeper not marked absent" false
-                (Runtime_store.is_keeper_waiting_inventory_absent ~keeper:"alpha"
+                (Runtime_tools_store.is_keeper_waiting_inventory_absent ~keeper:"alpha"
                    rt_404));
           Alcotest.test_case
             "R6: wire_observer decodes dashboard_observation, schedule & pending-confirm invalidations"
@@ -37890,12 +37890,12 @@ let () =
               let prompt_keys rt =
                 List.map
                   (fun (p : Wire_runtime.prompt_item) -> p.key)
-                  (Runtime_store.filtered_prompts rt)
+                  (Runtime_prompts_store.filtered_prompts rt)
               in
               let param_keys rt =
                 List.map
                   (fun (p : Wire_runtime.runtime_param_item) -> p.key)
-                  (Runtime_store.filtered_runtime_params rt)
+                  (Runtime_prompts_store.filtered_runtime_params rt)
               in
               let prompts_cat : Wire_runtime.prompts_catalog =
                 {
@@ -37914,17 +37914,17 @@ let () =
                 }
               in
               let rt_base =
-                Runtime_store.empty
-                |> Runtime_store.set_tab Nav.Runtime_tools_usage
-                |> Runtime_store.set_tools_subview
-                     Runtime_store.Tools_prompts_presets
+                Runtime_state.empty
+                |> Runtime_state.set_tab Nav.Runtime_tools_usage
+                |> Runtime_state.set_tools_subview
+                     Runtime_state.Tools_prompts_presets
               in
               Alcotest.(check bool)
                 "default pp_customized_only is true" true
                 rt_base.pp_customized_only;
               let rt_p =
                 rt_base
-                |> Runtime_store.apply_prompts_catalog ~observed_at:t0
+                |> Runtime_prompts_store.apply_prompts_catalog ~observed_at:t0
                      prompts_cat
               in
               Alcotest.(check (list string))
@@ -37933,8 +37933,8 @@ let () =
                 (prompt_keys rt_p);
               Alcotest.(check int)
                 "Sec_prompts pp_hidden_default_count counts hidden defaults" 2
-                (Runtime_store.pp_hidden_default_count rt_p);
-              let rt_p_all = Runtime_store.toggle_pp_customized_only rt_p in
+                (Runtime_prompts_store.pp_hidden_default_count rt_p);
+              let rt_p_all = Runtime_prompts_store.toggle_pp_customized_only rt_p in
               Alcotest.(check bool)
                 "toggle_pp_customized_only switches to false" false
                 rt_p_all.pp_customized_only;
@@ -37952,7 +37952,7 @@ let () =
                 (prompt_keys rt_p_all);
               Alcotest.(check int)
                 "Sec_prompts pp_hidden_default_count is 0 when showing all" 0
-                (Runtime_store.pp_hidden_default_count rt_p_all);
+                (Runtime_prompts_store.pp_hidden_default_count rt_p_all);
               let rt_p_search =
                 rt_p |> Runtime_store.set_filter "  def.  "
               in
@@ -37962,10 +37962,10 @@ let () =
                 (prompt_keys rt_p_search);
               Alcotest.(check int)
                 "Sec_prompts pp_hidden_default_count is 0 during active search" 0
-                (Runtime_store.pp_hidden_default_count rt_p_search);
+                (Runtime_prompts_store.pp_hidden_default_count rt_p_search);
               let rt_p_clean =
                 rt_base
-                |> Runtime_store.apply_prompts_catalog ~observed_at:t0
+                |> Runtime_prompts_store.apply_prompts_catalog ~observed_at:t0
                      {
                        prompts = [ mk_prompt "def.only1"; mk_prompt "def.only2" ];
                        held_back = [];
@@ -37977,7 +37977,7 @@ let () =
                 (prompt_keys rt_p_clean);
               Alcotest.(check int)
                 "Sec_prompts fallback reports 0 hidden defaults" 0
-                (Runtime_store.pp_hidden_default_count rt_p_clean);
+                (Runtime_prompts_store.pp_hidden_default_count rt_p_clean);
               let rt_p_def_sel =
                 {
                   rt_p_all with
@@ -37987,7 +37987,7 @@ let () =
                 }
               in
               let rt_p_clamped =
-                Runtime_store.toggle_pp_customized_only rt_p_def_sel
+                Runtime_prompts_store.toggle_pp_customized_only rt_p_def_sel
               in
               Alcotest.(check int)
                 "hiding selected default clamps pp_selected_index" 4
@@ -38011,9 +38011,9 @@ let () =
               in
               let rt_par =
                 rt_base
-                |> Runtime_store.set_prompts_presets_section
-                     Runtime_store.Sec_params
-                |> Runtime_store.apply_runtime_params ~observed_at:t0
+                |> Runtime_state.set_prompts_presets_section
+                     Runtime_state.Sec_params
+                |> Runtime_prompts_store.apply_runtime_params ~observed_at:t0
                      params_snap
               in
               Alcotest.(check (list string))
@@ -38022,11 +38022,11 @@ let () =
                 (param_keys rt_par);
               Alcotest.(check int)
                 "Sec_params pp_hidden_default_count counts hidden defaults" 2
-                (Runtime_store.pp_hidden_default_count rt_par);
+                (Runtime_prompts_store.pp_hidden_default_count rt_par);
               Alcotest.(check (list string))
                 "Sec_params all mode stably sorts [SET] -> [DEF]"
                 [ "p.set.1"; "p.set.2"; "p.def.1"; "p.def.2" ]
-                (param_keys (Runtime_store.toggle_pp_customized_only rt_par));
+                (param_keys (Runtime_prompts_store.toggle_pp_customized_only rt_par));
               let rt_par_search = rt_par |> Runtime_store.set_filter "p.def" in
               Alcotest.(check (list string))
                 "Sec_params filter finds defaults while pp_customized_only=true"
@@ -38034,12 +38034,12 @@ let () =
                 (param_keys rt_par_search);
               Alcotest.(check int)
                 "Sec_params pp_hidden_default_count is 0 during active search" 0
-                (Runtime_store.pp_hidden_default_count rt_par_search);
+                (Runtime_prompts_store.pp_hidden_default_count rt_par_search);
               let rt_par_clean =
                 rt_base
-                |> Runtime_store.set_prompts_presets_section
-                     Runtime_store.Sec_params
-                |> Runtime_store.apply_runtime_params ~observed_at:t0
+                |> Runtime_state.set_prompts_presets_section
+                     Runtime_state.Sec_params
+                |> Runtime_prompts_store.apply_runtime_params ~observed_at:t0
                      {
                        parameters =
                          [ mk_param "p.clean.1"; mk_param "p.clean.2" ];
@@ -38051,17 +38051,17 @@ let () =
                 (param_keys rt_par_clean);
               Alcotest.(check int)
                 "Sec_params fallback reports 0 hidden defaults" 0
-                (Runtime_store.pp_hidden_default_count rt_par_clean);
+                (Runtime_prompts_store.pp_hidden_default_count rt_par_clean);
               Alcotest.(check int)
                 "Sec_presets reports 0 hidden defaults" 0
-                (Runtime_store.pp_hidden_default_count
-                   (Runtime_store.set_prompts_presets_section
-                      Runtime_store.Sec_presets rt_p));
+                (Runtime_prompts_store.pp_hidden_default_count
+                   (Runtime_state.set_prompts_presets_section
+                      Runtime_state.Sec_presets rt_p));
               Alcotest.(check int)
                 "Sec_async_requests reports 0 hidden defaults" 0
-                (Runtime_store.pp_hidden_default_count
-                   (Runtime_store.set_prompts_presets_section
-                      Runtime_store.Sec_async_requests rt_p));
+                (Runtime_prompts_store.pp_hidden_default_count
+                   (Runtime_state.set_prompts_presets_section
+                      Runtime_state.Sec_async_requests rt_p));
               let alt_m : Keymap.Input.key_event =
                 {
                   key = Keymap.Input.Char "m";
@@ -38095,7 +38095,7 @@ let () =
                 (Some "ovr.a")
                 (Option.map
                    (fun (p : Wire_runtime.prompt_item) -> p.key)
-                   (Runtime_store.selected_prompt_item m_p1.runtime));
+                   (Runtime_prompts_store.selected_prompt_item m_p1.runtime));
               let m_p2, _ = Update.step ~now:t0 m_p1 (Msg.Key_event alt_m) in
               Alcotest.(check bool)
                 "2nd Alt+M toggles Sec_prompts back to focused" true
@@ -38105,7 +38105,7 @@ let () =
                 (Some "ovr.a")
                 (Option.map
                    (fun (p : Wire_runtime.prompt_item) -> p.key)
-                   (Runtime_store.selected_prompt_item m_p2.runtime));
+                   (Runtime_prompts_store.selected_prompt_item m_p2.runtime));
               let m_params =
                 {
                   m0 with
@@ -38123,7 +38123,7 @@ let () =
                 (Some "p.set.2")
                 (Option.map
                    (fun (p : Wire_runtime.runtime_param_item) -> p.key)
-                   (Runtime_store.selected_runtime_param m_par1.runtime));
+                   (Runtime_prompts_store.selected_runtime_param m_par1.runtime));
               let m_par2, _ =
                 Update.step ~now:t0 m_par1 (Msg.Key_event alt_m)
               in
@@ -38135,13 +38135,13 @@ let () =
                 (Some "p.set.2")
                 (Option.map
                    (fun (p : Wire_runtime.runtime_param_item) -> p.key)
-                   (Runtime_store.selected_runtime_param m_par2.runtime));
+                   (Runtime_prompts_store.selected_runtime_param m_par2.runtime));
               let m_presets =
                 {
                   m_prompts with
                   runtime =
-                    Runtime_store.set_prompts_presets_section
-                      Runtime_store.Sec_presets m_prompts.runtime;
+                    Runtime_state.set_prompts_presets_section
+                      Runtime_state.Sec_presets m_prompts.runtime;
                 }
               in
               let m_presets1, _ =

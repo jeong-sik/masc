@@ -1,0 +1,75 @@
+(** Add-ons: installed ones, the catalog, a machine held open on screen, and their actions. *)
+
+open Masc_tui_core
+open Masc_tui_protocol
+
+val apply_lane_addons :
+  observed_at:Clock.Mono.t -> Wire_runtime.lane_addons_snapshot -> Runtime_state.t -> Runtime_state.t
+
+val apply_lane_addon_asks :
+  observed_at:Clock.Mono.t -> Wire_runtime.lane_addon_ask_row list -> Runtime_state.t -> Runtime_state.t
+
+val lane_addon_asks_list : Runtime_state.t -> Wire_runtime.lane_addon_ask_row list
+
+val open_lane_addon_asks : Runtime_state.t -> Wire_runtime.lane_addon_ask_row list
+
+val filtered_addon_instances : Runtime_state.t -> Wire_runtime.addon_instance list
+
+val declaration_for_addon :
+  Wire_runtime.addon_instance -> Runtime_state.t -> Wire_runtime.addon_declaration option
+
+val selected_addon_instance : Runtime_state.t -> Wire_runtime.addon_instance option
+
+val selected_live_machine : Runtime_state.t -> (Wire_machine_stream.source * string) option
+
+val open_machine_view : instance_id:string -> Wire_machine_stream.source -> Runtime_state.t -> Runtime_state.t
+
+val close_machine_view : ?restore_selection:bool -> Runtime_state.t -> Runtime_state.t
+
+val apply_machine_publication :
+  subscription:Wire_machine_stream.subscription ->
+  Wire_machine_stream.publication -> Runtime_state.t -> Runtime_state.t * Wire_machine_stream.subscription option
+(** Records what the stream published for the open view. [Some] names the
+    view whose screen read starts now. A publication for another view leaves
+    [t] physically unchanged. *)
+
+val apply_machine_screen :
+  subscription:Wire_machine_stream.subscription ->
+  (Masc_tui_term.Png_decode.rgba_image, string) result -> Runtime_state.t ->
+  Runtime_state.t * Wire_machine_stream.subscription option
+(** Records a screen read's answer. [Some] names the view whose next read
+    starts now, because a frame was announced during this one. *)
+
+val toggle_addon_catalog_mode : Runtime_state.t -> Runtime_state.t
+
+val apply_addon_package_catalog :
+  observed_at:Clock.Mono.t -> Wire_runtime.addon_package_catalog -> Runtime_state.t -> Runtime_state.t
+
+val apply_addon_package_preview :
+  observed_at:Clock.Mono.t ->
+  manifest_path:string ->
+  Wire_runtime.addon_package_preview ->
+  Runtime_state.t ->
+  Runtime_state.t
+
+val filtered_addon_catalog_entries : Runtime_state.t -> Wire_runtime.addon_catalog_entry list
+
+val selected_addon_catalog_entry : Runtime_state.t -> Wire_runtime.addon_catalog_entry option
+
+val addon_preview_for :
+  manifest_path:string -> Runtime_state.t -> Wire_runtime.addon_package_preview option
+
+val apply_addon_declaration_doc :
+  observed_at:Clock.Mono.t ->
+  source_path:string ->
+  Wire_runtime.addon_declaration_document ->
+  Runtime_state.t ->
+  Runtime_state.t
+
+val apply_addon_action_receipt :
+  observed_at:Clock.Mono.t -> Wire_runtime.addon_action_receipt -> Runtime_state.t -> Runtime_state.t
+
+val apply_addon_slice :
+  observed_at:Clock.Mono.t -> Wire_runtime.addon_slice_snapshot -> Runtime_state.t -> Runtime_state.t
+
+val next_addon_request_id : Runtime_state.t -> Runtime_state.t * string

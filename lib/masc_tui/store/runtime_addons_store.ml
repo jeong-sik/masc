@@ -1,0 +1,222 @@
+open Masc_tui_core
+open Masc_tui_protocol
+
+let apply_lane_addons ~observed_at snap t =
+  {
+    t with
+    Runtime_state.lane_addons =
+      Observed.settle (Observed.answer ~observed_at snap) t.Runtime_state.lane_addons;
+  }
+
+let apply_lane_addon_asks ~observed_at asks t =
+  {
+    t with
+    Runtime_state.lane_addon_asks =
+      Observed.settle (Observed.answer ~observed_at asks) t.Runtime_state.lane_addon_asks;
+  }
+
+let lane_addon_asks_list t =
+  match Observed.to_option t.Runtime_state.lane_addon_asks with
+  | Some rows -> rows
+  | None -> []
+
+let open_lane_addon_asks t =
+  List.filter
+    (fun (row : Wire_runtime.lane_addon_ask_row) ->
+      match row.resolution with
+      | Wire_approvals.Ask_open -> true
+      | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
+    (lane_addon_asks_list t)
+
+let filtered_addon_instances t =
+  let items =
+    match Observed.to_option t.Runtime_state.lane_addons with
+    | Some snap -> snap.instances
+    | None -> []
+  in
+  let q = String.trim t.Runtime_state.filter_query in
+  if String.equal q "" then items
+  else
+    List.filter
+      (fun (inst : Wire_runtime.addon_instance) ->
+        Text_util.contains_ci ~needle:q inst.title
+        || Text_util.contains_ci ~needle:q inst.addon_id
+        || Text_util.contains_ci ~needle:q inst.instance_id
+        || (match inst.execution_kind with
+            | Some k -> Text_util.contains_ci ~needle:q k
+            | None -> false)
+        || List.exists (Text_util.contains_ci ~needle:q) inst.action_names)
+      items
+
+let declaration_for_addon (inst : Wire_runtime.addon_instance) t =
+  match Observed.to_option t.Runtime_state.lane_addons with
+  | None -> None
+  | Some snap ->
+      List.find_opt
+        (fun (d : Wire_runtime.addon_declaration) ->
+          Option.equal String.equal d.instance_id (Some inst.instance_id)
+          || Option.equal String.equal inst.config_declaration_id (Some d.id)
+          || String.equal d.id inst.addon_id)
+        snap.declarations
+
+let selected_addon_instance t =
+  let items = filtered_addon_instances t in
+  List.nth_opt items (Text_util.clamp_index (List.length items) t.Runtime_state.addon_selected_index)
+
+let selected_live_machine t =
+  match selected_addon_instance t with
+  | Some inst -> (
+      match inst.runtime_presence, inst.phase with
+      | Addon_live, (Addon_attached | Addon_observing) ->
+          Option.map
+            (fun source -> (source, inst.instance_id))
+            (Wire_machine_stream.source_of_addon_id inst.addon_id)
+      | Addon_live, (Addon_detaching | Addon_detached | Addon_failed | Addon_phase_other _)
+      | Addon_retained, _ -> None)
+  | None -> None
+
+let open_machine_view ~instance_id source t =
+  let subscription = { Wire_machine_stream.source; id = t.Runtime_state.next_machine_view_id } in
+  {
+    t with
+    Runtime_state.machine_view = Some { subscription; instance_id; Runtime_state.publication = None;
+                          Runtime_state.screen = Runtime_state.Screen_waiting; Runtime_state.screen_read = Runtime_state.Screen_idle };
+    next_machine_view_id = t.Runtime_state.next_machine_view_id + 1;
+  }
+
+let close_machine_view ?(restore_selection = false) t =
+  match t.Runtime_state.machine_view with
+  | Some view when restore_selection ->
+      let addon_selected_index =
+        filtered_addon_instances t
+        |> List.find_index (fun (row : Wire_runtime.addon_instance) ->
+               String.equal row.instance_id view.Runtime_state.instance_id)
+        |> Option.value ~default:t.Runtime_state.addon_selected_index
+      in
+      { t with Runtime_state.machine_view = None; addon_selected_index }
+  | Some _ -> { t with Runtime_state.machine_view = None }
+  | None -> t
+
+let apply_machine_publication ~subscription publication t =
+  match t.Runtime_state.machine_view with
+  | Some view when Wire_machine_stream.equal_subscription subscription view.Runtime_state.subscription ->
+      (* A new frame keeps the last picture on screen until its own arrives. *)
+      let screen, screen_read, read =
+        match publication, view.Runtime_state.screen_read with
+        | Wire_machine_stream.Frame _, Runtime_state.Screen_idle ->
+            view.Runtime_state.screen, Runtime_state.Screen_reading { again = false }, Some subscription
+        | Wire_machine_stream.Frame _, Runtime_state.Screen_reading _ ->
+            view.Runtime_state.screen, Runtime_state.Screen_reading { again = true }, None
+        | (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable), Runtime_state.Screen_idle ->
+            Runtime_state.Screen_waiting, Runtime_state.Screen_idle, None
+        | (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable), Runtime_state.Screen_reading _ ->
+            Runtime_state.Screen_waiting, Runtime_state.Screen_reading { again = false }, None
+      in
+      ( { t with Runtime_state.machine_view = Some { view with Runtime_state.publication = Some publication; screen; screen_read } },
+        read )
+  | Some _ | None -> t, None
+
+let apply_machine_screen ~subscription result t =
+  match t.Runtime_state.machine_view with
+  | Some view when Wire_machine_stream.equal_subscription subscription view.Runtime_state.subscription ->
+      (* A picture that returns after the machine stopped is not shown. *)
+      let screen =
+        match view.Runtime_state.publication, result with
+        | Some (Wire_machine_stream.Frame _), Ok picture -> Runtime_state.Screen_shown picture
+        | Some (Wire_machine_stream.Frame _), Error reason -> Runtime_state.Screen_failed reason
+        | Some (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable), (Ok _ | Error _)
+        | None, (Ok _ | Error _) -> view.Runtime_state.screen
+      in
+      let screen_read, read =
+        match view.Runtime_state.screen_read with
+        | Runtime_state.Screen_reading { again = true } -> Runtime_state.Screen_reading { again = false }, Some subscription
+        | Runtime_state.Screen_reading { again = false } | Runtime_state.Screen_idle -> Runtime_state.Screen_idle, None
+      in
+      ({ t with Runtime_state.machine_view = Some { view with Runtime_state.screen; screen_read } }, read)
+  | Some _ | None -> t, None
+
+let toggle_addon_catalog_mode t =
+  {
+    t with
+    Runtime_state.addon_catalog_mode = not t.Runtime_state.addon_catalog_mode;
+    addon_catalog_selected_index = 0;
+    addon_catalog_scroll_offset = 0;
+  }
+
+let apply_addon_package_catalog ~observed_at cat t =
+  let len = List.length cat.Wire_runtime.entries in
+  {
+    t with
+    Runtime_state.addon_package_catalog =
+      Observed.settle (Observed.answer ~observed_at cat) t.Runtime_state.addon_package_catalog;
+    addon_catalog_selected_index = Text_util.clamp_index len t.Runtime_state.addon_catalog_selected_index;
+  }
+
+let apply_addon_package_preview ~observed_at ~manifest_path prev t =
+  {
+    t with
+    Runtime_state.addon_package_preview =
+      Observed.settle
+        (Observed.answer ~observed_at (manifest_path, prev))
+        t.Runtime_state.addon_package_preview;
+  }
+
+let filtered_addon_catalog_entries t =
+  match Observed.to_option t.Runtime_state.addon_package_catalog with
+  | None -> []
+  | Some cat ->
+      let q = String.trim t.Runtime_state.filter_query in
+      if String.equal q "" then cat.entries
+      else
+        List.filter
+          (function
+            | Wire_runtime.Catalog_issue { path; message } ->
+                Text_util.contains_ci ~needle:q path || Text_util.contains_ci ~needle:q message
+            | Wire_runtime.Catalog_package
+                { manifest_path; title; description; ui_category; _ } ->
+                Text_util.contains_ci ~needle:q manifest_path
+                || Text_util.contains_ci ~needle:q title
+                || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
+                     description
+                || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
+                     ui_category)
+          cat.entries
+
+let selected_addon_catalog_entry t =
+  let xs = filtered_addon_catalog_entries t in
+  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.Runtime_state.addon_catalog_selected_index)
+
+let addon_preview_for ~manifest_path t =
+  match Observed.to_option t.Runtime_state.addon_package_preview with
+  | Some (p, prev) when String.equal p manifest_path -> Some prev
+  | Some _ | None -> None
+
+let apply_addon_declaration_doc ~observed_at ~source_path doc t =
+  {
+    t with
+    Runtime_state.addon_declaration_doc =
+      Observed.settle
+        (Observed.answer ~observed_at (source_path, doc))
+        t.Runtime_state.addon_declaration_doc;
+    pending_addon_decl_path = None;
+  }
+
+let apply_addon_action_receipt ~observed_at recp t =
+  {
+    t with
+    Runtime_state.addon_last_action_receipt =
+      Observed.settle (Observed.answer ~observed_at recp) t.Runtime_state.addon_last_action_receipt;
+  }
+
+let apply_addon_slice ~observed_at sl t =
+  { t with Runtime_state.addon_slice = Observed.settle (Observed.answer ~observed_at sl) t.Runtime_state.addon_slice }
+
+let addon_request_nonce =
+  let pid = Unix.getpid () in
+  let ms = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
+  Printf.sprintf "%d-%Lx" pid ms
+
+let next_addon_request_id t =
+  let n = t.Runtime_state.addon_req_seq in
+  ( { t with Runtime_state.addon_req_seq = n + 1 },
+    Printf.sprintf "tui-addon-%s-%d" addon_request_nonce n )

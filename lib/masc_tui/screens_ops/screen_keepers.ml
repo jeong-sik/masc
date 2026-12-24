@@ -92,7 +92,7 @@ let count_fleet ~(model : Model.t) (ks : Wire_keepers_roster.keeper_summary list
 
 let company_groups_for_model ~(model : Model.t) =
   let attn_items = attention_items_for_grouping model.attention in
-  let keeper_costs_24h = Runtime_store.keeper_costs_24h_assoc model.runtime in
+  let keeper_costs_24h = Runtime_spend_store.keeper_costs_24h_assoc model.runtime in
   Fleet_roster.grouped_keepers ~attention:attn_items
     ~now_unix:model.freshness.last_wall_unix ~keeper_costs_24h model.fleet
 
@@ -234,7 +234,7 @@ let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
       (Observed.map Float.of_int k.total_turns)
       ~lang:model.lang
   in
-  let cost_obs = Runtime_store.keeper_cost_usd ~keeper:k.name model.runtime in
+  let cost_obs = Runtime_spend_store.keeper_cost_usd ~keeper:k.name model.runtime in
   let cost_str = Format_val.format_observed Format_val.Usd cost_obs ~lang:model.lang in
   let muted_cell glyph = Table.text_cell ~fg:(Color.of_rgb theme.text_muted) (Glyph.to_utf8 glyph) in
   let next_cell =

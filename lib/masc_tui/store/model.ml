@@ -300,7 +300,7 @@ type t = {
   work : Work_store.t;
   knowledge : Knowledge_state.t;
   studio : Tui_studio.state;
-  runtime : Runtime_store.t;
+  runtime : Runtime_state.t;
   infra : Infra_store.t;
   config : Config_store.t;
   account : Account_store.t;
@@ -839,7 +839,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     work = Work_store.empty;
     knowledge = Knowledge_state.empty;
     studio = Tui_studio.init_default ~bpm:120 ();
-    runtime = Runtime_store.empty;
+    runtime = Runtime_state.empty;
     infra = Infra_store.empty;
     config = Config_store.empty;
     account = Account_store.empty;
@@ -868,17 +868,17 @@ let tools_keeper_names m =
   List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) (Fleet_state.keepers_list m.fleet)
 
 let tools_surface_keeper m =
-  Runtime_store.selected_tools_surface_keeper ~keeper_names:(tools_keeper_names m) m.runtime
+  Runtime_skills_store.selected_tools_surface_keeper ~keeper_names:(tools_keeper_names m) m.runtime
 
 let step_tools_surface_keeper ~delta m =
   let runtime, _ =
-    Runtime_store.step_tools_surface_keeper ~keeper_names:(tools_keeper_names m) ~delta m.runtime
+    Runtime_skills_store.step_tools_surface_keeper ~keeper_names:(tools_keeper_names m) ~delta m.runtime
   in
   {m with runtime}
 
 let inspected_tool_backend m =
   match active_inspector m with
-  | Some (Nav.Tool_inspector name) -> Some (Runtime_store.tool_backend ~name m.runtime)
+  | Some (Nav.Tool_inspector name) -> Some (Runtime_tools_store.tool_backend ~name m.runtime)
   | None | Some (Nav.Skill_inspector _ | Nav.Verification_inspector _
                 | Nav.Exact_run_inspector _ | Nav.File_inspector _) -> None
 
@@ -986,12 +986,12 @@ let can_zoom_current_view m =
             match m.runtime.active_tab with
             | Nav.Runtime_tools_usage -> (
                 match m.runtime.tools_subview with
-                | Runtime_store.Tools_keeper_skills
-                | Runtime_store.Tools_quality_gate
-                | Runtime_store.Tools_prompts_presets ->
+                | Runtime_state.Tools_keeper_skills
+                | Runtime_state.Tools_quality_gate
+                | Runtime_state.Tools_prompts_presets ->
                     true
-                | Runtime_store.Tools_usage_calls
-                | Runtime_store.Tools_catalog_tree ->
+                | Runtime_state.Tools_usage_calls
+                | Runtime_state.Tools_catalog_tree ->
                     false)
             | Nav.Runtime_addons_browser -> m.runtime.addon_catalog_mode
             | Nav.Runtime_models
@@ -1618,12 +1618,12 @@ let detail_visible m =
             false
         | Nav.Runtime_tools_usage -> (
             match m.runtime.tools_subview with
-            | Runtime_store.Tools_keeper_skills
-            | Runtime_store.Tools_quality_gate
-            | Runtime_store.Tools_prompts_presets ->
+            | Runtime_state.Tools_keeper_skills
+            | Runtime_state.Tools_quality_gate
+            | Runtime_state.Tools_prompts_presets ->
                 true
-            | Runtime_store.Tools_usage_calls
-            | Runtime_store.Tools_catalog_tree ->
+            | Runtime_state.Tools_usage_calls
+            | Runtime_state.Tools_catalog_tree ->
                 false)
         | Nav.Runtime_connectors
         | Nav.Runtime_addons_browser ->
@@ -1856,12 +1856,12 @@ let focusable_pane_count m =
                   1
               | Nav.Runtime_tools_usage -> (
                   match m.runtime.tools_subview with
-                  | Runtime_store.Tools_keeper_skills
-                  | Runtime_store.Tools_quality_gate
-                  | Runtime_store.Tools_prompts_presets ->
+                  | Runtime_state.Tools_keeper_skills
+                  | Runtime_state.Tools_quality_gate
+                  | Runtime_state.Tools_prompts_presets ->
                       2
-                  | Runtime_store.Tools_usage_calls
-                  | Runtime_store.Tools_catalog_tree ->
+                  | Runtime_state.Tools_usage_calls
+                  | Runtime_state.Tools_catalog_tree ->
                       1)
               | Nav.Runtime_connectors -> 3
               | Nav.Runtime_addons_browser -> 2)
@@ -1903,7 +1903,7 @@ let connector_column_rects ~bp ~show_bindings m (rect : Rect.t) =
   if rect.h >= connector_split_min_h then
     let list_h =
       Masc_tui_ui.Layout.adaptive_list_height
-        ~items:(List.length (Runtime_store.filtered_connectors m.runtime))
+        ~items:(List.length (Runtime_connectors_store.filtered_connectors m.runtime))
         ~min_h:connector_card_min_h
         ~max_h:(Int.max connector_card_min_h (rect.h / 2))
         ()
@@ -2178,12 +2178,12 @@ let pane_rects m =
                   (0.48, 0.48)
               | Nav.Runtime_tools_usage -> (
                   match m.runtime.tools_subview with
-                  | Runtime_store.Tools_prompts_presets -> (0.46, 0.48)
-                  | Runtime_store.Tools_usage_calls -> (0.62, 0.48)
-                  | Runtime_store.Tools_keeper_skills
-                  | Runtime_store.Tools_quality_gate ->
+                  | Runtime_state.Tools_prompts_presets -> (0.46, 0.48)
+                  | Runtime_state.Tools_usage_calls -> (0.62, 0.48)
+                  | Runtime_state.Tools_keeper_skills
+                  | Runtime_state.Tools_quality_gate ->
                       (0.52, 0.50)
-                  | Runtime_store.Tools_catalog_tree -> (0.48, 0.48))
+                  | Runtime_state.Tools_catalog_tree -> (0.48, 0.48))
               | Nav.Runtime_connectors -> (0.50, 0.52)
               | Nav.Runtime_addons_browser -> (0.52, 0.50)
             in
@@ -2401,25 +2401,25 @@ let preset_detail_takes_keys m =
     && (m.nav.pane_index >= 1 || is_zoomed_active m)
     && Nav.equal_workspace m.nav.workspace Nav.Runtime
     && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_tools_usage
-    && Runtime_store.equal_tools_subview m.runtime.tools_subview
-         Runtime_store.Tools_prompts_presets
-    && Runtime_store.equal_prompts_presets_section m.runtime.pp_section
-         Runtime_store.Sec_presets
-  then Runtime_store.selected_preset_manifest m.runtime
+    && Runtime_state.equal_tools_subview m.runtime.tools_subview
+         Runtime_state.Tools_prompts_presets
+    && Runtime_state.equal_prompts_presets_section m.runtime.pp_section
+         Runtime_state.Sec_presets
+  then Runtime_prompts_store.selected_preset_manifest m.runtime
   else None
 
 let asks_to_restore_preset m =
   match m.runtime.preset_restore with
-  | Some (asked, Runtime_store.Restore_asked) ->
+  | Some (asked, Runtime_state.Restore_asked) ->
       Option.exists
         (fun (preset : Wire_runtime.preset_manifest) ->
           String.equal preset.name asked)
         (preset_detail_takes_keys m)
   | Some
       ( _
-      , ( Runtime_store.Restore_sent | Runtime_store.Restore_failed _
-        | Runtime_store.Restore_unknown _ | Runtime_store.Restore_unread _
-        | Runtime_store.Restore_done _ ) )
+      , ( Runtime_state.Restore_sent | Runtime_state.Restore_failed _
+        | Runtime_state.Restore_unknown _ | Runtime_state.Restore_unread _
+        | Runtime_state.Restore_done _ ) )
   | None ->
       false
 
@@ -4253,7 +4253,7 @@ let ask_live_status (m : t) (ask_id : string) : ask_live_status =
       List.exists
         (fun (row : Wire_runtime.lane_addon_ask_row) ->
           String.equal row.ask_id ask_id)
-        (Runtime_store.open_lane_addon_asks m.runtime)
+        (Runtime_addons_store.open_lane_addon_asks m.runtime)
     in
     if open_in_attention || open_in_lane_addons then Ask_live_open
     else Ask_live_closed
@@ -4784,7 +4784,7 @@ let effective_scorecard m : Wire_dashboard_shell.daily_scorecard =
       | Some n -> Observed.known ~observed_at:obs_at n
       | None -> shell_turns
   in
-  let spend_from_rt = Runtime_store.effective_spend_24h_usd m.runtime in
+  let spend_from_rt = Runtime_spend_store.effective_spend_24h_usd m.runtime in
   let board_posts_fb =
     match Observed.to_option m.knowledge.board with
     | None -> Observed.unreported
@@ -4854,7 +4854,7 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
     | Some n -> n
     | None -> Fleet_roster.company_count m.fleet
   in
-  let daily = Runtime_store.daily_tool_usage m.runtime in
+  let daily = Runtime_tools_store.daily_tool_usage m.runtime in
   let tool_calls_24h = Observed.map (fun (s : Wire_tool_series.summary) -> s.total_calls) daily in
   let from_daily f =
     Observed.bind daily (fun summary ->
@@ -4912,8 +4912,8 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
     tool_calls_24h;
     tool_error_rate_pct;
     p95_latency_ms;
-    cache_hit_pct = Runtime_store.effective_cache_hit_pct m.runtime;
-    spend_24h_usd = Runtime_store.effective_spend_24h_usd m.runtime;
+    cache_hit_pct = Runtime_spend_store.effective_cache_hit_pct m.runtime;
+    spend_24h_usd = Runtime_spend_store.effective_spend_24h_usd m.runtime;
     microvm_count;
     ssh_count;
     docker_count;
@@ -4999,11 +4999,11 @@ let rest_live_view_observed_at m =
       | Nav.Runtime_tools_usage ->
           latest_observed_at
             [
-              (if Runtime_store.equal_tools_subview m.runtime.tools_subview Tools_keeper_skills then
+              (if Runtime_state.equal_tools_subview m.runtime.tools_subview Tools_keeper_skills then
                  Option.bind (tools_surface_keeper m) (fun keeper ->
                    observed_at_opt (Tool_dashboard.surface ~keeper m.runtime.tools_dashboard))
                else observed_at_opt (Tool_dashboard.catalog m.runtime.tools_dashboard));
-              observed_at_opt (Runtime_store.selected_tool_usage m.runtime);
+              observed_at_opt (Runtime_tools_store.selected_tool_usage m.runtime);
             ]
       | Nav.Runtime_models
       | Nav.Runtime_job_runs
@@ -5112,7 +5112,7 @@ let active_view_ssot_mode m =
           observed_at =
             latest_observed_at
               [
-                observed_at_opt (Runtime_store.tool_detail ~name:tool m.runtime);
+                observed_at_opt (Runtime_tools_store.tool_detail ~name:tool m.runtime);
                 observed_at_opt (Tool_dashboard.catalog m.runtime.tools_dashboard);
               ];
         }
@@ -5604,7 +5604,7 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
     Option.bind keeper_opt (fun k -> Fleet_roster.path_rest_for ~keeper:k m.fleet)
   in
   let waiting_inv =
-    Runtime_store.keeper_waiting_inventory_for ~keeper:name m.runtime
+    Runtime_tools_store.keeper_waiting_inventory_for ~keeper:name m.runtime
   in
   let line1_opt =
     match diag with
@@ -5866,5 +5866,5 @@ let expected_workspace_of (m : t) : Wire_common.expected_workspace option =
 
 let sync_runtime_companies_if_needed (m : t) =
   match Observed.to_option m.fleet.keepers with
-  | Some ks when ks <> [] -> Runtime_store.sync_keeper_companies ks m.runtime
+  | Some ks when ks <> [] -> Runtime_spend_store.sync_keeper_companies ks m.runtime
   | Some _ | None -> m.runtime

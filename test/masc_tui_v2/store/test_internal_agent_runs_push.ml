@@ -30,7 +30,7 @@ let detail : Wire_runtime.exact_lane_run_detail =
 let seeded (m : Model.t) =
   {
     m with
-    Model.runtime = Runtime_store.apply_exact_lane_runs ~observed_at:t0 [] m.runtime;
+    Model.runtime = Runtime_lane_runs_store.apply_exact_lane_runs ~observed_at:t0 [] m.runtime;
   }
 
 let initial () =
@@ -43,7 +43,7 @@ let on_workspace workspace (m : Model.t) =
 
 let on_runtime_tab tab (m : Model.t) =
   let m = on_workspace Nav.Runtime m in
-  { m with Model.runtime = Runtime_store.set_tab tab m.runtime }
+  { m with Model.runtime = Runtime_state.set_tab tab m.runtime }
 
 (* The server's own frame, through the client's decoder and reducer. *)
 let push (m : Model.t) registry =
@@ -66,7 +66,7 @@ let is_run_detail = function
   | Cmd.Get_exact_lane_run_detail { run_id = "run-42" } -> true
   | _ -> false
 
-let runtime_of (m : Model.t) : Runtime_store.t = m.runtime
+let runtime_of (m : Model.t) : Runtime_state.t = m.runtime
 let check_bool = Alcotest.(check bool)
 
 let registry_name = function
@@ -119,7 +119,7 @@ let u6_other_workspace_only_marks_stale () =
   in
   check_bool "no request" true (cmds = []);
   check_bool "run list stale" true
-    (Observed.is_stale (runtime_of m).Runtime_store.exact_lane_runs)
+    (Observed.is_stale (runtime_of m).Runtime_state.exact_lane_runs)
 
 let u7_opening_the_tab_later_reads () =
   let m, _ = push (initial () |> on_workspace Nav.Knowledge) Runs.Exact_lane in
@@ -171,7 +171,7 @@ let u17_other_runtime_tabs_ask_for_nothing () =
           let where = registry_name registry ^ " on " ^ runtime_tab_name tab in
           check_bool (where ^ ": no request") true (cmds = []);
           check_bool (where ^ ": run list stale") true
-            (Observed.is_stale (runtime_of m).Runtime_store.exact_lane_runs))
+            (Observed.is_stale (runtime_of m).Runtime_state.exact_lane_runs))
         every_registry)
     other_runtime_tabs
 
@@ -198,14 +198,14 @@ let with_run_detail () =
   {
     m with
     Model.runtime =
-      Runtime_store.apply_exact_run_detail ~observed_at:t0 ~run_id:"run-42"
+      Runtime_lane_runs_store.apply_exact_run_detail ~observed_at:t0 ~run_id:"run-42"
         detail m.runtime;
   }
 
 let u10_open_detail_is_reread () =
   let m, cmds = push (with_run_detail ()) Runs.Exact_lane in
   check_bool "detail stale" true
-    (Observed.is_stale (runtime_of m).Runtime_store.exact_run_detail);
+    (Observed.is_stale (runtime_of m).Runtime_state.exact_run_detail);
   check_bool "reads detail" true (asks is_run_detail cmds)
 
 let u11_closed_detail_is_not_read () =
@@ -214,7 +214,7 @@ let u11_closed_detail_is_not_read () =
     {
       m with
       Model.runtime =
-        Runtime_store.apply_exact_run_detail ~observed_at:t0 ~run_id:"run-42"
+        Runtime_lane_runs_store.apply_exact_run_detail ~observed_at:t0 ~run_id:"run-42"
           detail m.runtime;
     }
   in
@@ -230,9 +230,9 @@ let u13_every_registry_rereads_the_common_slots () =
       let m, cmds = push (with_run_detail ()) registry in
       let rt = runtime_of m in
       check_bool (name ^ ": run list stale") true
-        (Observed.is_stale rt.Runtime_store.exact_lane_runs);
+        (Observed.is_stale rt.Runtime_state.exact_lane_runs);
       check_bool (name ^ ": detail stale") true
-        (Observed.is_stale rt.Runtime_store.exact_run_detail);
+        (Observed.is_stale rt.Runtime_state.exact_run_detail);
       check_bool (name ^ ": reads run list") true (asks is_exact_runs cmds);
       check_bool (name ^ ": reads detail") true (asks is_run_detail cmds))
     every_registry

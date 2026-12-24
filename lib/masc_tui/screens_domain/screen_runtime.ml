@@ -122,7 +122,7 @@ let render_inspector
     in
     match target with
     | `Tool tool_name ->
-        let entry_opt = Runtime_store.tool_entry ~name:tool_name rt in
+        let entry_opt = Runtime_tools_store.tool_entry ~name:tool_name rt in
         let top_h = Model.tool_inspector_top_height ~body_h:body.h in
         let meta_rect, series_rect =
           match
@@ -167,7 +167,7 @@ let render_inspector
             all_lines
         end;
         if not (Rect.is_empty series_rect) then begin
-          let slot = Runtime_store.tool_detail ~name:tool_name rt in
+          let slot = Runtime_tools_store.tool_detail ~name:tool_name rt in
           match slot with
           | Observed.Value { data = summary; observed_at; _ } ->
               Runtime_tool_series_view.draw ~table_focused:(Model.pane_focused model 1)
@@ -214,7 +214,7 @@ let render_inspector
               H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang obs
           | Observed.Value _ | Observed.Absent | Observed.Unreported ->
               let sf_summary =
-                match Runtime_store.find_skill_surface ~reference:ref_s rt with
+                match Runtime_skills_store.find_skill_surface ~reference:ref_s rt with
                 | Some sf ->
                     Printf.sprintf "Skill %s [%s] — loading SKILL.md…"
                       sf.reference (Wire_runtime.skill_surface_kind_label sf.kind)

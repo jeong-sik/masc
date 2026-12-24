@@ -88,7 +88,7 @@ let draw grid ~(rect : Rect.t) (model : Model.t) =
       ];
     let body = Rect.inset ~top:2 rect in
     let rt = model.runtime in
-    let runs = Runtime_store.job_runs rt in
+    let runs = Runtime_lane_runs_store.job_runs rt in
     match rt.exact_lane_runs with
     | Value _ when runs <> [] ->
         let chosen = Int.max 0 (Int.min (List.length runs - 1) rt.selected_index) in

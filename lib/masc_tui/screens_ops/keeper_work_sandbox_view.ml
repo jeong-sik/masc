@@ -194,7 +194,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
        here. *)
     push_hairline (say ~ko:"Board 판단" ~en:"Board judging");
     (match
-       Runtime_store.keeper_board_attention_status_for ~keeper:name
+       Runtime_tools_store.keeper_board_attention_status_for ~keeper:name
          model.runtime
      with
      | Observed.Value { data = status; _ } ->

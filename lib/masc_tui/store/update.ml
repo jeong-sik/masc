@@ -74,7 +74,7 @@ let connector_picker_selection (m : Model.t) =
           Observed.to_option m.runtime.connectors
           |> Option.fold ~none:false ~some:(List.exists (fun (row : Wire_runtime.connector_row) ->
                  String.equal row.connector_id connector
-                 && Runtime_store.keeps_binding_rows row))
+                 && Runtime_connectors_store.keeps_binding_rows row))
         in
         if known then
           Option.map (fun scope -> connector, scope) (Model.connector_form_names_scope modal)
@@ -87,7 +87,7 @@ let reconcile_connector_picker ~(before : Model.t) ~(after : Model.t) cmds =
     match connector_picker_selection after with
     | Some (connector, scope) as selection
       when selection <> connector_picker_selection before ->
-        (match Runtime_store.connector_name_page ~connector_id:connector ~scope after.runtime with
+        (match Runtime_connectors_store.connector_name_page ~connector_id:connector ~scope after.runtime with
         | Observed.Value { freshness = Observed.Fresh; _ }
           when scope <> Wire_runtime.Server_names -> cmds
         | Observed.Loading read
@@ -685,12 +685,12 @@ let step_raw ~now (m : Model.t) = function
       if
         not
           (Epoch.is_current ~current:m.epoch ~reply:epoch
-          && Runtime_store.is_current_setup_login_attempt ~attempt m.runtime)
+          && Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime)
       then (m, [])
       else
         let prev_url = m.runtime.setup_login_auth_url in
         let runtime =
-          Runtime_store.apply_setup_login_output ~text ~auth_url ~device_code
+          Runtime_accounts_store.apply_setup_login_output ~text ~auth_url ~device_code
             m.runtime
         in
         let m1 = { m with runtime } in
@@ -718,11 +718,11 @@ let step_raw ~now (m : Model.t) = function
       if
         not
           (Epoch.is_current ~current:m.epoch ~reply:epoch
-          && Runtime_store.is_current_setup_login_attempt ~attempt m.runtime)
+          && Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime)
       then (m, [])
       else
         let runtime =
-          Runtime_store.mark_setup_login_input_ready true m.runtime
+          Runtime_accounts_store.mark_setup_login_input_ready true m.runtime
         in
         ({ m with runtime }, [])
   | Msg.Models_told { epoch; attempt; news } ->
@@ -876,25 +876,25 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         else r0.mcp_call_result
       in
       {
-        (Runtime_store.close_machine_view r0) with
+        (Runtime_addons_store.close_machine_view r0) with
         mcp_call_form = None;
         mcp_call_result;
         pending_addon_decl_path = None;
         (* The answer comes in the old epoch and is dropped. *)
         preset_restore =
           (match r0.preset_restore with
-          | Some (name, Runtime_store.Restore_sent) ->
+          | Some (name, Runtime_state.Restore_sent) ->
               Some
                 ( name
-                , Runtime_store.Restore_unknown
+                , Runtime_state.Restore_unknown
                     "the session was renewed before the answer came" )
-          | Some (_, Runtime_store.Restore_unknown _) as unknown -> unknown
+          | Some (_, Runtime_state.Restore_unknown _) as unknown -> unknown
           | Some
               ( _
-              , ( Runtime_store.Restore_asked
-                | Runtime_store.Restore_failed _
-                | Runtime_store.Restore_unread _
-                | Runtime_store.Restore_done _ ) )
+              , ( Runtime_state.Restore_asked
+                | Runtime_state.Restore_failed _
+                | Runtime_state.Restore_unread _
+                | Runtime_state.Restore_done _ ) )
           | None ->
               (* The next server may hold another preset of that name. *)
               None);
@@ -1214,7 +1214,7 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
                  { m with config = { m.config with schema } })
          | Cmd.Get_connector_names { connector; scope } ->
              let runtime =
-               Runtime_store.update_connector_name_page ~connector_id:connector ~scope
+               Runtime_connectors_store.update_connector_name_page ~connector_id:connector ~scope
                  (Observed.reserve read) m.runtime
              in
              { m with runtime }
@@ -1236,12 +1236,12 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
              { m with runtime = { m.runtime with tools_dashboard } }
          | Cmd.Get_tool_series query ->
              let runtime =
-               Runtime_store.map_tool_usage (Tool_usage.reserve ~read query) m.runtime
+               Runtime_tools_store.map_tool_usage (Tool_usage.reserve ~read query) m.runtime
              in
              { m with runtime }
          | Cmd.Get_model_settings ->
              { m with
-               runtime = Runtime_store.map_models (Models_store.reserve read) m.runtime }
+               runtime = Runtime_spend_store.map_models (Models_store.reserve read) m.runtime }
          | Cmd.Get_keeper_sandbox { keeper } ->
              (* Refresh can invalidate the selection before this pass.
                 The authorized command still owns the response. *)
@@ -1320,7 +1320,7 @@ let step_unguarded ~now (m : Model.t) msg =
   let next0 =
     if Option.is_some next0.runtime.machine_view
        && Option.is_none (Model.active_machine_view next0)
-    then { next0 with runtime = Runtime_store.close_machine_view next0.runtime }
+    then { next0 with runtime = Runtime_addons_store.close_machine_view next0.runtime }
     else next0
   in
   let next0 =
@@ -1361,17 +1361,17 @@ let step_unguarded ~now (m : Model.t) msg =
   in
   let next0 =
     match next0.runtime.preset_restore with
-    | Some (_, Runtime_store.Restore_asked)
+    | Some (_, Runtime_state.Restore_asked)
       when not (Model.asks_to_restore_preset next0) ->
         { next0 with runtime = { next0.runtime with preset_restore = None } }
     | Some
         ( _
-        , ( Runtime_store.Restore_asked
-          | Runtime_store.Restore_sent
-          | Runtime_store.Restore_failed _
-          | Runtime_store.Restore_unknown _
-          | Runtime_store.Restore_unread _
-          | Runtime_store.Restore_done _ ) )
+        , ( Runtime_state.Restore_asked
+          | Runtime_state.Restore_sent
+          | Runtime_state.Restore_failed _
+          | Runtime_state.Restore_unknown _
+          | Runtime_state.Restore_unread _
+          | Runtime_state.Restore_done _ ) )
     | None ->
         next0
   in
@@ -1433,7 +1433,7 @@ let step_unguarded ~now (m : Model.t) msg =
        || Option.equal String.equal
             (Model.inspected_tool_backend m) (Model.inspected_tool_backend next)
     then next
-    else { next with runtime = Runtime_store.map_tool_usage Tool_usage.leave_detail next.runtime }
+    else { next with runtime = Runtime_tools_store.map_tool_usage Tool_usage.leave_detail next.runtime }
   in
   let raw_final_cmds =
     if next == m then cmds

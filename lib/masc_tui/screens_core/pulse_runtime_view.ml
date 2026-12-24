@@ -27,11 +27,11 @@ let pulse_is_window_stale ~now_unix (w : Wire_runtime.usage_window) =
   | Some now -> Wire_runtime.is_window_reset_elapsed ~now_unix:now w
   | None -> false
 
-let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_store.t)
+let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_state.t)
     (acct : Wire_runtime.account_usage) =
   match acct.cost_state with
   | Format_val.Credit_amount { remaining; total = _; currency } -> (
-      match Runtime_store.account_credit_balances_summary ?now_unix acct with
+      match Runtime_accounts_store.account_credit_balances_summary ?now_unix acct with
       | _ :: _ :: _ as bals -> (String.concat " + " bals, Theme.Status_ok)
       | [] | [ _ ] ->
           (Format_val.format_credit_amount ~currency remaining, Theme.Status_ok))
@@ -140,35 +140,35 @@ let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_store.t)
           ( Format_val.format_cost Format_val.Subscription_zero ~lang
           , Theme.Status_active ))
   | Format_val.Unreported -> (
-      match Runtime_store.account_usability rt acct with
-      | Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime ->
+      match Runtime_accounts_store.account_usability rt acct with
+      | Runtime_accounts_store.Usable_api_unreported Runtime_accounts_store.Api_local_runtime ->
           (Say.resolve lang (Say.make ~ko:"로컬" ~en:"local"), Theme.Status_ok)
-      | Runtime_store.Usable_api_unreported
-          Runtime_store.Api_no_credential_required ->
+      | Runtime_accounts_store.Usable_api_unreported
+          Runtime_accounts_store.Api_no_credential_required ->
           ( Say.resolve lang (Say.make ~ko:"인증 불필요" ~en:"no auth")
           , Theme.Status_ok )
-      | Runtime_store.Usable_api_unreported
-          Runtime_store.Api_client_managed_unreported ->
+      | Runtime_accounts_store.Usable_api_unreported
+          Runtime_accounts_store.Api_client_managed_unreported ->
           ( Say.resolve lang (Say.make ~ko:"미보고" ~en:"unreported")
           , Theme.Status_active )
-      | Runtime_store.Usable_api_unreported Runtime_store.Api_person_scoped ->
+      | Runtime_accounts_store.Usable_api_unreported Runtime_accounts_store.Api_person_scoped ->
           ( Say.resolve lang (Say.make ~ko:"계정별" ~en:"per-person")
           , Theme.Status_active )
-      | Runtime_store.Usable_api_unreported
-          Runtime_store.Api_configured_unreported ->
+      | Runtime_accounts_store.Usable_api_unreported
+          Runtime_accounts_store.Api_configured_unreported ->
           ( Say.resolve lang (Say.make ~ko:"잔액 미보고" ~en:"balance unreported")
           , Theme.Status_active )
-      | Runtime_store.Usable_api_unreported Runtime_store.Api_key_missing ->
+      | Runtime_accounts_store.Usable_api_unreported Runtime_accounts_store.Api_key_missing ->
           ( Say.resolve lang (Say.make ~ko:"키 없음" ~en:"no key")
           , Theme.Status_attention )
-      | Runtime_store.Usable_api_unreported
-          Runtime_store.Api_credential_unreported ->
+      | Runtime_accounts_store.Usable_api_unreported
+          Runtime_accounts_store.Api_credential_unreported ->
           ( Say.resolve lang (Say.make ~ko:"인증 미보고" ~en:"auth unreported")
           , Theme.Status_historical )
-      | Runtime_store.Usable_api_unreported Runtime_store.Api_spend_only
-      | Runtime_store.Usable_credit | Runtime_store.Usable_overage _
-      | Runtime_store.Usable_subscription | Runtime_store.Held_back _
-      | Runtime_store.No_runtime ->
+      | Runtime_accounts_store.Usable_api_unreported Runtime_accounts_store.Api_spend_only
+      | Runtime_accounts_store.Usable_credit | Runtime_accounts_store.Usable_overage _
+      | Runtime_accounts_store.Usable_subscription | Runtime_accounts_store.Held_back _
+      | Runtime_accounts_store.No_runtime ->
           (Format_val.format_cost acct.cost_state ~lang, Theme.Status_active))
   | Format_val.Exhausted_zero ->
       (* The last report says the limit is spent, and the server's standing
@@ -199,14 +199,14 @@ let render_runtime_usage_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
       then Some model.freshness.last_wall_unix
       else None
     in
-    let up = Runtime_store.partition_accounts_by_usability ?now_unix rt in
+    let up = Runtime_accounts_store.partition_accounts_by_usability ?now_unix rt in
     let usable =
       up.usable_credits @ up.usable_subscriptions @ up.usable_api_ready
     in
     let usable_n = List.length usable in
     let unusable_n = List.length up.unusable in
     let credit_totals =
-      Runtime_store.summarize_credit_balances_of_partition ?now_unix up
+      Runtime_accounts_store.summarize_credit_balances_of_partition ?now_unix up
     in
     let inner =
       Rect.make ~x:(rect.x + 1) ~y:rect.y
@@ -271,7 +271,7 @@ let render_runtime_usage_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
           | acct :: rest ->
               let alias =
                 Grapheme.truncate_to_width ~max_width:18
-                  (Runtime_store.account_display_name ~lang rt acct)
+                  (Runtime_accounts_store.account_display_name ~lang rt acct)
               in
               let metric_s, tone =
                 pulse_runtime_metric ~lang ~now_unix ~rt acct

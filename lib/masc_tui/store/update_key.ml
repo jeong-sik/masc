@@ -179,7 +179,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
     | Some _ | None -> (m, [])
   else if Option.is_some (Model.active_machine_view m) then
     if is_plain_escape then
-      ({ m with runtime = Runtime_store.close_machine_view ~restore_selection:true m.runtime }, [])
+      ({ m with runtime = Runtime_addons_store.close_machine_view ~restore_selection:true m.runtime }, [])
     else
       let allowed =
         [ Keymap.Quit_app; Keymap.Sub_tab Prev; Keymap.Sub_tab Next ]
@@ -457,7 +457,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     let target_ids connector_id =
                       Model.connector_form_names_scope modal
                       |> Option.fold ~none:[] ~some:(fun scope ->
-                             Runtime_store.connector_target_names ~connector_id ~scope m.runtime
+                             Runtime_connectors_store.connector_target_names ~connector_id ~scope m.runtime
                              |> List.map (fun (name : Wire_runtime.connector_name_mapping) -> name.id))
                     in
                     let is_picker_id choices value =
@@ -471,7 +471,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           List.map
                             (fun (c : Wire_runtime.connector_row) ->
                               c.connector_id)
-                            (Runtime_store.bindable_connectors m.runtime)
+                            (Runtime_connectors_store.bindable_connectors m.runtime)
                         in
                         Option.map
                           (fun connector ->

@@ -15,8 +15,8 @@ let setup_login_forbidden session (err : Msg.http_error) =
    since left would otherwise replace the current one. *)
 let setup_login_reply_is_current (origin : Msg.setup_login_origin) runtime =
   match origin with
-  | Msg.Login_stream { attempt } -> Runtime_store.is_current_setup_login_attempt ~attempt runtime
-  | Msg.Login_status { login_id } -> Runtime_store.is_setup_login ~login_id runtime
+  | Msg.Login_stream { attempt } -> Runtime_accounts_store.is_current_setup_login_attempt ~attempt runtime
+  | Msg.Login_status { login_id } -> Runtime_accounts_store.is_setup_login ~login_id runtime
 
 let handle_ma_own_provider_forbidden ~now ~source ~context ~toast err
     (m : Model.t) =
@@ -364,9 +364,9 @@ let ma_setup_account_key_remove ~now ~provider_account_id
 let setup_login_cancel ~now ~login_id
     (result : (unit, Msg.http_error) result) (m : Model.t) =
   match result with
-  | Ok () when Runtime_store.is_setup_login ~login_id m.runtime ->
+  | Ok () when Runtime_accounts_store.is_setup_login ~login_id m.runtime ->
       let m1 = Update_session.close_setup_login_input ~login_id m in
-      let runtime = Runtime_store.mark_setup_login_input_ready false m1.runtime in
+      let runtime = Runtime_accounts_store.mark_setup_login_input_ready false m1.runtime in
       let next =
         Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
@@ -418,7 +418,7 @@ let setup_inventory ~now
       ( {
           m with
           runtime =
-            Runtime_store.apply_setup_inventory ~observed_at:now inv m.runtime;
+            Runtime_accounts_store.apply_setup_inventory ~observed_at:now inv m.runtime;
         }
       , [] )
   | Error err -> (
@@ -438,7 +438,7 @@ let setup_inventory ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (on_runtime (fun (x : Runtime_state.t) ->
                    { x with setup_inventory = settle_failed_read x.setup_inventory })))
             ~source:(Health.Source_runtime "setup_inventory")
             ~ko:"셋업 인벤토리 조회" ~en:"Setup inventory fetch" err m)
@@ -449,7 +449,7 @@ let setup_login_receipt ~now ~(origin : Msg.setup_login_origin)
   | _ when not (setup_login_reply_is_current origin m.runtime) ->
       (m, [])
   | Ok receipt ->
-      let runtime = Runtime_store.apply_setup_login_receipt receipt m.runtime in
+      let runtime = Runtime_accounts_store.apply_setup_login_receipt receipt m.runtime in
       let login_status =
         Wire_runtime.classify_setup_login_status receipt.status
       in
@@ -525,12 +525,12 @@ let setup_login_receipt ~now ~(origin : Msg.setup_login_origin)
 
 let setup_login_interrupted ~now ~attempt ~login_id
     ~(error : Msg.http_error) (m : Model.t) =
-  if not (Runtime_store.is_current_setup_login_attempt ~attempt m.runtime) then (m, [])
+  if not (Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime) then (m, [])
   else
     let next = Update_session.close_setup_login_input ~login_id m in
-    if not (Runtime_store.is_setup_login ~login_id m.runtime) && next == m then (m, [])
+    if not (Runtime_accounts_store.is_setup_login ~login_id m.runtime) && next == m then (m, [])
     else
-      let runtime = Runtime_store.mark_setup_login_input_ready false next.runtime in
+      let runtime = Runtime_accounts_store.mark_setup_login_input_ready false next.runtime in
       let context = Say.make ~ko:"계정 로그인 스트림 중단" ~en:"Account login stream interrupted" in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "setup_login")

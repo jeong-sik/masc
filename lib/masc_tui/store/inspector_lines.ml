@@ -7,8 +7,8 @@ let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :
   let rt = m.runtime in
   let lang = m.lang in
   let folded = Model.equal_fold_mode m.nav.inspector_fold Model.Fold_compact in
-  let entry_opt = Runtime_store.tool_entry ~name:tool_name rt in
-  let schema_opt = Runtime_store.mcp_tool_schema_for ~name:tool_name rt in
+  let entry_opt = Runtime_tools_store.tool_entry ~name:tool_name rt in
+  let schema_opt = Runtime_mcp_store.mcp_tool_schema_for ~name:tool_name rt in
   let lines = ref [] in
   let push ?(tone = Detail_text.Line_plain) s = lines := Detail_text.styled_line ~tone s :: !lines in
   let push_all ?(tone = Detail_text.Line_plain) xs =
@@ -186,7 +186,7 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
   let rt = m.runtime in
   let lang = m.lang in
   let folded = Model.equal_fold_mode m.nav.inspector_fold Model.Fold_compact in
-  match Runtime_store.skill_editor_loaded_for ~reference rt with
+  match Runtime_skills_store.skill_editor_loaded_for ~reference rt with
   | None -> []
   | Some loaded ->
       let lines = ref [] in
@@ -270,7 +270,7 @@ let exact_run_inspector_lines ~width (m : Model.t) ~run_id : Detail_text.styled_
   let w = max 1 width in
   let lang = m.lang in
   let folded = Model.equal_fold_mode m.nav.inspector_fold Model.Fold_compact in
-  match Runtime_store.exact_run_detail_for ~run_id m.runtime with
+  match Runtime_lane_runs_store.exact_run_detail_for ~run_id m.runtime with
   | None -> []
   | Some detail ->
       let lines = ref [] in

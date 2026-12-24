@@ -238,14 +238,14 @@ let toggle_expand ~now (m : Model.t) =
                     ( {
                         m with
                         runtime =
-                          Runtime_store.toggle_browser_right_focus m.runtime;
+                          Runtime_browser_store.toggle_browser_right_focus m.runtime;
                       }
                     , [] )
                   else (m, [])
               | Nav.Runtime_tools_usage
-                when Runtime_store.equal_tools_subview
+                when Runtime_state.equal_tools_subview
                        m.runtime.tools_subview
-                       Runtime_store.Tools_prompts_presets
+                       Runtime_state.Tools_prompts_presets
                      && Model.detail_pane_focused ~detail_index:1 m ->
                   let detail_payload_fold =
                     Model.toggle_fold_mode m.nav.detail_payload_fold
@@ -637,7 +637,7 @@ let cycle_time_window (m : Model.t) =
   else
     match Model.active_inspector m with
     | Some (Nav.Tool_inspector _) ->
-        let runtime = Runtime_store.cycle_tools_window m.runtime in
+        let runtime = Runtime_tools_store.cycle_tools_window m.runtime in
         let next = { m with runtime } in
         (next, View_fetches.fetches_for_current_view next)
     | Some
@@ -717,7 +717,7 @@ let cycle_time_window (m : Model.t) =
         | Nav.Runtime
           when Nav.equal_runtime_tab m.runtime.active_tab
                  Nav.Runtime_tools_usage ->
-            let runtime = Runtime_store.cycle_tools_window m.runtime in
+            let runtime = Runtime_tools_store.cycle_tools_window m.runtime in
             let next = { m with runtime } in
             (next, View_fetches.fetches_for_current_view next)
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
@@ -1089,9 +1089,9 @@ let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
             | Nav.Runtime
               when Nav.equal_runtime_tab m.runtime.active_tab
                      Nav.Runtime_tools_usage
-                   && Runtime_store.equal_tools_subview
+                   && Runtime_state.equal_tools_subview
                         m.runtime.tools_subview
-                        Runtime_store.Tools_prompts_presets ->
+                        Runtime_state.Tools_prompts_presets ->
                 let runtime =
                   Runtime_store.cycle_prompts_presets_section ~delta
                     m.runtime
@@ -1101,12 +1101,12 @@ let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
             | Nav.Runtime
               when Nav.equal_runtime_tab m.runtime.active_tab
                      Nav.Runtime_tools_usage
-                   && (Runtime_store.equal_tools_subview
+                   && (Runtime_state.equal_tools_subview
                          m.runtime.tools_subview
-                         Runtime_store.Tools_keeper_skills
-                       || Runtime_store.equal_tools_subview
+                         Runtime_state.Tools_keeper_skills
+                       || Runtime_state.equal_tools_subview
                             m.runtime.tools_subview
-                            Runtime_store.Tools_quality_gate) ->
+                            Runtime_state.Tools_quality_gate) ->
                 let next = Model.step_tools_surface_keeper ~delta m in
                 (next, View_fetches.fetches_for_current_view next)
             | Nav.Infra when Infra_store.code_review_active m.infra ->

@@ -54,8 +54,8 @@ let open_models (m : Model.t) =
     in
     let runtime =
       m.runtime
-      |> Runtime_store.set_tab Nav.Runtime_models
-      |> Runtime_store.map_models open_list
+      |> Runtime_state.set_tab Nav.Runtime_models
+      |> Runtime_spend_store.map_models open_list
     in
     Nav_jump.jump_to_workspace ~return_from:m { m with runtime } Nav.Runtime
 
@@ -826,7 +826,7 @@ let unbind_on_second_press ~now ~target ~ask ~sent ~req (m : Model.t) =
 (* The server keeps one state from before a restore. A second restore sent while
    the first is still at work would leave nothing of the state from before both. *)
 let restore_preset ~now ~name (m : Model.t) =
-  match Runtime_store.restore_out m.runtime with
+  match Runtime_prompts_store.restore_out m.runtime with
   | Some out ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make
@@ -837,7 +837,7 @@ let restore_preset ~now ~name (m : Model.t) =
   | None ->
       let runtime =
         { m.runtime with
-          preset_restore = Some (name, Runtime_store.Restore_sent) }
+          preset_restore = Some (name, Runtime_state.Restore_sent) }
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
@@ -857,15 +857,15 @@ let restore_preset_on_second_press ~now ~name (m : Model.t) =
     { m.runtime with preset_restore; detail_scroll_offset = 0 }
   in
   if
-    Option.is_some (Runtime_store.restore_out m.runtime)
+    Option.is_some (Runtime_prompts_store.restore_out m.runtime)
     || Model.asks_to_restore_preset m
-       && Option.is_some (Runtime_store.preset_detail_for ~name m.runtime)
+       && Option.is_some (Runtime_prompts_store.preset_detail_for ~name m.runtime)
   then restore_preset ~now ~name { m with runtime = on_top m.runtime.preset_restore }
   else
     let opened =
       { m with
         nav = { m.nav with pane_index = 1; sidebar_focused = false };
-        runtime = on_top (Some (name, Runtime_store.Restore_asked));
+        runtime = on_top (Some (name, Runtime_state.Restore_asked));
       }
     in
     if Model.asks_to_restore_preset opened then

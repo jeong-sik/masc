@@ -80,7 +80,7 @@ let declaration ~now ~file_name result (m : Model.t) =
       fail ~now ~source:(Health.Source_runtime "addons") ~context Declaration err m
   | Ok (doc : Wire_runtime.addon_declaration_document) ->
       let runtime =
-        Runtime_store.apply_addon_declaration_doc ~observed_at:now
+        Runtime_addons_store.apply_addon_declaration_doc ~observed_at:now
           ~source_path:doc.source_path doc m.runtime
       in
       let runtime =
@@ -104,7 +104,7 @@ let addon_action ~now result (m : Model.t) =
       fail ~now ~source:(Health.Source_runtime "addons") ~context Addon_action err m
   | Ok recp ->
       let runtime =
-        Runtime_store.apply_addon_action_receipt ~observed_at:now recp m.runtime
+        Runtime_addons_store.apply_addon_action_receipt ~observed_at:now recp m.runtime
       in
       let toast =
         Say.make
@@ -123,7 +123,7 @@ let browser ~now ~label result (m : Model.t) =
   | Error err ->
       fail ~now ~source:(Health.Source_runtime "browser") ~context:label Browser err m
   | Ok (recp : Wire_runtime.browser_op_receipt) ->
-      let runtime = Runtime_store.apply_browser_op_receipt ~observed_at:now recp m.runtime in
+      let runtime = Runtime_browser_store.apply_browser_op_receipt ~observed_at:now recp m.runtime in
       let next, level, toast =
         if recp.ok then close Browser m, Model.Toast_success, label
         else

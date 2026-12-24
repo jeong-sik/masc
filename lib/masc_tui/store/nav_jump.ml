@@ -844,7 +844,7 @@ let pop_workspace_return (m : Model.t) =
       let runtime0 =
         if Nav.equal_runtime_tab m.runtime.active_tab frame.runtime_tab then
           m.runtime
-        else Runtime_store.set_tab frame.runtime_tab m.runtime
+        else Runtime_state.set_tab frame.runtime_tab m.runtime
       in
       let runtime = { runtime0 with pending_addon_decl_path = None } in
       let infra0 =

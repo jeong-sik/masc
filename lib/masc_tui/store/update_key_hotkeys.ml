@@ -88,8 +88,8 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                           , [] )
                       | Rbac.Allowed -> (
                           match
-                            ( Runtime_store.selected_browser_client m.runtime
-                            , Runtime_store.selected_browser_tab m.runtime )
+                            ( Runtime_browser_store.selected_browser_client m.runtime
+                            , Runtime_browser_store.selected_browser_tab m.runtime )
                           with
                           | Some cl, Some tb ->
                               ( Model.with_toast ~now ~level:Model.Toast_info
@@ -123,7 +123,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                           , [] )
                       | Rbac.Allowed -> (
                           match
-                            Runtime_store.selected_addon_instance m.runtime
+                            Runtime_addons_store.selected_addon_instance m.runtime
                           with
                           | Some inst ->
                               ( Model.with_toast ~now ~level:Model.Toast_info
@@ -159,7 +159,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                       Option.map
                         (fun (inst : Wire_runtime.addon_instance) ->
                           inst.instance_id)
-                        (Runtime_store.selected_addon_instance m.runtime)
+                        (Runtime_addons_store.selected_addon_instance m.runtime)
                     in
                     ( Model.with_toast ~now ~level:Model.Toast_info
                         (Say.make ~ko:"애드온 슬라이스 조회 중…"
@@ -183,8 +183,8 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                         (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
                     | Rbac.Allowed ->
                     match
-                      ( Runtime_store.selected_browser_client m.runtime
-                      , Runtime_store.selected_browser_tab m.runtime )
+                      ( Runtime_browser_store.selected_browser_client m.runtime
+                      , Runtime_browser_store.selected_browser_tab m.runtime )
                     with
                     | Some cl, Some tb ->
                         ( Model.with_toast ~now ~level:Model.Toast_info
@@ -209,9 +209,9 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                 | Some "R"
                   when Nav.equal_runtime_tab m.runtime.active_tab
                          Nav.Runtime_tools_usage
-                       && Runtime_store.equal_tools_subview
+                       && Runtime_state.equal_tools_subview
                             m.runtime.tools_subview
-                            Runtime_store.Tools_keeper_skills -> (
+                            Runtime_state.Tools_keeper_skills -> (
                     match Rbac.decide m.auth_session Rbac.Admin_only with
                     | Rbac.Denied reason ->
                         (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
@@ -231,20 +231,20 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                       when norm.mods.alt && (not norm.mods.ctrl)
                            && Nav.equal_runtime_tab m.runtime.active_tab
                                 Nav.Runtime_tools_usage
-                           && Runtime_store.equal_tools_subview
+                           && Runtime_state.equal_tools_subview
                                 m.runtime.tools_subview
-                                Runtime_store.Tools_prompts_presets
+                                Runtime_state.Tools_prompts_presets
                            && (match m.runtime.pp_section with
-                              | Runtime_store.Sec_prompts
-                              | Runtime_store.Sec_params ->
+                              | Runtime_state.Sec_prompts
+                              | Runtime_state.Sec_params ->
                                   true
-                              | Runtime_store.Sec_presets
-                              | Runtime_store.Sec_async_requests ->
+                              | Runtime_state.Sec_presets
+                              | Runtime_state.Sec_async_requests ->
                                   false) ->
                         ( {
                             m with
                             runtime =
-                              Runtime_store.toggle_pp_customized_only m.runtime;
+                              Runtime_prompts_store.toggle_pp_customized_only m.runtime;
                           }
                         , [] )
                     | Some _ | None -> (m, [])))

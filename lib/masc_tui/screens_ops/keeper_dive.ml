@@ -48,7 +48,7 @@ let draw_compact_preview_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
       in
       let cost_s =
         Format_val.format_observed Format_val.Usd
-          (Runtime_store.keeper_cost_usd ~keeper:name model.runtime)
+          (Runtime_spend_store.keeper_cost_usd ~keeper:name model.runtime)
           ~lang:model.lang
       in
       let candle_s =
@@ -160,11 +160,11 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let cost_s =
       Format_val.format_observed Format_val.Usd
-        (Runtime_store.keeper_cost_usd ~keeper:name model.runtime)
+        (Runtime_spend_store.keeper_cost_usd ~keeper:name model.runtime)
         ~lang:model.lang
     in
     let cost_label =
-      match Runtime_store.keeper_costs_window_label model.runtime with
+      match Runtime_spend_store.keeper_costs_window_label model.runtime with
       | Some w -> Ops_common.say model ~ko:(w ^ " 비용") ~en:(w ^ " Cost")
       | None -> Ops_common.say model ~ko:"비용" ~en:"Cost"
     in
@@ -274,7 +274,7 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
                 let tok_s =
                   Format_val.format_observed Format_val.Tokens
                     (Observed.map Float.of_int
-                       (Runtime_store.keeper_tokens ~keeper:name model.runtime))
+                       (Runtime_spend_store.keeper_tokens ~keeper:name model.runtime))
                     ~lang:model.lang
                 in
                 ignore
@@ -367,7 +367,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
     in
     let media_caps_pill =
       if Nav.equal_keeper_tab tab Nav.Keeper_chat then
-        let runtimes = Runtime_store.runtime_options model.runtime in
+        let runtimes = Runtime_accounts_store.runtime_options model.runtime in
         let matched_rt =
           match keeper_opt with
           | None -> None

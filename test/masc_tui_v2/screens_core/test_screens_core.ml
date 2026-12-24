@@ -682,9 +682,9 @@ let populated_model ~cols ~rows ~lang =
     }
   in
   let runtime =
-    Runtime_store.empty
-    |> Runtime_store.apply_efficiency ~observed_at:Clock.Mono.zero efficiency
-    |> Runtime_store.apply_runtime_resolved ~observed_at:Clock.Mono.zero runtime_resolved
+    Runtime_state.empty
+    |> Runtime_spend_store.apply_efficiency ~observed_at:Clock.Mono.zero efficiency
+    |> Runtime_spend_store.apply_runtime_resolved ~observed_at:Clock.Mono.zero runtime_resolved
   in
   let fleet_metrics : Wire_infra.tool_metrics_24h =
     Wire_infra.Tools_measured

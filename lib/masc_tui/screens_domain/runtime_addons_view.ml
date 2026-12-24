@@ -33,7 +33,7 @@ let draw_instances ~(model : Model.t) ~cache
          ~hotkey:
            (Say.resolve lang
               (if Rbac.is_allowed model.auth_session Rbac.Admin_only
-                  && Option.is_some (Option.bind (Runtime_store.selected_addon_instance rt)
+                  && Option.is_some (Option.bind (Runtime_addons_store.selected_addon_instance rt)
                                        Wire_music.studio_instance)
                then Say.make ~ko:"[Enter] Music Studio 열기 · [O] 관측"
                       ~en:"[Enter] Open Music Studio · [O] Observe"
@@ -44,9 +44,9 @@ let draw_instances ~(model : Model.t) ~cache
   in
   if not (Rect.is_empty left_inner) then begin
     let detail_h =
-      if left_inner.h >= 12 && Option.is_some (Runtime_store.selected_addon_instance rt)
+      if left_inner.h >= 12 && Option.is_some (Runtime_addons_store.selected_addon_instance rt)
       then 5
-      else if left_inner.h >= 10 && Option.is_some (Runtime_store.selected_addon_instance rt)
+      else if left_inner.h >= 10 && Option.is_some (Runtime_addons_store.selected_addon_instance rt)
       then 4
       else 0
     in
@@ -135,7 +135,7 @@ let draw_instances ~(model : Model.t) ~cache
                    (if inst.observation_pending then "*" else "")
                in
                let decl_txt =
-                 match Runtime_store.declaration_for_addon inst rt with
+                 match Runtime_addons_store.declaration_for_addon inst rt with
                  | Some d ->
                      Printf.sprintf "%s/%s"
                        (if d.enabled then "on" else "off")
@@ -189,7 +189,7 @@ let draw_instances ~(model : Model.t) ~cache
          H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp tbl_rect)
            ~theme ~lang obs);
     if detail_h > 0 then begin
-      match Runtime_store.selected_addon_instance rt with
+      match Runtime_addons_store.selected_addon_instance rt with
       | None -> ()
       | Some inst ->
           let det_r =
@@ -281,7 +281,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let rt = model.runtime in
-  let entries = Runtime_store.filtered_addon_catalog_entries rt in
+  let entries = Runtime_addons_store.filtered_addon_catalog_entries rt in
   let dir_sub =
     match Observed.to_option rt.addon_package_catalog with
     | Some cat -> Some cat.root
@@ -428,9 +428,9 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
   in
   let rc = H.pad_content ~bp prev_inner in
   if not (Rect.is_empty rc) then begin
-    match Runtime_store.selected_addon_catalog_entry rt with
+    match Runtime_addons_store.selected_addon_catalog_entry rt with
     | Some (Wire_runtime.Catalog_package { manifest_path; title; _ }) -> (
-        match Runtime_store.addon_preview_for ~manifest_path rt with
+        match Runtime_addons_store.addon_preview_for ~manifest_path rt with
         | Some preview ->
             let lines =
               Runtime_detail_lines.addon_catalog_preview_lines ~width:rc.w preview
@@ -482,9 +482,9 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let rt = model.runtime in
-  let addons = Runtime_store.filtered_addon_instances rt in
-  let clients = Runtime_store.filtered_browser_clients rt in
-  let tabs = Runtime_store.filtered_browser_tabs rt in
+  let addons = Runtime_addons_store.filtered_addon_instances rt in
+  let clients = Runtime_browser_store.filtered_browser_clients rt in
+  let tabs = Runtime_browser_store.filtered_browser_tabs rt in
   let live_addons =
     List.fold_left
       (fun acc (inst : Wire_runtime.addon_instance) ->
@@ -607,7 +607,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
       ~rect:right_rect ~theme ~bp grid
   end
 
-let render_machine_stream ~(model : Model.t) ~(view : Runtime_store.machine_view)
+let render_machine_stream ~(model : Model.t) ~(view : Runtime_state.machine_view)
     ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let status, tone =
@@ -625,10 +625,10 @@ let render_machine_stream ~(model : Model.t) ~(view : Runtime_store.machine_view
         (Say.make ~ko:"실행 중인 머신 없음" ~en:"No machine running", Theme.Status_historical)
     | (None | Some (Health.Connecting | Health.Live _)), Some (Wire_machine_stream.Frame _) ->
         (match view.screen with
-         | Runtime_store.Screen_shown _ -> (Say.make ~ko:"실시간" ~en:"Live", Theme.Status_ok)
-         | Runtime_store.Screen_waiting ->
+         | Runtime_state.Screen_shown _ -> (Say.make ~ko:"실시간" ~en:"Live", Theme.Status_ok)
+         | Runtime_state.Screen_waiting ->
              (Say.make ~ko:"화면 읽는 중" ~en:"Reading screen", Theme.Status_historical)
-         | Runtime_store.Screen_failed _ ->
+         | Runtime_state.Screen_failed _ ->
              (Say.make ~ko:"화면을 읽지 못함" ~en:"Screen read failed", Theme.Status_attention))
     | (None | Some (Health.Connecting | Health.Live _)), None ->
         (Say.make ~ko:"프레임 대기 중" ~en:"Waiting for frames", Theme.Status_historical)
@@ -644,11 +644,11 @@ let render_machine_stream ~(model : Model.t) ~(view : Runtime_store.machine_view
   in
   let content = H.pad_content ~bp card in
   match view.publication, view.screen with
-  | Some (Wire_machine_stream.Frame _), Runtime_store.Screen_shown pixels ->
+  | Some (Wire_machine_stream.Frame _), Runtime_state.Screen_shown pixels ->
       Halfblock.draw_rgba grid ~rect:content pixels
-  | Some (Wire_machine_stream.Frame _), Runtime_store.Screen_failed reason ->
+  | Some (Wire_machine_stream.Frame _), Runtime_state.Screen_failed reason ->
       H.draw_empty_notice ~grid ~rect:content ~theme (Say.resolve lang status ^ ": " ^ reason)
-  | Some (Wire_machine_stream.Frame _), Runtime_store.Screen_waiting
+  | Some (Wire_machine_stream.Frame _), Runtime_state.Screen_waiting
   | ( Some (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable) | None ),
-    (Runtime_store.Screen_waiting | Runtime_store.Screen_shown _ | Runtime_store.Screen_failed _) ->
+    (Runtime_state.Screen_waiting | Runtime_state.Screen_shown _ | Runtime_state.Screen_failed _) ->
       H.draw_empty_notice ~grid ~rect:content ~theme (Say.resolve lang status)

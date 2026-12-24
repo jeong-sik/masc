@@ -162,7 +162,7 @@ let submit_inline_modal ~now (m : Model.t) =
             |> Model.with_toast ~now ~level:Model.Toast_info msg
           in
           let skill_write_reference reference =
-            match modal.skill_target_at_open, Runtime_store.skill_write_reference ~reference m.runtime with
+            match modal.skill_target_at_open, Runtime_skills_store.skill_write_reference ~reference m.runtime with
             | Some opened, Some current when Yojson.Safe.equal opened current -> Some opened
             | (Some _ | None), (Some _ | None) -> None
           in
@@ -1147,7 +1147,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         };
                     ] ))
           | Nav.Setup_login_input_form { login_id }
-            when not (Runtime_store.is_setup_login ~login_id m.runtime) ->
+            when not (Runtime_accounts_store.is_setup_login ~login_id m.runtime) ->
               set_modal_error
                 "This login is no longer the latest one — start it again"
           | Nav.Setup_login_input_form { login_id } ->
@@ -1173,7 +1173,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 {
                   m with
                   runtime =
-                    Runtime_store.mark_setup_login_input_ready false m.runtime;
+                    Runtime_accounts_store.mark_setup_login_input_ready false m.runtime;
                 }
               in
               ( mark_submitting m1
@@ -1365,7 +1365,7 @@ let submit_inline_modal ~now (m : Model.t) =
                 match Yojson.Safe.from_string args_str with
                 | `Assoc _ as arguments ->
                     let runtime, rpc_id =
-                      Runtime_store.next_mcp_rpc_id m.runtime
+                      Runtime_mcp_store.next_mcp_rpc_id m.runtime
                     in
                     let req = Cmd.Post_mcp_tools_call { rpc_id; tool_name; arguments } in
                     let runtime =
@@ -1585,7 +1585,7 @@ let submit_inline_modal ~now (m : Model.t) =
               match Yojson.Safe.from_string raw with
               | `Assoc _ as action ->
                   let runtime, request_id =
-                    Runtime_store.next_addon_request_id m.runtime
+                    Runtime_addons_store.next_addon_request_id m.runtime
                   in
                   ( mark_submitting { m with runtime }
                   , [
@@ -1668,7 +1668,7 @@ let submit_inline_modal ~now (m : Model.t) =
               if String.equal integration_id "" then
                 set_modal_error "Integration ID is required"
               else
-                let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
+                let attempt, runtime = Runtime_accounts_store.begin_setup_login m.runtime in
                 ( close_with_inflight_toast
                     ~msg:
                       (Say.make

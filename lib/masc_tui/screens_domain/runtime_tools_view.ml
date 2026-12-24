@@ -10,7 +10,7 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~(model : Model.t) =
   let lang = model.lang in
   let rt = model.runtime in
-  let catalog = Runtime_store.tool_catalog rt in
+  let catalog = Runtime_tools_store.tool_catalog rt in
   let dash_opt = Observed.to_option (Tool_dashboard.catalog rt.tools_dashboard) in
   let sub_s =
     match dash_opt with
@@ -122,13 +122,13 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             tone = Theme.Status_critical;
           }
       in
-      let selected = Option.map (fun (s : Runtime_store.tool_selection) -> s.item_row)
+      let selected = Option.map (fun (s : Runtime_tools_store.tool_selection) -> s.item_row)
           catalog.selected in
       let rows_acc = ref [] in
       let push row = rows_acc := row :: !rows_acc in
       let unassigned = Say.resolve lang (Say.make ~ko:"미분류" ~en:"Unassigned") in
       List.iter
-        (fun (dg : Runtime_store.tool_domain_group) ->
+        (fun (dg : Runtime_tools_store.tool_domain_group) ->
           push
             {
               Table.id = "dom:" ^ dg.domain;
@@ -141,7 +141,7 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          (String.uppercase_ascii dg.domain)) );
                   ( "calls"
                   , match dg.total_calls with
-                    | Runtime_store.Unreported_calls -> unreported_cell
+                    | Runtime_tools_store.Unreported_calls -> unreported_cell
                     | Observed_calls n -> Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
                         (Int.to_string n)
                     | Partial_calls n -> Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
@@ -150,7 +150,7 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             };
           let show_families = List.length dg.families > 1 in
           List.iter
-            (fun (fg : Runtime_store.tool_family_group) ->
+            (fun (fg : Runtime_tools_store.tool_family_group) ->
               if show_families then
                 push
                   {
@@ -408,7 +408,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   if not (Rect.is_empty rc) then begin
     match rt.skills with
     | Observed.Value { data = sk; _ } ->
-        let filtered_sf = Runtime_store.filtered_skill_surfaces rt in
+        let filtered_sf = Runtime_skills_store.filtered_skill_surfaces rt in
         let y = ref rc.y and bot = Rect.bottom rc in
         if !y < bot then begin
           let rev_s =
@@ -522,16 +522,16 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
       {
         H.label = Say.resolve lang (Say.make ~ko:"사용량 추이" ~en:"Usage Calls");
         active =
-          Runtime_store.equal_tools_subview rt.tools_subview
-            Runtime_store.Tools_usage_calls;
+          Runtime_state.equal_tools_subview rt.tools_subview
+            Runtime_state.Tools_usage_calls;
         tone = Some Theme.Status_active;
         glyph = Some Glyph.Live_healthy;
       };
       {
         H.label = Say.resolve lang (Say.make ~ko:"카탈로그 트리" ~en:"Catalog Tree");
         active =
-          Runtime_store.equal_tools_subview rt.tools_subview
-            Runtime_store.Tools_catalog_tree;
+          Runtime_state.equal_tools_subview rt.tools_subview
+            Runtime_state.Tools_catalog_tree;
         tone = Some Theme.Status_ok;
         glyph = None;
       };
@@ -540,8 +540,8 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
           Say.resolve lang
             (Say.make ~ko:"키퍼 표면 · 스킬" ~en:"Keeper Surface & Skills");
         active =
-          Runtime_store.equal_tools_subview rt.tools_subview
-            Runtime_store.Tools_keeper_skills;
+          Runtime_state.equal_tools_subview rt.tools_subview
+            Runtime_state.Tools_keeper_skills;
         tone = Some Theme.Status_ai;
         glyph = None;
       };
@@ -550,8 +550,8 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
           Say.resolve lang
             (Say.make ~ko:"품질 · 게이트 · 대기" ~en:"Quality · Gate · Waiting");
         active =
-          Runtime_store.equal_tools_subview rt.tools_subview
-            Runtime_store.Tools_quality_gate;
+          Runtime_state.equal_tools_subview rt.tools_subview
+            Runtime_state.Tools_quality_gate;
         tone = Some Theme.Status_attention;
         glyph = None;
       };
@@ -561,8 +561,8 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
             (Say.make ~ko:"프롬프트 · 프리셋 · 파라미터"
                ~en:"Prompts · Presets · Params");
         active =
-          Runtime_store.equal_tools_subview rt.tools_subview
-            Runtime_store.Tools_prompts_presets;
+          Runtime_state.equal_tools_subview rt.tools_subview
+            Runtime_state.Tools_prompts_presets;
         tone = Some Theme.Status_ai;
         glyph = None;
       };
@@ -570,19 +570,19 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let tools_right_hint =
     match rt.tools_subview with
-    | Runtime_store.Tools_usage_calls ->
+    | Runtime_state.Tools_usage_calls ->
         Say.make ~ko:"[v] 하위뷰 · [w] 기간 · /exec"
           ~en:"[v] View · [w] Window · /exec"
-    | Runtime_store.Tools_catalog_tree ->
+    | Runtime_state.Tools_catalog_tree ->
         Say.make ~ko:"[v] 하위뷰 · [Enter] 열람 · /exec"
           ~en:"[v] View · [Enter] Inspect · /exec"
-    | Runtime_store.Tools_keeper_skills ->
+    | Runtime_state.Tools_keeper_skills ->
         Say.make ~ko:"[v] 하위뷰 · < / > 키퍼 · /exec"
           ~en:"[v] View · < / > Keeper · /exec"
-    | Runtime_store.Tools_quality_gate ->
+    | Runtime_state.Tools_quality_gate ->
         Say.make ~ko:"[v] 하위뷰 · < / > 키퍼 · [r] 새로고침"
           ~en:"[v] View · < / > Keeper · [r] Refresh"
-    | Runtime_store.Tools_prompts_presets ->
+    | Runtime_state.Tools_prompts_presets ->
         Say.make ~ko:"[v] 하위뷰 · < / > 섹션 · [r] 새로고침"
           ~en:"[v] View · < / > Section · [r] Refresh"
   in
@@ -591,8 +591,8 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
        ~right_hint:(Say.resolve lang tools_right_hint)
        pills);
   match rt.tools_subview with
-  | Runtime_store.Tools_usage_calls -> (
-      let slot = Runtime_store.selected_tool_usage rt in
+  | Runtime_state.Tools_usage_calls -> (
+      let slot = Runtime_tools_store.selected_tool_usage rt in
       match slot with
       | Observed.Value { data = summary; observed_at; _ } ->
           Runtime_tool_series_view.draw ~table_focused:(Model.body_has_focus model)
@@ -605,11 +605,11 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
           in
           H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp inner)
             ~theme ~lang slot)
-  | Runtime_store.Tools_catalog_tree ->
+  | Runtime_state.Tools_catalog_tree ->
       render_catalog_tree ~grid ~cache ~rect:body_rect ~theme ~bp ~model
-  | Runtime_store.Tools_keeper_skills ->
+  | Runtime_state.Tools_keeper_skills ->
       render_keeper_skills ~grid ~cache ~rect:body_rect ~theme ~bp ~model
-  | Runtime_store.Tools_quality_gate ->
+  | Runtime_state.Tools_quality_gate ->
       Runtime_quality_gate_view.render ~model ~cache ~rect:body_rect ~theme ~bp grid
-  | Runtime_store.Tools_prompts_presets ->
+  | Runtime_state.Tools_prompts_presets ->
       Runtime_prompts_view.render ~model ~cache ~rect:body_rect ~theme ~bp grid

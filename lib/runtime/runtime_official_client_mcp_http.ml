@@ -191,13 +191,14 @@ let respond ?protocol_version ?session_id ?(content_type = "text/plain") status 
     ()
 ;;
 
+(* A [tools/list] answer is every schema of the turn, and a client that opens
+   a session per call lists the tools again after each one. *)
 let respond_json ?protocol_version ?session_id status json =
-  respond
-    ?protocol_version
-    ?session_id
-    ~content_type:"application/json"
-    status
-    (Yojson.Safe.to_string json)
+  let body =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Yojson.Safe.to_string json)
+  in
+  respond ?protocol_version ?session_id ~content_type:"application/json" status body
 ;;
 
 let protocol_error_response id code message =

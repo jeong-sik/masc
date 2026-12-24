@@ -554,6 +554,78 @@ let test_callback_failures_do_not_poison_protocol_state () =
   check int "callback failures are observable rejections" 2 snapshot.rejected_requests
 ;;
 
+(* Pool jobs whose name ends with [suffix], over every lane. Work run in place
+   is not counted. *)
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let json = Pool_wait.to_json () in
+  List.fold_left
+    (fun acc lane ->
+       match member lane json with
+       | `Null -> acc
+       | lane_json ->
+         List.fold_left
+           (fun acc entry ->
+              if String.ends_with ~suffix (to_string (member "name" entry))
+              then acc + to_int (member "count" entry)
+              else acc)
+           acc
+           (to_list (member "by_name" lane_json)))
+    0
+    [ "read"; "background" ]
+;;
+
+let test_tool_list_is_printed_on_the_pool () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let previous_pool = Domain_pool_ref.get () in
+  Fun.protect
+    ~finally:(fun () ->
+      match previous_pool with
+      | None -> Domain_pool_ref.clear_for_tests ()
+      | Some pool -> Domain_pool_ref.set pool)
+  @@ fun () ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  let specs =
+    List.init 3 (fun index ->
+      `Assoc [ "name", `String (Printf.sprintf "masc_probe_%d" index) ])
+  in
+  let bridge =
+    Runtime_official_client_mcp_http.start
+      ~sw
+      ~net:env#net
+      ~secure_random:env#secure_random
+      ~server_name:"masc"
+      ~tool_specs:(fun () -> specs)
+      ~tool_execution_mode:(fun ~name:_ ~arguments:_ -> Some Agent_core.Tool_contract.Serial)
+      ~call_tool:(fun ~name:_ ~call_id:_ ~arguments:_ -> None)
+      ()
+  in
+  let endpoint, authorization = config_fields bridge in
+  let protocol_version =
+    initialize_session ~sw ~net:env#net ~endpoint ~authorization
+  in
+  let before = pool_jobs_named "respond_json" in
+  let listed =
+    request
+      ~protocol_version
+      ~sw
+      ~net:env#net
+      ~endpoint
+      ~authorization
+      (json_request 2 "tools/list" (`Assoc []))
+  in
+  check int "tools/list" 200 listed.status;
+  check bool "every schema is in the answer" true
+    (Yojson.Safe.equal
+       (`List specs)
+       (Yojson.Safe.from_string listed.body |> member "result" |> member "tools"));
+  check int "the answer was printed in one pool job" 1
+    (pool_jobs_named "respond_json" - before)
+;;
+
 (* An unrecognized notification used to answer HTTP 400, which agy read as a
    dead connection: it sends [notifications/roots/list_changed] right after
    [notifications/initialized] and dropped the session 32ms into every turn,
@@ -1372,6 +1444,8 @@ let () =
             "unknown notification is ignored and the session survives"
             `Quick
             test_unknown_notification_is_ignored_and_session_survives
+        ; test_case "a tool list is printed on the pool" `Quick
+            test_tool_list_is_printed_on_the_pool
         ] )
     ]
 ;;

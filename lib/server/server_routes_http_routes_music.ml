@@ -5,21 +5,16 @@ let package_id = "music-studio"
 
 let project_root masc_root = Filename.concat (Filename.concat masc_root Common.tui_music_dirname) "projects"
 
-let matches_workspace_manifest ~masc_root ~companion ~manifest_path ~command =
-  let directory = Filename.dirname manifest_path in
-  Filename.basename manifest_path = "lane.toml"
-  && Filename.dirname directory = Filename.concat (Filename.concat masc_root "packages") package_id
-  && String_util.is_lowercase_sha256_hex (Filename.basename directory)
+(* The worker of this build, with the songs that the page changes, too. *)
+let holds_these_songs ~masc_root ~package_source ~command =
+  package_source = Lane_addon_config.Carried Lane_addon_carried.Music_studio
   && match command with
-     | [python; "-B"; "server.py"; "--node"; node; "--companion"; bundle; "--project-root"; projects] ->
-         not (Filename.is_relative python) && not (Filename.is_relative node)
-         && bundle = companion && projects = project_root masc_root
+     | [_; _; "--project-root"; projects] -> projects = project_root masc_root
      | _ -> false
 
-let select_active_lane ~revision ~ready instances =
+let select_active_lane ~ready instances =
   let matching (instance : Lane.inventory_instance) =
     instance.package_id = package_id && instance.run_id = package_id
-    && instance.package_revision = revision
     && Option.exists (fun (owner : Lane.configuration_owner) -> owner.id = package_id)
          instance.configuration
     && (match instance.presence, instance.phase with
@@ -29,8 +24,7 @@ let select_active_lane ~revision ~ready instances =
   | [instance] when ready instance -> Some instance
   | [] | _ :: _ -> None
 
-let active_lane ~(config : Workspace.config) ~masc_root ~companion =
-  let revision = Filename.basename companion in
+let active_lane ~(config : Workspace.config) ~masc_root =
   let ready (instance : Lane.inventory_instance) =
     (* The semantic revision covers the resolved manifest, argv and binding.
        An operator-marked declaration may point outside the workspace. *)
@@ -40,17 +34,15 @@ let active_lane ~(config : Workspace.config) ~masc_root ~companion =
             ~packages:(Config_dir_resolver.packages_dir ~base_path:config.base_path) ~path:owner.source_path with
         | Error _ -> false
         | Ok d -> d.enabled && d.revision = owner.revision
-            && (match d.package.execution with
-                | Container _ -> false
-                | Host_process _ -> matches_workspace_manifest ~masc_root ~companion
-                    ~manifest_path:d.manifest_path ~command:d.package.command))) instance.configuration in
+            && holds_these_songs ~masc_root ~package_source:d.package_source
+                 ~command:d.package.command)) instance.configuration in
     (* Reconfirm this exact live connection and current declaration after the
        file read. Reading the cached optional schema does no worker RPC. *)
     bound && (match Lane.operator_schema ~config ~access:Operator_configuration
       ~instance_id:instance.instance_id ~expected_incarnation:instance.incarnation with
       | Ok (Some _) -> true
       | Ok None | Error _ -> false) in
-  select_active_lane ~revision ~ready (Lane.inventory_live ~config).instances
+  select_active_lane ~ready (Lane.inventory_live ~config).instances
 
 let workspace_paths (config : Workspace.config) = Systhread_host.run ~label:__FUNCTION__ (fun () ->
   Server_base_path_diagnostics.served_paths ~cwd:(Config_dir_resolver.current_working_dir ())
@@ -139,7 +131,7 @@ let command state _actor request reqd =
       Http.Request.read_body_async reqd (fun body ->
         match command_input ~config body with
         | Error (status, code, detail) -> fail request reqd status code detail
-        | Ok _ when Option.is_none (active_lane ~config ~masc_root ~companion:dir) ->
+        | Ok _ when Option.is_none (active_lane ~config ~masc_root) ->
             fail request reqd `Service_unavailable "lane_inactive" "The workspace Music Studio Lane is not running"
         | Ok input ->
               let stdin = Eio.Flow.string_source input in
@@ -162,7 +154,7 @@ let capabilities state _actor request reqd =
     | None -> ["installed", `Bool false], None
     | Some (_, dir) ->
         let revision = Filename.basename dir in
-        ["installed", `Bool true; "revision", `String revision], active_lane ~config ~masc_root ~companion:dir in
+        ["installed", `Bool true; "revision", `String revision], active_lane ~config ~masc_root in
   let lanes = Option.to_list lane |> List.map (fun (instance : Lane.inventory_instance) ->
     `Assoc ["instance_id", `String instance.instance_id; "incarnation", `String instance.incarnation]) in
   let companion = companion_revision ~expected:Music_companion_expected.revision bundle in
@@ -277,7 +269,7 @@ let add_routes router =
   |> Server_route.prefix_get operator instruments_prefix instrument
 
 module For_testing = struct
-  let matches_workspace_manifest = matches_workspace_manifest
+  let holds_these_songs = holds_these_songs
   let active_lane = select_active_lane
   let read_instrument = read_instrument
   let expected_companion_revision = Music_companion_expected.revision

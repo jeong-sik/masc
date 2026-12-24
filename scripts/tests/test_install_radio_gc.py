@@ -451,13 +451,6 @@ class ReleaseGcTests(unittest.TestCase):
         import patchbay_signal
         import stable_executable
 
-        music_spec = importlib.util.spec_from_file_location(
-            "install_music_studio_lane", ROOT / "scripts" / "install-music-studio-lane.py",
-        )
-        assert music_spec is not None and music_spec.loader is not None
-        music_installer = importlib.util.module_from_spec(music_spec)
-        music_spec.loader.exec_module(music_installer)
-
         ctl_spec = importlib.util.spec_from_file_location("radio_ctl", ROOT / "scripts" / "radio-ctl.py")
         assert ctl_spec is not None and ctl_spec.loader is not None
         radio_ctl = importlib.util.module_from_spec(ctl_spec)
@@ -465,8 +458,6 @@ class ReleaseGcTests(unittest.TestCase):
 
         self.assertIs(installer._normalize_homebrew_cellar, stable_executable.normalize_homebrew_cellar)
         self.assertIs(installer._stable_executable_path, stable_executable.stable_executable_path)
-        self.assertIs(music_installer._normalize_homebrew_cellar, stable_executable.normalize_homebrew_cellar)
-        self.assertIs(music_installer._stable_executable_path, stable_executable.stable_executable_path)
         self.assertIs(patchbay_signal.SLUG_RE, models.SLUG_RE)
         self.assertIs(patchbay_signal.BINDING_SAFE_RE, models.BINDING_SAFE_RE)
         self.assertIs(radio_ctl.SLUG_RE, models.SLUG_RE)

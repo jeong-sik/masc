@@ -9,7 +9,7 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 | Package | Contribution | Resource and state ownership |
 | --- | --- | --- |
 | [browser](browser/README.md) | Observes connections in a native browser worker. | Private concurrent host transport foundation; public browser routing and owned browsers remain pending. |
-| [music-studio](music-studio/README.md) | Lists and inspects Studio projects, creates songs and adds MIDI notes at a save revision. | Native worker and editors share the selected workspace music library. |
+| [music-studio](music-studio/README.md) | Lists and inspects Studio projects, creates songs and adds MIDI notes at a save revision. | A host process and the editors share the selected workspace music library. |
 | [radio](radio/README.md) · [듣는 법](radio/README.ko.md) | Runs a station-agnostic, multi-channel live broadcast engine with dynamic track search, multi-turn Keeper panel conversations, voice synthesis, and an optional embedded web receiver. | Persistent SQLite broadcast clock, shared verified track catalog, Patchbay wake outputs, and external station configuration. |
 | [trpg-table](trpg-table/README.md) | Runs a tabletop role-playing table: holds the state, rolls the dice, asks a model for each scene and the operator's seat for its declaration. | One strict log in its persistent state directory as a host process; Patchbay `scene` output for the party's wake. |
 | [vst-phrase](vst-phrase/README.md) | Retains the native score companion's latest instrument, render and player state. | Shows an explicit local snapshot that the host reads; native VSTs, licenses and audio playback stay with the companion. |
@@ -32,7 +32,7 @@ envelope and optional `world` connections. A separate workspace declaration
 selects the package with `id`, `run_id`, `manifest_path` and `[binding]`.
 The masc server carries the host variants of the DOS and MSX machines
 (`dos-machine-host`, `msx-machine-host`), `candle-appraiser`, `webhook`,
-`camera`, `operator-quiz`, `signal-triggers`, `trpg-table` and `vst-phrase`. A declaration
+`camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `vst-phrase` and `music-studio`. A declaration
 selects one of them with `package = "<name>"` instead of `manifest_path`,
 and `masc carried-addon-setup` writes its folder. It writes the DOS and MSX
 packages only with `--host-packages`, which an install passes when it put

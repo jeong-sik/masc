@@ -1,11 +1,11 @@
 id = "music-studio"
-revision = "0.1.0"
+revision = "0.2.0"
 title = "Music Studio"
 ui_category = "voice_media"
 runtime = "host_process"
 contributions = ["observe"]
-# The installer supplies the absolute interpreter, companion and project root.
-command = ["python3", "server.py"]
+# A declaration adds `arguments = ["--project-root", "<the workspace's .masc/music/projects>"]`.
+command = ["masc-addon-worker", "music-studio"]
 
 [world.tools]
 invocation = "host_context"

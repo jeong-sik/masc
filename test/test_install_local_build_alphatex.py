@@ -23,19 +23,9 @@ FAKE_INSTALLER = ('#!/bin/sh\n'
                   'PY\n'
                   'exit {status}\n')
 
-# Stands in for scripts/install-music-studio-lane.py: it appends its arguments
-# as one JSON list per line to lane-calls at the checkout root and exits with
-# the status the case names.
-FAKE_LANE = ('import json, pathlib, sys\n'
-             'calls = pathlib.Path(__file__).resolve().parent.parent / "lane-calls"\n'
-             'with open(calls, "a") as out:\n'
-             '    out.write(json.dumps(sys.argv[1:]) + "\\n")\n'
-             'sys.exit({status})\n')
-
-
 # A checkout that holds the real install-local-build.sh and the stand-in
-# installers, and a build whose helper accepts the workspace.
-def checkout(root, installer_status=0, lane_status=0):
+# installer, and a build whose helper accepts the workspace.
+def checkout(root, installer_status=0):
     repo = root / "checkout"
     scripts = repo / "scripts"
     (scripts / "lib").mkdir(parents=True)
@@ -45,7 +35,6 @@ def checkout(root, installer_status=0, lane_status=0):
     installer = scripts / "install-alphatex.sh"
     installer.write_text(FAKE_INSTALLER.format(status=installer_status))
     installer.chmod(0o755)
-    (scripts / "install-music-studio-lane.py").write_text(FAKE_LANE.format(status=lane_status))
     build = root / "build"
     build.mkdir()
     local_build.binaries(build)
@@ -66,13 +55,6 @@ def calls(repo, name):
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-# A workspace that holds a .masc, where a declaration can live.
-def configured_workspace(root):
-    workspace = local_build.workspace(root)
-    (workspace / ".masc").mkdir()
-    return workspace
-
-
 # A prefix whose masc-alphatex links into a bundle, as the installer leaves
 # it; with bundle=False the bundle the link names is gone.
 def prefix_with_companion(root, bundle=True):
@@ -86,21 +68,15 @@ def prefix_with_companion(root, bundle=True):
     return prefix
 
 
-def lane_call(workspace, prefix):
-    return ["--base-path", str(workspace), "--companion", str(prefix / "masc-alphatex"), "--update-existing"]
-
-
 class MusicCompanionRefresh(unittest.TestCase):
-    def test_a_prefix_with_the_companion_gets_the_checkouts_and_the_workspace_follows(self):
+    def test_a_prefix_with_the_companion_gets_the_checkouts(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             repo, build = checkout(root)
             prefix = prefix_with_companion(root)
-            workspace = configured_workspace(root)
-            result = install(root, repo, build, prefix, workspace)
+            result = install(root, repo, build, prefix, local_build.workspace(root))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(calls(repo, "alphatex-calls"), [{"args": ["--prefix", str(prefix)]}])
-            self.assertEqual(calls(repo, "lane-calls"), [lane_call(workspace, prefix)])
 
     # The link is the record of an install, so one whose bundle was removed
     # is refreshed too.
@@ -109,75 +85,33 @@ class MusicCompanionRefresh(unittest.TestCase):
             root = Path(temporary).resolve()
             repo, build = checkout(root)
             prefix = prefix_with_companion(root, bundle=False)
-            workspace = configured_workspace(root)
-            result = install(root, repo, build, prefix, workspace)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(len(calls(repo, "alphatex-calls")), 1)
-            self.assertEqual(calls(repo, "lane-calls"), [lane_call(workspace, prefix)])
-
-    # A workspace that does not exist yet holds no declaration to refresh.
-    def test_a_workspace_that_does_not_exist_yet_refreshes_no_declaration(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            repo, build = checkout(root)
-            prefix = prefix_with_companion(root)
-            result = install(root, repo, build, prefix, root / "new workspace")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(calls(repo, "alphatex-calls"), [{"args": ["--prefix", str(prefix)]}])
-            self.assertEqual(calls(repo, "lane-calls"), [])
-
-    # A directory without .masc has no declaration either.
-    def test_a_workspace_without_masc_refreshes_no_declaration(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            repo, build = checkout(root)
-            prefix = prefix_with_companion(root)
             result = install(root, repo, build, prefix, local_build.workspace(root))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(len(calls(repo, "alphatex-calls")), 1)
-            self.assertEqual(calls(repo, "lane-calls"), [])
 
     def test_a_prefix_without_the_companion_is_given_none(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             repo, build = checkout(root)
             prefix = root / "prefix"
-            result = install(root, repo, build, prefix, configured_workspace(root))
+            result = install(root, repo, build, prefix, local_build.workspace(root))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(calls(repo, "alphatex-calls"), [])
-            self.assertEqual(calls(repo, "lane-calls"), [])
             self.assertFalse((prefix / "masc-alphatex").is_symlink())
             self.assertIn("no masc-alphatex", result.stdout)
 
     # The binaries are installed before the companion step, so its failure is
-    # reported and the install still succeeds. The bundle install may have
-    # moved the link before it stopped, so the declaration still follows it.
-    def test_a_failed_companion_install_is_reported_and_the_declaration_follows_the_link(self):
+    # reported and the install still succeeds.
+    def test_a_failed_companion_install_is_reported(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             repo, build = checkout(root, installer_status=7)
             prefix = prefix_with_companion(root)
-            workspace = configured_workspace(root)
-            result = install(root, repo, build, prefix, workspace)
+            result = install(root, repo, build, prefix, local_build.workspace(root))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(len(calls(repo, "alphatex-calls")), 1)
-            self.assertEqual(calls(repo, "lane-calls"), [lane_call(workspace, prefix)])
             self.assertEqual((prefix / "masc-tui").read_bytes(), (build / "masc_tui.exe").read_bytes())
             self.assertIn("install-alphatex.sh exited with status 7", result.stderr)
-
-    # A declaration that cannot be refreshed is reported apart from the
-    # bundle, which was refreshed.
-    def test_a_failed_declaration_refresh_is_reported_apart_from_the_bundle(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            repo, build = checkout(root, lane_status=4)
-            prefix = prefix_with_companion(root)
-            workspace = configured_workspace(root)
-            result = install(root, repo, build, prefix, workspace)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("refreshed masc-alphatex", result.stdout)
-            self.assertIn("install-music-studio-lane.py exited with status 4", result.stderr)
-            self.assertNotIn("install-alphatex.sh exited", result.stderr)
 
 
 if __name__ == "__main__":

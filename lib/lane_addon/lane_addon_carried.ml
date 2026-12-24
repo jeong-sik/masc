@@ -2,7 +2,7 @@ open Result.Syntax
 
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
-  | Signal_triggers | Trpg_table | Vst_phrase
+  | Signal_triggers | Trpg_table | Vst_phrase | Music_studio
 [@@deriving enumerate]
 
 let all = all_of_id
@@ -33,6 +33,7 @@ let embedded id =
   | Signal_triggers -> Embedded_signal_triggers.(bundle "signal-triggers" Standard file_list read)
   | Trpg_table -> Embedded_trpg_table.(bundle "trpg-table" Standard file_list read)
   | Vst_phrase -> Embedded_vst_phrase.(bundle "vst-phrase" Standard file_list read)
+  | Music_studio -> Embedded_music_studio.(bundle "music-studio" Standard file_list read)
 
 (* Length-prefixed, so no two different file lists encode alike. *)
 let digest files =

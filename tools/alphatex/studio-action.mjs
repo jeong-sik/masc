@@ -3,16 +3,13 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { savedArrangementRevision, studioCommand } from './studio-command.mjs'
+import { neutralSound, newPartSound, trackSounds } from './studio-performance.mjs'
+import { musicTime } from './studio-tui-layout.mjs'
+import { instrumentName } from './studio-web/instruments.mjs'
+import { editOverlaps } from './studio-web/note-edits.mjs'
 
-const [companion, root, projection] = process.argv.slice(2)
-const load = module => import(pathToFileURL(join(companion, module)))
-const { studioCommand, savedArrangementRevision } = await load('studio-command.mjs')
-const { neutralSound, newPartSound, trackSounds } = await load('studio-performance.mjs')
-const { musicTime } = await load('studio-tui-layout.mjs')
-const { instrumentName } = await load('studio-web/instruments.mjs')
-const { editOverlaps } = await load('studio-web/note-edits.mjs')
+const [root, projection] = process.argv.slice(2)
 const run = request => studioCommand(root, request)
 const { rows_per_page: pageSize, notes_per_page: notePageSize, name_characters: nameLength,
   max_reply_bytes: limit } = JSON.parse(projection)

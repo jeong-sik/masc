@@ -4,14 +4,26 @@ Music Studio is a native Lane Add-on for the workspace's music library. Its work
 
 ## Install in a workspace
 
-Install the companion on the MASC host. Music Studio requires Node.js 22 or newer, pnpm and Python 3.11 or newer for the Lane worker.
+The worker is installed with masc: `masc-addon-worker music-studio`. The songs themselves are in the hands of the music programs, which need Node.js 22 or newer and pnpm. Install those on the MASC host:
 
 ```sh
 scripts/install-alphatex.sh
-scripts/install-music-studio-lane.py --base-path ~/me --write
 ```
 
-The second command installs a revisioned worker package under the selected workspace's `.masc/packages/music-studio`, writes `.masc/config/lane-addons/music-studio.toml` atomically (omit `--write` to print the TOML and paste it into **Lanes → Add-ons** instead), and prints the declaration. The manifest pins the companion and the workspace's `.masc/music/projects` directory. After a companion update, `scripts/install-alphatex.sh` refreshes the existing workspace-managed `music-studio` declaration in each `--base-path` you pass while preserving your `enabled` and binding settings; you can also run `scripts/install-music-studio-lane.py --base-path ~/me --update-existing` directly. `scripts/install-local-build.sh` reruns `scripts/install-alphatex.sh` whenever its prefix already holds `masc-alphatex`, then refreshes the `music-studio` declaration of the workspace it installs for, so a masc built from a checkout runs Studio with that checkout's music code. It reports a failure of either step as a warning and keeps the new binaries. After a release install with `scripts/install.sh`, rerun `scripts/install-alphatex.sh` from a checkout of the same tag yourself. The workspace's Lane manager owns startup, shutdown and the applied revision.
+Then declare the Lane in `.masc/config/lane-addons/music-studio.toml`, or paste the same text into **Lanes → Add-ons**. `--project-root` takes the whole path of the workspace's songs:
+
+```toml
+id = "music-studio"
+run_id = "music-studio"
+operator_authority = true
+package = "music-studio"
+arguments = ["--project-root", "/absolute/path/to/workspace/.masc/music/projects"]
+
+[binding]
+sources = []
+```
+
+The Dashboard opens Studio while this Lane runs with these songs. The worker uses the music programs that `masc-alphatex` on its `PATH` links to, and turns to newer ones at the next question after `scripts/install-alphatex.sh` has moved the link. `scripts/install-local-build.sh` runs that script whenever its prefix already holds `masc-alphatex`, so a masc built from a checkout runs Studio with that checkout's music code. It reports a failure as a warning and keeps the new binaries. After a release install with `scripts/install.sh`, rerun `scripts/install-alphatex.sh` from a checkout of the same tag yourself. The workspace's Lane manager owns startup, shutdown and the applied revision.
 
 ## Use the Lane
 

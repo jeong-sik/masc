@@ -12,7 +12,8 @@
   embedded_operator_quiz
   embedded_signal_triggers
   embedded_trpg_table
-  embedded_vst_phrase)
+  embedded_vst_phrase
+  embedded_music_studio)
  (wrapped false))
 
 ; The Lane Add-on packages this server carries, written into the binary the
@@ -154,3 +155,16 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/vst-phrase))))
+
+; The music-studio package runs on the host as `masc-addon-worker
+; music-studio`. The host reads its manifest only, so the README stays out.
+
+(rule
+ (target embedded_music_studio.ml)
+ (deps
+  (sandbox always)
+  ../../addons/music-studio/lane.toml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/music-studio))))

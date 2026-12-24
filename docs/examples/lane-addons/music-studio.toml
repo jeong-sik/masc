@@ -1,0 +1,10 @@
+# Replace the path with the workspace's songs: <base-path>/.masc/music/projects.
+# Paths in declarations are literal; expand your home directory before saving.
+id = "music-studio"
+run_id = "music-studio"
+operator_authority = true
+package = "music-studio"
+arguments = ["--project-root", "/absolute/path/to/workspace/.masc/music/projects"]
+
+[binding]
+sources = []

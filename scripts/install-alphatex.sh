@@ -4,23 +4,16 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 prefix=${HOME}/.local/bin
 python=python3
-base_paths=''
 print_revision=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --prefix) [ "$#" -ge 2 ] || exit 2; prefix=$2; shift 2 ;;
     --python) [ "$#" -ge 2 ] || exit 2; python=$2; shift 2 ;;
-    --base-path)
-      [ "$#" -ge 2 ] || exit 2
-      base_paths=${base_paths:+"$base_paths
-"}$2
-      shift 2
-      ;;
     # Print this checkout's revision and install nothing. masc builds the
     # same value in (lib/server/dune) to tell an installed bundle of another
     # revision apart (#57537).
     --revision) print_revision=yes; shift ;;
-    *) printf '%s\n' 'usage: scripts/install-alphatex.sh [--prefix /path/to/bin] [--python python3] [--base-path /path/to/workspace] [--revision]' >&2; exit 2 ;;
+    *) printf '%s\n' 'usage: scripts/install-alphatex.sh [--prefix /path/to/bin] [--python python3] [--revision]' >&2; exit 2 ;;
   esac
 done
 # Every module at the top of tools/alphatex ships, with every Swift source in
@@ -264,25 +257,3 @@ mv -f "$launcher_dir/masc-alphatex" "$prefix/masc-alphatex"
 rmdir "$launcher_dir"
 trap - EXIT HUP INT TERM
 "$prefix/masc-alphatex" --help
-sync_workspace_lane() {
-  ws=$1
-  strict=$2
-  case "$ws" in
-    "~") ws=$HOME ;;
-    "~/"*) ws="$HOME/${ws#"~/"}" ;;
-  esac
-  if [ "$strict" = yes ]; then
-    "$python" "$repo_root/scripts/install-music-studio-lane.py" \
-      --base-path "$ws" --companion "$prefix/masc-alphatex" --update-existing
-  elif [ -d "$ws/.masc" ] && "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
-    "$python" "$repo_root/scripts/install-music-studio-lane.py" \
-      --base-path "$ws" --companion "$prefix/masc-alphatex" --update-existing \
-      || printf '%s\n' "Warning: could not refresh Music Studio declaration in $ws; run scripts/install-music-studio-lane.py --base-path \"$ws\" --update-existing" >&2
-  fi
-}
-if [ -n "$base_paths" ]; then
-  printf '%s\n' "$base_paths" | while IFS= read -r ws; do
-    [ -n "$ws" ] || continue
-    sync_workspace_lane "$ws" yes
-  done
-fi

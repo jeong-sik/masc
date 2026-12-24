@@ -2020,10 +2020,12 @@ export function deleteKeeperAction(name: string) {
   })
 }
 
-export function clearKeeperHistoryAction(name: string, reason: string, preserveSystemPrompt = true) {
+// The stored System messages go too: they hold retained tool results and
+// summaries of the conversation, and the prompt itself is built every turn.
+export function clearKeeperHistoryAction(name: string, reason: string) {
   return apiMutate<Record<string, unknown>>('POST', `/api/v1/keepers/${encodeURIComponent(name)}/clear`, {
     reason,
-    preserve_system_prompt: preserveSystemPrompt,
+    preserve_system_prompt: false,
   })
 }
 

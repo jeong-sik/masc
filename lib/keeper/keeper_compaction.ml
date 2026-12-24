@@ -373,6 +373,7 @@ let newest_person_request (atoms : archived_atom list) =
    intent is not carried over: it is a string that does not say who wrote
    it, and the archive, which keeps each message's speaker, answers instead. *)
 let fold_anchor
+      ~epoch_id
       ~(previous : compaction_anchor option)
       ~coverage
       ~(fresh : archived_atom list)
@@ -392,7 +393,7 @@ let fold_anchor
            (Keeper_compaction_observation.of_messages atom.messages))
       fresh
   in
-  { epoch_id = Option.fold ~none:1 ~some:(fun a -> a.epoch_id + 1) previous
+  { epoch_id
   ; coverage
   ; archived_epochs_through = Option.bind previous (fun a -> a.archived_epochs_through)
   ; active_intent
@@ -949,12 +950,79 @@ let encode_messages (msgs : Agent_core.Types.message list) =
   Yojson.Safe.to_string (`List (List.map Agent_core.Checkpoint.message_to_json msgs))
 ;;
 
+let query_count db ~op ~sql =
+  with_stmt db op sql (fun stmt ->
+    let rc = Sqlite3.step stmt in
+    if rc = Sqlite3.Rc.ROW
+    then Ok (Int64.to_int (Sqlite3.column_int64 stmt 0))
+    else if rc = Sqlite3.Rc.DONE
+    then Ok 0
+    else Error (sqlite_err db op rc))
+;;
+
+let newest_epoch db =
+  query_count
+    db
+    ~op:"newest_epoch"
+    ~sql:"SELECT COALESCE(MAX(epoch_id), 0) FROM compaction_epochs"
+;;
+
+(* The newest epoch a clear of the conversation left behind, 0 when none did.
+   The first clear makes the table, so a store without it was never cleared.
+   What a next request, tool list or summary is built from starts after this
+   epoch; the epochs before it stay in the store. *)
+let cleared_through db =
+  let* present = table_exists db "cleared_epochs" in
+  if not present
+  then Ok 0
+  else
+    query_count
+      db
+      ~op:"cleared_through"
+      ~sql:"SELECT COALESCE(MAX(through_epoch), 0) FROM cleared_epochs"
+;;
+
+let record_clear ~keepers_dir ~keeper_id =
+  let newest db = Result.map Option.some (newest_epoch db) in
+  let* stored = with_db ~create:false ~keepers_dir ~keeper_id newest in
+  match stored with
+  | None | Some 0 -> Ok 0
+  | Some _ ->
+    let* cleared =
+      with_db ~create:true ~keepers_dir ~keeper_id (fun db ->
+        let* () =
+          exec_sql
+            db
+            "create_cleared_epochs"
+            "CREATE TABLE IF NOT EXISTS cleared_epochs (\
+             id INTEGER PRIMARY KEY CHECK (id = 1), \
+             through_epoch INTEGER NOT NULL)"
+        in
+        (* [WHERE true] lets SQLite read the upsert clause after a SELECT. *)
+        let* () =
+          exec_sql
+            db
+            "record_clear"
+            "INSERT INTO cleared_epochs (id, through_epoch) \
+             SELECT 1, COALESCE(MAX(epoch_id), 0) FROM compaction_epochs WHERE true \
+             ON CONFLICT(id) DO UPDATE SET through_epoch = excluded.through_epoch"
+        in
+        Result.map Option.some (cleared_through db))
+    in
+    Ok (Option.value ~default:0 cleared)
+;;
+
 let select_latest_anchor db ~operation =
+  let* cleared = cleared_through db in
   with_stmt
     db
     operation
-    "SELECT anchor_json FROM compaction_epochs ORDER BY epoch_id DESC LIMIT 1"
+    "SELECT anchor_json FROM compaction_epochs WHERE epoch_id > ?1 \
+     ORDER BY epoch_id DESC LIMIT 1"
     (fun stmt ->
+       let* () =
+         bind_values db "bind_cleared" stmt [ Sqlite3.Data.INT (Int64.of_int cleared) ]
+       in
        let rc = Sqlite3.step stmt in
        if rc = Sqlite3.Rc.ROW
        then (
@@ -979,16 +1047,6 @@ type stats =
   ; archived_atom_count : int
   ; anchor_bytes : int
   }
-
-let query_count db ~op ~sql =
-  with_stmt db op sql (fun stmt ->
-    let rc = Sqlite3.step stmt in
-    if rc = Sqlite3.Rc.ROW
-    then Ok (Int64.to_int (Sqlite3.column_int64 stmt 0))
-    else if rc = Sqlite3.Rc.DONE
-    then Ok 0
-    else Error (sqlite_err db op rc))
-;;
 
 let inspect_stats ~keepers_dir ~keeper_id =
   let* res =
@@ -1371,11 +1429,16 @@ let decode_archived_messages ~context raw =
    both kinds of list. The scan stops at the first one it finds. *)
 let latest_archived_person_request db =
   let operation = "latest_archived_person_request" in
+  let* cleared = cleared_through db in
   with_stmt
     db
     operation
-    "SELECT messages_json FROM archived_atoms ORDER BY epoch_id DESC, sequence_ord DESC"
+    "SELECT messages_json FROM archived_atoms WHERE epoch_id > ?1 \
+     ORDER BY epoch_id DESC, sequence_ord DESC"
     (fun stmt ->
+       let* () =
+         bind_values db "bind_cleared" stmt [ Sqlite3.Data.INT (Int64.of_int cleared) ]
+       in
        let rec next () =
          let rc = Sqlite3.step stmt in
          if rc = Sqlite3.Rc.ROW
@@ -1399,10 +1462,11 @@ let latest_archived_person_request db =
    or never held. *)
 let latest_coverage_in_frame db ~frame =
   let operation = "latest_coverage_in_frame" in
+  let* cleared = cleared_through db in
   with_stmt
     db
     operation
-    "SELECT anchor_json FROM compaction_epochs WHERE frame = ?1 \
+    "SELECT anchor_json FROM compaction_epochs WHERE frame = ?1 AND epoch_id > ?2 \
      ORDER BY epoch_id DESC LIMIT 1"
     (fun stmt ->
        let* () =
@@ -1410,7 +1474,9 @@ let latest_coverage_in_frame db ~frame =
            db
            "bind_frame"
            stmt
-           [ Sqlite3.Data.TEXT (Keeper_compaction_atom.frame_to_string frame) ]
+           [ Sqlite3.Data.TEXT (Keeper_compaction_atom.frame_to_string frame)
+           ; Sqlite3.Data.INT (Int64.of_int cleared)
+           ]
        in
        let rc = Sqlite3.step stmt in
        if rc = Sqlite3.Rc.ROW
@@ -1448,6 +1514,8 @@ let fold_evicted_in_tx
       ~(atoms : Keeper_compaction_atom.atom array)
       ~eviction
   =
+  (* After a clear there is no previous summary, but its number is taken. *)
+  let* newest = newest_epoch db in
   let* previous = latest_anchor_in_tx db in
   let* latest = latest_coverages db in
   let* step =
@@ -1501,6 +1569,7 @@ let fold_evicted_in_tx
     in
     let anchor =
       fold_anchor
+        ~epoch_id:(newest + 1)
         ~previous
         ~coverage
         ~fresh:(List.map snd unsummarized)

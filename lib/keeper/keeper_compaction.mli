@@ -154,8 +154,19 @@ val db_path : keepers_dir:string -> keeper_id:string -> string
     not scan. *)
 val decode_live_blob_references_json : string -> (Yojson.Safe.t option, string) result
 
-(** Read the latest committed compaction anchor for [keeper_id], or [Ok None]
-    when no epoch has been committed yet. Non-blocking SQLite WAL read executed
+(** Mark every committed epoch as left behind by a clear of the conversation,
+    and return the newest of them, 0 when the store holds none. From then on
+    {!latest_anchor}, {!inspect_stats}'s [latest_anchor],
+    {!live_history_after_latest_anchor} and the next compaction read none of
+    them; the next epoch takes the next number. The epochs and their archived
+    atoms stay in the store. Never creates a missing database file. *)
+val record_clear
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> (int, store_error) result
+
+(** Read the latest compaction anchor committed for [keeper_id] since the last
+    {!record_clear}, or [Ok None] when there is none. Non-blocking SQLite WAL read executed
     off-domain via {!Domain_pool_ref.submit_io_or_inline}. *)
 val latest_anchor
   :  keepers_dir:string

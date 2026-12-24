@@ -1277,6 +1277,50 @@ let test_the_intent_comes_from_the_archive_when_a_batch_has_none () =
   check string "the archive answers with the person's request" "ask v#1" next.active_intent
 ;;
 
+(* A clear of the conversation leaves its summaries behind: no reader gets
+   one, and the next summary starts from what was said after the clear. *)
+let test_a_cleared_conversation_leaves_its_summary_behind () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let keeper_id = "cleared" in
+  let latest () = ok_compaction (C.latest_anchor ~keepers_dir ~keeper_id) in
+  let clear () = ok_store (Store.record_history_reset ~keepers_dir ~keeper_id) in
+  check int "a store with no epoch has nothing to leave" 0
+    (ok_compaction (C.record_clear ~keepers_dir ~keeper_id));
+  check bool "and is not created" false (Sys.file_exists (C.db_path ~keepers_dir ~keeper_id));
+  let compact_all messages =
+    committed
+      (compact ~keepers_dir ~keeper_id
+         ~prefix:(Array.length (A.atoms_of_messages messages))
+         messages)
+  in
+  let before =
+    agent_core_turn ~turn:"b#1" ~prompt:"ask b#1" ~tool:"old_tool" ~answer:"answer b#1" ()
+  in
+  let old = compact_all before in
+  check string "the summary holds the request" "ask b#1" old.active_intent;
+  clear ();
+  check bool "no reader gets the summary" true (Option.is_none (latest ()));
+  let stats = ok_compaction (C.inspect_stats ~keepers_dir ~keeper_id) in
+  check int "the epoch stays in the store" 1 stats.epoch_count;
+  check bool "and is not shown as the latest" true (Option.is_none stats.latest_anchor);
+  check int "a list like the old one is live again" (List.length before)
+    (List.length
+       (ok_compaction (C.live_history_after_latest_anchor ~keepers_dir ~keeper_id before)));
+  let after = wake_turn ~turn:"n#1" ~prompt:"autonomous wake" ~answer:"idle" in
+  let next = compact_all after in
+  check int "the next epoch takes the next number" (old.epoch_id + 1) next.epoch_id;
+  check string "the archive before the clear gives no request" "" next.active_intent;
+  check bool "nothing of the old summary is carried on" false
+    (contains ~needle:"b#1" (Yojson.Safe.to_string (C.anchor_to_json next)));
+  check (option int) "the new summary is read" (Some next.epoch_id)
+    (Option.map (fun (anchor : C.compaction_anchor) -> anchor.epoch_id) (latest ()));
+  clear ();
+  check bool "a second clear leaves the new one behind too" true (Option.is_none (latest ()))
+;;
+
 (* A message whose speaker is unknown is not taken for a person. *)
 let test_an_unattributed_input_does_not_become_the_intent () =
   with_pool
@@ -2746,6 +2790,8 @@ let () =
             test_a_guest_request_becomes_the_intent
         ; test_case "the intent comes from the archive when a batch has none" `Quick
             test_the_intent_comes_from_the_archive_when_a_batch_has_none
+        ; test_case "a cleared conversation leaves its summary behind" `Quick
+            test_a_cleared_conversation_leaves_its_summary_behind
         ; test_case "an unattributed input does not become the intent" `Quick
             test_an_unattributed_input_does_not_become_the_intent
         ; test_case "a canonical row keeps its input speaker" `Quick

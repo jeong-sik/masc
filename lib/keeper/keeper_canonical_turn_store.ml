@@ -1272,14 +1272,9 @@ let record_compaction_watermark
 ;;
 
 let record_history_reset ~keepers_dir ~keeper_id =
-  let* latest_anchor =
-    Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id
+  let* latest_epoch =
+    Keeper_compaction.record_clear ~keepers_dir ~keeper_id
     |> Result.map_error (fun err -> Compaction_store err)
-  in
-  let latest_epoch =
-    match latest_anchor with
-    | Some a -> a.Keeper_compaction.epoch_id
-    | None -> 0
   in
   let path = db_path ~keepers_dir ~keeper_id in
   if (not (Sys.file_exists path)) && latest_epoch = 0

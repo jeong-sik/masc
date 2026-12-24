@@ -266,11 +266,12 @@ val record_turn_progress :
 
 (** Write-through observation of the turn event bus [pending_tool_count] in the
     live turn's [active_tool_count]. No-op unless [observation_token] owns
-    the current observation. This is
-    telemetry only and has no timeout or lifecycle authority. *)
+    the current observation. [count] is read while the entry is updated, so a
+    write that comes late still carries the latest count.
+    {!Keeper_provider_stall} takes [0] to mean that no tool is running. *)
 val record_turn_tool_inflight :
   observation_token:Keeper_turn_observation_token.t ->
-  base_path:string -> string -> count:int -> unit
+  base_path:string -> string -> count:(unit -> int) -> unit
 
 (** Mark the beginning of an agent-core turn within an existing keeper turn.
 

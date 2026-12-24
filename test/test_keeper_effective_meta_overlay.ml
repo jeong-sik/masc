@@ -1618,7 +1618,7 @@ let test_status_shows_the_turn_running_now () =
         ~observation_token
         ~base_path:config.base_path
         name
-        ~count:2;
+        ~count:(fun () -> 2);
       let live = json_assoc_field "live_turn" (status ()) in
       Alcotest.(check bool)
         "the running turn carries its id"

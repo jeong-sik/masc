@@ -381,6 +381,52 @@ let test_execute_output_redaction_uses_keeper_snapshot () =
   contains "stdout marker present" stdout "[REDACTED]";
   contains "stderr marker present" stderr "[REDACTED]"
 
+let masked_on_the_pool () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with
+      ~suffix:"Keeper_tool_execute_runtime.redact_execute_output"
+      (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* A long output is masked by a pool worker and a short one where it is. Both
+   read the same as an output masked with no pool. *)
+let test_long_execute_output_is_masked_on_the_pool () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let keeper_name = "execute-long" in
+  let root = secret_root_default ~base ~keeper_name in
+  let secret = "long.output.secret!" in
+  write_file (Filename.concat (Filename.concat root "env") "LONG_TOKEN") secret;
+  let printed bytes =
+    let line = "key=" ^ secret ^ " sk-abcdefghijklmnopqrstuvwx\n" in
+    String.concat "" (List.init ((bytes / String.length line) + 1) (fun _ -> line))
+  in
+  let mask (stdout, stderr) =
+    Execute.redact_execute_output ~base_path:base ~keeper_name ~stdout ~stderr
+  in
+  let short = printed 64, printed 64 in
+  let long = printed Safe_ops.json_parse_offload_min_bytes, printed 64 in
+  let masked = Alcotest.(triple string string string) in
+  let short_alone = mask short and long_alone = mask long in
+  Eio_main.run @@ fun env ->
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  let before = masked_on_the_pool () in
+  Alcotest.check masked "a short output reads the same" short_alone (mask short);
+  Alcotest.(check int) "and stays off the pool" before (masked_on_the_pool ());
+  let (stdout, _, output) as long_masked = mask long in
+  Alcotest.check masked "a long output reads the same" long_alone long_masked;
+  Alcotest.(check int) "and is masked on the pool" (before + 1) (masked_on_the_pool ());
+  not_contains "the Keeper's own value is hidden" output secret;
+  not_contains "a token of a known shape is hidden" output "sk-abcdefghijkl";
+  contains "the marker is in its place" stdout "key=[REDACTED]"
+
 let test_stream_redaction_hides_secret_across_chunks () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -1612,6 +1658,8 @@ let () =
             test_stream_keeps_back_the_value_and_not_a_longer_spelling;
           Alcotest.test_case "redacts Execute stdout stderr and combined output" `Quick
             test_execute_output_redaction_uses_keeper_snapshot;
+          Alcotest.test_case "masks a long Execute output on the pool" `Quick
+            test_long_execute_output_is_masked_on_the_pool;
           Alcotest.test_case "redacts a secret split across chunks" `Quick
             test_stream_redaction_hides_secret_across_chunks;
           Alcotest.test_case "redacts GitHub hosts scalar from Execute output" `Quick

@@ -281,13 +281,25 @@ let execute_secret_redaction
 let redact_execute_text redaction text =
   Keeper_secret_redaction.redact_text redaction text
 
+(* Every byte the command printed is matched against the Keeper's own secret
+   values and the known secret shapes. A long output goes to the worker pool,
+   with the copy of the patterns that belongs to that worker's domain. The
+   command has ended by now, so a turn cancelled here still gets the output
+   back: its live stream and its capture must say how the command ended. *)
 let redact_execute_output redaction ~stdout ~stderr =
-  let stdout = redact_execute_text redaction stdout in
-  let stderr = redact_execute_text redaction stderr in
-  let output =
-    if String.equal stderr "" then stdout else stdout ^ stderr
+  let mask redaction =
+    let stdout = redact_execute_text redaction stdout in
+    let stderr = redact_execute_text redaction stderr in
+    let output =
+      if String.equal stderr "" then stdout else stdout ^ stderr
+    in
+    stdout, stderr, output
   in
-  stdout, stderr, output
+  if String.length stdout + String.length stderr < Safe_ops.json_parse_offload_min_bytes
+  then mask redaction
+  else
+    Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+      mask (Keeper_secret_redaction.copy_for_current_domain redaction))
 
 (* The ceiling a placement names is the ceiling of the projection this call's
    result crosses on its way to the model, resolved for the lane running it.

@@ -5651,6 +5651,8 @@
 
 (include stanzas/test_nofile_poll_ceiling.inc)
 
+(include stanzas/test_server_thread_priority.inc)
+
 (test
  (name test_patchbay_core)
  (modules test_patchbay_core)

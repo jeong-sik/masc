@@ -505,6 +505,9 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
           ~handoff_error_to_string:Server_startup_takeover.base_path_lock_rejection_to_string
           error);
      exit 1);
+  (* In the process that serves, and still before any thread: only threads
+     started after this get the priority. *)
+  Server_thread_priority.raise_at_start ();
   (match prepare_identity () with
    | Ok () -> ()
    | Error (message, code) ->

@@ -1349,6 +1349,26 @@ let test_references_require_one_password () =
              (Secret_store.env_entries_for_keeper ~base_path:place.base ~keeper_name:"alpha"))))
 ;;
 
+(* The stores would keep these under "alpha", whose owner was not asked for. *)
+let test_another_spelling_of_a_keeper () =
+  with_place (fun place ->
+    let config = Masc.Workspace.default_config place.base in
+    let secrets =
+      Masc.Settings_secrets.
+        [ Env { scope = One_keeper "ALPHA"; name = "TOKEN"; value = "fixture" }
+        ; Slack_app
+            { keeper = "ALPHA"; app_id = "A0FIXTURE"; app_token = "xapp-a"; bot_token = "xoxb-a" }
+        ]
+    in
+    List.iter
+      (fun ({ standing; _ } : Moved_secrets.row) ->
+        match standing with
+        | Refused reason ->
+          Alcotest.(check string) "why" "this is not how a Keeper's name is written" reason
+        | Add | Same -> Alcotest.fail "expected another spelling to be refused")
+      (Moved_secrets.plan ~config secrets))
+;;
+
 let test_runtime_comes_before_its_key () =
   let bundle, secrets =
     with_place (fun first ->
@@ -1678,6 +1698,10 @@ let () =
             "references require 1Password configuration"
             `Quick
             test_references_require_one_password
+        ; Alcotest.test_case
+            "another spelling of a Keeper"
+            `Quick
+            test_another_spelling_of_a_keeper
         ] )
     ]
 ;;

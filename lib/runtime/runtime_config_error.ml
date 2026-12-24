@@ -111,7 +111,7 @@ type order_refusal =
    from the parser, which can quote any line of the file. The others repeat the
    names it gives to accounts, services, models, orders and Keepers, and some
    the value that is wrong. An address can hold a key, so the refusals of
-   [usage-read], [healthcheck] and [request-path] repeat a host at most. *)
+   [usage-read] and [request-path] repeat a host at most. *)
 type load_failure =
   | File_unread of Runtime_toml.unread
   | Undeclared_bindings of (string * drop_reason) list

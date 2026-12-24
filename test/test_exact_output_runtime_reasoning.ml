@@ -217,8 +217,6 @@ max-concurrent = 4
 [providers.tinker.credentials]
 type = "env"
 key = "TINKER_API_KEY"
-[providers.tinker.healthcheck]
-path = "/models"
 [runtime.services.tinker.models."tinker://example:train:0/sampler_weights/x"]
 max-context = 65536
 tools-support = true

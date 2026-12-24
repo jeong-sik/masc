@@ -666,8 +666,7 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   - 묶음 `RUNTIME_RESOLVED_TOPICS`(`dashboard/src/workspaces/runtime/types.ts:331-337`)를 쓰는 곳: `dashboard/src/workspaces/keepers/keeper-runtime-resolved.ts:30`, `:49`, `dashboard/src/workspaces/runtime/runtime-target-select.ts:71`, `quotas-tab.ts:500`, `pulse-data.ts:1491`.
   - Shell PR 에서 가른 결과:
     - 런타임 문서를 읽는 곳은 `followReads` 로 옮긴다. Keeper 의 Runtime 고르는 칸, Runtime select, Quotas, Lanes 의 failover, Pulse 다. 묶음은 `RUNTIME_RESOLVED_READS` 와 그 알림 이름 `RUNTIME_RESOLVED_NOTICES` 로 바꾼다.
-    - Quotas·Lanes 는 `runtime`·`config` 도 들었다. 둘 다 서버가 보내는 이름이 아니다(ATD 0건). `runtime` 은 `runtime_resolved`·`runtime_probe` 의 별칭 출력이고, `config` 는 `runtime_resolved` 의 별칭 출력이다. 그래서 같이 걷는다. Lanes 는 probe 를 읽으므로 `runtime_probe` 는 그대로 듣는다. Quotas 는 probe 를 읽지 않는다.
-    - 이름 표의 `runtime_probe` 행은 비워 둔다. 서버는 probe 에 `runtime_probe` 만 낸다(`server_dashboard_observation_broadcast.ml:67`). 런타임 문서는 probe 를 읽지 않는다(`lib/runtime_resolved_view.ml` 에 probe 0건).
+    - Quotas·Lanes 는 `runtime`·`config` 도 들었다. 둘 다 서버가 보내는 이름이 아니다(ATD 0건). 둘 다 `runtime_resolved` 의 별칭 출력이다. 그래서 같이 걷는다.
     - 기억 장면(`keeper-memory-scene.ts:311`)과 Efficiency(`efficiency-tab.ts:1000`)는 런타임 문서도 Shell 도 읽지 않는다. 기억 장면은 사람의 runtime.toml 과 로그인 상태로 그림 생성기를 고른다(`lib/server/server_dashboard_http_keeper_memory_scenes.ml:86-104`). Efficiency 는 metric·비용·cache 를 읽는다.
     - 이 둘은 Shell 재빌드의 `runtime_resolved` 만 잃는다. 런타임 입력과 Keeper 목록의 것은 그대로 받는다. 아래 별칭 `config` 넷과 같이 L7 이 옮긴다.
     - `shell-state.ts:867` 은 L4 에서 이미 빠졌다.

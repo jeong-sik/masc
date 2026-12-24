@@ -47,8 +47,7 @@ let exec_ssh_required_string ~(path : string) (tbl : Otoml.t) ~(key : string)
 
 (* The shim maps keeper paths under [remote_root] (spec §4.2 path mapping); a
    relative root would make that translation cwd-dependent, so the value is
-   rejected at load — the same fail-closed shape as the [healthcheck.path must
-   be absolute] check in [parse_provider]. *)
+   rejected at load. *)
 let exec_ssh_remote_root_field ~(path : string) (tbl : Otoml.t)
   : (string, parse_error list) result
   =

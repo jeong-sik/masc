@@ -31,7 +31,6 @@ type dataset =
   | Provider_standing
   | Runtime_alerts
   | Keeper_costs
-  | Runtime_probe
   | Runtime_metrics
   | Machine_live of { machine : Machine_lane.t }
   | Memory_health of { keeper : string }
@@ -61,7 +60,6 @@ let kind : dataset -> Sse_event.Workspace_dataset.kind = function
   | Provider_standing -> `Provider_standing
   | Runtime_alerts -> `Runtime_alerts
   | Keeper_costs -> `Keeper_costs
-  | Runtime_probe -> `Runtime_probe
   | Runtime_metrics -> `Runtime_metrics
   | Machine_live _ -> `Machine_live
   | Memory_health _ -> `Memory_health
@@ -202,7 +200,7 @@ let browser_observation_of_fields fields =
 let keeper_field = function
   | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals | Runtime_config
   | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts | Keeper_costs
-  | Runtime_probe | Runtime_metrics | World_memory | Play_seats | Patchbay
+  | Runtime_metrics | World_memory | Play_seats | Patchbay
   | Lane_addon_declarations -> []
   | Machine_live { machine } | Play_room { machine } ->
       [ "machine", `String (Machine_lane.to_wire machine) ]
@@ -257,7 +255,6 @@ let of_fields fields =
      | Some `Provider_standing -> Ok Provider_standing
      | Some `Runtime_alerts -> Ok Runtime_alerts
      | Some `Keeper_costs -> Ok Keeper_costs
-     | Some `Runtime_probe -> Ok Runtime_probe
      | Some `Runtime_metrics -> Ok Runtime_metrics
      | Some `Machine_live ->
        Result.map (fun machine -> Machine_live { machine }) (machine_of_fields fields)
@@ -285,7 +282,7 @@ let of_fields fields =
 let about = function
   | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests
   | Harness_verdicts | Goals | Runtime_config | Clients
-  | Account_emails | Provider_usage | Provider_standing | Runtime_alerts | Keeper_costs | Runtime_probe
+  | Account_emails | Provider_usage | Provider_standing | Runtime_alerts | Keeper_costs
   | Runtime_metrics | World_memory | Play_seats | Machine_live _ | Play_room _
   | Lane_addons _ | Lane_addon_declarations | Browser_observation _ | Patchbay ->
       Some Sse_about.Workspace

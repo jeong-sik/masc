@@ -100,7 +100,6 @@ val handle_query :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
-  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?tool_series:
     (since_hours:float ->
      width:Tool_metrics_series.width ->
@@ -134,10 +133,6 @@ val handle_query :
     [keeper_costs] reads the cost window for
     a window in minutes and refuses one outside its range; when it is omitted,
     queries selecting [Query.keeperCosts] fail closed with a GraphQL error.
-    [runtime_probe] reads the runtime reachability probe the server's probe loop
-    last found; [~force:true] asks the loop for a new probe and still answers
-    the value it has. When it is omitted, queries selecting [Query.runtimeProbe]
-    fail closed with a GraphQL error.
     [tool_series] reads the tool-call series for the last [since_hours] hours
     in buckets of [width], optionally shifted to [utc_offset_min] (default 0)
     and filtered to [tool_name], and refuses a window or filter it cannot
@@ -203,7 +198,6 @@ val handle_query_http :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
-  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?tool_series:
     (since_hours:float ->
      width:Tool_metrics_series.width ->
@@ -243,7 +237,6 @@ val handle_request_http :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
-  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?tool_series:
     (since_hours:float ->
      width:Tool_metrics_series.width ->
@@ -274,7 +267,6 @@ val handle_request :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
-  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?tool_series:
     (since_hours:float ->
      width:Tool_metrics_series.width ->

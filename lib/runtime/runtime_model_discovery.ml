@@ -153,6 +153,7 @@ let with_catalog_image_input (connection : connection) (model : model) =
     {model with supports_image_input = catalog_capability}
 let model_list_base_path base = Host_address.trim_trailing_slashes (Uri.path base)
 
+(* Keeps the provider's path prefix and adds no second [v1] or [models]. *)
 let messages_model_list_uri base =
   let path = model_list_base_path base in
   let path =

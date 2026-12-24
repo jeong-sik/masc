@@ -1,4 +1,4 @@
-(** How runtimes and models have answered: token and latency buckets, and the reachability probe. *)
+(** How runtimes and models have answered: token and latency buckets. *)
 
 type runtime_metrics_ready = {
   rmr_observed_at : float;
@@ -18,6 +18,3 @@ val runtime_metrics_as_unavailable :
 
 val models_metrics_typ :
   (Graphql_request_context.ctx, Model_inference_metrics.aggregate option) Gql_field_error.Schema.typ
-
-val runtime_probe_typ :
-  (Graphql_request_context.ctx, Runtime_probe_view.envelope option) Gql_field_error.Schema.typ

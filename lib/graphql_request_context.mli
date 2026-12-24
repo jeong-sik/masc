@@ -80,11 +80,6 @@ type live_ctx = {
      refuses a window outside its range. *)
   keeper_costs :
     (window_minutes:int -> (Keeper_cost_view.t, string) result) option;
-  (* The runtime reachability probe the server's probe loop last found, and how
-     a read stands against it. [None] when the entry point did not supply one;
-     a field that reads it then fails instead of answering no runtimes. [force]
-     asks the loop for a new probe and still answers the value it has. *)
-  runtime_probe : (force:bool -> Runtime_probe_view.envelope) option;
   (* The tool-call series for the last [since_hours] hours in buckets of
      [width], optionally shifted to [utc_offset_min] and filtered to
      [tool_name]. [None] when the entry point did not supply one; a field that
@@ -165,7 +160,6 @@ type ctx =
 val make_live_ctx :
   config:Workspace_utils.config -> caller:Auth_gate.authenticated ->
   ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
-  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
   ?tool_series:(since_hours:float -> width:Tool_metrics_series.width -> ?utc_offset_min:int -> ?tool_name:string -> unit -> (Tool_metrics_series.t, string) result) ->
   ?models_metrics:(window_minutes:int -> bucket_minutes:int -> (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->

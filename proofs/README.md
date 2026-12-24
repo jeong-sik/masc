@@ -8,8 +8,9 @@ OCaml via `ExtrOcamlBasic`.
 - Proof sources live under `proofs/<suite>/` (`*.v`). Root `dune` excludes
   `proofs` from OCaml source discovery so ordinary `opam` / `dune` / release
   builds never require a Rocq toolchain.
-- Extracted zero-dependency OCaml modules are committed beside their callers
-  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`).
+- Extracted zero-dependency OCaml modules are committed under `lib/`, beside
+  their callers or in a library of their own (for example
+  `lib/goal_phase_laws/goal_phase_laws.{ml,mli}`).
 - `bash proofs/verify.sh` performs five checks for each suite. The reference
   container is the official `rocq/rocq-prover` image pinned by digest:
   Rocq 9.3.1, rocq-stdlib 9.2.0 and OCaml 5.3.0. It is published for

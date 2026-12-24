@@ -688,7 +688,9 @@ let handle_task_history ~tool_name ~start_time ctx args =
   Tool_result.make_ok
     ~tool_name
     ~start_time
-    ~data:(task_history_events_json ctx.config ~task_id ~limit)
+    ~data:
+      (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+         task_history_events_json ctx.config ~task_id ~limit))
     ()
 
 include Tool_task_schemas

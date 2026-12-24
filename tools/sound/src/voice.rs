@@ -1,5 +1,6 @@
 //! One sample that sounds because a key was struck.
-use crate::envelope::{concave, convex, hertz, quieter, Envelope, Wave, BLOCK};
+use crate::envelope::{concave, convex, quieter, Envelope, Wave, BLOCK};
+use crate::filter::{Cutoffs, Filter};
 use crate::orders::{Line, Note, Recording, Turns, SETTINGS};
 use std::f32::consts::PI;
 
@@ -13,6 +14,8 @@ mod setting {
     pub const LFO_TO_CUTOFF: usize = 10;
     pub const ENVELOPE_TO_CUTOFF: usize = 11;
     pub const LFO_TO_VOLUME: usize = 13;
+    pub const TO_CHORUS: usize = 15;
+    pub const TO_REVERB: usize = 16;
     pub const PAN: usize = 17;
     pub const LFO_DELAY: usize = 21;
     pub const LFO_FREQUENCY: usize = 22;
@@ -26,17 +29,15 @@ mod setting {
 }
 use setting::*;
 
-/// A cutoff as high as this lets all of the sound through (8.1.2, 8).
-const OPEN: f32 = 13500.;
-/// The most blocks a filter takes to get to its cutoff.
-const SLOWEST_FILTER: f32 = 5.;
-/// The lowest cutoff the format knows (8.1.3), in cents.
-const LOWEST_CUTOFF: f32 = 1500.;
-/// The filter gets no nearer to half the sample rate than this.
-const HIGHEST_CUTOFF: f32 = 0.45;
 /// Fonts were made for a chip that made sounds quieter by 0.4 of what they
 /// say. Every player that wants to sound right does the same.
 const ATTENUATION_AS_HEARD: f32 = 0.4;
+/// As far as a font can lift or lower the volume with the wave (8.1.3).
+const MOST_TREMOLO: f32 = 960.;
+/// Twenty octaves from how it was recorded nothing is left of a sound. A broken
+/// font can ask for more than a number can hold, and what is not a number would
+/// stay in the reverb for ever.
+const FARTHEST: f32 = 24000.;
 /// 100 dB under full scale. A note that fell this far cannot be heard.
 const INAUDIBLE: f32 = 1e-5;
 
@@ -51,15 +52,9 @@ pub struct Voice {
     vibrato: Wave,
     set: Settings,
     amplitude: f32,
-    /// The same for the left and the right side.
-    sides: [f32; 2],
-    /// Where the filter has got to, in cents. Nowhere before the first block.
-    cutoff: Option<f32>,
-    /// What the filter takes of the sound and of its own last two values. There
-    /// is none before the first block.
-    coefficients: Option<[f32; 3]>,
-    /// Those last two values.
-    filter: [f32; 2],
+    /// How much of it goes where, at the end of the last block.
+    places: Places,
+    filter: Filter,
 }
 
 /// What the controllers of the line make of the recording.
@@ -71,8 +66,25 @@ struct Settings {
     cutoff: f32,
     resonance: f32,
     loudness: f32,
-    left: f32,
-    right: f32,
+    places: Places,
+}
+
+/// How much of a note goes to the left, the right, the reverb and the chorus.
+/// The effects hear it without its place between left and right.
+type Places = [f32; 4];
+
+/// What is the same for every note.
+pub struct World<'a> {
+    pub pcm: &'a [i16],
+    pub rate: f32,
+    pub cutoffs: &'a Cutoffs,
+}
+
+/// The sound of one block: left and right in turn, and what goes to the effects.
+pub struct Block<'a> {
+    pub out: &'a mut [f32],
+    pub to_reverb: &'a mut [f32],
+    pub to_chorus: &'a mut [f32],
 }
 
 /// The value of a controller for a modulator (8.2), from 0 to 1 or -1 to 1.
@@ -124,10 +136,8 @@ impl Voice {
             vibrato: Wave::new(s[VIBRATO_DELAY], s[VIBRATO_FREQUENCY], rate),
             set: Settings::default(),
             amplitude: 0.,
-            sides: [0.; 2],
-            cutoff: None,
-            coefficients: None,
-            filter: [0.; 2],
+            places: Places::default(),
+            filter: Filter::default(),
         };
         voice.follow(recording, line);
         voice
@@ -155,6 +165,7 @@ impl Voice {
         // 3 dB less than the format says: a filter of this kind has a peak of
         // 3 dB where the format means none.
         let decibels = (g[RESONANCE] + moved[RESONANCE]).clamp(0., 960.) / 10. - 3.01;
+        let sent = |effect: usize| ((g[effect] + moved[effect]) / 1000.).clamp(0., 1.);
         self.set = Settings {
             pitch: g[SCALE_TUNING] * (key - recording.root)
                 + 100. * (g[COARSE_TUNE] + moved[COARSE_TUNE])
@@ -167,8 +178,7 @@ impl Voice {
             cutoff: g[CUTOFF] + moved[CUTOFF],
             resonance: 10f32.powf(decibels / 20.),
             loudness: quieter(attenuation.min(1440.)),
-            left: angle.cos(),
-            right: angle.sin(),
+            places: [angle.cos(), angle.sin(), sent(TO_REVERB), sent(TO_CHORUS)],
         };
     }
 
@@ -199,30 +209,10 @@ impl Voice {
             || self.around(recording).is_none() && self.at >= recording.last as f64
     }
 
-    /// The low-pass filter at the end of this block. The sharper its peak, the
-    /// more blocks it takes to get where the envelope and the wave want it.
-    fn coefficients(&mut self, g: &[f32; SETTINGS], by: f32, rate: f32) -> [f32; 3] {
-        let goal = self.set.cutoff
-            + self.lfo.value() * g[LFO_TO_CUTOFF]
-            + self.tone.reach() * g[ENVELOPE_TO_CUTOFF];
-        let from = self.cutoff.unwrap_or(goal);
-        let blocks = self.set.resonance.clamp(1., SLOWEST_FILTER);
-        let cents = from + (goal - from) * (by / blocks).min(1.);
-        self.cutoff = Some(cents);
-        #[cfg(feature = "fluidsynth-pitch")]
-        let cents = cents.floor();
-        let hertz = hertz(cents.clamp(LOWEST_CUTOFF, OPEN)).min(HIGHEST_CUTOFF * rate);
-        let (sin, cos) = (2. * PI * hertz / rate).sin_cos();
-        let alpha = sin / (2. * self.set.resonance);
-        let whole = 1. / (1. + alpha);
-        // The square root keeps a sharp peak from making the note louder.
-        let gain = (1. - cos) * whole / self.set.resonance.sqrt();
-        [gain, -2. * cos * whole, (1. - alpha) * whole]
-    }
-
-    /// Adds one block, or the part of it that `out` has room for.
-    pub fn render(&mut self, recording: &Recording, pcm: &[i16], rate: f32, out: &mut [f32]) {
-        let frames = out.len() / 2;
+    /// Adds one block, or the part of it that there is room for.
+    pub fn render(&mut self, recording: &Recording, world: &World, block: &mut Block) {
+        let &World { pcm, rate, .. } = world;
+        let frames = block.to_reverb.len();
         if frames == 0 || self.silent {
             return;
         }
@@ -232,8 +222,8 @@ impl Voice {
         self.lfo.step(by);
         self.vibrato.step(by);
         let g = &recording.settings;
-        let next = self.coefficients(g, by, rate);
-        let tremolo = 10f32.powf(self.lfo.value() * g[LFO_TO_VOLUME] / 200.);
+        let tremolo = g[LFO_TO_VOLUME].clamp(-MOST_TREMOLO, MOST_TREMOLO);
+        let tremolo = 10f32.powf(self.lfo.value() * tremolo / 200.);
         let amplitude = self.set.loudness * tremolo * self.volume.loudness();
         let cents = self.set.pitch
             + self.lfo.value() * g[LFO_TO_PITCH]
@@ -247,32 +237,53 @@ impl Voice {
             start: recording.first,
             end: around.map_or(recording.last, |a| a.1),
             around,
-            step: (cents / 1200.).exp2() as f64 * (recording.rate / rate) as f64,
+            step: (cents.clamp(-FARTHEST, FARTHEST) / 1200.).exp2() as f64
+                * (recording.rate / rate) as f64,
         };
-        let [mut b, mut a1, mut a2] = self.coefficients.unwrap_or(next);
+        let mut played = [0.; BLOCK];
+        let count;
+        (self.at, count) = reader.read(self.at, &mut played[..frames]);
+        let cutoff = self.set.cutoff
+            + self.lfo.value() * g[LFO_TO_CUTOFF]
+            + self.tone.reach() * g[ENVELOPE_TO_CUTOFF];
+        if amplitude == 0. {
+            // While a note waits, its sample and its waves go on and nothing
+            // listens. The filter stays where the note began.
+            self.filter.begin(cutoff, self.set.resonance);
+            self.silent = self.is_silent(recording);
+            return;
+        }
+        let sound = &mut played[..frames];
+        (self.filter).pass(world.cutoffs, cutoff, self.set.resonance, sound);
+        let played = &mut played[..count];
         let part = |from: f32, to: f32| (to - from) / frames as f32;
-        let (b_step, a1_step, a2_step) = (part(b, next[0]), part(a1, next[1]), part(a2, next[2]));
-        let [mut last, mut before] = self.filter;
-        let [mut left, mut right] = self.sides;
-        let sides = [amplitude * self.set.left, amplitude * self.set.right];
-        let (left_step, right_step) = (part(left, sides[0]), part(right, sides[1]));
-        self.at = reader.read(self.at, out, |frame, x| {
-            let fed = x - a1 * last - a2 * before;
-            let y = b * (0.5 * (fed + before) + last);
-            before = last;
-            last = fed;
-            b += b_step;
-            a1 += a1_step;
-            a2 += a2_step;
-            frame[0] += y * left;
-            frame[1] += y * right;
-            left += left_step;
-            right += right_step;
-        });
-        self.coefficients = Some(next);
-        self.filter = [last, before];
+        let (mut loud, step) = (self.amplitude, part(self.amplitude, amplitude));
+        for x in played.iter_mut() {
+            *x *= loud;
+            loud += step;
+        }
+        let places = self.set.places;
+        let [mut left, mut right, to_reverb, to_chorus] =
+            std::array::from_fn(|i| (self.places[i], part(self.places[i], places[i])));
+        for (x, frame) in played.iter().zip(block.out.chunks_exact_mut(2)) {
+            frame[0] += x * left.0;
+            frame[1] += x * right.0;
+            left.0 += left.1;
+            right.0 += right.1;
+        }
+        for ((mut amount, step), effect) in [
+            (to_reverb, &mut *block.to_reverb),
+            (to_chorus, &mut *block.to_chorus),
+        ] {
+            if amount > 0. || step > 0. {
+                for (x, value) in played.iter().zip(effect) {
+                    *value += x * amount;
+                    amount += step;
+                }
+            }
+        }
         self.amplitude = amplitude;
-        self.sides = sides;
+        self.places = places;
         self.silent = self.is_silent(recording);
     }
 }
@@ -296,10 +307,11 @@ fn cubic(w: [f32; 4], t: f32) -> f32 {
 }
 
 impl Reader<'_> {
-    /// Gives `play` a value for each frame and returns the place after them.
-    /// Without a part that repeats it stops at the end.
-    fn read(&self, mut at: f64, out: &mut [f32], mut play: impl FnMut(&mut [f32], f32)) -> f64 {
-        let mut frames = out.chunks_exact_mut(2);
+    /// Reads a value for each frame of `out`. It returns the place after them and
+    /// how many there were: without a part that repeats it stops at the end.
+    fn read(&self, mut at: f64, out: &mut [f32]) -> (f64, usize) {
+        let wanted = out.len();
+        let mut frames = out.iter_mut();
         while frames.len() > 0 {
             let k = at as usize;
             if k >= self.end {
@@ -319,19 +331,13 @@ impl Reader<'_> {
                 for frame in frames.by_ref().take(run) {
                     let i = (place >> 32) as usize;
                     let w: &[i16; 4] = piece[i..i + 4].try_into().expect("four values");
-                    play(
-                        frame,
-                        cubic(w.map(f32::from), (place as u32) as f32 / ONE as f32),
-                    );
+                    *frame = cubic(w.map(f32::from), (place as u32) as f32 / ONE as f32);
                     place += step;
                 }
                 at += self.step * run as f64;
             } else if let Some(frame) = frames.next() {
                 let w = [k as isize - 1, k as isize, k as isize + 1, k as isize + 2];
-                play(
-                    frame,
-                    cubic(w.map(|i| self.value(i)), (at - k as f64) as f32),
-                );
+                *frame = cubic(w.map(|i| self.value(i)), (at - k as f64) as f32);
                 at += self.step;
             }
             if let Some((from, to)) = self.around {
@@ -340,7 +346,7 @@ impl Reader<'_> {
                 }
             }
         }
-        at
+        (at, wanted - frames.len())
     }
 
     fn value(&self, at: isize) -> f32 {

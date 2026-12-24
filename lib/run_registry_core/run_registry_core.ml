@@ -1546,9 +1546,13 @@ module Make (Payload : Payload) = struct
                 Compaction_failed { rewritten = false; detail = Printexc.to_string exn })))
   ;;
 
+  (* Two passes that decode every row of the log. On the fiber that completed
+     the evicting run they held the main domain for the whole file, one read
+     chunk at a time: about 40 ms per 256 KB of an 11 MB log (2026-12-24). *)
   let compact_retained_log t =
     Cross_context_mutex.with_durable_lock t.mutation_mutex (fun () ->
-      compact_live_log_locked t)
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        compact_live_log_locked t))
   ;;
 
   (* A row the current decoder refuses can never be read again: the field it

@@ -152,9 +152,12 @@ let judge_on turn =
       ~base_path:turn.config.base_path
 ;;
 
+(* Every tool call asks. A read lists the patch folder and stats each file in
+   it even when all of them are cached. *)
 let rules turn =
-  Patchbay_toml.outside_text_rules_for ~config_root:turn.config_root
-    ~keeper_name:turn.meta.name
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Patchbay_toml.outside_text_rules_for ~config_root:turn.config_root
+      ~keeper_name:turn.meta.name)
 ;;
 
 let account_fact facts team user = Writer.account_fact facts ~team ~user
@@ -359,8 +362,11 @@ let check_reviewer review reviewer =
    set to Manual, or an account that can no longer be read, leaves the call to
    a person. *)
 let check_judge review =
+  (* Read before [still_asked] reads the accounts: this read waits, and the
+     accounts must be current when the answer is given. *)
+  let rules = rules review.turn in
   still_asked review (fun turn ~record ~facts ->
-    match answerer_of turn ~rules:(rules turn) ~writers:record ~facts review.target.kind with
+    match answerer_of turn ~rules ~writers:record ~facts review.target.kind with
     | Law.Asks_judge -> Registry.Authorized
     | Law.Asks_person | Law.No_question -> Registry.Obsolete)
 ;;

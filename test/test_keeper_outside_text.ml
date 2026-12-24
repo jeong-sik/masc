@@ -16,7 +16,7 @@ let ok = function Ok x -> x | Error detail -> fail detail
 
 let with_session ?(source = fun _ -> None) ?(persist = false)
       ?(writers = {|"web", "bot", "guest"|}) ?(ask = {|"runs_code"|})
-      ?(mode = Keeper_gate_mode.Manual) run =
+      ?(mode = Keeper_gate_mode.Manual) ?(pooled = false) run =
   Eio_main.run @@ fun env ->
   let restore = Fs_compat.get_fs_opt () in
   Fun.protect ~finally:(fun () ->
@@ -57,7 +57,15 @@ ask = [%s]
     Option.iter (fun f -> f (Lazy.force chat_writer)) before_create;
     Outside.create ~config ~config_root ~meta ~continuation ~chat_writer ~principal ~asked_for
   in
-  run ~clock:(Eio.Stdenv.clock env) ~installation ~turn:(restart ()) ~restart ~place ~write
+  let run () =
+    run ~clock:(Eio.Stdenv.clock env) ~installation ~turn:(restart ()) ~restart ~place ~write
+  in
+  if not pooled
+  then run ()
+  else
+    Eio.Switch.run @@ fun sw ->
+    Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+    Fun.protect ~finally:Domain_pool_ref.clear_for_tests run
 ;;
 
 let invocation () =
@@ -104,6 +112,30 @@ let test_policy () =
   | Ask _ -> fail "a missing session has no possible reviewer"
   | Reject _ -> ()
   | Run -> fail "a missing session cannot clear the rule"
+;;
+
+let rule_reads_on_the_pool () =
+  let open Yojson.Safe.Util in
+  let counted = Pool_wait.to_json () in
+  List.concat_map
+    (fun lane -> counted |> member lane |> member "by_name" |> to_list)
+    [ "read"; "background" ]
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:"Keeper_outside_text.rules" (job |> member "name" |> to_string))
+  |> List.fold_left (fun sum job -> sum + (job |> member "count" |> to_int)) 0
+;;
+
+(* A tool call reads the rules before it runs. *)
+let test_a_call_reads_its_rules_on_the_pool () =
+  with_session ~pooled:true
+  @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place ~write:_ ->
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
+  let before = rule_reads_on_the_pool () in
+  (match Outside.check turn ~identity_tool_index ~tool_name ~input with
+   | Ask _ -> ()
+   | Reject detail -> fail detail
+   | Run -> fail "a web author must ask");
+  check int "one pool job read them" 1 (rule_reads_on_the_pool () - before)
 ;;
 
 (* Every Keeper that talked before the record existed has no file. The row
@@ -1148,6 +1180,8 @@ let test_the_queue_shows_what_runs_behind_a_secret () =
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "a call reads its rules on the pool" `Quick
+                    test_a_call_reads_its_rules_on_the_pool
                 ; test_case "a manager's words in a turn nobody opened" `Quick
                     test_managers_words_in_a_turn_nobody_opened
                 ; test_case "a manager speaks after the question" `Quick

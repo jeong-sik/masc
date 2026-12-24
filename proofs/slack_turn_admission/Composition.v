@@ -106,14 +106,14 @@ Module Guest.
         fact team user = T.Admitted_guest ->
         In row rules -> T.rule_keeper row = k ->
         In T.Guest (T.rule_writers row) ->
-        In e (T.rule_ask row) -> T.outward e = true ->
+        In e (T.rule_ask row) -> T.askable e = true ->
         T.decide p_eqb k_eqb manages k (T.Rules_read rules) (T.Recorded ids)
           fact resumed e = T.Ask.
       Proof.
-        intros recorded guest member owner writer effect outward.
+        intros recorded guest member owner writer effect askable.
         apply (@T.rule_is_enforced P S K p_eqb k_eqb keq manages
                  k rules ids fact resumed e row T.Guest member owner writer);
-          [|exact effect|exact outward].
+          [|exact effect|exact askable].
         apply T.standings_In.
         exists (T.Slack_account (Some team) user). split; [exact recorded|].
         unfold resumed. rewrite opening. cbn [T.principal_of].

@@ -15,7 +15,8 @@ let identity_tool_index = Keeper_identity_tool_index.empty
 let ok = function Ok x -> x | Error detail -> fail detail
 
 let with_session ?(source = fun _ -> None) ?(persist = false)
-      ?(writers = {|"web", "bot", "guest"|}) ?(mode = Keeper_gate_mode.Manual) run =
+      ?(writers = {|"web", "bot", "guest"|}) ?(ask = {|"runs_code"|})
+      ?(mode = Keeper_gate_mode.Manual) run =
   Eio_main.run @@ fun env ->
   let restore = Fs_compat.get_fs_opt () in
   Fun.protect ~finally:(fun () ->
@@ -43,8 +44,8 @@ enabled = %b
 [[outside_text]]
 keeper = %S
 writers = [%s]
-ask = ["runs_code"]
-|} enabled keeper_name writers)
+ask = [%s]
+|} enabled keeper_name writers ask)
   in
   write ~enabled:true;
   let continuation = source installation in
@@ -299,22 +300,68 @@ let register_owner (installation : F.t) ~team ~owner =
     ~owner:installation.admin_user_id ~team ~user:owner ~app_id)
 ;;
 
+let team = "T0TEAM1" and owner = "U0OWNER" and channel_id = "C0CHAT"
+
+(* What the registered owner wrote in a channel without calling the Keeper. *)
+let owner_observation ?(thread_ts = None) (installation : F.t) =
+  register_owner installation ~team ~owner;
+  let environment = Runtime_account_access.Multi_account_zone installation.zone in
+  let place = Slack_sender_access.Channel { team_id = Some team; channel_id } in
+  let route = ok (Keeper_continuation_channel.slack ~sender_team_id:None
+    ~team_id:(Some team) ~channel_id ~thread_ts ~user_id:owner) in
+  match Slack_sender_access.decide_with_registration environment
+          ~keeper:keeper_name ~sender_team_id:(Some team) ~sender_user_id:owner ~place with
+  | Linked_and_allowed _, Some reference ->
+    Some (ok (Keeper_continuation_channel.with_slack_registration route reference))
+  | _ -> fail "expected an owner registration"
+;;
+
+(* A row that names an answer in the same conversation holds the post there
+   and leaves a post elsewhere to the rows that name that one. Rows that could
+   not be read hold what leaves the conversation and no answer in it. *)
+let test_an_answer_here_asks () =
+  let thread = "1712345678.000100" in
+  let post ?(at = channel_id) () =
+    `Assoc [ "surface", `String "slack"; "channel_id", `String at
+           ; "thread_ts", `String thread; "content", `String "hi" ]
+  in
+  let answered ~ask check_posts =
+    with_slack @@ fun () ->
+    with_session ~persist:true ~ask ~source:(owner_observation ~thread_ts:(Some thread))
+    @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+    let call input =
+      match Outside.check turn ~identity_tool_index ~tool_name:"keeper_surface_post" ~input with
+      | Outside.Run -> "runs"
+      | Ask review -> Outside.because review
+      | Reject detail -> fail detail
+    in
+    check string "nobody else wrote here" "runs" (call (post ()));
+    ok (Record.enter place [L.Web_domain "docs.example.org"]);
+    check_posts ~installation ~call
+  in
+  answered ~ask:{|"answers_here"|} (fun ~(installation : F.t) ~call ->
+    check bool "the answer waits" true
+      (String_util.contains_substring (call (post ())) "requires approval for answers_here");
+    check string "a post elsewhere is another row's" "runs" (call (post ~at:"C0OTHER" ()));
+    let config_root =
+      (Config_dir_resolver.resolve_for_base_path ~base_path:installation.base_path).config_root.path
+    in
+    Out_channel.with_open_text (Patchbay_toml.patch_file_path ~config_root ~id:"broken")
+      (fun out -> output_string out "[[outside_text]]\nkeeper = 1\n");
+    check string "unread rows hold no answer here" "runs" (call (post ()));
+    check bool "and hold a post elsewhere" true
+      (String_util.contains_substring (call (post ~at:"C0OTHER" ()))
+         "requires approval for posts_elsewhere"));
+  answered ~ask:{|"posts_elsewhere"|} (fun ~installation:_ ~call ->
+    check string "a row that does not name it" "runs" (call (post ()));
+    check bool "still holds a post elsewhere" true
+      (String_util.contains_substring (call (post ~at:"C0OTHER" ()))
+         "requires approval for posts_elsewhere"))
+;;
+
 let test_slack_observation () =
   with_slack @@ fun () ->
-  let team = "T0TEAM1" and owner = "U0OWNER" in
-  let source (installation : F.t) =
-    register_owner installation ~team ~owner;
-    let environment = Runtime_account_access.Multi_account_zone installation.zone in
-    let place = Slack_sender_access.Channel { team_id = Some team; channel_id = "C0CHAT" } in
-    let route = ok (Keeper_continuation_channel.slack ~sender_team_id:None
-      ~team_id:(Some team) ~channel_id:"C0CHAT" ~thread_ts:None ~user_id:owner) in
-    match Slack_sender_access.decide_with_registration environment
-            ~keeper:keeper_name ~sender_team_id:(Some team) ~sender_user_id:owner ~place with
-    | Linked_and_allowed _, Some reference ->
-      Some (ok (Keeper_continuation_channel.with_slack_registration route reference))
-    | _ -> fail "expected an owner registration"
-  in
-  with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  with_session ~source:(fun installation -> owner_observation installation) @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
   ok (Record.enter place [L.Workspace]);
   check bool "unmatched observation" true (call () = Outside.Run);
@@ -1099,6 +1146,8 @@ let () =
                 ; test_case "an account that could not be read asks" `Quick test_unread_account_asks
                 ; test_case "a conversation older than its record follows the row" `Quick
                     test_conversation_older_than_its_record
+                ; test_case "an answer in the same conversation asks where a row names it" `Quick
+                    test_an_answer_here_asks
                 ; test_case "verified operator observation" `Quick test_slack_observation
                 ; test_case "ordinary Slack owner approvals" `Quick (test_auto_owner ~rechecking:false)
                 ; test_case "the app rechecks between admission and tool setup" `Quick

@@ -181,10 +181,9 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
   let keeper = turn.meta.name in
   let rules = rules turn in
   let may_ask kind =
-    Law.outward kind
-    && match rules with
-       | Law.Rules_read rows -> List.exists (Law.rule_asks kind) rows
-       | Law.Rules_unread -> true
+    match rules with
+    | Law.Rules_read rows -> Law.askable kind && List.exists (Law.rule_asks kind) rows
+    | Law.Rules_unread -> Law.outward kind
   in
   match rules with
   | Law.Rules_read [] when not bind_slack -> Run

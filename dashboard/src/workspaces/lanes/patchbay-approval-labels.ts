@@ -7,6 +7,7 @@ const labels: Readonly<Record<string, string>> = {
   web: '웹',
   addon_outside: '외부 애드온',
   workspace_file: '작업 공간 파일',
+  answers_here: '같은 대화에 게시',
   posts_elsewhere: '다른 대화에 게시',
   hands_off: '다른 주체에게 위임',
   persists: '저장하거나 변경',

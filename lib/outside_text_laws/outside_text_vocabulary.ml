@@ -35,6 +35,7 @@ let effects =
     Sends_to_network; Runs_code ]
 
 let outward_effects = List.filter outward effects
+let askable_effects = List.filter askable effects
 
 let find label values name =
   List.find_opt (fun value -> String.equal (label value) name) values

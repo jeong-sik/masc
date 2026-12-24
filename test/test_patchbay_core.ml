@@ -5065,7 +5065,11 @@ let test_writer_rules () =
       "no task", {|"bot"|}, "";
       "unknown effect", {|"bot"|}, {|"execute"|};
       "local read", {|"bot"|}, {|"within"|};
-      "in place reply", {|"bot"|}, {|"answers_here"|} ];
+      "local read beside a task", {|"bot"|}, {|"hands_off", "within"|} ];
+  let answers = must_parse_patch ~id:"p" (row {|"stranger"|} {|"answers_here"|}) in
+  Alcotest.(check bool) "an answer in the same conversation" true
+    ((must_parse_patch ~id:"p" (T.to_toml_string answers)).outside_text
+     = [ { rule_keeper = "desk"; rule_writers = [Stranger]; rule_ask = [Answers_here] } ]);
   List.iter (fun writer ->
     Alcotest.(check bool) "writer name reads back" true
       (Outside_text_vocabulary.standing_named (Outside_text_vocabulary.standing writer) = Some writer))
@@ -5073,7 +5077,7 @@ let test_writer_rules () =
   List.iter (fun kind ->
     Alcotest.(check bool) "effect name reads back" true
       (Outside_text_vocabulary.effect_named (Outside_text_vocabulary.effect_name kind) = Some kind))
-    Outside_text_vocabulary.outward_effects
+    Outside_text_vocabulary.askable_effects
 
 let test_refused_cables_only_hold_possible_matches () =
   let module T = Patchbay_toml in

@@ -134,7 +134,7 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, onCha
       <details>
         <summary>도구 실행 승인 · ${rules.length}개 ${!enabled && ' · 패치 꺼짐'}</summary>
         <div className="pb-approval-body">
-          <p>켜진 패치 중 하나라도 해당하면 한 번 묻습니다. 같은 대화에 답하거나 내부에서 읽는 작업은 이 규칙에 포함되지 않습니다.</p>
+          <p>켜진 패치 중 하나라도 해당하면 한 번 묻습니다. 내부에서 읽는 작업과 턴의 마지막 답은 이 규칙에 포함되지 않습니다.</p>
           ${rules.map((rule, index) => editable
             ? form(rule, index)
             : html`<p key=${index}>${approvalSummary(rule)}</p>`)}

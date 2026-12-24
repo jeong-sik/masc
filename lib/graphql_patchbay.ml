@@ -4081,7 +4081,7 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (_ : snapshot_view) ->
-              List.map Outside_text_vocabulary.effect_name Outside_text_vocabulary.outward_effects)
+              List.map Outside_text_vocabulary.effect_name Outside_text_vocabulary.askable_effects)
         ; Schema.field "outsideTextReadable"
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]

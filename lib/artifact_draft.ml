@@ -539,7 +539,7 @@ let opt_block_id_of_field key fields =
   match List.assoc_opt key fields with
   | None | Some `Null -> Ok None
   | Some (`String raw) ->
-    let* id = Draft_block.Block_id.of_string raw in
+    let* id = Draft_block.Block_id.of_field key raw in
     Ok (Some id)
   | Some _ -> Error (key ^ " must be a block id string or null")
 
@@ -558,7 +558,7 @@ let block_of_json json =
     exact_object [ "id"; "parent"; "body"; "rev"; "edited_by"; "edited_at" ] json
   in
   let* id_raw = req_string "id" fields in
-  let* id = Draft_block.Block_id.of_string id_raw in
+  let* id = Draft_block.Block_id.of_field "id" id_raw in
   let* parent = opt_block_id_of_field "parent" fields in
   let* body_json =
     match List.assoc_opt "body" fields with
@@ -619,7 +619,7 @@ let op_of_author_json ~is_keeper json =
      | "insert" ->
        let* fields = exact_object [ "op"; "id"; "at"; "body" ] json in
        let* id_raw = req_string "id" fields in
-       let* id = Draft_block.Block_id.of_string id_raw in
+       let* id = Draft_block.Block_id.of_field "id" id_raw in
        let* at_json =
          match List.assoc_opt "at" fields with
          | Some j -> Ok j
@@ -636,7 +636,7 @@ let op_of_author_json ~is_keeper json =
      | "update" ->
        let* fields = exact_object [ "op"; "id"; "body" ] json in
        let* id_raw = req_string "id" fields in
-       let* id = Draft_block.Block_id.of_string id_raw in
+       let* id = Draft_block.Block_id.of_field "id" id_raw in
        let* body_json =
          match List.assoc_opt "body" fields with
          | Some j -> Ok j
@@ -647,7 +647,7 @@ let op_of_author_json ~is_keeper json =
      | "move" ->
        let* fields = exact_object [ "op"; "id"; "at" ] json in
        let* id_raw = req_string "id" fields in
-       let* id = Draft_block.Block_id.of_string id_raw in
+       let* id = Draft_block.Block_id.of_field "id" id_raw in
        let* at_json =
          match List.assoc_opt "at" fields with
          | Some j -> Ok j
@@ -658,7 +658,7 @@ let op_of_author_json ~is_keeper json =
      | "delete" ->
        let* fields = exact_object [ "op"; "id" ] json in
        let* id_raw = req_string "id" fields in
-       let* id = Draft_block.Block_id.of_string id_raw in
+       let* id = Draft_block.Block_id.of_field "id" id_raw in
        Ok (Delete id)
      | _ -> Error ("unknown draft op: " ^ kind))
   | _ -> Error "draft op must be a JSON object"
@@ -675,7 +675,7 @@ let save_of_author_json ~is_keeper json =
   let* target = target_of_json target_json in
   let* expected = req_int "expected" fields in
   let* request_raw = req_string "request" fields in
-  let* request = Draft_block.Draft_request_id.of_string request_raw in
+  let* request = Draft_block.Draft_request_id.of_field "request" request_raw in
   let* ops_json =
     match List.assoc_opt "ops" fields with
     | Some (`List items) -> Ok items
@@ -835,7 +835,7 @@ let block_id_list_of_field key fields =
   | Some (`List items) ->
     list_map_result
       (function
-        | `String raw -> Draft_block.Block_id.of_string raw
+        | `String raw -> Draft_block.Block_id.of_field key raw
         | _ -> Error (key ^ " must contain block id strings"))
       items
   | _ -> Error (key ^ " must be an array of block ids")
@@ -982,7 +982,7 @@ let entry_of_json json =
          in
          let* rev = req_int "rev" fields in
          let* req_raw = req_string "request" fields in
-         let* request = Draft_block.Draft_request_id.of_string req_raw in
+         let* request = Draft_block.Draft_request_id.of_field "request" req_raw in
          let* fingerprint = req_string "fingerprint" fields in
          let* () =
            if Attachment_store.is_valid_sha256 fingerprint then Ok ()

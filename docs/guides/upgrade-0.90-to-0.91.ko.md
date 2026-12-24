@@ -152,20 +152,28 @@ Python 확인을 한 번 더 실행해 「괜찮습니다」가 나오는지 봅
 ```sh
 BASE=/path/to/workspace
 OWNERS="$BASE/.masc/lane-addons/tool-request-owners"
-test ! -d "$OWNERS" || find -H "$OWNERS" -type f -name '*.json' -exec jq -r '
-  select(any(.progress[]; .event == ("preparation_intended", "preparation_observed",
-    "replacement_intended", "replacement_observed", "refusal_settled")))
-  | "\(input_filename)\t\(.scope)"' {} \;
+if [ -d "$OWNERS" ]; then
+  find -H "$OWNERS" -type f -name '*.json' -exec jq -r '
+    select(any(.progress[]; .event | IN("preparation_intended", "preparation_observed",
+      "replacement_intended", "replacement_observed", "refusal_settled")))
+    | "\(input_filename)\t\(.scope)"' {} \;
+else
+  echo "폴더가 없습니다: $OWNERS"
+fi
 ```
+
+「폴더가 없습니다」가 나오면 `BASE`를 고쳐 다시 실행합니다. `jq`의 오류가 나온 파일은 이 이벤트가 있는지 모르는
+것이므로 지우지 않습니다.
 
 - **지웁니다:** 명령에 나온 파일이 검사의 `refusal:` 줄에도 있고, 그 줄이 `unknown request progress event`로
   끝나고, 종류가 `workspace-curator`이거나 `keeper-librarian-`으로 시작할 때. 그 파일만 지웁니다.
 - **지우지 않습니다:** 나머지 모두. 이 변경 때문에 거절된 것이 아닙니다. `refusal:` 줄의 까닭을 읽고
-  [저장 상태 거절 해결](DURABLE-STORE-HARD-CUT.md#lane-add-on-tool-request-owners)을 봅니다. 까닭을 모르면 설치하지
-  않고 0.90.0에 머뭅니다.
+  [저장 상태 거절 해결](DURABLE-STORE-HARD-CUT.md#lane-add-on-tool-request-owners)에서 그 까닭만 찾습니다.
+  그 문서의 지우는 순서는 폴더를 통째로 지우므로 따르지 않습니다. 까닭을 모르면 설치하지 않고 0.90.0에
+  머뭅니다. 아직 설치 전이므로, 3번에서 고친 설정을 되돌리고 서버를 다시 켜면 됩니다.
 
-지운 뒤 검사를 다시 실행합니다. 지운 요청의 본문은 `tool-request-bodies/`에 남습니다. 검사는 그것을 거절하지
-않으니 그대로 둡니다.
+지운 뒤 [검사-1]과 [검사-2]를 다시 실행하고, 통과하면 「올리는 순서」 4번의 [설치-1]로 돌아갑니다. 지운 요청의
+본문은 `tool-request-bodies/`에 남습니다. 검사는 그것을 거절하지 않으니 그대로 둡니다.
 
 ## 켠 뒤
 

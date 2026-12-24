@@ -135,7 +135,9 @@ read_dune_build_receipt() {
 
 build_local_binary() {
   local receipt=""
-  "$REPO_ROOT/scripts/dune-local.sh" build "$BUILD_TARGET"
+  # dune-local.sh builds the checkout it is called in, and opam finds a switch
+  # made with `opam switch create .` the same way.
+  (cd "$REPO_ROOT" && scripts/dune-local.sh build "$BUILD_TARGET")
   receipt="$(mktemp "${TMPDIR:-/tmp}/masc-dune-build-receipt.XXXXXX")"
   if ! write_dune_build_receipt "$receipt" || ! read_dune_build_receipt "$receipt"; then
     rm -f "$receipt"

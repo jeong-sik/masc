@@ -110,6 +110,12 @@ val record_scan_skipped :
 
 val list_runs : t -> row list
 val get : t -> run_id:string -> row option
+
+val would_retain_review : t -> started_at:float -> bool
+(** Whether a completed review that started then would stay: the registry keeps
+    the {!max_completed_retained} newest ones. When this is false, a missing row
+    does not tell an unpublished review from one that retention dropped. *)
+
 val status_label : run_status -> string
 
 val run_to_yojson : run -> Yojson.Safe.t

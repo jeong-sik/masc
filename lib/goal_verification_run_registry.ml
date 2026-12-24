@@ -490,6 +490,14 @@ let row_of_entry (entry : Store.entry) =
 let list_runs t = List.map row_of_entry (Store.list_entries t)
 let get t ~run_id = Option.map row_of_entry (Store.get_metadata t ~id:run_id)
 
+let would_retain_review t ~started_at =
+  let newer = function
+    | Review { started_at = other; status = Completed _; _ } -> other > started_at
+    | Review { status = Running; _ } | Scan_skipped _ -> false
+  in
+  List.length (List.filter newer (list_runs t)) < max_completed_retained
+;;
+
 let status_label = function
   | Running -> "running"
   | Completed { outcome; _ } -> outcome_label outcome

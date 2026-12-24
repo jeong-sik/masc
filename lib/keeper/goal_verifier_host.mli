@@ -24,7 +24,8 @@ val needs_recovery :
   registry:Goal_verification_run_registry.t -> Goal_verifier_worker.retained ->
   (bool, error) result
 (** Discover unfinished judgment/commit and missing final registry publication
-    independently of today's Goal phase. No dispatch or proof effect. *)
+    independently of today's Goal phase. A review too old for the registry to
+    keep is not a missing publication. No dispatch or proof effect. *)
 
 val commit_proof :
   config:Workspace_utils_backend_setup.config -> store:Lane_addon_store.t ->

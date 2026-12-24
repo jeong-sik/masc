@@ -161,10 +161,17 @@ let publish ~store ~registry retained ~outcome =
     let* _ = observer_ack ~store retained Observer.Completion completion in Ok ()
 
 let needs_recovery ~registry retained =
+  (* An absent row means an unpublished review only while the registry would
+     keep the row. Publishing an older one again adds a row that retention drops
+     at once, so the next start would find it absent again. *)
+  let unpublished () =
+    R.would_retain_review registry ~started_at:(W.run_identity retained).started_at in
   let terminal ~conflicted =
     let* expected = completion ~registry retained in
     let* row = read_registry ~registry retained in
     match row with
+    | None when conflicted -> Ok (unpublished ())
+    (* A finished proof is acknowledged on its original, whatever the registry keeps. *)
     | None | Some {R.status=R.Running; _} -> Ok true
     | Some {R.status=R.Completed {outcome; evaluated_verdict; evaluator_runtime; tools; elapsed_s}; _} ->
       if not (same_facts expected ~evaluated_verdict ~evaluator_runtime ~tools ~elapsed_s)
@@ -182,7 +189,8 @@ let needs_recovery ~registry retained =
     (match row with
      | Some {R.status=R.Completed {evaluated_verdict; evaluator_runtime; tools; elapsed_s; _}; _} ->
        Ok (not (same_facts expected ~evaluated_verdict ~evaluator_runtime ~tools ~elapsed_s))
-     | None | Some {R.status=R.Running; _} -> Ok true)
+     | None -> Ok (unpublished ())
+     | Some {R.status=R.Running; _} -> Ok true)
   | Finished _ ->
     (match (P.observer (W.progress retained)).completion with
      | Observer.Acknowledged receipt ->

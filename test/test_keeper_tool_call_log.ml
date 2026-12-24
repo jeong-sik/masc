@@ -2812,6 +2812,72 @@ let test_commit_callback_bypasses_async_queue ~success env =
         1
         (List.length (read_recent ~n:1 ()))))
 
+(* The one pool worker is held, so the call waits for its row when the
+   cancellation arrives. *)
+let test_a_call_cancelled_while_the_pool_builds_its_row_keeps_the_row env =
+  with_tmp_log (fun () ->
+    Eio.Switch.run @@ fun sw ->
+    let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+    Domain_pool_ref.set pool;
+    Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+    let started, job_started = Eio.Promise.create () in
+    let go, release_job = Eio.Promise.create () in
+    let calling, call_started = Eio.Promise.create () in
+    let committed = ref false in
+    Eio.Fiber.all
+      [ (fun () ->
+          Domain_pool.submit_cpu ~name:"holds the worker" pool (fun () ->
+            Eio.Promise.resolve job_started ();
+            Eio.Promise.await go))
+      ; (fun () ->
+          Eio.Promise.await started;
+          match
+            Eio.Cancel.sub (fun cancellation ->
+              Eio.Promise.resolve call_started cancellation;
+              Keeper_tool_call_log.log_call ~keeper_name:"cancelled-k" ~tool_name:"Read"
+                ~input:(`Assoc [ "path", `String "a.txt" ]) ~output_text:"the answer"
+                ~duration_ms:1.0 ~wire_outcome:Tool_result.Ok
+                ~on_committed:(fun () -> committed := true) ();
+              Eio.Fiber.check ())
+          with
+          | () -> Alcotest.fail "the call was not cancelled"
+          | exception Eio.Cancel.Cancelled _ -> ())
+      ; (fun () ->
+          let cancellation = Eio.Promise.await calling in
+          Eio.Fiber.yield ();
+          Eio.Cancel.cancel cancellation (Failure "the turn stopped");
+          Eio.Promise.resolve release_job ())
+      ];
+    Alcotest.(check bool) "the caller was told of the commit" true !committed;
+    match read_recent ~keeper_name:"cancelled-k" () with
+    | [ row ] ->
+      Alcotest.(check (option string)) "the row carries the output" (Some "the answer")
+        (Safe_ops.json_string_opt "output" row)
+    | rows -> Alcotest.failf "the ledger holds %d rows, not 1" (List.length rows))
+;;
+
+(* The row is in the ledger before anyone is told, and a call stopped while
+   the one it tells keeps it waiting ends there. *)
+let test_a_stopped_call_does_not_wait_for_whom_it_tells () =
+  with_tmp_log (fun () ->
+    let telling, told = Eio.Promise.create () in
+    let ended =
+      Eio.Fiber.first
+        (fun () ->
+          Keeper_tool_call_log.log_call ~keeper_name:"stopped-k" ~tool_name:"Read"
+            ~input:(`Assoc [ "path", `String "a.txt" ]) ~output_text:"the answer"
+            ~duration_ms:1.0 ~wire_outcome:Tool_result.Ok
+            ~on_committed:(fun () ->
+              Eio.Promise.resolve told ();
+              Eio.Fiber.await_cancel ()) ();
+          `Reader_answered)
+        (fun () -> Eio.Promise.await telling; `Stopped)
+    in
+    Alcotest.(check bool) "the call ended when it was stopped" true (ended = `Stopped);
+    Alcotest.(check int) "its row is in the ledger" 1
+      (List.length (read_recent ~keeper_name:"stopped-k" ())))
+;;
+
 let test_commit_observers_keep_durable_occurrences_and_fiber_scopes env =
   with_tmp_log (fun () -> Eio.Switch.run (fun sw ->
     Keeper_tool_call_log.start_flush_fiber ~sw ~clock:(Eio.Stdenv.clock env);
@@ -4560,6 +4626,10 @@ let () =
             (test_commit_callback_bypasses_async_queue ~success:true)
         ; eio_env_test "failed tool row commits before publication"
             (test_commit_callback_bypasses_async_queue ~success:false)
+        ; eio_env_test "a call cancelled while the pool builds its row keeps the row"
+            test_a_call_cancelled_while_the_pool_builds_its_row_keeps_the_row
+        ; eio_test "a stopped call does not wait for whom it tells"
+            test_a_stopped_call_does_not_wait_for_whom_it_tells
         ; eio_env_test "durable commit observations retain original identities and fiber scopes"
             test_commit_observers_keep_durable_occurrences_and_fiber_scopes
         ; eio_test "actor handoff retains original observer scope and explicit absence"

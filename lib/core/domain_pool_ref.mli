@@ -36,3 +36,8 @@ val submit_io_or_inline : name:string -> (unit -> 'a) -> 'a
 val submit_cpu_or_inline : name:string -> (unit -> 'a) -> 'a
 (** CPU-bound variant of {!submit_io_or_inline}, with the same
     absent-pool and non-Eio-caller inline fallback. *)
+
+val submit_cpu_to_end_or_inline : name:string -> (unit -> 'a) -> 'a
+(** {!submit_cpu_or_inline} for a caller that must have the answer: a
+    cancellation of the caller waits until the job has returned, as it would
+    if the caller's own fiber did the work without a suspension. *)

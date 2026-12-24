@@ -57,3 +57,9 @@ let submit_cpu_or_inline ~name f =
   | Some _, Eio_guard.Non_eio
   | None, (Eio_guard.Eio_fiber | Eio_guard.Non_eio) -> f ()
 ;;
+
+let submit_cpu_to_end_or_inline ~name f =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Cancel.protect (fun () -> submit_cpu_or_inline ~name f)
+  | Eio_guard.Non_eio -> f ()
+;;

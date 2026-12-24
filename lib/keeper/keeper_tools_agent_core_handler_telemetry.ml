@@ -59,6 +59,7 @@ let json_field key = function
 let tool_io_preview_fields ~tool_name ~input ?output () =
   if is_board_tool tool_name then [ "tool_io_redacted", `Bool true ]
   else
+  Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ @@ fun () ->
   let input_preview = Observability_redact.redact_tool_input ~tool_name input in
   let output_preview =
     match output with

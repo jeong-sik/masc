@@ -125,7 +125,7 @@ let digest_request ~seen ~tools ~messages =
   in
   let digests =
     { tool_schema_sha256s = List.map tool_sha256 tools
-    ; messages = Array.of_list (List.map message_digest messages)
+    ; messages = Large_array.of_list (List.map message_digest messages)
     }
   in
   digests, List.rev !fresh
@@ -309,7 +309,7 @@ let digests_of_parts (parts : Keeper_provider_input_snapshot.part list) =
     | [] ->
       Ok
         { tool_schema_sha256s = List.rev tools
-        ; messages = Array.of_list (List.rev messages)
+        ; messages = Large_array.of_list (List.rev messages)
         }
     | (part : Keeper_provider_input_snapshot.part) :: rest ->
       (match part.part_kind with

@@ -230,8 +230,8 @@ let openings_from ~first_message messages =
   { first_message
   ; message_count = List.length labelled
   ; atom_count
-  ; openers = Array.of_list (List.rev openers_rev)
-  ; labels = Array.of_list (List.map snd labelled)
+  ; openers = Large_array.of_list (List.rev openers_rev)
+  ; labels = Large_array.of_list (List.map snd labelled)
   }
 ;;
 

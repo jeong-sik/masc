@@ -191,7 +191,7 @@ type in_turn_overflow_demotion =
 let droppable_current_turn_tool_atoms ~first_atom ~already_dropped messages =
   let already_dropped = Message_indices.of_list already_dropped in
   let labelled, _ = Runtime_model_input_tail_window.annotate messages in
-  let labels = Array.of_list (List.map snd labelled) in
+  let labels = Large_array.of_list (List.map snd labelled) in
   let remaining_atoms =
     Array.fold_left
       (fun acc label ->
@@ -826,7 +826,7 @@ let compose_carried_model_input_internal
      The atoms, the messages and every block but the replaced results are
      the ones [messages] holds. *)
   let first_atom, _allow_empty_history = projection_start ~atom_count:history_atom_count start in
-  let source_labels = Array.of_list (List.map snd source_labelled) in
+  let source_labels = Large_array.of_list (List.map snd source_labelled) in
   let is_transmitted index =
     match source_labels.(index) with
     | Runtime_model_input_tail_window.Pinned -> true

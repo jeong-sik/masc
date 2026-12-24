@@ -1058,7 +1058,9 @@ class ModelStep:
                 # The settings are in the way, and this screen shows a part of them.
                 raise Refused(str(refused) + '. The Models screen can change that.', refusals=refused.refusals)
             raise
-        for warning in answer['warnings']:
+        keys = ['The key of ' + label + ' is still on this computer. If nothing else uses it, revoke it where it was made.'
+                for label in answer['keys_left']]
+        for warning in keys + answer['warnings']:
             print(paint('! ', 'warn') + terminal_text(warning), file=sys.stderr)
         self.look()
         return answer

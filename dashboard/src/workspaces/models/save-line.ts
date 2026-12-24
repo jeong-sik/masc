@@ -101,6 +101,8 @@ interface Writing {
   /** `null` where the screen cannot draw it. */
   readonly drawn: ModelSettings | null
   readonly wanted: Held
+  /** What is told in the place of the answer when that is lost, and it was saved all the same. */
+  readonly unanswered: readonly BilingualCopy[]
 }
 
 type Failed = Extract<Outcome, { readonly kind: 'failed' }>
@@ -226,7 +228,7 @@ export function createSaveLine(server: LineServer): SaveLine {
       if (settings === null || sessionSignal.aborted) return failed()
       const writing = draw(settings)
       if (writing === null) return { kind: 'gone' }
-      const { changes, drawn, wanted } = writing
+      const { changes, drawn, wanted, unanswered } = writing
       const before = heldBy(parts, settings)
       if (holdSame(wanted, before)) return { kind: 'saved', saved: null }
       if (!expected.some((ground) => holdSame(ground, before))) return { kind: 'overtaken', held: before }
@@ -257,7 +259,7 @@ export function createSaveLine(server: LineServer): SaveLine {
           // The answer was lost, not necessarily the save.
           const { read, wasUnheard } = await readBack(sessionSignal)
           if (sessionSignal.aborted || read === null) return failed()
-          if (holdSame(wanted, heldBy(parts, read))) return { kind: 'saved', saved: { onto: settings, warnings: [], changes: null, before, after: wanted } }
+          if (holdSame(wanted, heldBy(parts, read))) return { kind: 'saved', saved: { onto: settings, warnings: unanswered, changes: null, before, after: wanted } }
           // What went wrong with the connection is over once the settings are read.
           return { ...failed(wasUnheard ? '' : answer.message), held: before }
         }
@@ -332,7 +334,7 @@ export function createSaveLine(server: LineServer): SaveLine {
       const parts = partsOf(edit)
       const draw = (settings: ModelSettings): Writing | null => {
         const drawn = edit.draw(settings)
-        return drawn && { changes: edit.changes(drawn, settings), drawn, wanted: heldBy(parts, drawn) }
+        return drawn && { changes: edit.changes(drawn, settings), drawn, wanted: heldBy(parts, drawn), unanswered: edit.unanswered ? [edit.unanswered] : [] }
       }
       const send = (sessionSignal: AbortSignal) => {
         const told = unsaved.peek()
@@ -369,7 +371,7 @@ export function createSaveLine(server: LineServer): SaveLine {
       // Without the yes, what somebody else changed is no ground. It is compared anew, as they may have put it back since.
       const grounds = [last.after, ...(last.outcome?.kind === 'overtaken' && !isAgreed ? [] : groundsOf(last.outcome))]
       const draw = (settings: ModelSettings): Writing | null =>
-        goneSince(last, settings) === undefined ? { changes, drawn: null, wanted: last.before } : null
+        goneSince(last, settings) === undefined ? { changes, drawn: null, wanted: last.before, unanswered: [] } : null
       return alone({ kind: 'take_back', isUnheard: false }, (sessionSignal) => write(sessionSignal, partsOf(last.edit), grounds, draw), (written) => {
         if (written.kind === 'saved') unsaved.value = null
         undo.value = { ...last, outcome: written, warnings: written.kind === 'saved' ? written.saved?.warnings ?? [] : [] }

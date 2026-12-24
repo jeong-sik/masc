@@ -33,6 +33,12 @@ export interface LineServer {
   save(revision: string, changes: readonly Change[] | UndoChanges): Promise<SaveAnswer>
 }
 
+/** A key in a file outlives its account: another workspace of the computer may use it. */
+export const keyLeft = (account: string): BilingualCopy => ({
+  ko: `「${account}」 계정의 키는 이 컴퓨터에 남아 있습니다. 다른 곳에서 쓰지 않으면 키를 만든 곳에서 폐기하세요.`,
+  en: `The key of “${account}” is still on this computer. If nothing else uses it, revoke it where it was made.`,
+})
+
 /**
  * What a save left for a person to know, `null` when the answer does not say. The server names the accounts whose keys
  * are still in their files, and says the rest in sentences of its own.
@@ -40,10 +46,7 @@ export interface LineServer {
 export function readWarnings(raw: unknown): readonly BilingualCopy[] | null {
   if (!isRecord(raw) || !isStringArray(raw.keys_left) || !isStringArray(raw.warnings)) return null
   return [
-    ...raw.keys_left.map((account) => ({
-      ko: `「${account}」 계정의 키는 이 컴퓨터에 남아 있습니다. 다른 곳에서 쓰지 않으면 키를 만든 곳에서 폐기하세요.`,
-      en: `The key of “${account}” is still on this computer. If nothing else uses it, revoke it where it was made.`,
-    })),
+    ...raw.keys_left.map(keyLeft),
     ...raw.warnings.map((text) => ({ ko: text, en: text })),
   ]
 }

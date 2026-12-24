@@ -17,6 +17,8 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
 }) {
   const [saved, setSaved] = useState<readonly SavedSecret[] | null>(null)
   const [readError, setReadError] = useState<string | null>(null)
+  /** The server keeps no secret for a Keeper that never ran: it answers 404 to the read and to a save. */
+  const [neverRan, setNeverRan] = useState(false)
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
   const [scope, setScope] = useState<SecretScope>('keeper')
@@ -32,6 +34,7 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
     void fetchKeeperSecretsApi(keeperName, ctrl.signal).then((res) => {
       if (ctrl.signal.aborted) return
       if (res.ok) setSaved(res.value)
+      else if (res.error.status === 404) setNeverRan(true)
       else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') setReadError(readFailureMessage(res.error))
     })
     return () => {
@@ -78,6 +81,13 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
     // The server deletes the saved file. A name that a 1Password reference gives stays.
     if (left.some((other) => rowKey(other) === rowKey(secret))) setError(`${secret.name}: 1Password 참조로 받는 값이라 서버의 refs.toml에서 지워야 합니다.`)
     else nameRef.current?.focus()
+  }
+
+  if (neverRan) {
+    return html`
+      <div className="kp-card-head"><h3>시크릿</h3></div>
+      <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-secrets-never-ran">이 Keeper를 한 번 켜면 환경변수로 넣을 값을 저장할 수 있습니다.</p>
+    `
   }
 
   return html`

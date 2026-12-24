@@ -404,6 +404,14 @@ describe('Keeper connections', () => {
     expect((await view.findByText(/^FROM_REFERENCE: /)).getAttribute('role')).toBe('alert')
   })
 
+  it('offers no secret form for a Keeper the server has no record of', async () => {
+    const view = setup(url => url.endsWith('/composite')
+      ? json({ error: 'keeper "sangsu" not found' }, 404)
+      : json({ providers: [github] }))
+    expect(await view.findByTestId('keeper-secrets-never-ran')).toBeTruthy()
+    expect(view.queryByRole('button', { name: '시크릿 저장' })).toBeNull()
+  })
+
   it('maintains a rejected operation when refreshing provider data and keeps problems outside the picker', async () => {
     let reads = 0
     const view = setup(url => {

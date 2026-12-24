@@ -71,8 +71,12 @@ module Strict : sig
   val version_of_stats : Unix.stats -> version
   val stat_regular : string -> version option
   val lstat_regular : string -> version option
+  val lstat_directory : string -> version option
   val lstat_any : string -> version option
   val same_version : version -> version -> bool
+
+  val settled : now:float -> version -> bool
+  (** {!Fs_compat.file_times_settled} of this version's times. *)
 
   type 'a t
   type read_stamp

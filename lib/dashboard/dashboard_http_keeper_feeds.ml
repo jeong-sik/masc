@@ -176,131 +176,25 @@ let timed_ts = function
 
 module Kept = Dated_jsonl_kept_days
 module Keeper_map = Map.Make (String)
-
-(* Every listed Keeper's metrics day files of the widest window, per
-   workspace, kept between reads (RFC-0480 §8 decision 2). A read folds only
-   what each file gained since the last one. *)
-type dir_stamp =
-  { ds_dev : int
-  ; ds_ino : int
-  ; ds_mtime : float
-  ; ds_ctime : float
-  ; ds_perm : int
-  ; ds_uid : int
-  ; ds_gid : int
-  }
-
-type dir_observation =
-  | Dir_missing
-  | Dir_present of dir_stamp
-  | Dir_unusable
-
-type file_stamp =
-  { fs_dev : int
-  ; fs_ino : int
-  ; fs_size : int
-  ; fs_mtime : float
-  ; fs_ctime : float
-  ; fs_perm : int
-  ; fs_uid : int
-  ; fs_gid : int
-  }
-
-let settle_window_s = 0.05
-
-let is_settled ~now ~mtime ~ctime =
-  now -. mtime >= settle_window_s && now -. ctime >= settle_window_s
-
-let observe_dir path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR
-    ; st_dev
-    ; st_ino
-    ; st_mtime
-    ; st_ctime
-    ; st_perm
-    ; st_uid
-    ; st_gid
-    ; _
-    } ->
-      Dir_present
-        { ds_dev = st_dev
-        ; ds_ino = st_ino
-        ; ds_mtime = st_mtime
-        ; ds_ctime = st_ctime
-        ; ds_perm = st_perm
-        ; ds_uid = st_uid
-        ; ds_gid = st_gid
-        }
-  | { Unix.st_kind =
-        Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-    ; _
-    } -> Dir_unusable
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Dir_missing
-  | exception Unix.Unix_error _ -> Dir_unusable
-
-let dir_stamp_equal (a : dir_stamp) (b : dir_stamp) =
-  a.ds_dev = b.ds_dev
-  && a.ds_ino = b.ds_ino
-  && Float.equal a.ds_mtime b.ds_mtime
-  && Float.equal a.ds_ctime b.ds_ctime
-  && a.ds_perm = b.ds_perm
-  && a.ds_uid = b.ds_uid
-  && a.ds_gid = b.ds_gid
-
-let lstat_regular_file path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_REG
-    ; st_dev
-    ; st_ino
-    ; st_size
-    ; st_mtime
-    ; st_ctime
-    ; st_perm
-    ; st_uid
-    ; st_gid
-    ; _
-    } ->
-      Some
-        { fs_dev = st_dev
-        ; fs_ino = st_ino
-        ; fs_size = st_size
-        ; fs_mtime = st_mtime
-        ; fs_ctime = st_ctime
-        ; fs_perm = st_perm
-        ; fs_uid = st_uid
-        ; fs_gid = st_gid
-        }
-  | { Unix.st_kind =
-        Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-    ; _
-    } -> None
-  | exception Unix.Unix_error _ -> None
-
-let file_stamp_equal (a : file_stamp) (b : file_stamp) =
-  a.fs_dev = b.fs_dev
-  && a.fs_ino = b.fs_ino
-  && a.fs_size = b.fs_size
-  && Float.equal a.fs_mtime b.fs_mtime
-  && Float.equal a.fs_ctime b.fs_ctime
-  && a.fs_perm = b.fs_perm
-  && a.fs_uid = b.fs_uid
-  && a.fs_gid = b.fs_gid
+module Version = File_version_cache.Strict
 
 let capture_file_stamps ~now_before ~now_after paths =
   let rec loop acc = function
     | [] -> Some (List.rev acc)
     | path :: rest ->
-        (match lstat_regular_file path with
+        (match Version.lstat_regular path with
          | Some st
-           when is_settled ~now:now_before ~mtime:st.fs_mtime ~ctime:st.fs_ctime
-                && is_settled ~now:now_after ~mtime:st.fs_mtime ~ctime:st.fs_ctime ->
+           when Version.settled ~now:now_before st && Version.settled ~now:now_after st ->
              loop ((path, st) :: acc) rest
          | Some _ | None -> None)
   in
   loop [] paths
 
 let max_cached_workspaces = 32
+
+(* Every listed Keeper's metrics day files of the widest window, per
+   workspace, kept between reads (RFC-0480 §8 decision 2). A read folds only
+   what each file gained since the last one. *)
 let kept : (string, file_rows Kept.t Keeper_map.t) Hashtbl.t = Hashtbl.create 1
 let kept_mu = Stdlib.Mutex.create ()
 
@@ -630,8 +524,8 @@ type workspace_cost_readings =
 
 type cached_inventory =
   { ci_dir_path : string
-  ; ci_dir_stamp : dir_stamp
-  ; ci_meta_stamps : (string * file_stamp) list
+  ; ci_dir_stamp : Version.version
+  ; ci_meta_stamps : (string * Version.version) list
   ; ci_present_names : string list
   }
 
@@ -656,26 +550,17 @@ let try_warm_inventory ~now ~(config : Workspace.config) =
   match cached with
   | None -> None
   | Some entry ->
-      let dir_ok =
-        match observe_dir entry.ci_dir_path with
-        | Dir_present observed ->
-            dir_stamp_equal entry.ci_dir_stamp observed
-            && is_settled ~now ~mtime:observed.ds_mtime ~ctime:observed.ds_ctime
-        | Dir_missing | Dir_unusable -> false
+      let unchanged expected = function
+        | Some observed ->
+            Version.same_version expected observed && Version.settled ~now observed
+        | None -> false
       in
-      if not dir_ok then None
-      else
-        let metas_ok =
-          List.for_all
-            (fun (path, expected) ->
-              match lstat_regular_file path with
-              | Some observed ->
-                  file_stamp_equal expected observed
-                  && is_settled ~now ~mtime:observed.fs_mtime ~ctime:observed.fs_ctime
-              | None -> false)
-            entry.ci_meta_stamps
-        in
-        if metas_ok then Some entry.ci_present_names else None
+      if unchanged entry.ci_dir_stamp (Version.lstat_directory entry.ci_dir_path)
+         && List.for_all
+              (fun (path, expected) -> unchanged expected (Version.lstat_regular path))
+              entry.ci_meta_stamps
+      then Some entry.ci_present_names
+      else None
 
 let try_warm_workspace_costs ~(config : Workspace.config) : workspace_cost_readings option =
   (* NDT-OK: request-time clock for a cost window; a dashboard read, not durable output. *)
@@ -714,7 +599,7 @@ let refresh_workspace_costs_once ~(config : Workspace.config)
     (Atomic.get keeper_costs_refresh_hook);
   let now_before = Unix.gettimeofday () in
   let inv_dir = Workspace.keepers_runtime_dir config in
-  let inv_dir_before = observe_dir inv_dir in
+  let inv_dir_before = Version.lstat_directory inv_dir in
   match Keeper_meta_store.keeper_names_result config with
   | exception ((Eio.Io _ | Unix.Unix_error _ | Sys_error _) as exn) ->
       clear_inventory_cache ~base_path:config.base_path;
@@ -754,11 +639,11 @@ let refresh_workspace_costs_once ~(config : Workspace.config)
       let cached_inv =
         if not !all_metas_cacheable then None
         else
-          match inv_dir_before, observe_dir inv_dir with
-          | Dir_present before_st, Dir_present after_st
-            when dir_stamp_equal before_st after_st
-                 && is_settled ~now:now_before ~mtime:before_st.ds_mtime ~ctime:before_st.ds_ctime
-                 && is_settled ~now:now_after_inv ~mtime:after_st.ds_mtime ~ctime:after_st.ds_ctime ->
+          match inv_dir_before, Version.lstat_directory inv_dir with
+          | Some before_st, Some after_st
+            when Version.same_version before_st after_st
+                 && Version.settled ~now:now_before before_st
+                 && Version.settled ~now:now_after_inv after_st ->
               (match capture_file_stamps ~now_before ~now_after:now_after_inv (List.rev !meta_paths_rev) with
                | Some ci_meta_stamps ->
                    Some
@@ -768,8 +653,7 @@ let refresh_workspace_costs_once ~(config : Workspace.config)
                      ; ci_present_names = present_names
                      }
                | None -> None)
-          | Dir_present _, (Dir_present _ | Dir_missing | Dir_unusable)
-          | (Dir_missing | Dir_unusable), (Dir_present _ | Dir_missing | Dir_unusable) -> None
+          | (Some _ | None), (Some _ | None) -> None
       in
       (match cached_inv with
        | Some entry -> store_inventory_cache ~base_path:config.base_path entry

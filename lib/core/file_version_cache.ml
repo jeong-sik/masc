@@ -214,10 +214,22 @@ module Strict = struct
     | exception Unix.Unix_error _ -> None
   ;;
 
+  let lstat_directory path =
+    match Unix.lstat path with
+    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_DIR) ->
+      Some (version_of_stats stats)
+    | _stats -> None
+    | exception Unix.Unix_error _ -> None
+  ;;
+
   let lstat_any path =
     match Unix.lstat path with
     | stats -> Some (version_of_stats stats)
     | exception Unix.Unix_error _ -> None
+  ;;
+
+  let settled ~now (version : version) =
+    Fs_compat.file_times_settled ~now ~mtime:version.mtime ~ctime:version.ctime
   ;;
 
   let same_version left right =

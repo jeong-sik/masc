@@ -414,14 +414,6 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Reset local buffer when keeper or epoch changes.
-  useEffect(() => {
-    setTermState(createInitialTerminalState())
-    setConnDetail(null)
-    setHostLogsData(null)
-    setHostLogsError(null)
-  }, [keeperName, epoch])
-
   // Authenticated fetch SSE stream to GET /api/v1/dashboard/execute-output/:keeper
   useEffect(() => {
     const trimmed = typeof keeperName === 'string' ? keeperName.trim() : ''

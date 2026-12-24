@@ -3,8 +3,8 @@
 type admission = Fresh of Keeper_execution_scope_id.t
 type observation = private
   { tool_name : string
-  ; input_fingerprint : string option
-  ; output_fingerprint : string option
+  ; input_fingerprint : Agent_core_sha256.t option
+  ; output_fingerprint : Agent_core_sha256.t option
   }
 type t
 type error =
@@ -13,9 +13,9 @@ type error =
   | Unknown_scope of Keeper_execution_scope_id.t
   | Restore_target_conflict
 val error_to_string : error -> string
-val observation : tool_name:string -> input_fingerprint:string option ->
-  output_fingerprint:string option -> (observation, error) result
-(** Validate nonblank tool names and canonicalize SHA-256 fingerprints. *)
+val observation : tool_name:string -> input_fingerprint:Agent_core_sha256.t option ->
+  output_fingerprint:Agent_core_sha256.t option -> (observation, error) result
+(** A blank tool name is refused. *)
 val empty : t
 val active : t -> Keeper_execution_scope_id.t option
 val scope_ids : t -> Keeper_execution_scope_id.t list

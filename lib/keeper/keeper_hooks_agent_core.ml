@@ -982,12 +982,12 @@ let make_hooks
              ?input_fingerprint:
                (Option.map
                   (fun (d : Keeper_tool_progress_identity.io_fingerprints) ->
-                     d.input_fingerprint)
+                     Agent_core_sha256.to_hex d.input_fingerprint)
                   progress_io_fingerprints)
              ?output_fingerprint:
                (Option.map
                   (fun (d : Keeper_tool_progress_identity.io_fingerprints) ->
-                     d.output_fingerprint)
+                     Agent_core_sha256.to_hex d.output_fingerprint)
                   progress_io_fingerprints)
              ?on_committed:on_log_committed
              ()

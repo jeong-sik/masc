@@ -22,7 +22,6 @@ http_reasons = ["PROMPT_TOO_LONG"]
 structured_codes = ["context_length_exceeded"]
 structured_types = ["contextoverflow"]
 structured_reasons = ["PROMPT_TOO_LONG"]
-machine_wire_tokens = ["contextOverflow", "context_length_exceeded"]
 
 [account_quota]
 http_codes = ["insufficient_quota"]
@@ -31,24 +30,18 @@ http_reasons = ["QUOTA_EXCEEDED"]
 structured_codes = ["insufficient_quota"]
 structured_types = ["gousagelimiterror"]
 structured_reasons = ["QUOTA_EXCEEDED", "QUOTA_EXHAUSTED"]
-machine_wire_tokens = ["insufficient_quota", "GoUsageLimitError"]
-key_value_reasons = ["reason=QUOTA_EXHAUSTED"]
 
 [rate_limit]
 structured_tokens = ["resource_exhausted"]
-machine_wire_tokens = ["RESOURCE_EXHAUSTED"]
 
 [auth_error]
 structured_tokens = ["unauthenticated"]
-machine_wire_tokens = ["UNAUTHENTICATED"]
 
 [authorization_error]
 structured_tokens = ["permission_denied"]
-machine_wire_tokens = ["PERMISSION_DENIED"]
 
 [provider_unavailable]
 structured_tokens = ["overloaded_error"]
-machine_wire_tokens = ["overloaded_error"]
 
 [glm]
 auth_error = ["1001"]
@@ -188,24 +181,6 @@ let test_fail_closed_validation () =
     (replace_first
        ~needle:"structured_tokens = [\"overloaded_error\"]"
        ~replacement:"structured_tokens = [\"overloaded_error\", \"context_length_exceeded\"]"
-       minimal_valid_toml);
-  expect_error
-    "unbacked machine_wire_token rejected"
-    (replace_first
-       ~needle:"machine_wire_tokens = [\"RESOURCE_EXHAUSTED\"]"
-       ~replacement:"machine_wire_tokens = [\"RESOURCE_EXHAUSTED\", \"unlisted_wire_tok\"]"
-       minimal_valid_toml);
-  expect_error
-    "malformed key_value_reasons without '=' rejected"
-    (replace_first
-       ~needle:"key_value_reasons = [\"reason=QUOTA_EXHAUSTED\"]"
-       ~replacement:"key_value_reasons = [\"QUOTA_EXHAUSTED\"]"
-       minimal_valid_toml);
-  expect_error
-    "unbacked key_value_reasons value rejected"
-    (replace_first
-       ~needle:"key_value_reasons = [\"reason=QUOTA_EXHAUSTED\"]"
-       ~replacement:"key_value_reasons = [\"reason=NOT_IN_STRUCTURED_REASONS\"]"
        minimal_valid_toml)
 ;;
 
@@ -312,8 +287,6 @@ let test_vendor_tokens_classify_identically () =
     (Catalog.is_structured_auth_token "UNAUTHENTICATED");
   check bool "Google PERMISSION_DENIED authorization" true
     (Catalog.is_structured_authorization_token "PERMISSION_DENIED");
-  check bool "Google reason=QUOTA_EXHAUSTED key-value reason" true
-    (Catalog.is_account_quota_key_value_reason "reason" "QUOTA_EXHAUSTED");
   check
     (list string)
     "Gemini cachedContent markers"
@@ -392,8 +365,6 @@ let test_vendor_tokens_classify_identically () =
   check bool "GoUsageLimitError case-insensitive structured type" true
     (Catalog.is_structured_quota_type "GoUsageLimitError");
   (* Muse ACP contextOverflow *)
-  check bool "Muse contextOverflow exact machine wire token" true
-    (Catalog.is_exact_machine_wire_token "contextOverflow");
   check bool "Muse contextOverflow structured type" true
     (Catalog.is_structured_context_overflow_type "contextOverflow");
   (match
@@ -402,12 +373,7 @@ let test_vendor_tokens_classify_identically () =
    with
    | Some (Retry.Signal_context_overflow { message = "window full"; limit = None }) -> ()
    | _ -> fail "Muse contextOverflow JSON must classify as Signal_context_overflow");
-  (match Retry.classify_machine_tokens "turn failed: contextOverflow" with
-   | Some (Retry.Signal_context_overflow _) -> ()
-   | _ -> fail "Muse contextOverflow machine token must classify as Signal_context_overflow");
   (* Muse ACP inputTooLarge *)
-  check bool "Muse inputTooLarge exact machine wire token" true
-    (Catalog.is_exact_machine_wire_token "inputTooLarge");
   check bool "Muse inputTooLarge structured type" true
     (Catalog.is_structured_context_overflow_type "inputTooLarge");
   (match
@@ -423,16 +389,7 @@ let test_vendor_tokens_classify_identically () =
    with
    | Some (Retry.Signal_context_overflow { message = "Invalid params"; limit = None }) -> ()
    | _ ->
-     fail "Muse inputTooLarge JSON with fallback must preserve fallback message");
-  (match Retry.classify_machine_tokens "rpc -32602: inputTooLarge" with
-   | Some (Retry.Signal_context_overflow _) -> ()
-   | _ -> fail "Muse inputTooLarge machine token must classify as Signal_context_overflow");
-  (* Ordinary English prose words must NOT be exact machine wire tokens *)
-  List.iter
-    (fun word ->
-       check bool ("prose word excluded from machine_wire_tokens: " ^ word) false
-         (Catalog.is_exact_machine_wire_token word))
-    [ "forbidden"; "unauthorized"; "unavailable"; "overloaded"; "throttled" ]
+     fail "Muse inputTooLarge JSON with fallback must preserve fallback message")
 ;;
 
 let test_provider_wire_boundary_helpers () =
@@ -443,28 +400,7 @@ let test_provider_wire_boundary_helpers () =
   check (option (float 0.001)) "protobuf rejects negative" None
     (Wire.parse_protobuf_duration_seconds "-5s");
   check (option (float 0.001)) "protobuf rejects unitless" None
-    (Wire.parse_protobuf_duration_seconds "39");
-  check (option int) "HTTP/1.1 503 extracted" (Some 503)
-    (Wire.http_status_of_machine_tokens "HTTP/1.1 503 Service Unavailable");
-  check (option int) "HTTP 4290 rejected" None
-    (Wire.http_status_of_machine_tokens "HTTP 4290 invalid");
-  (* Quoted JSON inside a valid JSON object is NOT re-scanned *)
-  let quoted_only =
-    Wire.scan_embedded_json_slices
-      {|{"message":"user quoted {\"error\":{\"code\":429}} in prose"}|}
-  in
-  check int "single valid JSON returns 1 top-level slice" 1 (List.length quoted_only);
-  (* Unbalanced prefix + embedded object extracts the valid inner object *)
-  let embedded =
-    Wire.scan_embedded_json_slices
-      {|{unbalanced {"error":{"code":"context_length_exceeded"}}|}
-  in
-  check int "unbalanced prefix yields embedded object" 1 (List.length embedded);
-  (* Key=value reason extraction via Provider_wire_boundary *)
-  let text = "quota spent reason=QUOTA_EXHAUSTED" in
-  let signals = Wire.signals_of_machine_tokens text (Wire.extract_ascii_tokens text) in
-  check bool "signals_of_machine_tokens captures reason=QUOTA_EXHAUSTED" true
-    (Retry.signals_indicate_account_quota signals)
+    (Wire.parse_protobuf_duration_seconds "39")
 ;;
 
 let () =
@@ -487,7 +423,7 @@ let () =
         ] )
     ; ( "wire_boundary"
       , [ test_case
-            "Provider_wire_boundary extraction and scanning invariants"
+            "Provider_wire_boundary parses protobuf durations"
             `Quick
             test_provider_wire_boundary_helpers
         ] )

@@ -1,8 +1,8 @@
 # External Vendor API Error Wire Signal Catalog
 #
 # Single declarative source of truth for external LLM provider wire error codes,
-# types, gRPC statuses, detail reasons, exact machine wire tokens, Z.AI/GLM
-# numeric error classes, and Gemini cachedContent markers.
+# types, gRPC statuses, detail reasons, Z.AI/GLM numeric error classes, and
+# Gemini cachedContent markers.
 #
 # Embedded at compile time into [Llm_provider.Vendor_error_catalog] via
 # [packages/agent_core/lib/llm_provider/dune].
@@ -29,10 +29,6 @@
 # - Every required section and list must exist and be non-empty.
 # - No blank, leading/trailing-whitespace, or duplicate items within a list.
 # - All 6 semantic structured error classes are pairwise disjoint.
-# - Every [machine_wire_tokens] entry is exact-case matched on ASCII word
-#   boundaries (ordinary English prose words such as "forbidden",
-#   "unauthorized", "unavailable" are deliberately excluded) and maps to its
-#   owning class's structured matcher.
 # - All 6 [glm] code classes are mutually disjoint and stay isolated to the
 #   GLM codec ([Backend_glm]), never leaking into provider-neutral tables.
 
@@ -61,7 +57,7 @@ http_reasons = [
   "PROMPT_TOO_LONG",
 ]
 
-# Status-optional structured JSON / ACP / CLI classifier tables
+# Status-optional structured JSON classifier tables
 # (codes/types matched ASCII lowercase; reasons matched ASCII UPPERCASE).
 structured_codes = [
   "context_overflow",
@@ -96,28 +92,6 @@ structured_reasons = [
   "CONTEXT_WINDOW_EXCEEDED",
   "PROMPT_TOO_LONG",
   "MAX_TOKENS_EXCEEDED",
-]
-
-# Exact case-sensitive ASCII-boundary machine wire tokens for plain-text RPC/CLI errors.
-machine_wire_tokens = [
-  "contextOverflow",
-  "inputTooLarge",
-  "CONTEXT_OVERFLOW",
-  "context_length_exceeded",
-  "CONTEXT_LENGTH_EXCEEDED",
-  "context_window_exceeded",
-  "CONTEXT_WINDOW_EXCEEDED",
-  "model_context_window_exceeded",
-  "model_context_length_exceeded",
-  "max_tokens_exceeded",
-  "MAX_TOKENS_EXCEEDED",
-  "prompt_too_long",
-  "PROMPT_TOO_LONG",
-  "request_too_large",
-  "REQUEST_TOO_LARGE",
-  "exceed_context_size_error",
-  "string_above_max_length",
-  "invalid_argument_prompt_too_long",
 ]
 
 [account_quota]
@@ -162,7 +136,7 @@ http_reasons = [
   "BILLING_DISABLED",
 ]
 
-# Status-optional structured JSON / ACP / CLI classifier tables
+# Status-optional structured JSON classifier tables
 # (codes/types matched ASCII lowercase; reasons matched ASCII UPPERCASE).
 structured_codes = [
   "exceeded_current_quota_error",
@@ -203,34 +177,6 @@ structured_reasons = [
   "BILLING_DISABLED",
 ]
 
-machine_wire_tokens = [
-  "exceeded_current_quota_error",
-  "insufficient_quota",
-  "quota_exceeded",
-  "QUOTA_EXCEEDED",
-  "usage_limit_exceeded",
-  "billing_error",
-  "billing_hard_limit_reached",
-  "billing_api_budget_exhausted",
-  "billing_disabled",
-  "BILLING_DISABLED",
-  "contract_spend_limit_reached",
-  "enforced_spend_limit_reached",
-  "credit_balance_exhausted",
-  "insufficient_balance",
-  "insufficient_balance_error",
-  "payment_required",
-  "PAYMENT_REQUIRED",
-  "key_limit_exceeded",
-  "GoUsageLimitError",
-]
-
-# Exact contiguous key=VALUE wire reason pairs (Google / Antigravity CLI).
-# Key is matched ASCII case-insensitively; VALUE is matched case-sensitively.
-key_value_reasons = [
-  "reason=QUOTA_EXHAUSTED",
-]
-
 [rate_limit]
 # Transient rate-limit signals (Google gRPC RESOURCE_EXHAUSTED, OpenAI
 # rate_limit_exceeded, Anthropic rate_limit_error, HTTP too_many_requests).
@@ -241,20 +187,9 @@ structured_tokens = [
   "too_many_requests",
 ]
 
-machine_wire_tokens = [
-  "RESOURCE_EXHAUSTED",
-  "resource_exhausted",
-  "rate_limit_exceeded",
-  "rate_limit_error",
-  "too_many_requests",
-  "TOO_MANY_REQUESTS",
-]
-
 [auth_error]
 # Authentication failures (Google gRPC UNAUTHENTICATED, Anthropic
 # authentication_error, OpenAI invalid_api_key).
-# "unauthorized" is intentionally omitted from machine_wire_tokens to avoid
-# matching ordinary English prose.
 structured_tokens = [
   "unauthenticated",
   "authentication_error",
@@ -263,18 +198,9 @@ structured_tokens = [
   "unauthorized",
 ]
 
-machine_wire_tokens = [
-  "UNAUTHENTICATED",
-  "invalid_api_key",
-  "authentication_error",
-  "invalid_authentication_error",
-]
-
 [authorization_error]
 # Authorization / permission failures (Google gRPC PERMISSION_DENIED,
 # Anthropic permission_error, OAuth access_denied).
-# "forbidden" is intentionally omitted from machine_wire_tokens to avoid
-# matching ordinary English prose.
 structured_tokens = [
   "permission_denied",
   "permission_error",
@@ -282,17 +208,9 @@ structured_tokens = [
   "access_denied",
 ]
 
-machine_wire_tokens = [
-  "PERMISSION_DENIED",
-  "permission_error",
-  "access_denied",
-]
-
 [provider_unavailable]
 # Transient upstream server / overload failures (Anthropic overloaded_error /
 # api_error, Google gRPC UNAVAILABLE / DEADLINE_EXCEEDED, HTTP 5xx tokens).
-# "unavailable" is intentionally omitted from machine_wire_tokens to avoid
-# matching ordinary English prose.
 structured_tokens = [
   "overloaded_error",
   "api_error",
@@ -304,19 +222,6 @@ structured_tokens = [
   "gateway_timeout",
   "unavailable",
   "deadline_exceeded",
-]
-
-machine_wire_tokens = [
-  "api_error",
-  "internal_error",
-  "overloaded_error",
-  "service_unavailable",
-  "SERVICE_UNAVAILABLE",
-  "DEADLINE_EXCEEDED",
-  "internal_server_error",
-  "bad_gateway",
-  "gateway_timeout",
-  "server_error",
 ]
 
 [glm]

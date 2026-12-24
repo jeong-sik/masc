@@ -12,6 +12,10 @@ import { extractJackModuleKey, type PatchbayCable, type PatchbayPatch } from './
 
 export type RackMode = 'view' | 'edit'
 
+/** 'shelf' is the editing surface. 'stage' draws the same patch on the stages the server laid out, and
+ *  'diagram' as a flowchart of those stages. */
+export type RackView = 'shelf' | 'stage' | 'diagram'
+
 /** The module keys (`moduleAddrKey`) the cables name at either end. */
 export function rackScopeOf(
   cables: readonly Pick<PatchbayCable, 'fromJack' | 'toJack'>[],

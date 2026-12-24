@@ -8,9 +8,10 @@
  * server. 편집 always draws every module.
  */
 
+import { useMemo } from 'react'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
 import { type ParsedModuleAddr, parseModuleAddr } from './patchbay-address'
-import { humanModuleTitle, type PatchbayPatch } from './patchbay-model'
+import { humanModuleTitle, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
 import { rackScopeOf } from './patchbay-rack-scope'
 
 /**
@@ -177,4 +178,45 @@ export function moduleListItems(
     })
     .sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label))
     .map(({ key, label }) => ({ key, label }))
+}
+
+export interface HiddenShelf {
+  /** The modules off the shelf in 보기. */
+  readonly modules: ReadonlySet<string>
+  /** How many of them the cables name. */
+  readonly count: number
+  readonly setHidden: (moduleKey: string, hidden: boolean) => void
+  readonly showAll: () => void
+}
+
+/** The modules this reader hid from a saved patch's 보기. A preview, a walkthrough or a new patch opens in 편집. */
+export function useHiddenShelf(input: {
+  readonly savedPatchId: string | null
+  readonly cables: readonly PatchbayCable[]
+  /** The modules the cables name. */
+  readonly wired: ReadonlySet<string>
+  readonly selectedCableId: string | null
+}): HiddenShelf {
+  const { savedPatchId, cables, wired, selectedCableId } = input
+  const record = hiddenModulesByPatch.value
+  const modules = useMemo(() => {
+    const hidden = savedPatchId === null ? new Set<string>() : new Set(hiddenIn(record, savedPatchId))
+    // Reveal a selected cable without changing the reader's saved shelf preferences.
+    const selected = cables.find((c) => c.id === selectedCableId)
+    if (selected) {
+      for (const key of rackScopeOf([selected])) hidden.delete(key)
+    }
+    return hidden
+  }, [record, savedPatchId, cables, selectedCableId])
+  return {
+    modules,
+    count: [...modules].filter((key) => wired.has(key)).length,
+    setHidden: (moduleKey, hidden) => {
+      if (savedPatchId === null) return
+      hiddenModulesByPatch.value = withModuleHidden(hiddenModulesByPatch.peek(), savedPatchId, wired, moduleKey, hidden)
+    },
+    showAll: () => {
+      if (savedPatchId !== null) hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), savedPatchId)
+    },
+  }
 }

@@ -25,7 +25,6 @@ import {
   type PatchbayMemberStatus,
   type PatchbayOutJack,
   type PatchbayPatch,
-  type PatchbaySnapshot,
   type PatchbayTemplate,
   type PatchbayToolPort,
 } from './patchbay-model'
@@ -439,12 +438,6 @@ export function formatPartialAppliedSuffix(createdCount: number, assignedCount: 
   if (createdCount > 0) parts.push(`그룹 생성 ${createdCount}개`)
   if (assignedCount > 0) parts.push(`Keeper 배정 ${assignedCount}명`)
   return parts.length > 0 ? ` — 이미 반영됨: ${parts.join(', ')}` : ''
-}
-
-export function emptyThroughput(): PatchbaySnapshot['goalThroughput'] {
-  return {
-    linkedGoalIds: [],
-  }
 }
 
 export const DOMAIN_CARD_TITLE = '기본 이벤트'

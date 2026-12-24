@@ -18,7 +18,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -38,7 +37,6 @@ import { resolvePatchIdentity } from './lane-identity'
 import { addonCard, addonSummary } from './patchbay-addon-strip'
 import { useAiCover } from './patchbay-ai-cover'
 import { ApprovalRules } from './patchbay-approval-rules'
-import { cablesWithActivity, useCableActivity } from './patchbay-cable-activity'
 import { useCableConnection } from './patchbay-cable-connection'
 import { useCableFocus } from './patchbay-cable-focus'
 import { useCableHighlight } from './patchbay-cable-highlight'
@@ -46,45 +44,34 @@ import { CableStrip } from './patchbay-cable-strip'
 import { PatchbayCablesSvg } from './patchbay-cables-svg'
 import { useCanvasPoke } from './patchbay-canvas-poke'
 import { RackDiagram } from './patchbay-diagram-view'
-import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch, type UnsavedPatch } from './patchbay-drafts'
 import { editRights } from './patchbay-edit-rights'
 import { ArmedBar, FlowBar } from './patchbay-flow-bar'
-import { NewGroupBar, NewPatchBar, RenameBar } from './patchbay-form-bars'
+import { FormBar } from './patchbay-form-bars'
+import { useGoalContext } from './patchbay-goal-context'
 import { memberQualification } from './patchbay-group-qualification'
 import { groupWrites } from './patchbay-group-writes'
-import {
-  DeleteButtons,
-  ModeButton,
-  RackViewButtons,
-  SaveButton,
-  WebhooksButton,
-  type RackView,
-} from './patchbay-header-buttons'
-import { hiddenIn, hiddenModulesByPatch, moduleListItems, withModuleHidden, withoutPatch } from './patchbay-hidden-modules'
+import type { SaveButtonProps } from './patchbay-header-buttons'
+import { moduleListItems, useHiddenShelf } from './patchbay-hidden-modules'
 import type { RackJacks } from './patchbay-jack-bay'
 import type { KeeperNowIndex } from './patchbay-keeper-card'
 import {
-  directKeeperNames,
+  drawnKeeperCards,
   inboundCablesTo,
-  keeperCardKeys,
   seatOccupantsOf,
   stageRosterOf,
-  wiredKeeperNames,
+  useKeepersTitleFocus,
+  useOpenKeeperCard,
   type KeeperCards,
 } from './patchbay-keeper-cards'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
   buildFlowSummaryChips,
-  cableSignature,
   extractJackModuleKey,
   filterPatchByGoal,
   formatCableRecordKo,
-  formatCableWorkKo,
-  nextUniqueSlug,
   parseOutJack,
   renderPatchToml,
   shortJackLabel,
-  type GateEvalContext,
   type PatchbayAddonPort,
   type PatchbayCable,
   type PatchbayGroup,
@@ -93,43 +80,40 @@ import {
 } from './patchbay-model'
 import { moduleEdits } from './patchbay-module-edits'
 import { ModuleSummaryLayer, useModuleSummary, type ModuleSummaryInput } from './patchbay-module-summary'
-import { LaneHeadMenu, PatchPicker, PatchStatusLine } from './patchbay-patch-bar'
 import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
 import { usePresetApplication, usePresetSheetState } from './patchbay-preset-apply'
 import { PresetSheet } from './patchbay-preset-sheet'
-import { useRackDraft, type PatchOnRack } from './patchbay-rack-draft'
+import { useRackCables } from './patchbay-rack-cables'
+import { useRackDraft } from './patchbay-rack-draft'
 import { useRackEscape } from './patchbay-rack-escape'
 import { useRackForms } from './patchbay-rack-forms'
 import { useRackGroups } from './patchbay-rack-groups'
-import { addonKey, clonePatch, groupKey, groupNames, memberCardKey, type PendingMove } from './patchbay-rack-helpers'
+import { EditTools, PatchState, SettingsTools, ViewTools } from './patchbay-rack-header'
+import { addonKey, clonePatch, groupNames, type PendingMove } from './patchbay-rack-helpers'
 import { useSnapshotLanding } from './patchbay-rack-landing'
-import {
-  AddMenu,
-  FilterMenu,
-  ModulesMenu,
-  PresetMenu,
-  useOpenMenu,
-  WalkthroughMenu,
-} from './patchbay-rack-menus'
+import { useOpenMenu } from './patchbay-rack-menus'
 import { useRackMode } from './patchbay-rack-mode'
 import { rackMoves, useRackExits } from './patchbay-rack-moves'
+import { namingSteps } from './patchbay-rack-naming'
+import { firstOnRack, useKeptEdits, useRestoredPatch, useShownPatchReport } from './patchbay-rack-restore'
 import { useRackSandbox } from './patchbay-rack-sandbox'
 import { usePatchSaves, type LatestRack } from './patchbay-rack-save'
-import { rackScopeOf, type RackMode } from './patchbay-rack-scope'
+import { rackScopeOf, type RackMode, type RackView } from './patchbay-rack-scope'
 import { BottomShelf, TopShelf, type BottomShelfProps, type TopShelfProps } from './patchbay-rack-shelves'
+import { useRackSignals } from './patchbay-rack-signals'
 import { useRackSnapshot } from './patchbay-rack-snapshot'
-import { drawnCableStates, jackRingsFor, patchListLines, readPatchStatus } from './patchbay-rack-status'
+import { drawnCableStates, patchListLines, readPatchStatus } from './patchbay-rack-status'
 import { useRackSync } from './patchbay-rack-sync'
 import { useRackWrites } from './patchbay-rack-writes'
 import { groupCard, groupSeats, groupSummary } from './patchbay-receiver-strips'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
-import { useShelfModules, workspaceKeepers, type ShelfModules } from './patchbay-shelf-modules'
-import { useShelfView, type ShelfView } from './patchbay-shelf-view'
-import { useRequestPreview, useSignalPreview } from './patchbay-signal-preview'
+import { shelfLayoutSignature } from './patchbay-shelf-layout'
+import { useShelfModules, workspaceKeepers } from './patchbay-shelf-modules'
+import { useShelfView } from './patchbay-shelf-view'
 import { PatchbayStageView } from './patchbay-stage-view'
 import type { WizardPatchActionTarget } from './patchbay-trigger-wizard'
 import { UnsavedAsk } from './patchbay-unsaved-ask'
-import { BASIC_HANDOFF_TRACK, createHandoffExample, createWalkthroughSandboxPatch, HANDOFF_SOURCE } from './patchbay-walkthrough'
+import { BASIC_HANDOFF_TRACK, HANDOFF_SOURCE } from './patchbay-walkthrough'
 import { WalkthroughCoach } from './patchbay-walkthrough-coach'
 import { useWalkthroughRun } from './patchbay-walkthrough-run'
 import { useWebhookInventory } from './patchbay-webhook-inventory'
@@ -180,74 +164,6 @@ const NO_UTILITIES: PatchbayPatch['utilities'] = []
 const NO_NAMES: readonly string[] = []
 const NO_GOALS: readonly GoalItem[] = []
 
-/** What the rack opens with. The rack mounts each time the patchbay view opens, so the patch the address names is
- *  its first selection. A restored draft keeps the rack. */
-function firstOnRack(
-  { initialSnapshot, requestedPatchId }: PatchbayRackProps,
-  practice: PatchbayPractice | null,
-  restored: UnsavedPatch | undefined,
-): PatchOnRack {
-  const listed = initialSnapshot?.patches ?? NO_PATCHES
-  const drawn = (): PatchbayPatch | null => {
-    switch (practice) {
-      case 'course-1':
-        return createWalkthroughSandboxPatch(BASIC_HANDOFF_TRACK, [])
-      case 'example':
-        return createHandoffExample()
-      case 'it-studio':
-        return null
-      case null: {
-        const patch = restored?.patch ?? listed.find((p) => p.id === requestedPatchId) ?? listed[0]
-        return patch === undefined ? null : clonePatch(patch)
-      }
-    }
-  }
-  return {
-    patchId: restored?.patch.id ?? requestedPatchId ?? listed[0]?.id ?? null,
-    draft: drawn(),
-    dirty: restored !== undefined,
-    isNew: restored?.isNew ?? false,
-  }
-}
-
-/** Changes whenever a card or a jack of the shelves can move, so the cables are measured again. */
-function layoutSignature(input: {
-  readonly mode: RackMode
-  readonly wiredJacks: ReadonlySet<string>
-  readonly shelf: ShelfModules
-  readonly presetId: string | null
-  readonly draft: PatchbayPatch | null
-  readonly view: ShelfView
-  readonly showsAllFlows: boolean
-  readonly armedOutJack: string | null
-  readonly selectedCableId: string | null
-  readonly groups: readonly PatchbayGroup[]
-}): string {
-  const { mode, shelf, draft, view } = input
-  const viewing = mode === 'view'
-  return [
-    mode,
-    // A changed jack can replace a socket without resizing either module.
-    JSON.stringify([...input.wiredJacks]),
-    // In 보기 the shelves hold the modules the cables name; a cable added elsewhere adds a card to measure.
-    viewing ? [...shelf.scope].sort().join(',') : '',
-    input.presetId ?? '',
-    draft?.id ?? '',
-    draft?.archetype ?? '',
-    draft?.cover ?? '',
-    view.category,
-    view.focusedGoalId ?? 'all',
-    [...view.expanded].sort().join(','),
-    viewing ? '' : view.toolFilter,
-    input.showsAllFlows ? '1' : '0',
-    input.armedOutJack ?? '',
-    JSON.stringify((draft?.utilities ?? NO_UTILITIES).map((u) => [u.id, u.branches])),
-    input.groups.map((g) => `${g.id}:${g.members.length}:${view.quorumOf(g.id)}`).join(','),
-    JSON.stringify(shelf.allAddons.map((a) => [a.runId, a.installationId, a.outputs, a.actions])),
-    input.selectedCableId ?? '',
-  ].join('|')
-}
-
 export function PatchbayRack(input: PatchbayRackProps) {
   const practice = input.practice ?? null
   const props = practice === null ? input : { ...input, isAdmin: false, canWrite: false }
@@ -262,7 +178,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const store = useRackSnapshot({
     initial: props.initialSnapshot, nowSec: props.nowSec, onChange: props.onSnapshotChange, mountedRef,
   })
-  const { snapshot, lastRead, nowSec, loading, loadError } = store
+  const { snapshot, nowSec, loading, loadError } = store
   const patches = snapshot?.patches ?? NO_PATCHES
   const liveGroups = snapshot?.groups ?? NO_GROUPS
   const sandbox = useRackSandbox({
@@ -276,17 +192,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const onLivePatch = practice === null && preset === null && !inWalkthrough
   const canMutateWebhooks = isAdmin && canWrite && onLivePatch
 
-  // The patch that was being edited when the rack was last left, read once per mount.
-  const [restored] = useState(() => practice === null ? unsavedPatch() : undefined)
+  const restored = useRestoredPatch(practice)
   const askedPatchIdRef = useRef(props.initialSnapshot === undefined ? (props.requestedPatchId ?? null) : null)
   const desk = useRackDraft(
-    () => firstOnRack(props, practice, restored),
+    () => firstOnRack({
+      practice, restored, initialSnapshot: props.initialSnapshot, requestedPatchId: props.requestedPatchId,
+    }),
     // The read-only IT example always follows the server template, including its removal.
     practice === 'it-studio' ? preset?.patch ?? null : undefined,
   )
   const { draft, dirty } = desk
   const draftId = draft?.id ?? null
-  const draftEnabled = draft?.enabled ?? false
   const utilities = draft?.utilities ?? NO_UTILITIES
   // Edits that a step to another patch would drop. A preset preview and a
   // walkthrough are sandboxes: the patch they set aside comes back on the way out.
@@ -310,13 +226,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
   const [fullscreen, setFullscreen] = useState(false)
   const closeFullscreen = useCallback(() => setFullscreen(false), [])
-  // Both rack views show at most one Keeper status card.
-  const keeperCardId = useId()
-  const [openKeeperKey, setOpenKeeperKey] = useState<string | null>(null)
-  const closeKeeperCard = useCallback(() => setOpenKeeperKey(null), [])
-  // A created Keeper replaces the slot whose button had the focus, once the rack reads it.
-  const [focusKeepersCard, setFocusKeepersCard] = useState(false)
-  const keepersTitleRef = useRef<HTMLHeadingElement>(null)
+  const keeperCard = useOpenKeeperCard()
   const applyPresetRef = useRef<HTMLButtonElement>(null)
   const patchPickerRef = useRef<HTMLSelectElement>(null)
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
@@ -390,28 +300,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onDelivered: sync.readNow,
   })
 
-  useEffect(() => {
-    // A preset preview or a walkthrough shows a sandbox. The patch it set aside stays the one kept.
-    if (practice !== null || sandbox.chosen) return
-    if (draft !== null && dirty) keepUnsavedPatch(draft, desk.isNew)
-    else forgetUnsavedPatch()
-  }, [draft, dirty, desk.isNew, sandbox.chosen, practice])
-  useEffect(() => {
-    if (restored === undefined) return
-    const asked = askedPatchIdRef.current
-    const name = restored.patch.name || restored.patch.id
-    pushShellToast(
-      asked !== null && asked !== restored.patch.id
-        ? `저장하지 않은 패치 ${name} 을 다시 열었습니다. 고른 패치는 열지 않았습니다. 패치 선택에서 고르면 저장할지 버릴지 묻습니다.`
-        : `저장하지 않은 패치 ${name} 을 다시 열었습니다. 저장 버튼으로 반영할 수 있습니다.`,
-      'info',
-    )
-  }, [restored])
+  useKeptEdits({ practice, desk, inSandbox: sandbox.chosen, restored, askedPatchIdRef })
   const walkFormOpen = draft !== null && forms.walkFor === draft.id
   useRackEscape({
     yields: menu.name !== null || forms.creatingKeeper,
     presetSheet,
-    keeperCard: { id: keeperCardId, open: openKeeperKey !== null, close: closeKeeperCard },
+    keeperCard: { id: keeperCard.cardId, open: keeperCard.openKey !== null, close: keeperCard.close },
     focus,
     desk,
     forms,
@@ -462,14 +356,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /* ── What the patch is made of ── */
 
   const { groups, roleByGroupId, previewOnlyGroupIds, missingGroupIds } = useRackGroups(sandbox, liveGroups, draft)
-  const savedPatchId = !sandbox.chosen && !desk.isNew ? draftId : null
-  const savedShownPatch = savedPatchId === null ? null : patches.find((patch) => patch.id === savedPatchId) ?? null
-  const savedShownCables = savedShownPatch?.cables ?? NO_CABLES
-  const cables = useMemo(() => {
-    if (draft === null) return NO_CABLES
-    if (savedPatchId === null) return draft.cables
-    return cablesWithActivity(draft.cables, lastRead.epoch === epoch ? savedShownCables : NO_CABLES)
-  }, [draft, savedPatchId, lastRead.epoch, epoch, savedShownCables])
+  const wiring = useRackCables({ desk, preset, inSandbox: sandbox.chosen, patches, lastRead: store.lastRead, epoch })
+  const { savedPatchId, cables } = wiring
   const shown = useRackMode({
     shownKey: `${presetId ?? ''}|${walkthroughId ?? ''}|${draftId ?? ''}`,
     patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty },
@@ -484,36 +372,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // Null leaves every walk as a card that shows what it declares.
   const walkVocabulary = rights.shapeLocked || !isAdmin || inWalkthrough ? null : snapshot?.walkVocabulary ?? null
   const peerEnabledPatches = useMemo(
-    () => (draftId !== null && draftEnabled ? patches.filter((p) => p.enabled && p.id !== draftId) : NO_PATCHES),
-    [draftId, draftEnabled, patches],
+    () => (draftId !== null && draft?.enabled ? patches.filter((p) => p.enabled && p.id !== draftId) : NO_PATCHES),
+    [draftId, draft?.enabled, patches],
   )
-  const unsavedCableIds = useMemo<ReadonlySet<string>>(() => {
-    if (draft === null) return new Set()
-    const stored = desk.isNew ? undefined : patches.find((p) => p.id === draft.id)
-    const saved = new Set((preset?.patch ?? stored)?.cables.map(cableSignature))
-    return new Set(draft.cables.filter((c) => !saved.has(cableSignature(c))).map((c) => c.id))
-  }, [draft, preset, patches, desk.isNew])
   const groupNameById = useMemo(() => groupNames(groups), [groups])
   const utilById = useMemo(() => new Map(utilities.map((u) => [u.id, u])), [utilities])
 
-  const goalPhases = useMemo(() => new Map(goals.map((g) => [g.id, g.phase])), [goals])
-  const goalTitleById = useMemo(() => new Map(goals.map((g) => [g.id, g.title])), [goals])
-  const linkedGoalIds = snapshot?.goalThroughput.linkedGoalIds ?? NO_NAMES
-  const goalFilterIds = useMemo(() => [...new Set([
-    ...(preset === null ? linkedGoalIds : NO_NAMES),
-    ...groups.flatMap((g) => g.goals),
-    ...goals.map((g) => g.id),
-  ])].sort(), [preset, linkedGoalIds, groups, goals])
+  const { goalPhases, goalTitleById, goalFilterIds, gateContext } = useGoalContext({
+    goals,
+    linkedGoalIds: (preset === null ? snapshot?.goalThroughput.linkedGoalIds : undefined) ?? NO_NAMES,
+    groups,
+    previewOnlyGroupIds,
+  })
   const gateChoices = { groups, goalFilterIds, goalTitleById }
-  // A group a preset preview or a walkthrough draws but the server does not have has no members, so "has an
-  // idle member" has no answer for it. Leaving it out of the context makes its gates read as unknown, not closed.
-  const gateContext = useMemo<GateEvalContext>(
-    () => ({
-      groups: previewOnlyGroupIds === undefined ? groups : groups.filter((g) => !previewOnlyGroupIds.has(g.id)),
-      goalPhases,
-    }),
-    [groups, goalPhases, previewOnlyGroupIds],
-  )
   const goalScope = useMemo(
     () => filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, view.focusedGoalId),
     [draft, cables, groups, view.focusedGoalId],
@@ -527,19 +398,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /* ── Which modules the shelves hold ── */
 
   const wiredModuleKeys = useMemo(() => rackScopeOf(cables), [cables])
-  // The modules this reader hid from a saved patch's 보기. A preview, a walkthrough or a new patch opens in 편집.
-  const hiddenRecord = hiddenModulesByPatch.value
-  const hiddenModules = useMemo(() => {
-    const hidden = savedPatchId === null ? new Set<string>() : new Set(hiddenIn(hiddenRecord, savedPatchId))
-    // Reveal a selected cable without changing the reader's saved shelf preferences.
-    const selected = draft?.cables.find((c) => c.id === selectedCableId)
-    if (selected) {
-      for (const key of rackScopeOf([selected])) hidden.delete(key)
-    }
-    return hidden
-  }, [hiddenRecord, savedPatchId, draft, selectedCableId])
+  const hiddenShelf = useHiddenShelf({ savedPatchId, cables, wired: wiredModuleKeys, selectedCableId })
   const moduleItems = useMemo(() => moduleListItems(wiredModuleKeys, groupNameById), [wiredModuleKeys, groupNameById])
-  const highlight = useCableHighlight({ focus, chips: flowChips, cables, goalScope, hiddenModules })
+  const highlight = useCableHighlight({ focus, chips: flowChips, cables, goalScope, hiddenModules: hiddenShelf.modules })
   const wiredJacks = useMemo(() => new Set(cables.flatMap((c) => [c.fromJack, c.toJack])), [cables])
   const workspaceKeeperNames = useMemo(
     () => workspaceKeepers(snapshot, props.keeperNames ?? NO_NAMES, liveGroups),
@@ -561,7 +422,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     draft,
     cables,
     wiredModuleKeys,
-    hiddenModules,
+    hiddenModules: hiddenShelf.modules,
     groups,
     keeperNames: workspaceKeeperNames,
     rackMode: shown.mode,
@@ -577,50 +438,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const lesson = useWalkthroughRun({ sandbox, desk, focus, menu, view, writes })
   const pointedTestId = lesson.progress?.targetTestId ?? null
-  // Whether something rings each out jack, as the server answers it. A jack it does not offer stays unknown.
-  // The saved patch on the rack answers for its own cables' jacks; a jack it does not name falls back on the snapshot.
-  const producedByJack = useMemo(
-    () => jackRingsFor(snapshot?.outJacks ?? [], savedShownCables),
-    [snapshot?.outJacks, savedShownCables],
-  )
-  const silentJacks = useMemo(
-    () => new Set([...producedByJack].filter(([, rings]) => !rings).map(([jack]) => jack)),
-    [producedByJack],
-  )
-  const preview = useSignalPreview({
-    epoch, practice, presetId, walkthroughId, patchId: draftId, cables: visibleCables, mountedRef,
-  })
-  const observedPatch = practice === null && savedShownPatch?.enabled && draftEnabled
-    && lastRead.epoch === epoch && loadError === null
-    ? lastRead.patches?.find((patch) => patch.id === savedPatchId) ?? null : null
-  const activity = useCableActivity(observedPatch, visibleCables, epoch, preview.wave)
-  // Only the last read says who works now, so a rack that lost the server lights no cable.
-  const workByCable = useMemo(() => {
-    const said = new Map<string, string>()
-    if (observedPatch === null) return said
-    for (const cable of cables) {
-      const work = formatCableWorkKo(cable, nowSec)
-      if (work !== null) said.set(cable.id, work)
-    }
-    return said
-  }, [observedPatch, cables, nowSec])
-  const requestPreview = useRequestPreview({
-    preview,
-    patchId: draftId,
-    cables: visibleCables,
-    utilities,
+  const {
+    producedByJack, silentJacks, activity, workByCable, preview, requestPreview, previewJack,
+  } = useRackSignals({
+    epoch,
+    practice,
+    store,
+    draft,
+    sandbox,
+    wiring,
+    visibleCables,
     gateContext,
-    silentJacks,
     progress: lesson.progress,
-    onPulsed: sandbox.setPulsedCableIds,
+    drawn: chassisEl !== null,
+    mountedRef,
   })
-  const previewJack = useCallback((fromJack: string) => requestPreview({ kind: 'jack', fromJack }), [requestPreview])
-  const exampleStarted = useRef(false)
-  useEffect(() => {
-    if (practice !== 'example' || chassisEl === null || exampleStarted.current) return
-    exampleStarted.current = true
-    previewJack(HANDOFF_SOURCE)
-  }, [practice, chassisEl, previewJack])
 
   /* ── What the reader can do to the patch, the groups and a preset ── */
 
@@ -754,32 +586,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (next === 'diagram') focus.deselectCable()
     setRackView(next)
   }
-  const applyRename = () => {
-    const { rename } = forms
-    if (rename === null) return
-    if (draft?.id !== rename.patchId) {
-      setNotice('이름을 바꾸던 패치가 사라졌습니다. 입력을 복사하고 취소해 주세요.')
-      return
-    }
-    const name = rename.name.trim()
-    if (name === '') {
-      setNotice('패치 이름을 적어 주세요')
-      return
-    }
-    edit((prev) => ({ ...prev, name, description: rename.description.trim() }))
-    forms.closeRename()
-  }
-  // Hiding a module takes away what the reader had open in it: a member's card under a hidden group, and the
-  // selected cable when one of its ends is hidden. Left set, they would come back unseen with the module.
-  const setModuleHidden = (patchId: string, moduleKey: string, hidden: boolean) => {
-    hiddenModulesByPatch.value = withModuleHidden(hiddenModulesByPatch.peek(), patchId, wiredModuleKeys, moduleKey, hidden)
-    if (!hidden) return
-    const group = groups.find((g) => groupKey(g.id) === moduleKey)
-    if (group !== undefined && group.members.some((m) => memberCardKey(group.id, m.name) === openKeeperKey)) {
-      closeKeeperCard()
-    }
-    const selected = highlight.selectedCable
-    if (selected !== null && [selected.fromJack, selected.toJack].some((jack) => extractJackModuleKey(jack) === moduleKey)) {
+  const naming = namingSteps({
+    forms, draft, takenPatchIds, edit, putAwayBars: exits.putAwayBars, onRefused: setNotice,
+  })
+  // A picked cable is put down when one of its ends is hidden. Left set, it would come back unseen with the module.
+  const setModuleHidden = (moduleKey: string, hidden: boolean) => {
+    hiddenShelf.setHidden(moduleKey, hidden)
+    const picked = highlight.selectedCable
+    if (hidden && picked !== null && [picked.fromJack, picked.toJack].some((jack) => extractJackModuleKey(jack) === moduleKey)) {
       focus.deselectCable()
     }
   }
@@ -792,29 +606,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const firstKeeperSlot = isAdmin && !viewing
     && (view.category === 'all' || view.category === 'groups')
     && snapshot !== null && !loading && shelf.directKeepers.length === 0
-  const drawsKeepers = shelf.keepers.length > 0
-  useEffect(() => {
-    if (!focusKeepersCard || !drawsKeepers) return
-    keepersTitleRef.current?.focus()
-    setFocusKeepersCard(false)
-  }, [focusKeepersCard, drawsKeepers])
-  // A card stays open only while its chip is drawn: a member's while the shelves draw its group's card, a Keeper's
-  // in no group while the 개인 Keeper card draws it on the shelves. When a refresh, a preview, a hidden module, the
-  // category or the view drops the chip, the key is cleared here, so the card does not come back unseen and Esc
-  // has no unseen state. The stages read their own layout, so on the stages every group's members and every
-  // Keeper a cable names count as drawn (a member's own card there is its member's).
-  // The flowchart draws no Keeper card.
-  const drawnKeeperCards = (() => {
-    switch (rackView) {
-      case 'stage':
-        return keeperCardKeys(groups, directKeeperNames(groups, draft?.cables ?? NO_CABLES))
-      case 'shelf':
-        return keeperCardKeys(shelf.groups, wiredKeeperNames(shelf.keepers))
-      case 'diagram':
-        return keeperCardKeys([], [])
-    }
-  })()
-  if (openKeeperKey !== null && !drawnKeeperCards.has(openKeeperKey)) setOpenKeeperKey(null)
+  const keepersTitle = useKeepersTitleFocus(shelf.keepers.length > 0)
+  keeperCard.keepOnly(drawnKeeperCards(rackView, groups, draft?.cables ?? NO_CABLES, shelf))
 
   const jacks: RackJacks = {
     armed: armedOutJack,
@@ -839,17 +632,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onClickIn: (jack) => { if (armedOutJack !== null) connection.connect(armedOutJack, jack) },
   }
   const keeperCards: KeeperCards = {
-    cardId: keeperCardId,
-    openKey: openKeeperKey,
+    cardId: keeperCard.cardId,
+    openKey: keeperCard.openKey,
     keeperNow: props.keeperNow,
     turnsObservation: props.turnsObservation ?? null,
     inboundFor: (moduleKey) => inboundCablesTo(moduleKey, { draft, cables, groupNameById, utilById, nowSec }),
     // A popover is still an outside click for a Keeper chip, so it closes.
     onToggle: (key) => {
       menu.close()
-      setOpenKeeperKey((open) => (open === key ? null : key))
+      keeperCard.toggle(key)
     },
-    onClose: closeKeeperCard,
+    onClose: keeperCard.close,
   }
   const addonCardOf = (addon: PatchbayAddonPort) =>
     addonCard(addon, webhooks.byModule.get(addonKey(addon)) ?? null, cables, wiredJacks, view.expanded.has(addonKey(addon)))
@@ -950,7 +743,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       },
     },
     channelWiring: !canWireChannels ? 'none' : isAdmin ? 'operator' : 'owner',
-    keepersTitleRef,
+    keepersTitleRef: keepersTitle.titleRef,
     onCreateFirstKeeper: firstKeeperSlot ? () => forms.setCreatingKeeper(true) : null,
   }
 
@@ -971,17 +764,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (document.activeElement === document.body) fullscreenButtonRef.current?.focus()
   }, [triggerGone, closeMenu])
 
-  // The address names the saved patch the rack shows, so back, a reload and a copied link return to it.
-  // The browser history is outside the rack, so an effect keeps it in step once the patches are read.
-  const shownSavedPatchId = !sandbox.chosen && !desk.isNew && patches.some((p) => p.id === desk.patchId)
-    ? desk.patchId
-    : null
-  const patchesRead = snapshot !== null
-  const onShownPatchChangeRef = useRef(props.onShownPatchChange)
-  onShownPatchChangeRef.current = props.onShownPatchChange
-  useEffect(() => {
-    if (patchesRead) onShownPatchChangeRef.current?.(shownSavedPatchId)
-  }, [patchesRead, shownSavedPatchId])
+  useShownPatchReport({
+    patchesRead: snapshot !== null,
+    shownSavedPatchId: !sandbox.chosen && !desk.isNew && patches.some((p) => p.id === desk.patchId) ? desk.patchId : null,
+    onChange: props.onShownPatchChange,
+  })
 
   // Each cable's state as the overlay draws it. The chips name it, the 상태 sentence and the head tile count it.
   const cableStates = useMemo(
@@ -1027,257 +814,126 @@ export function PatchbayRack(input: PatchbayRackProps) {
     `
   }
 
-  // The save button sits in 편집, and in 상태 while 보기 holds edits not saved yet.
-  const saveButton = draft !== null && html`
-    <${SaveButton}
-      dirty=${dirty}
-      saving=${saving}
-      disabled=${inWalkthrough || preset !== null || rights.readOnly || saving || (!dirty && !desk.isNew)}
-      note=${inWalkthrough
-        ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
-        : preset !== null
-          ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
-          : undefined}
-      onSave=${() => void saves.save()}
-    />
-  `
-
+  const save: SaveButtonProps | null = draft === null ? null : {
+    dirty,
+    saving,
+    disabled: inWalkthrough || preset !== null || rights.readOnly || saving || (!dirty && !desk.isNew),
+    note: inWalkthrough
+      ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
+      : preset !== null
+        ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
+        : undefined,
+    onSave: () => void saves.save(),
+  }
   const header = html`
     <header className="pb-header" data-testid="patchbay-efficiency-strip">
-      <div className="pb-header-state" role="group" aria-label="상태" data-testid="pb-bar-state">
-        <div className="pb-header-line">
-          ${draft !== null && identity !== null && html`
-            <${LaneHeadMenu}
-              menu=${menu}
-              patch=${draft}
-              identity=${identity}
-              status=${patchStatus}
-              readOnly=${rights.readOnly}
-              isAdmin=${isAdmin}
-              cover=${cover}
-              onChange=${(fields: Partial<PatchbayPatch>) => edit((prev) => ({ ...prev, ...fields }))}
-            />
-          `}
-          <${PatchPicker}
-            pickerRef=${patchPickerRef}
-            patches=${patches}
-            draft=${draft}
-            isNew=${desk.isNew}
-            selectedId=${desk.patchId}
-            preset=${preset}
-            statusById=${statusByPatch}
-            saving=${saving}
-            onSelect=${moves.select}
-          />
-          ${canWrite && !inWalkthrough && html`
-            <button
-              type="button"
-              className="pb-btn"
-              data-testid="patchbay-new-patch-btn"
-              disabled=${saving}
-              onClick=${() => {
-                menu.close()
-                if (forms.keepBeforeMove()) return
-                exits.putAwayBars()
-                const suggestion = nextUniqueSlug('patch', takenPatchIds)
-                forms.setNewPatch({ suggestion, slug: suggestion })
-              }}
-            >
-              + 새 패치
-            </button>
-          `}
-          ${patchStatus !== null && html`
-            <${PatchStatusLine}
-              status=${patchStatus}
-              locked=${rights.readOnly || saving}
-              onTogglePower=${() => edit((prev) => ({ ...prev, enabled: !prev.enabled }))}
-              observed=${activity.observedIds.size > 0}
-              previewing=${preview.wave !== null}
-            />
-          `}
-          ${editsOnRack && html`
-            <span className="pb-unsaved-tag" data-testid="patchbay-unsaved-tag" role="status">저장 안 한 변경</span>
-          `}
-          ${viewing && editsOnRack && saveButton}
-          ${rights.operatorOnly && html`
-            <span
-              className="pb-lock-tag"
-              data-testid="patchbay-lock-badge"
-              title="운영자만 편집·저장할 수 있는 패치입니다"
-            >
-              운영자 전용
-            </span>
-          `}
-        </div>
-        ${draft !== null && draft.description.trim() !== '' && html`
-          <p className="pb-patch-desc" data-testid="patchbay-description">${draft.description}</p>
-        `}
-      </div>
+      <${PatchState}
+        menu=${menu}
+        desk=${desk}
+        patches=${patches}
+        preset=${preset}
+        identity=${identity}
+        status=${patchStatus}
+        statusById=${statusByPatch}
+        rights=${rights}
+        isAdmin=${isAdmin}
+        saving=${saving}
+        cover=${cover}
+        pickerRef=${patchPickerRef}
+        onSelect=${moves.select}
+        onNewPatch=${canWrite && !inWalkthrough
+          ? () => {
+              menu.close()
+              naming.openNewPatch()
+            }
+          : null}
+        onChange=${edit}
+        observed=${activity.observedIds.size > 0}
+        previewing=${preview.wave !== null}
+        unsaved=${editsOnRack}
+        save=${viewing && editsOnRack ? save : null}
+      />
       <div className="pb-header-tools">
-        <div className="pb-tool-group" role="group" aria-label="설정" data-testid="pb-group-settings">
-          ${draft !== null && html`
-            <button
-              type="button"
-              className="pb-btn pb-btn--quiet"
-              data-testid="patchbay-rename-btn"
-              disabled=${rights.readOnly || saving || preset !== null || inWalkthrough}
-              title="패치 이름과 설명을 바꿉니다"
-              onClick=${() => {
-                if (forms.keepBeforeMove()) return
-                exits.putAwayBars()
-                forms.openRename(draft)
-              }}
-            >
-              이름
-            </button>
-          `}
-          <${PresetMenu}
-            menu=${menu}
-            snapshot=${snapshot}
-            loadError=${loadError}
-            presets=${sandbox.presets}
-            activePresetId=${presetId}
-            takenPatchIds=${takenPatchIds}
-            canWrite=${canWrite}
-            saving=${saving}
-            onOpenTemplate=${moves.openTemplate}
-            onTogglePreset=${moves.togglePreset}
-          />
-          ${draft !== null && html`
-            <button
-              type="button"
-              className="pb-btn pb-btn--quiet"
-              data-testid="patchbay-toml-btn"
-              aria-pressed=${showToml}
-              onClick=${() => setShowToml((v) => !v)}
-            >
-              TOML
-            </button>
-          `}
-          <${WalkthroughMenu}
-            menu=${menu}
-            activeId=${walkthroughId}
-            saving=${saving}
-            onStart=${moves.startWalkthrough}
-          />
-        </div>
-        <div className="pb-tool-group" role="group" aria-label="편집" data-testid="pb-group-edit">
-          ${draft !== null && html`
-            <${ModeButton} mode=${shown.mode} inWalkthrough=${inWalkthrough} onSwitch=${switchMode} />
-          `}
-          ${showAdd && html`
-            <${AddMenu}
-              menu=${menu}
-              readOnly=${rights.readOnly}
-              pointedAt=${pointedTestId === 'pb-add-menu-btn'}
-              onAddControl=${modules.addControl}
-              onAddWalk=${walkVocabulary !== null && draft !== null
-                ? () => {
-                    // A walk is written on the shelf, so the form opens there from the other two views as well.
-                    setRackView('shelf')
-                    forms.openWalk(draft.id)
-                  }
-                : null}
-              onAddGroup=${isAdmin && !inWalkthrough
-                ? () => {
-                    if (forms.keepBeforeMove()) return
-                    exits.putAwayBars()
-                    forms.openNewGroup()
-                  }
-                : null}
-              holdsGroupDraft=${forms.holdsGroupDraft}
-            />
-          `}
-          ${editsOnRack && html`
-            <button
-              type="button"
-              className="pb-btn pb-btn--quiet"
-              data-testid="patchbay-revert-btn"
-              disabled=${saving}
-              title="변경을 버리기 전에 초안을 복사할 수 있습니다"
-              onClick=${() => exits.ask({ kind: 'revert' })}
-            >
-              변경 버리기
-            </button>
-          `}
-          ${!viewing && saveButton}
-          ${!viewing && !rights.readOnly && preset === null && !inWalkthrough && html`
-            <${DeleteButtons}
-              confirming=${desk.confirmsDelete}
-              saving=${saving}
-              onPress=${() => void saves.remove()}
-              onCancel=${desk.dropDelete}
-            />
-          `}
-        </div>
-        <div className="pb-tool-group pb-tool-group--view" role="group" aria-label="보기" data-testid="pb-group-view">
-          <${FilterMenu} menu=${menu} view=${view} goalIds=${goalFilterIds} goalTitleById=${goalTitleById} />
-          ${showModules && html`
-            <${ModulesMenu}
-              menu=${menu}
-              items=${moduleItems}
-              hidden=${hiddenModules}
-              hiddenCount=${[...hiddenModules].filter((key) => wiredModuleKeys.has(key)).length}
-              onSetHidden=${(moduleKey: string, hidden: boolean) => setModuleHidden(savedPatchId, moduleKey, hidden)}
-              onShowAll=${() => { hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), savedPatchId) }}
-            />
-          `}
-          ${draft !== null && html`<${RackViewButtons} view=${rackView} onShow=${showRackView} />`}
-          ${canMutateWebhooks && html`<${WebhooksButton} webhooks=${webhooks} />`}
-          <button
-            type="button"
-            className="pb-btn pb-btn--sm pb-btn--quiet pb-fullscreen-btn"
-            ref=${fullscreenButtonRef}
-            data-testid="pb-fullscreen-toggle"
-            aria-pressed=${fullscreen}
-            title=${fullscreen ? '랙 전체화면을 닫습니다 (Esc)' : '랙만 화면 가득 보입니다 (Esc 로 닫습니다)'}
-            onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-              e.stopPropagation()
-              setFullscreen((on) => !on)
-            }}
-          >
-            ${fullscreen ? '전체화면 닫기' : '전체화면'}
-          </button>
-        </div>
+        <${SettingsTools}
+          menu=${menu}
+          hasPatch=${draft !== null}
+          renameLocked=${rights.readOnly || saving || preset !== null || inWalkthrough}
+          onRename=${naming.openRename}
+          snapshot=${snapshot}
+          loadError=${loadError}
+          sandbox=${sandbox}
+          takenPatchIds=${takenPatchIds}
+          canWrite=${canWrite}
+          saving=${saving}
+          moves=${moves}
+          showsToml=${showToml}
+          onToggleToml=${() => setShowToml((v) => !v)}
+        />
+        <${EditTools}
+          menu=${menu}
+          mode=${draft !== null ? shown.mode : null}
+          inWalkthrough=${inWalkthrough}
+          onSwitchMode=${switchMode}
+          add=${showAdd
+            ? {
+                readOnly: rights.readOnly,
+                pointedAt: pointedTestId === 'pb-add-menu-btn',
+                onAddControl: modules.addControl,
+                onAddWalk: walkVocabulary !== null && draft !== null
+                  ? () => {
+                      // A walk is written on the shelf, so the form opens there from the other two views as well.
+                      setRackView('shelf')
+                      forms.openWalk(draft.id)
+                    }
+                  : null,
+                onAddGroup: isAdmin && !inWalkthrough ? naming.openNewGroup : null,
+                holdsGroupDraft: forms.holdsGroupDraft,
+              }
+            : null}
+          saving=${saving}
+          onRevert=${editsOnRack ? () => exits.ask({ kind: 'revert' }) : null}
+          save=${viewing ? null : save}
+          confirmsDelete=${desk.confirmsDelete}
+          onDelete=${!viewing && !rights.readOnly && preset === null && !inWalkthrough
+            ? () => void saves.remove()
+            : null}
+          onCancelDelete=${desk.dropDelete}
+        />
+        <${ViewTools}
+          menu=${menu}
+          view=${view}
+          goalIds=${goalFilterIds}
+          goalTitleById=${goalTitleById}
+          modules=${showModules
+            ? {
+                items: moduleItems,
+                hidden: hiddenShelf.modules,
+                hiddenCount: hiddenShelf.count,
+                onSetHidden: setModuleHidden,
+                onShowAll: hiddenShelf.showAll,
+              }
+            : null}
+          rackView=${draft !== null ? rackView : null}
+          onShowView=${showRackView}
+          webhooks=${canMutateWebhooks ? webhooks : null}
+          fullscreen=${fullscreen}
+          fullscreenRef=${fullscreenButtonRef}
+          onToggleFullscreen=${() => setFullscreen((on) => !on)}
+        />
       </div>
     </header>
   `
 
   // The second bar: a form being filled in, the cable in hand, the picked cable, or what the patch does.
   const secondBar = () => {
-    const { rename, newPatch, newGroup, inputRef } = forms
-    if (rename !== null) {
+    if (forms.naming) {
       return html`
-        <${RenameBar}
-          inputRef=${inputRef}
-          form=${rename}
-          onName=${(name: string) => forms.typeRename({ name })}
-          onDescription=${(description: string) => forms.typeRename({ description })}
-          onSubmit=${applyRename}
-          onCancel=${forms.closeRename}
-        />
-      `
-    }
-    if (newPatch !== null) {
-      return html`
-        <${NewPatchBar}
-          inputRef=${inputRef}
-          slug=${newPatch.slug}
-          onSlug=${(slug: string) => forms.setNewPatch({ ...newPatch, slug })}
-          onSubmit=${moves.createFromForm}
-          onCancel=${() => forms.setNewPatch(null)}
-        />
-      `
-    }
-    if (newGroup !== null && isAdmin) {
-      return html`
-        <${NewGroupBar}
-          inputRef=${inputRef}
-          fields=${newGroup}
+        <${FormBar}
+          forms=${forms}
           saving=${saving}
-          onFields=${forms.typeNewGroup}
-          onSubmit=${() => void groupChanges.create()}
-          onCancel=${forms.closeNewGroup}
+          onRename=${naming.applyRename}
+          onCreatePatch=${moves.createFromForm}
+          onCreateGroup=${() => void groupChanges.create()}
         />
       `
     }
@@ -1293,7 +949,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     const { selectedCable, inspectedCable } = highlight
     if (selectedCable !== null) {
-      const savedCable = savedShownCables.find((c) => c.id === selectedCable.id)
+      const savedCable = wiring.savedCables.find((c) => c.id === selectedCable.id)
       return html`
         <${CableStrip}
           cable=${selectedCable}
@@ -1564,11 +1220,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
           selectedCableId=${selectedCableId}
           hoveredCableId=${focus.hoveredCableId}
           focusedCableIds=${highlight.cableIds}
-          unsavedCableIds=${unsavedCableIds}
+          unsavedCableIds=${wiring.unsavedIds}
           ghostWire=${connection.ghostWire}
           activity=${activity}
           workByCable=${workByCable}
-          layoutSignature=${layoutSignature({
+          layoutSignature=${shelfLayoutSignature({
             mode: shown.mode,
             wiredJacks,
             shelf,
@@ -1595,7 +1251,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             onClose=${() => forms.setCreatingKeeper(false)}
             onCreated=${() => {
               forms.setCreatingKeeper(false)
-              setFocusKeepersCard(true)
+              keepersTitle.request()
             }}
           />
         <//>

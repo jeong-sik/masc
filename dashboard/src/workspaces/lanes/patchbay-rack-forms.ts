@@ -30,6 +30,8 @@ const EMPTY_GROUP: GroupForm['fields'] = { id: '', name: '', goals: '' }
 export interface RackForms {
   /** The first field of the form that is open. */
   readonly inputRef: RefObject<HTMLInputElement | null>
+  /** The second bar shows a form. */
+  readonly naming: boolean
   /** A form holds text that has not reached the patch or its dirty flag. */
   readonly hasInput: boolean
   /** Sends the reader back to a form that holds typed text. True when it did, and the step they took is off. */
@@ -45,7 +47,7 @@ export interface RackForms {
   readonly newPatch: NewPatchForm | null
   readonly setNewPatch: (form: NewPatchForm | null) => void
 
-  /** The fields of the new group's form while it is open. */
+  /** The fields of the new group's form while it is open. Only an operator opens it. */
   readonly newGroup: GroupForm['fields'] | null
   /** A form put away with typed text in it waits to be opened again. */
   readonly holdsGroupDraft: boolean
@@ -76,7 +78,7 @@ export function useRackForms(input: {
   const [groupForm, setGroupForm] = useState<GroupForm | null>(null)
   const [walkFor, openWalk] = useState<string | null>(null)
   const [creatingKeeper, setCreatingKeeper] = useState(false)
-  const newGroup = groupForm?.open ? groupForm.fields : null
+  const newGroup = isAdmin && groupForm?.open ? groupForm.fields : null
 
   const renameBase = renaming !== null && draft?.id === renaming.initial.id ? draft : renaming?.initial
   const renameName = renaming?.name ?? renameBase?.name ?? ''
@@ -85,7 +87,7 @@ export function useRackForms(input: {
   const inputRef = useRef<HTMLInputElement>(null)
   const hasInput = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
     || hasNewPatchInput(newPatch)
-    || (isAdmin && newGroup !== null && hasGroupInput(newGroup))
+    || (newGroup !== null && hasGroupInput(newGroup))
   useEffect(() => {
     if (isAdmin) return
     setGroupForm(null)
@@ -104,6 +106,7 @@ export function useRackForms(input: {
 
   return {
     inputRef,
+    naming: renaming !== null || newPatch !== null || newGroup !== null,
     hasInput,
     // Only the form's own submit or cancel decides what happens to typed input.
     keepBeforeMove: () => {

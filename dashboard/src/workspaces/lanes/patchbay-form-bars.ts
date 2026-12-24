@@ -4,7 +4,7 @@ import type { Ref, SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { GroupForm } from './patchbay-rack-helpers'
-import type { RenameForm } from './patchbay-rack-forms'
+import type { RackForms, RenameForm } from './patchbay-rack-forms'
 
 interface FormBarProps {
   /** The field the reader is sent back to when they leave the form with typed text in it. */
@@ -21,7 +21,7 @@ const submitting = (onSubmit: () => void) => (event: SyntheticEvent) => {
 const typed = (onValue: (value: string) => void) => (event: SyntheticEvent<HTMLInputElement>) =>
   onValue(event.currentTarget.value)
 
-export function RenameBar(props: FormBarProps & {
+function RenameBar(props: FormBarProps & {
   readonly form: RenameForm
   readonly onName: (name: string) => void
   readonly onDescription: (description: string) => void
@@ -55,7 +55,7 @@ export function RenameBar(props: FormBarProps & {
   `
 }
 
-export function NewPatchBar(props: FormBarProps & {
+function NewPatchBar(props: FormBarProps & {
   readonly slug: string
   readonly onSlug: (slug: string) => void
 }) {
@@ -78,7 +78,7 @@ export function NewPatchBar(props: FormBarProps & {
   `
 }
 
-export function NewGroupBar(props: FormBarProps & {
+function NewGroupBar(props: FormBarProps & {
   readonly fields: GroupForm['fields']
   readonly saving: boolean
   readonly onFields: (fields: GroupForm['fields']) => void
@@ -115,5 +115,49 @@ export function NewGroupBar(props: FormBarProps & {
       <button type="submit" className="pb-btn pb-btn--primary" disabled=${props.saving}>그룹 저장</button>
       <button type="button" className="pb-btn" onClick=${props.onCancel}>취소</button>
     </form>
+  `
+}
+
+/** The form that is open. */
+export function FormBar({ forms, saving, onRename, onCreatePatch, onCreateGroup }: {
+  readonly forms: RackForms
+  readonly saving: boolean
+  readonly onRename: () => void
+  readonly onCreatePatch: () => void
+  readonly onCreateGroup: () => void
+}) {
+  const { inputRef, rename, newPatch, newGroup } = forms
+  if (rename !== null) {
+    return html`
+      <${RenameBar}
+        inputRef=${inputRef}
+        form=${rename}
+        onName=${(name: string) => forms.typeRename({ name })}
+        onDescription=${(description: string) => forms.typeRename({ description })}
+        onSubmit=${onRename}
+        onCancel=${forms.closeRename}
+      />
+    `
+  }
+  if (newPatch !== null) {
+    return html`
+      <${NewPatchBar}
+        inputRef=${inputRef}
+        slug=${newPatch.slug}
+        onSlug=${(slug: string) => forms.setNewPatch({ ...newPatch, slug })}
+        onSubmit=${onCreatePatch}
+        onCancel=${() => forms.setNewPatch(null)}
+      />
+    `
+  }
+  return newGroup !== null && html`
+    <${NewGroupBar}
+      inputRef=${inputRef}
+      fields=${newGroup}
+      saving=${saving}
+      onFields=${forms.typeNewGroup}
+      onSubmit=${onCreateGroup}
+      onCancel=${forms.closeNewGroup}
+    />
   `
 }

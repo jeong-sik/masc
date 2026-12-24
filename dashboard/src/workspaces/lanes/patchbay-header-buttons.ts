@@ -3,17 +3,19 @@
 import { Webhook } from 'lucide-react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { html } from '../../lib/html'
-import type { RackMode } from './patchbay-rack-scope'
+import type { RackMode, RackView } from './patchbay-rack-scope'
 import type { WebhookInventory } from './patchbay-webhook-inventory'
 
-export function SaveButton(props: {
+export interface SaveButtonProps {
   readonly dirty: boolean
   readonly saving: boolean
   readonly disabled: boolean
   /** Why this patch is not saved here. */
   readonly note: string | undefined
   readonly onSave: () => void
-}) {
+}
+
+export function SaveButton(props: SaveButtonProps) {
   const { dirty, saving } = props
   return html`
     <button
@@ -86,10 +88,6 @@ export function ModeButton(props: {
     </button>
   `
 }
-
-/** 'shelf' is the editing surface. 'stage' draws the same patch on the stages the server laid out, and
- *  'diagram' as a flowchart of those stages. */
-export type RackView = 'shelf' | 'stage' | 'diagram'
 
 const RACK_VIEWS: readonly { readonly view: RackView; readonly label: string; readonly title: string }[] = [
   { view: 'shelf', label: '선반', title: '모듈 선반에서 잭을 잇습니다' },

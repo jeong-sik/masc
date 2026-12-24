@@ -217,7 +217,7 @@ export function WalkthroughMenu(props: {
   `
 }
 
-export function AddMenu(props: {
+export interface AddMenuProps {
   readonly menu: OpenMenu
   readonly readOnly: boolean
   /** The walkthrough's current step points at this menu. */
@@ -229,7 +229,9 @@ export function AddMenu(props: {
   readonly onAddGroup: (() => void) | null
   /** A new group's form was put away with typed text in it. */
   readonly holdsGroupDraft: boolean
-}) {
+}
+
+export function AddMenu(props: AddMenuProps) {
   const { readOnly, onAddWalk, onAddGroup } = props
   return html`
     <${RackMenu}
@@ -372,7 +374,7 @@ export function FilterMenu(props: {
   `
 }
 
-export function ModulesMenu(props: {
+export interface ModulesMenuProps {
   readonly menu: OpenMenu
   readonly items: readonly ModuleListItem[]
   readonly hidden: ReadonlySet<string>
@@ -380,7 +382,9 @@ export function ModulesMenu(props: {
   readonly hiddenCount: number
   readonly onSetHidden: (moduleKey: string, hidden: boolean) => void
   readonly onShowAll: () => void
-}) {
+}
+
+export function ModulesMenu(props: ModulesMenuProps) {
   const { items, hidden, hiddenCount } = props
   const label = hiddenCount > 0 ? `모듈 (숨김 ${hiddenCount})` : '모듈'
   return html`

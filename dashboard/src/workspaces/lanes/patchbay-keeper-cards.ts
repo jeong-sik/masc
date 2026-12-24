@@ -1,5 +1,6 @@
 /** The Keeper status card of the rack: which chips can open it, and what it is told of each Keeper. */
 
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { splitInJack } from './patchbay-address'
 import { wakeModeText, type InboundCables, type KeeperNowIndex } from './patchbay-keeper-card'
@@ -13,7 +14,8 @@ import {
   type PatchbayUtility,
 } from './patchbay-model'
 import { directCardKey, groupKey, keeperKey, keepersWiredBy, memberCardKey } from './patchbay-rack-helpers'
-import type { ShelfKeeper } from './patchbay-shelf-modules'
+import type { RackView } from './patchbay-rack-scope'
+import type { ShelfKeeper, ShelfModules } from './patchbay-shelf-modules'
 import type { SeatedKeeper, StageRoster } from './patchbay-stage-keepers'
 import type { SeatOccupant } from './patchbay-stage-reseat'
 
@@ -31,7 +33,7 @@ export interface KeeperCards {
 }
 
 /** The keys of the status cards whose chips are on the screen. */
-export function keeperCardKeys(
+function keeperCardKeys(
   groups: readonly PatchbayGroup[],
   directNames: readonly string[],
 ): ReadonlySet<string> {
@@ -42,12 +44,12 @@ export function keeperCardKeys(
 }
 
 /** The Keepers the shelf gives a chip: the ones its card draws and a cable names. */
-export function wiredKeeperNames(keepers: readonly ShelfKeeper[]): readonly string[] {
+function wiredKeeperNames(keepers: readonly ShelfKeeper[]): readonly string[] {
   return keepers.filter((k) => k.wired).map((k) => k.name)
 }
 
 /** The Keepers in no group that a cable of the patch names. */
-export function directKeeperNames(groups: readonly PatchbayGroup[], cables: readonly PatchbayCable[]): readonly string[] {
+function directKeeperNames(groups: readonly PatchbayGroup[], cables: readonly PatchbayCable[]): readonly string[] {
   const members = new Set(groups.flatMap((g) => g.members.map((m) => m.name)))
   return keepersWiredBy(cables).filter((name) => !members.has(name))
 }
@@ -123,4 +125,61 @@ export function seatOccupantsOf(
     ...[...keepersWithProfile].map((name) => ({ address: keeperKey(name), label: name, kind: 'keeper' as const })),
     ...groups.map((g) => ({ address: groupKey(g.id), label: groupLabel(g), kind: 'group' as const })),
   ]
+}
+
+/** The Keeper cards the view on the screen has a chip for. The stages read their own layout, so there every group's
+ *  members and every Keeper a cable names count (a member's own card there is its member's). The flowchart has none. */
+export function drawnKeeperCards(
+  view: RackView,
+  groups: readonly PatchbayGroup[],
+  cables: readonly PatchbayCable[],
+  shelf: Pick<ShelfModules, 'groups' | 'keepers'>,
+): ReadonlySet<string> {
+  switch (view) {
+    case 'stage':
+      return keeperCardKeys(groups, directKeeperNames(groups, cables))
+    case 'shelf':
+      return keeperCardKeys(shelf.groups, wiredKeeperNames(shelf.keepers))
+    case 'diagram':
+      return keeperCardKeys([], [])
+  }
+}
+
+export interface OpenKeeperCard {
+  readonly cardId: string
+  readonly openKey: string | null
+  readonly toggle: (key: string) => void
+  /** Stable. */
+  readonly close: () => void
+  /** Closes the card while the rack renders if its chip is not among `drawn`: a refresh, a preview, a hidden
+   *  module, the category or the view took it. The card does not come back unseen, and Esc has no unseen state. */
+  readonly keepOnly: (drawn: ReadonlySet<string>) => void
+}
+
+/** Both rack views show at most one Keeper status card. */
+export function useOpenKeeperCard(): OpenKeeperCard {
+  const cardId = useId()
+  const [openKey, setOpenKey] = useState<string | null>(null)
+  return {
+    cardId,
+    openKey,
+    toggle: (key) => setOpenKey((open) => (open === key ? null : key)),
+    close: useCallback(() => setOpenKey(null), []),
+    keepOnly: (drawn) => {
+      if (openKey !== null && !drawn.has(openKey)) setOpenKey(null)
+    },
+  }
+}
+
+/** Moves the focus to the title of the Keepers' card once it is drawn: a Keeper just made replaces the slot whose
+ *  button had the focus, after the rack reads it. */
+export function useKeepersTitleFocus(drawsKeepers: boolean) {
+  const [wanted, setWanted] = useState(false)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (!wanted || !drawsKeepers) return
+    titleRef.current?.focus()
+    setWanted(false)
+  }, [wanted, drawsKeepers])
+  return { titleRef, request: () => setWanted(true) }
 }

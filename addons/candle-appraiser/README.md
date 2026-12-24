@@ -43,8 +43,8 @@ the judgment, not the prompt.
   model.
 - `lane_host_requests` lists the waiting requests in rising id order, as many as
   fit one reply. The host passes the last id back as `after`; an empty page ends
-  the list. A page that cannot carry the next request is refused, so no request
-  stays hidden.
+  the list. A request that would not fit even alone is not in it: it was judged
+  `input_refused` when it was sent or when the worker started.
 - `lane_host_result` brings a judgment.
 - `lane_observe` shows how many requests wait and how many are kept. A kept
   judgment does not mean that a grade passed the server's own checks or that
@@ -80,8 +80,10 @@ first one ([installing with TOML](../../docs/guides/lane-addon-toml.md#서버가
 
 Earlier servers ran this package in a container. The state of a container cannot
 move to a host process, so the installation gets another id and starts empty. A
-declaration with `package` has to move together with the server. One with
-`manifest_path` keeps its own image and can move later.
+declaration with `package` has to move together with the server. One whose
+`manifest_path` leads to a copy of the package keeps its own image and can move
+later. One that leads into a source checkout changes with the checkout, and the
+server then asks for `operator_authority`.
 
 1. Wait until no payout is open: in the Candle ledger, a `paid`, `unattributed` or
    `payout_failed` row follows the last `payout_owed` row of every goal. That the old
@@ -96,7 +98,8 @@ declaration with `package` has to move together with the server. One with
 
 A payout that was open stays open under the new id: the server refuses with
 `Original Add-on request is bound to another installation, tool or captured input`.
-It goes on once the old declaration and tables are back.
+It goes on once the old declaration and tables are back. The same holds on the way
+back: wait until no payout is open that began under the new id.
 
 The old volume stays, and what was paid stays in the Candle ledger. To go back,
 restore the old declaration and tables. If the old declaration named `package`,

@@ -168,7 +168,7 @@ let tracker ?window ?max_peers v =
   match S.Knock.create ?window ?max_peers (ports v) with Ok t -> t | Error _ -> Alcotest.fail "tracker"
 
 let knocks v =
-  List.map (function `List [ p; port; now ] -> (text p, int port, number now) | _ -> Alcotest.fail "knock")
+  List.map (function `List [ p; port; now ] -> (text p, int port, Float.to_int (Float.round (number now *. 1e9))) | _ -> Alcotest.fail "knock")
     (items (field "knocks" v))
 
 let test_knock () =

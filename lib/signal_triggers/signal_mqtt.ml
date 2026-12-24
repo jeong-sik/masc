@@ -347,6 +347,6 @@ let receive subscription packet =
     | Connack | Puback | Pubrec | Pubrel | Pubcomp | Unsuback | Pingresp -> Ok (Reply_received reply))
 
 let signal ~broker subscription publish =
-  if List.exists (fun filter -> Signal_mqtt_topic.matches filter publish.topic) subscription.filters then
+  if Signal_mqtt_topic.wanted subscription.filters publish.topic then
     Some (Signal_kind.Mqtt, ("broker", `String broker) :: fields publish)
   else None

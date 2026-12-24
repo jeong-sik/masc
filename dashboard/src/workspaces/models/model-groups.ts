@@ -3,7 +3,7 @@
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import type { ListedModel } from './connect/listed-models'
 import type { Listing, Listings } from './listings'
-import { canServe, type ModelAccount, type ModelOffer, type ModelService, type ModelSettings, type StepUse } from './model-types'
+import { canServe, type ModelOffer, type ModelService, type ModelSettings, type StepUse } from './model-types'
 import { serviceTrouble } from './standing-words'
 import type { ModelRef } from './step-draft'
 import { accountName, billingWords, counted, say } from './words'
@@ -93,20 +93,55 @@ function bothSay(one: ListedModel, other: ListedModel): ListedModel {
   }
 }
 
-/** The accounts of the service that have the model, each with what it says of it. */
-const sayingsOf = ({ accounts }: ModelService, listings: Listings, model: string): readonly { readonly name: string; readonly listed: ListedModel }[] =>
-  accounts.flatMap(({ name }) => {
-    const listing = listings.get(name)
-    const listed = listing?.kind === 'listed' ? listing.models.find((entry) => entry.model === model) : undefined
-    return listed ? [{ name, listed }] : []
-  })
+/** What an account says of a model it has. */
+interface Saying {
+  readonly name: string
+  readonly listed: ListedModel
+}
 
-/** What all of them say of it together. */
-function saidOf(service: ModelService, listings: Listings, model: string): { readonly foundOn: readonly string[]; readonly said: ListedModel | null } {
-  const each = sayingsOf(service, listings, model)
+/**
+ * A service with what it lists and what its accounts said, by the name of the model. It is made once for an answer:
+ * an account can have hundreds of models, and a key press looks for each of them.
+ */
+export interface ServiceIndex {
+  readonly service: ModelService
+  readonly listings: Listings
+  readonly offers: ReadonlyMap<string, ModelOffer>
+  /** The accounts that have the model, each with what it says of it. */
+  readonly sayings: ReadonlyMap<string, readonly Saying[]>
+  /** The models each account has that nothing before it lists, by the name of the account. */
+  readonly found: ReadonlyMap<string, readonly ListedModel[]>
+}
+
+/** The accounts that have a model, and what all of them say of it together. */
+function saidOf({ sayings }: Pick<ServiceIndex, 'sayings'>, model: string): { readonly foundOn: readonly string[]; readonly said: ListedModel | null } {
+  const each = sayings.get(model) ?? []
   const [first, ...rest] = each.map(({ listed }) => listed)
   return { foundOn: each.map(({ name }) => name), said: first ? rest.reduce(bothSay, first) : null }
 }
+
+/** The first of each name. */
+const byName = <T extends { readonly model: string }>(models: readonly T[]): ReadonlyMap<string, T> =>
+  new Map([...models].reverse().map((one) => [one.model, one]))
+
+export const indexModels = (services: readonly ModelService[], listings: Listings): readonly ServiceIndex[] => services.map((service) => {
+  const lists = service.accounts.flatMap(({ name }) => {
+    const listing = listings.get(name)
+    return listing?.kind === 'listed' ? [{ name, models: listing.models }] : []
+  })
+  const sayings = new Map<string, readonly Saying[]>()
+  for (const { name, models } of lists) {
+    for (const [model, listed] of byName(models)) sayings.set(model, [...(sayings.get(model) ?? []), { name, listed }])
+  }
+  const offers = byName(service.offers)
+  const known = new Set(offers.keys())
+  const found = new Map(lists.map(({ name, models }) => {
+    const own = models.filter(({ model }) => !known.has(model))
+    for (const { model } of own) known.add(model)
+    return [name, own.flatMap(({ model }) => saidOf({ sayings }, model).said ?? [])]
+  }))
+  return { service, listings, offers, sayings, found }
+})
 
 /** A model that some accounts cannot use for what it is wanted, while another one can. */
 interface PartlyFit {
@@ -115,9 +150,9 @@ interface PartlyFit {
   readonly lack: StepUse
 }
 
-function partlyFit(service: ModelService, listings: Listings, model: string, uses: readonly StepUse[]): PartlyFit | null {
-  if (service.offers.some((offer) => offer.model === model)) return null
-  const each = sayingsOf(service, listings, model)
+function partlyFit(index: ServiceIndex, model: string, uses: readonly StepUse[]): PartlyFit | null {
+  if (index.offers.has(model)) return null
+  const each = index.sayings.get(model) ?? []
   const cannot = each.filter(({ listed }) => !serves(asOffer(listed), uses))
   return cannot.length === 0 || cannot.length === each.length ? null
     : { model, accounts: cannot.map(({ name }) => name), lack: lackOf(cannot.map(({ listed }) => asOffer(listed)), uses) }
@@ -136,33 +171,16 @@ function partlyWords(settings: ModelSettings, partly: readonly PartlyFit[]): rea
   })
 }
 
-interface Found {
-  readonly account: ModelAccount
-  readonly models: readonly ListedModel[]
-}
-
-/** The models each account has that nothing before it lists. */
-function foundIn(service: ModelService, listings: Listings): readonly Found[] {
-  const { accounts, offers } = service
-  const known = new Set(offers.map(({ model }) => model))
-  return accounts.flatMap((account): readonly Found[] => {
-    const listing = listings.get(account.name)
-    if (listing?.kind !== 'listed') return []
-    const own = listing.models.filter(({ model }) => !known.has(model))
-    for (const { model } of own) known.add(model)
-    return [{ account, models: own.flatMap(({ model }) => saidOf(service, listings, model).said ?? []) }]
-  })
-}
-
 const rowId = (service: string, model: string): string => `${service}/${model}`
 const moreId = (account: string): string => `+${account}`
 
-function offered(service: ModelService, now: number, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
+function offered(index: ServiceIndex, now: number, query: string, uses: readonly StepUse[]): readonly Group[] {
+  const { service } = index
   const rows = service.offers
     .filter((offer) => serves(offer, uses) && finds(query, service, offer.model))
     .map(({ model, window }): ModelRow => {
       // One the service lists without its size. An account that was asked can have said it.
-      const said = typeof window === 'number' ? null : saidOf(service, listings, model).said
+      const said = typeof window === 'number' ? null : saidOf(index, model).said
       const listed = typeof said?.window === 'number' ? said : null
       return {
         kind: 'model', id: rowId(service.name, model), label: model, service: service.name, model, window: window ?? listed?.window ?? null, listed, isTyped: false, after: null,
@@ -171,30 +189,34 @@ function offered(service: ModelService, now: number, listings: Listings, query: 
   return rows.length > 0 ? [{ id: service.name, head: serviceHead(service, now), rows, note: null }] : []
 }
 
+const namesOf = (models: readonly { readonly model: string }[]): ReadonlySet<string> => new Set(models.map(({ model }) => model))
+
 /** Each account that can say more: the row that asks it, and what it said in the place of that. */
-function more(settings: ModelSettings, service: ModelService, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
-  const found = foundIn(service, listings)
+function more(settings: ModelSettings, index: ServiceIndex, query: string, uses: readonly StepUse[]): readonly Group[] {
+  const { service, listings, found } = index
   return service.accounts.filter(({ enabled, listsModels }) => enabled && listsModels).map(({ name }): Group => {
     const id = moreId(name)
     const listing = listings.get(name) ?? null
     if (listing?.kind !== 'listed') return { id, head: null, rows: [{ kind: 'more', id, account: name, listing }], note: null }
-    const own = found.find(({ account }) => account.name === name)?.models ?? []
+    const own = found.get(name) ?? []
     const fit = own.filter((listed) => serves(asOffer(listed), uses))
-    const partly = listing.models.flatMap(({ model }) => partlyFit(service, listings, model, uses) ?? [])
+    const partly = listing.models.flatMap(({ model }) => partlyFit(index, model, uses) ?? [])
+    const partlyNames = namesOf(partly)
     // Of those the service lists too, the list above leaves out what does not serve.
     const unfit = listing.models
-      .filter(({ model }) => !partly.some((one) => one.model === model))
-      .map((listed) => known(service, listings, listed.model) ?? asOffer(listed))
+      .filter(({ model }) => !partlyNames.has(model))
+      .map((listed) => known(index, listed.model) ?? asOffer(listed))
       .filter((offer) => !serves(offer, uses))
     // Told where the row of the model was before the other account was asked, and by an account that has nothing else to tell.
-    const ownPartly = partly.filter(({ model }) => own.some((listed) => listed.model === model))
+    const ownNames = namesOf(own)
+    const ownPartly = partly.filter(({ model }) => ownNames.has(model))
     const toTell = fit.length + ownPartly.length > 0 ? ownPartly : partly
     const count = fit.length + toTell.length
     const rows = fit
       .filter(({ model }) => finds(query, service, model))
       .map((listed): ModelRow => ({
         kind: 'model', id: rowId(service.name, listed.model), label: listed.model, service: service.name, model: listed.model,
-        window: listed.window, listed, foundOn: saidOf(service, listings, listed.model).foundOn, isTyped: false, after: id,
+        window: listed.window, listed, foundOn: saidOf(index, listed.model).foundOn, isTyped: false, after: id,
       }))
     const { ko, en } = accountName(settings, name)
     const said = partlyWords(settings, toTell.filter(({ model }) => finds(query, service, model)))
@@ -211,28 +233,23 @@ function more(settings: ModelSettings, service: ModelService, listings: Listings
 }
 
 /** What a service, or an account of it that was asked, says of a model by its very name. */
-function known(service: ModelService, listings: Listings, model: string): ModelOffer | undefined {
-  return service.offers.find((offer) => offer.model === model)
-    ?? foundIn(service, listings).flatMap(({ models }) => models).filter((listed) => listed.model === model).map(asOffer)[0]
+function known(index: ServiceIndex, model: string): ModelOffer | undefined {
+  const { said } = saidOf(index, model)
+  return index.offers.get(model) ?? (said ? asOffer(said) : undefined)
 }
 
 /** The services that list a model that cannot do what one is wanted for, whichever account is called. */
-export const unfitServices = (services: readonly ModelService[], listings: Listings, model: string, uses: readonly StepUse[]): readonly ModelService[] =>
-  services.filter((service) => {
-    const offer = known(service, listings, model)
-    return offer !== undefined && !serves(offer, uses) && partlyFit(service, listings, model, uses) === null
+export const unfitServices = (services: readonly ServiceIndex[], model: string, uses: readonly StepUse[]): readonly ModelService[] =>
+  services.flatMap((index) => {
+    const offer = known(index, model)
+    return offer !== undefined && !serves(offer, uses) && partlyFit(index, model, uses) === null ? [index.service] : []
   })
 
 /** What stands before the first dash of a name. The models of one maker mostly share it. */
 const family = (model: string): string | undefined => model.split('-', 1)[0]
 
-function hasKinOf({ offers, accounts }: ModelService, listings: Listings, model: string): boolean {
-  const heard = accounts.flatMap(({ name }) => {
-    const listing = listings.get(name)
-    return listing?.kind === 'listed' ? listing.models.map((listed) => listed.model) : []
-  })
-  return [...offers.map((offer) => offer.model), ...heard].some((name) => family(name) === family(model))
-}
+const hasKinOf = ({ offers, sayings }: ServiceIndex, model: string): boolean =>
+  [...offers.keys(), ...sayings.keys()].some((name) => family(name) === family(model))
 
 /**
  * The models that match, and at the end the typed text itself through each service that does not list it: it may still
@@ -240,18 +257,18 @@ function hasKinOf({ offers, accounts }: ModelService, listings: Listings, model:
  * `calls`, and only then the rest.
  */
 export function groupsFor(
-  settings: ModelSettings, now: number, listings: Listings, query: string, uses: readonly StepUse[], calls: readonly string[] = [],
+  settings: ModelSettings, now: number, services: readonly ServiceIndex[], query: string, uses: readonly StepUse[], calls: readonly string[] = [],
 ): readonly Group[] {
-  const { services } = settings
   const typed = query.trim()
-  const kin = services.filter((service) => hasKinOf(service, listings, typed)).map(({ name }) => name)
-  const near = [...calls.filter((name) => kin.includes(name)), ...calls, ...kin, ...services.map(({ name }) => name)]
+  const kin = services.filter((index) => hasKinOf(index, typed)).map(({ service }) => service.name)
+  const near = [...calls.filter((name) => kin.includes(name)), ...calls, ...kin, ...services.map(({ service }) => service.name)]
   const others = typed.length < 2 || /\s/.test(typed) ? [] : services
-    .filter((service) => !known(service, listings, typed))
+    .filter((index) => !known(index, typed))
+    .map(({ service }) => service)
     .sort((one, other) => near.indexOf(one.name) - near.indexOf(other.name))
   return [
-    ...services.flatMap((service) => offered(service, now, listings, query, uses)),
-    ...services.flatMap((service) => more(settings, service, listings, query, uses)),
+    ...services.flatMap((index) => offered(index, now, query, uses)),
+    ...services.flatMap((index) => more(settings, index, query, uses)),
     ...(others.length === 0 ? [] : [{
       id: '',
       head: say('목록에 없는 이름으로 호출하기', 'Call it by this name'),

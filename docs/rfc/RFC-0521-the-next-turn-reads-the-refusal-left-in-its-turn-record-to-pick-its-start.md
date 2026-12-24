@@ -120,7 +120,7 @@ masc 는 이 400 을 `Unknown_invalid_request` 로 읽는다. 문장을 읽어 �
 
 1. 범위는 이미 경계 8971 에서 열렸다. origin 이 `Carried` 나 `Past_librarian_point` 면 규칙 1 의 조건 `8971 > 8971` 이 거짓이다. `Turn_start` 면 규칙 1 의 첫 갈래에 들지 않는다. 어느 쪽이었는지는 확인 필요다. 결과는 같다.
 2. 거절은 `Unknown_invalid_request` 다. carrier·memory, 규칙 6, 규칙 8 은 돌지 않는다.
-3. 후보가 하나라 턴이 그 오류로 끝난다. `turn terminal (non-exhaustion error)` 가 찍힌다(`Keeper_unified_turn_terminal_error.handle`). 실패 연속 수가 오르고, lifecycle 은 active 로 남는다(`Keeper_unified_turn_failure.record_failure_observation`).
+3. 후보가 하나라 턴이 그 오류로 끝난다. `keeper cycle FAILED` 줄이 찍힌다(`Keeper_unified_turn.run_keeper_cycle`). 실패 연속 수가 오르고, lifecycle 은 active 로 남는다(`Keeper_unified_turn_failure.record_failure_observation`).
 4. route 는 `Unattributed` 를 `Rotate_now { Request_refused }` 로 읽는다(`Keeper_runtime_failure_route.route_of_api_error`). 같은 경로에 같은 본문을 보내면 같은 답이 온다고 적는다(`route_resumes_on_same_path`). 작업(operation)의 지연 재개만 이 판정을 읽는다(`Keeper_turn_driver` 의 `defer_to_the_failed_path`).
 5. heartbeat 는 실패한 턴의 자극을 그대로 둔다(`Keeper_heartbeat_loop.batch_disposition_of_cycle_outcome` 의 `Batch_no_action`). 다음 턴은 평소 간격으로 돈다.
 

@@ -98,13 +98,7 @@ let record_failure_observation
     | Some typed_cause -> typed_cause
     | None -> Keeper_registry.Turn_consecutive_failures count
   in
-  Keeper_registry.set_failure_reason ~base_path meta.name (Some reason);
-  Log.Keeper.warn
-    ~keeper_name:meta.name
-    "%s: turn failure observed (consecutive=%d); Keeper lifecycle remains active: %s"
-    meta.name
-    count
-    (Keeper_types_profile.short_preview error_text)
+  Keeper_registry.set_failure_reason ~base_path meta.name (Some reason)
 ;;
 
 (* The chat lane's failed turn. Its lane names no failed candidate, so the

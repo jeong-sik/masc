@@ -385,7 +385,6 @@ let run (ctx : ctx)
           ~observation_token
           ~config
           ~keeper_name:meta.name
-          ~runtime_id:initial_execution.runtime_id
           err
     in
     let attempt_result, turn_state =

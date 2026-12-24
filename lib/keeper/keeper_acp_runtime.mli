@@ -23,7 +23,7 @@ val run :
   ?on_official_execution_ready:(unit -> (unit, Agent_core.Error.t) result) ->
   input_limit:Llm_provider.Input_budget.t ->
   (* The declared [max-context] of the runtime this attempt runs on
-     ({!Keeper_turn_driver_try_provider.input_limit_of_runtime}). *)
+     ({!Keeper_turn_input_limit.input_limit_of_runtime}). *)
   input_source:Keeper_request_source.t ->
   keeper_turn_ref:Ids.Turn_ref.t option ->
   (* Only owned Keeper turns use this reference to publish canonical history. *)
@@ -65,7 +65,7 @@ val run :
   ?on_model_input_window_observation:
     (Runtime_model_input_tail_window.window_observation -> unit) ->
   ?carried_front_seed:Keeper_carried_front.seed_reader ->
-  ?librarian_front:Keeper_turn_driver_try_provider.continuity ->
+  ?librarian_front:Keeper_turn_continuity.continuity ->
   ?on_carried_front:
     (Keeper_official_client_host.carried_start_front ->
      transmitted_bytes:int ->

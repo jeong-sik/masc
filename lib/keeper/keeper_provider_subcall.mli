@@ -9,7 +9,7 @@
     shows no progress until it completes, a call waiting for its binding's
     admission permit makes none either, and a call made from inside a tool
     is not seen by the attempt watchdog
-    ({!Keeper_turn_driver_try_provider.attempt_stalled} exempts a tool in
+    ({!Keeper_provider_stall.attempt_stalled} exempts a tool in
     flight). *)
 
 type complete_fn =

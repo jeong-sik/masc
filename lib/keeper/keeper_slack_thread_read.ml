@@ -232,7 +232,7 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
         reads by the name [channel] knows. *)
      @ [ ( "text"
          , `String
-             (Keeper_chat_slack.shown_text ~render ~text:message.Rest.text message.Rest.blocks) ) ]
+             (Keeper_chat_slack_blocks.shown_text ~render ~text:message.Rest.text message.Rest.blocks) ) ]
      @ string_list_field "mentioned_user_ids" mentioned_users
      @ string_list_field "subteam_ids" mentioned_groups
      @ list_field "files" file_json files

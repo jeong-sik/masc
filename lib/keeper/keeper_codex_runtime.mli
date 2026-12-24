@@ -73,7 +73,7 @@ val run :
   ?on_model_input_window_observation:
     (Runtime_model_input_tail_window.window_observation -> unit) ->
   ?carried_front_seed:Keeper_carried_front.seed_reader ->
-  ?librarian_front:Keeper_turn_driver_try_provider.continuity ->
+  ?librarian_front:Keeper_turn_continuity.continuity ->
   ?on_carried_front:Keeper_official_client_host.carried_front_observer ->
   turn_start:Keeper_carried_front.turn_start ->
   history_front:Keeper_turn_history.front ->
@@ -188,7 +188,7 @@ module For_testing : sig
     :  input_source:Keeper_request_source.t ->
     capacity_bytes:int
     -> ?carried_front_seed:Keeper_carried_front.seed_reader
-    -> ?librarian_front:Keeper_turn_driver_try_provider.continuity
+    -> ?librarian_front:Keeper_turn_continuity.continuity
     -> ?on_carried_front:Keeper_official_client_host.carried_front_observer
     -> turn_start:Keeper_carried_front.turn_start
     -> ?on_model_input_window_observation:

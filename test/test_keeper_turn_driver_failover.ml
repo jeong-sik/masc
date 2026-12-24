@@ -11,7 +11,10 @@ module Driver = Masc.Keeper_turn_driver
 module Media = Masc.Keeper_turn_media
 module Progress = Masc.Keeper_checkpoint_progress
 module Attempt_checkpoint = Masc.Keeper_attempt_checkpoint
-module Try_provider = Masc.Keeper_turn_driver_try_provider
+module Keeper_turn_input_limit = Masc.Keeper_turn_input_limit
+module Keeper_carried_range = Masc.Keeper_carried_range
+module Keeper_request_view = Masc.Keeper_request_view
+module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 module Deferred_store = Masc.Keeper_deferred_runtime_lane_store
 module Agent_run_receipt = Masc.Keeper_agent_run_receipt.For_testing
 module Run_tools_setup = Masc.Keeper_run_tools_setup
@@ -2721,7 +2724,7 @@ let h5_request_result ?(first_atom = 0) ?to_wire ~runtime ~project messages =
   let to_wire = match to_wire with
     | Some convert -> convert
     | None -> Agent_core.History.to_wire_message test_media_store in
-  Try_provider.For_testing.request_view
+  Keeper_turn_driver_try_provider.For_testing.request_view
     ~provider_config:config
     ~measure_message_bytes:(fun message -> String.length
       (Yojson.Safe.to_string (Agent_core.Checkpoint.message_to_json message)))
@@ -2729,7 +2732,7 @@ let h5_request_result ?(first_atom = 0) ?to_wire ~runtime ~project messages =
     ~front:(Some { Masc.Keeper_carried_front.first_atom
       ; front = Model_input_front.At_atom digest; source = Masc.Keeper_carried_front.Ledger })
     ~accepted:None ~history_digest_at:(Window.atom_opening_digest messages)
-    ~current_turn_results:Try_provider.Current_turn_verbatim ~base_path:""
+    ~current_turn_results:Keeper_carried_range.Current_turn_verbatim ~base_path:""
     ~turn_boundary:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 })
     ~materialize:(fun ~pending:_ _ -> Alcotest.fail "verbatim request unexpectedly materialized demotion")
     ~prepare_request_media:project ~to_wire messages
@@ -2755,7 +2758,7 @@ let h5_request_text (messages : Agent_core.Types.message list) =
   List.concat_map (fun (message : Agent_core.Types.message) -> h5_nested_texts message.content) messages
   |> String.concat "\n"
 
-let h5_request_transmitted (view : Try_provider.request_view) =
+let h5_request_transmitted (view : Keeper_request_view.request_view) =
   match view.transmitted with
   | Ok messages -> messages
   | Error error -> Alcotest.fail
@@ -2775,7 +2778,7 @@ let test_h5_request_selected_and_new_tool_media_preserve_canonical_history () =
   Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 env#domain_mgr);
   let owner_domain = Domain.self () in
   Alcotest.(check bool) "CPU preview really uses another domain" true
-    (Try_provider.For_testing.offload_model_input_cpu Domain.self <> owner_domain);
+    (Keeper_turn_driver_try_provider.For_testing.offload_model_input_cpu Domain.self <> owner_domain);
   with_runtime_config runtime_toml_media_lane_with_global_outside (fun () ->
     let runtime = Option.get (Runtime.get_runtime_by_id "primary.text_model") in
     let reads = ref [] in
@@ -2869,7 +2872,7 @@ let test_h5_request_recomputes_mixed_bundle_and_reuses_reading () =
       let calls = ref 0 in
       let prepare_media = h5_preparer ~read:(h5_reader_counting calls ~answer:(Ok h5_fact_document)) () in
       let project = h5_request_projection ~runtime:frozen ~prepare_media in
-      let to_wire = Try_provider.For_testing.memoize_wire_message test_media_store in
+      let to_wire = Keeper_turn_driver_try_provider.For_testing.memoize_wire_message test_media_store in
       let document = message ~role:Agent_core.Types.User [h5_document_block ()] in
       let original = [document] in
       let native = h5_request_result ~runtime:frozen ~project ~to_wire original |> h5_request_ok in
@@ -11325,7 +11328,7 @@ let test_a_chat_operation_resumes_after_attributed_empty_completion () =
 let test_cooperative_yield_retains_checkpoint () =
   List.iter (fun stop_reason ->
     let stopped = { (completed_run_result ()) with Runtime_agent.stop_reason } in
-    match Try_provider.apply_accept ~runtime_id:"only" ~accept:(fun _ -> false) stopped with
+    match Keeper_turn_driver_try_provider.apply_accept ~runtime_id:"only" ~accept:(fun _ -> false) stopped with
     | Ok observed -> Alcotest.(check bool) "cooperative yield retains its checkpoint"
         true (observed = stopped)
     | Error _ -> Alcotest.fail "cooperative yield became a failure")
@@ -11338,7 +11341,7 @@ let guarded_accept_rejection ?(content = []) stop_reason =
   match Llm_provider.Complete_common.ensure_nonempty_completion (Ok response) with
   | Error _ -> Alcotest.fail "SDK guard erased the typed terminal"
   | Ok response ->
-    (match Try_provider.apply_accept ~runtime_id:"only"
+    (match Keeper_turn_driver_try_provider.apply_accept ~runtime_id:"only"
         ~accept:Keeper_tooling.Response.accepts_response
         { result with response } with
      | Error error -> error
@@ -12560,25 +12563,25 @@ let test_past_input_limit_of_deferral () =
   let check_policy label expected deferral =
     let actual = Driver.For_testing.past_input_limit_of_deferral deferral in
     match expected, actual with
-    | Try_provider.Rolls_over, Try_provider.Rolls_over
-    | Try_provider.Runs_to_size_refusal, Try_provider.Runs_to_size_refusal -> ()
-    | Try_provider.Rolls_over, Try_provider.Runs_to_size_refusal ->
+    | Keeper_turn_input_limit.Rolls_over, Keeper_turn_input_limit.Rolls_over
+    | Keeper_turn_input_limit.Runs_to_size_refusal, Keeper_turn_input_limit.Runs_to_size_refusal -> ()
+    | Keeper_turn_input_limit.Rolls_over, Keeper_turn_input_limit.Runs_to_size_refusal ->
       Alcotest.failf "%s: expected Rolls_over, got Runs_to_size_refusal" label
-    | Try_provider.Runs_to_size_refusal, Try_provider.Rolls_over ->
+    | Keeper_turn_input_limit.Runs_to_size_refusal, Keeper_turn_input_limit.Rolls_over ->
       Alcotest.failf "%s: expected Runs_to_size_refusal, got Rolls_over" label
   in
-  check_policy "heartbeat lane rolls over" Try_provider.Rolls_over
+  check_policy "heartbeat lane rolls over" Keeper_turn_input_limit.Rolls_over
     (Some { Driver.continuation = Driver.Restart_cycle; on_deferred = ignore });
-  check_policy "message op (admitted input) rolls over" Try_provider.Rolls_over
+  check_policy "message op (admitted input) rolls over" Keeper_turn_input_limit.Rolls_over
     (Some { Driver.continuation = resume_chat_operation; on_deferred = ignore });
-  check_policy "message op (runtime retry) rolls over" Try_provider.Rolls_over
+  check_policy "message op (runtime retry) rolls over" Keeper_turn_input_limit.Rolls_over
     (Some
        { Driver.continuation =
            Driver.Resume_operation_checkpoint
              { operation_id; start = Driver.From_runtime_retry }
        ; on_deferred = ignore
        });
-  check_policy "message op (other continuation) rolls over" Try_provider.Rolls_over
+  check_policy "message op (other continuation) rolls over" Keeper_turn_input_limit.Rolls_over
     (Some
        { Driver.continuation =
            Driver.Resume_operation_checkpoint
@@ -12586,7 +12589,7 @@ let test_past_input_limit_of_deferral () =
        ; on_deferred = ignore
        });
   check_policy "run without lane continuation runs to size refusal"
-    Try_provider.Runs_to_size_refusal None
+    Keeper_turn_input_limit.Runs_to_size_refusal None
 ;;
 
 type non_rejecting_step =

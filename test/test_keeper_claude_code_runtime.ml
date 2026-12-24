@@ -4329,7 +4329,7 @@ let test_start_authority_is_user_context_not_standing_system () =
   let module Host = Keeper_official_client_host in
   let base_path = temp_workspace () in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
-    let librarian_front = Keeper_turn_driver_try_provider.No_read_end in
+    let librarian_front = Keeper_turn_continuity.No_read_end in
     let goal_text = "GOAL revision-current measurement=1/4" in
     let first_event = "Approved task-first vrf-first human_operator operator-first" in
     let new_event = "Rejected task-other vrf-new human_operator operator-second" in
@@ -7452,7 +7452,7 @@ let encoded = List.map Keeper_official_client_host.encode_history_message
 (* The Memory writer's read end at [end_atom], with the working state it
    committed. *)
 let read_end_through ~end_atom ~working_state =
-  Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom; working_state = Some working_state }
+  Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom; working_state = Some working_state }
 ;;
 
 let text_of (message : Agent_core.Types.message) =
@@ -7477,7 +7477,7 @@ let test_the_librarian_front_reaches_the_list () =
       ~runtime_id:"claude_code.claude-sonnet-5"
       messages
   in
-  (match project (Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 100; working_state = None }) with
+  (match project (Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = 100; working_state = None }) with
    | Error error -> fail (Agent_core.Error.to_string error)
    | Ok carried ->
      check (list string) "the range starts at the read position"
@@ -7497,7 +7497,7 @@ let test_the_librarian_front_reaches_the_list () =
      (match carried with
       | working :: rest ->
         check string "the working state leads the list"
-          (Keeper_turn_driver_try_provider.working_state_text state)
+          (Keeper_turn_continuity.working_state_text state)
           (text_of working);
         check (list string) "and the atoms it covers are not sent"
           (encoded (List.filteri (fun i _ -> i >= 100) messages))
@@ -7540,7 +7540,7 @@ let test_a_working_state_beside_the_turn_carrier_passes_the_composition_check ()
   with
   | Error error -> fail (Agent_core.Error.to_string error)
   | Ok sent ->
-    let working_state = Keeper_turn_driver_try_provider.working_state_text state in
+    let working_state = Keeper_turn_continuity.working_state_text state in
     check int "the working state is sent" 1
       (List.length (List.filter (fun m -> String.equal (text_of m) working_state) sent));
     let carrier : Agent_core.Types.message =
@@ -7567,7 +7567,7 @@ let test_a_working_state_that_displaces_nothing_goes () =
   let messages = start_seed_history () in
   let measure = Keeper_official_client_host.measure_message_bytes in
   let state = "Fifty asks answered so far." in
-  let working_state = Keeper_turn_driver_try_provider.working_state_text state in
+  let working_state = Keeper_turn_continuity.working_state_text state in
   let pinned : Agent_core.Types.message =
     { origin = Llm_provider.Types.Agent_instruction;  role = System
     ; content = [ Text working_state ]
@@ -7639,7 +7639,7 @@ module Argument_start_fixture = struct
   let source ~base_path ~keeper_name seed =
     Host.create_argument_source ~base_path ~keeper_name
       ~seed:(Some seed) ~replay_prefix:Keeper_replay_prefix.unchanged ~turn_start:(boundary seed)
-  let librarian_front = Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 1; working_state = None }
+  let librarian_front = Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = 1; working_state = None }
   let snapshot () = List.map Agent_core.Checkpoint.message_to_json history
   let reader base_path =
     let schema = Keeper_runtime_schemas_toml.artifact_read in
@@ -8536,8 +8536,8 @@ let test_p0_4_minimal_anchor_only_commits_anchor_despite_librarian_front () =
          ]
        in
        let librarian_front =
-         Keeper_turn_driver_try_provider.Covered
-           { Keeper_turn_driver_try_provider.end_atom = 1
+         Keeper_turn_continuity.Covered
+           { Keeper_turn_continuity.end_atom = 1
            ; working_state = Some "summary"
            }
        in

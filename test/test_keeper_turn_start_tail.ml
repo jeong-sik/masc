@@ -515,8 +515,8 @@ let test_every_runtimes_grid_line_is_read_past =
 let sent_to_a_client world (start : Start.t) ~adds ~capacity_bytes =
   let first_message = first_message_read start in
   let messages = (History.checkpoint (saved_history start)).messages @ start.unsaved @ adds in
-  let { Keeper_turn_driver_try_provider.boundary = turn_start; _ } =
-    Keeper_turn_driver_try_provider.turn_starts ~config:world.config ~keeper_name ~trace_id
+  let { Keeper_turn_continuity.boundary = turn_start; _ } =
+    Keeper_turn_continuity.turn_starts ~config:world.config ~keeper_name ~trace_id
       ~openings:(Window.openings_from ~first_message messages)
   in
   match

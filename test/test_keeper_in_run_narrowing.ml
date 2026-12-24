@@ -245,7 +245,7 @@ streaming = false
     ~input_source:(Keeper_request_source.Keeper_history {trace_id=session_id})
     ~system_prompt:"Use returned results as data. Do not repeat completed effects."
     ~agent_core_tools:tools
-    ~this_turn_opening:Keeper_turn_driver_try_provider.Opened_before_its_input
+    ~this_turn_opening:Keeper_turn_continuity.Opened_before_its_input
     ~accept:(fun (_ : Agent_core.Types.api_response) -> true)
     ~checkpoint_progress:progress ~checkpoint_sink:sink
     ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk ~sw ~net:env#net () in

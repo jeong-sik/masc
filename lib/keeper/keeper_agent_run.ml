@@ -1566,7 +1566,7 @@ let run_turn
     in
     let model_input_projection messages =
       (* [messages] is the current provider attempt's transmission view: the
-         carried range [Keeper_turn_driver_try_provider.bounded_model_input_projection]
+         carried range [Keeper_request_composition.bounded_model_input_projection]
          composed, as the wire's reasoning projection leaves it.
          The closed source projection preserves retained messages and restores
          typed Gate references in resolution order around surviving evidence.

@@ -1381,7 +1381,7 @@ let test_maintenance_keeps_codex_receipt_blob_addresses () =
         item "inputImage" "imageUrl" ("data:image/png;base64," ^ payload);
         item "inputImage" "imageUrl" url]]] in
     let response = require (Outbox.codex_response ~base_path
-        ~min_result_bytes:Masc.Keeper_turn_driver_try_provider.aged_result_min_bytes frame) in
+        ~min_result_bytes:Masc.Keeper_carried_range.aged_result_min_bytes frame) in
     require (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name (outbox_vendor_receipt `Null response));
     let directory = require (Keeper_official_client_paths.outbox_dir ~base_path ~keeper_name) in
     let file = match Sys.readdir directory with

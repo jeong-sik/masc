@@ -886,7 +886,7 @@ let test_a_fresh_start_sends_every_turn_memory_has_not_read () =
            ~scenario:"capacity"
            ~initial_messages:history
            ~librarian_front:
-             (Keeper_turn_driver_try_provider.Covered
+             (Keeper_turn_continuity.Covered
                 { end_atom = atoms_read; working_state = None })
            ~on_carried_front:(fun _ ~transmitted_bytes:_ ~sends_from ->
              starts := sends_from :: !starts)

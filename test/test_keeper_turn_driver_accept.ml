@@ -182,14 +182,15 @@ let empty_terminal_error stop_reason =
        { provider = "test"; stop_reason; detail = "empty assistant turn" })
 
 let test_empty_terminal_completion_requires_this_attempt_saved_checkpoint () =
-  let module Attempt = Masc.Keeper_turn_driver_try_provider in
+  let module Keeper_provider_stall = Masc.Keeper_provider_stall in
+  let module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider in
   let progress = Progress.create () in
   let saved_count () = Progress.tool_result_saves progress in
   let checkpoint = checkpoint_with_messages [] in
   let decide ~before ?(checkpoint = Some checkpoint)
       ?(observed_provider_turn_ordinal = Some 17)
       ?(stop_reason = Agent_core.Types.EndTurn) () =
-    Attempt.complete_saved_tool_terminal
+    Keeper_turn_driver_try_provider.complete_saved_tool_terminal
       ~tool_results_saved_in_attempt:(saved_count () > before)
       ~observed_provider_turn_ordinal ~checkpoint (Error (empty_terminal_error stop_reason))
   in
@@ -205,7 +206,7 @@ let test_empty_terminal_completion_requires_this_attempt_saved_checkpoint () =
   Progress.record_saved progress Agent_core.Agent.After_tool_results_appended;
   check_decision "this attempt's saved tool result completes" true (decide ~before ());
   let no_ordinal = empty_terminal_error Agent_core.Types.EndTurn in
-  (match Attempt.complete_saved_tool_terminal
+  (match Keeper_turn_driver_try_provider.complete_saved_tool_terminal
        ~tool_results_saved_in_attempt:true ~observed_provider_turn_ordinal:None
        ~checkpoint:(Some checkpoint) (Error no_ordinal) with
    | Error retained -> Alcotest.(check bool) "no observed provider ordinal retains exact original failure"
@@ -239,21 +240,21 @@ let test_empty_terminal_completion_requires_this_attempt_saved_checkpoint () =
   check_decision "context injection cannot reuse earlier tool proof" false
     (decide ~before:next_attempt ());
   let unrelated = Agent_core.Error.Internal "unrelated" in
-  let unchanged = Attempt.complete_saved_tool_terminal
+  let unchanged = Keeper_turn_driver_try_provider.complete_saved_tool_terminal
       ~tool_results_saved_in_attempt:true ~observed_provider_turn_ordinal:(Some 17) ~checkpoint:(Some checkpoint)
       (Error unrelated) in
   (match unchanged with
    | Error actual -> Alcotest.(check bool) "unrelated failure retained" true (actual == unrelated)
    | Ok _ -> Alcotest.fail "unrelated failure was completed");
   let input_error = Agent_core.Error.Agent (Agent_core.Error.InputRequired (input_required_request ())) in
-  (match Attempt.complete_saved_tool_terminal
+  (match Keeper_turn_driver_try_provider.complete_saved_tool_terminal
        ~tool_results_saved_in_attempt:true ~observed_provider_turn_ordinal:None
        ~checkpoint:(Some checkpoint) (Error input_error) with
    | Error retained -> Alcotest.(check bool) "input request without an inference ordinal stays input-required"
        true (retained == input_error)
    | Ok _ -> Alcotest.fail "input required became inference completion");
   let original = run_result () in
-  let unchanged = Attempt.complete_saved_tool_terminal
+  let unchanged = Keeper_turn_driver_try_provider.complete_saved_tool_terminal
       ~tool_results_saved_in_attempt:true ~observed_provider_turn_ordinal:(Some 17) ~checkpoint:(Some checkpoint) (Ok original) in
   (match unchanged with
    | Ok actual -> Alcotest.(check bool) "successful result unchanged" true (actual == original)
@@ -267,7 +268,8 @@ let run_tool_then_empty_with_checkpoint_store store_case () =
   Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let module Core = Agent_core in
-  let module Attempt = Masc.Keeper_turn_driver_try_provider in
+  let module Keeper_provider_stall = Masc.Keeper_provider_stall in
+  let module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider in
   let module Store = Masc.Keeper_checkpoint_store in
   let root = Filename.temp_file "tool-empty-checkpoint-" "" in
   Sys.remove root;
@@ -352,7 +354,7 @@ let run_tool_then_empty_with_checkpoint_store store_case () =
     | Error error -> error
     | Ok _ -> Alcotest.fail "shared SDK silently accepted the empty terminal or failed store" in
   let checkpoint = Core.Agent.checkpoint ~session_id agent in
-  let result = Attempt.complete_saved_tool_terminal
+  let result = Keeper_turn_driver_try_provider.complete_saved_tool_terminal
       ~tool_results_saved_in_attempt:
         (Progress.tool_result_saves progress > before)
       ~observed_provider_turn_ordinal:!observed_provider_turn_ordinal
@@ -1517,9 +1519,10 @@ let with_live_progress_observation test =
 ;;
 
 let live_progress_stalled ~base_path ~keeper_name ~attempt_started_at () =
-  let module Attempt = Masc.Keeper_turn_driver_try_provider in
-  Attempt.provider_lease_stalled
-    ~lease_phase:(Attempt.Provider_active_since attempt_started_at)
+  let module Keeper_provider_stall = Masc.Keeper_provider_stall in
+  let module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider in
+  Keeper_provider_stall.provider_lease_stalled
+    ~lease_phase:(Keeper_provider_stall.Provider_active_since attempt_started_at)
     ~now:(Time_compat.now ()) ~threshold_sec:60.0 ~attempt_started_at
     ~permit_wait:Llm_provider.Provider_admission.Before_any_wait
     ~sample:(Masc.Keeper_turn_driver.For_testing.read_provider_progress

@@ -21,7 +21,6 @@ import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
 import {
-  hourInput,
   hourlyTokens,
   rankRuntimesByInput,
   tokenTotals,
@@ -35,6 +34,11 @@ import './quotas-tokens.css'
 
 function count(value: number | null): string {
   return value === null ? '보고 없음' : formatCompactNumber(value)
+}
+
+/** One part of an hour's input: not known when the input is not. */
+function inputPart(hour: HourTokens, value: number): string {
+  return count(hour.input === null ? null : value)
 }
 
 function pct(value: number | null): string {
@@ -106,19 +110,18 @@ const TIP_EDGE_PCT = 20
 
 function HourTooltip(props: { readonly hover: HoverHour; readonly bucketMinutes: number }) {
   const { hour, xPct } = props.hover
-  const input = hourInput(hour)
-  const perMinute = hour.minutes > 0 ? input / hour.minutes : null
+  const perMinute = hour.input !== null && hour.minutes > 0 ? hour.input / hour.minutes : null
   const end = hour.startSec + props.bucketMinutes * 60
   const side = xPct < TIP_EDGE_PCT ? 'qo-tip-start' : xPct > 100 - TIP_EDGE_PCT ? 'qo-tip-end' : ''
   return html`
     <div className=${`qo-tip ${side}`} role="status" style=${{ left: `${xPct}%` }}>
       <strong>${hourLabel(hour.startSec)}–${hourLabel(end)}${hour.minutes < props.bucketMinutes ? ` (${Math.round(hour.minutes)}분)` : ''}</strong>
       <dl>
-        <dt>입력</dt><dd className="mono tnum">${formatCompactNumber(input)}</dd>
-        <dt><i className="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</dt><dd className="mono tnum">${formatCompactNumber(hour.cacheRead)}</dd>
-        <dt><i className="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</dt><dd className="mono tnum">${formatCompactNumber(hour.fresh)}</dd>
-        <dt><i className="qo-swatch qo-part-unsplit" aria-hidden="true"></i>나뉘지 않음</dt><dd className="mono tnum">${formatCompactNumber(hour.unsplit)}</dd>
-        <dt>출력</dt><dd className="mono tnum">${formatCompactNumber(hour.output)}</dd>
+        <dt>입력</dt><dd className="mono tnum">${count(hour.input)}</dd>
+        <dt><i className="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</dt><dd className="mono tnum">${inputPart(hour, hour.cacheRead)}</dd>
+        <dt><i className="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</dt><dd className="mono tnum">${inputPart(hour, hour.fresh)}</dd>
+        <dt><i className="qo-swatch qo-part-unsplit" aria-hidden="true"></i>나뉘지 않음</dt><dd className="mono tnum">${inputPart(hour, hour.unsplit)}</dd>
+        <dt>출력</dt><dd className="mono tnum">${count(hour.output)}</dd>
         <dt>턴</dt><dd className="mono tnum">${hour.turns}</dd>
         <dt>분당 입력</dt><dd className="mono tnum">${perMinute === null ? '—' : formatCompactNumber(perMinute)}</dd>
       </dl>
@@ -132,7 +135,7 @@ function HourChart(props: { readonly hours: readonly HourTokens[]; readonly buck
   const width = useBoxWidth(box)
   const plotWidth = width - CHART_LEFT
   const plotHeight = CHART_HEIGHT - CHART_TOP - CHART_BOTTOM
-  const max = niceCeiling(props.hours.reduce((m, hour) => Math.max(m, hourInput(hour)), 0))
+  const max = niceCeiling(props.hours.reduce((m, hour) => Math.max(m, hour.input ?? 0), 0))
   const slot = plotWidth / Math.max(props.hours.length, 1)
   const barWidth = Math.max(slot - BAR_GAP, 1)
   const y = (value: number) => CHART_TOP + plotHeight - (value / max) * plotHeight
@@ -204,11 +207,11 @@ function hourColumns(bucketMinutes: number): readonly DataTableColumn<HourTokens
       sortable: true,
       sortValue: (hour) => hour.startSec,
     },
-    { id: 'input', header: '입력', accessor: (hour) => formatCompactNumber(hourInput(hour)), numeric: true, sortable: true, sortValue: hourInput },
-    { id: 'cache', header: '캐시 읽기', accessor: (hour) => formatCompactNumber(hour.cacheRead), numeric: true },
-    { id: 'fresh', header: '새 입력', accessor: (hour) => formatCompactNumber(hour.fresh), numeric: true },
-    { id: 'unsplit', header: '나뉘지 않음', accessor: (hour) => formatCompactNumber(hour.unsplit), numeric: true },
-    { id: 'output', header: '출력', accessor: (hour) => formatCompactNumber(hour.output), numeric: true },
+    { id: 'input', header: '입력', accessor: (hour) => count(hour.input), numeric: true, sortable: true, sortValue: (hour) => hour.input ?? -1 },
+    { id: 'cache', header: '캐시 읽기', accessor: (hour) => inputPart(hour, hour.cacheRead), numeric: true },
+    { id: 'fresh', header: '새 입력', accessor: (hour) => inputPart(hour, hour.fresh), numeric: true },
+    { id: 'unsplit', header: '나뉘지 않음', accessor: (hour) => inputPart(hour, hour.unsplit), numeric: true },
+    { id: 'output', header: '출력', accessor: (hour) => count(hour.output), numeric: true },
     { id: 'turns', header: '턴', accessor: (hour) => hour.turns, numeric: true },
   ]
 }

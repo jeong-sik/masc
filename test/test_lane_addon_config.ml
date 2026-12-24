@@ -1589,6 +1589,29 @@ let shipped_camera_package () = with_directory (fun _root packages directory ->
   check bool "looked up beside MASC" true (match declaration.package.execution with
     | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup = Lane_addon_types.Beside_masc
     | Lane_addon_types.Container _ -> false))
+(* What one computer needs goes into the declaration, so the installation keeps
+   using the package of the server that runs it. *)
+let declared_arguments () = with_directory (fun _root packages directory ->
+  ignore (place_carried packages Lane_addon_carried.Camera);
+  ignore (place_carried packages Lane_addon_carried.Operator_quiz);
+  let path = Filename.concat directory "camera.toml" in
+  let load ?(package = "camera") arguments =
+    write path (Printf.sprintf "id = \"camera\"\nrun_id = \"studio\"\npackage = %S\n%s\n[binding]\nsources = []\n"
+      package arguments);
+    load_declaration ~path in
+  let plain = load "" |> unwrap and moved = load {|arguments = ["--port", "19500"]|} |> unwrap in
+  check (list string) "they follow the package's command"
+    (plain.package.command @ ["--port"; "19500"]) moved.package.command;
+  check bool "a changed argument starts the worker again" false (String.equal plain.revision moved.revision);
+  check string "none is the same as no key" plain.revision (load "arguments = []" |> unwrap).revision;
+  let refused name ?package arguments expected = match load ?package arguments with
+    | Ok _ -> failf "%s was accepted" name
+    | Error message -> check bool name true (contains message expected) in
+  refused "one text" {|arguments = "--port 19500"|} "arguments requires an array of strings";
+  refused "a number" {|arguments = ["--port", 19500]|} "arguments requires an array of strings";
+  refused "a blank word" {|arguments = [""]|} "non-blank";
+  refused "a second state folder" ~package:"operator-quiz" {|arguments = ["{state_dir}"]|} "exactly one {state_dir}")
+
 (* The operator quiz example names the carried package too. Its worker keeps
    the quiz log in the state folder the host hands it, and the example's record
    grants parse as operator-owned grants. *)
@@ -2363,6 +2386,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
      test_case "camera example names the carried package" `Quick shipped_camera_package;
+     test_case "a declaration gives arguments" `Quick declared_arguments;
      test_case "operator quiz example names the carried package" `Quick shipped_operator_quiz_package;
      test_case "signal-triggers package installs through normal declaration and catalog" `Quick shipped_signal_triggers_package_and_catalog;
      test_case "the signal-triggers worker speaks the host contract" `Quick signal_triggers_worker_speaks_the_host_contract;

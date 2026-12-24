@@ -292,6 +292,32 @@ Keeper 가 그 서비스에 붙어 있어야 하고, 프로필이 그 서비스�
 보여 줄 수 없으면 저장하고, 나머지는 Keeper 가 마커로 `keeper_artifact_read` 로
 읽습니다.
 
+### Figma 폴더와 파일 목록 읽기
+
+Figma MCP 에는 팀의 폴더와 파일을 나열하는 도구가 없습니다. Figma REST API 에는 있습니다.
+Keeper 는 `keeper_identity_rest` 로 그 API 를 읽습니다. Figma 에 붙어 있지 않아도 됩니다.
+
+1. Figma 설정에서 personal access token 을 만듭니다. 권한은 `folders:read` 와
+   `file_metadata:read` 를 고릅니다.
+2. Dashboard 의 Keeper 설정에서 「시크릿」을 엽니다. 범위를 「이 Keeper」로 두고 이름
+   `FIGMA_API_KEY` 로 토큰을 저장합니다.
+3. Keeper 에게 팀 주소를 주고 목록을 부탁합니다. 팀 ID 는 팀 페이지 주소에서 `team` 다음에
+   오는 숫자입니다.
+
+| 읽기 | 받는 값 | 돌려주는 것 |
+|---|---|---|
+| `list_team_folders` | `team_id` | 팀 맨 위의 폴더 |
+| `list_folder_folders` | `folder_id` | 폴더 바로 안의 폴더 |
+| `list_folder_files` | `folder_id` | 폴더 바로 안의 파일 |
+| `file_metadata` | `file_key` | 파일의 이름, 폴더, 마지막으로 고친 시각, 주소와 버전 |
+
+읽기만 하므로 보통은 승인을 묻지 않습니다. Patchbay 의 `[[outside_text]]` 규칙이
+`sends_to_network` 를 묻게 했다면 묻습니다. 토큰 주인이 볼 수 있는 폴더와 파일만 나옵니다.
+미리보기 그림의 주소와 만들거나 고친 사람은 Figma 가 보내도 Keeper 에게 주지 않습니다.
+「워크스페이스 공용」으로 저장한 토큰은 그 Keeper 의 명령이 받을 때만 쓰입니다. `remote_ssh`
+Keeper 는 끝점의 `env_allowlist` 에 이름이 있어야 받습니다. 다른 서비스도 선언 파일에
+`[rest]` 표를 적으면 같은 도구로 읽습니다.
+
 도구 실행 상세를 볼 수 있는 사람은 Dashboard의 **Keeper 채팅**과 **도구 상세**에서
 검색·조회 결과를 카드로 볼 수 있습니다. Confluence 문서, Jira 이슈, Atlassian Rovo 검색,
 GitHub 이슈와 PR, Google Drive 파일을 지원합니다. 제목 옆에 원문 링크가 있으면 새 탭으로
@@ -825,6 +851,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `[authorize_params]` | 그 서비스가 추가로 요구하는 항목 |
 | `[[works_on]]` | 호출이 다룬 대상을 알려 주는 인자. `id` 의 `{이름}` 자리에 그 호출 인자의 값이 들어가고, `label` 과 `id` 가 같으면 같은 대상입니다. 예: `label = "PR·이슈"`, `id = "{owner}/{repo}#{pullNumber}"`. `url` 은 선택이고 `https://호스트/` 로 시작하며 `id` 에 있는 이름만 씁니다. `opaque = true` 면 화면이 `id` 대신 `label` 만 보여 줍니다 |
 | `read_tools` | 읽기만 하는 도구 이름 목록. 서비스가 부르는 이름 그대로 적습니다. Patchbay 의 `[[outside_text]]` 규칙은 여기 적힌 도구를 `sends_to_network`, 나머지를 `writes_outside` 로 봅니다. 서비스가 실행 중에 「읽기 전용」이라고 말하는 것은 쓰지 않습니다. 표(`[...]`)보다 먼저 적습니다 |
+| `[rest]` | 이 서비스의 REST API 에서 `keeper_identity_rest` 로 읽을 것. `base_url` 은 https 주소, `token_env` 는 키를 넣을 비밀값 이름, `token_header` 는 키를 실을 머리말(기본값 `Authorization`)입니다. 읽기는 `[[rest.reads]]` 에 `name`, `description`, `path` 를, 그 인자는 `[[rest.reads.params]]` 에 `name`, `in`(`path` 나 `query`), `description` 을 적습니다. `[[rest.reads]]` 의 `fields` 에 이름을 적으면 JSON 답에서 그 이름의 값만 남기고, JSON 이 아닌 답은 버립니다. 안 적으면 답을 그대로 줍니다. GET 만 됩니다. 키의 값은 적지 않습니다. 예: [figma.toml](../config/identity/figma.toml) |
 | `client_setup = "group"` | 같은 `client_group`의 공용 안내를 `config/identity-client-setup/<client_group>.toml`에서 불러옵니다. 파일 최상위에 `url`, `limits`, `[[steps]]`를 적으세요. |
 | `[client_setup]` | 앱을 직접 만들어야 하는 서비스의 안내. `url` 은 앱을 만드는 https 페이지, `limits` 는 그렇게 만든 앱이 못 하는 일입니다. 그 페이지에서 할 일은 `[[client_setup.steps]]` 에 순서대로 적습니다. `look` 은 `type_in`(입력칸, `value` 나 `value_from = "callback_url"` 중 하나, 선택 `button`)·`tick`(체크박스)·`press`(버튼)·`copy_back`(`fields` 를 masc 로 가져옴) 중 하나이고, `field` 는 그 페이지에 적힌 이름, `say` 는 할 일입니다. 대시보드 `앱 설정` 창이 단계마다 그 칸 모양을 그려 보여 줍니다 |
 

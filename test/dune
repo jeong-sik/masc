@@ -2910,6 +2910,7 @@
 (include stanzas/test_play_invite_routes.inc)
 (include stanzas/test_pool_body_limit.inc)
 (include stanzas/test_pool_client_config.inc)
+(include stanzas/test_pool_unreserved_path.inc)
 (include stanzas/test_posix_spawn_process_mgr.inc)
 (include stanzas/test_spawn_descriptor_mapping.inc)
 
@@ -5301,6 +5302,7 @@
 (include stanzas/test_exact_output_binding_wire.inc)
 
 (include stanzas/test_pool_h2_request_body.inc)
+(include stanzas/test_pool_no_redirect.inc)
 
 (test
  (name test_keeper_librarian_context_review)

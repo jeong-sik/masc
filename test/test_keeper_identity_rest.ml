@@ -93,9 +93,9 @@ let declaration ?(rest = []) ?(token_env = "ACME_API_KEY") ?(whoami = []) () =
 ;;
 
 (* A service that declares no REST read. *)
-let plain =
+let plain id =
   String.concat "\n"
-    [ {|id = "plain"|}
+    [ Printf.sprintf {|id = "%s"|} id
     ; {|label = "Plain"|}
     ; {|mcp_url = "https://mcp.plain.test/mcp"|}
     ; {|access_token_env = "PLAIN_ACCESS_TOKEN"|}
@@ -107,8 +107,9 @@ let plain =
 
 (* A base path with a declarations directory beside it, inside an Eio
    context. The declarations are read from that directory until the call
-   returns, and what was set before is put back. [acme] left out leaves no
-   service that declares REST reads. *)
+   returns, and what was set before is put back. A service masc ships with
+   REST reads is declared again there without them, so [acme] is the only one
+   that has any, and [acme] left out leaves none. *)
 let with_declarations ?(acme = true) ?rest ?token_env ?whoami f =
   let base_path =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -132,6 +133,13 @@ let with_declarations ?(acme = true) ?rest ?token_env ?whoami f =
             let overrides_dir = Filename.concat base_path "identity-overrides" in
             Unix.mkdir identity_dir 0o700;
             Unix.mkdir overrides_dir 0o700;
+            Declarations.clear_runtime_dirs ();
+            List.iter
+              (function
+                | Declarations.Declared { Keeper_oauth_provider.id; rest = Some _; _ } ->
+                  write_file (Filename.concat identity_dir (id ^ ".toml")) (plain id)
+                | Declarations.Declared { Keeper_oauth_provider.rest = None; _ } | Declarations.Unreadable _ -> ())
+              (Declarations.all ());
             Declarations.set_runtime_dirs
               { Declarations.identity_dir = Some identity_dir
               ; overrides_dir
@@ -139,7 +147,7 @@ let with_declarations ?(acme = true) ?rest ?token_env ?whoami f =
               };
             if acme then
               write_file (Filename.concat identity_dir "acme.toml") (declaration ?rest ?token_env ?whoami ());
-            write_file (Filename.concat identity_dir "plain.toml") plain;
+            write_file (Filename.concat identity_dir "plain.toml") (plain "plain");
             if acme then
               write_file (Filename.concat identity_dir "broken.toml")
                 {|id = "broken"
@@ -1318,6 +1326,41 @@ let test_the_words_of_an_exception_when_the_redaction_raises () =
     (Rest.exception_words ~redacted:(fun _ -> failwith "the redaction broke") (Failure key))
 ;;
 
+(* The declaration masc ships for Figma, through the tool: each read goes to
+   Figma's own address with the key in the header Figma reads it from. *)
+let test_the_shipped_figma_reads_go_to_figma_with_the_key_in_its_header () =
+  with_declarations @@ fun base_path _clock ->
+  Declarations.clear_runtime_dirs ();
+  set_entry ~base_path Projection.Keeper_secret ~name:"FIGMA_API_KEY" ~value:key;
+  let image = "https://images.test/preview" and person = "A Person" in
+  (* What Figma's specification says the four answers hold, in one body. *)
+  let body =
+    Printf.sprintf
+      {|{"name":"Design","folders":[{"id":"1","name":"Home"}],"files":[{"key":"k","name":"Page","thumbnail_url":"%s"}],"file":{"name":"Page","creator":{"id":"2","handle":"%s","img_url":"%s"},"last_touched_by":{"id":"2","handle":"%s","img_url":"%s"},"thumbnail_url":"%s"}}|}
+      image person image person image image
+  in
+  let transport, sent = recording (fun () -> ok 200 body) in
+  List.iter
+    (fun (operation, argument, address) ->
+       let blocks =
+         blocks_of
+           (completed
+              (handle ~base_path ~transport
+                 (read ~provider:"figma" operation ~arguments:(`Assoc [ (argument, `String "42") ]) ())))
+       in
+       check bool (operation ^ ": no preview image and no person") true
+         (List.for_all (fun block -> absent ~needle:image block && absent ~needle:person block) blocks);
+       check bool (operation ^ ": the names are there") true
+         (List.exists (contains ~needle:{|"name":|}) blocks);
+       check str operation address (sent_address sent);
+       check header "the key goes in Figma's header" ("X-Figma-Token", key) (sent_header sent))
+    [ "list_team_folders", "team_id", "https://api.figma.com/v2/teams/42/folders"
+    ; "list_folder_folders", "folder_id", "https://api.figma.com/v2/folders/42/folders"
+    ; "list_folder_files", "folder_id", "https://api.figma.com/v2/folders/42/files"
+    ; "file_metadata", "file_key", "https://api.figma.com/v1/files/42/meta"
+    ]
+;;
+
 let () =
   Alcotest.run "keeper_identity_rest"
     [ ( "admission",
@@ -1354,6 +1397,8 @@ let () =
             test_a_shared_store_that_does_not_read_stops_only_a_keeper_that_reads_with_it
         ; Alcotest.test_case "no Keeper reads with a name the login or the wire owns" `Quick
             test_no_keeper_reads_with_a_name_the_login_or_the_wire_owns
+        ; Alcotest.test_case "the shipped Figma reads go to Figma with the key in its header" `Quick
+            test_the_shipped_figma_reads_go_to_figma_with_the_key_in_its_header
         ] )
     ; ( "request",
         [ Alcotest.test_case "the production transport sends one GET with the key in its header" `Quick

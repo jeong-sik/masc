@@ -70,3 +70,69 @@ token_endpoint_auth_method = "client_secret_post"
 # in its AS metadata yet omits the iss parameter from callback redirects. Keep strict
 # mismatch rejection when iss is present, while allowing an absent iss on callback.
 allow_missing_callback_iss = true
+
+# GET reads of Figma's REST API, which a Keeper makes with
+# keeper_identity_rest. They list what the MCP server has no tool for. The
+# paths and the parameters are the ones of Figma's OpenAPI specification
+# (github.com/figma/rest-api-spec, 0.47.0, read 2026-12-24).
+#
+# The sign-in above does not cover them: its scope is mcp:connect. They take
+# a personal access token of Figma with the scopes folders:read and
+# file_metadata:read, kept in the Keeper's own secrets as FIGMA_API_KEY.
+#
+# Figma also answers with the address of a file's preview image and with the
+# people who made and last changed it. fields leaves both out, so neither
+# reaches the model or what masc stores.
+[rest]
+base_url = "https://api.figma.com"
+token_env = "FIGMA_API_KEY"
+token_header = "X-Figma-Token"
+token_prefix = ""
+
+[[rest.reads]]
+name = "list_team_folders"
+description = "The name of a team and the folders at its top level, each with an ID and a name."
+path = "/v2/teams/{team_id}/folders"
+fields = ["name", "folders", "id", "parent_folder_id"]
+
+[[rest.reads.params]]
+name = "team_id"
+in = "path"
+required = true
+description = "The ID of the team to list the folders of. No REST read finds a team. Take the ID from the address of the team's page, after the word team, or from the plans that figma_whoami returns."
+
+[[rest.reads]]
+name = "list_folder_folders"
+description = "The name of a folder and the folders directly inside it, each with an ID and a name."
+path = "/v2/folders/{folder_id}/folders"
+fields = ["name", "folders", "id", "parent_folder_id"]
+
+[[rest.reads.params]]
+name = "folder_id"
+in = "path"
+required = true
+description = "The ID of the folder to list the subfolders of."
+
+[[rest.reads]]
+name = "list_folder_files"
+description = "The name of a folder and the files directly inside it, each with its key, name and last modified time."
+path = "/v2/folders/{folder_id}/files"
+fields = ["name", "files", "key", "last_modified"]
+
+[[rest.reads.params]]
+name = "folder_id"
+in = "path"
+required = true
+description = "The ID of the folder to list the files of."
+
+[[rest.reads]]
+name = "file_metadata"
+description = "The metadata of one file: its name, the folder it is in, when it was last changed, the editor it opens in, who may open its link, its URL and its version."
+path = "/v1/files/{file_key}/meta"
+fields = ["file", "name", "folder_name", "last_touched_at", "editorType", "role", "link_access", "url", "version"]
+
+[[rest.reads.params]]
+name = "file_key"
+in = "path"
+required = true
+description = "The key of the file to read the metadata of. This can be a file key or a branch key."

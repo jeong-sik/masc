@@ -1,20 +1,5 @@
 let audio_suffix_of_content_type header =
-  let media_type =
-    match header with
-    | None -> ""
-    | Some raw ->
-      let raw = String.lowercase_ascii (String.trim raw) in
-      (match String.index_opt raw ';' with
-       | None -> raw
-       | Some idx -> String.trim (String.sub raw 0 idx))
-  in
-  match media_type with
-  | "audio/mp4" | "audio/x-m4a" -> ".mp4"
-  | "audio/mpeg" | "audio/mp3" -> ".mp3"
-  | "audio/flac" | "audio/x-flac" -> ".flac"
-  | "audio/ogg" -> ".ogg"
-  | "audio/wav" | "audio/wave" | "audio/x-wav" -> ".wav"
-  | "audio/webm" | _ -> ".webm"
+  Option.value (Option.bind header Mime_alias.audio_extension) ~default:".webm"
 
 let with_recording ~content_type ~body read =
   Eio.Switch.run (fun sw ->

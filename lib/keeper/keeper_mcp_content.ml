@@ -166,14 +166,11 @@ let resource_media media_type =
   let mime = Tool_blob_media_store.blob_mime media_type |> String.lowercase_ascii in
   if List.mem mime Runtime_official_client_tool.official_client_image_media_types
   then Some Resource_image
-  else match mime with
-    | "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/mpeg" | "audio/mp3"
-    | "audio/ogg" | "audio/flac" | "audio/mp4" | "audio/m4a" | "audio/x-m4a"
-    | "audio/webm" -> Some Resource_audio
-    | other ->
-      (match Document_format.of_wire_mime other with
-       | Some Pdf -> Some Resource_pdf
-       | Some (Hwp | Hwpx | Doc | Docx | Xls | Xlsx | Ppt | Pptx) | None -> None)
+  else if Option.is_some (Mime_alias.audio_extension mime)
+  then Some Resource_audio
+  else match Document_format.of_wire_mime mime with
+    | Some Pdf -> Some Resource_pdf
+    | Some (Hwp | Hwpx | Doc | Docx | Xls | Xlsx | Ppt | Pptx) | None -> None
 
 let project_item ~source = function
   | Mcp.TextContent { text; _ } -> Ok (text, [ Native_block (P.Text text) ])

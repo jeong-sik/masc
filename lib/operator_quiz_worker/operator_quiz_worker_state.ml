@@ -127,16 +127,17 @@ let observe ?id worker args =
     Lane_worker_reply.bytes ?id (Reply.observation output) <= worker.max_reply_bytes in
   observation ~fits worker
 
-let empty_output = `Assoc [ "rows", `List []; "coverage", `List [] ]
-
-let rows_after_action worker =
-  Result.value (observation worker) ~default:empty_output
-
+(* The host keeps the rows it has when a refusal brings no observation. *)
 let refuse worker request_id reason =
   let id = match request_id with Some id -> `String id | None -> `Null in
-  Error (`Assoc [ "reason", `String reason; "request_id", id ]), rows_after_action worker
+  Error (`Assoc [ "reason", `String reason; "request_id", id ]),
+  Result.value (observation worker) ~default:`Null
 
-let answered worker fields = Ok (`Assoc fields), rows_after_action worker
+(* The host takes no confirmed action without an observation. *)
+let empty_output = `Assoc [ "rows", `List []; "coverage", `List [] ]
+
+let answered worker fields =
+  Ok (`Assoc fields), Result.value (observation worker) ~default:empty_output
 
 let read_log path =
   if Sys.file_exists path then

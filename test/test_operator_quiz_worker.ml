@@ -94,7 +94,7 @@ let a_compose_before_the_first_observation_fails_before_effect state =
   let worker = start state in
   let answer = compose worker "act-1" in
   check_string "refused"
-    {|{"status":"failed_before_effect","result":{"reason":"no observation has given this worker its binding yet","request_id":"act-1"},"output":{"rows":[],"coverage":[]}}|}
+    {|{"status":"failed_before_effect","result":{"reason":"no observation has given this worker its binding yet","request_id":"act-1"},"output":null}|}
     (Yojson.Safe.to_string answer);
   check_int "nothing listed" 0 (List.length (requests worker))
 
@@ -275,7 +275,7 @@ let an_observation_that_cannot_be_read_confirms_a_dispute_and_refuses_an_export 
     (Yojson.Safe.to_string disputed);
   let exported = act worker "export-1" [ "kind", `String "export" ] in
   check_string "export"
-    (Printf.sprintf {|{"status":"failed_before_effect","result":{"reason":"%s","request_id":"export-1"},"output":{"rows":[],"coverage":[]}}|}
+    (Printf.sprintf {|{"status":"failed_before_effect","result":{"reason":"%s","request_id":"export-1"},"output":null}|}
        unreadable)
     (Yojson.Safe.to_string exported)
 

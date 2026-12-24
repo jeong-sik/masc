@@ -117,7 +117,7 @@ function gqlBoardPostRow(overrides: Record<string, unknown> = {}): Record<string
     attachments: [],
     metaJson: null,
     closed: null,
-    isSignal: true,
+    successionChainRootId: null, chainDepth: 0, isSignal: true,
     ...overrides,
   }
 }
@@ -469,20 +469,29 @@ describe('workspaces/knowledge', () => {
       createdAt: '2026-11-23T00:00:00Z', updatedAt: '2026-11-23T00:00:00Z', tags: [],
       reactions: [], supportedReactionEmojis: ['👍', '🔥', '👀'], attachments: [], typedMedia: [],
       closed: { closedBy: 'sangsu', closedAt: '2026-11-24T00:00:00Z', successorId: 'p-new', summary: 'Superseded by v2' },
-      isSignal: true,
+      successionChainRootId: 'p-old', chainDepth: 0, isSignal: true,
     }
     const p2: BoardPostItem = {
-      ...p1, id: 'p-new', title: 'New Spec', body: 'v2', closed: null,
+      ...p1, id: 'p-new', title: 'New Spec', body: 'v2', closed: null, chainDepth: 1,
       reactions: [
         { emoji: '👍', count: 3, reacted: true },
         { emoji: '🔥', count: 0, reacted: false },
         { emoji: '👀', count: 0, reacted: false },
       ],
     }
-    const folded = foldSuccessionChains([p1, p2])
-    expect(folded).toHaveLength(1)
-    expect(folded[0]!.head.id).toBe('p-new')
-    expect(folded[0]!.predecessors.map((x) => x.id)).toEqual(['p-old'])
+    const other: BoardPostItem = { ...p1, id: 'p-other', title: 'Another Spec' }
+    const single: BoardPostItem = { ...p2, id: 'p-single', successionChainRootId: null, chainDepth: 0 }
+    const folded = foldSuccessionChains([p1, single, p2, other])
+    expect(folded.map((entry) => entry.head.id)).toEqual(['p-single', 'p-new'])
+    expect(folded[1]!.predecessors.map((x) => x.id)).toEqual(['p-old', 'p-other'])
+
+    // A closed post older than the ones the server reads chains from has no chain; its successor may have one.
+    const beforeChains: BoardPostItem = { ...p1, id: 'p-older', successionChainRootId: null, closed: { ...p1.closed!, successorId: 'p-old' } }
+    const joined = foldSuccessionChains([p2, p1, beforeChains])
+    expect(joined.map((entry) => [entry.head.id, entry.predecessors.map((x) => x.id)])).toEqual([['p-new', ['p-old', 'p-older']]])
+    const ring = ['p-a', 'p-b'].map((id, i): BoardPostItem =>
+      ({ ...beforeChains, id, closed: { ...p1.closed!, successorId: i === 0 ? 'p-b' : 'p-a' } }))
+    expect(foldSuccessionChains(ring).map((entry) => entry.head.id)).toEqual(['p-a', 'p-b'])
 
     const parts = partitionReactions(p2.reactions, p2.supportedReactionEmojis)
     expect(parts.active.map((r) => r.emoji)).toEqual(['👍'])
@@ -497,7 +506,7 @@ describe('workspaces/knowledge', () => {
       origin: i === 0 ? { turnRef: null, source: 'masc_board_post' } : null,
       hearth: 'engineering',
       postKind: 'HUMAN',
-      isSignal: i !== 1,
+      successionChainRootId: null, chainDepth: 0, isSignal: i !== 1,
       votes: 4,
       replyCount: 0,
       createdAtIso: '2026-11-24T05:00:00Z',

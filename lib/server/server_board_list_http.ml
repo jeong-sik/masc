@@ -3,25 +3,7 @@
 
 open Server_utils
 
-(* Both caps share a 2,000-post bounded read budget; exceeding either is
-   explicitly declared via [signal_scan_truncated] or [succession_chain_scope]. *)
 let signal_scan_cap = 2000
-let chain_scan_cap = 2000
-
-type succession_chain_scope =
-  | Chain_scope_full
-  | Chain_scope_bounded
-
-let succession_chain_scope_to_string = function
-  | Chain_scope_full -> "full"
-  | Chain_scope_bounded -> "bounded"
-;;
-
-let succession_chain_scope_of_string = function
-  | "full" -> Some Chain_scope_full
-  | "bounded" -> Some Chain_scope_bounded
-  | _ -> None
-;;
 
 let key_part = function
   | Some value -> Printf.sprintf "%d:%s" (String.length value) value
@@ -87,169 +69,12 @@ let scan_signal_page
   loop initial_limit
 ;;
 
-let compute_succession_chains (posts : Board.post list)
-  : (string, string * int) Hashtbl.t
-  =
-  let successor_of : (string, string) Hashtbl.t = Hashtbl.create 16 in
-  let predecessor_of : (string, string) Hashtbl.t = Hashtbl.create 16 in
-  List.iter
-    (fun (p : Board.post) ->
-       match p.closed with
-       | Some { successor_id = Some succ; _ } ->
-         let pid = Board.Post_id.to_string p.id in
-         let sid = Board.Post_id.to_string succ in
-         if pid <> sid then (
-           Hashtbl.replace successor_of pid sid;
-           if not (Hashtbl.mem predecessor_of sid) then
-             Hashtbl.replace predecessor_of sid pid)
-       | Some { successor_id = None; _ } | None -> ())
-    posts;
-  let result : (string, string * int) Hashtbl.t = Hashtbl.create 16 in
-  let max_hops = max 16 (List.length posts + 2) in
-  let resolve_chain start_id =
-    let visited = Hashtbl.create 8 in
-    let rec walk cur depth =
-      if depth >= max_hops then (cur, depth)
-      else (
-        Hashtbl.replace visited cur ();
-        match Hashtbl.find_opt predecessor_of cur with
-        | None -> (cur, depth)
-        | Some pred ->
-          if Hashtbl.mem visited pred then (cur, depth)
-          else walk pred (depth + 1))
-    in
-    walk start_id 0
-  in
-  let record_if_in_chain id =
-    if not (Hashtbl.mem result id)
-       && (Hashtbl.mem predecessor_of id || Hashtbl.mem successor_of id)
-    then Hashtbl.replace result id (resolve_chain id)
-  in
-  Hashtbl.iter (fun pid sid -> record_if_in_chain pid; record_if_in_chain sid) successor_of;
-  result
-;;
-
-let attach_chain_fields ~(chains : (string, string * int) Hashtbl.t) ~post_id json =
-  let root_opt, depth =
-    match Hashtbl.find_opt chains post_id with
-    | Some (root_id, d) -> (Some root_id, d)
-    | None -> (None, 0)
-  in
-  match json with
-  | `Assoc fields ->
-    `Assoc
-      (fields
-       @ [ ("succession_chain_root_id", Json_util.string_opt_to_json root_opt)
-         ; ("chain_depth", `Int depth)
-         ])
-  | other -> other
-;;
-
-let succession_chains_cache_key ~reader ~base_path =
-  Printf.sprintf "board:chains:%s:%s"
-    (Masc_board_handlers.Board_access.cache_key reader)
-    (key_part base_path)
-;;
-
-let encode_cached_chains
-      (scope : succession_chain_scope)
-      (chains : (string, string * int) Hashtbl.t)
-  : Yojson.Safe.t
-  =
-  let entries =
-    Hashtbl.fold
-      (fun post_id (root_id, depth) acc ->
-         (post_id, `List [ `String root_id; `Int depth ]) :: acc)
-      chains
-      []
-  in
-  `Assoc
-    [ ("scope", `String (succession_chain_scope_to_string scope))
-    ; ("chains", `Assoc entries)
-    ]
-;;
-
-let decode_cached_chains (json : Yojson.Safe.t)
-  : succession_chain_scope * (string, string * int) Hashtbl.t
-  =
-  if Dashboard_cache.is_timeout_envelope json then
-    Chain_scope_bounded, Hashtbl.create 0
-  else
-    match json with
-    | `Assoc fields ->
-      let scope =
-        match List.assoc_opt "scope" fields with
-        | Some (`String s) ->
-          (match succession_chain_scope_of_string s with
-           | Some sc -> sc
-           | None -> Chain_scope_bounded)
-        | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _)
-        | None -> Chain_scope_bounded
-      in
-      let table =
-        match List.assoc_opt "chains" fields with
-        | Some (`Assoc entries) ->
-          let tbl = Hashtbl.create (max 16 (List.length entries)) in
-          List.iter
-            (fun (post_id, v) ->
-               match v with
-               | `List [ `String root_id; `Int depth ] ->
-                 Hashtbl.replace tbl post_id (root_id, depth)
-               | `List _ | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _
-               | `Float _ | `String _ -> ())
-            entries;
-          tbl
-        | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
-        | None -> Hashtbl.create 0
-      in
-      scope, table
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      Chain_scope_bounded, Hashtbl.create 0
-;;
-
-let cached_succession_chains
-      ?(scan_cap = chain_scan_cap)
-      ?fetch
-      ~reader
-      ~base_path
-      ()
-  : succession_chain_scope * (string, string * int) Hashtbl.t
-  =
-  let cap = max 1 scan_cap in
-  let fetch_posts =
-    match fetch with
-    | Some f -> f
-    | None ->
-      fun limit ->
-        Board_dispatch.list_posts ~reader ~sort_by:Board_dispatch.Recent
-          ~exclude_system:false ~exclude_automation:false
-          ~limit ()
-  in
-  let key = succession_chains_cache_key ~reader ~base_path in
-  let cached_json =
-    Dashboard_cache.get_or_compute key
-      ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s
-      (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-         let chain_posts = fetch_posts (cap + 1) in
-         let scope, source =
-           if List.length chain_posts > cap
-           then Chain_scope_bounded, take cap chain_posts
-           else Chain_scope_full, chain_posts
-         in
-         let chains = compute_succession_chains source in
-         encode_cached_chains scope chains))
-  in
-  decode_cached_chains cached_json
-;;
-
 (* It is kept in the dashboard cache together with its serialized body and
    entity tag, so a read of an unchanged page sends the kept bytes rather than
    serializing and hashing every post again. The key holds the query and the
    reaction actor, each value prefixed with its length, so two different pages
-   never share a key. The succession-chain graph lives in its own shared
-   [board:chains:] entry keyed only by reader and base path so page/filter
-   variants reuse one bounded scan. Every board write raises a board event, and
-   the SSE hook drops every [board:list:] and [board:chains:] entry
+   never share a key. Every board write raises a board event, and the SSE hook
+   drops every [board:list:] entry
    ([Server_dashboard_http_core_cache.invalidate_board_projections]) before it
    broadcasts that event. *)
 let payload ?config ~reader ~reaction_actor request
@@ -323,13 +148,6 @@ let payload ?config ~reader ~reaction_actor request
            ; signal_scan_truncated = false
            })
        in
-       (* Resolve succession chains from the shared reader/workspace cache
-          (up to [chain_scan_cap] posts) so page/filter variants reuse one
-          bounded scan and roots outside [offset]/[limit] keep their true
-          [(root_id, depth)]. *)
-       let chain_scope, chains =
-         cached_succession_chains ~reader ~base_path ()
-       in
        let karma_map = Board_dispatch.get_all_karma ~reader () in
        let get_karma author =
          match List.assoc_opt author karma_map with
@@ -359,8 +177,7 @@ let payload ?config ~reader ~reaction_actor request
                 ?base_path
                 ?reactions
                 ?current_vote
-                ~author_karma:(get_karma author) p
-              |> attach_chain_fields ~chains ~post_id)
+                ~author_karma:(get_karma author) p)
            paged
        in
        `Assoc
@@ -373,6 +190,5 @@ let payload ?config ~reader ~reaction_actor request
          ; ("filtered_out_count", `Int page.filtered_out_count)
          ; ("has_more", `Bool page.has_more)
          ; ("signal_scan_truncated", `Bool page.signal_scan_truncated)
-         ; ("succession_chain_scope", `String (succession_chain_scope_to_string chain_scope))
          ]))
 ;;

@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<e47aa1bc1394e308c4feea6aebfd17b7>>
- * @relayHash b46dd0ce45824713ce92d1dc02159cc9
+ * @generated SignedSource<<fb3816a714eac2ee78832dd25e721f4c>>
+ * @relayHash 830b302b801366b7f5be798faa51f323
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 99ffe7bcc3ea22d0cb16705a4fb1e4626338680b7bf68960d11589a58eb402d1
+// @relayRequestID 853d4f3b09325040da976f0ba230fc3f5e7f9cdb830dc86ec5489f31f9f0f464
 
 import { ConcreteRequest } from 'relay-runtime';
 export type AttachmentMediaKind = "AUDIO" | "DOCUMENT" | "IMAGE" | "VIDEO" | "%future added value";
@@ -62,6 +62,7 @@ export type BoardTabPostsQuery$data = {
       } | null | undefined;
       readonly author: string;
       readonly body: string;
+      readonly chainDepth: number;
       readonly closed: {
         readonly closedAtIso: string;
         readonly closedBy: string;
@@ -86,6 +87,7 @@ export type BoardTabPostsQuery$data = {
         readonly reacted: boolean;
       }>;
       readonly replyCount: number;
+      readonly successionChainRootId: string | null | undefined;
       readonly supportedReactionEmojis: ReadonlyArray<string>;
       readonly title: string;
       readonly updatedAtIso: string;
@@ -537,10 +539,24 @@ v40 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "isSignal",
+  "name": "successionChainRootId",
   "storageKey": null
 },
 v41 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "chainDepth",
+  "storageKey": null
+},
+v42 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "isSignal",
+  "storageKey": null
+},
+v43 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
@@ -621,7 +637,9 @@ return {
               },
               (v38/*:: as any*/),
               (v39/*:: as any*/),
-              (v40/*:: as any*/)
+              (v40/*:: as any*/),
+              (v41/*:: as any*/),
+              (v42/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -700,14 +718,16 @@ return {
                   (v35/*:: as any*/),
                   (v36/*:: as any*/),
                   (v37/*:: as any*/),
-                  (v41/*:: as any*/)
+                  (v43/*:: as any*/)
                 ],
                 "storageKey": null
               },
               (v38/*:: as any*/),
               (v39/*:: as any*/),
               (v40/*:: as any*/),
-              (v41/*:: as any*/)
+              (v41/*:: as any*/),
+              (v42/*:: as any*/),
+              (v43/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -717,16 +737,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "b46dd0ce45824713ce92d1dc02159cc9",
-    "id": "99ffe7bcc3ea22d0cb16705a4fb1e4626338680b7bf68960d11589a58eb402d1",
+    "cacheID": "830b302b801366b7f5be798faa51f323",
+    "id": "853d4f3b09325040da976f0ba230fc3f5e7f9cdb830dc86ec5489f31f9f0f464",
     "metadata": {},
     "name": "BoardTabPostsQuery",
     "operationKind": "query",
-    "text": "query BoardTabPostsQuery(\n  $sortBy: BoardSortOrder\n  $limit: Int\n  $signalOnly: Boolean\n  $excludeSystem: Boolean\n  $hearth: String\n) {\n  boardPosts(sortBy: $sortBy, limit: $limit, signalOnly: $signalOnly, excludeSystem: $excludeSystem, hearth: $hearth) {\n    hasMore\n    filteredOutCount\n    signalScanTruncated\n    posts {\n      postId\n      author\n      title\n      body\n      origin {\n        turnRef\n        source\n      }\n      hearth\n      postKind\n      visibility\n      audience {\n        __typename\n        ... on BoardAudienceTargets {\n          targets\n        }\n        ... on BoardAudienceBroadcast {\n          broadcast\n        }\n        ... on BoardAudienceThreadParticipants {\n          threadParticipants\n        }\n        ... on BoardAudienceDiscoverable {\n          discoverable\n        }\n      }\n      pinned\n      votes\n      currentVote\n      replyCount\n      createdAtIso\n      updatedAtIso\n      reactions {\n        emoji\n        count\n        reacted\n      }\n      supportedReactionEmojis\n      attachments {\n        attachmentId\n        sha256\n        url\n        mimeType\n        kind\n        bytes\n        width\n        height\n        filename\n        origin\n        createdAtUnix\n        retention\n        id\n      }\n      metaJson\n      closed {\n        closedBy\n        closedAtIso\n        successorId\n        summary\n      }\n      isSignal\n      id\n    }\n  }\n}\n"
+    "text": "query BoardTabPostsQuery(\n  $sortBy: BoardSortOrder\n  $limit: Int\n  $signalOnly: Boolean\n  $excludeSystem: Boolean\n  $hearth: String\n) {\n  boardPosts(sortBy: $sortBy, limit: $limit, signalOnly: $signalOnly, excludeSystem: $excludeSystem, hearth: $hearth) {\n    hasMore\n    filteredOutCount\n    signalScanTruncated\n    posts {\n      postId\n      author\n      title\n      body\n      origin {\n        turnRef\n        source\n      }\n      hearth\n      postKind\n      visibility\n      audience {\n        __typename\n        ... on BoardAudienceTargets {\n          targets\n        }\n        ... on BoardAudienceBroadcast {\n          broadcast\n        }\n        ... on BoardAudienceThreadParticipants {\n          threadParticipants\n        }\n        ... on BoardAudienceDiscoverable {\n          discoverable\n        }\n      }\n      pinned\n      votes\n      currentVote\n      replyCount\n      createdAtIso\n      updatedAtIso\n      reactions {\n        emoji\n        count\n        reacted\n      }\n      supportedReactionEmojis\n      attachments {\n        attachmentId\n        sha256\n        url\n        mimeType\n        kind\n        bytes\n        width\n        height\n        filename\n        origin\n        createdAtUnix\n        retention\n        id\n      }\n      metaJson\n      closed {\n        closedBy\n        closedAtIso\n        successorId\n        summary\n      }\n      successionChainRootId\n      chainDepth\n      isSignal\n      id\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "1252b208a1c04b49aa1d9966933f6e29";
+(node as any).hash = "257cd219467183d3b49d162afed94378";
 
 export default node;

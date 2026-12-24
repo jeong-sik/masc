@@ -12,7 +12,7 @@ import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
 import { openScreenLabel } from '../../routes/screen-name'
 import { NO_FLEET_TURN_PREVIEWS } from '../keepers/fleet-turn-previews'
-import type { RuntimeMetrics24hSnapshot } from '../runtime/quota-scope-view'
+import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import { tokenTotals } from '../runtime/quotas-tokens-model'
 import {
   runningTurnsView,

@@ -3,11 +3,11 @@ import {
   analyzeWindowBurn,
   computeScopeImpact,
   credentialSourceLabel,
-  decodeRuntimeMetrics24h,
   enrichQuotaScopes,
   formatDurationKo,
   summarizeScopeHistory,
 } from './quota-scope-view'
+import { readyRuntimeMetrics } from '../../test-support/runtime-metrics'
 import type {
   ProviderUsageHistoryResponse,
   ProviderUsageScope,
@@ -110,66 +110,46 @@ describe('quota-scope-view', () => {
     expect(tooEarly.projectedTotalSec).toBeNull()
   })
 
-  it('decodes runtime metrics and totals the 24-hour calls of every runtime', () => {
-    expect(decodeRuntimeMetrics24h({}).state).toBe('unavailable')
-    expect(decodeRuntimeMetrics24h({ history: { state: 'unavailable', decision_read: { cause: 'directory_unavailable' } } })).toEqual({
-      state: 'unavailable',
-      reason: 'directory_unavailable',
+  it('totals the 24-hour calls of every runtime', () => {
+    const metrics = readyRuntimeMetrics({
+      observedAt: NOW,
+      attributedEntries: 45,
+      unattributedEntries: 3,
+      runtimes: [
+        {
+          runtime_id: 'claude_a.sonnet',
+          entry_count: 30,
+          error_count: 2,
+          total_input_tokens: 120_000,
+          total_output_tokens: 10_000,
+          total_cost_usd: 0,
+          p50_latency_ms: 1200,
+          p95_latency_ms: 3400,
+        },
+        {
+          runtime_id: 'claude_a.haiku',
+          entry_count: 10,
+          error_count: 0,
+          total_input_tokens: 20_000,
+          total_output_tokens: 3_000,
+          total_cost_usd: null,
+          p50_latency_ms: 400,
+          p95_latency_ms: 800,
+        },
+        {
+          runtime_id: 'glm.glm-5-4',
+          entry_count: 5,
+          error_count: 0,
+          total_input_tokens: null,
+          total_output_tokens: null,
+          total_cost_usd: null,
+          p50_latency_ms: 900,
+          p95_latency_ms: 1500,
+        },
+      ],
     })
 
-    const decoded = decodeRuntimeMetrics24h({
-      history: {
-        state: 'ready',
-        window_minutes: 1440,
-        observed_at: NOW,
-        attributed_entries: 45,
-        unattributed_entries: 3,
-        runtimes: [
-          {
-            runtime_id: 'claude_a.sonnet',
-            entry_count: 30,
-            success_count: 28,
-            error_count: 2,
-            total_tool_calls: 50,
-            total_input_tokens: 120_000,
-            total_output_tokens: 10_000,
-            total_cache_read_tokens: 90_000,
-            total_cost_usd: 0,
-            p50_latency_ms: 1200,
-            p95_latency_ms: 3400,
-          },
-          {
-            runtime_id: 'claude_a.haiku',
-            entry_count: 10,
-            success_count: 10,
-            error_count: 0,
-            total_tool_calls: 8,
-            total_input_tokens: 20_000,
-            total_output_tokens: 3_000,
-            total_cache_read_tokens: null,
-            total_cost_usd: null,
-            p50_latency_ms: 400,
-            p95_latency_ms: 800,
-          },
-          {
-            runtime_id: 'glm.glm-5-4',
-            entry_count: 5,
-            success_count: 5,
-            error_count: 0,
-            total_tool_calls: 2,
-            total_input_tokens: null,
-            total_output_tokens: null,
-            total_cache_read_tokens: null,
-            total_cost_usd: null,
-            p50_latency_ms: 900,
-            p95_latency_ms: 1500,
-          },
-        ],
-      },
-    })
-    expect(decoded.state).toBe('ready')
-
-    const totals = tokenTotals(decoded.state === 'ready' ? decoded.runtimes : [])
+    const totals = tokenTotals(metrics.runtimes)
     expect(totals.turns).toBe(45)
     expect(totals.input).toBe(140_000)
     expect(totals.costUsd).toBe(0)
@@ -1000,62 +980,48 @@ describe('quota-scope-view', () => {
       }),
     ]
 
-    const metrics24h = decodeRuntimeMetrics24h({
-      history: {
-        state: 'ready',
-        window_minutes: 1440,
-        observed_at: NOW,
-        attributed_entries: 29,
-        unattributed_entries: 0,
-        runtimes: [
-          {
-            runtime_id: 'openai.gpt5_a',
-            entry_count: 10,
-            success_count: 10,
-            error_count: 0,
-            total_tool_calls: 0,
-            total_input_tokens: 1000,
-            total_output_tokens: 100,
-            total_cache_read_tokens: null,
-            total_cost_usd: 1.0,
-            p50_latency_ms: 500,
-            p95_latency_ms: 900,
-          },
-          {
-            runtime_id: 'openai.gpt5_b',
-            entry_count: 4,
-            success_count: 4,
-            error_count: 0,
-            total_tool_calls: 0,
-            total_input_tokens: 400,
-            total_output_tokens: 40,
-            total_cache_read_tokens: null,
-            total_cost_usd: 0.4,
-            p50_latency_ms: 400,
-            p95_latency_ms: 700,
-          },
-          {
-            runtime_id: 'openai.deleted_model',
-            entry_count: 10,
-            success_count: 10,
-            error_count: 0,
-            total_tool_calls: 0,
-            total_input_tokens: 5000,
-            total_output_tokens: 500,
-            total_cache_read_tokens: null,
-            total_cost_usd: 5.0,
-            p50_latency_ms: 600,
-            p95_latency_ms: 1000,
-          },
-          {
-            runtime_id: 'openai.unscoped',
-            entry_count: 5,
-            success_count: 5,
-            error_count: 0,
-            total_cost_usd: 0.8,
-          },
-        ],
-      },
+    const metrics24h = readyRuntimeMetrics({
+      observedAt: NOW,
+      attributedEntries: 29,
+      unattributedEntries: 0,
+      runtimes: [
+        {
+          runtime_id: 'openai.gpt5_a',
+          entry_count: 10,
+          error_count: 0,
+          total_input_tokens: 1000,
+          total_output_tokens: 100,
+          total_cost_usd: 1.0,
+          p50_latency_ms: 500,
+          p95_latency_ms: 900,
+        },
+        {
+          runtime_id: 'openai.gpt5_b',
+          entry_count: 4,
+          error_count: 0,
+          total_input_tokens: 400,
+          total_output_tokens: 40,
+          total_cost_usd: 0.4,
+          p50_latency_ms: 400,
+          p95_latency_ms: 700,
+        },
+        {
+          runtime_id: 'openai.deleted_model',
+          entry_count: 10,
+          error_count: 0,
+          total_input_tokens: 5000,
+          total_output_tokens: 500,
+          total_cost_usd: 5.0,
+          p50_latency_ms: 600,
+          p95_latency_ms: 1000,
+        },
+        {
+          runtime_id: 'openai.unscoped',
+          entry_count: 5,
+          error_count: 0,
+          total_cost_usd: 0.8,
+        },
+      ],
     })
 
     const rebound = enrichQuotaScopes({
@@ -1069,7 +1035,7 @@ describe('quota-scope-view', () => {
     })
     expect(rebound.map((item) => item.scopeRuntimes.map((rt) => rt.id)))
       .toEqual([[], ['openai.gpt5_a', 'openai.gpt5_b']])
-    const totals = tokenTotals(metrics24h.state === 'ready' ? metrics24h.runtimes : [])
+    const totals = tokenTotals(metrics24h.runtimes)
     expect(totals.turns).toBe(29)
     expect(totals.costUsd).toBeCloseTo(7.2)
   })

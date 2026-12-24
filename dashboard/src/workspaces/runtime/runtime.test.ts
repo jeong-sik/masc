@@ -86,7 +86,7 @@ import {
   runtimeAccountsGqlBody,
   isProviderUsageHistoryGqlUrl,
   providerUsageHistoryDaysOfUrl,
-  providerUsageHistoryFromLegacy,
+  providerUsageHistoryReadyGqlBody,
   providerUsageHistoryUnavailableGqlBody,
 } from '../../test-support/runtime-accounts-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
@@ -662,10 +662,7 @@ describe('workspaces/runtime', () => {
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody(scopes))
       if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({
-          state: 'unavailable',
-          reason: 'usage history sqlite store disabled',
-        }))
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('usage history sqlite store disabled'))
       }
       const operation = graphqlOperation(url, init)
       if (operation === 'modelsScreenQuery') {
@@ -674,7 +671,7 @@ describe('workspaces/runtime', () => {
       if (operation === 'QuotasTabKeeperCostsQuery') {
         return emptyQuotasKeeperCostsGql()
       }
-      if (operation === 'QuotasTabRuntimeMetricsQuery') {
+      if (operation === 'RuntimeMetricsReadQuery') {
         return emptyRuntimeMetricsGql()
       }
       return jsonResponse({})
@@ -833,7 +830,7 @@ describe('workspaces/runtime', () => {
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody(scopes))
       if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({
+        return jsonResponse(providerUsageHistoryReadyGqlBody({
           days: 7,
           generated_at: nowSec,
           sampling: 'latest_provider_report_per_utc_day',
@@ -854,7 +851,7 @@ describe('workspaces/runtime', () => {
         }))
       }
       const operation = graphqlOperation(url, init)
-      if (operation === 'QuotasTabRuntimeMetricsQuery') {
+      if (operation === 'RuntimeMetricsReadQuery') {
         return jsonResponse({
           data: {
             runtimeMetrics: {
@@ -993,7 +990,7 @@ describe('workspaces/runtime', () => {
       const operation = graphqlOperation(url, init)
       if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
+      if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
     const onNavigate = vi.fn()
@@ -4374,7 +4371,7 @@ describe('workspaces/runtime', () => {
         }))
       }
       if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('disabled'))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -4447,7 +4444,7 @@ describe('workspaces/runtime', () => {
         }))
       }
       if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('disabled'))
       }
       if (operation === 'RuntimeToolSeriesQuery') {
         return jsonResponse({ data: { toolSeries: { generatedAt: 1_700_003_600, windowSince: 1_699_920_000, total: null, buckets: {}, topByTime: [] } } })
@@ -4516,7 +4513,7 @@ describe('workspaces/runtime', () => {
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
       if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('disabled'))
       }
       if (isLaneAddonsRelayUrl(url)) {
         return jsonResponse(malformedRack
@@ -4593,7 +4590,7 @@ describe('workspaces/runtime', () => {
       if (operation === 'QuotasTabKeeperCostsQuery') {
         return emptyQuotasKeeperCostsGql()
       }
-      if (operation === 'QuotasTabRuntimeMetricsQuery') {
+      if (operation === 'RuntimeMetricsReadQuery') {
         return emptyRuntimeMetricsGql()
       }
       if (operation === 'ProviderAccountsReadQuery') {
@@ -4608,7 +4605,7 @@ describe('workspaces/runtime', () => {
       if (operation === 'EfficiencyTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
       if (operation === 'EfficiencyTabKeeperEfficiencyQuery') return emptyKeeperEfficiencyGql()
       if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('disabled'))
       }
       if (operation === 'ToolsTabSkillsQuery') {
         return jsonResponse({
@@ -4960,12 +4957,12 @@ describe('workspaces/runtime', () => {
         ]))
       }
       if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       }
       const operation = graphqlOperation(url, init)
       if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
+      if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5024,7 +5021,7 @@ describe('workspaces/runtime', () => {
     const operation = graphqlOperation(url, init)
     if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
     if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-    if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
+    if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
     return jsonResponse({})
   }) as typeof fetch
 
@@ -5087,7 +5084,7 @@ describe('workspaces/runtime', () => {
     if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
     if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
     if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-    if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
+    if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
     return jsonResponse({})
   }) as typeof fetch
 
@@ -5156,7 +5153,7 @@ describe('workspaces/runtime', () => {
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
+      if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5217,7 +5214,7 @@ describe('workspaces/runtime', () => {
       const operation = graphqlOperation(url, init)
       if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
+      if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5272,7 +5269,7 @@ describe('workspaces/runtime', () => {
       const operation = graphqlOperation(url, init)
       if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
+      if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
       // The now tab's open Exact lane runs (D13): none.
       if (operation === 'DashboardExactLaneRunsPageQuery') {
         return jsonResponse({
@@ -5328,7 +5325,7 @@ describe('workspaces/runtime', () => {
       const operation = graphqlOperation(url, init)
       if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
+      if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5457,12 +5454,12 @@ describe('workspaces/runtime', () => {
           }))
         }
         if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
         }
         const operation = graphqlOperation(url, init)
         if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
         if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-        if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
+        if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
         return jsonResponse({})
       }) as typeof fetch
 
@@ -5531,12 +5528,12 @@ describe('workspaces/runtime', () => {
           }))
         }
         if (isProviderUsageHistoryGqlUrl(url)) {
-        return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
         }
         const operation = graphqlOperation(url, init)
         if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
         if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-        if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
+        if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
         return jsonResponse({})
       }) as typeof fetch
 
@@ -6400,7 +6397,7 @@ describe('workspaces/runtime', () => {
       const operation = graphqlOperation(url, init)
       if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-      if (operation === 'QuotasTabRuntimeMetricsQuery') {
+      if (operation === 'RuntimeMetricsReadQuery') {
         runtimeMetricsCalls.push(url)
         return jsonResponse({
           data: {

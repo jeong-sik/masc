@@ -32,10 +32,6 @@ import type {
   QuotasTabKeeperGatewaySpendQuery,
   QuotasTabKeeperGatewaySpendQuery$data,
 } from '../../__generated__/QuotasTabKeeperGatewaySpendQuery.graphql'
-import type {
-  QuotasTabRuntimeMetricsQuery,
-  QuotasTabRuntimeMetricsQuery$data,
-} from '../../__generated__/QuotasTabRuntimeMetricsQuery.graphql'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
@@ -68,18 +64,17 @@ import {
   canReadOperatorAccounts,
   loadProviderUsageHistory,
   loadRuntimeAccounts,
+  loadRuntimeMetrics,
   readProviderUsageHistory,
   readRuntimeAccounts,
+  readRuntimeMetrics,
   RUNTIME_ACCOUNTS_TOPICS,
 } from './operator-accounts-read'
 import {
   enrichQuotaScopes,
   type EnrichedQuotaScope,
-  type PairedCacheInput,
-  type RuntimeCallMetricRow,
-  type RuntimeMetricBucket,
-  type RuntimeMetrics24hSnapshot,
 } from './quota-scope-view'
+import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import type { QuotasOverviewProps } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import { QuotasLimitsView } from './quotas-limits-view'
@@ -212,185 +207,6 @@ function mapQuotasKeeperGatewaySpend(
   })
 }
 
-const quotasTabRuntimeMetricsQuery = graphql`
-  query QuotasTabRuntimeMetricsQuery {
-    runtimeMetrics {
-      __typename
-      ... on RuntimeMetricsReady {
-        observedAt
-        windowMinutes
-        bucketMinutes
-        attributedEntries
-        attributedReadings
-        unattributedEntries
-        runtimes {
-          runtimeId
-          entryCount
-          readingCount
-          errorCount
-          totalInputTokens
-          totalOutputTokens
-          cachedInput {
-            inputTokens
-            cacheReadTokens
-            sampleCount
-          }
-          totalCostUsd
-          p50LatencyMs
-          p95LatencyMs
-          buckets {
-            tsStart
-            entryCount
-            errorCount
-            inputTokens
-            outputTokens
-            cacheReadTokens
-            cachedInput {
-              inputTokens
-              cacheReadTokens
-              sampleCount
-            }
-          }
-        }
-      }
-      ... on RuntimeMetricsUnavailable {
-        cause
-      }
-    }
-  }
-`
-
-function nonNegativeInt(val: number | null | undefined): number {
-  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : 0
-}
-
-function countOrNull(val: number | null | undefined): number | null {
-  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : null
-}
-
-function finiteOrNull(val: number | null | undefined): number | null {
-  return typeof val === 'number' && Number.isFinite(val) ? val : null
-}
-
-function mapRelayPairedCacheInput(
-  raw: { readonly inputTokens: number; readonly cacheReadTokens: number; readonly sampleCount: number } | null | undefined,
-): PairedCacheInput | null {
-  if (!raw) return null
-  const input = countOrNull(raw.inputTokens)
-  const cacheRead = countOrNull(raw.cacheReadTokens)
-  const samples = countOrNull(raw.sampleCount)
-  if (input === null || cacheRead === null || samples === null) return null
-  return { input_tokens: input, cache_read_tokens: cacheRead, sample_count: samples }
-}
-
-function mapQuotasRuntimeMetrics(
-  data: QuotasTabRuntimeMetricsQuery$data['runtimeMetrics'] | null | undefined,
-): Result<RuntimeMetrics24hSnapshot, ApiError> {
-  if (!data) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_runtime_metrics',
-      message: 'Query.runtimeMetrics 응답이 비었습니다.',
-      retryable: false,
-    })
-  }
-  switch (data.__typename) {
-    case 'RuntimeMetricsReady': {
-      if (!Array.isArray(data.runtimes)) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'invalid_runtime_metrics',
-          message: 'Query.runtimeMetrics: "runtimes" 는 배열이어야 합니다.',
-          retryable: false,
-        })
-      }
-      const runtimes: RuntimeCallMetricRow[] = []
-      for (const item of data.runtimes) {
-        const runtimeId = typeof item.runtimeId === 'string' && item.runtimeId.trim().length > 0
-          ? item.runtimeId.trim()
-          : null
-        if (!runtimeId) continue
-        const buckets: RuntimeMetricBucket[] = []
-        if (Array.isArray(item.buckets)) {
-          for (const b of item.buckets) {
-            const start = finiteOrNull(b.tsStart)
-            if (start === null) continue
-            buckets.push({
-              ts_start: start,
-              entry_count: nonNegativeInt(b.entryCount),
-              error_count: nonNegativeInt(b.errorCount),
-              input_tokens: countOrNull(b.inputTokens),
-              output_tokens: countOrNull(b.outputTokens),
-              cache_read_tokens: countOrNull(b.cacheReadTokens),
-              cached_input: mapRelayPairedCacheInput(b.cachedInput),
-            })
-          }
-        }
-        runtimes.push({
-          runtime_id: runtimeId,
-          entry_count: nonNegativeInt(item.entryCount),
-          reading_count: nonNegativeInt(item.readingCount),
-          error_count: nonNegativeInt(item.errorCount),
-          total_input_tokens: finiteOrNull(item.totalInputTokens),
-          total_output_tokens: finiteOrNull(item.totalOutputTokens),
-          cached_input: mapRelayPairedCacheInput(item.cachedInput),
-          total_cost_usd: finiteOrNull(item.totalCostUsd),
-          p50_latency_ms: finiteOrNull(item.p50LatencyMs),
-          p95_latency_ms: finiteOrNull(item.p95LatencyMs),
-          buckets,
-        })
-      }
-      return ok({
-        state: 'ready',
-        windowMinutes: nonNegativeInt(data.windowMinutes) || 1440,
-        bucketMinutes: nonNegativeInt(data.bucketMinutes),
-        observedAt: finiteOrNull(data.observedAt) ?? 0,
-        attributedEntries: nonNegativeInt(data.attributedEntries),
-        attributedReadings: nonNegativeInt(data.attributedReadings),
-        unattributedEntries: nonNegativeInt(data.unattributedEntries),
-        runtimes,
-      })
-    }
-    case 'RuntimeMetricsUnavailable': {
-      let reason: string
-      switch (data.cause) {
-        case 'DIRECTORY_UNAVAILABLE':
-          reason = 'directory_unavailable'
-          break
-        case 'FILES_UNREADABLE':
-          reason = 'files_unreadable'
-          break
-        case 'ROWS_INVALID':
-          reason = 'rows_invalid'
-          break
-        default: {
-          const _: '%future added value' = data.cause
-          return err({
-            kind: 'decode',
-            status: 200,
-            code: 'invalid_runtime_metrics',
-            message: `알 수 없는 RuntimeMetricsUnavailableCause 값: ${String(_)}`,
-            retryable: false,
-          })
-        }
-      }
-      return ok({ state: 'unavailable', reason })
-    }
-    default: {
-      const _: '%other' = data.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_runtime_metrics',
-        message: `알 수 없는 RuntimeMetricsObservation 분기: ${String(_)}`,
-        retryable: false,
-      })
-    }
-  }
-}
-
 const QUOTAS_VIEW_LABEL: Readonly<Record<QuotasView, string>> = {
   now: '지금',
   limits: '한도',
@@ -472,7 +288,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   // session that lost Admin to a new epoch, which lands here.
   const accountsAdminOnly = !canReadOperatorAccounts(session)
   const historyObs = readProviderUsageHistory(providerDays)
-  const runtimeMetricsObs = resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
+  const runtimeMetricsObs = readRuntimeMetrics()
   const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>(QUOTAS_KEEPER_COSTS_KEY).value
   const gatewaySpendObs = resourceCache.observe<KeeperGatewaySpendPayload>(QUOTAS_GATEWAY_SPEND_KEY).value
   const settings = modelSettings.value
@@ -513,19 +329,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         loadProviderUsageHistory(providerDays, reason),
         loadModelSettings(reason),
         loadGraphqlHiveStatus(reason),
-        resourceCache.fetch<RuntimeMetrics24hSnapshot>(
-          'runtime:metrics:24h',
-          async (signal) => {
-            const res = await fetchRelayQuery<QuotasTabRuntimeMetricsQuery>(
-              quotasTabRuntimeMetricsQuery,
-              {},
-              { signal },
-            )
-            if (!res.ok) return res
-            return mapQuotasRuntimeMetrics(res.value.runtimeMetrics)
-          },
-          { ttlMs: 30_000, topics: ['runtime_metrics', 'model_metrics', 'telemetry'], reason },
-        ),
+        loadRuntimeMetrics(reason),
         resourceCache.fetch<KeeperCostsPayload>(
           QUOTAS_KEEPER_COSTS_KEY,
           async (signal) => {

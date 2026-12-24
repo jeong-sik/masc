@@ -1,23 +1,26 @@
 /**
  * The operator's provider accounts, which only an Admin reads (RFC
- * operator-quota-under-accounts §4.2). Two reads sit behind the same
+ * operator-quota-under-accounts §4.2). Three reads sit behind the same
  * permission:
  *
  * - `Query.runtimeAccounts` via Relay GraphQL: each account's usage windows,
  *   where its credential lives, and the runtimes that use it.
  * - `Query.providerUsageHistory(days: 1 | 7 | 14)` via Relay GraphQL: the daily
  *   readings of the same accounts, joined by `scope_id`.
+ * - `Query.runtimeMetrics` via Relay GraphQL: the calls of every runtime over
+ *   the last 24 hours (`api/runtime-metrics.ts`).
  *
- * A session that is not Admin sends neither request; the server would answer
+ * A session that is not Admin sends none of them; the server would answer
  * with a `FORBIDDEN` denial. A `FORBIDDEN` denial to an Admin session is a
  * failed read like any other: the Relay transport classifies
  * `extensions.code === 'FORBIDDEN'` as `kind: 'forbidden'` and re-checks the
  * role via `/api/v1/auth/whoami`, and a session that lost Admin moves to a
  * new epoch, where these reads answer absent.
  *
- * Quotas and Efficiency read both through these functions, so each answer has
- * one cache entry whichever of the two opens first. Pulse reads the accounts
- * here too, and no usage history.
+ * Every screen reads through these functions, so each answer has one cache
+ * entry whichever screen opens first. Quotas and Efficiency read the accounts
+ * and their usage history; Quotas and Pulse read the runtime metrics; Pulse
+ * reads the accounts too, and no usage history.
  */
 
 import { graphql } from 'relay-runtime'
@@ -38,6 +41,7 @@ import {
   fetchProviderUsageHistory,
   type ProviderUsageHistoryResponse,
 } from '../../api/provider-usage-history'
+import { fetchRuntimeMetrics, type RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import { err, ok, type Result } from '../../lib/result'
 import { OPENCODE_GO_USAGE_SOURCE } from './types'
 import type {
@@ -67,6 +71,9 @@ export const RUNTIME_ACCOUNTS_TOPICS: readonly string[] = [
 ]
 
 const PROVIDER_USAGE_HISTORY_TOPICS: readonly string[] = ['provider_usage']
+
+const RUNTIME_METRICS_KEY = 'runtime:metrics:24h'
+export const RUNTIME_METRICS_TOPICS: readonly string[] = ['runtime_metrics', 'model_metrics', 'telemetry']
 
 const NEEDS_ADMIN = 'operator_accounts_need_admin'
 
@@ -651,4 +658,21 @@ export function loadProviderUsageHistory(
 export function readProviderUsageHistory(days: 1 | 7 | 14): Observed<ProviderUsageHistoryResponse> {
   if (!canReadOperatorAccounts(authSession.value)) return observedAbsent(NEEDS_ADMIN)
   return resourceCache.observe<ProviderUsageHistoryResponse>(providerUsageHistoryKey(days)).value
+}
+
+export function loadRuntimeMetrics(reason: FetchReason): Promise<Observed<RuntimeMetrics24hSnapshot>> {
+  if (!canReadOperatorAccounts(authSession.peek())) {
+    return Promise.resolve(observedAbsent(NEEDS_ADMIN))
+  }
+  return resourceCache.fetch<RuntimeMetrics24hSnapshot>(
+    RUNTIME_METRICS_KEY,
+    (signal) => fetchRuntimeMetrics({ signal }),
+    { ttlMs: 30_000, topics: RUNTIME_METRICS_TOPICS, reason },
+  )
+}
+
+/** A passing failure keeps the last day's calls on the screen. */
+export function readRuntimeMetrics(): Observed<RuntimeMetrics24hSnapshot> {
+  if (!canReadOperatorAccounts(authSession.value)) return observedAbsent(NEEDS_ADMIN)
+  return resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>(RUNTIME_METRICS_KEY).value
 }

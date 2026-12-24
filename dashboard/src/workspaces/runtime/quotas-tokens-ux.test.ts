@@ -2,12 +2,12 @@
 import { html } from '../../lib/html'
 import { act, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { decodeRuntimeMetrics24h, type RuntimeMetrics24hSnapshot } from './quota-scope-view'
+import { readyRuntimeMetrics, type ReadyRuntimeMetrics } from '../../test-support/runtime-metrics'
 import { TokensSection } from './quotas-tokens'
 
 const NOW = 1_794_500_000
 
-function readyMetrics(overrides: Record<string, unknown> = {}): Extract<RuntimeMetrics24hSnapshot, { state: 'ready' }> {
+function readyMetrics(overrides: Parameters<typeof readyRuntimeMetrics>[0] = {}): ReadyRuntimeMetrics {
   const runtimes = Array.from({ length: 10 }, (_, idx) => ({
     runtime_id: idx === 9 ? 'z-hidden.gemini-flash' : `rt-${idx}.model`,
     entry_count: idx + 1,
@@ -15,21 +15,8 @@ function readyMetrics(overrides: Record<string, unknown> = {}): Extract<RuntimeM
     error_count: idx === 1 || idx === 9 ? 2 : 0,
     total_input_tokens: (10 - idx) * 1_000,
     total_output_tokens: 100,
-    total_cache_read_tokens: null,
-    cached_input: null,
-    buckets: [],
   }))
-  const decoded = decodeRuntimeMetrics24h({
-    history: {
-      state: 'ready',
-      window_minutes: 1440,
-      observed_at: NOW,
-      runtimes,
-      ...overrides,
-    },
-  })
-  if (decoded.state !== 'ready') throw new Error(`expected ready metrics, got ${decoded.reason}`)
-  return decoded
+  return readyRuntimeMetrics({ observedAt: NOW, runtimes, ...overrides })
 }
 
 describe('TokensSection keyboard search and error filtering', () => {
@@ -46,7 +33,7 @@ describe('TokensSection keyboard search and error filtering', () => {
   })
 
   const draw = (
-    metrics: Extract<RuntimeMetrics24hSnapshot, { state: 'ready' }>,
+    metrics: ReadyRuntimeMetrics,
     formatRuntimeName?: (runtimeId: string) => string,
   ) => {
     act(() => {

@@ -5,7 +5,6 @@
  * - Relay GraphQL (`fetchRelayQuery` / `fetchRelaySnapshot`): `Query.goals` (`PulseGoalsQuery`),
  *   `Query.candleLedger` (`PulseCandleLedgerQuery`),
  *   `Query.keeperCosts` (`PulseDataKeeperCostsQuery`),
- *   `Query.runtimeMetrics` (`PulseDataRuntimeMetricsQuery`),
  *   `Query.worldMemory` (`PulseDataWorldMemoryQuery`),
  *   `Query.dashboardShell` (`PulseDataShellQuery`),
  *   `Query.boardPosts` (`PulseDataBoardPostsQuery`),
@@ -14,9 +13,9 @@
  * The tool approvals, Keeper asks, Gate rows, Goal confirmations and
  * verifications the screen lists are the shell's (`../../shell/shell-state.ts`).
  *
- * The operator accounts (`Query.runtimeAccounts`) are an Admin read
- * (`../runtime/operator-accounts-read.ts`): another session sends no request
- * and reads them as absent.
+ * The operator accounts (`Query.runtimeAccounts`) and the 24-hour calls
+ * (`Query.runtimeMetrics`) are Admin reads (`../runtime/operator-accounts-read.ts`):
+ * another session sends no request and reads them as absent.
  */
 
 import { graphql, readInlineData } from 'relay-runtime'
@@ -41,10 +40,6 @@ import type {
   PulseDataKeepersQuery$data,
 } from '../../__generated__/PulseDataKeepersQuery.graphql'
 import type {
-  PulseDataRuntimeMetricsQuery,
-  PulseDataRuntimeMetricsQuery$data,
-} from '../../__generated__/PulseDataRuntimeMetricsQuery.graphql'
-import type {
   PulseDataShellQuery,
   PulseDataShellQuery$data,
 } from '../../__generated__/PulseDataShellQuery.graphql'
@@ -55,12 +50,7 @@ import type {
 import { fetchPulseCandleDigest } from '../../api/candle-relay'
 import { decodeKeeperAttention, decodeKeeperLaneFailures, decodeKeeperPathRest } from '../../api/keeper-diagnostics'
 import { decodeValidatedTurnSlots } from '../keepers/turn-context'
-import type {
-  PairedCacheInput,
-  RuntimeCallMetricRow,
-  RuntimeMetricBucket,
-  RuntimeMetrics24hSnapshot,
-} from '../runtime/quota-scope-view'
+import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import {
   loadRuntimeResolved,
   RUNTIME_RESOLVED_NOTICES,
@@ -69,8 +59,11 @@ import {
 } from '../runtime/types'
 import {
   loadRuntimeAccounts,
+  loadRuntimeMetrics,
   readRuntimeAccounts,
+  readRuntimeMetrics,
   RUNTIME_ACCOUNTS_TOPICS,
+  RUNTIME_METRICS_TOPICS,
 } from '../runtime/operator-accounts-read'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
@@ -873,54 +866,6 @@ async function fetchPulseBoardPosts(
   return mapRelayPulseBoardPosts(res.value.boardPosts)
 }
 
-const pulseDataRuntimeMetricsQuery = graphql`
-  query PulseDataRuntimeMetricsQuery {
-    runtimeMetrics {
-      __typename
-      ... on RuntimeMetricsReady {
-        observedAt
-        windowMinutes
-        bucketMinutes
-        attributedEntries
-        attributedReadings
-        unattributedEntries
-        runtimes {
-          runtimeId
-          entryCount
-          readingCount
-          errorCount
-          totalInputTokens
-          totalOutputTokens
-          cachedInput {
-            inputTokens
-            cacheReadTokens
-            sampleCount
-          }
-          totalCostUsd
-          p50LatencyMs
-          p95LatencyMs
-          buckets {
-            tsStart
-            entryCount
-            errorCount
-            inputTokens
-            outputTokens
-            cacheReadTokens
-            cachedInput {
-              inputTokens
-              cacheReadTokens
-              sampleCount
-            }
-          }
-        }
-      }
-      ... on RuntimeMetricsUnavailable {
-        cause
-      }
-    }
-  }
-`
-
 const pulseDataWorldMemoryQuery = graphql`
   query PulseDataWorldMemoryQuery {
     worldMemory {
@@ -939,142 +884,6 @@ const pulseDataWorldMemoryQuery = graphql`
     }
   }
 `
-
-function nonNegativeInt(val: unknown): number {
-  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : 0
-}
-
-function countOrNull(val: unknown): number | null {
-  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : null
-}
-
-function mapRelayPairedCacheInput(
-  raw: {
-    readonly inputTokens: number
-    readonly cacheReadTokens: number
-    readonly sampleCount: number
-  } | null | undefined,
-): PairedCacheInput | null {
-  if (!raw) return null
-  const input_tokens = countOrNull(raw.inputTokens)
-  const cache_read_tokens = countOrNull(raw.cacheReadTokens)
-  const sample_count = countOrNull(raw.sampleCount)
-  if (input_tokens === null || cache_read_tokens === null || sample_count === null) return null
-  return { input_tokens, cache_read_tokens, sample_count }
-}
-
-export function mapRelayRuntimeMetrics24h(
-  obs: PulseDataRuntimeMetricsQuery$data['runtimeMetrics'] | null | undefined,
-): Result<RuntimeMetrics24hSnapshot, ApiError> {
-  if (!obs) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_runtime_metrics',
-      message: 'Query.runtimeMetrics 응답이 비어 있습니다.',
-      retryable: false,
-    })
-  }
-  switch (obs.__typename) {
-    case 'RuntimeMetricsReady': {
-      if (!Array.isArray(obs.runtimes as unknown)) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'invalid_runtime_metrics',
-          message: 'Query.runtimeMetrics: runtimes 배열이 누락되었습니다.',
-          retryable: false,
-        })
-      }
-      const runtimes: RuntimeCallMetricRow[] = []
-      for (const rt of obs.runtimes) {
-        const runtimeId = asStr(rt.runtimeId)
-        if (!runtimeId) continue
-        const buckets: RuntimeMetricBucket[] = []
-        if (Array.isArray(rt.buckets as unknown)) {
-          for (const b of rt.buckets) {
-            const ts_start = asNum(b.tsStart)
-            if (ts_start === null) continue
-            buckets.push({
-              ts_start,
-              entry_count: nonNegativeInt(b.entryCount),
-              error_count: nonNegativeInt(b.errorCount),
-              input_tokens: countOrNull(b.inputTokens),
-              output_tokens: countOrNull(b.outputTokens),
-              cache_read_tokens: countOrNull(b.cacheReadTokens),
-              cached_input: mapRelayPairedCacheInput(b.cachedInput),
-            })
-          }
-        }
-        runtimes.push({
-          runtime_id: runtimeId,
-          entry_count: nonNegativeInt(rt.entryCount),
-          reading_count: nonNegativeInt(rt.readingCount),
-          error_count: nonNegativeInt(rt.errorCount),
-          total_input_tokens: asNum(rt.totalInputTokens),
-          total_output_tokens: asNum(rt.totalOutputTokens),
-          cached_input: mapRelayPairedCacheInput(rt.cachedInput),
-          total_cost_usd: asNum(rt.totalCostUsd),
-          p50_latency_ms: asNum(rt.p50LatencyMs),
-          p95_latency_ms: asNum(rt.p95LatencyMs),
-          buckets,
-        })
-      }
-      return ok({
-        state: 'ready',
-        windowMinutes: nonNegativeInt(obs.windowMinutes) || 1440,
-        bucketMinutes: nonNegativeInt(obs.bucketMinutes),
-        observedAt: asNum(obs.observedAt) ?? 0,
-        attributedEntries: nonNegativeInt(obs.attributedEntries),
-        attributedReadings: nonNegativeInt(obs.attributedReadings),
-        unattributedEntries: nonNegativeInt(obs.unattributedEntries),
-        runtimes,
-      })
-    }
-    case 'RuntimeMetricsUnavailable': {
-      switch (obs.cause) {
-        case 'DIRECTORY_UNAVAILABLE':
-          return ok({ state: 'unavailable', reason: 'directory_unavailable' })
-        case 'FILES_UNREADABLE':
-          return ok({ state: 'unavailable', reason: 'files_unreadable' })
-        case 'ROWS_INVALID':
-          return ok({ state: 'unavailable', reason: 'rows_invalid' })
-        default: {
-          const _: '%future added value' = obs.cause
-          return err({
-            kind: 'decode',
-            status: 200,
-            code: 'invalid_runtime_metrics',
-            message: `Query.runtimeMetrics: 알 수 없는 RuntimeMetricsUnavailableCause: ${String(_)}`,
-            retryable: false,
-          })
-        }
-      }
-    }
-    default: {
-      const _: '%other' = obs.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_runtime_metrics',
-        message: `Query.runtimeMetrics: 알 수 없는 RuntimeMetricsObservation 분기: ${String(_)}`,
-        retryable: false,
-      })
-    }
-  }
-}
-
-async function fetchPulseRuntimeMetrics(
-  signal: AbortSignal,
-): Promise<Result<RuntimeMetrics24hSnapshot, ApiError>> {
-  const res = await fetchRelayQuery<PulseDataRuntimeMetricsQuery>(
-    pulseDataRuntimeMetricsQuery,
-    {},
-    { signal },
-  )
-  if (!res.ok) return res
-  return mapRelayRuntimeMetrics24h(res.value.runtimeMetrics)
-}
 
 export function mapRelayPulseWorldMemory(
   wm: PulseDataWorldMemoryQuery$data['worldMemory'] | null | undefined,
@@ -1141,7 +950,6 @@ export const PULSE_CACHE_KEYS = {
   keepers: 'pulse:keepers',
   costs: 'pulse:costs:24h',
   runtimeResolved: 'runtime:resolved',
-  runtimeMetrics24h: 'runtime:metrics:24h',
   goals: 'pulse:goals',
   board: 'pulse:board',
   worldMemory: 'pulse:world-memory',
@@ -1176,10 +984,7 @@ export function readPulseBundle(): PulseLoadBundle {
       ? resourceCache.observe<RuntimeResolvedPayload>(PULSE_CACHE_KEYS.runtimeResolved).value
       : observedAbsent<RuntimeResolvedPayload>('admin_locked'),
     runtimeAccounts: readRuntimeAccounts(),
-    // As the usage tab reads it: a passing failure keeps the last day's cost.
-    runtimeMetrics24h: canReadOperatorReads
-      ? resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>(PULSE_CACHE_KEYS.runtimeMetrics24h).value
-      : observedAbsent<RuntimeMetrics24hSnapshot>('admin_locked'),
+    runtimeMetrics24h: readRuntimeMetrics(),
     goals: resourceCache.observe<PulseGoalsSnapshot>(PULSE_CACHE_KEYS.goals).value,
     board: resourceCache.observe<readonly PulseBoardPost[]>(PULSE_CACHE_KEYS.board).value,
     worldMemory: resourceCache.observe<PulseWorldMemoryDigest>(PULSE_CACHE_KEYS.worldMemory).value,
@@ -1213,7 +1018,7 @@ const PULSE_SHELL_NOTICES = noticeNamesFor(['shell'])
 const PULSE_RESOURCE_TOPICS = {
   costs: ['keeper_turn', 'keeper_turn_complete', 'cost'],
   runtimeAccounts: RUNTIME_ACCOUNTS_TOPICS,
-  runtimeMetrics24h: ['runtime_metrics', 'model_metrics', 'telemetry'],
+  runtimeMetrics24h: RUNTIME_METRICS_TOPICS,
   goals: ['goal', 'goals', 'goal_projection_changed', 'verification_requests', 'task'],
   board: ['board', 'board_changed', 'board_post', 'board_comment'],
   worldMemory: ['memory', 'world_memory'],
@@ -1265,13 +1070,7 @@ function readPulseSources(reason: FetchReason, canReadOperatorReads: boolean): P
         )
       : Promise.resolve(observedAbsent<RuntimeResolvedPayload>('admin_locked')),
     loadRuntimeAccounts(reason),
-    canReadOperatorReads
-      ? resourceCache.fetch<RuntimeMetrics24hSnapshot>(
-          PULSE_CACHE_KEYS.runtimeMetrics24h,
-          (signal) => wrapResult(fetchPulseRuntimeMetrics(signal)),
-          { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.runtimeMetrics24h, reason },
-        )
-      : Promise.resolve(observedAbsent<RuntimeMetrics24hSnapshot>('admin_locked')),
+    loadRuntimeMetrics(reason),
     resourceCache.fetch<PulseGoalsSnapshot>(
       PULSE_CACHE_KEYS.goals,
       (signal) => wrapResult(fetchPulseGoals(signal)),

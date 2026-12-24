@@ -2,7 +2,7 @@ import type { DashboardGateQueueQuery$data } from '../__generated__/DashboardGat
 import type { KeeperAsksOpenQuery$data } from '../__generated__/KeeperAsksOpenQuery.graphql'
 import type { PulseDataBoardPostsQuery$data } from '../__generated__/PulseDataBoardPostsQuery.graphql'
 import type { PulseDataKeeperCostsQuery$data } from '../__generated__/PulseDataKeeperCostsQuery.graphql'
-import type { PulseDataRuntimeMetricsQuery$data } from '../__generated__/PulseDataRuntimeMetricsQuery.graphql'
+import type { RuntimeMetricsReadQuery$data } from '../__generated__/RuntimeMetricsReadQuery.graphql'
 import type { PulseDataShellQuery$data } from '../__generated__/PulseDataShellQuery.graphql'
 import type { PulseDataWorldMemoryQuery$data } from '../__generated__/PulseDataWorldMemoryQuery.graphql'
 import type { PulseGoalsQuery$data } from '../__generated__/PulseGoalsQuery.graphql'
@@ -61,8 +61,8 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
       return data<PulseDataBoardPostsQuery$data>({ boardPosts: { posts: [] } })
     case 'PulseDataKeeperCostsQuery':
       return data<PulseDataKeeperCostsQuery$data>({ keeperCosts: { keepers: [] } })
-    case 'PulseDataRuntimeMetricsQuery':
-      return data<PulseDataRuntimeMetricsQuery$data>({
+    case 'RuntimeMetricsReadQuery':
+      return data<RuntimeMetricsReadQuery$data>({
         runtimeMetrics: {
           __typename: 'RuntimeMetricsReady',
           observedAt: 1_795_200_000,

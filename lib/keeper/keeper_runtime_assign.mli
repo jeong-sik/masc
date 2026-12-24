@@ -1,5 +1,5 @@
 (** [masc_keeper_runtime_assign]: an operator Keeper's [[runtime.assignments]]
-    entry, written over MCP (RFC operator-keeper-runtime-over-mcp).
+    entry, written over MCP.
 
     The caller is judged before this module runs: the catalog row names the
     Keeper with [Operator_admin], so only an Admin session or an Admin-owned
@@ -8,7 +8,12 @@
     the orders the file declares and then written through the same
     transaction and commit as [masc_keeper_up]'s [runtime_id]. Every call that
     names a judged Keeper and a runtime id leaves one [runtime_config_write]
-    audit row. *)
+    audit row; a call refused before it reaches this module leaves none.
+
+    The write compares no revision: when two callers move one Keeper, the
+    later value stays, and the commit keeps the lines of the other Keepers.
+    A revision of the whole file would refuse a call whenever any other key
+    changed. *)
 
 (** Facts about a write that happened but may not be on disk for good. *)
 type warning =

@@ -1948,8 +1948,7 @@ let test_keeper_dispatch_ref_reaches_every_keeper_descriptor () =
         "Keeper_dispatch_ref.dispatch returned None for %d keeper descriptor(s): %s"
         (List.length unreachable)
         (String.concat ", " unreachable);
-    (* RFC operator-keeper-runtime-over-mcp D1: a Keeper turn reaches the
-       runtime assignment tool only to be refused. *)
+    (* A Keeper turn reaches the runtime assignment tool only to be refused. *)
     (match
        !Keeper_dispatch_ref.dispatch
           ~config

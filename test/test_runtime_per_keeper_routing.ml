@@ -947,9 +947,9 @@ let test_runtime_assignment_writer_clears_assignment () =
       (Runtime.runtime_id_for_keeper "routingtest"))
 ;;
 
-(* RFC operator-keeper-runtime-over-mcp D2: the MCP tool checks the value
-   with the owner-scoped resolver, then writes through the same transaction
-   and commit as masc_keeper_up, reading the previous entry inside it. *)
+(* The MCP tool checks the value with the owner-scoped resolver, then writes
+   through the same transaction and commit as masc_keeper_up, reading the
+   previous entry inside it. *)
 module Assign = Keeper_runtime_assign
 
 let assignments_line path keeper =
@@ -1026,8 +1026,8 @@ let test_assign_tool_refuses_what_is_no_order_with_the_choices () =
     Alcotest.(check string) "runtime.toml untouched" before (Fs_compat.load_file path))
 ;;
 
-(* RFC operator-keeper-runtime-over-mcp D3: the tool leaves one
-   runtime_config_write row for every answer it gives, the refusals too. *)
+(* The tool leaves one runtime_config_write row for every answer it gives,
+   the refusals too. *)
 let test_assign_tool_answers_and_leaves_one_audit_row_per_answer () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);

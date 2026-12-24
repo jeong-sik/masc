@@ -469,8 +469,8 @@ let test_person_side_table () =
               (match Runtime.resolve_assignment_for_keeper ~keeper_name:"op-side-table" runtime_id_str with
                | `Missing -> true
                | `Lane _ -> false);
-            (* RFC operator-keeper-runtime-over-mcp D2: the MCP tool refuses a
-               person's runtime to an operator Keeper and does not offer it. *)
+            (* The MCP tool refuses a person's runtime to an operator Keeper
+               and does not offer it. *)
             let before_assign = In_channel.with_open_bin toml_path In_channel.input_all in
             (match
                Masc.Keeper_runtime_assign.assign

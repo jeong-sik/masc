@@ -1016,11 +1016,11 @@ let () =
             Some (tool_result_with_tool_name ~tool_name:name (keeper_clear_body ?judged_keeper ~config args)))
         | Keeper_tool_name.Keeper_reset ->
           Some (tool_result_with_tool_name ~tool_name:name (keeper_reset_body ?judged_keeper ~config args))
-        (* MCP clients only (RFC operator-keeper-runtime-over-mcp D1): an
-           operator Keeper's turn passes Operator_admin on every operator
-           Keeper, so a turn could move any of them onto another paid account.
-           Its descriptor is Operator_only, so the model is never offered it;
-           a turn that names it anyway is refused before anything is read. *)
+        (* MCP clients only: an operator Keeper's turn passes Operator_admin on
+           every operator Keeper, so a turn could move any of them onto another
+           paid account. Its descriptor is Operator_only, so the model is never
+           offered it; a turn that names it anyway is refused before anything is
+           read. *)
         | Keeper_tool_name.Keeper_runtime_assign ->
           Some
             (tool_result_error_data

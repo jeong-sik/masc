@@ -85,21 +85,6 @@ export type BoardAttachmentDecode =
 
 // --- Keeper runtime ---
 
-export type StopCauseSource =
-  | 'terminal_reason_code'
-  | 'stop_reason'
-  | 'error_kind'
-  | 'attention_reason'
-
-export interface StopCause {
-  code: string
-  source: StopCauseSource
-  label: string
-  summary?: string | null
-  severity?: string | null
-  next_action?: string | null
-}
-
 // The values Keeper_trust_disposition.to_wire sends, in its declaration
 // order. test_keeper_trust_disposition checks this against
 // api/fixtures/trust-dispositions.json.

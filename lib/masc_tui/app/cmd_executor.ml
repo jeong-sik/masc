@@ -478,30 +478,15 @@ let rec execute t = function
               let e = Filename.extension fallback_name in
               if String.equal e "" then ".bin" else e
           in
-          let read_head_bytes path =
-            try
-              In_channel.with_open_bin path (fun ic ->
-                  let buf = Bytes.create 512 in
-                  let n = In_channel.input ic buf 0 512 in
-                  Bytes.sub_string buf 0 n)
-            with Sys_error _ | Unix.Unix_error _ -> ""
-          in
           let prepared =
             match source with
             | `Local local_path ->
-                let head =
-                  Eio_unix.run_in_systhread (fun () ->
-                      read_head_bytes local_path)
+                let mime =
+                  match mime_type with
+                  | Some m -> Wire_attachment.normalize_mime m
+                  | None -> "application/octet-stream"
                 in
-                let eff_mime =
-                  match Wire_attachment.sniff_mime head with
-                  | Some m -> m
-                  | None -> (
-                      match mime_type with
-                      | Some m -> Wire_attachment.normalize_mime m
-                      | None -> "application/octet-stream")
-                in
-                Ok (local_path, false, eff_mime)
+                Ok (local_path, false, mime)
             | `Remote (url, name_hint) -> (
                 let ep = Executor_state.current_endpoint t in
                 let fetch_path =

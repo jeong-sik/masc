@@ -1,7 +1,8 @@
 (include_subdirs no)
 
 ;; Pure Rocq-extracted laws for the runtime standing the Quotas now tab shows
-;; (proofs/runtime_standing/RuntimeStandingLaws.v).
+;; (proofs/runtime_standing/RuntimeStandingLaws.v), and the words GraphQL
+;; spells a standing with.
 
 (library
  (name masc_runtime_standing_laws)

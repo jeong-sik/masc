@@ -211,6 +211,7 @@
   x509
   cstruct
   masc.agent_core.digest
+  masc.dashboard_link
   h2
   eio
   eio.unix

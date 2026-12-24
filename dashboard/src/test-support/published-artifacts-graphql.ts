@@ -63,7 +63,7 @@ export function toGqlPublishedArtifact(raw: unknown, latest: unknown = raw): Rec
   return {
     id: btoa(`PublishedArtifact:${artifactId}`),
     artifactId,
-    url: String(r.url ?? `/dashboard/#/knowledge/artifacts/${artifactId}`),
+    url: String(r.url ?? `/dashboard#/knowledge/artifacts/${artifactId}`),
     latestRevision: toGqlPublishedArtifactRevision(latest),
   }
 }

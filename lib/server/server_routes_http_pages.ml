@@ -611,7 +611,7 @@ let dashboard_root_file_content_type = function
   | Service_worker -> "application/javascript; charset=utf-8"
   | Web_app_manifest -> "application/manifest+json"
 
-let dashboard_root_file_path file = "/dashboard/" ^ dashboard_root_file_name file
+let dashboard_root_file_path file = Dashboard_link.under_root ^ dashboard_root_file_name file
 
 let serve_dashboard_root_file file request reqd =
   respond_dashboard_asset ~headers:[] ~unavailable:dashboard_assets_unavailable

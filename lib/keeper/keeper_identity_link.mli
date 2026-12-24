@@ -10,19 +10,14 @@
     without that sign-in. A login URL handed out the same way would attach
     the account of whoever finished it. *)
 
-val dashboard_path : keeper_name:string -> provider_id:string -> string
-(** The dashboard route of this Keeper's config tab, at its OAuth section,
-    with this provider in focus: the route the dashboard's [keeperToolsPath]
-    builds. *)
-
 val handle :
   config:Workspace.config ->
   keeper_name:string ->
-  dashboard_url:(string -> string option) ->
+  dashboard_url:(Dashboard_link.screen -> string option) ->
   args:Yojson.Safe.t ->
   Keeper_tool_execution.t
 (** With no argument, the declared services in three groups: attached,
     not attached, and turned off for this Keeper, plus the declarations that
     could not be read. With [provider], that service's state, what attaching
-    it takes, the dashboard path, and the full link when [dashboard_url]
+    it takes, the route in the dashboard, and the full link when [dashboard_url]
     knows the server's public base. An unknown provider is refused. *)

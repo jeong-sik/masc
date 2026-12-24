@@ -3961,6 +3961,7 @@
 
 (include stanzas/test_keeper_turn_attempt_observer.inc)
 (include stanzas/test_keeper_memory_age_bins.inc)
+(include stanzas/test_dashboard_link.inc)
 (include stanzas/test_keeper_memory_journal_outcome.inc)
 (include stanzas/test_keeper_turn_pulse.inc)
 (include stanzas/test_keeper_context_core_history.inc)

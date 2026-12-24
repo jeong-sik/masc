@@ -16,15 +16,11 @@ type routes =
 
 let page_path = "/auth/slack/link"
 
-(* The dashboard routes by the fragment, so its Slack tab is a fragment of
-   /dashboard: no path of the host names it. *)
-let dashboard_path = "/dashboard#/account/slack"
-
 let return_path = function
   | T.Slack_link.Page -> page_path
-  | T.Slack_link.Dashboard -> dashboard_path
+  | T.Slack_link.Dashboard -> Dashboard_link.(path Account_slack)
   | T.Slack_link.Keeper (name, _) ->
-    "/dashboard#/keepers/" ^ Uri.pct_encode (Authz_types.Engine_name.to_string name) ^ "/config?section=connections"
+    Dashboard_link.(path (Keeper_connections (Authz_types.Engine_name.to_string name)))
 ;;
 
 let html_type = "content-type", "text/html; charset=utf-8"

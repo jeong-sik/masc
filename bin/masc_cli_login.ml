@@ -121,7 +121,7 @@ let verify_running_login ~clock ~base_path ~port listener =
             "local-operator session verification failed (HTTP %d); sign in through the dashboard at %s%s"
             status
             origin
-            Account_page.dashboard_account_path)
+            Dashboard_link.(path Account))
      | Error detail -> Error ("local-operator session verification did not answer: " ^ detail))
   | Error ((Authz_local_operator.Key_unreadable _ | Authz_local_operator.Key_mismatch) as err) ->
     Error (Authz_local_operator.verify_error_to_string err)
@@ -152,7 +152,7 @@ let login_offline ~base_path =
 
 let login_urls ~port =
   let base_origin = Host_address.loopback_origin ~port in
-  base_origin ^ "/", base_origin ^ Account_page.dashboard_account_path, base_origin ^ "/mcp"
+  base_origin ^ "/", base_origin ^ Dashboard_link.(path Account), base_origin ^ "/mcp"
 ;;
 
 let login ~base_path ~port ~as_json =
@@ -331,7 +331,7 @@ let issue_pat_offline ~base_path ~expires_at_ms =
         Error
           (Printf.sprintf
              "this workspace has no host-local operator principal; issue a scoped PAT in Account → Tokens of the dashboard (%s) or use `masc auth service-credential issue`"
-             Account_page.dashboard_account_path)
+             Dashboard_link.(path Account))
       | Some user_id ->
         Result.map_error
           Authz_write.error_to_string
@@ -414,6 +414,6 @@ let mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~clien
             pat_file
             detail
             (String.sub dashboard_url 0 (String.length dashboard_url - 1))
-            Account_page.dashboard_account_path;
+            Dashboard_link.(path Account);
           1))
 ;;

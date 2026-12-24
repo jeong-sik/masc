@@ -220,7 +220,7 @@ describe('WikiTab body links', () => {
       page: 'page-a',
       file: null,
       line: index + 5,
-      target: `/dashboard/#/knowledge/artifacts/artifact-${String(index).padStart(32, '0')}`,
+      target: `/dashboard#/knowledge/artifacts/artifact-${String(index).padStart(32, '0')}`,
       form: 'anchor',
       reason: null,
     }))

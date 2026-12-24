@@ -69,9 +69,9 @@ let sanitize_notification_text s =
 (* The dashboard screen a click opens. The base URL is absent only in a
    process that serves no HTTP: a server writes the address it binds when the
    operator configured none (Server_bootstrap_http). *)
-let dashboard_url path =
+let dashboard_url screen =
   Option.map
-    (fun base_url -> base_url ^ "/dashboard/#" ^ path)
+    (fun base_url -> base_url ^ Dashboard_link.path screen)
     (Env_config_core.masc_http_base_url_opt ())
 
 (* terminal-notifier reads its options as macOS user defaults, which parse a
@@ -113,11 +113,11 @@ let send_via_osascript ~title ~subtitle ~message =
 
 let title = "MASC"
 
-let notify_operator ~group ~dashboard_path ~subtitle ~message ~sound =
+let notify_operator ~group ~screen ~subtitle ~message ~sound =
   match available_notifier () with
   | None -> ()
   | Some Terminal_notifier ->
-    send_via_terminal_notifier ~group ~open_url:(dashboard_url dashboard_path) ~title
+    send_via_terminal_notifier ~group ~open_url:(dashboard_url screen) ~title
       ~subtitle ~message ~sound
   | Some Osascript -> send_via_osascript ~title ~subtitle ~message
 

@@ -841,7 +841,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     expect(oauthLoginBodies).toContainEqual({ provider: 'github' })
     expect(ui.getByTestId('keeper-config-oauth-flow').textContent).toContain('GHAB-5678')
 
-    // Flow 3: AccountWorkspace sign-in link preserves ?return_to=%2Fdashboard%23account
+    // Flow 3: AccountWorkspace sign-in link preserves ?return_to=%2Fdashboard%23%2Faccount
     authSession.value = makeSignedOutSession({ google: true, github: true, local_operator: false })
     render(null, { container })
     render(
@@ -850,7 +850,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     )
     await flushUi(20)
     const signInLink = container.querySelector('[data-testid="account-oauth-signin-link"]') as HTMLAnchorElement
-    expect(signInLink.getAttribute('href')).toBe('/?return_to=%2Fdashboard%23account')
+    expect(signInLink.getAttribute('href')).toBe('/?return_to=%2Fdashboard%23%2Faccount')
   })
 
   it('OAuth app setup drawers prefer per-row https callback URLs and surface callback problems', async () => {

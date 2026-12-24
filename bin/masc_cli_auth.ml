@@ -80,9 +80,9 @@ let invite_held ~base_path ~lock_path owner =
   | Ok () ->
     let account, address_note =
       match public_base_url ~base_path with
-      | Ok base -> base ^ Account_page.dashboard_account_path, ""
+      | Ok base -> base ^ Dashboard_link.(path Account), ""
       | Error reason ->
-        ( Account_page.dashboard_account_path
+        ( Dashboard_link.(path Account)
         , " It also needs an address for the link: " ^ reason ^ "." )
     in
     Printf.sprintf
@@ -237,7 +237,7 @@ let invite ~base_path =
             "Once an Admin has signed in, Member and Admin invitations come from \
              Account → Invites of the dashboard, opened from %s, with no stop of the \
              server."
-            (base_url ^ Account_page.dashboard_account_path)
+            (base_url ^ Dashboard_link.(path Account))
         ]
       invitation
 ;;
@@ -487,7 +487,7 @@ let serve_preview ~base_path ~store ~port github =
           base_url
           base_url
           base_url
-          Server_account_console.dashboard_path;
+          Dashboard_link.root;
         (* As the account server does at its start: the page that stands in
            for the dashboard names no reason to the browser. *)
         (match Server_account_console.unreadable () with
@@ -495,7 +495,7 @@ let serve_preview ~base_path ~store ~port github =
          | Some reason ->
            Printf.printf
              "%s answers 503 in this preview: %s.\n%!"
-             Server_account_console.dashboard_path
+             Dashboard_link.root
              reason);
         (* And which providers offer people no model to check. The access
            is published above. *)

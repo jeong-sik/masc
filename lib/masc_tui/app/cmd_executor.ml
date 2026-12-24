@@ -70,7 +70,7 @@ let rec execute t = function
       Executor_credential.update_workspace_guard t ~instance_id ~workspace_sha256
   | Cmd.Voice_cmd vc -> Voice_runner.dispatch t.Executor_state.voice_runner (Executor_voice.voice_cmd_of_store vc)
   | Cmd.Open_keeper_gift_windows keeper ->
-      let path = Wire_wardrobe.gift_windows_dashboard_path ~keeper in
+      let path = Dashboard_link.(path (Keeper_gift_windows keeper)) in
       execute t (Cmd.Open_external_url (Http_client.build_url (Executor_state.current_endpoint t) ~path))
   | Cmd.Copy_clipboard text ->
       let epoch = Atomic.get t.Executor_state.stream_epoch in
@@ -697,8 +697,7 @@ let rec execute t = function
                      };
                }))
   | Cmd.Open_memory_postcard { keeper; memory_id } ->
-      let path = "/dashboard#/keepers/" ^ Wire_common.percent_encode keeper
-                 ^ "/memory?postcard=" ^ Wire_common.percent_encode memory_id in
+      let path = Dashboard_link.(path (Keeper_postcard { keeper; memory_id })) in
       execute t (Cmd.Open_external_url (Http_client.build_url (Executor_state.current_endpoint t) ~path))
   | Cmd.Open_external_url url ->
       if Desktop_handoff.is_safe_external_url url then

@@ -11421,9 +11421,6 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   Alcotest.(check (list string)) "open this Keeper’s gift windows" [keeper] (gift_commands model);
   Alcotest.(check (list string)) "other tabs do not open gift windows" []
     (gift_commands { model with fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory model.fleet });
-  Alcotest.(check string) "gallery address stays on the configured dashboard"
-    "/dashboard#/keepers/sample%20keeper/portrait-candle?gift-windows=1"
-    (Wire_wardrobe.gift_windows_dashboard_path ~keeper:"sample keeper");
   let step model = Update.step ~now:t1 model (Msg.Key_event (char_key ">")) in
   let preview, commands = step model in
   Alcotest.(check bool) "trial chooses an unowned item" true (preview.work.preview_item = Some item);

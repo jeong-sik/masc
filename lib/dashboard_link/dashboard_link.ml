@@ -1,0 +1,69 @@
+type inbox_list =
+  | Questions
+  | Tool_approvals
+  | Channel_gate
+  | Goal_confirmations
+
+type screen =
+  | Account
+  | Account_slack
+  | Models
+  | Patchbay
+  | Addon of string
+  | Inbox
+  | Inbox_item of inbox_list * string
+  | Artifact of { id : string; revision : int option }
+  | Keeper of string
+  | Keeper_connections of string
+  | Keeper_service of { keeper : string; provider_id : string }
+  | Keeper_gift_windows of string
+  | Keeper_postcard of { keeper : string; memory_id : string }
+
+(* [`Path] leaves "/" alone, and a name with one would become two segments. *)
+let one_segment = `Custom (`Path, "", "/")
+let segment value = Uri.pct_encode ~component:one_segment value
+
+let with_query route = function
+  | [] -> route
+  | query -> route ^ "?" ^ Uri.encoded_of_query (List.map (fun (key, value) -> key, [ value ]) query)
+;;
+
+let inbox = "/work/inbox"
+let keeper name = "/keepers/" ^ segment name
+
+(* An id does not say which list it is from. The dashboard reads one without a
+   source as a question. *)
+let source_query = function
+  | Questions -> []
+  | Tool_approvals -> [ "source", "tool_approval" ]
+  | Channel_gate -> [ "source", "channel_gate" ]
+  | Goal_confirmations -> [ "source", "goal_confirmation" ]
+;;
+
+let route = function
+  | Account -> "/account"
+  | Account_slack -> "/account/slack"
+  | Models -> "/models"
+  | Patchbay -> with_query "/lanes" [ "view", "patchbay" ]
+  | Addon installation -> "/lanes/addons/" ^ segment installation
+  | Inbox -> inbox
+  | Inbox_item (list, id) -> with_query (inbox ^ "/" ^ segment id) (source_query list)
+  | Artifact { id; revision } ->
+    with_query
+      ("/knowledge/artifacts/" ^ segment id)
+      (Option.fold ~none:[] ~some:(fun n -> [ "revision", string_of_int n ]) revision)
+  | Keeper name -> keeper name
+  | Keeper_connections name -> with_query (keeper name ^ "/config") [ "section", "connections" ]
+  | Keeper_service { keeper = name; provider_id } ->
+    with_query (keeper name ^ "/config") [ "section", "oauth"; "provider", provider_id ]
+  | Keeper_gift_windows name ->
+    with_query (keeper name ^ "/portrait-candle") [ "gift-windows", "1" ]
+  | Keeper_postcard { keeper = name; memory_id } ->
+    with_query (keeper name ^ "/memory") [ "postcard", memory_id ]
+;;
+
+let fragment screen = "#" ^ route screen
+let root = "/dashboard"
+let under_root = root ^ "/"
+let assets_prefix = under_root ^ "assets/"
+let path screen = root ^ fragment screen

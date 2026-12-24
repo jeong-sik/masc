@@ -521,10 +521,10 @@ let test_keeper_publication () = with_base (fun base_path ->
     ~args:(request_json ~id ~expected_revision:1 "updated by Keeper") in
   let revised_data = publication_data revised in
   check_json "the latest page on the address people open"
-    (`String ("https://masc.example.test/dashboard/#/knowledge/artifacts/" ^ id))
+    (`String ("https://masc.example.test/dashboard#/knowledge/artifacts/" ^ id))
     (json_member "public_url" revised_data);
   check_json "the published revision on the address people open"
-    (`String ("https://masc.example.test/dashboard/#/knowledge/artifacts/" ^ id ^ "?revision=2"))
+    (`String ("https://masc.example.test/dashboard#/knowledge/artifacts/" ^ id ^ "?revision=2"))
     (json_member "public_revision_url" revised_data);
   let second = json_member "artifact" revised_data in
   check_json "revision identity" (`String id) (json_member "id" second);
@@ -1069,17 +1069,17 @@ let test_wiki_http_embeds_media_refs_and_lint () = with_base (fun base_path ->
 let test_link_addresses_the_artifact_detail_route () =
   let id = "artifact-" ^ String.make 32 'a' in
   Alcotest.(check string) "open link"
-    ("/dashboard/#/knowledge/artifacts/" ^ id) (A.url id);
+    ("/dashboard#/knowledge/artifacts/" ^ id) (A.url id);
   Alcotest.(check string) "fixed revision link"
-    ("/dashboard/#/knowledge/artifacts/" ^ id ^ "?revision=3") (A.url ~revision:3 id);
+    ("/dashboard#/knowledge/artifacts/" ^ id ^ "?revision=3") (A.url ~revision:3 id);
   (* The address people open goes in front: a Keeper hands these to a person
      who is not on the server's computer. *)
   let public_base = "https://masc.example.test" in
   Alcotest.(check string) "public open link"
-    ("https://masc.example.test/dashboard/#/knowledge/artifacts/" ^ id)
+    ("https://masc.example.test/dashboard#/knowledge/artifacts/" ^ id)
     (A.public_url ~public_base id);
   Alcotest.(check string) "public fixed revision link"
-    ("https://masc.example.test/dashboard/#/knowledge/artifacts/" ^ id ^ "?revision=3")
+    ("https://masc.example.test/dashboard#/knowledge/artifacts/" ^ id ^ "?revision=3")
     (A.public_url ~public_base ~revision:3 id);
   Alcotest.(check string) "share link"
     ("https://masc.example.test/shared/artifacts/" ^ id)

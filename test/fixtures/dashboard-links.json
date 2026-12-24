@@ -1,0 +1,19 @@
+{
+  "account": "/account",
+  "account_slack": "/account/slack",
+  "models": "/models",
+  "patchbay": "/lanes?view=patchbay",
+  "addon": "/lanes/addons/radio%2F1",
+  "inbox": "/work/inbox",
+  "inbox_question": "/work/inbox/ask-1",
+  "inbox_tool_approval": "/work/inbox/ap%201?source=tool_approval",
+  "inbox_channel_gate": "/work/inbox/gate-1?source=channel_gate",
+  "inbox_goal_confirmation": "/work/inbox/goal-1?source=goal_confirmation",
+  "artifact": "/knowledge/artifacts/artifact-1",
+  "artifact_revision": "/knowledge/artifacts/artifact-1?revision=3",
+  "keeper": "/keepers/kim%20lee%2F1",
+  "keeper_connections": "/keepers/kim%20lee%2F1/config?section=connections",
+  "keeper_service": "/keepers/kim%20lee%2F1/config?section=oauth&provider=slack",
+  "keeper_gift_windows": "/keepers/kim%20lee%2F1/portrait-candle?gift-windows=1",
+  "keeper_postcard": "/keepers/kim%20lee%2F1/memory?postcard=memory-1"
+}

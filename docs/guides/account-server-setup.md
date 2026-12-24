@@ -15,7 +15,7 @@ guides go on from here:
   page at `/`, the dashboard at `/dashboard`, the routes of invitations, the
   allowlist and members, the unified workspace routes behind `Auth_gate`, and
   the unified MCP endpoint (`POST /mcp`). `/accounts/console` sends a browser
-  to `/dashboard#account`.
+  to `/dashboard#/account`.
 - Every protected route requires a verified browser session cookie, personal
   access token (PAT), or service credential evaluated by `Auth_gate`. Admin
   operations require an Admin browser session (PATs never hold Admin
@@ -447,7 +447,7 @@ signed in: its Invites, Allowlist and Members tabs
   the server offers (a login through the official client, an API key), below
   the accounts the person holds.
 - A browser that is signed in and opens `/` goes on to `/accounts/console`,
-  which sends it to `/dashboard#account`. A login that starts at `/` or at
+  which sends it to `/dashboard#/account`. A login that starts at `/` or at
   an invitation link comes back there. When the server cannot give the
   dashboard, `/` says so and offers the sign-out in its place: the dashboard
   is read from the bundle of step 3, and the server logs once at its start

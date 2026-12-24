@@ -152,6 +152,7 @@ grep -rnE \
   -e '/api/v1/setup/(inventory|account-emails|credential|accounts/(removal|remove))([^a-zA-Z/_-]|$)' \
   -e '/api/v1/setup/host-(accounts/(add|login|models|unused/(check|add|remove))|providers/(add|models))' \
   -e 'runtime-(resume|probe)([^a-zA-Z/_-]|$)' \
+  -e '(masc_keeper_event_bus_drain_total|background_poll|masc_keeper_clear|session_record_started)' \
   -e '(dashboardShell|dashboardTools|DashboardTools(Ready|Warming|Result)|runtimeDefaults|setupInventory)' \
   -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary|tools)([^a-zA-Z/_-]|$)' \
   -e '/api/v1/keepers/[^/]+/(metrics|board-attention/status|chat/history/initial-reply|file-changes|trajectory|transitions|lifecycle|eval|state-diagram)([^a-zA-Z/_-]|$)' \
@@ -220,6 +221,14 @@ grep -rnE \
   받습니다. 일은 계속되고 결과는 `tasks/get`으로 읽습니다. `taskId`를 다루지 못하는
   클라이언트는 지원한다고 적지 않습니다. 그러면 전처럼 끝난 뒤에 결과를 받습니다. 시간은
   `[transport]`의 `mcp_task_after_sec`로 바꿉니다.
+
+이름은 남지만 값이 달라지는 것도 있습니다. [찾기-0]이 함께 찾습니다.
+
+- 지표 `masc_keeper_event_bus_drain_total`의 `site="background_poll"`은 `site="background"`가 됩니다.
+  이 값으로 거른 그래프와 알림을 고칩니다 (#62639).
+- 도구 `masc_keeper_clear`의 답에서 `session_record_started`가 없어지고 `writers_kept`가 생깁니다.
+  이제 대화 속의 시스템 메시지도 함께 지웁니다. 남기려면 `preserve_system_prompt=true`를 적습니다.
+  시스템 프롬프트는 어느 쪽이든 남습니다 (#62431).
 
 ### 1-2. 고칠 파일 찾기
 
@@ -923,6 +932,47 @@ grep -nE '^[[:space:]]*(id|run_id|package|arguments)[[:space:]]*=' "$MUSIC"
   봅니다. `keepers`나 그 바로 아래라면 [고치기-링크]를 다시 실행합니다.
 - 저장소가 거절되면 [저장 상태 거절 해결](DURABLE-STORE-HARD-CUT.md)을 봅니다.
   `--accept-store-quarantine`으로 넘어가지 마세요.
+
+**Task 기록에 빠진 칸이 있으면 채웁니다.** 0.90.0은 완료 반려를 적는 칸 두 개가 없는 기록을 읽지
+않습니다. 그러면 모든 Task를 볼 수도 고칠 수도 없습니다 (#62423). 0.65.0부터는 늘 두 칸을 적으므로,
+그보다 오래된 버전이 마지막으로 쓴 기록만 해당합니다. 아래 명령은 빠진 칸만 더합니다. 해당하지
+않으면 아무것도 바꾸지 않으니 그냥 실행해도 됩니다.
+
+```sh
+# [고치기-task]
+python3 - "${M:?[준비-1]부터 실행하세요}/tasks" <<'PY'
+import json, os, shutil, sys
+
+for name in ("backlog.json", "backlog.json.last-good"):
+    path = os.path.join(sys.argv[1], name)
+    if not os.path.lexists(path):
+        print("없습니다:", path)
+        continue
+    if os.path.islink(path):
+        sys.exit("링크라서 바꾸지 않았습니다: " + path)
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    record = json.loads(text)
+    fields = ("pending_completion_rejections", "delivered_completion_rejections")
+    absent = [field for field in fields if field not in record]
+    if not absent:
+        print("그대로 둡니다:", path)
+        continue
+    start = text.index("{") + 1
+    new = path + ".masc-new"
+    with open(new, "w", encoding="utf-8", newline="") as f:
+        f.write(text[:start] + "".join('"%s": [], ' % field for field in absent) + text[start:])
+        f.flush()
+        os.fsync(f.fileno())
+    shutil.copymode(path, new)
+    os.replace(new, path)
+    print("채웠습니다:", path, ", ".join(absent))
+PY
+```
+
+오류가 나오면 그 파일은 바뀌지 않았습니다. 원인을 풀고 다시 실행합니다. 「링크라서」가 나오면 링크
+대신 그 자리에 실제 파일을 복사해 둡니다. [검사-2]도 링크를 거절합니다. 칸을 채운 기록에서는, Keeper가
+아직 읽지 않은 옛 반려 알림을 이미 답한 것으로 보고 버립니다.
 
 통과하면 전체 배포 검사도 실행합니다. 작업 공간을 잠그므로 서버가 돌고 있으면
 거절합니다.

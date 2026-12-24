@@ -455,6 +455,31 @@ let test_fleet_and_pending_messages_expose_head_and_rows () =
   | None -> fail "Fleet_messages section missing"
 ;;
 
+let test_a_pending_row_shows_how_many_were_left_out () =
+  let pending message_id skipped_before : MS.pending_message =
+    { message_id; writer = Outside_text_laws.Unknown_writer; sent_by = None; speaker = "a"
+    ; content = "status?"; kind = MS.Scope; skipped_before
+    }
+  in
+  let observation =
+    { base_observation with pending_messages = [ pending "msg-1" 0; pending "msg-2" 4173 ] }
+  in
+  let turn_decision = WO.keeper_cycle_decision ~meta observation in
+  let parts =
+    Prompt.build_prompt ~origin_channel:None ~turn_decision ~current_task:Inputs.No_current_task ~observation ()
+  in
+  let rows =
+    List.concat_map
+      (fun (s : Masc.Keeper_context_layers.section) ->
+         match s.section_rows with
+         | Masc.Keeper_context_layers.Head_and_rows { rows; _ } -> rows
+         | Masc.Keeper_context_layers.Whole_section -> [])
+      (Masc.Keeper_context_layers.sections parts.world_partition)
+  in
+  let shows_count id = contains ~needle:"4173" (List.find (contains ~needle:id) rows) in
+  check (list bool) "only the row with messages left out shows the count" [ false; true ]
+    (List.map shows_count [ "msg-1"; "msg-2" ])
+;;
 
 (* A resumed session compares event rows by their bytes, so each row names its
    source message id: two messages with the same speaker and text stay two
@@ -634,6 +659,8 @@ let () =
             test_fleet_messages_reach_the_prompt;
           test_case "fleet and pending messages expose Head_and_rows" `Quick
             test_fleet_and_pending_messages_expose_head_and_rows;
+          test_case "a pending row shows how many were left out" `Quick
+            test_a_pending_row_shows_how_many_were_left_out;
           test_case "event rows with the same text differ by message id" `Quick
             test_event_rows_with_the_same_text_differ_by_message_id;
         ] );

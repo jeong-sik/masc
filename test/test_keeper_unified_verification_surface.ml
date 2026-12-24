@@ -704,6 +704,80 @@ let test_wake_without_prior_attempts_renders_as_before () =
   check string "an empty attempt list changes nothing" plain empty
 ;;
 
+let prior_attempt ?disposition ?finished_at attempt started_at :
+    Masc.Keeper_reaction_ledger.turn_attempt =
+  { attempt; started_at; disposition; finished_at }
+;;
+
+let shows_time text seconds =
+  contains_sub (Masc_domain.iso8601_of_unix_seconds seconds) text
+;;
+
+let test_redelivered_wake_shows_when_its_attempts_ran () =
+  let text =
+    wake_message
+      ~prior_attempts:
+        [ ( sample_scheduled_wake.post_id
+          , [ prior_attempt
+                ~disposition:Masc.Keeper_reaction_ledger.Turn_disposition.Failed
+                ~finished_at:1_700_000_120.0
+                1
+                1_700_000_000.0
+            ; prior_attempt 2 1_700_001_000.0
+            ] )
+        ]
+      [ sample_scheduled_wake ]
+  in
+  check (list bool) "both starts and the one recorded end" [ true; true; true ]
+    (List.map (shows_time text)
+       [ 1_700_000_000.0; 1_700_000_120.0; 1_700_001_000.0 ])
+;;
+
+let test_redelivery_shows_the_newest_five_attempts () =
+  let started attempt = 1_700_000_000.0 +. (1000.0 *. float_of_int attempt) in
+  let attempts = List.init 7 (fun i -> i + 1) in
+  let text =
+    wake_message
+      ~prior_attempts:
+        [ ( sample_scheduled_wake.post_id
+          , List.map (fun n -> prior_attempt n (started n)) attempts )
+        ]
+      [ sample_scheduled_wake ]
+  in
+  check (list int) "the attempts shown" [ 3; 4; 5; 6; 7 ]
+    (List.filter (fun n -> shows_time text (started n)) attempts)
+;;
+
+let test_attempts_go_with_their_own_occurrence () =
+  let base_wake =
+    match sample_scheduled_wake.event_kind with
+    | WO.Schedule_due wake -> wake
+    | _ -> fail "sample scheduled wake lost its typed payload"
+  in
+  let id index = Printf.sprintf "schedule-occurrence:%d" index in
+  let occurrence index due_at =
+    { sample_scheduled_wake with
+      post_id = id index
+    ; event_kind =
+        WO.Schedule_due { base_wake with occurrence_id = id index; due_at }
+    ; updated_at = due_at
+    }
+  in
+  let events = [ occurrence 1 100.0; occurrence 2 200.0; occurrence 3 300.0 ] in
+  let lines ?prior_attempts () =
+    String.split_on_char '\n' (wake_message ?prior_attempts events)
+  in
+  let without = lines () in
+  let added =
+    lines ~prior_attempts:[ id 2, [ prior_attempt 1 1_700_000_000.0 ] ] ()
+    |> List.filter (fun line -> not (List.mem line without))
+    |> String.concat "\n"
+  in
+  check bool "the attempt is shown" true (shows_time added 1_700_000_000.0);
+  check (list int) "only its occurrence is named" [ 2 ]
+    (List.filter (fun index -> contains_sub (id index) added) [ 1; 2; 3 ])
+;;
+
 let test_untitled_wake_keeps_pointer_out_of_prose () =
   let wake : Keeper_event_queue.scheduled_wake =
     { occurrence_id = "occurrence-sched-untitled"
@@ -966,6 +1040,24 @@ let test_complete_approval_authority_lists_exact_current_ids () =
     (contains_sub "approval_id=\"appr_current\"" world_state);
   check bool "task scope is visible" true
     (contains_sub "task_id=\"task-1037\"" world_state)
+;;
+
+let test_an_unread_approval_list_does_not_read_as_an_empty_one () =
+  let read state =
+    (build_prompt
+       ~meta:minimal_meta
+       { base_observation with
+         approval_authority = { revision = 92; state; pending = [] }
+       })
+      .Masc.Keeper_unified_prompt.world_state
+  in
+  check int "empty, partly read and unread are three different texts" 3
+    (List.length
+       (List.sort_uniq String.compare
+          [ read WO.Approval_authority_complete
+          ; read (WO.Approval_authority_partial { read_error_count = 2 })
+          ; read WO.Approval_authority_unavailable
+          ]))
 ;;
 
 
@@ -1474,6 +1566,15 @@ let () =
             "prompt: wake without prior attempts renders as before"
             `Quick test_wake_without_prior_attempts_renders_as_before;
           test_case
+            "prompt: a redelivered wake shows when its attempts ran"
+            `Quick test_redelivered_wake_shows_when_its_attempts_ran;
+          test_case
+            "prompt: a redelivery shows the newest five attempts"
+            `Quick test_redelivery_shows_the_newest_five_attempts;
+          test_case
+            "prompt: attempts go with their own occurrence"
+            `Quick test_attempts_go_with_their_own_occurrence;
+          test_case
             "prompt: untitled wake keeps the pointer out of prose"
             `Quick test_untitled_wake_keeps_pointer_out_of_prose;
           test_case "prompt: a delegated answer brings its writers" `Quick
@@ -1497,6 +1598,9 @@ let () =
           test_case
             "prompt: approval authority lists exact current ids"
             `Quick test_complete_approval_authority_lists_exact_current_ids;
+          test_case
+            "prompt: an unread approval list does not read as an empty one"
+            `Quick test_an_unread_approval_list_does_not_read_as_an_empty_one;
           test_case "workspace ledger is a fresh context-only read affordance" `Quick test_workspace_memory_discovery_is_ephemeral;
           test_case
             "invariant: world-state frame never enters the persisted user message"

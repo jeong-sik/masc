@@ -5,17 +5,13 @@ import hmac
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import shutil
 import stat
 
 from protocol import webhook_event_id as event_id
-from models import SignalKind
+from models import BINDING_SAFE_RE, SLUG_RE, SignalKind
 from reserve_desk import Reason as MusicReason
-
-BINDING_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
-SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 class NotSent(OSError):
@@ -29,7 +25,7 @@ class ReceiptMismatch(Exception):
 def signing_key(workspace: Path, installation: str, binding: str, *, create: bool = False) -> bytes:
     if not SLUG_RE.fullmatch(installation) or len(installation) > 64:
         raise ValueError("Use a valid installation slug")
-    if not BINDING_RE.fullmatch(binding) or ".." in binding:
+    if not BINDING_SAFE_RE.fullmatch(binding) or ".." in binding:
         raise ValueError("Use a safe binding name")
     directory = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -73,7 +69,7 @@ def delivery_body(delivery_id: str, kind: str, *, context: dict | None, script_r
         payload.update({key: script_ref[key] for key in ("script_id", "revision", "channel")})
     elif context:
         channel = context.get("channel")
-        if isinstance(channel, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", channel):
+        if isinstance(channel, str) and SLUG_RE.fullmatch(channel) and len(channel) <= 64:
             payload["channel"] = channel
         for field in ("slot_start", "slot_end"):
             if type(context.get(field)) is int:

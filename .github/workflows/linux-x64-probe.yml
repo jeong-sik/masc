@@ -311,26 +311,30 @@ jobs:
           test "$(uname -m)" = arm64
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           scripts/check-version-truth.sh
-          opam exec -- dune build --release \
-            bin/main_eio.exe bin/masc_tui.exe \
-            bin/deployment_preflight_helper.exe bin/masc_exec_ssh_bootstrap.exe \
-            bin/masc_native_addon_launcher.exe bin/masc_browser_addon_worker.exe \
-            bin/masc_addon_worker.exe
+          dune_target_list="$(python3 -c 'import json; print("\n".join(e["build_target"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["builder"] == "dune"))')"
+          test -n "$dune_target_list"
+          dune_targets=()
+          while IFS= read -r target; do
+            [ -n "$target" ] && dune_targets+=("$target")
+          done <<< "$dune_target_list"
+          test "${#dune_targets[@]}" -gt 0
+          opam exec -- dune build --release "${dune_targets[@]}"
           (cd tools/result-filter && rustup toolchain install && cargo build --release --locked)
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git diff --exit-code HEAD --
       - name: Bundle relocatable runtime with release filenames
         run: |
-          mkdir -p "$PROBE_OUT"
-          cp _build/default/bin/main_eio.exe "$PROBE_OUT/masc-macos-arm64"
-          cp _build/default/bin/masc_tui.exe "$PROBE_OUT/masc-tui-macos-arm64"
-          cp _build/default/bin/deployment_preflight_helper.exe "$PROBE_OUT/masc-deployment-preflight-helper-macos-arm64"
-          cp _build/default/bin/masc_exec_ssh_bootstrap.exe "$PROBE_OUT/masc-exec-ssh-bootstrap-macos-arm64"
-          cp _build/default/bin/masc_native_addon_launcher.exe "$PROBE_OUT/masc-native-addon-launcher-macos-arm64"
-          cp _build/default/bin/masc_browser_addon_worker.exe "$PROBE_OUT/masc-browser-addon-worker-macos-arm64"
-          cp _build/default/bin/masc_addon_worker.exe "$PROBE_OUT/masc-addon-worker-macos-arm64"
-          cp tools/result-filter/target/release/masc-result-filter "$PROBE_OUT/masc-result-filter-macos-arm64"
-          cp scripts/check-runtime-deployment-preflight.sh "$PROBE_OUT/masc-check-runtime-deployment-preflight-macos-arm64"
+          python3 - <<'PY'
+          import json, os, shutil
+          from pathlib import Path
+          out = Path(os.environ['PROBE_OUT'])
+          out.mkdir(parents=True, exist_ok=True)
+          manifest = json.loads(Path('scripts/release-companions.json').read_text(encoding='utf-8'))
+          for entry in manifest['executables']:
+              target = entry['build_target']
+              src = Path('_build/default') / target if entry['builder'] == 'dune' else Path(target)
+              shutil.copy2(src, out / f"{entry['asset_name']}-macos-arm64")
+          PY
           python3 scripts/package-macos-runtime.py --dist "$PROBE_OUT" \
             --stage "$PROBE_STAGE" --platform macos-arm64 --source-commit "$SOURCE_SHA" \
             --without-ocaml-notices
@@ -352,14 +356,19 @@ jobs:
           grep -q -- '--endpoint' "$PROBE_OUT/ssh-bootstrap-help.txt"
           grep -q -- '--keeper' "$PROBE_OUT/ssh-bootstrap-help.txt"
           cp "$PROBE_STAGE/runtime-provenance.json" "$PROBE_OUT/"
+          otool_bin_list="$(python3 -c 'import json; print("\n".join(e["asset_name"] for e in json.load(open("scripts/release-companions.json"))["executables"] if e["otool_checked"]))')"
+          test -n "$otool_bin_list"
+          otool_bins=()
+          while IFS= read -r name; do
+            [ -n "$name" ] && otool_bins+=("$PROBE_STAGE/$name")
+          done <<< "$otool_bin_list"
+          test "${#otool_bins[@]}" -gt 0
           {
             uname -a
             opam exec -- ocamlc -version
             opam list --installed --columns=name,version
             brew list --versions
-            for binary in "$PROBE_STAGE"/masc "$PROBE_STAGE"/masc-tui \
-              "$PROBE_STAGE"/masc-deployment-preflight-helper \
-              "$PROBE_STAGE"/lib/*; do
+            for binary in "${otool_bins[@]}" "$PROBE_STAGE"/lib/*; do
               otool -L "$binary"
             done
           } > "$PROBE_OUT/dependencies.txt"

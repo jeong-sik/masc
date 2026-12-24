@@ -19,13 +19,18 @@ import time
 from urllib.parse import quote
 
 
-def sibling(name):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
-    if spec is None or spec.loader is None:
-        raise ImportError(f'cannot load review helper {name}')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+_REVIEW_DIR = str(Path(__file__).resolve().parent)
+if _REVIEW_DIR not in sys.path:
+    sys.path.insert(0, _REVIEW_DIR)
+
+from review_common import (
+    ERROR_CHARACTERS,
+    GH_TIMEOUT_SECONDS,
+    QUOTA_EXIT,
+    REQUIRED_APPROVALS,
+    graphql,
+    sibling,
+)
 
 
 REVIEWS = sibling('github-reviews')
@@ -40,8 +45,6 @@ CLIENT = GET.Client(
     clock=lambda: time.time(), sleep=lambda seconds: time.sleep(seconds),
     on_quota=lambda failure: emit(dict(failure.details, status='rate_limited',
                                        retry_at=failure.retry_at)))
-REQUIRED_APPROVALS = 1  # Operator decision 2026-11-18 (c2 on ask894f7f704c77e60a):
-# follow the main ruleset's required_approving_review_count, which is 1.
 # One worker run follows its own receipt for at most this long. A longer
 # queue is reported as still_pending with the receipt; a rerun observes the
 # same request (HTTP 409) instead of submitting another.
@@ -137,9 +140,6 @@ class WorkflowFiles(Exception):
 # admission reads end this way. Once a merge request is accepted, `follow`
 # keeps its own wait: the receipt must not be dropped.
 _ADMISSION = {'ends_at_quota': False}
-# Exit status of a run that ended at a quota during admission. The sweep reads
-# it to stop: every later candidate would meet the same quota.
-QUOTA_EXIT = 75
 
 
 def read(path):
@@ -896,27 +896,7 @@ def merged_numbers(result):
     return [result['pr']]
 
 
-GRAPHQL_TIMEOUT_SECONDS = 120
-
-
-def graphql(document, **variables):
-    """Run one GraphQL document through gh and return its data.
-
-    Every failure is a ValueError: a process that cannot start or outlives the
-    timeout, a refused call, and an answer that carries errors.
-    """
-    command = ['gh', 'api', 'graphql', '-f', f'query={document}']
-    for key, value in variables.items():
-        command += ['-f', f'{key}={value}']
-    try:
-        operation = subprocess.run(command, capture_output=True, text=True, check=False,
-                                   timeout=GRAPHQL_TIMEOUT_SECONDS)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError(f'{type(error).__name__}: {error}') from error
-    if operation.returncode:
-        raise ValueError((operation.stderr or operation.stdout).strip()[-300:] or
-                         f'gh api graphql exited {operation.returncode}')
-    return json.loads(operation.stdout)['data']
+GRAPHQL_TIMEOUT_SECONDS = GH_TIMEOUT_SECONDS
 
 
 def close_linked_issues(repo, numbers):

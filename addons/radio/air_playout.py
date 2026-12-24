@@ -6,7 +6,8 @@ import logging
 import math
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from enum import StrEnum
 from itertools import pairwise
 
 from air_playback import HeadCut, _PanelWindow, _safe_unlink
@@ -20,6 +21,7 @@ from models import (
     FillSource,
     NewsroomStatus,
     PanelQueue,
+    PlayPurpose,
     PlaybackMode,
     QueueRemoval,
     ReportUse,
@@ -44,6 +46,20 @@ from station_breaks import PreparedBreak, StationClip, StationService, StationTi
 from voice import HandoverTone, voice_stamp
 
 LOG = logging.getLogger("radio.air")
+
+_STATION_REEL_CATEGORIES = frozenset(("bumper", "promo", "original", "ad", "campaign"))
+
+
+class IdleCallReason(StrEnum):
+    IDLE = "idle"
+    STATION_FILL = "station_fill"
+
+
+@dataclass(frozen=True, slots=True)
+class _IdleCall:
+    reason: IdleCallReason
+    key: str
+    signal_id: str
 
 
 class AirPlayoutMixin(StationTiming):
@@ -220,7 +236,13 @@ class AirPlayoutMixin(StationTiming):
             return False
         if seg["kind"] == SegmentKind.SPOT and seg["status"] == SegmentStatus.PLAYING:
             cue = self.music.library.get(seg.get("audio_file"))
-            if (((seg.get("audio_file") or "").startswith("station-") or (cue and cue.kind is MusicKind.GAP))
+            play = self.store.station_play(seg["id"])
+            is_reel_clip = (
+                play is not None
+                and play[0] in _STATION_REEL_CATEGORIES
+                and play[2] is not PlayPurpose.FALLBACK
+            )
+            if ((is_reel_clip or (cue and cue.kind is MusicKind.GAP))
                     and not self._permitted_interlude(ch, seg, now)):
                 return False
         if seg["programme_key"] is not None:
@@ -1637,7 +1659,11 @@ class AirPlayoutMixin(StationTiming):
             saved = self._current_fill_call(ch.id, active_host, key)
             if saved:
                 clip, original, sent = saved
-                previous_call = (f"station_fill:{ch.id}:{active_host}:{key}:{clip}", original)
+                previous_call = _IdleCall(
+                    IdleCallReason.STATION_FILL,
+                    f"{IdleCallReason.STATION_FILL}:{ch.id}:{active_host}:{key}:{clip}",
+                    original,
+                )
                 self._last_idle_call[ch.id] = previous_call
                 self._host_silent_since[ch.id] = (active_host, key, sent)
                 self._pending_wake_at[(ch.id, active_host)] = (slot_start, sent)
@@ -1647,7 +1673,7 @@ class AirPlayoutMixin(StationTiming):
         call = None
         # A pause in the same station break keeps the presenter's original
         # receipt, reminder budget and standby clock, including across restarts.
-        previous_fill = (self.store.uncovered_fill_call(previous_call[1], ch.id, active_host, key)
+        previous_fill = (self.store.uncovered_fill_call(previous_call.signal_id, ch.id, active_host, key)
                          if notice_wait and previous_call and active_host else None)
         # A song's advance cue expires at the cut. Its first uncovered
         # break may come after a booked spot or a newsroom colleague.
@@ -1655,24 +1681,24 @@ class AirPlayoutMixin(StationTiming):
         new_break = in_fill and not previous_call and ch.id in self._saved_mic_waits
         # An idle cue cannot carry a station-fill reminder. Once it has
         # settled, give the reading a call of its own, preserving the wait.
-        if (in_fill and started_fill and previous_call and previous_call[0].startswith("idle:")
-                and self.store.reading_play(cur["id"]) and not self.store.signal_pending(previous_call[1])):
+        if (in_fill and started_fill and previous_call and previous_call.reason is IdleCallReason.IDLE
+                and self.store.reading_play(cur["id"]) and not self.store.signal_pending(previous_call.signal_id)):
             new_break = True
         if active_host and previous_fill and previous_fill["terminal_error"] != "superseded":
             idle_start = self._idle_since[ch.id]
             if now - idle_start >= st.idle_spot_delay_seconds and self._notice_miss.get(ch.id) != idle_start:
                 self.store.record_shift_miss(ch.id, slot_start, now, after_notice=True)
                 self._notice_miss[ch.id] = idle_start
-            reminder_key = f"fill-reminder:{previous_call[1]}"
+            reminder_key = f"fill-reminder:{previous_call.signal_id}"
             if self._reminder_sent_key.get(ch.id) != reminder_key:
                 call = self.store.reconcile_fill_call(
-                    previous_call[1], ch.id, active_host, key, now=now, reminder_seconds=st.break_reminder_seconds,
+                    previous_call.signal_id, ch.id, active_host, key, now=now, reminder_seconds=st.break_reminder_seconds,
                 )
         elif active_host and (cur is None or new_break or (in_fill and ch.id not in self._host_silent_since)):
             call = SignalKind.BREAK_DUE, self._host_binding(active_host)
         elif in_fill and (started_fill or restored) and previous_call and active_host:
             call = self.store.reconcile_fill_call(
-                previous_call[1], ch.id, active_host, key, now=cur["started_at"],
+                previous_call.signal_id, ch.id, active_host, key, now=cur["started_at"],
                 reminder_seconds=st.break_reminder_seconds,
             )
         if call and not has_queued:
@@ -1683,30 +1709,30 @@ class AirPlayoutMixin(StationTiming):
                 clip = cur["id"] if in_fill else None
                 if notice_wait and reminder:
                     clip = previous_fill["segment_id"]
-                reason = "station_fill" if clip else "idle"
+                reason = IdleCallReason.STATION_FILL if clip else IdleCallReason.IDLE
                 episode = clip or int(now // 60)
                 ikey = f"{reason}:{ch.id}:{active_host}:{key}:{episode}"
-                if reminder or restored or not previous_call or previous_call[0] != ikey:
+                if reminder or restored or not previous_call or previous_call.key != ikey:
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                     _, _, called_at = self._host_silent_since.setdefault(ch.id, (active_host, key, now))
                     if not clip and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
                         self.store.record_shift_miss(ch.id, slot_start, now)
                     payload = {
                         **break_context,
-                        "reason": reason,
+                        "reason": reason.value,
                         **({"segment_id": clip, "waiting_since": called_at} if clip else {}),
-                        **({"fill_call_id": previous_call[1]} if reminder else {}),
+                        **({"fill_call_id": previous_call.signal_id} if reminder else {}),
                         "tools": ["radio_status", "radio_search", "radio_speak"],
                     }
                     signal_id = self.store.enqueue_signal(
                         binding=binding, kind=call_kind, payload=payload,
-                        dedup_key=(f"fill-reminder:{previous_call[1]}" if reminder
+                        dedup_key=(f"fill-reminder:{previous_call.signal_id}" if reminder
                                    else self.scripts.host_call_key(ch.id, active_host, ikey)),
                         coalesce_key=None if clip else f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
                     if not reminder:
-                        self._last_idle_call[ch.id] = (ikey, signal_id)
+                        self._last_idle_call[ch.id] = _IdleCall(reason, ikey, signal_id)
                         if clip and show and st.standby_failover_seconds and called_at == now:
                             # A roster slot can be recorded by a late tick or
                             # after restart. Remember which timetable preceded it.
@@ -1718,7 +1744,7 @@ class AirPlayoutMixin(StationTiming):
                         self.store.enqueue_signal(
                             binding=binding, kind=call_kind,
                             payload={**payload, "standby_unfilled": True, "reminder_id": signal_id},
-                            dedup_key=f"standby-unfilled:{previous_call[1]}", now=now,
+                            dedup_key=f"standby-unfilled:{previous_call.signal_id}", now=now,
                         )
 
         # Standby 1-song relief failover when primary host stays silent past standby_failover_seconds

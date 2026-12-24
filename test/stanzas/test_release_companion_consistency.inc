@@ -9,6 +9,7 @@
  (alias runtest-test_release_companion_consistency)
  (deps
   test_release_companion_consistency.py
+  ../scripts/release-companions.json
   ../scripts/package-macos-runtime.py
   ../scripts/install-smoke.sh
   ../scripts/ci/prepare-release-publication.py
@@ -22,6 +23,7 @@
   (source_tree ../addons/browser))
  (action
   (run python3 -B %{dep:test_release_companion_consistency.py}
+   --manifest %{dep:../scripts/release-companions.json}
    --packager %{dep:../scripts/package-macos-runtime.py}
    --smoke %{dep:../scripts/install-smoke.sh}
    --gate %{dep:../scripts/ci/prepare-release-publication.py}

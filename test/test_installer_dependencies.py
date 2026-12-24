@@ -210,6 +210,28 @@ class PortableBootstrap(unittest.TestCase):
         self.assertIn('bundled Python checksum differs', result.stderr)
         self.assertFalse((self.fixture.prefix / 'masc').exists())
 
+    def test_installer_self_contained_companion_list_matches_manifest(self):
+        import json
+        import re
+
+        manifest = json.loads(INSTALLER.with_name('release-companions.json').read_text(encoding='utf-8'))
+        manifest_names = [entry['asset_name'] for entry in manifest['executables']]
+        manifest_companions = {entry['asset_name'] for entry in manifest['executables']
+                               if entry['kind'] == 'companion'}
+        script = INSTALLER.read_text(encoding='utf-8')
+        uninstall = re.search(r'^uninstall_masc\(\) \{.*?^  for name in ([^;]+); do', script, re.S | re.M)
+        self.assertIsNotNone(uninstall)
+        self.assertEqual(sorted(uninstall.group(1).split()), sorted(manifest_names))
+        assets = dict(re.findall(r'^([A-Z_]+)="([a-z0-9-]+)-\$PLATFORM_SUFFIX"$', script, re.M))
+        destinations = dict(re.findall(r'^([A-Z_]+)="\$PREFIX/([a-z0-9-]+)"$', script, re.M))
+        installed = []
+        for asset_var, dest_var in re.findall(
+                r'^install_release_companion "\$([A-Z_]+)" "\$([A-Z_]+)"$', script, re.M):
+            self.assertEqual(assets[asset_var], destinations[dest_var])
+            installed.append(destinations[dest_var])
+        self.assertEqual(sorted(installed), sorted(manifest_companions))
+        self.assertEqual(set(fixtures.bundle._FALLBACK_COMPANIONS), manifest_companions)
+
 
 class LinuxPortableBootstrap(unittest.TestCase):
     run_installer = PortableBootstrap.run_installer

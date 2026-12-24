@@ -5688,7 +5688,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         await self.air.tick()
         self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 65)
-        self.assertEqual(self.air._last_idle_call["main"][1], original["id"])
+        self.assertEqual(self.air._last_idle_call["main"].signal_id, original["id"])
         self.assertFalse([s for s in self.store.due_signals(self.now, limit=50)
                           if s["kind"] in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER)
                           and json.loads(s["payload_json"])["channel"] == "main"])
@@ -5712,7 +5712,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         self.now += delay
         await self.air.tick()
-        self.assertEqual(self.air._last_idle_call["main"][1], original["id"])
+        self.assertEqual(self.air._last_idle_call["main"].signal_id, original["id"])
         self.assertEqual(missed(), 1)
 
         # A new start separates this gap from the next one.

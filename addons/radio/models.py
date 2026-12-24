@@ -137,9 +137,10 @@ class FillSource(StrEnum):
 
 
 class PlayPurpose(StrEnum):
-    """Why the station aired a signal. Song repeat rules count only transitions."""
+    """Why the station aired a clip. Song repeat rules count only transitions."""
     TRANSITION = "transition"
     READING_BREAK = "reading_break"
+    FALLBACK = "fallback"
 
 
 class SegmentStatus(StrEnum):

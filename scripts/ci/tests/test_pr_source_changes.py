@@ -92,6 +92,7 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/radio_ci_requirements.txt",
             "scripts/ci/run_tests_without_skips.py",
             "scripts/install-radio.py",
+            "scripts/lib/stable_executable.py",
             "scripts/radio-ctl.py",
             "lib/radio_recording/radio_recording.ml",
             "lib/radio_recording_laws/radio_recording_laws.ml",

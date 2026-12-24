@@ -2245,8 +2245,12 @@ class ClosingLinkedIssues(unittest.TestCase):
 
     def test_a_refused_unstartable_or_slow_call_is_a_value_error(self):
         refused = subprocess.CompletedProcess([], 1, '{"errors": []}', 'gh: not accessible')
+        graphql_errors = subprocess.CompletedProcess([], 0, json.dumps({'errors': [{'message': 'boom'}]}), '')
+        missing_data = subprocess.CompletedProcess([], 0, json.dumps({}), '')
         failures = {
             'refused': {'return_value': refused},
+            'graphql_errors': {'return_value': graphql_errors},
+            'missing_data': {'return_value': missing_data},
             'unstartable': {'side_effect': OSError('gh missing')},
             'slow': {'side_effect': subprocess.TimeoutExpired('gh', 1)},
         }
@@ -2254,6 +2258,12 @@ class ClosingLinkedIssues(unittest.TestCase):
             with self.subTest(name), patch.object(MERGE.subprocess, 'run', **behaviour), \
                  self.assertRaises(ValueError):
                 MERGE.graphql('query { ok }')
+
+    def test_a_refusal_keeps_the_leading_error_message(self):
+        refused = subprocess.CompletedProcess([], 1, '', 'API rate limit exceeded' + 'x' * 900)
+        with patch.object(MERGE.subprocess, 'run', return_value=refused), \
+             self.assertRaisesRegex(ValueError, '^API rate limit exceeded'):
+            MERGE.graphql('query { ok }')
 
     def test_a_merged_pull_request_closes_its_open_issue_through_gh(self):
         linked = {'totalCount': 1, 'nodes': [

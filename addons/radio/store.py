@@ -382,13 +382,7 @@ class RadioStore(
         return since
 
     def station_reel_required(self) -> bool:
-        if self.get_meta("station_reel_required") == "yes":
-            return True
-        # Upgrade a station with playout history predating the durable flag.
-        return bool(self.db.execute(
-            "SELECT 1 FROM segments WHERE speaker='station' AND kind='spot' "
-            "AND audio_file GLOB 'station-*.mp3' AND started_at IS NOT NULL LIMIT 1",
-        ).fetchone())
+        return self.get_meta("station_reel_required") == "yes"
 
     def stopped_at(self, channel: str) -> float | None:
         value = self.get_meta(f"stopped_at:{channel}")

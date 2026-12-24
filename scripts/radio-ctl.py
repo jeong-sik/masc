@@ -21,8 +21,12 @@ import sys
 import time
 import tomllib
 
-SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-HANDLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
+_RADIO_DIR = str(Path(__file__).resolve().parents[1] / "addons" / "radio")
+if _RADIO_DIR not in sys.path:
+    sys.path.insert(0, _RADIO_DIR)
+
+from models import HANDLE_RE, SLUG_RE
+
 OPERATOR_TIMEOUT = 10
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 

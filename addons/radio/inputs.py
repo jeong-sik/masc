@@ -1,6 +1,21 @@
 """Strict input validation shared across the unified Radio Lane Add-on."""
 
+from enum import StrEnum
+
 from protocol import InvalidInput, object_value
+
+
+class PermanentRefusalCode(StrEnum):
+    """Closed set of refusal codes whose condition cannot clear on retake retry."""
+
+    REVIEW_POLICY_CHANGED = "review_policy_changed"
+    PREPARED_REPLY_UNWIRED = "prepared_reply_unwired"
+    SPEECH_RENDERER_UNAVAILABLE = "speech_renderer_unavailable"
+    INVALID_INPUT = "invalid_input"
+    INVALID_FIELDS = "invalid_fields"
+
+
+PERMANENT_RETAKE_REFUSAL_CODES: frozenset[str] = frozenset(PermanentRefusalCode)
 
 
 class Refusal(InvalidInput):
@@ -9,7 +24,18 @@ class Refusal(InvalidInput):
         self.code = code
 
 
-class SpeechUnavailable(Refusal):
+class PermanentRefusal(Refusal):
+    """A refusal whose policy, wiring, or input-invariant condition cannot clear on retry."""
+
+    def __init__(self, code: PermanentRefusalCode, message: str):
+        super().__init__(PermanentRefusalCode(code).value, message)
+
+
+class RetryableRefusal(Refusal):
+    """A temporary refusal whose condition can clear without withdrawing an approval."""
+
+
+class SpeechUnavailable(RetryableRefusal):
     """No engine returned audio. The words, the turn and any approval are still good."""
 
     def __init__(self, message: str):

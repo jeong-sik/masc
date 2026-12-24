@@ -32,8 +32,9 @@ from urllib.parse import urlsplit
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ADDONS_DIR = REPO_ROOT / "addons"
 RADIO_PKG_DIR = ADDONS_DIR / "radio"
+SCRIPTS_LIB_DIR = REPO_ROOT / "scripts" / "lib"
 sys.dont_write_bytecode = True
-for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR)):
+for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR), str(SCRIPTS_LIB_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
@@ -42,6 +43,10 @@ from models import (MAX_CONFIG_BYTES, StationConfig, binding_id, directory, load
                     read_private_file, slug, workspace_root)
 from patchbay_signal import signing_key
 import recording_decider
+from stable_executable import (
+    normalize_homebrew_cellar as _normalize_homebrew_cellar,
+    stable_executable_path as _stable_executable_path,
+)
 from voice import DialogueModel
 
 
@@ -299,6 +304,7 @@ def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[
         raise ValueError(f"Radio package files differ from origin/main: {', '.join(changed)}")
     inputs = {
         "scripts/install-radio.py": Path(__file__).read_bytes(),
+        "scripts/lib/stable_executable.py": (SCRIPTS_LIB_DIR / "stable_executable.py").read_bytes(),
         "addons/protocol.py": (staging / "protocol.py").read_bytes(),
         "addons/radio/lane.toml": manifest_source,
         **{f"addons/radio/{rel}": (staging / rel).read_bytes() for rel in package_files},
@@ -1200,51 +1206,6 @@ def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
             raise ValueError("config directory must be owner-controlled")
     return raw.resolve()
-
-
-def _normalize_homebrew_cellar(path: Path) -> Path:
-    """Map a versioned Homebrew Cellar executable back to its stable bin/ or opt/ symlink."""
-    # A venv python is a symlink to its base interpreter, so samefile() matches
-    # <prefix>/bin/python3 too. That path has lost pyvenv.cfg, which Python looks
-    # for beside the executable or one directory up (PEP 405). Keep the venv path.
-    if (path.parent / "pyvenv.cfg").is_file() or (path.parent.parent / "pyvenv.cfg").is_file():
-        return path
-    parts = path.parts
-    if len(parts) < 6 or parts[-2] != "bin":
-        return path
-    exe_name = parts[-1]
-    for idx in range(1, len(parts) - 3):
-        if parts[idx] == "Cellar":
-            prefix = Path(*parts[:idx])
-            formula = parts[idx + 1]
-            for stable in (prefix / "bin" / exe_name, prefix / "opt" / formula / "bin" / exe_name):
-                try:
-                    if stable.is_file() and os.access(stable, os.X_OK) and os.path.samefile(stable, path):
-                        return stable
-                except OSError:
-                    continue
-            break
-    return path
-
-
-def _stable_executable_path(raw_path: str, label: str, *, allow_which: bool = False) -> str:
-    """Return an absolute executable path without pinning versioned Homebrew Cellar paths
-    or dereferencing venv python symlinks (which must stay beside pyvenv.cfg)."""
-    candidate = raw_path
-    if allow_which and os.sep not in raw_path and (os.altsep is None or os.altsep not in raw_path):
-        found = shutil.which(raw_path)
-        if not found:
-            raise ValueError(f"{label} binary is not executable: {raw_path}")
-        candidate = found
-    abs_path = Path(os.path.abspath(os.path.expanduser(candidate)))
-    try:
-        parent_resolved = abs_path.parent.resolve(strict=True)
-    except OSError as exc:
-        raise ValueError(f"{label} is not an executable file: {raw_path}") from exc
-    preserved = parent_resolved / abs_path.name
-    if not preserved.is_file() or not os.access(preserved, os.X_OK):
-        raise ValueError(f"{label} is not an executable file: {raw_path}")
-    return str(_normalize_homebrew_cellar(preserved))
 
 
 def _carry_program(name: str, source: str, package: Path):

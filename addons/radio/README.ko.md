@@ -47,8 +47,8 @@
 곡명과 길이가 같거나 예전 자동 검색 결과가 남아 있어도 다른 음원으로 전환하지 않습니다.
 설정을 읽지 못하거나 원곡 길이를 확인할 수 없으면 대체 음원은 제외합니다.
 
-서버는 Apple Music Catalog API(ISRC), Spotify Web API(`external_ids.isrc`), YouTube 공식/Topic(`yt-dlp` 구조화 메타데이터)을 백그라운드에서 자동 연결해 `recording_links`와 `recording_resolutions`에 저장합니다.
-라이브·커버·노래방·리믹스·어쿠스틱·인스트루멘털 같은 판본은 제외하고, 실측 길이 차이가 5초 이내인 경우에만 같은 녹음으로 묶습니다.
+서버는 `masc-radio-recording`([녹음 검색·선택 실행 파일](README.md#recording-search-and-selection-binary))으로 Apple Music Catalog API(ISRC), Spotify Web API(`external_ids.isrc`), YouTube 공식/Topic(`yt-dlp` 구조화 메타데이터)을 백그라운드에서 자동 연결해 `recording_links`와 `recording_resolutions`에 저장합니다.
+커버·노래방·리믹스·인스트루멘털·템포 변형 같은 파생 판본은 제외하고 호환되는 판본(예: 대응되는 라이브·언플러그드 판본)만 연결하며, 실측 길이 차이는 단계별 기준(ISRC 일치 및 정규화 제목 일치·크레딧 반전 최대 15초, 핵심 제목·이중언어 1단계 일치 및 상이 ISRC 쌍 판별 최대 5초, 2단계 확장 제목 일치 최대 45초)으로 검사합니다.
 자동 연결은 `local`·`vault` 파일을 노출하지 않으며, 운영자의 명시적 `[[recordings]]` 설정이 있으면 그 설정이 우선합니다.
 `/on-air` 응답은 외부 API를 기다리지 않고 백그라운드 조회만 예약하며, 연결이 완료되면 `alternatives_ready` 이벤트로 알립니다.
 

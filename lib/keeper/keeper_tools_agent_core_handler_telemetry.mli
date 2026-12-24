@@ -38,8 +38,8 @@ val agent_core_invocation_fields
 type origin = Validation | Execution | Raised
 
 val failure_detail : string -> string
-(** Bound a diagnostic before repairing UTF-8. Shared by the event,
-    decision log and failure log. *)
+(** Bound a diagnostic before repairing UTF-8. Shared by the event and
+    the decision log. *)
 
 val publish
   :  origin:origin

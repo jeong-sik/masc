@@ -691,7 +691,7 @@ describe('workspaces/settings', () => {
     expect(document.activeElement).toBe(container.querySelector('[data-field-key="server.log_level"] select'))
   })
 
-  it('writes a size the file holds as text back with its unit letter, and keeps an empty box out of the patch', async () => {
+  it('reads a size the file holds as text in the unit picked, and keeps no size out of the patch', async () => {
     const patchBodies: Record<string, unknown>[] = []
     const base = { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, table: 'sandbox', type: 'string', enum_values: undefined }
     const fields = [
@@ -717,15 +717,25 @@ describe('workspaces/settings', () => {
     const amount = () => row('sandbox.memory').querySelector('input')!
     const unit = () => row('sandbox.memory').querySelector('select')!
     const preview = () => container.querySelector<HTMLButtonElement>('[data-testid="settings-save-bar"] button[aria-expanded]')!
-    fireEvent.input(amount(), { target: { value: '' } })
+    // Another unit reads the same size another way.
     fireEvent.change(unit(), { target: { value: 'GiB' } })
+    expect([amount().value, unit().value]).toEqual(['0.5', 'GiB'])
+    expect(row('sandbox.memory').classList.contains('is-modified')).toBe(false)
+    fireEvent.input(amount(), { target: { value: '' } })
     expect(amount().getAttribute('aria-invalid')).toBe('true')
     expect(preview().disabled).toBe(true)
-    fireEvent.input(amount(), { target: { value: '4' } })
-    expect([amount().value, unit().value]).toEqual(['4', 'GiB'])
+    fireEvent.input(amount(), { target: { value: '0' } })
+    expect(amount().getAttribute('aria-invalid')).toBe('true')
+    fireEvent.input(amount(), { target: { value: '1.5' } })
+    expect([amount().value, unit().value]).toEqual(['1.5', 'GiB'])
     fireEvent.click(preview())
     await vi.waitFor(() => expect(patchBodies).toHaveLength(1))
-    expect(patchBodies[0]?.changes).toEqual([expect.objectContaining({ full_key: 'sandbox.memory', value: '4g' })])
+    expect(patchBodies[0]?.changes).toEqual([expect.objectContaining({ full_key: 'sandbox.memory', value: '1536m' })])
+
+    // Text that comes to look like a size keeps the box it is typed in.
+    const plain = row('sandbox.tmpfs_size').querySelector('input')!
+    fireEvent.input(plain, { target: { value: '2g' } })
+    expect(row('sandbox.tmpfs_size').querySelector('input')).toBe(plain)
   })
 
   it('says where a value this page cannot write is set', async () => {

@@ -8,7 +8,7 @@
     of the wrong type is a 400 naming the field and nothing runs. The answer is
     [{ok, message, data}]: 200 when the tool succeeded, 400 when it refused
     (another player holds the controller, no machine is loaded, an unknown
-    key), as [POST /api/v1/msx/load] answers.
+    key).
 
     Each call resolves an attached shared DOS worker. Host credential policy
     and worker serialization cover controller admission and execution. A missing

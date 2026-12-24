@@ -32,7 +32,6 @@
   masc.soundfont_instrument
   masc.soundfont_reading_laws
   masc.msx_tool
-  masc.msx_wire
   masc.workspace_connection
   masc.wall_deadline
   ;; The server start logs whether Candle is on (RFC-goal-candle-ledger 3.9), and
@@ -51,7 +50,6 @@
   zarith
   masc.keeper_operation_identity
   masc.secret_patterns
-  masc.machine_checkpoint
   masc.keeper_tool_name
   masc.owner_process_identity
   masc.mac_login_session
@@ -62,7 +60,6 @@
   masc.sse_wire
   masc.sse_event
   masc.agent_observation
-  masc.machine_configuration
   masc.browser_lane
   masc.machine_live_publication
   ;; GET /api/v1/lane-addons/live/sound.wav reads machine_live.sound with

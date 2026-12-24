@@ -272,7 +272,7 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
 | 공개 도구를 부르는 MCP client | 키 이름이 남는 저장소를 찾지 못했다 | 측정 못 함 |
 | 사람 MCP | `lib/server/server_person_mcp.ml:337-347` | 도구 9개가 이미 닫혀 있다. 바뀌지 않는다 |
 | schedule | `schedules.json` 의 `payload.body` | 194건. `masc.keeper_wake` 193, `masc.lane_act` 1. 호스트 도구 인자를 담은 payload 는 0건 |
-| 도구 schema 로 검사하는 HTTP route | `server_routes_http_routes_activity.ml:188`, `..._dos.ml:119`, `..._msx.ml:109` | schedule, DOS, MSX 도구는 이미 닫혀 있다. 바뀌지 않는다 |
+| 도구 schema 로 검사하는 HTTP route | `server_routes_http_routes_activity.ml:188`, `..._dos.ml:119`, `..._msx.ml:68` | schedule, DOS, MSX 도구는 이미 닫혀 있다. 바뀌지 않는다 |
 | handler 를 직접 부르는 서버 코드 | schema 검사를 거치지 않는다 | 바뀌지 않는다 |
 | composition | `Composition_tool` 을 만드는 코드가 `lib/` 에 없다 | 저장된 인자를 찾지 못했다 |
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Put open-source MSX cartridges into <base-path>/.masc/msx/carts/, the
-# inventory the MSX machine lists through masc_msx_meta and the TUI
-# load menu shows.
+# inventory the MSX machine lists through masc_msx_meta.
 #
 # Every entry is a release asset published by the game's author under a
 # licence that permits redistribution, pinned to one version and one SHA-256.

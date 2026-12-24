@@ -4,125 +4,6 @@ open Keeper_runtime_trust_timeline
 module Trust_core = Keeper_runtime_trust_snapshot_core
 module Turn = Keeper_runtime_trust_turn
 
-(* Fact cells return the same immutable row until the writer changes it.
-   Share only its content digest. A weak key neither keeps the row alive
-   nor needs an invalidation feed. Physical equality is the reuse check,
-   never the cross-read version. Other processes read fresh rows. *)
-module Row_versions = struct
-  module Rows = Ephemeron.K1.Make (struct
-    type t = Yojson.Safe.t
-    let equal a b = a == b
-    let hash = Hashtbl.hash
-  end)
-
-  let memo = Domain.DLS.new_key (fun () -> Rows.create 0)
-
-  let version json =
-    Yojson.Safe.to_string json |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
-  ;;
-
-  let of_row = function
-    | None -> ""
-    | Some json when not (Fact_cell.kept_in_this_process ()) -> version json
-    | Some json ->
-      let rows = Domain.DLS.get memo in
-      match Rows.find_opt rows json with
-      | Some digest -> digest
-      | None ->
-        let digest = version json in
-        Rows.replace rows json digest;
-        digest
-  ;;
-end
-
-(* A receipt may land before the registry clears a failure. Within one
-   registration, even at the same turn number, neither a healthy row nor
-   an intervention may answer a lookup for the other. Keep diagnostic
-   text and receipt bodies out of the key. *)
-let identity ~(config : Workspace.config) ~(meta : keeper_meta)
-    (reading : Keeper_status_bridge.runtime_reading) =
-  let module Receipt = Keeper_execution_receipt in
-  let action = function
-    | None -> ""
-    | Some (kind, reason) ->
-      Receipt.operator_disposition_kind_to_string kind ^ "/"
-      ^ Receipt.operator_disposition_reason_to_string reason
-  in
-  let lane, observed_trace, phase, reported =
-    match reading.registry_entry with
-    | None -> "", "", "", ""
-    | Some entry ->
-      Keeper_lane.Id.to_string (Keeper_lane.id entry.lane),
-      Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id,
-      Keeper_state_machine.phase_to_string entry.phase,
-      Option.fold ~none:"" ~some:(fun at -> Int64.to_string (Int64.bits_of_float at))
-        entry.last_failure_at
-  in
-  let blocker =
-    Option.fold reading.fault ~none:"" ~some:(fun (surface : Keeper_status_bridge.runtime_blocker_surface) ->
-      Keeper_status_bridge.runtime_blocker_class_to_string surface.blocker_class)
-  in
-  let actions = reading.actions in
-  let reference =
-    match actions.reference with
-    | None -> ""
-    | Some Other_trace -> "other"
-    | Some (During { number; started_at }) ->
-      Printf.sprintf "during/%d/%Lx" number (Int64.bits_of_float started_at)
-    | Some (After { number; ended_at }) ->
-      Printf.sprintf "after/%d/%Lx" number (Int64.bits_of_float ended_at)
-  in
-  (* Different diagnostics, models and decisions can share a verdict.
-     Fingerprint exactly the immutable rows used by this observation,
-     including order and duplicate fields. Never put the bodies in a key. *)
-  Printf.sprintf "%S:%S:%S:%S:%S:%b:%d:%Lx:%s:%s:%b:%s:%b:%s:%s:%s:%s:%s:%s"
-    config.base_path meta.name lane observed_trace (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-    meta.paused meta.runtime.last_turn_id (Int64.bits_of_float meta.runtime.usage.last_turn_ts)
-    phase reported reading.keepalive_running blocker actions.receipt_current
-    (action actions.recorded) (action actions.effective) reference
-    (Option.fold ~none:"" ~some:Turn.issue_to_wire reading.turn.issue)
-    (Row_versions.of_row reading.latest_decision)
-    (Row_versions.of_row (Option.map (fun (r : Receipt.observed_row) -> r.json) reading.receipt.row))
-;;
-
-let cache_identity ~config ~meta =
-  identity ~config ~meta (Keeper_status_bridge.observe_runtime config meta)
-;;
-
-module Snapshot_cache = struct
-  (* A cold read must finish pending approvals before sampling the
-     registry and receipt. Only a warm entry needs an early version
-     check. Do that check outside the cache mutex. *)
-  type key = string * string
-
-  type entry =
-    { identity : string
-    ; approval_revision : int
-    ; value : Yojson.Safe.t
-    ; expires_at : float
-    }
-
-  let tbl : (key, entry) Hashtbl.t = Hashtbl.create 64
-  let mu = Stdlib.Mutex.create ()
-  let ttl_sec = 0.5
-  let max_size = 256
-
-  let get ~now key ~approval_revision =
-    Stdlib.Mutex.protect mu (fun () ->
-        match Hashtbl.find_opt tbl key with
-        | Some entry when entry.expires_at > now && entry.approval_revision = approval_revision ->
-          Some entry
-        | _ -> None)
-
-  let set ~now key ~identity ~approval_revision value =
-    Stdlib.Mutex.protect mu (fun () ->
-        if Hashtbl.length tbl >= max_size && not (Hashtbl.mem tbl key) then (
-          Hashtbl.filter_map_inplace
-            (fun _ entry -> if entry.expires_at <= now then None else Some entry) tbl;
-          if Hashtbl.length tbl >= max_size then Hashtbl.clear tbl);
-        Hashtbl.replace tbl key { identity; approval_revision; value; expires_at = now +. ttl_sec })
-end
-
 module Completion_contract_result = Keeper_completion_contract_result_label
 
 (* The provider-runtime class keeps its blocker label in the typed payload
@@ -1003,39 +884,9 @@ let observe_status ~config ~meta =
   { reading; attention_fields; runtime; trust }
 ;;
 
-let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let raw, trust = collect_snapshot ~read_pending ~config ~meta in
-  let complete =
-    Keeper_status_bridge.read_completeness raw.observations.reading = Complete
-    && Option.is_none raw.calls.unavailable
-    && Option.is_none raw.observations.pending_approval_projection.error
-  in
-  trust, (if complete then Some raw.observations.reading else None)
-;;
-
-let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let approval_revision =
-    Keeper_approval_queue.store_revision_for_workspace ~base_path:config.base_path
-  in
-  let meta = snapshot_meta ~config meta in
-  let key = config.base_path, meta.name in
-  let now = Time_compat.now () in
-  match Snapshot_cache.get ~now key ~approval_revision with
-  | Some entry when String.equal entry.identity (cache_identity ~config ~meta) -> entry.value
-  | Some _ | None ->
-    let value, reading =
-      read_snapshot ~config ~meta
-        ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-    in
-    Option.iter (fun reading ->
-      Snapshot_cache.set ~now key ~identity:(identity ~config ~meta reading)
-        ~approval_revision value) reading;
-    value
-;;
-
 module For_testing = struct
   let snapshot_json_inner_with_pending_reader ~read_pending ~config ~meta =
     let meta = snapshot_meta ~config meta in
-    fst (read_snapshot ~read_pending ~config ~meta)
+    snd (collect_snapshot ~read_pending ~config ~meta)
   ;;
 end

@@ -318,7 +318,7 @@ let test_runtime_trust_timeline_carries_transition_observation () =
           let meta = keeper_meta keeper_name in
           Audit.record_transition ~keeper_name (transition ());
           let snapshot =
-            Masc.Keeper_runtime_trust_snapshot.snapshot_json ~config ~meta
+            (Masc.Keeper_runtime_trust_snapshot.observe_status ~config ~meta).trust
           in
           let open Yojson.Safe.Util in
           let event = snapshot |> member "latest_causal_event" in

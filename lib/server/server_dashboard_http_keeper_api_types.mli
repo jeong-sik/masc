@@ -57,10 +57,6 @@ val cache_key_string_segment : string -> string
 (** Length-prefixed cache key segment so delimiter characters in the value
     cannot create key collisions. *)
 
-val keeper_config_cache_key : Workspace.config -> string -> string
-(** Cache key for [/api/v1/keepers/<name>/config]. Used by both read and
-    invalidation paths. *)
-
 val keeper_composite_cache_key : base_path:string -> string -> string
 (** Cache key for [/api/v1/keepers/<name>/composite]. *)
 

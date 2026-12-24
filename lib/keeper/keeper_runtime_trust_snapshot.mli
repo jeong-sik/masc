@@ -1,9 +1,3 @@
-val cache_identity :
-  config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> string
-(** Capture the registration, trace, turn, live blocker and receipt actions once.
-    An offline read has a distinct identity. A caller
-    may add its own source revisions to this cache key. *)
-
 type status_observation = private
   { reading : Keeper_status_bridge.runtime_reading
   ; attention_fields : (string * Yojson.Safe.t) list
@@ -15,9 +9,6 @@ type status_observation = private
     endpoint renders these projections from one uncached observation. *)
 val observe_status :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> status_observation
-
-val snapshot_json :
-  config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t
 
 val summary_json :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t

@@ -565,8 +565,6 @@ val candle_appraiser_weights : string
 
 val keeper_world_recent_work : string
 
-val keeper_world_recent_work_preview : string
-
 (* Managed judgment instructions and model-facing advice. *)
 val judge_board_policy : string
 val judge_board_system_one : string

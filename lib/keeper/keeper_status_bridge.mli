@@ -234,9 +234,6 @@ val attention_fields_json_of :
 (** The status JSON fields of an attention already decided, with the
     approval queue it was decided from. *)
 
-val attention_fields_json :
-  Workspace_utils.config -> keeper_meta -> (string * Yojson.Safe.t) list
-
 val attention_fields_with_runtime_trust :
   (string * Yojson.Safe.t) list -> Yojson.Safe.t -> (string * Yojson.Safe.t) list
 
@@ -246,9 +243,6 @@ val runtime_surface_of_reading :
   runtime_reading ->
   attention_fields:(string * Yojson.Safe.t) list ->
   Yojson.Safe.t
-
-val runtime_surface_json :
-  Workspace_utils.config -> keeper_meta -> Yojson.Safe.t
 
 val source_provenance_json :
   Workspace_utils.config -> keeper_meta -> Yojson.Safe.t

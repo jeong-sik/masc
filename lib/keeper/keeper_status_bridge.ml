@@ -624,26 +624,6 @@ let attention_fields_json_of
   ]
 ;;
 
-let read_approval_queue_attention (config : Workspace_utils.config) (meta : keeper_meta) =
-  match
-    Keeper_approval_queue.pending_count_for_keeper_in_workspace
-      ~base_path:config.base_path
-      ~keeper_name:meta.name
-  with
-  | Ok count -> Approval_queue_ready count
-  | Error error -> Approval_queue_unavailable error
-;;
-
-let attention_fields_of_reading config meta reading =
-  let approval_queue = read_approval_queue_attention config meta in
-  fst (attention_of_reading meta reading approval_queue)
-  |> attention_fields_json_of meta approval_queue
-;;
-
-let attention_fields_json (config : Workspace_utils.config) (meta : keeper_meta) =
-  attention_fields_of_reading config meta (observe_runtime config meta)
-;;
-
 let json_string_opt_member = Json_util.get_string_nonempty
 ;;
 
@@ -769,12 +749,6 @@ let runtime_surface_of_reading config (meta : keeper_meta) (reading : runtime_re
      @ runtime_blocker_fields_json_of_surface surface
      @ attention_fields)
   |> with_read_diagnostics reading
-;;
-
-let runtime_surface_json config (meta : keeper_meta) =
-  let reading = observe_runtime config meta in
-  runtime_surface_of_reading config meta reading
-    ~attention_fields:(attention_fields_of_reading config meta reading)
 ;;
 
 let existing_path_json ?source path =

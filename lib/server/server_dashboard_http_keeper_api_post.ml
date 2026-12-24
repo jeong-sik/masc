@@ -935,10 +935,6 @@ let context_shrink_of_patch ~(meta : Keeper_meta_contract.keeper_meta)
      | Some old_v when new_v < old_v -> Some (string_of_int old_v, new_v)
      | Some _ -> None)
 
-let invalidate_config_surfaces ~(config : Workspace.config) ~name =
-  Dashboard_cache.invalidate (keeper_config_cache_key config name);
-  invalidate_keeper_composite_cache ~base_path:config.base_path ~name
-
 (* The [runtime_sync] value on config POST refusals. A successful POST
    answers with {!Keeper_turn_up_update.runtime_sync_to_wire} instead, so
    the key always holds one of four strings. *)
@@ -1106,29 +1102,20 @@ let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
                            with
                            | Keeper_turn_up_update.Runtime_synced
                                { result; runtime_sync } ->
-                             invalidate_config_surfaces ~config ~name;
-                             let (_st, json) =
-                               Dashboard_http_keeper_snapshot.keeper_config_json config
-                                 name
-                             in
-                             let sync_field =
-                               ( "runtime_sync"
-                               , `String
-                                   (Keeper_turn_up_update.runtime_sync_to_wire
-                                      runtime_sync) )
-                             in
-                             let json =
-                               match config_write_receipt result, json with
-                               | Some receipt, `Assoc fields ->
-                                 `Assoc
-                                   (sync_field
-                                    :: ("config_write", receipt)
-                                    :: fields)
-                               | None, `Assoc fields -> `Assoc (sync_field :: fields)
-                               | (Some _ | None), _ -> json
-                             in
-                             Http.Response.json_value ~compress:true
-                               ~request:req json reqd
+                             invalidate_keeper_composite_cache
+                               ~base_path:config.base_path ~name;
+                             Http.Response.json_value ~request:req
+                               (`Assoc
+                                  (( "runtime_sync"
+                                   , `String
+                                       (Keeper_turn_up_update.runtime_sync_to_wire
+                                          runtime_sync) )
+                                   :: Option.fold
+                                        ~none:[]
+                                        ~some:(fun receipt ->
+                                          [ "config_write", receipt ])
+                                        (config_write_receipt result)))
+                               reqd
                            | Keeper_turn_up_update.Update_refused
                                { result; refusal } ->
                              (match refusal with
@@ -1137,7 +1124,8 @@ let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
                                   "dashboard keeper config runtime sync failed keeper=%s: %s"
                                   name
                                   detail;
-                                invalidate_config_surfaces ~config ~name
+                                invalidate_keeper_composite_cache
+                                  ~base_path:config.base_path ~name
                               | Keeper_turn_up_update.Profile_resolution_refused _
                               | Keeper_turn_up_update.Group_refused _
                               | Keeper_turn_up_update.Shutdown_preflight_failed _

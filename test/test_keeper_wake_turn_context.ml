@@ -1568,52 +1568,6 @@ let test_bootstrap_stimulus_keeps_reactive_channel () =
     Alcotest.fail
       "bootstrap stimulus must not be reclassified from reactive to scheduled"
 
-let test_preview_does_not_invent_wake_reason () =
-  let preview_meta =
-    { meta with
-      Masc.Keeper_meta_contract.name = "preview-must-not-emit-turn-metrics"
-    }
-  in
-  let segment_metric = Keeper_metrics.(to_string PromptSegmentBytes) in
-  let segment_labels =
-    [ "keeper", preview_meta.name; "segment", "system_prompt" ]
-  in
-  let instruction_hash_metric =
-    Keeper_metrics.(to_string KeeperTurnInstructionHash)
-  in
-  check bool "fixture has no preview segment metric" true
-    (Option.is_none
-       (Otel_metric_store_core.get_metric_value
-          segment_metric
-          ~labels:segment_labels
-          ()));
-  check bool "fixture has no preview hash metric" true
-    (Option.is_none
-       (Otel_metric_store_core.get_metric_value
-          instruction_hash_metric
-          ~labels:[ "keeper", preview_meta.name ]
-          ()));
-  let { Prompt.world_state; _ } =
-    Prompt.build_prompt_preview
-      ~current_task:Inputs.No_current_task
-      ~observation:base_observation
-      ()
-  in
-  check bool "preview has no scheduler trigger" false
-    (contains ~needle:"### Autonomous Trigger" world_state);
-  check bool "preview does not emit segment metric" true
-    (Option.is_none
-       (Otel_metric_store_core.get_metric_value
-          segment_metric
-          ~labels:segment_labels
-          ()));
-  check bool "preview does not emit instruction hash" true
-    (Option.is_none
-       (Otel_metric_store_core.get_metric_value
-          instruction_hash_metric
-          ~labels:[ "keeper", preview_meta.name ]
-          ()))
-
 (* A Keeper subscribed to a Lane output learns about an unread retained
    observation from the turn prompt itself, on both the direct and the
    autonomous path. Every earlier case here passed [Ok (`List [])], so the
@@ -1671,9 +1625,11 @@ let test_direct_turn_renders_an_unread_lane_notice () =
        (direct_context ~lane_updates:(Error "lane-subscriptions.toml: parse error")))
 
 let test_autonomous_turn_renders_an_unread_lane_notice () =
-  let preview ~lane_updates =
+  let frame ~lane_updates =
     let { Prompt.world_state; _ } =
-      Prompt.build_prompt_preview
+      Prompt.build_prompt
+        ~turn_decision:(WO.keeper_cycle_decision ~meta base_observation)
+        ~origin_channel:None
         ~current_task:Inputs.No_current_task
         ~observation:base_observation
         ~lane_updates
@@ -1682,10 +1638,10 @@ let test_autonomous_turn_renders_an_unread_lane_notice () =
     world_state
   in
   check_lane_notice_rendered ~lane:"autonomous"
-    (preview ~lane_updates:(Ok (`List [ lane_notice ])));
+    (frame ~lane_updates:(Ok (`List [ lane_notice ])));
   check bool "autonomous: an empty notice list adds no lane section" false
     (contains ~needle:"Subscribed Lane observation references"
-       (preview ~lane_updates:(Ok (`List []))))
+       (frame ~lane_updates:(Ok (`List []))))
 
 (* AwaitingVerification does not hold a claim, so its heading must not imply
    active ownership. *)
@@ -1845,7 +1801,7 @@ let test_autonomous_turn_recovers_task_free_work_from_history () =
             | _ -> fail "the offered artifact reader could not recover recent work")
          | Tool_output.Not_marker -> text
          | Tool_output.Invalid_marker _ -> fail "invalid work artifact")
-      | Absent | Preview _ | Unavailable _ -> fail "work evidence missing" in
+      | Absent | Unavailable _ -> fail "work evidence missing" in
     let recent_work = project source in
     let evidence = read_evidence recent_work in
     let decision = WO.keeper_cycle_decision
@@ -1859,11 +1815,8 @@ let test_autonomous_turn_recovers_task_free_work_from_history () =
        "Consumer inspected; publish pending verdict next"; Ids.Turn_ref.to_string (turn 2)];
     check bool "host attribution remains off provider and artifact" false
       (contains ~needle:Agent_core.Types.Input_speaker.key (prompt.world_state ^ evidence));
-    let preview = Prompt.build_prompt_preview ~current_task:Inputs.No_current_task
-        ~recent_work ~observation:base_observation () in
     (match recent_work with Evidence text ->
-      check bool "actual prompt carries the retrievable excerpt" true (contains ~needle:text prompt.world_state);
-      check bool "preview renderer preserves transmission" true (contains ~needle:text preview.world_state)
+      check bool "actual prompt carries the retrievable excerpt" true (contains ~needle:text prompt.world_state)
      | _ -> fail "fixture has no excerpt");
     let unavailable = { source with Masc.Keeper_recent_work.autonomous_reply=Error "history unreadable" } in
     let degraded = read_evidence (project unavailable) in
@@ -1887,7 +1840,7 @@ let test_autonomous_turn_recovers_task_free_work_from_history () =
     (match transmitted with Evidence reference ->
       check bool "restoring the actual reader reprojects its current retrievable work" true
         (contains ~needle:reference restored_request.world_state)
-     | Absent | Preview _ | Unavailable _ -> fail "actual artifact publication was not preserved");
+     | Absent | Unavailable _ -> fail "actual artifact publication was not preserved");
     check string "request capability changes do not replace the original user input"
       prompt.user_message restored_request.user_message;
     let blocked = Filename.concat base_path "blocked-blob-root" in
@@ -2254,8 +2207,6 @@ let () =
             test_woken_turn_hears_where_its_text_goes;
           test_case "bootstrap keeps the reactive channel" `Quick
             test_bootstrap_stimulus_keeps_reactive_channel;
-          test_case "preview invents no wake reason" `Quick
-            test_preview_does_not_invent_wake_reason;
         ] );
       ( "subscribed lane observations reach the turn prompt",
         [

@@ -1811,12 +1811,6 @@ let test_workspace_memory_discovery_is_ephemeral () =
     (Astring.String.is_infix ~affix:ledger_sha256 prompt.world_state);
   check bool "discovery never enters the durable user message" false
     (Astring.String.is_infix ~affix:ledger_sha256 prompt.user_message);
-  let preview = Masc.Keeper_unified_prompt.build_prompt_preview
-    ~workspace_memory
-    ~current_task:Masc.Keeper_world_observation_inputs.No_current_task
-    ~observation:base_observation () in
-  check bool "preview renders the same ledger read target" true
-    (Astring.String.is_infix ~affix:ledger_sha256 preview.world_state);
   let later = build_prompt ~workspace_memory ~meta:minimal_meta base_observation in
   check string "repeated observation does not accumulate history" prompt.user_message later.user_message;
   let absent = build_prompt ~workspace_memory:Masc.Workspace_memory_ledger.Missing ~meta:minimal_meta base_observation in

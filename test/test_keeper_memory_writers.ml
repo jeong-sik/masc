@@ -1040,6 +1040,60 @@ let test_replacement_during_verification () =
   List.iter exercise [ Some ("current", false); Some ("current", true); Some ("all", false); None ]
 ;;
 
+(* Jobs of the function [name] that a worker took. Work done in place is not
+   counted. *)
+let jobs_on_the_pool name =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job -> String.ends_with ~suffix:name (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+let test_a_search_is_matched_on_the_pool () =
+  let module Runtime = Masc.Keeper_tool_memory_runtime in
+  let open Yojson.Safe.Util in
+  with_writer_pair ~pool:true
+  @@ fun ~keeper_id ~left:config ~right:_ ~active:_ ~stopped:_ ~save:_ ->
+  let meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String keeper_id; "trace_id", `String "trace-search" ])
+    with
+    | Ok meta -> meta
+    | Error detail -> fail detail
+  in
+  let claim = "a worker reads this claim" in
+  let (_ : Masc.Keeper_tool_execution.t) =
+    Runtime.keeper_memory_write_with_outcome ~config ~meta
+      ~args:(`Assoc [ "content", `String claim ])
+  in
+  let search source =
+    Runtime.keeper_memory_search_json ~config ~meta
+      ~ctx_work:
+        (Masc.Keeper_context_runtime.append
+           (Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
+           (Agent_core.Types.make_message ~role:Agent_core.Types.User
+              [ Agent_core.Types.Text claim ]))
+      ~args:(`Assoc [ "query", `String "this claim"; "source", `String source ])
+    |> Yojson.Safe.from_string
+    |> member "matches"
+    |> to_list
+    |> List.length
+  in
+  let taken name f =
+    let before = jobs_on_the_pool name in
+    check int "matches" 1 (f ());
+    jobs_on_the_pool name - before
+  in
+  check int "the claims" 1
+    (taken "Keeper_memory_search_match.select" (fun () -> search "current"));
+  check int "the revision of the page" 1
+    (taken "keeper_memory_search_with_outcome.current_stores" (fun () -> search "current"));
+  check int "the messages" 1 (taken "search_history" (fun () -> search "history"))
+;;
+
 let test_backstop_is_local () =
   with_writer_pair @@ fun ~keeper_id ~left ~right ~active:_ ~stopped ~save ->
   check string "other writer cannot open" "store stopped" (write right keeper_id "unavailable");
@@ -1509,7 +1563,10 @@ let () =
   Fresh.run_requested_case isolated_cases;
   run "keeper_memory_writers"
     [ ( "table"
-      , [ test_case "lives with its switch" `Quick test_table_lives_with_its_switch
+      , [ (* First: the job counts name only the twenty longest jobs of the
+             process, and no other case has given the pool work yet. *)
+          test_case "a search is matched on the pool" `Quick test_a_search_is_matched_on_the_pool
+        ; test_case "lives with its switch" `Quick test_table_lives_with_its_switch
         ; test_case "replace during source verification" `Quick test_replacement_during_verification
         ; test_case "context status writer change outcomes" `Quick
             test_context_status_writer_change_outcomes

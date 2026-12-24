@@ -460,6 +460,9 @@ let search_history
   =
   if query = "" || limit <= 0 then empty_history_search
   else
+    (* One job reads the messages in hand and the files behind them: each
+       message is looked at as it is read, until enough of them match. *)
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
     let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
     let whole_query content = String_util.contains_query_term_ci content query in
     let fragments content =
@@ -839,9 +842,12 @@ let keeper_memory_search_with_outcome
                      ; changed_sources; duplicates_removed; _ }) ->
         (* Rank the complete current answer before slicing. The per-page bound
            must not discard the facts later pages need. *)
-        let revision = current_page_revision ~corpus:(corpus_revision ()) ~keeper:meta.name
-            ~workspace:config.base_path ~query ~matches:(List.map fact_match_to_json matches)
-            ~coverage in
+        let revision =
+          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+            current_page_revision ~corpus:(corpus_revision ()) ~keeper:meta.name
+              ~workspace:config.base_path ~query ~matches:(List.map fact_match_to_json matches)
+              ~coverage)
+        in
         (match current_page_offset ~revision ~count:(List.length matches) ~verification cursor with
          | Error _ as error -> error
          | Ok offset ->

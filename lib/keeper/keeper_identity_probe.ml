@@ -17,8 +17,8 @@ let rec of_error : Mcp_client.error -> verdict = function
     Unexpected error
 
 let of_catalog = function
-  | Ok (protocol_version, tools) ->
-    Answers_without_credential { protocol_version; tools = List.length tools }
+  | Ok (protocol_version, { Mcp_client.usable; refused = _ }) ->
+    Answers_without_credential { protocol_version; tools = List.length usable }
   | Error error -> of_error error
 
 let run ~transports ~provider =

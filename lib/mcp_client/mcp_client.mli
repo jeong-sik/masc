@@ -252,17 +252,26 @@ val listen :
     The owner must bound the wait for completion after [on_closing] signals
     a matching server cancellation. *)
 
-val cached_tools : t -> tool list option
+type listing = {
+  usable : tool list;
+  refused : (string option * string) list;
+      (** Tools the service lists and masc cannot use, each with why. [None]
+          is a tool whose name does not read. A tool the service shows only
+          in its own app is in neither list. *)
+}
+
+val cached_tools : t -> listing option
 (** The complete catalog most recently returned by {!list_tools} on this
     session, if any. A tools change clears the cache before delivery and
     supersedes older enumerations. Never holds a partial page. *)
 
-val list_tools : post:post -> t -> (tool list, error) result
+val list_tools : post:post -> t -> (listing, error) result
 (** Read every page, treating cursors as opaque, including empty strings. A
     single deadline covers the entire enumeration. Expiry returns [Transport]
     without caching a partial catalog. Ambiguous tool declarations, including
-    repeated schema fields and conflicting read-only hints, cannot enter the
-    catalog. Header paths and name lookups belong to this catalog generation. *)
+    repeated schema fields and conflicting read-only hints, are [refused] and
+    cannot be called. Header paths and name lookups belong to this catalog
+    generation. *)
 
 val offers : t -> Mcp_client_offer.features
 (** Which of resources and prompts the server declared when the session

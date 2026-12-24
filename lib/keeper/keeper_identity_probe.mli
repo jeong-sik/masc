@@ -19,7 +19,7 @@ type verdict =
   | Unexpected of Mcp_client.error
       (** Any other answer, kept as it came. *)
 
-val of_catalog : (string * Mcp_client.tool list, Mcp_client.error) result -> verdict
+val of_catalog : (string * Mcp_client.listing, Mcp_client.error) result -> verdict
 
 val run :
   transports:Keeper_identity_tools.transports -> provider:Keeper_oauth_provider.t -> verdict

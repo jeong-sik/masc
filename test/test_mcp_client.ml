@@ -304,7 +304,7 @@ let test_tools_come_back_with_their_schemas () =
   match Mcp_client.list_tools ~post client with
   | Error err ->
       Alcotest.failf "tools/list failed: %s" (Mcp_client.error_to_string err)
-  | Ok tools ->
+  | Ok { Mcp_client.usable = tools; _ } ->
       check (Alcotest.list str) "names" [ "getJiraIssue"; "noSchema" ]
         (List.map (fun (t : Mcp_client.tool) -> t.name) tools);
       let first = List.hd tools in
@@ -359,7 +359,8 @@ let test_answers_are_read_on_the_pool () =
   let read (post, client) =
     let tools =
       match Mcp_client.list_tools ~post client with
-      | Ok tools -> List.map (fun (t : Mcp_client.tool) -> t.name, t.description) tools
+      | Ok { Mcp_client.usable = tools; _ } ->
+          List.map (fun (t : Mcp_client.tool) -> t.name, t.description) tools
       | Error err -> Alcotest.failf "tools/list failed: %s" (Mcp_client.error_to_string err)
     in
     let text =
@@ -456,7 +457,8 @@ let test_an_event_stream_answer_is_read () =
          (Printf.sprintf "\239\187\191event: message\rdata: %s\r\r"
             (one_line tools_answer)));
   match Mcp_client.list_tools ~post client with
-  | Ok tools -> check Alcotest.int "same answer, other framing" 2 (List.length tools)
+  | Ok { Mcp_client.usable = tools; _ } ->
+      check Alcotest.int "same answer, other framing" 2 (List.length tools)
   | Error err ->
       Alcotest.failf "an event stream was not read: %s"
         (Mcp_client.error_to_string err)
@@ -481,7 +483,8 @@ let test_a_stream_ignores_what_came_before_the_answer () =
             "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\nevent: message\ndata: %s\n\n"
             (one_line tools_answer)));
   match Mcp_client.list_tools ~post client with
-  | Ok tools -> check Alcotest.int "the answer, not the progress note" 2 (List.length tools)
+  | Ok { Mcp_client.usable = tools; _ } ->
+      check Alcotest.int "the answer, not the progress note" 2 (List.length tools)
   | Error err ->
       Alcotest.failf "read the wrong message: %s" (Mcp_client.error_to_string err)
 
@@ -500,7 +503,8 @@ let test_a_payload_split_across_data_lines_is_joined () =
             (String.sub compact 0 half)
             (String.sub compact half (String.length compact - half))));
   match Mcp_client.list_tools ~post client with
-  | Ok tools -> check Alcotest.int "joined back into one message" 2 (List.length tools)
+  | Ok { Mcp_client.usable = tools; _ } ->
+      check Alcotest.int "joined back into one message" 2 (List.length tools)
   | Error err ->
       Alcotest.failf "a split payload was not joined: %s"
         (Mcp_client.error_to_string err)
@@ -902,7 +906,7 @@ let test_ambiguous_tool_names () =
         response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[%s]%s}}|}
           (request_id body) row more));
     (match Mcp_client.list_tools ~post client with
-     | Ok [] -> ()
+     | Ok { Mcp_client.usable = []; _ } -> ()
      | _ -> Alcotest.fail "conflicting catalog authority");
     let count = List.length !sent in
     (match Mcp_client.call_tool ~post client ~name:"x" ~arguments:(`Assoc []) with
@@ -932,13 +936,13 @@ let test_remote_output_contract () =
   let get = function Ok x -> x | Error e -> Alcotest.fail (Mcp_client.error_to_string e) in
   let client = get (Mcp_client.connect ~post ~url:"https://mcp.example.com" ~access_token:"fixture" ()) in
   let tool = match get (Mcp_client.list_tools ~post client) with
-    | [tool] -> tool | _ -> Alcotest.fail "invalid model catalog" in
+    | { Mcp_client.usable = [tool]; _ } -> tool | _ -> Alcotest.fail "invalid model catalog" in
   check str "only explicitly model-visible tool" "rows" tool.name;
   check (Alcotest.option str) "app declaration" (Some "ui://metrics/plot") tool.output.app_resource;
   check (Alcotest.option str) "schema" (Some {|{"type":"array","items":{"type":"number"}}|})
     (Option.map Yojson.Safe.to_string tool.output.schema);
   let saved = `Assoc (Mcp_output_contract.fields tool.output) in
-  check Alcotest.bool "catalog round trip" true (Mcp_output_contract.of_tool saved = Some tool.output);
+  check Alcotest.bool "catalog round trip" true (Mcp_output_contract.of_tool saved = Ok tool.output);
   check Alcotest.bool "drop unrelated metadata" true (Yojson.Safe.Util.(saved |> member "_meta" |> member "unrelated") = `Null);
   let call name = Mcp_client.call_tool ~post client ~name ~arguments:(`Assoc []) in
   let result = get (call "rows") in
@@ -964,7 +968,7 @@ let test_modern_schema_headers_and_invalid_tools () =
     | Ok client -> client
     | Error error -> Alcotest.failf "connect: %s" (Mcp_client.error_to_string error) in
   (match Mcp_client.list_tools ~post client with
-   | Ok tools -> check (Alcotest.list str) "invalid annotations excluded" [ "valid" ]
+   | Ok { Mcp_client.usable = tools; _ } -> check (Alcotest.list str) "invalid annotations excluded" [ "valid" ]
        (List.map (fun (tool : Mcp_client.tool) -> tool.name) tools)
    | Error error -> Alcotest.failf "list: %s" (Mcp_client.error_to_string error));
   let before_drift = List.length !sent in
@@ -1262,7 +1266,7 @@ let test_modern_results_require_result_type_and_object_tool_schema () =
    | Ok _ -> Alcotest.fail "modern tools/list accepted absent resultType");
   valid_list := true;
   (match Mcp_client.list_tools ~post client with
-   | Ok tools -> check (Alcotest.list str) "only an object-root schema is exposed"
+   | Ok { Mcp_client.usable = tools; _ } -> check (Alcotest.list str) "only an object-root schema is exposed"
        [ "valid" ] (List.map (fun (tool : Mcp_client.tool) -> tool.name) tools)
    | Error error -> Alcotest.failf "valid list: %s" (Mcp_client.error_to_string error));
   (match Mcp_client.call_tool ~post client ~name:"valid" ~arguments:(`Assoc []) with
@@ -1294,7 +1298,7 @@ let test_tool_contract_ambiguity () =
         {"name":"omitted"}
       ]}}|} (request_id body)));
   match Mcp_client.list_tools ~post client with
-  | Ok tools ->
+  | Ok { Mcp_client.usable = tools; _ } ->
     check (Alcotest.list (Alcotest.pair str (Alcotest.option Alcotest.bool)))
       "only unambiguous declarations survive in wire order"
       [ "empty", None; "object", None; "usable", Some false; "omitted", None ]
@@ -1401,7 +1405,7 @@ let test_all_tool_pages_are_read_with_opaque_cursors () =
       else
         response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"second"}]}}|} (request_id body)));
   (match Mcp_client.list_tools ~post client with
-   | Ok tools ->
+   | Ok { Mcp_client.usable = tools; _ } ->
      check (Alcotest.list str) "both pages" ["first"; "second"]
        (List.map (fun (tool : Mcp_client.tool) -> tool.name) tools)
    | Error error -> Alcotest.failf "pages failed: %s" (Mcp_client.error_to_string error));
@@ -1430,7 +1434,7 @@ let test_repeated_cursor_is_still_opaque () =
         response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[],"nextCursor":"same"}}|} (request_id body))
       else response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"last"}]}}|} (request_id body)));
   match Mcp_client.list_tools ~post client with
-  | Ok [ tool ] -> check str "later page was read" "last" tool.name
+  | Ok { Mcp_client.usable = [ tool ]; _ } -> check str "later page was read" "last" tool.name
   | Ok _ -> Alcotest.fail "the last page was not returned"
   | Error error -> Alcotest.failf "cursor was interpreted: %s" (Mcp_client.error_to_string error)
 
@@ -1464,7 +1468,7 @@ let test_more_than_a_thousand_catalog_pages_are_allowed () =
       response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{%s}}|}
           (request_id body) result));
   (match Mcp_client.list_tools ~post client with
-   | Ok [ tool ] -> check str "the final page is retained" "last" tool.name
+   | Ok { Mcp_client.usable = [ tool ]; _ } -> check str "the final page is retained" "last" tool.name
    | Ok _ -> Alcotest.fail "missing final tool"
    | Error error -> Alcotest.fail (Mcp_client.error_to_string error));
   check Alcotest.int "all pages were read" 1001 !count
@@ -1502,7 +1506,7 @@ let test_expired_catalog_is_not_cached_or_sent_as_a_tool () =
    | Error error -> Alcotest.fail (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "a partial tool was cached");
   check Alcotest.bool "completed empty catalog is cached" true
-    (Mcp_client.cached_tools client = Some []);
+    (Mcp_client.cached_tools client = Some { Mcp_client.usable = []; refused = [] });
   check Alcotest.int "a new operation rediscovers the catalog" (before + 1) (List.length !sent);
   check Alcotest.bool "no tool request was sent" true
     (List.for_all (fun (_, _, body) -> method_of body <> "tools/call") !sent)

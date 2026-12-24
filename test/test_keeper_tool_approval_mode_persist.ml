@@ -401,7 +401,7 @@ let test_get_surfaces_restore_error () =
 let block_audit_store ~base_path =
   let masc_dir = Filename.concat base_path ".masc" in
   Fs_compat.mkdir_p masc_dir;
-  let audit_path = Filename.concat masc_dir Audit_log.store_dirname in
+  let audit_path = Filename.concat masc_dir Masc_test_deps.Audit_rows.store_name in
   match Fs_compat.save_file_atomic audit_path "not-a-directory" with
   | Ok () -> audit_path
   | Error detail -> fail ("could not block audit store path: " ^ detail)

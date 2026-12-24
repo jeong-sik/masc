@@ -12,20 +12,12 @@ type t = { store : Store.t; max_reply_bytes : int; now : unit -> float; mutable 
 
 let ( let* ) = Result.bind
 
-let create ?fsync ~state ~max_reply_bytes ~now () =
-  let store = Store.create ?fsync state in
-  let known = match Store.load store with
-    | Ok kept -> Known (Ids.of_list kept)
-    | Error problem -> Lost problem in
-  { store; max_reply_bytes; now; known }
-
 (* -- One request. -- *)
 
 (* The judgment of a request that no page can carry. The host's own words for
    it, so the server reads it as it reads any other. *)
 let too_large = `Assoc [ "status", `String "input_refused"; "kind", `String "request_body_refused" ]
 
-let same_judgment one other = Yojson.Safe.equal (Yojson.Safe.sort one) (Yojson.Safe.sort other)
 let told id judgment = Lane_worker_reply.bytes (Reply.finished id judgment)
 
 let why_not worker = function
@@ -43,7 +35,7 @@ let call worker id asked =
     | Known kept -> Laws.Sees (Ids.find_opt id kept)
     | Lost _ -> Laws.Unsure in
   let refuse why = Error (why_not worker why) in
-  match Laws.first_step (fun (request : Request.t) -> request.mark) String.equal same_judgment seen asked with
+  match Laws.first_step (fun (request : Request.t) -> request.mark) String.equal Yojson.Safe.equal seen asked with
   | Laws.Say what -> Ok what
   | Laws.Refuse why -> refuse why
   | Laws.Write what ->
@@ -59,12 +51,32 @@ let call worker id asked =
      | Laws.Says what -> Ok what
      | Laws.Refuses why -> refuse why)
 
+let alone (request : Request.t) = Lane_worker_reply.bytes (Reply.listing [ request.listed ])
+
 let ask worker who sent =
   let* request = Request.read sent in
-  let alone = Lane_worker_reply.bytes (Reply.listing [ request.listed ]) in
   let* held = call worker request.id
-      (Laws.Judge_this (who, request, alone, worker.max_reply_bytes, too_large, told request.id too_large)) in
+      (Laws.Judge_this (who, request, alone request, worker.max_reply_bytes, too_large, told request.id too_large)) in
   Ok (Reply.status request.id held)
+
+(* This version may hold less in one reply than the one that took a request. *)
+let look_over worker kept =
+  List.iter (fun (id, held) -> match held with
+      | Laws.Judged _ -> ()
+      | Laws.Waiting request ->
+        (match call worker id
+                 (Laws.Does_it_still_fit (alone request, worker.max_reply_bytes, too_large, told id too_large)) with
+         | Ok (_ : Store.held option) -> ()
+         | Error why -> prerr_endline (Printf.sprintf "appraisal %S: %s" id why))) kept
+
+let create ?fsync ~state ~max_reply_bytes ~now () =
+  let store = Store.create ?fsync state in
+  match Store.load store with
+  | Error problem -> { store; max_reply_bytes; now; known = Lost problem }
+  | Ok kept ->
+    let worker = { store; max_reply_bytes; now; known = Known (Ids.of_list kept) } in
+    look_over worker kept;
+    worker
 
 (* -- The calls. -- *)
 
@@ -95,7 +107,7 @@ let exported worker arguments =
 let delivered worker arguments =
   let* given = Request.fields "lane_host_result arguments" [ "request_id"; "result" ] arguments in
   let* id = Request.text given "request_id" in
-  let* judgment = match member given "result" with
+  let* judgment = match Yojson.Safe.sort (member given "result") with
     | `Assoc result as judgment -> Result.map (fun (_ : string) -> judgment) (Request.text result "status")
     | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error "result must be an object" in
   let* (_ : string) = Request.kept_text (`Assoc [ "result", judgment ]) in
@@ -117,12 +129,10 @@ let listing ?id worker arguments =
       | id, Laws.Waiting (request : Request.t) -> Some (id, request.bytes)
       | _, Laws.Judged _ -> None) (Ids.bindings kept) in
   let empty = Lane_worker_reply.bytes ?id (Reply.listing []) in
-  match Laws.page (fun one other -> String.compare one other < 0) worker.max_reply_bytes empty after sizes with
-  | Some page ->
-    Ok (Reply.listing (List.filter_map (fun id -> match Ids.find_opt id kept with
-        | Some (Laws.Waiting (request : Request.t)) -> Some request.listed
-        | Some (Laws.Judged _) | None -> None) page))
-  | None -> Error (Printf.sprintf "the next waiting request does not fit a page of %d bytes" worker.max_reply_bytes)
+  let page = Laws.page (fun one other -> String.compare one other < 0) worker.max_reply_bytes empty after sizes in
+  Ok (Reply.listing (List.filter_map (fun id -> match Ids.find_opt id kept with
+      | Some (Laws.Waiting (request : Request.t)) -> Some request.listed
+      | Some (Laws.Judged _) | None -> None) page))
 
 let observation worker arguments =
   let* _ = Request.fields "lane_observe arguments" [ "binding"; "sources" ] arguments in

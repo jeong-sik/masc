@@ -8,9 +8,7 @@ let directory_mode = 0o700
 let group_other_write_bits = 0o022
 let group_other_access_bits = 0o077
 
-let auth_dir ~base_path =
-  Filename.concat (Common.masc_dir_from_base_path ~base_path) "auth"
-;;
+let auth_dir = Common.auth_dir_from_base_path
 
 let key_path ~base_path = Filename.concat (auth_dir ~base_path) "local-operator.key"
 let session_path ~base_path = Filename.concat (auth_dir ~base_path) "local-operator.session"
@@ -116,12 +114,12 @@ let resolve_auth_root ~resolved_base =
   let requested_masc = Common.masc_dir_from_base_path ~base_path:resolved_base in
   match Unix.lstat requested_masc with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-    Ok (`Missing (resolved_base, Filename.concat requested_masc "auth"))
+    Ok (`Missing (resolved_base, Filename.concat requested_masc Common.auth_dirname))
   | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
   | stats ->
     (match stats.Unix.st_kind with
      | Unix.S_DIR ->
-       Ok (`Present (resolved_base, Filename.concat requested_masc "auth"))
+       Ok (`Present (resolved_base, Filename.concat requested_masc Common.auth_dirname))
      | Unix.S_LNK ->
        (match Unix.realpath requested_masc with
         | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
@@ -130,7 +128,7 @@ let resolve_auth_root ~resolved_base =
            | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
            | target_stats ->
              let* () = check_dir_stats target_stats in
-             Ok (`Present (resolved_masc, Filename.concat resolved_masc "auth"))))
+             Ok (`Present (resolved_masc, Filename.concat resolved_masc Common.auth_dirname))))
      | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
        Error (Printf.sprintf "the MASC root %s is not a directory" requested_masc))
 ;;

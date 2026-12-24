@@ -87,10 +87,7 @@ let resolve_owner_keeper_identity config owner_name =
 
 (** A resolved caller name tagged with the origin decided at mint time.
 
-    Replaces [Client_name_kind], a standalone string classifier whose
-    [is_transient name = String.starts_with name ~prefix:"agent-" ||
-    Nickname.is_dictionary_generated_nickname name] re-derived a name's
-    origin at auth-fallback read time. The cache and
+    The cache and
     [Client_identity.from_mcp_params] launder a known-system-ephemeral
     ["agent-…"] origin into a bare [string], so by read time the origin
     is gone and only a substring probe could recover it. Carrying the

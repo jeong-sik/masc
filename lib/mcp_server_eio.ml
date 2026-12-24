@@ -81,7 +81,7 @@ let () =
    in
    Otel_metric_store.set_tool_schema_stats ~count ~component_bytes);
   (* Wire tag-based dispatch for keeper masc_* tools.
-     See #4579: keeper_tool_dispatch_runtime uses handler registry (Tool_Board only),
+     See #4579: keeper_tool_dispatch_runtime uses handler registry (Board tools only),
      this callback adds tag-registry dispatch for ~190 more tools. *)
   Keeper_tool_shared_runtime.tag_dispatch_fn := Keeper_tag_dispatch.dispatch;
   Log.Mcp.info "Tag registry initialized: %d tools registered" (tag_registry_count ());

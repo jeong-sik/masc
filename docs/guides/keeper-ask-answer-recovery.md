@@ -34,8 +34,7 @@ Tool evidence. A newer valid reading replaces the old phase, even if the phase
 moves back. Failed or missing rereads retain a prior phase as last observed,
 explicitly unconfirmed by the latest read. A changed answer source or Task
 binding is refused; a newer submission or workspace retires old observations.
-`tui_ask_followup` records Task identity, phase, location, clock and freshness
-without free text. These observations grant no claim or resume authority, and a
+These observations grant no claim or resume authority, and a
 Task phase does not establish answer causation or completion of the whole Goal.
 
 Before this change, follow-up covered exact reaction and Tool results but no
@@ -111,8 +110,7 @@ replay an effect.
 
 Resumed Composition leaves use the original journal's source observation.
 Missing trace, session or absolute Keeper turn stays absent instead of borrowing
-it from the current run (and logs the resuming run's `resuming_trace_id` for
-operator correlation). This also prevents a nested composition from freezing a
+it from the current run. This also prevents a nested composition from freezing a
 mixture of current and original coordinates as a new producer observation. The
 current operational environment still comes from the resumed run. Note that the
 journal `source_observation` event is one-way across versions (older binaries
@@ -197,15 +195,6 @@ rename an already opened source. The answer submission freezes the same source
 reference before the POST; later list changes and reread failures cannot change
 it in retained receipt state. The receipt display distinguishes the original
 asking turn from the later answer-reaction and Tool evidence.
-
-`tui_ask_source` records the opened source and monotonic opening time;
-`tui_ask_answer_receipt` retains the question source in its receipt metadata;
-`tui_ask_answer_lifecycle` separates original submission, check/POST/reread call
-boundaries and admitted reread outcome without duplicating that receipt;
-`tui_ask_followup` names it as `question_source_turn_ref`, separate from actual
-reaction/Tool observations. Question/choice/answer text and server error details
-are excluded from these source fields. This supports joining original and later
-observations; it is not proof that a model used the answer or completed the work.
 
 | Path | Before | After in source |
 | --- | --- | --- |
@@ -314,8 +303,7 @@ Missing/unknown wire outcome stays `unsettled`; an invalid outcome field stays
 ambiguous physical identity still makes the Tool source unavailable.
 
 The TUI shows the result count/outcome distribution and latest outcome/Tool/turn alongside the retained
-answer receipt. `tui_ask_followup` logs keep the same identity and observation
-clocks and outcome counts without question text, answers or Tool input/output bodies.
+answer receipt.
 Failed, unsettled, malformed and retained earlier observations are distinguished
 from current known results. The existing
 drawn feedback block determines the remaining viewport space.

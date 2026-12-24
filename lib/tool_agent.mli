@@ -7,8 +7,8 @@ type context = {
 }
 
 (** Issue #8501: Variant SSOT for masc_agent_card.action.  Mirror in
-    [Tool_schemas_agent.agent_card_action_enum_strings] (cycle-aware,
-    sync regression test catches drift). *)
+    [config/tools/masc_agent_card.toml] (a sync regression test catches
+    drift). *)
 type agent_card_action =
   | Agent_card_get
   | Agent_card_refresh

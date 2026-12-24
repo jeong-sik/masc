@@ -87,19 +87,3 @@ let summarize_pairs pairs =
     | Both_unobserved -> { summary with both_unobserved_count = summary.both_unobserved_count + 1 })
     { same_model_identity_count = 0; distinct_model_identity_count = 0
     ; producer_unobserved_count = 0; evaluator_unobserved_count = 0; both_unobserved_count = 0 } pairs
-
-let pair_summary_to_yojson summary =
-  let observed = summary.same_model_identity_count + summary.distinct_model_identity_count in
-  let unobserved = summary.producer_unobserved_count + summary.evaluator_unobserved_count + summary.both_unobserved_count in
-  `Assoc
-    [ "observed_verdict_count", `Int observed
-    ; "unobserved_verdict_count", `Int unobserved
-    ; "same_model_identity_count", `Int summary.same_model_identity_count
-    ; "distinct_model_identity_count", `Int summary.distinct_model_identity_count
-    ; "distinct_model_identity_rate", (if observed = 0 then `Null
-        else `Float (float_of_int summary.distinct_model_identity_count /. float_of_int observed))
-    ; "unobserved_causes", `Assoc
-        [ "producer", `Int summary.producer_unobserved_count
-        ; "evaluator", `Int summary.evaluator_unobserved_count
-        ; "both", `Int summary.both_unobserved_count ]
-    ]

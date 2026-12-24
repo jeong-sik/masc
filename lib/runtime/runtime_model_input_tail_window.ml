@@ -94,8 +94,7 @@ let budget_error_to_string = function
    larger context window can still serve the same turn" -- so it is named with
    the constructor the lane loop already rotates on rather than a new one.
 
-   [limit] is [None] because it is tokens (keeper_turn_runtime_budget reads it
-   as [Provider_overflow { limit_tokens }]) and this window measures bytes.
+   [limit] is [None] because it is tokens and this window measures bytes.
    Reporting a byte figure there would be read as a token count. *)
 let budget_error_to_core_error error =
   Agent_core.Error.Api
@@ -420,20 +419,19 @@ let first_atom_at_or_after messages ~message_index =
 
 (* [suffix.(i)] is the measured size of atoms [i .. atom_count - 1];
    [suffix.(atom_count)] is 0. Suffix sums make every candidate cut a single
-   array read, so the quantized scan below stays linear in the atom count. *)
-let atom_suffix_bytes ~measure_message_bytes ~atom_count labelled =
-  let per_atom = Array.make (max atom_count 1) 0 in
+   array read. *)
+let atom_suffix_bytes ~atom_count labelled =
+  let suffix = Array.make (atom_count + 1) 0 in
   List.iter
-    (fun (msg, label) ->
+    (fun ((_, bytes), label) ->
        match label with
        | Pinned -> ()
-       | Atom index -> per_atom.(index) <- per_atom.(index) + measure_message_bytes msg)
+       | Atom index -> suffix.(index) <- suffix.(index) + bytes)
     labelled;
-  let suffix = Array.make (atom_count + 1) 0 in
   for index = atom_count - 1 downto 0 do
-    suffix.(index) <- suffix.(index + 1) + per_atom.(index)
+    suffix.(index) <- suffix.(index + 1) + suffix.(index)
   done;
-  (per_atom, suffix)
+  suffix
 ;;
 
 type measured_history =
@@ -468,9 +466,7 @@ let measure_history ~measure_message_bytes messages =
         0
         labelled
     in
-    let _, suffix =
-      atom_suffix_bytes ~measure_message_bytes:snd ~atom_count labelled
-    in
+    let suffix = atom_suffix_bytes ~atom_count labelled in
     let preamble_bytes = measure_message_bytes preamble_message in
     Atom_sizes
       { rejected_bytes; floor_bytes = pinned_bytes + preamble_bytes; suffix_bytes = suffix })
@@ -539,55 +535,30 @@ let minimum_capacity_bytes = function
     if floor_bytes < rejected_bytes then Some floor_bytes else None
 ;;
 
-(* The atoms a quantized cut may land on, in order: for every message number
-   that is a multiple of [quantum], the first atom opened at or after it. Lines
-   that fall inside one atom's span name that atom once. The grid is counted
-   in message numbers, not atoms: a list that starts after message 0 knows
-   the number of its first message but not how many atoms lie before it, so
-   only a message grid gives a tail and the whole history it ends the same
-   candidates past the tail's first line. Only unpinned messages are counted.
-   Pinned rows are composed per request -- a task reference ahead of the
-   history, the working state, the turn's carriers -- and stored history
-   holds none, so a count that skipped them would move the grid between two
-   compositions of the same history. *)
-let grid_cuts ~first_message ~quantum labelled =
-  let rec walk line next unpinned cuts = function
-    | [] -> List.rev cuts
-    | (_, Pinned) :: rest -> walk line next unpinned cuts rest
-    | (_, Atom atom) :: rest when atom <> next -> walk line next (unpinned + 1) cuts rest
-    | (_, Atom atom) :: rest ->
-      let message = first_message + unpinned in
-      if message >= line
-      then walk (((message / quantum) + 1) * quantum) (next + 1) (unpinned + 1) (atom :: cuts) rest
-      else walk line (next + 1) (unpinned + 1) cuts rest
+(* The atoms as the cut weighs them: the message number each opens at and its
+   bytes. A list that starts after message 0 knows the number of its first
+   message but not how many atoms lie before it, so the grid is counted in
+   message numbers. Only unpinned messages are counted. Pinned rows are
+   composed per request -- a task reference ahead of the history, the working
+   state, the turn's carriers -- and stored history holds none, so a count that
+   included them would move the grid between two compositions of the same
+   history. *)
+let atoms_to_cut ~first_message ~measure_message_bytes labelled =
+  let (_ : int), atoms_rev =
+    List.fold_left
+      (fun (message, atoms) (msg, label) ->
+         match label, atoms with
+         | Pinned, _ -> message, atoms
+         | Atom index, (newest, { Tail_window_laws.opens; bytes }) :: older when index = newest ->
+           let bytes = bytes + measure_message_bytes msg in
+           message + 1, (index, { Tail_window_laws.opens; bytes }) :: older
+         | Atom index, _ ->
+           let bytes = measure_message_bytes msg in
+           message + 1, (index, { Tail_window_laws.opens = message; bytes }) :: atoms)
+      (first_message, [])
+      labelled
   in
-  walk ((first_message + quantum - 1) / quantum * quantum) 0 0 [] labelled
-;;
-
-let grid_line_at_or_below ~quantum message = message / quantum * quantum
-
-(* The first grid cut whose remaining suffix fits [available_bytes].
-   Quantizing keeps the transmitted prefix byte-identical while the
-   conversation grows inside one window, which is what preserves provider
-   prompt-cache reuse between jumps (#26535 measured the alternative: a
-   per-turn sliding cut changes the prefix on every request). [None] means no
-   quantized cut is small enough and the caller must fall back to an exact
-   cut — correctness outranks cache reuse. *)
-let quantized_drop ~cuts ~available_bytes suffix =
-  List.find_opt (fun drop -> suffix.(drop) <= available_bytes) cuts
-;;
-
-(* Smallest cut of any size whose remaining suffix fits. Returns [atom_count]
-   when even the newest atom alone exceeds [available_bytes]. *)
-let exact_drop ~available_bytes ~atom_count suffix =
-  let rec scan drop =
-    if drop >= atom_count
-    then atom_count
-    else if suffix.(drop) <= available_bytes
-    then drop
-    else scan (drop + 1)
-  in
-  scan 0
+  List.rev_map snd atoms_rev
 ;;
 
 (* [assemble] and whether it prepended the synthetic preamble, which
@@ -679,37 +650,23 @@ let project_with_drop_from
     let messages = assemble ~first_message ~allow_empty_history ~atom_count ~drop:0 ~messages labelled in
     Ok { messages; dropped_atoms = 0; atom_count })
   else (
-    let per_atom, suffix =
-      atom_suffix_bytes ~measure_message_bytes ~atom_count labelled
+    let atoms = atoms_to_cut ~first_message ~measure_message_bytes labelled in
+    let drop =
+      Tail_window_laws.cut
+        (Option.value window_messages ~default:messages_per_window)
+        first_message available_bytes atoms
     in
-    let cuts =
-      grid_cuts
-        ~first_message
-        ~quantum:(max 1 (Option.value window_messages ~default:messages_per_window))
-        labelled
-    in
-    match quantized_drop ~cuts ~available_bytes suffix with
-    | Some drop ->
+    if drop >= atom_count && not allow_empty_history
+    then (
+      let newest_atom_bytes = (List.nth atoms (atom_count - 1)).Tail_window_laws.bytes in
+      Error (Newest_atom_exceeds_available { available_bytes; newest_atom_bytes }))
+    else
       Ok
         { messages =
             assemble ~first_message ~allow_empty_history ~atom_count ~drop ~messages labelled
         ; dropped_atoms = drop
         ; atom_count
-        }
-    | None ->
-      let drop = exact_drop ~available_bytes ~atom_count suffix in
-      if drop >= atom_count && not allow_empty_history
-      then
-        Error
-          (Newest_atom_exceeds_available
-             { available_bytes; newest_atom_bytes = per_atom.(atom_count - 1) })
-      else
-        Ok
-          { messages =
-              assemble ~first_message ~allow_empty_history ~atom_count ~drop ~messages labelled
-          ; dropped_atoms = drop
-          ; atom_count
-          })
+        })
 ;;
 
 let project_with_drop

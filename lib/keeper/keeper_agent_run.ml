@@ -1060,7 +1060,7 @@ let run_turn
       resume_agent_core_checkpoint
   in
   let ctx_work = prompt_ctx.Keeper_run_prompt.ctx_work in
-  (* 7. Set up agent — delegated to Keeper_run_tools *)
+  (* 7. Set up agent — delegated to Keeper_run_tools_setup *)
     let official_client_continuation = match direct_resume with
       | Some (Gate_continuation admission) -> Keeper_direct_gate_continuation.official_client admission
       | Some (Checkpoint_continuation admission) -> Keeper_direct_checkpoint_continuation.official_client admission

@@ -99,16 +99,16 @@ person-confirmation policies are unchanged.
 
 ## Measurements
 
-`distinct_runtime_count` and nullable `distinct_runtime_rate` remain diagnostic
+`distinctRuntimeCount` and nullable `distinctRuntimeRate` remain diagnostic
 comparisons of recorded runtime keys. They make no model-independence claim.
 
-`model_identity_observation` reports:
+`modelIdentityObservation` reports:
 
-- `observed_verdict_count` and `unobserved_verdict_count`;
-- `same_model_identity_count` and `distinct_model_identity_count`, comparing
+- `observedVerdictCount` and `unobservedVerdictCount`;
+- `sameModelIdentityCount` and `distinctModelIdentityCount`, comparing
   the captured submitting-response/verdict-response provider/model pair;
-- `distinct_model_identity_rate`, `null` when no complete pair was observed;
-- `unobserved_causes`, separating absent producer, evaluator, and both.
+- `distinctModelIdentityRate`, `null` when no complete pair was observed;
+- `unobservedCauses`, separating absent producer, evaluator, and both.
 
 The ledger checks producer actor and evaluator runtime consistency before a
 pair can count. Missing or malformed identity data never becomes a measured

@@ -78,6 +78,7 @@ fn wrong_orders_stop_the_sound_and_say_why() {
         (begin(7, 0, 0), Trouble::SoundsAlready),
         (order(4, &[8]), Trouble::NoNote),
         (order(5, &[8, 10]), Trouble::NoNote),
+        (order(5, &[7, 0]), Trouble::NotAnOrder),
         (order(6, &[8]), Trouble::NoNote),
     ];
     for (words, trouble) in wrong {
@@ -105,7 +106,7 @@ impl Chance {
 }
 
 #[test]
-fn nothing_that_is_said_ends_the_program() {
+fn whatever_is_said_the_sound_stays_a_number() {
     let mut chance = Chance(20261224);
     let mut followed = 0;
     for _ in 0..3000 {
@@ -122,8 +123,10 @@ fn nothing_that_is_said_ends_the_program() {
             };
         }
         followed += i32::from(sound.follow(&words).is_ok());
+        let is_number = |sound: &mut Sound| render(sound).iter().all(|x| x.is_finite());
+        assert!(is_number(&mut sound), "{words:?}");
         let _ = sound.follow(&order(4, &[1]));
-        render(&mut sound);
+        assert!(is_number(&mut sound), "{words:?}");
     }
     assert!((500..2900).contains(&followed), "{followed} were followed");
 }

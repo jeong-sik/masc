@@ -28,7 +28,7 @@ let warn_ignored_config_root_full_catalogs
     if Option.is_some (existing_file path)
     then
       Log.Misc.warn
-        "model_catalog: ignoring retired config-root full catalog %s; the AGENT_CORE embedded catalog is the only place a provider or model fact is written"
+        "model_catalog: ignoring retired config-root full catalog %s; only the catalog built into AGENT_CORE is read"
         path)
 
 (* A config-load failure (runtime.toml) must not be reported

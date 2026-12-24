@@ -46,9 +46,8 @@ let trim_token_edges = trim_edges ~workspace:false
 
 (* Markdown code spans and fences are not address text. A comment that
    mentions `@internals/libs/datadogRum`, `@/lib/constants` or `@@` is
-   discussing code, and tokenizing inside those regions turns every such
-   comment into Malformed_targets and rejects it whole. Live board comments
-   carry exactly those three shapes.
+   discussing code, and tokenizing inside those regions would read an address
+   nobody wrote. Live board comments carry exactly those three shapes.
 
    Blanking rather than deleting keeps the surrounding text separated: a
    fence between two words must not join them into one token. Content is

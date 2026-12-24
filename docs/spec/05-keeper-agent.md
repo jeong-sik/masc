@@ -272,7 +272,7 @@ turn, and latency values remain observations.
 
 ### 7.2 Eval Harness (`lib/eval_harness.ml`)
 
-시나리오 기반 행동 평가. `scenario`·grader·metric 타입과 pass@k 요약(`summarize_runs`)을 정의한다. grader(`Deterministic`, `ModelBased`)는 적용하지 않는다. 점수(`weighted_score`)와 `passed` 는 호출자가 만든 run 에 담겨 오고, `summarize_runs` 는 그 평균과 pass@k 를 낸다. 호출자는 `test/coding_eval_report.ml` 하나다. tool expectation 검사 함수는 정의돼 있고 부르는 곳이 없다.
+코딩 평가의 실행 기록 타입과 pass@k 요약(`summarize_runs`), 글 보고서(`report_to_string`)를 정의한다. 점수(`weighted_score`)와 `passed` 는 호출자가 만든 run 에 담겨 오고, `summarize_runs` 는 그 평균과 pass@k 를 낸다. 호출자는 `test/coding_eval_report.ml` 하나다.
 
 ### 7.3 Trajectory (`lib/trajectory/trajectory.ml`)
 
@@ -386,16 +386,16 @@ switch로 올라가지 않는다. 취소나 메모리 부족처럼 예약된 예
 
 ## 9. Configuration
 
-### 9.1 keeper_config.ml 핵심 파라미터
+### 9.1 핵심 파라미터
 
-모든 환경변수는 `MASC_KEEPER_` 접두사를 사용한다. 전체 목록은 `lib/keeper/keeper_config.ml` 참조.
+모든 환경변수는 `MASC_KEEPER_` 접두사를 사용한다. 전체 목록은 `lib/config/keeper_runtime_setting_registry.ml` 참조.
 
 
 **Unified Turn**: runtime/provider capabilities determine temperature and output
 token intent. MASC observes turn/token/cost usage but does not impose a
 Keeper work budget.
 
-**Other**: `DEBUG`(0), `BOOTSTRAP_PROACTIVE_WARMUP_SEC`(60)
+**Other**: `MASC_KEEPER_DEBUG`
 
 **Context capacity**: handoff decisions are typed capacity signals. They do not classify model text or infer goals; semantic decisions remain at the model boundary.
 

@@ -60,9 +60,11 @@ proofs/trpg_screen	MascTrpgScreen	TrpgScreenLaws.v	trpg_screen_laws	lib/trpg_scr
 proofs/keeper_fork_effects	MascKeeperForkEffects	KeeperForkEffectsLaws.v	keeper_fork_effects_laws	lib/keeper_scheduling_laws	53
 proofs/shadow_comparison	MascShadowComparison	ShadowComparisonLaws.v	shadow_comparison_laws	lib/radio_clock_laws	18
 proofs/record_reading	MascRecordReading	RecordReadingLaws.v	record_reading_laws	lib/record_reading_laws	4
+proofs/kept_requests	MascKeptRequests	KeptRequestLaws.v	kept_request_laws	lib/kept_request_laws	10
 proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	47
 proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	16
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	13
+proofs/tail_window	MascTailWindow	TailWindowLaws.v	tail_window_laws	lib/runtime	7
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23
 proofs/browser_input	MascBrowserInput	BrowserInputLaws.v	browser_input_laws	lib/browser_input_laws	8
 proofs/browser_opening	MascBrowserOpening	BrowserOpeningLaws.v	browser_opening_laws	lib/browser_opening_laws	6
@@ -81,4 +83,3 @@ proofs/music_notes	MascMusicNotes	MusicNotesLaws.v	music_notes_laws	lib/music_no
 proofs/music_stages	MascMusicStages	MusicStagesLaws.v	music_stages_laws	lib/music_stages_laws	8
 proofs/soundfont_reading	MascSoundfontReading	SoundfontReadingLaws.v	soundfont_reading_laws	lib/soundfont_reading_laws	9
 proofs/object_fields	MascObjectFields	ObjectFieldsLaws.v	object_fields_laws	lib/json_field	9
-proofs/kept_requests	MascKeptRequests	KeptRequestLaws.v	kept_request_laws	lib/kept_request_laws	9

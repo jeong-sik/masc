@@ -10,5 +10,6 @@ Print Assumptions asking_again_changes_nothing.
 Print Assumptions an_id_is_not_used_twice.
 Print Assumptions an_unsure_worker_tells_nothing.
 Print Assumptions a_request_that_waits_can_be_listed.
+Print Assumptions a_request_waits_only_while_it_fits.
 Print Assumptions every_waiting_request_is_listed_once.
 Print Assumptions a_page_fits_its_reply.

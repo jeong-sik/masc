@@ -38,13 +38,26 @@ type t =
     that starts past it has nothing to place. *)
 val read : config:Workspace.config -> keeper_name:string -> trace_id:string -> t
 
-(** The message to read back to ({!Keeper_turn_history.load}'s [from]); 0 or
-    less for the whole history. It lies before [message], so every place has a
-    message of the history before it, as it has in the whole history. And it
-    lies at or before [message]'s line on every grid a runtime counts its
-    capacity cut on
-    ({!Runtime_model_input_tail_window.grid_line_at_or_below}), so the cut
-    lands where it does on the whole history. *)
+(** The message to read back to ({!Keeper_turn_history.load}'s [from]); 0 for
+    the whole history. It lies before [message], so every place has a message
+    of the history before it, as it has in the whole history. And it lies at
+    or before a line of every grid a runtime counts its capacity cut on. *)
 val from : t -> int
+
+(** Where to read back to instead, when the history read from {!from} starts
+    too late: [messages], whose first is message [first_message] of the whole
+    history. [None] when it starts early enough, or when the earliest place is
+    not in it.
+
+    The earliest place may fall inside an atom, as the end of a turn that
+    stopped between two results of one call does. A request then starts at the
+    message that opened the atom, and that message may lie before the line
+    {!from} chose. Read back to a line before the opening message, the later of
+    the place and the capacity cut is the same atom as on the whole history
+    ([the_end_starts_where_the_whole_history_does] of [proofs/tail_window]).
+    The end of the history counts as inside its newest atom, which the next
+    message may join. A history read back to there gives [None]. *)
+val further_back :
+  t -> first_message:int -> Agent_core.Types.message list -> int option
 
 val to_string : t -> string

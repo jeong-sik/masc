@@ -36,7 +36,10 @@ let stage given =
 
 let identity = [ "goal_id"; "request_id"; "verification_run_id" ]
 
+(* The keys go in the order in which the record is written, so the host is sent
+   the same bytes before and after a start. *)
 let read sent =
+  let sent = Yojson.Safe.sort sent in
   let* given = fields "appraisal request" ~optional:[ "task_id" ]
       [ "request_id"; "identity"; "stage"; "input"; "schema"; "prompt" ] sent in
   let* id = text given "request_id" in

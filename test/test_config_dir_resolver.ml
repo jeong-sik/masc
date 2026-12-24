@@ -279,11 +279,6 @@ let test_rfc0121_masc_root () =
     "/x/.masc"
     (Config_dir_resolver.masc_root ~base_path:"/x")
 
-let test_rfc0121_auth_dir () =
-  check string "auth_dir under .masc"
-    "/x/.masc/auth"
-    (Config_dir_resolver.auth_dir ~base_path:"/x")
-
 let test_rfc0121_credentials_dir () =
   check string "credentials_dir under .masc"
     "/x/.masc/credentials"
@@ -600,7 +595,6 @@ let () =
       ( "rfc_0121_accessors",
         [
           test_case "masc_root" `Quick test_rfc0121_masc_root;
-          test_case "auth_dir" `Quick test_rfc0121_auth_dir;
           test_case "credentials_dir" `Quick test_rfc0121_credentials_dir;
           test_case "repos_dir" `Quick test_rfc0121_repos_dir;
           test_case "tmp_dir" `Quick test_rfc0121_tmp_dir;

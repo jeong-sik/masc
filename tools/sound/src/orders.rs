@@ -123,7 +123,7 @@ pub fn next(words: &mut &[i32]) -> Result<Order, Trouble> {
         (2, own) => line(own),
         (3, own) => begin(own),
         (4, &[note]) => Some(Order::LetGo(note)),
-        (5, &[note, blocks]) => Some(Order::CutOff(note, blocks as f32)),
+        (5, &[note, blocks]) if blocks > 0 => Some(Order::CutOff(note, blocks as f32)),
         (6, &[note]) => Some(Order::End(note)),
         _ => None,
     }
@@ -199,16 +199,19 @@ fn line(words: &[i32]) -> Option<Order> {
     Some(Order::Move(which, Box::new(line)))
 }
 
+/// A held note that loses this much is silent.
+const ALL: i32 = 1000;
+
 fn lengths(words: &[i32; LENGTHS]) -> Option<Lengths> {
     let &[waits, rises, holds, falls, lost, sinks, fades] = words;
     // The rules promise all of this. Without it a level would not be a number.
     let whole = words.iter().all(|&w| w >= 0) && rises > 0 && falls > 0 && fades > 0;
-    whole.then_some(Lengths {
+    (whole && lost <= ALL).then_some(Lengths {
         waits: waits as f32,
         rises: rises as f32,
         holds: holds as f32,
         falls: falls as f32,
-        loses: lost as f32 / 1000.,
+        loses: lost as f32 / ALL as f32,
         sinks: sinks as f32,
         fades: fades as f32,
     })

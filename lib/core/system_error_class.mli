@@ -20,10 +20,10 @@ type t =
     [Unix.error] is a foreign closed variant with far more constructors than
     any call site decides on.  Call sites must not match on its constructors
     with a catch-all arm, because a constructor added by a new OCaml release
-    would silently take that arm.  [errno_of_unix_error] is the only place
-    that lists every [Unix.error] constructor; call sites match on [errno]
-    and name each case, so a case added here is a compile error at every
-    site that has to decide on it. *)
+    would silently take that arm.  A call site that decides on a few errnos
+    matches on [errno] and names each case, so a case added here is a compile
+    error at every such site.  A module that needs an answer for every errno
+    lists the [Unix.error] constructors itself, without a catch-all arm. *)
 type errno =
   | Emfile  (** Per-process file descriptor table is full. *)
   | Enfile  (** System-wide file table is full. *)

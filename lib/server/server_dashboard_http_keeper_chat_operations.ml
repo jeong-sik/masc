@@ -533,9 +533,8 @@ let turn_events_page ~turn_ref ~turn_state ~since_seq ~redact_text page =
     ~since_seq ~redact_text page
 ;;
 
-(* How long a [follow=true] read waits for the turn's journal to grow. It
-   stays below the TUI's 10 s request timeout ([bin/masc_tui_http.ml]), so a
-   quiet turn's read ends as an empty page rather than a client timeout. It
+(* How long a [follow=true] read waits for the turn's journal to grow. A
+   quiet turn's read ends as an empty page. It
    also ends a read whose client left: with the serving domain off, the
    handler runs on the connection's fiber and cannot see the client go. *)
 let follow_wait_s = 8.0

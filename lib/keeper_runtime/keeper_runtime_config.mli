@@ -83,7 +83,8 @@ val apply_saved : base_path:string -> (unit, load_failure) result
     {!Keeper_runtime_setting_registry.on_save_settings} in force: a key the
     file no longer holds goes back to this build's default. Every other row
     keeps the value the server started with. The file is judged as
-    {!load_and_apply} judges it, so a file that fails changes nothing. *)
+    {!load_and_apply} judges it, so a file that fails changes nothing. A file
+    that is not there fails too: a save has just written it. *)
 
 val ignored_file_owned_env_warnings :
   ?env_lookup:(string -> string option) -> unit -> (string * string) list

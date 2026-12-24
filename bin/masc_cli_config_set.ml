@@ -63,19 +63,37 @@ let when_the_server_uses changes =
   let at_once, after_restart =
     List.partition
       (fun change ->
-         match Runtime_setting_set.applies change with
+         match (Runtime_setting_set.setting change).applies with
          | Keeper_runtime_setting_registry.On_save -> true
          | Keeper_runtime_setting_registry.After_restart -> false)
       changes
   in
-  match at_once, after_restart with
-  | _, [] -> "The running server uses these now."
-  | [], _ -> "The running server applies these when it restarts."
-  | _, _ ->
+  let overridable =
+    List.filter_map
+      (fun change ->
+         let setting = Runtime_setting_set.setting change in
+         if Keeper_runtime_setting_registry.reads_process_env setting
+         then Some setting.env_name
+         else None)
+      at_once
+  in
+  let when_used =
+    match at_once, after_restart with
+    | _, [] -> "The running server uses these now."
+    | [], _ -> "The running server applies these when it restarts."
+    | _, _ ->
+      Printf.sprintf
+        "The running server uses %s now, and %s when it restarts."
+        (keys_of at_once)
+        (keys_of after_restart)
+  in
+  match overridable with
+  | [] -> when_used
+  | names ->
     Printf.sprintf
-      "The running server uses %s now, and %s when it restarts."
-      (keys_of at_once)
-      (keys_of after_restart)
+      "%s It keeps to %s when it was started with that variable set."
+      when_used
+      (String.concat ", " names)
 
 let report_server ~outcome changes =
   let keys = keys_of changes in

@@ -49,9 +49,8 @@ end
 
 (** {1 Keeper turn} *)
 
-(** The runtime.toml layer under [Keeper_config]'s [keeper.turn.*] runtime
-    params: their default thunks and validation bounds. A default is in the
-    runtime.toml this build carries ({!Shipped_runtime_toml}). *)
+(** The size and the model request of a turn. A default is in the runtime.toml
+    this build carries ({!Shipped_runtime_toml}). *)
 module KeeperTurn : sig
   val batch_limit_env : string
   val batch_limit_toml_key : string

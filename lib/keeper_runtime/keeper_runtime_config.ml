@@ -877,12 +877,12 @@ let load_and_apply_document ~base_path =
 let apply_saved ~base_path =
   match admitted_document ~base_path with
   | Result.Error failure -> Result.Error failure
-  | Ok admitted ->
-    let doc =
-      match admitted with
-      | Some (_path, doc, _warnings) -> doc
-      | None -> []
-    in
+  | Ok None ->
+    Result.Error
+      { kind = Read
+      ; message = Printf.sprintf "%s was saved and cannot be found" (toml_path ~base_path)
+      }
+  | Ok (Some (_path, doc, _warnings)) ->
     let rows = Keeper_runtime_setting_registry.on_save_settings in
     Eio_guard.with_mutex apply_sequence_mutex (fun () ->
       List.iter

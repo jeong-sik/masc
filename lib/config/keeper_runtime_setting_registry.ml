@@ -587,7 +587,6 @@ let all =
            ~max:Env_config_keeper.KeeperTurn.batch_limit_max
            ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperTurn.batch_limit ())))
-      ~applies:On_save
       ~env_name:Env_config_keeper.KeeperTurn.batch_limit_env
       ~toml_key:Env_config_keeper.KeeperTurn.batch_limit_toml_key
       ~value_kind:(Integer Number_unit.Count)

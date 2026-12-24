@@ -13,10 +13,11 @@
     no server of this workspace answers (RFC-0482).
     [install ~sw ~base_path] forks a fiber on [sw] that waits for each move
     without polling, puts the values that hold without a restart in force
-    ({!Keeper_runtime_config.apply_saved}) and sends
-    {!Runtime_config_changed_event} to the observers. Commits that land together send one signal. An edit
-    made to the file outside the server has no writer here and is not
-    announced.
+    ({!Keeper_runtime_config.apply_saved}), sends
+    {!Runtime_config_changed_event} to the observers and wakes the Keepers that
+    sleep on a longer interval ({!Server_keeper_cadence}). Commits that land
+    together send one signal. An edit made to the file outside the server has no
+    writer here and is not announced.
 
     A failed broadcast is counted on [keeper_sse_broadcast_failures] and logged
     at WARN. Values that could not be put in force are logged at ERROR and the

@@ -240,7 +240,6 @@ type patch_response = {
   snapshot_id : string option;
   snapshot_path : string option;
   reload_scope : reload_scope;
-  unified_diff : string;
   diff_hunks : diff_hunk list;
   validation_warnings : string list;
 }

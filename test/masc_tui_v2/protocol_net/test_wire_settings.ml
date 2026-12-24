@@ -119,8 +119,7 @@ let test_wire_config () =
   in
   ignore (expect_err "receipt cannot promise an unsupported reload scope"
             (Wire_config.decode_patch_response unsupported) : string);
-  Alcotest.(check int) "1 diff hunk" 1 (List.length patch_resp.diff_hunks);
-  Alcotest.(check bool) "unified_diff non-empty" true (String.length patch_resp.unified_diff > 0)
+  Alcotest.(check int) "1 diff hunk" 1 (List.length patch_resp.diff_hunks)
 
 let test_round3_wire_config_unset_sentinels () =
   (* R3-P1-1: non-secret Registry.all sentinel display strings on boolean/float/int

@@ -4,6 +4,10 @@
 0.90.0에서 읽힙니다. 쓰지 않게 된 키 여덟 개가 들어 있어 시작할 때마다 경고가
 나올 뿐입니다. 그 줄을 지우는 명령은 3단계에 있습니다.
 
+**0.49.0이나 그보다 오래된 버전에서부터 쓰던 작업 공간이면 꼭 고쳐야 하는 키가 있을 수
+있습니다.** 올릴 때 `runtime.toml`은 바뀌지 않으므로 그때의 키가 남아 있습니다. 3-1의 명령이
+함께 고칩니다.
+
 0.88.0에서 바로 올리지 않습니다. 먼저
 [0.88.0에서 0.89.0으로 올리기](upgrade-0.88-to-0.89.ko.md)를 끝냅니다.
 
@@ -105,6 +109,18 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 `DashboardShellCounts.tasks`와 `DashboardShellScorecard`의 Task 수도 이제 `null`일 수 있습니다.
 Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으로 읽은 수를 보여 줬습니다 (#62224).
 
+**승인 요청의 입력은 비밀값을 가려서 보냅니다** (#62451). 이름이 그대로라 쿼리는 거절되지 않고
+값만 달라집니다. 승인 요청을 읽는 앱이 있으면 확인합니다.
+
+- GraphQL `DashboardGatePendingApproval.inputJson`과 `inputPreview`, 그리고
+  `GET /api/v1/dashboard/gate`의 `input`과 `input_preview`는 가린 입력입니다. 가린 것이 있는지는
+  `inputMasked`(`input_masked`)로 봅니다.
+- 원문이 필요하면 `originalInputJson`(`original_input`)을 읽습니다. 가린 것이 없으면
+  `null`이고, 그때는 `inputJson`이 원문입니다.
+- 원문은 그 요청에 답할 수 있는 사람이 로그인한 세션으로 읽을 때만 옵니다. 관리자도 남의 개인
+  Keeper가 한 요청에서는 `null`을 받습니다. **개인 액세스 토큰이나 서비스 자격으로 읽는 앱은 관리자
+  권한이 있어도 늘 `null`을 받습니다.** `inputMasked`가 참인데 원문이 `null`이면 이 경우입니다.
+
 Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **Hive에 기록이 없다고 쓰는
 앱이 없는 것은 아닙니다.** 기록을 보내지 않는 앱은 나오지 않으므로, 앱을 만든 사람에게
 묻거나 앱의 소스에서 위 이름을 찾습니다.
@@ -144,6 +160,7 @@ grep -rnE \
   -e 'masc_(dashboard_execution_render_phase_seconds|dashboard_snapshot_latency_seconds|dashboard_metric_all_zeros|keeper_lifecycle_malformed_total|telemetry_unified_source_read_failures_total|tool_assignment_telemetry_failures_total)' \
   -e '(SYSTEM_LOG|preservedLaneSettings|skippedLanes|MASC_PORT|--print-port|disconnect_account)' \
   -e '(tasks/result|tasks/list)' \
+  -e '(dashboardGate|DashboardGatePendingApproval|/api/v1/dashboard/gate)([^a-zA-Z/_-]|$)' \
   "$WATCHERS"
 ```
 
@@ -157,6 +174,8 @@ grep -rnE \
   빠집니다 (#62222).
 - `dashboardShell`, `dashboardTools`, `setupInventory`는 이름은 남고 안의 칸이 줄었습니다. 위
   표의 칸을 묻는지 봅니다.
+- `dashboardGate`나 `/api/v1/dashboard/gate`가 나오면, 승인 요청의 입력을 원문으로 쓰는지
+  봅니다. 쓴다면 위의 설명대로 고칩니다 (#62451).
 - 모델 설정을 바꾸거나 읽던 스크립트는 아래처럼 고칩니다 (#62416). 대신 쓸 주소와
   `modelSettings`는 0.89.0에도 있습니다.
 
@@ -209,6 +228,9 @@ grep -rnE \
 echo '== 3-1 runtime.toml의 없어진 키'
 grep -nE '(^|[^A-Za-z0-9_])(listener_retry_interval_sec|refresh_interval_sec|execution_timeout_sec|execution_trust_timeout_sec|shell_timeout_sec|shell_light_timeout_sec|shell_prewarm_inner_timeout_sec|shell_prewarm_outer_timeout_sec)[[:space:]"]*=' \
   "$M/config/runtime.toml"
+echo '== 3-1 runtime.toml에서 꼭 고칠 키'
+grep -niE '^[^#]*(max-prompt-bytes|supports-reasoning-budget|no[-_]thinking[-_]control)' \
+  "$M/config/runtime.toml"
 echo '== 3-2 TRPG 테이블 선언'
 if [ -d "$M/config/lane-addons" ]; then
   find -L "$M/config/lane-addons" -type f -name '*.toml' \
@@ -259,7 +281,9 @@ fi
 echo '== 끝'
 ```
 
-- 「3-1」에는 대개 여덟 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던 키입니다.
+- 「3-1 runtime.toml의 없어진 키」에는 대개 여덟 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던
+  키입니다.
+- **「3-1 runtime.toml에서 꼭 고칠 키」에 나온 것이 있으면 3-1을 건너뛸 수 없습니다.**
 - 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「5-2」는 나온 것만 해당합니다. 적어 두세요. 3-4는 서버를 멈춘
   뒤에 봅니다.
 - `== 끝`이 나오지 않거나, `Permission denied`나 「읽지 못했습니다」가 나오면 확인하지
@@ -490,11 +514,21 @@ PY
 
 ### 3-1. `runtime.toml`의 없어진 키
 
-**지우지 않아도 서버는 시작합니다.** 0.90.0은 이 여덟 개를 쓰지 않고, 남아 있으면
+**꼭 고쳐야 하는 것.** 하나라도 남아 있으면 0.90.0은 이 파일을 거절합니다. 서버는 설정 모드로
+켜지고, 고쳐서 저장할 때까지 Keeper가 하나도 시작하지 않습니다 (#62300). 0.89.0은 앞의 두 키를
+읽지 않고 넘어갔고 세 번째 값은 `"none"`으로 읽었으므로, 고쳐도 동작은 달라지지 않습니다.
+
+| 표 | 고칠 것 |
+|---|---|
+| `[models.<이름>]` | `max-prompt-bytes`를 지웁니다 |
+| `[models.<이름>.capabilities]` | `supports-reasoning-budget`을 지웁니다 |
+| `[models.<이름>.capabilities]` | `thinking-control-format = "no-thinking-control"`을 `"none"`으로 바꿉니다 |
+
+**지우지 않아도 되는 것.** 0.90.0은 아래 여덟 개를 쓰지 않고, 남아 있으면
 시작할 때마다 키마다 경고를 로그에 남깁니다 (#62222, #62224, #62353). 지우면 경고가 없어집니다.
 값을 옮길 곳은 없습니다. 이 키가 조절하던 배경 갱신이 없어졌습니다.
 
-이 여덟 개가 아닌 모르는 키는 전처럼 거절합니다. 이름을 잘못 적은 키가 있으면 4단계의
+위의 두 표에 없는 모르는 키는 전처럼 거절합니다. 이름을 잘못 적은 키가 있으면 4단계의
 검사가 알려 줍니다.
 
 | 표 | 지울 수 있는 키 |
@@ -502,6 +536,8 @@ PY
 | `[bootstrap]` | `listener_retry_interval_sec` |
 | `[operator]` | `refresh_interval_sec` |
 | `[dashboard]` | `execution_timeout_sec`, `execution_trust_timeout_sec`, `shell_timeout_sec`, `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec` |
+
+아래 명령이 두 가지를 모두 고칩니다.
 
 ```sh
 # [고치기-키]
@@ -515,20 +551,28 @@ GONE = {
                   "shell_light_timeout_sec", "shell_prewarm_inner_timeout_sec",
                   "shell_prewarm_outer_timeout_sec"},
 }
+OLD_VALUE = r'(?i)(\s*thinking-control-format\s*=\s*)(["\'])\s*no[-_]thinking[-_]control\s*\2'
 path = os.path.realpath(sys.argv[1])
 with open(path, encoding="utf-8", newline="") as f:
     lines = f.read().splitlines(keepends=True)
-table, kept, dropped = "", [], []
+table, kept, dropped, changed = "", [], [], []
 for number, line in enumerate(lines, 1):
     header = re.match(r"\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?$", line)
     if header or re.match(r"\s*\[\[", line):
         table = header.group(1) if header else ""
     key = re.match(r"\s*([A-Za-z0-9_-]+)\s*=", line)
-    if key and key.group(1) in GONE.get(table, ()):
+    gone = GONE.get(table, ())
+    if table.startswith("models."):
+        in_capabilities = table.endswith(".capabilities")
+        gone = {"supports-reasoning-budget"} if in_capabilities else {"max-prompt-bytes"}
+        if in_capabilities and re.match(OLD_VALUE, line):
+            changed.append("%d: %s" % (number, line.strip()))
+            line = re.sub(OLD_VALUE, r'\1"none"', line, count=1)
+    if key and key.group(1) in gone:
         dropped.append("%d: %s" % (number, line.strip()))
     else:
         kept.append(line)
-if dropped:
+if dropped or changed:
     new = path + ".masc-new"
     with open(new, "w", encoding="utf-8", newline="") as f:
         f.writelines(kept)
@@ -538,10 +582,16 @@ if dropped:
     os.replace(new, path)
 print("\n".join(dropped))
 print("지운 줄: %d" % len(dropped))
+print("\n".join(changed))
+print("바꾼 줄: %d" % len(changed))
 PY
+grep -niE '^[^#]*(max-prompt-bytes|supports-reasoning-budget|no[-_]thinking[-_]control)' \
+  "$M/config/runtime.toml" || echo '꼭 고칠 키가 남아 있지 않습니다'
 ```
 
-지운 줄이 모두 나옵니다. 다시 실행하면 `지운 줄: 0`이 나오고 파일은 그대로입니다. 지운 키를
+지운 줄과 바꾼 줄(바꾸기 전 글)이 모두 나옵니다. 다시 실행하면 둘 다 0이 나오고 파일은
+그대로입니다. 마지막에 `꼭 고칠 키가 남아 있지 않습니다`가 나와야 합니다. 대신 줄이 나오면 그
+줄을 손으로 고칩니다. 지운 키를
 설명하던 주석은 남습니다. 이 명령은 위의 표 이름으로 적힌 것만 지웁니다. 표를 다르게 적은
 파일(예: `dashboard = { … }`)에서는 남을 수 있고, 그러면 4단계의 검사가 경고로 그 키를
 알려 줍니다. 손으로 지우거나 그대로 둡니다.
@@ -796,6 +846,8 @@ curl -fsS "$SERVER/health?full=1" |
   - **가리지 못할 수 있습니다:** `-p` 같은 짧은 플래그의 값, 빈칸이나 셸 기호, `$`, `*`,
     쉼표, 역슬래시가 든 값, 파일 이름인 값. 명령이 하는 일일 수 있어 그대로 보여 줍니다.
     TUI의 미리보기는 등록한 비밀값을 찾지 않습니다.
+  - 대시보드는 가린 값이 있으면 그렇다고 알려 줍니다. 원문은 그 요청에 답할 수 있는 사람만
+    「민감값 표시」를 눌러 봅니다 (#62451).
   - 승인 화면을 녹화하거나 공유한다면 비밀값이 보일 수 있다고 여깁니다.
 - **모델을 고치는 화면이 하나로 모였습니다.** 대시보드의 **모델** 화면이 Observability의 Model
   Routing과 설정 원문, Settings의 Providers & Models와 Routing & Failover를 대신합니다. 옛

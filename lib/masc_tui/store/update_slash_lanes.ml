@@ -74,7 +74,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
       match Yojson.Safe.from_string raw with
       | `Assoc _ as action ->
           let runtime, request_id =
-            Runtime_store.next_addon_request_id m.runtime
+            Runtime_addons_store.next_addon_request_id m.runtime
           in
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make ~ko:("애드온 액션 실행 중: " ^ instance_id)
@@ -283,7 +283,7 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
       | None ->
           Option.map
             (fun (cl : Wire_runtime.browser_client_row) -> cl.client_id)
-            (Runtime_store.selected_browser_client m.runtime)
+            (Runtime_browser_store.selected_browser_client m.runtime)
     in
     let tid, url_opt =
       match tab_opt with
@@ -294,7 +294,7 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
             | Some c -> (
                 match
                   Observed.to_option
-                    (Runtime_store.browser_tabs_for ~client_id:c m.runtime)
+                    (Runtime_browser_store.browser_tabs_for ~client_id:c m.runtime)
                 with
                 | Some resp -> (
                     match
@@ -309,7 +309,7 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
           in
           (Some t, found_url)
       | None -> (
-          match Runtime_store.selected_browser_tab m.runtime with
+          match Runtime_browser_store.selected_browser_tab m.runtime with
           | Some tb -> (Some tb.id, Some tb.url)
           | None -> (None, None))
     in

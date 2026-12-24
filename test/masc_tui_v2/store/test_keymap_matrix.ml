@@ -862,12 +862,12 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     ]
   in
   let runtime =
-    Runtime_store.empty
-    |> Runtime_store.apply_runtime_resolved ~observed_at:t0 runtime_resolved
-    |> Runtime_store.apply_usage_windows ~observed_at:t0
+    Runtime_state.empty
+    |> Runtime_spend_store.apply_runtime_resolved ~observed_at:t0 runtime_resolved
+    |> Runtime_accounts_store.apply_usage_windows ~observed_at:t0
          (usage_windows)
-    |> Runtime_store.apply_tools_dashboard ~observed_at:t0 tools
-    |> Runtime_store.apply_connectors ~observed_at:t0 connectors
+    |> Runtime_tools_store.apply_tools_dashboard ~observed_at:t0 tools
+    |> Runtime_connectors_store.apply_connectors ~observed_at:t0 connectors
   in
   let healthy_metrics : Wire_infra.tool_metrics_24h =
     Wire_infra.Tools_measured
@@ -1236,35 +1236,35 @@ let test_axis_a_screen_dive_matrix () =
       , {
           (with_ws Nav.Runtime base) with
           runtime =
-            Runtime_store.set_tab Nav.Runtime_models base.runtime;
+            Runtime_state.set_tab Nav.Runtime_models base.runtime;
         } );
       ( "Runtime/Efficiency/Wide"
       , {
           (with_ws Nav.Runtime base) with
           runtime =
-            Runtime_store.set_tab Nav.Runtime_efficiency_spend base.runtime;
+            Runtime_state.set_tab Nav.Runtime_efficiency_spend base.runtime;
         } );
       ( "Runtime/JobRuns/Wide"
       , {
           (with_ws Nav.Runtime base) with
           runtime =
-            Runtime_store.set_tab Nav.Runtime_job_runs base.runtime;
+            Runtime_state.set_tab Nav.Runtime_job_runs base.runtime;
         } );
       ( "Runtime/Tools/Wide"
       , {
           (with_ws Nav.Runtime base) with
-          runtime = Runtime_store.set_tab Nav.Runtime_tools_usage base.runtime;
+          runtime = Runtime_state.set_tab Nav.Runtime_tools_usage base.runtime;
         } );
       ( "Runtime/Connectors/Wide"
       , {
           (with_ws Nav.Runtime base) with
-          runtime = Runtime_store.set_tab Nav.Runtime_connectors base.runtime;
+          runtime = Runtime_state.set_tab Nav.Runtime_connectors base.runtime;
         } );
       ( "Runtime/AddonsBrowser/Wide"
       , {
           (with_ws Nav.Runtime base) with
           runtime =
-            Runtime_store.set_tab Nav.Runtime_addons_browser base.runtime;
+            Runtime_state.set_tab Nav.Runtime_addons_browser base.runtime;
         } );
       ( "Infra/Sandboxes/Wide"
       , {
@@ -2024,7 +2024,7 @@ let test_journeys_slash_palette_filter () =
   record_case ();
   let rt_c = Runtime_store.set_filter "discord" base.runtime in
   Alcotest.(check int) "J9 Runtime Connectors filter narrows connectors to 1" 1
-    (List.length (Runtime_store.filtered_connectors rt_c));
+    (List.length (Runtime_connectors_store.filtered_connectors rt_c));
   let inf_s = Infra_store.set_filter "beta" base.infra in
   Alcotest.(check int) "J9 Infra Sandboxes filter narrows to beta" 1
     (List.length ((Infra_store.sandbox_view ~fleet:base.fleet inf_s).entries));
@@ -2631,7 +2631,7 @@ let test_journeys_tab_multipane_dives_safety () =
     {
       base with
       nav = { base.nav with workspace = Nav.Runtime };
-      runtime = Runtime_store.set_tab Nav.Runtime_job_runs base.runtime;
+      runtime = Runtime_state.set_tab Nav.Runtime_job_runs base.runtime;
     }
   in
   let m_rt_ko_f, _ = step m_rt_ko (char_key "ㄹ") in
@@ -4435,10 +4435,10 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         };
       runtime =
         base.runtime
-        |> Runtime_store.set_tab Nav.Runtime_addons_browser
-        |> Runtime_store.apply_lane_addons ~observed_at:t0 many_addons
-        |> Runtime_store.apply_browser_lane ~observed_at:t0 many_clients
-        |> Runtime_store.apply_browser_tabs ~observed_at:t0
+        |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_addons_store.apply_lane_addons ~observed_at:t0 many_addons
+        |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 many_clients
+        |> Runtime_browser_store.apply_browser_tabs ~observed_at:t0
              ~client_id:"ego-client-00" many_tabs;
     }
   in
@@ -4461,7 +4461,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   in
   let machine_for model =
     Option.map
-      (fun (view : Runtime_store.machine_view) -> view.subscription.source)
+      (fun (view : Runtime_state.machine_view) -> view.subscription.source)
       (Model.active_machine_view model)
   in
   let enter_opens_dos_screen (model : Model.t) =
@@ -4509,7 +4509,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let picture rgba = Ok { Masc_tui_term.Png_decode.width = 1; height = 1; rgba = Bytes.of_string rgba } in
   let shown model =
     match Model.active_machine_view model with
-    | Some { screen = Runtime_store.Screen_shown { rgba; _ }; _ } -> Some (Bytes.to_string rgba)
+    | Some { screen = Runtime_state.Screen_shown { rgba; _ }; _ } -> Some (Bytes.to_string rgba)
     | Some _ | None -> None
   in
   let first, first_reads =
@@ -4535,7 +4535,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let failed, _ = screen_reply reading (Error (Msg.Decode_error "not a PNG")) in
   Alcotest.(check bool) "a failed read is shown as a failure" true
     (match Model.active_machine_view failed with
-    | Some { screen = Runtime_store.Screen_failed _; screen_read = Runtime_store.Screen_idle; _ } -> true
+    | Some { screen = Runtime_state.Screen_failed _; screen_read = Runtime_state.Screen_idle; _ } -> true
     | Some _ | None -> false);
   let stopped = receive (fst (publish_with_cmds ~epoch:redrawn.epoch
     ~subscription:original_view.subscription redrawn (image 4))) Wire_machine_stream.No_machine in
@@ -4647,7 +4647,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           many_addons.instances;
     }
   in
-  let msx_base = { m_ab_base with runtime = Runtime_store.apply_lane_addons ~observed_at:t0 msx_addons m_ab_base.runtime } in
+  let msx_base = { m_ab_base with runtime = Runtime_addons_store.apply_lane_addons ~observed_at:t0 msx_addons m_ab_base.runtime } in
   let _, msx_subscribe = step msx_base (mk_key Keymap.Input.Enter) in
   Alcotest.(check bool) "Enter uses the same subscription for the selected live MSX source" true
     (requests_machine ~epoch:msx_base.epoch ~source:Wire_machine_stream.Msx msx_subscribe);
@@ -4655,7 +4655,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
     { (List.hd many_addons.instances) with addon_id = "music-studio";
       config_declaration_id = Some "music-studio" } in
   let music_model row =
-    { m_ab_base with runtime = Runtime_store.apply_lane_addons ~observed_at:t0
+    { m_ab_base with runtime = Runtime_addons_store.apply_lane_addons ~observed_at:t0
         { many_addons with instances = [row] } m_ab_base.runtime } in
   let opens_studio m =
     let _, cmds = step m (mk_key Keymap.Input.Enter) in
@@ -4686,7 +4686,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
        {
          m_ab_base with
          runtime =
-           Runtime_store.apply_lane_addons ~observed_at:t0 retained_addons
+           Runtime_addons_store.apply_lane_addons ~observed_at:t0 retained_addons
              m_ab_base.runtime;
        });
   let m_ab_catalog, _ = step m_ab_base (char_key "p") in
@@ -4713,7 +4713,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let m_ab_tb =
     {
       m_ab_cl with
-      runtime = Runtime_store.toggle_browser_right_focus m_ab_cl.runtime;
+      runtime = Runtime_browser_store.toggle_browser_right_focus m_ab_cl.runtime;
     }
   in
   let m_ab_tb_end, _ = step m_ab_tb (mk_key Keymap.Input.End) in
@@ -5702,7 +5702,7 @@ let test_enter_hint_follows_enter_plan () =
           m_base with
           nav = { m_base.nav with workspace = Nav.Runtime };
           runtime =
-            Runtime_store.set_tab Nav.Runtime_connectors m_base.runtime;
+            Runtime_state.set_tab Nav.Runtime_connectors m_base.runtime;
         } );
       ( "Infra/Repos"
       , {
@@ -6183,7 +6183,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
     {
       base with
       nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 };
-      runtime = Runtime_store.set_tab Nav.Runtime_connectors base.runtime;
+      runtime = Runtime_state.set_tab Nav.Runtime_connectors base.runtime;
     }
   in
   let m_conn_asked, unbind_ask_cmds = step m_conn (char_key ~shift:true "U") in
@@ -6263,12 +6263,12 @@ let test_wave2_100pct_menu_reachability_matrix () =
                      ]);
             }
           else row)
-        (Runtime_store.filtered_connectors m.Model.runtime)
+        (Runtime_connectors_store.filtered_connectors m.Model.runtime)
     in
     {
       m with
       Model.runtime =
-        Runtime_store.apply_connectors ~observed_at:t0 rows m.Model.runtime;
+        Runtime_connectors_store.apply_connectors ~observed_at:t0 rows m.Model.runtime;
     }
   in
   Alcotest.(check bool) "first U stores the arm" true
@@ -6549,7 +6549,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
           sidebar_focused = true;
           sidebar_cursor = Nav.menu_item_index (Nav.Menu_runtime Nav.Runtime_connectors);
         };
-      runtime = Runtime_store.set_tab Nav.Runtime_connectors base.runtime;
+      runtime = Runtime_state.set_tab Nav.Runtime_connectors base.runtime;
     }
   in
   let m_sb_l, l_cmds = step m_sb_rt (char_key "l") in
@@ -7087,7 +7087,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     {
       base with
       nav = { base.nav with workspace = Nav.Runtime };
-      runtime = Runtime_store.set_tab Nav.Runtime_addons_browser base.runtime;
+      runtime = Runtime_state.set_tab Nav.Runtime_addons_browser base.runtime;
     }
   in
   let m_add_cat, _ = step m_add (char_key "p") in
@@ -7099,7 +7099,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   let seed_channel_names connector_id mappings =
     let scope = Wire_runtime.Channel_names in
-    Runtime_store.update_connector_name_page ~connector_id ~scope
+    Runtime_connectors_store.update_connector_name_page ~connector_id ~scope
       (fun _ -> Observed.known ~observed_at:t0 (name_page connector_id scope mappings))
   in
   let picker_connectors =
@@ -7116,8 +7116,8 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       base with
       nav = { base.nav with workspace = Nav.Runtime };
       runtime =
-        Runtime_store.set_tab Nav.Runtime_connectors base.runtime
-        |> Runtime_store.apply_connectors ~observed_at:t0 picker_connectors
+        Runtime_state.set_tab Nav.Runtime_connectors base.runtime
+        |> Runtime_connectors_store.apply_connectors ~observed_at:t0 picker_connectors
         |> seed_channel_names "telegram"
              [
                { id = "C01ENG"; name = "engineering" };
@@ -7182,7 +7182,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check bool) "server scope reads the selected connector's named servers" true
     (fetches_discord_servers query);
   let waiting = { m_server_kind with
-                  runtime = Runtime_store.set_tab Nav.Runtime_connectors Runtime_store.empty } in
+                  runtime = Runtime_state.set_tab Nav.Runtime_connectors Runtime_state.empty } in
   let _, after_roster = Update.step ~now:t0 waiting
       (Msg.Http_reply { epoch = waiting.epoch; reply = Msg.Reply_connectors (Ok picker_connectors) }) in
   Alcotest.(check bool) "a connector list arriving during binding starts the server lookup" true
@@ -7197,7 +7197,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check (list string)) "server lookup leaves the same connector's channel names available"
     [ "D01OPS" ]
     (List.map (fun (name : Wire_runtime.connector_name_mapping) -> name.id)
-       (Runtime_store.connector_channel_names ~connector_id:"discord" m_named.runtime));
+       (Runtime_connectors_store.connector_channel_names ~connector_id:"discord" m_named.runtime));
   let _, refreshed = step (after Keymap.Input.Left m_named) (mk_key Keymap.Input.Right) in
   Alcotest.(check bool) "selecting server scope again refreshes its names" true
     (fetches_discord_servers refreshed);
@@ -7253,7 +7253,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     "D01OPS"
     (modal_value "channel" (switched [ ("channel", "C01ENG") ]));
   let without_next_page = { m_bind with runtime =
-      Runtime_store.update_connector_name_page ~connector_id:"discord" ~scope:Wire_runtime.Channel_names
+      Runtime_connectors_store.update_connector_name_page ~connector_id:"discord" ~scope:Wire_runtime.Channel_names
         (fun _ -> Observed.unreported) m_bind.runtime } in
   Alcotest.(check string) "switching to an unread list clears the old picker ID" ""
     (modal_value "channel"
@@ -7285,7 +7285,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       m_conn with
       runtime =
         {
-          (Runtime_store.apply_connectors ~observed_at:t0
+          (Runtime_connectors_store.apply_connectors ~observed_at:t0
              (slack_row :: picker_connectors) m_conn.runtime)
           with
           connector_selected_index = 0;
@@ -7295,7 +7295,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check (option string)) "the selected connector is Slack" (Some "slack")
     (Option.map
        (fun (c : Wire_runtime.connector_row) -> c.connector_id)
-       (Runtime_store.selected_connector m_slack_selected.runtime));
+       (Runtime_connectors_store.selected_connector m_slack_selected.runtime));
   let m_slack_bind, _ = step m_slack_selected (char_key "n") in
   let rec cycled_connectors count m seen =
     if count <= 0 then seen
@@ -7500,7 +7500,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   let rt_preview =
     base.runtime
-    |> Runtime_store.apply_addon_package_preview ~observed_at:t0
+    |> Runtime_addons_store.apply_addon_package_preview ~observed_at:t0
          ~manifest_path:"addons/browser/lane.toml" pkg_prev
   in
   let rt_stale = Runtime_store.mark_stale_all ~now:t0 rt_preview in
@@ -7569,7 +7569,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       m_add_cat with
       runtime =
         {
-          (Runtime_store.apply_addon_package_catalog ~observed_at:t0
+          (Runtime_addons_store.apply_addon_package_catalog ~observed_at:t0
              {
                root = "addons";
                entries =

@@ -1044,7 +1044,7 @@ let apply_move (m : Model.t) dir =
                   in
                   let buckets_n =
                     Tool_usage.bucket_count
-                      (Runtime_store.tool_detail ~name:tool_name m.runtime)
+                      (Runtime_tools_store.tool_detail ~name:tool_name m.runtime)
                   in
                   let max_scroll =
                     Runtime_scroll_limits.tool_series_buckets_max_scroll ~bp ~model:m
@@ -1935,10 +1935,10 @@ let apply_move (m : Model.t) dir =
                     let prev_browser_cid =
                       Option.map
                         (fun (c : Wire_runtime.browser_client_row) -> c.client_id)
-                        (Runtime_store.selected_browser_client rt)
+                        (Runtime_browser_store.selected_browser_client rt)
                     in
                     let prev_catalog_manifest =
-                      match Runtime_store.selected_addon_catalog_entry rt with
+                      match Runtime_addons_store.selected_addon_catalog_entry rt with
                       | Some (Wire_runtime.Catalog_package { manifest_path; _ })
                         ->
                           Some manifest_path
@@ -1949,7 +1949,7 @@ let apply_move (m : Model.t) dir =
                     let prev_connector_id =
                       Option.map
                         (fun (c : Wire_runtime.connector_row) -> c.connector_id)
-                        (Runtime_store.selected_connector rt)
+                        (Runtime_connectors_store.selected_connector rt)
                     in
                     let is_detail_scroll =
                       match rt.active_tab, pane_index with
@@ -1957,20 +1957,20 @@ let apply_move (m : Model.t) dir =
                         ->
                           true
                       | Nav.Runtime_tools_usage, _
-                        when Runtime_store.equal_tools_subview rt.tools_subview
-                               Runtime_store.Tools_usage_calls ->
+                        when Runtime_state.equal_tools_subview rt.tools_subview
+                               Runtime_state.Tools_usage_calls ->
                           true
                       | Nav.Runtime_tools_usage, 0
-                        when Runtime_store.equal_tools_subview rt.tools_subview
-                               Runtime_store.Tools_keeper_skills ->
+                        when Runtime_state.equal_tools_subview rt.tools_subview
+                               Runtime_state.Tools_keeper_skills ->
                           true
                       | Nav.Runtime_tools_usage, (0 | 1)
-                        when Runtime_store.equal_tools_subview rt.tools_subview
-                               Runtime_store.Tools_quality_gate ->
+                        when Runtime_state.equal_tools_subview rt.tools_subview
+                               Runtime_state.Tools_quality_gate ->
                           true
                       | Nav.Runtime_tools_usage, 1
-                        when Runtime_store.equal_tools_subview rt.tools_subview
-                               Runtime_store.Tools_prompts_presets ->
+                        when Runtime_state.equal_tools_subview rt.tools_subview
+                               Runtime_state.Tools_prompts_presets ->
                           true
                       | ( ( Nav.Runtime_models
                           | Nav.Runtime_efficiency_spend
@@ -2059,7 +2059,7 @@ let apply_move (m : Model.t) dir =
                               if
                                 left_inner.h >= 10
                                 && Option.is_some
-                                     (Runtime_store.selected_addon_instance rt)
+                                     (Runtime_addons_store.selected_addon_instance rt)
                               then 4
                               else 0
                             in
@@ -2163,7 +2163,7 @@ let apply_move (m : Model.t) dir =
                             | _ -> br
                           in
                           match rt.tools_subview with
-                          | Runtime_store.Tools_usage_calls ->
+                          | Runtime_state.Tools_usage_calls ->
                               let main_rect =
                                 match
                                   Masc_tui_ui.Layout.split_v body_rect
@@ -2212,10 +2212,10 @@ let apply_move (m : Model.t) dir =
                               in
                               let tbl_inner = Surface_frame.ui_card_inner tbl_rect in
                               max 1 (tbl_inner.h - 2)
-                          | Runtime_store.Tools_catalog_tree ->
+                          | Runtime_state.Tools_catalog_tree ->
                               let inner = Surface_frame.ui_card_inner body_rect in
                               max 1 (inner.h - 2)
-                          | Runtime_store.Tools_keeper_skills ->
+                          | Runtime_state.Tools_keeper_skills ->
                               let left_ratio =
                                 Model.effective_split_ratio_for_width
                                   ~total_w:body_rect.w ~base:0.52 m
@@ -2232,7 +2232,7 @@ let apply_move (m : Model.t) dir =
                                 Surface_frame.ui_card_inner target_r |> Surface_frame.ui_pad_content ~bp
                               in
                               max 1 (c.h - 5)
-                          | Runtime_store.Tools_quality_gate ->
+                          | Runtime_state.Tools_quality_gate ->
                               let left_ratio =
                                 Model.effective_split_ratio_for_width
                                   ~total_w:body_rect.w ~base:0.52 m
@@ -2249,7 +2249,7 @@ let apply_move (m : Model.t) dir =
                                 Surface_frame.ui_card_inner target_r |> Surface_frame.ui_pad_content ~bp
                               in
                               max 1 c.h
-                          | Runtime_store.Tools_prompts_presets ->
+                          | Runtime_state.Tools_prompts_presets ->
                               let left_ratio =
                                 Model.effective_split_ratio_for_width
                                   ~total_w:body_rect.w ~base:0.46 m
@@ -2286,13 +2286,13 @@ let apply_move (m : Model.t) dir =
                         && pane_index = 1
                         && next_rt.browser_right_focus = `Clients
                       then
-                        match Runtime_store.selected_browser_client next_rt with
+                        match Runtime_browser_store.selected_browser_client next_rt with
                         | Some cl
                           when not
                                  (Option.equal String.equal prev_browser_cid
                                     (Some cl.client_id)) -> (
                             match
-                              Runtime_store.browser_tabs_for
+                              Runtime_browser_store.browser_tabs_for
                                 ~client_id:cl.client_id next_rt
                             with
                             | Observed.Value { freshness = Observed.Fresh; _ }
@@ -2319,7 +2319,7 @@ let apply_move (m : Model.t) dir =
                         && next_rt.addon_catalog_mode && pane_index = 0
                       then
                         match
-                          Runtime_store.selected_addon_catalog_entry next_rt
+                          Runtime_addons_store.selected_addon_catalog_entry next_rt
                         with
                         | Some
                             (Wire_runtime.Catalog_package { manifest_path; _ })
@@ -2346,12 +2346,12 @@ let apply_move (m : Model.t) dir =
                           Nav.Runtime_connectors
                         && pane_index = 0
                       then
-                        match Runtime_store.selected_connector next_rt with
+                        match Runtime_connectors_store.selected_connector next_rt with
                         | Some conn
                           when not (Option.equal String.equal prev_connector_id
                                       (Some conn.connector_id)) ->
                             let scope = Wire_runtime.Channel_names in
-                            (match Runtime_store.connector_name_page
+                            (match Runtime_connectors_store.connector_name_page
                                      ~connector_id:conn.connector_id ~scope next_rt with
                             | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
                                 [ Cmd.Http_get { epoch = m.epoch;

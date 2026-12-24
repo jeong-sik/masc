@@ -143,7 +143,7 @@ let skill_editor_sources ~now
   match result with
   | Ok sources ->
       let runtime =
-        Runtime_store.apply_skill_editor_sources ~observed_at:now sources
+        Runtime_skills_store.apply_skill_editor_sources ~observed_at:now sources
           m.runtime
       in
       ({ m with runtime }, [])
@@ -151,7 +151,7 @@ let skill_editor_sources ~now
       match err with
       | Msg.Http_error { status = 404; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 {
                   x with
                   skill_editor_sources = Observed.absent;
@@ -161,7 +161,7 @@ let skill_editor_sources ~now
           , [] )
       | Msg.Http_error { status = 401 | 403; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 {
                   x with
                   skill_editor_sources = Observed.unreported;
@@ -174,7 +174,7 @@ let skill_editor_sources ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (on_runtime (fun (x : Runtime_state.t) ->
                    {
                      x with
                      skill_editor_sources =
@@ -188,14 +188,14 @@ let skill_editor_tools ~now
   match result with
   | Ok tools ->
       let runtime =
-        Runtime_store.apply_skill_editor_tools ~observed_at:now tools m.runtime
+        Runtime_skills_store.apply_skill_editor_tools ~observed_at:now tools m.runtime
       in
       ({ m with runtime }, [])
   | Error err -> (
       match err with
       | Msg.Http_error { status = 404; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 {
                   x with
                   skill_editor_tools = Observed.absent;
@@ -205,7 +205,7 @@ let skill_editor_tools ~now
           , [] )
       | Msg.Http_error { status = 401 | 403; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 {
                   x with
                   skill_editor_tools = Observed.unreported;
@@ -218,7 +218,7 @@ let skill_editor_tools ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (on_runtime (fun (x : Runtime_state.t) ->
                    {
                      x with
                      skill_editor_tools = settle_failed_read x.skill_editor_tools;
@@ -255,14 +255,14 @@ let async_requests ~now
   match result with
   | Ok snap ->
       let runtime =
-        Runtime_store.apply_async_requests ~observed_at:now snap m.runtime
+        Runtime_prompts_store.apply_async_requests ~observed_at:now snap m.runtime
       in
       ({ m with runtime }, [])
   | Error err -> (
       match err with
       | Msg.Http_error { status = 404; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 {
                   x with
                   async_requests = Observed.absent;
@@ -272,7 +272,7 @@ let async_requests ~now
           , [] )
       | Msg.Http_error { status = 401 | 403; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 {
                   x with
                   async_requests = Observed.unreported;
@@ -285,7 +285,7 @@ let async_requests ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (on_runtime (fun (x : Runtime_state.t) ->
                    { x with async_requests = settle_failed_read x.async_requests })))
             ~source:Health.Source_client_http ~ko:"비동기 요청 관측 조회"
             ~en:"Async requests fetch" err m)
@@ -295,14 +295,14 @@ let prompts ~now
   match result with
   | Ok cat ->
       let runtime =
-        Runtime_store.apply_prompts_catalog ~observed_at:now cat m.runtime
+        Runtime_prompts_store.apply_prompts_catalog ~observed_at:now cat m.runtime
       in
       ({ m with runtime }, [])
   | Error err -> (
       match err with
       | Msg.Http_error { status = 404; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 {
                   x with
                   prompts_catalog = Observed.absent;
@@ -315,7 +315,7 @@ let prompts ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (on_runtime (fun (x : Runtime_state.t) ->
                    {
                      x with
                      prompts_catalog = settle_failed_read x.prompts_catalog;
@@ -328,7 +328,7 @@ let presets ~now
   match result with
   | Ok listing ->
       let runtime =
-        Runtime_store.apply_presets_listing ~observed_at:now listing m.runtime
+        Runtime_prompts_store.apply_presets_listing ~observed_at:now listing m.runtime
       in
       let next = { m with runtime } in
       let detail_cmd =
@@ -336,12 +336,12 @@ let presets ~now
           (not next.runtime.presets_auth_denied)
           && Nav.equal_workspace next.nav.workspace Nav.Runtime
           && Nav.equal_runtime_tab next.runtime.active_tab Nav.Runtime_tools_usage
-          && Runtime_store.equal_tools_subview next.runtime.tools_subview
-               Runtime_store.Tools_prompts_presets
-          && Runtime_store.equal_prompts_presets_section next.runtime.pp_section
-               Runtime_store.Sec_presets
+          && Runtime_state.equal_tools_subview next.runtime.tools_subview
+               Runtime_state.Tools_prompts_presets
+          && Runtime_state.equal_prompts_presets_section next.runtime.pp_section
+               Runtime_state.Sec_presets
         then
-          match Runtime_store.selected_preset_manifest next.runtime with
+          match Runtime_prompts_store.selected_preset_manifest next.runtime with
           | Some p -> (
               match next.runtime.preset_detail with
               | Observed.Value { data = n, _; freshness = Observed.Fresh; _ }
@@ -364,7 +364,7 @@ let presets ~now
       match err with
       | Msg.Http_error { status = 404; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 {
                   x with
                   presets_listing = Observed.absent;
@@ -374,7 +374,7 @@ let presets ~now
           , [] )
       | Msg.Http_error { status = 401 | 403; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 {
                   x with
                   presets_listing = Observed.absent;
@@ -387,7 +387,7 @@ let presets ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (on_runtime (fun (x : Runtime_state.t) ->
                    {
                      x with
                      presets_listing = settle_failed_read x.presets_listing;
@@ -400,19 +400,19 @@ let preset_detail ~now ~name
   match result with
   | Ok detail ->
       let matches_selected =
-        match Runtime_store.selected_preset_manifest m.runtime with
+        match Runtime_prompts_store.selected_preset_manifest m.runtime with
         | Some p -> String.equal p.name name
         | None -> Option.equal String.equal m.runtime.pending_preset_select (Some name)
       in
       if not matches_selected then (m, [])
       else
         let runtime =
-          Runtime_store.apply_preset_detail ~observed_at:now ~name detail m.runtime
+          Runtime_prompts_store.apply_preset_detail ~observed_at:now ~name detail m.runtime
         in
         ({ m with runtime }, [])
   | Error err -> (
       let matches_selected =
-        match Runtime_store.selected_preset_manifest m.runtime with
+        match Runtime_prompts_store.selected_preset_manifest m.runtime with
         | Some p -> String.equal p.name name
         | None -> Option.equal String.equal m.runtime.pending_preset_select (Some name)
       in
@@ -424,7 +424,7 @@ let preset_detail ~now ~name
         match err with
         | Msg.Http_error { status = 401 | 403; _ } ->
             ( on_runtime
-                (fun (x : Runtime_store.t) ->
+                (fun (x : Runtime_state.t) ->
                   {
                     x with
                     presets_auth_denied = true;
@@ -435,7 +435,7 @@ let preset_detail ~now ~name
             , [] )
         | Msg.Http_error { status = 404; _ } ->
             ( on_runtime
-                (fun (x : Runtime_store.t) ->
+                (fun (x : Runtime_state.t) ->
                   {
                     x with
                     preset_detail =
@@ -449,7 +449,7 @@ let preset_detail ~now ~name
             Update_reply_failure.read_err_reply ~now
               ~fail:
                 (fun { settle_failed_read } ->
-                  (on_runtime (fun (x : Runtime_store.t) ->
+                  (on_runtime (fun (x : Runtime_state.t) ->
                      { x with preset_detail = settle_failed_read x.preset_detail })))
               ~source:Health.Source_client_http
               ~ko:("프리셋 상세 조회: " ^ name)
@@ -460,7 +460,7 @@ let preset_restore ~now ~name
   match result with
   | Ok rep ->
       let next, reads =
-        after_preset_restore ~name (Runtime_store.Restore_done rep) m
+        after_preset_restore ~name (Runtime_state.Restore_done rep) m
       in
       let of_runtime =
         match rep.runtime_outcome with
@@ -506,7 +506,7 @@ let preset_restore ~now ~name
           let runtime =
             {
               next.runtime with
-              preset_restore = Some (name, Runtime_store.Restore_failed reason);
+              preset_restore = Some (name, Runtime_state.Restore_failed reason);
             }
           in
           (* A name the list does not hold has no detail to say it. *)
@@ -521,7 +521,7 @@ let preset_restore ~now ~name
           , cmds )
       | Msg.Write_unknown ->
           let next, reads =
-            after_preset_restore ~name (Runtime_store.Restore_unknown reason) next
+            after_preset_restore ~name (Runtime_state.Restore_unknown reason) next
           in
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
@@ -531,7 +531,7 @@ let preset_restore ~now ~name
           , cmds @ reads )
       | Msg.Write_applied ->
           let next, reads =
-            after_preset_restore ~name (Runtime_store.Restore_unread reason) next
+            after_preset_restore ~name (Runtime_state.Restore_unread reason) next
           in
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
@@ -545,14 +545,14 @@ let runtime_params ~now
   match result with
   | Ok rp ->
       let runtime =
-        Runtime_store.apply_runtime_params ~observed_at:now rp m.runtime
+        Runtime_prompts_store.apply_runtime_params ~observed_at:now rp m.runtime
       in
       ({ m with runtime }, [])
   | Error err -> (
       match err with
       | Msg.Http_error { status = 404; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 {
                   x with
                   runtime_params = Observed.absent;
@@ -565,7 +565,7 @@ let runtime_params ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (on_runtime (fun (x : Runtime_state.t) ->
                    { x with runtime_params = settle_failed_read x.runtime_params })))
             ~source:Health.Source_client_http ~ko:"런타임 파라미터 조회"
             ~en:"Runtime params fetch" err m)

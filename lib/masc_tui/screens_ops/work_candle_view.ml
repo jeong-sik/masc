@@ -772,7 +772,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           end;
           (* 2. Company/Group Ranked Bars (unfiltered, using company_groups_with_costs!) *)
           let unfiltered_fleet = { model.fleet with filter_query = "" } in
-          let costs_assoc = Runtime_store.keeper_costs_24h_assoc model.runtime in
+          let costs_assoc = Runtime_spend_store.keeper_costs_24h_assoc model.runtime in
           let groups =
             Fleet_roster.company_groups_with_costs
               ~now_unix:model.freshness.last_wall_unix

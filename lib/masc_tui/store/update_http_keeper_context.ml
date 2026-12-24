@@ -808,7 +808,7 @@ let keeper_board_attention_status ~now ~keeper
   match result with
   | Ok status ->
       let runtime =
-        Runtime_store.apply_keeper_board_attention_status ~observed_at:now ~keeper
+        Runtime_tools_store.apply_keeper_board_attention_status ~observed_at:now ~keeper
           status m.runtime
       in
       ({ m with runtime }, [])
@@ -817,7 +817,7 @@ let keeper_board_attention_status ~now ~keeper
         ~fail:
           (fun { settle_failed_read } ->
             on_runtime
-              (Runtime_store.update_keeper_board_attention_status ~keeper
+              (Runtime_tools_store.update_keeper_board_attention_status ~keeper
                  (fun obs -> settle_failed_read obs)))
         ~source:(Health.Source_keeper keeper) ~ko:"Board 판단 상태 조회"
         ~en:"Board judging status fetch" err m
@@ -834,16 +834,16 @@ let keeper_waiting_inventory ~now ~keeper
             | None -> Model.selected_keeper_name m)
         | Nav.Runtime
           when Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_tools_usage
-               && Runtime_store.equal_tools_subview m.runtime.tools_subview
-                    Runtime_store.Tools_quality_gate ->
+               && Runtime_state.equal_tools_subview m.runtime.tools_subview
+                    Runtime_state.Tools_quality_gate ->
             Model.tools_surface_keeper m
         | Nav.Runtime | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra -> None
       in
       let runtime =
         if Option.equal String.equal expected_keeper (Some keeper) then
-          Runtime_store.apply_keeper_waiting_inventory ~observed_at:now ~keeper
+          Runtime_tools_store.apply_keeper_waiting_inventory ~observed_at:now ~keeper
             inv m.runtime
-        else Runtime_store.clear_keeper_waiting_inventory_absent ~keeper m.runtime
+        else Runtime_tools_store.clear_keeper_waiting_inventory_absent ~keeper m.runtime
       in
       ({ m with runtime }, [])
   | Error err -> (
@@ -855,8 +855,8 @@ let keeper_waiting_inventory ~now ~keeper
             | None -> Model.selected_keeper_name m)
         | Nav.Runtime
           when Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_tools_usage
-               && Runtime_store.equal_tools_subview m.runtime.tools_subview
-                    Runtime_store.Tools_quality_gate ->
+               && Runtime_state.equal_tools_subview m.runtime.tools_subview
+                    Runtime_state.Tools_quality_gate ->
             Model.tools_surface_keeper m
         | Nav.Runtime | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra -> None
       in
@@ -864,9 +864,9 @@ let keeper_waiting_inventory ~now ~keeper
       match err with
       | Msg.Http_error { status = 404; _ } ->
           ( on_runtime
-              (fun (x : Runtime_store.t) ->
+              (fun (x : Runtime_state.t) ->
                 let x =
-                  Runtime_store.mark_keeper_waiting_inventory_absent ~keeper x
+                  Runtime_tools_store.mark_keeper_waiting_inventory_absent ~keeper x
                 in
                 if is_expected then
                   { x with keeper_waiting_inventory = Observed.absent }
@@ -880,7 +880,7 @@ let keeper_waiting_inventory ~now ~keeper
             Update_reply_failure.read_err_reply ~now
               ~fail:
                 (fun { settle_failed_read } ->
-                  (on_runtime (fun (x : Runtime_store.t) ->
+                  (on_runtime (fun (x : Runtime_state.t) ->
                      {
                        x with
                        keeper_waiting_inventory =

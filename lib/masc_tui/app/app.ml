@@ -1807,7 +1807,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                          && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
                          && Model.pane_focused m 0 && not m.runtime.addon_catalog_mode
                          && Option.equal String.equal (Some id)
-                              (Option.bind (Runtime_store.selected_addon_instance m.runtime)
+                              (Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
                                  Masc_tui_protocol.Wire_music.studio_instance)) selected)
                   ~can_launch:(fun () ->
                     (not !should_quit)

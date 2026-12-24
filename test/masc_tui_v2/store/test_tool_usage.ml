@@ -10,7 +10,7 @@ let t2 = Clock.Mono.of_ns 3_000_000_000L
 let initial () =
   let m = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
   { m with nav = { m.nav with workspace = Nav.Runtime }
-  ; runtime = Runtime_store.set_tab Nav.Runtime_tools_usage m.runtime }
+  ; runtime = Runtime_state.set_tab Nav.Runtime_tools_usage m.runtime }
 
 let summary ?tool ?(width = `Hour) ?(generated = 7200.) calls : Wire_tool_series.summary =
   { tool_filter = tool; total_calls = calls; total_failures = 0; total_deferred = 0
@@ -32,7 +32,7 @@ let live (m : Model.t) report =
   fst (Update.step ~now:t1 m (Msg.Sse_event {epoch = m.epoch; event = Msg.Sse_tool_series report}))
 
 let error = Error (Msg.Http_error {status = 503; body = "unavailable"; api_error = None})
-let cycle (m : Model.t) = { m with runtime = Runtime_store.cycle_tools_window m.runtime }
+let cycle (m : Model.t) = { m with runtime = Runtime_tools_store.cycle_tools_window m.runtime }
 
 let check_calls label expected (slot : Tool_usage.slot) =
   Alcotest.(check (option int)) label expected
@@ -42,24 +42,24 @@ let check_calls label expected (slot : Tool_usage.slot) =
 let test_windows () =
   let day = apply (initial ()) Tool_usage.daily (Ok (summary 100)) in
   let week = cycle day in
-  check_calls "daily calls do not become weekly calls" None (Runtime_store.selected_tool_usage week.runtime);
+  check_calls "daily calls do not become weekly calls" None (Runtime_tools_store.selected_tool_usage week.runtime);
   let read = Tool_usage.selected week.runtime.tool_usage in
   let weekly = apply week read (Ok (summary ~width:`Day 700)) in
   let longer = cycle weekly in
   check_calls "changing between daily buckets drops the old period" None
-    (Runtime_store.selected_tool_usage longer.runtime);
+    (Runtime_tools_store.selected_tool_usage longer.runtime);
   let current = Tool_usage.selected longer.runtime.tool_usage in
   let newer = apply longer current (Ok (summary ~width:`Day 1450)) in
   let late = apply (apply newer read error) read (Ok (summary ~width:`Day 750)) in
-  let held = Runtime_store.selected_tool_usage late.runtime in
+  let held = Runtime_tools_store.selected_tool_usage late.runtime in
   check_calls "late success cannot replace a different window" (Some 1450) held;
   Alcotest.(check bool) "late failure does not mark the current answer stale"
     false (Observed.is_stale held);
   let live = live late (summary ~generated:7210. 120) in
   check_calls "a live daily summary leaves the fortnight intact" (Some 1450)
-    (Runtime_store.selected_tool_usage live.runtime);
+    (Runtime_tools_store.selected_tool_usage live.runtime);
   check_calls "the next day view reuses the actual live total" (Some 120)
-    (Runtime_store.selected_tool_usage (cycle live).runtime)
+    (Runtime_tools_store.selected_tool_usage (cycle live).runtime)
 
 let test_detail () =
   let base = initial () in
@@ -81,7 +81,7 @@ let test_order () =
   let old = apply ~now:t2 base Tool_usage.daily (Ok (summary 65)) in
   let stale_error = apply ~now:t2 old Tool_usage.daily error in
   let m = live stale_error (summary ~generated:7290. 90) in
-  let report = Runtime_store.daily_tool_usage m.runtime in
+  let report = Runtime_tools_store.daily_tool_usage m.runtime in
   check_calls "a superseded read or old stream cannot replace a newer answer" (Some 100) report;
   Alcotest.(check bool) "the newer observation stays fresh" false (Observed.is_stale report);
   let hero = Model.pulse_hero_metrics m in
@@ -107,13 +107,13 @@ let test_notice_while_running () =
   let sent = { base with runtime = { base.runtime with tool_usage } } in
   let only = apply ~started_at:t2 ~now:t2 sent Tool_usage.daily (Ok (summary 80)) in
   Alcotest.(check bool) "a newer GET covers the notice without an earlier answer" false
-    (Observed.is_stale (Runtime_store.daily_tool_usage only.runtime));
+    (Observed.is_stale (Runtime_tools_store.daily_tool_usage only.runtime));
   let first = apply ~started_at:t0 ~now:t2 sent Tool_usage.daily (Ok (summary 35)) in
-  let slot = Runtime_store.daily_tool_usage first.runtime in
+  let slot = Runtime_tools_store.daily_tool_usage first.runtime in
   check_calls "a queued refresh does not starve the active read" (Some 35) slot;
   Alcotest.(check bool) "the later notice keeps the result stale" true (Observed.is_stale slot);
   let last = apply ~started_at:t2 ~now:t2 first Tool_usage.daily (Ok (summary ~generated:7300. 80)) in
-  let slot = Runtime_store.daily_tool_usage last.runtime in
+  let slot = Runtime_tools_store.daily_tool_usage last.runtime in
   check_calls "the follow-up lands" (Some 80) slot;
   Alcotest.(check bool) "the follow-up settles the notice" false (Observed.is_stale slot)
 
@@ -127,18 +127,18 @@ let test_service_order () =
       (live (initial ()) fresher) Tool_usage.daily (Ok older) in
   List.iter (fun (m : Model.t) ->
     check_calls "the later server observation wins either delivery order" (Some 120)
-      (Runtime_store.daily_tool_usage m.runtime)) [read_first; live_first; late]
+      (Runtime_tools_store.daily_tool_usage m.runtime)) [read_first; live_first; late]
 
 let test_coalesced_order () =
   let older = apply ~now:t2 (initial ()) Tool_usage.daily (Ok (summary 10)) in
   (* The follow-up starts in the executor before the UI drains the first reply. *)
   let newer = apply ~started_at:t1 ~now:t2 older Tool_usage.daily (Ok (summary ~generated:7300. 80)) in
   check_calls "the follow-up owns the latest result" (Some 80)
-    (Runtime_store.daily_tool_usage newer.runtime);
+    (Runtime_tools_store.daily_tool_usage newer.runtime);
   let restored = apply ~started_at:t1 ~now:t2
       (apply ~now:t2 (initial ()) Tool_usage.daily error) Tool_usage.daily (Ok (summary 100)) in
   check_calls "a later read repairs the delayed failure" (Some 100)
-    (Runtime_store.daily_tool_usage restored.runtime)
+    (Runtime_tools_store.daily_tool_usage restored.runtime)
 
 let key k = Msg.Key_event { key = k; mods = {ctrl = false; alt = false; shift = false} }
 
@@ -155,7 +155,7 @@ let test_idle_latency () =
       [{ start_unix=0.; activity=active 40. }; { start_unix=3600.; activity=last }] } } in
   let day = live (initial ()) (report Series_idle) in
   let buckets =
-    match Runtime_store.velocity_series_24h day.runtime with
+    match Runtime_spend_store.velocity_series_24h day.runtime with
     | Velocity_tool_calls_and_p95 buckets -> buckets
     | Velocity_empty | Velocity_calls_and_spend _ | Velocity_tokens _ ->
         Alcotest.fail "expected daily tool data"
@@ -240,7 +240,7 @@ let test_followup_behind_hidden_notice () =
   let pending, reads = notice ~now:t2 hidden in
   Alcotest.(check int) "hidden notice has no third GET" 0 (List.length (series_requests reads));
   let late = apply ~started_at:t1 ~now:t2 pending Tool_usage.daily (Ok (summary ~generated:7300. 80)) in
-  let slot = Runtime_store.daily_tool_usage late.runtime in
+  let slot = Runtime_tools_store.daily_tool_usage late.runtime in
   check_calls "keep the latest available observation" (Some 80) slot;
   Alcotest.(check bool) "the hidden notice postdates this follow-up" true (Observed.is_stale slot);
   let _, cmds = Nav_jump.switch_workspace late Nav.Pulse in
@@ -274,7 +274,7 @@ let test_selection () =
    | [request] -> check_week request
    | _ -> Alcotest.fail "expected one weekly aggregate");
   Alcotest.(check bool) "an admitted read owns its empty slot" true
-    (Observed.is_loading (Runtime_store.selected_tool_usage week.runtime));
+    (Observed.is_loading (Runtime_tools_store.selected_tool_usage week.runtime));
   let shown = { day with nav = { day.nav with inspector = Some (Nav.Tool_inspector "bash") } } in
   let named, cmds = select shown in
   let query =
@@ -292,21 +292,21 @@ let test_selection () =
      | Observed.Unreported -> true | _ -> false)
 
 let test_declared_domains () =
-  let apply = Runtime_store.apply_tools_dashboard ~observed_at:t0 in
+  let apply = Runtime_tools_store.apply_tools_dashboard ~observed_at:t0 in
   let groups = List.map Tool_domain.to_wire Tool_domain.all @ ["future"] in
   let catalog = Tui_tools_fixture.snapshot ~observed_at:t0
       (List.mapi (fun i _ -> "masc_board_" ^ string_of_int i, "", 0, 0) groups) in
   let entries = List.rev (List.map2
       (fun (e : Wire_runtime.tool_catalog_entry) domain -> {e with domain})
       catalog.entries groups) in
-  let state = apply {catalog with entries} Runtime_store.empty in
-  let listed = (Runtime_store.tool_catalog state).groups in
+  let state = apply {catalog with entries} Runtime_state.empty in
+  let listed = (Runtime_tools_store.tool_catalog state).groups in
   Alcotest.(check (list string)) "declared domains, then an unknown one"
-    groups (List.map (fun (g : Runtime_store.tool_domain_group) -> g.domain) listed);
-  let emptied = Runtime_store.apply_tools_dashboard ~observed_at:t1
+    groups (List.map (fun (g : Runtime_tools_store.tool_domain_group) -> g.domain) listed);
+  let emptied = Runtime_tools_store.apply_tools_dashboard ~observed_at:t1
       (Tui_tools_fixture.snapshot ~observed_at:t1 []) state in
   Alcotest.(check bool) "an empty publication replaces the catalog" true
-    (Runtime_store.filtered_tool_catalog_entries emptied = [])
+    (Runtime_tools_store.filtered_tool_catalog_entries emptied = [])
 
 let test_alias_totals () =
   let snapshot = Tui_tools_fixture.snapshot ~observed_at:t0 ["backend", "", 3, 1] in
@@ -314,12 +314,12 @@ let test_alias_totals () =
   let alias = {owner with name = "Read"; family = Some "files"} in
   let hidden = {owner with name = "private"; backend_name = "hidden"; observation = None} in
   let grouped ?(query = "") entries =
-    let state = Runtime_store.apply_tools_dashboard ~observed_at:t0
-        {snapshot with entries} {Runtime_store.empty with filter_query = query} in
-    let group = List.hd ((Runtime_store.tool_catalog state).groups) in
-    group.total_calls, List.length (Runtime_store.filtered_tool_catalog_entries state)
+    let state = Runtime_tools_store.apply_tools_dashboard ~observed_at:t0
+        {snapshot with entries} {Runtime_state.empty with filter_query = query} in
+    let group = List.hd ((Runtime_tools_store.tool_catalog state).groups) in
+    group.total_calls, List.length (Runtime_tools_store.filtered_tool_catalog_entries state)
   in
-  let open Runtime_store in
+  let open Runtime_tools_store in
   Alcotest.(check bool) "one backend across two families" true
     (grouped [owner; alias] = (Observed_calls 3, 2));
   Alcotest.(check bool) "both labels are searchable by their owner" true
@@ -337,14 +337,14 @@ let test_tool_selection () =
   let entries = List.map (fun (row : Wire_runtime.tool_catalog_entry) ->
     if row.name = "three" then {row with domain = "files"}
     else {row with domain = "work"; family = Some "tasks"}) catalog.entries in
-  let state = Runtime_store.apply_tools_dashboard ~observed_at:t0 {catalog with entries}
-      {Runtime_store.empty with active_tab = Nav.Runtime_tools_usage;
-       tools_subview = Runtime_store.Tools_catalog_tree} in
+  let state = Runtime_tools_store.apply_tools_dashboard ~observed_at:t0 {catalog with entries}
+      {Runtime_state.empty with active_tab = Nav.Runtime_tools_usage;
+       tools_subview = Runtime_state.Tools_catalog_tree} in
   let name s = Option.map (fun (row : Wire_runtime.tool_catalog_entry) -> row.name)
-      (Runtime_store.selected_tool_catalog_entry s) in
+      (Runtime_tools_store.selected_tool_catalog_entry s) in
   let shrink = Tui_tools_fixture.snapshot ~observed_at:t1
       ["one", "", 1, 0; "two", "", 3, 0] in
-  let reduced = Runtime_store.apply_tools_dashboard ~observed_at:t1 shrink
+  let reduced = Runtime_tools_store.apply_tools_dashboard ~observed_at:t1 shrink
       {state with tools_catalog_selected_index = 2} in
   Alcotest.(check (option string)) "one key after inventory reduction" (Some "two")
     (name (Runtime_store.move_selection ~delta:(-1) reduced));
@@ -382,7 +382,7 @@ let test_catalog_read_order () =
     (Observed.is_stale (catalog changed))
 
 let test_inspector_backend () =
-  let open Runtime_store in
+  let open Runtime_state in let open Runtime_tools_store in
   let base = initial () in
   let shown =
     {base with nav = {base.nav with inspector = Some (Nav.Tool_inspector "Write")}}

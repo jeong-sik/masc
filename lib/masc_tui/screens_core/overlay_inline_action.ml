@@ -877,7 +877,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   | Some scope ->
                       let manual = Say.resolve lang
                         (Say.make ~ko:"ID 직접 입력 가능" ~en:"You can enter an ID") in
-                      (match Runtime_store.connector_name_page ~connector_id ~scope model.runtime with
+                      (match Runtime_connectors_store.connector_name_page ~connector_id ~scope model.runtime with
                       | Observed.Loading _ ->
                           Say.resolve lang
                             (Say.make ~ko:"목록 읽는 중" ~en:"Loading names") ^ " · " ^ manual

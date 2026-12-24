@@ -33,7 +33,7 @@ let expected_keeper_observer (m : Model.t) =
 
 let roster_updated ~now (m : Model.t) (fleet : Fleet_state.t) =
   let runtime =
-    Runtime_store.sync_keeper_companies (Fleet_state.keepers_list fleet) m.runtime
+    Runtime_spend_store.sync_keeper_companies (Fleet_state.keepers_list fleet) m.runtime
   in
   let drafts =
     match m.drafts.active_keeper, fleet.selected_keeper with

@@ -178,7 +178,7 @@ let refresh_skills ~close_inspector (m_base : Model.t) =
 let inspected_skill (m : Model.t) =
   match Model.active_inspector m with
   | Some (Nav.Skill_inspector reference) ->
-      (match Runtime_store.skill_editor_loaded_for ~reference m.runtime with
+      (match Runtime_skills_store.skill_editor_loaded_for ~reference m.runtime with
        | Some loaded -> Some loaded.reference
        | None -> Some reference)
   | Some (Nav.Verification_inspector _ | Nav.Tool_inspector _

@@ -281,7 +281,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                   ^ H.redact_secrets_in_text reason);
               ]
           | Observed.Absent
-            when Runtime_store.is_keeper_waiting_inventory_absent ~keeper rt
+            when Runtime_tools_store.is_keeper_waiting_inventory_absent ~keeper rt
             ->
               [
                 plain

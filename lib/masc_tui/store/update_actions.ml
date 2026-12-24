@@ -1037,20 +1037,20 @@ and execute_action ~now (m : Model.t) action =
                       open_addon_attach_modal m
                   | Nav.Runtime_tools_usage -> (
                       match m.runtime.tools_subview with
-                      | Runtime_store.Tools_keeper_skills ->
+                      | Runtime_state.Tools_keeper_skills ->
                           execute_slash ~now m (Slash.Skill Slash.Skill_new)
-                      | Runtime_store.Tools_prompts_presets -> (
+                      | Runtime_state.Tools_prompts_presets -> (
                           match m.runtime.pp_section with
-                          | Runtime_store.Sec_presets ->
+                          | Runtime_state.Sec_presets ->
                               Nav_forms.open_inline_modal m
                                 Nav.Preset_create_form
-                          | Runtime_store.Sec_prompts
-                          | Runtime_store.Sec_params
-                          | Runtime_store.Sec_async_requests ->
+                          | Runtime_state.Sec_prompts
+                          | Runtime_state.Sec_params
+                          | Runtime_state.Sec_async_requests ->
                               (m, []))
-                      | Runtime_store.Tools_usage_calls
-                      | Runtime_store.Tools_catalog_tree
-                      | Runtime_store.Tools_quality_gate ->
+                      | Runtime_state.Tools_usage_calls
+                      | Runtime_state.Tools_catalog_tree
+                      | Runtime_state.Tools_quality_gate ->
                           (m, []))
                   | Nav.Runtime_models
                   | Nav.Runtime_job_runs
@@ -1237,7 +1237,7 @@ and execute_action ~now (m : Model.t) action =
                    && (not m.runtime.addon_catalog_mode)
                    && m.nav.pane_index = 0
                    && not (Model.is_zoomed_active m) -> (
-                match Runtime_store.selected_addon_instance m.runtime with
+                match Runtime_addons_store.selected_addon_instance m.runtime with
                 | Some inst ->
                     execute_slash ~now m
                       (Slash.Addon (Slash.Addon_detach inst.instance_id))
@@ -1246,20 +1246,20 @@ and execute_action ~now (m : Model.t) action =
               when Nav.equal_runtime_tab m.runtime.active_tab
                      Nav.Runtime_tools_usage -> (
                 match m.runtime.tools_subview with
-                | Runtime_store.Tools_keeper_skills
+                | Runtime_state.Tools_keeper_skills
                   when Model.detail_pane_focused ~detail_index:1 m -> (
-                    match Runtime_store.selected_skill_surface m.runtime with
+                    match Runtime_skills_store.selected_skill_surface m.runtime with
                     | Some sf ->
                         execute_slash ~now m
                           (Slash.Skill (Slash.Skill_delete sf.reference))
                     | None -> (m, []))
-                | Runtime_store.Tools_prompts_presets -> (
+                | Runtime_state.Tools_prompts_presets -> (
                     match m.runtime.pp_section with
-                    | Runtime_store.Sec_prompts -> (
+                    | Runtime_state.Sec_prompts -> (
                         match Rbac.decide m.auth_session Rbac.Admin_only with
                         | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                         | Rbac.Allowed -> (
-                            match Runtime_store.selected_prompt_item m.runtime with
+                            match Runtime_prompts_store.selected_prompt_item m.runtime with
                             | Some p ->
                                 ( Model.with_toast ~now ~level:Model.Toast_info
                                     (Say.make
@@ -1276,13 +1276,13 @@ and execute_action ~now (m : Model.t) action =
                                       };
                                   ] )
                             | None -> (m, [])))
-                    | Runtime_store.Sec_presets -> (
+                    | Runtime_state.Sec_presets -> (
                         match
                           Rbac.decide m.auth_session Rbac.Admin_only
                         with
                         | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                         | Rbac.Allowed -> (
-                            match Runtime_store.selected_preset_manifest m.runtime with
+                            match Runtime_prompts_store.selected_preset_manifest m.runtime with
                             | Some p ->
                                 ( Model.with_toast ~now ~level:Model.Toast_info
                                     (Say.make ~ko:("프리셋 삭제 중: " ^ p.name)
@@ -1296,11 +1296,11 @@ and execute_action ~now (m : Model.t) action =
                                       };
                                   ] )
                             | None -> (m, [])))
-                    | Runtime_store.Sec_params -> (
+                    | Runtime_state.Sec_params -> (
                         match Rbac.decide m.auth_session Rbac.Admin_only with
                         | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                         | Rbac.Allowed -> (
-                            match Runtime_store.selected_runtime_param m.runtime with
+                            match Runtime_prompts_store.selected_runtime_param m.runtime with
                             | Some p ->
                                 ( Model.with_toast ~now ~level:Model.Toast_info
                                     (Say.make
@@ -1317,11 +1317,11 @@ and execute_action ~now (m : Model.t) action =
                                       };
                                   ] )
                             | None -> (m, [])))
-                    | Runtime_store.Sec_async_requests -> (m, []))
-                | Runtime_store.Tools_usage_calls
-                | Runtime_store.Tools_catalog_tree
-                | Runtime_store.Tools_keeper_skills
-                | Runtime_store.Tools_quality_gate ->
+                    | Runtime_state.Sec_async_requests -> (m, []))
+                | Runtime_state.Tools_usage_calls
+                | Runtime_state.Tools_catalog_tree
+                | Runtime_state.Tools_keeper_skills
+                | Runtime_state.Tools_quality_gate ->
                     (m, []))
             | Nav.Keepers -> (
                 match
@@ -1384,7 +1384,7 @@ and execute_action ~now (m : Model.t) action =
             | Some (Nav.Tool_inspector tool_name) ->
                 let skeleton =
                   match
-                    Runtime_store.mcp_tool_schema_for ~name:tool_name m.runtime
+                    Runtime_mcp_store.mcp_tool_schema_for ~name:tool_name m.runtime
                   with
                   | Some s when s.required_params <> [] ->
                       let fields =
@@ -1484,36 +1484,36 @@ and execute_action ~now (m : Model.t) action =
                        Nav.Runtime_tools_usage
                 then (
                   match m.runtime.tools_subview with
-                  | Runtime_store.Tools_keeper_skills
+                  | Runtime_state.Tools_keeper_skills
                     when Model.detail_pane_focused ~detail_index:1 m -> (
-                      match Runtime_store.selected_skill_surface m.runtime with
+                      match Runtime_skills_store.selected_skill_surface m.runtime with
                       | Some sf ->
                           execute_slash ~now m
                             (Slash.Skill (Slash.Skill_edit sf.reference))
                       | None -> (m, []))
-                  | Runtime_store.Tools_prompts_presets -> (
+                  | Runtime_state.Tools_prompts_presets -> (
                       match m.runtime.pp_section with
-                      | Runtime_store.Sec_prompts -> (
-                          match Runtime_store.selected_prompt_item m.runtime with
+                      | Runtime_state.Sec_prompts -> (
+                          match Runtime_prompts_store.selected_prompt_item m.runtime with
                           | Some p ->
                               execute_slash ~now m
                                 (Slash.Prompt
                                    (Slash.Prompt_set { key = p.key; value = None }))
                           | None -> (m, []))
-                      | Runtime_store.Sec_presets -> (m, [])
-                      | Runtime_store.Sec_params -> (
-                          match Runtime_store.selected_runtime_param m.runtime with
+                      | Runtime_state.Sec_presets -> (m, [])
+                      | Runtime_state.Sec_params -> (
+                          match Runtime_prompts_store.selected_runtime_param m.runtime with
                           | Some p ->
                               execute_slash ~now m
                                 (Slash.Prompt
                                    (Slash.Param_set
                                       { key = p.key; value_raw = None }))
                           | None -> (m, []))
-                      | Runtime_store.Sec_async_requests -> (m, []))
-                  | Runtime_store.Tools_usage_calls
-                  | Runtime_store.Tools_catalog_tree
-                  | Runtime_store.Tools_keeper_skills
-                  | Runtime_store.Tools_quality_gate ->
+                      | Runtime_state.Sec_async_requests -> (m, []))
+                  | Runtime_state.Tools_usage_calls
+                  | Runtime_state.Tools_catalog_tree
+                  | Runtime_state.Tools_keeper_skills
+                  | Runtime_state.Tools_quality_gate ->
                       (m, []))
                 else if
                   Nav.equal_workspace m.nav.workspace Nav.Work
@@ -1536,7 +1536,7 @@ and execute_action ~now (m : Model.t) action =
                        Nav.Runtime_addons_browser
                   && not m.runtime.addon_catalog_mode
                 then (
-                  match Runtime_store.selected_addon_instance m.runtime with
+                  match Runtime_addons_store.selected_addon_instance m.runtime with
                   | Some inst ->
                       Nav_forms.open_inline_modal m
                         (Nav.Addon_invoke_action

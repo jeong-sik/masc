@@ -9,7 +9,7 @@ let open_inline_modal (m : Model.t) kind =
   let modal =
     match kind with
     | Nav.Skill_edit_form { reference } | Nav.Skill_delete_confirm { reference } ->
-        { modal with skill_target_at_open = Runtime_store.skill_write_reference ~reference m.runtime }
+        { modal with skill_target_at_open = Runtime_skills_store.skill_write_reference ~reference m.runtime }
     | Nav.Discord_reply_form _ ->
         { modal with fields = Discord_reply_draft.discord_reply_fields (Discord_reply_draft.discord_reply_attempt m kind) modal }
     | Nav.Ma_keeper_turn_form { keeper_id; _ } -> (

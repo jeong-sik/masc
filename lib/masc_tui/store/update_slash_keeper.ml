@@ -480,7 +480,7 @@ let exec ~now (m : Model.t) ~(tool_name : string) ~(args_json : string option) =
   in
   match Yojson.Safe.from_string raw_args with
   | `Assoc _ as arguments ->
-      let runtime, rpc_id = Runtime_store.next_mcp_rpc_id m.runtime in
+      let runtime, rpc_id = Runtime_mcp_store.next_mcp_rpc_id m.runtime in
       let req = Cmd.Post_mcp_tools_call { rpc_id; tool_name; arguments } in
       let runtime =
         { runtime with
@@ -550,15 +550,15 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
   | Slash.Skill_read ref_s ->
       Nav_open.open_inspector m (Nav.Skill_inspector ref_s)
   | Slash.Skill_edit ref_s -> (
-      match Runtime_store.skill_mutation_target ~reference:ref_s m.runtime with
-      | Some (Runtime_store.Loaded_skill { access = Wire_runtime.Skill_read_only; _ }) ->
+      match Runtime_skills_store.skill_mutation_target ~reference:ref_s m.runtime with
+      | Some (Runtime_skills_store.Loaded_skill { access = Wire_runtime.Skill_read_only; _ }) ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
                  ~ko:("읽기 전용 스킬 소스입니다 — 편집할 수 없습니다: " ^ ref_s)
                  ~en:("Skill source is read-only — cannot edit: " ^ ref_s))
               m
           , [] )
-      | Some (Runtime_store.Loaded_skill ({ access = Wire_runtime.Skill_read_write; _ } as loaded)) ->
+      | Some (Runtime_skills_store.Loaded_skill ({ access = Wire_runtime.Skill_read_write; _ } as loaded)) ->
           let m1, cmds =
             Nav_forms.open_inline_modal m
               (Nav.Skill_edit_form { reference = loaded.reference })
@@ -566,7 +566,7 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
           ( prefill_field ~key:"source_text"
               ~value:loaded.source_text m1
           , cmds )
-      | Some (Runtime_store.Catalog_skill _) | None ->
+      | Some (Runtime_skills_store.Catalog_skill _) | None ->
           let m1, cmds =
             Nav_open.open_inspector m (Nav.Skill_inspector ref_s)
           in
@@ -577,16 +577,16 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
               m1
           , cmds ))
   | Slash.Skill_delete ref_s -> (
-      match Runtime_store.skill_mutation_target ~reference:ref_s m.runtime with
-      | Some (Runtime_store.Loaded_skill { access = Wire_runtime.Skill_read_only; _ }) ->
+      match Runtime_skills_store.skill_mutation_target ~reference:ref_s m.runtime with
+      | Some (Runtime_skills_store.Loaded_skill { access = Wire_runtime.Skill_read_only; _ }) ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
                  ~ko:("읽기 전용 스킬 소스입니다 — 삭제할 수 없습니다: " ^ ref_s)
                  ~en:("Skill source is read-only — cannot delete: " ^ ref_s))
               m
           , [] )
-      | Some (Runtime_store.Loaded_skill { access = Wire_runtime.Skill_read_write; _ }
-             | Runtime_store.Catalog_skill _) | None ->
+      | Some (Runtime_skills_store.Loaded_skill { access = Wire_runtime.Skill_read_write; _ }
+             | Runtime_skills_store.Catalog_skill _) | None ->
           Nav_forms.open_inline_modal m
             (Nav.Skill_delete_confirm { reference = ref_s }))
 
@@ -725,9 +725,9 @@ let preset ~now (m : Model.t) (act : Slash.preset_action) =
     in
     let runtime =
       m_in.runtime
-      |> Runtime_store.set_tab Nav.Runtime_tools_usage
-      |> Runtime_store.set_tools_subview Runtime_store.Tools_prompts_presets
-      |> Runtime_store.set_prompts_presets_section Runtime_store.Sec_presets
+      |> Runtime_state.set_tab Nav.Runtime_tools_usage
+      |> Runtime_state.set_tools_subview Runtime_state.Tools_prompts_presets
+      |> Runtime_state.set_prompts_presets_section Runtime_state.Sec_presets
     in
     let next = { m_in with nav; runtime; ask_modal = None } in
     (next, View_fetches.fetches_for_current_view next)
@@ -753,10 +753,10 @@ let preset ~now (m : Model.t) (act : Slash.preset_action) =
       in
       let runtime =
         m.runtime
-        |> Runtime_store.set_tab Nav.Runtime_tools_usage
-        |> Runtime_store.set_tools_subview
-             Runtime_store.Tools_prompts_presets
-        |> Runtime_store.select_preset_by_name name
+        |> Runtime_state.set_tab Nav.Runtime_tools_usage
+        |> Runtime_state.set_tools_subview
+             Runtime_state.Tools_prompts_presets
+        |> Runtime_prompts_store.select_preset_by_name name
       in
       let next = { m with nav; runtime; ask_modal = None } in
       let vf = View_fetches.fetches_for_current_view next in

@@ -159,7 +159,7 @@ let add_runtime_accounts ~force (m : Model.t) acc =
 
 let exact_lane_runs_read = Cmd.Get_exact_lane_runs { limit = 30 }
 
-let exact_run_detail_due ~force ~run_id (rt : Runtime_store.t) =
+let exact_run_detail_due ~force ~run_id (rt : Runtime_state.t) =
   match rt.exact_run_detail with
   | Observed.Value { data = rid, _; freshness = Observed.Fresh; _ } ->
       force || not (String.equal rid run_id)
@@ -172,7 +172,7 @@ let exact_run_detail_due ~force ~run_id (rt : Runtime_store.t) =
 
 (* The runs of the internal jobs tab. The tab planner and the run-registry
    push both ask through this, so the two cannot name different slots. *)
-let add_job_run_reads ~force (rt : Runtime_store.t) acc =
+let add_job_run_reads ~force (rt : Runtime_state.t) acc =
   add_if (needs_fetch ~force rt.exact_lane_runs) exact_lane_runs_read acc
 
 let internal_agent_run_fetches (m : Model.t) =
@@ -801,7 +801,7 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
          fresh value or non-retryable failure never suppresses another's read. *)
       let board_attention_needed =
         needs_fetch ~force
-          (Runtime_store.keeper_board_attention_status_for ~keeper:name
+          (Runtime_tools_store.keeper_board_attention_status_for ~keeper:name
              m.runtime)
       in
       []
@@ -842,7 +842,7 @@ let add_waiting_inventory ~force ~name (m : Model.t) base =
   let waiting_needed =
     (force
     || not
-         (Runtime_store.is_keeper_waiting_inventory_absent ~keeper:name
+         (Runtime_tools_store.is_keeper_waiting_inventory_absent ~keeper:name
             m.runtime))
     &&
     match m.runtime.keeper_waiting_inventory with
@@ -995,7 +995,7 @@ let tool_reads ~force ~daily_stream (m : Model.t) =
   in
   match Model.active_inspector m with
   | Some (Nav.Tool_inspector name) ->
-      (match Tool_usage.for_tool usage (Runtime_store.tool_backend ~name rt) with
+      (match Tool_usage.for_tool usage (Runtime_tools_store.tool_backend ~name rt) with
        | None -> []
        | Some query -> catalog None (series query))
   | Some (Nav.Skill_inspector _ | Nav.Exact_run_inspector _ | Nav.File_inspector _
@@ -1036,7 +1036,7 @@ let tools_roster_reads ~(before : Model.t) (m : Model.t) =
         | Some name when not (Fleet_roster.roster_refresh_required before.fleet)
                          && Option.equal String.equal (Some name) (Model.tools_surface_keeper before) -> []
         | Some name ->
-          if Runtime_store.equal_tools_subview view Tools_keeper_skills then
+          if Runtime_state.equal_tools_subview view Tools_keeper_skills then
             tool_reads ~force:false ~daily_stream:false m
           else add_waiting_inventory ~force:false ~name m []
     in
@@ -1456,7 +1456,7 @@ let fetches_for_workspace ~force (m : Model.t) =
       | Nav.Runtime_tools_usage ->
           let quality_reqs =
             match m.runtime.tools_subview with
-            | Runtime_store.Tools_quality_gate ->
+            | Runtime_state.Tools_quality_gate ->
                 let wait_req =
                   match Model.tools_surface_keeper m with
                   | None -> []
@@ -1472,7 +1472,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                      (Cmd.Get_gate_tool_events
                         { window_minutes = Some gate_win_mins }))
                 @ wait_req
-            | Runtime_store.Tools_keeper_skills ->
+            | Runtime_state.Tools_keeper_skills ->
                 []
                 |> add_if (needs_fetch ~force m.runtime.skills) Cmd.Get_skills
                 |> add_if
@@ -1487,7 +1487,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                          && not m.runtime.skill_editor_tools_auth_denied)
                      && needs_fetch ~force m.runtime.skill_editor_tools)
                      Cmd.Get_skill_editor_tools
-            | Runtime_store.Tools_prompts_presets ->
+            | Runtime_state.Tools_prompts_presets ->
                 let presets_allowed =
                   force
                   || (not m.runtime.presets_absent)
@@ -1497,8 +1497,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                   if not presets_allowed then []
                   else
                     match m.runtime.pp_section with
-                    | Runtime_store.Sec_presets -> (
-                        match Runtime_store.selected_preset_manifest m.runtime with
+                    | Runtime_state.Sec_presets -> (
+                        match Runtime_prompts_store.selected_preset_manifest m.runtime with
                         | Some p ->
                             let needed =
                               match m.runtime.preset_detail with
@@ -1516,9 +1516,9 @@ let fetches_for_workspace ~force (m : Model.t) =
                               [ Cmd.Get_preset_show { name = p.name } ]
                             else []
                         | None -> [])
-                    | Runtime_store.Sec_prompts
-                    | Runtime_store.Sec_params
-                    | Runtime_store.Sec_async_requests ->
+                    | Runtime_state.Sec_prompts
+                    | Runtime_state.Sec_params
+                    | Runtime_state.Sec_async_requests ->
                         []
                 in
                 ([]
@@ -1541,18 +1541,18 @@ let fetches_for_workspace ~force (m : Model.t) =
                      && needs_fetch ~force m.runtime.async_requests)
                      Cmd.Get_async_requests)
                 @ preset_detail_req
-            | Runtime_store.Tools_usage_calls
-            | Runtime_store.Tools_catalog_tree ->
+            | Runtime_state.Tools_usage_calls
+            | Runtime_state.Tools_catalog_tree ->
                 []
           in
           quality_reqs
       | Nav.Runtime_connectors ->
           let name_reqs =
-            match Runtime_store.selected_connector m.runtime with
+            match Runtime_connectors_store.selected_connector m.runtime with
             | None -> []
             | Some c ->
                 let scope = Wire_runtime.Channel_names in
-                let page = Runtime_store.connector_name_page ~connector_id:c.connector_id ~scope m.runtime in
+                let page = Runtime_connectors_store.connector_name_page ~connector_id:c.connector_id ~scope m.runtime in
                 (match page with
                 | Observed.Loading current
                 | Observed.Value { reading = Observed.Reading current; _ }
@@ -1573,7 +1573,7 @@ let fetches_for_workspace ~force (m : Model.t) =
             if not m.runtime.addon_catalog_mode then []
             else
               let preview_req =
-                match Runtime_store.selected_addon_catalog_entry m.runtime with
+                match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
                 | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
                     let needed =
                       match m.runtime.addon_package_preview with
@@ -1809,12 +1809,12 @@ let plan_view ~force ~also (m : Model.t) =
       && Nav.equal_workspace m.nav.workspace Nav.Runtime
       && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
     then
-      match Runtime_store.selected_browser_client m.runtime with
+      match Runtime_browser_store.selected_browser_client m.runtime with
       | None -> []
       | Some cl ->
           let tabs_fresh =
             match
-              Runtime_store.browser_tabs_for ~client_id:cl.client_id m.runtime
+              Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id m.runtime
             with
             | Observed.Value { freshness = Observed.Fresh; _ }
             | Observed.Failed { retryable = false; _ } ->
@@ -1907,7 +1907,7 @@ let plan_view ~force ~also (m : Model.t) =
         in
         if not need_read then []
         else
-          match Runtime_store.find_skill_surface ~reference:ref_s m.runtime with
+          match Runtime_skills_store.find_skill_surface ~reference:ref_s m.runtime with
           | Some { reference_json = Some reference_json; _ } ->
               [
                 Cmd.Http_post

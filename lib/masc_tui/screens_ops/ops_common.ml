@@ -464,7 +464,7 @@ let keeper_sandbox_label ~model name =
   keeper_sandbox_status ~model ~select:(fun s -> s.label) name
 
 let human_runtime_label ~(model : Model.t) (k : Wire_keepers_roster.keeper_summary) =
-  let runtimes = Runtime_store.runtime_options model.runtime in
+  let runtimes = Runtime_accounts_store.runtime_options model.runtime in
   let raw =
     match k.model_id with
     | Some m when not (String.equal (String.trim m) "") -> m
@@ -472,7 +472,7 @@ let human_runtime_label ~(model : Model.t) (k : Wire_keepers_roster.keeper_summa
   in
   let resolved = Wire_runtime.human_runtime_slot_label ~runtimes raw in
   let label = if String.equal (String.trim resolved) "" then raw else resolved in
-  match Runtime_store.runtime_account_email model.runtime k.runtime_id with
+  match Runtime_accounts_store.runtime_account_email model.runtime k.runtime_id with
   | Some email -> label ^ " · " ^ email
   | None -> label
 

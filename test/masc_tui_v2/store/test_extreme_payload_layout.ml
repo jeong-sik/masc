@@ -219,16 +219,16 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
           nav = { base.nav with workspace = Nav.Runtime };
           runtime =
             base.runtime
-            |> Runtime_store.set_tab Nav.Runtime_tools_usage
-            |> Runtime_store.set_tools_subview
-                 Runtime_store.Tools_prompts_presets;
+            |> Runtime_state.set_tab Nav.Runtime_tools_usage
+            |> Runtime_state.set_tools_subview
+                 Runtime_state.Tools_prompts_presets;
         } );
       ( "Runtime/Addons"
       , {
           base with
           nav = { base.nav with workspace = Nav.Runtime };
           runtime =
-            Runtime_store.set_tab Nav.Runtime_addons_browser base.runtime;
+            Runtime_state.set_tab Nav.Runtime_addons_browser base.runtime;
         } );
       ( "Infra/Sandboxes"
       , {
@@ -379,7 +379,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
   in
   let rt =
     base.runtime
-    |> Runtime_store.apply_tools_dashboard ~observed_at:t0
+    |> Runtime_tools_store.apply_tools_dashboard ~observed_at:t0
          {
            registered_count = 1;
            distinct_tools_called = 1;
@@ -387,8 +387,8 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
            entries = [ entry ];
            effective_keeper_surface = None;
          }
-    |> Runtime_store.apply_mcp_tools_list ~observed_at:t0 [ schema ]
-    |> Runtime_store.apply_mcp_call_result ~observed_at:t0 mcp_res
+    |> Runtime_mcp_store.apply_mcp_tools_list ~observed_at:t0 [ schema ]
+    |> Runtime_mcp_store.apply_mcp_call_result ~observed_at:t0 mcp_res
   in
   let m0, _ =
     Nav_open.open_inspector { base with runtime = rt }
@@ -467,9 +467,9 @@ let test_workspace_detail_wrap_and_fold () =
   in
   let rt_p =
     base.runtime
-    |> Runtime_store.set_tab Nav.Runtime_tools_usage
-    |> Runtime_store.set_tools_subview Runtime_store.Tools_prompts_presets
-    |> Runtime_store.apply_prompts_catalog ~observed_at:t0
+    |> Runtime_state.set_tab Nav.Runtime_tools_usage
+    |> Runtime_state.set_tools_subview Runtime_state.Tools_prompts_presets
+    |> Runtime_prompts_store.apply_prompts_catalog ~observed_at:t0
          {
            prompts =
              [

@@ -213,7 +213,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
       | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
           whisper_st
     in
-    let spend_bd = Runtime_store.spend_24h_breakdown model.runtime in
+    let spend_bd = Runtime_spend_store.spend_24h_breakdown model.runtime in
     let spend_obs =
       match spend_bd.total_usd with
       | Observed.Value _ as v -> v
@@ -675,7 +675,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
                         | None -> "24h")
                   in
                   match spend_bd.source with
-                  | Runtime_store.Spend_provider_24h -> (
+                  | Runtime_spend_store.Spend_provider_24h -> (
                       match
                         ( Observed.to_option spend_bd.keeper_attributed_usd
                         , spend_bd.system_unattributed_usd )
@@ -686,8 +686,8 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
                             (Format_val.format_value Format_val.Usd kp_usd)
                       | Some _, None | None, (Some _ | None) ->
                           fallback_meta ())
-                  | Runtime_store.Spend_keeper_turns_24h
-                  | Runtime_store.Spend_unreported ->
+                  | Runtime_spend_store.Spend_keeper_turns_24h
+                  | Runtime_spend_store.Spend_unreported ->
                       fallback_meta ()
                 in
                 let rm_w =

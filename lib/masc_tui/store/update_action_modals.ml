@@ -304,7 +304,7 @@ let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
     match manifest_path with
     | Some _ -> manifest_path
     | None when m.runtime.addon_catalog_mode -> (
-        match Runtime_store.selected_addon_catalog_entry m.runtime with
+        match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
         | Some (Wire_runtime.Catalog_package { manifest_path; _ }) -> Some manifest_path
         | Some (Wire_runtime.Catalog_issue _) | None -> None)
     | None -> None
@@ -337,9 +337,9 @@ let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
 let open_addon_ask_modal ~now (m : Model.t) =
-  let open_asks = Runtime_store.open_lane_addon_asks m.runtime in
+  let open_asks = Runtime_addons_store.open_lane_addon_asks m.runtime in
   let selected_decl_opt =
-    Option.bind (Runtime_store.selected_addon_instance m.runtime)
+    Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
       (fun (inst : Wire_runtime.addon_instance) -> inst.config_declaration_id)
   in
   let chosen =
@@ -383,15 +383,15 @@ let open_harness_overrule_for_selected ~verdict ~now (m : Model.t) =
 
 let open_connector_form_populated (m : Model.t) =
   let connector_default =
-    match Runtime_store.selected_connector m.runtime with
-    | Some c when Runtime_store.keeps_binding_rows c -> c.connector_id
+    match Runtime_connectors_store.selected_connector m.runtime with
+    | Some c when Runtime_connectors_store.keeps_binding_rows c -> c.connector_id
     | Some _ | None -> (
-        match Runtime_store.bindable_connectors m.runtime with
+        match Runtime_connectors_store.bindable_connectors m.runtime with
         | c :: _ -> c.connector_id
         | [] -> "")
   in
   let channel_default =
-    match Runtime_store.connector_channel_names ~connector_id:connector_default m.runtime with
+    match Runtime_connectors_store.connector_channel_names ~connector_id:connector_default m.runtime with
     | first :: _ -> first.id
     | [] -> ""
   in

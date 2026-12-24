@@ -37,7 +37,7 @@ let bound_target_label ~lang ~rt ~connector_id
   match b.target with
   | Wire_runtime.Channel_target channel_id -> (
       match
-        Runtime_store.connector_channel_name ~connector_id ~channel_id rt
+        Runtime_connectors_store.connector_channel_name ~connector_id ~channel_id rt
       with
       | Some name -> "#" ^ name
       | None -> channel_id)
@@ -245,7 +245,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp ~focused grid =
   let lang = model.lang in
   let rt = model.runtime in
-  let selected = Runtime_store.selected_connector rt in
+  let selected = Runtime_connectors_store.selected_connector rt in
   let inner =
     Card.draw ~cache grid ~rect ~theme
       (H.card_spec
@@ -338,7 +338,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                     match b.target with
                     | Wire_runtime.Channel_target channel_id ->
                         ( (match
-                             Runtime_store.connector_channel_name
+                             Runtime_connectors_store.connector_channel_name
                                ~connector_id:c.connector_id ~channel_id rt
                            with
                           | Some name -> "#" ^ name
@@ -419,10 +419,10 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
       ~top_ratio:0.52 bp rect
   in
   let sel_conn_names_sub =
-    match Runtime_store.selected_connector rt with
+    match Runtime_connectors_store.selected_connector rt with
     | Some c -> (
         match
-          Runtime_store.connector_channel_names ~connector_id:c.connector_id rt
+          Runtime_connectors_store.connector_channel_names ~connector_id:c.connector_id rt
         with
         | [] -> None
         | ns ->
@@ -460,7 +460,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
               (Say.make ~ko:"채널 게이트 커넥터" ~en:"Channel Gate Connectors")))
   in
   if not (Rect.is_empty left_inner) then begin
-    let cs = Runtime_store.filtered_connectors rt in
+    let cs = Runtime_connectors_store.filtered_connectors rt in
     match rt.connectors with
     | Observed.Value _ when cs <> [] ->
         let columns : Table.column list =
@@ -585,7 +585,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
         H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp left_inner)
           ~theme ~lang obs
   end;
-  let read_failures = Runtime_store.mcp_client_read_failures rt in
+  let read_failures = Runtime_mcp_store.mcp_client_read_failures rt in
   let mcp_badge =
     match read_failures with
     | [] ->
@@ -613,7 +613,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
       Rect.make ~x:right_inner.x ~y:right_inner.y ~w:right_inner.w
         ~h:(Int.max 0 (right_inner.h - summary_h))
     in
-    let clients = Runtime_store.filtered_mcp_clients rt in
+    let clients = Runtime_mcp_store.filtered_mcp_clients rt in
     (match rt.mcp_clients with
      | Observed.Value _ when clients <> [] ->
          let columns : Table.column list =

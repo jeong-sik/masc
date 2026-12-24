@@ -338,7 +338,7 @@ type t = {
   work : Work_store.t;
   knowledge : Knowledge_state.t;
   studio : Tui_studio.state;
-  runtime : Runtime_store.t;
+  runtime : Runtime_state.t;
   infra : Infra_store.t;
   config : Config_store.t;
   account : Account_store.t;
@@ -642,7 +642,7 @@ val active_inspector : t -> Nav.inspector option
 val tools_surface_keeper : t -> string option
 val step_tools_surface_keeper : delta:int -> t -> t
 val inspected_tool_backend : t -> string option
-val active_machine_view : t -> Runtime_store.machine_view option
+val active_machine_view : t -> Runtime_state.machine_view option
 
 val drawer_queue :
   keeper:string -> t -> Fleet_state.chat_queue * Drafts.pending_message list
@@ -988,6 +988,6 @@ val expected_workspace_of : t -> Wire_common.expected_workspace option
 (** The workspace [/health] reported, as a write's [expected_workspace]
     precondition; [None] until a full health read named it. *)
 
-val sync_runtime_companies_if_needed : t -> Runtime_store.t
+val sync_runtime_companies_if_needed : t -> Runtime_state.t
 (** The runtime store with Keeper companies synced from the observed Keepers;
     the store as it is when none is observed. *)

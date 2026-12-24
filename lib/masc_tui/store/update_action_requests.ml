@@ -380,8 +380,8 @@ let context_primary_action ~now (m : Model.t) =
                 if m.runtime.addon_catalog_mode then (m, [])
                 else if m.nav.pane_index = 1 then
                   match
-                    ( Runtime_store.selected_browser_client m.runtime
-                    , Runtime_store.selected_browser_tab m.runtime )
+                    ( Runtime_browser_store.selected_browser_client m.runtime
+                    , Runtime_browser_store.selected_browser_tab m.runtime )
                   with
                   | Some cl, Some tb ->
                       Nav_forms.open_inline_modal m
@@ -405,10 +405,10 @@ let context_primary_action ~now (m : Model.t) =
                              ~en:"Select a browser client first")
                           m
                       , [] )
-                else if Runtime_store.open_lane_addon_asks m.runtime <> [] then
+                else if Runtime_addons_store.open_lane_addon_asks m.runtime <> [] then
                   open_addon_ask_modal ~now m
                 else (
-                  match Runtime_store.selected_addon_instance m.runtime with
+                  match Runtime_addons_store.selected_addon_instance m.runtime with
                   | Some inst ->
                       Nav_forms.open_inline_modal m
                         (Nav.Addon_act_form
@@ -528,11 +528,11 @@ let unbind_connector ~now (m : Model.t) =
         match Rbac.decide m.auth_session Rbac.Admin_only with
         | Rbac.Denied reason -> rbac_denied_toast ~now reason m
         | Rbac.Allowed ->
-        match Runtime_store.selected_connector m.runtime with
+        match Runtime_connectors_store.selected_connector m.runtime with
         | Some conn -> (
             match
               ( conn.configured_bindings
-              , Runtime_store.selected_connector_binding m.runtime )
+              , Runtime_connectors_store.selected_connector_binding m.runtime )
             with
             | Some (Wire_runtime.Bindings_read _), Some b ->
                 let connector = conn.connector_id in
@@ -764,12 +764,12 @@ let entity_approve_or_assign ~now (m : Model.t) =
             if
               Nav.equal_runtime_tab m.runtime.active_tab
                 Nav.Runtime_tools_usage
-              && Runtime_store.equal_tools_subview m.runtime.tools_subview
-                   Runtime_store.Tools_prompts_presets
-              && Runtime_store.equal_prompts_presets_section
-                   m.runtime.pp_section Runtime_store.Sec_presets
+              && Runtime_state.equal_tools_subview m.runtime.tools_subview
+                   Runtime_state.Tools_prompts_presets
+              && Runtime_state.equal_prompts_presets_section
+                   m.runtime.pp_section Runtime_state.Sec_presets
             then
-              match Runtime_store.selected_preset_manifest m.runtime with
+              match Runtime_prompts_store.selected_preset_manifest m.runtime with
               | Some p -> (
                   match
                     Rbac.decide m.auth_session
@@ -1101,7 +1101,7 @@ let probe_sandbox ~now (m : Model.t) =
     && Nav.equal_workspace m.nav.workspace Nav.Runtime
     && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
   then
-    let runtime = Runtime_store.toggle_addon_catalog_mode m.runtime in
+    let runtime = Runtime_addons_store.toggle_addon_catalog_mode m.runtime in
     let nav =
       {
         m.nav with
@@ -1175,11 +1175,11 @@ let refresh_browser_tabs ~now (m : Model.t) =
         match Rbac.decide m.auth_session Rbac.Workspace_read with
         | Rbac.Denied reason -> rbac_denied_toast ~now reason m
         | Rbac.Allowed ->
-        match Runtime_store.selected_browser_client m.runtime with
+        match Runtime_browser_store.selected_browser_client m.runtime with
         | Some cl ->
             let req = Cmd.Post_browser_tabs { client_id = cl.client_id } in
             let runtime =
-              Runtime_store.mark_browser_tabs_loading
+              Runtime_browser_store.mark_browser_tabs_loading
                 ~read:(Cmd.read_of_post ~epoch:m.epoch ~now req)
                 ~client_id:cl.client_id m.runtime
             in
@@ -1259,7 +1259,7 @@ let delete_selected ~now (m : Model.t) =
                Nav.Runtime_addons_browser
           && not m.runtime.addon_catalog_mode
         then
-          match Runtime_store.selected_addon_instance m.runtime with
+          match Runtime_addons_store.selected_addon_instance m.runtime with
           | Some inst ->
               Nav_forms.open_inline_modal m
                 (Nav.Addon_detach_confirm

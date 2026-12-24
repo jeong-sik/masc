@@ -427,11 +427,11 @@ let enter_plan (m : Model.t) : enter_plan =
           match m.runtime.active_tab with
           | Nav.Runtime_models -> Enter_noop
           | Nav.Runtime_job_runs -> (
-              match Runtime_store.selected_job_run m.runtime with
+              match Runtime_lane_runs_store.selected_job_run m.runtime with
               | Some run -> Enter_open_inspector (Nav.Exact_run_inspector run.run_id)
               | None -> Enter_noop)
           | Nav.Runtime_efficiency_spend -> (
-              match Runtime_store.selected_keeper_spend_row m.runtime with
+              match Runtime_spend_store.selected_keeper_spend_row m.runtime with
               | Some row ->
                   Enter_jump_keeper
                     {
@@ -442,21 +442,21 @@ let enter_plan (m : Model.t) : enter_plan =
               | None -> Enter_noop)
           | Nav.Runtime_tools_usage -> (
               match m.runtime.tools_subview with
-              | Runtime_store.Tools_catalog_tree -> (
-                  match Runtime_store.selected_tool_catalog_entry m.runtime with
+              | Runtime_state.Tools_catalog_tree -> (
+                  match Runtime_tools_store.selected_tool_catalog_entry m.runtime with
                   | Some entry ->
                       Enter_open_inspector (Nav.Tool_inspector entry.name)
                   | None -> Enter_noop)
-              | Runtime_store.Tools_keeper_skills
+              | Runtime_state.Tools_keeper_skills
                 when Model.detail_pane_focused ~detail_index:1 m -> (
-                  match Runtime_store.selected_skill_surface m.runtime with
+                  match Runtime_skills_store.selected_skill_surface m.runtime with
                   | Some sf ->
                       Enter_open_inspector (Nav.Skill_inspector sf.reference)
                   | None -> Enter_noop)
-              | Runtime_store.Tools_prompts_presets -> (
+              | Runtime_state.Tools_prompts_presets -> (
                   match m.runtime.pp_section with
-                  | Runtime_store.Sec_presets -> (
-                      match Runtime_store.selected_preset_manifest m.runtime with
+                  | Runtime_state.Sec_presets -> (
+                      match Runtime_prompts_store.selected_preset_manifest m.runtime with
                       | Some p ->
                           Enter_dispatch
                             [
@@ -467,18 +467,18 @@ let enter_plan (m : Model.t) : enter_plan =
                                 };
                             ]
                       | None -> Enter_noop)
-                  | Runtime_store.Sec_prompts
-                  | Runtime_store.Sec_params
-                  | Runtime_store.Sec_async_requests ->
+                  | Runtime_state.Sec_prompts
+                  | Runtime_state.Sec_params
+                  | Runtime_state.Sec_async_requests ->
                       Enter_noop)
-              | Runtime_store.Tools_usage_calls
-              | Runtime_store.Tools_keeper_skills
-              | Runtime_store.Tools_quality_gate ->
+              | Runtime_state.Tools_usage_calls
+              | Runtime_state.Tools_keeper_skills
+              | Runtime_state.Tools_quality_gate ->
                   Enter_noop)
           | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (
               (* The catalog lists installed packages only; there is no folder
                  to walk into (#56655). *)
-              match Runtime_store.selected_addon_catalog_entry m.runtime with
+              match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
               | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
                   Enter_dispatch
                     [
@@ -490,13 +490,13 @@ let enter_plan (m : Model.t) : enter_plan =
                     ]
               | Some (Wire_runtime.Catalog_issue _) | None -> Enter_noop)
           | Nav.Runtime_addons_browser when Model.pane_focused m 0 ->
-              (match Option.bind (Runtime_store.selected_addon_instance m.runtime)
+              (match Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
                        Wire_music.studio_instance with
               | Some id when Rbac.is_allowed m.auth_session Rbac.Admin_only ->
                   Enter_dispatch [Cmd.Open_terminal_program (Cmd.Music_lane id)]
               | Some _ -> Enter_noop
               | None when Rbac.is_allowed m.auth_session Rbac.Machine_play ->
-                  (match Runtime_store.selected_live_machine m.runtime with
+                  (match Runtime_addons_store.selected_live_machine m.runtime with
                   | Some (source, instance_id) -> Enter_open_machine_stream { source; instance_id }
                   | None -> Enter_noop)
               | None -> Enter_noop)
@@ -771,7 +771,7 @@ let dive_selected (m : Model.t) =
   | Enter_fetch_tool_result { keeper; execution_id; params } ->
       dispatch_tool_result_fetch ~keeper ~execution_id ~params m
   | Enter_open_machine_stream { source; instance_id } ->
-      ({ m with runtime = Runtime_store.open_machine_view ~instance_id source m.runtime }, [])
+      ({ m with runtime = Runtime_addons_store.open_machine_view ~instance_id source m.runtime }, [])
   | Enter_open_inspector insp -> Nav_open.open_inspector m insp
   | Enter_attention entry -> Attention_answers.dive_attention_entry m entry
   | Enter_fetch_memory_diff ->

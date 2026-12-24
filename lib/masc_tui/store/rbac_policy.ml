@@ -812,7 +812,7 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
           match m.runtime.active_tab with
           | Nav.Runtime_addons_browser ->
               if m.nav.pane_index = 1 then Rbac.Admin_only
-              else if Runtime_store.open_lane_addon_asks m.runtime <> [] then
+              else if Runtime_addons_store.open_lane_addon_asks m.runtime <> [] then
                 Rbac.Admin_only
               else Rbac.Workspace_write
           | Nav.Runtime_models

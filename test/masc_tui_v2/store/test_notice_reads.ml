@@ -201,7 +201,7 @@ let test_losing_admin_drops_the_account_usage () =
     {
       admin with
       runtime =
-        Runtime_store.apply_usage_windows ~observed_at:t0 one_account admin.runtime;
+        Runtime_accounts_store.apply_usage_windows ~observed_at:t0 one_account admin.runtime;
     }
   in
   Alcotest.(check bool) "the admin holds the accounts" true
@@ -250,7 +250,7 @@ let with_fresh_models_metrics (m : Model.t) =
   {
     m with
     runtime =
-      Runtime_store.apply_models_metrics ~observed_at:t0 no_models_metrics
+      Runtime_spend_store.apply_models_metrics ~observed_at:t0 no_models_metrics
         m.runtime;
   }
 
@@ -1016,8 +1016,8 @@ let test_mcp_clients_filter_preserves_snapshot_and_read_failures () =
     }
   in
   let rt =
-    Runtime_store.empty
-    |> Runtime_store.apply_mcp_clients ~observed_at:t0
+    Runtime_state.empty
+    |> Runtime_mcp_store.apply_mcp_clients ~observed_at:t0
          {
            Wire_runtime.clients = [ sample_client ];
            read_failures = [ "keeper_registry: timeout" ];
@@ -1025,7 +1025,7 @@ let test_mcp_clients_filter_preserves_snapshot_and_read_failures () =
     |> Runtime_store.set_filter "zzz"
   in
   Alcotest.(check int) "non-matching filter hides rows" 0
-    (List.length (Runtime_store.filtered_mcp_clients rt));
+    (List.length (Runtime_mcp_store.filtered_mcp_clients rt));
   let retained_count =
     match Observed.to_option rt.mcp_clients with
     | Some (snap : Wire_runtime.mcp_clients_snapshot) -> List.length snap.clients
@@ -1035,7 +1035,7 @@ let test_mcp_clients_filter_preserves_snapshot_and_read_failures () =
     retained_count;
   Alcotest.(check (list string)) "read_failures retained alongside filtered rows"
     [ "keeper_registry: timeout" ]
-    (Runtime_store.mcp_client_read_failures rt)
+    (Runtime_mcp_store.mcp_client_read_failures rt)
 
 let test_clients_notice_on_another_tab_waits () =
   let m = with_runtime_tab Nav.Runtime_models (on_workspace Nav.Runtime) in
@@ -1518,8 +1518,8 @@ let test_catalog_keeper_race () =
   let start = on_workspace Nav.Runtime in
   let start, _ = receive start (roster_response t0
       (roster_body ~total:2 [keeper_record "beta" "b"; keeper_record "alpha" "a"])) in
-  let runtime = start.runtime |> Runtime_store.set_tab Nav.Runtime_tools_usage
-                |> Runtime_store.set_tools_subview Runtime_store.Tools_keeper_skills in
+  let runtime = start.runtime |> Runtime_state.set_tab Nav.Runtime_tools_usage
+                |> Runtime_state.set_tools_subview Runtime_state.Tools_keeper_skills in
   let dashboard (m : Model.t) = m.runtime.tools_dashboard in
   let reply ?keeper n result (m : Model.t) =
     let reply = Msg.Reply_tools_dashboard { keeper; started_at = t n; result } in
@@ -1625,7 +1625,7 @@ let test_catalog_keeper_race () =
 let test_tool_metric_reads_follow_the_visible_scope () =
   let runtime = on_workspace Nav.Runtime in
   let tab active_tab =
-    { runtime with runtime = Runtime_store.set_tab active_tab runtime.runtime }
+    { runtime with runtime = Runtime_state.set_tab active_tab runtime.runtime }
   in
   let tool_reads cmds =
     Cmd.flatten cmds |> List.filter_map (function
@@ -1645,14 +1645,14 @@ let test_tool_metric_reads_follow_the_visible_scope () =
   both "efficiency" day (tab Nav.Runtime_efficiency_spend);
   let calls = tab Nav.Runtime_tools_usage in
   both "daily tool usage" day calls;
-  let week = { calls with runtime = Runtime_store.cycle_tools_window calls.runtime } in
+  let week = { calls with runtime = Runtime_tools_store.cycle_tools_window calls.runtime } in
   both "weekly tool usage" [168, None] week;
   let inspected = { week with nav = { week.nav with inspector = Some (Nav.Tool_inspector "bash") } } in
   both "tool detail" [168, Some "bash"] inspected;
   both "tool detail in another workspace" [168, Some "bash"]
     { inspected with nav = { inspected.nav with workspace = Nav.Work } };
   let catalog = { week with runtime =
-      Runtime_store.set_tools_subview Runtime_store.Tools_catalog_tree week.runtime } in
+      Runtime_state.set_tools_subview Runtime_state.Tools_catalog_tree week.runtime } in
   both "catalog only" [] catalog;
   let catalog_get = function Cmd.Get_tools_catalog _ -> true | _ -> false in
   Alcotest.(check int) "catalog uses the dashboard" 1
@@ -1706,7 +1706,7 @@ let test_gate_notices_read_by_name () =
   let pulse = on_workspace Nav.Pulse in
   let pulse =
     { pulse with
-      runtime = Runtime_store.apply_connectors ~observed_at:t0 [] pulse.runtime }
+      runtime = Runtime_connectors_store.apply_connectors ~observed_at:t0 [] pulse.runtime }
   in
   let hidden, cmds = observe `Gate_connector pulse in
   Alcotest.(check (list string)) "a hidden Runtime screen reads nothing" [] (paths cmds);
@@ -1720,7 +1720,7 @@ let test_gate_notices_read_by_name () =
       runtime =
         { runtime.runtime with
           active_tab = Nav.Runtime_tools_usage;
-          tools_subview = Runtime_store.Tools_quality_gate } }
+          tools_subview = Runtime_state.Tools_quality_gate } }
   in
   let reads_gate_events, reads_gate =
     let flat = observe `Gate_tool_events gate_events |> snd |> Cmd.flatten in

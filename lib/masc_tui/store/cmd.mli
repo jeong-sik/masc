@@ -301,7 +301,7 @@ type post_request =
   | Post_setup_account_verify of Account_store.verification_request
   | Post_setup_login_start of {
       attempt : int;
-          (** this start's number from {!Runtime_store.begin_setup_login};
+          (** this start's number from {!Runtime_accounts_store.begin_setup_login};
               its stream's messages carry it back *)
       integration_id : string;
       terminal_size : (int * int) option;

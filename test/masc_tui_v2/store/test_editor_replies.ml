@@ -96,7 +96,7 @@ let with_preview reference (m : Model.t) =
     { reference; kind = None; activation_tool = None; execution = None;
       body_bytes = None; diagnostics = [] }
   in
-  { m with runtime = Runtime_store.apply_skill_editor_preview ~observed_at:now preview m.runtime }
+  { m with runtime = Runtime_skills_store.apply_skill_editor_preview ~observed_at:now preview m.runtime }
 
 let inspecting name =
   let m = initial () in
@@ -109,7 +109,7 @@ let loaded_skill ~requested ~reference =
       source_text = "draft"; access = Wire_runtime.Skill_read_write }
   in
   let runtime =
-    Runtime_store.apply_skill_editor_loaded ~observed_at:now ~reference:requested loaded m.runtime
+    Runtime_skills_store.apply_skill_editor_loaded ~observed_at:now ~reference:requested loaded m.runtime
   in
   { m with runtime }
 
@@ -196,7 +196,7 @@ let test_created_source_takes_precedence () =
       source_text = "original"; access = Skill_read_only }
   in
   let m = { m with runtime =
-      Runtime_store.apply_skill_editor_loaded ~observed_at:now ~reference loaded m.runtime }
+      Runtime_skills_store.apply_skill_editor_loaded ~observed_at:now ~reference loaded m.runtime }
           |> with_preview (Some reference)
   in
   let check_source ~status ~first ~second expected =
@@ -217,7 +217,7 @@ let test_created_source_takes_precedence () =
     in
     check bool "re-read only a changed source" true (reads = expected);
     check bool "a duplicate display name cannot authorize a write" true
-      (Option.is_none (Runtime_store.skill_mutation_target ~reference seen.runtime));
+      (Option.is_none (Runtime_skills_store.skill_mutation_target ~reference seen.runtime));
     let fresh = { loaded with reference_json = ref_json first; access = Skill_read_write;
                               source_text = "new" } in
     let final =
@@ -227,7 +227,7 @@ let test_created_source_takes_precedence () =
     check bool "an earlier source cannot validate the new one" (expected = [])
       (Observed.is_value final.runtime.skill_editor_preview);
     check bool "inspector keeps the winning source" true
-      (Runtime_store.skill_editor_loaded_for ~reference final.runtime =
+      (Runtime_skills_store.skill_editor_loaded_for ~reference final.runtime =
          Some (if expected = [] then loaded else fresh))
   in
   check_source ~status:"created_and_published" ~first:"workspace" ~second:"late"
@@ -301,7 +301,7 @@ let test_new_skill_preview () =
   check bool "the inspector received the new revision" true
     (Option.exists (fun (loaded : Wire_runtime.skill_editor_loaded) ->
         Yojson.Safe.equal loaded.reference_json later_revision)
-      (Runtime_store.skill_editor_loaded_for ~reference after.runtime));
+      (Runtime_skills_store.skill_editor_loaded_for ~reference after.runtime));
   check bool "an inspector reload cannot clear a create preview" true
     (after.runtime.skill_editor_preview = m.runtime.skill_editor_preview)
 
@@ -330,7 +330,7 @@ let test_superseded_read () =
   check bool "an inconsistent payload cannot replace the selected revision" true
     (Option.exists (fun (loaded : Wire_runtime.skill_editor_loaded) ->
          Yojson.Safe.equal loaded.reference_json later_revision)
-       (Runtime_store.skill_editor_loaded_for ~reference invalid.runtime));
+       (Runtime_skills_store.skill_editor_loaded_for ~reference invalid.runtime));
   let m, _ = receive m (Msg.Reply_skill_editor_preview
     { reference; reference_json = later_revision; result = Ok preview }) in
   check bool "current diagnostics apply" true

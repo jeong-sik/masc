@@ -87,7 +87,7 @@ module For_testing : sig
     judgment:Yojson.Safe.t -> authority:Masc_domain.completion_authority ->
     evidence_reads:Yojson.Safe.t ->
     Lane_addon_request_progress.change ->
-    (unit, commit_apply_error Verifier_review_worker.apply_failure) result
+    (unit, commit_apply_error) result
   (** The actual host observation/application boundaries, for deterministic
       operator races between the worker's authoritative before-read and apply.
       [evidence_reads] is what the review read, placed on the verdict event. *)
@@ -118,7 +118,7 @@ module For_testing : sig
       judgment:Yojson.Safe.t -> authority:Masc_domain.completion_authority ->
       evidence_reads:Yojson.Safe.t ->
       Lane_addon_request_progress.change ->
-      (unit, commit_apply_error Verifier_review_worker.apply_failure) result) ->
+      (unit, commit_apply_error) result) ->
     config:Workspace_utils_backend_setup.config -> task:Masc_domain.task ->
     store:Verifier_review_owner.store -> attempt:int -> installation_id:string -> package_id:string ->
     verification_id:string -> notes:string -> (unit, string) result
@@ -263,13 +263,15 @@ module For_testing : sig
       evaluator's gate, its fallback reason (the gate name when it gave
       none), its terminal runtime and its per-candidate outcomes. *)
 
-  val commit_failed_of_worker_error : Verifier_review_worker.error -> stop_cause
-  (** The stop of a commit the worker bridge did not carry out. The record
-      store, and a commit left pending on its Task, pass with time. *)
+  val commit_failed_of_load_error : Verifier_review_owner.load_error -> stop_cause
+  (** The stop of a verdict whose record could not be read or written. A store
+      that did not answer passes with time. *)
 
-  val commit_failed_of_apply_error : commit_apply_error -> stop_cause
-  (** The stop of a commit the Task refused. {!Masc_domain.is_retryable} says
-      which refusals pass with time. *)
+  val commit_failed_of_waiting :
+    commit_apply_error Lane_addon_request_commit.waiting -> stop_cause
+  (** The stop of a kept verdict that its Task does not show. A Task that could
+      not be read, or that does not show a verdict it took, passes with time;
+      for one that refused, {!Masc_domain.is_retryable} says. *)
 
   val retry_request_of_stop_cause : stop_cause -> retry_request
   (** [Retry_requested] for a [Not_reviewed] that names at least one candidate

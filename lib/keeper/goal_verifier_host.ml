@@ -256,21 +256,23 @@ let commit_proof ~config ~store ~registry retained =
       let* record = Goal_verification.get_record_authoritative config ~goal_id:subject.goal_id in
       let* value = callback goal record in Ok (goal, value))
     |> Result.map snd |> Result.map_error Goal_store.write_error_to_string in
-  let* change = match View.view (P.phase (W.progress retained)) with
+  (* The proof that the change starts from. Once a change was intended, that is
+     the one the original keeps and not today's. *)
+  let* before_state,before = match View.view (P.phase (W.progress retained)) with
     | View.Committing commit | View.Commit_unknown (commit,_) | View.Finished commit
-    | View.Conflicted (commit,_) -> Ok commit.change
+    | View.Conflicted (commit,_) ->
+      let+ before = invalid (before_record commit.change.before) in commit.change.before,before
     | View.Judged _ ->
-      let* before = Result.map_error (fun d -> Unavailable d)
-        (read_goal (fun _ record -> Ok (before_json record))) in
-      Ok {P.before; after}
+      let+ before = read_goal (fun _ record -> Ok record)
+        |> Result.map_error (fun d -> Unavailable d) in
+      before_json before,before
     | View.Captured | View.Admission_wait _ | View.Dispatch_pending _ | View.Rejected _
     | View.Subdividing _ | View.Subdivided _ ->
       Error (Invalid_original "Goal commit has no original judgment frontier") in
-  let authenticate (change : P.change) =
-    let* record = before_record change.before in
-    if not (Yojson.Safe.equal change.after after)
-       || (match record with None -> false | Some record -> record.Goal_verification.goal_id <> subject.goal_id)
-    then Error "Goal host intent differs from its exact original domain payload" else Ok record in
+  let* () = match before with
+    | Some record when record.Goal_verification.goal_id <> subject.goal_id ->
+      Error (Invalid_original "Goal commit starts from the proof of another Goal")
+    | None | Some _ -> Ok () in
   let matches (record : Goal_verification.record) (verdict : Goal_verification.verdict) =
     record.goal_id = subject.goal_id
     && Yojson.Safe.equal (evidence_json record.submitted_evidence) (evidence_json (V.submitted_evidence original))
@@ -287,8 +289,7 @@ let commit_proof ~config ~store ~registry retained =
     | Executing | Paused Resume_executing | Blocked Resume_executing ->
       (match outcome with Goal_verification.Refuted _ -> `Settled | Proven -> `Different)
     | Dropped -> `Different in
-  let observe_once change =
-    let* before = authenticate change in
+  let observe_once (change : P.change) =
     read_goal (fun goal record ->
       let current_criterion = Goal_store.criterion_of_goal goal in
       let criterion_matches = Goal_store.criterion_equal current_criterion subject.criterion in
@@ -322,8 +323,7 @@ let commit_proof ~config ~store ~registry retained =
         |> Result.map_error Goal_store.write_error_to_string in
       let* settled = observe_once change in
       (match settled with `Observed json -> Ok json | `Partial -> Error "exact Goal proof phase remains unreconciled") in
-  let apply change =
-    let* before = authenticate change in
+  let apply (_ : P.change) =
     let* () = match before with
       | Some record when bound_pending original record -> Ok ()
       | None | Some _ -> Error "Goal before-state is not the original pending proof" in
@@ -333,20 +333,15 @@ let commit_proof ~config ~store ~registry retained =
       ~goal_id:subject.goal_id ~request_id:subject.request_id ~criterion:subject.criterion
       ~verification_run_id:run.run_id ~decision ~evidence in
     if Tool_result.is_success result then Ok () else Error (Tool_result.message result) in
-  let* () = match W.commit ~store ~retained ~change ~observe ~apply with
-    | Ok () -> Ok ()
-    | Error error ->
-      (match W.load ~store ~installation_id ~package_id
-          ~goal_id:subject.goal_id ~request_id:subject.request_id ~attempt:(V.attempt original) with
-       | Ok (Some current) ->
-         (match View.view (P.phase (W.progress current)) with
-          | View.Conflicted _ -> Error (Conflict (error_to_string (worker_error error)))
-          | View.Captured | View.Admission_wait _ | View.Dispatch_pending _ | View.Judged _
-          | View.Committing _ | View.Commit_unknown _ | View.Finished _ | View.Rejected _
-          | View.Subdividing _ | View.Subdivided _ -> Error (worker_error error))
-       | Ok None | Error _ -> Error (worker_error error)) in
-  let* current = worker (W.load ~store ~installation_id ~package_id
-    ~goal_id:subject.goal_id ~request_id:subject.request_id ~attempt:(V.attempt original)) in
-  match current with
-  | Some retained -> publish ~store ~registry retained ~outcome:R.Committed
-  | None -> Error (Unavailable "Goal original vanished after proof commitment")
+  let* retained, ending =
+    worker (W.settle ~store ~retained ~change:{P.before=before_state; after} ~observe ~apply) in
+  match ending with
+  | Settled -> publish ~store ~registry retained ~outcome:R.Committed
+  | Superseded _ ->
+    Error (Conflict "the Goal changed while its proof was reviewed, so the verdict does not apply to it")
+  | Waiting (Not_read detail) -> Error (Unavailable ("Goal proof could not be read: " ^ detail))
+  | Waiting (Not_applied detail) -> Error (Unavailable detail)
+  | Waiting Not_shown -> Error (Unavailable "Goal proof was committed and the Goal does not show it")
+  | Another_change ->
+    Error (Invalid_original "Goal original keeps another change than the one its judgment asks for")
+  | Not_judged -> Error (Unavailable "Goal original holds no judgment to commit")

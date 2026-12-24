@@ -11,19 +11,20 @@ val make : observed_at:float -> payload:Yojson.Safe.t -> (receipt, string) resul
 val to_json : receipt -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (receipt, string) result
 (** Exact fields and a digest recomputed from the entire time/payload pair. *)
-type stage = Registration | Completion
-type event = Intended of stage * receipt | Recorded of stage * string
-type publication = Unobserved | Pending of receipt | Acknowledged of receipt
-type t = private { registration : publication; completion : publication }
-val empty : t
-val append : t -> event -> (t, string) result
-(** Retain each immutable intent once, then acknowledge only its exact digest.
-    An [Intended] event reuses the opaque receipt already validated by [make]
-    or [of_json]; it does not serialize and hash that receipt again.
-    Completion may be retained while registration is pending, but cannot be
-    acknowledged until registration is acknowledged. Duplicate/changed intents,
-    unknown acknowledgements and out-of-order facts are refused. No I/O occurs;
-    an ACK is a trusted host fact, not evidence manufactured by this module.
-    Neither intent nor ACK permits any model, worker or domain effect. *)
+type stage = Request_progress_laws.observer_stage = Registration | Completion
+type ('receipt, 'digest) event_of = ('receipt, 'digest) Request_progress_laws.note =
+  | Intended of stage * 'receipt  (** What a registry is about to be told. *)
+  | Recorded of stage * 'digest  (** The registry took the receipt with this digest. *)
+type event = (receipt, string) event_of
+type 'receipt publication_of = 'receipt Request_progress_laws.publication =
+  | Unobserved
+  | Pending of 'receipt
+  | Acknowledged of 'receipt
+type publication = receipt publication_of
+type 'receipt notes_of = 'receipt Request_progress_laws.notes = private
+  { registration : 'receipt publication_of; completion : 'receipt publication_of }
+type t = receipt notes_of
+(** What the registry was told of one request. Only
+    [Lane_addon_request_progress.append] adds to it. *)
 val event_to_json : event -> Yojson.Safe.t
 val event_of_json : Yojson.Safe.t -> (event, string) result

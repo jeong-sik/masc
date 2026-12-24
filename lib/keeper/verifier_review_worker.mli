@@ -79,37 +79,6 @@ val run_attempt :
     A successful result includes the exact original loaded by this worker, so
     callers need not associate the verdict with a separate owner read. *)
 
-type 'error apply_failure =
-  | Outcome_unknown of { error : 'error; detail : string }
-  | Authority_refused of { error : 'error; detail : string }
-(** The host preserves its actual typed domain error. [Authority_refused]
-    authorizes one read-only reconciliation after an explicit authority
-    refusal; it never authorizes another apply. Other errors retain uncertainty.
-    [detail] is journal diagnostics, never a control discriminator. *)
-
-type 'error commit_error =
-  | Worker_error of error
-  | Apply_failed of 'error
-  | Commit_conflicted of {
-      commit : Lane_addon_request_progress.commit;
-      observed : Yojson.Safe.t;
-    }
-(** A conflict carries the authenticated original intent and the authoritative
-    third-state observation already retained in its journal. The host owns
-    domain interpretation. Cached conflicts neither observe nor apply again. *)
-
-val commit_attempt :
-  store:Verifier_review_owner.store -> verification_id:string -> attempt:int ->
-  installation_id:string -> package_id:string ->
-  change:Lane_addon_request_progress.change ->
-  observe:(Lane_addon_request_progress.change -> (Yojson.Safe.t, string) result) ->
-  apply:(Lane_addon_request_progress.change -> (unit, 'error apply_failure) result) ->
-  (unit, 'error commit_error) result
-(** Host-only domain commitment of the exact retained judgment. Observe and
-    apply consume the retained intent on resume, never a newly generated one.
-    A possible prior commit is confirmed by the exact expected after-state or
-    retried only after observing its own original before-state. *)
-
 module For_testing : sig
   val run_attempt :
     advance_events:(store:Verifier_review_owner.store -> Verifier_review_owner.retained ->

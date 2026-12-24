@@ -26,22 +26,18 @@ let protect_record marked record =
   let digests = Digests.add digest marked.digests in
   let active_bodies =
     Body_keys.add (Store.digest (Owner.Record.scope record),digest) marked.active_bodies in
-  let* digests = List.fold_left (fun result event ->
-    let* digests = result in
+  let digests = List.fold_left (fun digests event ->
     match event with
-    | Progress.Successor_intended successor -> Ok (Digests.add successor.request_digest digests)
-    | Preparation_intended {request;_} | Replacement_intended {request;_} ->
-      let* digest = Owner.request_digest request in
-      Ok (Digests.add digest digests)
+    | Progress.Successor_intended successor -> Digests.add successor.request_digest digests
     (* Approval facts refer back to this original; the approval queue ID is
        not a request-body edge. The current body is already protected above. *)
     | Transport_observed _ | Approval_intended _ | Approval_wait_retained _
     | Dispatch_intended | Admission_declined _ | Execution_observed _ | Judgment_retained _
-    | Preparation_observed _ | Replacement_observed _ | Commit_intended _ | Commit_uncertain _
+    | Commit_intended _ | Commit_uncertain _
     | Commit_retry_observed _ | Commit_observed _ | Commit_conflicted _ | Refused _
-    | Refusal_settled _ | Successor_observed _ | Observer _ -> Ok digests)
-    (Ok digests) (Progress.events (Owner.Record.progress record)) in
-  Ok {digests;active_bodies}
+    | Successor_observed _ | Observer _ -> digests)
+    digests (Progress.events (Owner.Record.progress record)) in
+  {digests;active_bodies}
 
 let run ~store =
   (* Parser errors can include snippets of private request bodies or records.
@@ -50,8 +46,8 @@ let run ~store =
   let* marked = Store.fold_startup_tool_request_owners store
     ~init:{digests=Digests.empty;active_bodies=Body_keys.empty}
     ~f:(fun marked ~directory_name ~file_name json ->
-      let* record = Owner.decode_published ~directory_name ~file_name json in
-      protect_record marked record) |> Result.map_error unavailable in
+      Result.map (protect_record marked)
+        (Owner.decode_published ~directory_name ~file_name json)) |> Result.map_error unavailable in
   let* bodies = Store.tool_request_body_inventory_all store
     |> Result.map_error unavailable in
   let present = List.fold_left (fun present (entry : Store.tool_request_body_entry) ->

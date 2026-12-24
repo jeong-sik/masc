@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for what a host keeps about one judged request
+;; (proofs/request_progress/RequestProgressLaws.v).
+
+(library
+ (name masc_request_progress_laws)
+ (public_name masc.request_progress_laws)
+ (wrapped false))

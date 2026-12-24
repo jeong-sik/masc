@@ -981,67 +981,7 @@ let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
         | Error error -> Log.Misc.error "Goal interrupted review reload failed: %s" (error_to_string error));
       Printexc.raise_with_backtrace exn backtrace
 
-let commit ~store ~retained ~change ~observe ~apply =
+let settle ~store ~retained ~change ~observe ~apply =
   let* retained = reload ~store retained in
-  let pending detail = Error (Execution_pending detail) in
-  let validate commit =
-    let* receipt = decode (receipt_of_json retained commit.Progress.judgment) in
-    let* digest = decode (V.digest retained.original) in
-    let* () = match receipt.result.AR.verdict, commit.change.after with
-      | Some _, `Assoc fields when List.assoc_opt "original_digest" fields = Some (`String digest)
-          && (match List.assoc_opt "receipt" fields with
-            (* The owner canonicalizes integral JSON numbers when retaining
-               progress. Decoding a receipt restores typed float metadata;
-               re-encoding it would change 0 back to 0.0. Authenticate the
-               exact retained judgment after its typed validation above. *)
-            | Some value -> Yojson.Safe.equal value commit.judgment | None -> false) -> Ok ()
-      | None, _ | Some _, _ -> invalid "Goal commit intent differs from its original structured judgment" in
-    Ok () in
-  let confirm saved commit =
-    match observe commit.Progress.change with
-    | Error detail ->
-      let* _ = advance ~store saved (Progress.Commit_uncertain
-        (`Assoc ["cause", `String "goal_commit_observation_unavailable"; "detail", `String detail])) in
-      pending ("Goal commit observation unavailable: " ^ detail)
-    | Ok observed when Yojson.Safe.equal observed commit.change.after ->
-      let* _ = advance ~store saved (Progress.Commit_observed observed) in Ok ()
-    | Ok observed when Yojson.Safe.equal observed commit.change.before ->
-      let* saved = advance ~store saved (Progress.Commit_retry_observed observed) in
-      (match apply commit.change with
-       | Error detail ->
-         let* _ = advance ~store saved (Progress.Commit_uncertain (`String detail)) in pending detail
-       | Ok () ->
-         (match observe commit.change with
-          | Ok observed when Yojson.Safe.equal observed commit.change.after ->
-            let* _ = advance ~store saved (Progress.Commit_observed observed) in Ok ()
-          | Ok observed ->
-            let* _ = advance ~store saved (Progress.Commit_uncertain observed) in
-            pending "Goal commit returned without its exact authoritative after-state"
-          | Error detail ->
-            let* _ = advance ~store saved (Progress.Commit_uncertain (`String detail)) in pending detail))
-    | Ok observed ->
-      let* _ = advance ~store saved (Progress.Commit_conflicted observed) in
-      pending "Goal commit conflicts with the authoritative original subject" in
-  let recover saved commit =
-    let* () = validate commit in
-    let* saved = match View.view (Progress.phase (progress saved)) with
-      | View.Committing _ -> advance ~store saved (Progress.Commit_uncertain
-          (`Assoc ["cause", `String "original_goal_commit_requires_observation"]))
-      | View.Commit_unknown _ -> Ok saved
-      | View.Captured | View.Admission_wait _ | View.Dispatch_pending _ | View.Judged _
-      | View.Finished _ | View.Conflicted _ | View.Rejected _ | View.Subdividing _
-      | View.Subdivided _ ->
-        invalid "Goal commit recovery lacks its original intent" in
-    confirm saved commit in
-  match View.view (Progress.phase (progress retained)) with
-  | View.Finished commit -> validate commit
-  | View.Committing commit | View.Commit_unknown (commit, _) -> recover retained commit
-  | View.Judged judgment ->
-    let commit = {Progress.judgment; change} in
-    let* () = validate commit in
-    let* saved = advance ~store retained (Progress.Commit_intended change) in
-    recover saved commit
-  | View.Captured | View.Admission_wait _ | View.Dispatch_pending _ | View.Rejected _
-  | View.Subdividing _ | View.Subdivided _ ->
-    pending "Goal proof cannot commit without its original retained judgment"
-  | View.Conflicted _ -> pending "Goal proof is conflicted; the original host must resolve it"
+  Lane_addon_request_commit.settle ~progress ~save:(advance ~store) ~change ~observe ~apply
+    ~told:Fun.id retained

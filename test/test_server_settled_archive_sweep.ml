@@ -73,22 +73,6 @@ let test_successor_is_named () = with_store (fun root store ->
   check_named_stays root ~scope:any_scope ~named:"child" report;
   Alcotest.(check int) "the live parent is the only live record" 1 report.live_records)
 
-(* A live record also names the replacement its progress observed. *)
-let test_replacement_is_named () = with_store (fun root store ->
-  let child = retain store ~scope:any_scope "replacement" in
-  let parent = retain store ~scope:any_scope "conflicted" in
-  let parent = advance store parent Progress.Dispatch_intended in
-  let parent = advance store parent (Progress.Judgment_retained (`String "judged")) in
-  let parent = advance store parent
-      (Progress.Commit_intended {before=`String "before";after=`String "after"}) in
-  let parent = advance store parent (Progress.Commit_conflicted (`String "other")) in
-  let parent = advance store parent
-      (Progress.Replacement_intended {request_id="replacement";request=request "replacement"}) in
-  ignore (advance store parent (Progress.Replacement_observed "replacement"));
-  settle store child;
-  settle_stray store ~scope:any_scope;
-  check_named_stays root ~scope:any_scope ~named:"replacement" (run store))
-
 (* A settle archives only the record, so the pass deletes any body in the
    archive. *)
 let test_archived_body_is_deleted () = with_store (fun root store ->
@@ -204,7 +188,6 @@ let test_retired_scopes_do_not_abort_sweep_and_prune_empty_dirs () =
 
 let () = Alcotest.run "settled archive sweep" ["sweep", [
   Alcotest.test_case "a successor keeps its settled record" `Quick test_successor_is_named;
-  Alcotest.test_case "a replacement keeps its settled record" `Quick test_replacement_is_named;
   Alcotest.test_case "an archived body is deleted" `Quick test_archived_body_is_deleted;
   Alcotest.test_case "a live record of each consumer lets the pass run" `Quick
     test_every_consumer_lets_the_pass_run;

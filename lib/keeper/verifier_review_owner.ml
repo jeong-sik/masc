@@ -197,10 +197,9 @@ let advance_events_with ~publish ~store retained events =
   | Ok (Owner.Already_stored _) when List.exists (function Progress.Dispatch_intended -> true
       | Transport_observed _ | Approval_intended _ | Approval_wait_retained _
       | Admission_declined _ | Execution_observed _ | Judgment_retained _
-      | Preparation_intended _ | Preparation_observed _ | Replacement_intended _
-      | Replacement_observed _ | Commit_intended _ | Commit_uncertain _
+      | Commit_intended _ | Commit_uncertain _
       | Commit_retry_observed _ | Commit_observed _ | Commit_conflicted _ | Refused _
-      | Refusal_settled _ | Successor_intended _ | Successor_observed _ | Observer _ -> false) events ->
+      | Successor_intended _ | Successor_observed _ | Observer _ -> false) events ->
     Error (Load_store_unavailable "dispatch intention was already retained; dispatch outcome must be restored")
   | Ok (Owner.Stored record | Owner.Already_stored record) -> Ok {retained with record}
 
@@ -618,15 +617,9 @@ let pending_commits ~terminal_pending ~store ~verification_ids ~installation_id 
 (* Whether a recovery may have something to do with a record, told by its
    progress alone. *)
 let unsettled record =
-  let progress = Owner.Record.progress record in
-  match Progress.phase progress with
-  | Judged _ | Committing _ | Commit_unknown _ -> true
-  | Finished _ | Conflicted _ ->
-    (match (Progress.observer progress).completion with
-     | Acknowledged _ -> false
-     | Unobserved | Pending _ -> true)
-  | Captured | Admission_wait _ | Dispatch_pending _ | Rejected _
-  | Subdividing _ | Subdivided _ -> false
+  match Progress.owes (Owner.Record.progress record) with
+  | The_change | The_report -> true
+  | Nothing_owed -> false
 
 (* The order [pending_commits] answers in. A listing is in the order of the
    record files' names, which are digests. *)

@@ -164,8 +164,11 @@ let of_json json =
   (* Existing criterion/evidence/measurement codecs own their domain
      validation. Require exact semantic round-trip here as well, so no nested
      extra field or normalized value can disappear silently from an immutable
-     original. *)
-  if Yojson.Safe.equal (to_json original) json then Ok original
+     original. The store keeps JSON in canonical form, where 100.0 is 100, so
+     both sides are compared in it. *)
+  let* written = Lane_addon_action.canonical (to_json original) in
+  let* kept = Lane_addon_action.canonical json in
+  if Yojson.Safe.equal written kept then Ok original
   else Error "Goal verifier original does not round-trip exactly"
 
 (* It writes the whole original out again, submitted evidence included, so a

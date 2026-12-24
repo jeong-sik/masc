@@ -126,11 +126,13 @@ let dispatch_account_overlay_key ~now (m : Model.t)
           ({ m with account = Account_store.move_selection ~delta:(-1) m.account }, [])
     | Keymap.Input.Char "g" when Update_key_text.is_printable_key norm ->
         Some
-          ( { m with account = Account_store.move_selection ~delta:(-100000) m.account }
+          ( { m with
+              account = Account_store.move_selection ~delta:(-Store_scroll.past_the_end) m.account }
           , [] )
     | Keymap.Input.Char "G" when Update_key_text.is_printable_key norm ->
         Some
-          ( { m with account = Account_store.move_selection ~delta:100000 m.account }
+          ( { m with
+              account = Account_store.move_selection ~delta:Store_scroll.past_the_end m.account }
           , [] )
     | Keymap.Input.Char "?" when Update_key_text.is_printable_key norm ->
         Some (Update_actions.execute_action ~now m Keymap.Open_help)

@@ -5,23 +5,14 @@
     act; the other directions return the model as it is. While the composer has
     focus and no overlay is open, [Left], [Right], [Home] and [End] move the
     draft cursor and the page keys can scroll the Keeper chat. Otherwise an
-    open overlay takes the key. With no overlay, a focused sidebar takes it;
-    elsewhere [Left] and [Right] step between panes, [Left] on the first pane
-    entering the sidebar when it is visible, and the other directions go by
-    workspace.
-
-    The helpers that only this function reads are here too and are not
-    exported. How far an overlay, an inspector or a Keeper tab scrolls is
-    {!Update_nav_scroll_limits}; a detail pane has its workspace's own module
-    ({!Work_scroll_limits}, {!Runtime_scroll_limits}, {!Infra_scroll_limits},
-    {!Knowledge_scroll_limits}). *)
+    open overlay takes the key ({!Update_nav_move_overlay}). With no overlay, a
+    focused sidebar takes it; elsewhere [Left] and [Right] step between panes,
+    [Left] on the first pane entering the sidebar when it is visible. The other
+    directions go to the inspector in front, or else to the workspace, each in
+    its own module ({!Update_nav_move_keepers}, {!Update_nav_move_work},
+    {!Update_nav_move_knowledge}, {!Update_nav_move_runtime},
+    {!Update_nav_move_infra}). *)
 
 open Masc_tui_keymap
 
 val apply_move : Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
-
-val settle_identity_selection : before:Model.t -> Model.t -> name:string -> Model.t
-(** Keeps Keeper [name]'s identity selection on what it named after a reply
-    changed the tab's rows ([before] is the model the reply arrived on): a
-    selected account's row that went moves the selection to its service's
-    row, and the scroll moves as far as the selection did. *)

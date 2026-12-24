@@ -5,6 +5,10 @@ val default_viewport_rows : int
 (** Default visible row budget ([15]) used when a caller does not supply an
     explicit [viewport_rows]. *)
 
+val past_the_end : int
+(** The step Home and End take, longer than any list here: what moves holds
+    itself to its own range, so the step lands on the first or the last row. *)
+
 val adjust_scroll : ?viewport_rows:int -> scroll:int -> int -> int
 (** Symmetric viewport scroll adjustment: pulls [scroll] up when [selected]
     moves above the top edge, pushes [scroll] down when [selected] moves past

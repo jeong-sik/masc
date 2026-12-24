@@ -7,11 +7,12 @@ set -e
 
 # When OCAMLRUNPARAM is unset, the server sets its own GC parameters:
 # space_overhead from MASC_GC_SPACE_OVERHEAD (default 100) in
-# lib/server/server_runtime_bootstrap.ml, and a minor heap of at least 4M
-# words on the HTTP server's main domain and the masc pool domains in
-# lib/core/minor_heap.ml.
+# lib/server/server_runtime_bootstrap.ml, and a minor heap of 16M words
+# (128 MiB) on each of its domains in lib/core/minor_heap.ml.
 #
-# To override at launch, set OCAMLRUNPARAM before invoking this script.
+# To override at launch, set OCAMLRUNPARAM before invoking this script. The
+# server then sets neither, so name both: OCAMLRUNPARAM='s=4M,o=100' is a
+# minor heap of 4M words (32 MiB) with the same space_overhead.
 
 # Optional: load OPAM environment if available (must never be fatal for MCP startup)
 if command -v opam >/dev/null 2>&1; then

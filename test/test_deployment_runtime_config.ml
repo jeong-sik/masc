@@ -144,6 +144,7 @@ let test_seed_of_0_89_passes exe () = with_workspace (fun root ->
     ; "dashboard.shell_light_timeout_sec"
     ; "dashboard.shell_prewarm_inner_timeout_sec"
     ; "dashboard.shell_prewarm_outer_timeout_sec"
+    ; "dashboard.shell_timeout_sec"
     ])
 
 let test_dev_origin_settings exe () = with_workspace (fun root ->

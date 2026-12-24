@@ -839,8 +839,8 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
     expect_ok "decode_repository_pulls"
       (Wire_infra.decode_repository_pulls pulls_json)
   in
-  Alcotest.(check string) "reader_state = ready" "ready" snap.reader_state;
-  Alcotest.(check (option string)) "a ready reader has no detail" None snap.reader_detail;
+  Alcotest.(check (option string)) "a ready reader has no problem" None
+    snap.reader_problem;
   (* A token file that fails its check names the check, and the screen shows it. *)
   let unreadable =
     expect_ok "decode_repository_pulls token_unreadable"
@@ -853,15 +853,31 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
                       "__typename":"PullsFailed",
                       "failure":{"__typename":"PullsHttpStatus","status":502}}}]}}}|}))
   in
-  Alcotest.(check string) "token_unreadable state" "token_unreadable" unreadable.reader_state;
-  Alcotest.(check (option string)) "the failed check is the detail" (Some "not_private")
-    unreadable.reader_detail;
-  Alcotest.(check (option string)) "a failed read shows its one line" (Some "GitHub HTTP 502")
-    (List.hd unreadable.entries).failure_summary;
+  Alcotest.(check (option string)) "the reader names the failed check"
+    (Some "token_unreadable (not_private)") unreadable.reader_problem;
+  Alcotest.(check bool) "a failed read shows its one line" true
+    ((List.hd unreadable.entries).state = Wire_infra.Pulls_failed "GitHub HTTP 502");
   Alcotest.(check int) "1 repo entry" 1 (List.length snap.entries);
-  let e0 = List.hd snap.entries in
-  Alcotest.(check int) "1 open PR" 1 (List.length e0.pulls);
-  Alcotest.(check int) "PR #54666" 54666 (List.hd e0.pulls).number;
+  (match (List.hd snap.entries).state with
+  | Wire_infra.Pulls_read
+      {
+        pulls =
+          [
+            {
+              number = 54666;
+              checks = PASSING;
+              review = APPROVED;
+              mergeable = MERGEABLE;
+              head_review = REVIEWED_ON_HEAD;
+              _;
+            };
+          ];
+        undecodable = 0;
+      } ->
+      ()
+  | Wire_infra.Pulls_read _ | Wire_infra.Pulls_failed _
+  | Wire_infra.Pulls_not_read | Wire_infra.Pulls_not_github ->
+      Alcotest.fail "expected PR #54666 with the states in the answer");
 
   (* 2. Per-repo observation (git_status + sync_currency) *)
   let obs_json =

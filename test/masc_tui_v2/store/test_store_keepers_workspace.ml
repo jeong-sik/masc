@@ -812,29 +812,25 @@ let suites =
                   repo_slug = "jeong-sik/masc";
                   number = n;
                   draft = false;
-                  checks = "passing";
-                  review = "approved";
-                  mergeable = "mergeable";
+                  checks = PASSING;
+                  review = APPROVED;
+                  mergeable = MERGEABLE;
                   author = Some "jeong-sik";
                   keeper = None;
                   title = Some (Printf.sprintf "PR %d" n);
-                  head_review = "reviewed_on_head";
+                  head_review = REVIEWED_ON_HEAD;
                 }
               in
               let mk_pulls_snap prs : Wire_infra.repository_pulls_snapshot =
                 {
-                  reader_state = "ready";
-                  reader_detail = None;
+                  reader_problem = None;
                   repositories_error = None;
                   entries =
                     [
                       {
                         repository_id = repo.id;
                         slug = Some "jeong-sik/masc";
-                        state = "read";
-                        undecodable = 0;
-                        failure_summary = None;
-                        pulls = prs;
+                        state = Pulls_read { pulls = prs; undecodable = 0 };
                       };
                     ];
                 }

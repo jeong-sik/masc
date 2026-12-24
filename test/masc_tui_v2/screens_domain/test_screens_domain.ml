@@ -2750,34 +2750,30 @@ let test_wave2_tools_artifacts_board_renders () =
 let test_layer3_repos_prs_git_drift () =
   let m_base = make_rich_model ~lang:Say.Lang_en ~cols:140 ~rows:40 in
   let sel_repo = Option.get (Infra_store.selected_repository m_base.infra) in
-  let pulls_snap : Wire_infra.repository_pulls_snapshot =
+  let pull : Wire_infra.repository_pull_row =
     {
-      reader_state = "ready";
-      reader_detail = None;
+      repo_slug = "jeong-sik/masc";
+      number = 54666;
+      draft = false;
+      checks = PASSING;
+      review = APPROVED;
+      mergeable = MERGEABLE;
+      author = Some "jeong-sik";
+      keeper = None;
+      title = Some "Operator visibility wave";
+      head_review = REVIEWED_ON_HEAD;
+    }
+  in
+  let pulls_snap pulls : Wire_infra.repository_pulls_snapshot =
+    {
+      reader_problem = None;
       repositories_error = None;
       entries =
         [
           {
             repository_id = sel_repo.id;
             slug = Some "jeong-sik/masc";
-            state = "read";
-            undecodable = 0;
-            failure_summary = None;
-            pulls =
-              [
-                {
-                  repo_slug = "jeong-sik/masc";
-                  number = 54666;
-                  draft = false;
-                  checks = "passing";
-                  review = "approved";
-                  mergeable = "mergeable";
-                  author = Some "jeong-sik";
-                  keeper = None;
-                  title = Some "Operator visibility wave";
-                  head_review = "reviewed_on_head";
-                };
-              ];
+            state = Pulls_read { pulls; undecodable = 0 };
           };
         ];
     }
@@ -2811,7 +2807,8 @@ let test_layer3_repos_prs_git_drift () =
       infra =
         m_base.infra
         |> Infra_store.set_tab Nav.Infra_repos_changes
-        |> Infra_store.apply_repository_pulls ~observed_at:now_mono pulls_snap
+        |> Infra_store.apply_repository_pulls ~observed_at:now_mono
+             (pulls_snap [ pull ])
         |> Infra_store.apply_repository_detail ~repo_id:sel_repo.id
              ~observed_at:now_mono repo_obs;
     }
@@ -2827,14 +2824,9 @@ let test_layer3_repos_prs_git_drift () =
     { compact with infra = m_repo.infra;
       nav = { compact.nav with workspace = Nav.Infra; pane_index = 2 } }
   in
-  let extra_pull (entry : Wire_infra.repository_pulls_entry) =
-    match entry.pulls with
-    | first :: rest -> { entry with pulls = first :: { first with number = 54667 } :: rest }
-    | [] -> entry
-  in
   let two_pulls =
     { compact with infra = Infra_store.apply_repository_pulls ~observed_at:now_mono
-        { pulls_snap with entries = List.map extra_pull pulls_snap.entries } compact.infra }
+        (pulls_snap [ pull; { pull with number = 54667 } ]) compact.infra }
   in
   let diff_end model =
     let last, _ = Update_nav_move.apply_move model Masc_tui_keymap.Keymap.End in

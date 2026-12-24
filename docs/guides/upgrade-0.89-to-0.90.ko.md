@@ -849,14 +849,15 @@ addons/signal-triggers/…` 명령을 띄워 둔 때만 합니다. 0.90.0에는 
 # [찾기-다리]
 SCRIPTS=/path/to/scripts-and-services
 BRIDGE='(signal-triggers|(^|[^A-Za-z0-9_.-])(hub|bridge)\.py)'
-echo '== 도는 다리'
-ps -axww -o pid,args | grep -E "$BRIDGE" | grep -vE 'grep|masc-addon-worker[^ ]* signal-triggers' |
-  sed -E -e 's/(--(secret|mqtt-password|http-call-token|sse-token)[ =])[^ ]+/\1…/g' \
-    -e 's/([A-Z_]*(SECRET|PASSWORD|TOKEN)=)[^ ]+/\1…/g'
-echo '== 다시 켤 때 띄우는 곳'
-crontab -l 2>/dev/null | grep -E "$BRIDGE"
-grep -rnE "$BRIDGE" "$SCRIPTS"
-echo '== 끝'
+{
+  echo '== 도는 다리'
+  ps -axww -o pid,args | grep -E "$BRIDGE" | grep -vE 'grep|masc-addon-worker[^ ]* signal-triggers'
+  echo '== 다시 켤 때 띄우는 곳'
+  crontab -l 2>/dev/null | grep -E "$BRIDGE"
+  grep -rnE "$BRIDGE" "$SCRIPTS"
+  echo '== 끝'
+} | sed -E -e 's/(--(secret|mqtt-password|http-call-token|sse-token)[ =])[^ ]+/\1…/g' \
+  -e 's/([A-Z_]*(SECRET|PASSWORD|TOKEN)=)[^ ]+/\1…/g'
 ```
 
 - 나온 명령줄과, 그 다리가 쓰는 웹훅 키가 어디 있는지 적어 둡니다. `--config`에 쓰는 파일이 있으면 그
@@ -864,8 +865,8 @@ echo '== 끝'
   둡니다.
 - 이름이 같은 다른 프로그램의 `hub.py`나 `bridge.py`가 섞일 수 있습니다. masc의 것만 적습니다.
 - 다른 사용자의 `crontab`은 보지 않습니다. 그 사용자로 한 번 더 실행합니다.
-- 「도는 다리」는 알려진 옵션과 환경 변수의 비밀값을 가리지만 모두 가리지는 못합니다. 「다시 켤 때 띄우는
-  곳」은 적힌 그대로 나옵니다. 출력을 공유하지 않습니다.
+- 알려진 옵션과 환경 변수의 비밀값은 가리지만 모두 가리지는 못합니다. 빈칸이 든 값이나 서비스 파일에
+  따로 적은 값은 그대로 나올 수 있습니다. 출력을 공유하지 않습니다.
 
 ## 2. 멈추고 백업하기
 
@@ -1141,7 +1142,7 @@ Patchbay 케이블이 이어지지 않습니다.
 **사본에서 화면 포트를 바꿨다면** 기본 포트 19474로 돌아갑니다. TRPG는 `arguments`로 포트를 받지
 않으니 적지 마세요. 적으면 켜지지 않습니다. 테이블이 둘이면 캠페인은 둘 다 이어지지만, 화면은 포트를
 먼저 잡은 테이블만 냅니다. 다른 테이블의 화면을 보려면 먼저 잡은 테이블의 선언에 `enabled = false`를
-적어 끕니다. 포트는 몇 초 안에 넘어갑니다.
+적어 끕니다. 켜진 서버는 선언을 기본 1분마다 다시 읽으므로 포트는 1분쯤 뒤에 넘어갑니다.
 
 ```sh
 # [고치기-trpg]
@@ -1414,8 +1415,10 @@ PY
 
 `바꿨습니다`나 `이미 바꿨습니다`가 나와야 합니다. 「옛 줄」과 「새 줄」은 되돌릴 때 쓰므로 적어 둡니다.
 
-- **`operator_authority`를 `true`로 바꾸라고 나오면** 그렇게 바꾸고 다시 실행합니다. 0.90.0의 패키지는
-  컨테이너가 아니라 masc를 켜는 사용자의 프로세스로 돌아서 이 값이 있어야 켜집니다.
+- **`operator_authority = true`는 이 Add-on을 컨테이너 없이, masc를 켜는 사용자의 권한으로 돌려도 된다는
+  뜻입니다.** 그 사용자가 읽고 쓰는 파일에 Add-on도 닿을 수 있습니다. 0.90.0의 이 패키지들은 모두 그렇게
+  돌아서 이 값이 있어야 켜집니다. [고치기-사본]은 줄이 없으면 더하고, `false`가 적혀 있으면 바꾸라고만
+  알립니다. 그때는 직접 바꾸고 다시 실행합니다.
 - **사본에서 포트 같은 값을 바꿨다면** 「사본의 명령」에서 그 값을 찾아 `package` 줄 아래에 적습니다.
   적지 않으면 기본값으로 돕니다. 카메라의 기본 포트는 19473입니다.
 

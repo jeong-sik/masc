@@ -409,6 +409,33 @@ let test_tick_prune_keeps_a_key_the_schedule_can_still_produce () =
   check int "two durable signals" 2 (List.length (read_recent_signal_rows config 10))
 ;;
 
+(* The cancellation arrives between the signal's row and its seen key: the
+   append guard cancels the tick as soon as the append has returned. *)
+let test_a_tick_cancelled_after_a_row_still_records_its_key () =
+  with_workspace
+  @@ fun config ->
+  let (_ : schedule_request) = create_ok config in
+  let cancelled_after_a_row = ref false in
+  Fun.protect
+    ~finally:(fun () -> Dated_jsonl.set_append_guard (fun append -> append ()))
+    (fun () ->
+       match
+         Eio.Cancel.sub (fun cc ->
+           Dated_jsonl.set_append_guard (fun append ->
+             append ();
+             cancelled_after_a_row := true;
+             Eio.Cancel.cancel cc Exit);
+           ignore (tick_ok config ~now:201.0 : tick_result))
+       with
+       | () | (exception Eio.Cancel.Cancelled Exit) -> ());
+  check bool "the tick was cancelled after its row" true !cancelled_after_a_row;
+  check int "one row was written" 1 (List.length (read_recent_signal_rows config 10));
+  check int "the row's occurrence is recorded seen" 1 (List.length (read_seen_keys config));
+  let later = tick_ok config ~now:202.0 in
+  check int "the next tick emits nothing" 0 (List.length later.emitted);
+  check int "the occurrence has one row" 1 (List.length (read_recent_signal_rows config 10))
+;;
+
 (* #26686 item 1: a primary that exists but will not parse must not
    permanently block dispatch. [write_seen] always commits a [.last-good]
    mirror alongside the primary, so corrupting only the primary recovers
@@ -1671,6 +1698,8 @@ let () =
             test_tick_prunes_the_key_of_an_occurrence_the_schedule_moved_past
         ; test_case "prune keeps a key the schedule can still produce" `Quick
             test_tick_prune_keeps_a_key_the_schedule_can_still_produce
+        ; test_case "a tick cancelled after a row still records its key" `Quick
+            test_a_tick_cancelled_after_a_row_still_records_its_key
         ; test_case "recovers seen keys from the .last-good mirror when the primary is corrupt" `Quick
             test_tick_recovers_seen_keys_from_last_good_mirror_when_primary_is_corrupt
         ; test_case "reports failure when the seen-keys write cannot commit" `Quick

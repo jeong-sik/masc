@@ -477,6 +477,15 @@ let stamp_of_source { source_path; st; extraction = _ } =
   ; mtime = st.Unix.st_mtime
   }
 
+(* The snapshot this domain holds for [key], when it was built from the files
+   [stamps] names. *)
+let held ~key ~stamps ~ref_generation =
+  match List.find_opt (fun entry -> key_equal entry.key key) !(Domain.DLS.get memo) with
+  | Some entry
+    when List.equal stamp_equal entry.stamps stamps
+         && Int.equal entry.ref_generation ref_generation -> Some entry.snapshot
+  | Some _ | None -> None
+
 let snapshot_with_additional_secret_files
       ~(redact_identity_scalars : bool)
       ~additional_secret_files
@@ -493,12 +502,9 @@ let snapshot_with_additional_secret_files
   in
   let stamps = List.map stamp_of_source sources in
   let ref_generation = Keeper_secret_ref.generation () in
-  let entries = Domain.DLS.get memo in
-  match List.find_opt (fun entry -> key_equal entry.key key) !entries with
-  | Some entry
-    when List.equal stamp_equal entry.stamps stamps
-         && Int.equal entry.ref_generation ref_generation -> entry.snapshot
-  | Some _ | None ->
+  match held ~key ~stamps ~ref_generation with
+  | Some snapshot -> snapshot
+  | None ->
       let ref_values =
         Keeper_secret_ref.values_under
           ~roots:
@@ -508,10 +514,41 @@ let snapshot_with_additional_secret_files
                   (Keeper_secret_projection.secret_roots ~base_path ~keeper_name))
       in
       let snapshot = build ~redact_identity_scalars ~ref_values sources in
+      let entries = Domain.DLS.get memo in
       entries
         := { key; stamps; ref_generation; snapshot }
            :: List.filter (fun entry -> not (key_equal entry.key key)) !entries;
       snapshot
+
+(* Only the stamps cross the domains: a compiled pattern may not. Stamps that
+   do not match list the files again here, next to the read that uses the
+   listing, so a file replaced while the job waited is read by its own size. *)
+let snapshot_with_additional_secret_files_waiting
+      ~redact_identity_scalars
+      ~additional_secret_files
+      ~base_path
+      ~keeper_name
+  =
+  let stamps =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      sources ~additional_secret_files ~base_path ~keeper_name
+      |> List.map stamp_of_source)
+  in
+  let key =
+    { key_base_path = base_path
+    ; key_keeper_name = keeper_name
+    ; key_redact_identity_scalars = redact_identity_scalars
+    ; key_additional_secret_files = additional_secret_files
+    }
+  in
+  match held ~key ~stamps ~ref_generation:(Keeper_secret_ref.generation ()) with
+  | Some snapshot -> snapshot
+  | None ->
+    snapshot_with_additional_secret_files
+      ~redact_identity_scalars
+      ~additional_secret_files
+      ~base_path
+      ~keeper_name
 
 let snapshot ~base_path ~keeper_name =
   snapshot_with_additional_secret_files

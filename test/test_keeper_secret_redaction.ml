@@ -151,6 +151,80 @@ let test_snapshot_is_reused_until_a_source_changes () =
   contains "stale snapshot does not know the new value"
     (R.redact_text first ("b=" ^ second_secret)) second_secret
 
+(* Jobs a pool worker took to list the source files. Work run in place is not
+   counted. *)
+let listing_jobs () =
+  let open Yojson.Safe.Util in
+  let suffix = "snapshot_with_additional_secret_files_waiting" in
+  let json = Pool_wait.to_json () in
+  List.fold_left
+    (fun acc lane ->
+      match member lane json with
+      | `Null -> acc
+      | lane_json ->
+          List.fold_left
+            (fun acc entry ->
+              if String.ends_with ~suffix (to_string (member "name" entry))
+              then acc + to_int (member "count" entry)
+              else acc)
+            acc
+            (to_list (member "by_name" lane_json)))
+    0
+    [ "read"; "background" ]
+
+(* The waiting form answers with the calling domain's own snapshot, and sees a
+   changed file as the other form does. *)
+let test_the_waiting_snapshot_lists_the_files_on_the_pool () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let keeper_name = "waiting-keeper" in
+  let root = secret_root_default ~base ~keeper_name in
+  let env_file = Filename.concat (Filename.concat root "env") "GH_TOKEN" in
+  let first_secret = "first.waiting.value" in
+  let second_secret = "second.waiting.value" in
+  write_file env_file (first_secret ^ "\n");
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let previous_pool = Domain_pool_ref.get () in
+  Fun.protect
+    ~finally:(fun () ->
+      match previous_pool with
+      | None -> Domain_pool_ref.clear_for_tests ()
+      | Some pool -> Domain_pool_ref.set pool)
+  @@ fun () ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  let waiting () =
+    R.snapshot_with_additional_secret_files_waiting
+      ~redact_identity_scalars:true
+      ~additional_secret_files:[]
+      ~base_path:base
+      ~keeper_name
+  in
+  let direct () = R.snapshot ~base_path:base ~keeper_name in
+  let first = direct () in
+  let jobs_before = listing_jobs () in
+  Alcotest.(check bool) "unchanged files give the snapshot this domain holds" true
+    (R.For_testing.shares_compiled_patterns first (waiting ()));
+  Alcotest.(check int) "the files were listed in one pool job" 1
+    (listing_jobs () - jobs_before);
+  write_file env_file (first_secret ^ "\n" ^ second_secret ^ "\n");
+  let rebuilt = waiting () in
+  Alcotest.(check bool) "a changed file rebuilds the snapshot" false
+    (R.For_testing.shares_compiled_patterns first rebuilt);
+  not_contains "the new value is hidden"
+    (R.redact_text rebuilt ("b=" ^ second_secret)) second_secret;
+  Alcotest.(check bool) "both forms hold one snapshot" true
+    (R.For_testing.shares_compiled_patterns rebuilt (direct ()));
+  let jobs_before = listing_jobs () in
+  let stdout, _, _ =
+    Execute.redact_execute_output ~base_path:base ~keeper_name
+      ~stdout:("c=" ^ second_secret) ~stderr:""
+  in
+  not_contains "a shell result hides the value" stdout second_secret;
+  Alcotest.(check int) "a shell call lists the files in one pool job" 1
+    (listing_jobs () - jobs_before)
+
 let test_short_values_are_not_exact_redacted () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -1524,6 +1598,8 @@ let () =
             test_json_redaction_preserves_shape;
           Alcotest.test_case "reuses the snapshot until a source changes" `Quick
             test_snapshot_is_reused_until_a_source_changes;
+          Alcotest.test_case "the waiting snapshot lists the files on the pool"
+            `Quick test_the_waiting_snapshot_lists_the_files_on_the_pool;
           Alcotest.test_case "redacts json object keys" `Quick
             test_json_redaction_covers_object_keys;
           Alcotest.test_case "masks an exact value in printed json" `Quick

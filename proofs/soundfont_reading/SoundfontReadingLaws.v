@@ -954,7 +954,6 @@ Lemma recording_inside : forall samples h inner outer r,
   In r (recording_of samples h inner outer) -> lies_inside samples r.
 Proof.
   intros samples h inner outer r. unfold recording_of. cbv zeta.
-  pose proof (what_goes_round_lies_in_its_recording samples h inner) as Hturn.
   set (a := moved (begins h) inner start_fine start_coarse).
   set (b := moved (ends h) inner end_fine end_coarse).
   destruct (_ && _) eqn:E; [| intros []]. intros [<- | []].
@@ -966,9 +965,9 @@ Proof.
   unfold lies_inside. cbn [first last rate around].
   destruct (turns_of samples h inner) as [| c d | c d] eqn:Et; cbn [first_of].
   - split; [lia | split; [exact Hspeed | exact I]].
-  - specialize (Hturn c d (or_introl Et)).
+  - pose proof (what_goes_round_lies_in_its_recording _ _ _ _ _ (or_introl Et)).
     destruct (N.leb_spec d (Z.to_N a)); lia.
-  - specialize (Hturn c d (or_intror Et)).
+  - pose proof (what_goes_round_lies_in_its_recording _ _ _ _ _ (or_intror Et)).
     destruct (N.leb_spec d (Z.to_N a)); lia.
 Qed.
 

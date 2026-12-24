@@ -533,7 +533,9 @@ let handle_content_with_endpoint
                  (match status with
                   | Unix.WEXITED 0 ->
                     (match
-                       Keeper_tool_patch.apply_patch ~old_string ~new_string ~replace_all current
+                       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+                         Keeper_tool_patch.apply_patch ~old_string ~new_string ~replace_all
+                           current)
                      with
                      | Error message ->
                        failure ~class_:Tool_result.Workflow_rejection message

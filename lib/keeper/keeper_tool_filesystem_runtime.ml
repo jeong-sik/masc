@@ -758,7 +758,10 @@ let handle_file_write_content_with_outcome
                     current
                     write
                 =
-                match Keeper_tool_patch.apply operation current with
+                match
+                  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+                    Keeper_tool_patch.apply operation current)
+                with
                 | Error message ->
                   Ok (Write_failed
                     { payload = error_json ~fields:[ "path", `String (visible_path confined) ] message

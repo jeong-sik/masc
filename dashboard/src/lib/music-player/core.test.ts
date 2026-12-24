@@ -1,0 +1,392 @@
+import { describe, expect, it } from 'vitest'
+import { PlayerCore } from './core'
+import { readSmf } from './smf'
+import { instrumentsOf, songOf, TempoMap, type Song, type Wish } from './song'
+import { Ear } from './test-support/ear'
+import { midiFile, note, said, smallFont, type Said } from './test-support/files'
+import { random } from './test-support/random'
+
+const RATE = 48_000
+/** Ticks of 50 frames each. */
+const TICKS = 480
+const FRAMES_IN_TICK = 50
+/** What an audio thread asks for at once. */
+const QUANTUM = 128
+const plain: Wish = { repeat: null, speed: 100, metronome: false, countIn: false }
+const FONT = smallFont([0, 0], [0, 7], [128, 0])
+
+let songs = 0
+function songIn(end: number, events: readonly Said[], wish: Partial<Wish> = {}, tick = 0): Song {
+  const smf = readSmf(midiFile(TICKS, end, events))
+  songs += 1
+  return songOf(songs, smf, new TempoMap(smf.clock, smf.tempos, RATE), { ...plain, ...wish }, tick)
+}
+
+class Room {
+  readonly ear = new Ear()
+  readonly core = new PlayerCore(this.ear, RATE)
+  readonly ended: number[] = []
+  private readonly left = new Float32Array(QUANTUM)
+  private readonly right = new Float32Array(QUANTUM)
+
+  constructor() {
+    this.core.tell({ kind: 'font', id: 'small', bytes: FONT })
+    for (const [bank, program] of [[0, 0], [0, 7], [128, 0]] as const) {
+      this.core.tell({ kind: 'instrument', font: 'small', bank, program })
+    }
+  }
+
+  turn(): void {
+    if (this.core.render(this.left, this.right, true) !== null) this.ended.push(this.ear.frame)
+  }
+
+  /** Until all that was asked for is heard. */
+  settle(): void {
+    for (let turns = 0; this.core.busy; turns++) {
+      if (turns > 10_000) throw new Error('it is never ready')
+      this.turn()
+    }
+  }
+
+  /** Until the song that plays has reached a frame. */
+  reach(frame: number): void {
+    while (this.core.playing && (this.core.where()?.frame ?? 0) < frame) this.turn()
+  }
+
+  play(song: Song, tick = 0): void {
+    this.core.tell({ kind: 'play', song, from: tick * FRAMES_IN_TICK })
+  }
+
+  /** The key that was struck and the frame, from `since` on. */
+  struck(since = 0): Array<readonly [key: number, at: number]> {
+    return this.ear.struck.slice(since).map(({ key, at }) => [key, at])
+  }
+}
+
+/** The frame at which the first song begins to sound. */
+function begun(room: Room): number {
+  while (!room.core.playing) {
+    room.turn()
+    if (room.core.playing) return room.ear.frame - QUANTUM
+  }
+  return room.ear.frame
+}
+
+describe('a song in the audio thread', () => {
+  it('strikes and lets go of each key at its frame, and says when it is over', () => {
+    const room = new Room()
+    room.play(songIn(100, [...note(0, 20, 60), ...note(33, 10, 62), ...note(33, 40, 64)]))
+    const start = begun(room)
+    room.reach(43 * FRAMES_IN_TICK + QUANTUM)
+    expect(room.ear.keys()).toEqual(['0/64/100'])
+    while (room.core.playing) room.turn()
+    expect(room.struck()).toEqual([[60, start], [62, start + 1650], [64, start + 1650]])
+    expect(room.ended).toEqual([Math.ceil(5000 / QUANTUM) * QUANTUM + start])
+    expect(room.ear.held.size).toBe(0)
+    expect(room.core.where()).toBeNull()
+  })
+
+  it('never makes more than one block of the stages at once', () => {
+    const room = new Room()
+    room.play(songIn(50, note(3, 20, 60)))
+    begun(room)
+    while (room.core.playing) room.turn()
+    expect(Math.max(...room.ear.blocks)).toBe(64)
+  })
+
+  it('begins in the middle with the settings of the way there, and strikes no key again', () => {
+    const room = new Room()
+    room.play(songIn(100, [said(0, 0xc0, 7), said(0, 0xb0, 7, 33), ...note(10, 50, 60), said(20, 0xb0, 7, 44), ...note(50, 10, 62)]), 30)
+    const start = begun(room)
+    expect(room.core.where()?.frame).toBe(30 * FRAMES_IN_TICK + QUANTUM)
+    expect(room.ear.lines.get(0)).toContain('"7=44"')
+    room.reach(60 * FRAMES_IN_TICK)
+    expect(room.struck()).toEqual([[62, start + 1000]])
+  })
+
+  it('counts a bar in, and stands still meanwhile', () => {
+    const room = new Room()
+    room.play(songIn(2 * TICKS, note(TICKS, 10, 60), { countIn: true }, TICKS), TICKS)
+    const start = begun(room)
+    const beat = TICKS * FRAMES_IN_TICK
+    expect(room.core.where()).toEqual({ song: songs, frame: null })
+    while (room.core.where()?.frame === null) room.turn()
+    room.turn()
+    expect(room.struck()).toEqual([...[0, 1, 2, 3].map(count => [33, start + count * beat]), [60, start + 4 * beat]])
+  })
+
+  it('goes back to the start of the repeated part, and makes it what it was there', () => {
+    const room = new Room()
+    room.play(songIn(100, [
+      said(0, 0xb0, 7, 50), ...note(0, 40, 60), ...note(25, 10, 62), said(30, 0xb0, 7, 90), ...note(35, 60, 64),
+    ], { repeat: { startTick: 20, endTick: 50 } }))
+    // It begins there too, although it was to begin at the start of the song.
+    const start = begun(room) - 20 * FRAMES_IN_TICK
+    const at = (tick: number) => start + tick * FRAMES_IN_TICK
+    expect(room.ear.lines.get(0)).toContain('"7=50"')
+    while (room.ear.frame < at(50)) room.turn()
+    // It is at tick 20 again, and the key that was struck before the part is up by now.
+    expect(room.ear.keys()).toEqual([])
+    expect(room.ear.lines.get(0)).toContain('"7=50"')
+    while (room.ear.frame < at(100)) room.turn()
+    expect(room.struck()).toEqual([
+      [62, at(25)], [64, at(35)], [62, at(55)], [64, at(65)], [62, at(85)], [64, at(95)],
+    ])
+    expect(room.ended).toEqual([])
+  })
+
+  it('lets go of a note that is taken out of the song while it sounds', () => {
+    const room = new Room()
+    room.play(songIn(400, [...note(0, 5, 60), ...note(10, 300, 62), ...note(350, 5, 64)]))
+    begun(room)
+    room.reach(20 * FRAMES_IN_TICK)
+    expect(room.ear.keys()).toEqual(['0/62/100'])
+    room.core.tell({ kind: 'change', song: songIn(400, [...note(0, 5, 60), ...note(350, 5, 64)]) })
+    room.settle()
+    expect(room.ear.keys()).toEqual([])
+    while (room.core.playing) room.turn()
+    expect(room.struck().map(([key]) => key)).toEqual([60, 62, 64])
+  })
+
+  it('keeps a note that sounds in both songs', () => {
+    const room = new Room()
+    room.play(songIn(400, [...note(0, 5, 60), ...note(10, 300, 62)]))
+    begun(room)
+    room.reach(20 * FRAMES_IN_TICK)
+    const [number] = [...room.ear.held.keys()]
+    room.core.tell({ kind: 'change', song: songIn(400, [...note(0, 5, 72), ...note(10, 100, 62), ...note(50, 5, 64)]) })
+    room.settle()
+    expect([...room.ear.held.keys()]).toEqual([number])
+    expect(room.struck()).toHaveLength(2)
+    room.reach(112 * FRAMES_IN_TICK)
+    expect(room.ear.keys()).toEqual([])
+  })
+
+  it('plays only the last of many changes', () => {
+    const room = new Room()
+    room.play(songIn(400, note(0, 300, 60)))
+    begun(room)
+    for (let key = 61; key < 80; key++) room.core.tell({ kind: 'change', song: songIn(400, [...note(0, 300, 60), ...note(200, 10, key)]) })
+    room.settle()
+    expect(room.core.where()?.song).toBe(songs)
+    while (room.core.playing) room.turn()
+    expect(room.struck().map(([key]) => key)).toEqual([60, 79])
+  })
+
+  it('stops at once, and a song that was on its way is not played', () => {
+    const room = new Room()
+    room.play(songIn(400, note(0, 300, 60)))
+    begun(room)
+    room.core.tell({ kind: 'change', song: songIn(400, note(0, 300, 62)) })
+    room.core.tell({ kind: 'stop' })
+    expect(room.ear.held.size).toBe(0)
+    room.settle()
+    room.turn()
+    expect([room.core.playing, room.struck().length, room.ended]).toEqual([false, 1, []])
+  })
+
+  it('ends when a changed song is over before the place that plays', () => {
+    const room = new Room()
+    room.play(songIn(400, [...note(0, 300, 60), ...note(350, 5, 62)]))
+    begun(room)
+    room.reach(200 * FRAMES_IN_TICK)
+    room.core.tell({ kind: 'change', song: songIn(100, note(0, 50, 60)) })
+    room.settle()
+    room.turn()
+    expect([room.core.playing, room.ended.length, room.ear.held.size, room.struck().length]).toEqual([false, 1, 0, 1])
+  })
+
+  it('goes on in a song that had nothing to play', () => {
+    const room = new Room()
+    room.play(songIn(400, []))
+    const start = begun(room)
+    room.reach(20 * FRAMES_IN_TICK)
+    room.core.tell({ kind: 'change', song: songIn(400, note(100, 10, 60)) })
+    while (room.core.playing) room.turn()
+    expect(room.struck()).toEqual([[60, start + 100 * FRAMES_IN_TICK]])
+  })
+
+  it('lets go of a key that was struck again before it was let go', () => {
+    const room = new Room()
+    room.play(songIn(400, [said(0, 0x90, 60, 90), said(10, 0x90, 60, 90), said(12, 0x80, 60, 0), said(380, 0x80, 60, 0)]))
+    begun(room)
+    room.reach(20 * FRAMES_IN_TICK)
+    room.core.tell({ kind: 'change', song: songIn(400, []) })
+    room.settle()
+    expect(room.ear.keys()).toEqual([])
+  })
+
+  it('repeats the last tick of a part, and not the one after it', () => {
+    const room = new Room()
+    room.play(songIn(200, [...note(99, 40, 60), ...note(100, 10, 62)], { repeat: { startTick: 0, endTick: 100 } }))
+    const start = begun(room)
+    while (room.ear.frame < start + 1000 * FRAMES_IN_TICK) room.turn()
+    expect(room.struck()).toEqual(Array.from({ length: 10 }, (_, lap) => [60, start + (lap * 100 + 99) * FRAMES_IN_TICK]))
+  })
+
+  it('goes on past the end of a part that no longer repeats, and cuts no note', () => {
+    const room = new Room()
+    const events = [...note(0, 390, 60), ...note(150, 10, 62)]
+    room.play(songIn(400, events, { repeat: { startTick: 0, endTick: 100 } }))
+    const start = begun(room)
+    room.reach(50 * FRAMES_IN_TICK)
+    room.core.tell({ kind: 'change', song: songIn(400, events) })
+    while (room.core.playing) room.turn()
+    expect(room.struck()).toEqual([[60, start], [62, start + 150 * FRAMES_IN_TICK]])
+  })
+
+  describe('while a bar is counted', () => {
+    const beat = TICKS * FRAMES_IN_TICK
+    const events = note(0, 10, 60)
+    /** Into the second beat of the bar. */
+    function counted() {
+      const room = new Room()
+      room.play(songIn(2 * TICKS, events, { countIn: true }))
+      const start = begun(room)
+      while (room.ear.frame < start + 1.5 * beat) room.turn()
+      return { room, start }
+    }
+    const since = ({ room, start }: ReturnType<typeof counted>) => room.struck().map(([key, at]) => [key, (at - start) / beat])
+
+    it('counts on when the song is changed', () => {
+      const one = counted()
+      one.room.core.tell({ kind: 'change', song: songIn(2 * TICKS, [...note(0, 10, 72), ...note(TICKS, 10, 74)], { countIn: true, metronome: true }) })
+      while (one.room.core.playing) one.room.turn()
+      const [clicks, notes] = [since(one).filter(([key]) => key === 33), since(one).filter(([key]) => key !== 33)]
+      expect(clicks.map(([, at]) => at)).toEqual([0, 1, 2, 3, 4, 5])
+      expect(notes).toEqual([[72, 4], [74, 5]])
+    })
+
+    it('counts on at another speed', () => {
+      const one = counted()
+      one.room.core.tell({ kind: 'change', song: songIn(2 * TICKS, events, { countIn: true, speed: 50 }) })
+      while (one.room.core.playing) one.room.turn()
+      const struck = since(one)
+      expect(struck.map(([key]) => key)).toEqual([33, 33, 33, 33, 60])
+      const [, , third, fourth, first] = struck.map(([, at]) => at!)
+      expect([fourth! - third!, first! - fourth!]).toEqual([2, 2])
+    })
+
+    it('begins with the song when the count is switched off', () => {
+      const one = counted()
+      one.room.core.tell({ kind: 'change', song: songIn(2 * TICKS, events) })
+      one.room.settle()
+      for (let turns = 0; turns < 20; turns++) one.room.turn()
+      expect(since(one).map(([key]) => key)).toEqual([33, 33, 60])
+    })
+  })
+
+  it('refuses an instrument that was not brought', () => {
+    const room = new Room()
+    room.play(songIn(100, [said(0, 0xc0, 9), ...note(0, 10, 60)]))
+    expect(() => begun(room)).toThrow('bank 0, program 9 is not prepared')
+  })
+
+  it('asks for each instrument of a song once', () => {
+    const song = songIn(100, [
+      said(0, 0xc0, 7), ...note(0, 5, 60), ...note(1, 5, 61), said(8, 0xc0, 0), ...note(8, 5, 60), said(20, 0xc0, 7), ...note(20, 5, 60),
+      ...note(30, 5, 36, 100, 9),
+    ])
+    expect(instrumentsOf(song)).toEqual(expect.arrayContaining([
+      { bank: 0, program: 7 }, { bank: 0, program: 0 }, { bank: 128, program: 0 },
+    ]))
+    expect(instrumentsOf(song)).toHaveLength(3)
+  })
+})
+
+// ---- Any change of any song ----
+
+interface Written {
+  readonly tick: number
+  readonly length: number
+  readonly key: number
+  readonly velocity: number
+}
+
+const END = 600
+
+/** A key is never struck while it is down, so what is held is easy to say. */
+function written(next: (below: number) => number, count: number, from: readonly Written[] = []): Written[] {
+  const notes = [...from]
+  for (let i = 0; i < count; i++) {
+    const added = { tick: next(END - 40), length: 1 + next(200), key: 40 + next(40), velocity: 1 + next(127) }
+    const { tick, length, key } = added
+    if (notes.every(other => other.key !== key || tick + length < other.tick || other.tick + other.length < tick)) notes.push(added)
+  }
+  return notes
+}
+
+const eventsOf = (notes: readonly Written[], volumes: readonly (readonly [number, number])[]) => [
+  ...volumes.map(([tick, value]) => said(tick, 0xb0, 7, value)),
+  ...notes.flatMap(({ tick, length, key, velocity }) => note(tick, Math.min(length, END - tick), key, velocity)),
+]
+
+/** Which keys are struck from a frame of the song on, and how many frames later, without the audio thread. */
+function strikes(notes: readonly Written[], { repeat, speed }: Song, frame: number, frames: number): Array<[key: number, at: number]> {
+  const inOrder = [...notes].sort((a, b) => a.tick - b.tick)
+  const found: Array<[number, number]> = []
+  const end = repeat?.upto ?? END * FRAMES_IN_TICK
+  for (let from = frame, passed = 0; passed < frames;) {
+    for (const { tick, key } of inOrder) {
+      const time = tick * FRAMES_IN_TICK
+      if (time >= from && time < end) found.push([key, passed + ((time - from) * 100) / speed])
+    }
+    if (repeat === null) break
+    passed += ((end - from) * 100) / speed
+    from = repeat.from
+  }
+  return found.filter(([, at]) => at < frames)
+}
+
+describe('any change while the music plays', () => {
+  it('leaves what the new song has there, and goes on as it', () => {
+    const next = random(1224)
+    const seen = { kept: 0, letGo: 0, struck: 0 }
+    for (let round = 0; round < 60; round++) {
+      const partOf = (): Partial<Wish> => {
+        const startTick = next(END - 100)
+        return next(2) === 0 ? {} : { repeat: { startTick, endTick: startTick + 60 + next(END - startTick - 60) } }
+      }
+      const before = written(next, 60)
+      const after = written(next, next(20), before.filter(() => next(5) > 0))
+      const volumes = Array.from({ length: next(5) }, () => [next(END), next(128)] as const).sort((a, b) => a[0] - b[0])
+      const others = next(2) === 0 ? volumes : volumes.slice(1)
+      const wish = partOf()
+      const room = new Room()
+      room.play(songIn(END, eventsOf(before, volumes), wish))
+      begun(room)
+      for (let turns = next(400); turns > 0 && room.core.playing; turns--) room.turn()
+      if (!room.core.playing) continue
+      const sounding = [...room.ear.held.values()].map(({ key }) => key)
+      const speed = [100, 100, 80, 50][next(4)]!
+      const song = songIn(END, eventsOf(after, others), { ...(next(2) === 0 ? wish : partOf()), speed })
+      room.core.tell({ kind: 'change', song })
+      while (room.core.playing && room.core.where()!.song !== song.id) room.turn()
+      if (!room.core.playing) continue
+      const frame = room.core.where()!.frame!
+      const tick = frame / FRAMES_IN_TICK
+      const down = after.filter(({ tick: from, length }) => from * FRAMES_IN_TICK < frame && tick <= Math.min(from + length, END))
+        .map(({ key }) => key)
+      const keys = [...room.ear.held.values()].map(({ key }) => key)
+      // No key is held that the new song does not hold there. How hard it was struck may differ.
+      expect(down).toEqual(expect.arrayContaining(keys))
+      const volume = others.filter(([from]) => from * FRAMES_IN_TICK < frame).at(-1)?.[1] ?? 100
+      expect(room.ear.lines.get(0) ?? '"7=100"').toContain(`"7=${volume}"`)
+      seen.kept += keys.length
+      seen.letGo += sounding.filter(key => !keys.includes(key)).length
+      // From here on it strikes the keys of the new song at their frames.
+      const since = room.ear.struck.length
+      const from = room.ear.frame
+      for (let turns = 0; turns < 200 && room.core.playing; turns++) room.turn()
+      const expected = strikes(after, song, frame, room.ear.frame - from)
+      const struck = room.struck(since).map(([key, at]) => [key, at - from] as const)
+      // Two keys at one frame come in any order, and one at the last frame may come a frame later.
+      expect(Math.abs(struck.length - expected.length)).toBeLessThanOrEqual(1)
+      for (const [key, at] of struck) expect(expected.some(([other, there]) => other === key && Math.abs(there - at) <= 1)).toBe(true)
+      seen.struck += struck.length
+    }
+    expect(seen.kept).toBeGreaterThan(50)
+    expect(seen.letGo).toBeGreaterThan(50)
+    expect(seen.struck).toBeGreaterThan(300)
+  })
+})

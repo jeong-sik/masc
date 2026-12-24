@@ -4,8 +4,9 @@
 // The dashboard ships one bundle: index.html loads src/main.ts. TypeScript
 // follows every import from that file (value and type imports, re-exports,
 // import() with a literal path). Vite also treats a literal URL in a Worker
-// constructor as an entry, so include those and their imports in the same
-// traversal. A module it does not reach runs on no screen, yet tsc and vitest
+// constructor as an entry, and a module whose address is imported with
+// `?worker&url` (an audio thread loads it by that address), so include those
+// and their imports in the same traversal. A module it does not reach runs on no screen, yet tsc and vitest
 // keep compiling and passing it, so it stays green until someone edits it for a
 // screen that is not there. #55162 and #55180 deleted 1,138 such files.
 //
@@ -29,7 +30,17 @@ const TEST_SUPPORT_SUFFIX = '.test-fixture.ts'
 // imports it from a live screen. The check fails when an entry becomes
 // reachable or is deleted, so the entry leaves with its reason; the PR that
 // wires a module in removes its line here.
-const PENDING = new Map([])
+const STUDIO = 'Music Studio plays with it in the next PR of the stack'
+const PENDING = new Map([
+  ['src/lib/music-player/arithmetic.ts', STUDIO],
+  ['src/lib/music-player/core.ts', STUDIO],
+  ['src/lib/music-player/instruments.ts', STUDIO],
+  ['src/lib/music-player/player.ts', STUDIO],
+  ['src/lib/music-player/protocol.ts', STUDIO],
+  ['src/lib/music-player/smf.ts', STUDIO],
+  ['src/lib/music-player/song.ts', STUDIO],
+  ['src/lib/music-player/worklet.ts', STUDIO],
+])
 
 const fromDashboard = path => relative(dashboard, resolve(path)).split(sep).join('/')
 const message = diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')
@@ -37,7 +48,11 @@ const isChecked = path => path.endsWith('.ts') && !path.endsWith('.test.ts') && 
 const isTestSupport = path =>
   path.endsWith(TEST_SUPPORT_SUFFIX) || path.split('/').some(part => TEST_SUPPORT_DIRECTORIES.has(part))
 
+const WORKER_ADDRESS = '?worker&url'
+
 function workerSpecifier(node) {
+  if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)
+      && node.moduleSpecifier.text.endsWith(WORKER_ADDRESS)) return node.moduleSpecifier.text.slice(0, -WORKER_ADDRESS.length)
   if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression)) return
   if (node.expression.text !== 'Worker' && node.expression.text !== 'SharedWorker') return
 

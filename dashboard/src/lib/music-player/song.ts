@@ -1,0 +1,219 @@
+// A MIDI file as the audio thread plays it: messages at frames.
+import { musicRules } from '../../../../tools/music-rules/music-rules.mjs'
+import type { Clock, Message, Meter, Smf, Tempo } from './smf'
+
+/** Channel messages in the order of their frames. */
+export interface Line {
+  readonly time: Int32Array
+  /** The port, the status and the two values of each message. */
+  readonly messages: Uint8Array
+  readonly end: number
+}
+
+/** A song and how it is played. All places are frames of the song at full speed. */
+export interface Song {
+  /** Its number, by which the audio thread says which song a place is in. */
+  readonly id: number
+  readonly line: Line
+  /** What is heard before the song begins. */
+  readonly countIn: Line
+  readonly repeat: { readonly from: number; readonly upto: number } | null
+  /** In percent. */
+  readonly speed: number
+}
+
+export interface TickRange {
+  readonly startTick: number
+  readonly endTick: number
+}
+
+/** How the listener wants a song. */
+export interface Wish {
+  readonly repeat: TickRange | null
+  /** In percent of what the file says. */
+  readonly speed: number
+  readonly metronome: boolean
+  /** A bar of clicks before the song begins. */
+  readonly countIn: boolean
+}
+
+export interface Instrument {
+  readonly bank: number
+  readonly program: number
+}
+
+export const MESSAGE = 4
+const HALF_A_MILLION = 500_000
+const MICROSECONDS = 1_000_000
+const COMMON_TIME: Meter = { tick: 0, numerator: 4, denominator: 4 }
+
+/** A stretch of the song in which ticks are equally long. */
+interface Stretch {
+  readonly tick: number
+  /** Not rounded, so that what follows is not moved by it. */
+  readonly frame: number
+  readonly framesInTick: number
+}
+
+/** The last one of `list` that begins by `value`. The first one begins before all. */
+function lastBy<T>(list: readonly T[], value: number, begins: (item: T) => number): T {
+  let low = 0
+  let high = list.length
+  while (high - low > 1) {
+    const middle = (low + high) >> 1
+    if (begins(list[middle]!) <= value) low = middle
+    else high = middle
+  }
+  return list[low]!
+}
+
+/** Where a tick is in the sound, and the way back. */
+export class TempoMap {
+  private readonly stretches: readonly Stretch[]
+
+  constructor(clock: Clock, tempos: readonly Tempo[], rate: number) {
+    const lengthOf = (quarter: number) =>
+      clock.kind === 'second' ? rate / clock.ticks : (rate * quarter) / (clock.ticks * MICROSECONDS)
+    const stretches: Stretch[] = [{ tick: 0, frame: 0, framesInTick: lengthOf(HALF_A_MILLION) }]
+    for (const { tick, quarter } of tempos) {
+      const before = stretches.at(-1)!
+      const next = { tick, frame: before.frame + (tick - before.tick) * before.framesInTick, framesInTick: lengthOf(quarter) }
+      // The last tempo of a tick holds.
+      if (before.tick === tick) stretches[stretches.length - 1] = next
+      else stretches.push(next)
+    }
+    this.stretches = stretches
+  }
+
+  frameAt(tick: number): number {
+    const { tick: from, frame, framesInTick } = lastBy(this.stretches, tick, stretch => stretch.tick)
+    return Math.round(frame + (tick - from) * framesInTick)
+  }
+
+  /** The tick that a frame belongs to. */
+  tickAt(at: number): number {
+    const { tick, frame, framesInTick } = lastBy(this.stretches, at, stretch => Math.round(stretch.frame))
+    const guess = tick + Math.max(0, Math.round((at - frame) / framesInTick))
+    return this.frameAt(guess) <= at || guess === 0 ? guess : guess - 1
+  }
+
+  lengthOfTick(tick: number): number {
+    return lastBy(this.stretches, tick, stretch => stretch.tick).framesInTick
+  }
+}
+
+interface Event {
+  readonly at: number
+  readonly port: number
+  readonly status: number
+  readonly first: number
+  readonly second: number
+}
+
+function lineOf(events: readonly Event[], end: number): Line {
+  const time = new Int32Array(events.length)
+  const messages = new Uint8Array(MESSAGE * events.length)
+  events.forEach(({ at, port, status, first, second }, index) => {
+    time[index] = at
+    messages.set([port, status, first, second], MESSAGE * index)
+  })
+  // A note can end on the last tick, and that is heard as well.
+  return { time, messages, end: Math.max(end, (events.at(-1)?.at ?? 0) + 1) }
+}
+
+const inOrder = (events: readonly Event[]) => [...events].sort((a, b) => a.at - b.at)
+
+// ---- Clicks ----
+
+const NOTE_OFF = 0x80
+const NOTE_ON = 0x90
+/** The channel for drums. */
+const DRUMS = 9
+/** General MIDI Level 2 has the click of a metronome on this key of a drum kit. */
+const CLICK = 33
+const LOUDEST = 127
+
+/** Clicks have a port of their own, so that they do not change what the song has set. */
+function click(port: number, at: number, length: number): Event[] {
+  return [
+    { at, port, status: NOTE_ON | DRUMS, first: CLICK, second: LOUDEST },
+    { at: at + Math.max(1, Math.floor(length / 2)), port, status: NOTE_OFF | DRUMS, first: CLICK, second: 0 },
+  ]
+}
+
+/** Four quarters are a whole note. */
+function beatOf(clock: Clock, meter: Meter): number | null {
+  return clock.kind === 'quarter' ? (clock.ticks * 4) / meter.denominator : null
+}
+
+/** One on each beat of the song. A meter begins to count where it is set. */
+function metronome(smf: Smf, map: TempoMap, port: number): Event[] {
+  const meters = smf.meters[0]?.tick === 0 ? smf.meters : [COMMON_TIME, ...smf.meters]
+  return meters.flatMap((meter, index) => {
+    const beat = beatOf(smf.clock, meter)
+    if (beat === null) return []
+    const until = meters[index + 1]?.tick ?? smf.end
+    const clicks: Event[] = []
+    for (let count = 0; meter.tick + count * beat < until; count++) {
+      const tick = meter.tick + count * beat
+      const at = map.frameAt(tick)
+      // The last beat can be cut short by the end of the song.
+      clicks.push(...click(port, at, map.frameAt(Math.min(tick + beat, smf.end)) - at))
+    }
+    return clicks
+  })
+}
+
+/**
+ * A bar of clicks in the meter and the tempo of the place where the song begins, and in time with
+ * its beats: a song that begins between two of them begins that far into the last beat of the bar.
+ */
+function countIn(smf: Smf, map: TempoMap, port: number, tick: number): Line {
+  const meter = lastBy([COMMON_TIME, ...smf.meters], tick, item => item.tick)
+  const beat = beatOf(smf.clock, meter)
+  if (beat === null) return lineOf([], 0)
+  const length = beat * map.lengthOfTick(tick)
+  const since = ((tick - meter.tick) % beat) / beat
+  const beats = since > 0 ? meter.numerator - 1 + since : meter.numerator
+  const clicks = Array.from({ length: meter.numerator }, (_, count) => click(port, Math.round(count * length), length)).flat()
+  return { ...lineOf(clicks, 0), end: Math.round(beats * length) }
+}
+
+const NOTHING: Line = { time: new Int32Array(0), messages: new Uint8Array(0), end: 0 }
+
+/** `tick` is where the song begins, which matters to the bar that is counted before. */
+export function songOf(id: number, smf: Smf, map: TempoMap, wish: Wish, tick: number): Song {
+  const events: Event[] = smf.messages.map((message: Message) => ({ ...message, at: map.frameAt(message.tick) }))
+  const port = smf.messages.reduce((most, message) => Math.max(most, message.port), 0) + 1
+  const clicks = wish.metronome ? metronome(smf, map, port) : []
+  const line = lineOf(clicks.length > 0 ? inOrder([...clicks, ...events]) : events, map.frameAt(smf.end))
+  const from = wish.repeat && map.frameAt(wish.repeat.startTick)
+  return {
+    id,
+    line,
+    countIn: wish.countIn ? countIn(smf, map, port, tick) : NOTHING,
+    // A tick can be shorter than a frame.
+    repeat: wish.repeat && from !== null ? { from, upto: Math.max(from + 1, map.frameAt(wish.repeat.endTick)) } : null,
+    speed: wish.speed,
+  }
+}
+
+/** All instruments that a song asks for, each once. */
+export function instrumentsOf({ line, countIn: before }: Song): Instrument[] {
+  const uses = musicRules.uses()
+  // A channel asks for the same instrument until something else is said to it, so of its notes in a row one is enough.
+  const asked = new Set<number>()
+  for (const { messages } of [before, line]) {
+    for (let at = 0; at < messages.length; at += MESSAGE) {
+      const [port, status, first, second] = [messages[at]!, messages[at + 1]!, messages[at + 2]!, messages[at + 3]!]
+      const channel = port * 256 + (status & 15)
+      if (status >> 4 === NOTE_ON >> 4) {
+        if (second === 0 || asked.has(channel)) continue
+        asked.add(channel)
+      } else if (status >> 4 !== NOTE_OFF >> 4) asked.delete(channel)
+      else continue
+      uses.hear(port, status, first, second)
+    }
+  }
+  return uses.list().map(([bank, program]) => ({ bank, program }))
+}

@@ -272,6 +272,11 @@ for path in [os.path.join(folder, name) for name in names if name.endswith(".tom
         if len(found) == 1:
             print("%s만 있음: %s" % (found.pop(), path))
 PY
+echo '== 3-7 Music Studio 선언'
+if [ -d "$M/config/lane-addons" ]; then
+  find -L "$M/config/lane-addons" -type f -name '*.toml' \
+    -exec grep -nE '^[[:space:]]*manifest_path[[:space:]]*=.*music-studio' /dev/null {} +
+fi
 echo '== 5-2 없어진 프롬프트에 저장한 글'
 GONE='^(keeper\.(recall\.(status|body)\..*|world\.autonomous_trigger\.since_last)|librarian\.(working_context_input|turn_inputs|continuity|admission_policy|retirement_policy|absorb_.*))$'
 if [ -e "$M/prompt_overrides.json" ]; then
@@ -284,8 +289,8 @@ echo '== 끝'
 - 「3-1 runtime.toml의 없어진 키」에는 대개 여덟 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던
   키입니다.
 - **「3-1 runtime.toml에서 꼭 고칠 키」에 나온 것이 있으면 3-1을 건너뛸 수 없습니다.**
-- 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「5-2」는 나온 것만 해당합니다. 적어 두세요. 3-4는 서버를 멈춘
-  뒤에 봅니다.
+- 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「3-7」, 「5-2」는 나온 것만 해당합니다. 적어 두세요. 3-4는
+  서버를 멈춘 뒤에 봅니다.
 - `== 끝`이 나오지 않거나, `Permission denied`나 「읽지 못했습니다」가 나오면 확인하지
   못한 것입니다. 풀고 다시 실행합니다.
 
@@ -731,6 +736,60 @@ Patchbay의 `[[outside_text]]` 규칙은 `ask`에 적힌 종류의 일을 하기
 - **`sends_to_network만 있음`이면 묻지 않던 조회 도구를 묻습니다.** 괜찮으면 그대로 둡니다.
 - `직접 보세요`가 나오면 파일을 열어 `ask`에 두 낱말이 있는지 봅니다.
 
+### 3-7. Music Studio
+
+[찾기-1]의 「3-7」에 출력이 있을 때만 합니다. 0.90.0부터 이 Add-on의 작업자는 masc와 함께
+설치됩니다. **선언을 바꾸지 않으면 대시보드의 Music Studio 편집기가 열리지 않습니다.** Keeper의
+음악 도구는 옛 작업자로 계속 돕니다 (#62532).
+
+`MUSIC`에는 [찾기-1]에 나온 파일 경로를 넣습니다. `manifest_path` 한 줄을 `package`와
+`arguments` 두 줄로 바꿉니다. `arguments`에는 이 작업 공간의 곡 폴더가 들어갑니다. 곡, 나눔
+목록, 편곡 요청은 그 폴더에 그대로 있습니다.
+
+```sh
+# [고치기-music]
+MUSIC="$M/config/lane-addons/music-studio.toml"
+python3 - "$MUSIC" "$M" <<'PY'
+import json, os, re, shutil, sys
+
+path = os.path.realpath(sys.argv[1])
+songs = os.path.join(os.path.realpath(sys.argv[2]), "music", "projects")
+with open(path, encoding="utf-8", newline="") as f:
+    text = f.read()
+moved = r'(?m)^([ \t]*)manifest_path[ \t]*=[^\r\n]*music-studio[^\r\n]*(\r?\n|\Z)'
+named = r'(?m)^[ \t]*(package|arguments)[ \t]*='
+count, has_new = len(re.findall(moved, text)), sorted(set(re.findall(named, text)))
+if count == 0 and has_new == ["arguments", "package"]:
+    sys.exit(print("이미 바꿨습니다"))
+if count != 1 or has_new:
+    sys.exit("바꾸지 않았습니다: manifest_path %d줄, 이미 있는 줄 %s" % (count, ", ".join(has_new) or "없음"))
+print("옛 줄:", re.search(moved, text).group(0).strip())
+lines = ['package = "music-studio"',
+         "arguments = " + json.dumps(["--project-root", songs], ensure_ascii=False)]
+new = path + ".masc-new"
+with open(new, "w", encoding="utf-8", newline="") as f:
+    f.write(re.sub(moved, lambda m: "".join(m.group(1) + line + (m.group(2) or "\n") for line in lines), text))
+    f.flush()
+    os.fsync(f.fileno())
+shutil.copymode(path, new)
+os.replace(new, path)
+print("바꿨습니다:", path)
+PY
+grep -nE '^[[:space:]]*(id|run_id|package|arguments)[[:space:]]*=' "$MUSIC"
+```
+
+`바꿨습니다`나 `이미 바꿨습니다`가 나와야 합니다. 「바꾸지 않았습니다」가 나오면 파일을 열어
+고칩니다. 마지막에 나온 네 줄을 확인합니다.
+
+- `id`와 `run_id`는 둘 다 `"music-studio"`여야 합니다. 다르면 편집기가 열리지 않습니다.
+- `arguments`의 폴더는 `.masc`의 **실제 경로** 아래 `music/projects`여야 합니다. 작업 공간이
+  링크이면 링크가 아닌 진짜 경로를 적습니다. 위 명령은 그렇게 적습니다.
+
+`scripts/install-music-studio-lane.py`와 `scripts/install-alphatex.sh`의 `--base-path`는
+없어졌습니다. 부르는 스크립트가 있으면 지웁니다. 이제 음악 프로그램을 새로 설치해도 선언은
+바꾸지 않습니다. 옛 패키지 폴더 `.masc/packages/music-studio/`는 되돌릴 때 쓰므로 아직 지우지
+않습니다.
+
 ## 4. 검사하고 설치하기
 
 **서버: 멈춤.** 검사는 잃는 것이 없습니다.
@@ -758,9 +817,9 @@ Patchbay의 `[[outside_text]]` 규칙은 `ask`에 적힌 종류의 일을 하기
 MASC_DEPLOYMENT_PREFLIGHT_HELPER="$NEW" "$GATE" --base-path "$BASE"
 ```
 
-이 검사가 TRPG 선언(3-2), Slack 답변 조건(3-3), Candle 감정사 선언(3-5)을 보는지는 확인하지
-못했습니다. masc 밖의 앱(1-1), 늦은 승인 기록(3-4), 외부 글 규칙(3-6)은 보지 않습니다. 직접
-다시 봅니다.
+이 검사가 TRPG 선언(3-2), Slack 답변 조건(3-3), Candle 감정사 선언(3-5), Music Studio
+선언(3-7)을 보는지는 확인하지 못했습니다. masc 밖의 앱(1-1), 늦은 승인 기록(3-4), 외부 글
+규칙(3-6)은 보지 않습니다. 직접 다시 봅니다.
 
 모두 확인했으면 설치합니다. 처음 설치할 때와 같은 `--prefix`와 `--base-path`를
 씁니다. `MASC_PORT`를 주던 스크립트로 설치한다면 `MASC_HTTP_PORT`로 바꿉니다.
@@ -771,7 +830,7 @@ curl -fsSL -o "$TOOLS/install.sh" "$URL/install.sh"
 bash "$TOOLS/install.sh" --version "$TAG" --base-path "$BASE" --force --no-wizard
 ```
 
-3-2나 3-5에서 선언을 바꿨다면 이 설치가 그 패키지도 설치합니다. 설치 끝에
+3-2, 3-5, 3-7에서 선언을 바꿨다면 이 설치가 그 패키지도 설치합니다. 설치 끝에
 `a carried Add-on package`로 시작하는 경고가 나왔으면, 원인을 풀고 서버를 시작하기 전에
 방금 설치한 `masc`로 다시 실행합니다.
 
@@ -816,6 +875,8 @@ curl -fsS "$SERVER/health?full=1" |
 **Music Studio를 쓰면 0.90.0 소스에서 `scripts/install-alphatex.sh`를 다시 실행합니다.** 새
 대시보드와 전에 설치한 Studio는 함께 재생되지 않습니다. 대시보드를 소스에서 직접 빌드한다면
 `cargo`도 필요합니다. 없으면 대시보드는 빌드되지만 Studio에서 소리가 나지 않습니다 (#62395).
+그다음 **Lanes → Add-ons**에서 `music-studio`를 고르고 **Music Studio 열기**로 편집기가 열리는지
+봅니다. 열리지 않으면 그 자리에 선언에서 고칠 줄이 나옵니다.
 
 ### 5-2. 없어진 프롬프트에 저장한 글
 
@@ -1013,7 +1074,8 @@ mv -f "$F.before-orders" "$F"
 
 0.90.0을 아직 켜지 않았고 3단계의 설정만 고쳤다면 되돌릴 필요 없이 0.89.0을 다시 켜도
 됩니다. 0.89.0은 지운 키 없이도 기본값으로 시작합니다. 3-2에서 TRPG 선언을 바꿨다면
-먼저 [고치기-trpg]가 보여 준 옛 줄을 되돌려 적습니다. 3-5에서 Candle 감정사의 이름을
+먼저 [고치기-trpg]가 보여 준 옛 줄을 되돌려 적습니다. 3-7에서 Music Studio 선언을 바꿨다면
+`package`와 `arguments` 두 줄을 지우고 [고치기-music]이 보여 준 옛 줄을 적습니다. 3-5에서 Candle 감정사의 이름을
 바꿨다면 선언과 세 표를 옛 이름으로 되돌리고 `operator_authority` 줄을 지웁니다.
 
 **잃는 것:** 백업한 뒤에 한 일 전부입니다. 지금 기록은 이름 끝에 `.masc-0.90.0`을 붙여
@@ -1203,7 +1265,9 @@ mv -f "$F.before-orders" "$F"
    masc --version
    ```
 
-   `0.89.0`이 나와야 합니다.
+   `0.89.0`이 나와야 합니다. 5-1에서 `scripts/install-alphatex.sh`를 다시 실행했다면 0.89.0
+   소스에서 한 번 더 실행합니다. 음악 프로그램이 0.90.0의 것이면 0.89.0의 편집기가 열리지
+   않습니다.
 4. **백업한 뒤에 폐기한 자격 증명과 바꾼 권한은 백업한 때의 상태로 돌아가 있습니다.**
    폐기하거나 거둔 것이 없으면 건너뜁니다. 서비스 자격 증명은 서버를 켜기 전에 0.89.0으로
    다시 폐기합니다. `<ID>`는 목록의 첫 칸입니다.
@@ -1234,6 +1298,7 @@ mv -f "$F.before-orders" "$F"
 - [고치기-링크]로 바꾼 것이 있으면, 링크가 가리키던 옛 폴더도 다른 곳에서 쓰지 않는지
   확인하고 지웁니다.
 - [새로-1]을 실행했다면 `runtime.toml` 옆의 `runtime.toml.before-orders`를 지웁니다.
+- 3-7을 했다면 `.masc/packages/music-studio/` 폴더를 지울 수 있습니다. 전에 설치한 작업자입니다.
 - `.masc/tool_usage/` 폴더를 지울 수 있습니다. 0.90.0은 쓰지 않습니다. 도구 호출 기록은 전처럼
   `.masc/tool_calls`와 `.masc/audit`에 남습니다 (#62227).
 - `.masc/mcp-tasks/`에 0.89.0이 남긴 파일은 필요한 결과를 옮긴 뒤, 이 작업 공간을 쓰는 서버를

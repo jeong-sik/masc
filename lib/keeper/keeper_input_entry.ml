@@ -162,8 +162,9 @@ let tag ~index ~total entry =
     Log.Keeper.warn "keeper context prompt %s did not render: %s" key detail;
     key ^ ": " ^ detail
 
-(* The other failures end before delivery, so no reply could be taken as
-   sent. *)
+(* The other kinds do not say whether a reply was written. A restart or a stop
+   can cut a delivery short after the history took the reply, and that gives no
+   line. *)
 let undelivered_reply (operation : Keeper_chat_operation.t) =
   match operation.state with
   | Queued | Running _ | Succeeded _ | Cancelled _

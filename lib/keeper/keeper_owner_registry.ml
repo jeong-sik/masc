@@ -1277,8 +1277,8 @@ let batch_operations ~base_path ~keeper_name operation_id =
     Keeper_owner.batch_operations owner operation_id)
 ;;
 
-let last_delivery ~base_path ~keeper_name =
-  with_owner_command ~base_path ~keeper_name Keeper_owner.last_delivery
+let undelivered_replies ~base_path ~keeper_name =
+  with_owner_command ~base_path ~keeper_name Keeper_owner.undelivered_replies
 ;;
 
 let exact_operation ~base_path ~keeper_name operation_id =

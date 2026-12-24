@@ -803,16 +803,16 @@ let operation_succeeded ~base_path ~keeper_name request_id =
          operation.Keeper_chat_operation.state)
 ;;
 
-(* The history can hold the last reply as if it had been sent. Say so when its
-   delivery is recorded as failed. A read that fails leaves the line out: the
-   turn still answers its own input. *)
-let undelivered_reply ~base_path ~keeper_name =
-  match Keeper_owner_registry.last_delivery ~base_path ~keeper_name with
-  | Ok settled -> Option.bind settled Keeper_input_entry.undelivered_reply
+(* The history can hold a reply as if it had been sent. Say so when its
+   delivery is recorded as failed and no later input could. A read that fails
+   leaves the lines out: the turn still answers its own input. *)
+let undelivered_replies ~base_path ~keeper_name =
+  match Keeper_owner_registry.undelivered_replies ~base_path ~keeper_name with
+  | Ok replies -> List.filter_map Keeper_input_entry.undelivered_reply replies
   | Error error ->
-    Log.Server.warn "the delivery of the last reply was not read (keeper=%s): %s" keeper_name
+    Log.Server.warn "the undelivered replies were not read (keeper=%s): %s" keeper_name
       (Keeper_owner_registry.command_error_to_string error);
-    None
+    []
 ;;
 
 let operation_payload_of_json ?base_path ?connector_source ?batch
@@ -910,10 +910,10 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
            ~metadata
            ~quoted:(quoted @ Server_discord_turn_context.passive_lines passive))
   in
-  let undelivered_reply =
+  let undelivered_replies =
     match connector_source with
-    | Some (base_path, _) -> undelivered_reply ~base_path ~keeper_name
-    | None -> None
+    | Some (base_path, _) -> undelivered_replies ~base_path ~keeper_name
+    | None -> []
   in
   let turn_instructions =
     combined_turn_instructions
@@ -934,7 +934,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; received_at
     ; reply_to = source.continuation_channel
     ; quoted =
-        Option.to_list undelivered_reply
+        undelivered_replies
         @ Option.fold ~none:[] ~some:(fun (c : Gate_keeper_backend.connector_turn_context) -> c.quoted)
             connector
     ; blocks =
@@ -959,7 +959,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
   in
   (* A batch renders every member from its own frozen input; the head's
      combined input still names the batch's attachments. What the head read
-     (an undelivered reply, the message it answers, the room's passive lines)
+     (undelivered replies, the message it answers, the room's passive lines)
      goes on the head member. *)
   let entries, input_operations =
     match batch with

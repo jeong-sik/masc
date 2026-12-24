@@ -309,6 +309,42 @@ let test_runtime_retry_yields_to_waiting_input () = with_path (fun path ->
     claim_id 20. third;
     ignore (Store.succeed_running store ~now:21. ~operation_id:third ~outcome_ref:"third" |> ok)))
 
+(* A reply fails while an earlier operation waits. The input of that operation
+   was sent before the failure and its checkpoint sends no other, so its own
+   reply, delivered or not, does not end what the next input has to say. *)
+let test_a_resumed_reply_keeps_an_earlier_failure ~delivered () = with_path (fun path ->
+  with_open path (fun store ->
+    let failed = Operation.Operation_id.of_string "failed-meanwhile" |> string_ok in
+    let next = Operation.Operation_id.of_string "next-input" |> string_ok in
+    let undelivered what expected =
+      check (list string) what
+        (List.map Operation.Operation_id.to_string expected)
+        (List.map (fun (reply : Operation.t) -> Operation.Operation_id.to_string reply.operation_id)
+           (Store.undelivered_replies store |> ok)) in
+    let claim_id now expected =
+      let row = Store.claim_next store ~now |> ok |> Option.get in
+      check bool "queue order" true (Operation.Operation_id.equal expected row.operation_id) in
+    let settle now operation_id ~delivered =
+      ignore ((if delivered then Store.succeed_running store ~now ~operation_id ~outcome_ref:"turn"
+        else Store.fail_running store ~now ~operation_id ~kind:Operation.Delivery_failed
+          ~detail:"the channel refused it" ~outcome_ref:(Some "turn")) |> ok) in
+    let original = admitted store in
+    let retry = continuation () in
+    ignore (Store.submit store ~now:11. ~operation_id:failed ~source ~input |> ok);
+    ignore (defer store original retry |> ok);
+    claim_id 13. failed;
+    settle 14. failed ~delivered:false;
+    undelivered "the reply that failed" [failed];
+    claim_id 15. operation_id;
+    Store.resume_direct_runtime_retry store ~now:16. ~operation_id ~observed:retry |> ok;
+    settle 17. operation_id ~delivered;
+    undelivered "the resumed turn was not told"
+      (if delivered then [failed] else [failed; operation_id]);
+    ignore (Store.submit store ~now:18. ~operation_id:next ~source ~input |> ok);
+    claim_id 19. next;
+    settle 20. next ~delivered:true;
+    undelivered "the next input was" []))
+
 type release = Retry_clock | Input_clock | Revalidation | Prioritized | Already_due
 
 let test_deadline_releases_once mode () =
@@ -733,6 +769,10 @@ let () = run "Keeper direct runtime continuation" ["durable owner journal", [
   test_case "manual priority survives expiry" `Quick (test_deadline_releases_once Prioritized);
   test_case "an already due requeue moves only once" `Quick (test_deadline_releases_once Already_due);
   test_case "runtime retry yields once to waiting input" `Quick test_runtime_retry_yields_to_waiting_input;
+  test_case "a resumed reply keeps an earlier failure" `Quick
+    (test_a_resumed_reply_keeps_an_earlier_failure ~delivered:true);
+  test_case "a resumed reply that fails keeps it too" `Quick
+    (test_a_resumed_reply_keeps_an_earlier_failure ~delivered:false);
   test_case "runtime dependency release takes a new place once" `Quick test_runtime_dependency_release_takes_a_new_place;
   test_case "official checkpoint preserves original conversation without native replay" `Quick test_official_checkpoint_retains_session_input_and_cancel_boundary;
   test_case "cooperative checkpoint yields to steering and survives claim crash" `Quick test_cooperative_checkpoint_preserves_identity_and_yields_to_steering;

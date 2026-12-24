@@ -1,6 +1,8 @@
 import { browserWorker } from '../../src/workspaces/runtime/addon-browser.test-fixture'
 import type { BrowserClientRow, LaneAddonsPayload } from '../../src/workspaces/runtime/types'
 import { isRecord } from '../../src/workspaces/work/types'
+import { parseGraphqlRequest } from '../../src/test-support/graphql-request'
+import { laneAddonsRelayData } from '../../src/test-support/lane-addons-graphql'
 import { spaces } from './examples'
 import { scheduleLedger } from './schedule-ledger'
 
@@ -49,14 +51,22 @@ const missing = () => Response.json({ error: '예시에 없는 요청입니다.'
 export const previewFetch: typeof fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input), 'https://example.invalid')
   const path = url.pathname
+  // The screens send a long query as a POST, so this comes before the method.
+  const query = parseGraphqlRequest(input, init)
+  if (query !== null) {
+    switch (query.op) {
+      case 'LaneAddonsRelayQuery': return Response.json(laneAddonsRelayData(rack()))
+      case 'ScheduledAutomationPageQuery': return ledger.page(query.vars)
+      case 'ScheduledAutomationDetailQuery': return ledger.detail(query.vars)
+      default: return missing()
+    }
+  }
   if (!init?.method || init.method === 'GET') {
     switch (path) {
-      case '/api/v1/lane-addons': return Response.json(rack())
       case '/api/v1/lane-addons/asks': return Response.json({ asks: [] })
       case '/api/v1/lane-addons/package-catalog': return Response.json({ root: 'preview', entries: [] })
       case '/api/v1/dashboard/browser-lane/clients':
         return Response.json({ ok: true, data: { clients, inventoryComplete: true, inventoryIssues: [] } })
-      case '/api/v1/dashboard/scheduled-automation': return ledger.read(url.searchParams)
       default: return missing()
     }
   }

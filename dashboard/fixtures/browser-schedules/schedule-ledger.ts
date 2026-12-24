@@ -2,6 +2,12 @@
 // in memory. It has no clock that runs jobs or predicts future occurrences.
 import { readInstantMs } from '../../src/lib/format-time'
 import { randomUuid } from '../../src/lib/uuid'
+import {
+  gqlScheduledAutomationDetailData,
+  gqlScheduledAutomationNotFoundData,
+  gqlScheduledAutomationPageData,
+  gqlScheduleRequestFromRest,
+} from '../../src/test-support/gate-graphql'
 import { isRecord, asNonEmptyString } from '../../src/workspaces/work/types'
 import { clock, schedules } from './examples'
 
@@ -95,23 +101,26 @@ function timing(args: Record<string, unknown>) {
 export function scheduleLedger() {
   const rows = initial.map(row => ({ ...row }))
 
-  function read(query: URLSearchParams) {
-    const id = query.get('schedule_id')
-    if (id !== null) {
-      const request = rows.find(row => row.schedule_id === id)
-      return Response.json(request
-        ? { status: 'found', schedule_id: id, request, wakes: [] }
-        : { status: 'not_found', schedule_id: id })
-    }
-    const target = query.get('payload_target')
+  /** The answer to `ScheduledAutomationPageQuery`. */
+  function page(vars: Record<string, unknown>) {
+    const target = asNonEmptyString(vars.payloadTarget)
     const scoped = rows.filter(row => !target || row.payload_target === target)
     const active = scoped.filter(row => row.status === 'scheduled')
-    const requests = (query.get('active_only') === 'true' ? active : scoped).sort(scheduleOrder)
-    return Response.json({
-      status: 'ok', requests, request_count: requests.length, truncated: false,
-      keeper_targets: [...new Set(rows.map(row => row.payload_keeper_name))],
-      fsm: { active_count: active.length }, counts: { due: 0 }, wake_counts: { succeeded: 0, failed: 0 },
-    })
+    const requests = (vars.activeOnly === true ? active : scoped).sort(scheduleOrder)
+    return Response.json({ data: gqlScheduledAutomationPageData(requests.map(gqlScheduleRequestFromRest), {
+      activeOnlySelector: vars.activeOnly === true, payloadTargetSelector: target,
+      keeperTargets: [...new Set(rows.map(row => row.payload_keeper_name))],
+      fsm: { activeCount: active.length },
+    }) })
+  }
+
+  /** The answer to `ScheduledAutomationDetailQuery`. */
+  function detail(vars: Record<string, unknown>) {
+    const id = String(vars.scheduleId)
+    const row = rows.find(item => item.schedule_id === id)
+    return Response.json({ data: row
+      ? gqlScheduledAutomationDetailData(gqlScheduleRequestFromRest(row))
+      : gqlScheduledAutomationNotFoundData(id) })
   }
 
   function write(op: 'create' | 'update' | 'cancel', args: unknown) {
@@ -150,5 +159,5 @@ export function scheduleLedger() {
     return Response.json({ ok: true, data: { schedule_id, schedule_instance_id } })
   }
 
-  return { read, write }
+  return { page, detail, write }
 }

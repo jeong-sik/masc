@@ -66,6 +66,12 @@ val cycle_grant_of_resolution :
 
 val take_matching_cycle_grant : cycle_grant -> request -> cycle_grant_take_result
 
+val start_exempt :
+  ?cycle_grant:cycle_grant ->
+  base_path:string ->
+  unit ->
+  (unit, unavailable_reason) result
+
 val cycle_grant_covers :
   cycle_grant ->
   base_path:string ->

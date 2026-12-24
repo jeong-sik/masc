@@ -301,7 +301,7 @@ let complete_delivery ~(occasion : delivery_occasion) delivery =
   match resolve_store_readiness_error ~base_path ~approval_id:id with
   | Error _ as error -> error
   | Ok () ->
-    if delivery.grant_consumed
+    if is_spent delivery
     then (
       (* The keeper already used the grant, so no wake is sent. *)
       project_resolution_chat delivery;
@@ -350,8 +350,9 @@ let complete_delivery ~(occasion : delivery_occasion) delivery =
 ;;
 
 (* A settled continuation slot says that a turn or a chat request received the
-   decision. A chat request reads it from this store, so its wake leaves the
-   queue without a turn and the reaction ledger has no row of it. *)
+   decision, or that the request was called off and nobody will. A chat request
+   reads it from this store, so its wake leaves the queue without a turn and the
+   reaction ledger has no row of it. *)
 let delivery_wake_was_observed delivery =
   continuation_settled_chat_projection_present
     ~base_path:delivery.entry.audit_base_path

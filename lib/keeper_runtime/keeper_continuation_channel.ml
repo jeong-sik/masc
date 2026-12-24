@@ -189,6 +189,10 @@ let has_own_turn = function
   | Slack _ | Discord _ -> true
   | Dashboard _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ -> false
 
+let is_lane_of ~keeper_name = function
+  | Keeper { keeper_name = lane } -> String.equal lane keeper_name
+  | Dashboard _ | Discord _ | Slack _ | Imessage _ | Telegram _ | Gate _ | Unrouted _ -> false
+
 type kind =
   | Kind_dashboard
   | Kind_discord

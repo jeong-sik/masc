@@ -586,7 +586,7 @@ let test_resolution_order_wire_refuses_unproven_order () =
     in
     { entry; resolution_sequence; decision = Rule_types.Decision.Approve
     ; source = Rule_types.Human_operator; remember_rule = true; rule_expires_at = Some 2000.0
-    ; created_by = Some "operator"; grant_consumed = false; replay_outcome = None
+    ; created_by = Some "operator"; progress = Unspent
     ; resolved_at = 1.0; ledger = Queue_codec.Ledger_recorded }
   in
   let snapshot ~next_sequence deliveries =
@@ -680,7 +680,7 @@ let test_origin_dedup_and_retained_delivery_wire () =
   let delivery : Queue_codec.persisted_delivery =
     { entry; resolution_sequence = 2; decision = Rule_types.Decision.Approve
     ; source = Rule_types.Human_operator; remember_rule = false; rule_expires_at = None
-    ; created_by = None; grant_consumed = false; replay_outcome = None
+    ; created_by = None; progress = Unspent
     ; resolved_at = 1.0; ledger = Queue_codec.Ledger_append_pending } in
   let encoded = Queue_codec.persisted_delivery_to_yojson delivery in
   let entry_json = Yojson.Safe.Util.member "entry" encoded in
@@ -717,7 +717,7 @@ let test_origin_dedup_and_retained_delivery_wire () =
   check (option string) "another operation cannot fold onto grant" None
     (grant_lookup restored (origin "operation-b" 2));
   check (option string) "consumed grant never folds" None
-    (grant_lookup {restored with grant_consumed = true} original_origin);
+    (grant_lookup {restored with progress = Spent None} original_origin);
   let snapshot = Queue_codec.snapshot_to_yojson ~base_path ~next_sequence:2 ~generation:1
       ~pending_map:pending ~delivery_map:SMap.empty in
   let replace key value = function

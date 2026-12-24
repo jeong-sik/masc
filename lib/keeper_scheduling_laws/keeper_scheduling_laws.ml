@@ -7,6 +7,14 @@ let negb = function
 
 
 
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 type slot_line =
 | Sl_chat
 | Sl_autonomous
@@ -163,6 +171,132 @@ module Decision_line =
      | Ended -> A_turn
      | Called_off -> if one.names then Nobody else A_turn)
   | None -> A_turn
+ end
+
+module Turn_rows =
+ struct
+  type place =
+  | Nowhere
+  | Home
+  | Apart
+  | Shared
+
+  type 'channel row =
+  | News of 'channel option
+  | Decision of 'channel
+  | Fork of 'channel option
+  | Due of 'channel option
+
+  type 'channel scope =
+  | General_sources
+  | Routed_attention
+  | Conversation_attention of 'channel
+  | Conversation_approval of 'channel
+  | Fork_delivery
+  | Unrouted_scheduled_work
+  | Scheduled_delivery of 'channel
+
+  (** val scope_of : ('a1 -> place) -> 'a1 row -> 'a1 scope **)
+
+  let scope_of place_of = function
+  | News from ->
+    (match from with
+     | Some c ->
+       (match place_of c with
+        | Nowhere -> Routed_attention
+        | Home -> Routed_attention
+        | Apart -> Conversation_attention c
+        | Shared -> Routed_attention)
+     | None -> General_sources)
+  | Decision c ->
+    (match place_of c with
+     | Nowhere -> Routed_attention
+     | Home -> Routed_attention
+     | Apart -> Conversation_approval c
+     | Shared -> Conversation_approval c)
+  | Fork _ -> Fork_delivery
+  | Due deliver ->
+    (match deliver with
+     | Some c -> Scheduled_delivery c
+     | None -> Unrouted_scheduled_work)
+
+  (** val merge :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 scope -> 'a1 scope
+      -> 'a1 scope option **)
+
+  let merge same_talk same_route turn next =
+    match turn with
+    | General_sources ->
+      (match next with
+       | General_sources -> Some General_sources
+       | Routed_attention -> Some Routed_attention
+       | Conversation_attention _ -> None
+       | Conversation_approval _ -> None
+       | Fork_delivery -> None
+       | Unrouted_scheduled_work -> Some Unrouted_scheduled_work
+       | Scheduled_delivery _ -> None)
+    | Routed_attention ->
+      (match next with
+       | General_sources -> Some Routed_attention
+       | Routed_attention -> Some Routed_attention
+       | Conversation_attention _ -> None
+       | Conversation_approval _ -> None
+       | Fork_delivery -> None
+       | Unrouted_scheduled_work -> None
+       | Scheduled_delivery _ -> None)
+    | Conversation_attention a ->
+      (match next with
+       | General_sources -> None
+       | Routed_attention -> None
+       | Conversation_attention b -> if same_talk a b then Some turn else None
+       | Conversation_approval _ -> None
+       | Fork_delivery -> None
+       | Unrouted_scheduled_work -> None
+       | Scheduled_delivery _ -> None)
+    | Conversation_approval a ->
+      (match next with
+       | General_sources -> None
+       | Routed_attention -> None
+       | Conversation_attention _ -> None
+       | Conversation_approval b -> if same_route a b then Some turn else None
+       | Fork_delivery -> None
+       | Unrouted_scheduled_work -> None
+       | Scheduled_delivery _ -> None)
+    | Fork_delivery -> None
+    | Unrouted_scheduled_work ->
+      (match next with
+       | General_sources -> Some Unrouted_scheduled_work
+       | Routed_attention -> None
+       | Conversation_attention _ -> None
+       | Conversation_approval _ -> None
+       | Fork_delivery -> None
+       | Unrouted_scheduled_work -> Some Unrouted_scheduled_work
+       | Scheduled_delivery _ -> None)
+    | Scheduled_delivery a ->
+      (match next with
+       | General_sources -> None
+       | Routed_attention -> None
+       | Conversation_attention _ -> None
+       | Conversation_approval _ -> None
+       | Fork_delivery -> None
+       | Unrouted_scheduled_work -> None
+       | Scheduled_delivery b -> if same_route a b then Some turn else None)
+
+  (** val conversation :
+      ('a1 -> 'a1 -> bool) -> 'a1 option list -> 'a1 option **)
+
+  let conversation same_talk = function
+  | [] -> None
+  | o :: older ->
+    (match o with
+     | Some newest ->
+       if forallb (fun place0 ->
+            match place0 with
+            | Some c -> same_talk c newest
+            | None -> false) older
+       then Some newest
+       else None
+     | None -> None)
  end
 
 module Permit =

@@ -74,7 +74,7 @@ let test_same_operation_survives_and_completes () = with_path (fun path ->
     Keeper_chat_retry_wait.resume_direct_runtime_retry store ~now:21. ~operation_id ~observed:retry |> ok;
     let complete = Keeper_chat_operation_settlement.succeed_running store ~now:22. ~operation_id ~outcome_ref:"alternate-runtime-result" |> ok in
     check bool "completed original operation" true (match complete.state with Operation.Succeeded _ -> true | _ -> false);
-    check bool "semantic completion committed with operation" true ((execution store).phase = Semantic.Settled Semantic.Completed);
+    check bool "semantic completion committed with operation" true ((execution store).phase = Semantic.Settled {terminal=Semantic.Completed; unbound_approvals=[]});
     check bool "terminal body released" true ((execution store).input = None)))
 
 let test_restart_after_claim_requires_exact_checkpoint () = with_path (fun path ->
@@ -146,7 +146,7 @@ let test_cancel_releases_both_inputs () = with_path (fun path -> with_open path 
   ignore (defer store original (continuation ()) |> ok);
   let cancelled = Keeper_chat_operation_settlement.cancel_queued store ~now:13. ~operation_id |> ok in
   check bool "chat cancellation" true (match cancelled.state with Operation.Cancelled _ -> true | _ -> false);
-  check bool "semantic cancellation" true ((execution store).phase = Semantic.Settled Semantic.Cancelled);
+  check bool "semantic cancellation" true ((execution store).phase = Semantic.Settled {terminal=Semantic.Cancelled; unbound_approvals=[]});
   check bool "both bodies released" true (cancelled.input = None && (execution store).input = None)))
 
 let test_cooling_retry_is_not_claimable_until_not_before () = with_path (fun path ->

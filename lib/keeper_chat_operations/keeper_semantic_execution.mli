@@ -176,7 +176,13 @@ type phase =
   | Resuming_gate of gate_wait * gate_resolution
   | Recovering of recovery
   | Suspended of Keeper_checkpoint_ref.t
-  | Settled of terminal
+  | Settled of
+      { terminal : terminal
+      ; unbound_approvals : string list
+          (** The approvals of a stop that was not saved whole ([Gate_binding])
+              when the execution failed or was cancelled. It knew them by their
+              ids alone, so they are not in [gate_obligations]. *)
+      }
 
 type t = private
   { id : Keeper_execution_scope_id.t
@@ -187,7 +193,8 @@ type t = private
       (** The approvals this execution stopped for and has not handed on.
           [Discharge_gate] removes one. [Settle] keeps the rest, so an
           execution that failed or was cancelled still says which decisions it
-          never received. A completed one has none. *)
+          never received, with the [unbound_approvals] of its phase. A completed
+          one has none. *)
   ; receipt_obligations : receipt_obligation list
       (** The requests whose receipts only this execution may read. A request
           is owned by one execution at a time. [Settle] empties the list in the
@@ -305,8 +312,9 @@ val continuation_checkpoints : t -> Keeper_checkpoint_ref.t list
 val gate_approval_ids : t -> string list
 (** Approval ids this execution names: the obligations of a Gate wait or of the
     wait it is resuming, and the approval ids and obligations of a Gate binding,
-    plus the obligations not yet discharged. An unsettled execution may still
-    read them from the Gate store. *)
+    plus the obligations not yet discharged. One that ended with a binding still
+    names its approvals. An unsettled execution may still read them from the
+    Gate store. *)
 
 val scope : t -> Keeper_execution_scope_id.t
 val create : id:Keeper_execution_scope_id.t -> input:Yojson.Safe.t -> sources:source_member list -> now:float -> (t, error) result

@@ -104,9 +104,7 @@ let exact_matches_entry request (entry : pending_approval) =
 let exact_delivery_observation (delivery : persisted_delivery) : exact_request_observation =
   let state = match delivery.decision with
     | Decision.Reject reason -> Exact_rejected reason
-    | Decision.Approve ->
-      if delivery.grant_consumed then Exact_approved_consumed delivery.replay_outcome
-      else Exact_approved_unconsumed
+    | Decision.Approve -> Exact_approved delivery.progress
   in
   { exact_approval_id = delivery.entry.id; exact_request = delivery.entry; exact_state = state }
 ;;

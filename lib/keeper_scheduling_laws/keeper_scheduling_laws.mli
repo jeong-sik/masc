@@ -3,6 +3,8 @@ val negb : bool -> bool
 
 
 
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
 type slot_line =
 | Sl_chat
 | Sl_autonomous
@@ -74,6 +76,38 @@ module Decision_line :
   | Not_yet
 
   val whose : run option -> owner
+ end
+
+module Turn_rows :
+ sig
+  type place =
+  | Nowhere
+  | Home
+  | Apart
+  | Shared
+
+  type 'channel row =
+  | News of 'channel option
+  | Decision of 'channel
+  | Fork of 'channel option
+  | Due of 'channel option
+
+  type 'channel scope =
+  | General_sources
+  | Routed_attention
+  | Conversation_attention of 'channel
+  | Conversation_approval of 'channel
+  | Fork_delivery
+  | Unrouted_scheduled_work
+  | Scheduled_delivery of 'channel
+
+  val scope_of : ('a1 -> place) -> 'a1 row -> 'a1 scope
+
+  val merge :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 scope -> 'a1 scope ->
+    'a1 scope option
+
+  val conversation : ('a1 -> 'a1 -> bool) -> 'a1 option list -> 'a1 option
  end
 
 module Permit :

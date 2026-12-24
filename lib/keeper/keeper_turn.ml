@@ -196,8 +196,8 @@ let resolve_direct_turn_runtime_id ~meta ~resume_lane ~gate_resume =
     | Some lane -> Ok (Keeper_turn_driver.resumed_head lane)
 
 (* A failed official-client Gate continuation cannot be suspended again: its
-   lane returns no checkpoint and its session is no longer settled. Nor can an
-   Agent Core one that failed before its request had the decision. It ends
+   lane returns no checkpoint and its session is no longer settled. Nor can a
+   run that left the decision to the Keeper's next turn. It ends
    the operation with the cause the Gate layer names, or with the detail of
    the record the Gate layer could not read. Both endings carry the
    run's own error: the run failed either way, so its turn failure is
@@ -546,29 +546,31 @@ let run_keeper_invocation_turn_admitted_inner
         let* admission = Keeper_direct_native_continuation.load ~binding in
         match admission with
         | Keeper_direct_native_continuation.Resume resumed ->
-          let* admission = Keeper_direct_gate_continuation.reload
-              ~config:ctx.config ~keeper_name:meta.name ~operation_id
-              ~checkpoint:(Keeper_direct_native_continuation.checkpoint resumed) in
-          let direct_resume = Option.map
-              (fun admission -> Keeper_agent_run.Gate_continuation admission) admission in
-          Ok (binding, Some resumed, direct_resume, source, operation)
+          let* gate_resume = Keeper_direct_gate_continuation.reload
+              ~config:ctx.config ~keeper_name:meta.name ~operation_id in
+          Ok (binding, Some resumed, None, gate_resume, source, operation)
         | Keeper_direct_native_continuation.Terminal_pending _ ->
           Error "native execution is terminal and awaiting Owner settlement; it cannot be dispatched again"
         | Keeper_direct_native_continuation.No_pending ->
-          let* direct_resume = (match Keeper_direct_gate_continuation.load
+          let* direct_resume, gate_resume = (match Keeper_direct_gate_continuation.load
           ~config:ctx.config ~meta ~operation_id ~session_dir with
         | Error why -> Error (Keeper_direct_gate_continuation.not_resumed_to_string why)
-        | Ok (Some admission) -> Ok (Some (Keeper_agent_run.Gate_continuation admission))
+        | Ok (Some admission) -> Ok (Some (Keeper_agent_run.Gate_continuation admission), Some admission)
         | Ok None ->
-          (match Keeper_direct_checkpoint_continuation.load
+          let* direct_resume = (match Keeper_direct_checkpoint_continuation.load
               ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id ~session_dir ~session_id with
            | Error _ as error -> error
            | Ok (Some admission) -> Ok (Some (Keeper_agent_run.Checkpoint_continuation admission))
            | Ok None -> Keeper_direct_runtime_continuation.load
                ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
                ~session_dir ~session_id
-               |> Result.map (Option.map (fun admission -> Keeper_agent_run.Runtime_continuation admission)))) in
-          Ok (binding, None, direct_resume, source, operation)
+               |> Result.map (Option.map (fun admission -> Keeper_agent_run.Runtime_continuation admission))) in
+          let* gate_resume = match direct_resume with
+            | None -> Ok None
+            | Some _ -> Keeper_direct_gate_continuation.reload
+                ~config:ctx.config ~keeper_name:meta.name ~operation_id in
+          Ok (direct_resume, gate_resume)) in
+          Ok (binding, None, direct_resume, gate_resume, source, operation)
       in
       (match native_admission with
        | Error detail ->
@@ -577,7 +579,7 @@ let run_keeper_invocation_turn_admitted_inner
            ~turn_ref:(Some turn_ref)
            (Keeper_request_failure.Turn_continuation_unpersisted
               { stage = Keeper_request_failure.Continuation_load; detail })
-       | Ok (native_binding, native_resume, direct_resume, source, operation) ->
+       | Ok (native_binding, native_resume, direct_resume, gate_resume, source, operation) ->
       (* An operation that stalled with nothing saved waits in the queue as an
          input restart. Claiming it takes the restart up, and this turn then
          starts from the admitted input like any other. An operation that
@@ -645,9 +647,6 @@ let run_keeper_invocation_turn_admitted_inner
       let runtime_resume = match direct_resume with
         | Some (Keeper_agent_run.Runtime_continuation admission) -> Some admission
         | Some (Keeper_agent_run.Checkpoint_continuation _ | Keeper_agent_run.Gate_continuation _) | None -> None in
-      let gate_resume = match direct_resume with
-        | Some (Keeper_agent_run.Gate_continuation admission) -> Some admission
-        | Some (Keeper_agent_run.Checkpoint_continuation _ | Keeper_agent_run.Runtime_continuation _) | None -> None in
       let resume_lane = match runtime_resume, gate_resume with
         | Some admission, _ -> Some (Keeper_direct_runtime_continuation.lane admission)
         | None, Some admission -> Keeper_direct_gate_continuation.runtime_lane admission
@@ -1043,8 +1042,8 @@ let run_keeper_invocation_turn_admitted_inner
                                 ()))
 		            in
                 let run_result = settlement.Keeper_agent_run.result in
-                let run_result = match gate_resume with
-                  | None -> run_result
+                let run_result, decided = match gate_resume with
+                  | None -> run_result, None
                   | Some admission ->
                     (* Each answered request of an Agent Core run leaves one
                        reading, so an answer counts even when a later request
@@ -1058,8 +1057,32 @@ let run_keeper_invocation_turn_admitted_inner
                           | Error error ->
                             Keeper_runtime_failure_route.response_observed
                               (Keeper_unified_turn_failure.failure_route error)) in
-                    Keeper_direct_gate_continuation.finish_run ~config:ctx.config
-                      ~keeper_name:meta.name ~operation_id ~model_answered admission run_result in
+                    (* The exits below that keep the request: on another
+                       runtime, from a preparation that has to be repaired, and
+                       from the checkpoint of a turn that stopped for newer
+                       work. A new approval holds the request instead, and so
+                       does a person's input. *)
+                    let goes_on =
+                      List.is_empty !gate_ids
+                      && (match run_result with
+                          | Error error ->
+                            Option.is_some !deferred_lane
+                            || (match direct_resume with
+                                | Some (Keeper_agent_run.Checkpoint_continuation _) ->
+                                  Option.is_some (Keeper_internal_error.guidance_preparation_failure error)
+                                | Some (Keeper_agent_run.Gate_continuation _ | Keeper_agent_run.Runtime_continuation _)
+                                | None -> false)
+                          | Ok {Keeper_agent_run.stop_reason=Runtime_agent.InputRequired _; _} -> false
+                          | Ok {Keeper_agent_run.stop_reason=(Runtime_agent.Completed _
+                                | Runtime_agent.Yielded_to_durable_stimulus _ | Runtime_agent.Rolled_over _);
+                                turn_outcome; _} ->
+                            Keeper_turn_outcome.equal turn_outcome
+                              Keeper_turn_outcome.Continuation_checkpoint) in
+                    let run_result, run_end =
+                      Keeper_direct_gate_continuation.finish_run ~config:ctx.config
+                        ~keeper_name:meta.name ~operation_id ~model_answered ~goes_on
+                        admission run_result in
+                    run_result, Some (admission, run_end) in
                 (* Every exit below except the success path ran under
                    [keeper_turn_id] and spent what its attempts read. It
                    counts the turn and commits that spend before the
@@ -1104,8 +1127,8 @@ let run_keeper_invocation_turn_admitted_inner
                 let gate_ending =
                   gate_ending
                     ~failed_run_end:(Keeper_direct_gate_continuation.failed_run_end
-                      ~config:ctx.config ~keeper_name:meta.name ~operation_id)
-                    ~gate_resume ~run_result in
+                      ~config:ctx.config ~keeper_name:meta.name)
+                    ~gate_resume:decided ~run_result in
                 match gate_ending with
                 | Gate_ended { run_error; ending } ->
                   (match ending with
@@ -1151,7 +1174,13 @@ let run_keeper_invocation_turn_admitted_inner
                        Error ("the run failed before it kept a checkpoint to wait at: "
                          ^ Keeper_request_failure.summary
                              { Keeper_request_failure.cause = run_failure_cause run_error })) in
-                let gate_wait = Keeper_direct_gate_continuation.suspend
+                let gate_wait = match decided with
+                  | Some (_, Keeper_direct_gate_continuation.Taken_along) ->
+                    (* The approval that goes along is decided already. A wait
+                       for it would be over at once. *)
+                    Ok false
+                  | Some (_, Keeper_direct_gate_continuation.(Received | Left)) | None ->
+                    Keeper_direct_gate_continuation.suspend
                       ~source
                       ?runtime_lane:!deferred_lane
                       ~config:ctx.config ~keeper_name:meta.name ~operation_id

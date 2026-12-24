@@ -111,6 +111,12 @@ let replayable_operation operation =
   else None
 ;;
 
+let maker_of_operation operation : replayable Approved_effect_laws.maker =
+  match replayable_operation operation with
+  | Some call -> Host_makes call
+  | None -> Keeper_makes
+;;
+
 type lane =
   | Workspace_lane
   | External_service_lane

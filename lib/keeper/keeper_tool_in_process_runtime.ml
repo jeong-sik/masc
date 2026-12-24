@@ -396,6 +396,7 @@ let handle_voice_with_outcome
     ~config
     ~meta
     ~authorize_external_effect
+    ~start_exempt:(Keeper_external_gate.with_exempt_execution ~config ?gate_grant)
     ~name
     ~args
     ()

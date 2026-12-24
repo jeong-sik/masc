@@ -31,6 +31,14 @@ val with_external_gate_execution :
   Keeper_tool_execution.t
 (** With the intent [Auto]. *)
 
+val with_exempt_execution :
+  config:Workspace.config ->
+  ?gate_grant:Keeper_gate.cycle_grant ->
+  (unit -> Keeper_tool_execution.t) ->
+  Keeper_tool_execution.t
+(** Runs an effect that needs no decision. An approval that the call brings is
+    spent first ({!Keeper_gate.start_exempt}). *)
+
 val with_prepared_gate_execution :
   config:Workspace.config ->
   meta:keeper_meta ->

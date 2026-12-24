@@ -13,26 +13,26 @@
     filesystem atomic replace pins the root and parent capabilities, append
     additionally pins the existing target, and patch additionally pins its
     source. Atomic replace authorizes replacing the named directory entry and
-    does not pin the prior target inode. *)
+    does not pin the prior target inode.
+
+    What one visit does with an approval is {!Approved_effect_laws.visit}:
+    make the call, tell or write the result of one that was made, or say why
+    none can be made. One visit settles an approval of the host's own call
+    whenever the stores answer, so the turn after it does not meet it again. *)
 
 type replay_journal =
   | Replay_journal_recorded
   | Replay_journal_already_recorded
-  | Replay_grant_not_consumed
 
 type repair_stage =
   | Resolution_lookup
-  | Request_decode
   | Evidence_storage
-  | Evidence_retrieval
   | Replay_journal
   | Stale_grant_retirement
   | Invalid_resolution_state
 
 type outcome =
-  | Not_applicable
-      (** The approved operation has no producer-owned host replay
-          continuation and retains its existing model-issued path. *)
+  | Not_applicable  (** The Keeper's own turn makes the approved call. *)
   | Applied of
       { operation : string
       ; output_ref : Tool_output.artifact_ref
@@ -48,6 +48,8 @@ type outcome =
       ; detail_ref : Tool_output.artifact_ref
       ; journal : replay_journal
       }
+      (** The call did not start, and the approval is spent. The same call asks
+          for a new approval. *)
   | Indeterminate of
       { operation : string
       ; detail_ref : Tool_output.artifact_ref
@@ -60,9 +62,9 @@ type outcome =
       ; stage : repair_stage
       ; detail : string
       }
-      (** Host replay cannot safely enter the provider turn. The exact wake
-          remains unacknowledged. If the raw effect result still exists in
-          process, later attempts repair persistence without rerunning it. *)
+      (** A store did not answer or did not take a write. The turn stops here
+          and its wake stays. A result that this process still holds is
+          written by a later attempt, and nothing runs again. *)
   | Resolution_absent of
       { absence : Keeper_approval_queue_result.resolution_absence }
       (** The durable store has no resolution behind the queued approval
@@ -178,10 +180,11 @@ val approved_resolution_message :
   input:Yojson.Safe.t ->
   user_message:string ->
   string
-(** Render an unconsumed approval. Replayable operations tell the model that
-    missing host evidence requires repair. Non-replayable operations retain
-    the existing exact-call authorization and exact input without adding a
-    second replay restriction. *)
+(** Render an unspent approval. For a call that the host makes, the model is
+    told that its result is missing. For a call that the Keeper makes, it gets
+    the exact input and hears that the approval ends with this turn. A turn
+    that stops at a checkpoint before the call takes the approval along, and
+    the turn that goes on is told again. *)
 
 val user_message_with_hitl_resolution :
   base_path:string ->
@@ -202,28 +205,19 @@ val compose_model_message :
     text. A fresh replay never retains its pre-replay exact approval payload.
     Canonical history/checkpoints keep each independent artifact reference. *)
 
-type replayable = Keeper_gate.replayable
-(** Which approved operations can be spent without the Keeper re-emitting the
-    call. Owned by the Gate ({!Keeper_gate.replayable_operation}) so the
-    deferred payload's on_approve promise and this engine's dispatch answer
-    to one definition — a promise the engine cannot keep starves the
-    approved effect silently (#32668). Exposed because a decode function
-    that exists but is never dispatched to is indistinguishable from a
-    working replay at the boundary. *)
+(** Make the call behind [approval_id], at most once.
 
-val replayable_of_operation : string -> replayable option
-
-(** Replay the approved effect behind [approval_id] exactly once.
-
-    Covers operations whose approvals a Keeper must otherwise re-earn by
-    re-emitting a byte-identical call: [filesystem_write], [tool_execute], and
-    producer-typed [network_read] (WebSearch/WebFetch), exact
-    [connector_post] continuations. Any other operation is {!Not_applicable};
-    its existing model-issued path remains authoritative.
+    Covers the operations of {!Keeper_gate.replayable}. Any other operation is
+    {!Not_applicable}: the turn makes the call itself.
 
     [gate_context] is the same causal-context provider the model-issued write
-    path supplies. A re-derived input mismatch follows that producer's existing
-    ordinary Gate semantics; replay adds no second authorization constraint.
+    path supplies. When the producer re-derives an input that is not the
+    approved one, the approval is spent and the changed call follows the
+    producer's ordinary Gate; replay adds no second authorization constraint.
+    A call that needs no decision any more starts once the approval is spent
+    ({!Keeper_gate.start_exempt}).
+    A stored input that this build cannot read back starts nothing and settles
+    as {!Failed}.
     [release_post] is the turn's too: an approved text that lands in the
     conversation of [continuation_channel] still passes its answer cable, and
     one the cable holds settles as {!Failed} with nothing sent. The cable is
@@ -234,8 +228,15 @@ val replayable_of_operation : string -> replayable option
     Replay does not add an approval claim or workspace-wide backpressure Gate.
     Consumption is the durable one-shot grant. A repeated call after a
     successful replay returns the durable outcome without invoking the effect.
-    Consumed-without-outcome after restart is durably settled as
-    {!Indeterminate}; the effect is never run again and the wake can advance.
+    An approval that is spent without a result names a call that may have
+    begun: it settles as the reply that a media reading kept, or as
+    {!Indeterminate}. The effect is never run again and the wake can advance.
+
+    A producer that gives no execution, or that cannot say whether its call
+    began, settles the approval as well. When the approval was still unspent at
+    its end the call did not start, so it is {!Failed}
+    ({!Approved_effect_laws.known}), and otherwise it is looked back on as
+    above.
 
     A [tool_execute] that asked for [run_in_background] starts in the
     background, as the model-issued call does
@@ -322,7 +323,6 @@ module For_testing : sig
   val settle_pre_effect_failure :
     base_path:string ->
     approval_id:string ->
-    operation:string ->
     detail:string ->
     (replay_execution, string) result
 

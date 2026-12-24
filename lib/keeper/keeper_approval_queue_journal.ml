@@ -152,8 +152,7 @@ let journal_resolution ~expected_keeper ~origin ~base_path ~id ~decision ~rememb
         ; remember_rule
         ; rule_expires_at
         ; created_by
-        ; grant_consumed = false
-        ; replay_outcome = None
+        ; progress = Unspent
           (* NDT-OK: the journal owns the decision time; the [Resolved] row
              is stamped with it so a retry finds that row's day file. *)
         ; resolved_at = Unix.gettimeofday ()

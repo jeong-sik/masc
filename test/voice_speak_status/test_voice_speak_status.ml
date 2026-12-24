@@ -134,6 +134,7 @@ let speak ~local_playback ~message =
         ~config:(Masc.Workspace.default_config base)
         ~meta
         ~authorize_external_effect:allow_external_effect
+        ~start_exempt:(fun continue -> continue ())
         ~name:"keeper_voice_speak"
         ~args:(`Assoc [ "message", `String message ])
         ()
@@ -240,6 +241,7 @@ enabled = true
           ~config:(Masc.Workspace.default_config base)
           ~meta
           ~authorize_external_effect:allow_external_effect
+          ~start_exempt:(fun continue -> continue ())
           ~name:"keeper_voice_clip"
           ~args:(`Assoc [ "message", `String "보내기만 하는 음성입니다." ])
           ()

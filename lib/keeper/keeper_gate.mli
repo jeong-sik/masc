@@ -33,6 +33,17 @@ val cycle_grant_covers :
   input:Yojson.Safe.t ->
   bool
 
+(** A call that needs no decision here starts after this: a write inside the
+    Keeper's own tree, or a speak under a standing voice permission. When the
+    host makes the call for an approval, the approval is spent first, so a
+    restart does not start the call again. An approval that stands for a call
+    of the Keeper is left alone. [Error] starts nothing. *)
+val start_exempt :
+  ?cycle_grant:cycle_grant ->
+  base_path:string ->
+  unit ->
+  (unit, unavailable_reason) result
+
 type carried_grant_refusal =
   | Carried_grant_already_consumed
   | Carried_grant_not_matching
@@ -86,6 +97,9 @@ val observed_refusal :
     depend on the optional exact-rule store being readable. A supplied one-shot
     grant that cannot be consumed returns [Unavailable] without evaluating a
     second authorization path, so the durable grant remains single-use.
+    The approval of a call that the host makes is spent here even when the
+    input is no longer the approved one, before the changed call is judged as a
+    new request. So no call of the host starts while its approval is unspent.
 
     [observe] is the executor's box: a [tool_execute] caller that
     can run the request boxed passes it, every other caller omits it. The

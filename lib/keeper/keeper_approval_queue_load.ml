@@ -262,17 +262,13 @@ let attach_replay_results ~delivery_map replay_results =
                  "gate_replay_results outcome %s has no matching delivery"
                  approval_id)
           | Some
-              ( { decision = Decision.Approve
-                ; grant_consumed = true
-                ; replay_outcome = None
-                ; _
-                } as delivery ) ->
+              ({ decision = Decision.Approve; progress = Spent None; _ } as delivery) ->
             Ok
               (SMap.add
                  approval_id
-                 { delivery with replay_outcome = Some outcome }
+                 { delivery with progress = Spent (Some outcome) }
                  deliveries)
-          | Some { decision = Decision.Approve; grant_consumed = false; _ } ->
+          | Some { decision = Decision.Approve; progress = Unspent; _ } ->
             Error
               (Printf.sprintf
                  "gate_replay_results outcome %s requires a consumed approve grant"
@@ -283,7 +279,7 @@ let attach_replay_results ~delivery_map replay_results =
               (Printf.sprintf
                  "gate_replay_results outcome %s belongs to a non-approved delivery"
                  approval_id)
-          | Some { replay_outcome = Some _; _ } ->
+          | Some { decision = Decision.Approve; progress = Spent (Some _); _ } ->
             Error
               (Printf.sprintf
                  "gate_replay_results outcome %s is duplicated in memory"

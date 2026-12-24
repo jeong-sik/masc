@@ -70,6 +70,7 @@ type grant_error =
   | Grant_still_pending of string
   | Grant_resolution_not_approved of string
   | Grant_resolution_missing of string
+  | Grant_request_mismatch of string
   | Grant_replay_not_consumed of string
   | Grant_replay_outcome_conflict of string
 
@@ -78,10 +79,6 @@ type resolution_absence =
   | Resolution_still_pending
   | Resolution_not_approved
   | Resolution_workspace_mismatch of { stored_base_path : string }
-
-type approved_resolution_state =
-  | Resolution_unconsumed
-  | Resolution_consumed
 
 type replay_evidence =
   { artifact_ref : Tool_output.artifact_ref
@@ -96,17 +93,13 @@ type resolution_replay_outcome =
 
 type approved_resolution_delivery =
   { request : approved_resolution_request
-  ; state : approved_resolution_state
-  ; replay_outcome : resolution_replay_outcome option
+  ; progress : resolution_replay_outcome Approved_effect_laws.progress
   }
 
 type exact_request_state =
   | Exact_pending
   | Exact_rejected of string
-  | Exact_approved_unconsumed
-  | Exact_approved_consumed of resolution_replay_outcome option
-(** [Exact_approved_consumed None] retains the absence of a recorded replay
-    outcome. It never permits another execution. *)
+  | Exact_approved of resolution_replay_outcome Approved_effect_laws.progress
 
 type exact_request_observation =
   { exact_approval_id : string
@@ -131,14 +124,6 @@ type exact_request_lookup =
 type continuation_readiness =
   | Continuation_waiting_for_replay
   | Continuation_ready of string option
-
-let continuation_readiness_of_delivery (delivery : approved_resolution_delivery) =
-  match delivery.state, delivery.replay_outcome with
-  | Resolution_consumed, Some _ ->
-    Continuation_ready (Some delivery.request.tool_name)
-  | Resolution_unconsumed, (None | Some _)
-  | Resolution_consumed, None -> Continuation_waiting_for_replay
-;;
 
 type continuation_projection_result =
   | Continuation_projection_recorded
@@ -333,6 +318,8 @@ let grant_error_to_string = function
     Printf.sprintf "approval %s was not approved" approval_id
   | Grant_resolution_missing approval_id ->
     Printf.sprintf "approval %s has no durable resolution journal" approval_id
+  | Grant_request_mismatch approval_id ->
+    Printf.sprintf "approval %s is for another call" approval_id
   | Grant_replay_not_consumed approval_id ->
     Printf.sprintf
       "approval %s cannot record a replay outcome before its grant is consumed"
@@ -351,6 +338,7 @@ let resolution_absence_of_grant_error = function
     Some (Resolution_workspace_mismatch { stored_base_path })
   | Grant_store_unavailable _
   | Grant_replay_projection_unavailable _
+  | Grant_request_mismatch _
   | Grant_replay_not_consumed _
   | Grant_replay_outcome_conflict _ -> None
 ;;

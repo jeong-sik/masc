@@ -382,9 +382,9 @@ let direct_gate_obligations t ~operation_id =
     Keeper_chat_gate_wait.direct_gate_obligations store ~operation_id)
 ;;
 
-let direct_gate_resumed t ~operation_id =
-  read t ~label:"read resumed direct Gate decision" (fun store ->
-    Keeper_chat_gate_wait.direct_gate_resumed store ~operation_id)
+let direct_gate_told t ~operation_id =
+  read t ~label:"read told direct Gate approval" (fun store ->
+    Keeper_chat_gate_wait.direct_gate_told store ~operation_id)
 ;;
 
 let direct_gate_binding t ~operation_id =

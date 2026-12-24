@@ -119,49 +119,81 @@ type continuation_projection_result =
   | Continuation_projection_recorded
   | Continuation_projection_not_ready
 
-type delivery_mode = Host_turn | Native_input
+(* Close an unused approval before its receipt is written. A retry can finish
+   the receipt after a crash without giving the next turn an executable
+   grant. The request names the Keeper that asked: an operator can give the
+   row to another one, and that one's turn closes the approval. *)
+let close_unused ~base_path ~id ~channel (request : approved_resolution_request) =
+  let { keeper_name; tool_name; input } = request in
+  let closed =
+    if Keeper_gate_types.is_scoped_review tool_name
+    then close_review ~base_path ~id ~keeper_name ~channel
+    else consume_approved_resolution ~base_path ~id ~keeper_name ~tool_name ~input
+  in
+  match closed with
+  | Error error -> Error (grant_error_to_string error)
+  | Ok Consumption_not_matching -> Error "the approval does not match its continuation"
+  | Ok (Consumption_committed _ | Consumption_already_committed) -> Ok ()
+;;
 
-let settled_continuation_readiness mode
+(* No turn takes a decision of a chat request that was called off, so nobody
+   makes the call any more, and nobody waits for the rest of one that began. *)
+let settle_called_off
       ~base_path ~keeper_name ~(resolution : Keeper_event_queue.hitl_resolution) =
+  let id = resolution.approval_id in
+  let closed =
+    match resolution.decision with
+    | Keeper_event_queue.Hitl_rejected _ -> Ok None
+    | Keeper_event_queue.Hitl_approved ->
+      (match approved_resolution_delivery ~base_path ~id with
+       | Error error -> Error (grant_error_to_string error)
+       | Ok { progress = Spent _; request } -> Ok (Some request.tool_name)
+       | Ok { progress = Unspent; request } ->
+         close_unused ~base_path ~id ~channel:resolution.channel request
+         |> Result.map (fun () -> Some request.tool_name))
+  in
+  Result.bind closed (fun tool_name ->
+    Keeper_approval_queue_projection.record_settled_continuation
+      ~base_path ~keeper_name ~approval_id:id ~readiness:(Continuation_ready tool_name))
+  |> Result.map (fun (_ : continuation_projection_result) -> ())
+;;
+
+let settled_continuation_readiness
+      ~base_path ~keep_unused ~(resolution : Keeper_event_queue.hitl_resolution) =
   match resolution.decision with
   | Keeper_event_queue.Hitl_rejected _ -> Ok (Continuation_ready None)
   | Keeper_event_queue.Hitl_approved ->
-    (match approved_resolution_delivery ~base_path ~id:resolution.approval_id with
-     | Ok { request; _ } when Keeper_gate_types.is_scoped_review request.tool_name ->
-       (* Only the receiving turn may spend this decision. Close any unused
-          review before writing its receipt. A retry can finish the receipt
-          after a crash without giving the next turn an executable grant. *)
-       (match close_review ~base_path ~keeper_name
-                ~id:resolution.approval_id ~channel:resolution.channel with
-        | Error error -> Error (grant_error_to_string error)
-        | Ok Consumption_not_matching -> Error "human review does not match its continuation"
-        | Ok (Consumption_committed _ | Consumption_already_committed) ->
-          Ok (Continuation_ready (Some request.tool_name)))
-     | Ok delivery ->
-       (match mode with
-        | Host_turn -> Ok (continuation_readiness_of_delivery delivery)
-        | Native_input ->
-          if String.equal delivery.request.keeper_name keeper_name
-          then Ok (Continuation_ready (Some delivery.request.tool_name))
-          else Error "native continuation belongs to another Keeper")
-     | Error error -> Error (grant_error_to_string error))
+    let id = resolution.approval_id in
+    (match approved_resolution_delivery ~base_path ~id with
+     | Error error -> Error (grant_error_to_string error)
+     | Ok { request; progress } ->
+       let ready = Continuation_ready (Some request.tool_name) in
+       (match
+          Approved_effect_laws.after_the_turn
+            progress
+            (Keeper_gate_types.maker_of_operation request.tool_name)
+            keep_unused
+        with
+        | Done -> Ok ready
+        | Wait -> Ok Continuation_waiting_for_replay
+        | Close ->
+          close_unused ~base_path ~id ~channel:resolution.channel request
+          |> Result.map (fun () -> ready)))
 ;;
 
-let record_delivery mode
-      ~base_path ~keeper_name ~(resolution : Keeper_event_queue.hitl_resolution) =
-  Result.bind (settled_continuation_readiness mode ~base_path ~keeper_name ~resolution)
+let ensure_settled_continuation_chat_projection
+      ~base_path ~keeper_name ~keep_unused
+      ~(resolution : Keeper_event_queue.hitl_resolution) =
+  Result.bind (settled_continuation_readiness ~base_path ~keep_unused ~resolution)
     (fun readiness ->
       Keeper_approval_queue_projection.record_settled_continuation
         ~base_path ~keeper_name ~approval_id:resolution.approval_id ~readiness)
 ;;
 
-let ensure_settled_continuation_chat_projection = record_delivery Host_turn
-let record_native_continuation_delivery = record_delivery Native_input
-
 let ensure_failed_continuation_chat_projection
       ~base_path ~keeper_name ~(resolution : Keeper_event_queue.hitl_resolution)
       ~(route : Keeper_runtime_failure_route.route) =
-  Result.bind (settled_continuation_readiness Host_turn ~base_path ~keeper_name ~resolution)
+  Result.bind (settled_continuation_readiness ~base_path ~keep_unused:false ~resolution)
     (fun readiness ->
       Keeper_approval_queue_projection.record_failed_continuation
         ~base_path ~keeper_name ~approval_id:resolution.approval_id ~readiness ~route)

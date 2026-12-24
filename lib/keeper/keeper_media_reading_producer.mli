@@ -25,6 +25,7 @@ val read : t -> Keeper_media_reading.source_reader
     one selected declaration. Existing unknown/denied work never authorizes
     redispatch. Proven Request_not_sent closes that invocation and may permit
     a fresh original/Gate in a later turn, never reuse of the same invocation.
+    A replay that failed before its call began permits one too.
     Returned SDK bytes are retained before interpretation or channel close;
     actual transport evidence is retained separately on the same original. *)
 
@@ -36,8 +37,10 @@ val replay :
 (** Validate the approved input against the retained original and exact queue
     identity, recreate and compare its current declaration/launch, and require
     Allow from this same one-shot resolution. The original's context/channel
-    are used. No policy fallback can spend a stale grant. Errors require
-    retention/owner repair and must not be settled as a terminal Gate result.
+    are used. No policy fallback can spend a stale grant. [Error] gives no
+    execution, and the approval store says what it means: nothing was sent
+    while the approval is unspent, and [recover_reply] reads what the original
+    kept once it is spent.
     A retained SDK adapter failure is [Ok] with a failed execution and its
     private retained artifacts. After channel cleanup, finish retention of
     the same in-memory reply/transport without another RPC. If this still
@@ -50,8 +53,10 @@ val recover_reply :
   approval_id:string -> input:Yojson.Safe.t ->
   (Keeper_tool_execution.t option, error) result
 (** Strictly read the approved identity, original, reply and actual transport
-    facts. No Runtime declaration, factory, Gate decision or RPC. [None] is
-    unknown, never permission to execute. A linked missing/corrupt blob is an
+    facts. No Runtime declaration, factory, Gate decision or RPC. [None] says
+    that the original kept no reply, and is never permission to execute: an
+    unspent approval sent nothing, and after a spent one the end of the reading
+    is unknown. A linked missing/corrupt blob is an
     error. The returned execution retains private artifact roots without
     making them model artifacts or claiming a successful process exit. *)
 

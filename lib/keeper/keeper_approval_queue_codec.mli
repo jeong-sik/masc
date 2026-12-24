@@ -24,13 +24,16 @@ type persisted_delivery =
   ; remember_rule : bool
   ; rule_expires_at : float option
   ; created_by : string option
-  ; grant_consumed : bool
-  ; replay_outcome : resolution_replay_outcome option
+  ; progress : resolution_replay_outcome Approved_effect_laws.progress
+      (* Of an approval. A rejected request stays [Unspent]. *)
   ; resolved_at : float
       (* The [Resolved] row's own timestamp; it also names the day file that
          row is filed under, so a retry reads that one file. *)
   ; ledger : resolution_ledger
   }
+
+val is_spent : persisted_delivery -> bool
+(** Whether the approval is used up, with or without a result on the row. *)
 
 type log_row =
   | Pending_upsert of pending_approval

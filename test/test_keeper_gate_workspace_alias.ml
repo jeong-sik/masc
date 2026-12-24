@@ -51,6 +51,25 @@ let manual_approval request decide =
   | Gate.Unavailable reason -> Alcotest.fail (Gate.unavailable_reason_to_string reason)
 ;;
 
+let unspent ~base_path id =
+  AQ.approved_resolution_request ~base_path ~id
+  |> get Masc.Keeper_approval_queue_result.grant_error_to_string
+  |> Option.is_some
+;;
+
+(* The approval and the grant that its wake carries. *)
+let approved_by_a_person ({ base_path; keeper_name; _ } as req : Gate.request) =
+  let id = manual_approval req (Gate.decide ~keeper_always_allow:false) in
+  ignore (AQ.resolve_with_policy ~base_path ~id ~decision:Rule_types.Decision.Approve
+    ~source:Rule_types.Human_operator () |> get AQ.resolve_error_to_string);
+  let queue = Masc.Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> get Fun.id in
+  let resolution = Keeper_event_queue.to_list queue |> List.find_map (fun (stimulus : Keeper_event_queue.stimulus) ->
+    match stimulus.payload with
+    | Keeper_event_queue.Hitl_resolved value when String.equal value.approval_id id -> Some value
+    | _ -> None) |> Option.get in
+  id, Gate.cycle_grant_of_resolution resolution |> Option.get
+;;
+
 let test_manual_alias_and_audit ?(alias_input = true) external_lane () =
   with_workspace (fun config keeper_name alias ->
     let base_path = config.Masc.Workspace.base_path in
@@ -80,22 +99,12 @@ let test_alias_consumes_one_exact_grant () =
     let base_path = config.Masc.Workspace.base_path in
     ignore (Mode.set config ~actor:"operator" Mode.Manual |> get Fun.id);
     let req = request ~base_path ~keeper_name in
-    let id = manual_approval req (Gate.decide ~keeper_always_allow:false) in
-    ignore (AQ.resolve_with_policy ~base_path ~id ~decision:Rule_types.Decision.Approve
-      ~source:Rule_types.Human_operator () |> get AQ.resolve_error_to_string);
-    let queue = Masc.Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> get Fun.id in
-    let resolution = Keeper_event_queue.to_list queue |> List.find_map (fun (stimulus : Keeper_event_queue.stimulus) ->
-      match stimulus.payload with
-      | Keeper_event_queue.Hitl_resolved value when String.equal value.approval_id id -> Some value
-      | _ -> None) |> Option.get in
-    let grant = Gate.cycle_grant_of_resolution resolution |> Option.get in
+    let id, grant = approved_by_a_person req in
     (match Gate.decide ~cycle_grant:grant ~keeper_always_allow:false { req with base_path = alias } with
      | Gate.Allow { source = Gate.One_shot_resolution consumed; _ } ->
        Alcotest.(check string) "alias consumes the original approval" id consumed
      | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ -> Alcotest.fail "alias lost its canonical one-shot grant");
-    (match AQ.approved_resolution_state ~base_path ~id |> get Masc.Keeper_approval_queue_result.grant_error_to_string with
-     | Masc.Keeper_approval_queue_result.Resolution_consumed -> ()
-     | Masc.Keeper_approval_queue_result.Resolution_unconsumed -> Alcotest.fail "grant consumption was not committed");
+    Alcotest.(check bool) "grant consumption is committed" false (unspent ~base_path id);
     let rows = Keeper_approval.Audit.read_recent ~base_path () |> get Keeper_approval.Audit.read_error_to_string in
     let event_count event = List.filter (fun row ->
       Yojson.Safe.Util.member "event" row = `String event) rows |> List.length in
@@ -103,7 +112,10 @@ let test_alias_consumes_one_exact_grant () =
     Alcotest.(check int) "one canonical authorization audit" 1 (event_count "gate_allowed"))
 ;;
 
-let test_execute_network_change_does_not_spend_approval () =
+(* The host makes the approved call. A call with another input does not run on
+   that approval, but another decision may let it run, so the approval is spent
+   first: one approval never starts two calls. *)
+let test_execute_network_change_spends_the_replaced_approval () =
   with_workspace (fun config keeper_name _alias ->
     let base_path = config.Masc.Workspace.base_path in
     ignore (Mode.set config ~actor:"operator" Mode.Manual |> get Fun.id);
@@ -120,29 +132,40 @@ let test_execute_network_change_does_not_spend_approval () =
     in
     let req = { (request ~base_path ~keeper_name) with
       operation = "tool_execute"; input = approved_input } in
-    let id = manual_approval req (Gate.decide ~keeper_always_allow:false) in
-    ignore (AQ.resolve_with_policy ~base_path ~id ~decision:Rule_types.Decision.Approve
-      ~source:Rule_types.Human_operator () |> get AQ.resolve_error_to_string);
-    let queue = Masc.Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> get Fun.id in
-    let resolution = Keeper_event_queue.to_list queue |> List.find_map (fun (stimulus : Keeper_event_queue.stimulus) ->
-      match stimulus.payload with
-      | Keeper_event_queue.Hitl_resolved value when String.equal value.approval_id id -> Some value
-      | _ -> None) |> Option.get in
-    let grant = Gate.cycle_grant_of_resolution resolution |> Option.get in
+    let id, grant = approved_by_a_person req in
     let args = Masc.Keeper_tool_execute_runtime.replay_args_of_gate_input approved_input |> get Fun.id in
     let changed = { req with input = make_input Network.Network_inherit args } in
     (match Gate.decide ~cycle_grant:grant ~keeper_always_allow:false changed with
      | Gate.Deferred { reason = Gate.Human_requested; _ } -> ()
      | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ ->
        Alcotest.fail "changed network condition used the old approval");
-    (match AQ.approved_resolution_state ~base_path ~id |> get Masc.Keeper_approval_queue_result.grant_error_to_string with
-     | Masc.Keeper_approval_queue_result.Resolution_unconsumed -> ()
-     | Masc.Keeper_approval_queue_result.Resolution_consumed -> Alcotest.fail "mismatched grant was consumed");
+    Alcotest.(check bool) "the replaced approval is spent" false (unspent ~base_path id);
     let replayed = { req with input = make_input Network.Network_none args } in
-    (match Gate.decide ~cycle_grant:grant ~keeper_always_allow:false replayed with
-     | Gate.Allow { source = Gate.One_shot_resolution actual; _ } ->
-       Alcotest.(check string) "unchanged network spends its own grant" id actual
-     | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ -> Alcotest.fail "unchanged grant was lost"))
+    match Gate.decide ~cycle_grant:grant ~keeper_always_allow:false replayed with
+    | Gate.Deferred { reason = Gate.Human_requested; _ } -> ()
+    | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ ->
+      Alcotest.fail "one approval let two calls start")
+;;
+
+(* A call that needs no decision starts at once. The approval that the host
+   holds for it is spent first, or a restart would start the call again. The
+   approval of a call that the Keeper makes is not for this call. *)
+let test_an_exempt_call_spends_only_the_hosts_approval () =
+  with_workspace (fun config keeper_name _alias ->
+    let base_path = config.Masc.Workspace.base_path in
+    ignore (Mode.set config ~actor:"operator" Mode.Manual |> get Fun.id);
+    let unspent_after_an_exempt_call operation =
+      let id, grant =
+        approved_by_a_person { (request ~base_path ~keeper_name) with operation }
+      in
+      Gate.start_exempt ~cycle_grant:grant ~base_path ()
+      |> get Gate.unavailable_reason_to_string;
+      unspent ~base_path id
+    in
+    Alcotest.(check bool) "the host's approval is spent" false
+      (unspent_after_an_exempt_call "filesystem_write");
+    Alcotest.(check bool) "the Keeper's approval stays" true
+      (unspent_after_an_exempt_call "masc_keeper_clear"))
 ;;
 
 let test_alias_reads_the_canonical_exact_rule () =
@@ -200,7 +223,8 @@ let () = Alcotest.run "Gate workspace aliases"
     ; Alcotest.test_case "external request and audit" `Quick (test_manual_alias_and_audit true)
     ; Alcotest.test_case "canonical owner control" `Quick (test_manual_alias_and_audit ~alias_input:false false)
     ; Alcotest.test_case "exact grant consumption" `Quick test_alias_consumes_one_exact_grant
-    ; Alcotest.test_case "execute network drift preserves grant" `Quick test_execute_network_change_does_not_spend_approval
+    ; Alcotest.test_case "execute network drift spends the replaced grant" `Quick test_execute_network_change_spends_the_replaced_approval
+    ; Alcotest.test_case "a call without a decision spends the host's grant" `Quick test_an_exempt_call_spends_only_the_hosts_approval
     ; Alcotest.test_case "persisted exact rule" `Quick test_alias_reads_the_canonical_exact_rule
     ; Alcotest.test_case "persisted owner restart recovery" `Quick test_alias_restart_recovery_selects_canonical_pending
     ; Alcotest.test_case "operator retry owner" `Quick test_alias_retry_reads_the_canonical_owner

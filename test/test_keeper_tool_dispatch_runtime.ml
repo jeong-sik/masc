@@ -3619,12 +3619,12 @@ let test_approved_web_search_grant_executes_exact_request () =
           check string "approved WebSearch executes" "success"
             (outcome_label second.disposition));
       match
-        Masc.Keeper_approval_queue.approved_resolution_state
+        Masc.Keeper_approval_queue.approved_resolution_request
           ~base_path:config.base_path
           ~id:approval_id
       with
-      | Ok Masc.Keeper_approval_queue_result.Resolution_consumed -> ()
-      | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed ->
+      | Ok None -> ()
+      | Ok (Some _) ->
         fail "approved WebSearch did not consume its one-shot grant"
       | Error error ->
         fail (Masc.Keeper_approval_queue_result.grant_error_to_string error))
@@ -3752,12 +3752,12 @@ let test_approved_web_search_replays_without_model_resubmission () =
                  fail
                    "production tool bundle dropped the approved replay outcome"));
       (match
-         Masc.Keeper_approval_queue.approved_resolution_state
+         Masc.Keeper_approval_queue.approved_resolution_request
            ~base_path:config.base_path
            ~id:approval_id
        with
-       | Ok Masc.Keeper_approval_queue_result.Resolution_consumed -> ()
-       | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed ->
+       | Ok None -> ()
+       | Ok (Some _) ->
          fail "replayed WebSearch did not consume its one-shot grant"
        | Error error ->
          fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
@@ -3767,12 +3767,8 @@ let test_approved_web_search_replays_without_model_resubmission () =
            ~id:approval_id
        with
        | Ok
-           { state = Masc.Keeper_approval_queue_result.Resolution_consumed
-           ; replay_outcome =
-               Some (Masc.Keeper_approval_queue_result.Replay_applied
-                   { artifact_ref = output_ref; _ })
-           ; _
-           } ->
+           { progress = Spent (Some (Masc.Keeper_approval_queue_result.Replay_applied
+                   { artifact_ref = output_ref; _ })); _ } ->
          let replay_store = Tool_blob_store.create ~base_path:config.base_path in
          (match
             Tool_blob_store.fetch replay_store ~sha256:output_ref.sha256
@@ -4065,10 +4061,10 @@ let test_fresh_approval_cohort_replays_each_exact_grant () =
        | [ Some { outcome = Replay.Repair_required { stage = Replay.Invalid_resolution_state; _ }; _ } ] -> ()
        | _ -> fail "another Keeper's AlwaysAllow policy must not spend this cohort");
       List.iter (fun (r : Keeper_event_queue.hitl_resolution) ->
-        match Masc.Keeper_approval_queue.approved_resolution_state
+        match Masc.Keeper_approval_queue.approved_resolution_request
           ~base_path:config.base_path ~id:r.approval_id with
-        | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> ()
-        | Ok Masc.Keeper_approval_queue_result.Resolution_consumed | Error _ ->
+        | Ok (Some _) -> ()
+        | Ok None | Error _ ->
           fail "scope refusal must leave every original grant unconsumed") [ first; second ];
       (match make [ first; first ] with
        | Error (Batch.Duplicate_resolution id) -> check string "duplicate owner" first.approval_id id
@@ -4123,6 +4119,9 @@ let test_fresh_approval_cohort_replays_each_exact_grant () =
             | Ok _ | Error _ -> fail "new intake must recover consumed history individually")))
 ;;
 
+(* A stored call that cannot be read is told as failed, and the batch goes on.
+   A result that the store does not take holds the batch at its approval: the
+   next visit writes that result, and only then starts what comes after it. *)
 let test_cohort_repair_retains_completed_prefix_and_unstarted_suffix () =
   with_exec_fixture "keeper_gate_replay_cohort_repair"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
@@ -4134,42 +4133,50 @@ let test_cohort_repair_retains_completed_prefix_and_unstarted_suffix () =
         let _, _, resolution = approved_web_search_resolution
           ~config ~meta ~publication_recovery ~ctx_work ~tool_call_id in resolution in
       let first = approve "repair-prefix" in
-      let broken = approve_stored_replay_resolution ~config ~meta ~tool_name:"network_read"
+      let unread = approve_stored_replay_resolution ~config ~meta ~tool_name:"network_read"
         ~input:(`Assoc [ "capability", `String "unknown-capability"; "input", `Assoc [] ]) in
+      let held = approve "held-result" in
       let last = approve "unstarted-suffix" in
+      let sources = [ first; unread; held; last ] in
       let batch = match Batch.of_resolutions ~base_path:config.base_path
-        ~keeper_name:meta.name [ first; broken; last ] with
+        ~keeper_name:meta.name sources with
         | Ok batch -> batch | Error error -> fail (Batch.join_error_to_string error) in
-      Masc.Tool_misc.with_web_search_simulation_for_test
-        ~outcomes:[ "searxng", `Hits [ "prefix", "https://example.com/prefix", "applied once" ] ]
-        (fun () ->
-          let run () = Replay.replay_resolution_inputs ~config ~meta ~publication_recovery
+      let visit name =
+        Masc.Tool_misc.with_web_search_simulation_for_test
+          ~outcomes:[ "searxng", `Hits [ name, "https://example.com/" ^ name, "applied once" ] ]
+          (fun () -> Replay.replay_resolution_inputs ~config ~meta ~publication_recovery
             ~turn_sandbox_factory:(Masc_test_deps.fixture_turn_sandbox_factory ~config ~meta)
-            ~release_post:no_answer_cable batch in
-          let initial = run () in
-          check (list string) "repair stops before unstarted approval"
-            [ first.approval_id; broken.approval_id ]
-            (List.map (fun input -> (Replay.input_resolution input).approval_id) initial);
-          (match List.map Replay.input_replay_execution initial with
-           | [ Some { outcome = Replay.Applied _; _ }
-             ; Some { outcome = Replay.Repair_required { stage = Replay.Request_decode; _ }; _ } ] -> ()
-           | _ -> fail "completed effect and repair must retain their separate owners");
-          let state r = match Masc.Keeper_approval_queue.approved_resolution_state
-            ~base_path:config.base_path ~id:r.Keeper_event_queue.approval_id with
-            | Ok state -> state
-            | Error error -> fail (Masc.Keeper_approval_queue_result.grant_error_to_string error) in
-          check bool "prefix grant was durably consumed" true
-            (state first = Masc.Keeper_approval_queue_result.Resolution_consumed);
-          List.iter (fun r -> check bool "repair and suffix grants remain unspent" true
-            (state r = Masc.Keeper_approval_queue_result.Resolution_unconsumed)) [ broken; last ];
-          let recovered = Masc.Tool_misc.with_web_search_simulation_for_test
-            ~outcomes:[ "searxng", `Error "prefix must recover its durable effect" ] run in
-          (match List.map Replay.input_replay_execution recovered with
-           | [ Some { outcome = Replay.Applied _; _ }
-             ; Some { outcome = Replay.Repair_required _; _ } ] -> ()
-           | _ -> fail "repair retry reran or lost the completed prefix");
-          check bool "repair retry never starts the suffix" true
-            (state last = Masc.Keeper_approval_queue_result.Resolution_unconsumed)))
+            ~release_post:no_answer_cable batch) in
+      let unspent () = List.map (fun (r : Keeper_event_queue.hitl_resolution) ->
+        match Masc.Keeper_approval_queue.approved_resolution_request
+          ~base_path:config.base_path ~id:r.approval_id with
+        | Ok request -> Option.is_some request
+        | Error error -> fail (Masc.Keeper_approval_queue_result.grant_error_to_string error)) sources in
+      let saved = ref 0 in
+      let initial = Replay.For_testing.with_replay_evidence_persister
+        (fun ~base_path payload ->
+          incr saved;
+          if !saved < 3 then Replay.For_testing.persist_replay_artifact ~base_path payload
+          else Error "the store does not take the third result")
+        (fun () -> visit "first-visit") in
+      (match List.map Replay.input_replay_execution initial with
+       | [ Some { outcome = Replay.Applied _; _ }
+         ; Some { outcome = Replay.Failed _; _ }
+         ; Some { outcome = Replay.Repair_required { stage = Replay.Evidence_storage; _ }; _ } ] -> ()
+       | _ -> fail "each approval up to the held result has an outcome of its own");
+      check (list bool) "only the approval after the held result is unspent"
+        [ false; false; false; true ] (unspent ());
+      (match List.map Replay.input_replay_execution (visit "second-visit") with
+       | [ Some { outcome = Replay.Applied _; _ }
+         ; Some { outcome = Replay.Failed _; _ }
+         ; Some { outcome = Replay.Applied { output_ref = kept; _ }; _ }
+         ; Some { outcome = Replay.Applied { output_ref = started; _ }; _ } ] ->
+         let from name artifact_ref = String_util.contains_substring
+           (fetch_artifact_exn ~base_path:config.base_path artifact_ref) name in
+         check bool "the held result is the one its own call returned" true (from "first-visit" kept);
+         check bool "the suffix starts after it" true (from "second-visit" started)
+       | _ -> fail "the next visit did not write the held result and go on");
+      check (list bool) "every approval is spent" [ false; false; false; false ] (unspent ()))
 ;;
 
 let test_blob_failure_repairs_journal_without_second_effect () =
@@ -4235,10 +4242,7 @@ let test_blob_failure_repairs_journal_without_second_effect () =
             ~id:approval_id
         with
         | Ok
-            { state = Masc.Keeper_approval_queue_result.Resolution_consumed
-            ; replay_outcome = None
-            ; _
-            } ->
+            { progress = Spent None; _ } ->
           ()
         | Ok _ -> fail "blob failure wrote a terminal replay placeholder"
         | Error error ->
@@ -4341,10 +4345,7 @@ let test_journal_failure_retries_only_persistence () =
             ~id:approval_id
         with
         | Ok
-            { state = Masc.Keeper_approval_queue_result.Resolution_consumed
-            ; replay_outcome = None
-            ; _
-            } ->
+            { progress = Spent None; _ } ->
           ()
         | Ok _ ->
           fail "journal failure changed the exact approval state"
@@ -4526,11 +4527,7 @@ let test_consumed_without_outcome_is_terminal_indeterminate () =
            ~id:approval_id
        with
        | Ok
-           { state = Masc.Keeper_approval_queue_result.Resolution_consumed
-           ; replay_outcome =
-               Some (Masc.Keeper_approval_queue_result.Replay_indeterminate _)
-           ; _
-           } ->
+           { progress = Spent (Some (Masc.Keeper_approval_queue_result.Replay_indeterminate _)); _ } ->
          ()
        | Ok _ -> fail "restart gap did not persist its terminal uncertainty"
        | Error error ->
@@ -4629,10 +4626,7 @@ let test_interrupted_review_leaves_the_approval_of_a_post () =
             (Masc.Keeper_gate_replay.outcome_to_string outcome)
         | exception Eio.Cancel.Cancelled Exit -> ());
        (match approval () with
-        | { state = Masc.Keeper_approval_queue_result.Resolution_unconsumed
-          ; replay_outcome = None
-          ; _
-          } ->
+        | { progress = Unspent; _ } ->
           ()
         | _ -> fail "an interrupted review spent the approval");
        (match wake (fun _ ~draft:_ -> Error "its review blocked it") with
@@ -4646,10 +4640,7 @@ let test_interrupted_review_leaves_the_approval_of_a_post () =
             "a held post did not settle as failed: %s"
             (Masc.Keeper_gate_replay.outcome_to_string outcome));
        match approval () with
-       | { state = Masc.Keeper_approval_queue_result.Resolution_consumed
-         ; replay_outcome = Some (Masc.Keeper_approval_queue_result.Replay_failed _)
-         ; _
-         } ->
+       | { progress = Spent (Some (Masc.Keeper_approval_queue_result.Replay_failed _)); _ } ->
          ()
        | _ -> fail "a held post did not end its approval")
 ;;
@@ -4739,10 +4730,7 @@ let test_unsupported_approved_operation_retains_exact_model_issued_path () =
             ~id:approval_id
         with
         | Ok
-            { state = Masc.Keeper_approval_queue_result.Resolution_unconsumed
-            ; replay_outcome = None
-            ; _
-            } ->
+            { progress = Unspent; _ } ->
           ()
         | Ok _ -> fail "unsupported approval consumed its authorization"
         | Error error ->
@@ -4933,9 +4921,9 @@ let test_approved_background_execute_refused_start_settles_failed () =
          failf "a refused background start settled as %s"
            (Masc.Keeper_gate_replay.outcome_to_string outcome));
       check bool "the approval was consumed before the start" true
-        (Masc.Keeper_approval_queue.approved_resolution_state
+        (Masc.Keeper_approval_queue.approved_resolution_request
            ~base_path:config.base_path ~id:approval_id
-         = Ok Masc.Keeper_approval_queue_result.Resolution_consumed);
+         = Ok None);
       check bool "the command did not run" false (Sys.file_exists marker);
       check (list string) "no second approval was asked" [] (pending_approval_ids ~config);
       check int "no run was allowed" 0
@@ -8637,16 +8625,19 @@ tools-support = false
               | Some _ | None -> fail (Agent_core.Error.to_string e))
            | Ok _ -> fail "changed native Gate contract was admitted" in
          check string "changed surface is rejected before process dispatch" before (Fs_compat.load_file capture);
-         (match Gate.complete_native ~config ~keeper_name ~operation_id admission with
-          | Error _ -> () | Ok () -> fail "unsent replay was discharged");
+         let finish = Gate.finish_run ~config ~keeper_name ~operation_id in
+         (match finish ~model_answered:true ~goes_on:true admission (Ok ()) with
+          | Error _, Gate.Left -> ()
+          | _ -> fail "a run that sent nothing took the decision");
          let rejected_before_send = Error (Agent_core.Error.Internal "fixture output rejected before transmission") in
          check bool "untransmitted failure preserves original error" true
-           (Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:false admission rejected_before_send = rejected_before_send);
+           (finish ~model_answered:false ~goes_on:true admission rejected_before_send
+            = (rejected_before_send, Gate.Left));
          check bool "untransmitted failure preserves Gate obligation" true
            ((Registry.direct_gate_obligations ~base_path ~keeper_name ~operation_id
              |> require "untransmitted obligations") <> []);
          check bool "a request that the client refused leaves its decision to the next turn" true
-           ((Gate.failed_run_end ~config ~keeper_name ~operation_id ~run_error:refusal admission
+           ((Gate.failed_run_end ~config ~keeper_name ~run_error:refusal (admission, Gate.Left)
              |> require "refused continuation end")
             = Some (Keeper_request_failure.Turn_continuation_unpersisted
                 { stage = Keeper_request_failure.Continuation_load
@@ -8693,16 +8684,15 @@ tools-support = false
            | Error _ -> ()
            | Ok () -> fail "structured input repeating the original was admitted");
          let goal_blocks = if native_blocks then Some (original_blocks @ model.resolution_blocks) else None in
-         let check_review label expected =
-           if human_review then (
+         let check_approval label expected =
+           if one_shot then (
              let delivery = Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
                |> require label in
-             check bool label true (delivery.state = expected && delivery.replay_outcome = None)) in
+             check bool label true (delivery.progress = expected)) in
          let resumed = run ~continuation ~goal_blocks ~goal:model.text ~on_transmitted:(fun _ ->
            Gate.observe_native_input ?blocks:goal_blocks ~prepared:model ~config ~user_message:"Finish the original research" admission ~transmitted:model.text
              |> require "actual native input transmission";
-           check_review "transmission leaves the review usable in the resumed turn"
-             Masc.Keeper_approval_queue_result.Resolution_unconsumed) () in
+           check_approval "transmission leaves the approval usable in the resumed turn" Unspent) () in
          if native_resume_refused then (
            (* The app-server refuses the resumed Gate input for size (#50398).
               Nothing can carry the continuation, so the operation ends with
@@ -8712,8 +8702,8 @@ tools-support = false
                  {reason=Agent_core.Retry.Request_body_refused_by_provider {status=413}; _}) as failure) -> failure
              | Error e -> fail ("resume refusal lost its typed size: " ^ Agent_core.Error.to_string e)
              | Ok _ -> fail "a resume refused for input size completed" in
-           check bool "refused resume keeps its own error" true
-             (Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:false admission (Error failure) = Error failure);
+           check bool "refused resume keeps its own error and leaves its decision" true
+             (finish ~model_answered:false ~goes_on:true admission (Error failure) = (Error failure, Gate.Left));
            check bool "refused resume leaves its Gate obligation undischarged" true
              ((Registry.direct_gate_obligations ~base_path ~keeper_name ~operation_id
                |> require "refused obligations") <> []);
@@ -8723,7 +8713,7 @@ tools-support = false
                 {failure=Masc.Keeper_official_client_session_store.Protocol_failed; _}; _} -> ()
             | Some _ | None -> fail "refused resume did not leave a Protocol_failed session record");
            let run_failure = (Keeper_request_failure.of_core_error failure).cause in
-           match Gate.failed_run_end ~config ~keeper_name ~operation_id ~run_error:failure admission
+           match Gate.failed_run_end ~config ~keeper_name ~run_error:failure (admission, Gate.Left)
                  |> require "end of a resume refused for its size" with
            | Some (Keeper_request_failure.Core {category=Agent_core.Error.Api_category; _} as cause) ->
              check bool "operation ends with the refusal itself" true (cause = run_failure)
@@ -8731,14 +8721,17 @@ tools-support = false
            | None -> fail "a refused official-client Gate continuation was suspended again")
          else (
          (match resumed.Masc.Keeper_codex_runtime.outcome.result with Ok _ -> () | Error e -> fail (Agent_core.Error.to_string e));
+         if one_shot then (
+           check bool "a turn that stopped for newer work takes its unused approval along" true
+             (finish ~model_answered:true ~goes_on:true admission (Ok ()) = (Ok (), Gate.Taken_along));
+           check_approval "what goes on can still make the call" Unspent);
          if native_output_rejected then (
            let rejected = Error (Agent_core.Error.Internal "fixture output rejected after native settlement") in
            check bool "output error survives durable Gate input settlement" true
-             (Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:true admission rejected = rejected))
-         else Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:true admission (Ok ())
-           |> require "settled native replay evidence";
-         check_review "the settled turn closes its unused review without a host replay"
-           Masc.Keeper_approval_queue_result.Resolution_consumed;
+             (finish ~model_answered:true ~goes_on:true admission rejected = (rejected, Gate.Received)))
+         else check bool "settled native replay evidence" true
+           (finish ~model_answered:true ~goes_on:false admission (Ok ()) = (Ok (), Gate.Received));
+         check_approval "the settled turn closes its unused approval without a host replay" (Spent None);
          check int "original deferred effect call is never rerun" 1 !executions;
          let requests = In_channel.with_open_bin capture In_channel.input_lines |> List.map Yojson.Safe.from_string in
          let request name = List.filter (fun row -> Yojson.Safe.Util.member "method" row = `String name) requests in
@@ -8771,59 +8764,59 @@ tools-support = false
        | None ->
       let run_error = Agent_core.Error.Internal "fixture run failed" in
       let run_failure = (Keeper_request_failure.of_core_error run_error).cause in
-      let end_of_a_failed_run () =
-        Gate.failed_run_end ~config ~keeper_name ~operation_id ~run_error admission
+      let finish = Gate.finish_run ~config ~keeper_name ~operation_id in
+      let end_of_a_failed_run decided =
+        Gate.failed_run_end ~config ~keeper_name ~run_error decided
         |> require "end of a failed run" in
-      check bool "a run that failed before it had the decision ends the request" true
-        (end_of_a_failed_run () = Some run_failure);
+      check bool "a run that failed before it had the decision leaves it" true
+        (finish ~model_answered:false ~goes_on:true admission (Error run_error)
+         = (Error run_error, Gate.Left));
+      check bool "a run that left the decision ends the request" true
+        (end_of_a_failed_run (admission, Gate.Left) = Some run_failure);
       Gate.discharge ~config ~keeper_name ~operation_id ~user_message:"Finish the original research"
         ~checkpoint admission |> require "discharge only admitted evidence";
       Gate.discharge ~config ~keeper_name ~operation_id ~user_message:"Finish the original research"
         ~checkpoint admission |> require "same admitted evidence survives a same-operation runtime setup retry";
       if one_shot then (
+        (* The provider refused the first request, so the model read nothing,
+           and no other runtime is left. *)
+        check bool "an unanswered run that cannot go on leaves its decision" true
+          (finish ~model_answered:false ~goes_on:false admission (Error run_error)
+           = (Error run_error, Gate.Left));
+        List.iter (fun model_answered ->
+          check bool "a run that goes on elsewhere takes its unused approval along" true
+            (finish ~model_answered ~goes_on:true admission (Error run_error)
+             = (Error run_error, Gate.Taken_along))) [ false; true ];
+        check bool "its request does not end" true
+          (end_of_a_failed_run (admission, Gate.Taken_along) = None);
         let delivery = Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
-          |> require "approval during the run" in
-        check bool "the run can still use the approval" true
-          (delivery.state = Masc.Keeper_approval_queue_result.Resolution_unconsumed);
-        (* The provider refused the first request, so the model read nothing. *)
-        let unanswered = Error (Agent_core.Error.Internal "fixture run failed before an answer") in
-        check bool "an unanswered run keeps its own error" true
-          (Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:false admission unanswered
-           = unanswered);
-        let kept = Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
-          |> require "approval after an unanswered run" in
-        check bool "an unanswered run leaves the approval unused" true
-          (kept.state = Masc.Keeper_approval_queue_result.Resolution_unconsumed);
-        check bool "an unanswered run leaves the continuation slot open" false
+          |> require "approval after those runs" in
+        check bool "none of these runs closed the approval" true (delivery.progress = Unspent);
+        check bool "none of these runs settled the continuation slot" false
           (Masc.Keeper_approval_queue.continuation_settled_chat_projection_present
-             ~base_path ~keeper_name ~approval_id);
-        check bool "an unanswered run ends its request, so the next turn takes the decision" true
-          (end_of_a_failed_run () = Some run_failure));
-      (* A server stop cuts the run, and the request alone says what the run
-         that goes on still owes. *)
-      let cut = Gate.reload ~config ~keeper_name ~operation_id ~checkpoint
-        |> require "the approval of the cut run" in
-      check bool "only a call that the model makes itself is still owed" one_shot (Option.is_some cut);
-      let admission = Option.value cut ~default:admission in
+             ~base_path ~keeper_name ~approval_id));
+      (* The run is over, or a server stop cut it. The request alone says what
+         the run that goes on still owes. *)
+      let taken_along = Gate.reload ~config ~keeper_name ~operation_id
+        |> require "the approval that goes along" in
+      check bool "only a call that the Keeper makes itself is still owed" one_shot
+        (Option.is_some taken_along);
+      let admission = Option.value taken_along ~default:admission in
       if human_review then (
         let cycle_grant = Masc.Keeper_gate.cycle_grant_of_resolution (Gate.resolution admission)
           |> Option.get in
         match request_review ~cycle_grant () with
         | Masc.Keeper_gate.Allow _ -> ()
         | Masc.Keeper_gate.Deferred _ | Masc.Keeper_gate.Unavailable _ ->
-          fail "the cut run lost the approval of its call");
-      if one_shot then
-        Gate.discharge ~config ~keeper_name ~operation_id ~user_message:"Finish the original research"
-          ~checkpoint admission |> require "the cut run has its decision already";
-      (* The model answered before the stop, so a cut run settles its approval
-         even when what is left of it gets no answer. *)
-      let ended =
-        if human_review then Error (Agent_core.Error.Internal "fixture run failed after the stop")
-        else Ok () in
-      check bool "the ended run settles its approval and keeps its result" true
-        (Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:false admission ended = ended);
-      check bool "a request that has its decision may wait for the next one" true
-        (end_of_a_failed_run () = None));
+          fail "the run that goes on lost the approval of its call");
+      (* A used approval is settled however the run ends. An unused one is
+         closed by a run that was answered and has nothing left to do. *)
+      let used = human_review in
+      let ended = if used then Error run_error else Ok () in
+      check bool "the last run settles the approval and keeps its result" true
+        (finish ~model_answered:(not used) ~goes_on:used admission ended = (ended, Gate.Received));
+      check bool "a request that is past its approval may wait for the next one" true
+        (end_of_a_failed_run (admission, Gate.Received) = None));
       if not native_resume_refused then (
       check bool "all Gate obligations accounted" true
         ((Registry.direct_gate_obligations ~base_path ~keeper_name ~operation_id |> require "obligations") = []);
@@ -8845,25 +8838,18 @@ tools-support = false
          | Masc.Keeper_heartbeat_stimulus_intake.Spent_grant_replay_acknowledged -> ()
          | Masc.Keeper_heartbeat_stimulus_intake.Selection_actionable
          | Masc.Keeper_heartbeat_stimulus_intake.Absent_grant_retired _ -> fail "completed Gate requested another model turn");
-      if human_review then (
-        match request_review () with
+      if one_shot then (
+        (match Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
+           |> require "the approval after its turn" with
+         | { progress = Spent None; _ } -> ()
+         | _ -> fail "the turn left its approval open or invented a result");
+        let next =
+          if human_review then request_review ()
+          else Masc.Keeper_gate.decide ~keeper_always_allow:false one_shot_request in
+        match next with
         | Masc.Keeper_gate.Deferred {approval_id=next; reason=Human_requested; _} ->
-          check bool "the next identical call asks for a new review" true (next <> approval_id)
-        | _ -> fail "the next call reused approval from a completed turn")
-      else if one_shot then (
-        (match Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
-           |> require "one-shot grant after delivery" with
-         | {state=Masc.Keeper_approval_queue_result.Resolution_unconsumed; replay_outcome=None; _} -> ()
-         | _ -> fail "delivered input consumed the grant or invented an effect");
-        let cycle_grant = Masc.Keeper_gate.cycle_grant_of_resolution (Gate.resolution admission)
-          |> Option.get in
-        (match Masc.Keeper_gate.decide ~cycle_grant ~keeper_always_allow:false one_shot_request with
-         | Masc.Keeper_gate.Allow _ -> ()
-         | _ -> fail "actual exact call could not consume its one-shot grant after input delivery");
-        (match Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
-           |> require "one-shot grant after exact call" with
-         | {state=Masc.Keeper_approval_queue_result.Resolution_consumed; replay_outcome=None; _} -> ()
-         | _ -> fail "exact call did not consume only its one-shot authorization"));
+          check bool "the next identical call asks again" true (next <> approval_id)
+        | _ -> fail "the next call reused the approval of an ended turn");
       Masc.Keeper_owner.succeed_running_operation owner ~operation_id ~outcome_ref:"same-operation-completed"
         |> require "same operation completion" |> ignore)))
 

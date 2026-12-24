@@ -1965,7 +1965,7 @@ Proof. intros []; simpl; split; intros H; first [reflexivity | discriminate H]. 
 
 (** A proof-only model of how a Keeper turn takes waiting events today
     ([keeper_heartbeat_stimulus_intake.ml], [source_scope] and
-    [merge_source_scope]). The turn takes events in order, at most [n] of
+    [extended_source_scope]). The turn takes events in order, at most [n] of
     them ([turn.admission_max_events], 32 by default, at least 1). An event
     whose scope does not merge with what the turn already took is skipped
     and waits for its own turn. A Patchbay event names no conversation, so

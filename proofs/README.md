@@ -96,8 +96,9 @@ the product.
 | [`tool_batch`](tool_batch/) | `packages/agent_core/lib/agent/agent_tool_batch_plan.ml`, `packages/agent_core/lib/agent/agent_tools.ml` and `packages/agent_core/lib/pipeline/pipeline_execution_resume.ml` |
 | [`tool_rank`](tool_rank/) | `lib/sample_rank/tool_rank_laws.ml` gives the rounded index, both inclusive and strict empirical coverage indices, and interpolation bracket of a measured population. It routes two or three ordered positions through a partition and decides nearest-even rounding from a remainder, discarded fraction and parity. It also decides whether a stream sample replaces a slot. Under uniform draws each old observation and the newcomer have equal inclusion probability. The random source and binary64 adapter stay in OCaml. `test/test_measured_samples.ml` compares it with exact rationals and `test/test_tool_metrics_series.ml` checks ranks and store projections. |
 | [`runtime_concurrency`](runtime_concurrency/) | `lib/eio_context/eio_context.ml`, `lib/server_startup_state.ml`, `lib/server/server_rocq_source_events.ml` |
-| [`keeper_scheduling`](keeper_scheduling/) | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml`, `keeper_heartbeat_stimulus_intake.ml` |
+| [`keeper_scheduling`](keeper_scheduling/) | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml`, `keeper_heartbeat_stimulus_intake.ml`, `keeper_unified_turn.ml` |
 | [`keeper_fork`](keeper_fork/) | [Fork admission, effect and join](#keeper-fork) |
+| [`approved_effect`](approved_effect/) | What the host does with a call that was approved, and what becomes of the approval when the turn that heard of it ends. However visits, failed writes and restarts follow one another, the call begins at most once, and a written result never says that it did not start when it did. A turn that ends its work is enough while the store answers and the process lives. The host writes the result of its own call and refuses a stored call that this build cannot read. A call that stopped before its approval was spent is written as not started, also when its producer could not say so. The approval of a call that the Keeper makes itself goes along while the work goes on, and is closed when the work ends. The approval of a chat request that was called off is closed too, and its call never begins. Extracted to `lib/keeper/approved_effect_laws.{ml,mli}`. [`keeper_gate_replay.ml`](../lib/keeper/keeper_gate_replay.ml) asks `visit` and `known`, and [`keeper_approval_queue_delivery.ml`](../lib/keeper/keeper_approval_queue_delivery.ml) asks `after_the_turn`. That the approval is spent before the call goes is an assumption about [the Gate](../lib/keeper/keeper_gate_authorization.ml). It was checked against the code only by reading. [Composition.v](approved_effect/Composition.v) follows a turn's approvals to the queue rows that brought them, and the approval of a chat request to the end of its run. |
 | [`writer_recovery`](writer_recovery/) | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` |
 | [`writer_questions`](writer_questions/) | `lib/librarian/librarian_machine.ml`, `librarian_question.ml` and `librarian_plan.ml` |
 | [`writer_registry`](writer_registry/) | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` |
@@ -312,17 +313,29 @@ goes on after the join (`unknown_send_wakes_room`).
 [Grant](keeper_fork/Composition.v) follows a resolved approval that still
 waits in the queue. A [heartbeat](../lib/keeper/keeper_heartbeat_loop.ml) turn
 that took no approval's row looks only at the first ready one. It carries that
-approval when the warm-up is over, the approval is not a Slack or Discord one,
-and none of the turn's rows came from a Slack or Discord conversation or
-reports a finished fork. An approval that a chat request stopped for is
-[never ready for a turn](#the-line-a-decision-reaches). When the turn
+approval when the warm-up is over, the approval does not go to a turn of its
+own, and none of the turn's rows came from a Slack or Discord conversation or
+reports a finished fork. A Slack or Discord approval goes to a turn of its own,
+and so does a reviewed call that was asked on another route than this turn's.
+In a person's Keeper an approval's row opens no turn, so only the Slack and
+Discord ones are held back there. An approval that a chat request stopped for
+is [never ready for a turn](#the-line-a-decision-reaches). When the turn
 completes, stops at a checkpoint or fails after the provider answered, it
-records the approvals that it carried. An approved call with no recorded
-outcome yet is left out, and any other end records none (`recorded_iff`).
+records the approvals that it carried. It leaves out a call of the host whose
+result is not written yet. The approval of a call that the Keeper makes itself
+ends with the work of the turn: a turn that stopped at a checkpoint leaves an
+unused one too ([`approved_effect`](approved_effect/)). Any other end
+records none (`recorded_iff`).
 `borrowed_iff` says exactly when such a turn records that first approval.
-`conversation_approval_needs_its_row` shows that a heartbeat turn records a
-Slack or Discord approval only when it took that approval's own row. `carried` and `recorded`
-are written by hand too, and were checked against the code only by reading.
+`conversation_approval_needs_its_row` shows that a heartbeat turn records an
+approval that goes to a turn of its own only when it took that approval's own
+row. `a_turn_can_use_what_it_carries` joins this with
+[the rows that open a turn together](#which-rows-open-a-turn-together): the
+Gate refuses no approved call that a turn carries for its route. The Gate
+compares the Keeper too, which the theorem leaves out: an approval whose row an
+operator moved to another Keeper lets nothing through there. `carried`,
+`recorded` and `elsewhere` are written by hand too, and were checked against
+the code only by reading.
 
 The timeline proof models a growing history. A new pocket preserves the
 existing prefix, carries the original context and can arrive ahead of a
@@ -463,6 +476,29 @@ The host reads both facts of the run in one transaction and the slot after
 them. It settles the slot before the request stops naming the approval. The
 proof assumes that these reads and writes succeed, and that a call which leaves
 its approval open does so each time.
+
+### Which rows open a turn together
+
+The Gate lets a reviewed call through only on the route where it was asked. A
+decision that shared a turn with other news was heard on another route: the
+approved call was refused there, asked again, and the first approval closed
+unused. `Turn_rows` says which rows of the queue open one autonomous turn and
+where that turn runs. [The intake](../lib/keeper/keeper_heartbeat_stimulus_intake.ml)
+asks `scope_of` and `merge`, and
+[the turn](../lib/keeper/keeper_unified_turn.ml) asks `conversation`. News of a
+Slack or Discord conversation gets a turn of that conversation. News of any
+other kind of channel shares a turn with work that has none. The decision of an
+approval gets a turn of the conversation where its call was asked, of any kind.
+One that was asked in the lane of the Keeper itself joins other work, which
+runs there too.
+
+`a_decision_is_good_in_its_turn` takes any rows that `merge` lets together: the
+turn runs on the route of every decision among them. It assumes that both
+comparisons of [a channel](../lib/keeper_runtime/keeper_continuation_channel.ml)
+are symmetric and transitive, that a channel has the same route as itself, that
+one route is one conversation, and that the Keeper's lane has one route. These
+were checked against the code only by reading. The rows of a turn are also
+bounded in number and by kind, which takes rows away and adds none.
 
 ### Keeper turn admission
 

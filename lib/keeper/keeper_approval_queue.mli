@@ -51,10 +51,6 @@ val approved_resolution_request :
   id:string ->
   (approved_resolution_request option, grant_error) result
 
-(** Observe whether an approved resolution remains durably unconsumed. *)
-val approved_resolution_state :
-  base_path:string -> id:string -> (approved_resolution_state, grant_error) result
-
 (** Original route and, for a human decision, the authenticated reviewer.
     Only for an exact consumed request with no recorded replay outcome.
     This read confers no authority. Use within the Gate's one-shot callback. *)
@@ -67,10 +63,11 @@ val asked_in : base_path:string -> id:string -> Ids.Turn_ref.t option
     pending. [None] when the store holds no such approval of this workspace,
     or its request names no turn. *)
 
-(** Read the approved request together with its consumption state and any
-    durable host replay result. Unlike [approved_resolution_request], this
-    remains available after one-shot consumption so a retried or restarted
-    Keeper turn cannot forget an already-applied external effect. *)
+(** Read the approved request together with how far its call got: whether the
+    grant is consumed, and any durable host replay result. Unlike
+    [approved_resolution_request], this remains available after one-shot
+    consumption so a retried or restarted Keeper turn cannot forget an
+    already-applied external effect. *)
 val approved_resolution_delivery :
   base_path:string ->
   id:string ->
@@ -139,38 +136,48 @@ type continuation_projection_result =
   | Continuation_projection_recorded
   | Continuation_projection_not_ready
 
-(** At turn settlement a rejection needs no replay. Host-replayed approvals
-    require a consumed grant and a durable outcome. A human review of a
-    model-issued call expires with this turn, including an unused approval.
-    The receipt only attests that the turn received the decision. *)
+(** The turn that was told of the resolution is over. A rejection needs
+    nothing more. The approval of a call that the host makes is ready once the
+    grant is consumed and the outcome is durable. An unused approval of a call
+    that the Keeper makes itself is closed here, and a call made later is asked
+    anew. [keep_unused] says that a later turn can still make that call with it,
+    because the work of this turn goes on from a checkpoint or no model read
+    the approval: nothing is recorded then, and the answer is
+    [Continuation_projection_not_ready]
+    ([Approved_effect_laws.after_the_turn]). The receipt only attests that the
+    turn received the decision and makes no claim about a tool result. It goes
+    to the chat of [keeper_name], the Keeper whose turn took the resolution. *)
 val ensure_settled_continuation_chat_projection :
   base_path:string ->
   keeper_name:string ->
-  resolution:Keeper_event_queue.hitl_resolution ->
-  (continuation_projection_result, string) result
-
-(** Record instruction delivery after an official client transmitted the admitted
-    resolution and a later turn settled in the same captured session.
-    This ends human reviews for the receiving turn. Other native grants
-    remain available. The receipt makes no claim about a tool result. *)
-val record_native_continuation_delivery :
-  base_path:string -> keeper_name:string ->
+  keep_unused:bool ->
   resolution:Keeper_event_queue.hitl_resolution ->
   (continuation_projection_result, string) result
 
 (** Record the continuation as failed when the turn that received the
     replay failed after the provider answered ([route] satisfies
-    {!Keeper_runtime_failure_route.response_observed}). The same readiness
-    rule applies. A human review expires at settlement while an unused
-    host replay grant remains pending. The row shares the continuation slot with the recorded
-    receipt: one settlement per approval, and the intake retires the queued
-    wake on either (#32956). *)
+    {!Keeper_runtime_failure_route.response_observed}). The same rule says
+    what becomes of the approval. The row shares the continuation slot with the
+    recorded receipt: one settlement per approval, and the intake retires the
+    queued wake on either (#32956). *)
 val ensure_failed_continuation_chat_projection :
   base_path:string ->
   keeper_name:string ->
   resolution:Keeper_event_queue.hitl_resolution ->
   route:Keeper_runtime_failure_route.route ->
   (continuation_projection_result, string) result
+
+(** End the decision of a chat request that was called off. No turn takes it, so
+    an unused approval is spent and the call that it allowed never starts
+    ([a_closed_approval_begins_nothing] of the approved_effect proofs). The
+    continuation of an approval and of a rejection is recorded as settled, so a
+    later start drops the decision from the store and does not send it again.
+    [keeper_name] is the Keeper whose queue holds the row. *)
+val settle_called_off :
+  base_path:string ->
+  keeper_name:string ->
+  resolution:Keeper_event_queue.hitl_resolution ->
+  (unit, string) result
 
 val generate_id : unit -> string
 

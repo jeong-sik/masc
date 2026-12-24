@@ -952,37 +952,64 @@ let cycle_report exit ~queue_failed =
   | Queue_failure -> Turn_cycle_crashed, None
 ;;
 
-let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~stimuli ~peek =
-  let resolutions = List.filter_map
-    (fun (stimulus : Keeper_event_queue.stimulus) ->
-      match stimulus.payload with
-      | Keeper_event_queue.Hitl_resolved resolution -> Some resolution
-      | Keeper_event_queue.Bootstrap | Board_routing_pending _ | Board_signal _
-      | Board_attention _ | Schedule_due _ | Connector_attention _
-      | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
-      | Workspace_message _ | Delegate_completed _ | Composition_completed _
-      | Tool_result_ready _ | Check_run_finished _
-      | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> None)
-    stimuli in
-  match resolutions with
+(* Whether a turn on [route] can make the call of this decision, where [None]
+   is the lane of the Keeper itself. The Gate lets a reviewed call through only
+   on the route where it was asked ([Keeper_gate.decide_review]). An approval
+   that cannot be read counts as one of those. *)
+let usable_on ~base_path ~keeper_name ~route (resolution : Keeper_event_queue.hitl_resolution) =
+  let reviewed =
+    match resolution.decision with
+    | Keeper_event_queue.Hitl_rejected _ -> false
+    | Keeper_event_queue.Hitl_approved ->
+      (match
+         Keeper_approval_queue.approved_resolution_delivery ~base_path
+           ~id:resolution.approval_id
+       with
+       | Ok { request; progress = _ } -> Keeper_gate_types.is_scoped_review request.tool_name
+       | Error _ -> true)
+  in
+  (not reviewed)
+  ||
+  match route with
+  | None -> Keeper_continuation_channel.is_lane_of ~keeper_name resolution.channel
+  | Some route -> Keeper_continuation_channel.same_route resolution.channel route
+;;
+
+(* The approvals that a turn carries ([Composition.Grant] of the keeper_fork
+   proofs). *)
+let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~turn_input ~peek =
+  let stimuli = Keeper_heartbeat_source_batch.(stimuli (sources turn_input)) in
+  match List.filter_map Keeper_event_queue.hitl_resolution stimuli with
   | [] when not proactive_warmup_elapsed
             || List.exists (fun s -> Option.is_some (Keeper_event_queue.fork_completion s)) stimuli ->
     Ok Keeper_hitl_resolution_batch.empty
   | [] ->
     (* A pending grant from another thread must not enter this turn via
-       the fallback lookup. Slack and Discord grants have their own intake
-       partition ([Keeper_heartbeat_stimulus_intake.routed_scope]). *)
+       the fallback lookup. Its row opens a turn of that thread
+       ([Keeper_heartbeat_stimulus_intake.source_scope]). A row of a person's
+       Keeper opens none, so there the grant is lent as it is. *)
     let conversation = Keeper_continuation_channel.has_own_turn in
     let conversation_batch = List.exists (fun (s : Keeper_event_queue.stimulus) ->
         Option.exists conversation (Keeper_event_queue.continuation_channel_of_payload s.payload)) stimuli in
+    let goes_to_its_own_turn (resolution : Keeper_event_queue.hitl_resolution) =
+      conversation resolution.channel
+      || ((not (Keeper_person_wake.owned_by_a_person ~keeper_name))
+          &&
+          let route =
+            Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
+              (Keeper_heartbeat_source_batch.wake turn_input)
+          in
+          not (usable_on ~base_path ~keeper_name ~route resolution))
+    in
     if conversation_batch then Ok Keeper_hitl_resolution_batch.empty
     else
       (match peek () with
-       | Some (resolution : Keeper_event_queue.hitl_resolution)
-         when Keeper_fork_laws.allow_peek conversation_batch (conversation resolution.channel) ->
+       | Some resolution
+         when Keeper_fork_laws.allow_peek conversation_batch (goes_to_its_own_turn resolution) ->
          Ok (Keeper_hitl_resolution_batch.singleton resolution)
        | Some _ | None -> Ok Keeper_hitl_resolution_batch.empty)
-  | _ :: _ -> Keeper_hitl_resolution_batch.of_resolutions ~base_path ~keeper_name resolutions
+  | _ :: _ as resolutions ->
+    Keeper_hitl_resolution_batch.of_resolutions ~base_path ~keeper_name resolutions
 ;;
 
 let settle_hitl_continuations ~base_path ~keeper_name ~exit ~resolutions =
@@ -994,8 +1021,15 @@ let settle_hitl_continuations ~base_path ~keeper_name ~exit ~resolutions =
   match continuation_settlement exit with
   | Continuation_unsettled -> []
   | Continuation_settled_recorded ->
+    (* A turn that stopped at a checkpoint goes on in the next one, and an
+       approval that it did not use goes along: its row stays in the queue. *)
+    let keep_unused =
+      match exit with
+      | Turn_exit.Checkpointed -> true
+      | Completed _ | Rolled_over | Input_required | Failed _ | Rested | Without_turn -> false
+    in
     project_each (fun resolution -> Keeper_approval_queue.ensure_settled_continuation_chat_projection
-      ~base_path ~keeper_name ~resolution)
+      ~base_path ~keeper_name ~keep_unused ~resolution)
   | Continuation_settled_failed { route } ->
     project_each (fun resolution -> Keeper_approval_queue.ensure_failed_continuation_chat_projection
       ~base_path ~keeper_name ~resolution ~route)
@@ -1629,13 +1663,18 @@ let run_keepalive_unified_turn
              [source_batch] there, and its turn-entry reaction still gets its
              closing half below. *)
           let turn_stimuli = Keeper_heartbeat_source_batch.stimuli !source_batch in
+          let turn_input =
+            Keeper_heartbeat_source_batch.for_turn
+              ~on_verification_pending:(fun () -> waiting_for_slack := true)
+              ~channel:turn_decision.channel !source_batch
+          in
           let event_bus = Event_bus_slots.get_keeper () in
           (* Preserve the typed resolution as input to the originating
              Keeper's external-effect Gate. It is not an AGENT_CORE approval. *)
           let hitl_resolutions = select_hitl_resolutions
             ~proactive_warmup_elapsed
             ~base_path:ctx.config.base_path ~keeper_name:meta_after_triage.name
-            ~stimuli:turn_stimuli
+            ~turn_input
             ~peek:(fun () ->
               let peeked = Stimulus_intake.ready_hitl_resolution_peek
                 ~base_path:ctx.config.base_path ~keeper_name:meta_after_triage.name in
@@ -1646,11 +1685,6 @@ let run_keepalive_unified_turn
                   (Keeper_event_queue.hitl_resolution_decision_to_string resolution.decision)
                   meta_after_triage.name) peeked;
               peeked)
-          in
-          let turn_input =
-            Keeper_heartbeat_source_batch.for_turn
-              ~on_verification_pending:(fun () -> waiting_for_slack := true)
-              ~channel:turn_decision.channel !source_batch
           in
           let run_fresh_cycle () =
             match hitl_resolutions with

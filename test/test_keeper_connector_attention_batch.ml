@@ -614,7 +614,8 @@ let test_fork_delivery_protects_one_source () =
           (Option.equal Keeper_continuation_channel.same_route original actual);
         if Option.is_some (Q.fork_completion expected) then (
           let resolutions = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-              ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~stimuli:(Batch.stimuli batch)
+              ~proactive_warmup_elapsed:true ~base_path ~keeper_name
+              ~turn_input:(Batch.for_turn ~channel:Keeper_world_observation.Reactive batch)
               ~peek:(fun () -> fail "a fork cannot take another turn's approval")
             |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require in
           check bool "no approval attached" true (Keeper_hitl_resolution_batch.resolutions resolutions = []);
@@ -905,7 +906,8 @@ let test_patchbay_during_proactive_warmup () =
       check bool "only the immediate delivery was observed" true (Batch.stimuli early = [immediate]);
       let resolutions =
         Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-          ~proactive_warmup_elapsed:false ~base_path ~keeper_name ~stimuli:(Batch.stimuli early)
+          ~proactive_warmup_elapsed:false ~base_path ~keeper_name
+          ~turn_input:(Batch.for_turn ~channel:Keeper_world_observation.Reactive early)
           ~peek:(fun () -> fail "an early cable cannot take a pending approval")
         |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require
       in
@@ -1293,13 +1295,14 @@ let test_slack_replies_keep_their_thread () =
       let stimuli = Batch.stimuli batch in
       check (list string) "only the selected thread enters this turn" expected
         (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
+      let turn_input = Batch.for_turn ~channel:Keeper_world_observation.Reactive batch in
       let actual = Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
-        (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
+        (Batch.wake turn_input) in
       check bool "exact destination" true
         (Option.equal Keeper_continuation_channel.same_route channel actual);
       let peek () = Some Q.{approval_id="foreign";decision=Hitl_approved;channel=second} in
       let grants = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-          ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~stimuli ~peek
+          ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~turn_input ~peek
         |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require in
       check bool "a Slack approval waits for its own cohort" true
         (List.is_empty (Keeper_hitl_resolution_batch.resolutions grants));
@@ -1371,13 +1374,14 @@ let test_discord_answers_keep_their_channel () =
       let stimuli = Batch.stimuli batch in
       check (list string) "only the selected channel enters this turn" expected
         (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
+      let turn_input = Batch.for_turn ~channel:Keeper_world_observation.Reactive batch in
       let actual = Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
-        (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
+        (Batch.wake turn_input) in
       check bool "exact destination" true
         (Option.equal Keeper_continuation_channel.same_route channel actual);
       let peek () = Some Q.{approval_id="foreign";decision=Hitl_approved;channel=second} in
       let grants = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-          ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~stimuli ~peek
+          ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~turn_input ~peek
         |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require in
       check bool "a Discord approval waits for its own cohort" true
         (List.is_empty (Keeper_hitl_resolution_batch.resolutions grants));
@@ -2072,7 +2076,9 @@ let test_fresh_hitl_cohort_settles_and_acks_each_input () =
       check (list string) "one turn admits both fresh exact inputs in queue order"
         [ first_id; second_id ] (List.map hitl_id stimuli);
       let batch = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-        ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~stimuli
+        ~proactive_warmup_elapsed:true ~base_path ~keeper_name
+        ~turn_input:(Keeper_heartbeat_source_batch.for_turn
+          ~channel:Keeper_world_observation.Reactive intake.source_batch)
         ~peek:(fun () -> fail "a peek must never add to an admitted HITL vector")
         |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> hitl_ok in
       let third_id, _, _ = approve_host_replay ~base_path ~keeper_name ~channel "later request" in
@@ -2115,6 +2121,37 @@ let test_fresh_hitl_cohort_settles_and_acks_each_input () =
     [ `Both_ready; `Second_unconsumed; `First_projection_fails ]
 ;;
 
+(* The Keeper makes the approved call itself. A turn that stopped at a
+   checkpoint before that call goes on in the next turn, so the approval and its
+   row wait for that one. The turn that ends the work closes the approval. *)
+let test_a_checkpoint_keeps_the_approval_of_a_call_not_made_yet () =
+  with_hitl_ctx "hitl-checkpoint-unused" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    let approval_id = approve_grant_exn ~base_path ~keeper_name ~request:"not made yet" in
+    let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+      ~ctx ~meta_after_triage:meta in
+    let selection : Keeper_event_queue_state.pending_selection =
+      match Keeper_heartbeat_source_batch.selections intake.source_batch with
+      | [ selection ] -> selection
+      | [] | _ :: _ :: _ -> fail "one approval did not open one turn" in
+    let resolution = match selection.source.payload with
+      | Q.Hitl_resolved resolution -> resolution
+      | _ -> fail "the turn was not opened by the approval" in
+    let row_may_leave_after cycle_outcome =
+      let projections = Keeper_heartbeat_loop.For_testing.settle_hitl_continuations
+        ~base_path ~keeper_name ~cycle_outcome:(Some cycle_outcome) ~resolutions:[ resolution ] in
+      Keeper_heartbeat_loop.For_testing.hitl_selection_has_recorded_continuation
+        ~projections selection in
+    let progress () =
+      (Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
+       |> Result.map_error Keeper_approval_queue_result.grant_error_to_string |> hitl_ok).progress in
+    check bool "the next turn is told of the approval again" false
+      (row_may_leave_after (Keeper_heartbeat_loop_cycle.Checkpointed { meta }));
+    check bool "the approval is still good for its call" true (progress () = Unspent);
+    check bool "the end of the work takes the row" true
+      (row_may_leave_after (completed_outcome meta));
+    check bool "the approval is closed" true (progress () = Spent None))
+;;
+
 let test_incompatible_hitl_fences_the_later_ready_suffix () =
   with_hitl_ctx "hitl-route-fence" (fun ~base_path ~keeper_name ~meta ~ctx ->
     let no_reply = Keeper_continuation_channel.unrouted "no reply" in
@@ -2144,15 +2181,70 @@ let test_changed_admitted_hitl_vector_is_not_replaced_by_a_peek () =
     consume_host_replay_fixture ~base_path ~keeper_name first;
     (match Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
        ~proactive_warmup_elapsed:true ~base_path ~keeper_name
-      ~stimuli:(Keeper_heartbeat_source_batch.stimuli intake.source_batch)
+      ~turn_input:(Keeper_heartbeat_source_batch.for_turn
+        ~channel:Keeper_world_observation.Reactive intake.source_batch)
       ~peek:(fun () -> fail "a peek must not repair an incompatible actual vector") with
      | Error _ -> () | Ok _ -> fail "changed actual input vector bypassed revalidation");
     let delivery = Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:second_id
       |> Result.map_error Keeper_approval_queue_result.grant_error_to_string |> hitl_ok in
     check bool "the unstarted sibling grant remains untouched" true
-      (delivery.state = Keeper_approval_queue_result.Resolution_unconsumed && delivery.replay_outcome = None);
+      (delivery.progress = Unspent);
     check int "revalidation acknowledges neither wake" 2
       (List.length (hitl_queue ~base_path ~keeper_name)))
+;;
+
+(* The Gate lets a reviewed call through only on the route where it was asked.
+   Its decision opens a turn of that thread while other news waits, and a turn
+   that runs elsewhere does not borrow it. The Gate matches any other call by
+   its input alone, so that approval is lent. *)
+let test_a_reviewed_call_is_approved_in_its_own_thread () =
+  with_hitl_ctx "hitl-own-thread" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    let module Batch = Keeper_heartbeat_source_batch in
+    let thread = Keeper_continuation_channel.dashboard ~thread_id:"asked-here" |> hitl_ok in
+    let approve ~tool_name ~call channel =
+      let submission = Keeper_approval_queue.submit_pending
+        ~origin:Keeper_approval_origin.unavailable ~base_path ~keeper_name ~tool_name
+        ~input:(`Assoc [ "call", `String call ]) ~call_summary:None
+        ~continuation_channel:channel ()
+        |> Result.map_error Keeper_approval_queue_result.storage_error_to_string |> hitl_ok in
+      ignore (Keeper_approval_queue.resolve_with_policy ~base_path ~id:submission.approval_id
+        ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+        ~source:Keeper_approval_queue_rules_types.Auto_judge ~created_by:"auto_judge:run" ()
+        |> Result.map_error Keeper_approval_queue.resolve_error_to_string |> hitl_ok);
+      submission.approval_id in
+    let review = Keeper_gate.scoped_review_operation Judge_first in
+    let intake () = (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+      ~ctx ~meta_after_triage:meta).source_batch in
+    let input = Batch.for_turn ~channel:Keeper_world_observation.Reactive in
+    let news = board_attention_stimulus ~label:"news" ~arrived_at:1. in
+    enqueue_exn ~base_path keeper_name news;
+    let reviewed = approve ~tool_name:review ~call:"publish" thread in
+    let decided = intake () in
+    check (list string) "the decision does not share its turn" [ reviewed ]
+      (List.map hitl_id (Batch.stimuli decided));
+    check bool "its turn runs where the call was asked" true
+      (Option.equal Keeper_continuation_channel.same_route (Some thread)
+         (Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
+            (Batch.wake (input decided))));
+    complete_batch ~base_path ~keeper_name ~meta decided;
+    let elsewhere = intake () in
+    check (list string) "the news has the next turn" [ news.post_id ]
+      (List.map (fun (s : Q.stimulus) -> s.post_id) (Batch.stimuli elsewhere));
+    let lent approval_id channel =
+      Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
+        ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~turn_input:(input elsewhere)
+        ~peek:(fun () -> Some Q.{ approval_id; decision = Hitl_approved; channel })
+      |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> hitl_ok
+      |> Keeper_hitl_resolution_batch.resolutions
+      |> List.map (fun (resolution : Q.hitl_resolution) -> resolution.approval_id) in
+    check (list string) "a reviewed call of another thread is not lent" [] (lent reviewed thread);
+    let home = Keeper_continuation_channel.keeper ~keeper_name |> hitl_ok in
+    let at_home = approve ~tool_name:review ~call:"note" home in
+    check (list string) "one that was asked in this lane is lent" [ at_home ]
+      (lent at_home home);
+    let ordinary = approve ~tool_name:"external-effect" ~call:"run" thread in
+    check (list string) "a call that the Gate matches by its input is lent" [ ordinary ]
+      (lent ordinary thread))
 ;;
 
 (* Adversarial review P1-2: the turn-completion/failure batch disposition
@@ -2964,10 +3056,14 @@ let () =
             test_model_issued_hitl_continues_individually
         ; test_case "fresh HITL cohorts settle and acknowledge each exact input" `Quick
             test_fresh_hitl_cohort_settles_and_acks_each_input
+        ; test_case "a checkpoint keeps the approval of a call not made yet" `Quick
+            test_a_checkpoint_keeps_the_approval_of_a_call_not_made_yet
         ; test_case "incompatible HITL input fences its ready suffix" `Quick
             test_incompatible_hitl_fences_the_later_ready_suffix
         ; test_case "changed admitted HITL vector cannot fall back to a peek" `Quick
             test_changed_admitted_hitl_vector_is_not_replaced_by_a_peek
+        ; test_case "a reviewed call is approved in its own thread" `Quick
+            test_a_reviewed_call_is_approved_in_its_own_thread
         ; test_case "missing connector file survives other completion and restoration" `Quick
             (test_unread_connector_sources_survive_other_completed_work ~failure:`Missing_file)
         ; test_case "missing connector rows survive other completion and restoration" `Quick

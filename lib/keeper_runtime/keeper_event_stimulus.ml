@@ -399,6 +399,16 @@ let fork_completion (stimulus : stimulus) =
   | Schedule_due _ | Tool_result_ready _ | Check_run_finished _ | Patchbay_event _ -> None
 ;;
 
+let hitl_resolution (stimulus : stimulus) =
+  match stimulus.payload with
+  | Hitl_resolved resolution -> Some resolution
+  | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
+  | Connector_attention _ | Fork_completed _ | Ask_answered _
+  | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
+  | Workspace_message _ | Delegate_completed _ | Composition_completed _
+  | Schedule_due _ | Tool_result_ready _ | Check_run_finished _ | Patchbay_event _ -> None
+;;
+
 let validate_fork_completion stimulus =
   let digest = String_util.is_lowercase_sha256_hex in
   match fork_completion stimulus with

@@ -15,16 +15,21 @@
     [continuation_settled_chat_projection_present] are the functions of the
     same names in [Keeper_approval_queue_projection].
     [settled_continuation_readiness] answers [Continuation_ready None] for a
-    rejection. A host replay needs durable evidence. A one-turn human
-    review ends with that turn, including a skipped or superseded call.
-    Closing it does not report an effect.
+    rejection. For an approval it asks [Approved_effect_laws.after_the_turn].
+    The call of a host needs its durable result. The approval of a call that
+    the Keeper makes itself ends with the work of the turn that was told of
+    it, whether the call was made, skipped or replaced by another one; closing
+    it does not report an effect. [keep_unused] says that a later turn can
+    still make the call, and then an unused approval is not ready.
     [ensure_settled_continuation_chat_projection] and
     [ensure_failed_continuation_chat_projection] record the settled or the
     failed continuation of a resolution in the chat projection with that
-    readiness. [record_native_continuation_delivery] records a settled
-    continuation with the tool name of the approved request and refuses a
-    request that belongs to another keeper. It uses the same end of turn
-    rule for human reviews and leaves other native grants available.
+    readiness. [keeper_name] is the Keeper whose turn took the resolution, and
+    the row goes to its chat. The approval can name another one: an operator
+    can give a queued row to a new owner.
+    [settle_called_off] ends the decision of a chat request that was called
+    off: it spends an unused approval and records the continuation as settled,
+    whatever became of a call that had begun.
     [Keeper_approval_queue] includes this module. *)
 open Keeper_approval_queue_result
 open Keeper_approval_queue_rules
@@ -75,11 +80,7 @@ type continuation_projection_result =
 val ensure_settled_continuation_chat_projection :
   base_path:string ->
   keeper_name:string ->
-  resolution:Keeper_event_queue.hitl_resolution ->
-  (continuation_projection_result, string) result
-
-val record_native_continuation_delivery :
-  base_path:string -> keeper_name:string ->
+  keep_unused:bool ->
   resolution:Keeper_event_queue.hitl_resolution ->
   (continuation_projection_result, string) result
 
@@ -89,3 +90,9 @@ val ensure_failed_continuation_chat_projection :
   resolution:Keeper_event_queue.hitl_resolution ->
   route:Keeper_runtime_failure_route.route ->
   (continuation_projection_result, string) result
+
+val settle_called_off :
+  base_path:string ->
+  keeper_name:string ->
+  resolution:Keeper_event_queue.hitl_resolution ->
+  (unit, string) result

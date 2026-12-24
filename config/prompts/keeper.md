@@ -609,7 +609,7 @@ Gate resolution delivered:
 ```json
 {{exact_input}}
 ```
-The one-shot authorization belongs to this exact operation and input. Other external effects follow the ordinary Gate independently.
+The one-shot authorization belongs to this exact operation and input, and ends with this turn. The same call in a later turn asks for approval again, unless that turn names this approval again. Other external effects follow the ordinary Gate independently.
 
 ### gate_replay.resolution_reviewed_call (vars: approval_id, reviewed_call)
 Gate resolution delivered:
@@ -632,11 +632,8 @@ The exact approved input remains only in the durable Gate store. Operator repair
 Gate resolution delivered:
 - approval_id: {{approval_id}}
 - operation: {{operation}}
-- state: authorization consumed, replay outcome unavailable
-Do not request the operation again: its effect may already have happened. Operator repair is required.
-
-### gate_replay.resolution_invalid_replay_state (vars: approval_id)
-Gate resolution {{approval_id}} has an invalid durable replay state. Do not execute the external effect; operator repair is required.
+- state: approved and used up; no result is recorded
+The call may have been made already. Look at what it would have changed before you ask for it again. Asking again needs a new approval.
 
 ### gate_replay.resolution_journal_unreadable (vars: approval_id)
 Gate resolution {{approval_id}} could not be read from its durable journal; this event will be retried.
@@ -652,11 +649,8 @@ Gate resolution delivered:
 This resolution grants no authorization.
 If you told someone this call was parked, say it was declined and carry the conversation on from there.
 
-### gate_replay.artifact_missing (vars: sha256)
-replay artifact {{sha256}} is missing
-
-### gate_replay.artifact_length_mismatch (vars: sha256, expected, actual)
-replay artifact {{sha256}} byte length mismatch: expected={{expected}} actual={{actual}}
+### gate_replay.call_not_readable (vars: operation, detail)
+the approved {{operation}} was not started: its stored input cannot be read back ({{detail}})
 
 ### gate_replay.approval_input_drifted (vars: operation)
 approved {{operation}} no longer matches what was approved; not applied
@@ -666,9 +660,6 @@ stored approval did not match its own exact request
 
 ### gate_replay.replay_outcome_missing_after_restart
 authorization was consumed before restart, but no durable replay outcome exists; the effect may already have happened and will not be replayed
-
-### gate_replay.replay_outcome_before_consumption
-replay outcome exists before grant consumption
 
 ### gate_replay.replay_effect_raised (vars: detail)
 approved effect raised during replay: {{detail}}

@@ -461,20 +461,17 @@ val keeper_tool_filesystem_path_required : string
 val keeper_tool_filesystem_patch_requires_old_string : string
 val keeper_tool_filesystem_patch_target_missing : string
 
-(** keeper.gate_replay.* — one slot per replay resolution state / artifact
-    integrity failure; composed per state arm, never one shared template. *)
+(** keeper.gate_replay.* — one slot per replay resolution state; composed per
+    state arm, never one shared template. *)
 
 val keeper_gate_replay_resolution_consumed_without_outcome : string
-val keeper_gate_replay_resolution_invalid_replay_state : string
 val keeper_gate_replay_resolution_journal_unreadable : string
 val keeper_gate_replay_resolution_absent : string
 val keeper_gate_replay_resolution_rejected : string
-val keeper_gate_replay_artifact_missing : string
-val keeper_gate_replay_artifact_length_mismatch : string
+val keeper_gate_replay_call_not_readable : string
 val keeper_gate_replay_approval_input_drifted : string
 val keeper_gate_replay_approval_consumption_mismatch : string
 val keeper_gate_replay_replay_outcome_missing_after_restart : string
-val keeper_gate_replay_replay_outcome_before_consumption : string
 val keeper_gate_replay_replay_effect_raised : string
 val keeper_gate_replay_background_start_not_authorized : string
 

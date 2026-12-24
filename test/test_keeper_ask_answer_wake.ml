@@ -780,7 +780,7 @@ let replay_held_question ?slack_question_edit ~config ~slack_send () =
   let result = Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
       ~config ~meta ~continuation_channel ~gate_grant ~slack_send ?slack_question_edit replay in
   check bool "the exact approval reached replay" true
-    (Approval.approved_resolution_state ~base_path ~id = Ok Keeper_approval_queue_result.Resolution_consumed);
+    (Approval.approved_resolution_request ~base_path ~id = Ok None);
   result
 ;;
 

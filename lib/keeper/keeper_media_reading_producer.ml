@@ -73,6 +73,19 @@ let request_not_sent = function
   | None | Some (Remote.Execution_observed _ | Remote.Execution_unavailable
       (Transport_unavailable _ | Peer_receipt_missing | Invalid_receipt _ | Shim_refused_without_receipt)) -> false
 
+(* Whether nothing was sent for this original, so that a new one may ask for the
+   same attachment. A failure on record says so by itself: the host writes one
+   only of a call that did not begin. *)
+let never_began ~transport lookup =
+  match lookup with
+  | Queue_result.Exact_found { exact_state = Exact_approved (Spent (Some (Replay_failed _))); _ } -> true
+  | Exact_absent
+  | Exact_found { exact_state = Exact_approved (Spent (None
+      | Some (Replay_applied _ | Replay_applied_with_warning _ | Replay_indeterminate _))); _ } ->
+    request_not_sent transport
+  | Exact_found { exact_state = (Exact_pending | Exact_rejected _ | Exact_approved Unspent); _ }
+  | Exact_ambiguous _ | Known_approval_missing _ | Known_approval_mismatch _ -> false
+
 let before_reply_phase = function
   | Progress.Captured | Admission_wait _ | Dispatch_pending _ -> true
   | Judged _ | Committing _ | Commit_unknown _ | Finished _ | Conflicted _
@@ -319,27 +332,27 @@ type admission = Deferred of Owner.retained * Media.pending_disposition | Execut
 
 let awaiting found =
   match found.Queue_result.exact_state with
-  | Queue_result.Exact_approved_unconsumed -> Media.Awaiting_host_replay found.exact_approval_id
+  | Queue_result.Exact_approved Unspent -> Media.Awaiting_host_replay found.exact_approval_id
   | Exact_pending -> Media.Awaiting_approval found.exact_approval_id
   | Exact_rejected reason -> Media.Rejected_approval {approval_id=found.exact_approval_id;reason}
-  | Exact_approved_consumed _ -> Media.Approval_consumed found.exact_approval_id
+  | Exact_approved (Spent _) -> Media.Approval_consumed found.exact_approval_id
 
 let admit t ?grant ?approval_id retained prepared =
   let* retained = ensure_intent t retained in
   let* intent, lookup = approval_lookup ?approval_id retained in
   let* retained = match approval_id, lookup with
     | None, Queue_result.Exact_absent -> Ok retained
-    | Some id, Queue_result.Exact_found found
-        when found.exact_state = Queue_result.Exact_approved_unconsumed
-          && String.equal found.exact_approval_id id -> retain_wait t retained intent id
+    | Some id, Queue_result.Exact_found ({ exact_state = Exact_approved Unspent; _ } as found)
+        when String.equal found.exact_approval_id id -> retain_wait t retained intent id
     | None, Queue_result.Exact_found found ->
       (match found.exact_state with
-       | Queue_result.Exact_pending | Exact_approved_unconsumed ->
+       | Queue_result.Exact_pending | Exact_approved Unspent ->
          retain_wait t retained intent found.exact_approval_id
        | Exact_rejected reason -> Error (Media.Approval_rejected reason)
-       | Exact_approved_consumed _ -> Error (Media.Approval_mismatch lookup))
+       | Exact_approved (Spent _) -> Error (Media.Approval_mismatch lookup))
     | Some _, Queue_result.Exact_absent
-    | Some _, Queue_result.Exact_found _
+    | Some _, Queue_result.Exact_found
+        { exact_state = (Exact_pending | Exact_rejected _ | Exact_approved (Unspent | Spent _)); _ }
     | _, (Queue_result.Exact_ambiguous _ | Known_approval_missing _ | Known_approval_mismatch _) ->
       Error (Media.Approval_mismatch lookup) in
   match approval_id, lookup with
@@ -396,32 +409,19 @@ let assess t retained =
      | Commit_unknown _ | Finished _ | Conflicted _ ->
        let* _, lookup = approval_lookup retained in
        let approval_observations = match lookup with
-         | Queue_result.Exact_found found ->
-           (match found.exact_state with
-            | Queue_result.Exact_pending -> [pending_observation retained (Media.Awaiting_approval found.exact_approval_id)]
-            | Exact_approved_unconsumed -> [pending_observation retained (Media.Awaiting_host_replay found.exact_approval_id)]
-            | Exact_rejected reason -> [pending_observation retained
-                (Media.Rejected_approval {approval_id=found.exact_approval_id;reason})]
-            | Exact_approved_consumed _ -> [pending_observation retained
-                (Media.Approval_consumed found.exact_approval_id)])
+         | Queue_result.Exact_found found -> [pending_observation retained (awaiting found)]
          | Exact_absent -> []
          | Exact_ambiguous ids -> [pending_observation retained (Media.Ambiguous_approvals ids)]
          | Known_approval_missing {approval_id;matching_approval_ids} ->
            [pending_observation retained (Media.Known_approval_missing {approval_id;matching_approval_ids})]
          | Known_approval_mismatch {approval_id;matching_approval_ids} ->
            [pending_observation retained (Media.Known_approval_mismatch {approval_id;matching_approval_ids})] in
-       let no_send = request_not_sent transport in
        match lookup with
        | Queue_result.Exact_found { exact_state = Exact_rejected reason; _ } ->
          Ok (Failed (retained, Media.Approval_rejected reason, approval_observations))
-       | Queue_result.Exact_found {exact_state=(Exact_pending | Exact_approved_unconsumed | Exact_approved_consumed _);_}
+       | Queue_result.Exact_found {exact_state=(Exact_pending | Exact_approved _);_}
        | Exact_absent | Exact_ambiguous _ | Known_approval_missing _ | Known_approval_mismatch _ ->
-         let fresh_after_no_send = match lookup with
-           | Queue_result.Exact_absent
-           | Exact_found {exact_state=Exact_approved_consumed _;_} -> true
-           | Exact_found {exact_state=(Exact_pending | Exact_approved_unconsumed | Exact_rejected _);_}
-           | Exact_ambiguous _ | Known_approval_missing _ | Known_approval_mismatch _ -> false in
-         if no_send && fresh_after_no_send then Ok (Not_sent (retained, approval_observations)) else
+         if never_began ~transport lookup then Ok (Not_sent (retained, approval_observations)) else
          let execution_pending = match phase with
            | Progress.Dispatch_pending _ -> [pending_observation retained Media.Outcome_unknown]
            | Captured | Admission_wait _ -> []
@@ -429,10 +429,10 @@ let assess t retained =
            | Rejected _ | Subdividing _ | Subdivided _ ->
              [pending_observation retained Media.Reconciliation_required] in
          let execution_pending = match lookup with
-           | Queue_result.Exact_found { exact_state = Exact_approved_consumed _; _ }
+           | Queue_result.Exact_found { exact_state = Exact_approved (Spent _); _ }
                when execution_pending = [] -> [pending_observation retained Media.Outcome_unknown]
-           | Queue_result.Exact_found {exact_state=(Exact_pending | Exact_rejected _
-               | Exact_approved_unconsumed | Exact_approved_consumed _);_}
+           | Queue_result.Exact_found
+               { exact_state = (Exact_pending | Exact_rejected _ | Exact_approved (Unspent | Spent _)); _ }
            | Exact_absent | Exact_ambiguous _
            | Known_approval_missing _ | Known_approval_mismatch _ -> execution_pending in
          match approval_observations @ execution_pending with
@@ -602,21 +602,23 @@ let execution_of_reply ~store retained reply =
 
 let recover_reply ~config ~meta ~approval_id ~input =
   let* store, retained, found = approved_original ~config ~meta ~approval_id ~input in
-  let* () = match found.Queue_result.exact_state with
-    | Queue_result.Exact_approved_consumed _ -> Ok ()
-    | Exact_pending | Exact_rejected _ | Exact_approved_unconsumed ->
-      invalid "media result recovery requires its consumed approval" in
-  let* reply = owner_result (Owner.load_reply ~store retained) in
-  match reply with
-  | None -> Ok None
-  | Some reply -> Result.map Option.some (execution_of_reply ~store retained reply)
+  match found.Queue_result.exact_state with
+  | Queue_result.Exact_pending | Exact_rejected _ ->
+    invalid "media result recovery requires its approval"
+  (* Nothing is sent before the approval is spent. *)
+  | Exact_approved Unspent -> Ok None
+  | Exact_approved (Spent _) ->
+    let* reply = owner_result (Owner.load_reply ~store retained) in
+    match reply with
+    | None -> Ok None
+    | Some reply -> Result.map Option.some (execution_of_reply ~store retained reply)
 
 let replay ~config ~meta ~turn_sandbox_factory ~grant ~approval_id ~input =
   let run () =
     let* store, retained, found = approved_original ~config ~meta ~approval_id ~input in
     let* () = match found.Queue_result.exact_state with
-      | Queue_result.Exact_approved_unconsumed -> Ok ()
-      | Exact_pending | Exact_rejected _ | Exact_approved_consumed _ ->
+      | Queue_result.Exact_approved Unspent -> Ok ()
+      | Exact_pending | Exact_rejected _ | Exact_approved (Spent _) ->
         invalid "media replay requires its unconsumed exact approval" in
     let subject = Original.original_subject (original retained) in
     let* inventory = owner_result (Owner.discover_subject ~store subject) in
@@ -627,15 +629,10 @@ let replay ~config ~meta ~turn_sandbox_factory ~grant ~approval_id ~input =
       else
         let* reply = owner_result (Owner.load_reply ~store other) in
         let* transport = owner_result (Owner.load_transport ~store other) in
-        if Option.is_none reply && request_not_sent transport
-            && before_reply_phase (Progress.phase (record other).progress) then
-          let* _, lookup = approval_lookup other in
-          (match lookup with
-           | Queue_result.Exact_absent
-           | Exact_found {exact_state=Exact_approved_consumed _;_} -> Ok ()
-           | Exact_found {exact_state=(Exact_pending | Exact_rejected _ | Exact_approved_unconsumed);_}
-           | Exact_ambiguous _ | Known_approval_missing _ | Known_approval_mismatch _ ->
-             invalid "another media original has unresolved approval")
+        let* _, lookup = approval_lookup other in
+        if Option.is_none reply && before_reply_phase (Progress.phase (record other).progress)
+            && never_began ~transport lookup
+        then Ok ()
         else invalid "another media original prevents this replay") (Ok ()) (Owner.originals inventory) in
     let* reply = owner_result (Owner.load_reply ~store retained) in
     let* transport = owner_result (Owner.load_transport ~store retained) in

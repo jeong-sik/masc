@@ -419,12 +419,13 @@ module For_testing : sig
   val select_hitl_resolutions :
     proactive_warmup_elapsed:bool ->
     base_path:string -> keeper_name:string ->
-    stimuli:Keeper_event_queue.stimulus list ->
+    turn_input:Keeper_heartbeat_source_batch.turn_input ->
     peek:(unit -> Keeper_event_queue.hitl_resolution option) ->
     (Keeper_hitl_resolution_batch.t, Keeper_hitl_resolution_batch.join_error) result
   (** Revalidate the actual admitted HITL vector before effects. A contextual
       peek supplies at most one input only when that vector is empty and
-      the ordinary startup delay has elapsed. Slack approvals enter only
+      the ordinary startup delay has elapsed. Slack and Discord approvals, and
+      those of a reviewed call that was asked on another route, enter only
       through their actual selected cohort. *)
 
   val cycle_report :
@@ -439,7 +440,9 @@ module For_testing : sig
     (Keeper_event_queue.hitl_resolution *
      (Keeper_approval_queue.continuation_projection_result, string) result) list
   (** Project each input's own settlement. A non-cancellation failure is
-      returned beside that input and does not skip independent siblings. *)
+      returned beside that input and does not skip independent siblings. A turn
+      that stopped at a checkpoint keeps an approval that it did not use:
+      [Continuation_projection_not_ready] leaves the row to the next turn. *)
 
   val hitl_selection_has_recorded_continuation :
     projections:(Keeper_event_queue.hitl_resolution *

@@ -213,7 +213,7 @@ let test_no_send_new_walk_requires_fresh_gate () = with_fixture ~mode:"disabled"
      (match observed with
       | Queue_result.Exact_found {exact_state=Exact_pending;_} -> ()
       | Exact_absent | Exact_ambiguous _ | Known_approval_missing _ | Known_approval_mismatch _
-      | Exact_found {exact_state=(Exact_rejected _ | Exact_approved_unconsumed | Exact_approved_consumed _);_} ->
+      | Exact_found {exact_state=(Exact_rejected _ | Exact_approved _);_} ->
         fail "fresh original did not ask the actual new Manual Gate")
    | None | Some (Progress.Intent_pending _) -> fail "fresh Gate wait is not retained");
   check (list string) "neither disabled nor deferred request calls MCP" [] (calls fixture))

@@ -87,6 +87,12 @@ val replayable_operation : string -> replayable option
     follows this: a "host replays this exact call" promise made over an
     unrecognized operation starves the approved effect silently. *)
 
+val maker_of_operation : string -> replayable Approved_effect_laws.maker
+(** Who makes the call once it is approved: the host for a
+    {!replayable_operation}, and the Keeper itself, in the turn that is told of
+    the approval, for every other one. A {!scoped_review} is of the second
+    kind. *)
+
 type lane =
   | Workspace_lane
   | External_service_lane

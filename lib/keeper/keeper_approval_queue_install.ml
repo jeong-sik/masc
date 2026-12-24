@@ -128,7 +128,7 @@ let delivery_is_spent readers delivery =
     let id = delivery.entry.id in
     let grant_settled =
       match delivery.decision with
-      | Decision.Approve -> delivery.grant_consumed
+      | Decision.Approve -> is_spent delivery
       | Decision.Reject _ -> true
     in
     grant_settled
@@ -196,15 +196,15 @@ let spent_deliveries ~replay_projection ~base_path loaded_deliveries =
             Reconciliation takes chat locks and reads its request row. Keep
             this I/O outside [pending_store_lock], then compare the captured
             delivery again under that lock before deleting it. *)
-         let retained = match readers, delivery.replay_outcome with
-           | Keeper_readers _, Some outcome ->
+         let retained = match readers, delivery.progress with
+           | Keeper_readers _, Spent (Some outcome) ->
              (match replay_projection
                  ~base_path ~keeper_name ~approval_id:delivery.entry.id
                  ~tool_name:(Some delivery.entry.tool_name) ~outcome with
               | Ok (Keeper_chat_store.Appended _ | Keeper_chat_store.Already_present _) -> Ok ()
               | Error reason -> Error reason)
            | (Keeper_gone | Keeper_readers_unknown _), _
-           | Keeper_readers _, None -> Ok () in
+           | Keeper_readers _, (Unspent | Spent None) -> Ok () in
          match retained with
          | Ok () -> delivery :: candidates, first_error
          | Error reason ->
@@ -459,7 +459,7 @@ let install_persistence_internal_with_replay_projection
           ; ledger_retry_failures
           }
       | delivery :: rest ->
-        if delivery.grant_consumed
+        if is_spent delivery
         then replay count failures rest
         else if delivery_wake_was_observed delivery
         then replay count failures rest

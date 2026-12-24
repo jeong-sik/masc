@@ -1,6 +1,7 @@
 (** Formally verified laws for MASC Keeper slot alternation, retained-result
     carrier switching, nonblocking HITL deferred delivery, the line a decision
-    reaches, backlog non-preemption, and reaction-queue wake/age bounds.
+    reaches, the rows that open a turn together, backlog non-preemption, and
+    reaction-queue wake/age bounds.
 
     Scope of extracted OCaml code ([lib/keeper_scheduling_laws/]):
     - Keeper owner slot alternation ([Keeper_owner]): [slot_line],
@@ -15,6 +16,9 @@
       [all_carrier_switch_decisions], and [decide_carrier_switch].
     - Whose decision a queued approval is
       ([Keeper_heartbeat_stimulus_intake]): [Decision_line.whose].
+    - Which rows open one autonomous turn ([Keeper_heartbeat_stimulus_intake])
+      and where it runs ([Keeper_unified_turn]): [Turn_rows.scope_of],
+      [Turn_rows.merge], and [Turn_rows.conversation].
 
     Proof-only unbounded models (not extracted):
     1. Keeper single-slot alternation between chat and autonomous event lines
@@ -1549,6 +1553,278 @@ Example a_name_dropped_first_reaches_two_lines :
   received s = Some The_request /\ turn_took s = true.
 Proof. split; reflexivity. Qed.
 End Decision_line.
+
+(** Which queue rows open one autonomous turn together, and where that turn
+    speaks. The Gate lets a reviewed call through only on the route where its
+    approval was asked ([Keeper_gate.decide_review]), so the turn that takes
+    the decision has to run there. *)
+Module Turn_rows.
+Section Rows.
+Context {Channel : Type}.
+(** [same_talk]: one conversation, whoever wrote. [same_route]: the same person
+    and message to answer as well. *)
+Variables same_talk same_route : Channel -> Channel -> bool.
+
+(** What a channel is to a turn of this Keeper. [Nowhere]: no turn can speak
+    there. [Home]: the lane of the Keeper itself, where a turn without a
+    conversation runs. [Apart]: a conversation whose news opens a turn of it
+    alone. [Shared]: any other conversation. *)
+Inductive place :=
+| Nowhere
+| Home
+| Apart
+| Shared.
+Variable place_of : Channel -> place.
+
+(** A row by what it brings: news and where it came from, the decision of an
+    approval and where its call was asked, the result of a fork, or a schedule
+    and where its result goes. *)
+Inductive row :=
+| News (from : option Channel)
+| Decision (asked : Channel)
+| Fork (asked : option Channel)
+| Due (deliver : option Channel).
+
+Inductive scope :=
+| General_sources
+| Routed_attention
+| Conversation_attention (c : Channel)
+| Conversation_approval (c : Channel)
+| Fork_delivery
+| Unrouted_scheduled_work
+| Scheduled_delivery (c : Channel).
+
+Definition scope_of (r : row) : scope :=
+  match r with
+  | News None => General_sources
+  | News (Some c) =>
+    match place_of c with
+    | Apart => Conversation_attention c
+    | Nowhere | Home | Shared => Routed_attention
+    end
+  | Decision c =>
+    match place_of c with
+    | Apart | Shared => Conversation_approval c
+    | Nowhere | Home => Routed_attention
+    end
+  | Fork _ => Fork_delivery
+  | Due None => Unrouted_scheduled_work
+  | Due (Some c) => Scheduled_delivery c
+  end.
+
+(** The scope of a turn once it takes one more row. [None]: the row waits for
+    a turn of its own. *)
+Definition merge (turn next : scope) : option scope :=
+  match turn, next with
+  | General_sources, General_sources => Some General_sources
+  | General_sources, Routed_attention | Routed_attention, (General_sources | Routed_attention) =>
+    Some Routed_attention
+  | General_sources, Unrouted_scheduled_work
+  | Unrouted_scheduled_work, (General_sources | Unrouted_scheduled_work) =>
+    Some Unrouted_scheduled_work
+  | Conversation_attention a, Conversation_attention b => if same_talk a b then Some turn else None
+  | Conversation_approval a, Conversation_approval b
+  | Scheduled_delivery a, Scheduled_delivery b => if same_route a b then Some turn else None
+  | (General_sources | Routed_attention | Unrouted_scheduled_work),
+    (Conversation_attention _ | Conversation_approval _ | Fork_delivery | Scheduled_delivery _)
+  | Routed_attention, Unrouted_scheduled_work | Unrouted_scheduled_work, Routed_attention
+  | Conversation_attention _,
+    (General_sources | Routed_attention | Conversation_approval _ | Fork_delivery
+     | Unrouted_scheduled_work | Scheduled_delivery _)
+  | Conversation_approval _,
+    (General_sources | Routed_attention | Conversation_attention _ | Fork_delivery
+     | Unrouted_scheduled_work | Scheduled_delivery _)
+  | Fork_delivery, _
+  | Scheduled_delivery _,
+    (General_sources | Routed_attention | Conversation_attention _ | Conversation_approval _
+     | Fork_delivery | Unrouted_scheduled_work) => None
+  end.
+
+(** The conversation of a turn, by where each row can be answered, the newest
+    first: the one that every row names. *)
+Definition conversation (places : list (option Channel)) : option Channel :=
+  match places with
+  | Some newest :: older =>
+    if forallb (fun place => match place with
+                             | Some c => same_talk c newest
+                             | None => false
+                             end) older
+    then Some newest else None
+  | None :: _ | [] => None
+  end.
+
+Definition answered_at (r : row) : option Channel :=
+  match r with
+  | News (Some c) | Decision c | Fork (Some c) | Due (Some c) =>
+    match place_of c with
+    | Nowhere => None
+    | Home | Apart | Shared => Some c
+    end
+  | News None | Fork None | Due None => None
+  end.
+
+(** [runs_on home rows route]: the turn of these rows can run on [route]. In a
+    conversation it is the place of one of the rows, not always the newest: the
+    turn names the writer that no post of it may reach. *)
+Definition runs_on (home : Channel) (rows : list row) (route : Channel) : Prop :=
+  match conversation (rev (map answered_at rows)) with
+  | Some _ => In (Some route) (map answered_at rows)
+  | None => route = home
+  end.
+
+(** The rows of one turn, however many of the queue it passes over. *)
+Inductive joined : list row -> scope -> Prop :=
+| First r : joined [r] (scope_of r)
+| Next rows turn r both :
+  joined rows turn -> merge turn (scope_of r) = Some both -> joined (rows ++ [r]) both.
+
+Section Routes.
+Variable home : Channel.
+Hypothesis route_self : forall c, place_of c <> Nowhere -> same_route c c = true.
+Hypothesis route_sym : forall a b, same_route a b = true -> same_route b a = true.
+Hypothesis route_trans : forall a b c,
+  same_route a b = true -> same_route b c = true -> same_route a c = true.
+Hypothesis route_talks : forall a b, same_route a b = true -> same_talk a b = true.
+Hypothesis talk_sym : forall a b, same_talk a b = true -> same_talk b a = true.
+Hypothesis talk_trans : forall a b c,
+  same_talk a b = true -> same_talk b c = true -> same_talk a c = true.
+(** The Keeper's own lane has one route. *)
+Hypothesis home_is : forall c, place_of c = Home -> same_route c home = true.
+Hypothesis home_route : forall c, same_talk c home = true -> same_route c home = true.
+
+Definition fits (turn : scope) (r : row) : Prop :=
+  match turn, r with
+  | Conversation_approval a, Decision c => place_of c <> Nowhere /\ same_route a c = true
+  | Conversation_approval _, (News _ | Fork _ | Due _) => False
+  | (General_sources | Routed_attention | Unrouted_scheduled_work), Decision c =>
+    place_of c = Nowhere \/ place_of c = Home
+  | (Conversation_attention _ | Fork_delivery | Scheduled_delivery _), Decision _ => False
+  | (General_sources | Routed_attention | Unrouted_scheduled_work
+     | Conversation_attention _ | Fork_delivery | Scheduled_delivery _),
+    (News _ | Fork _ | Due _) => True
+  end.
+
+Lemma a_row_fits_its_scope r : fits (scope_of r) r.
+Proof.
+  destruct r as [[c|]|c|[c|]|[c|]]; simpl; trivial.
+  - now destruct (place_of c).
+  - pose proof (route_self c) as Self.
+    destruct (place_of c) eqn:Place; simpl; auto;
+      (split; [congruence|apply Self; discriminate]).
+Qed.
+
+Lemma a_turn_keeps_its_rows turn next both r :
+  merge turn next = Some both ->
+  (fits turn r -> fits both r) /\ (fits next r -> fits both r).
+Proof.
+  destruct turn, next; simpl; try discriminate;
+    try (destruct (same_talk _ _); [|discriminate]);
+    try (destruct (same_route _ _) eqn:Same; [|discriminate]);
+    injection 1 as <-; split; destruct r; simpl; trivial;
+    try (intros []; fail).
+  intros [Named Next]. split; [exact Named|]. exact (route_trans _ _ _ Same Next).
+Qed.
+
+Lemma every_row_fits rows turn : joined rows turn -> Forall (fits turn) rows.
+Proof.
+  induction 1 as [r | rows turn r both _ Fit Both].
+  - constructor; [apply a_row_fits_its_scope|constructor].
+  - apply Forall_app. split.
+    + eapply Forall_impl; [|exact Fit].
+      intros row. exact (proj1 (a_turn_keeps_its_rows _ _ _ row Both)).
+    + constructor; [|constructor].
+      exact (proj2 (a_turn_keeps_its_rows _ _ _ r Both) (a_row_fits_its_scope r)).
+Qed.
+
+Lemma conversation_is_named_by_all places c :
+  conversation places = Some c ->
+  In (Some c) places /\
+  forall d, In (Some d) places -> d = c \/ same_talk d c = true.
+Proof.
+  destruct places as [|[newest|] older]; simpl; try discriminate.
+  destruct (forallb _ older) eqn:All; [|discriminate]. injection 1 as ->.
+  split; [now left|].
+  intros d [Same|Older]; [injection Same as ->; now left|]. right.
+  rewrite forallb_forall in All. exact (All _ Older).
+Qed.
+
+Lemma all_name_a_conversation places c :
+  places <> [] ->
+  (forall p, In p places -> exists d, p = Some d /\ same_route c d = true) ->
+  conversation places <> None.
+Proof.
+  destruct places as [|first older]; [congruence|]. intros _ All.
+  destruct (All first (or_introl eq_refl)) as [newest [-> New]]. simpl.
+  destruct (forallb _ older) eqn:Each; [discriminate|]. exfalso.
+  enough (forallb (fun place => match place with
+                                | Some c => same_talk c newest
+                                | None => false
+                                end) older = true) by congruence.
+  apply forallb_forall. intros p Of. destruct (All p (or_intror Of)) as [d [-> Old]].
+  exact (route_talks _ _ (route_trans _ _ _ (route_sym _ _ Old) New)).
+Qed.
+
+Lemma an_answered_row rows place :
+  In place (rev (map answered_at rows)) <-> exists r, answered_at r = place /\ In r rows.
+Proof. rewrite <- in_rev. apply in_map_iff. Qed.
+
+(** A turn runs on the route of every decision that it takes, whatever else it
+    takes: the Gate can let the approved call through there. *)
+Theorem a_decision_is_good_in_its_turn rows turn c route :
+  joined rows turn -> In (Decision c) rows -> place_of c <> Nowhere ->
+  runs_on home rows route -> same_route c route = true.
+Proof.
+  intros Joined Taken Named Runs.
+  pose proof (proj1 (Forall_forall _ _) (every_row_fits _ _ Joined)) as Fit.
+  assert (In (Some c) (rev (map answered_at rows))) as Asked.
+  { apply an_answered_row. exists (Decision c). split; [|exact Taken].
+    simpl. destruct (place_of c); [congruence|reflexivity..]. }
+  pose proof (Fit _ Taken) as Mine.
+  assert (match conversation (rev (map answered_at rows)) with
+          | Some _ => In (Some route) (rev (map answered_at rows))
+          | None => route = home
+          end) as Goes.
+  { unfold runs_on in Runs. destruct (conversation _); [now rewrite <- in_rev|exact Runs]. }
+  assert (place_of c = Home \/
+    forall p, In p (rev (map answered_at rows)) -> exists d, p = Some d /\ same_route c d = true)
+    as [At_home|All].
+  { destruct turn; simpl in Mine; try contradiction; try (left; now destruct Mine).
+    right. destruct Mine as [_ Mine]. intros p Of. apply an_answered_row in Of.
+    destruct Of as [r [<- Of]]. pose proof (Fit _ Of) as Its.
+    destruct r as [|d| |]; simpl in Its; try contradiction. destruct Its as [Known Its].
+    exists d. split; [|exact (route_trans _ _ _ (route_sym _ _ Mine) Its)].
+    simpl. destruct (place_of d); [congruence|reflexivity..]. }
+  - pose proof (home_is _ At_home) as Lane.
+    destruct (conversation _) as [talk|] eqn:Talk; [|now rewrite Goes].
+    destruct (conversation_is_named_by_all _ _ Talk) as [_ Same].
+    pose proof (route_talks _ _ (route_self c Named)) as Self.
+    assert (same_talk route c = true) as Near.
+    { destruct (Same _ Asked) as [->|Mine_too], (Same _ Goes) as [->|Its_too];
+        [exact Self|exact Its_too|now apply talk_sym|].
+      exact (talk_trans _ _ _ Its_too (talk_sym _ _ Mine_too)). }
+    apply (route_trans _ home); [exact Lane|]. apply route_sym, home_route.
+    apply (talk_trans _ c); [exact Near|now apply route_talks].
+  - destruct (conversation _) as [talk|] eqn:Talk.
+    + destruct (All _ Goes) as [d [Is Same]]. injection Is as ->. exact Same.
+    + exfalso. revert Talk. apply (all_name_a_conversation _ c); [|exact All].
+      intros None. rewrite None in Asked. exact Asked.
+Qed.
+End Routes.
+End Rows.
+
+(** With the Keeper's own lane as [0]: a turn that took other news with an
+    approval asked in the shared conversation [1] ran at home, where the
+    approved call was refused and asked again. Such a decision now waits for a
+    turn of its own, and one asked at home still joins. *)
+Example an_approval_in_a_mixed_turn_was_not_good_there :
+  let place_of c := if Nat.eqb 0 c then Home else Shared in
+  let runs := runs_on Nat.eqb place_of 0 in
+  let scope := scope_of place_of in
+  runs [News None; Decision 1] 0 /\
+  merge Nat.eqb Nat.eqb (scope (News None)) (scope (Decision 1)) = None /\
+  merge Nat.eqb Nat.eqb (scope (News None)) (scope (Decision 0)) = Some Routed_attention.
+Proof. repeat split. Qed.
+End Turn_rows.
 
 (** ** 2d. Backlog non-preemption model *)
 

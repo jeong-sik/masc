@@ -344,7 +344,6 @@ let spend_grant_with_outcome ~base_path ~approval_id =
     Keeper_gate_replay.For_testing.settle_pre_effect_failure
       ~base_path
       ~approval_id
-      ~operation:"external-effect"
       ~detail:"sandbox unavailable before effect"
   with
   | Ok _ -> ()

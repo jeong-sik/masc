@@ -5739,7 +5739,7 @@ let test_keeper_wake_consumer_rejects_invalid_keeper_name () =
 (* A resolved approval wakes its Keeper so it re-evaluates immediately. Host
    replay consumes the one-shot grant before executing the effect, but that
    transition is terminal only after the replay outcome is durable. *)
-let approved_grant_fixture ~base_path ~keeper_name ~input =
+let approved_grant_fixture ?(tool_name = "external-effect") ~base_path ~keeper_name ~input () =
   (match Keeper_approval_queue.install_persistence ~base_path with
    | Ok _ -> ()
    | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
@@ -5747,7 +5747,7 @@ let approved_grant_fixture ~base_path ~keeper_name ~input =
     match
       Keeper_approval_queue.submit_pending ~origin:Keeper_approval_origin.unavailable
         ~keeper_name
-        ~tool_name:"external-effect"
+        ~tool_name
         ~call_summary:None
         ~input
         ~base_path
@@ -5812,13 +5812,14 @@ let test_consumed_grant_without_outcome_stays_actionable () =
   let keeper_name = "spent-grant-keeper" in
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let input = `Assoc [ "target", `String "spent-grant" ] in
-  let approval_id = approved_grant_fixture ~base_path ~keeper_name ~input in
+  let tool_name = Keeper_gate.tool_execute_gate_operation in
+  let approval_id = approved_grant_fixture ~tool_name ~base_path ~keeper_name ~input () in
   (match
      Keeper_approval_queue.consume_approved_resolution
        ~base_path
        ~id:approval_id
        ~keeper_name
-       ~tool_name:"external-effect"
+       ~tool_name
        ~input
    with
    | Ok (Masc.Keeper_approval_queue_result.Consumption_committed _) -> ()
@@ -5835,6 +5836,7 @@ let test_consumed_grant_without_outcome_stays_actionable () =
        Keeper_approval_queue.ensure_settled_continuation_chat_projection
          ~base_path
          ~keeper_name
+         ~keep_unused:false
          ~resolution
      | _ -> fail "fixture selection was not an approval resolution"
    with
@@ -5868,7 +5870,7 @@ let test_consumed_grant_with_outcome_retires_without_a_turn () =
   let keeper_name = "spent-grant-keeper" in
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let input = `Assoc [ "target", `String "spent-grant" ] in
-  let approval_id = approved_grant_fixture ~base_path ~keeper_name ~input in
+  let approval_id = approved_grant_fixture ~base_path ~keeper_name ~input () in
   (match
      Keeper_approval_queue.consume_approved_resolution
        ~base_path
@@ -5923,6 +5925,7 @@ let test_consumed_grant_with_outcome_retires_without_a_turn () =
        Keeper_approval_queue.ensure_settled_continuation_chat_projection
          ~base_path
          ~keeper_name
+         ~keep_unused:false
          ~resolution
      | _ -> fail "fixture selection was not an approval resolution"
    with
@@ -5960,7 +5963,7 @@ let test_projection_failure_keeps_spent_replay_queued () =
   let keeper_name = "spent-grant-projection-failure" in
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let input = `Assoc [ "target", `String "projection-failure" ] in
-  let approval_id = approved_grant_fixture ~base_path ~keeper_name ~input in
+  let approval_id = approved_grant_fixture ~base_path ~keeper_name ~input () in
   (match
      Keeper_approval_queue.consume_approved_resolution
        ~base_path
@@ -6056,6 +6059,7 @@ let test_rejected_resolution_projection_precedes_turn_intake () =
        Keeper_approval_queue.ensure_settled_continuation_chat_projection
          ~base_path
          ~keeper_name
+         ~keep_unused:false
          ~resolution
      | _ -> fail "fixture selection was not an approval resolution"
    with
@@ -6095,7 +6099,7 @@ let test_unconsumed_grant_replay_stays_actionable () =
   let keeper_name = "live-grant-keeper" in
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let input = `Assoc [ "target", `String "live-grant" ] in
-  ignore (approved_grant_fixture ~base_path ~keeper_name ~input : string);
+  ignore (approved_grant_fixture ~base_path ~keeper_name ~input () : string);
   check_single_queued_replay ~base_path ~keeper_name;
   let selection = pending_selection_exn ~base_path ~keeper_name in
   (match

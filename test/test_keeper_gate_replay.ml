@@ -773,52 +773,52 @@ let test_replay_projection_recovers_when_canonical_reference_is_absent () =
    An operation that has a decoder but is never dispatched to is
    indistinguishable from a working replay at the call site. *)
 let test_dispatch_covers_all_replayable_operations () =
-  let open Masc.Keeper_gate_replay in
+  let open Masc.Keeper_gate in
   Alcotest.check
     Alcotest.bool
     "an approved filesystem_write is replayed"
     true
-    (replayable_of_operation "filesystem_write" = Some Replay_write);
+    (replayable_operation "filesystem_write" = Some Replay_write);
   Alcotest.check
     Alcotest.bool
     "an approved tool_execute is replayed"
     true
-    (replayable_of_operation "tool_execute" = Some Replay_execute);
+    (replayable_operation "tool_execute" = Some Replay_execute);
   Alcotest.check
     Alcotest.bool
     "an approved WebSearch/WebFetch network_read is replayed"
     true
-    (replayable_of_operation "network_read" = Some Replay_network_read);
+    (replayable_operation "network_read" = Some Replay_network_read);
   Alcotest.check
     Alcotest.bool
     "an approved connector_post is host-replayed"
     true
-    (replayable_of_operation "connector_post" = Some Replay_connector_post);
+    (replayable_operation "connector_post" = Some Replay_connector_post);
   Alcotest.check
     Alcotest.bool
     "memory_write is internal and never approval-replayed"
     true
-    (replayable_of_operation "memory_write" = None);
+    (replayable_operation "memory_write" = None);
   Alcotest.check
     Alcotest.bool
     "an approved identity_call is host-replayed"
     true
-    (replayable_of_operation "identity_call" = Some Replay_identity);
+    (replayable_operation "identity_call" = Some Replay_identity);
   Alcotest.check Alcotest.bool "an approved original media read is host-replayed" true
-    (replayable_of_operation "media_read" = Some Replay_media_read);
+    (replayable_operation "media_read" = Some Replay_media_read);
   Alcotest.check Alcotest.bool "an approved language-server question is host-replayed" true
-    (replayable_of_operation "keeper_code_query" = Some Replay_code_query)
+    (replayable_operation "keeper_code_query" = Some Replay_code_query)
 ;;
 
 let test_dispatch_refuses_unknown_operations () =
-  let open Masc.Keeper_gate_replay in
+  let open Masc.Keeper_gate in
   List.iter
     (fun operation ->
        Alcotest.check
          Alcotest.bool
          (operation ^ " has no replay continuation")
          true
-         (replayable_of_operation operation = None))
+         (replayable_operation operation = None))
     [ "masc_board_post"; "" ]
 ;;
 
@@ -1514,9 +1514,10 @@ module Media_replay_tests = struct
       | Repair_required _ | Resolution_absent _ -> Alcotest.fail "retained reading was not recovered" in
     Alcotest.(check bool) "reading invents no terminal effect receipt" true
       (Option.is_none result.terminal_effect_receipt);
-    let evidence = match (delivery fixture).replay_outcome with
-      | Some (Queue_result.Replay_applied evidence) -> evidence
-      | Some (Replay_applied_with_warning _ | Replay_failed _ | Replay_indeterminate _) | None ->
+    let evidence = match (delivery fixture).progress with
+      | Spent (Some (Queue_result.Replay_applied evidence)) -> evidence
+      | Spent (Some (Replay_applied_with_warning _ | Replay_failed _ | Replay_indeterminate _) | None)
+      | Unspent ->
         Alcotest.fail "actual replay sidecar did not retain recovered reading" in
     List.iter (fun (reference : Tool_output.artifact_ref) ->
       Alcotest.(check bool) "private artifact survives Gate settlement" true
@@ -1546,18 +1547,37 @@ module Media_replay_tests = struct
     Alcotest.(check bool) "recovery invents no answer" true
       (owned (Owner.load_reply ~store:fixture.store before) = None))
 
+  (* The producer stopped before it spent the approval, so nothing was sent.
+     The result says so, also when the store takes it only on a later visit. *)
+  let stopped_before_dispatch () = with_fixture (fun fixture ->
+    let invocations = ref 0 in
+    let refuse ~grant:_ ~approval_id:_ ~input:_ =
+      incr invocations;
+      Error (Keeper_media_reading.Invalid_approval "fixture refusal before the reading") in
+    let visit () = (run ~media_replayer:refuse fixture).outcome in
+    (match Replay.For_testing.with_replay_evidence_persister
+        (fun ~base_path:_ (_ : string) -> Error "the store does not take the result") visit with
+     | Replay.Repair_required { stage = Replay.Evidence_storage; _ } -> ()
+     | outcome -> Alcotest.fail (Replay.outcome_to_string outcome));
+    (match visit () with
+     | Replay.Failed _ -> ()
+     | outcome -> Alcotest.fail (Replay.outcome_to_string outcome));
+    Alcotest.(check int) "the later visit writes the result and starts nothing" 1 !invocations;
+    match (delivery fixture).progress with
+    | Spent (Some (Queue_result.Replay_failed _)) -> ()
+    | Spent (Some (Replay_applied _ | Replay_applied_with_warning _ | Replay_indeterminate _) | None)
+    | Unspent -> Alcotest.fail "a reading that did not begin was not told as failed")
+
   let missing_linked_reply () = with_fixture (fun fixture ->
     let before, reply_ref, _ = retain_answer fixture in
     let root = Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:fixture.config.base_path) in
     Unix.unlink (Filename.concat (Filename.concat root (String.sub reply_ref.sha256 0 2)) reply_ref.sha256);
     (match (run fixture).outcome with
-     | Replay.Repair_required {stage;_} ->
-       Alcotest.(check bool) "linked blob damage is an evidence repair" true (stage=Replay.Evidence_retrieval)
-     | Not_applicable | Applied _ | Applied_with_warning _ | Failed _ | Indeterminate _
-     | Resolution_absent _ -> Alcotest.fail "linked missing reply became a fresh execution or terminal result");
-    Alcotest.(check bool) "repair does not manufacture a replay outcome" true
-      (Option.is_none (delivery fixture).replay_outcome);
-    Alcotest.(check bool) "repair preserves the original and damaged link" true
+     | Replay.Indeterminate _ -> ()
+     | Not_applicable | Applied _ | Applied_with_warning _ | Failed _ | Repair_required _
+     | Resolution_absent _ ->
+       Alcotest.fail "a linked reply that is gone must be told as unknown, once");
+    Alcotest.(check bool) "the original keeps its link to the reply that is gone" true
       (Generic.same_record (Owner.record before) (Owner.record (reload fixture))))
 
   type interrupted_publication = Lost_ack | Raised_after_reply | Cancelled_after_reply
@@ -1576,35 +1596,33 @@ module Media_replay_tests = struct
       | Cancelled_after_reply ->
         raise (Eio.Cancel.Cancelled (Failure "fixture cancellation after real reply publication")) in
     let replay () = run ~media_replayer:produce fixture in
-      (match replay () with
-       | result ->
-         (match failure with
-          | Cancelled_after_reply -> Alcotest.fail "media replay swallowed cancellation"
-          | Lost_ack | Raised_after_reply ->
-            match result.outcome with
-            | Replay.Repair_required _ -> ()
-            | Not_applicable | Applied _ | Applied_with_warning _ | Failed _
-            | Indeterminate _ | Resolution_absent _ -> Alcotest.fail "partial publication became terminal")
-       | exception Eio.Cancel.Cancelled _ ->
-         (match failure with
-          | Cancelled_after_reply -> ()
-          | Lost_ack | Raised_after_reply -> Alcotest.fail "non-cancellation changed into cancellation"));
-      Alcotest.(check bool) "uncertain result does not close the Gate recovery path" true
-        (Option.is_none (delivery fixture).replay_outcome);
-      Alcotest.(check bool) "actual original reply remains readable" true
-        (Option.is_some (owned (Owner.load_reply ~store:fixture.store (reload fixture))));
-      (match (replay ()).outcome with
-       | Replay.Applied _ -> ()
-       | Not_applicable | Applied_with_warning _ | Failed _ | Indeterminate _
-       | Repair_required _ | Resolution_absent _ -> Alcotest.fail "next wake did not recover the retained reply");
-      Alcotest.(check int) "recovery never calls the invocation port again" 1 !invocations)
+    let tells_the_reply what (execution : Replay.replay_execution) =
+      match execution.outcome with
+      | Replay.Applied _ -> ()
+      | Not_applicable | Applied_with_warning _ | Failed _ | Indeterminate _
+      | Repair_required _ | Resolution_absent _ -> Alcotest.fail what in
+    (match failure, replay () with
+     | (Lost_ack | Raised_after_reply), execution ->
+       tells_the_reply "the visit that kept the reply did not tell it" execution
+     | Cancelled_after_reply, _ -> Alcotest.fail "media replay swallowed cancellation"
+     | exception Eio.Cancel.Cancelled _ ->
+       (match failure with
+        | Cancelled_after_reply ->
+          Alcotest.(check bool) "a cancelled visit writes no result" true
+            ((delivery fixture).progress = Spent None)
+        | Lost_ack | Raised_after_reply -> Alcotest.fail "non-cancellation changed into cancellation"));
+    Alcotest.(check bool) "actual original reply remains readable" true
+      (Option.is_some (owned (Owner.load_reply ~store:fixture.store (reload fixture))));
+    tells_the_reply "the next visit did not tell the kept reply" (replay ());
+    Alcotest.(check int) "recovery never calls the invocation port again" 1 !invocations)
 
   let tests = Alcotest.[
     test_case "actual grant and consumed reply recover private roots" `Quick recovered_reply;
     test_case "consumed without reply ignores changed Allow policy" `Quick consumed_without_reply;
-    test_case "missing linked reply stays repair-required" `Quick missing_linked_reply;
-    test_case "lost reply acknowledgement leaves consumed recovery open" `Quick (interrupted_reply Lost_ack);
-    test_case "exception after reply leaves consumed recovery open" `Quick (interrupted_reply Raised_after_reply);
+    test_case "a reading that stopped before it began is told as failed" `Quick stopped_before_dispatch;
+    test_case "missing linked reply is told as unknown" `Quick missing_linked_reply;
+    test_case "lost reply acknowledgement still tells the kept reply" `Quick (interrupted_reply Lost_ack);
+    test_case "exception after reply still tells the kept reply" `Quick (interrupted_reply Raised_after_reply);
     test_case "cancellation after reply propagates and recovery stays open" `Quick (interrupted_reply Cancelled_after_reply)]
 end
 

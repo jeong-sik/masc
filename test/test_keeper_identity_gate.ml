@@ -739,9 +739,9 @@ let test_approved_replay_checks_catalog_and_sends_once ~modern () =
   check Alcotest.int "only legacy negotiates initialize" (if modern then 0 else 1)
     (method_count sent "initialize");
   check Alcotest.int "catalog was checked before the call" 1 (method_count sent "tools/list");
-  (match Queue.approved_resolution_state ~base_path ~id with
-   | Ok Masc.Keeper_approval_queue_result.Resolution_consumed -> ()
-   | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed ->
+  (match Queue.approved_resolution_request ~base_path ~id with
+   | Ok None -> ()
+   | Ok (Some _) ->
      Alcotest.fail "the one-shot grant was not consumed"
    | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
   let repeated = replay () in
@@ -769,9 +769,9 @@ let test_approved_replay_rejects_changed_catalog () =
   check Alcotest.int "the live catalog was queried once" 1 (method_count sent "tools/list");
   check Alcotest.int "modern discovery was used" 1 (method_count sent "server/discover");
   check Alcotest.int "modern replay did not fall back to initialize" 0 (method_count sent "initialize");
-  (match Queue.approved_resolution_state ~base_path ~id with
-   | Ok Masc.Keeper_approval_queue_result.Resolution_consumed -> ()
-   | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed ->
+  (match Queue.approved_resolution_request ~base_path ~id with
+   | Ok None -> ()
+   | Ok (Some _) ->
      Alcotest.fail "the live catalog check did not follow grant consumption"
    | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
   check Alcotest.int "changed catalog cannot reach tools/call" 0 (List.length (tool_calls sent))
@@ -796,9 +796,9 @@ let test_approved_replay_rejects_changed_provider_before_grant () =
   check Alcotest.bool "provider declaration mismatch caused the rejection" true
     (contains ~needle:"the provider declaration changed" result.raw_output);
   check Alcotest.bool "no network call occurred" true (!sent = []);
-  (match Queue.approved_resolution_state ~base_path ~id with
-   | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> ()
-   | Ok Masc.Keeper_approval_queue_result.Resolution_consumed ->
+  (match Queue.approved_resolution_request ~base_path ~id with
+   | Ok (Some _) -> ()
+   | Ok None ->
      Alcotest.fail "provider validation consumed the grant"
    | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error))
 
@@ -1567,7 +1567,7 @@ let test_host_replay_retains_mcp_artifacts_across_settlement_and_repair () =
       (List.length (tool_calls sent));
     let read_evidence () =
       match Queue.approved_resolution_delivery ~base_path ~id:approval_id with
-      | Ok { state = Result.Resolution_consumed; replay_outcome = Some outcome; _ } ->
+      | Ok { progress = Spent (Some outcome); _ } ->
         (match is_error, outcome with
          | false, Result.Replay_applied evidence
          | true, Result.Replay_indeterminate evidence -> evidence

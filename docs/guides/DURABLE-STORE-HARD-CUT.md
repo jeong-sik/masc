@@ -153,8 +153,12 @@ The current semantic record format is
 `masc.keeper_semantic_execution.v4`. Every field is written: the
 `native_calls`, `gate_obligations` and `receipt_obligations` lists even when
 empty, and `native_call`, `input_response_intent` and `input_branch` as `null`
-when there is none. A record that leaves a field out is refused. Earlier
-records are refused without conversion or inferred empty history.
+when there is none. A record that leaves a field out is refused. One key is
+there only when it has something to say: a request that was cancelled or failed
+while its stop for an approval was only half saved has `unbound_approvals` in
+its settled phase, a list that is never empty. A build from before #62682
+refuses such a record. Earlier records are refused without conversion or
+inferred empty history.
 Both ordinary open paths check every semantic row, including settled records,
 and its indexed scope, revision and phase before configuring the existing
 database. Deployment preflight also reads every durable record. Refusal names

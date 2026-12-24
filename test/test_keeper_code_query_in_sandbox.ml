@@ -300,8 +300,9 @@ let test_an_answer_is_placed_inside_or_outside () =
 
 (* The real Gate, Manual: the question is parked as keeper_code_query with
    the call the host replays, and no server has run. Once approved, the grant
-   admits only the input approved: asked with another server it is parked
-   again and the approval is not spent; asked as approved it runs once. *)
+   admits only the input approved, and it runs once. Asked with another server
+   the question is parked again. The approval of the question that did not run
+   is spent with it, so no later wake asks that one as well. *)
 let test_the_gate_parks_and_admits_only_what_was_approved () =
   Keeper_approval_queue.For_testing.reset_runtime_state ();
   Keeper_approval.Audit.For_testing.reset_store ();
@@ -336,7 +337,7 @@ let test_the_gate_parks_and_admits_only_what_was_approved () =
       (Keeper_approval_queue.list_pending_entries_for_workspace ~base_path)
   in
   parked "Manual" (asked (servers "answer"));
-  let approval_id =
+  let approve () =
     match pending () with
     | [ (entry : Keeper_approval_queue_rules_types.pending_approval) ] ->
       check string "parked as the tool's own operation" "keeper_code_query" entry.tool_name;
@@ -345,39 +346,42 @@ let test_the_gate_parks_and_admits_only_what_was_approved () =
       check string "the stored root is the one the server would get"
         (Yojson.Safe.to_string (`String fixture.root))
         (Yojson.Safe.to_string (member "root" (member "server" entry.input)));
+      ignore
+        (ok Keeper_approval_queue.resolve_error_to_string
+           (Keeper_approval_queue.resolve_with_policy ~base_path ~id:entry.id
+              ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+              ~source:Keeper_approval_queue_rules_types.Human_operator ()));
       entry.id
     | entries -> failf "expected one parked question, found %d" (List.length entries)
   in
-  ignore
-    (ok Keeper_approval_queue.resolve_error_to_string
-       (Keeper_approval_queue.resolve_with_policy ~base_path ~id:approval_id
-          ~decision:Keeper_approval_queue_rules_types.Decision.Approve
-          ~source:Keeper_approval_queue_rules_types.Human_operator ()));
-  let queue = ok Fun.id (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name) in
-  let resolution =
-    Keeper_event_queue.to_list queue
-    |> List.find_map (fun (stimulus : Keeper_event_queue.stimulus) ->
-      match stimulus.payload with
-      | Keeper_event_queue.Hitl_resolved value when String.equal value.approval_id approval_id ->
-        Some value
-      | _ -> None)
-  in
-  let gate_grant =
+  let grant approval_id =
+    let queue = ok Fun.id (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name) in
+    let resolution =
+      Keeper_event_queue.to_list queue
+      |> List.find_map (fun (stimulus : Keeper_event_queue.stimulus) ->
+        match stimulus.payload with
+        | Keeper_event_queue.Hitl_resolved value when String.equal value.approval_id approval_id ->
+          Some value
+        | _ -> None)
+    in
     match Option.bind resolution Keeper_gate.cycle_grant_of_resolution with
     | Some grant -> grant
     | None -> fail "the approval left no grant"
   in
-  parked "another server under the grant" (asked ~gate_grant (servers ~target:"/elsewhere.py" "answer"));
-  (match
-     ok Keeper_approval_queue_result.grant_error_to_string
-       (Keeper_approval_queue.approved_resolution_state ~base_path ~id:approval_id)
-   with
-   | Keeper_approval_queue_result.Resolution_unconsumed -> ()
-   | Keeper_approval_queue_result.Resolution_consumed ->
-     fail "a question that was not approved spent the approval");
+  let approved = approve () in
   check_locations "the approved question runs under its grant" [ location ~path:"a.py" ~inside:true ]
-    (answer_of (asked ~gate_grant (servers "answer")));
-  assert_server_gone "approved" fixture
+    (answer_of (asked ~gate_grant:(grant approved) (servers "answer")));
+  assert_server_gone "approved" fixture;
+  Sys.remove (payload_pid fixture);
+  parked "the approval ran its question already" (asked ~gate_grant:(grant approved) (servers "answer"));
+  let replaced = approve () in
+  let gate_grant = grant replaced in
+  parked "another server under the grant" (asked ~gate_grant (servers ~target:"/elsewhere.py" "answer"));
+  check bool "the approval of the replaced question is spent" true
+    (ok Keeper_approval_queue_result.grant_error_to_string
+       (Keeper_approval_queue.approved_resolution_request ~base_path ~id:replaced)
+     = None);
+  parked "the replaced question does not run either" (asked ~gate_grant (servers "answer"))
 
 (* --- the reference index, looked for on the endpoint --------------------- *)
 

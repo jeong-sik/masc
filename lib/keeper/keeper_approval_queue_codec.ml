@@ -24,13 +24,20 @@ type persisted_delivery =
   ; remember_rule : bool
   ; rule_expires_at : float option
   ; created_by : string option
-  ; grant_consumed : bool
-  ; replay_outcome : resolution_replay_outcome option
+  ; progress : resolution_replay_outcome Approved_effect_laws.progress
+      (* Of an approval. A rejected request stays [Unspent]. *)
   ; resolved_at : float
       (* The [Resolved] row's own timestamp; it also names the day file that
          row is filed under, so a retry reads that one file. *)
   ; ledger : resolution_ledger
   }
+
+let is_spent (delivery : persisted_delivery) =
+  match delivery.progress with
+  | Unspent -> false
+  | Spent (_ : resolution_replay_outcome option) -> true
+;;
+
 let exact_request_context_version = 1
 
 let pending_entry_to_yojson
@@ -132,7 +139,7 @@ let persisted_delivery_to_yojson delivery =
     ; "remember_rule", `Bool delivery.remember_rule
     ; "rule_expires_at", Json_util.float_opt_to_json delivery.rule_expires_at
     ; "created_by", Json_util.string_opt_to_json delivery.created_by
-    ; "grant_consumed", `Bool delivery.grant_consumed
+    ; "grant_consumed", `Bool (is_spent delivery)
     ; "resolved_at", `Float delivery.resolved_at
     ; "ledger", `String (resolution_ledger_to_string delivery.ledger)
     ]
@@ -170,14 +177,15 @@ let replay_results_to_yojson ~base_path ~delivery_map =
       ~base_path
       delivery_map
       (fun delivery -> delivery.entry)
-    |> List.filter_map (fun delivery ->
-      Option.map
-        (fun outcome ->
-           `Assoc
+    |> List.filter_map (fun (delivery : persisted_delivery) ->
+      match delivery.progress with
+      | Unspent | Spent None -> None
+      | Spent (Some outcome) ->
+        Some
+          (`Assoc
              [ "approval_id", `String delivery.entry.id
              ; "outcome", resolution_replay_outcome_to_yojson outcome
-             ])
-        delivery.replay_outcome)
+             ]))
   in
   `Assoc
     [ "version", `Int replay_results_store_version
@@ -663,8 +671,8 @@ let persisted_delivery_of_yojson ~base_path json =
       ; remember_rule
       ; rule_expires_at
       ; created_by
-      ; grant_consumed
-      ; replay_outcome = None
+        (* The result is in a file of its own and joins afterwards. *)
+      ; progress = (if grant_consumed then Spent None else Unspent)
       ; resolved_at
       ; ledger
       }

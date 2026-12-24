@@ -1528,8 +1528,8 @@ let direct_gate_waits ~base_path ~keeper_name =
   with_owner_command ~base_path ~keeper_name Keeper_owner.direct_gate_waits
 let direct_gate_obligations ~base_path ~keeper_name ~operation_id =
   with_owner_command ~base_path ~keeper_name (fun owner -> Keeper_owner.direct_gate_obligations owner ~operation_id)
-let direct_gate_resumed ~base_path ~keeper_name ~operation_id =
-  with_owner_command ~base_path ~keeper_name (fun owner -> Keeper_owner.direct_gate_resumed owner ~operation_id)
+let direct_gate_told ~base_path ~keeper_name ~operation_id =
+  with_owner_command ~base_path ~keeper_name (fun owner -> Keeper_owner.direct_gate_told owner ~operation_id)
 let defer_direct_gate ~base_path ~keeper_name ~operation_id ~execution_digest ~waiting =
   with_owner_command ~base_path ~keeper_name (fun owner -> Keeper_owner.defer_direct_gate owner ~operation_id ~execution_digest ~waiting)
 let resolve_direct_gate ~base_path ~keeper_name ~operation_id ~resolution =

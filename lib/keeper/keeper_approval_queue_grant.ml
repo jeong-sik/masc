@@ -4,10 +4,6 @@ open Keeper_approval_queue_codec
 open Keeper_approval_queue_registry
 open Keeper_approval_queue_persist
 
-type approved_delivery_lookup =
-  | Approved_delivery_unconsumed of persisted_delivery
-  | Approved_delivery_consumed of persisted_delivery
-
 type grant_consumption_commit =
   | Consumption_without_audit of grant_consumption
   | Consumption_with_audit of persisted_delivery
@@ -72,10 +68,7 @@ let approved_delivery_unlocked ~base_path ~id =
        then Error (grant_workspace_mismatch ~base_path id stored_base_path)
        else
          (match delivery.decision with
-          | Decision.Approve ->
-            if delivery.grant_consumed
-            then Ok (Approved_delivery_consumed delivery)
-            else Ok (Approved_delivery_unconsumed delivery)
+          | Decision.Approve -> Ok delivery
           | Decision.Reject _ ->
             Error (Grant_resolution_not_approved id))
      | None ->
@@ -92,18 +85,18 @@ let approved_delivery_unlocked ~base_path ~id =
         | None -> Error (Grant_resolution_missing id)))
 ;;
 
+let request_of_delivery (delivery : persisted_delivery) : approved_resolution_request =
+  { keeper_name = delivery.entry.keeper_name
+  ; tool_name = delivery.entry.tool_name
+  ; input = delivery.entry.input
+  }
+;;
+
 let approved_resolution_request ~base_path ~id =
   with_pending_store_lock (fun () ->
-    match approved_delivery_unlocked ~base_path ~id with
-    | Error _ as error -> error
-    | Ok (Approved_delivery_consumed _) -> Ok None
-    | Ok (Approved_delivery_unconsumed delivery) ->
-      Ok
-        (Some
-           { keeper_name = delivery.entry.keeper_name
-           ; tool_name = delivery.entry.tool_name
-           ; input = delivery.entry.input
-           }))
+    approved_delivery_unlocked ~base_path ~id
+    |> Result.map (fun delivery ->
+      if is_spent delivery then None else Some (request_of_delivery delivery)))
 ;;
 
 (* The same keeper and exact continuation own both the opportunity to
@@ -113,8 +106,8 @@ let review_on_route ~base_path ~id ~keeper_name ~channel ~spent =
   with_pending_store_lock (fun () ->
     match approved_delivery_unlocked ~base_path ~id with
     | Error _ as error -> error
-    | Ok (Approved_delivery_consumed _) when not spent -> Ok None
-    | Ok (Approved_delivery_unconsumed delivery | Approved_delivery_consumed delivery) ->
+    | Ok delivery when is_spent delivery && not spent -> Ok None
+    | Ok delivery ->
       if String.equal keeper_name delivery.entry.keeper_name
          && Keeper_continuation_channel.same_route channel delivery.entry.continuation_channel
       then Ok (review_of_delivery delivery)
@@ -123,14 +116,6 @@ let review_on_route ~base_path ~id ~keeper_name ~channel ~spent =
 
 let approved_review ~base_path ~id ~keeper_name ~channel =
   review_on_route ~base_path ~id ~keeper_name ~channel ~spent:false
-;;
-
-let approved_resolution_state ~base_path ~id =
-  with_pending_store_lock (fun () ->
-    match approved_delivery_unlocked ~base_path ~id with
-    | Error _ as error -> error
-    | Ok (Approved_delivery_consumed _) -> Ok Resolution_consumed
-    | Ok (Approved_delivery_unconsumed _) -> Ok Resolution_unconsumed)
 ;;
 
 let matches_request (entry : pending_approval) ~keeper_name ~tool_name ~fingerprint =
@@ -146,14 +131,15 @@ let consumed_resolution_origin ~base_path ~id ~keeper_name ~tool_name ~input =
   let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint input in
   with_pending_store_lock (fun () ->
     match approved_delivery_unlocked ~base_path ~id with
-    | Ok (Approved_delivery_consumed { entry; source; created_by; replay_outcome = None; _ })
+    | Ok { entry; source; created_by; progress = Spent None; _ }
       when matches_request entry ~keeper_name ~tool_name ~fingerprint ->
       let human = match source with
         | Human_operator -> created_by
         | Always_allowed | Auto_judge -> None
       in
       Some (entry.continuation_channel, human)
-    | Ok (Approved_delivery_consumed _ | Approved_delivery_unconsumed _) | Error _ -> None)
+    | Ok { progress = Unspent | Spent (_ : resolution_replay_outcome option); _ }
+    | Error _ -> None)
 ;;
 
 (* Whatever was decided, and also while nothing is: this asks who asked. *)
@@ -171,28 +157,9 @@ let asked_in ~base_path ~id =
 
 let approved_resolution_delivery ~base_path ~id =
   with_pending_store_lock (fun () ->
-    match approved_delivery_unlocked ~base_path ~id with
-    | Error _ as error -> error
-    | Ok (Approved_delivery_unconsumed delivery) ->
-      Ok
-        { request =
-            { keeper_name = delivery.entry.keeper_name
-            ; tool_name = delivery.entry.tool_name
-            ; input = delivery.entry.input
-            }
-        ; state = Resolution_unconsumed
-        ; replay_outcome = delivery.replay_outcome
-        }
-    | Ok (Approved_delivery_consumed delivery) ->
-      Ok
-        { request =
-            { keeper_name = delivery.entry.keeper_name
-            ; tool_name = delivery.entry.tool_name
-            ; input = delivery.entry.input
-            }
-        ; state = Resolution_consumed
-        ; replay_outcome = delivery.replay_outcome
-        })
+    approved_delivery_unlocked ~base_path ~id
+    |> Result.map (fun (delivery : persisted_delivery) : approved_resolution_delivery ->
+      { request = request_of_delivery delivery; progress = delivery.progress }))
 ;;
 
 let resolution_replay_outcome_equal left right =
@@ -228,16 +195,15 @@ let record_consumed_resolution_replay ~base_path ~id ~outcome =
     | None ->
       (match approved_delivery_unlocked ~base_path ~id with
        | Error _ as error -> error
-       | Ok (Approved_delivery_unconsumed _) ->
-         Error (Grant_replay_not_consumed id)
-       | Ok (Approved_delivery_consumed delivery) ->
-         (match delivery.replay_outcome with
-          | Some existing when resolution_replay_outcome_equal existing outcome ->
+       | Ok delivery ->
+         (match delivery.progress with
+          | Unspent -> Error (Grant_replay_not_consumed id)
+          | Spent (Some existing) when resolution_replay_outcome_equal existing outcome ->
             Ok Replay_already_recorded
-          | Some _ -> Error (Grant_replay_outcome_conflict id)
-          | None ->
+          | Spent (Some _) -> Error (Grant_replay_outcome_conflict id)
+          | Spent None ->
             let updated_delivery =
-              { delivery with replay_outcome = Some outcome }
+              { delivery with progress = Spent (Some outcome) }
             in
             let updated_deliveries =
               SMap.add id updated_delivery (Atomic.get deliveries)
@@ -294,9 +260,9 @@ let review_wait_id review =
   with_pending_store_lock (fun () ->
     match approved_delivery_unlocked ~base_path ~id:entry.id with
     | Error _ as error -> error
-    | Ok (Approved_delivery_unconsumed delivery) ->
+    | Ok delivery when not (is_spent delivery) ->
       Ok (if matches_review (Some review) delivery then Some entry.id else None)
-    | Ok (Approved_delivery_consumed _) ->
+    | Ok (_ : persisted_delivery) ->
       Ok (Keeper_approval_queue_state.find_pending_id_in_map (Atomic.get pending)
             ~base_path ~keeper_name:entry.keeper_name ~tool_name:entry.tool_name
             ~input_hash:entry.input_hash ~origin:entry.origin ~task_id:entry.task_id
@@ -316,14 +282,14 @@ let consume
     with_pending_store_lock (fun () ->
       match approved_delivery_unlocked ~base_path ~id with
       | Error error -> Error error
-      | Ok (Approved_delivery_consumed _) ->
+      | Ok delivery when is_spent delivery ->
         Ok (Consumption_without_audit Consumption_already_committed)
-      | Ok (Approved_delivery_unconsumed delivery) ->
+      | Ok delivery ->
         if not (matches_review review delivery
                 && matches_request delivery.entry ~keeper_name ~tool_name ~fingerprint)
         then Ok (Consumption_without_audit Consumption_not_matching)
         else
-          let consumed_delivery = { delivery with grant_consumed = true } in
+          let consumed_delivery = { delivery with progress = Spent None } in
           let updated_deliveries =
             SMap.add id consumed_delivery (Atomic.get deliveries)
           in

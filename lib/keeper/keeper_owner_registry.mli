@@ -468,9 +468,9 @@ val direct_gate_waits : base_path:string -> keeper_name:string ->
   ((Keeper_chat_operation.Operation_id.t * Keeper_semantic_execution.gate_wait_state) list, command_error) result
 val direct_gate_obligations : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   (Keeper_semantic_execution.gate_obligation list, command_error) result
-val direct_gate_resumed : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
-  (Keeper_semantic_execution.gate_resolution option, command_error) result
-(** {!Keeper_chat_gate_wait.direct_gate_resumed}. *)
+val direct_gate_told : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
+  (Keeper_semantic_execution.gate_obligation option, command_error) result
+(** {!Keeper_chat_gate_wait.direct_gate_told}. *)
 val defer_direct_gate : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   execution_digest:string -> waiting:Keeper_semantic_execution.gate_wait -> (Keeper_chat_operation.t, command_error) result
 val resolve_direct_gate : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->

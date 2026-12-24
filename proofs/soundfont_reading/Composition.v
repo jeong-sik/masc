@@ -14,7 +14,6 @@ Module Stages := MusicStagesLaws.
 Module Font := SoundfontReadingLaws.
 
 Section Player.
-Variable font : Font.font.
 Variable rate : N.
 
 (** ---- What sounder.ml does ---- *)
@@ -32,38 +31,98 @@ Definition volume (key : nat) (r : Font.recording) : Stages.lengths :=
 (** The stages are counted in blocks, the life of a note in frames. *)
 Definition frames (blocks : N) : nat := N.to_nat (blocks * Stages.block).
 
+(** One preset of a font on its way in. [prepare] gives a list of steps, and the page runs
+    them in this order, with other calls between them if it likes. Each step finds the
+    recordings of [steps] next in line. *)
+Record preparation := {
+  its_font : Font.font;
+  called : nat * nat;
+  found : list (N * Font.recording);
+  steps : list (list Font.recording)
+}.
+
+(** sounder.ml does not keep the font beside the recordings of a preset. It is here so
+    that the theorems can name it. *)
 Record player := {
-  presets : list ((nat * nat) * list (N * Font.recording));
+  presets : list ((nat * nat) * (Font.font * list (N * Font.recording)));
   recordings : list (N * Font.recording);
+  preparations : list preparation;
   state : Notes.state
 }.
 
-Definition new : player := {| presets := []; recordings := []; state := Notes.silence |}.
+Definition new : player :=
+  {| presets := []; recordings := []; preparations := []; state := Notes.silence |}.
 
 Definition finds (p : player) (which : nat) : option Font.recording :=
   Notes.look N.eqb (N.of_nat which) (recordings p).
 
-Definition of_preset (bank program : nat) : list Font.recording :=
-  match Font.preset_for font (N.of_nat bank) (N.of_nat program) with
+Definition kept (p : player) (bank program : nat)
+    : option (Font.font * list (N * Font.recording)) :=
+  Notes.look Notes.same_line (bank, program) (presets p).
+
+Definition of_preset (f : Font.font) (bank program : nat) : list Font.recording :=
+  match Font.preset_for f (N.of_nat bank) (N.of_nat program) with
   | None => []
-  | Some x => Font.recordings font x
+  | Some x => Font.recordings f x
   end.
 
-(** The recordings of a preset with their numbers, then those that are taught now and
-    the tables after that. *)
-Definition recordings_for (p : player) (bank program : nat)
-    : list (N * Font.recording) * (list (N * Font.recording) * player) :=
-  match Notes.look Notes.same_line (bank, program) (presets p) with
-  | Some known => (known, ([], p))
-  | None =>
-      let found :=
-        Font.numbered (N.of_nat (length (recordings p))) (of_preset bank program) in
-      (found, (found,
-        {| presets := Notes.put Notes.same_line (bank, program) found (presets p);
-           recordings :=
-             fold_left (fun t r => Notes.put N.eqb (fst r) (snd r) t) found
-               (recordings p);
-           state := state p |}))
+(** Each step asks for the recordings of a font that has one zone of the preset and one
+    zone of its instrument. *)
+Definition one_by_one (f : Font.font) (x : Font.preset) : list (list Font.recording) :=
+  flat_map (fun o =>
+    match Font.entry (Font.instruments f) (fst o) with
+    | None => []
+    | Some i =>
+        map (fun n =>
+          Font.recordings
+            {| Font.sound_at := Font.sound_at f; Font.sound_size := Font.sound_size f;
+               Font.headers := Font.headers f;
+               Font.instruments :=
+                 [{| Font.for_all := Font.for_all i; Font.single := [n] |}];
+               Font.presets := Font.presets f |}
+            {| Font.bank := Font.bank x; Font.program := Font.program x;
+               Font.parts :=
+                 {| Font.for_all := Font.for_all (Font.parts x);
+                    Font.single := [(0%N, snd o)] |} |}) (Font.single i)
+    end) (Font.single (Font.parts x)).
+
+Definition prepared (f : Font.font) (bank program : nat) : preparation :=
+  {| its_font := f; called := (bank, program); found := [];
+     steps :=
+       match Font.preset_for f (N.of_nat bank) (N.of_nat program) with
+       | None => []
+       | Some x => one_by_one f x
+       end |}.
+
+Definition instead {A} (which : nat) (now : list A) (l : list A) : list A :=
+  firstn which l ++ now ++ skipn (S which) l.
+
+(** The recordings that a step teaches with their numbers, and the tables after that. The
+    last step teaches none. It puts the instrument there. *)
+Definition step (p : player) (which : nat) : list (N * Font.recording) * player :=
+  match nth_error (preparations p) which with
+  | None => ([], p)
+  | Some q =>
+      match steps q with
+      | [] =>
+          ([], {| presets :=
+                    Notes.put Notes.same_line (called q) (its_font q, found q) (presets p);
+                  recordings := recordings p;
+                  preparations := instead which [] (preparations p);
+                  state := state p |})
+      | now :: later =>
+          let learned := Font.numbered (N.of_nat (length (recordings p))) now in
+          (learned,
+            {| presets := presets p;
+               recordings :=
+                 fold_left (fun t r => Notes.put N.eqb (fst r) (snd r) t) learned
+                   (recordings p);
+               preparations :=
+                 instead which
+                   [{| its_font := its_font q; called := called q;
+                       found := found q ++ learned; steps := later |}] (preparations p);
+               state := state p |})
+      end
   end.
 
 Definition instruments (p : player) : Notes.instruments :=
@@ -72,35 +131,26 @@ Definition instruments (p : player) : Notes.instruments :=
               {| Notes.which := N.to_nat (fst r);
                  Notes.its_class := N.to_nat (Font.ending (snd r));
                  Notes.its_fades := frames (Stages.fades (volume key (snd r))) |})
-         (Font.struck (fst (recordings_for p bank program))
+         (Font.struck
+            (match kept p bank program with Some (_, known) => known | None => [] end)
             (N.of_nat key) (N.of_nat velocity));
      Notes.cut_fades := frames (Stages.cut_blocks rate) |}.
 
 Inductive call :=
-  | Prepare (bank program : nat)
+  | Prepare (f : Font.font) (bank program : nat)
+  | Step (which : nat)
   | Hear (port status first second : nat)
   | Pass (passed : nat)
   | Take_up (moment : Notes.state)
-  | Stop.
+  | Stop
+  | Release.
 
 Definition line_of (port status : nat) : Notes.line := (port, status mod 16).
 Definition message_of (status first second : nat) : Notes.message :=
   Notes.read (status / 16) first second.
 
-(** What the rules answer. *)
-Definition ruled (p : player) (c : call) : list Notes.order * Notes.state :=
-  match c with
-  | Prepare _ _ => ([], state p)
-  | Hear port status first second =>
-      Notes.hear (instruments p) (line_of port status) (message_of status first second)
-        (state p)
-  | Pass passed => Notes.pass passed (state p)
-  | Take_up moment => Notes.take_up moment (state p)
-  | Stop => Notes.stop_all (state p)
-  end.
-
-(** The channel, the key and the velocity, if the call is a strike. *)
-Definition strike (p : player) (c : call) : option (Notes.channel * nat * nat) :=
+(** The channel, the key and the velocity, if the call asks for a strike. *)
+Definition asks (p : player) (c : call) : option (Notes.channel * nat * nat) :=
   match c with
   | Hear port status first second =>
       match message_of status first second with
@@ -111,24 +161,50 @@ Definition strike (p : player) (c : call) : option (Notes.channel * nat * nat) :
   | _ => None
   end.
 
-(** The preset whose recordings are looked up. The rules ask what a key takes once in a
-    strike and never else. *)
-Definition looked_up (p : player) (c : call) : option (nat * nat) :=
+(** The same, if the instrument is there. The rules ask what a key takes once in a strike
+    and never else. *)
+Definition strike (p : player) (c : call) : option (Notes.channel * nat * nat) :=
+  match asks p c with
+  | Some (d, k, velocity) =>
+      match kept p (Notes.bank d) (Notes.program d) with
+      | Some _ => Some (d, k, velocity)
+      | None => None
+      end
+  | None => None
+  end.
+
+(** What the rules answer. A strike of an instrument that nobody prepared raises
+    [Not_prepared] before the state is written: no order comes, and nothing changes. *)
+Definition ruled (p : player) (c : call) : list Notes.order * Notes.state :=
   match c with
-  | Prepare bank program => Some (bank, program)
-  | _ => option_map (fun '(c, _, _) => (Notes.bank c, Notes.program c)) (strike p c)
+  | Prepare _ _ _ | Step _ => ([], state p)
+  | Hear port status first second =>
+      match asks p c, strike p c with
+      | Some _, None => ([], state p)
+      | _, _ =>
+          Notes.hear (instruments p) (line_of port status) (message_of status first second)
+            (state p)
+      end
+  | Pass passed => Notes.pass passed (state p)
+  | Take_up moment => Notes.take_up moment (state p)
+  | Stop => Notes.stop_all (state p)
+  | Release => Notes.take_up (Notes.without_notes (state p)) (state p)
   end.
 
 (** What the arithmetic is taught before the orders come, and the tables after that. *)
 Definition taught (p : player) (c : call) : list (N * Font.recording) * player :=
-  match looked_up p c with
-  | None => ([], p)
-  | Some (bank, program) => snd (recordings_for p bank program)
+  match c with
+  | Prepare f bank program =>
+      ([], {| presets := presets p; recordings := recordings p;
+              preparations := preparations p ++ [prepared f bank program];
+              state := state p |})
+  | Step which => step p which
+  | _ => ([], p)
   end.
 
 Definition after (p : player) (c : call) : player :=
   {| presets := presets (snd (taught p c)); recordings := recordings (snd (taught p c));
-     state := snd (ruled p c) |}.
+     preparations := preparations (snd (taught p c)); state := snd (ruled p c) |}.
 
 (** ---- What the arithmetic in tools/sound makes of it ---- *)
 
@@ -190,7 +266,7 @@ Definition possible (c : call) : Prop :=
   match c with
   | Hear _ _ _ second => second <= Notes.most
   | Take_up e => moment e
-  | Prepare _ _ | Pass _ | Stop => True
+  | Prepare _ _ _ | Step _ | Pass _ | Stop | Release => True
   end.
 
 (** A player that the page can bring about, and what the arithmetic was told until then of
@@ -204,14 +280,18 @@ Inductive reached : player -> (nat -> option voice) -> Prop :=
 
 Definition row (p : player) : list Font.recording := map snd (recordings p).
 
-(** The numbers are 0, 1, 2 and so on. What is kept for a preset is what the font has
-    for it, under numbers of the table. *)
+(** The numbers are 0, 1, 2 and so on. What is kept for a preset is what its font has for
+    it, under numbers of the table. What a preparation has found and has yet to find is
+    together what its font has. *)
 Definition tidy (p : player) : Prop :=
   recordings p = Font.numbered 0 (row p) /\
-  forall bank program known,
-    Notes.look Notes.same_line (bank, program) (presets p) = Some known ->
-    (exists n, known = Font.numbered n (of_preset bank program)) /\
-    incl known (recordings p).
+  (forall bank program f known,
+    kept p bank program = Some (f, known) ->
+    map snd known = of_preset f bank program /\ incl known (recordings p)) /\
+  (forall q, In q (preparations p) ->
+    map snd (found q) ++ concat (steps q) =
+      of_preset (its_font q) (fst (called q)) (snd (called q)) /\
+    incl (found q) (recordings p)).
 
 Lemma numbered_app : forall a b n,
   Font.numbered n (a ++ b) =
@@ -269,70 +349,114 @@ Qed.
 Lemma finds_it : forall p r,
   tidy p -> In r (recordings p) -> finds p (N.to_nat (fst r)) = Some (snd r).
 Proof.
-  intros p [i r] [Hrow _] H. unfold finds. cbn [fst snd]. rewrite Hrow in H |- *.
+  intros p [i r] (Hrow & _) H. unfold finds. cbn [fst snd]. rewrite Hrow in H |- *.
   apply Font.a_number_finds_its_recording in H. destruct H as [_ H].
   rewrite N.sub_0_r in H. rewrite N2Nat.id. exact (eq_trans (look_numbered _ 0 i) H).
 Qed.
 
-Lemma asking_the_font : forall p bank program,
-  tidy p ->
-  let '(known, (lessons, q)) := recordings_for p bank program in
-  tidy q /\ fold_left learns lessons (Some (row p)) = Some (row q) /\
-  incl (map snd lessons) (of_preset bank program) /\
-  (exists n, known = Font.numbered n (of_preset bank program)) /\
-  incl known (recordings q).
+(** The steps together find what the font has for the preset, in the same order. *)
+Lemma step_by_step : forall f x, concat (one_by_one f x) = Font.recordings f x.
 Proof.
-  intros p bank program [Hrow Hkept]. unfold recordings_for.
-  destruct (Notes.look Notes.same_line (bank, program) (presets p)) as [l |] eqn:E.
-  - destruct (Hkept _ _ _ E) as [Hn Hin].
-    split; [split; assumption |]. split; [reflexivity |]. split; [intros r [] |].
-    split; assumption.
-  - cbv zeta. replace (length (recordings p)) with (length (row p)) by apply length_map.
-    destruct (both_learn (of_preset bank program) (row p)) as [Learned Kept].
-    rewrite <- Hrow in Kept. rewrite Kept, Learned.
-    set (found := Font.numbered (N.of_nat (length (row p))) (of_preset bank program)).
-    assert (Row : map snd (recordings p ++ found) = row p ++ of_preset bank program)
-      by (unfold found; rewrite map_app, numbered_row; reflexivity).
-    split; [split | split; [| split; [| split]]]; unfold row; cbn [recordings presets];
-      rewrite ?Row.
-    + rewrite numbered_app, <- Hrow. reflexivity.
-    + intros b q k Hk. rewrite Notes.look_put in Hk.
-      destruct (Notes.same_line (b, q) (bank, program)) eqn:Es.
-      * apply Notes.same_line_is in Es. injection Es as -> ->. injection Hk as <-.
-        split; [eexists; reflexivity | apply incl_appr, incl_refl].
-      * destruct (Hkept _ _ _ Hk) as [Hn Hin].
-        split; [exact Hn | exact (incl_appl _ Hin)].
-    + reflexivity.
-    + unfold found. rewrite numbered_row. apply incl_refl.
-    + eexists. reflexivity.
-    + apply incl_appr, incl_refl.
+  intros f x. unfold one_by_one, Font.recordings at 2.
+  induction (Font.single (Font.parts x)) as [| o zones IH]; [reflexivity |].
+  cbn [flat_map]. rewrite concat_app, IH. f_equal.
+  destruct (Font.entry (Font.instruments f) (fst o)) as [i |]; [| reflexivity].
+  induction (Font.single i) as [| n ns IHn]; [reflexivity |].
+  cbn [map concat flat_map]. rewrite IHn. f_equal.
+  unfold Font.recordings. cbn. rewrite !app_nil_r. reflexivity.
 Qed.
 
-Lemma inside_the_font : forall bank program r,
-  In r (of_preset bank program) -> Font.lies_inside (Font.sound_size font) r.
+Lemma in_instead : forall A which now (l : list A) x,
+  In x (instead which now l) -> In x now \/ In x l.
 Proof.
-  intros bank program r H. unfold of_preset in H.
-  destruct (Font.preset_for font _ _) as [x |]; [| contradiction].
+  intros A which now l x H. unfold instead in H. rewrite !in_app_iff in H.
+  destruct H as [H | [H | H]]; [right | left; exact H | right].
+  - rewrite <- (firstn_skipn which l). apply in_or_app. left. exact H.
+  - rewrite <- (firstn_skipn (S which) l). apply in_or_app. right. exact H.
+Qed.
+
+Lemma inside_the_font : forall f bank program r,
+  In r (of_preset f bank program) -> Font.lies_inside (Font.sound_size f) r.
+Proof.
+  intros f bank program r H. unfold of_preset in H.
+  destruct (Font.preset_for f _ _) as [x |]; [| contradiction].
   apply in_flat_map in H. destruct H as (o & _ & H).
-  destruct (Font.entry (Font.instruments font) (fst o)) as [z |]; [| contradiction].
+  destruct (Font.entry (Font.instruments f) (fst o)) as [z |]; [| contradiction].
   apply in_flat_map in H. destruct H as (m & _ & H).
-  destruct (Font.entry (Font.headers font) (fst m)) as [h |]; [| contradiction].
+  destruct (Font.entry (Font.headers f) (fst m)) as [h |]; [| contradiction].
   exact (Font.recording_inside _ _ _ _ _ H).
 Qed.
+
+(** The font that the lessons of a call come from. *)
+Definition source (p : player) (c : call) : option Font.font :=
+  match c with
+  | Step which => option_map its_font (nth_error (preparations p) which)
+  | _ => None
+  end.
 
 Lemma teaching : forall p c,
   tidy p -> tidy (after p c) /\
   fold_left learns (fst (taught p c)) (Some (row p)) = Some (row (after p c)) /\
   forall r, In r (map snd (fst (taught p c))) ->
-    Font.lies_inside (Font.sound_size font) r.
+    exists f, source p c = Some f /\ Font.lies_inside (Font.sound_size f) r.
 Proof.
-  intros p c Ht. unfold after, tidy, row, taught. cbn [recordings presets].
-  destruct (looked_up p c) as [[bank program] |];
-    [| split; [exact Ht | split; [reflexivity | intros r []]]].
-  pose proof (asking_the_font p bank program Ht) as H.
-  destruct (recordings_for p bank program) as [known [lessons q]].
-  destruct H as (Hq & Hrow & Hin & _). split; [exact Hq | split; [exact Hrow |]].
-  intros r Hr. exact (inside_the_font _ _ _ (Hin r Hr)).
+  intros p c Ht.
+  assert (Same : tidy (after p c) /\ row (after p c) = row p /\ fst (taught p c) = [] ->
+    tidy (after p c) /\
+    fold_left learns (fst (taught p c)) (Some (row p)) = Some (row (after p c)) /\
+    forall r, In r (map snd (fst (taught p c))) ->
+      exists f, source p c = Some f /\ Font.lies_inside (Font.sound_size f) r).
+  { intros (H & Hr & He). rewrite He, Hr. split; [exact H | split; [reflexivity |]].
+    intros r []. }
+  destruct Ht as (Hrow & Hkept & Hfound).
+  destruct c as [f bank program | which | | | | |];
+    try (apply Same; split; [exact (conj Hrow (conj Hkept Hfound)) | split; reflexivity]).
+  - apply Same. split; [| split; reflexivity].
+    split; [exact Hrow | split; [exact Hkept |]]. intros q Hq. cbn in Hq.
+    apply in_app_iff in Hq. destruct Hq as [Hq | [<- | []]]; [exact (Hfound q Hq) |].
+    split; [| intros r []]. cbn [prepared found steps its_font called map app fst snd].
+    unfold of_preset. destruct (Font.preset_for f _ _) as [x |]; [| reflexivity].
+    apply step_by_step.
+  - unfold after, taught, source, step in *.
+    destruct (nth_error (preparations p) which) as [q |] eqn:Eq;
+      [| apply Same; split; [exact (conj Hrow (conj Hkept Hfound)) | split; reflexivity]].
+    destruct (Hfound q (nth_error_In _ _ Eq)) as [Hall Hin].
+    destruct (steps q) as [| now later] eqn:Es.
+    + apply Same. split; [| split; reflexivity].
+      cbn [concat] in Hall. rewrite app_nil_r in Hall.
+      split; [exact Hrow | split].
+      * intros b g f known Hk. unfold kept in Hk. cbn [snd presets] in Hk.
+        rewrite Notes.look_put in Hk.
+        destruct (Notes.same_line (b, g) (called q)) eqn:El; [| exact (Hkept _ _ _ _ Hk)].
+        apply Notes.same_line_is in El. rewrite <- El in Hall. injection Hk as <- <-.
+        split; [exact Hall | exact Hin].
+      * intros q' Hq'. apply in_instead in Hq'. destruct Hq' as [[] | Hq'].
+        exact (Hfound q' Hq').
+    + clear Same. cbn [fst snd presets recordings preparations option_map].
+      replace (length (recordings p)) with (length (row p)) by apply length_map.
+      destruct (both_learn now (row p)) as [Learned Kept].
+      rewrite <- Hrow in Kept.
+      set (lessons := Font.numbered (N.of_nat (length (row p))) now) in *.
+      assert (Row : map snd (recordings p ++ lessons) = row p ++ now)
+        by (unfold lessons; rewrite map_app, numbered_row; reflexivity).
+      split; [split; [| split] | split].
+      * unfold row. cbn [recordings]. rewrite Kept, Row, numbered_app, <- Hrow.
+        reflexivity.
+      * intros b g f known Hk. destruct (Hkept _ _ _ _ Hk) as [H1 H2].
+        split; [exact H1 |]. cbn [recordings]. rewrite Kept. exact (incl_appl _ H2).
+      * intros q' Hq'. cbn [preparations recordings] in *. rewrite Kept.
+        apply in_instead in Hq'. destruct Hq' as [[<- | []] | Hq'].
+        -- cbn [found steps its_font called]. split.
+           ++ rewrite map_app. unfold lessons. rewrite numbered_row, <- app_assoc.
+              exact Hall.
+           ++ apply incl_app; [apply incl_appl, Hin | apply incl_appr, incl_refl].
+        -- destruct (Hfound q' Hq') as [H1 H2].
+           split; [exact H1 | exact (incl_appl _ H2)].
+      * rewrite Learned. unfold row at 2. cbn [recordings]. rewrite Kept, Row. reflexivity.
+      * intros r Hr. unfold lessons in Hr. rewrite numbered_row in Hr.
+        exists (its_font q). split; [reflexivity |].
+        apply (inside_the_font _ (fst (called q)) (snd (called q))). rewrite <- Hall.
+        apply in_or_app. right. cbn [concat]. apply in_or_app. left. exact Hr.
 Qed.
 
 (** ---- The states ---- *)
@@ -430,38 +554,59 @@ Proof.
   intros p w H. induction H as [| p w c Hp (Hs & Hd & He & Ht) Hc].
   - destruct (a_moment_is_apart _ The_beginning) as [Hs Hd].
     split; [exact Hs | split; [exact Hd |]]. split; [intros n [] |].
-    split; [reflexivity | intros bank program known H; discriminate H].
-  - split; [| split; [| split; [| exact (proj1 (teaching p c Ht))]]];
-      cbn [after state];
-      destruct c as [bank program | port status first second | k | e |];
-      try assumption; cbn [ruled].
-    + exact (proj1 (Notes.every_message_can_be_followed _ _ _ _ Hs)).
-    + exact (proj1 (Notes.time_can_be_followed k _ Hs)).
-    + exact (proj1 (Notes.a_jump_can_be_followed _ _
-                      (proj1 (a_moment_is_apart _ Hc)) Hs)).
-    + exact (proj1 (Notes.a_stop_can_be_followed _ Hs)).
-    + exact (hearing_keeps_drums_apart _ _ _ _ _ _ Hc Hd).
-    + exact (same_channels_apart _ _ (Notes.turned_channels _ _) Hd).
-    + refine (same_channels_apart e _ _ (proj2 (a_moment_is_apart _ Hc))).
-      unfold Notes.take_up. destruct (Notes.turn_all _ _). reflexivity.
-    + exact (same_channels_apart _ _ (Notes.turned_channels _ _) Hd).
-    + exact (Notes.every_fade_has_a_limit _ _ _ _ _ (every_font_keeps_to_it p) He).
-    + apply Notes.turned_ends; [exact He |]. intros n remains Hn Hf.
-      destruct (He n Hn) as [_ H]. unfold Notes.faded in Hf.
-      destruct (Notes.now n) as [| | r]; [| | destruct (r <=? k)];
-        destruct Hf as [Hf | [Hf | Hf]]; try discriminate.
-      injection Hf as <-. specialize (H r eq_refl). lia.
-    + assert (Same : Notes.notes (snd (Notes.take_up e (state p))) =
-                     Notes.notes (snd (Notes.turned (Notes.as_in e) (state p))))
-        by (unfold Notes.take_up, Notes.turned; destruct (Notes.turn_all _ _);
-            reflexivity).
-      unfold Notes.ends_within. rewrite Same. apply Notes.turned_ends; [exact He |].
-      intros n remains Hn Hf. destruct (He n Hn) as [Hall H].
-      unfold Notes.as_in in Hf. cbv zeta in Hf. destruct (Notes.now n) as [| | r];
-        repeat match type of Hf with context [if ?b then _ else _] => destruct b end;
-        destruct Hf as [Hf | [Hf | Hf]]; try discriminate; injection Hf as <-;
-        [exact Hall | exact Hall | exact (H r eq_refl)].
-    + intros n Hn. rewrite Notes.a_stop_stops_everything in Hn. contradiction.
+    split; [reflexivity | split; [| intros q []]].
+    intros bank program f known H. discriminate H.
+  - assert (Jump : forall e, Notes.sound_state e -> drums_apart e ->
+      Notes.sound_state (snd (Notes.take_up e (state p))) /\
+      drums_apart (snd (Notes.take_up e (state p))) /\
+      Notes.ends_within longest_fade (snd (Notes.take_up e (state p)))).
+    { intros e Hes Hed.
+      split; [exact (proj1 (Notes.a_jump_can_be_followed _ _ Hes Hs)) | split].
+      - refine (same_channels_apart e _ _ Hed).
+        unfold Notes.take_up. destruct (Notes.turn_all _ _). reflexivity.
+      - assert (Same : Notes.notes (snd (Notes.take_up e (state p))) =
+                       Notes.notes (snd (Notes.turned (Notes.as_in e) (state p))))
+          by (unfold Notes.take_up, Notes.turned; destruct (Notes.turn_all _ _);
+              reflexivity).
+        unfold Notes.ends_within. rewrite Same. apply Notes.turned_ends; [exact He |].
+        intros n remains Hn Hf. destruct (He n Hn) as [Hall H].
+        unfold Notes.as_in in Hf. cbv zeta in Hf. destruct (Notes.now n) as [| | r];
+          repeat match type of Hf with context [if ?b then _ else _] => destruct b end;
+          destruct Hf as [Hf | [Hf | Hf]]; try discriminate; injection Hf as <-;
+          [exact Hall | exact Hall | exact (H r eq_refl)]. }
+    assert (Goes : Notes.sound_state (state (after p c)) /\
+                   drums_apart (state (after p c)) /\
+                   Notes.ends_within longest_fade (state (after p c)));
+      [| destruct Goes as (G1 & G2 & G3); split; [exact G1 | split; [exact G2 |]];
+         split; [exact G3 | exact (proj1 (teaching p c Ht))]].
+    cbn [after state].
+    destruct c as [f bank program | which | port status first second | k | e | |];
+      cbn [ruled]; try exact (conj Hs (conj Hd He)).
+    + assert (Heard :
+        Notes.sound_state (snd (Notes.hear (instruments p) (line_of port status)
+                                  (message_of status first second) (state p))) /\
+        drums_apart (snd (Notes.hear (instruments p) (line_of port status)
+                                  (message_of status first second) (state p))) /\
+        Notes.ends_within longest_fade
+          (snd (Notes.hear (instruments p) (line_of port status)
+                  (message_of status first second) (state p)))).
+      { split; [exact (proj1 (Notes.every_message_can_be_followed _ _ _ _ Hs)) | split].
+        - exact (hearing_keeps_drums_apart _ _ _ _ _ _ Hc Hd).
+        - exact (Notes.every_fade_has_a_limit _ _ _ _ _ (every_font_keeps_to_it p) He). }
+      destruct (asks _ _); [destruct (strike _ _) |];
+        [exact Heard | exact (conj Hs (conj Hd He)) | exact Heard].
+    + split; [exact (proj1 (Notes.time_can_be_followed k _ Hs)) | split].
+      * exact (same_channels_apart _ _ (Notes.turned_channels _ _) Hd).
+      * apply Notes.turned_ends; [exact He |]. intros n remains Hn Hf.
+        destruct (He n Hn) as [_ H]. unfold Notes.faded in Hf.
+        destruct (Notes.now n) as [| | r]; [| | destruct (r <=? k)];
+          destruct Hf as [Hf | [Hf | Hf]]; try discriminate.
+        injection Hf as <-. specialize (H r eq_refl). lia.
+    + destruct (a_moment_is_apart _ Hc) as [Hes Hed]. exact (Jump e Hes Hed).
+    + split; [exact (proj1 (Notes.a_stop_can_be_followed _ Hs)) | split].
+      * exact (same_channels_apart _ _ (Notes.turned_channels _ _) Hd).
+      * intros n Hn. rewrite Notes.a_stop_stops_everything in Hn. contradiction.
+    + apply Jump; [| exact Hd]. split; [constructor | split]; intros n [].
 Qed.
 
 (** ---- Quiet, drums and lessons ---- *)
@@ -512,20 +657,20 @@ Proof.
     unfold longest_fade, frames, Stages.fade, Stages.block in Hsum. lia.
 Qed.
 
-(** What the font gives the tenth channel of a port is a drum kit, or nothing. No other
+(** What a font gives the tenth channel of a port is a drum kit, or nothing. No other
     channel is ever given a kit. *)
-Theorem only_the_tenth_channel_gets_a_kit : forall p w port channel x,
+Theorem only_the_tenth_channel_gets_a_kit : forall f p w port channel x,
   reached p w ->
   let c := Notes.channel_of (state p) (port, channel) in
-  Font.preset_for font (N.of_nat (Notes.bank c)) (N.of_nat (Notes.program c)) = Some x ->
+  Font.preset_for f (N.of_nat (Notes.bank c)) (N.of_nat (Notes.program c)) = Some x ->
   (Font.bank x = Font.drums <-> channel = Notes.drum_line).
 Proof.
-  intros p w port channel x H. cbv zeta.
+  intros f p w port channel x H. cbv zeta.
   destruct (what_is_reached _ _ H) as (_ & Hd & _).
   specialize (Hd (port, channel)). cbn [snd] in Hd. rewrite <- Hd.
   generalize (Notes.channel_of (state p) (port, channel)). intros c.
   assert (Called : forall b q (y : Font.preset),
-    find (Font.is_called b q) (Font.presets font) = Some y -> Font.bank y = b).
+    find (Font.is_called b q) (Font.presets f) = Some y -> Font.bank y = b).
   { intros b q y Hy. apply find_some in Hy. destruct Hy as [_ Hy].
     apply andb_prop in Hy as [Hy _]. exact (proj1 (N.eqb_eq _ _) Hy). }
   assert (Kit : N.of_nat (Notes.bank c) = Font.drums <-> Notes.bank c = Notes.drum_bank)
@@ -540,13 +685,14 @@ Qed.
 
 (** Every recording is taught under the number that the arithmetic expects next, so the
     host and the arithmetic have the same ones under the same numbers. Each lies inside
-    the samples of the font. One that did not, or a wrong number, would stop the sound for
+    the samples of the font that it comes from, whichever fonts are prepared and however
+    their steps take turns. One that did not, or a wrong number, would stop the sound for
     good (sound.rs, [obey]). *)
 Theorem the_arithmetic_takes_every_recording : forall p w c,
   reached p w ->
   fold_left learns (fst (taught p c)) (Some (row p)) = Some (row (after p c)) /\
   forall r, In r (map snd (fst (taught p c))) ->
-    Font.lies_inside (Font.sound_size font) r.
+    exists f, source p c = Some f /\ Font.lies_inside (Font.sound_size f) r.
 Proof.
   intros p w c H. destruct (what_is_reached _ _ H) as (_ & _ & _ & Ht).
   exact (proj2 (teaching p c Ht)).
@@ -658,7 +804,8 @@ Ltac note_by_note f :=
   repeat match goal with H : Notes.now _ = _ |- _ => rewrite H end;
   reflexivity.
 
-(** A call that is no strike moves channels and turns notes. *)
+(** A call that is no strike, or a strike of an instrument that is not there, moves
+    channels and turns notes. *)
 Lemma no_strike_is : forall p c,
   strike p c = None ->
   exists moves f,
@@ -668,10 +815,27 @@ Lemma no_strike_is : forall p c,
 Proof.
   intros p c Hc. set (ns := Notes.notes (state p)).
   assert (Stays : forall x, told_right 0 x (stays x)) by note_by_note stays.
-  destruct c as [bank program | port status first second | k | e |];
-    cbn [ruled passed strike] in *.
-  - exists [], stays. rewrite staying. repeat split; [constructor | exact Stays].
-  - set (l := line_of port status) in *. unfold Notes.hear.
+  assert (Same : exists moves f,
+    only_moves moves /\ (forall x, told_right 0 x (f x)) /\
+    [] = moves ++ fst (Notes.turn_all f ns) /\ ns = snd (Notes.turn_all f ns)).
+  { exists [], stays. rewrite staying. repeat split; [constructor | exact Stays]. }
+  assert (Jump : forall e, exists moves f,
+    only_moves moves /\ (forall x, told_right 0 x (f x)) /\
+    fst (Notes.take_up e (state p)) = moves ++ fst (Notes.turn_all f ns) /\
+    Notes.notes (snd (Notes.take_up e (state p))) = snd (Notes.turn_all f ns)).
+  { intros e. exists (map (fun l => Notes.Moves l (Notes.channel_of e l))
+              (map fst (Notes.channels (state p) ++ Notes.channels e))), (Notes.as_in e).
+    unfold Notes.take_up. fold ns. destruct (Notes.turn_all _ ns). repeat split.
+    - apply Forall_forall. intros o Ho. apply in_map_iff in Ho.
+      destruct Ho as (line & <- & _). exact I.
+    - note_by_note Notes.as_in. }
+  destruct c as [f bank program | which | port status first second | k | e | |];
+    cbn [ruled passed]; [exact Same | exact Same | | | exact (Jump e) | | apply Jump].
+  - rewrite Hc. unfold strike in Hc.
+    destruct (asks p (Hear port status first second)) as [[[d k] velocity] |] eqn:Asks;
+      [exact Same |].
+    clear Hc Same Jump. rename Asks into Hc. cbn [asks] in Hc.
+    set (l := line_of port status) in *. unfold Notes.hear.
     pose proof (Notes.meet_notes l (state p)) as Hns. fold ns in Hns.
     assert (Hmeet : only_moves (fst (Notes.meet l (state p))))
       by (unfold Notes.meet; destruct (Notes.look _ _ _); repeat constructor).
@@ -706,12 +870,6 @@ Proof.
   - exists [], (Notes.faded k). unfold Notes.pass, Notes.turned. fold ns.
     destruct (Notes.turn_all _ ns). repeat split; [constructor |].
     note_by_note Notes.faded.
-  - exists (map (fun l => Notes.Moves l (Notes.channel_of e l))
-              (map fst (Notes.channels (state p) ++ Notes.channels e))), (Notes.as_in e).
-    unfold Notes.take_up. fold ns. destruct (Notes.turn_all _ ns). repeat split.
-    + apply Forall_forall. intros o Ho. apply in_map_iff in Ho.
-      destruct Ho as (line & <- & _). exact I.
-    + note_by_note Notes.as_in.
   - exists [], (fun _ => Notes.Is_over). unfold Notes.stop_all, Notes.turned. fold ns.
     destruct (Notes.turn_all _ ns). repeat split; [constructor |].
     intros x q. cbn. rewrite Nat.eqb_refl. reflexivity.
@@ -732,8 +890,12 @@ Lemma a_strike_is : forall p c d k velocity,
     Notes.notes (snd (ruled p c)) = snd twice ++ snd begins.
 Proof.
   intros p c d k velocity Hc.
-  destruct c as [| port status first second | | |]; try discriminate Hc.
-  cbn [strike ruled] in *. set (l := line_of port status) in *.
+  destruct c as [| | port status first second | | | |]; try discriminate Hc.
+  cbn [ruled]. rewrite Hc. unfold strike in Hc.
+  destruct (asks p (Hear port status first second)) as [[[d' k'] velocity'] |] eqn:Asks;
+    [| discriminate Hc].
+  destruct (kept p _ _); [| discriminate Hc]. injection Hc as -> -> ->.
+  rename Asks into Hc. cbn [asks] in Hc. set (l := line_of port status) in *.
   destruct (message_of status first second); try discriminate Hc.
   injection Hc as Hd -> ->.
   unfold Notes.hear. pose proof (Notes.meet_notes l (state p)) as Hns.
@@ -789,36 +951,51 @@ Proof.
       specialize (Hns y Hy). lia.
 Qed.
 
-(** A strike looks its recordings up, and all of them are then in the table. *)
+(** A strike finds its instrument, and all recordings of it are in the table. *)
 Lemma a_strike_looks_up : forall p c d k velocity,
   tidy p -> strike p c = Some (d, k, velocity) ->
-  let known := fst (recordings_for p (Notes.bank d) (Notes.program d)) in
-  (exists n, known = Font.numbered n (of_preset (Notes.bank d) (Notes.program d))) /\
-  forall r, In r known -> finds (after p c) (N.to_nat (fst r)) = Some (snd r).
+  exists f known,
+    kept p (Notes.bank d) (Notes.program d) = Some (f, known) /\
+    map snd known = of_preset f (Notes.bank d) (Notes.program d) /\
+    forall r, In r known -> finds (after p c) (N.to_nat (fst r)) = Some (snd r).
 Proof.
-  intros p c d k velocity Ht Hc. cbv zeta.
-  assert (Up : looked_up p c = Some (Notes.bank d, Notes.program d)).
-  { destruct c; try discriminate Hc. cbn [looked_up]. rewrite Hc. reflexivity. }
-  pose proof (asking_the_font p (Notes.bank d) (Notes.program d) Ht) as H.
-  unfold after, finds, taught. rewrite Up. cbn [recordings].
-  destruct (recordings_for p _ _) as [known [lessons q]]. cbn [fst snd] in *.
-  destruct H as (Hq & _ & _ & Hn & Hin). split; [exact Hn |].
-  intros r Hr. exact (finds_it q r Hq (Hin r Hr)).
+  intros p c d k velocity Ht Hc.
+  destruct c as [| | port status first second | | | |]; try discriminate Hc.
+  unfold strike in Hc. destruct (asks _ _) as [[[d' k'] velocity'] |]; [| discriminate Hc].
+  destruct (kept p (Notes.bank d') (Notes.program d')) as [[f known] |] eqn:Hk;
+    [| discriminate Hc].
+  injection Hc as -> -> ->. exists f, known. rewrite Hk.
+  destruct (proj1 (proj2 Ht) _ _ _ _ Hk) as [Hall Hin].
+  split; [reflexivity | split; [exact Hall |]].
+  intros r Hr. exact (finds_it p r Ht (Hin r Hr)).
 Qed.
 
 (** What the font names for a strike: the recordings of the zones that take the tuned key
-    and the velocity, in the preset for the bank and program of the channel. *)
+    and the velocity, in the preset for the bank and program of the channel. The font is
+    the one that gave this instrument last. *)
 Definition named (p : player) (c : call) : list Font.recording :=
   match strike p c with
   | None => []
   | Some (d, k, velocity) =>
-      match Font.preset_for font (N.of_nat (Notes.bank d)) (N.of_nat (Notes.program d))
-      with
+      match kept p (Notes.bank d) (Notes.program d) with
       | None => []
-      | Some x =>
-          Font.zone_by_zone font x (N.of_nat (Notes.tuned d k)) (N.of_nat velocity)
+      | Some (f, _) =>
+          match Font.preset_for f (N.of_nat (Notes.bank d)) (N.of_nat (Notes.program d))
+          with
+          | None => []
+          | Some x =>
+              Font.zone_by_zone f x (N.of_nat (Notes.tuned d k)) (N.of_nat velocity)
+          end
       end
   end.
+
+Lemma struck_picks : forall l key velocity,
+  map snd (Font.struck l key velocity) = filter (Font.gets key velocity) (map snd l).
+Proof.
+  intros l key velocity. unfold Font.struck. induction l as [| r l IH]; [reflexivity |].
+  cbn [filter map]. destruct (Font.gets key velocity (snd r)); cbn [map]; rewrite IH;
+    reflexivity.
+Qed.
 
 (** The notes that a call begins play these recordings, one each and in this order, and no
     others. A number always finds its recording, so the host never looks in vain. *)
@@ -828,14 +1005,14 @@ Theorem every_note_plays_what_the_font_names : forall p w c,
 Proof.
   intros p w c H. destruct (what_is_reached _ _ H) as ((Honce & _) & _ & _ & Ht).
   unfold named. destruct (strike p c) as [[[d k] velocity] |] eqn:Hc.
-  - destruct (a_strike_looks_up p c d k velocity Ht Hc) as [(n & Hn) Hfinds].
-    destruct (a_strike_is p c d k velocity Hc)
+  - destruct (a_strike_looks_up p c d k velocity Ht Hc)
+      as (f0 & known & Hk & Hall & Hfinds).
+    rewrite Hk. destruct (a_strike_is p c d k velocity Hc)
       as (moves & f & g & l & Hm & Hf & Hg & -> & _).
     destruct (turning_tells_right 0 f _ Honce Hf) as (B1 & _).
     destruct (turning_tells_right 0 g _ (Notes.turn_all_once f _ Honce) Hg) as (B2 & _).
     destruct (moves_leave_notes_alone moves Hm) as [B0 _].
-    rewrite !begun_app, B0, B1, B2. cbn [app instruments Notes.takes].
-    set (known := fst (recordings_for p (Notes.bank d) (Notes.program d))) in *.
+    rewrite !begun_app, B0, B1, B2. cbn [app instruments Notes.takes]. rewrite Hk.
     set (picked := Font.struck known (N.of_nat (Notes.tuned d k)) (N.of_nat velocity)).
     transitivity (map (fun r => finds (after p c) (N.to_nat (fst r))) picked).
     { generalize (Notes.next_number (state p)) as m. generalize picked as rs. intros rs.
@@ -845,9 +1022,10 @@ Proof.
     transitivity (map Some (map snd picked)).
     + rewrite map_map. apply map_ext_in. intros r Hr. apply filter_In in Hr.
       exact (Hfinds r (proj1 Hr)).
-    + unfold picked. rewrite Hn. unfold of_preset.
-      destruct (Font.preset_for font _ _) as [x |]; [| reflexivity].
-      f_equal. apply Font.picking_is_zone_by_zone.
+    + unfold picked. rewrite struck_picks, Hall. unfold of_preset.
+      destruct (Font.preset_for f0 _ _) as [x |]; [| reflexivity].
+      f_equal. rewrite <- (Font.picking_is_zone_by_zone f0 x 0), struck_picks, numbered_row.
+      reflexivity.
   - destruct (no_strike_is p c Hc) as (moves & f & Hm & Hf & -> & _).
     destruct (turning_tells_right _ f _ Honce Hf) as (B & _).
     destruct (moves_leave_notes_alone moves Hm) as [B0 _].
@@ -867,7 +1045,7 @@ Proof.
   intros n. destruct (what_is_reached _ _ Hp) as ((Honce & Hless & _) & _ & _ & Ht).
   unfold heard. rewrite IH. cbn [after state].
   destruct (strike p c) as [[[d k] velocity] |] eqn:Hc.
-  - destruct (a_strike_looks_up p c d k velocity Ht Hc) as [_ Hfinds].
+  - destruct (a_strike_looks_up p c d k velocity Ht Hc) as (f0 & known & Hk & _ & Hfinds).
     destruct (a_strike_is p c d k velocity Hc)
       as (moves & f & g & l & Hm & Hf & Hg & Orders & ->).
     rewrite Orders, !fold_left_app, (proj2 (moves_leave_notes_alone moves Hm)).
@@ -877,7 +1055,8 @@ Proof.
     replace (passed c) with 0 by (destruct c; try discriminate Hc; reflexivity).
     rewrite T1, <- (no_time (sounding _ n)), T2.
     apply beginning_tells_right.
-    + intros r Hr. cbn [instruments Notes.takes] in Hr. apply in_map_iff in Hr.
+    + intros r Hr. cbn [instruments Notes.takes] in Hr. rewrite Hk in Hr.
+      apply in_map_iff in Hr.
       destruct Hr as (it & <- & Hit). apply filter_In in Hit. exists (snd it).
       split; [exact (Hfinds it (proj1 Hit)) | reflexivity].
     + intros x Hx. apply (in_map Notes.number) in Hx.
@@ -907,8 +1086,7 @@ Definition a_font (bank : N) (zones : list Font.zone) : Font.font :=
                 Font.single :=
                   [(0%N, {| Font.settings := []; Font.movers := [] |})] |} |}] |}.
 
-Definition played (f : Font.font) (calls : list call) : player :=
-  fold_left (after f 44100) calls new.
+Definition played (calls : list call) : player := fold_left (after 44100) calls new.
 Definition lives (p : player) : list Notes.life := map Notes.now (Notes.notes (state p)).
 
 (** A closed and an open hi-hat of one class, so each ends the other. *)
@@ -917,6 +1095,10 @@ Definition hats : Font.font :=
     {| Font.settings := [(Font.key_range, key + 256 * key); (Font.names_class, 1)]%N;
        Font.movers := [] |} in
   a_font Font.drums [hat 42%N; hat 46%N].
+(** The kit, one step for each zone and the last one. The first channel gets nothing for
+    bank 127, but the page prepares that too. *)
+Definition kit_there : list call := [Prepare hats 128 0; Step 0; Step 0; Step 0].
+Definition nothing_there : list call := [Prepare hats 127 0; Step 0].
 Definition strike_open : call := Hear 0 153 46 100.
 Definition lift_open : call := Hear 0 137 46 64.
 Definition strike_closed : call := Hear 0 153 42 100.
@@ -925,14 +1107,15 @@ Definition strike_closed : call := Hear 0 153 42 100.
     down, and a note fades for 11 more blocks. At this rate the longest fade has 70,004,
     which is 102 seconds. *)
 Example a_lifted_hat_only_fades :
-  let p := played hats [strike_open; lift_open] in
-  (exists w, reached hats 44100 p w) /\ lives p = [Notes.Falling (frames 11)] /\
+  let p := played (kit_there ++ [strike_open; lift_open]) in
+  (exists w, reached 44100 p w) /\ lives p = [Notes.Falling (frames 11)] /\
   (forall l, Notes.pedal (Notes.channel_of (state p) l) = false) /\
   Stages.fade 44100 Stages.longest = 70004%N.
 Proof.
   cbv zeta. split; [| split; [vm_compute; reflexivity |]].
-  - eexists. unfold played. cbn [fold_left].
-    eapply After; [eapply After; [apply At_first |] |]; apply Nat.leb_le; reflexivity.
+  - eexists. unfold played. cbn [fold_left app kit_there].
+    repeat (eapply After; [| first [exact I | apply Nat.leb_le; reflexivity]]).
+    apply At_first.
   - split; [| vm_compute; reflexivity]. intros [[| port] channel]; [| reflexivity].
     do 10 (destruct channel as [| channel]; [reflexivity |]). reflexivity.
 Qed.
@@ -942,9 +1125,18 @@ Qed.
     blocks: a listener can hear the open one ring on under the closed one for up to 316
     thousandths. *)
 Example a_cut_can_make_a_note_ring_longer :
-  lives (played hats [strike_open; lift_open; strike_closed]) =
+  lives (played (kit_there ++ [strike_open; lift_open; strike_closed])) =
     [Notes.Falling (frames 218); Notes.Held].
 Proof. vm_compute. reflexivity. Qed.
+
+(** Until the last step the kit is not there, and a strike changes nothing. Prepared
+    again it is taught again, and a strike takes the new recordings: the open hi-hat is
+    number 1 the first time and number 3 after that. *)
+Example a_kit_is_there_after_its_last_step :
+  let begins calls := begun (fst (ruled 44100 (played calls) strike_open)) in
+  begins [] = [] /\ begins [Prepare hats 128 0; Step 0; Step 0] = [] /\
+  begins kit_there = [1] /\ begins (kit_there ++ kit_there) = [3].
+Proof. vm_compute. repeat split; reflexivity. Qed.
 
 (** Nothing above says that the stages follow all that a zone asks for. This one fixes its
     key at 60, and dies away faster the higher the key. The pitch follows the fixed key
@@ -978,7 +1170,9 @@ Proof. vm_compute. split; reflexivity. Qed.
 (** Data above 127 would break the drums: after a bank of 128 the first channel plays the
     kit. *)
 Example a_bank_of_128_would_give_the_first_channel_a_kit :
-  let strike_after bank := lives (played hats [Hear 0 176 0 bank; Hear 0 144 46 100]) in
+  let strike_after bank :=
+    lives (played (kit_there ++ nothing_there ++
+                   [Hear 0 176 0 bank; Hear 0 144 46 100])) in
   strike_after 127 = [] /\ strike_after 128 = [Notes.Held].
 Proof. vm_compute. split; reflexivity. Qed.
 

@@ -769,6 +769,51 @@ let retract_fixture ~base_path ~config ~keeper_id claim =
   | _ -> fail "the fixture retraction did not commit"
 ;;
 
+(* The input of a briefing request: the summary it goes on from, and the texts
+   of its entries. *)
+let briefing_input content =
+  let input =
+    String.split_on_char '\n' content
+    |> List.find (String.starts_with ~prefix:{|{"previous_summary"|})
+    |> Yojson.Safe.from_string
+  in
+  ( member "previous_summary" input
+  , member "entries" input
+    |> Yojson.Safe.Util.to_list
+    |> List.map (fun entry -> member "text" entry |> Yojson.Safe.Util.to_string) )
+;;
+
+(* The briefing takes one claim a request, and the first claim leaves the
+   Keeper's Memory while the second is asked. The briefing is read to its end
+   first; the next one starts without that claim. *)
+let test_briefing_is_read_to_its_end () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let read = Atomic.make [] in
+    let server, _ =
+      briefing_server ~sw ~net ~clock (fun content body ->
+        match briefing_input content with
+        | previous, [ claim ] ->
+          let earlier = Atomic.get read in
+          Atomic.set read ((previous <> `Null, claim) :: earlier);
+          (match earlier with
+           | [ (_, first) ] -> retract_fixture ~base_path ~config ~keeper_id:"writer" first
+           | _ -> ());
+          answered body
+        | _ -> too_large)
+    in
+    let goes_on () = List.rev_map fst (Atomic.get read) in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one"; "Fact two"; "Fact three" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check (list bool) "a claim that left does not start the briefing over"
+        [ false; true; true ] (goes_on ());
+      check int "the briefing covers every claim it started with" 3 (published_entries base_path);
+      after_pass ~clock base_path (fun () -> ignore (Curator.request ~base_path));
+      check (list bool) "the next briefing starts without it"
+        [ false; true; true; false; true ] (goes_on ());
+      check int "the next briefing covers the claims left" 2 (published_entries base_path)))
+;;
+
 let test_startup_recovery_and_partial_member_survival () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let log_path = Log_store.log_path ~base_path in
@@ -1226,6 +1271,10 @@ let () =
             "a briefing waits for the slot that did not refuse it"
             `Quick
             test_briefing_waits_for_the_slot_that_did_not_refuse
+        ; test_case
+            "a briefing is read to its end though a claim it read leaves"
+            `Quick
+            test_briefing_is_read_to_its_end
         ; test_case
             "startup log recovery aborts incomplete batches and preserves partial-member survival"
             `Quick

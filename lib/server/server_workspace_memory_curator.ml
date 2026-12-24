@@ -516,8 +516,8 @@ let publish_if_current (owner : owner) ~epoch write =
 (* How a briefing pass ended (RFC curator §4.5). *)
 type briefing_end =
   | Briefing_moved
-  (* A chunk was published or the state cleaned up: the owner runs again for
-     the next chunk. *)
+  (* A chunk was read or the state cleaned up: the pass asks for the next
+     chunk. *)
   | Briefing_idle
   (* Nothing to brief, no table for the lane or the lane off, or a new
      generation started during the pass. *)
@@ -1014,12 +1014,12 @@ let run_briefing ~base_path ~(owner : owner) ~woken_by =
            | Lane_ready lane -> brief ~base_path ~owner ~epoch ~woken_by ~directory ~render lane batch)))
 ;;
 
-(* One pass: classification, then the briefing. Gives whether the briefing
-   moved, so the owner runs again for its next chunk, and whether the
-   maintenance tick is to wake the owner. A classification pass asks every
-   request it has, so it does not run the owner again. A briefing that every
-   slot refused waits for a new generation or a change of its entries, not
-   for the tick. *)
+(* One pass: classification, then the briefing until it has nothing left to
+   ask. Claims leave the ledger only at the start of a pass, and a briefing
+   starts over when a claim it has read leaves. So its chunks are asked with no
+   other pass between them. Gives whether the maintenance tick is to wake the
+   owner. A briefing that every slot refused waits for a new generation or a
+   change of its entries, not for the tick. *)
 let run_pass ~base_path ~(owner : owner) ~woken_by =
   let started_at = Time_compat.now () in
   set_activity owner (Reading_stores { since = started_at });
@@ -1050,20 +1050,21 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
        (lane_standing_to_string standing)
    | Nothing_pending | Drained | Lane_silent -> ());
   Stdlib.Mutex.protect owner.mutex (fun () ->
-    let ended_at = Time_compat.now () in
     owner.classification <- Some classified;
-    owner.last_pass <- Some { started_at; ended_at; outcome = Ended classified };
-    owner.activity <- Writing_briefing { since = ended_at });
-  let briefed, briefing_retry =
+    owner.last_pass
+    <- Some { started_at; ended_at = Time_compat.now (); outcome = Ended classified });
+  let rec finish_briefing () =
+    set_activity owner (Writing_briefing { since = Time_compat.now () });
     match run_briefing ~base_path ~owner ~woken_by with
-    | Briefing_moved -> true, false
-    | Briefing_idle | Briefing_stands -> false, false
-    | Briefing_waits -> false, true
+    | Briefing_moved -> finish_briefing ()
+    | Briefing_idle | Briefing_stands -> false
+    | Briefing_waits -> true
     | Briefing_failed detail ->
       Log.Server.error "workspace curator briefing: %s" detail;
-      false, true
+      true
   in
-  briefed, retry_reads || awaits_tick classified || briefing_retry
+  let briefing_retry = finish_briefing () in
+  retry_reads || awaits_tick classified || briefing_retry
 ;;
 
 (* The caller holds [owner.mutex]. Resolving promises happens after releasing
@@ -1096,9 +1097,8 @@ let queue owner (reason : Narrowing.wake) =
         | Some queued -> Narrowing.combine_wake queued reason)
 ;;
 
-(* Five paths wake the owner: a Keeper Memory commit, a change of its lane, an
-   ask to start over, the maintenance tick, and a briefing that moved. Only the
-   tick is [Tick]. *)
+(* Four paths wake the owner: a Keeper Memory commit, a change of its lane, an
+   ask to start over, and the maintenance tick. Only the tick is [Tick]. *)
 let wake owner reason =
   let queued, resolver =
     Stdlib.Mutex.protect owner.mutex (fun () ->
@@ -1396,9 +1396,8 @@ let start ~sw ~config =
           drain ()
         | `Run woken_by ->
           (try
-             let progressed, retry = run_pass ~base_path ~owner ~woken_by in
-             Stdlib.Mutex.protect owner.mutex (fun () -> owner.observation_retry <- retry);
-             if progressed then ignore (wake owner Narrowing.Commit)
+             let retry = run_pass ~base_path ~owner ~woken_by in
+             Stdlib.Mutex.protect owner.mutex (fun () -> owner.observation_retry <- retry)
            with
            | Eio.Cancel.Cancelled _ as error -> raise error
            | exn ->

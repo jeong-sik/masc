@@ -36,7 +36,7 @@ export interface RackSyncInput {
   readonly mountedRef: RefObject<boolean>
   readonly store: RackSnapshot
   readonly refreshToken: number | undefined
-  /** The caller gave the first snapshot, so the mount reads none. */
+  /** The mount reads the first snapshot. It does not when the caller gave one. */
   readonly startsRead: boolean
   /** On a practice rack a read supplies the port catalogue and templates. It never selects a saved patch over a lesson. */
   readonly practising: boolean

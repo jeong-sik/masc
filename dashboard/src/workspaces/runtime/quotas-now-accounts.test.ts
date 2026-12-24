@@ -25,7 +25,6 @@ function runtime(id: string, standing: RuntimeStanding): RuntimeResolution {
     provider_id: id,
     model: 'm',
     effective_max_context: 200_000,
-    max_context_source: 'capability',
     max_output_tokens: null,
     is_local: false,
     quota_rest: null,
@@ -65,7 +64,7 @@ function account(
 }
 
 const declaredLane = (rows: readonly Row[]): RuntimeLaneSnapshot =>
-  ({ id: 'lane', declared: true, runtime_ids: rows.map((row) => row.runtime.id), order: 'fixed' })
+  ({ id: 'lane', runtime_ids: rows.map((row) => row.runtime.id), order: 'fixed' })
 
 function propsFor(
   rows: readonly Row[],
@@ -88,9 +87,6 @@ function propsFor(
     resolved: {
       kind: 'ready',
       data: {
-        default_route: null,
-        spare_lane: null,
-        default_runtime: null,
         runtimes,
         lanes,
         exact_lanes: exactLanes,
@@ -168,29 +164,16 @@ describe('the now tab accounts by standing', () => {
     expect(head).not.toContain(formatQuotaInstant(NOW + 600, NOW))
   })
 
-  it('counts an account in a lane a Keeper assignment makes on its own as in a lane, as the Keeper line does', () => {
-    // A Keeper on a bare runtime id dispatches through an undeclared lane of that id.
-    const bare = account('bare', standingOf('verified'))
-    const lanes: RuntimeLaneSnapshot[] = [{ id: bare.runtime.id, declared: false, runtime_ids: [bare.runtime.id], order: 'fixed' }]
-    const assignments: RuntimeAssignment[] = [
-      { keeper: 'k1', assignment_source: 'explicit', resolved: { kind: 'lane', id: bare.runtime.id } },
-    ]
-    draw(propsFor([bare], lanes, assignments))
-
-    expect(inGroup('verified', 'bare')).toBe(true)
-    expect(host.querySelector('[data-testid="qo-keeper-line"]')).toBeNull()
-  })
-
   it('names the Keepers whose lane holds no verified account, and only those', () => {
     const ok = account('ok', standingOf('verified'))
     const held = account('held', standingOf('deferred', 'window', NOW + 600))
     const lanes: RuntimeLaneSnapshot[] = [
-      { id: 'lane-ok', declared: true, runtime_ids: [ok.runtime.id], order: 'fixed' },
-      { id: 'lane-held', declared: true, runtime_ids: [held.runtime.id], order: 'fixed' },
+      { id: 'lane-ok', runtime_ids: [ok.runtime.id], order: 'fixed' },
+      { id: 'lane-held', runtime_ids: [held.runtime.id], order: 'fixed' },
     ]
     const assignments: RuntimeAssignment[] = [
-      { keeper: 'k-ok', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-ok' } },
-      { keeper: 'k-held', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-held' } },
+      { keeper: 'k-ok', resolved: { kind: 'lane', id: 'lane-ok' } },
+      { keeper: 'k-held', resolved: { kind: 'lane', id: 'lane-held' } },
     ]
     const onInspect = vi.fn()
     draw(propsFor([ok, held], lanes, assignments, { onInspect }))
@@ -302,7 +285,7 @@ describe('the now tab accounts by standing', () => {
   it('draws neither the Keeper line nor the accounts for a member, who reads no accounts', () => {
     const held = account('held', standingOf('deferred', 'window', NOW + 600))
     const assignments: RuntimeAssignment[] = [
-      { keeper: 'k-held', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane' } },
+      { keeper: 'k-held', resolved: { kind: 'lane', id: 'lane' } },
     ]
     draw(propsFor([held], [declaredLane([held])], assignments, { accounts: { kind: 'admin_only' } }))
     expect(host.querySelector('[data-testid="qo-keeper-line"]')).toBeNull()

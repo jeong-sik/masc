@@ -211,7 +211,6 @@ function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeRe
     provider_id: providerId,
     model: 'fixture-model',
     effective_max_context: 200_000,
-    max_context_source: 'capability',
     max_output_tokens: 16_384,
     is_local: false,
     quota_rest: null,
@@ -645,8 +644,6 @@ describe('workspaces/runtime', () => {
       seenUrls.push(url)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: 'default',
-          default_runtime: null,
           // The runtimes the three rendered accounts list.
           runtimes: [
             runtimeRow('openai.gpt', 'openai'),
@@ -785,8 +782,6 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: 'pool-a',
-          default_runtime: null,
           runtimes: [
             {
               id: 'claude_sub.sonnet',
@@ -794,7 +789,6 @@ describe('workspaces/runtime', () => {
               provider_id: 'claude_sub',
               model: 'sonnet',
               effective_max_context: 200_000,
-              max_context_source: 'capability',
               max_output_tokens: null,
               is_local: false,
               quota_rest: { cause: 'usage_read', reset_stated: true, until: nowSec + 10_800 },
@@ -807,7 +801,6 @@ describe('workspaces/runtime', () => {
               provider_id: 'codex_b',
               model: 'gpt',
               effective_max_context: 200_000,
-              max_context_source: 'capability',
               max_output_tokens: null,
               is_local: false,
               quota_rest: null,
@@ -816,8 +809,8 @@ describe('workspaces/runtime', () => {
             },
             runtimeRow('vibe_acp.devstral', 'vibe_acp'),
           ],
-          lanes: [{ id: 'pool-a', declared: true, runtime_ids: ['claude_sub.sonnet', 'codex_b.gpt'] }],
-          exact_lanes: { state: 'read', lanes: [] }, assignments: [{ keeper: 'wkbl-data', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'pool-a' } }],
+          lanes: [{ id: 'pool-a', runtime_ids: ['claude_sub.sonnet', 'codex_b.gpt'] }],
+          exact_lanes: { state: 'read', lanes: [] }, assignments: [{ keeper: 'wkbl-data', resolved: { kind: 'lane', id: 'pool-a' } }],
         }))
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody(scopes))
@@ -976,7 +969,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
-        return jsonResponse(runtimeResolvedGqlBody({ default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
+        return jsonResponse(runtimeResolvedGqlBody({ runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       const operation = graphqlOperation(url, init)
@@ -4236,8 +4229,6 @@ describe('workspaces/runtime', () => {
       requests.push({ url, operation })
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: 'primary',
-          default_runtime: null,
           runtimes: [{
             id: 'rt-paused',
             provider: 'anthropic',
@@ -4348,8 +4339,6 @@ describe('workspaces/runtime', () => {
       }
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: null,
-          default_runtime: null,
           runtimes: [],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
@@ -4420,8 +4409,6 @@ describe('workspaces/runtime', () => {
       }
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: null,
-          default_runtime: null,
           runtimes: [],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
@@ -4487,8 +4474,6 @@ describe('workspaces/runtime', () => {
       }
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: null,
-          default_runtime: null,
           runtimes: [],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
@@ -4536,8 +4521,6 @@ describe('workspaces/runtime', () => {
       requests.push({ url, operation })
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: 'primary',
-          default_runtime: null,
           runtimes: [],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
@@ -4870,8 +4853,6 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: 'default',
-          default_runtime: null,
           runtimes: [
             runtimeRow('quota.one', 'quota_plan', {
               quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 },
@@ -4991,7 +4972,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({ principal: { kind: 'human', id: 'acct-admin-1' }, role: whoamiRole })
     }
     if (isRuntimeResolvedGqlUrl(url)) {
-      return jsonResponse(runtimeResolvedGqlBody({ default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
+      return jsonResponse(runtimeResolvedGqlBody({ runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
     }
     if (isRuntimeAccountsGqlUrl(url)) {
       return jsonResponse(runtimeAccountsForbiddenGqlBody(ACCOUNTS_REFUSAL))
@@ -5047,7 +5028,7 @@ describe('workspaces/runtime', () => {
   const hiveStatusFetch = (hiveReads: string[]) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (isRuntimeResolvedGqlUrl(url)) {
-      return jsonResponse(runtimeResolvedGqlBody({ default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
+      return jsonResponse(runtimeResolvedGqlBody({ runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
     }
     const operation = graphqlOperation(url, init)
     if (operation === 'GraphqlHiveStatusReadQuery') {
@@ -5105,7 +5086,6 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
@@ -5177,7 +5157,6 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
@@ -5236,7 +5215,6 @@ describe('workspaces/runtime', () => {
       if (isRuntimeResolvedGqlUrl(url)) {
         if (resolvedDown) return jsonResponse({ error: 'runtime document busy' }, 503)
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
@@ -5295,7 +5273,6 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
-          default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
@@ -5412,22 +5389,19 @@ describe('workspaces/runtime', () => {
         if (isRuntimeResolvedGqlUrl(url)) {
           resolvedReads += 1
           return jsonResponse(runtimeResolvedGqlBody({
-            default_route: 'default',
-            default_runtime: null,
             runtimes: [{
               id: 'acme.coder',
               provider: 'acme_coding',
               provider_id: 'acme_coding',
               model: 'acme-coder-2',
               effective_max_context: 200_000,
-              max_context_source: 'capability',
               max_output_tokens: 16_384,
               is_local: false,
               quota_rest: resting() ? { cause: 'provider_quota_refused', reset_stated: true, until: restEndUnix } : null,
               standing: resting() ? standingOf('deferred', 'window', restEndUnix) : UNVERIFIED,
               last_success: null,
             }],
-            lanes: [{ id: 'default', declared: true, runtime_ids: ['acme.coder'] }],
+            lanes: [{ id: 'default', runtime_ids: ['acme.coder'] }],
             exact_lanes: { state: 'read', lanes: [] }, assignments: [],
           }))
         }
@@ -5493,14 +5467,12 @@ describe('workspaces/runtime', () => {
           resolvedReads += 1
           if (down) return jsonResponse({ error: 'runtime document busy' }, 503)
           return jsonResponse(runtimeResolvedGqlBody({
-            default_route: 'default',
-            default_runtime: null,
             runtimes: [runtimeRow('acme.coder', 'acme', {
               quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: restEndUnix },
               standing: standingOf('deferred', 'window', restEndUnix),
               last_success: null,
             })],
-            lanes: [{ id: 'default', declared: true, runtime_ids: ['acme.coder'] }],
+            lanes: [{ id: 'default', runtime_ids: ['acme.coder'] }],
             exact_lanes: { state: 'read', lanes: [] }, assignments: [],
           }))
         }
@@ -6367,7 +6339,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
-        return jsonResponse(runtimeResolvedGqlBody({ default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
+        return jsonResponse(runtimeResolvedGqlBody({ runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))

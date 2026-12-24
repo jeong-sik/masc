@@ -149,9 +149,6 @@ const USAGE_NOW = 1_700_000_000
 const ACCOUNTS_REFUSAL = 'operator accounts refused for this session'
 
 const EMPTY_RESOLVED: RuntimeResolvedPayload = {
-  default_route: 'default',
-  spare_lane: null,
-  default_runtime: null,
   runtimes: [],
   lanes: [],
   exact_lanes: { state: 'read', lanes: [] },
@@ -195,7 +192,6 @@ function resolvedFor(accounts: RuntimeAccountsPayload): RuntimeResolvedPayload {
       provider_id: scope.providers[0]?.id ?? id,
       model: 'fixture-model',
       effective_max_context: 200_000,
-      max_context_source: 'capability',
       max_output_tokens: null,
       is_local: false,
       quota_rest: null,
@@ -707,7 +703,7 @@ describe('PulseWorkspace DOM Integration', () => {
           { scope: 'provider:openai', runtime_ids: ['openai.gpt-5'], credential_state: 'configured', providers: [{ id: 'openai', display_name: 'OpenAI' }], state: 'not_reported_since_start', windows: [] },
           { scope: 'provider:xai', runtime_ids: ['xai.grok'], credential_state: 'missing', providers: [{ id: 'xai', display_name: 'xAI' }], state: 'not_reported_since_start', windows: [] },
         ]))
-        return json(runtimeResolvedGqlBody({ ...doc, lanes: [{ id: 'main', declared: true, runtime_ids: doc.runtimes.map((rt) => rt.id) }] }))
+        return json(runtimeResolvedGqlBody({ ...doc, lanes: [{ id: 'main', runtime_ids: doc.runtimes.map((rt) => rt.id) }] }))
       }
       if (isRuntimeAccountsGqlUrl(url)) {
         const now = Math.floor(Date.now() / 1000)

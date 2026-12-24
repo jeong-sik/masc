@@ -10,7 +10,6 @@ describe('Runtime derived Vision / Image Gen capabilities', () => {
       provider_id: 'provider',
       model: 'model',
       effective_max_context: 128000,
-      max_context_source: 'capability',
       max_output_tokens: null,
       is_local: false,
       quota_rest: null,

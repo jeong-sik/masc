@@ -7751,21 +7751,6 @@ let prompt_catalog_typ =
           ~resolve:(fun _ (c : prompt_catalog) -> c.pc_held_back)
       ]
 
-let runtime_media_overrides_typ =
-  Schema.obj "RuntimeMediaOverrides"
-    ~fields:
-      [ Schema.field "visionReader"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime_schema.media_overrides) ->
-            m.vision_reader)
-      ; Schema.field "imageGenerator"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime_schema.media_overrides) ->
-            m.image_generator)
-      ]
-
 let preset_manifest_typ =
   Schema.obj "PresetManifest"
     ~fields:
@@ -10280,23 +10265,12 @@ let keeper_metrics_typ =
 (* ------------------------------------------------------------------------- *)
 (* Runtime resolved                                                          *)
 (*                                                                           *)
-(* The Runtime screen and REST both render [Runtime_resolved_view.load].    *)
+(* The Usage and Pulse screens and the TUI read [Runtime_resolved_view.load]. *)
 (* ------------------------------------------------------------------------- *)
 
-let runtime_transport_name = function
-  | Runtime_resolved_view.Http -> "HTTP"
-  | Runtime_resolved_view.Cli -> "CLI"
-
-let runtime_transport_typ =
-  Schema.enum "RuntimeTransport"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (runtime_transport_name v) ~value:v)
-         Runtime_resolved_view.all_of_transport)
-
 (* How an exact lane calls a runtime its [slots] names. The api format
-   decides it, not [transport]: an endpoint or a command says how the
-   process is reached, not which exact path answers. *)
+   decides it: an endpoint or a command says how the process is reached, not
+   which exact path answers. *)
 let exact_slot_kind_name = function
   | Runtime_resolved_view.Exact_http -> "HTTP"
   | Runtime_resolved_view.Exact_cli -> "CLI"
@@ -10651,10 +10625,6 @@ let runtime_resolved_runtime_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
             r.declared_reasoning_effort)
-      ; Schema.field "transport"
-          ~typ:(Schema.non_null runtime_transport_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.transport)
       ; Schema.field "exactSlotKind"
           ~typ:(Schema.non_null exact_slot_kind_typ)
           ~args:Arg.[]
@@ -10699,11 +10669,6 @@ let runtime_resolved_runtime_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
             r.effective_max_context)
-      ; Schema.field "maxContextSource"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
-            Runtime_instance.max_context_source_to_string r.max_context_source)
       ; Schema.field "maxOutputTokens"
           ~typ:Schema.int
           ~args:Arg.[]
@@ -10750,13 +10715,6 @@ let runtime_resolved_lane_typ =
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
           ~resolve:(fun _ (l : Runtime_resolved_view.lane) -> l.runtime_ids)
-      ; Schema.field "declared"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (l : Runtime_resolved_view.lane) ->
-            match l.origin with
-            | Runtime_dispatch_lanes.Declared -> true
-            | Runtime_dispatch_lanes.From_assignment -> false)
       ; Schema.field "order"
           ~typ:(Schema.non_null runtime_lane_order_typ)
           ~args:Arg.[]
@@ -10815,26 +10773,6 @@ let wrap_runtime_exact_lanes = function
   | Runtime_resolved_view.Exact_lanes_unavailable reason ->
       exact_lanes_as_unavailable reason
 
-type runtime_assignment_source =
-  | Runtime_assignment_explicit
-  | Runtime_assignment_default
-[@@deriving enumerate]
-
-let runtime_assignment_source = function
-  | Runtime_dispatch_lanes.Explicit -> Runtime_assignment_explicit
-  | Runtime_dispatch_lanes.Default -> Runtime_assignment_default
-
-let runtime_assignment_source_name = function
-  | Runtime_assignment_explicit -> "EXPLICIT"
-  | Runtime_assignment_default -> "DEFAULT"
-
-let runtime_assignment_source_typ =
-  Schema.enum "RuntimeAssignmentSource"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (runtime_assignment_source_name v) ~value:v)
-         all_of_runtime_assignment_source)
-
 let runtime_assignment_lane_typ =
   Schema.obj "RuntimeAssignmentLane"
     ~fields:
@@ -10875,11 +10813,6 @@ let runtime_keeper_assignment_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (a : Runtime_resolved_view.assignment) -> a.keeper)
-      ; Schema.field "assignmentSource"
-          ~typ:(Schema.non_null runtime_assignment_source_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (a : Runtime_resolved_view.assignment) ->
-            runtime_assignment_source a.assignment_source)
       ; Schema.field "resolved"
           ~typ:(Schema.non_null runtime_assignment_resolution_typ)
           ~args:Arg.[]
@@ -10899,20 +10832,6 @@ let runtime_resolved_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_generated_at)
-      ; Schema.field "defaultRoute"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.default_route)
-      ; Schema.field "spareLane"
-          ~doc:"[runtime].spare: the lane an operator Keeper's walk goes on into after its own candidates."
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.spare_lane)
-      ; Schema.field "defaultRuntime"
-          ~typ:runtime_resolved_runtime_typ
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_resolved_snapshot) ->
-            s.rr_view.default_runtime)
       ; Schema.field "runtimes"
           ~typ:
             (Schema.non_null
@@ -10925,10 +10844,6 @@ let runtime_resolved_typ =
                (Schema.list (Schema.non_null runtime_resolved_lane_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.lanes)
-      ; Schema.field "media"
-          ~typ:(Schema.non_null runtime_media_overrides_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.media)
       ; Schema.field "exactLanes"
           ~typ:(Schema.non_null runtime_exact_lanes_result_typ)
           ~args:Arg.[]

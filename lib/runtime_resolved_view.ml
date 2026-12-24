@@ -1,8 +1,3 @@
-type transport =
-  | Http
-  | Cli
-[@@deriving enumerate]
-
 type exact_slot_kind = Runtime_schema.exact_slot_kind =
   | Exact_http
   | Exact_cli
@@ -37,7 +32,6 @@ type runtime =
   ; provider_id : string
   ; model : string
   ; declared_reasoning_effort : string option
-  ; transport : transport
   ; exact_slot_kind : exact_slot_kind
   ; is_local : bool
   ; credential_state : Runtime_credential_state.t
@@ -48,7 +42,6 @@ type runtime =
   ; last_answered : Runtime_candidate_backpressure.answered option
   ; admission : Runtime_admission.t option
   ; effective_max_context : int
-  ; max_context_source : Runtime_instance.max_context_source
   ; max_output_tokens : int option
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option
@@ -64,7 +57,6 @@ type lane =
   { lane_id : string
   ; runtime_ids : string list
   ; order : lane_order
-  ; origin : Runtime_dispatch_lanes.origin
   }
 
 type exact_lane =
@@ -82,17 +74,12 @@ type assignment_resolution =
 
 type assignment =
   { keeper : string
-  ; assignment_source : Runtime_dispatch_lanes.assignment_source
   ; resolved : assignment_resolution
   }
 
 type 'registry projection =
-  { default_route : string option
-  ; spare_lane : string option
-  ; default_runtime : runtime option
-  ; runtimes : runtime list
+  { runtimes : runtime list
   ; lanes : lane list
-  ; media : Runtime_schema.media_overrides
   ; exact_lanes : 'registry
   ; assignments : assignment list
   ; review_model_catalog : review_model_catalog
@@ -288,9 +275,9 @@ let review_model_of_runtime
 ;;
 
 let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravity_rows (rt : Runtime_instance.t) : runtime =
-  let effective_max_context, max_context_source =
+  let effective_max_context =
     match Runtime_instance.resolve_max_context_of_runtime rt with
-    | Some resolution -> resolution
+    | Some (tokens, _source) -> tokens
     | None ->
         invalid_arg
           (Printf.sprintf
@@ -310,10 +297,6 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
   ; model = rt.model.api_name
   ; declared_reasoning_effort =
       Option.map Llm_provider.Reasoning_effort.to_string rt.model.reasoning_effort
-  ; transport =
-      (match rt.provider.transport with
-       | Runtime_schema.Http _ -> Http
-       | Runtime_schema.Cli _ -> Cli)
   ; exact_slot_kind = Runtime_schema.exact_slot_kind_of_api_format rt.provider.api_format
   ; is_local = Runtime_instance.is_local_runtime rt
   ; credential_state
@@ -326,7 +309,6 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
   ; last_answered = evidence.last_answered
   ; admission = admission_of rt
   ; effective_max_context
-  ; max_context_source
   ; max_output_tokens = Runtime_instance.max_output_tokens_of_runtime rt
   ; quota_rest = evidence.quota_rest
   ; account_fact_noted_at = evidence.account_fact_noted_at
@@ -346,28 +328,24 @@ let runtime_of ~now rt =
   runtime_reader ~now ~admission_of:Runtime_admission.of_runtime ~catalog ~antigravity_rows rt
 ;;
 
-let lane_of ((lane : Runtime_lane.t), origin) : lane =
+let lane_of (lane : Runtime_lane.t) : lane =
   { lane_id = Runtime_lane.id lane
   ; runtime_ids = Runtime_lane.ordered_candidates lane
   ; order = Runtime_lane.order lane
-  ; origin
   }
 ;;
 
 let assignment_of (snapshot : Runtime.dashboard_runtime_resolved_snapshot) keeper
     : assignment =
-  let assignment_source, runtime_id =
-    Runtime_dispatch_lanes.assignment_target snapshot keeper
-  in
   let resolved =
-    match runtime_id with
+    match snd (Runtime_dispatch_lanes.assignment_target snapshot keeper) with
     | Some id ->
         (match snapshot.rs_resolve_assignment id with
          | `Lane lane -> Assignment_lane (Runtime_lane.id lane)
          | `Missing -> Assignment_missing)
     | None -> Assignment_missing
   in
-  { keeper; assignment_source; resolved }
+  { keeper; resolved }
 ;;
 
 let read_exact_lanes () =
@@ -388,23 +366,8 @@ let project ~now ~(config : Workspace.config) ~admission_of ~registry =
   let catalog = Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ()) in
   let antigravity_rows = antigravity_catalog_rows ~catalog in
   let read = runtime_reader ~now ~admission_of ~catalog ~antigravity_rows in
-  let runtimes = List.map read snapshot.rs_runtimes in
-  (* The configured route may be a lane. Match its materialized entry
-     runtime inside this same catalog snapshot. *)
-  let default_runtime =
-    Option.map (fun (entry : Runtime_instance.t) ->
-      match List.find_opt (fun row -> String.equal row.runtime_id entry.id) runtimes with
-      | Some row -> row
-      | None -> read entry)
-      snapshot.rs_default_runtime
-  in
-  { default_route = snapshot.rs_default_route
-  ; spare_lane = Option.map Runtime_lane.id snapshot.rs_spare_lane
-  ; default_runtime
-  ; runtimes
-  ; lanes =
-      List.map lane_of (Runtime_dispatch_lanes.dispatchable_lanes ~keeper_names snapshot)
-  ; media = snapshot.rs_media
+  { runtimes = List.map read snapshot.rs_runtimes
+  ; lanes = List.map lane_of snapshot.rs_lanes
   ; exact_lanes = registry ()
   ; assignments = List.map (assignment_of snapshot) keeper_names
   ; review_model_catalog = review_model_catalog_of_rows antigravity_rows
@@ -417,10 +380,7 @@ let load ~now ~config =
 let load_standings ~now ~config =
   let without_evidence row = { row with last_answered = None; account_fact_noted_at = None } in
   let view = project ~now ~config ~admission_of:(fun _ -> None) ~registry:ignore in
-  { view with
-    runtimes = List.map without_evidence view.runtimes
-  ; default_runtime = Option.map without_evidence view.default_runtime
-  }
+  { view with runtimes = List.map without_evidence view.runtimes }
 ;;
 
 let next_standing_change_at ~now =

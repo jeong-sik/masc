@@ -296,7 +296,7 @@ export function keepersWithoutVerifiedAccount(
   return assignments
     .filter((assignment) => {
       const target = assignment.resolved
-      const lane = target.kind === 'lane' && target.id !== null ? laneById.get(target.id) : undefined
+      const lane = target.kind === 'lane' ? laneById.get(target.id) : undefined
       return !(lane?.runtime_ids.some((id) => verifiedRuntimeIds.has(id)) ?? false)
     })
     .map((assignment) => assignment.keeper)

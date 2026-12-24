@@ -28,7 +28,6 @@ function runtime(id: string, extra: Partial<RuntimeResolution> = {}): RuntimeRes
     provider_id: 'provider',
     model: `model-${id}`,
     effective_max_context: 128_000,
-    max_context_source: 'capability',
     max_output_tokens: null,
     is_local: false,
     quota_rest: null,

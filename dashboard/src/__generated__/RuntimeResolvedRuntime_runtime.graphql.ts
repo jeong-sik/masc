@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<db36d2af3d4ef1a8d9be05ff2cceb37c>>
+ * @generated SignedSource<<6cf76fe1583ef349da1bd1fc2af58cfa>>
  * @lightSyntaxTransform
  */
 
@@ -42,7 +42,6 @@ export type RuntimeResolvedRuntime_runtime$data = {
   } | null | undefined;
   readonly isLocal: boolean;
   readonly lastAnsweredAt: number | null | undefined;
-  readonly maxContextSource: string;
   readonly maxOutputTokens: number | null | undefined;
   readonly model: string;
   readonly provider: string;
@@ -80,6 +79,6 @@ const node: ReaderInlineDataFragment = {
   "name": "RuntimeResolvedRuntime_runtime"
 };
 
-(node as any).hash = "383cc2c023df5cc3fab9f8fc3cc7a0c8";
+(node as any).hash = "193a2b770e8c53fa2009d7489af9772f";
 
 export default node;

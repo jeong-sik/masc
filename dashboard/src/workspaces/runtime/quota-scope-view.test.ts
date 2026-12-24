@@ -237,10 +237,10 @@ describe('quota-scope-view', () => {
       }),
     ]
     const lanes: RuntimeLaneSnapshot[] = [
-      { id: 'pool-a', declared: true, runtime_ids: ['codex_b.gpt', 'glm.glm-5-4'], order: 'fixed' },
+      { id: 'pool-a', runtime_ids: ['codex_b.gpt', 'glm.glm-5-4'], order: 'fixed' },
     ]
     const assignments: RuntimeAssignment[] = [
-      { keeper: 'wkbl-data', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'pool-a' } },
+      { keeper: 'wkbl-data', resolved: { kind: 'lane', id: 'pool-a' } },
     ]
     const runtimes: RuntimeResolution[] = [
       {
@@ -249,7 +249,6 @@ describe('quota-scope-view', () => {
         provider_id: 'codex_b',
         model: 'gpt',
         effective_max_context: 200_000,
-        max_context_source: 'capability',
         max_output_tokens: null,
         is_local: false,
         quota_rest: null,
@@ -263,7 +262,6 @@ describe('quota-scope-view', () => {
         provider_id: 'claude_exhausted',
         model: 'opus',
         effective_max_context: 200_000,
-        max_context_source: 'capability',
         max_output_tokens: null,
         is_local: false,
         quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + 7200 },
@@ -441,7 +439,6 @@ describe('quota-scope-view', () => {
         provider_id: 'local_token',
         model: 'qwen',
         effective_max_context: 128_000,
-        max_context_source: 'capability',
         max_output_tokens: null,
         is_local: true,
         credential_state: 'configured',
@@ -456,7 +453,6 @@ describe('quota-scope-view', () => {
         provider_id: 'mixed_bad',
         model: 'a',
         effective_max_context: 128_000,
-        max_context_source: 'capability',
         max_output_tokens: null,
         is_local: false,
         credential_state: 'missing',
@@ -471,7 +467,6 @@ describe('quota-scope-view', () => {
         provider_id: 'mixed_bad',
         model: 'b',
         effective_max_context: 128_000,
-        max_context_source: 'capability',
         max_output_tokens: null,
         is_local: false,
         credential_state: 'unconfigured',
@@ -486,7 +481,6 @@ describe('quota-scope-view', () => {
         provider_id: 'auth_refused',
         model: 'm',
         effective_max_context: 128_000,
-        max_context_source: 'capability',
         max_output_tokens: null,
         is_local: false,
         credential_state: 'configured',
@@ -501,7 +495,6 @@ describe('quota-scope-view', () => {
         provider_id: 'expired_rest',
         model: 'm',
         effective_max_context: 128_000,
-        max_context_source: 'capability',
         max_output_tokens: null,
         is_local: false,
         credential_state: 'configured',
@@ -785,7 +778,6 @@ describe('quota-scope-view', () => {
       provider_id: 'openai',
       model: 'gpt-5',
       effective_max_context: 200_000,
-      max_context_source: 'capability',
       max_output_tokens: null,
       is_local: false,
       credential_state: 'configured',
@@ -800,10 +792,10 @@ describe('quota-scope-view', () => {
       openai('openai.unlisted_healthy', null),
     ]
     const lanes: RuntimeLaneSnapshot[] = [
-      { id: 'team-b-lane', declared: true, runtime_ids: ['openai.gpt5_team_b'], order: 'fixed' },
+      { id: 'team-b-lane', runtime_ids: ['openai.gpt5_team_b'], order: 'fixed' },
     ]
     const assignments: RuntimeAssignment[] = [
-      { keeper: 'billing-keeper', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'team-b-lane' } },
+      { keeper: 'billing-keeper', resolved: { kind: 'lane', id: 'team-b-lane' } },
     ]
 
     const scopes: ProviderUsageScope[] = [
@@ -911,7 +903,6 @@ describe('quota-scope-view', () => {
         provider_id: 'openai',
         model: 'gpt-5',
         effective_max_context: 200_000,
-        max_context_source: 'capability',
         max_output_tokens: null,
         is_local: false,
         credential_state: 'configured',
@@ -926,7 +917,6 @@ describe('quota-scope-view', () => {
         provider_id: 'openai',
         model: 'gpt-5',
         effective_max_context: 200_000,
-        max_context_source: 'capability',
         max_output_tokens: null,
         is_local: false,
         credential_state: 'configured',

@@ -566,13 +566,10 @@ val keeper_assignments : unit -> (string * string) list
 
 type dashboard_runtime_resolved_snapshot =
   { rs_default_route : string option
-  ; rs_spare_lane : Runtime_lane.t option
-      (** [\[runtime\].spare], resolved to the order it names. *)
   ; rs_default_runtime : t option
   ; rs_runtimes : t list
   ; rs_assignments : (string * string) list
   ; rs_lanes : Runtime_lane.t list
-  ; rs_media : Runtime_schema.media_overrides
   ; rs_config_path : string option
   ; rs_source : (config_source_revision * Runtime_schema.config) option
       (** The configuration as the file writes it, with the revision of the

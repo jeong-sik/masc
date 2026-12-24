@@ -35,7 +35,6 @@ const runtimeResolvedRuntimeFragment = graphql`
     declaredReasoningEffort
     exactSlotKind
     effectiveMaxContext
-    maxContextSource
     maxOutputTokens
     isLocal
     credentialState
@@ -84,17 +83,11 @@ const runtimeResolvedQuery = graphql`
   query RuntimeResolvedQuery {
     runtimeResolved {
       generatedAt
-      defaultRoute
-      spareLane
-      defaultRuntime {
-        ...RuntimeResolvedRuntime_runtime
-      }
       runtimes {
         ...RuntimeResolvedRuntime_runtime
       }
       lanes {
         laneId
-        declared
         runtimeIds
         order
       }
@@ -112,7 +105,6 @@ const runtimeResolvedQuery = graphql`
       }
       assignments {
         keeper
-        assignmentSource
         resolved {
           __typename
           ... on RuntimeAssignmentLane {
@@ -122,10 +114,6 @@ const runtimeResolvedQuery = graphql`
             missing
           }
         }
-      }
-      media {
-        visionReader
-        imageGenerator
       }
       reviewModelCatalog {
         families {
@@ -139,16 +127,6 @@ const runtimeResolvedQuery = graphql`
 `
 
 export type RelayRuntimeResolvedRuntime = Omit<RuntimeResolvedRuntime_runtime$data, ' $fragmentType'>
-
-const MAX_CONTEXT_SOURCES = new Set<RuntimeResolution['max_context_source']>([
-  'override',
-  'capability',
-  'override_clamped_by_capability',
-  'provider_override',
-  'binding_override',
-  'provider_override_clamped_by_capability',
-  'binding_override_clamped_by_capability',
-])
 
 function decodeError(message: string): ApiError {
   return {
@@ -172,13 +150,6 @@ function requireNonNegativeInt(val: unknown, label: string): number {
     throw new Error(`Query.runtimeResolved: ${label} must be a non-negative integer`)
   }
   return val
-}
-
-function mapMaxContextSource(raw: string): RuntimeResolution['max_context_source'] {
-  if (MAX_CONTEXT_SOURCES.has(raw as RuntimeResolution['max_context_source'])) {
-    return raw as RuntimeResolution['max_context_source']
-  }
-  throw new Error(`Query.runtimeResolved: unknown maxContextSource: ${raw}`)
 }
 
 function mapCredentialState(
@@ -420,7 +391,6 @@ function mapRuntimeResolution(
     model: raw.model,
     declared_reasoning_effort: raw.declaredReasoningEffort,
     effective_max_context: requireFiniteNumber(raw.effectiveMaxContext, 'effectiveMaxContext'),
-    max_context_source: mapMaxContextSource(raw.maxContextSource),
     api_max_concurrent: admission ? admission.declared_max : null,
     max_output_tokens:
       raw.maxOutputTokens === null || raw.maxOutputTokens === undefined
@@ -507,26 +477,13 @@ function laneOrderOf(
 function mapAssignment(
   raw: RuntimeResolvedQuery$data['runtimeResolved']['assignments'][number],
 ): RuntimeAssignment {
-  let assignment_source: RuntimeAssignment['assignment_source']
-  switch (raw.assignmentSource) {
-    case 'EXPLICIT':
-      assignment_source = 'explicit'
-      break
-    case 'DEFAULT':
-      assignment_source = 'default'
-      break
-    default: {
-      const _: '%future added value' = raw.assignmentSource
-      throw new Error(`Query.runtimeResolved: unknown RuntimeAssignmentSource: ${String(_)}`)
-    }
-  }
   let resolved: RuntimeAssignment['resolved']
   switch (raw.resolved.__typename) {
     case 'RuntimeAssignmentLane':
       resolved = { kind: 'lane', id: raw.resolved.laneId }
       break
     case 'RuntimeAssignmentMissing':
-      resolved = { kind: 'missing', id: null }
+      resolved = { kind: 'missing' }
       break
     default: {
       const _: '%other' = raw.resolved.__typename
@@ -535,21 +492,16 @@ function mapAssignment(
   }
   return {
     keeper: raw.keeper,
-    assignment_source,
     resolved,
   }
 }
 
 export interface RelayRuntimeResolvedInput {
   readonly generatedAt: string
-  readonly defaultRoute: string | null | undefined
-  readonly spareLane: string | null | undefined
-  readonly defaultRuntime: RelayRuntimeResolvedRuntime | null | undefined
   readonly runtimes: readonly RelayRuntimeResolvedRuntime[]
   readonly lanes: RuntimeResolvedQuery$data['runtimeResolved']['lanes']
   readonly exactLanes: RuntimeResolvedQuery$data['runtimeResolved']['exactLanes']
   readonly assignments: RuntimeResolvedQuery$data['runtimeResolved']['assignments']
-  readonly media: RuntimeResolvedQuery$data['runtimeResolved']['media']
   readonly reviewModelCatalog: RuntimeResolvedQuery$data['runtimeResolved']['reviewModelCatalog']
 }
 
@@ -560,9 +512,6 @@ export function mapRelayRuntimeResolved(
     return err(decodeError('Query.runtimeResolved 응답 형식이 잘못되었습니다.'))
   }
   try {
-    const defaultRuntime = raw.defaultRuntime
-      ? mapRuntimeResolution(raw.defaultRuntime).runtime
-      : null
     const runtimes: RuntimeResolution[] = []
     const provider_admission: RuntimeProviderAdmission[] = []
     for (const item of raw.runtimes) {
@@ -574,7 +523,6 @@ export function mapRelayRuntimeResolved(
     }
     const lanes: RuntimeResolvedPayload['lanes'][number][] = raw.lanes.map((lane) => ({
       id: lane.laneId,
-      declared: lane.declared,
       runtime_ids: [...lane.runtimeIds],
       order: laneOrderOf(lane.order),
     }))
@@ -589,18 +537,11 @@ export function mapRelayRuntimeResolved(
     }
     return ok({
       generated_at_iso: raw.generatedAt,
-      default_route: raw.defaultRoute ?? null,
-      spare_lane: raw.spareLane ?? null,
-      default_runtime: defaultRuntime,
       runtimes,
       lanes,
       exact_lanes,
       assignments,
       review_model_catalog,
-      media: {
-        vision_reader: raw.media?.visionReader ?? null,
-        image_generator: raw.media?.imageGenerator ?? null,
-      },
       ...(provider_admission.length > 0 ? { provider_admission } : {}),
     })
   } catch (cause) {
@@ -621,12 +562,6 @@ export async function fetchRuntimeResolvedRelay(
   if (!payload || !Array.isArray(payload.runtimes as unknown)) {
     return err(decodeError('Query.runtimeResolved 응답이 비어 있습니다.'))
   }
-  const defaultRuntime = payload.defaultRuntime
-    ? readInlineData<RuntimeResolvedRuntime_runtime$key>(
-        runtimeResolvedRuntimeFragment,
-        payload.defaultRuntime,
-      )
-    : null
   const runtimes = payload.runtimes.map((ref) =>
     readInlineData<RuntimeResolvedRuntime_runtime$key>(
       runtimeResolvedRuntimeFragment,
@@ -635,14 +570,10 @@ export async function fetchRuntimeResolvedRelay(
   )
   return mapRelayRuntimeResolved({
     generatedAt: payload.generatedAt,
-    defaultRoute: payload.defaultRoute,
-    spareLane: payload.spareLane,
-    defaultRuntime,
     runtimes,
     lanes: payload.lanes,
     exactLanes: payload.exactLanes,
     assignments: payload.assignments,
-    media: payload.media,
     reviewModelCatalog: payload.reviewModelCatalog,
   })
 }

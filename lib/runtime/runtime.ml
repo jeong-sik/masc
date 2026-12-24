@@ -1665,12 +1665,10 @@ let lane_walk ?keeper_name ~spill lane =
 
 type dashboard_runtime_resolved_snapshot =
   { rs_default_route : string option
-  ; rs_spare_lane : Runtime_lane.t option
   ; rs_default_runtime : t option
   ; rs_runtimes : t list
   ; rs_assignments : (string * string) list
   ; rs_lanes : Runtime_lane.t list
-  ; rs_media : Runtime_schema.media_overrides
   ; rs_config_path : string option
   ; rs_source : (config_source_revision * Runtime_schema.config) option
   ; rs_order_refusals : order_refusal list
@@ -1680,12 +1678,10 @@ type dashboard_runtime_resolved_snapshot =
 let dashboard_runtime_resolved_snapshot () =
   let state = runtime_state () in
   { rs_default_route = state.default_route
-  ; rs_spare_lane = Option.bind state.spare_lane_id (Index.find state.lanes)
   ; rs_default_runtime = state.default_runtime
   ; rs_runtimes = Index.rows state.runtimes
   ; rs_assignments = Index.rows state.keeper_assignments
   ; rs_lanes = Index.rows state.lanes
-  ; rs_media = state.media
   ; rs_config_path = state.config_path
   ; rs_source = state.source
   ; rs_order_refusals = state.order_refusals

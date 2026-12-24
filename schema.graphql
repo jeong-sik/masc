@@ -7267,11 +7267,6 @@ type RuntimeAssignmentMissing {
 
 union RuntimeAssignmentResolution = RuntimeAssignmentLane | RuntimeAssignmentMissing
 
-enum RuntimeAssignmentSource {
-  EXPLICIT
-  DEFAULT
-}
-
 enum RuntimeAttemptFailure {
   SERVER_ERROR
   PROVIDER_CAPACITY
@@ -7355,18 +7350,12 @@ type RuntimeFdResourceErrorCount {
 
 type RuntimeKeeperAssignment {
   keeper: String!
-  assignmentSource: RuntimeAssignmentSource!
   resolved: RuntimeAssignmentResolution!
 }
 
 enum RuntimeLaneOrder {
   FIXED
   SPREAD_BY_KEEPER
-}
-
-type RuntimeMediaOverrides {
-  visionReader: String
-  imageGenerator: String
 }
 
 type RuntimeMetricsBucket {
@@ -7583,12 +7572,8 @@ enum RuntimeQuotaRestCause {
 
 type RuntimeResolved {
   generatedAt: String!
-  defaultRoute: String
-  spareLane: String
-  defaultRuntime: RuntimeResolvedRuntime
   runtimes: [RuntimeResolvedRuntime!]!
   lanes: [RuntimeResolvedLane!]!
-  media: RuntimeMediaOverrides!
   exactLanes: RuntimeExactLanesResult!
   assignments: [RuntimeKeeperAssignment!]!
   reviewModelCatalog: RuntimeReviewModelCatalog!
@@ -7597,7 +7582,6 @@ type RuntimeResolved {
 type RuntimeResolvedLane {
   laneId: String!
   runtimeIds: [String!]!
-  declared: Boolean!
   order: RuntimeLaneOrder!
 }
 
@@ -7607,7 +7591,6 @@ type RuntimeResolvedRuntime {
   providerId: String!
   model: String!
   declaredReasoningEffort: String
-  transport: RuntimeTransport!
   exactSlotKind: ExactSlotKind!
   isLocal: Boolean!
   credentialState: RuntimeCredentialState!
@@ -7618,7 +7601,6 @@ type RuntimeResolvedRuntime {
   accountFactNotedAt: Float
   admission: RuntimeAdmission
   effectiveMaxContext: Int!
-  maxContextSource: String!
   maxOutputTokens: Int
   lastAnsweredAt: Float
   quotaRest: RuntimeQuotaRest
@@ -7724,11 +7706,6 @@ enum RuntimeStoreUnavailableReason {
 
 type RuntimeTransitionAuditMetrics {
   queueDepth: Int
-}
-
-enum RuntimeTransport {
-  HTTP
-  CLI
 }
 
 union SandboxAgentSocket = SandboxSocketAbsent | SandboxSocketNonSocket | SandboxSocketPresent | SandboxSocketUnreadable

@@ -4981,7 +4981,7 @@ let read_startup_health ~output_dir ~port ~session_headers =
 
 let read_dashboard_runtimes ~output_dir ~port ~session_headers =
   let encoded_query =
-    "%7BruntimeResolved%7BdefaultRuntime%7BruntimeId%7D%20runtimes%7BruntimeId%7D%7D%7D"
+    "%7BruntimeResolved%7Bruntimes%7BruntimeId%7D%7D%7D"
   in
   let headers, body =
     curl_request_capture ~headers:session_headers ~output_dir
@@ -5008,8 +5008,6 @@ let check_model_setup_required model_runtime ~diagnostic =
 
 let check_no_dashboard_runtime_fallback dashboard =
   let open Yojson.Safe.Util in
-  Alcotest.(check bool) "dashboard invents no default runtime" true
-    (dashboard |> member "defaultRuntime" = `Null);
   Alcotest.(check int) "dashboard publishes no rejected runtimes" 0
     (dashboard |> member "runtimes" |> to_list |> List.length)
 
@@ -5101,8 +5099,6 @@ let check_only_the_catalogued_model_serves ~model_runtime ~dashboard runtime_id 
   let open Yojson.Safe.Util in
   Alcotest.(check string) "catalogued default remains available" "available"
     (model_runtime |> member "status" |> to_string);
-  Alcotest.(check string) "dashboard retains configured default" runtime_id
-    (dashboard |> member "defaultRuntime" |> member "runtimeId" |> to_string);
   Alcotest.(check (list string)) "dashboard lists only admitted runtime" [ runtime_id ]
     (dashboard |> member "runtimes" |> to_list
      |> List.map (fun row -> row |> member "runtimeId" |> to_string))

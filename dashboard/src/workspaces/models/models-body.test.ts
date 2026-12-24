@@ -388,6 +388,19 @@ it('keeps the focus by the order that was removed', async () => {
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 순서' }))
 })
 
+it('moves the Keepers of an order that is removed to one nobody uses, which is folded away until it is asked for', async () => {
+  open()
+  await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))
+  await press(screen.getByRole('menuitem', { name: /^지우기/ }))
+  const question = within(screen.getByRole('group', { name: '「review」 순서 지우기' }))
+  expect(question.getAllByRole('button').map((button) => button.textContent?.trim())).toEqual(['main', '쓰는 Keeper가 없는 순서 1개 보기', '그만두기'])
+  await press(question.getByRole('button', { name: /^쓰는 Keeper가 없는 순서/ }))
+  await press(question.getByRole('button', { name: 'old' }))
+  expect(server.sent.map(({ changes }) => changes)).toEqual([[
+    { change: 'assign', keepers: ['reviewer'], order: 'old' }, { change: 'remove_order', order: 'review' },
+  ]])
+})
+
 it('says how many Keepers lose a choice of their own to an order for everybody, before it is pressed and once it is saved', async () => {
   open()
   const everybody = async () => {

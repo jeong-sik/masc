@@ -23,12 +23,15 @@ function AccountDots({ step }: { readonly step: ModelStep }) {
   `
 }
 
-/** Who a ready step is called through: the service, and the accounts when the step names its own. */
+/** Who a ready step is called through: the service, and the account the step names. Several are counted: opening the step lists them. */
 function serviceLine(service: ModelService | undefined, step: ModelStep): string {
   const label = service?.label ?? step.service
   if (!step.ownAccounts) return label
-  const names = step.ownAccounts.map((name) => service?.accounts.find((account) => account.name === name)?.label ?? name)
-  return `${label} · ${names.join(', ')}`
+  const [only, ...others] = step.ownAccounts
+  if (only === undefined) return label
+  return `${label} · ${others.length > 0
+    ? say(`계정 ${others.length + 1}개`, `${others.length + 1} accounts`)
+    : service?.accounts.find(({ name }) => name === only)?.label ?? only}`
 }
 
 /** Where a step stands in its list. A step that stands alone has no place to move to. */

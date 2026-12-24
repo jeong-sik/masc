@@ -109,10 +109,23 @@ let usage_of ~now (state : Usage.scope_state) =
     | Not_reported_since_start | Reported_no_windows _ -> []
     | Reported (first, rest) -> first :: rest
   in
+  let shown =
+    List.filter_map
+      (fun ({ window; observed_at; source = _ } : Usage.recorded) ->
+         let ended =
+           Option.fold window.resets_at ~none:false ~some:(fun at -> Float.of_int at <= now)
+         in
+         Option.bind (amount_of window) (fun amount ->
+           if ended || not (bears_on_calls window.role amount)
+           then None
+           else Some (window, observed_at, amount)))
+      reported
+  in
+  (* A limit is named only to tell it from another one that is shown. *)
   let limits =
     List.sort_uniq
       (Option.compare String.compare)
-      (List.map (fun (row : Usage.recorded) -> row.window.limit_id) reported)
+      (List.map (fun ((window : Usage.window), _, _) -> window.limit_id) shown)
   in
   let label (window : Usage.window) =
     match window.kind, limits with
@@ -120,23 +133,15 @@ let usage_of ~now (state : Usage.scope_state) =
     | (Five_hour | Seven_day | Duration_minutes _), ([] | [ _ ]) -> None
     | (Five_hour | Seven_day | Duration_minutes _), _ :: _ :: _ -> window.limit_id
   in
-  List.filter_map
-    (fun ({ window; observed_at; source = _ } : Usage.recorded) ->
-       let ended =
-         Option.fold window.resets_at ~none:false ~some:(fun at -> Float.of_int at <= now)
-       in
-       Option.bind (amount_of window) (fun amount ->
-         if ended || not (bears_on_calls window.role amount)
-         then None
-         else
-           Some
-             { window = window.kind
-             ; label = label window
-             ; amount
-             ; resets_at = window.resets_at
-             ; observed_at
-             }))
-    reported
+  List.map
+    (fun ((window : Usage.window), observed_at, amount) ->
+       { window = window.kind
+       ; label = label window
+       ; amount
+       ; resets_at = window.resets_at
+       ; observed_at
+       })
+    shown
 ;;
 
 let in_order : Runtime_schema.service_accounts -> string list = function

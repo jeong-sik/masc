@@ -8,6 +8,7 @@ import { KeeperReason } from './keeper-reason'
 import { haltOf, isStuck, walksAnOrder, type ModelKeeper } from './model-types'
 import { modelsLine } from './models-read'
 import { useModels } from './models-view'
+import { OrderToggles } from './order-toggles'
 import { useInSight } from './use-in-sight'
 import { assignKeepers } from './who-uses-edits'
 import { say } from './words'
@@ -34,7 +35,7 @@ function KeeperPanel({ keeper, onNewOrder, onClose }: {
 }) {
   const { stored, shown, mayChange, canChange } = useModels()
   const moveKeeper = useMoveKeeper()
-  const others = shown.orders.filter((order) => order.name !== keeper.order)
+  const hasOthers = shown.orders.some((order) => order.name !== keeper.order)
   const panel = useInSight<HTMLDivElement>()
   // The server takes no order before there is a default one, and the first is everybody's.
   const canStandAlone = typeof stored.defaultOrder === 'string'
@@ -45,22 +46,16 @@ function KeeperPanel({ keeper, onNewOrder, onClose }: {
         <button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${onClose}><${ShellIcon} name="x" size=${13} /></button>
       </div>
       <${KeeperReason} name=${keeper.name} />
-      ${mayChange && (others.length > 0 || canStandAlone) && html`
+      ${mayChange && (hasOthers || canStandAlone) && html`
         <div className="mdl-why-move">
-          ${others.length > 0 && html`<span>${say('다른 순서로 옮기기', 'Move to another order')}</span>`}
-          <div className="mdl-toggles">
-            ${others.map((order) => html`
-              <button
-                key=${order.name} type="button" className="mdl-toggle" aria-disabled=${!canChange}
-                onClick=${() => moveKeeper(keeper.name, order.name, true)}
-              >${order.name}</button>
-            `)}
+          ${hasOthers && html`<span>${say('다른 순서로 옮기기', 'Move to another order')}</span>`}
+          <${OrderToggles} without=${keeper.order} onPick=${(order: string) => moveKeeper(keeper.name, order, true)}>
             ${canStandAlone && html`
               <button type="button" className="mdl-toggle" aria-disabled=${!canChange} onClick=${() => { if (canChange) onNewOrder(keeper.name) }}>
                 <${ShellIcon} name="plus" size=${12} />${say('새 순서로 따로 정하기', 'Give it an order of its own')}
               </button>
             `}
-          </div>
+          <//>
         </div>
       `}
     </div>

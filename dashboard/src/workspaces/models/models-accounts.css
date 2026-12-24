@@ -40,6 +40,11 @@
 .mdl-account-login { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; color: var(--fg-3); font-size: var(--fs-12); text-overflow: ellipsis; white-space: nowrap; }
 .mdl-account-name:not(:has(+ .mdl-account-login)), .mdl-account-login { margin-inline-end: auto; }
 .mdl-account-state { color: var(--fg-3); font-size: var(--fs-12); text-align: end; }
+/* Beside a login there is no room left for a sentence, so it goes under the two. */
+.mdl-account-line:has(.mdl-account-login):has(.mdl-account-state) { flex-wrap: wrap; row-gap: 0; }
+.mdl-account-line:has(.mdl-account-state) > .mdl-account-login { flex: 1 1 0; }
+.mdl-account-login ~ .mdl-account-state { flex: 0 0 100%; order: 1; padding-inline-start: calc(8px + var(--sp-2)); text-align: start; }
+.mdl-account--numbered .mdl-account-login ~ .mdl-account-state { padding-inline-start: calc(1ch + var(--sp-2) + 8px + var(--sp-2)); }
 .mdl-account-when { margin-inline-end: var(--sp-1); color: var(--fg-3); white-space: nowrap; }
 .mdl-account .mdl-dot[data-tone="rest"] ~ .mdl-account-state { color: var(--warn-fg); }
 .mdl-account .mdl-dot[data-tone="bad"] ~ .mdl-account-state { color: var(--err-fg); }

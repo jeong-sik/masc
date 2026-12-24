@@ -3,20 +3,15 @@
 import { useState } from 'react'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
-import { isInUse, orderNamed, walksAnOrder, type ModelOrder, type ModelSettings } from './model-types'
+import { inShownOrder, isInUse, orderNamed, walksAnOrder, type ModelOrder } from './model-types'
 import { useModels } from './models-view'
 import { NewOrder } from './new-order'
 import { OrderCard } from './order-card'
 import { OrderKeepers } from './order-keepers'
 import { useNoteSpot } from './save-note'
+import { UnusedOrders } from './unused-orders'
 import { ContextCap } from './window-choice'
-import { counted, say } from './words'
-
-/** The default order is what most people come for, and the spare one is called last. The rest stay as the file has them. */
-function inShownOrder(settings: ModelSettings): readonly ModelOrder[] {
-  const rank = (order: ModelOrder) => (order.name === settings.defaultOrder ? 0 : order.name === settings.spareOrder ? 2 : 1)
-  return [...settings.orders].sort((a, b) => rank(a) - rank(b))
-}
+import { say } from './words'
 
 /** The Keepers on no order, which have no model. */
 function KeepersOnNone({ onNewOrder }: { readonly onNewOrder: (keeper: string) => void }) {
@@ -73,13 +68,7 @@ export function Orders() {
   const cards = [
     ...orders.filter(isShown).map(card),
     html`<${KeepersOnNone} key="none" onNewOrder=${addFor} />`,
-    folded.length > 0 && html`
-      <button key="fold" type="button" className="mdl-fold" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>
-        ${all
-          ? say('쓰는 Keeper가 없는 순서 접기', 'Hide the orders nobody uses')
-          : say(`쓰는 Keeper가 없는 순서 ${folded.length}개 보기`, `Show ${counted(folded.length, 'order')} nobody uses`)}
-      </button>
-    `,
+    folded.length > 0 && html`<${UnusedOrders} key="fold" count=${folded.length} isOpen=${all} onToggle=${() => setAll(!all)} />`,
     ...folded.filter((order) => all || held.includes(firstName(order.name))).map(card),
   ]
   return html`

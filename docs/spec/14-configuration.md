@@ -55,10 +55,10 @@ operator choice. Configurability is not added speculatively.
 [Accounts, orders and models](../guides/models.md) explains them with
 examples and says how to change them on a screen.
 
-The configurable builtin exact-output routes are `librarian_exact`,
+MASC's own jobs, the internal jobs of the [glossary](00-glossary.md), are `librarian_exact`,
 `hitl_auto_judge`, `board_attention_exact`, `verifier_exact`,
 `candle_appraiser`, `librarian_memory` and `workspace_memory_curator`. Board Attention and HITL are
-Required; the other builtin routes are Optional according to `Standalone_lane.obligation`.
+Required; the other jobs are Optional according to `Standalone_lane.obligation`.
 
 `librarian_memory` is the lane the Librarian asks through for one Keeper's
 Memory changes. It is a separate table from `librarian_exact`: the two ask

@@ -1,7 +1,10 @@
 # Exact Lane activity
 
-MASC's internal jobs run on lanes of their own, the Exact lanes. Each
-`[runtime.exact_output_lanes.<job>]` table accepts `enabled`. Omitting the
+MASC's internal jobs run on lanes of their own, the Exact lanes. The name comes
+from *exact output*, the call most of these jobs make: no tools, and an answer in one
+stated JSON form. The [glossary](../spec/00-glossary.md) keeps the two words apart.
+
+Each `[runtime.exact_output_lanes.<job>]` table accepts `enabled`. Omitting the
 key means `true`. Set it to `false` to refuse new implicit work while retaining
 `steps` and `max_output_tokens`.
 

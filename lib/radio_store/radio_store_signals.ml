@@ -45,7 +45,7 @@ let add db ~id ~binding kind payload ~coalesce ~returns ~at =
         ?10, ?11)"
        [ Db.text id; Db.text binding; Db.text (kind_to_string kind); Db.number (Laws.priority kind);
          Db.text_or_null coalesce; Db.text written; Db.real at; Db.number signal.sg_attempts; Db.text_or_null back;
-         Db.number_or_null signal.sg_live_from; flag signal.sg_unsent ])
+         Db.number_or_null signal.sg_live_from; Column.flag signal.sg_unsent ])
 
 let take_the_place db id = function
   | None -> Ok ()
@@ -242,6 +242,12 @@ let withdraw db kind ~ask ~reason =
   let* there =
     found (Database.reading db) ("kind = ? AND json_extract(payload_json, '$.ask_id') = ? AND " ^ waiting)
       [ Db.text (kind_to_string kind); Db.text ask ] in
+  stop db reason there
+
+let withdraw_talk db ~channel ~reason =
+  let* there =
+    found (Database.reading db) ("kind IN (?, ?) AND json_extract(payload_json, '$.channel') = ? AND " ^ waiting)
+      [ Db.text (kind_to_string Laws.Panel_ask); Db.text (kind_to_string Laws.Panel_reply); Db.text channel ] in
   stop db reason there
 
 (* -- Questions. -- *)

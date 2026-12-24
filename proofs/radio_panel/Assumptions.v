@@ -1,0 +1,15 @@
+From MascRadioPanel Require Import RadioPanelLaws.
+
+Print Assumptions a_decision_is_final.
+Print Assumptions a_new_turn_comes_last.
+Print Assumptions an_overdue_question_takes_no_answer.
+Print Assumptions an_answer_waits_for_its_question.
+Print Assumptions only_an_answer_goes_on_the_air.
+Print Assumptions a_dropped_question_ends_its_conversation.
+Print Assumptions what_came_later_breaks_nothing.
+Print Assumptions only_what_was_heard_is_quoted.
+Print Assumptions a_repeat_was_heard_before.
+Print Assumptions only_an_answer_has_the_floor.
+Print Assumptions an_early_decision_is_the_guests.
+Print Assumptions a_callout_ends_when_the_talk_goes_on.
+Print Assumptions a_song_comes_between_answer_and_question.

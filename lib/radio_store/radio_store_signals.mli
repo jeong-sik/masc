@@ -84,6 +84,10 @@ val presenter_speaks :
 
 val withdraw : Radio_store_database.writing -> Laws.kind -> ask:string -> reason:string -> (unit, string) result
 
+val withdraw_talk : Radio_store_database.writing -> channel:string -> reason:string -> (unit, string) result
+(** Every question and every decision on a channel that a guest or a presenter
+    was still to hear of. *)
+
 (** {1 Questions} *)
 
 val how_many_wait : Radio_store_database.t -> (int, string) result

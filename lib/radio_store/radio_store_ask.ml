@@ -1,0 +1,117 @@
+module Column = Radio_store_column
+module Database = Radio_store_database
+module Db = Addon_database
+module Instant = Radio_store_instant
+module Laws = Radio_panel_laws
+module Piece = Radio_store_piece
+
+let ( let* ) = Result.bind
+
+type kept = {
+  ask : Laws.ask;
+  review : string option;
+  shared : bool;
+  reason : string option;
+  created_at : float;
+  updated_at : float;
+  question : Piece.kept option;
+  reply : Piece.kept option;
+}
+
+let piece (kept : Piece.kept) = kept.piece
+
+let exchange kept =
+  { Laws.ex_ask = kept.ask; ex_question = Option.map piece kept.question; ex_reply = Option.map piece kept.reply }
+
+let state_to_string = function
+  | Laws.Open -> "open"
+  | Laws.Answered -> "answered"
+  | Laws.Declined -> "declined"
+  | Laws.Withdrawn -> "withdrawn"
+  | Laws.Expired -> "expired"
+
+let state_of_string text =
+  List.find_opt (fun state -> String.equal (state_to_string state) text)
+    Laws.[ Open; Answered; Declined; Withdrawn; Expired ]
+
+(* -- Rows. -- *)
+
+let names =
+  [ "id"; "channel"; "thread_id"; "host"; "guest"; "prompt"; "turn_index"; "ask_segment_id"; "reply_segment_id";
+    "callout_guest"; "state"; "created_at"; "updated_at"; "share_for_review"; "reply_review_id"; "decline_reason" ]
+
+let question_at = List.length names
+let reply_at = question_at + Piece.width
+let after_the_columns = reply_at + Piece.width
+
+let state_at row column =
+  let* text = Db.text_at row column in
+  Option.to_result (state_of_string text) ~none:(Printf.sprintf "%S is no state of a question" text)
+
+let read row =
+  let* ak_id = Db.text_at row 0 in
+  let* ak_channel = Db.text_at row 1 in
+  let* ak_thread = Db.text_at row 2 in
+  let* ak_host = Db.text_at row 3 in
+  let* ak_guest = Db.text_at row 4 in
+  let* ak_prompt = Db.text_at row 5 in
+  let* ak_turn = Db.number_at row 6 in
+  let* ak_question = Db.text_or_null_at row 7 in
+  let* ak_reply = Db.text_or_null_at row 8 in
+  let* ak_callout = Db.text_or_null_at row 9 in
+  let* ak_state = state_at row 10 in
+  let* created_at = Db.real_at row 11 in
+  let* updated_at = Db.real_at row 12 in
+  let* shared = Column.flag_at row 13 in
+  let* review = Db.text_or_null_at row 14 in
+  let* reason = Db.text_or_null_at row 15 in
+  let* question = Piece.read row question_at in
+  let* reply = Piece.read row reply_at in
+  Ok { ask =
+         { ak_id; ak_channel; ak_thread; ak_host; ak_guest; ak_prompt; ak_turn; ak_question; ak_reply; ak_callout;
+           ak_state; ak_created = Instant.parts created_at; ak_updated = Instant.parts updated_at };
+       review; shared; reason; created_at; updated_at; question; reply }
+
+let rows db ?(from = "panel_asks a") ?(extra = []) where values more =
+  let own = List.map (fun name -> "a." ^ name) names in
+  let wanted = String.concat ", " (own @ (Piece.columns "q" :: Piece.columns "r" :: extra)) in
+  Database.rows db
+    (Printf.sprintf
+       "SELECT %s FROM %s LEFT JOIN segments q ON q.id = a.ask_segment_id \
+        LEFT JOIN segments r ON r.id = a.reply_segment_id WHERE %s" wanted from where)
+    values
+    (fun row ->
+       let* kept = read row in
+       more kept row)
+
+let found db ?from where values = rows db ?from where values (fun kept _ -> Ok kept)
+let one db where value = Result.map (fun asks -> List.nth_opt asks 0) (found db where [ Db.text value ])
+let find db id = one db "a.id = ?" id
+let by_question db piece = one db "a.ask_segment_id = ?" piece
+let by_reply db piece = one db "a.reply_segment_id = ?" piece
+
+let conversation db ~channel ~thread =
+  found db "a.thread_id = ? AND a.channel = ? ORDER BY a.turn_index DESC" [ Db.text thread; Db.text channel ]
+
+(* -- Changes. -- *)
+
+let state value = Db.text (state_to_string value)
+
+let add db kept =
+  let ask = kept.ask in
+  Result.map ignore
+    (Database.change db
+       "INSERT INTO panel_asks(id, channel, thread_id, host, guest, prompt, turn_index, ask_segment_id, state, \
+        created_at, updated_at, reply_review_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+       [ Db.text ask.ak_id; Db.text ask.ak_channel; Db.text ask.ak_thread; Db.text ask.ak_host; Db.text ask.ak_guest;
+         Db.text ask.ak_prompt; Db.number ask.ak_turn; Db.text_or_null ask.ak_question; state ask.ak_state;
+         Db.real kept.created_at; Db.real kept.updated_at; Db.text_or_null kept.review ])
+
+let save db kept =
+  let ask = kept.ask in
+  Result.map ignore
+    (Database.change db
+       "UPDATE panel_asks SET state = ?, reply_segment_id = ?, callout_guest = ?, share_for_review = ?, \
+        decline_reason = ?, updated_at = ? WHERE id = ?"
+       [ state ask.ak_state; Db.text_or_null ask.ak_reply; Db.text_or_null ask.ak_callout; Column.flag kept.shared;
+         Db.text_or_null kept.reason; Db.real kept.updated_at; Db.text ask.ak_id ])

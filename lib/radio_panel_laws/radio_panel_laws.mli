@@ -1,0 +1,165 @@
+
+val negb : bool -> bool
+
+module Nat :
+ sig
+ end
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
+
+val named : string option -> string -> bool
+
+val both_named : string option -> string option -> bool
+
+val alike : string option -> string option -> bool
+
+type sort =
+| Voice
+| Track
+| Spot
+
+type status =
+| Queued
+| Playing
+| Finished
+| Skipped
+| Failed
+| Cancelled
+
+type piece = { pc_id : string; pc_channel : string; pc_sort : sort;
+               pc_status : status; pc_panel : bool;
+               pc_speaker : string option; pc_thread : string option;
+               pc_programme : string option; pc_words : string option;
+               pc_recorded : bool; pc_song : bool; pc_admitted : int;
+               pc_created : int; pc_started : int option;
+               pc_ends : int option; pc_order : int }
+
+val queued : piece -> bool
+
+val finished : piece -> bool
+
+val cancelled : piece -> bool
+
+val on_air : piece -> bool
+
+val dropped : piece -> bool
+
+val began : piece -> bool
+
+val voice : piece -> bool
+
+val reached : int -> int option -> bool
+
+val too_old : int -> piece -> bool
+
+val never_played : int -> piece -> bool
+
+type state =
+| Open
+| Answered
+| Declined
+| Withdrawn
+| Expired
+
+type ask = { ak_id : string; ak_channel : string; ak_thread : string;
+             ak_host : string; ak_guest : string; ak_prompt : string;
+             ak_turn : int; ak_question : string option;
+             ak_reply : string option; ak_callout : string option;
+             ak_state : state; ak_created : int; ak_updated : int }
+
+type exchange = { ex_ask : ask; ex_question : piece option;
+                  ex_reply : piece option }
+
+val invites : piece -> (string * string) option
+
+val later : int -> int -> int
+
+val highest : int list -> int
+
+val next_turn : int list -> int
+
+val undecided : state -> bool
+
+val decides : state -> state -> bool
+
+val said_by : ask -> string -> piece -> bool
+
+val question : exchange -> piece option
+
+val reply : exchange -> piece option
+
+val usable : int -> exchange -> bool
+
+val overdue : int -> exchange -> bool
+
+val reserves : int -> string -> bool -> bool -> exchange -> bool
+
+val may_air : bool -> int -> exchange -> bool
+
+val breaks : int -> piece -> exchange -> bool
+
+val context_holds : int -> piece -> exchange list -> bool
+
+val stands : int -> piece -> bool
+
+val belongs : string -> string option -> piece -> bool
+
+val has_the_floor : string -> string -> exchange -> bool
+
+val hands_back :
+  int -> string -> string -> string option -> string option -> bool ->
+  exchange -> bool
+
+val follows : piece -> piece -> bool
+
+val heard : exchange -> (piece * piece) option
+
+val quotable : piece -> bool
+
+val listed : string list -> piece -> bool
+
+val quoted : string list -> exchange -> (piece * piece) option
+
+type draft = { df_host : string; df_guest : string;
+               df_prompt : string option; df_words : string;
+               df_answer : string option; df_programme : string option;
+               df_ask : string option; df_before : int option;
+               df_told : string list }
+
+val repeats : draft -> exchange -> bool
+
+val said_before : draft -> exchange list -> exchange option
+
+val ended_by : int -> int -> string -> string -> exchange -> bool
+
+val took_part : string -> exchange -> bool
+
+val within : int -> int -> int option -> bool
+
+val returns_after :
+  int -> string -> piece -> piece -> string option -> ask -> bool
+
+type decision =
+| Accepts
+| Passes
+
+val ahead : string -> int -> int -> int option -> piece -> bool
+
+val decided_early :
+  string -> string -> int -> int -> int option -> exchange -> decision
+  option
+
+type callout = { co_ask : ask; co_next_turn : bool; co_asked_since : bool;
+                 co_moved_on : bool }
+
+val calls : string option -> int option -> callout -> bool
+
+val called :
+  string option -> int option -> callout list -> callout option
+
+type letter = { lt_channel : string option; lt_thread : string option;
+                lt_guest : string option; lt_host : string option }
+
+val addressed : string -> letter -> ask -> bool

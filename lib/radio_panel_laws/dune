@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted radio panel decision laws
+;; (proofs/radio_panel).
+
+(library
+ (name masc_radio_panel_laws)
+ (public_name masc.radio_panel_laws)
+ (wrapped false))

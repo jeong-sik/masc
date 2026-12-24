@@ -9,3 +9,7 @@ module Shifts = Radio_store_shifts
 module Standby = Radio_store_standby
 module Signal = Radio_store_signal
 module Signals = Radio_store_signals
+module Piece = Radio_store_piece
+module Ask = Radio_store_ask
+module Talk = Radio_store_talk
+module Panel = Radio_store_panel

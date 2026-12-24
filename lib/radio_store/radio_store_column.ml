@@ -20,6 +20,11 @@ let texts_at row column =
   | `List values -> Masc_result_list.map text values
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> not_texts
 
+let flag value = Db.number (Bool.to_int value)
+let flag_at row column = Result.map (fun value -> value <> 0) (Db.number_at row column)
+
+let real_or_null = Option.fold ~none:Sqlite3.Data.NULL ~some:Db.real
+
 let real_or_null_at (row : Db.row) column =
   if column < Array.length row && row.(column) = Sqlite3.Data.NULL then Ok None
   else Result.map Option.some (Db.real_at row column)

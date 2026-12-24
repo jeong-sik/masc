@@ -1,0 +1,617 @@
+
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+module Nat =
+ struct
+ end
+
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
+(** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
+
+let find f =
+  let rec find0 = function
+  | [] -> None
+  | x :: tl -> if f x then Some x else find0 tl
+  in find0
+
+(** val named : string option -> string -> bool **)
+
+let named known name =
+  match known with
+  | Some it -> (=) it name
+  | None -> false
+
+(** val both_named : string option -> string option -> bool **)
+
+let both_named a = function
+| Some name -> named a name
+| None -> false
+
+(** val alike : string option -> string option -> bool **)
+
+let alike a b =
+  match a with
+  | Some _ -> both_named a b
+  | None -> negb (match b with
+                  | Some _ -> true
+                  | None -> false)
+
+type sort =
+| Voice
+| Track
+| Spot
+
+type status =
+| Queued
+| Playing
+| Finished
+| Skipped
+| Failed
+| Cancelled
+
+type piece = { pc_id : string; pc_channel : string; pc_sort : sort;
+               pc_status : status; pc_panel : bool;
+               pc_speaker : string option; pc_thread : string option;
+               pc_programme : string option; pc_words : string option;
+               pc_recorded : bool; pc_song : bool; pc_admitted : int;
+               pc_created : int; pc_started : int option;
+               pc_ends : int option; pc_order : int }
+
+(** val queued : piece -> bool **)
+
+let queued p =
+  match p.pc_status with
+  | Queued -> true
+  | Playing -> false
+  | Finished -> false
+  | Skipped -> false
+  | Failed -> false
+  | Cancelled -> false
+
+(** val finished : piece -> bool **)
+
+let finished p =
+  match p.pc_status with
+  | Queued -> false
+  | Playing -> false
+  | Finished -> true
+  | Skipped -> false
+  | Failed -> false
+  | Cancelled -> false
+
+(** val cancelled : piece -> bool **)
+
+let cancelled p =
+  match p.pc_status with
+  | Queued -> false
+  | Playing -> false
+  | Finished -> false
+  | Skipped -> false
+  | Failed -> false
+  | Cancelled -> true
+
+(** val on_air : piece -> bool **)
+
+let on_air p =
+  match p.pc_status with
+  | Queued -> false
+  | Playing -> true
+  | Finished -> true
+  | Skipped -> false
+  | Failed -> false
+  | Cancelled -> false
+
+(** val dropped : piece -> bool **)
+
+let dropped p =
+  match p.pc_status with
+  | Queued -> false
+  | Playing -> false
+  | Finished -> false
+  | Skipped -> true
+  | Failed -> true
+  | Cancelled -> true
+
+(** val began : piece -> bool **)
+
+let began p =
+  match p.pc_started with
+  | Some _ -> true
+  | None -> false
+
+(** val voice : piece -> bool **)
+
+let voice p =
+  match p.pc_sort with
+  | Voice -> true
+  | Track -> false
+  | Spot -> false
+
+(** val reached : int -> int option -> bool **)
+
+let reached now = function
+| Some t -> (<=) t now
+| None -> false
+
+(** val too_old : int -> piece -> bool **)
+
+let too_old oldest p =
+  (&&) (queued p) ((<) p.pc_created oldest)
+
+(** val never_played : int -> piece -> bool **)
+
+let never_played oldest p =
+  (&&) ((&&) (cancelled p) (negb (began p))) ((<) p.pc_created oldest)
+
+type state =
+| Open
+| Answered
+| Declined
+| Withdrawn
+| Expired
+
+type ask = { ak_id : string; ak_channel : string; ak_thread : string;
+             ak_host : string; ak_guest : string; ak_prompt : string;
+             ak_turn : int; ak_question : string option;
+             ak_reply : string option; ak_callout : string option;
+             ak_state : state; ak_created : int; ak_updated : int }
+
+type exchange = { ex_ask : ask; ex_question : piece option;
+                  ex_reply : piece option }
+
+(** val invites : piece -> (string * string) option **)
+
+let invites p =
+  match p.pc_speaker with
+  | Some host ->
+    (match p.pc_thread with
+     | Some thread ->
+       if (&&) (voice p) (negb p.pc_panel) then Some (host, thread) else None
+     | None -> None)
+  | None -> None
+
+(** val later : int -> int -> int **)
+
+let later a b =
+  if (<=) a b then b else a
+
+(** val highest : int list -> int **)
+
+let rec highest = function
+| [] -> 0
+| turn :: rest -> later turn (highest rest)
+
+(** val next_turn : int list -> int **)
+
+let next_turn turns =
+  Stdlib.Int.succ (highest turns)
+
+(** val undecided : state -> bool **)
+
+let undecided = function
+| Open -> true
+| Answered -> false
+| Declined -> false
+| Withdrawn -> false
+| Expired -> false
+
+(** val decides : state -> state -> bool **)
+
+let decides to0 from =
+  (&&) (undecided from) (negb (undecided to0))
+
+(** val said_by : ask -> string -> piece -> bool **)
+
+let said_by a who p =
+  (&&)
+    ((&&) ((&&) ((=) p.pc_channel a.ak_channel) (named p.pc_thread a.ak_thread))
+      (named p.pc_speaker who)) (voice p)
+
+(** val question : exchange -> piece option **)
+
+let question e =
+  match e.ex_question with
+  | Some p ->
+    if (&&) (said_by e.ex_ask e.ex_ask.ak_host p) (negb p.pc_panel)
+    then Some p
+    else None
+  | None -> None
+
+(** val reply : exchange -> piece option **)
+
+let reply e =
+  match e.ex_reply with
+  | Some p ->
+    if (&&) (said_by e.ex_ask e.ex_ask.ak_guest p) p.pc_panel
+    then Some p
+    else None
+  | None -> None
+
+(** val usable : int -> exchange -> bool **)
+
+let usable cutoff e =
+  (&&) (undecided e.ex_ask.ak_state)
+    (match question e with
+     | Some q ->
+       (||) (queued q)
+         ((&&) ((&&) (on_air q) (began q))
+           (negb (reached cutoff q.pc_started)))
+     | None -> false)
+
+(** val overdue : int -> exchange -> bool **)
+
+let overdue cutoff e =
+  (&&) (undecided e.ex_ask.ak_state)
+    (match question e with
+     | Some q -> (&&) (on_air q) (reached cutoff q.pc_started)
+     | None -> false)
+
+(** val reserves : int -> string -> bool -> bool -> exchange -> bool **)
+
+let reserves cutoff programme introduces may_wait e =
+  (&&) ((&&) (usable cutoff e) (negb introduces))
+    (match question e with
+     | Some q ->
+       (&&) (named q.pc_programme programme) ((||) (negb (queued q)) may_wait)
+     | None -> false)
+
+(** val may_air : bool -> int -> exchange -> bool **)
+
+let may_air starting oldest e =
+  match e.ex_ask.ak_state with
+  | Open -> false
+  | Answered ->
+    (match reply e with
+     | Some _ ->
+       (match question e with
+        | Some q ->
+          if queued q
+          then (&&) (negb starting) ((<=) oldest q.pc_created)
+          else (&&) (on_air q) (began q)
+        | None -> false)
+     | None -> false)
+  | Declined -> false
+  | Withdrawn -> false
+  | Expired -> false
+
+(** val breaks : int -> piece -> exchange -> bool **)
+
+let breaks oldest line e =
+  match e.ex_question with
+  | Some q ->
+    (&&)
+      ((&&)
+        ((&&)
+          ((&&) ((=) e.ex_ask.ak_channel line.pc_channel)
+            (named line.pc_thread e.ex_ask.ak_thread))
+          ((<) q.pc_admitted line.pc_admitted))
+        (alike q.pc_programme line.pc_programme))
+      ((||)
+        ((||) (dropped q)
+          ((&&) (negb (began q))
+            ((||) ((<) q.pc_created oldest)
+              (negb
+                (match e.ex_ask.ak_state with
+                 | Open -> true
+                 | Answered -> true
+                 | Declined -> false
+                 | Withdrawn -> false
+                 | Expired -> false)))))
+        (match e.ex_reply with
+         | Some r ->
+           (&&) ((<) r.pc_admitted line.pc_admitted)
+             ((||) (dropped r) (too_old oldest r))
+         | None -> false))
+  | None -> false
+
+(** val context_holds : int -> piece -> exchange list -> bool **)
+
+let context_holds oldest line earlier =
+  negb (existsb (breaks oldest line) earlier)
+
+(** val stands : int -> piece -> bool **)
+
+let stands oldest p =
+  (&&) (negb (dropped p)) (negb (too_old oldest p))
+
+(** val belongs : string -> string option -> piece -> bool **)
+
+let belongs channel programme p =
+  (&&) ((=) p.pc_channel channel) (both_named p.pc_programme programme)
+
+(** val has_the_floor : string -> string -> exchange -> bool **)
+
+let has_the_floor channel programme e =
+  match e.ex_ask.ak_state with
+  | Open -> false
+  | Answered ->
+    (match reply e with
+     | Some r -> (&&) (belongs channel (Some programme) r) (on_air r)
+     | None -> false)
+  | Declined -> false
+  | Withdrawn -> false
+  | Expired -> false
+
+(** val hands_back :
+    int -> string -> string -> string option -> string option -> bool ->
+    exchange -> bool **)
+
+let hands_back now channel thread floor wanted talked_later e =
+  (&&)
+    ((&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            ((&&) ((=) e.ex_ask.ak_channel channel)
+              ((=) e.ex_ask.ak_thread thread))
+            (both_named floor e.ex_ask.ak_reply))
+          (match wanted with
+           | Some id -> named e.ex_ask.ak_reply id
+           | None -> true)) (negb talked_later))
+      (match e.ex_question with
+       | Some q -> reached now q.pc_ends
+       | None -> false))
+    (match e.ex_reply with
+     | Some r -> (&&) (finished r) (reached now r.pc_ends)
+     | None -> false)
+
+(** val follows : piece -> piece -> bool **)
+
+let follows q r =
+  match q.pc_started with
+  | Some asked ->
+    (match r.pc_started with
+     | Some told ->
+       (||) ((<) q.pc_order r.pc_order)
+         ((&&) ((=) q.pc_order r.pc_order) ((<=) asked told))
+     | None -> false)
+  | None -> false
+
+(** val heard : exchange -> (piece * piece) option **)
+
+let heard e =
+  match e.ex_ask.ak_state with
+  | Open -> None
+  | Answered ->
+    (match question e with
+     | Some q ->
+       (match reply e with
+        | Some r ->
+          if (&&)
+               ((&&) ((&&) (finished q) (finished r))
+                 (alike q.pc_programme r.pc_programme)) (follows q r)
+          then Some (q, r)
+          else None
+        | None -> None)
+     | None -> None)
+  | Declined -> None
+  | Withdrawn -> None
+  | Expired -> None
+
+(** val quotable : piece -> bool **)
+
+let quotable p =
+  (&&) p.pc_recorded (match p.pc_words with
+                      | Some _ -> true
+                      | None -> false)
+
+(** val listed : string list -> piece -> bool **)
+
+let listed ids p =
+  existsb ((=) p.pc_id) ids
+
+(** val quoted : string list -> exchange -> (piece * piece) option **)
+
+let quoted told e =
+  match heard e with
+  | Some p ->
+    let (q, r) = p in
+    if (&&) ((&&) (quotable q) (quotable r))
+         (negb ((&&) (listed told q) (listed told r)))
+    then Some (q, r)
+    else None
+  | None -> None
+
+type draft = { df_host : string; df_guest : string;
+               df_prompt : string option; df_words : string;
+               df_answer : string option; df_programme : string option;
+               df_ask : string option; df_before : int option;
+               df_told : string list }
+
+(** val repeats : draft -> exchange -> bool **)
+
+let repeats d e =
+  (&&)
+    ((&&)
+      ((&&) ((=) e.ex_ask.ak_host d.df_host)
+        ((=) e.ex_ask.ak_guest d.df_guest))
+      (match d.df_before with
+       | Some turn -> (<) e.ex_ask.ak_turn turn
+       | None -> true))
+    (match quoted d.df_told e with
+     | Some p ->
+       let (q, r) = p in
+       (&&)
+         ((&&) (both_named r.pc_programme q.pc_programme)
+           ((||)
+             ((||) (named d.df_prompt e.ex_ask.ak_prompt)
+               (named q.pc_words d.df_words))
+             (both_named r.pc_words d.df_answer)))
+         (match d.df_ask with
+          | Some id -> (=) e.ex_ask.ak_id id
+          | None -> both_named q.pc_programme d.df_programme)
+     | None -> false)
+
+(** val said_before : draft -> exchange list -> exchange option **)
+
+let said_before d conversation =
+  find (repeats d) conversation
+
+(** val ended_by : int -> int -> string -> string -> exchange -> bool **)
+
+let ended_by now turn host programme e =
+  (&&) ((&&) ((=) e.ex_ask.ak_host host) ((=) e.ex_ask.ak_turn turn))
+    (match heard e with
+     | Some p ->
+       let (q, r) = p in
+       (&&)
+         ((&&) (named q.pc_programme programme)
+           (named r.pc_programme programme)) (reached now r.pc_ends)
+     | None -> false)
+
+(** val took_part : string -> exchange -> bool **)
+
+let took_part invitation e =
+  (||) ((=) e.ex_ask.ak_id invitation)
+    (match e.ex_ask.ak_state with
+     | Open -> false
+     | Answered ->
+       (match e.ex_reply with
+        | Some r -> (&&) ((=) r.pc_channel e.ex_ask.ak_channel) (began r)
+        | None -> false)
+     | Declined -> false
+     | Withdrawn -> false
+     | Expired -> false)
+
+(** val within : int -> int -> int option -> bool **)
+
+let within from until = function
+| Some t -> (&&) ((<=) from t) ((<=) t until)
+| None -> false
+
+(** val returns_after :
+    int -> string -> piece -> piece -> string option -> ask -> bool **)
+
+let returns_after since programme song intro thread a =
+  (&&)
+    ((&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            ((&&)
+              ((&&)
+                ((&&)
+                  ((&&)
+                    ((&&)
+                      ((&&)
+                        ((&&)
+                          ((&&)
+                            ((&&)
+                              ((&&)
+                                (match song.pc_sort with
+                                 | Voice -> false
+                                 | Track -> song.pc_song
+                                 | Spot -> false)
+                                ((=) song.pc_channel a.ak_channel))
+                              (on_air song))
+                            (named song.pc_programme programme))
+                          (named song.pc_speaker a.ak_host)) (voice intro))
+                      (negb intro.pc_panel)) (finished intro))
+                  ((=) intro.pc_channel song.pc_channel))
+                (named intro.pc_programme programme))
+              (named intro.pc_speaker a.ak_host))
+            (alike intro.pc_thread song.pc_thread))
+          (named thread a.ak_thread))
+        (match intro.pc_started with
+         | Some t -> (<=) since t
+         | None -> false))
+      (match song.pc_started with
+       | Some t -> reached t intro.pc_ends
+       | None -> false)) (within since a.ak_created song.pc_started)
+
+type decision =
+| Accepts
+| Passes
+
+(** val ahead : string -> int -> int -> int option -> piece -> bool **)
+
+let ahead programme oldest closed stopped q =
+  (&&)
+    ((&&)
+      ((&&)
+        ((&&) (named q.pc_programme programme) ((<=) oldest q.pc_created))
+        (match stopped with
+         | Some t -> (<) t q.pc_created
+         | None -> true)) (negb (began q))) ((<) closed q.pc_admitted)
+
+(** val decided_early :
+    string -> string -> int -> int -> int option -> exchange -> decision
+    option **)
+
+let decided_early host programme oldest closed stopped e =
+  match question e with
+  | Some q ->
+    if (&&) ((=) e.ex_ask.ak_host host)
+         (ahead programme oldest closed stopped q)
+    then (match e.ex_ask.ak_state with
+          | Open -> None
+          | Answered ->
+            (match reply e with
+             | Some r ->
+               if (&&) ((&&) (queued q) (queued r))
+                    (named r.pc_programme programme)
+               then Some Accepts
+               else None
+             | None -> None)
+          | Declined ->
+            if (||) (queued q) (cancelled q) then Some Passes else None
+          | Withdrawn -> None
+          | Expired -> None)
+    else None
+  | None -> None
+
+type callout = { co_ask : ask; co_next_turn : bool; co_asked_since : bool;
+                 co_moved_on : bool }
+
+(** val calls : string option -> int option -> callout -> bool **)
+
+let calls host since c =
+  (&&)
+    ((&&)
+      ((&&) (negb c.co_next_turn)
+        (match c.co_ask.ak_state with
+         | Open -> false
+         | Answered ->
+           (match c.co_ask.ak_callout with
+            | Some _ -> true
+            | None -> false)
+         | Declined -> false
+         | Withdrawn -> false
+         | Expired -> false))
+      (match host with
+       | Some name -> (=) c.co_ask.ak_host name
+       | None -> true))
+    (match since with
+     | Some t -> (<=) t c.co_ask.ak_updated
+     | None -> true)
+
+(** val called :
+    string option -> int option -> callout list -> callout option **)
+
+let called host since callouts =
+  match find (calls host since) callouts with
+  | Some c -> if (||) c.co_asked_since c.co_moved_on then None else Some c
+  | None -> None
+
+type letter = { lt_channel : string option; lt_thread : string option;
+                lt_guest : string option; lt_host : string option }
+
+(** val addressed : string -> letter -> ask -> bool **)
+
+let addressed guest l a =
+  (&&)
+    ((&&)
+      ((&&) ((&&) ((=) a.ak_guest guest) (named l.lt_guest guest))
+        (named l.lt_host a.ak_host)) (named l.lt_channel a.ak_channel))
+    (named l.lt_thread a.ak_thread)

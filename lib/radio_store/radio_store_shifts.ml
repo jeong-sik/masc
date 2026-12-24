@@ -1,3 +1,4 @@
+module Column = Radio_store_column
 module Database = Radio_store_database
 module Db = Addon_database
 module Instant = Radio_store_instant
@@ -55,8 +56,6 @@ let columns =
   "id, channel, slot_start, slot_end, show_title, host, status, note, roster_managed, programme_booking_id, \
    breaks_delivered, missed_breaks, last_checkin_at, created_at, updated_at"
 
-let flag value = Db.number (Bool.to_int value)
-let flag_at row column = Result.map (fun value -> value <> 0) (Db.number_at row column)
 
 let read row =
   let* sh_id = Db.text_at row 0 in
@@ -67,7 +66,7 @@ let read row =
   let* sh_host = Db.text_at row 5 in
   let* sh_status = status_at row 6 in
   let* sh_note = Db.text_at row 7 in
-  let* sh_roster = flag_at row 8 in
+  let* sh_roster = Column.flag_at row 8 in
   let* booking = Db.text_or_null_at row 9 in
   let* breaks_delivered = Db.number_at row 10 in
   let* missed_breaks = Db.number_at row 11 in
@@ -157,7 +156,7 @@ let released_by db (shift : Laws.shift) host =
         let* sh_title = Db.text_at row 2 in
         let* sh_host = Db.text_at row 3 in
         let* sh_status = status_at row 4 in
-        let* sh_roster = flag_at row 5 in
+        let* sh_roster = Column.flag_at row 5 in
         Ok { shift with sh_id; sh_end; sh_title; sh_host; sh_status; sh_roster; sh_note = "" }) in
   Ok (Laws.released host shift before)
 
@@ -204,7 +203,7 @@ let last_noted db id =
       [ Db.text id ]
       (fun row ->
         let* nt_key = Db.text_at row 0 in
-        let* nt_open = flag_at row 1 in
+        let* nt_open = Column.flag_at row 1 in
         Ok { Laws.nt_key; nt_open }) in
   Ok (List.nth_opt last 0)
 
@@ -229,7 +228,7 @@ let observe db id ~programme ~now =
 let write db (shift : Laws.shift) ~at =
   done_
     (Database.change db "UPDATE shifts SET status = ?, note = ?, roster_managed = ?, updated_at = ? WHERE id = ?"
-       [ status shift.sh_status; Db.text shift.sh_note; flag shift.sh_roster; Db.real at; Db.text shift.sh_id ])
+       [ status shift.sh_status; Db.text shift.sh_note; Column.flag shift.sh_roster; Db.real at; Db.text shift.sh_id ])
 
 let change db (was : Laws.shift) (shift : Laws.shift) ~at =
   let* aired = programme (Database.reading db) shift.sh_id in
@@ -260,7 +259,7 @@ let assign db (shift : Laws.shift) ~continues ~at =
         updated_at = excluded.updated_at"
        [ Db.text shift.sh_id; Db.text shift.sh_channel; Db.number shift.sh_start; Db.number shift.sh_end;
          Db.text shift.sh_title; Db.text shift.sh_host; status shift.sh_status; Db.text shift.sh_note;
-         flag shift.sh_roster; Db.text_or_null booking; Db.real at ])
+         Column.flag shift.sh_roster; Db.text_or_null booking; Db.real at ])
 
 let there kept = Option.to_result kept ~none:"there is no such shift"
 

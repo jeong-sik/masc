@@ -51,8 +51,6 @@ val line : kept -> string
 
 (** {1 Rows} *)
 
-val flag : bool -> Addon_database.value
-
 val waiting : string
 (** The condition of a signal that is neither delivered nor stopped. *)
 

@@ -7,10 +7,13 @@
 ;; strict_json_loads in detectors.py. Its codecs replace the Wake-on-LAN,
 ;; OSC, UDP, call, port-knock, MIDI, cron, WebSocket, MQTT, SSE and audio
 ;; tone parts of detectors.py and the payloads bridge.py built from them.
-;; When a schedule rings is decided by proofs/signal_pulses.
+;; When a schedule rings is decided by proofs/signal_pulses, when knocks
+;; ring by proofs/signal_knocks, what tone a sound holds by
+;; proofs/signal_tone, and which MQTT messages ring by proofs/signal_topics.
 ;; Nothing runs it yet.
 
 (library
  (name signal_triggers)
  (public_name masc.signal_triggers)
- (libraries base64 digestif masc.addon_records masc.signal_pulse_laws masc.webhook_protocol unix yojson))
+ (libraries base64 digestif masc.addon_records masc.signal_knock_laws masc.signal_pulse_laws
+  masc.signal_tone_laws masc.signal_topic_laws masc.webhook_protocol unix yojson))

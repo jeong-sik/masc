@@ -1,0 +1,319 @@
+module Address = Signal_bridge_address
+module Delivery = Signal_bridge_delivery
+module Kind = Signal_triggers.Kind
+module Laws = Signal_watch_laws
+module Programs = Signal_bridge_programs
+module Readings = Signal_bridge_readings
+module Trouble = Signal_bridge_trouble
+module Web = Signal_bridge_web
+
+(* -- Looking again and again. -- *)
+
+let order compare one other =
+  let sign = compare one other in
+  if sign < 0 then Laws.Lt else if sign > 0 then Laws.Gt else Laws.Eq
+
+let each t ~every act =
+  let rec go () = act (); Eio.Time.sleep (Eio.Stdenv.clock (Delivery.env t)) every; go () in
+  go ()
+
+(* What the look gives, or [None] when it fails. *)
+let looking t look =
+  let trouble = ref None in
+  fun () -> match Trouble.attempt look with
+    | Ok seen -> trouble := None; Some seen
+    | Error why ->
+      if not (Option.equal String.equal !trouble (Some why)) then Delivery.say t "%s" why;
+      trouble := Some why;
+      None
+
+let watch t ~every ~compare ~same look tell =
+  let look = looking t look in
+  let last = ref None in
+  each t ~every (fun () ->
+      let now = Option.map (List.sort_uniq (fun (one, _) (other, _) -> compare one other)) (look ()) in
+      let seen, news = Laws.watch (order compare) same !last now in
+      last := seen;
+      tell news)
+
+let text_or_null = function Some text -> `String text | None -> `Null
+let number_or_null = function Some number -> `Int number | None -> `Null
+
+(* The kinds that the bridge looked at from the start name themselves twice. *)
+let event kind name fields =
+  kind, ("transport", `String (Kind.to_string kind)) :: ("event", `String name) :: fields
+
+(* -- Devices. -- *)
+
+let devices_every = 2.
+
+let devices t kind part look =
+  let is_wanted (device : Readings.device) =
+    let holds = Readings.holding part in
+    holds device.name || holds device.id in
+  let tell name (device : Readings.device) =
+    Delivery.tell t (kind, [ "event", `String name; "device", `Assoc device.about ]) in
+  watch t ~every:devices_every ~compare:String.compare ~same:(fun _ _ -> true)
+    (fun () -> List.map (fun (device : Readings.device) -> device.id, device) (List.filter is_wanted (look ())))
+    (List.iter (function
+         | Laws.Appeared (_, device) -> tell "connected" device
+         | Laws.Gone (_, device) -> tell "disconnected" device
+         | Laws.Changed (_, _, _) -> ()))
+
+let bluetooth t part =
+  devices t Kind.Bluetooth part (fun () ->
+      Programs.one_of (Delivery.env t) "Bluetooth needs system_profiler or bluetoothctl"
+        [ [ "system_profiler"; "SPBluetoothDataType"; "-json" ], Readings.bluetooth_of_system_profiler;
+          [ "bluetoothctl"; "devices"; "Connected" ], Readings.bluetooth_of_bluetoothctl ])
+
+let thunderbolt_usb t part =
+  devices t Kind.Thunderbolt_usb part (fun () ->
+      Programs.one_of (Delivery.env t) "Thunderbolt and USB need system_profiler or lsusb"
+        [ [ "system_profiler"; "SPThunderboltDataType"; "SPUSBDataType"; "SPUSBHostDataType"; "-json" ],
+          Readings.ports_of_system_profiler;
+          [ "lsusb" ], Readings.ports_of_lsusb ])
+
+(* -- Files. -- *)
+
+let files_every = 1.
+
+(* [None] for what is not a file, or no longer there. *)
+let file folder name = match Unix.lstat (Filename.concat folder name) with
+  | { Unix.st_kind = Unix.S_REG; st_mtime; st_size; _ } -> Some (name, (st_mtime, st_size))
+  | { Unix.st_kind = Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ } -> None
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+
+let files t folder =
+  let look () = List.filter_map (file folder) (Array.to_list (Sys.readdir folder)) in
+  (* A folder that is not there from the start is a mistake in the route. *)
+  let _ : (string * (float * int)) list = look () in
+  let tell name path size =
+    Delivery.tell t (Kind.Fs_watch, [ "directory", `String folder; "event", `String name;
+                                      "path", `String path ] @ size) in
+  watch t ~every:files_every ~compare:String.compare look
+    ~same:(fun (time, size) (time', size') -> Float.equal time time' && Int.equal size size')
+    (List.iter (function
+         | Laws.Appeared (path, (_, size)) -> tell "created" path [ "size", `Int size ]
+         | Laws.Changed (path, _, (_, size)) -> tell "modified" path [ "size", `Int size ]
+         | Laws.Gone (path, _) -> tell "deleted" path []))
+
+(* -- The network. -- *)
+
+let presence_every = 5.
+let answers_within = 2.
+
+(* One thing that is there or not. *)
+let watch_one t ~every ~same look tell =
+  watch t ~every ~compare:Unit.compare ~same (fun () -> List.map (fun seen -> (), seen) (Option.to_list (look ())))
+    (List.iter (function
+         | Laws.Appeared ((), now) -> tell None (Some now)
+         | Laws.Gone ((), before) -> tell (Some before) None
+         | Laws.Changed ((), before, now) -> tell (Some before) (Some now)))
+
+let answers t (address : Address.t) () =
+  let net = Eio.Stdenv.net (Delivery.env t) in
+  match Trouble.attempt (fun () ->
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock (Delivery.env t)) answers_within (fun () ->
+          Eio.Switch.run (fun sw ->
+              Address.first (Trouble.or_fail (Address.stands_for ~net address)) (fun ip ->
+                  ignore (Eio.Net.connect ~sw net (`Tcp (ip, address.port))))))) with
+  | Ok () -> Some ()
+  | Error _ -> None
+
+let wifi t () =
+  let env = Delivery.env t in
+  match Programs.text env [ "networksetup"; "-listallhardwareports" ] with
+  | Some ports ->
+    (match Readings.wifi_interface ports with
+     | None -> failwith "this computer has no Wi-Fi"
+     | Some interface ->
+       Programs.one_of env "Wi-Fi needs ipconfig"
+         [ [ "ipconfig"; "getsummary"; interface ], Readings.wifi_of_ipconfig ])
+  | None ->
+    Programs.one_of env "Wi-Fi needs networksetup or nmcli"
+      (* nmcli writes yes in the language of the user. *)
+      [ [ "env"; "LC_ALL=C"; "nmcli"; "-t"; "-f"; "active,ssid"; "dev"; "wifi" ], Readings.wifi_of_nmcli ]
+
+let presence t address =
+  let tell fields = Delivery.tell t (Kind.Net_presence, fields) in
+  let network () = watch_one t ~every:presence_every ~same:String.equal (wifi t) (fun before now ->
+      tell [ "event", `String "ssid_changed"; "previous_ssid", text_or_null before; "ssid", text_or_null now ]) in
+  match address with
+  | None -> network ()
+  | Some address ->
+    Eio.Fiber.both network (fun () ->
+        watch_one t ~every:presence_every ~same:Unit.equal (answers t address) (fun _ now ->
+            tell [ "event", `String (if Option.is_some now then "online" else "offline");
+                   "target", `String (Address.to_string address) ]))
+
+(* -- Git. -- *)
+
+type part = Branch | Head | Tag of string
+
+let most_tags = 50
+
+let git t folder ~every =
+  let ask ?ends arguments =
+    match Programs.text (Delivery.env t) ?ends ([ "git"; "--no-optional-locks"; "-C"; folder ] @ arguments) with
+    | None -> failwith "it needs git"
+    | Some said -> said in
+  (* git ends with 1, and says nothing, when there is no commit or no branch. *)
+  let maybe part arguments = match ask ~ends:(fun status -> status = 0 || status = 1) arguments with
+    | "" -> []
+    | said -> [ part, said ] in
+  let look () =
+    maybe Branch [ "symbolic-ref"; "--short"; "-q"; "HEAD" ]
+    @ maybe Head [ "rev-parse"; "--verify"; "-q"; "HEAD" ]
+    @ List.filter_map (fun tag -> if String.equal tag "" then None else Some (Tag tag, ""))
+      (String.split_on_char '\n' (ask [ "tag"; "--list" ])) in
+  (* A folder without a repository is a mistake in the route. *)
+  let current = ref (look ()) in
+  let repo = Filename.basename (Unix.realpath folder) in
+  watch t ~every ~compare:Stdlib.compare ~same:String.equal (fun () -> current := look (); !current) (fun news ->
+      let now part = text_or_null (List.assoc_opt part !current) in
+      let tell name fields = Delivery.must t (event Kind.Git_watch name (fields @ [ "repo", `String repo ])) in
+      let changed part before = match part with
+        | Branch -> tell "branch_changed" [ "previous_branch", before; "branch", now Branch; "head", now Head ]
+        | Head -> tell "commit_changed" [ "previous_head", before; "head", now Head; "branch", now Branch ]
+        | Tag _ -> () in
+      let added, removed = List.fold_left (fun (added, removed) -> function
+          | Laws.Appeared (Tag tag, _) -> tag :: added, removed
+          | Laws.Gone (Tag tag, _) -> added, tag :: removed
+          | Laws.Appeared ((Branch | Head as part), _) -> changed part `Null; added, removed
+          | Laws.Gone (part, before) | Laws.Changed (part, before, _) ->
+            changed part (`String before);
+            added, removed) ([], []) news in
+      if not (List.is_empty added && List.is_empty removed) then
+        let some tags = `List (List.map (fun tag -> `String tag) (List.take most_tags (List.rev tags))) in
+        tell "tags_changed"
+          [ "added", some added; "removed", some removed; "added_count", `Int (List.length added);
+            "removed_count", `Int (List.length removed); "branch", now Branch; "head", now Head ])
+
+(* -- A page. -- *)
+
+let longest_get = 10.
+let agent = "masc-signal-bridge"
+
+type page = { status : int option; ok : bool; error : string option; body : body option }
+and body = { sha256 : string; bytes : int; etag : string option; kind : string option }
+
+let digest source =
+  let space = Cstruct.create 65_536 in
+  let rec go hash bytes = match Eio.Flow.single_read source space with
+    | length ->
+      let hash = Digestif.SHA256.feed_bigstring hash (Cstruct.to_bigarray (Cstruct.sub space 0 length)) in
+      go hash (bytes + length)
+    | exception End_of_file -> Digestif.SHA256.(to_hex (get hash)), bytes in
+  go Digestif.SHA256.empty 0
+
+let page t url own () =
+  match Trouble.attempt (fun () ->
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock (Delivery.env t)) longest_get (fun () ->
+          Web.get (Delivery.web t) url ~headers:[ "User-Agent", agent ] ~own (fun (answer : Web.answer) ->
+              let status = Some answer.status in
+              if answer.status < 200 || answer.status >= 400 then
+                { status; ok = false; error = Some (Printf.sprintf "HTTP %d" answer.status); body = None }
+              else
+                let sha256, bytes = digest answer.body in
+                { status; ok = true; error = None;
+                  body = Some { sha256; bytes; etag = Http.Header.get answer.headers "etag";
+                                kind = Http.Header.get answer.headers "content-type" } }))) with
+  | Ok page -> page
+  | Error why -> { status = None; ok = false; error = Some why; body = None }
+
+let same_page one other =
+  Option.equal Int.equal one.status other.status && Bool.equal one.ok other.ok
+  && Option.equal (fun one other -> String.equal one.sha256 other.sha256) one.body other.body
+
+let http t url ~token ~every =
+  let own = Option.to_list (Option.map (fun token -> "Authorization", "Bearer " ^ token) token) in
+  let shown = "url", `String (Web.shown url) in
+  let tell name fields = Delivery.must t (event Kind.Http_poll name (shown :: fields)) in
+  watch_one t ~every ~same:same_page (fun () -> Some (page t url own ())) (fun before now ->
+      match before, now with
+      | Some { body = Some before; status = before_status; ok = _; error = _ },
+        Some { body = Some body; status; ok = _; error = _ } when Option.equal Int.equal before_status status ->
+        tell "content_changed"
+          [ "status", number_or_null status; "previous_sha256", `String before.sha256;
+            "body_sha256", `String body.sha256; "body_bytes", `Int body.bytes;
+            "etag", text_or_null body.etag; "content_type", text_or_null body.kind ]
+      | Some before, Some now ->
+        tell "status_changed"
+          [ "previous_status", number_or_null before.status; "status", number_or_null now.status; "ok", `Bool now.ok;
+            "error", text_or_null now.error ]
+      | None, _ | _, None -> ())
+
+(* -- Programs. -- *)
+
+let most_pids = 50
+let most_names = 20
+
+let processes t name ~every =
+  let own = Unix.getpid () in
+  let running = ref 0 in
+  let look () = match Programs.text (Delivery.env t) Readings.ps with
+    | None -> failwith "it needs ps"
+    | Some said ->
+      let found = Readings.processes ~own ~name said in
+      running := List.length found;
+      found in
+  watch t ~every ~compare:Int.compare ~same:(fun _ _ -> true) look (fun news ->
+      let started, ended = List.fold_right (fun news (started, ended) -> match news with
+          | Laws.Appeared (pid, name) -> (pid, name) :: started, ended
+          | Laws.Gone (pid, name) -> started, (pid, name) :: ended
+          | Laws.Changed (_, _, _) -> started, ended) news ([], []) in
+      let tell event_name some more =
+        if not (List.is_empty some) then
+          Delivery.must t (event Kind.Process_watch event_name
+                             ([ "target", `String name;
+                                "pids", `List (List.map (fun (pid, _) -> `Int pid) (List.take most_pids some));
+                                "commands", `List (List.map (fun name -> `String name)
+                                                     (List.take most_names (List.sort_uniq String.compare
+                                                                              (List.map snd some))));
+                                "active_count", `Int !running ] @ more)) in
+      tell "process_started" started [];
+      tell "process_exited" ended [ "all_exited", `Bool (!running = 0) ])
+
+(* -- Power. -- *)
+
+(* The charge must rise by this many percent before another warning. *)
+let recovery = 5
+let supplies = "/sys/class/power_supply"
+
+let supply name field =
+  let path = Filename.concat (Filename.concat supplies name) field in
+  match In_channel.with_open_bin path In_channel.input_all with
+  | text -> Some (String.trim text)
+  | exception Sys_error _ -> None
+
+let power_now t () =
+  let seen =
+    if Sys.file_exists supplies then Readings.power_of_sysfs (List.map supply (Array.to_list (Sys.readdir supplies)))
+    else Programs.one_of (Delivery.env t) "it needs pmset or /sys/class/power_supply"
+        [ [ "pmset"; "-g"; "batt" ], Readings.power_of_pmset ] in
+  match seen.Readings.mains with
+  | Some mains -> mains, seen
+  | None -> failwith "this computer does not tell what it runs on"
+
+let source mains = `String (if mains then "ac" else "battery")
+
+let power t ~low ~every =
+  let look = looking t (power_now t) in
+  let last = ref None in
+  let warned = ref None in
+  each t ~every (fun () -> match look () with
+      | None -> ()
+      | Some (mains, (seen : Readings.power)) ->
+        let tell name fields =
+          Delivery.must t (event Kind.Power_battery name
+                             (fields @ [ "source", source mains; "percent", number_or_null seen.percent;
+                                         "charging_status", text_or_null seen.charging ])) in
+        let now, news = Laws.watch (order Unit.compare) Bool.equal !last (Some [ (), mains ]) in
+        let is_low, warned' =
+          Laws.battery_step low (low + recovery) !warned { Laws.plugged_in = mains; charge = seen.percent } in
+        last := now;
+        warned := warned';
+        List.iter (function
+            | Laws.Changed ((), before, _) -> tell "power_source_changed" [ "previous_source", source before ]
+            | Laws.Appeared ((), _) | Laws.Gone ((), _) -> ()) news;
+        if is_low then tell "battery_low" [ "threshold", `Int low ])

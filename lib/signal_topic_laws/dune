@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for which MQTT messages ring
+;; (proofs/signal_topics/SignalTopicLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_signal_topic_laws)
+ (public_name masc.signal_topic_laws)
+ (wrapped false))

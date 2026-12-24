@@ -1,8 +1,4 @@
 
-val fst : ('a1 * 'a2) -> 'a1
-
-
-
 val add : int -> int -> int
 
 val mul : int -> int -> int
@@ -11,13 +7,7 @@ val mul : int -> int -> int
 
 module Nat :
  sig
-  val max : int -> int -> int
-
-  val min : int -> int -> int
-
   val divmod : int -> int -> int -> int -> int * int
-
-  val div : int -> int -> int
  end
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool

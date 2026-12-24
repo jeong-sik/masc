@@ -11,16 +11,16 @@ Import ListNotations.
 Record budget := Budget { left_over : nat; counted : nat }.
 
 (** Time pays for signals, up to [most] of it. *)
-Definition admit (cost most : nat) (now : nat) (has : budget) : bool * budget :=
+Definition spend (cost most : nat) (now : nat) (has : budget) : bool * budget :=
   let left := Nat.min most (left_over has + (now - counted has)) in
   if cost <=? left then (true, Budget (left - cost) now) else (false, Budget left now).
 
-Fixpoint admitted (cost most : nat) (has : budget) (times : list nat) : nat :=
+Fixpoint passed (cost most : nat) (has : budget) (times : list nat) : nat :=
   match times with
   | [] => 0
   | now :: rest =>
-    let (passes, has) := admit cost most now has in
-    (if passes then 1 else 0) + admitted cost most has rest
+    let (passes, has) := spend cost most now has in
+    (if passes then 1 else 0) + passed cost most has rest
   end.
 
 Fixpoint forward (from : nat) (times : list nat) : Prop :=
@@ -37,10 +37,10 @@ Fixpoint ended (from : nat) (times : list nat) : nat :=
 
 Lemma spent_is_paid cost most times : forall has,
   forward (counted has) times ->
-  admitted cost most has times * cost + counted has <= left_over has + ended (counted has) times.
+  passed cost most has times * cost + counted has <= left_over has + ended (counted has) times.
 Proof.
-  induction times as [|now rest IH]; intros has F; cbn [admitted ended]; [lia|].
-  destruct F as [L F]. unfold admit.
+  induction times as [|now rest IH]; intros has F; cbn [passed ended]; [lia|].
+  destruct F as [L F]. unfold spend.
   set (left := Nat.min most (left_over has + (now - counted has))).
   assert (B : left + counted has <= left_over has + now) by (unfold left; lia).
   destruct (cost <=? left) eqn:C.
@@ -53,7 +53,7 @@ Qed.
     and what the time between them pays for. *)
 Theorem a_flood_is_held_back cost most from times :
   forward from times ->
-  admitted cost most (Budget most from) times * cost <= most + (ended from times - from).
+  passed cost most (Budget most from) times * cost <= most + (ended from times - from).
 Proof.
   intros F. pose proof (spent_is_paid cost most times (Budget most from) F) as H.
   cbn [left_over counted] in H. lia.
@@ -61,9 +61,9 @@ Qed.
 
 (** A source that was quiet for as long as one signal costs is heard. *)
 Theorem a_quiet_source_is_heard cost most now has :
-  cost <= most -> counted has + cost <= now -> fst (admit cost most now has) = true.
+  cost <= most -> counted has + cost <= now -> fst (spend cost most now has) = true.
 Proof.
-  intros B Q. unfold admit.
+  intros B Q. unfold spend.
   assert (C : (cost <=? Nat.min most (left_over has + (now - counted has))) = true)
     by (apply Nat.leb_le; lia).
   rewrite C. reflexivity.

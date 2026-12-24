@@ -1,0 +1,308 @@
+(* lib/signal_bridge with real sockets of this computer: a signal reaches the
+   server that stands for masc, a caller without the token does not get in, and
+   a token does not follow a redirect to another server. *)
+
+module B = Signal_bridge
+module Buf_read = Eio.Buf_read
+module Mqtt = Signal_triggers.Mqtt
+
+let json text = Yojson.Safe.from_string text
+let member name = function `Assoc fields -> Option.value (List.assoc_opt name fields) ~default:`Null | _ -> `Null
+let check_json name expected actual =
+  Alcotest.(check string) name (Yojson.Safe.to_string expected) (Yojson.Safe.to_string actual)
+
+(* -- Servers. -- *)
+
+let clock env = Eio.Stdenv.clock env
+
+let listen ~sw env =
+  let socket = Eio.Net.listen ~reuse_addr:true ~backlog:8 ~sw (Eio.Stdenv.net env)
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  match Eio.Net.listening_addr socket with
+  | `Tcp (_, port) -> socket, port
+  | `Unix _ -> Alcotest.fail "a port"
+
+let free_port env = Eio.Switch.run (fun sw -> snd (listen ~sw env))
+
+let serve ~sw env client =
+  let socket, port = listen ~sw env in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+      while true do
+        Eio.Net.accept_fork ~sw socket ~on_error:(fun problem -> prerr_endline (Printexc.to_string problem))
+          (fun flow _ -> client flow (Buf_read.of_flow ~max_size:1_000_000 flow))
+      done;
+      `Stop_daemon);
+  port
+
+let head reader = match B.Doors.read_head reader with
+  | Ok head -> head
+  | Error why -> Alcotest.fail why
+
+let field name (head : B.Doors.head) = List.assoc_opt name head.fields
+
+(* A server that stands for masc: the signals that came, and its port. *)
+let masc ~sw ?(status = "202 Accepted") env =
+  let came = Eio.Stream.create 1000 in
+  let port = serve ~sw env (fun flow reader ->
+      let head = head reader in
+      let body = Buf_read.take (int_of_string (Option.get (field "content-length" head))) reader in
+      Alcotest.(check bool) "it is signed" true (Option.is_some (field "x-masc-signature" head));
+      Eio.Stream.add came (member "payload" (json body));
+      Eio.Flow.copy_string
+        (Printf.sprintf "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" status) flow) in
+  came, port
+
+(* -- One bridge. -- *)
+
+let secret = "a secret of this test that is long enough"
+let token = "a-token-of-this-test"
+
+let route port kind ?(more = []) arg =
+  `Assoc ([ "id", `String kind; "kind", `String kind; "secret_env", `String "MASC_TEST_SECRET"; "arg", `String arg;
+            "url", `String (Printf.sprintf "http://127.0.0.1:%d/api/v1/lane-webhooks/signals/in" port) ] @ more)
+
+let with_token = [ "inbound_token_env", `String "MASC_TEST_TOKEN" ]
+let hub env routes = B.hub env [ "--routes"; Yojson.Safe.to_string (`Assoc [ "routes", `List routes ]) ]
+
+let longest_test = 30.
+
+let running env routes test =
+  Eio.Time.with_timeout_exn (clock env) longest_test (fun () ->
+      Eio.Fiber.first (fun () -> Alcotest.failf "the bridge ended with %d" (hub env routes)) test)
+
+(* Rings again and again until a signal of this kind comes: the bridge may not
+   listen yet. *)
+let ring env came kind send =
+  let rec next () =
+    match Eio.Time.with_timeout (clock env) 0.3 (fun () -> Ok (Eio.Stream.take came)) with
+    | Ok signal -> if member "trigger_kind" signal = `String kind then signal else next ()
+    | Error `Timeout -> again ()
+  and again () = send (); next () in
+  again ()
+
+let sent env arguments () = let (_ : int) = B.send env arguments in ()
+
+let test_ports env () =
+  Eio.Switch.run (fun sw ->
+      let came, port = masc ~sw env in
+      let udp = free_port env and osc = free_port env and tcp = free_port env and midi = free_port env in
+      let websocket = free_port env and knock = free_port env and knock' = free_port env in
+      let folder = Filename.temp_dir "signal-bridge" "" in
+      let socket = Filename.concat folder "made/signal.sock" in
+      let at = Printf.sprintf "127.0.0.1:%d" in
+      running env [ route port "udp" (at udp); route port "osc" (at osc); route port "tcp" (at tcp);
+                    route port "midi" (at midi); route port "unix" socket;
+                    route port "websocket" (at websocket) ~more:with_token;
+                    route port "port_knock" (Printf.sprintf "127.0.0.1:%d,%d" knock knock') ] (fun () ->
+          let ring_with = ring env came in
+          let ring kind arguments = ring_with kind (sent env arguments) in
+          let hello = json {|{"hello":"there"}|} in
+          check_json "udp" hello (member "data" (ring "udp" [ "udp"; at udp; {|{"hello":"there"}|} ]));
+          check_json "tcp" hello (member "data" (ring "tcp" [ "tcp"; at tcp; {|{"hello":"there"}|} ]));
+          check_json "unix" (`String "hi") (member "text" (ring "unix" [ "unix"; socket; "hi" ]));
+          check_json "the socket is for this user" (`Int 0o600) (`Int ((Unix.stat socket).st_perm land 0o777));
+          check_json "osc" (json {|[{"address":"/masc/wake","args":[440,0.5,"go"]}]|})
+            (member "messages" (ring "osc" [ "osc"; at osc; "/masc/wake"; "440"; "0.5"; "go" ]));
+          let midi = ring "midi" [ "midi"; at midi; "note_on"; "1"; "60"; "127" ] in
+          check_json "midi" (`Int 1)
+            (match member "messages" midi with `List (one :: _) -> member "channel" one | _ -> `Null);
+          check_json "websocket" hello
+            (member "data" (ring "websocket" [ "websocket"; "ws://" ^ at websocket; {|{"hello":"there"}|} ]));
+          (* A line to a port is a knock like any other connection. *)
+          let knocks () = List.iter (fun port -> sent env [ "tcp"; at port; "" ] ()) [ knock; knock' ] in
+          check_json "port_knock" (`List [ `Int knock; `Int knock' ])
+            (member "sequence" (ring_with "port_knock" knocks))))
+
+let test_call env () =
+  Eio.Switch.run (fun sw ->
+      let came, port = masc ~sw env in
+      let _, broken = masc ~sw ~status:"500 Internal Server Error" env in
+      let web = B.Web.create env in
+      let door = free_port env and other = free_port env in
+      let post port headers body =
+        let url = Result.get_ok (B.Web.url (Printf.sprintf "http://127.0.0.1:%d/call?who=me" port)) in
+        let rec go () = match B.Web.post web url ~headers body with
+          | status -> status
+          | exception Eio.Io _ -> Eio.Time.sleep (clock env) 0.05; go () in
+        go () in
+      let known = [ "Authorization", "Bearer " ^ token; "Content-Type", "application/json" ] in
+      running env [ route port "call_poke" (Printf.sprintf "127.0.0.1:%d" door) ~more:with_token;
+                    `Assoc (List.map (function "id", _ -> "id", `String "broken" | field -> field)
+                              (match route broken "call_poke" (Printf.sprintf "127.0.0.1:%d" other) ~more:with_token
+                               with `Assoc fields -> fields | _ -> [])) ] (fun () ->
+          let check name status headers = Alcotest.(check int) name status (post door headers {|{"a":1}|}) in
+          check "without the token" 401 [];
+          check "with another token" 401 [ "Authorization", "Bearer something-else" ];
+          check "one right and one wrong" 401 (("X-Signal-Token", "something-else") :: known);
+          check "from a web page" 403 (("Origin", "https://example.com") :: known);
+          Alcotest.(check int) "nothing came so far" 0 (Eio.Stream.length came);
+          check "with the token" 202 known;
+          let signal = Eio.Stream.take came in
+          check_json "the body" (json {|{"a":1}|}) (member "data" signal);
+          check_json "the path" (`String "/call") (member "path" signal);
+          Alcotest.(check int) "masc refused" 502 (post other known {|{"a":1}|})))
+
+(* -- Streams. -- *)
+
+let test_mqtt env () =
+  Eio.Switch.run (fun sw ->
+      let came, port = masc ~sw env in
+      let connections = ref 0 in
+      let broker = serve ~sw env (fun flow reader ->
+          incr connections;
+          let packet () =
+            let first = Buf_read.any_char reader in
+            let length = Char.code (Buf_read.any_char reader) in
+            Char.code first lsr 4, Buf_read.take length reader in
+          Alcotest.(check int) "CONNECT" 1 (fst (packet ()));
+          Eio.Flow.copy_string "\x20\x02\x00\x00" flow;
+          Alcotest.(check int) "SUBSCRIBE" 8 (fst (packet ()));
+          let say topic = Result.get_ok (Mqtt.encode_publish ~topic (string_of_int !connections)) in
+          (* Then it hangs up, and the bridge comes back. *)
+          Eio.Flow.copy_string ("\x90\x03\x00\x01\x00" ^ say "home/door" ^ say "garden/door") flow) in
+      running env [ route port "mqtt" (Printf.sprintf "127.0.0.1:%d home/#" broker) ] (fun () ->
+          let signal () = let signal = Eio.Stream.take came in member "topic" signal, member "data" signal in
+          let check name (topic, data) (topic', data') = check_json name topic topic'; check_json name data data' in
+          check "the first connection" (`String "home/door", `Int 1) (signal ());
+          check "the next one" (`String "home/door", `Int 2) (signal ())))
+
+let test_sse env () =
+  Eio.Switch.run (fun sw ->
+      let came, port = masc ~sw env in
+      let asked = Eio.Stream.create 10 in
+      let events ~of_ flow reader =
+        let head = head reader in
+        Eio.Stream.add asked (of_, field "authorization" head, field "last-event-id" head);
+        Eio.Flow.copy_string
+          ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+           ^ "id: 7\ndata: {\"n\":1}\n\n") flow in
+      let elsewhere = serve ~sw env (events ~of_:"elsewhere") in
+      let first = ref true in
+      let home = serve ~sw env (fun flow reader ->
+          if !first then begin first := false; events ~of_:"home" flow reader end
+          else begin
+            let head = head reader in
+            Eio.Stream.add asked ("home", field "authorization" head, field "last-event-id" head);
+            Eio.Flow.copy_string
+              (Printf.sprintf
+                 "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:%d/\r\nContent-Length: 0\r\n\r\n"
+                 elsewhere) flow
+          end) in
+      running env [ route port "sse" (Printf.sprintf "http://127.0.0.1:%d/events" home) ~more:with_token ] (fun () ->
+          let bearer = Some ("Bearer " ^ token) in
+          let asked name expected =
+            Alcotest.(check (triple string (option string) (option string))) name expected (Eio.Stream.take asked) in
+          asked "at first" ("home", bearer, None);
+          check_json "an event" (json {|{"n":1}|}) (member "data" (Eio.Stream.take came));
+          asked "again, after the last event" ("home", bearer, Some "7");
+          asked "another server gets neither" ("elsewhere", None, None)))
+
+(* -- Watching. -- *)
+
+let commit folder () =
+  let git = Printf.sprintf "git -C %s -c user.name=test -c user.email=test@example.com" (Filename.quote folder) in
+  Alcotest.(check int) "git commit" 0 (Sys.command (git ^ " commit -q --allow-empty -m one >/dev/null"))
+
+let repository () =
+  let folder = Filename.temp_dir "signal-bridge" "" in
+  Alcotest.(check int) "git init" 0 (Sys.command (Printf.sprintf "git init -q %s" (Filename.quote folder)));
+  commit folder ();
+  folder
+
+let often = [ "interval_sec", `Float 0.05 ]
+
+let test_git env () =
+  Eio.Switch.run (fun sw ->
+      let came, port = masc ~sw env in
+      let folder = repository () in
+      running env [ route port "git_watch" folder ~more:often ] (fun () ->
+          let signal = ring env came "git_watch" (commit folder) in
+          check_json "what changed" (`String "commit_changed") (member "event" signal);
+          Alcotest.(check bool) "it names both" true
+            (member "head" signal <> member "previous_head" signal && member "head" signal <> `Null)))
+
+(* A change that masc did not take would be hidden by the next look. *)
+let test_a_refused_change_ends_the_bridge env () =
+  Eio.Switch.run (fun sw ->
+      let _, port = masc ~sw ~status:"500 Internal Server Error" env in
+      let folder = repository () in
+      let rec commits () = commit folder (); Eio.Time.sleep (clock env) 0.3; commits () in
+      Alcotest.(check int) "the exit status" 1
+        (Eio.Time.with_timeout_exn (clock env) longest_test (fun () ->
+             Eio.Fiber.first (fun () -> hub env [ route port "git_watch" folder ~more:often ]) commits)))
+
+let test_no_repository env () =
+  Alcotest.(check int) "the exit status" 1
+    (hub env [ route 1 "git_watch" (Filename.temp_dir "signal-bridge" "") ])
+
+(* -- Configuration. -- *)
+
+let test_configuration () =
+  let env = function
+    | "SECRET" -> Some secret
+    | "TOKEN" -> Some token
+    | _ -> None in
+  let read text = Result.is_ok (B.Config.of_text ~env text) in
+  let route ?(id = "a") ?(kind = "udp") ?(more = "") () =
+    Printf.sprintf {|{"id":%S,"kind":%S,"url":"http://127.0.0.1:8935/x","secret_env":"SECRET"%s}|} id kind more in
+  let list routes = "[" ^ String.concat "," routes ^ "]" in
+  let check name expected routes = Alcotest.(check bool) name expected (read (list routes)) in
+  check "one route" true [ route () ];
+  check "two routes" true [ route (); route ~id:"b" () ];
+  check "no route" false [];
+  check "one id twice" false [ route (); route () ];
+  check "an unknown setting" false [ route ~more:{|,"colour":"red"|} () ];
+  check "the secret itself" false [ route ~more:{|,"secret":"abc"|} () ];
+  check "a secret that is not set" false [ route ~more:{|,"inbound_token_env":"NOTHING"|} () ];
+  check "a call without a token" false [ route ~kind:"call_poke" () ];
+  check "a call with one" true [ route ~kind:"call_poke" ~more:{|,"inbound_token_env":"TOKEN"|} () ];
+  check "a call without one, on purpose" true
+    [ route ~kind:"call_poke" ~more:{|,"allow_unauthenticated_local":true|} () ];
+  check "one input for two" false [ route ~kind:"stdin_pipe" (); route ~id:"b" ~kind:"stdin_pipe" () ]
+
+(* Without a token only this computer gets in, whatever the route allows. *)
+let test_an_open_door_stays_here env () =
+  Alcotest.(check int) "the exit status" 1
+    (hub env [ route 1 "call_poke" "0.0.0.0:0"
+                 ~more:[ "allow_unauthenticated_local", `Bool true; "allow_remote_bind", `Bool true ] ])
+
+(* -- What programs tell. -- *)
+
+let test_readings () =
+  let devices = List.map (fun (device : B.Readings.device) -> device.id, device.name) in
+  let check name expected found = Alcotest.(check (list (pair string string))) name expected (devices found) in
+  check "USB on macOS 26" [ "usb|0x05ac|0x1234|S1", "Keyboard" ]
+    (B.Readings.ports_of_system_profiler
+       {|{"SPUSBHostDataType":[{"_items":[{"_name":"Keyboard","USBDeviceKeyVendorID":"0x05ac",
+          "USBDeviceKeyProductID":"0x1234","USBDeviceKeySerialNumber":"S1","USBKeyLocationID":"0x01"}]}]}|});
+  check "Bluetooth" [ "AA:BB", "Headphones" ]
+    (B.Readings.bluetooth_of_system_profiler
+       {|{"SPBluetoothDataType":[{"device_connected":[{"Headphones":{"device_address":"AA:BB"}}]}]}|});
+  check "lsusb" [ "usb|1d6b:0002|001:002", "Linux Foundation 2.0 root hub" ]
+    (B.Readings.ports_of_lsusb "Bus 001 Device 002: ID 1d6b:0002 Linux Foundation 2.0 root hub\n");
+  let power = Alcotest.testable (fun out (power : B.Readings.power) ->
+      Format.fprintf out "%s %s %s" (match power.mains with None -> "?" | Some mains -> string_of_bool mains)
+        (match power.percent with None -> "?" | Some percent -> string_of_int percent)
+        (Option.value power.charging ~default:"?")) ( = ) in
+  Alcotest.check power "pmset" { mains = Some false; percent = Some 90; charging = Some "discharging" }
+    (B.Readings.power_of_pmset
+       "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t90%; discharging; 1:30 remaining present: true");
+  Alcotest.(check (option string)) "Wi-Fi" (Some "home") (B.Readings.wifi_of_ipconfig "  BSSID : a\n  SSID : home\n");
+  Alcotest.(check (list (pair int string))) "programs" [ 12, "ffmpeg" ]
+    (B.Readings.processes ~own:3 ~name:"FFmpeg"
+       "1 /sbin/launchd\n3 ffmpeg\n4 masc-addon-worker signal-hub --routes ffmpeg\n12 /opt/bin/ffmpeg -i x\n")
+
+let () =
+  Unix.putenv "MASC_TEST_SECRET" secret;
+  Unix.putenv "MASC_TEST_TOKEN" token;
+  Unix.putenv "MASC_SIGNAL_HTTP_TOKEN" token;
+  Eio_main.run (fun env ->
+      let case name test = Alcotest.test_case name `Quick test in
+      Alcotest.run "signal_bridge"
+        [ "configuration", [ case "routes" test_configuration;
+                             case "an open door stays on this computer" (test_an_open_door_stays_here env) ];
+          "signals", [ case "ports and sockets" (test_ports env); case "a call" (test_call env);
+                       case "MQTT comes back" (test_mqtt env); case "events and a redirect" (test_sse env) ];
+          "watching", [ case "a commit" (test_git env); case "no repository" (test_no_repository env);
+                        case "a refused change" (test_a_refused_change_ends_the_bridge env) ];
+          "readings", [ case "what programs tell" test_readings ] ])

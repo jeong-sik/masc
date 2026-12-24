@@ -65,7 +65,7 @@ let move_incidents ~delta ~viewport_rows (m : Model.t) =
       }
     , [] )
 
-let takes_keys (modal : Nav.inline_modal) (m : Model.t) =
+let takes_keys (modal : Model.inline_modal_state) (m : Model.t) =
   (not modal.submitting)
   &&
   match modal.kind, m.drafts.btw with

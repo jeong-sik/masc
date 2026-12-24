@@ -1579,6 +1579,19 @@ let test_concurrent_store_locks_under_eio_do_not_deadlock () =
          done))
 ;;
 
+(* The dashboard reads the same rows (attachments.test.ts): a name the store
+   takes is never refused before the upload. *)
+let test_declared_names_match_the_dashboard () =
+  let open Yojson.Safe.Util in
+  Yojson.Safe.from_file "fixtures/attachment-mime-names.json"
+  |> to_assoc
+  |> List.iter (fun (declared, stored) ->
+    Alcotest.(check (option string))
+      declared
+      (Some (to_string stored))
+      (Option.map A.mime_to_string (A.mime_of_string declared)))
+;;
+
 let () =
   Alcotest.run
     "attachment_store"
@@ -1586,6 +1599,7 @@ let () =
       , [ Alcotest.test_case "magic sniffing and raster dimensions" `Quick test_magic_sniffing_and_dimensions
         ; Alcotest.test_case "security rejections (SVG/HTML/spoof/size/empty)" `Quick test_security_rejections
         ; Alcotest.test_case "text by the closed acceptance rule" `Quick test_text_acceptance
+        ; Alcotest.test_case "declared names match the dashboard" `Quick test_declared_names_match_the_dashboard
         ; Alcotest.test_case "documents by structure, encrypted refusal" `Quick test_documents_by_structure
         ; Alcotest.test_case "put dedup wire JSON and integrity verification" `Quick test_put_dedup_wire_json_and_integrity
         ; Alcotest.test_case "ephemeral LRU pruning, multi-keeper pins, and promotion" `Quick test_ephemeral_lru_and_promotion

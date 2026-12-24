@@ -22,7 +22,6 @@ import {
 } from 'react'
 import { uploadAttachment, type AttachmentRef } from '../api/attachments'
 import {
-  DEFAULT_MAX_ATTACHMENT_BYTES,
   extractTransferFiles,
   resolveAttachmentMimeType,
 } from '../components/attachments/validation'
@@ -214,10 +213,6 @@ function validateInlineUploadFile(
   }
   if (file.size <= 0) {
     return { ok: false, message: `빈 파일은 업로드할 수 없습니다: ${file.name || '파일'}` }
-  }
-  if (file.size > DEFAULT_MAX_ATTACHMENT_BYTES) {
-    const limitMb = Math.round(DEFAULT_MAX_ATTACHMENT_BYTES / (1024 * 1024))
-    return { ok: false, message: `파일 크기 초과 (최대 ${limitMb}MB): ${file.name}` }
   }
   return {
     ok: true,
@@ -452,8 +447,9 @@ export function useWorkspaceMediaComposer({
           if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') break
           failedFilesRef.current.set(entry.id, entry.file)
           updateQueueItem(entry.id, { status: 'error', error: res.error.message })
-          setUploadError(res.error.message)
-          pushShellToast(res.error.message, 'error')
+          const message = `${entry.item.filename} 업로드 실패: ${res.error.message}`
+          setUploadError(message)
+          pushShellToast(message, 'error')
         }
       }
     } finally {

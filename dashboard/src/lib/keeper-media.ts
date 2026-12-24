@@ -20,9 +20,6 @@ import { parseUrl } from './parse-url'
 export const WORKSPACE_ATTACHMENT_PREFIX = '/api/v1/attachments/'
 export const WORKSPACE_MEDIA_PREFIX = '/api/v1/media/'
 
-// Matches server ceiling of Attachment_store / KeeperGeneratedMedia max bytes (50 MiB).
-export const WORKSPACE_MEDIA_MAX_BYTES = 50 * 1024 * 1024
-
 export const WORKSPACE_RASTER_MIMES = [
   'image/png',
   'image/jpeg',

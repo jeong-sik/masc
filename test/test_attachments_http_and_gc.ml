@@ -228,6 +228,25 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check int) "width" 64 (data |> member "width" |> to_int);
     Alcotest.(check int) "height" 48 (data |> member "height" |> to_int);
     Alcotest.(check string) "filename" "hero.png" (data |> member "filename" |> to_string);
+    (* The limits a client reads before it sends a file follow the setting *)
+    let st_limits, _, body_limits =
+      Masc_test_deps.with_process_env "MASC_ATTACHMENT_MAX_BYTES" (Some "41943040") (fun () ->
+        dispatch_in_eio
+          ~router
+          ~meth:"GET"
+          ~path:"/api/v1/attachments/limits"
+          ~auth_headers:worker
+          ~body:""
+          ()
+        |> split_response)
+    in
+    Alcotest.(check int) "limits 200" 200 st_limits;
+    let limits = Yojson.Safe.from_string body_limits |> member "data" in
+    Alcotest.(check int) "max_bytes is the setting" 41943040 (limits |> member "max_bytes" |> to_int);
+    Alcotest.(check int)
+      "max_video_bytes"
+      (Att.max_video_bytes ())
+      (limits |> member "max_video_bytes" |> to_int);
     (* Multipart upload of the exact same PNG returns identical id *)
     let boundary = "----MascTestBoundary987654" in
     let mp_body =

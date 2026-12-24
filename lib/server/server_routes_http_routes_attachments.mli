@@ -8,6 +8,9 @@
       origin/retention/keeper headers and form fields are ignored) and never
       accept opaque binaries. Returns [201 Created]
       [{ "ok": true, "data": <meta_wire_json> }].
+    - [GET /api/v1/attachments/limits] ([CanReadState]): the largest file the
+      store takes now, [{ "ok": true, "data": { "max_bytes", "max_video_bytes" } }]
+      ({!Attachment_store.max_bytes}, {!Attachment_store.max_video_bytes}).
     - [GET /api/v1/attachments/<id>] and [HEAD /api/v1/attachments/<id>]
       ([CanReadState]): serves verified binary bytes with [Content-Type],
       [Accept-Ranges: bytes], RFC 9110 byte [Range] streaming ([206 Partial
@@ -100,7 +103,7 @@ val serve_get_subpath :
   Httpun.Request.t ->
   Http_reqd.t ->
   unit
-(** [GET /api/v1/attachments/<id>], [<id>/meta], [<id>/rendition],
+(** [GET /api/v1/attachments/limits], [<id>], [<id>/meta], [<id>/rendition],
     [<id>/pages/<n>], [<id>/rendition.pdf], and [<id>/text] for a caller the
     route has already admitted. [may_read] decides each attachment found; a
     refusal answers [403 forbidden_ephemeral_scope]. The single-user route

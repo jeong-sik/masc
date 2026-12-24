@@ -348,7 +348,9 @@ describe('Dashboard Discord reply', () => {
 
   it('holds the reply while a file is uploading or has failed', async () => {
     let finish: (response: Response) => void = () => {}
-    const fetch = vi.fn((_path: string, _init: RequestInit) => new Promise<Response>(resolve => { finish = resolve }))
+    const fetch = vi.fn((path: string, _init: RequestInit) => path.endsWith('/attachments/limits')
+      ? Promise.resolve(json({ ok: true, data: { max_bytes: 1024, max_video_bytes: 2048 } }, 200))
+      : new Promise<Response>(resolve => { finish = resolve }))
     vi.stubGlobal('fetch', fetch)
     await mount()
     const input = container.querySelector('textarea')!
@@ -362,7 +364,7 @@ describe('Dashboard Discord reply', () => {
     await act(async () => { finish(json({ error: 'upload refused' }, 500)) })
     await vi.waitFor(() => expect(container.textContent).toContain('upload refused'))
     expect(sendButton().disabled).toBe(true)
-    expect(fetch.mock.calls.every(([path]) => path.endsWith('/api/v1/attachments'))).toBe(true)
+    expect(fetch.mock.calls.every(([path]) => path.includes('/api/v1/attachments'))).toBe(true)
   })
 
   it('takes ten files and clears them once they are delivered', async () => {

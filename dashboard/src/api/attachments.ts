@@ -33,6 +33,7 @@ import {
 } from '../lib/keeper-media'
 import { parseUrl } from '../lib/parse-url'
 import { err, ok, type Result } from '../lib/result'
+import { formatBytes } from '../workspaces/settings/settings-number-format'
 
 export type AttachmentKind = 'image' | 'audio' | 'video' | 'document'
 
@@ -163,9 +164,6 @@ export interface AttachmentRef {
   readonly caption?: string | null
   readonly tool_call_id?: string | null
 }
-
-// Match server ceiling of 50 MiB for fetched media responses.
-export const MAX_FETCH_ATTACHMENT_BYTES = 50 * 1024 * 1024
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -356,6 +354,9 @@ function classifyUploadFailure(status: number, body: unknown): ApiError {
   } else if (typeof body === 'string' && body.trim()) {
     message = body.trim()
   }
+  if (code === 'payload_too_large' && isRecord(body) && typeof body.maximum_bytes === 'number') {
+    message = tooLargeMessage(body.maximum_bytes)
+  }
   if (code === 'encrypted_document') {
     message = '암호가 걸린 문서는 처리할 수 없습니다. 암호를 푼 뒤 다시 올려 주세요.'
   }
@@ -369,6 +370,47 @@ function classifyUploadFailure(status: number, body: unknown): ApiError {
   return { kind: 'server', status, code, message, retryable: status >= 500 }
 }
 
+interface AttachmentLimits {
+  readonly maxBytes: number
+  readonly maxVideoBytes: number
+}
+
+/**
+ * The largest file the server takes now (`[attachments]` in runtime.toml), or
+ * `null` when it did not say; the upload then goes out and the server decides.
+ */
+async function fetchAttachmentLimits(
+  fetchImpl: typeof fetch,
+  signal: AbortSignal,
+): Promise<AttachmentLimits | null> {
+  try {
+    const response = await fetchImpl(resolveWorkspaceUrl('/api/v1/attachments/limits'), {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: buildAttachmentAuthHeaders('GET', { Accept: 'application/json' }),
+      signal,
+    })
+    if (!response.ok) return null
+    const body: unknown = await response.json()
+    const data = isRecord(body) ? body.data : null
+    if (!isRecord(data) || typeof data.max_bytes !== 'number' || typeof data.max_video_bytes !== 'number') return null
+    return { maxBytes: data.max_bytes, maxVideoBytes: data.max_video_bytes }
+  } catch {
+    return null
+  }
+}
+
+/** The limit for an upload with this `Content-Type`. A file of no named type can turn out to be a video. */
+function uploadLimitOf(limits: AttachmentLimits, contentType: string, isDocument: boolean): number {
+  if (isDocument) return limits.maxBytes
+  if (contentType === 'application/octet-stream') return Math.max(limits.maxBytes, limits.maxVideoBytes)
+  return contentType.startsWith('video/') ? limits.maxVideoBytes : limits.maxBytes
+}
+
+function tooLargeMessage(limit: number): string {
+  return `파일이 너무 큽니다. ${formatBytes(limit)}까지 올릴 수 있습니다.`
+}
+
 export interface UploadAttachmentOptions {
   readonly filename?: string
   readonly mimeType?: string
@@ -380,7 +422,8 @@ export interface UploadAttachmentOptions {
 
 /**
  * Uploads a single File/Blob to `POST /api/v1/attachments` as raw binary with
- * verified `Content-Type` and optional `X-Filename` header.
+ * verified `Content-Type` and optional `X-Filename` header. A file over the
+ * server's limit is refused before its bytes are sent.
  */
 export async function uploadAttachment(
   file: File | Blob,
@@ -502,6 +545,13 @@ export async function uploadAttachment(
   }
 
   try {
+    const limits = await fetchAttachmentLimits(fetchImpl, controller.signal)
+    if (limits !== null) {
+      const limit = uploadLimitOf(limits, resolvedMime.toLowerCase(), isDocumentUpload)
+      if (file.size > limit) {
+        return err({ kind: 'validation', status: null, code: 'payload_too_large', message: tooLargeMessage(limit), retryable: false })
+      }
+    }
     const prevCsrf = getActiveCsrfToken()
     const first = await executeOnce()
     if (
@@ -528,47 +578,19 @@ export interface FetchAttachmentBlobOptions {
   readonly format?: string | null
   readonly download?: boolean
   readonly signal?: AbortSignal
-  readonly maxBytes?: number
   readonly requireRasterImage?: boolean
   readonly fetchImpl?: typeof fetch
 }
 
-async function readBoundedBlob(
-  response: Response,
-  contentType: string,
-  maxBytes: number,
-): Promise<Blob | null> {
-  const declaredLen = Number(response.headers.get('content-length'))
-  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    await response.body?.cancel()
-    return null
-  }
-  if (!response.body) {
-    const blob = await response.blob()
-    return blob.size > 0 && blob.size <= maxBytes ? blob : null
-  }
-  const reader = response.body.getReader()
-  const chunks: ArrayBuffer[] = []
-  let size = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) return size > 0 ? new Blob(chunks, { type: contentType }) : null
-      size += value.byteLength
-      if (size > maxBytes) {
-        await reader.cancel()
-        return null
-      }
-      chunks.push(value.slice().buffer)
-    }
-  } finally {
-    reader.releaseLock()
-  }
+/** The whole body, or `null` when it is empty. */
+async function readBlob(response: Response, contentType: string): Promise<Blob | null> {
+  const body = await response.arrayBuffer()
+  return body.byteLength > 0 ? new Blob([body], { type: contentType }) : null
 }
 
 /**
  * Fetches attachment bytes from a verified same-origin `/api/v1/attachments/<id>`
- * or legacy `/api/v1/media/<64hex>` path with Bearer/cookie auth and size cap.
+ * or legacy `/api/v1/media/<64hex>` path with Bearer/cookie auth.
  */
 export async function fetchAttachmentBlob(
   path: string,
@@ -634,10 +656,9 @@ export async function fetchAttachmentBlob(
     return err({ kind: 'validation', status: response.status, code: 'non_raster_mime', message: `지원하지 않는 이미지 형식: ${contentType}`, retryable: false })
   }
 
-  const maxBytes = opts.maxBytes ?? MAX_FETCH_ATTACHMENT_BYTES
-  const blob = await readBoundedBlob(response, contentType, maxBytes)
+  const blob = await readBlob(response, contentType)
   if (!blob) {
-    return err({ kind: 'decode', status: response.status, code: 'empty_or_oversized', message: '첨부 데이터를 읽을 수 없습니다.', retryable: false })
+    return err({ kind: 'decode', status: response.status, code: 'empty_body', message: '첨부 데이터를 읽을 수 없습니다.', retryable: false })
   }
   return ok({ blob, contentType, disposition: response.headers.get('content-disposition') })
 }
@@ -1079,7 +1100,7 @@ export async function fetchDocumentRendition(
 export async function fetchDocumentPageBlob(
   attOrId: string | Pick<AttachmentRef, 'attachment_id' | 'id' | 'url'>,
   page: number,
-  opts: DocumentFetchOptions & { readonly maxPx?: number | null; readonly maxBytes?: number } = {},
+  opts: DocumentFetchOptions & { readonly maxPx?: number | null } = {},
 ): Promise<Result<{ readonly blob: Blob; readonly contentType: string }, ApiError>> {
   const id = resolveCanonicalAttachmentId(attOrId)
   const path = id ? documentPagePath(id, page, opts.maxPx) : null
@@ -1138,12 +1159,12 @@ export async function fetchDocumentPageBlob(
     return err({ kind: 'validation', status: response.status, code: 'non_raster_mime', message: `지원하지 않는 페이지 이미지 형식: ${contentType}`, retryable: false })
   }
 
-  const blob = await readBoundedBlob(response, contentType, opts.maxBytes ?? MAX_FETCH_ATTACHMENT_BYTES)
+  const blob = await readBlob(response, contentType)
   if (!isEpochCurrent(startEpoch)) {
     return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false })
   }
   if (!blob) {
-    return err({ kind: 'decode', status: response.status, code: 'empty_or_oversized', message: '페이지 이미지를 읽을 수 없습니다.', retryable: false })
+    return err({ kind: 'decode', status: response.status, code: 'empty_body', message: '페이지 이미지를 읽을 수 없습니다.', retryable: false })
   }
   return ok({ blob, contentType })
 }
@@ -1203,12 +1224,12 @@ export async function downloadDocumentRenditionPdf(
     return err(classifyUploadFailure(response.status, body))
   }
 
-  const blob = await readBoundedBlob(response, 'application/pdf', MAX_FETCH_ATTACHMENT_BYTES)
+  const blob = await readBlob(response, 'application/pdf')
   if (!isEpochCurrent(startEpoch)) {
     return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false })
   }
   if (!blob) {
-    return err({ kind: 'decode', status: response.status, code: 'empty_or_oversized', message: 'PDF 데이터를 읽을 수 없습니다.', retryable: false })
+    return err({ kind: 'decode', status: response.status, code: 'empty_body', message: 'PDF 데이터를 읽을 수 없습니다.', retryable: false })
   }
 
   const baseName = att.filename?.trim() || defaultFilenameForMime(att.id, att.mime_type)

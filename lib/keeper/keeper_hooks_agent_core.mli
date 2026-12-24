@@ -309,10 +309,6 @@ val make_hooks :
     the active producer contract; official-client delivery-only attempts remain
     best effort. Cost remains part of post-turn observation. *)
 
-val hook_introspection_json : unit -> Yojson.Safe.t
-(** JSON snapshot describing which hooks are active for the dashboard
-    diagnostics surface. *)
-
 module For_testing : sig
   val tool_input_shape_for_log : Yojson.Safe.t -> string
   val tool_input_keys_for_log : Yojson.Safe.t -> string

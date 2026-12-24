@@ -59,8 +59,6 @@ type line_end =
   | Newline_terminated
   | Unterminated_final_line
 
-val line_end_to_string : line_end -> string
-
 type rejected_line = {
   line_number : int;  (** 1-based, counting every line including blanks. *)
   line_end : line_end;
@@ -146,20 +144,6 @@ val load_articles :
     [resolve_subject] withholds affected ids exactly as {!load} does; this read
     keeps no isolated-line report, so a roster change that newly isolates a
     line surfaces through the tool read, not here. *)
-
-type diagnostics = {
-  rejected : rejected_line list;
-  isolated : isolated_line list;
-}
-
-val load_diagnostics :
-  base_path:string ->
-  resolve_subject:(string -> bool) ->
-  (diagnostics, read_error) result
-(** Read the ledger independently and report unreadable or unresolved lines
-    in their original order, without retaining decoded event history.
-    Missing files have no diagnostics. The file and any unfinished tail are
-    left unchanged; storage failures remain [Error]. *)
 
 (** Which ledger bytes a read folded: the length and SHA-256 of its complete
     lines. An unterminated last line is in neither. *)

@@ -187,7 +187,9 @@ let frame config meta =
       Keeper_world_observation.observe ~pending_board_events:None ~config ~meta)
   in
   let parts =
-    Keeper_unified_prompt.build_prompt_preview
+    Keeper_unified_prompt.build_prompt
+      ~turn_decision:(Keeper_world_observation.keeper_cycle_decision ~meta observation)
+      ~origin_channel:None
       ~current_task:Keeper_world_observation_inputs.No_current_task
       ~observation
       ()

@@ -1,39 +1,22 @@
-(** Dashboard_http_keeper_snapshot — per-keeper config rendering and K2 feed
-    delegations. *)
+(** Dashboard_http_keeper_snapshot — what a caller needs before it changes one
+    Keeper's configuration. *)
 
 val keeper_config_json :
   Workspace.config ->
   string ->
   [ `OK | `Not_found ] * Yojson.Safe.t
-(** [keeper_config_json config name] renders the named keeper's effective
-    configuration as JSON, paired with [`Not_found] when
-    [Keeper_meta_store.read_meta] fails or returns [None] and [`OK] otherwise.
+(** [keeper_config_json config name] answers the named Keeper's [name],
+    [config_revision] and [metrics], or [`Not_found] with an [error] when
+    [Keeper_meta_store.read_meta] fails or finds no Keeper.
 
-    The [`OK] object has two shapes. When the keeper's profile defaults load
-    and [Keeper_meta_contract.effective_meta_of_profile_defaults] succeeds, the
-    full configuration is rendered. When either step fails the result is still
-    [`OK], and the object carries [name], [config_revision],
-    [effective_config] = null, [config_error] and [sources] — no sandbox keys
-    at all. Callers must treat [sandbox_profile] and [remote_endpoint] as
-    absent on that branch rather than assuming a value.
+    [config_revision] is the content revision of the Keeper's declaration and
+    its runtime assignment, read under the declaration's lock. A caller sends
+    it back as [expected_config_revision] when it changes the configuration.
+    When it cannot be read it is [{state: "unavailable", detail}].
 
-    In the full shape, [sandbox_profile] is one of "docker", "microvm" or
-    "remote_ssh" ([Keeper_types_profile_sandbox.sandbox_profile_to_string] of
-    the keeper's resolved profile). [remote_endpoint] is the endpoint name from
-    the profile defaults, or null; it is read independently of the profile, so
-    a docker or microvm keeper can carry one — the pairing
-    [Keeper_turn_up_args.parse] refuses with
-    [remote_endpoint_requires_remote_ssh].
+    [metrics] holds the lifetime [total_turns] and [accounted_usage]: the
+    input tokens, output tokens and [cost_usd] of those turns. [cost_usd] is
+    null when a turn's price is not known, and [accounted_usage] is null when
+    a turn's token use is not known.
 
-    [remote_ssh_endpoints] reports an available endpoint registry (including
-    an empty one) or an unavailable registry with its error. Available rows
-    carry public endpoint metadata and the existing lane observations. This
-    read performs no SSH probe, creates no runner and makes no readiness claim.
-
-    A missing or unrenderable prompt leaves the full editable configuration
-    available, with [prompt.system_prompt] marked unavailable and no effective
-    or assembled text. Its reason is [prompt_unrenderable]; an unreadable
-    constitution retains [constitution_unreadable] and the ledger path.
-
-    Reads only; it avoids [bootstrap_runtime] mutations to keep the HTTP
-    request path off the keeper-meta mutex (#3335). *)
+    Reads the disk; the caller runs it on the I/O pool. *)

@@ -406,16 +406,3 @@ let pipeline_stage_of_phase (phase : Keeper_state_machine.phase) : string =
   | Keeper_state_machine.Stopped -> "offline"
   | Keeper_state_machine.Crashed -> "crashed"
   | Keeper_state_machine.Restarting -> "restarting"
-
-(** Explain the lossy [pipeline_stage] label without changing its wire value.
-    Consumers that need exact lifecycle authority should read [lifecycle_phase];
-    this field explains why two phases can share a single stage label. *)
-let pipeline_stage_detail_of_phase (phase : Keeper_state_machine.phase) : string =
-  match phase with
-  | Keeper_state_machine.Offline -> "launch_pending_no_fiber"
-  | Keeper_state_machine.Running -> "phase_running_idle"
-  | Keeper_state_machine.Draining -> "graceful_shutdown_draining"
-  | Keeper_state_machine.Paused -> "operator_paused"
-  | Keeper_state_machine.Stopped -> "clean_stop_terminal"
-  | Keeper_state_machine.Crashed -> "crashed_restart_candidate"
-  | Keeper_state_machine.Restarting -> "supervisor_restart_requested"

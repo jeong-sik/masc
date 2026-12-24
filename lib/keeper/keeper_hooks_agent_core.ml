@@ -1321,9 +1321,6 @@ let make_hooks
   in
   hooks
 
-let hook_introspection_json () : Yojson.Safe.t =
-  Keeper_hooks_agent_core_introspection.hook_introspection_json ()
-
 module For_testing = struct
   let tool_input_shape_for_log = tool_input_shape_for_log
   let tool_input_keys_for_log = tool_input_keys_for_log

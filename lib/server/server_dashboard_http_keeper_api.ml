@@ -63,11 +63,10 @@ let cached_keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~lim
   status, body
 ;;
 
-let cached_keeper_config_json config name =
-  (* The response carries the manifest's content revision used by config CAS.
-     A TTL cache could hand an editor a superseded token after masc_keeper_up
-     or another in-process writer commits, so this authority-bearing endpoint
-     always reads the current bytes. *)
+let keeper_config_json config name =
+  (* The answer carries the declaration's content revision, which the next
+     change of the configuration is checked against, so every read takes the
+     current bytes. *)
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     Dashboard_http_keeper_snapshot.keeper_config_json config name)
 ;;
@@ -250,9 +249,7 @@ let handle_keeper_get_subroutes state req request reqd =
     Http.Response.json_value ~status ~compress:true ~request:req json reqd)
   | Some Route.(Keeper (Config, name)) -> (
     let config = (Mcp_server.workspace_config state) in
-    let (st, json) =
-      cached_keeper_config_json config name
-    in
+    let st, json = keeper_config_json config name in
     let status : Httpun.Status.t =
       match st with `OK -> `OK | `Not_found -> `Not_found
     in

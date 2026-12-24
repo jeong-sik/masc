@@ -44,13 +44,6 @@ let cache_key_int_opt_segment = function
   | None -> "none"
 ;;
 
-let keeper_config_cache_key (config : Workspace.config) name =
-  Printf.sprintf
-    "keeper:config:%s:%s"
-    (cache_key_string_segment (Workspace.masc_dir config))
-    (cache_key_string_segment name)
-;;
-
 let keeper_composite_cache_prefix ~base_path =
   Printf.sprintf "keeper:composite:%s:"
     (cache_key_string_segment (Common.masc_dir_from_base_path ~base_path))

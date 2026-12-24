@@ -93,12 +93,13 @@ let make_meta name : Masc.Keeper_meta_contract.keeper_meta =
   | Error err -> Alcotest.fail ("meta fixture failed: " ^ err)
 ;;
 
+(* The trust the detailed status answers with. *)
+let detail_trust ~config ~meta = (K.observe_status ~config ~meta).trust
+
 (* Receipt disposition is tested with a live keeper. Without an entry the
    status bridge correctly reports keepalive_stopped even for a Pass receipt. *)
 let snapshot_with_running_keeper ~(config : Masc.Workspace.config)
     ~(meta : Masc.Keeper_meta_contract.keeper_meta) =
-  (* Observe both phases immediately; the public snapshot has a short-lived
-     cache keyed to turn and approval state, not registry transitions. *)
   let snapshot () = K.For_testing.snapshot_json_inner_with_pending_reader
     ~read_pending:Masc.Keeper_approval_queue.list_pending_dashboard_json_for_workspace
     ~config ~meta in
@@ -593,7 +594,7 @@ let test_receipt_setup_attention () =
     Alcotest.(check bool) ("current blocker for " ^ wire) true
       (Option.exists (fun (fault : Bridge.runtime_blocker_surface) ->
         fault.blocker_class = expected && Bridge.runtime_blocker_signature fault = None) reading.fault);
-    let runtime = Bridge.runtime_surface_json config entry.meta in
+    let runtime = (K.observe_status ~config ~meta:entry.meta).runtime in
     let open Yojson.Safe.Util in
     Alcotest.(check (option string)) "snapshot and detailed status agree"
       (Some (Bridge.runtime_blocker_class_to_string expected))
@@ -1399,7 +1400,7 @@ let test_trust_follows_the_trace ~compact () =
     if compact then
       (Operator_control_snapshot_trust.keeper_runtime_trust_observation
          ~config ~meta).json
-    else K.snapshot_json ~config ~meta
+    else detail_trust ~config ~meta
   in
   let open Yojson.Safe.Util in
   let shown meta = read meta |> member "operator_disposition" |> to_string_option in
@@ -1428,10 +1429,9 @@ let test_trace_change_in_place () =
   let meta = entry.meta in
   append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
     ~reason:"terminal_effect_failed" ~code:"prior");
-  let observe () = K.snapshot_json ~config ~meta in
-  let key = K.cache_identity ~config ~meta in
+  let observe () = detail_trust ~config ~meta in
   let open Yojson.Safe.Util in
-  Alcotest.(check bool) "cache the known intervention" true
+  Alcotest.(check bool) "the known intervention is shown" true
     (member "operator_disposition" (observe ()) <> `Null);
   let trace_id = Result.get_ok (Keeper_id.Trace_id.of_string "replacement-on-same-lane") in
   let updated = {meta with runtime = {meta.runtime with trace_id}} in
@@ -1443,10 +1443,8 @@ let test_trace_change_in_place () =
   let obsolete = observe () in
   Alcotest.(check bool) "the old trace no longer has an action" true
     (member "operator_disposition" obsolete = `Null);
-  Alcotest.(check string) "a changed trace degrades even with a cached entry" "trace_changed"
-    (member "disposition_reason" obsolete |> to_string);
-  Alcotest.(check bool) "the key reflects both traces independent of expiry" false
-    (String.equal key (K.cache_identity ~config ~meta))
+  Alcotest.(check string) "a changed trace degrades the next read" "trace_changed"
+    (member "disposition_reason" obsolete |> to_string)
 ;;
 
 let test_current_actions_in_same_lane () =
@@ -1460,7 +1458,7 @@ let test_current_actions_in_same_lane () =
     let sample, _ = Operator_control_snapshot_trust.fleet_rows ~keeper_names:[name]
         ~profile_snapshot ~config in
     let compact, _ = sample ~meta in
-    let detail = K.snapshot_json ~config ~meta in
+    let detail = detail_trust ~config ~meta in
     List.iter (fun json ->
       Alcotest.(check (option string)) "one action at a fixed turn and registration" expected
         Yojson.Safe.Util.(member "next_human_action" json |> to_string_option))
@@ -1498,19 +1496,16 @@ let test_decision_moves_the_next_read ~compact () =
     if compact then
       (Operator_control_snapshot_trust.keeper_runtime_trust_observation
          ~config ~meta).json
-    else K.snapshot_json ~config ~meta
+    else detail_trust ~config ~meta
   in
   let open Yojson.Safe.Util in
   write_completed_decision config name ~trace 7 ~ts:1_900_000_000.;
   let first = read () in
   Alcotest.(check string) "start healthy" "Pass" (member "disposition" first |> to_string);
-  let key = K.cache_identity ~config ~meta in
   publish_effect_decision config name ~trace ~turn:8 ~code:"new-effect";
   let current = read () in
   Alcotest.(check (option string)) "decision alone changes the proposed action"
-    (Some "review_effect_before_retry") (member "next_human_action" current |> to_string_option);
-  Alcotest.(check bool) "a cache lookup cannot skip the new decision" false
-    (String.equal key (K.cache_identity ~config ~meta))
+    (Some "review_effect_before_retry") (member "next_human_action" current |> to_string_option)
 ;;
 
 let test_receipt_body_moves_a_warm_read () =
@@ -1522,15 +1517,12 @@ let test_receipt_body_moves_a_warm_read () =
               ~reason:"terminal_effect_failed" ~code)
   in
   let open Yojson.Safe.Util in
-  let shown () = K.snapshot_json ~config ~meta |> member "latest_terminal_reason"
+  let shown () = detail_trust ~config ~meta |> member "latest_terminal_reason"
       |> member "code" |> to_string in
   record "operation-1";
   Alcotest.(check string) "the original reference" "operation-1" (shown ());
-  let key = K.cache_identity ~config ~meta in
   record "operation-2";
-  Alcotest.(check string) "same verdict and turn, new diagnostic" "operation-2" (shown ());
-  Alcotest.(check bool) "the new receipt has a distinct version" false
-    (String.equal key (K.cache_identity ~config ~meta))
+  Alcotest.(check string) "same verdict and turn, new diagnostic" "operation-2" (shown ())
 ;;
 
 let test_decision_after_report ~failure () =
@@ -1577,7 +1569,7 @@ let test_decision_conflicts_with_setup_after_failure () =
       ~config ~meta in
   let open Yojson.Safe.Util in
   ignore (compact ());
-  ignore (K.snapshot_json ~config ~meta);
+  ignore (detail_trust ~config ~meta);
   publish_effect_decision config name ~trace ~turn:7 ~code:"unknown-effect";
   let state = K.observe_status ~config ~meta in
   let check json =
@@ -1593,7 +1585,7 @@ let test_decision_conflicts_with_setup_after_failure () =
     check json;
     Alcotest.(check (option string)) "show one diagnosable conflict"
       (Some "conflicting_effect_review") (member "turn_issue" json |> to_string_option))
-    [row.json; K.snapshot_json ~config ~meta];
+    [row.json; detail_trust ~config ~meta];
   let roster = observed_roster config (get ()) in
   Alcotest.(check (option string)) "the heartbeat remains available separately"
     (Some "heartbeat") (Option.map (fun (f : Masc.Keeper_roster_row.last_failure) -> f.cause) roster.last_failure);
@@ -1652,11 +1644,10 @@ let test_registration_authority ~compact () =
   let module Trust = Operator_control_snapshot_trust in
   let meta = make_meta name in
   let base_path = config.base_path in
-  let key () = K.cache_identity ~config ~meta in
   let reason () =
     let value =
       if compact then (Trust.keeper_runtime_trust_observation ~config ~meta).json
-      else K.snapshot_json ~config ~meta
+      else detail_trust ~config ~meta
     in
     Yojson.Safe.Util.(member "disposition_reason" value |> to_string)
   in
@@ -1667,17 +1658,14 @@ let test_registration_authority ~compact () =
         ; detail = "no durable outcome" }))
   in
   fail_turn ();
-  let first, blocked = key (), reason () in
+  let blocked = reason () in
   Registry.For_testing.unregister ~base_path name;
-  let offline, unregistered = key (), reason () in
+  let unregistered = reason () in
   Alcotest.(check bool) "no old intervention after unregister" true (blocked <> unregistered);
-  Alcotest.(check bool) "the old cache is unreachable even at zero elapsed time" false
-    (String.equal first offline);
   let replacement = Registry.For_testing.register ~base_path name meta in
   Fun.protect ~finally:(fun () -> ignore (Registry.unregister_exact replacement)) @@ fun () ->
-  let next = key () in
-  Alcotest.(check bool) "a new lane with the same trace has its own authority" true
-    (not (String.equal first next || String.equal offline next));
+  Alcotest.(check bool) "a new lane with the same trace starts without it" true
+    (blocked <> reason ());
   fail_turn ();
   Alcotest.(check string) "an offline observation does not hide the new failure" blocked (reason ())
 ;;
@@ -1733,7 +1721,7 @@ let test_turn_store_failure ~source ~surface () =
   let read () =
     match surface with
     | `Full ->
-      let json = K.snapshot_json ~config ~meta in
+      let json = detail_trust ~config ~meta in
       let diagnostics = member "projection_diagnostics" json in
       json, (diagnostics <> `Null && member "read_completeness" diagnostics = `String "partial")
     | `Summary | `Compact ->
@@ -1751,7 +1739,6 @@ let test_turn_store_failure ~source ~surface () =
       (member "turn_issue" json = `Null)
   in
   check_empty ();
-  let before = K.cache_identity ~config ~meta in
   if source <> `Receipt then mkdir_p decision;
   if source <> `Decision then write_file foreign "a strict reader refuses this file";
   let issue = match source with
@@ -1765,8 +1752,6 @@ let test_turn_store_failure ~source ~surface () =
     (member "disposition" json |> to_string);
   Alcotest.(check (option string)) "which store failed" (Some issue)
     (member "turn_issue" json |> to_string_option);
-  Alcotest.(check bool) "different evidence cannot share an identity" false
-    (String.equal before (K.cache_identity ~config ~meta));
   let status = K.observe_status ~config ~meta in
   let _, completeness = Masc.Keeper_status_bridge.attention_of_reading meta status.reading
       (Approval_queue_ready 0) in
@@ -1798,7 +1783,7 @@ let test_strict_receipt_history () =
     (Option.is_some status.reading.actions.recorded);
   Sys.remove foreign;
   Alcotest.(check string) "repair makes the same evidence actionable"
-    "effect_review_required" (member "operator_disposition" (K.snapshot_json ~config ~meta) |> to_string)
+    "effect_review_required" (member "operator_disposition" (detail_trust ~config ~meta) |> to_string)
 ;;
 
 let test_unconfirmed_roster ~has_review () =
@@ -1866,7 +1851,7 @@ let test_superseding_code ~duplicate_code () =
       (if duplicate_code then None else Some "original") code;
     Alcotest.(check string) "the verified action survives" "review_effect_before_retry"
       (member "next_human_action" json |> to_string))
-    [K.summary_json ~config ~meta; K.snapshot_json ~config ~meta]
+    [K.summary_json ~config ~meta; detail_trust ~config ~meta]
 ;;
 
 let test_partial_turn_attention ~cancelled () =
@@ -2009,7 +1994,7 @@ let test_status_after_trace_change () =
       (member "turn_id" current.trust = `Null);
     Alcotest.(check bool) "another owner's failure is not ours" true
       (Option.is_none current.reading.registry_entry && Option.is_none current.reading.blocker);
-    Alcotest.(check bool) "the summary must not fill a complete cache" true
+    Alcotest.(check bool) "the summary is a partial read" true
       (match summary.completeness with Partial _ -> true | Complete -> false);
     Alcotest.(check string) "a partial read is not proof of health" "Degraded"
       (member "disposition" current.trust |> to_string);
@@ -2447,7 +2432,7 @@ let test_tool_time_isolation () =
   Alcotest.(check bool) "other tool calls remain available" true (healthy.completeness = Complete);
   Alcotest.(check (option string)) "the healthy observation survives" (Some "healthy")
     (member "latest_causal_event" healthy.json |> member "task_id" |> to_string_option);
-  let detail = K.snapshot_json ~config ~meta:(make_meta name) in
+  let detail = detail_trust ~config ~meta:(make_meta name) in
   Alcotest.(check bool) "detail exposes the failed observation" true
     (member "recent_tool_calls_unavailable" detail <> `Null);
   Alcotest.(check bool) "no invented timestamp" true (member "latest_tool_call" detail = `Null)
@@ -2515,8 +2500,8 @@ let test_tool_projection_index_error () =
   let compact () = Operator_control_snapshot_trust.keeper_runtime_trust_observation
       ~config ~meta
   in
-  let full () = K.snapshot_json ~config ~meta:(make_meta name) in
-  Alcotest.(check bool) "unavailable in detailed cache" true (Option.is_some (unavailable (full ())));
+  let full () = detail_trust ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "unavailable in the detail" true (Option.is_some (unavailable (full ())));
   for _ = 1 to 2 do
     let failed = compact () in
     match failed.completeness with
@@ -2739,7 +2724,7 @@ let test_snapshot_counts_malformed_decision_rows () =
             ; "{not-json"
             ]
           ^ "\n");
-       let snapshot = K.snapshot_json ~config ~meta in
+       let snapshot = detail_trust ~config ~meta in
        let open Yojson.Safe.Util in
        Alcotest.(check int)
          "falls back to older valid decision"
@@ -2795,7 +2780,7 @@ let test_snapshot_counts_unterminated_tail_separately () =
                     ])
             ; {|{"turn_id": 22, "event": "tu|}
             ]);
-       let snapshot = K.snapshot_json ~config ~meta in
+       let snapshot = detail_trust ~config ~meta in
        let open Yojson.Safe.Util in
        Alcotest.(check int)
          "falls back past the in-flight append"
@@ -2872,7 +2857,7 @@ let test_snapshot_uses_receipt_runtime_model_when_decision_absent () =
                    ; "outcome", `String "completed"
                    ] )
              ]);
-       let snapshot = K.snapshot_json ~config ~meta in
+       let snapshot = detail_trust ~config ~meta in
        let open Yojson.Safe.Util in
        Alcotest.(check string)
          "active model falls back to receipt"
@@ -2960,7 +2945,7 @@ let test_summary_and_snapshot_share_trust_projection () =
              ; "operator_disposition_reason", `String "healthy"
              ; "terminal_reason_code", `String "success"
              ]);
-       let snapshot = K.snapshot_json ~config ~meta in
+       let snapshot = detail_trust ~config ~meta in
        let summary = K.summary_json ~config ~meta in
        let open Yojson.Safe.Util in
        List.iter
@@ -3001,7 +2986,7 @@ let test_unknown_completion_contract_result_stays_visible () =
              [ "ended_at", `String "2026-06-01T00:00:00Z"
              ; "completion_contract_result", `String "future_state"
              ]);
-       let snapshot = K.snapshot_json ~config ~meta in
+       let snapshot = detail_trust ~config ~meta in
        let open Yojson.Safe.Util in
        Alcotest.(check string)
          "raw completion contract result remains on execution summary"
@@ -3040,7 +3025,7 @@ let test_completion_observation_rejects_drifted_label_before_parser () =
              ; "terminal_reason_code", `String "success"
              ; "completion_contract_result", `String " Future_State "
              ]);
-       let snapshot = K.snapshot_json ~config ~meta in
+       let snapshot = detail_trust ~config ~meta in
        let open Yojson.Safe.Util in
        Alcotest.(check string)
          "raw drifted result remains visible"
@@ -3081,7 +3066,7 @@ let test_unknown_completion_observation_label_is_explicit () =
              ; "terminal_reason_code", `String "success"
              ; "completion_contract_result", `String "future_state_v2"
              ]);
-       let snapshot = K.snapshot_json ~config ~meta in
+       let snapshot = detail_trust ~config ~meta in
        let open Yojson.Safe.Util in
        Alcotest.(check string)
          "unknown observation label stays explicit"
@@ -3217,7 +3202,7 @@ let test_unknown_completion_observation_is_explicit () =
              ; "terminal_reason_code", `String "success"
              ; "completion_contract_result", `String "future-state"
              ]);
-       let snapshot = K.snapshot_json ~config ~meta in
+       let snapshot = detail_trust ~config ~meta in
        let open Yojson.Safe.Util in
        Alcotest.(check string)
          "raw result remains visible"
@@ -3721,7 +3706,7 @@ network_mode = "none"
 |};
        let meta = make_meta keeper_name in
        let summary = K.summary_json ~config ~meta in
-       let snapshot = K.snapshot_json ~config ~meta in
+       let snapshot = detail_trust ~config ~meta in
        let open Yojson.Safe.Util in
        Alcotest.(check string) "summary execution.sandbox_summary uses TOML"
          "microvm / none"
@@ -3865,7 +3850,7 @@ let () =
             test_current_actions_in_same_lane
         ; Alcotest.test_case "detail registration lifetime" `Quick (test_registration_authority ~compact:false)
         ; Alcotest.test_case "compact registration lifetime" `Quick (test_registration_authority ~compact:true)
-        ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_follows_the_trace ~compact:false)
+        ; Alcotest.test_case "detail isolates traces" `Quick (test_trust_follows_the_trace ~compact:false)
         ; Alcotest.test_case "a compact row isolates traces" `Quick (test_trust_follows_the_trace ~compact:true)
         ; Alcotest.test_case "turn events require unambiguous writer fields" `Quick
             test_decision_event_requires_writer_evidence

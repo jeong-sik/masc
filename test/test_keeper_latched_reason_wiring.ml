@@ -40,15 +40,25 @@ let latched_reason_wire (meta : Keeper_meta_contract.keeper_meta) =
   | Some reason -> Some (Keeper_latched_reason.to_wire reason)
   | None -> None
 
+(* The attention fields of a Keeper with nothing waiting for approval. *)
+let attention_fields config meta =
+  let approvals = Keeper_status_bridge.Approval_queue_ready 0 in
+  let attention, _ =
+    Keeper_status_bridge.attention_of_reading meta
+      (Keeper_status_bridge.observe_runtime config meta)
+      approvals
+  in
+  Keeper_status_bridge.attention_fields_json_of meta approvals attention
+
 let bridge_latched_reason config (meta : Keeper_meta_contract.keeper_meta) =
   match
-    Keeper_status_bridge.attention_fields_json config meta
+    attention_fields config meta
     |> List.assoc_opt "latched_reason"
   with
   | Some (`String value) -> Some value
   | Some `Null -> None
   | Some _ -> failf "latched_reason surfaced as a non-string, non-null JSON value"
-  | None -> failf "attention_fields_json did not surface a latched_reason field"
+  | None -> failf "the attention fields have no latched_reason"
 
 let wire_directive =
   Keeper_latched_reason.to_wire
@@ -137,11 +147,11 @@ let test_status_bridge_surfaces_latched_reason () =
 (* ── Attention reads liveness, not only written records ─────── *)
 
 let bridge_attention config (meta : Keeper_meta_contract.keeper_meta) =
-  let fields = Keeper_status_bridge.attention_fields_json config meta in
+  let fields = attention_fields config meta in
   let needs_attention =
     match List.assoc_opt "needs_attention" fields with
     | Some (`Bool value) -> value
-    | Some _ | None -> failf "attention_fields_json did not surface needs_attention"
+    | Some _ | None -> failf "the attention fields have no needs_attention"
   in
   let reason =
     match List.assoc_opt "attention_reason" fields with

@@ -1,5 +1,7 @@
 (** The same immutable principal for a Keeper's webhook receipts,
     external activity and live requests for operator input. *)
+
+(** Why a Keeper has no principal. *)
 type no_principal =
   | Not_admitted  (** Its owner is disabled, or no Keeper is registered under the name. *)
   | Authorization_unread  (** The authorization log cannot be trusted, for any Keeper. *)

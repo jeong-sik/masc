@@ -534,10 +534,10 @@ let unbind_connector ~now (m : Model.t) =
               ( conn.configured_bindings
               , Runtime_connectors_store.selected_connector_binding m.runtime )
             with
-            | Some (Wire_runtime.Bindings_read _), Some b ->
+            | Some (Wire_connectors.Bindings_read _), Some b ->
                 let connector = conn.connector_id in
                 let target = b.target in
-                let target_id = Wire_runtime.binding_target_id target in
+                let target_id = Wire_connectors.binding_target_id target in
                 let keeper_name = b.keeper_name in
                 (* The ask names the Keeper, so an ask repeated because the
                    row went to another Keeper reads differently. *)
@@ -567,7 +567,7 @@ let unbind_connector ~now (m : Model.t) =
                     (Cmd.Post_connector_unbind
                        { connector; target; keeper_name })
                   m
-            | Some (Wire_runtime.Bindings_read _), None ->
+            | Some (Wire_connectors.Bindings_read _), None ->
                 ( Model.with_toast ~now ~level:Model.Toast_warning
                     (Say.make
                        ~ko:("해제할 바인딩이 없습니다: " ^ conn.connector_id)
@@ -581,7 +581,7 @@ let unbind_connector ~now (m : Model.t) =
                        ~en:("This connector keeps no bindings: " ^ conn.connector_id))
                     m
                 , [] )
-            | Some (Wire_runtime.Bindings_unreadable reason), (Some _ | None) ->
+            | Some (Wire_connectors.Bindings_unreadable reason), (Some _ | None) ->
                 ( Model.with_toast ~now ~level:Model.Toast_warning
                     (Say.make
                        ~ko:

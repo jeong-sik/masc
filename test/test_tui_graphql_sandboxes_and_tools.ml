@@ -3,14 +3,14 @@
 
     Exercises the exact percent-encoded [GET /graphql?query=...] URLs built by
     [Wire_infra.infra_sandboxes_path], [Wire_infra.infra_sandbox_keeper_path],
-    and [Wire_runtime.dashboard_tools_path] against live
+    and [Wire_tool_catalog.dashboard_tools_path] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
     through the TUI ATD decoders. *)
 
 open Masc
 module Clock = Masc_tui_core.Clock
 module Wire_infra = Masc_tui_protocol.Wire_infra
-module Wire_runtime = Masc_tui_protocol.Wire_runtime
+module Wire_tool_catalog = Masc_tui_protocol.Wire_tool_catalog
 module Sandboxes_query = Masc_tui_protocol.Sandboxes_graphql_query
 module Keeper_sandbox_query = Masc_tui_protocol.Keeper_sandbox_graphql_query
 module Dashboard_tools_query = Masc_tui_protocol.Dashboard_tools_graphql_query
@@ -384,11 +384,11 @@ let test_dashboard_tools_live_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
   (* 1. The common catalog *)
   let ready_json =
-    exec_get_path ~config (Wire_runtime.dashboard_tools_path ())
+    exec_get_path ~config (Wire_tool_catalog.dashboard_tools_path ())
   in
   let snap =
     ok_or_fail "decode dashboardTools"
-      (Wire_runtime.decode_tools_dashboard ~observed_at ready_json)
+      (Wire_tool_catalog.decode_tools_dashboard ~observed_at ready_json)
   in
   Alcotest.(check bool) "the catalog is not empty" true
     (List.length snap.entries > 0);
@@ -406,22 +406,22 @@ let test_dashboard_tools_live_roundtrip () =
   let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   let keeper_json =
     exec_get_path ~config ~authz_state
-      (Wire_runtime.dashboard_tools_path ~keeper:"op-keeper" ())
+      (Wire_tool_catalog.dashboard_tools_path ~keeper:"op-keeper" ())
   in
   let keeper_snap =
     ok_or_fail "decode keeper dashboardTools"
-      (Wire_runtime.decode_tools_dashboard ~observed_at keeper_json)
+      (Wire_tool_catalog.decode_tools_dashboard ~observed_at keeper_json)
   in
   Alcotest.(check bool) "keeper filter populates effective_keeper_surface" true
     (Option.is_some keeper_snap.effective_keeper_surface);
   (* 4. Player denied CanReadState -> GraphQL error *)
   let denied_json =
     exec_get_path ~config ~caller:(player_caller ())
-      (Wire_runtime.dashboard_tools_path ())
+      (Wire_tool_catalog.dashboard_tools_path ())
   in
   ignore
     (expect_err "Player denied Query.dashboardTools"
-       (Wire_runtime.decode_tools_dashboard ~observed_at denied_json))
+       (Wire_tool_catalog.decode_tools_dashboard ~observed_at denied_json))
 
 let has_bare_id_selection query =
   let len = String.length query in
@@ -453,7 +453,7 @@ let test_operation_names_budgets_and_no_bare_id () =
     (String.length (Wire_infra.infra_sandbox_keeper_path ~keeper:"dock-1")
      <= 7500);
   Alcotest.(check bool) "dashboardTools GET URL <= 7500B" true
-    (String.length (Wire_runtime.dashboard_tools_path ~keeper:"op-keeper" ())
+    (String.length (Wire_tool_catalog.dashboard_tools_path ~keeper:"op-keeper" ())
      <= 7500);
   Alcotest.(check bool) "sandboxes has 0 bare id" false
     (has_bare_id_selection Sandboxes_query.compact_query);

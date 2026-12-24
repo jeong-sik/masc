@@ -125,7 +125,7 @@ let ask_live_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
     in
     let open_in_lane_addons =
       List.exists
-        (fun (row : Wire_runtime.lane_addon_ask_row) ->
+        (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
           String.equal row.ask_id ask_id)
         (Runtime_addons_store.open_lane_addon_asks m.Model.runtime)
     in
@@ -162,7 +162,7 @@ let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : Mode
     Model.error = None;
   }
 
-let ask_modal_for_lane_addon (row : Wire_runtime.lane_addon_ask_row) : Model.ask_modal =
+let ask_modal_for_lane_addon (row : Wire_lane_addons.lane_addon_ask_row) : Model.ask_modal =
   let label =
     if String.equal (String.trim row.title) "" then row.declaration_id
     else row.title

@@ -7,7 +7,7 @@ module String_map : Map.S with type key = string
 
 module String_set : Set.S with type elt = string
 
-module Connector_names_map : Map.S with type key = string * Wire_runtime.connector_name_scope
+module Connector_names_map : Map.S with type key = string * Wire_connectors.connector_name_scope
 
 type tools_subview =
   | Tools_usage_calls
@@ -32,7 +32,7 @@ type preset_restore =
           answer. *)
   | Restore_unread of string
       (** It was restored, and why its report could not be read. *)
-  | Restore_done of Wire_runtime.preset_restore_report
+  | Restore_done of Wire_presets.preset_restore_report
 
 (** The picture the screen route last answered for a machine view (#49804).
     The stream announces frames; the picture is read after each announcement. *)
@@ -57,14 +57,14 @@ type machine_view = {
 
 type t = {
   active_tab : Nav.runtime_tab;
-  usage_windows : Wire_runtime.provider_usage_windows Observed.t;
-  keeper_costs : Wire_runtime.keeper_costs_window Observed.t;
-  efficiency : Wire_runtime.efficiency_month Observed.t;
-  models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
-  runtime_metrics : Wire_runtime.runtime_metrics_snapshot Observed.t;
-  runtime_resolved : Wire_runtime.runtime_resolved_snapshot Observed.t;
-  setup_inventory : Wire_runtime.setup_inventory Observed.t;
-  setup_login : Wire_runtime.setup_login_receipt option;
+  usage_windows : Wire_account_usage.provider_usage_windows Observed.t;
+  keeper_costs : Wire_keeper_costs.keeper_costs_window Observed.t;
+  efficiency : Wire_keeper_efficiency.efficiency_month Observed.t;
+  models_metrics : Wire_model_metrics.models_metrics_snapshot Observed.t;
+  runtime_metrics : Wire_runtime_metrics.runtime_metrics_snapshot Observed.t;
+  runtime_resolved : Wire_runtime_resolved.runtime_resolved_snapshot Observed.t;
+  setup_inventory : Wire_setup_inventory.setup_inventory Observed.t;
+  setup_login : Wire_setup_login.setup_login_receipt option;
       (** The latest receipt of the login that this person started or polled. *)
   setup_login_auth_url : string option;
   setup_login_device_code : string option;
@@ -74,60 +74,60 @@ type t = {
       (** The number of the latest login start this TUI sent. A login stream's
          receipts, output and input acks count only while they carry it, so a
          stream the user left behind cannot rewrite the login now shown. *)
-  exact_lane_runs : Wire_runtime.exact_lane_run list Observed.t;
-  exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
+  exact_lane_runs : Wire_lane_runs.exact_lane_run list Observed.t;
+  exact_run_detail : (string * Wire_lane_runs.exact_lane_run_detail) Observed.t;
   addon_declaration_doc :
-    (string * Wire_runtime.addon_declaration_document) Observed.t;
+    (string * Wire_lane_addons.addon_declaration_document) Observed.t;
   pending_addon_decl_path : string option;
-  addon_last_action_receipt : Wire_runtime.addon_action_receipt Observed.t;
-  addon_slice : Wire_runtime.addon_slice_snapshot Observed.t;
+  addon_last_action_receipt : Wire_lane_addons.addon_action_receipt Observed.t;
+  addon_slice : Wire_lane_addons.addon_slice_snapshot Observed.t;
   addon_req_seq : int;
-  browser_scene : (int * Wire_runtime.browser_scene_snapshot) Observed.t;
-  browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
-  browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
+  browser_scene : (int * Wire_browser_lane.browser_scene_snapshot) Observed.t;
+  browser_screenshot : (int * Wire_browser_lane.browser_screenshot_meta) Observed.t;
+  browser_last_receipt : Wire_browser_lane.browser_op_receipt Observed.t;
   models : Models_store.t;  (** The Models screen. *)
   tool_usage : Tool_usage.t;
   tools_dashboard : Tool_dashboard.t;
-  tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
+  tool_quality : Wire_tool_quality.tool_quality_snapshot Observed.t;
   tool_quality_absent : bool;
   gate_tool_events : Wire_gate.gate_tool_events_snapshot Observed.t;
   gate_tool_events_absent : bool;
   keeper_waiting_inventory :
-    (string * Wire_runtime.keeper_waiting_inventory) Observed.t;
+    (string * Wire_keeper_waiting.keeper_waiting_inventory) Observed.t;
   keeper_waiting_inventory_absent_keepers : String_set.t;
   keeper_board_attention_status :
-    Wire_runtime.board_attention_status Observed.t String_map.t;
+    Wire_board_attention.board_attention_status Observed.t String_map.t;
       (** Per-Keeper Board-attention status read, keyed by Keeper name so one
           Keeper's value or failure never hides or impersonates another's. *)
-  mcp_tools_list : Wire_runtime.mcp_tool_schema_entry list Observed.t;
-  mcp_call_result : Wire_runtime.mcp_tool_call_result Observed.t;
+  mcp_tools_list : Wire_mcp_tools.mcp_tool_schema_entry list Observed.t;
+  mcp_call_result : Wire_mcp_tools.mcp_tool_call_result Observed.t;
   mcp_call_form : (int * Nav.inline_action_kind) option;
   mcp_next_rpc_id : int;
-  skills : Wire_runtime.skills_snapshot Observed.t;
+  skills : Wire_skills.skills_snapshot Observed.t;
   skill_editor_sources : string list Observed.t;
   skill_editor_sources_absent : bool;
   skill_editor_sources_auth_denied : bool;
-  skill_editor_tools : Wire_runtime.skill_authoring_tool list Observed.t;
+  skill_editor_tools : Wire_skills.skill_authoring_tool list Observed.t;
   skill_editor_tools_absent : bool;
   skill_editor_tools_auth_denied : bool;
-  skill_editor_loaded : (string * Wire_runtime.skill_editor_loaded) Observed.t;
-  skill_editor_preview : Wire_runtime.skill_editor_preview Observed.t;
+  skill_editor_loaded : (string * Wire_skills.skill_editor_loaded) Observed.t;
+  skill_editor_preview : Wire_skills.skill_editor_preview Observed.t;
   skill_selected_index : int;
   skill_scroll_offset : int;
-  async_requests : Wire_runtime.async_requests_snapshot Observed.t;
+  async_requests : Wire_async_requests.async_requests_snapshot Observed.t;
   async_requests_absent : bool;
   async_requests_auth_denied : bool;
-  prompts_catalog : Wire_runtime.prompts_catalog Observed.t;
+  prompts_catalog : Wire_prompts.prompts_catalog Observed.t;
   prompts_absent : bool;
-  presets_listing : Wire_runtime.presets_listing Observed.t;
+  presets_listing : Wire_presets.presets_listing Observed.t;
   presets_absent : bool;
   presets_auth_denied : bool;
   pending_preset_select : string option;
-  preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
+  preset_detail : (string * Wire_presets.preset_detail) Observed.t;
   preset_restore : (string * preset_restore) option;
     (** The preset the last restore was of. After a step nothing is asked unless
         {!Pane_focus.asks_to_restore_preset} holds. *)
-  runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
+  runtime_params : Wire_runtime_params.runtime_params_snapshot Observed.t;
   runtime_params_absent : bool;
   pp_customized_only : bool;
   pp_section : prompts_presets_section;
@@ -137,21 +137,21 @@ type t = {
   tools_surface_keeper_idx : int;
   tools_catalog_selected_index : int;
   tools_catalog_scroll_offset : int;
-  connectors : Wire_runtime.connector_row list Observed.t;
-  connector_names : Wire_runtime.connector_names_page Observed.t Connector_names_map.t;
-  browser_lane : Wire_runtime.browser_lane_status Observed.t;
-  browser_tabs : Wire_runtime.browser_tabs_response Observed.t String_map.t;
-  lane_addons : Wire_runtime.lane_addons_snapshot Observed.t;
+  connectors : Wire_connectors.connector_row list Observed.t;
+  connector_names : Wire_connectors.connector_names_page Observed.t Connector_names_map.t;
+  browser_lane : Wire_browser_lane.browser_lane_status Observed.t;
+  browser_tabs : Wire_browser_lane.browser_tabs_response Observed.t String_map.t;
+  lane_addons : Wire_lane_addons.lane_addons_snapshot Observed.t;
   machine_view : machine_view option;
   next_machine_view_id : int;
-  lane_addon_asks : Wire_runtime.lane_addon_ask_row list Observed.t;
+  lane_addon_asks : Wire_lane_addons.lane_addon_ask_row list Observed.t;
   addon_catalog_mode : bool;
-  addon_package_catalog : Wire_runtime.addon_package_catalog Observed.t;
+  addon_package_catalog : Wire_lane_addon_packages.addon_package_catalog Observed.t;
   addon_catalog_selected_index : int;
   addon_catalog_scroll_offset : int;
   addon_package_preview :
-    (string * Wire_runtime.addon_package_preview) Observed.t;
-  mcp_clients : Wire_runtime.mcp_clients_snapshot Observed.t;
+    (string * Wire_lane_addon_packages.addon_package_preview) Observed.t;
+  mcp_clients : Wire_mcp_clients.mcp_clients_snapshot Observed.t;
   keeper_companies : string String_map.t;
   selected_index : int;
   scroll_offset : int;

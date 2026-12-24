@@ -3,11 +3,11 @@
     Exercises the exact query generated from
     [lib/masc_tui/protocol/mcp_clients_graphql.atd] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON response
-    through [Masc_tui_protocol.Wire_runtime.decode_mcp_clients]. *)
+    through [Masc_tui_protocol.Wire_mcp_clients.decode_mcp_clients]. *)
 
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
-module Wire_runtime = Masc_tui_protocol.Wire_runtime
+module Wire_mcp_clients = Masc_tui_protocol.Wire_mcp_clients
 module Mcp_query = Masc_tui_protocol.Mcp_clients_graphql_query
 
 let temp_dir () =
@@ -62,10 +62,10 @@ let read_first_existing candidates =
 let test_generated_query_covers_atd_and_fits_get_budget () =
   Alcotest.(check bool)
     "mcp_clients_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_runtime.mcp_clients_path);
+    (String.starts_with ~prefix:"/graphql?query=" Wire_mcp_clients.mcp_clients_path);
   Alcotest.(check bool)
     "mcp_clients_path well under 7500-char GET limit" true
-    (String.length Wire_runtime.mcp_clients_path < 7500);
+    (String.length Wire_mcp_clients.mcp_clients_path < 7500);
   Alcotest.(check string)
     "operation_name" "TuiMcpClientsQuery" Mcp_query.operation_name;
   let atd =
@@ -144,7 +144,7 @@ let test_live_graphql_roundtrip_via_atdgen () =
        Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
   let json = Yojson.Safe.from_string resp.body in
   let snap =
-    match Wire_runtime.decode_mcp_clients json with
+    match Wire_mcp_clients.decode_mcp_clients json with
     | Ok r -> r
     | Error msg -> Alcotest.failf "decode_mcp_clients failed: %s" msg
   in

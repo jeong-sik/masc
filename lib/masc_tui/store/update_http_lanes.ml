@@ -5,9 +5,9 @@ let on_runtime f (m : Model.t) = { m with runtime = f m.runtime }
 
 let addon_preview_matches_active (m : Model.t) manifest_path =
   match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
-  | Some (Wire_runtime.Catalog_package { manifest_path = cur; _ }) ->
+  | Some (Wire_lane_addon_packages.Catalog_package { manifest_path = cur; _ }) ->
       String.equal cur manifest_path
-  | Some (Wire_runtime.Catalog_issue _) | None
+  | Some (Wire_lane_addon_packages.Catalog_issue _) | None
     ->
       true
 
@@ -27,7 +27,7 @@ let machine_screen (reply : Wire_machine_stream.subscription * (Masc_tui_term.Pn
           | None -> [] )
 
 let connectors ~now
-    (result : (Wire_runtime.connector_row list, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_connectors.connector_row list, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok conns ->
       let runtime =
@@ -44,7 +44,7 @@ let connectors ~now
           match Runtime_connectors_store.selected_connector next.runtime with
           | None -> []
           | Some c ->
-              let scope = Wire_runtime.Channel_names in
+              let scope = Wire_connectors.Channel_names in
               (match Runtime_connectors_store.connector_name_page ~connector_id:c.connector_id ~scope next.runtime with
               | Observed.Unreported ->
                   [ Cmd.Http_get
@@ -64,7 +64,7 @@ let connectors ~now
         ~en:"Connectors fetch" err m
 
 let browser_lane ~now
-    (result : (Wire_runtime.browser_lane_status, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_browser_lane.browser_lane_status, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok bl ->
       let runtime =
@@ -118,7 +118,7 @@ let browser_lane ~now
         ~en:"Browser lane fetch" err m
 
 let browser_tabs ~now ~client_id
-    (result : (Wire_runtime.browser_tabs_response, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_browser_lane.browser_tabs_response, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok resp ->
       (* Guard against stale tab responses after the operator selected another client. *)
@@ -159,7 +159,7 @@ let browser_tabs ~now ~client_id
           err { m with runtime }
 
 let lane_addons ~now
-    (result : (Wire_runtime.lane_addons_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_lane_addons.lane_addons_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok snap ->
       ( {
@@ -191,7 +191,7 @@ let lane_addons ~now
             ~ko:"애드온 레인 조회" ~en:"Lane addons fetch" err m)
 
 let lane_addon_asks ~now
-    (result : (Wire_runtime.lane_addon_ask_row list, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_lane_addons.lane_addon_ask_row list, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok asks ->
       ( {
@@ -292,7 +292,7 @@ let lane_addon_ask_answer ~now ~declaration_id ~ask_id
       , cmds )
 
 let addon_package_catalog ~now
-    (result : (Wire_runtime.addon_package_catalog, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_lane_addon_packages.addon_package_catalog, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok cat ->
       let runtime =
@@ -301,7 +301,7 @@ let addon_package_catalog ~now
       let next = { m with runtime } in
       let preview_cmds =
         match Runtime_addons_store.selected_addon_catalog_entry next.runtime with
-        | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
+        | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) ->
             [
               Cmd.Http_get
                 {
@@ -309,7 +309,7 @@ let addon_package_catalog ~now
                   req = Cmd.Get_addon_package_preview { manifest_path };
                 };
             ]
-        | Some (Wire_runtime.Catalog_issue _)
+        | Some (Wire_lane_addon_packages.Catalog_issue _)
         | None ->
             []
       in
@@ -328,7 +328,7 @@ let addon_package_catalog ~now
         ~en:"Addon package catalog fetch" err m
 
 let addon_package_preview ~now ~manifest_path
-    (result : (Wire_runtime.addon_package_preview, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_lane_addon_packages.addon_package_preview, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok prev ->
       if not (addon_preview_matches_active m manifest_path) then (m, [])
@@ -361,8 +361,8 @@ let addon_package_preview ~now ~manifest_path
               ~source:Health.Source_client_http ~ko:"애드온 패키지 미리보기 조회"
               ~en:"Addon package preview fetch" err m)
 
-let connector_names ~now ~connector ~(scope : Wire_runtime.connector_name_scope)
-    (result : (Wire_runtime.connector_names_page, Msg.http_error) result) (m : Model.t) =
+let connector_names ~now ~connector ~(scope : Wire_connectors.connector_name_scope)
+    (result : (Wire_connectors.connector_names_page, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok page ->
       let runtime =
@@ -384,7 +384,7 @@ let connector_names ~now ~connector ~(scope : Wire_runtime.connector_name_scope)
             { m with runtime })
 
 let lane_addon_declaration ~now ~source_path
-    (result : (Wire_runtime.addon_declaration_document, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_lane_addons.addon_declaration_document, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok doc ->
       let matches_pending =
@@ -458,7 +458,7 @@ let lane_addon_declaration ~now ~source_path
       , cmds )
 
 let lane_addon_action_status ~now
-    (result : (Wire_runtime.addon_action_receipt, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_lane_addons.addon_action_receipt, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok recp ->
       let runtime =
@@ -487,7 +487,7 @@ let lane_addon_action_status ~now
       , cmds )
 
 let lane_addon_slice ~now
-    (result : (Wire_runtime.addon_slice_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_lane_addons.addon_slice_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok sl ->
       let runtime = Runtime_addons_store.apply_addon_slice ~observed_at:now sl m.runtime in
@@ -531,7 +531,7 @@ let lane_addon_operator ~now ~instance_id ~mode_label
       let preview =
         Masc_tui_term.Grapheme.truncate_to_width ~max_width:120 raw_s
       in
-      let receipt : Wire_runtime.addon_action_receipt =
+      let receipt : Wire_lane_addons.addon_action_receipt =
         {
           instance_id;
           request_id = "operator:" ^ mode_label;
@@ -569,7 +569,7 @@ let lane_addon_operator ~now ~instance_id ~mode_label
       , cmds )
 
 let browser_scene ~now ~client_id ~tab_id
-    (result : (Wire_runtime.browser_scene_snapshot, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_browser_lane.browser_scene_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok sc ->
       let matches_selection =
@@ -616,7 +616,7 @@ let browser_scene ~now ~client_id ~tab_id
           ~en:(Printf.sprintf "Browser scene fetch (#%d)" tab_id) err m
 
 let browser_screenshot ~now ~client_id ~tab_id
-    (result : (Wire_runtime.browser_screenshot_meta, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_browser_lane.browser_screenshot_meta, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok shot ->
       let matches_selection =

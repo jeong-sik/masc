@@ -2,7 +2,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 let apply_mcp_clients ~observed_at
-    (snapshot : Wire_runtime.mcp_clients_snapshot) t =
+    (snapshot : Wire_mcp_clients.mcp_clients_snapshot) t =
   {
     t with
     Runtime_state.mcp_clients =
@@ -11,20 +11,20 @@ let apply_mcp_clients ~observed_at
 
 let mcp_client_read_failures t =
   match Observed.to_option t.Runtime_state.mcp_clients with
-  | Some (snap : Wire_runtime.mcp_clients_snapshot) -> snap.read_failures
+  | Some (snap : Wire_mcp_clients.mcp_clients_snapshot) -> snap.read_failures
   | None -> []
 
 let filtered_mcp_clients t =
   let items =
     match Observed.to_option t.Runtime_state.mcp_clients with
-    | Some (snap : Wire_runtime.mcp_clients_snapshot) -> snap.clients
+    | Some (snap : Wire_mcp_clients.mcp_clients_snapshot) -> snap.clients
     | None -> []
   in
   let q = String.trim t.Runtime_state.filter_query in
   if String.equal q "" then items
   else
     List.filter
-      (fun (c : Wire_runtime.mcp_client_row) ->
+      (fun (c : Wire_mcp_clients.mcp_client_row) ->
         Text_util.contains_ci ~needle:q c.name
         || Text_util.contains_ci ~needle:q c.agent_type
         || Text_util.contains_ci ~needle:q c.status
@@ -46,7 +46,7 @@ let mcp_tool_schema_for ~name t =
   | None -> None
   | Some xs ->
       List.find_opt
-        (fun (e : Wire_runtime.mcp_tool_schema_entry) ->
+        (fun (e : Wire_mcp_tools.mcp_tool_schema_entry) ->
           String.equal e.name name)
         xs
 

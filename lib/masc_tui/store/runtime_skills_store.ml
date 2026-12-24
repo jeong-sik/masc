@@ -38,9 +38,9 @@ let filtered_skill_surfaces t =
       if String.equal q "" then sk.surfaces
       else
         List.filter
-          (fun (sf : Wire_runtime.skill_surface_entry) ->
+          (fun (sf : Wire_skills.skill_surface_entry) ->
             Text_util.contains_ci ~needle:q sf.reference
-            || Text_util.contains_ci ~needle:q (Wire_runtime.skill_surface_kind_label sf.kind)
+            || Text_util.contains_ci ~needle:q (Wire_skills.skill_surface_kind_label sf.kind)
             || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q) sf.summary)
           sk.surfaces
 
@@ -56,14 +56,14 @@ let find_skill_surface ~reference t =
   | Some sk -> (
       match
         List.find_opt
-          (fun (sf : Wire_runtime.skill_surface_entry) ->
+          (fun (sf : Wire_skills.skill_surface_entry) ->
             String.equal sf.reference needle)
           sk.surfaces
       with
       | Some _ as exact -> exact
       | None ->
           List.find_opt
-            (fun (sf : Wire_runtime.skill_surface_entry) ->
+            (fun (sf : Wire_skills.skill_surface_entry) ->
               Text_util.contains_ci ~needle sf.reference)
             sk.surfaces)
 
@@ -128,7 +128,7 @@ let skill_editor_loaded_for ~reference t =
   | Some _ | None -> None
 
 type skill_mutation_target =
-  | Loaded_skill of Wire_runtime.skill_editor_loaded
+  | Loaded_skill of Wire_skills.skill_editor_loaded
   | Catalog_skill of Yojson.Safe.t
 
 let skill_mutation_target ~reference t =
@@ -143,7 +143,7 @@ let skill_mutation_target ~reference t =
       match Observed.to_option t.Runtime_state.skills with
       | None -> []
       | Some snapshot ->
-          List.filter (fun (entry : Wire_runtime.skill_surface_entry) ->
+          List.filter (fun (entry : Wire_skills.skill_surface_entry) ->
               String.equal entry.reference reference) snapshot.surfaces
     in
     match entries, loaded with
@@ -156,7 +156,7 @@ let skill_mutation_target ~reference t =
 
 let skill_write_reference ~reference t =
   match skill_mutation_target ~reference t with
-  | Some (Loaded_skill { access = Wire_runtime.Skill_read_write; reference_json; _ }
+  | Some (Loaded_skill { access = Wire_skills.Skill_read_write; reference_json; _ }
          | Catalog_skill reference_json) -> Some reference_json
   | Some (Loaded_skill { access = Skill_read_only; _ }) | None -> None
 

@@ -2454,12 +2454,12 @@ status: reference
 
 **Connector Connection (커넥터 연결)**
 : TUI Runtime 화면의 Tools & Connectors 탭이 커넥터 하나의 연결에 대해 그리는 닫힌 다섯 값
-  (`Wire_runtime.connector_connection`) — `Connector_connected`·
+  (`Wire_connectors.connector_connection`) — `Connector_connected`·
   `Connector_connected_unavailable`·`Connector_disconnected`·`Connector_offline`·
   `Connector_stale`. 서버가 보낸 `status`·`available`·`connected` 세 값의 조합으로 정한다.
   다섯 조합에 들지 않으면 decode가 오류를 돌려준다. 화면 글은 영어 설정에서 Connected·
   Unavailable·Disconnected·Offline·Stale이다(`connector_status_display`).
-  → [wire_runtime](../../lib/masc_tui/protocol/wire_runtime.mli)
+  → [wire_connectors](../../lib/masc_tui/protocol/wire_connectors.mli)
 
 ## Collaboration State
 

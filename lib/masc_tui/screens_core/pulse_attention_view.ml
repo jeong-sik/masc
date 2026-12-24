@@ -67,7 +67,7 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | None -> 0
         | Some xs ->
             List.fold_left
-              (fun acc (a : Wire_runtime.lane_addon_ask_row) ->
+              (fun acc (a : Wire_lane_addons.lane_addon_ask_row) ->
                 match a.resolution with
                 | Wire_approvals.Ask_open -> acc + 1
                 | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> acc)

@@ -22,7 +22,7 @@ let lane_addon_asks_list t =
 
 let open_lane_addon_asks t =
   List.filter
-    (fun (row : Wire_runtime.lane_addon_ask_row) ->
+    (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
       match row.resolution with
       | Wire_approvals.Ask_open -> true
       | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
@@ -38,7 +38,7 @@ let filtered_addon_instances t =
   if String.equal q "" then items
   else
     List.filter
-      (fun (inst : Wire_runtime.addon_instance) ->
+      (fun (inst : Wire_lane_addons.addon_instance) ->
         Text_util.contains_ci ~needle:q inst.title
         || Text_util.contains_ci ~needle:q inst.addon_id
         || Text_util.contains_ci ~needle:q inst.instance_id
@@ -48,12 +48,12 @@ let filtered_addon_instances t =
         || List.exists (Text_util.contains_ci ~needle:q) inst.action_names)
       items
 
-let declaration_for_addon (inst : Wire_runtime.addon_instance) t =
+let declaration_for_addon (inst : Wire_lane_addons.addon_instance) t =
   match Observed.to_option t.Runtime_state.lane_addons with
   | None -> None
   | Some snap ->
       List.find_opt
-        (fun (d : Wire_runtime.addon_declaration) ->
+        (fun (d : Wire_lane_addons.addon_declaration) ->
           Option.equal String.equal d.instance_id (Some inst.instance_id)
           || Option.equal String.equal inst.config_declaration_id (Some d.id)
           || String.equal d.id inst.addon_id)
@@ -89,7 +89,7 @@ let close_machine_view ?(restore_selection = false) t =
   | Some view when restore_selection ->
       let addon_selected_index =
         filtered_addon_instances t
-        |> List.find_index (fun (row : Wire_runtime.addon_instance) ->
+        |> List.find_index (fun (row : Wire_lane_addons.addon_instance) ->
                String.equal row.instance_id view.Runtime_state.instance_id)
         |> Option.value ~default:t.Runtime_state.addon_selected_index
       in
@@ -144,7 +144,7 @@ let toggle_addon_catalog_mode t =
   }
 
 let apply_addon_package_catalog ~observed_at cat t =
-  let len = List.length cat.Wire_runtime.entries in
+  let len = List.length cat.Wire_lane_addon_packages.entries in
   {
     t with
     Runtime_state.addon_package_catalog =
@@ -170,9 +170,9 @@ let filtered_addon_catalog_entries t =
       else
         List.filter
           (function
-            | Wire_runtime.Catalog_issue { path; message } ->
+            | Wire_lane_addon_packages.Catalog_issue { path; message } ->
                 Text_util.contains_ci ~needle:q path || Text_util.contains_ci ~needle:q message
-            | Wire_runtime.Catalog_package
+            | Wire_lane_addon_packages.Catalog_package
                 { manifest_path; title; description; ui_category; _ } ->
                 Text_util.contains_ci ~needle:q manifest_path
                 || Text_util.contains_ci ~needle:q title

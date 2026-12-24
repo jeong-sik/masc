@@ -220,7 +220,7 @@ let build_cache_hit_samples ~(rt : Runtime_state.t) =
     | Some eff when eff.velocity <> [] ->
         Array.of_list
           (List.map
-             (fun (v : Wire_runtime.token_velocity_sample) ->
+             (fun (v : Wire_keeper_efficiency.token_velocity_sample) ->
                match
                  ( Observed.to_option v.input_tok_per_min
                  , Observed.to_option v.cache_read_tok_per_min )

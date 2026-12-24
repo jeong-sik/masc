@@ -159,7 +159,7 @@ let post_with_refusals ~wait t ~path ~body ~decode ~decode_declined =
 let post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode =
   let ep = Executor_state.current_endpoint t in
   let body_str = Yojson.Safe.to_string body in
-  let extra_headers = Wire_runtime.mcp_headers ~method_ ?tool_name () in
+  let extra_headers = Wire_mcp_tools.mcp_headers ~method_ ?tool_name () in
   match post_response_for ~wait t ~extra_headers ~body:body_str ep ~path with
   | Error err -> Error (msg_error_of_http err)
   | Ok response ->

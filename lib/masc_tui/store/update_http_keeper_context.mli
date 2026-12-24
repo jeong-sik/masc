@@ -151,13 +151,13 @@ val keeper_sandbox_logs :
 val keeper_board_attention_status :
   now:Clock.Mono.t ->
   keeper:string ->
-  (Wire_runtime.board_attention_status, Msg.http_error) result ->
+  (Wire_board_attention.board_attention_status, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val keeper_waiting_inventory :
   now:Clock.Mono.t ->
   keeper:string ->
-  (Wire_runtime.keeper_waiting_inventory, Msg.http_error) result ->
+  (Wire_keeper_waiting.keeper_waiting_inventory, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

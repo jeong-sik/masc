@@ -377,7 +377,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
                 Option.map String.trim k.model_id |> Option.value ~default:""
               in
               List.find_opt
-                (fun (r : Wire_runtime.runtime_option) ->
+                (fun (r : Wire_runtime_resolved.runtime_option) ->
                   ((not (String.equal rid "")) && String.equal r.id rid)
                   || ((not (String.equal mid ""))
                       && Option.equal String.equal r.model (Some mid)))

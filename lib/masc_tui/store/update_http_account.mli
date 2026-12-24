@@ -61,14 +61,14 @@ val setup_login_cancel :
 
 val setup_inventory :
   now:Clock.Mono.t ->
-  (Wire_runtime.setup_inventory, Msg.http_error) result ->
+  (Wire_setup_inventory.setup_inventory, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val setup_login_receipt :
   now:Clock.Mono.t ->
   origin:Msg.setup_login_origin ->
-  (Wire_runtime.setup_login_receipt, Msg.http_error) result ->
+  (Wire_setup_login.setup_login_receipt, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

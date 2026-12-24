@@ -326,7 +326,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
 
 let test_tool_inspector_wrap_fold_and_unreadable_access () =
   let params = List.init 38 (fun i -> Printf.sprintf "param_%02d_long_name" i) in
-  let entry : Wire_runtime.tool_catalog_entry =
+  let entry : Wire_tool_catalog.tool_catalog_entry =
     {
       name = "masc_extreme_tool";
       domain = "ops";
@@ -341,8 +341,8 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
              (List.init 10 (fun i ->
                   Printf.sprintf "Paragraph %d: %s" i (String.make 90 'd'))));
       required_permission =
-        Wire_runtime.Field_unreadable "unknown permission token foo_bar";
-      visibility = Wire_runtime.Field_reported Wire_runtime.Visibility_default;
+        Wire_tool_catalog.Field_unreadable "unknown permission token foo_bar";
+      visibility = Wire_tool_catalog.Field_reported Wire_tool_catalog.Visibility_default;
       backend_name = "masc_extreme_tool";
       observation = Some {
         observed_at = t0; calls = 42; failures = 1; deferred = 0;
@@ -350,7 +350,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
       };
     }
   in
-  let schema : Wire_runtime.mcp_tool_schema_entry =
+  let schema : Wire_mcp_tools.mcp_tool_schema_entry =
     {
       name = "masc_extreme_tool";
       description = entry.description;
@@ -359,7 +359,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
       input_schema = `Assoc [];
     }
   in
-  let mcp_res : Wire_runtime.mcp_tool_call_result =
+  let mcp_res : Wire_mcp_tools.mcp_tool_call_result =
     {
       tool_name = "masc_extreme_tool";
       is_error = false;

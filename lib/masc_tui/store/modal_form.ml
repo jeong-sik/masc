@@ -1179,15 +1179,15 @@ let connector_form_allows_server modal =
 
 let connector_form_requested_scope modal =
   match String.lowercase_ascii (modal_field_value ~key:"kind" modal) with
-  | "" | "channel" -> Some Wire_runtime.Channel_names
-  | "server" -> Some Wire_runtime.Server_names
+  | "" | "channel" -> Some Wire_connectors.Channel_names
+  | "server" -> Some Wire_connectors.Server_names
   | _ -> None
 
 let connector_form_names_scope modal =
   match connector_form_requested_scope modal with
-  | Some Wire_runtime.Server_names as scope ->
+  | Some Wire_connectors.Server_names as scope ->
       if connector_form_allows_server modal then scope else None
-  | (Some (Wire_runtime.Channel_names | Wire_runtime.Person_names) | None) as scope -> scope
+  | (Some (Wire_connectors.Channel_names | Wire_connectors.Person_names) | None) as scope -> scope
 
 let modal_update_active_field f modal =
   let fields =

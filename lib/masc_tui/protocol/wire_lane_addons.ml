@@ -1,0 +1,590 @@
+open Json_decode_fields
+open Wire_common
+open Result.Syntax
+
+let lane_addons_path = "/api/v1/lane-addons"
+
+let lane_addon_declaration_read_path ~source_path =
+  "/api/v1/lane-addons/declaration?source_path="
+  ^ percent_encode (String.trim source_path)
+
+let lane_addon_declaration_save_path = "/api/v1/lane-addons/declaration"
+let lane_addon_attach_path = "/api/v1/lane-addons/attach"
+let lane_addon_detach_path = "/api/v1/lane-addons/detach"
+let lane_addon_observe_path = "/api/v1/lane-addons/observe"
+let lane_addon_retain_path = "/api/v1/lane-addons/retain"
+let lane_addon_evidence_path = "/api/v1/lane-addons/evidence"
+let lane_addon_actions_path = "/api/v1/lane-addons/actions"
+
+let lane_addon_action_status_path ~instance_id ~request_id =
+  Printf.sprintf "/api/v1/lane-addons/actions?instance_id=%s&request_id=%s"
+    (percent_encode (String.trim instance_id))
+    (percent_encode (String.trim request_id))
+
+let lane_addon_slice_path ?run_id ?instance_id ?lane_id () =
+  let params =
+    (match instance_id with
+    | Some s when not (String.equal (String.trim s) "") ->
+        [ "instance_id=" ^ percent_encode (String.trim s) ]
+    | Some _ | None -> [])
+    @
+    (match run_id with
+    | Some s when not (String.equal (String.trim s) "") ->
+        [ "run_id=" ^ percent_encode (String.trim s) ]
+    | Some _ | None -> [])
+    @
+    match lane_id with
+    | Some s when not (String.equal (String.trim s) "") ->
+        [ "lane_id=" ^ percent_encode (String.trim s) ]
+    | Some _ | None -> []
+  in
+  match params with
+  | [] -> "/api/v1/lane-addons/slice"
+  | xs -> "/api/v1/lane-addons/slice?" ^ String.concat "&" xs
+
+let lane_addon_asks_path ?(include_resolved = false) () =
+  if include_resolved then "/api/v1/lane-addons/asks?include_resolved=true"
+  else "/api/v1/lane-addons/asks?include_resolved=false"
+
+let lane_addon_ask_answer_path = "/api/v1/lane-addons/ask-answer"
+let lane_addon_operator_path = "/api/v1/lane-addons/operator"
+
+type addon_runtime_presence =
+  | Addon_live
+  | Addon_retained
+
+type addon_phase =
+  | Addon_attached
+  | Addon_observing
+  | Addon_detaching
+  | Addon_detached
+  | Addon_failed
+  | Addon_phase_other of string
+
+type addon_declaration = {
+  id : string;
+  source_path : string;
+  enabled : bool;
+  source_revision : string;
+  desired_revision : string;
+  applied_revision : string option;
+  instance_id : string option;
+  application_kind : string;
+  application_messages : string list;
+  ui_category : string option;
+}
+
+type addon_instance = {
+  runtime_presence : addon_runtime_presence;
+  instance_id : string;
+  addon_id : string;
+  title : string;
+  revision : string;
+  phase : addon_phase;
+  execution_kind : string option;
+  resolved_image : string option;
+  observation_seq : int;
+  rows_count : int;
+  observation_pending : bool;
+  visibility_kind : string option;
+  visibility_keeper : string option;
+  host_cycles : int option;
+  host_waiting_count : int;
+  host_issue_kind : string option;
+  action_names : string list;
+  config_declaration_id : string option;
+}
+
+type lane_addons_issue = {
+  source_path : string;
+  id : string option;
+  message : string;
+}
+
+type lane_addons_snapshot = {
+  configuration_complete : bool;
+  declarations : addon_declaration list;
+  instances : addon_instance list;
+  issues : lane_addons_issue list;
+}
+
+let decode_addon_phase = function
+  | "attached" -> Addon_attached
+  | "observing" -> Addon_observing
+  | "detaching" -> Addon_detaching
+  | "detached" -> Addon_detached
+  | "failed" -> Addon_failed
+  | other -> Addon_phase_other other
+
+let decode_addon_declaration json =
+  let* id = required_nonblank_string json "id" in
+  let* source_path_opt = optional_nonblank_string json "source_path" in
+  let source_path = Option.value ~default:"" source_path_opt in
+  let* enabled = required_bool_field json "enabled" in
+  let* src_rev_opt = optional_nonblank_string json "source_revision" in
+  let* desired_rev_opt = optional_nonblank_string json "desired_revision" in
+  let* applied_revision = optional_nonblank_string json "applied_revision" in
+  let* instance_id = optional_nonblank_string json "instance_id" in
+  let* app_opt = optional_object_field json "application" in
+  let* application_kind, application_messages =
+    match app_opt with
+    | None -> Ok ("unknown", [])
+    | Some app ->
+        let* kind_opt = optional_nonblank_string app "kind" in
+        let msgs =
+          match optional_list_field app "messages" with
+          | Ok xs ->
+              List.filter_map
+                (function
+                  | `String s when String.trim s <> "" -> Some s | _ -> None)
+                xs
+          | Error _ -> []
+        in
+        Ok (Option.value ~default:"unknown" kind_opt, msgs)
+  in
+  let* ui_category = optional_nonblank_string json "ui_category" in
+  Ok
+    {
+      id;
+      source_path;
+      enabled;
+      source_revision = Option.value ~default:"" src_rev_opt;
+      desired_revision = Option.value ~default:"" desired_rev_opt;
+      applied_revision;
+      instance_id;
+      application_kind;
+      application_messages;
+      ui_category;
+    }
+
+let extract_action_names_from_schema schema_json =
+  let collect_one = function
+    | `Assoc fields -> (
+        match List.assoc_opt "properties" fields with
+        | Some (`Assoc props) -> (
+            match List.assoc_opt "action" props with
+            | Some (`Assoc af) -> (
+                match List.assoc_opt "enum" af with
+                | Some (`List items) ->
+                    List.filter_map
+                      (function `String s -> Some s | _ -> None)
+                      items
+                | _ -> (
+                    match List.assoc_opt "const" af with
+                    | Some (`String s) -> [ s ]
+                    | _ -> List.map fst props))
+            | _ -> List.map fst props)
+        | _ -> (
+            match List.assoc_opt "title" fields with
+            | Some (`String s) when String.trim s <> "" -> [ s ]
+            | _ -> []))
+    | _ -> []
+  in
+  let raw =
+    match schema_json with
+    | `Assoc fields -> (
+        let direct = collect_one schema_json in
+        let from_one_of =
+          match List.assoc_opt "oneOf" fields with
+          | Some (`List branches) -> List.concat_map collect_one branches
+          | _ -> []
+        in
+        let from_any_of =
+          match List.assoc_opt "anyOf" fields with
+          | Some (`List branches) -> List.concat_map collect_one branches
+          | _ -> []
+        in
+        direct @ from_one_of @ from_any_of)
+    | _ -> []
+  in
+  let seen = Hashtbl.create 8 in
+  List.filter
+    (fun s ->
+      let t = String.trim s in
+      if String.equal t "" || Hashtbl.mem seen t then false
+      else begin
+        Hashtbl.add seen t ();
+        true
+      end)
+    raw
+
+let decode_addon_instance json =
+  let* presence_raw = optional_nonblank_string json "runtime_presence" in
+  let* runtime_presence =
+    match presence_raw with
+    | None | Some "live" -> Ok Addon_live
+    | Some "retained" -> Ok Addon_retained
+    | Some other -> Error ("unknown addon runtime_presence: " ^ other)
+  in
+  let* instance_id = required_nonblank_string json "instance_id" in
+  let* addon_id = required_nonblank_string json "addon_id" in
+  let* title_opt = optional_nonblank_string json "title" in
+  let title = Option.value ~default:addon_id title_opt in
+  let* rev_opt = optional_nonblank_string json "revision" in
+  let* phase =
+    match member "phase" json with
+    | `Assoc _ as obj ->
+        let* kind = required_nonblank_string obj "kind" in
+        Ok (decode_addon_phase (String.lowercase_ascii kind))
+    | `String s when not (String.equal (String.trim s) "") ->
+        Ok (decode_addon_phase (String.lowercase_ascii (String.trim s)))
+    | `Null | `String _ -> Ok Addon_attached
+    | bad -> field_type_error "phase" "an object {kind} or string" bad
+  in
+  let* auth_opt = optional_object_field json "execution_authority" in
+  let* execution_kind =
+    match auth_opt with
+    | None -> Ok None
+    | Some auth -> optional_nonblank_string auth "kind"
+  in
+  let resolved_image =
+    match member "resolved_image" json with
+    | `String s when String.trim s <> "" -> Some (String.trim s)
+    | `Assoc _ as obj -> (
+        match optional_nonblank_string obj "digest" with
+        | Ok (Some d) -> Some d
+        | Ok None | Error _ -> (
+            match optional_nonblank_string obj "runtime" with
+            | Ok (Some r) -> Some r
+            | Ok None | Error _ -> None))
+    | _ -> None
+  in
+  let* obs_seq_opt = optional_int_field json "observation_seq" in
+  let* rows_cnt_opt = optional_int_field json "rows_count" in
+  let* obs_pend_opt = optional_bool_field json "observation_pending" in
+  let* vis_opt = optional_object_field json "visibility" in
+  let* visibility_kind, visibility_keeper =
+    match vis_opt with
+    | None -> Ok (None, None)
+    | Some vis ->
+        let* vk = optional_nonblank_string vis "kind" in
+        let* kp = optional_nonblank_string vis "keeper" in
+        Ok (vk, kp)
+  in
+  let* host_opt = optional_object_field json "host_requests" in
+  let* host_cycles, host_waiting_count, host_issue_kind =
+    match host_opt with
+    | None -> Ok (None, 0, None)
+    | Some hr ->
+        let* cyc = optional_int_field hr "cycles" in
+        let wait_n =
+          match optional_list_field hr "waiting" with
+          | Ok xs -> List.length xs
+          | Error _ -> 0
+        in
+        let* issue_k =
+          match optional_object_field hr "issue" with
+          | Ok (Some iss) -> optional_nonblank_string iss "kind"
+          | Ok None -> Ok None
+          | Error _ -> Ok None
+        in
+        Ok (cyc, wait_n, issue_k)
+  in
+  let action_names =
+    match member "action_schema" json with
+    | `Null -> []
+    | schema_json -> extract_action_names_from_schema schema_json
+  in
+  let* cfg_opt = optional_object_field json "configuration" in
+  let* config_declaration_id =
+    match cfg_opt with
+    | None -> Ok None
+    | Some cfg -> optional_nonblank_string cfg "id"
+  in
+  Ok
+    {
+      runtime_presence;
+      instance_id;
+      addon_id;
+      title;
+      revision = Option.value ~default:"" rev_opt;
+      phase;
+      execution_kind;
+      resolved_image;
+      observation_seq = Option.value ~default:0 obs_seq_opt;
+      rows_count = Option.value ~default:0 rows_cnt_opt;
+      observation_pending = Option.value ~default:false obs_pend_opt;
+      visibility_kind;
+      visibility_keeper;
+      host_cycles;
+      host_waiting_count;
+      host_issue_kind;
+      action_names;
+      config_declaration_id;
+    }
+
+let decode_lane_addons_issue json =
+  let* sp = optional_nonblank_string json "source_path" in
+  let* id = optional_nonblank_string json "id" in
+  let* message = required_nonblank_string json "message" in
+  Ok { source_path = Option.value ~default:"" sp; id; message }
+
+let decode_lane_addons json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* cfg_opt = optional_object_field body "configuration" in
+  let* configuration_complete, declarations, issues =
+    match cfg_opt with
+    | None -> Ok (true, [], [])
+    | Some cfg ->
+        let* comp_opt = optional_bool_field cfg "complete" in
+        let* decls_raw = optional_list_field cfg "declarations" in
+        let* decls =
+          decode_list "declarations" decode_addon_declaration decls_raw
+        in
+        let* iss_raw = optional_list_field cfg "issues" in
+        let* iss = decode_list "issues" decode_lane_addons_issue iss_raw in
+        Ok (Option.value ~default:true comp_opt, decls, iss)
+  in
+  let* inst_raw = optional_list_field body "instances" in
+  let* instances = decode_list "instances" decode_addon_instance inst_raw in
+  Ok { configuration_complete; declarations; instances; issues }
+
+type lane_addon_ask_row = {
+  declaration_id : string;
+  title : string;
+  ask_id : string;
+  asked_at : float;
+  context : string option;
+  questions : Wire_approvals.ask_question list;
+  resolution : Wire_approvals.ask_resolution;
+}
+
+let decode_lane_addon_ask_row json =
+  let* declaration_id = required_nonblank_string json "declaration_id" in
+  let* title = required_string_field json "title" in
+  let* ask_id = required_nonblank_string json "ask_id" in
+  let* asked_at = required_finite_float json "asked_at" in
+  let* context = optional_nonblank_string json "context" in
+  let* q_items = required_list_field json "questions" in
+  let* questions =
+    decode_list "questions" Wire_approvals.decode_ask_question q_items
+  in
+  let* res_json = required_object_field json "resolution" in
+  let* resolution = Wire_approvals.decode_ask_resolution res_json in
+  Ok { declaration_id; title; ask_id; asked_at; context; questions; resolution }
+
+let decode_lane_addon_asks json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* items = required_list_field body "asks" in
+  decode_list "asks" decode_lane_addon_ask_row items
+
+let encode_lane_addon_attach ~manifest_path ~run_id ~binding =
+  `Assoc
+    [
+      ("manifest_path", `String (String.trim manifest_path));
+      ("run_id", `String (String.trim run_id));
+      ("binding", binding);
+    ]
+
+let encode_lane_addon_detach ~instance_id =
+  `Assoc [ ("instance_id", `String (String.trim instance_id)) ]
+
+let encode_lane_addon_action ~instance_id ~expected_incarnation ~request_id
+    ~action =
+  `Assoc
+    [
+      ("instance_id", `String (String.trim instance_id));
+      ("expected_incarnation", `String (String.trim expected_incarnation));
+      ("request_id", `String (String.trim request_id));
+      ("action", action);
+    ]
+
+let encode_lane_addon_ask_answer ~declaration_id ~ask_id ?session_id ~answers ()
+    =
+  let session_field =
+    match session_id with
+    | Some sid when not (String.equal (String.trim sid) "") ->
+        [ ("session_id", `String (String.trim sid)) ]
+    | Some _ | None -> []
+  in
+  `Assoc
+    ([
+       ("declaration_id", `String (String.trim declaration_id));
+       ("ask_id", `String (String.trim ask_id));
+       ( "answers"
+       , `List
+           (List.map
+              (fun (question_id, response) ->
+                `Assoc
+                  [
+                    ("question_id", `String question_id);
+                    ("response", Wire_approvals.encode_ask_response response);
+                  ])
+              answers) );
+     ]
+    @ session_field)
+
+type addon_declaration_document = {
+  file_name : string;
+  source_path : string;
+  source_text : string;
+  source_revision : string;
+  desired_revision : string option;
+  valid : bool;
+  messages : string list;
+}
+
+let encode_addon_declaration_save ~mode ~file_name ~source_text
+    ~expected_source_revision =
+  let base =
+    [
+      ( "mode"
+      , `String (match mode with `Create -> "create" | `Save -> "save") );
+      ("file_name", `String (String.trim file_name));
+      ("source_text", `String source_text);
+    ]
+  in
+  let rev_field =
+    match (mode, expected_source_revision) with
+    | `Save, Some rev -> [ ("expected_source_revision", `String (String.trim rev)) ]
+    | `Create, _ | `Save, None -> []
+  in
+  `Assoc (base @ rev_field)
+
+let decode_addon_declaration_document json =
+  let* _, body = unwrap_v2_or_raw json in
+  let doc =
+    match optional_object_field body "document" with
+    | Ok (Some d) -> d
+    | Ok None | Error _ -> body
+  in
+  let* file_name = required_nonblank_string doc "file_name" in
+  let* source_path = required_nonblank_string doc "source_path" in
+  let* source_text = required_string_field doc "source_text" in
+  let* source_revision = required_nonblank_string doc "source_revision" in
+  let desired_revision =
+    match optional_nonblank_string doc "desired_revision" with
+    | Ok v -> v
+    | Error _ -> None
+  in
+  let valid, messages =
+    match optional_object_field doc "validation" with
+    | Ok (Some v) ->
+        let ok =
+          match optional_bool_field v "valid" with
+          | Ok (Some b) -> b
+          | Ok None | Error _ -> true
+        in
+        let msgs =
+          match optional_string_list v "messages" with
+          | Ok xs -> xs
+          | Error _ -> []
+        in
+        (ok, msgs)
+    | Ok None | Error _ -> (true, [])
+  in
+  Ok
+    {
+      file_name;
+      source_path;
+      source_text;
+      source_revision;
+      desired_revision;
+      valid;
+      messages;
+    }
+
+let encode_addon_evidence ~instance_id ~row_ids ?keeper_name ?broadcast
+    ?request_id () =
+  let base =
+    [
+      ("instance_id", `String (String.trim instance_id));
+      ("row_ids", `List (List.map (fun s -> `String s) row_ids));
+    ]
+  in
+  let opt =
+    (match keeper_name with
+    | Some k when not (String.equal (String.trim k) "") ->
+        [ ("keeper_name", `String (String.trim k)) ]
+    | Some _ | None -> [])
+    @ (match broadcast with Some b -> [ ("broadcast", `Bool b) ] | None -> [])
+    @
+    match request_id with
+    | Some rid when not (String.equal (String.trim rid) "") ->
+        [ ("request_id", `String (String.trim rid)) ]
+    | Some _ | None -> []
+  in
+  `Assoc (base @ opt)
+
+type addon_action_receipt = {
+  instance_id : string;
+  request_id : string;
+  state : string;
+  detail : string option;
+  result_json : Yojson.Safe.t option;
+}
+
+let decode_addon_action_receipt json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* instance_id = required_nonblank_string body "instance_id" in
+  let* request_id = required_nonblank_string body "request_id" in
+  let state =
+    match optional_nonblank_string body "state" with
+    | Ok (Some s) -> s
+    | Ok None | Error _ -> "unknown"
+  in
+  let detail =
+    match optional_nonblank_string body "detail" with
+    | Ok v -> v
+    | Error _ -> None
+  in
+  let result_json =
+    if has_field body "result" then
+      match member "result" body with `Null -> None | v -> Some v
+    else None
+  in
+  Ok { instance_id; request_id; state; detail; result_json }
+
+type addon_slice_snapshot = {
+  raw_json : Yojson.Safe.t;
+  row_count : int;
+  summary_lines : string list;
+}
+
+let decode_addon_slice json =
+  let* _, body = unwrap_v2_or_raw json in
+  let rows =
+    match optional_list_field body "rows" with
+    | Ok xs -> xs
+    | Error _ -> []
+  in
+  let summary_lines =
+    match rows with
+    | [] ->
+        String.split_on_char '\n' (Yojson.Safe.pretty_to_string body)
+    | xs ->
+        List.mapi
+          (fun idx r ->
+            let id_s =
+              match optional_nonblank_string r "id" with
+              | Ok (Some s) -> s
+              | Ok None | Error _ -> Printf.sprintf "#%d" (idx + 1)
+            in
+            let kind_s =
+              match optional_nonblank_string r "lane_id" with
+              | Ok (Some s) -> s
+              | Ok None | Error _ -> (
+                  match optional_nonblank_string r "kind" with
+                  | Ok (Some s) -> s
+                  | Ok None | Error _ -> "row")
+            in
+            Printf.sprintf "[%s] %s: %s" kind_s id_s (Yojson.Safe.to_string r))
+          xs
+  in
+  Ok { raw_json = body; row_count = List.length rows; summary_lines }
+
+type addon_operator_mode =
+  | Operator_describe
+  | Operator_invoke of Yojson.Safe.t
+
+let encode_addon_operator ~instance_id ~expected_incarnation ~mode =
+  let base =
+    [
+      ("instance_id", `String (String.trim instance_id));
+      ("expected_incarnation", `String (String.trim expected_incarnation));
+    ]
+  in
+  match mode with
+  | Operator_describe -> `Assoc (base @ [ ("mode", `String "describe") ])
+  | Operator_invoke arguments ->
+      `Assoc (base @ [ ("mode", `String "invoke"); ("arguments", arguments) ])

@@ -15,7 +15,7 @@ type told =
   | Not_signed_in of string
 
 type state = Still_runs | Somebody_got_in | Nobody_got_in | Nobody_knows
-type request = Write of Wire_runtime.setup_login_input | Stop
+type request = Write of Wire_setup_login.setup_login_input | Stop
 
 let ( let* ) = Result.bind
 let base_path = "/api/v1/setup/host-accounts/login"
@@ -32,7 +32,7 @@ let start_body { into; rows; columns } =
              (Option.to_list scope_id)
   in
   let size =
-    match Wire_runtime.clamp_setup_login_terminal_size ~rows ~columns with
+    match Wire_setup_login.clamp_setup_login_terminal_size ~rows ~columns with
     | None -> []
     | Some (rows, columns) ->
         [ ("terminal_size", `Assoc [ ("rows", `Int rows); ("columns", `Int columns) ]) ]
@@ -82,5 +82,5 @@ let path ~login = function
   | Stop -> state_path ~login ^ "/cancel"
 
 let body = function
-  | Write input -> Wire_runtime.encode_setup_login_input input
+  | Write input -> Wire_setup_login.encode_setup_login_input input
   | Stop -> `Assoc []

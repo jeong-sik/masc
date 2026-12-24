@@ -19,7 +19,7 @@ let superseded ~now ~context result m =
       Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context err m
   | Ok _ | Error (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) -> m, []
 
-let accept_source ~now ~reference (source : Wire_runtime.skill_editor_loaded) (m : Model.t) =
+let accept_source ~now ~reference (source : Wire_skills.skill_editor_loaded) (m : Model.t) =
   let runtime =
     Runtime_skills_store.apply_skill_editor_loaded ~observed_at:now ~reference source m.runtime
   in
@@ -55,7 +55,7 @@ let source ~now ~reference ~reference_json result m =
   else
     match result with
     | Error err -> read_failure ~now ~context err m
-    | Ok (loaded : Wire_runtime.skill_editor_loaded) ->
+    | Ok (loaded : Wire_skills.skill_editor_loaded) ->
         if Yojson.Safe.equal loaded.reference_json reference_json then
           accept_source ~now ~reference loaded m
         else

@@ -551,14 +551,14 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
       Nav_open.open_inspector m (Nav.Skill_inspector ref_s)
   | Slash.Skill_edit ref_s -> (
       match Runtime_skills_store.skill_mutation_target ~reference:ref_s m.runtime with
-      | Some (Runtime_skills_store.Loaded_skill { access = Wire_runtime.Skill_read_only; _ }) ->
+      | Some (Runtime_skills_store.Loaded_skill { access = Wire_skills.Skill_read_only; _ }) ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
                  ~ko:("읽기 전용 스킬 소스입니다 — 편집할 수 없습니다: " ^ ref_s)
                  ~en:("Skill source is read-only — cannot edit: " ^ ref_s))
               m
           , [] )
-      | Some (Runtime_skills_store.Loaded_skill ({ access = Wire_runtime.Skill_read_write; _ } as loaded)) ->
+      | Some (Runtime_skills_store.Loaded_skill ({ access = Wire_skills.Skill_read_write; _ } as loaded)) ->
           let m1, cmds =
             Nav_forms.open_inline_modal m
               (Nav.Skill_edit_form { reference = loaded.reference })
@@ -578,14 +578,14 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
           , cmds ))
   | Slash.Skill_delete ref_s -> (
       match Runtime_skills_store.skill_mutation_target ~reference:ref_s m.runtime with
-      | Some (Runtime_skills_store.Loaded_skill { access = Wire_runtime.Skill_read_only; _ }) ->
+      | Some (Runtime_skills_store.Loaded_skill { access = Wire_skills.Skill_read_only; _ }) ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
                  ~ko:("읽기 전용 스킬 소스입니다 — 삭제할 수 없습니다: " ^ ref_s)
                  ~en:("Skill source is read-only — cannot delete: " ^ ref_s))
               m
           , [] )
-      | Some (Runtime_skills_store.Loaded_skill { access = Wire_runtime.Skill_read_write; _ }
+      | Some (Runtime_skills_store.Loaded_skill { access = Wire_skills.Skill_read_write; _ }
              | Runtime_skills_store.Catalog_skill _) | None ->
           Nav_forms.open_inline_modal m
             (Nav.Skill_delete_confirm { reference = ref_s }))
@@ -613,7 +613,7 @@ let prompt ~now (m : Model.t) (act : Slash.prompt_action) =
         | Some cat -> (
             match
               List.find_opt
-                (fun (p : Wire_runtime.prompt_item) ->
+                (fun (p : Wire_prompts.prompt_item) ->
                   String.equal p.key key)
                 cat.prompts
             with
@@ -662,7 +662,7 @@ let prompt ~now (m : Model.t) (act : Slash.prompt_action) =
         | Some rp -> (
             match
               List.find_opt
-                (fun (p : Wire_runtime.runtime_param_item) ->
+                (fun (p : Wire_runtime_params.runtime_param_item) ->
                   String.equal p.key key)
                 rp.parameters
             with
@@ -760,7 +760,7 @@ let preset ~now (m : Model.t) (act : Slash.preset_action) =
       in
       let next = { m with nav; runtime; ask_modal = None } in
       let vf = View_fetches.fetches_for_current_view next in
-      let target_path = Wire_runtime.preset_show_path ~name in
+      let target_path = Wire_presets.preset_show_path ~name in
       let already_fetching =
         List.exists
           (function

@@ -721,32 +721,32 @@ let make_rich_model ~lang ~cols ~rows =
          (Wire_world_memory.Memory_act_done Wire_world_memory.Writer_idle)
   in
   (* Runtime fixtures *)
-  let acct_sub_active : Wire_runtime.account_usage =
+  let acct_sub_active : Wire_account_usage.account_usage =
     {
       scope = "subscription";
       scope_id = "claude_max_1c0558f0";
-      credential_source = Wire_runtime.Source_provider_row "claude_max_1c0558f0";
+      credential_source = Wire_account_usage.Source_provider_row "claude_max_1c0558f0";
       runtime_ids = [];
       credential_state = None;
       providers = [ { id = "claude"; display_name = "Claude Max" } ];
       state =
-        Wire_runtime.Account_reported
+        Wire_account_usage.Account_reported
           [
             {
               limit_id = Some "7d";
               source = None;
-              kind = Wire_runtime.Window_seven_day;
-              role = Wire_runtime.Role_gates_model_calls;
-              utilization = Wire_runtime.Util_fraction 0.82;
+              kind = Wire_account_usage.Window_seven_day;
+              role = Wire_account_usage.Role_gates_model_calls;
+              utilization = Wire_account_usage.Util_fraction 0.82;
               resets_at_unix = Some (now_unix +. 90_000.0);
               observed_at_unix = now_unix;
             };
             {
               limit_id = Some "5h";
               source = None;
-              kind = Wire_runtime.Window_five_hour;
-              role = Wire_runtime.Role_gates_model_calls;
-              utilization = Wire_runtime.Util_percent 18;
+              kind = Wire_account_usage.Window_five_hour;
+              role = Wire_account_usage.Role_gates_model_calls;
+              utilization = Wire_account_usage.Util_percent 18;
               resets_at_unix = Some (now_unix +. 7200.0);
               observed_at_unix = now_unix;
             };
@@ -755,23 +755,23 @@ let make_rich_model ~lang ~cols ~rows =
       standing = verified_standing;
     }
   in
-  let acct_sub_cooldown : Wire_runtime.account_usage =
+  let acct_sub_cooldown : Wire_account_usage.account_usage =
     {
       scope = "subscription";
       scope_id = "kimi_coding_b2c3d4e5";
-      credential_source = Wire_runtime.Source_provider_row "kimi_coding_b2c3d4e5";
+      credential_source = Wire_account_usage.Source_provider_row "kimi_coding_b2c3d4e5";
       runtime_ids = [];
       credential_state = None;
       providers = [ { id = "kimi"; display_name = "Kimi Coding" } ];
       state =
-        Wire_runtime.Account_reported
+        Wire_account_usage.Account_reported
           [
             {
               limit_id = Some "5h";
               source = None;
-              kind = Wire_runtime.Window_five_hour;
-              role = Wire_runtime.Role_gates_model_calls;
-              utilization = Wire_runtime.Util_percent 100;
+              kind = Wire_account_usage.Window_five_hour;
+              role = Wire_account_usage.Role_gates_model_calls;
+              utilization = Wire_account_usage.Util_percent 100;
               resets_at_unix = Some (now_unix +. 1800.0);
               observed_at_unix = now_unix;
             };
@@ -780,24 +780,24 @@ let make_rich_model ~lang ~cols ~rows =
       standing = window_deferral ~until:(now_unix +. 1800.0);
     }
   in
-  let acct_api_openrouter : Wire_runtime.account_usage =
+  let acct_api_openrouter : Wire_account_usage.account_usage =
     {
       scope = "api_wallet";
       scope_id = "openrouter_primary";
-      credential_source = Wire_runtime.Source_provider_row "openrouter_primary";
+      credential_source = Wire_account_usage.Source_provider_row "openrouter_primary";
       runtime_ids = [];
       credential_state = None;
       providers = [ { id = "openrouter"; display_name = "OpenRouter" } ];
       state =
-        Wire_runtime.Account_reported
+        Wire_account_usage.Account_reported
           [
             {
               limit_id = Some "wallet";
               source = None;
-              kind = Wire_runtime.Window_provider_label "wallet";
-              role = Wire_runtime.Role_gates_model_calls;
+              kind = Wire_account_usage.Window_provider_label "wallet";
+              role = Wire_account_usage.Role_gates_model_calls;
               utilization =
-                Wire_runtime.Util_credit_balance
+                Wire_account_usage.Util_credit_balance
                   { currency = "USD"; total = Some 80.0; remaining = 39.05 };
               resets_at_unix = None;
               observed_at_unix = now_unix;
@@ -807,24 +807,24 @@ let make_rich_model ~lang ~cols ~rows =
       standing = verified_standing;
     }
   in
-  let acct_api_exhausted : Wire_runtime.account_usage =
+  let acct_api_exhausted : Wire_account_usage.account_usage =
     {
       scope = "api_wallet";
       scope_id = "ollama_cloud_1";
-      credential_source = Wire_runtime.Source_provider_row "ollama_cloud_1";
+      credential_source = Wire_account_usage.Source_provider_row "ollama_cloud_1";
       runtime_ids = [];
       credential_state = None;
       providers = [ { id = "ollama_cloud"; display_name = "Ollama Cloud" } ];
       state =
-        Wire_runtime.Account_reported
+        Wire_account_usage.Account_reported
           [
             {
               limit_id = Some "wallet";
               source = None;
-              kind = Wire_runtime.Window_provider_label "wallet";
-              role = Wire_runtime.Role_gates_model_calls;
+              kind = Wire_account_usage.Window_provider_label "wallet";
+              role = Wire_account_usage.Role_gates_model_calls;
               utilization =
-                Wire_runtime.Util_credit_balance
+                Wire_account_usage.Util_credit_balance
                   { currency = "USD"; total = Some 100.0; remaining = 0.0 };
               resets_at_unix = None;
               observed_at_unix = now_unix;
@@ -834,15 +834,15 @@ let make_rich_model ~lang ~cols ~rows =
       standing = payment_block;
     }
   in
-  let acct_unreported : Wire_runtime.account_usage =
+  let acct_unreported : Wire_account_usage.account_usage =
     {
       scope = "api_wallet";
       scope_id = "claude_api_team";
-      credential_source = Wire_runtime.Source_provider_row "anthropic";
+      credential_source = Wire_account_usage.Source_provider_row "anthropic";
       runtime_ids = [ "claude-sonnet-5" ];
       credential_state = None;
       providers = [ { id = "anthropic"; display_name = "Claude API" } ];
-      state = Wire_runtime.Account_not_reported_since_start;
+      state = Wire_account_usage.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing = None;
     }
@@ -851,7 +851,7 @@ let make_rich_model ~lang ~cols ~rows =
     List.init 48 (fun i ->
         let fi = float_of_int i in
         {
-          Wire_runtime.at_unix = now_unix -. (float_of_int (48 - i) *. 1800.0);
+          Wire_keeper_efficiency.at_unix = now_unix -. (float_of_int (48 - i) *. 1800.0);
           input_tok_per_min =
             Observed.known ~observed_at:now_mono (80_000.0 +. (fi *. 1500.0));
           cache_read_tok_per_min =
@@ -860,10 +860,10 @@ let make_rich_model ~lang ~cols ~rows =
             Observed.known ~observed_at:now_mono (14_000.0 +. (fi *. 250.0));
         })
   in
-  let efficiency : Wire_runtime.efficiency_month =
+  let efficiency : Wire_keeper_efficiency.efficiency_month =
     {
       month = "2026-11";
-      window_kind = Some Wire_runtime.Efficiency_month_mtd;
+      window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
       generated_at_unix = now_unix;
       days_covered = 21;
       keepers =
@@ -917,7 +917,7 @@ let make_rich_model ~lang ~cols ~rows =
       velocity;
     }
   in
-  let resolved : Wire_runtime.runtime_resolved_snapshot =
+  let resolved : Wire_runtime_resolved.runtime_resolved_snapshot =
     {
       lanes =
         [
@@ -996,7 +996,7 @@ let make_rich_model ~lang ~cols ~rows =
              lane = "verifier";
              subject_id = Some "task-3898";
              status =
-               Wire_runtime.Task_verification Wire_runtime.Task_review_approved;
+               Wire_lane_runs.Task_verification Wire_lane_runs.Task_review_approved;
              started_at_unix = now_unix -. 60.0;
            };
          ]
@@ -1016,16 +1016,16 @@ let make_rich_model ~lang ~cols ~rows =
            {
              connector_id = "telegram-ops";
              display_name = "Telegram #masc-ops";
-             connection = Wire_runtime.Connector_connected;
+             connection = Wire_connectors.Connector_connected;
              enabled = true;
-             config_state = Wire_runtime.Config_enabled;
+             config_state = Wire_connectors.Config_enabled;
              error = None;
              configured_bindings =
                Some
-                 (Wire_runtime.Bindings_read
+                 (Wire_connectors.Bindings_read
                     [
                       {
-                        target = Wire_runtime.Channel_target "C0OPS";
+                        target = Wire_connectors.Channel_target "C0OPS";
                         keeper_name = "alpha";
                         stance = None;
                       };
@@ -1090,12 +1090,12 @@ let make_rich_model ~lang ~cols ~rows =
            instances =
              [
                {
-                 runtime_presence = Wire_runtime.Addon_live;
+                 runtime_presence = Wire_lane_addons.Addon_live;
                  instance_id = "inst-browser-1";
                  addon_id = "browser-ego";
                  title = "Browser Ego Addon";
                  revision = "rev-1";
-                 phase = Wire_runtime.Addon_observing;
+                 phase = Wire_lane_addons.Addon_observing;
                  execution_kind = Some "native";
                  resolved_image = None;
                  observation_seq = 18;
@@ -1124,7 +1124,7 @@ let make_rich_model ~lang ~cols ~rows =
                  url = "https://github.com/jeong-sik/masc";
                  active = true;
                  window_id = Some 1;
-                 opened_by = Some Wire_runtime.Tab_origin_agent;
+                 opened_by = Some Wire_browser_lane.Tab_origin_agent;
                  label = Some "research";
                  dialog_present = false;
                  dialog_kind = None;
@@ -1136,7 +1136,7 @@ let make_rich_model ~lang ~cols ~rows =
          }
     |> Runtime_mcp_store.apply_mcp_clients ~observed_at:now_mono
          {
-           Wire_runtime.clients =
+           Wire_mcp_clients.clients =
              [
                {
                  name = "codex-mcp-client";
@@ -2072,7 +2072,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
         })
   in
   let fleet = Fleet_roster.apply_keepers ~observed_at:now_mono active_keepers m0.fleet in
-  let keeper_costs : Wire_runtime.keeper_costs_window =
+  let keeper_costs : Wire_keeper_costs.keeper_costs_window =
     {
       generated_at_unix = now_unix;
       window_minutes = 1440;
@@ -2117,7 +2117,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
     List.init 24 (fun i ->
         let fi = float_of_int i in
         {
-          Wire_runtime.ts_start = now_unix -. (float_of_int (24 - i) *. 3600.0);
+          Wire_model_metrics.ts_start = now_unix -. (float_of_int (24 - i) *. 3600.0);
           entry_count = if i = 18 then 4200 else 300 + (i * 40);
           success_count = if i = 18 then 4190 else 295 + (i * 40);
           error_count = 5;
@@ -2129,7 +2129,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           cache_read_tokens = None;
         })
   in
-  let models_metrics : Wire_runtime.models_metrics_snapshot =
+  let models_metrics : Wire_model_metrics.models_metrics_snapshot =
     {
       window_minutes = 1440;
       bucket_minutes = 60;
@@ -2150,7 +2150,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   let eff_rows =
     List.init 32 (fun i ->
         {
-          Wire_runtime.keeper = Printf.sprintf "active-keeper-%02d" i;
+          Wire_keeper_efficiency.keeper = Printf.sprintf "active-keeper-%02d" i;
           turns = 100 + i;
           input_tokens = 200_000;
           cache_read_tokens = Observed.unreported;
@@ -2168,7 +2168,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
         })
     @ List.init 8 (fun i ->
         {
-          Wire_runtime.keeper = Printf.sprintf "retired-keeper-%02d" i;
+          Wire_keeper_efficiency.keeper = Printf.sprintf "retired-keeper-%02d" i;
           turns = 50 + i;
           input_tokens = 80_000;
           cache_read_tokens = Observed.unreported;
@@ -2185,10 +2185,10 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           tool_ms = 2000.0;
         })
   in
-  let eff_mtd : Wire_runtime.efficiency_month =
+  let eff_mtd : Wire_keeper_efficiency.efficiency_month =
     {
       month = "2026-11";
-      window_kind = Some Wire_runtime.Efficiency_month_mtd;
+      window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
       generated_at_unix = now_unix;
       days_covered = 22;
       keepers = eff_rows;
@@ -2226,7 +2226,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
       { keeper_costs with
         rows =
           List.map
-            (fun (row : Wire_runtime.keeper_cost_row) ->
+            (fun (row : Wire_keeper_costs.keeper_cost_row) ->
               { row with rows_unread = true })
             keeper_costs.rows
       }
@@ -2255,7 +2255,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
       eff_mtd with
       month = "2026-10";
       days_covered = 31;
-      window_kind = Some Wire_runtime.Efficiency_month_complete;
+      window_kind = Some Wire_keeper_efficiency.Efficiency_month_complete;
     }
   in
   let rt_complete =
@@ -2274,7 +2274,7 @@ let test_wave2_tools_artifacts_board_renders () =
   (* 1. Runtime_tools_usage: all 3 subviews (Usage Calls, Catalog Tree, Keeper Surface & Skills) + Tool_dive *)
   let live_dash =
     match
-      Wire_runtime.decode_tools_dashboard ~observed_at:now_mono
+      Wire_tool_catalog.decode_tools_dashboard ~observed_at:now_mono
         (Yojson.Safe.from_string
            {|{"data":{"dashboardTools":{
                "totalCalls": 99,
@@ -2327,7 +2327,7 @@ let test_wave2_tools_artifacts_board_renders () =
   in
   let skills =
     match
-      Wire_runtime.decode_skills_snapshot
+      Wire_skills.decode_skills_snapshot
         (Yojson.Safe.from_string
            {|{"data":{"skills":{
                "__typename": "SkillCatalogReady",
@@ -2431,7 +2431,7 @@ let test_wave2_tools_artifacts_board_renders () =
     |> Runtime_prompts_store.apply_async_requests ~observed_at:now_mono
          {
            state =
-             Wire_runtime.Async_ready
+             Wire_async_requests.Async_ready
                {
                  active = 1;
                  runtime_owned = 1;
@@ -2476,7 +2476,7 @@ let test_wave2_tools_artifacts_board_renders () =
            reference_json = `Assoc [];
            snapshot_revision = "rev-1";
            source_text = "---\nname: ocaml-coding\n---\n# Guide";
-           access = Wire_runtime.Skill_read_write;
+           access = Wire_skills.Skill_read_write;
          }
   in
   let g_sd =
@@ -3025,7 +3025,7 @@ let test_screen_file_peek_classify_modes () =
     true (md_max > 0)
 
 let test_runtime_connectors_slack_config_state () =
-  let render_row ~(row : Wire_runtime.connector_row) =
+  let render_row ~(row : Wire_connectors.connector_row) =
     let m0 = make_rich_model ~lang:Say.Lang_ko ~cols:160 ~rows:40 in
     let rt =
       m0.runtime
@@ -3039,18 +3039,18 @@ let test_runtime_connectors_slack_config_state () =
     assert_grid_invariants ~label:"Runtime_connectors/slack_config_state" grid;
     grid_all_text grid
   in
-  let render_slack ~error ~(gateway : Wire_runtime.connector_gateway) =
+  let render_slack ~error ~(gateway : Wire_connectors.connector_gateway) =
     let enabled =
       match gateway.config_state with
-      | Wire_runtime.Config_enabled -> true
-      | Wire_runtime.Config_disabled | Wire_runtime.Config_invalid _ -> false
+      | Wire_connectors.Config_enabled -> true
+      | Wire_connectors.Config_disabled | Wire_connectors.Config_invalid _ -> false
     in
     render_row
       ~row:
         {
           connector_id = "slack";
           display_name = "Slack";
-          connection = Wire_runtime.Connector_offline;
+          connection = Wire_connectors.Connector_offline;
           enabled;
           config_state = gateway.config_state;
           error;
@@ -3058,11 +3058,11 @@ let test_runtime_connectors_slack_config_state () =
           gateway = Some gateway;
         }
   in
-  let base_gateway : Wire_runtime.connector_gateway =
+  let base_gateway : Wire_connectors.connector_gateway =
     {
-      gateway_state = Wire_runtime.Gateway_disconnected;
+      gateway_state = Wire_connectors.Gateway_disconnected;
       bot_token_present = None;
-      config_state = Wire_runtime.Config_enabled;
+      config_state = Wire_connectors.Config_enabled;
       trigger_policy = "mention_or_thread";
       last_ready_at = None;
       server_directory = None;
@@ -3073,7 +3073,7 @@ let test_runtime_connectors_slack_config_state () =
   let disabled_text =
     render_slack
       ~error:None
-      ~gateway:{ base_gateway with config_state = Wire_runtime.Config_disabled }
+      ~gateway:{ base_gateway with config_state = Wire_connectors.Config_disabled }
   in
   Alcotest.(check bool) "disabled connector shows off and connector disabled" true
     (contains_sub ~needle:"게이트웨이 꺼짐 · 커넥터 꺼짐" ~haystack:disabled_text);
@@ -3086,11 +3086,11 @@ let test_runtime_connectors_slack_config_state () =
         {
           connector_id = "telegram";
           display_name = "Telegram";
-          connection = Wire_runtime.Connector_offline;
+          connection = Wire_connectors.Connector_offline;
           enabled = false;
-          config_state = Wire_runtime.Config_disabled;
+          config_state = Wire_connectors.Config_disabled;
           error = None;
-          configured_bindings = Some (Wire_runtime.Bindings_read []);
+          configured_bindings = Some (Wire_connectors.Bindings_read []);
           gateway = None;
         }
   in
@@ -3104,7 +3104,7 @@ let test_runtime_connectors_slack_config_state () =
         {
           base_gateway with
           config_state =
-            Wire_runtime.Config_invalid "invalid Slack trigger policy";
+            Wire_connectors.Config_invalid "invalid Slack trigger policy";
         }
   in
   Alcotest.(check bool) "invalid config shows config error and reason" true

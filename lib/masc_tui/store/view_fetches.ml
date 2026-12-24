@@ -1106,8 +1106,8 @@ let fetches_for_workspace ~force (m : Model.t) =
            (needs_fetch ~force m.runtime.models_metrics)
            (Cmd.Get_models_metrics
                   {
-                    window_minutes = Wire_runtime.models_chart_window_minutes;
-                    bucket_minutes = Wire_runtime.models_chart_bucket_minutes;
+                    window_minutes = Wire_model_metrics.models_chart_window_minutes;
+                    bucket_minutes = Wire_model_metrics.models_chart_bucket_minutes;
                   })
       |> add_if
            (needs_fetch ~force m.runtime.runtime_metrics)
@@ -1441,8 +1441,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.runtime.models_metrics)
                (Cmd.Get_models_metrics
                   {
-                    window_minutes = Wire_runtime.models_chart_window_minutes;
-                    bucket_minutes = Wire_runtime.models_chart_bucket_minutes;
+                    window_minutes = Wire_model_metrics.models_chart_window_minutes;
+                    bucket_minutes = Wire_model_metrics.models_chart_bucket_minutes;
                   })
           |> add_if
                (needs_fetch ~force m.runtime.runtime_metrics)
@@ -1550,7 +1550,7 @@ let fetches_for_workspace ~force (m : Model.t) =
             match Runtime_connectors_store.selected_connector m.runtime with
             | None -> []
             | Some c ->
-                let scope = Wire_runtime.Channel_names in
+                let scope = Wire_connectors.Channel_names in
                 let page = Runtime_connectors_store.connector_name_page ~connector_id:c.connector_id ~scope m.runtime in
                 (match page with
                 | Observed.Loading current
@@ -1573,7 +1573,7 @@ let fetches_for_workspace ~force (m : Model.t) =
             else
               let preview_req =
                 match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
-                | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
+                | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) ->
                     let needed =
                       match m.runtime.addon_package_preview with
                       | Observed.Value { data = mp, _; freshness = Observed.Fresh; _ } ->
@@ -1587,7 +1587,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                     in
                     if not needed then []
                     else [ Cmd.Get_addon_package_preview { manifest_path } ]
-                | Some (Wire_runtime.Catalog_issue _)
+                | Some (Wire_lane_addon_packages.Catalog_issue _)
                 | None ->
                     []
               in

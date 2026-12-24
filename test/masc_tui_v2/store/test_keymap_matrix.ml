@@ -678,35 +678,35 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
          ~window:Knowledge_state.Window_24h
          (Observed.known ~observed_at:t0 memory_diff)
   in
-  let usage_windows : Wire_runtime.provider_usage_windows =
+  let usage_windows : Wire_account_usage.provider_usage_windows =
     {
       accounts =
         [
           {
             scope = "anthropic";
             scope_id = "anth-main";
-            credential_source = Wire_runtime.Source_provider_row "anthropic";
+            credential_source = Wire_account_usage.Source_provider_row "anthropic";
             runtime_ids = [ "claude-sonnet-4" ];
             credential_state = None;
             providers = [ { id = "anthropic"; display_name = "Anthropic" } ];
             state =
-              Wire_runtime.Account_reported
+              Wire_account_usage.Account_reported
                 [
                   {
                     limit_id = Some "5h";
                     source = None;
-                    kind = Wire_runtime.Window_five_hour;
-                    role = Wire_runtime.Role_gates_model_calls;
-                    utilization = Wire_runtime.Util_percent 35;
+                    kind = Wire_account_usage.Window_five_hour;
+                    role = Wire_account_usage.Role_gates_model_calls;
+                    utilization = Wire_account_usage.Util_percent 35;
                     resets_at_unix = Some 1700018000.0;
                     observed_at_unix = 1700000000.0;
                   };
                   {
                     limit_id = Some "7d";
                     source = None;
-                    kind = Wire_runtime.Window_seven_day;
-                    role = Wire_runtime.Role_gates_model_calls;
-                    utilization = Wire_runtime.Util_percent 55;
+                    kind = Wire_account_usage.Window_seven_day;
+                    role = Wire_account_usage.Role_gates_model_calls;
+                    utilization = Wire_account_usage.Util_percent 55;
                     resets_at_unix = Some 1700600000.0;
                     observed_at_unix = 1700000000.0;
                   };
@@ -717,20 +717,20 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           {
             scope = "openai";
             scope_id = "oai-credits";
-            credential_source = Wire_runtime.Source_provider_row "openai";
+            credential_source = Wire_account_usage.Source_provider_row "openai";
             runtime_ids = [ "gpt-5" ];
             credential_state = None;
             providers = [ { id = "openai"; display_name = "OpenAI" } ];
             state =
-              Wire_runtime.Account_reported
+              Wire_account_usage.Account_reported
                 [
                   {
                     limit_id = Some "credits";
                     source = None;
-                    kind = Wire_runtime.Window_provider_label "Credits";
-                    role = Wire_runtime.Role_gates_model_calls;
+                    kind = Wire_account_usage.Window_provider_label "Credits";
+                    role = Wire_account_usage.Role_gates_model_calls;
                     utilization =
-                      Wire_runtime.Util_credit_balance
+                      Wire_account_usage.Util_credit_balance
                         { currency = "USD"; total = Some 100.0; remaining = 42.0 };
                     resets_at_unix = None;
                     observed_at_unix = 1700000000.0;
@@ -742,7 +742,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         ];
     }
   in
-  let runtime_resolved : Wire_runtime.runtime_resolved_snapshot =
+  let runtime_resolved : Wire_runtime_resolved.runtime_resolved_snapshot =
     {
       lanes =
         [
@@ -788,26 +788,26 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       ; "edit_file", "Edit file", 45, 1
       ; "run_command", "Shell exec", 30, 2 ]
   in
-  let connectors : Wire_runtime.connector_row list =
+  let connectors : Wire_connectors.connector_row list =
     [
       {
         connector_id = "telegram-eng";
         display_name = "Telegram #eng";
-        connection = Wire_runtime.Connector_connected;
+        connection = Wire_connectors.Connector_connected;
         enabled = true;
-        config_state = Wire_runtime.Config_enabled;
+        config_state = Wire_connectors.Config_enabled;
         error = None;
         configured_bindings =
           Some
-            (Wire_runtime.Bindings_read
+            (Wire_connectors.Bindings_read
                [
                  {
-                   target = Wire_runtime.Channel_target "C01ENG";
+                   target = Wire_connectors.Channel_target "C01ENG";
                    keeper_name = "alpha";
                    stance = None;
                  };
                  {
-                   target = Wire_runtime.Channel_target "C02OPS";
+                   target = Wire_connectors.Channel_target "C02OPS";
                    keeper_name = "gamma";
                    stance = None;
                  };
@@ -817,32 +817,32 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       {
         connector_id = "discord-ops";
         display_name = "Discord #ops";
-        connection = Wire_runtime.Connector_connected;
+        connection = Wire_connectors.Connector_connected;
         enabled = true;
-        config_state = Wire_runtime.Config_enabled;
+        config_state = Wire_connectors.Config_enabled;
         error = None;
         configured_bindings =
           Some
-            (Wire_runtime.Bindings_read
+            (Wire_connectors.Bindings_read
                [
                  {
-                   target = Wire_runtime.Channel_target "998877";
+                   target = Wire_connectors.Channel_target "998877";
                    keeper_name = "beta";
                    stance =
                      Some
                        {
-                         Wire_runtime.trigger = None;
-                         unmentioned = Wire_runtime.Unmentioned_wake;
+                         Wire_connectors.trigger = None;
+                         unmentioned = Wire_connectors.Unmentioned_wake;
                        };
                  };
                  {
-                   target = Wire_runtime.Server_target "5544";
+                   target = Wire_connectors.Server_target "5544";
                    keeper_name = "alpha";
                    stance =
                      Some
                        {
-                         Wire_runtime.trigger = Some "all";
-                         unmentioned = Wire_runtime.Unmentioned_ignore;
+                         Wire_connectors.trigger = Some "all";
+                         unmentioned = Wire_connectors.Unmentioned_ignore;
                        };
                  };
                ]);
@@ -851,12 +851,12 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       {
         connector_id = "github-webhook";
         display_name = "GitHub Hooks";
-        connection = Wire_runtime.Connector_stale;
+        connection = Wire_connectors.Connector_stale;
         enabled = true;
-        config_state = Wire_runtime.Config_enabled;
+        config_state = Wire_connectors.Config_enabled;
         error = Some "slow poll";
         configured_bindings =
-          Some (Wire_runtime.Bindings_unreadable "binding store read failed");
+          Some (Wire_connectors.Bindings_unreadable "binding store read failed");
         gateway = None;
       };
     ]
@@ -4300,21 +4300,21 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       (off_end - 1) (get_off m_up)
   in
   (* 10-wave1-a. Runtime > Addons & Browser: Left Addons, Right Clients, Right Tabs + compact clamp *)
-  let many_addons : Wire_runtime.lane_addons_snapshot =
+  let many_addons : Wire_lane_addons.lane_addons_snapshot =
     {
       configuration_complete = true;
       declarations = [];
       issues = [];
       instances =
-        List.init 30 (fun i : Wire_runtime.addon_instance ->
+        List.init 30 (fun i : Wire_lane_addons.addon_instance ->
             {
-              runtime_presence = Wire_runtime.Addon_live;
+              runtime_presence = Wire_lane_addons.Addon_live;
               instance_id = Printf.sprintf "inst-ab-%02d" i;
               addon_id =
                 (if i = 0 then "dos-machine" else Printf.sprintf "addon-ab-%02d" i);
               title = Printf.sprintf "Addon Title %02d" i;
               revision = "r1";
-              phase = Wire_runtime.Addon_observing;
+              phase = Wire_lane_addons.Addon_observing;
               execution_kind = Some "host_process";
               resolved_image = None;
               observation_seq = i;
@@ -4330,7 +4330,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             });
     }
   in
-  let many_clients : Wire_runtime.browser_lane_status =
+  let many_clients : Wire_browser_lane.browser_lane_status =
     {
       ok = true;
       available = true;
@@ -4340,7 +4340,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       automatic_browse_ok = true;
       detail = None;
       clients =
-        List.init 30 (fun i : Wire_runtime.browser_client_row ->
+        List.init 30 (fun i : Wire_browser_lane.browser_client_row ->
             {
               client_id = Printf.sprintf "ego-client-%02d" i;
               browser = "Ego";
@@ -4375,21 +4375,21 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         ];
     }
   in
-  let many_tabs : Wire_runtime.browser_tabs_response =
+  let many_tabs : Wire_browser_lane.browser_tabs_response =
     {
       client_id = Some "ego-client-00";
       complete = true;
       unavailable_count = 0;
       error = None;
       tabs =
-        List.init 25 (fun i : Wire_runtime.browser_tab_row ->
+        List.init 25 (fun i : Wire_browser_lane.browser_tab_row ->
             {
               id = 100 + i;
               title = Printf.sprintf "TabSentinel-%02d" i;
               url = Printf.sprintf "https://example.com/tab-%02d" i;
               active = i = 0;
               window_id = Some 1;
-              opened_by = Some Wire_runtime.Tab_origin_agent;
+              opened_by = Some Wire_browser_lane.Tab_origin_agent;
               label = None;
               dialog_present = false;
               dialog_kind = None;
@@ -4641,7 +4641,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       many_addons with
       instances =
         List.map
-          (fun (addon : Wire_runtime.addon_instance) ->
+          (fun (addon : Wire_lane_addons.addon_instance) ->
             if String.equal addon.addon_id "dos-machine" then { addon with addon_id = "msx-machine" }
             else addon)
           many_addons.instances;
@@ -4651,7 +4651,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let _, msx_subscribe = step msx_base (mk_key Keymap.Input.Enter) in
   Alcotest.(check bool) "Enter uses the same subscription for the selected live MSX source" true
     (requests_machine ~epoch:msx_base.epoch ~source:Wire_machine_stream.Msx msx_subscribe);
-  let music_row : Wire_runtime.addon_instance =
+  let music_row : Wire_lane_addons.addon_instance =
     { (List.hd many_addons.instances) with addon_id = "music-studio";
       config_declaration_id = Some "music-studio" } in
   let music_model row =
@@ -4664,7 +4664,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let studio = music_model music_row in
   Alcotest.(check bool) "Enter opens the selected declared Music Studio" true (opens_studio studio);
   Alcotest.(check bool) "Retained Music Studio cannot launch" false
-    (opens_studio (music_model { music_row with runtime_presence = Wire_runtime.Addon_retained }));
+    (opens_studio (music_model { music_row with runtime_presence = Wire_lane_addons.Addon_retained }));
   Alcotest.(check bool) "An unrelated manual attachment cannot open the editor" false
     (opens_studio (music_model { music_row with config_declaration_id = None }));
   Alcotest.(check bool) "Worker cannot enter the operator's Studio" false
@@ -4674,9 +4674,9 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       many_addons with
       instances =
         List.map
-          (fun (addon : Wire_runtime.addon_instance) ->
+          (fun (addon : Wire_lane_addons.addon_instance) ->
             if String.equal addon.addon_id "dos-machine" then
-              { addon with runtime_presence = Wire_runtime.Addon_retained }
+              { addon with runtime_presence = Wire_lane_addons.Addon_retained }
             else addon)
           many_addons.instances;
     }
@@ -6204,7 +6204,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
                  Cmd.Post_connector_unbind
                    {
                      connector = "telegram-eng";
-                     target = Wire_runtime.Channel_target "C01ENG";
+                     target = Wire_connectors.Channel_target "C01ENG";
                      _;
                    };
                _;
@@ -6235,7 +6235,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
                 Cmd.Post_connector_unbind
                   {
                     connector = "telegram-eng";
-                    target = Wire_runtime.Channel_target "C01ENG";
+                    target = Wire_connectors.Channel_target "C01ENG";
                     keeper_name = sent;
                   };
               _;
@@ -6247,16 +6247,16 @@ let test_wave2_100pct_menu_reachability_matrix () =
   let rebound_to keeper_name (m : Model.t) =
     let rows =
       List.map
-        (fun (row : Wire_runtime.connector_row) ->
-          if String.equal row.Wire_runtime.connector_id "telegram-eng" then
+        (fun (row : Wire_connectors.connector_row) ->
+          if String.equal row.Wire_connectors.connector_id "telegram-eng" then
             {
               row with
-              Wire_runtime.configured_bindings =
+              Wire_connectors.configured_bindings =
                 Some
-                  (Wire_runtime.Bindings_read
+                  (Wire_connectors.Bindings_read
                      [
                        {
-                         Wire_runtime.target = Wire_runtime.Channel_target "C01ENG";
+                         Wire_connectors.target = Wire_connectors.Channel_target "C01ENG";
                          keeper_name;
                          stance = None;
                        };
@@ -6317,7 +6317,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
                  Cmd.Post_connector_unbind
                    {
                      connector = "telegram-eng";
-                     target = Wire_runtime.Channel_target "C02OPS";
+                     target = Wire_connectors.Channel_target "C02OPS";
                      keeper_name = "gamma";
                    };
                _;
@@ -6349,7 +6349,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
                  Cmd.Post_connector_unbind
                    {
                      connector = "discord-ops";
-                     target = Wire_runtime.Server_target "5544";
+                     target = Wire_connectors.Server_target "5544";
                      keeper_name = "alpha";
                    };
                _;
@@ -7094,18 +7094,18 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check bool) "Addons [p] toggles Package Catalog mode" true
     m_add_cat.runtime.addon_catalog_mode;
 
-  let name_page connector_id kind mappings : Wire_runtime.connector_names_page =
+  let name_page connector_id kind mappings : Wire_connectors.connector_names_page =
     { connector_id; kind; mappings; total = List.length mappings; has_more = false }
   in
   let seed_channel_names connector_id mappings =
-    let scope = Wire_runtime.Channel_names in
+    let scope = Wire_connectors.Channel_names in
     Runtime_connectors_store.update_connector_name_page ~connector_id ~scope
       (fun _ -> Observed.known ~observed_at:t0 (name_page connector_id scope mappings))
   in
   let picker_connectors =
     Observed.to_option base.runtime.connectors
     |> Option.value ~default:[]
-    |> List.map (fun (row : Wire_runtime.connector_row) ->
+    |> List.map (fun (row : Wire_connectors.connector_row) ->
            match row.connector_id with
            | "telegram-eng" -> { row with connector_id = "telegram" }
            | "discord-ops" -> { row with connector_id = "discord" }
@@ -7177,7 +7177,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     (modal_value "channel" m_server_kind);
   let fetches_discord_servers = has_cmd (function
       | Cmd.Http_get { req = Cmd.Get_connector_names
-                          { connector = "discord"; scope = Wire_runtime.Server_names }; _ } -> true
+                          { connector = "discord"; scope = Wire_connectors.Server_names }; _ } -> true
       | _ -> false) in
   Alcotest.(check bool) "server scope reads the selected connector's named servers" true
     (fetches_discord_servers query);
@@ -7187,7 +7187,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       (Msg.Http_reply { epoch = waiting.epoch; reply = Msg.Reply_connectors (Ok picker_connectors) }) in
   Alcotest.(check bool) "a connector list arriving during binding starts the server lookup" true
     (fetches_discord_servers after_roster);
-  let scope = Wire_runtime.Server_names in
+  let scope = Wire_connectors.Server_names in
   let page = name_page "discord" scope [ { id = "G01OPS"; name = "ops server" } ] in
   let m_named, _ =
     Update.step ~now:t0 m_server_kind
@@ -7196,7 +7196,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   Alcotest.(check (list string)) "server lookup leaves the same connector's channel names available"
     [ "D01OPS" ]
-    (List.map (fun (name : Wire_runtime.connector_name_mapping) -> name.id)
+    (List.map (fun (name : Wire_connectors.connector_name_mapping) -> name.id)
        (Runtime_connectors_store.connector_channel_names ~connector_id:"discord" m_named.runtime));
   let _, refreshed = step (after Keymap.Input.Left m_named) (mk_key Keymap.Input.Right) in
   Alcotest.(check bool) "selecting server scope again refreshes its names" true
@@ -7210,7 +7210,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
        (function
          | Cmd.Http_post { req = Cmd.Post_connector_bind
                              { connector = "discord";
-                               target = Wire_runtime.Server_target "G01OPS"; keeper_name = "alpha"; _ }; _ } -> true
+                               target = Wire_connectors.Server_target "G01OPS"; keeper_name = "alpha"; _ }; _ } -> true
          | _ -> false)
        bound);
   List.iter
@@ -7253,7 +7253,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     "D01OPS"
     (modal_value "channel" (switched [ ("channel", "C01ENG") ]));
   let without_next_page = { m_bind with runtime =
-      Runtime_connectors_store.update_connector_name_page ~connector_id:"discord" ~scope:Wire_runtime.Channel_names
+      Runtime_connectors_store.update_connector_name_page ~connector_id:"discord" ~scope:Wire_connectors.Channel_names
         (fun _ -> Observed.unreported) m_bind.runtime } in
   Alcotest.(check string) "switching to an unread list clears the old picker ID" ""
     (modal_value "channel"
@@ -7268,13 +7268,13 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   (* Slack keeps no binding rows ([configured_bindings = None]): each Keeper
      answers through its own app. Selected or not, the bind form never names
      it. *)
-  let slack_row : Wire_runtime.connector_row =
+  let slack_row : Wire_connectors.connector_row =
     {
       connector_id = "slack";
       display_name = "Slack";
-      connection = Wire_runtime.Connector_connected;
+      connection = Wire_connectors.Connector_connected;
       enabled = true;
-      config_state = Wire_runtime.Config_enabled;
+      config_state = Wire_connectors.Config_enabled;
       error = None;
       configured_bindings = None;
       gateway = None;
@@ -7294,7 +7294,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   Alcotest.(check (option string)) "the selected connector is Slack" (Some "slack")
     (Option.map
-       (fun (c : Wire_runtime.connector_row) -> c.connector_id)
+       (fun (c : Wire_connectors.connector_row) -> c.connector_id)
        (Runtime_connectors_store.selected_connector m_slack_selected.runtime));
   let m_slack_bind, _ = step m_slack_selected (char_key "n") in
   let rec cycled_connectors count m seen =
@@ -7309,7 +7309,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   let rows_connector_ids =
     List.map
-      (fun (c : Wire_runtime.connector_row) -> c.connector_id)
+      (fun (c : Wire_connectors.connector_row) -> c.connector_id)
       picker_connectors
   in
   Alcotest.(check (list string))
@@ -7482,7 +7482,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     ((not kc_alpha_stale.oauth_auth_denied)
      && not kc_alpha_stale.github_auth_denied);
 
-  let pkg_prev : Wire_runtime.addon_package_preview =
+  let pkg_prev : Wire_lane_addon_packages.addon_package_preview =
     {
       manifest_path = "addons/browser/lane.toml";
       id = "browser";
@@ -7574,7 +7574,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
                root = "addons";
                entries =
                  [
-                   Wire_runtime.Catalog_package
+                   Wire_lane_addon_packages.Catalog_package
                      {
                        manifest_path = "addons/browser/lane.toml";
                        id = "browser";

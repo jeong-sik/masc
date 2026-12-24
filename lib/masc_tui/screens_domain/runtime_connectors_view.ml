@@ -7,23 +7,23 @@ open Masc_tui_store
 module H = Domain_helpers
 
 let connector_status_display ~lang = function
-  | Wire_runtime.Connector_connected ->
+  | Wire_connectors.Connector_connected ->
       ( Glyph.Live_healthy
       , Theme.Status_ok
       , Say.resolve lang (Say.make ~ko:"연결됨" ~en:"Connected") )
-  | Wire_runtime.Connector_connected_unavailable ->
+  | Wire_connectors.Connector_connected_unavailable ->
       ( Glyph.Warning_triangle
       , Theme.Status_attention
       , Say.resolve lang (Say.make ~ko:"응답 불가" ~en:"Unavailable") )
-  | Wire_runtime.Connector_disconnected ->
+  | Wire_connectors.Connector_disconnected ->
       ( Glyph.Live_idle
       , Theme.Status_historical
       , Say.resolve lang (Say.make ~ko:"연결 해제" ~en:"Disconnected") )
-  | Wire_runtime.Connector_offline ->
+  | Wire_connectors.Connector_offline ->
       ( Glyph.Live_failing
       , Theme.Status_critical
       , Say.resolve lang (Say.make ~ko:"오프라인" ~en:"Offline") )
-  | Wire_runtime.Connector_stale ->
+  | Wire_connectors.Connector_stale ->
       ( Glyph.Transport_stale
       , Theme.Status_attention
       , Say.resolve lang (Say.make ~ko:"오래됨" ~en:"Stale") )
@@ -33,22 +33,22 @@ let server_word ~lang = Say.resolve lang (Say.make ~ko:"서버" ~en:"server")
 (* A channel shows its name when one has been seen, else its id; a server shows
    the word "server" and its id. *)
 let bound_target_label ~lang ~rt ~connector_id
-    (b : Wire_runtime.connector_binding) =
+    (b : Wire_connectors.connector_binding) =
   match b.target with
-  | Wire_runtime.Channel_target channel_id -> (
+  | Wire_connectors.Channel_target channel_id -> (
       match
         Runtime_connectors_store.connector_channel_name ~connector_id ~channel_id rt
       with
       | Some name -> "#" ^ name
       | None -> channel_id)
-  | Wire_runtime.Server_target server_id ->
+  | Wire_connectors.Server_target server_id ->
       Printf.sprintf "%s %s" (server_word ~lang) server_id
 
 (* What the row does with messages that do not start a turn, then which
    messages start one. The first part is the short one, so a cell that clips the
    text still shows it. A row without a trigger of its own follows the
    connector's. *)
-let binding_stance_label ~lang (stance : Wire_runtime.binding_stance) =
+let binding_stance_label ~lang (stance : Wire_connectors.binding_stance) =
   let trigger =
     match stance.trigger with
     | Some trigger -> trigger
@@ -56,50 +56,50 @@ let binding_stance_label ~lang (stance : Wire_runtime.binding_stance) =
   in
   let unmentioned =
     match stance.unmentioned with
-    | Wire_runtime.Unmentioned_wake ->
+    | Wire_connectors.Unmentioned_wake ->
         Say.resolve lang (Say.make ~ko:"깨움" ~en:"wake")
-    | Wire_runtime.Unmentioned_passive ->
+    | Wire_connectors.Unmentioned_passive ->
         Say.resolve lang (Say.make ~ko:"기록" ~en:"passive")
-    | Wire_runtime.Unmentioned_ignore ->
+    | Wire_connectors.Unmentioned_ignore ->
         Say.resolve lang (Say.make ~ko:"무시" ~en:"ignore")
   in
   Printf.sprintf "%s · %s" unmentioned trigger
 
 let gateway_state_display ~lang = function
-  | Wire_runtime.Gateway_connected ->
+  | Wire_connectors.Gateway_connected ->
       (Theme.Status_ok, Say.resolve lang (Say.make ~ko:"연결됨" ~en:"connected"))
-  | Wire_runtime.Gateway_disconnected ->
+  | Wire_connectors.Gateway_disconnected ->
       ( Theme.Status_attention
       , Say.resolve lang (Say.make ~ko:"끊김" ~en:"disconnected") )
-  | Wire_runtime.Gateway_awaiting_hello ->
+  | Wire_connectors.Gateway_awaiting_hello ->
       ( Theme.Status_attention
       , Say.resolve lang (Say.make ~ko:"hello 대기" ~en:"awaiting hello") )
-  | Wire_runtime.Gateway_identifying ->
+  | Wire_connectors.Gateway_identifying ->
       ( Theme.Status_attention
       , Say.resolve lang (Say.make ~ko:"인증 중" ~en:"identifying") )
-  | Wire_runtime.Gateway_resuming ->
+  | Wire_connectors.Gateway_resuming ->
       ( Theme.Status_attention
       , Say.resolve lang (Say.make ~ko:"세션 이어받는 중" ~en:"resuming") )
-  | Wire_runtime.Gateway_reconnect_pending ->
+  | Wire_connectors.Gateway_reconnect_pending ->
       ( Theme.Status_attention
       , Say.resolve lang (Say.make ~ko:"재연결 대기" ~en:"reconnect pending") )
-  | Wire_runtime.Gateway_failed ->
+  | Wire_connectors.Gateway_failed ->
       (Theme.Status_critical, Say.resolve lang (Say.make ~ko:"실패" ~en:"failed"))
 
 let directory_state_display ~lang = function
-  | Wire_runtime.Directory_not_started ->
+  | Wire_connectors.Directory_not_started ->
       Say.resolve lang (Say.make ~ko:"아직 안 읽음" ~en:"not started")
-  | Wire_runtime.Directory_refreshing ->
+  | Wire_connectors.Directory_refreshing ->
       Say.resolve lang (Say.make ~ko:"읽는 중" ~en:"refreshing")
-  | Wire_runtime.Directory_complete ->
+  | Wire_connectors.Directory_complete ->
       Say.resolve lang (Say.make ~ko:"모두 읽음" ~en:"complete")
-  | Wire_runtime.Directory_partial ->
+  | Wire_connectors.Directory_partial ->
       Say.resolve lang (Say.make ~ko:"일부만 읽음" ~en:"partial")
 
 (* Status rows above the binding list, most urgent first: a short card keeps
    the first ones. *)
 let connector_status_lines ~lang ~(theme : Theme.t)
-    (gateway : Wire_runtime.connector_gateway) =
+    (gateway : Wire_connectors.connector_gateway) =
   let ready =
     Option.value
       ~default:(Glyph.to_utf8 Glyph.Missing_absent)
@@ -107,15 +107,15 @@ let connector_status_lines ~lang ~(theme : Theme.t)
   in
   let tone, state, detail =
     match gateway.config_state with
-    | Wire_runtime.Config_disabled ->
+    | Wire_connectors.Config_disabled ->
         ( Theme.Status_historical
         , Say.resolve lang (Say.make ~ko:"꺼짐" ~en:"off")
         , Say.resolve lang (Say.make ~ko:"커넥터 꺼짐" ~en:"connector disabled") )
-    | Wire_runtime.Config_invalid reason ->
+    | Wire_connectors.Config_invalid reason ->
         ( Theme.Status_critical
         , Say.resolve lang (Say.make ~ko:"설정 오류" ~en:"config error")
         , reason )
-    | Wire_runtime.Config_enabled ->
+    | Wire_connectors.Config_enabled ->
         let state_tone, state =
           gateway_state_display ~lang gateway.gateway_state
         in
@@ -200,12 +200,12 @@ let connector_binding_table_min_h = 3
 
 (* A half-width table clips a Discord id and a [user_only:<id>] trigger, so the
    selected row's full id and stance are written on their own lines under it. *)
-let connector_binding_detail_lines ~lang (b : Wire_runtime.connector_binding) =
+let connector_binding_detail_lines ~lang (b : Wire_connectors.connector_binding) =
   let kind =
     match b.target with
-    | Wire_runtime.Channel_target _ ->
+    | Wire_connectors.Channel_target _ ->
         Say.resolve lang (Say.make ~ko:"채널" ~en:"channel")
-    | Wire_runtime.Server_target _ -> server_word ~lang
+    | Wire_connectors.Server_target _ -> server_word ~lang
   in
   let stance =
     match b.stance with
@@ -213,7 +213,7 @@ let connector_binding_detail_lines ~lang (b : Wire_runtime.connector_binding) =
     | None -> Glyph.to_utf8 Glyph.Missing_absent
   in
   [
-    Printf.sprintf "%s ID %s" kind (Wire_runtime.binding_target_id b.target);
+    Printf.sprintf "%s ID %s" kind (Wire_connectors.binding_target_id b.target);
     Printf.sprintf "%s %s"
       (Say.resolve lang (Say.make ~ko:"반응" ~en:"Stance"))
       stance;
@@ -222,7 +222,7 @@ let connector_binding_detail_lines ~lang (b : Wire_runtime.connector_binding) =
 (* Draws the status rows that leave the table its minimum, and returns what is
    left for the table. *)
 let draw_connector_status ~lang ~theme ~grid ~(rect : Rect.t)
-    (gateway : Wire_runtime.connector_gateway option) =
+    (gateway : Wire_connectors.connector_gateway option) =
   match gateway with
   | None -> rect
   | Some gateway ->
@@ -251,7 +251,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
       (H.card_spec
          ?subtitle:
            (Option.map
-              (fun (c : Wire_runtime.connector_row) -> c.display_name)
+              (fun (c : Wire_connectors.connector_row) -> c.display_name)
               selected)
          ~focused
          ~hotkey:
@@ -276,13 +276,13 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
               (Say.resolve lang
                  (Say.make ~ko:"바인딩을 두지 않는 커넥터"
                     ~en:"This connector keeps no bindings"))
-        | Some (Wire_runtime.Bindings_unreadable reason) ->
+        | Some (Wire_connectors.Bindings_unreadable reason) ->
             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
               ~hint:reason
               (Say.resolve lang
                  (Say.make ~ko:"바인딩 저장소를 읽지 못함"
                     ~en:"Binding store unreadable"))
-        | Some (Wire_runtime.Bindings_read []) ->
+        | Some (Wire_connectors.Bindings_read []) ->
             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
               ~hint:
                 (Say.resolve lang
@@ -290,7 +290,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ~en:"Press [n] to bind a channel"))
               (Say.resolve lang
                  (Say.make ~ko:"바인딩 없음" ~en:"No bound channels"))
-        | Some (Wire_runtime.Bindings_read bindings) ->
+        | Some (Wire_connectors.Bindings_read bindings) ->
             let columns : Table.column list =
               [
                 {
@@ -333,10 +333,10 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
             in
             let rows =
               List.map
-                (fun (b : Wire_runtime.connector_binding) ->
+                (fun (b : Wire_connectors.connector_binding) ->
                   let name, row_id =
                     match b.target with
-                    | Wire_runtime.Channel_target channel_id ->
+                    | Wire_connectors.Channel_target channel_id ->
                         ( (match
                              Runtime_connectors_store.connector_channel_name
                                ~connector_id:c.connector_id ~channel_id rt
@@ -344,7 +344,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                           | Some name -> "#" ^ name
                           | None -> Glyph.to_utf8 Glyph.Missing_unreported)
                         , "channel:" ^ channel_id )
-                    | Wire_runtime.Server_target server_id ->
+                    | Wire_connectors.Server_target server_id ->
                         (server_word ~lang, "server:" ^ server_id)
                   in
                   let stance =
@@ -360,7 +360,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                         ( "id"
                         , Table.text_cell
                             ~fg:(Color.of_rgb theme.text_secondary)
-                            (Wire_runtime.binding_target_id b.target) );
+                            (Wire_connectors.binding_target_id b.target) );
                         ("keeper", Table.text_cell ("@" ^ b.keeper_name));
                         ( "stance"
                         , Table.text_cell
@@ -428,7 +428,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
         | ns ->
             let preview =
               ns |> List.take 3
-              |> List.map (fun (m : Wire_runtime.connector_name_mapping) ->
+              |> List.map (fun (m : Wire_connectors.connector_name_mapping) ->
                      "#" ^ m.name)
               |> String.concat ", "
             in
@@ -505,19 +505,19 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
         in
         let rows =
           List.map
-            (fun (c : Wire_runtime.connector_row) ->
+            (fun (c : Wire_connectors.connector_row) ->
               let g, tone, st = connector_status_display ~lang c.connection in
               let ch, bind_count =
                 match c.configured_bindings with
                 | None ->
                     let not_kept = Glyph.to_utf8 Glyph.Missing_absent in
                     (not_kept, not_kept)
-                | Some (Wire_runtime.Bindings_unreadable _) ->
+                | Some (Wire_connectors.Bindings_unreadable _) ->
                     let unread = Glyph.to_utf8 Glyph.Missing_unreported in
                     (unread, unread)
-                | Some (Wire_runtime.Bindings_read []) ->
+                | Some (Wire_connectors.Bindings_read []) ->
                     (Glyph.to_utf8 Glyph.Missing_absent, "0")
-                | Some (Wire_runtime.Bindings_read (first :: rest)) ->
+                | Some (Wire_connectors.Bindings_read (first :: rest)) ->
                     let label =
                       bound_target_label ~lang ~rt ~connector_id:c.connector_id
                         first
@@ -533,17 +533,17 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
                   Say.resolve lang (Say.make ~ko:"꺼짐" ~en:"disabled")
                 in
                 match c.config_state, c.error with
-                | Wire_runtime.Config_disabled, None -> Some disabled_label
-                | Wire_runtime.Config_disabled, Some e ->
+                | Wire_connectors.Config_disabled, None -> Some disabled_label
+                | Wire_connectors.Config_disabled, Some e ->
                     Some (Printf.sprintf "%s · %s" disabled_label e)
-                | Wire_runtime.Config_invalid reason, None -> Some reason
-                | Wire_runtime.Config_invalid reason, Some e
+                | Wire_connectors.Config_invalid reason, None -> Some reason
+                | Wire_connectors.Config_invalid reason, Some e
                   when String.equal reason e ->
                     Some reason
-                | Wire_runtime.Config_invalid reason, Some e ->
+                | Wire_connectors.Config_invalid reason, Some e ->
                     Some (Printf.sprintf "%s · %s" reason e)
-                | Wire_runtime.Config_enabled, Some e -> Some e
-                | Wire_runtime.Config_enabled, None ->
+                | Wire_connectors.Config_enabled, Some e -> Some e
+                | Wire_connectors.Config_enabled, None ->
                     if c.enabled then None else Some disabled_label
               in
               let name_s =
@@ -667,7 +667,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
          in
          let rows =
            List.map
-             (fun (cl : Wire_runtime.mcp_client_row) ->
+             (fun (cl : Wire_mcp_clients.mcp_client_row) ->
                let kp =
                  match cl.keeper_name with
                  | Some k -> "@" ^ k
@@ -704,7 +704,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
               ~col_gap:(Layout.table_col_gap bp)
               ~scroll:rt.mcp_client_scroll_offset ~selected:sel
               ~focused:(Pane_focus.pane_focused model 2) ~columns rows)
-     | Observed.Value { data = (snap : Wire_runtime.mcp_clients_snapshot); _ } -> (
+     | Observed.Value { data = (snap : Wire_mcp_clients.mcp_clients_snapshot); _ } -> (
          match snap.clients, snap.read_failures with
          | _ :: _, failures ->
              let hint =
@@ -772,10 +772,10 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
        | Some la when !y < bot ->
            let live_n =
              List.fold_left
-               (fun acc (i : Wire_runtime.addon_instance) ->
+               (fun acc (i : Wire_lane_addons.addon_instance) ->
                  match i.runtime_presence with
-                 | Wire_runtime.Addon_live -> acc + 1
-                 | Wire_runtime.Addon_retained -> acc)
+                 | Wire_lane_addons.Addon_live -> acc + 1
+                 | Wire_lane_addons.Addon_retained -> acc)
                0 la.instances
            in
            ignore

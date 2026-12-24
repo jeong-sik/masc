@@ -804,7 +804,7 @@ let keeper_sandbox_logs ~now ~keeper
       , cmds )
 
 let keeper_board_attention_status ~now ~keeper
-    (result : (Wire_runtime.board_attention_status, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_board_attention.board_attention_status, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok status ->
       let runtime =
@@ -823,7 +823,7 @@ let keeper_board_attention_status ~now ~keeper
         ~en:"Board judging status fetch" err m
 
 let keeper_waiting_inventory ~now ~keeper
-    (result : (Wire_runtime.keeper_waiting_inventory, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_keeper_waiting.keeper_waiting_inventory, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok inv ->
       let expected_keeper =

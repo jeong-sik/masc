@@ -88,7 +88,7 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
               | Error reason -> skipped_stream_frame ~epoch ("log stream: " ^ reason)))
       | Sse_hub.Stream_spec.Model_metrics -> (
           (* The stream is opened with the chart's window and bucket
-             (Wire_runtime.models_metrics_stream_path), so every snapshot
+             (Wire_model_metrics.models_metrics_stream_path), so every snapshot
              frame replaces the chart. *)
           let skipped = skipped_stream_frame ~epoch in
           match Yojson.Safe.from_string frame.data with
@@ -96,12 +96,12 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
               skipped ("model metrics stream: invalid JSON frame: " ^ msg)
           | json ->
               if Wire_common.has_field json "window_minutes" then (
-                match Wire_runtime.decode_models_metrics ~observed_at json with
+                match Wire_model_metrics.decode_models_metrics ~observed_at json with
                 | Ok snap
                   when snap.window_minutes
-                       = Wire_runtime.models_chart_window_minutes
+                       = Wire_model_metrics.models_chart_window_minutes
                        && snap.bucket_minutes
-                          = Wire_runtime.models_chart_bucket_minutes ->
+                          = Wire_model_metrics.models_chart_bucket_minutes ->
                     [
                       ( Hub_event
                       , Msg.Sse_event
@@ -117,8 +117,8 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
                           bucket_min=%d; the chart asked window=%d \
                           bucket_min=%d"
                          snap.window_minutes snap.bucket_minutes
-                         Wire_runtime.models_chart_window_minutes
-                         Wire_runtime.models_chart_bucket_minutes)
+                         Wire_model_metrics.models_chart_window_minutes
+                         Wire_model_metrics.models_chart_bucket_minutes)
                 | Error reason -> skipped ("model metrics stream: " ^ reason))
               else if Wire_common.has_field json "error" then
                 skipped

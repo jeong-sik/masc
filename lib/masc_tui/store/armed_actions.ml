@@ -31,7 +31,7 @@ let equal_unbind_target a b =
       && String.equal x.account y.account
   | Model.Unbind_connector_target x, Model.Unbind_connector_target y ->
       String.equal x.connector y.connector
-      && Wire_runtime.equal_binding_target x.target y.target
+      && Wire_connectors.equal_binding_target x.target y.target
       && String.equal x.keeper_name y.keeper_name
   | Model.Unbind_oauth_provider _, Model.Unbind_connector_target _
   | Model.Unbind_connector_target _, Model.Unbind_oauth_provider _ ->

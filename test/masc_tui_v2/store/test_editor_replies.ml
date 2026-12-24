@@ -77,7 +77,7 @@ let check_skill action kind () =
   let form = { form with fields } in
   let old_id, first = Model.modal_mark_submitting_with_id form opened in
   let id, current = Model.modal_mark_submitting_with_id form first in
-  let outcome : Wire_runtime.skill_editor_outcome =
+  let outcome : Wire_skills.skill_editor_outcome =
     { status = "saved"; snapshot_revision = None; reason = None;
       recovery_id = None; audit_status = None; preview = None }
   in
@@ -92,7 +92,7 @@ let check_skill action kind () =
   check_success current (reply id "alpha" (Ok outcome))
 
 let with_preview reference (m : Model.t) =
-  let preview : Wire_runtime.skill_editor_preview =
+  let preview : Wire_skills.skill_editor_preview =
     { reference; kind = None; activation_tool = None; execution = None;
       body_bytes = None; diagnostics = [] }
   in
@@ -104,9 +104,9 @@ let inspecting name =
 
 let loaded_skill ~requested ~reference =
   let m = inspecting requested in
-  let loaded : Wire_runtime.skill_editor_loaded =
+  let loaded : Wire_skills.skill_editor_loaded =
     { reference; reference_json = `Assoc []; snapshot_revision = "r2";
-      source_text = "draft"; access = Wire_runtime.Skill_read_write }
+      source_text = "draft"; access = Wire_skills.Skill_read_write }
   in
   let runtime =
     Runtime_skills_store.apply_skill_editor_loaded ~observed_at:now ~reference:requested loaded m.runtime
@@ -150,7 +150,7 @@ let test_saved_after_escape () =
     [Some "alpha"; None]
 
 let catalog ~reference ~reference_json =
-  let surface : Wire_runtime.skill_surface_entry =
+  let surface : Wire_skills.skill_surface_entry =
     { reference; reference_json = Some reference_json; kind = Skill_instruction;
       summary = None; error = None }
   in
@@ -186,12 +186,12 @@ let test_created_source_takes_precedence () =
                                 "name", `String reference ];
              "content_revision", `String "same" ]
   in
-  let surface source : Wire_runtime.skill_surface_entry =
+  let surface source : Wire_skills.skill_surface_entry =
     { reference; reference_json = Some (ref_json source); kind = Skill_instruction;
       summary = None; error = None }
   in
   let m = inspecting reference in
-  let loaded : Wire_runtime.skill_editor_loaded =
+  let loaded : Wire_skills.skill_editor_loaded =
     { reference; reference_json = ref_json "late"; snapshot_revision = "r2";
       source_text = "original"; access = Skill_read_only }
   in
@@ -241,7 +241,7 @@ let update_catalog m =
   fst (receive m (catalog ~reference ~reference_json:later_revision))
 
 let read_later_revision m =
-  let loaded : Wire_runtime.skill_editor_loaded =
+  let loaded : Wire_skills.skill_editor_loaded =
     { reference; reference_json = later_revision; snapshot_revision = "r4";
       source_text = "different"; access = Skill_read_write }
   in
@@ -299,13 +299,13 @@ let test_new_skill_preview () =
     (next.runtime.skill_editor_preview = m.runtime.skill_editor_preview);
   let after = read_later_revision (update_catalog m) in
   check bool "the inspector received the new revision" true
-    (Option.exists (fun (loaded : Wire_runtime.skill_editor_loaded) ->
+    (Option.exists (fun (loaded : Wire_skills.skill_editor_loaded) ->
         Yojson.Safe.equal loaded.reference_json later_revision)
       (Runtime_skills_store.skill_editor_loaded_for ~reference after.runtime));
   check bool "an inspector reload cannot clear a create preview" true
     (after.runtime.skill_editor_preview = m.runtime.skill_editor_preview)
 
-let preview : Wire_runtime.skill_editor_preview =
+let preview : Wire_skills.skill_editor_preview =
   { reference = Some reference; kind = None; activation_tool = None;
     execution = None; body_bytes = None; diagnostics = ["fixture"] }
 
@@ -317,7 +317,7 @@ let check_ignored m reply =
 let test_superseded_read () =
   let m = inspecting reference |> update_catalog |> read_later_revision in
   let reference_json = `Assoc ["content_revision", `String "old"] in
-  let old : Wire_runtime.skill_editor_loaded =
+  let old : Wire_skills.skill_editor_loaded =
     { reference; reference_json; snapshot_revision = "old"; source_text = "old";
       access = Skill_read_write }
   in
@@ -328,7 +328,7 @@ let test_superseded_read () =
   let invalid, _ = receive m (Msg.Reply_skill_editor_loaded
       { reference; reference_json = later_revision; result = Ok old }) in
   check bool "an inconsistent payload cannot replace the selected revision" true
-    (Option.exists (fun (loaded : Wire_runtime.skill_editor_loaded) ->
+    (Option.exists (fun (loaded : Wire_skills.skill_editor_loaded) ->
          Yojson.Safe.equal loaded.reference_json later_revision)
        (Runtime_skills_store.skill_editor_loaded_for ~reference invalid.runtime));
   let m, _ = receive m (Msg.Reply_skill_editor_preview

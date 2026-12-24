@@ -9,7 +9,7 @@ type t =
   | Write_to_login of {
       attempt : int;
       login : string;
-      input : Wire_runtime.setup_login_input;
+      input : Wire_setup_login.setup_login_input;
     }
   | Look_up_login of { attempt : int; login : string }
   | Stop_login of { attempt : int; login : string }

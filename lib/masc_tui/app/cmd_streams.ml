@@ -6,15 +6,15 @@ open Masc_tui_store
 let chat_stream_header_timeout_sec = 45.0
 
 let is_terminal_setup_login_status status =
-  Wire_runtime.is_terminal_setup_login_status
-    (Wire_runtime.classify_setup_login_status status)
+  Wire_setup_login.is_terminal_setup_login_status
+    (Wire_setup_login.classify_setup_login_status status)
 
 let run_setup_login_stream
     ?(on_output = fun ~text:_ ~auth_url:_ ~device_code:_ -> ())
     ?(on_input_ready = fun ~login_id:_ -> ())
     ~on_interrupted
     ~(publish :
-       (Wire_runtime.setup_login_receipt, Msg.http_error) result -> unit)
+       (Wire_setup_login.setup_login_receipt, Msg.http_error) result -> unit)
     ~(stream : on_chunk:(string -> unit) -> (unit, Msg.http_error) result) () :
     unit =
   let sse_decoder = Sse_wire.create_decoder () in
@@ -68,7 +68,7 @@ let run_setup_login_stream
                 let auth_url =
                   match first_string_field fields [ "url"; "auth_url" ] with
                   | Some _ as u -> u
-                  | None -> Wire_runtime.extract_https_url text
+                  | None -> Wire_setup_login.extract_https_url text
                 in
                 if (not (String.equal text "")) || Option.is_some auth_url then
                   on_output ~text ~auth_url ~device_code:None
@@ -86,7 +86,7 @@ let run_setup_login_stream
                 let device_code =
                   match first_string_field fields [ "code"; "device_code" ] with
                   | Some _ as c -> c
-                  | None -> Wire_runtime.extract_device_code text
+                  | None -> Wire_setup_login.extract_device_code text
                 in
                 let auth_url =
                   match
@@ -94,7 +94,7 @@ let run_setup_login_stream
                       [ "verification_uri"; "url"; "auth_url" ]
                   with
                   | Some _ as u -> u
-                  | None -> Wire_runtime.extract_https_url text
+                  | None -> Wire_setup_login.extract_https_url text
                 in
                 if
                   (not (String.equal text ""))
@@ -108,7 +108,7 @@ let run_setup_login_stream
         | Some _ | None -> (
             match Yojson.Safe.from_string frame.data with
             | json -> (
-                match Wire_runtime.decode_setup_login_receipt json with
+                match Wire_setup_login.decode_setup_login_receipt json with
                 | Ok receipt ->
                     last_login_id := Some receipt.login_id;
                     if is_terminal_setup_login_status receipt.status then (

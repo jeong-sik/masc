@@ -113,7 +113,7 @@ let queue_context_max_scroll (m : Model.t) tab =
           | None -> None
           | Some eff ->
               List.find_opt
-                (fun (r : Wire_runtime.keeper_efficiency_row) ->
+                (fun (r : Wire_keeper_efficiency.keeper_efficiency_row) ->
                   String.equal r.keeper keeper)
                 eff.keepers
         in

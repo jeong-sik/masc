@@ -1,8 +1,8 @@
 open Masc_tui_protocol
 
-let snapshot ~observed_at tools : Wire_runtime.tools_dashboard_snapshot =
-  let entry (name, description, calls, failures) : Wire_runtime.tool_catalog_entry =
-    let observation : Wire_runtime.tool_observation =
+let snapshot ~observed_at tools : Wire_tool_catalog.tools_dashboard_snapshot =
+  let entry (name, description, calls, failures) : Wire_tool_catalog.tool_catalog_entry =
+    let observation : Wire_tool_catalog.tool_observation =
       { observed_at; calls; failures; deferred = 0; duration_observed_count = 0; p95_ms = None }
     in
     { name; backend_name = name; description = Some description; public_names = []

@@ -87,7 +87,7 @@ let sent attempt t =
   | Key key -> { t with way = Key { key with attempt } }
   | Command _ | Login _ -> t
 
-let not_taken (input : Wire_runtime.setup_login_input) login =
+let not_taken (input : Wire_setup_login.setup_login_input) login =
   match input with
   | Setup_login_text text -> { login with text = text ^ login.text }
   | Setup_login_key _ -> login

@@ -3,13 +3,14 @@
     Runs the query generated from
     [lib/masc_tui/protocol/runtime_resolved_graphql/runtime_resolved_graphql.atd]
     against the live [Masc.Graphql_api.handle_query] and decodes the server's
-    answer through [Masc_tui_protocol.Wire_runtime.decode_runtime_resolved]. A
+    answer through [Masc_tui_protocol.Wire_runtime_resolved.decode_runtime_resolved]. A
     field the ATD selects that the schema does not have, or an enum value one
     side renames, fails here and not on the Runtime screen. *)
 
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
-module Wire_runtime = Masc_tui_protocol.Wire_runtime
+module Wire_runtime_resolved = Masc_tui_protocol.Wire_runtime_resolved
+module Wire_account_usage = Masc_tui_protocol.Wire_account_usage
 module Resolved_query = Masc_tui_protocol.Runtime_resolved_graphql_query
 module View = Masc.Runtime_resolved_view
 
@@ -70,24 +71,24 @@ let runtime_toml =
    [runtime.services.codex.models.\"gpt-5.6-sol\"]\n\
    max-context = 400000\n"
 
-let wire_credential : Runtime_credential_state.t -> Wire_runtime.credential_state =
+let wire_credential : Runtime_credential_state.t -> Wire_account_usage.credential_state =
   function
-  | Runtime_credential_state.Configured -> Wire_runtime.Credential_configured
-  | Runtime_credential_state.Not_required -> Wire_runtime.Credential_not_required
+  | Runtime_credential_state.Configured -> Wire_account_usage.Credential_configured
+  | Runtime_credential_state.Not_required -> Wire_account_usage.Credential_not_required
   | Runtime_credential_state.Client_managed ->
-      Wire_runtime.Credential_client_managed
+      Wire_account_usage.Credential_client_managed
   | Runtime_credential_state.Person_scoped ->
-      Wire_runtime.Credential_person_scoped
-  | Runtime_credential_state.Missing -> Wire_runtime.Credential_missing
-  | Runtime_credential_state.Unconfigured -> Wire_runtime.Credential_unconfigured
+      Wire_account_usage.Credential_person_scoped
+  | Runtime_credential_state.Missing -> Wire_account_usage.Credential_missing
+  | Runtime_credential_state.Unconfigured -> Wire_account_usage.Credential_unconfigured
 
 let test_query_fits_get_budget () =
   Alcotest.(check bool)
     "runtime_resolved_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_runtime.runtime_resolved_path);
+    (String.starts_with ~prefix:"/graphql?query=" Wire_runtime_resolved.runtime_resolved_path);
   Alcotest.(check bool)
     "runtime_resolved_path well under the 7500-char GET limit" true
-    (String.length Wire_runtime.runtime_resolved_path < 7500);
+    (String.length Wire_runtime_resolved.runtime_resolved_path < 7500);
   Alcotest.(check string)
     "operation_name" "TuiRuntimeResolvedQuery" Resolved_query.operation_name
 
@@ -114,7 +115,7 @@ let test_live_roundtrip_via_atdgen () =
            Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
       let snap =
         match
-          Wire_runtime.decode_runtime_resolved
+          Wire_runtime_resolved.decode_runtime_resolved
             (Yojson.Safe.from_string resp.body)
         with
         | Ok r -> r
@@ -128,9 +129,9 @@ let test_live_roundtrip_via_atdgen () =
         (List.length ids_of_view);
       Alcotest.(check (list string)) "runtimes are the loaded ones, in order"
         ids_of_view
-        (List.map (fun (r : Wire_runtime.runtime_option) -> r.id) snap.runtimes);
+        (List.map (fun (r : Wire_runtime_resolved.runtime_option) -> r.id) snap.runtimes);
       List.iter2
-        (fun (v : View.runtime) (r : Wire_runtime.runtime_option) ->
+        (fun (v : View.runtime) (r : Wire_runtime_resolved.runtime_option) ->
           Alcotest.(check bool) (r.id ^ " credential_state") true
             (r.credential_state = Some (wire_credential v.credential_state));
           Alcotest.(check (option bool)) (r.id ^ " supports_image_input")
@@ -142,7 +143,7 @@ let test_live_roundtrip_via_atdgen () =
         "lanes are the orders the file states"
         (List.map (fun (l : View.lane) -> (l.lane_id, l.runtime_ids)) view.lanes)
         (List.map
-           (fun (l : Wire_runtime.failover_lane) -> (l.id, l.runtime_ids))
+           (fun (l : Wire_runtime_resolved.failover_lane) -> (l.id, l.runtime_ids))
            snap.lanes))
 
 let () =

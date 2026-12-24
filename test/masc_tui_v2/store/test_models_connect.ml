@@ -482,7 +482,7 @@ let test_a_login_that_shows_a_code () =
 
 let test_what_is_written_for_a_client () =
   let store = says (Begun { login = "l1" }) (fst (claude_login ())) in
-  let code : Wire_runtime.setup_login_input = Setup_login_text "ab-1" in
+  let code : Wire_setup_login.setup_login_input = Setup_login_text "ab-1" in
   let store, _ = press (letters "ab-1" @ [ enter ]) store in
   let text store =
     match (entry store).way with

@@ -2,12 +2,13 @@
     [Query.laneRun].
 
     Exercises the exact percent-encoded [GET /graphql?query=...] URLs built by
-    [Wire_runtime.preset_show_path] and [Wire_runtime.exact_lane_run_detail_path]
+    [Wire_presets.preset_show_path] and [Wire_lane_runs.exact_lane_run_detail_path]
     against live [Masc.Graphql_api.handle_query] and decodes the server's JSON
     responses through the TUI ATD decoders. *)
 
 open Masc
-module Wire_runtime = Masc_tui_protocol.Wire_runtime
+module Wire_presets = Masc_tui_protocol.Wire_presets
+module Wire_lane_runs = Masc_tui_protocol.Wire_lane_runs
 module Preset_query = Masc_tui_protocol.Preset_detail_graphql_query
 module Lane_run_query = Masc_tui_protocol.Lane_run_detail_graphql_query
 
@@ -83,15 +84,15 @@ let test_preset_detail_live_roundtrip () =
   (* 1. Absent preset -> Preset_detail_not_found *)
   let missing_json =
     exec_get_path ~config ~caller:(worker_caller ())
-      (Wire_runtime.preset_show_path ~name:"missing-preset")
+      (Wire_presets.preset_show_path ~name:"missing-preset")
   in
   (match
      ok_or_fail "decode missing preset"
-       (Wire_runtime.decode_preset_detail_read missing_json)
+       (Wire_presets.decode_preset_detail_read missing_json)
    with
-   | Wire_runtime.Preset_detail_not_found { name } ->
+   | Wire_presets.Preset_detail_not_found { name } ->
        Alcotest.(check string) "missing preset name" "missing-preset" name
-   | Wire_runtime.Preset_detail_found _ | Wire_runtime.Preset_detail_unavailable _ ->
+   | Wire_presets.Preset_detail_found _ | Wire_presets.Preset_detail_unavailable _ ->
        Alcotest.fail "expected Preset_detail_not_found");
   (* 2. Corrupt preset dir -> Preset_detail_unavailable *)
   let presets_root =
@@ -102,17 +103,17 @@ let test_preset_detail_live_roundtrip () =
   Unix.mkdir (Filename.concat presets_root "corrupt-preset") 0o755;
   let unavail_json =
     exec_get_path ~config ~caller:(worker_caller ())
-      (Wire_runtime.preset_show_path ~name:"corrupt-preset")
+      (Wire_presets.preset_show_path ~name:"corrupt-preset")
   in
   (match
      ok_or_fail "decode corrupt preset"
-       (Wire_runtime.decode_preset_detail_read unavail_json)
+       (Wire_presets.decode_preset_detail_read unavail_json)
    with
-   | Wire_runtime.Preset_detail_unavailable { name; reason } ->
+   | Wire_presets.Preset_detail_unavailable { name; reason } ->
        Alcotest.(check string) "corrupt preset name" "corrupt-preset" name;
        Alcotest.(check bool) "corrupt reason non-empty" true
          (String.length reason > 0)
-   | Wire_runtime.Preset_detail_found _ | Wire_runtime.Preset_detail_not_found _ ->
+   | Wire_presets.Preset_detail_found _ | Wire_presets.Preset_detail_not_found _ ->
        Alcotest.fail "expected Preset_detail_unavailable");
   (* 3. Saved preset -> Preset_detail_found *)
   let snapshot : Prompt_preset.snapshot =
@@ -141,11 +142,11 @@ let test_preset_detail_live_roundtrip () =
   ok_or_fail "save preset" (Prompt_preset.save ~base_path snapshot);
   let found_json =
     exec_get_path ~config ~caller:(worker_caller ())
-      (Wire_runtime.preset_show_path ~name:"night-shift")
+      (Wire_presets.preset_show_path ~name:"night-shift")
   in
   let detail =
     ok_or_fail "decode found preset"
-      (Wire_runtime.decode_preset_detail found_json)
+      (Wire_presets.decode_preset_detail found_json)
   in
   Alcotest.(check string) "preset name" "night-shift" detail.name;
   Alcotest.(check string) "preset description" "Stable shift" detail.description;
@@ -162,11 +163,11 @@ let test_preset_detail_live_roundtrip () =
   (* 4. Player denied CanReadState -> GraphQL error *)
   let denied_json =
     exec_get_path ~config ~caller:(player_caller ())
-      (Wire_runtime.preset_show_path ~name:"night-shift")
+      (Wire_presets.preset_show_path ~name:"night-shift")
   in
   ignore
     (expect_err "Player denied Query.preset"
-       (Wire_runtime.decode_preset_detail_read denied_json))
+       (Wire_presets.decode_preset_detail_read denied_json))
 
 let test_lane_run_detail_live_roundtrip () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -190,13 +191,13 @@ let test_lane_run_detail_live_roundtrip () =
          ; cost_usd = Some 0.001
          }
        ~output:(`Assoc [ ("summary", `String "ok") ]) ());
-  (* 1. Found run via Wire_runtime.exact_lane_run_detail_path *)
+  (* 1. Found run via Wire_lane_runs.exact_lane_run_detail_path *)
   let found_json =
-    exec_get_path ~config (Wire_runtime.exact_lane_run_detail_path ~run_id)
+    exec_get_path ~config (Wire_lane_runs.exact_lane_run_detail_path ~run_id)
   in
   let detail =
     ok_or_fail "decode found lane run"
-      (Wire_runtime.decode_exact_lane_run_detail found_json)
+      (Wire_lane_runs.decode_exact_lane_run_detail found_json)
   in
   Alcotest.(check string) "run_id" run_id detail.run_id;
   Alcotest.(check string) "run_kind" "exact_output" detail.run_kind;
@@ -220,25 +221,25 @@ let test_lane_run_detail_live_roundtrip () =
   (* 2. Missing run -> Lane_run_detail_not_found *)
   let missing_json =
     exec_get_path ~config
-      (Wire_runtime.exact_lane_run_detail_path ~run_id:"no-such-run-id")
+      (Wire_lane_runs.exact_lane_run_detail_path ~run_id:"no-such-run-id")
   in
   (match
      ok_or_fail "decode missing lane run"
-       (Wire_runtime.decode_exact_lane_run_detail_read missing_json)
+       (Wire_lane_runs.decode_exact_lane_run_detail_read missing_json)
    with
-   | Wire_runtime.Lane_run_detail_not_found { run_id = missing } ->
+   | Wire_lane_runs.Lane_run_detail_not_found { run_id = missing } ->
        Alcotest.(check string) "missing run_id" "no-such-run-id" missing
-   | Wire_runtime.Lane_run_detail_found _ | Wire_runtime.Lane_run_detail_changed _
-   | Wire_runtime.Lane_run_detail_ambiguous _ ->
+   | Wire_lane_runs.Lane_run_detail_found _ | Wire_lane_runs.Lane_run_detail_changed _
+   | Wire_lane_runs.Lane_run_detail_ambiguous _ ->
        Alcotest.fail "expected Lane_run_detail_not_found");
   (* 3. Worker denied CanAdmin -> GraphQL error *)
   let denied_json =
     exec_get_path ~config ~caller:(worker_caller ())
-      (Wire_runtime.exact_lane_run_detail_path ~run_id)
+      (Wire_lane_runs.exact_lane_run_detail_path ~run_id)
   in
   ignore
     (expect_err "Worker denied Query.laneRun"
-       (Wire_runtime.decode_exact_lane_run_detail_read denied_json))
+       (Wire_lane_runs.decode_exact_lane_run_detail_read denied_json))
 
 let test_operation_names_and_url_budgets () =
   Alcotest.(check string) "preset op name" "TuiPresetDetailQuery"
@@ -246,9 +247,9 @@ let test_operation_names_and_url_budgets () =
   Alcotest.(check string) "laneRun op name" "TuiLaneRunDetailQuery"
     Lane_run_query.operation_name;
   Alcotest.(check bool) "preset GET URL <= 7500B" true
-    (String.length (Wire_runtime.preset_show_path ~name:"baseline") <= 7500);
+    (String.length (Wire_presets.preset_show_path ~name:"baseline") <= 7500);
   Alcotest.(check bool) "laneRun GET URL <= 7500B" true
-    (String.length (Wire_runtime.exact_lane_run_detail_path ~run_id:"run-123")
+    (String.length (Wire_lane_runs.exact_lane_run_detail_path ~run_id:"run-123")
      <= 7500)
 
 let () =

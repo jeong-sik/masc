@@ -458,7 +458,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       Modal_form.connector_form_names_scope modal
                       |> Option.fold ~none:[] ~some:(fun scope ->
                              Runtime_connectors_store.connector_target_names ~connector_id ~scope m.runtime
-                             |> List.map (fun (name : Wire_runtime.connector_name_mapping) -> name.id))
+                             |> List.map (fun (name : Wire_connectors.connector_name_mapping) -> name.id))
                     in
                     let is_picker_id choices value =
                       let id = String.trim value in
@@ -469,7 +469,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     | Nav.Connector_form, Some { key = "connector"; value; _ } ->
                         let ids =
                           List.map
-                            (fun (c : Wire_runtime.connector_row) ->
+                            (fun (c : Wire_connectors.connector_row) ->
                               c.connector_id)
                             (Runtime_connectors_store.bindable_connectors m.runtime)
                         in
@@ -496,9 +496,9 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     | Nav.Connector_form, Some { key = "kind"; value; _ } ->
                         let current =
                           match Modal_form.connector_form_names_scope modal with
-                          | Some Wire_runtime.Channel_names -> "channel"
-                          | Some Wire_runtime.Server_names -> "server"
-                          | Some Wire_runtime.Person_names | None -> value
+                          | Some Wire_connectors.Channel_names -> "channel"
+                          | Some Wire_connectors.Server_names -> "server"
+                          | Some Wire_connectors.Person_names | None -> value
                         in
                         let choices =
                           if Modal_form.connector_form_allows_server modal then [ "channel"; "server" ]

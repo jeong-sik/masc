@@ -12,21 +12,21 @@ let update_connector_name_page ~connector_id ~scope update t =
 
 let connector_target_names ~connector_id ~scope t =
   Observed.to_option (connector_name_page ~connector_id ~scope t)
-  |> Option.fold ~none:[] ~some:(fun (page : Wire_runtime.connector_names_page) -> page.mappings)
+  |> Option.fold ~none:[] ~some:(fun (page : Wire_connectors.connector_names_page) -> page.mappings)
 
 let connector_channel_names ~connector_id =
-  connector_target_names ~connector_id ~scope:Wire_runtime.Channel_names
+  connector_target_names ~connector_id ~scope:Wire_connectors.Channel_names
 
 let connector_channel_name ~connector_id ~channel_id t =
   List.find_map
-    (fun (m : Wire_runtime.connector_name_mapping) ->
+    (fun (m : Wire_connectors.connector_name_mapping) ->
       if String.equal m.id channel_id then Some m.name else None)
     (connector_channel_names ~connector_id t)
 
-let connector_bindings (c : Wire_runtime.connector_row) =
+let connector_bindings (c : Wire_connectors.connector_row) =
   match c.configured_bindings with
-  | Some (Wire_runtime.Bindings_read bindings) -> bindings
-  | Some (Wire_runtime.Bindings_unreadable _) | None -> []
+  | Some (Wire_connectors.Bindings_read bindings) -> bindings
+  | Some (Wire_connectors.Bindings_unreadable _) | None -> []
 
 let filtered_connectors t =
   let cs =
@@ -38,19 +38,19 @@ let filtered_connectors t =
   if String.equal q "" then cs
   else
     List.filter
-      (fun (c : Wire_runtime.connector_row) ->
+      (fun (c : Wire_connectors.connector_row) ->
         Text_util.contains_ci ~needle:q c.connector_id
         || Text_util.contains_ci ~needle:q c.display_name
         || List.exists
-             (fun (b : Wire_runtime.connector_binding) ->
+             (fun (b : Wire_connectors.connector_binding) ->
                let channel_name =
                  match b.target with
-                 | Wire_runtime.Channel_target channel_id ->
+                 | Wire_connectors.Channel_target channel_id ->
                      connector_channel_name ~connector_id:c.connector_id
                        ~channel_id t
-                 | Wire_runtime.Server_target _ -> None
+                 | Wire_connectors.Server_target _ -> None
                in
-               Text_util.contains_ci ~needle:q (Wire_runtime.binding_target_id b.target)
+               Text_util.contains_ci ~needle:q (Wire_connectors.binding_target_id b.target)
                || Text_util.contains_ci ~needle:q b.keeper_name
                || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
                     channel_name)
@@ -61,7 +61,7 @@ let filtered_connectors t =
         | None -> false)
       cs
 
-let keeps_binding_rows (c : Wire_runtime.connector_row) =
+let keeps_binding_rows (c : Wire_connectors.connector_row) =
   Option.is_some c.configured_bindings
 
 let bindable_connectors t = List.filter keeps_binding_rows (filtered_connectors t)

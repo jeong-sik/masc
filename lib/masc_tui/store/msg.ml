@@ -684,16 +684,16 @@ type http_reply =
       result : (Wire_model_listing.answer, http_error) result;
     }
   | Reply_runtime_accounts of
-      (Wire_runtime.provider_usage_windows, http_error) result
-  | Reply_keeper_costs of (Wire_runtime.keeper_costs_window, http_error) result
-  | Reply_efficiency of (Wire_runtime.efficiency_month, http_error) result
+      (Wire_account_usage.provider_usage_windows, http_error) result
+  | Reply_keeper_costs of (Wire_keeper_costs.keeper_costs_window, http_error) result
+  | Reply_efficiency of (Wire_keeper_efficiency.efficiency_month, http_error) result
   | Reply_models_metrics of
-      (Wire_runtime.models_metrics_snapshot, http_error) result
+      (Wire_model_metrics.models_metrics_snapshot, http_error) result
   | Reply_runtime_metrics of
-      (Wire_runtime.runtime_metrics_snapshot, http_error) result
+      (Wire_runtime_metrics.runtime_metrics_snapshot, http_error) result
   | Reply_runtime_resolved of
-      (Wire_runtime.runtime_resolved_snapshot, http_error) result
-  | Reply_setup_inventory of (Wire_runtime.setup_inventory, http_error) result
+      (Wire_runtime_resolved.runtime_resolved_snapshot, http_error) result
+  | Reply_setup_inventory of (Wire_setup_inventory.setup_inventory, http_error) result
   | Reply_setup_login_interrupted of {
       attempt : int;  (** the start whose stream broke *)
       login_id : string;
@@ -701,10 +701,10 @@ type http_reply =
     }
   | Reply_setup_login_receipt of {
       origin : setup_login_origin;
-      result : (Wire_runtime.setup_login_receipt, http_error) result;
+      result : (Wire_setup_login.setup_login_receipt, http_error) result;
     }
   | Reply_exact_lane_runs of
-      (Wire_runtime.exact_lane_run list, http_error) result
+      (Wire_lane_runs.exact_lane_run list, http_error) result
   | Reply_tool_series of {
       query : Tool_usage.request;
       started_at : Clock.Mono.t;
@@ -713,20 +713,20 @@ type http_reply =
   | Reply_tools_dashboard of {
       keeper : string option;
       started_at : Clock.Mono.t;
-      result : (Wire_runtime.tools_dashboard_snapshot, http_error) result;
+      result : (Wire_tool_catalog.tools_dashboard_snapshot, http_error) result;
     }
-  | Reply_skills of (Wire_runtime.skills_snapshot, http_error) result
-  | Reply_connectors of (Wire_runtime.connector_row list, http_error) result
+  | Reply_skills of (Wire_skills.skills_snapshot, http_error) result
+  | Reply_connectors of (Wire_connectors.connector_row list, http_error) result
   | Reply_browser_lane of
-      (Wire_runtime.browser_lane_status, http_error) result
+      (Wire_browser_lane.browser_lane_status, http_error) result
   | Reply_browser_tabs of {
       client_id : string;
-      result : (Wire_runtime.browser_tabs_response, http_error) result;
+      result : (Wire_browser_lane.browser_tabs_response, http_error) result;
     }
   | Reply_lane_addons of
-      (Wire_runtime.lane_addons_snapshot, http_error) result
+      (Wire_lane_addons.lane_addons_snapshot, http_error) result
   | Reply_lane_addon_asks of
-      (Wire_runtime.lane_addon_ask_row list, http_error) result
+      (Wire_lane_addons.lane_addon_ask_row list, http_error) result
   | Reply_lane_addon_ask_answer of {
       declaration_id : string;
       ask_id : string;
@@ -736,7 +736,7 @@ type http_reply =
       keeper : string;
       result : (unit, http_error) result;
     }
-  | Reply_mcp_clients of (Wire_runtime.mcp_clients_snapshot, http_error) result
+  | Reply_mcp_clients of (Wire_mcp_clients.mcp_clients_snapshot, http_error) result
   | Reply_sandboxes of (Wire_infra.sandboxes_fleet_read, http_error) result
   | Reply_keeper_sandbox of {
       keeper : string;
@@ -906,15 +906,15 @@ type http_reply =
         (Wire_keeper_oauth.github_identity_observation, http_error) result;
     }
   | Reply_addon_package_catalog of
-      (Wire_runtime.addon_package_catalog, http_error) result
+      (Wire_lane_addon_packages.addon_package_catalog, http_error) result
   | Reply_addon_package_preview of {
       manifest_path : string;
-      result : (Wire_runtime.addon_package_preview, http_error) result;
+      result : (Wire_lane_addon_packages.addon_package_preview, http_error) result;
     }
   | Reply_connector_names of {
       connector : string;
-      scope : Wire_runtime.connector_name_scope;
-      result : (Wire_runtime.connector_names_page, http_error) result;
+      scope : Wire_connectors.connector_name_scope;
+      result : (Wire_connectors.connector_names_page, http_error) result;
     }
   | Reply_gate_snapshot of (Wire_gate.gate_snapshot, http_error) result
   | Reply_tool_approval_modes of
@@ -923,21 +923,21 @@ type http_reply =
       (Wire_gate.late_approval_read, http_error) result
   | Reply_gate_tool_events of
       (Wire_gate.gate_tool_events_snapshot, http_error) result
-  | Reply_tool_quality of (Wire_runtime.tool_quality_snapshot, http_error) result
+  | Reply_tool_quality of (Wire_tool_quality.tool_quality_snapshot, http_error) result
   | Reply_keeper_waiting_inventory of {
       keeper : string;
-      result : (Wire_runtime.keeper_waiting_inventory, http_error) result;
+      result : (Wire_keeper_waiting.keeper_waiting_inventory, http_error) result;
     }
   | Reply_keeper_board_attention_status of {
       keeper : string;
-      result : (Wire_runtime.board_attention_status, http_error) result;
+      result : (Wire_board_attention.board_attention_status, http_error) result;
     }
   | Reply_mcp_tools_list of
-      (Wire_runtime.mcp_tool_schema_entry list, http_error) result
+      (Wire_mcp_tools.mcp_tool_schema_entry list, http_error) result
   | Reply_mcp_tools_call of {
       rpc_id : int;
       tool_name : string;
-      result : (Wire_runtime.mcp_tool_call_result, http_error) result;
+      result : (Wire_mcp_tools.mcp_tool_call_result, http_error) result;
     }
   | Reply_gate_mutation of {
       label : Say.t;
@@ -948,53 +948,53 @@ type http_reply =
     }
   | Reply_skill_editor_sources of (string list, http_error) result
   | Reply_skill_editor_tools of
-      (Wire_runtime.skill_authoring_tool list, http_error) result
+      (Wire_skills.skill_authoring_tool list, http_error) result
   | Reply_skill_editor_loaded of {
       reference : string;
       reference_json : Yojson.Safe.t;
-      result : (Wire_runtime.skill_editor_loaded, http_error) result;
+      result : (Wire_skills.skill_editor_loaded, http_error) result;
     }
   | Reply_skill_editor_preview of {
       reference : string;
       reference_json : Yojson.Safe.t;
-      result : (Wire_runtime.skill_editor_preview, http_error) result;
+      result : (Wire_skills.skill_editor_preview, http_error) result;
     }
   | Reply_skill_editor_preview_new of {
       preview_id : int;
-      result : (Wire_runtime.skill_editor_preview, http_error) result;
+      result : (Wire_skills.skill_editor_preview, http_error) result;
     }
   | Reply_skill_editor_outcome of {
       modal_submission_id : int;
       action : [ `Create | `Save | `Delete ];
       reference : string;
-      result : (Wire_runtime.skill_editor_outcome, http_error) result;
+      result : (Wire_skills.skill_editor_outcome, http_error) result;
     }
   | Reply_skills_refreshed of
-      (Wire_runtime.skill_refresh_receipt, http_error) result
+      (Wire_skills.skill_refresh_receipt, http_error) result
   | Reply_async_requests of
-      (Wire_runtime.async_requests_snapshot, http_error) result
-  | Reply_prompts of (Wire_runtime.prompts_catalog, http_error) result
+      (Wire_async_requests.async_requests_snapshot, http_error) result
+  | Reply_prompts of (Wire_prompts.prompts_catalog, http_error) result
   | Reply_prompt_override of {
       modal_submission_id : int option;
       key : string;
       cleared : bool;
       result : (unit, http_error) result;
     }
-  | Reply_presets of (Wire_runtime.presets_listing, http_error) result
+  | Reply_presets of (Wire_presets.presets_listing, http_error) result
   | Reply_preset_detail of {
       name : string;
-      result : (Wire_runtime.preset_detail, http_error) result;
+      result : (Wire_presets.preset_detail, http_error) result;
     }
   | Reply_preset_restore of {
       name : string;
-      result : (Wire_runtime.preset_restore_report, http_error) result;
+      result : (Wire_presets.preset_restore_report, http_error) result;
     }
   | Reply_preset_mutation of {
       label : Say.t;
       result : (unit, http_error) result;
     }
   | Reply_runtime_params of
-      (Wire_runtime.runtime_params_snapshot, http_error) result
+      (Wire_runtime_params.runtime_params_snapshot, http_error) result
   | Reply_runtime_param_mutation of {
       modal_submission_id : int option;
       param_key : string;
@@ -1003,7 +1003,7 @@ type http_reply =
     }
   | Reply_exact_lane_run_detail of {
       run_id : string;
-      result : (Wire_runtime.exact_lane_run_detail, http_error) result;
+      result : (Wire_lane_runs.exact_lane_run_detail, http_error) result;
     }
   | Reply_goal_confirmation of {
       goal_id : string;
@@ -1011,18 +1011,18 @@ type http_reply =
     }
   | Reply_lane_addon_declaration of {
       source_path : string;
-      result : (Wire_runtime.addon_declaration_document, http_error) result;
+      result : (Wire_lane_addons.addon_declaration_document, http_error) result;
     }
   | Reply_lane_addon_declaration_saved of {
       file_name : string;
-      result : (Wire_runtime.addon_declaration_document, http_error) result;
+      result : (Wire_lane_addons.addon_declaration_document, http_error) result;
     }
   | Reply_lane_addon_action_receipt of
-      (Wire_runtime.addon_action_receipt, http_error) result
+      (Wire_lane_addons.addon_action_receipt, http_error) result
   | Reply_lane_addon_action_status of
-      (Wire_runtime.addon_action_receipt, http_error) result
+      (Wire_lane_addons.addon_action_receipt, http_error) result
   | Reply_lane_addon_slice of
-      (Wire_runtime.addon_slice_snapshot, http_error) result
+      (Wire_lane_addons.addon_slice_snapshot, http_error) result
   | Reply_lane_addon_mutation of {
       label : Say.t;
       refresh_addons : bool;
@@ -1036,16 +1036,16 @@ type http_reply =
   | Reply_browser_scene of {
       client_id : string;
       tab_id : int;
-      result : (Wire_runtime.browser_scene_snapshot, http_error) result;
+      result : (Wire_browser_lane.browser_scene_snapshot, http_error) result;
     }
   | Reply_browser_screenshot of {
       client_id : string;
       tab_id : int;
-      result : (Wire_runtime.browser_screenshot_meta, http_error) result;
+      result : (Wire_browser_lane.browser_screenshot_meta, http_error) result;
     }
   | Reply_browser_op_receipt of {
       label : Say.t;
-      result : (Wire_runtime.browser_op_receipt, http_error) result;
+      result : (Wire_browser_lane.browser_op_receipt, http_error) result;
     }
 
 let chat_status_reply ~keeper ~operation_id ~requested_at result =
@@ -1061,7 +1061,7 @@ type sse_event =
   | Sse_observer_delivery of Wire_observer.delivery
   | Sse_fleet of Wire_fleet_stream.fleet_stream_event
   | Sse_log_frame of Wire_infra.system_log_frame
-  | Sse_models_metrics_snapshot of Wire_runtime.models_metrics_snapshot
+  | Sse_models_metrics_snapshot of Wire_model_metrics.models_metrics_snapshot
   | Sse_tool_series of Wire_tool_series.summary
   | Sse_machine_publication of
       Wire_machine_stream.subscription * Wire_machine_stream.publication

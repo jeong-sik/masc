@@ -230,7 +230,7 @@ type unbind_target =
   | Unbind_oauth_provider of { keeper : string; provider : string; account : string }
   | Unbind_connector_target of {
       connector : string;
-      target : Wire_runtime.binding_target;
+      target : Wire_connectors.binding_target;
       keeper_name : string;
     }
 

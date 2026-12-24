@@ -1,0 +1,183 @@
+(** Lane Add-on wire codecs: instances, declarations, actions, evidence, and asks. *)
+
+val lane_addons_path : string
+
+val lane_addon_declaration_read_path : source_path:string -> string
+
+val lane_addon_declaration_save_path : string
+
+val lane_addon_attach_path : string
+
+val lane_addon_detach_path : string
+
+val lane_addon_observe_path : string
+
+val lane_addon_retain_path : string
+
+val lane_addon_evidence_path : string
+
+val lane_addon_actions_path : string
+
+val lane_addon_action_status_path :
+  instance_id:string -> request_id:string -> string
+
+val lane_addon_slice_path :
+  ?run_id:string -> ?instance_id:string -> ?lane_id:string -> unit -> string
+
+val lane_addon_asks_path : ?include_resolved:bool -> unit -> string
+
+val lane_addon_ask_answer_path : string
+
+val lane_addon_operator_path : string
+
+type addon_runtime_presence =
+  | Addon_live
+  | Addon_retained
+
+type addon_phase =
+  | Addon_attached
+  | Addon_observing
+  | Addon_detaching
+  | Addon_detached
+  | Addon_failed
+  | Addon_phase_other of string
+
+type addon_declaration = {
+  id : string;
+  source_path : string;
+  enabled : bool;
+  source_revision : string;
+  desired_revision : string;
+  applied_revision : string option;
+  instance_id : string option;
+  application_kind : string;
+  application_messages : string list;
+  ui_category : string option;
+}
+
+type addon_instance = {
+  runtime_presence : addon_runtime_presence;
+  instance_id : string;
+  addon_id : string;
+  title : string;
+  revision : string;
+  phase : addon_phase;
+  execution_kind : string option;
+  resolved_image : string option;
+  observation_seq : int;
+  rows_count : int;
+  observation_pending : bool;
+  visibility_kind : string option;
+  visibility_keeper : string option;
+  host_cycles : int option;
+  host_waiting_count : int;
+  host_issue_kind : string option;
+  action_names : string list;
+  config_declaration_id : string option;
+}
+
+type lane_addons_issue = {
+  source_path : string;
+  id : string option;
+  message : string;
+}
+
+type lane_addons_snapshot = {
+  configuration_complete : bool;
+  declarations : addon_declaration list;
+  instances : addon_instance list;
+  issues : lane_addons_issue list;
+}
+
+val decode_lane_addons : Yojson.Safe.t -> (lane_addons_snapshot, string) result
+
+type lane_addon_ask_row = {
+  declaration_id : string;
+  title : string;
+  ask_id : string;
+  asked_at : float;
+  context : string option;
+  questions : Wire_approvals.ask_question list;
+  resolution : Wire_approvals.ask_resolution;
+}
+
+val decode_lane_addon_asks :
+  Yojson.Safe.t -> (lane_addon_ask_row list, string) result
+
+val encode_lane_addon_attach :
+  manifest_path:string -> run_id:string -> binding:Yojson.Safe.t -> Yojson.Safe.t
+
+val encode_lane_addon_detach : instance_id:string -> Yojson.Safe.t
+
+val encode_lane_addon_action :
+  instance_id:string ->
+  expected_incarnation:string ->
+  request_id:string ->
+  action:Yojson.Safe.t ->
+  Yojson.Safe.t
+
+val encode_lane_addon_ask_answer :
+  declaration_id:string ->
+  ask_id:string ->
+  ?session_id:string ->
+  answers:(string * Wire_approvals.ask_response) list ->
+  unit ->
+  Yojson.Safe.t
+
+type addon_declaration_document = {
+  file_name : string;
+  source_path : string;
+  source_text : string;
+  source_revision : string;
+  desired_revision : string option;
+  valid : bool;
+  messages : string list;
+}
+
+val encode_addon_declaration_save :
+  mode:[ `Create | `Save ] ->
+  file_name:string ->
+  source_text:string ->
+  expected_source_revision:string option ->
+  Yojson.Safe.t
+
+val decode_addon_declaration_document :
+  Yojson.Safe.t -> (addon_declaration_document, string) result
+
+val encode_addon_evidence :
+  instance_id:string ->
+  row_ids:string list ->
+  ?keeper_name:string ->
+  ?broadcast:bool ->
+  ?request_id:string ->
+  unit ->
+  Yojson.Safe.t
+
+type addon_action_receipt = {
+  instance_id : string;
+  request_id : string;
+  state : string;
+  detail : string option;
+  result_json : Yojson.Safe.t option;
+}
+
+val decode_addon_action_receipt :
+  Yojson.Safe.t -> (addon_action_receipt, string) result
+
+type addon_slice_snapshot = {
+  raw_json : Yojson.Safe.t;
+  row_count : int;
+  summary_lines : string list;
+}
+
+val decode_addon_slice : Yojson.Safe.t -> (addon_slice_snapshot, string) result
+
+type addon_operator_mode =
+  | Operator_describe
+  | Operator_invoke of Yojson.Safe.t
+
+val encode_addon_operator :
+  instance_id:string ->
+  expected_incarnation:string ->
+  mode:addon_operator_mode ->
+  Yojson.Safe.t

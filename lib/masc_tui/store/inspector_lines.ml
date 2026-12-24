@@ -17,25 +17,25 @@ let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :
   let push_kv ?(tone = Detail_text.Line_plain) ~prefix s =
     push_all ~tone (Detail_text.wrap_prefixed_lines ~width:w ~prefix s)
   in
-  let access_unreadable (e : Wire_runtime.tool_catalog_entry) =
+  let access_unreadable (e : Wire_tool_catalog.tool_catalog_entry) =
     let unreadable = function
-      | Wire_runtime.Field_unreadable _ -> true
-      | Wire_runtime.Field_reported _ | Wire_runtime.Field_not_reported -> false
+      | Wire_tool_catalog.Field_unreadable _ -> true
+      | Wire_tool_catalog.Field_reported _ | Wire_tool_catalog.Field_not_reported -> false
     in
     unreadable e.required_permission || unreadable e.visibility
   in
-  let push_access (e : Wire_runtime.tool_catalog_entry) =
+  let push_access (e : Wire_tool_catalog.tool_catalog_entry) =
     let field_s to_string = function
-      | Wire_runtime.Field_reported value -> to_string value
-      | Wire_runtime.Field_not_reported -> "—"
-      | Wire_runtime.Field_unreadable message ->
+      | Wire_tool_catalog.Field_reported value -> to_string value
+      | Wire_tool_catalog.Field_not_reported -> "—"
+      | Wire_tool_catalog.Field_unreadable message ->
           "ERR (" ^ Masc_tui_core.Text_util.sanitize_single_line message ^ ")"
     in
     let tone = if access_unreadable e then Detail_text.Line_warn else Detail_text.Line_plain in
     push_kv ~tone ~prefix:"Access: "
       (Printf.sprintf "Catalog permission=%s · Catalog visibility=%s"
          (field_s Masc_domain.permission_to_string e.required_permission)
-         (field_s Wire_runtime.tool_visibility_to_wire e.visibility))
+         (field_s Wire_tool_catalog.tool_visibility_to_wire e.visibility))
   in
   (match entry_opt with
   | None -> push_kv ~prefix:"Tool: " tool_name
@@ -56,7 +56,7 @@ let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :
         (Printf.sprintf "%s · Direct=%s · Public: %s" surf_s direct_s pub_s);
       if not (String.equal e.name e.backend_name) then
         push_kv ~prefix:(Say.resolve lang (Say.make ~ko:"실행 도구 " ~en:"Backend ")) e.backend_name;
-      Option.iter (fun (s : Wire_runtime.tool_observation) ->
+      Option.iter (fun (s : Wire_tool_catalog.tool_observation) ->
         push_kv ~prefix:(Say.resolve lang (Say.make ~ko:"지연 시간 표본 " ~en:"Timed calls "))
           (Printf.sprintf "%d/%d" s.duration_observed_count s.calls))
         e.observation;
@@ -204,7 +204,7 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
         | Some xs -> List.length xs
         | None -> 0
       in
-      let access_s = Wire_runtime.skill_access_to_string loaded.access in
+      let access_s = Wire_skills.skill_access_to_string loaded.access in
       if folded then
         push_all ~tone:Detail_text.Line_accent
           (Detail_text.wrap_lines ~width:w

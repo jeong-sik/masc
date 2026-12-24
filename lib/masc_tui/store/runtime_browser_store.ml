@@ -54,7 +54,7 @@ let filtered_browser_clients t =
   if String.equal q "" then items
   else
     List.filter
-      (fun (c : Wire_runtime.browser_client_row) ->
+      (fun (c : Wire_browser_lane.browser_client_row) ->
         Text_util.contains_ci ~needle:q c.client_id
         || Text_util.contains_ci ~needle:q c.browser
         || Text_util.contains_ci ~needle:q c.transport
@@ -65,7 +65,7 @@ let filtered_browser_clients t =
             | Some o -> Text_util.contains_ci ~needle:q o
             | None -> false)
         || List.exists
-             (fun (act : Wire_runtime.browser_interaction_row) ->
+             (fun (act : Wire_browser_lane.browser_interaction_row) ->
                Text_util.contains_ci ~needle:q act.action
                ||
                match act.actor with
@@ -90,7 +90,7 @@ let filtered_browser_tabs t =
           if String.equal q "" then resp.tabs
           else
             List.filter
-              (fun (tb : Wire_runtime.browser_tab_row) ->
+              (fun (tb : Wire_browser_lane.browser_tab_row) ->
                 Text_util.contains_ci ~needle:q tb.title
                 || Text_util.contains_ci ~needle:q tb.url
                 ||
@@ -113,7 +113,7 @@ let apply_browser_tabs ~observed_at ~client_id resp t =
   let prev_tab_id =
     if selected_client_matches then
       Option.map
-        (fun (tb : Wire_runtime.browser_tab_row) -> tb.id)
+        (fun (tb : Wire_browser_lane.browser_tab_row) -> tb.id)
         (selected_browser_tab t)
     else None
   in
@@ -136,7 +136,7 @@ let apply_browser_tabs ~observed_at ~client_id resp t =
       | Some want_id ->
           let rec find i = function
             | [] -> 0
-            | (tb : Wire_runtime.browser_tab_row) :: rest ->
+            | (tb : Wire_browser_lane.browser_tab_row) :: rest ->
                 if Int.equal tb.id want_id then i else find (i + 1) rest
           in
           find 0 tabs

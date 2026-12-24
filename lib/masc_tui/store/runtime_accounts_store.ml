@@ -20,10 +20,10 @@ type account_usability =
   | No_runtime
 
 type usability_partition = {
-  usable_credits : Wire_runtime.account_usage list;
-  usable_subscriptions : Wire_runtime.account_usage list;
-  usable_api_ready : Wire_runtime.account_usage list;
-  unusable : (Wire_runtime.account_usage * Wire_runtime_standing.t option) list;
+  usable_credits : Wire_account_usage.account_usage list;
+  usable_subscriptions : Wire_account_usage.account_usage list;
+  usable_api_ready : Wire_account_usage.account_usage list;
+  unusable : (Wire_account_usage.account_usage * Wire_runtime_standing.t option) list;
 }
 
 let apply_usage_windows ~observed_at usage_windows t =
@@ -41,15 +41,15 @@ let apply_setup_inventory ~observed_at inv t =
   }
 
 let is_terminal_setup_login_status status =
-  Wire_runtime.is_terminal_setup_login_status
-    (Wire_runtime.classify_setup_login_status status)
+  Wire_setup_login.is_terminal_setup_login_status
+    (Wire_setup_login.classify_setup_login_status status)
 
 let is_setup_login ~login_id t =
   match t.Runtime_state.setup_login with
   | Some receipt -> String.equal receipt.login_id login_id
   | None -> false
 
-let apply_setup_login_receipt (receipt : Wire_runtime.setup_login_receipt) t =
+let apply_setup_login_receipt (receipt : Wire_setup_login.setup_login_receipt) t =
   let same_session = is_setup_login ~login_id:receipt.login_id t in
   let is_terminal = is_terminal_setup_login_status receipt.status in
   {
@@ -121,7 +121,7 @@ let runtime_account_email t runtime_id =
   | Some inventory -> (
       match
         List.find_opt
-          (fun (integration : Wire_runtime.setup_integration) ->
+          (fun (integration : Wire_setup_inventory.setup_integration) ->
             List.exists (String.equal runtime_id) integration.configured_runtime_ids)
           inventory.integrations
       with
@@ -129,10 +129,10 @@ let runtime_account_email t runtime_id =
       | Some integration ->
           Option.bind
             (List.find_opt
-               (fun (row : Wire_runtime.setup_account_email) ->
+               (fun (row : Wire_setup_inventory.setup_account_email) ->
                  String.equal row.integration_id integration.id)
                inventory.account_emails)
-            (fun (row : Wire_runtime.setup_account_email) -> row.email))
+            (fun (row : Wire_setup_inventory.setup_account_email) -> row.email))
 
 let all_accounts t =
   match Observed.to_option t.Runtime_state.usage_windows with
@@ -140,92 +140,92 @@ let all_accounts t =
   | None -> []
 
 let account_display_name ?(lang = Say.Lang_ko) t acc =
-  Wire_runtime.human_provider_label ~lang ~runtimes:(runtime_options t)
+  Runtime_names.human_provider_label ~lang ~runtimes:(runtime_options t)
     ~all_accounts:(all_accounts t) acc
 
-let max_subscription_pct (acc : Wire_runtime.account_usage) =
+let max_subscription_pct (acc : Wire_account_usage.account_usage) =
   match acc.state with
-  | Wire_runtime.Account_reported windows ->
+  | Wire_account_usage.Account_reported windows ->
       List.fold_left
-        (fun best (w : Wire_runtime.usage_window) ->
+        (fun best (w : Wire_account_usage.usage_window) ->
           let pct =
             match w.role, w.utilization with
-            | ( Wire_runtime.Role_counts_other_use
-              | Wire_runtime.Role_display_only_credit
-              | Wire_runtime.Role_unclassified_limit ), _ ->
+            | ( Wire_account_usage.Role_counts_other_use
+              | Wire_account_usage.Role_display_only_credit
+              | Wire_account_usage.Role_unclassified_limit ), _ ->
                 -1.0
-            | Wire_runtime.Role_gates_model_calls, Wire_runtime.Util_fraction f
+            | Wire_account_usage.Role_gates_model_calls, Wire_account_usage.Util_fraction f
               when Float.is_finite f ->
                 f *. 100.0
-            | Wire_runtime.Role_gates_model_calls, Wire_runtime.Util_percent p ->
+            | Wire_account_usage.Role_gates_model_calls, Wire_account_usage.Util_percent p ->
                 Float.of_int p
-            | Wire_runtime.Role_gates_model_calls,
-              ( Wire_runtime.Util_credit_unlimited
-              | Wire_runtime.Util_credit_overage _ ) ->
+            | Wire_account_usage.Role_gates_model_calls,
+              ( Wire_account_usage.Util_credit_unlimited
+              | Wire_account_usage.Util_credit_overage _ ) ->
                 0.0
-            | Wire_runtime.Role_gates_model_calls,
-              ( Wire_runtime.Util_fraction _
-              | Wire_runtime.Util_usd _
-              | Wire_runtime.Util_credit_balance _
-              | Wire_runtime.Util_credit_retracted ) ->
+            | Wire_account_usage.Role_gates_model_calls,
+              ( Wire_account_usage.Util_fraction _
+              | Wire_account_usage.Util_usd _
+              | Wire_account_usage.Util_credit_balance _
+              | Wire_account_usage.Util_credit_retracted ) ->
                 -1.0
           in
           Float.max best pct)
         0.0 windows
-  | Wire_runtime.Account_not_reported_since_start
-  | Wire_runtime.Account_reported_no_windows _ ->
+  | Wire_account_usage.Account_not_reported_since_start
+  | Wire_account_usage.Account_reported_no_windows _ ->
       0.0
 
 let valid_now_unix = function
   | Some now when Float.is_finite now && now > 0.0 -> Some now
   | Some _ | None -> None
 
-let is_window_reset_elapsed ~now_unix (w : Wire_runtime.usage_window) =
+let is_window_reset_elapsed ~now_unix (w : Wire_account_usage.usage_window) =
   match now_unix with
-  | Some now -> Wire_runtime.is_window_reset_elapsed ~now_unix:now w
+  | Some now -> Wire_account_usage.is_window_reset_elapsed ~now_unix:now w
   | None -> false
 
-let is_window_spent_at ~now_unix (w : Wire_runtime.usage_window) =
+let is_window_spent_at ~now_unix (w : Wire_account_usage.usage_window) =
   let raw_spent =
     match w.utilization with
-    | Wire_runtime.Util_fraction f -> (not (Float.is_finite f)) || f >= 1.0
-    | Wire_runtime.Util_percent p -> p >= 100
-    | Wire_runtime.Util_usd { used; limit = Some lim } -> used >= lim
-    | Wire_runtime.Util_usd { limit = None; _ } -> false
-    | Wire_runtime.Util_credit_balance { remaining; _ } ->
+    | Wire_account_usage.Util_fraction f -> (not (Float.is_finite f)) || f >= 1.0
+    | Wire_account_usage.Util_percent p -> p >= 100
+    | Wire_account_usage.Util_usd { used; limit = Some lim } -> used >= lim
+    | Wire_account_usage.Util_usd { limit = None; _ } -> false
+    | Wire_account_usage.Util_credit_balance { remaining; _ } ->
         (not (Float.is_finite remaining)) || remaining <= 0.0
-    | Wire_runtime.Util_credit_unlimited
-    | Wire_runtime.Util_credit_overage _
-    | Wire_runtime.Util_credit_retracted ->
+    | Wire_account_usage.Util_credit_unlimited
+    | Wire_account_usage.Util_credit_overage _
+    | Wire_account_usage.Util_credit_retracted ->
         false
   in
   if not raw_spent then false else not (is_window_reset_elapsed ~now_unix w)
 
-let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
+let matching_runtimes_of t (acct : Wire_account_usage.account_usage) =
   match Observed.to_option t.Runtime_state.runtime_resolved with
   | None -> []
   | Some snap ->
       (* The account read lists the runtimes that use the account; the
          runtime document names no account. *)
       List.filter
-        (fun (r : Wire_runtime.runtime_option) -> List.mem r.id acct.runtime_ids)
+        (fun (r : Wire_runtime_resolved.runtime_option) -> List.mem r.id acct.runtime_ids)
         snap.runtimes
 
 let credential_state_rank = function
-  | Wire_runtime.Credential_configured -> 0
-  | Wire_runtime.Credential_not_required -> 1
-  | Wire_runtime.Credential_client_managed -> 2
-  | Wire_runtime.Credential_person_scoped -> 3
-  | Wire_runtime.Credential_missing -> 4
-  | Wire_runtime.Credential_unconfigured -> 5
+  | Wire_account_usage.Credential_configured -> 0
+  | Wire_account_usage.Credential_not_required -> 1
+  | Wire_account_usage.Credential_client_managed -> 2
+  | Wire_account_usage.Credential_person_scoped -> 3
+  | Wire_account_usage.Credential_missing -> 4
+  | Wire_account_usage.Credential_unconfigured -> 5
 
-let resolve_account_credential_state (acct : Wire_runtime.account_usage)
-    (matching_runtimes : Wire_runtime.runtime_option list) =
+let resolve_account_credential_state (acct : Wire_account_usage.account_usage)
+    (matching_runtimes : Wire_runtime_resolved.runtime_option list) =
   match acct.credential_state with
   | Some _ as cs -> cs
   | None ->
       List.fold_left
-        (fun best (r : Wire_runtime.runtime_option) ->
+        (fun best (r : Wire_runtime_resolved.runtime_option) ->
           match (best, r.credential_state) with
           | _, None -> best
           | None, Some cs -> Some cs
@@ -234,62 +234,62 @@ let resolve_account_credential_state (acct : Wire_runtime.account_usage)
               else best)
         None matching_runtimes
 
-let has_balance_or_cap (acct : Wire_runtime.account_usage) =
+let has_balance_or_cap (acct : Wire_account_usage.account_usage) =
   match acct.state with
-  | Wire_runtime.Account_reported ws ->
+  | Wire_account_usage.Account_reported ws ->
       List.exists
-        (fun (w : Wire_runtime.usage_window) ->
+        (fun (w : Wire_account_usage.usage_window) ->
           match w.utilization with
-          | Wire_runtime.Util_usd { limit = Some lim; _ } ->
+          | Wire_account_usage.Util_usd { limit = Some lim; _ } ->
               Float.is_finite lim && lim > 0.0
-          | Wire_runtime.Util_credit_balance { remaining; _ } -> (
+          | Wire_account_usage.Util_credit_balance { remaining; _ } -> (
               match w.role with
-              | Wire_runtime.Role_display_only_credit -> false
-              | Wire_runtime.Role_gates_model_calls
-              | Wire_runtime.Role_counts_other_use
-              | Wire_runtime.Role_unclassified_limit ->
+              | Wire_account_usage.Role_display_only_credit -> false
+              | Wire_account_usage.Role_gates_model_calls
+              | Wire_account_usage.Role_counts_other_use
+              | Wire_account_usage.Role_unclassified_limit ->
                   Float.is_finite remaining && remaining > 0.0)
-          | Wire_runtime.Util_usd { limit = None; _ }
-          | Wire_runtime.Util_fraction _
-          | Wire_runtime.Util_percent _
-          | Wire_runtime.Util_credit_unlimited
-          | Wire_runtime.Util_credit_overage _
-          | Wire_runtime.Util_credit_retracted ->
+          | Wire_account_usage.Util_usd { limit = None; _ }
+          | Wire_account_usage.Util_fraction _
+          | Wire_account_usage.Util_percent _
+          | Wire_account_usage.Util_credit_unlimited
+          | Wire_account_usage.Util_credit_overage _
+          | Wire_account_usage.Util_credit_retracted ->
               false)
         ws
-  | Wire_runtime.Account_not_reported_since_start
-  | Wire_runtime.Account_reported_no_windows _ ->
+  | Wire_account_usage.Account_not_reported_since_start
+  | Wire_account_usage.Account_reported_no_windows _ ->
       false
 
 (* What kind of key an account that reports no balance uses. The server
    blocks an account whose key is missing (D4, order 1), so
    [Api_key_missing] here means the two server reads disagree; the row then
    shows both. *)
-let api_kind_of t (acct : Wire_runtime.account_usage) =
+let api_kind_of t (acct : Wire_account_usage.account_usage) =
   let matching_runtimes = matching_runtimes_of t acct in
   let is_local_scope =
     matching_runtimes <> []
     && List.for_all
-         (fun (r : Wire_runtime.runtime_option) -> r.is_local)
+         (fun (r : Wire_runtime_resolved.runtime_option) -> r.is_local)
          matching_runtimes
   in
   if is_local_scope then Api_local_runtime
   else
     match resolve_account_credential_state acct matching_runtimes with
-    | Some Wire_runtime.Credential_not_required ->
+    | Some Wire_account_usage.Credential_not_required ->
         if matching_runtimes = [] then Api_local_runtime
         else Api_no_credential_required
-    | Some Wire_runtime.Credential_configured -> Api_configured_unreported
-    | Some Wire_runtime.Credential_client_managed ->
+    | Some Wire_account_usage.Credential_configured -> Api_configured_unreported
+    | Some Wire_account_usage.Credential_client_managed ->
         Api_client_managed_unreported
-    | Some Wire_runtime.Credential_person_scoped -> Api_person_scoped
+    | Some Wire_account_usage.Credential_person_scoped -> Api_person_scoped
     | Some
-        (Wire_runtime.Credential_missing | Wire_runtime.Credential_unconfigured)
+        (Wire_account_usage.Credential_missing | Wire_account_usage.Credential_unconfigured)
       ->
         Api_key_missing
     | None -> Api_credential_unreported
 
-let account_usability t (acct : Wire_runtime.account_usage) =
+let account_usability t (acct : Wire_account_usage.account_usage) =
   match acct.standing with
   | None -> No_runtime
   | Some standing -> (
@@ -324,7 +324,7 @@ let partition_accounts_by_usability ?now_unix t =
   let api_ready = ref [] in
   let unusable = ref [] in
   List.iter
-    (fun (acc : Wire_runtime.account_usage) ->
+    (fun (acc : Wire_account_usage.account_usage) ->
       match account_usability t acc with
       | Usable_credit | Usable_overage _ -> credits := acc :: !credits
       | Usable_subscription -> subs := acc :: !subs
@@ -334,8 +334,8 @@ let partition_accounts_by_usability ?now_unix t =
     (all_accounts t);
   let sort_credits =
     List.stable_sort
-      (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
-        let rank (x : Wire_runtime.account_usage) =
+      (fun (a : Wire_account_usage.account_usage) (b : Wire_account_usage.account_usage) ->
+        let rank (x : Wire_account_usage.account_usage) =
           match x.cost_state with
           | Format_val.Credit_amount _ -> 0
           | Format_val.Amount _ -> 1
@@ -352,7 +352,7 @@ let partition_accounts_by_usability ?now_unix t =
   in
   let sort_subs =
     List.stable_sort
-      (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
+      (fun (a : Wire_account_usage.account_usage) (b : Wire_account_usage.account_usage) ->
         let c =
           Float.compare (max_subscription_pct a) (max_subscription_pct b)
         in
@@ -365,7 +365,7 @@ let partition_accounts_by_usability ?now_unix t =
     (* Runtime metrics carry a runtime ID. A binding can change credentials
        within the metrics window, so those counts stay in Efficiency & Spend. *)
     List.stable_sort
-      (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
+      (fun (a : Wire_account_usage.account_usage) (b : Wire_account_usage.account_usage) ->
         String.compare (account_display_name t a) (account_display_name t b))
       (List.rev !api_ready)
   in
@@ -401,85 +401,85 @@ let partition_accounts_by_usability ?now_unix t =
     unusable = sort_unusable;
   }
 
-let account_credit_totals_map ~now_unix (acct : Wire_runtime.account_usage) =
+let account_credit_totals_map ~now_unix (acct : Wire_account_usage.account_usage) =
   match acct.state with
-  | Wire_runtime.Account_not_reported_since_start
-  | Wire_runtime.Account_reported_no_windows _ ->
+  | Wire_account_usage.Account_not_reported_since_start
+  | Wire_account_usage.Account_reported_no_windows _ ->
       Runtime_state.String_map.empty
-  | Wire_runtime.Account_reported ws ->
+  | Wire_account_usage.Account_reported ws ->
       (* A window past its reset says nothing about now, so its amount is in
-         no total, as [Wire_runtime.classify_account_cost_state] leaves it out
+         no total, as [Wire_account_usage.classify_account_cost_state] leaves it out
          of the account's line. *)
       let ws =
         List.filter (fun w -> not (is_window_reset_elapsed ~now_unix w)) ws
       in
       let plan_spent =
         List.exists
-          (fun (w : Wire_runtime.usage_window) ->
+          (fun (w : Wire_account_usage.usage_window) ->
             match w.role with
-            | Wire_runtime.Role_counts_other_use
-            | Wire_runtime.Role_display_only_credit
-            | Wire_runtime.Role_unclassified_limit ->
+            | Wire_account_usage.Role_counts_other_use
+            | Wire_account_usage.Role_display_only_credit
+            | Wire_account_usage.Role_unclassified_limit ->
                 false
-            | Wire_runtime.Role_gates_model_calls -> (
+            | Wire_account_usage.Role_gates_model_calls -> (
                 match w.utilization with
-                | Wire_runtime.Util_fraction _ | Wire_runtime.Util_percent _ ->
+                | Wire_account_usage.Util_fraction _ | Wire_account_usage.Util_percent _ ->
                     is_window_spent_at ~now_unix w
-                | Wire_runtime.Util_usd _
-                | Wire_runtime.Util_credit_balance _
-                | Wire_runtime.Util_credit_unlimited
-                | Wire_runtime.Util_credit_overage _
-                | Wire_runtime.Util_credit_retracted ->
+                | Wire_account_usage.Util_usd _
+                | Wire_account_usage.Util_credit_balance _
+                | Wire_account_usage.Util_credit_unlimited
+                | Wire_account_usage.Util_credit_overage _
+                | Wire_account_usage.Util_credit_retracted ->
                     false))
           ws
       in
       let key_cap_rem =
         List.fold_left
-          (fun best (w : Wire_runtime.usage_window) ->
+          (fun best (w : Wire_account_usage.usage_window) ->
             match w.utilization with
-            | Wire_runtime.Util_usd { used; limit = Some lim }
+            | Wire_account_usage.Util_usd { used; limit = Some lim }
               when Float.is_finite lim && lim > 0.0 -> (
                 let rem = Float.max 0.0 (lim -. used) in
                 match best with
                 | Some prev when Float.compare prev rem <= 0 -> best
                 | Some _ | None -> Some rem)
-            | Wire_runtime.Util_usd _
-            | Wire_runtime.Util_credit_balance _
-            | Wire_runtime.Util_fraction _
-            | Wire_runtime.Util_percent _
-            | Wire_runtime.Util_credit_unlimited
-            | Wire_runtime.Util_credit_overage _
-            | Wire_runtime.Util_credit_retracted ->
+            | Wire_account_usage.Util_usd _
+            | Wire_account_usage.Util_credit_balance _
+            | Wire_account_usage.Util_fraction _
+            | Wire_account_usage.Util_percent _
+            | Wire_account_usage.Util_credit_unlimited
+            | Wire_account_usage.Util_credit_overage _
+            | Wire_account_usage.Util_credit_retracted ->
                 best)
           None ws
       in
       let raw_map =
         List.fold_left
-          (fun acc (w : Wire_runtime.usage_window) ->
+          (fun acc (w : Wire_account_usage.usage_window) ->
             match w.utilization with
-            | Wire_runtime.Util_credit_balance { currency; remaining; _ }
+            | Wire_account_usage.Util_credit_balance { currency; remaining; _ }
               when Float.is_finite remaining
                    && remaining > 0.0
                    && not (is_window_spent_at ~now_unix w)
                    && not
                         (match w.role with
-                         | Wire_runtime.Role_display_only_credit -> plan_spent
-                         | Wire_runtime.Role_gates_model_calls
-                         | Wire_runtime.Role_counts_other_use
-                         | Wire_runtime.Role_unclassified_limit ->
+                         | Wire_account_usage.Role_display_only_credit -> plan_spent
+                         | Wire_account_usage.Role_gates_model_calls
+                         | Wire_account_usage.Role_counts_other_use
+                         | Wire_account_usage.Role_unclassified_limit ->
                              false) ->
                 let canon = Format_val.canonicalize_currency currency in
                 let prev =
                   Option.value (Runtime_state.String_map.find_opt canon acc) ~default:0.0
                 in
                 Runtime_state.String_map.add canon (prev +. remaining) acc
-            | Wire_runtime.Util_credit_balance _
-            | Wire_runtime.Util_usd _
-            | Wire_runtime.Util_fraction _
-            | Wire_runtime.Util_percent _
-            | Wire_runtime.Util_credit_unlimited
-            | Wire_runtime.Util_credit_overage _
-            | Wire_runtime.Util_credit_retracted ->
+            | Wire_account_usage.Util_credit_balance _
+            | Wire_account_usage.Util_usd _
+            | Wire_account_usage.Util_fraction _
+            | Wire_account_usage.Util_percent _
+            | Wire_account_usage.Util_credit_unlimited
+            | Wire_account_usage.Util_credit_overage _
+            | Wire_account_usage.Util_credit_retracted ->
                 acc)
           Runtime_state.String_map.empty ws
       in

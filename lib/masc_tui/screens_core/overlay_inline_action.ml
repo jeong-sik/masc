@@ -892,11 +892,11 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                           { data = page; reading = (Observed.Idle | Observed.Reading _); _ } ->
                           let id = Modal_form.modal_field_value ~key:"channel" modal in
                           let shown =
-                            match List.find_opt (fun (name : Wire_runtime.connector_name_mapping) ->
+                            match List.find_opt (fun (name : Wire_connectors.connector_name_mapping) ->
                                     String.equal name.id id) page.mappings with
                             | Some name -> Printf.sprintf "%s (%s)" name.name name.id
                             | None ->
-                                page.mappings |> List.map (fun (name : Wire_runtime.connector_name_mapping) -> name.name)
+                                page.mappings |> List.map (fun (name : Wire_connectors.connector_name_mapping) -> name.name)
                                 |> List.take 3 |> String.concat ", "
                           in
                           let cycle = Say.resolve lang

@@ -753,3 +753,30 @@ let gql_require_nonblank ~field raw =
 let gql_require_finite_float ~field v =
   if Float.is_finite v then Ok v
   else Error (Printf.sprintf "field %S must be a finite number" field)
+
+(* A value the server left null is [absent]: nothing reported it. It never
+   reads as 0. *)
+let observed_of_nullable ~observed_at = function
+  | None -> Observed.absent
+  | Some value -> Observed.known ~observed_at value
+
+let map_result f items =
+  List.fold_left
+    (fun acc item ->
+      let* decoded = acc in
+      let* value = f item in
+      Ok (value :: decoded))
+    (Ok []) items
+  |> Result.map List.rev
+
+let nonblank_opt_str = function
+  | None -> None
+  | Some s ->
+      let trimmed = String.trim s in
+      if String.equal trimmed "" then None else Some trimmed
+
+let is_lowercase_sha256_hex s =
+  String.length s = 64
+  && String.for_all
+       (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
+       s

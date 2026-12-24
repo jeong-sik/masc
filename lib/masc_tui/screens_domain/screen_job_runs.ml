@@ -2,7 +2,7 @@ open Masc_tui_core
 open Masc_tui_term
 open Masc_tui_protocol
 open Masc_tui_store
-open Wire_runtime
+open Wire_lane_runs
 module Paint = Screen_models_paint
 module T = Screen_models_text
 

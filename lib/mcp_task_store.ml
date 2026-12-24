@@ -80,6 +80,9 @@ let store_dir ~base_path =
 let record_path ~base_path task_id =
   Filename.concat (store_dir ~base_path) (task_id ^ ".json")
 
+let work_lock_path ~base_path task_id =
+  Filename.concat (store_dir ~base_path) (task_id ^ ".lock")
+
 (* --- codec --------------------------------------------------------------- *)
 
 let status_to_json = function
@@ -241,9 +244,34 @@ let read_owned ~base_path ~owner task_id =
   let* () = authorize_owner ~owner r in
   Ok r
 
+(* --- work lock ------------------------------------------------------------ *)
+
+let remove_work_lock ~base_path task_id =
+  match Unix.unlink (work_lock_path ~base_path task_id) with
+  | () | (exception Unix.Unix_error (Unix.ENOENT, _, _)) -> ()
+  | exception Unix.Unix_error (err, fn, arg) ->
+    Log.Mcp.warn "MCP task %s lock file not removed: %s" task_id
+      (error_to_string (filesystem_error err fn arg))
+
+let hold_work_lock ~sw ~base_path task_id =
+  let lock_path = work_lock_path ~base_path task_id in
+  match
+    Unix.close
+      (Unix.openfile lock_path
+         [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ]
+         0o600)
+  with
+  | exception Unix.Unix_error (err, fn, arg) -> Error (filesystem_error err fn arg)
+  | () ->
+    (match File_lock_eio.acquire_liveness_lock ~sw ~lock_path with
+     | Ok () -> Ok ()
+     | Error e ->
+       remove_work_lock ~base_path task_id;
+       Error (Storage_failed (File_lock_eio.durable_lock_error_to_string e)))
+
 (* --- operations ---------------------------------------------------------- *)
 
-let create ~base_path ~owner ~tool_name ~now =
+let create ~sw ~base_path ~owner ~tool_name ~now =
   let r =
     { task_id = id_prefix ^ Random_id.hex ~bytes:id_hex_bytes
     ; owner
@@ -256,12 +284,17 @@ let create ~base_path ~owner ~tool_name ~now =
     }
   in
   let* () = prepare_store ~base_path in
-  with_store_lock ~base_path (fun () ->
-    match read_record ~base_path r.task_id with
-    | Error (Not_found _) -> write_record ~base_path r
-    | Ok _ -> Error (Storage_failed "MCP task id already exists")
-    | Error (Invalid_task_id _ | Already_terminal _ | Storage_failed _ | Corrupt_record _)
-      as failure -> failure)
+  let* () = hold_work_lock ~sw ~base_path r.task_id in
+  let created =
+    with_store_lock ~base_path (fun () ->
+      match read_record ~base_path r.task_id with
+      | Error (Not_found _) -> write_record ~base_path r
+      | Ok _ -> Error (Storage_failed "MCP task id already exists")
+      | Error (Invalid_task_id _ | Already_terminal _ | Storage_failed _ | Corrupt_record _)
+        as failure -> failure)
+  in
+  if Result.is_error created then remove_work_lock ~base_path r.task_id;
+  created
 
 let get ~base_path ~owner task_id = read_owned ~base_path ~owner task_id
 
@@ -277,7 +310,49 @@ let update ~base_path ~task_id ~authorize ~now ?status_message status =
         { r with status; status_message; updated_at = now })
 
 let transition ~base_path ~task_id ?status_message ~now status =
-  update ~base_path ~task_id ~authorize:(fun _ -> Ok ()) ~now ?status_message status
+  let* r =
+    update ~base_path ~task_id ~authorize:(fun _ -> Ok ()) ~now ?status_message status
+  in
+  (* Only a finished record may lose its lock file: a missing one means that
+     nobody is working. *)
+  if is_terminal r.status then remove_work_lock ~base_path r.task_id;
+  Ok r
+
+let interrupted =
+  Failed
+    { code = Mcp_error_code.to_wire_code Mcp_error_code.Internal_error
+    ; message = "The server could not record a result. The work may have run."
+    }
+
+let poll ~base_path ~owner ~now task_id =
+  let* r = read_owned ~base_path ~owner task_id in
+  if is_terminal r.status then Ok r
+  else
+    let task_id = r.task_id in
+    let end_abandoned () =
+      match transition ~base_path ~task_id ~now interrupted with
+      | Ok _ as failed -> failed
+      | Error (Already_terminal _) ->
+        (* The work finished after the first read. The check made this lock
+           file again. *)
+        remove_work_lock ~base_path task_id;
+        read_owned ~base_path ~owner task_id
+      | Error (Invalid_task_id _ | Not_found _ | Storage_failed _ | Corrupt_record _) as e ->
+        e
+    in
+    match
+      File_lock_eio.try_with_liveness_lock
+        ~lock_path:(work_lock_path ~base_path task_id)
+        end_abandoned
+    with
+    | Ok File_lock_eio.Held_elsewhere -> Ok r
+    | Ok (File_lock_eio.Claimed outcome) -> outcome
+    | Error e ->
+      (* A task that finishes during the check takes its lock file away, which
+         the check reports as an error. Only the record tells that apart. *)
+      let* again = read_owned ~base_path ~owner task_id in
+      if is_terminal again.status then Ok again
+      else Error (Storage_failed (File_lock_eio.durable_lock_error_to_string e))
 
 let cancel_requested_message =
   "Cancellation received. The work is not stopped; its actual result will be recorded here."

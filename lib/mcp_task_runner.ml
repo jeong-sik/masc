@@ -4,11 +4,6 @@ let internal_failure message =
   S.Failed
     { code = Mcp_error_code.to_wire_code Mcp_error_code.Internal_error; message }
 
-(* What a task ends with when its call was interrupted before it answered. The
-   call may already have changed something, so this must not read as undone. *)
-let interrupted =
-  internal_failure "The server could not record a result. The work may have run."
-
 let status_of_response response =
   match response with
   | `Assoc fields ->
@@ -36,7 +31,46 @@ let record_outcome ~base_path ~task_id ~now status =
 
 let start ?(on_settled = fun () -> ()) ~sw ~base_path ~owner ~tool_name ~now ~id run =
   Eio.Switch.check sw;
-  match S.create ~base_path ~owner ~tool_name ~now:(now ()) with
+  let created, set_created = Eio.Promise.create () in
+  let work () =
+    (* This switch holds the task's work lock: from before the id is handed out
+       until after the outcome was written, or could not be. *)
+    Eio.Switch.run @@ fun lock_sw ->
+    match S.create ~sw:lock_sw ~base_path ~owner ~tool_name ~now:(now ()) with
+    | exception exn ->
+      Eio.Promise.resolve_error set_created exn;
+      `Not_started
+    | Error _ as refused ->
+      Eio.Promise.resolve_ok set_created refused;
+      `Not_started
+    | Ok record as accepted ->
+      Eio.Promise.resolve_ok set_created accepted;
+      let settle status =
+        Eio.Cancel.protect (fun () ->
+          record_outcome ~base_path ~task_id:record.task_id ~now status)
+      in
+      (match
+         Eio.Fiber.yield ();
+         Eio.Switch.run run
+       with
+       | response ->
+         settle (status_of_response response);
+         `Settled
+       | exception Eio.Cancel.Cancelled _ ->
+         settle S.interrupted;
+         `Interrupted
+       | exception exn ->
+         settle
+           (internal_failure
+              (Printf.sprintf "tool call raised %s" (Printexc.to_string exn)));
+         `Settled)
+  in
+  Eio.Fiber.fork ~sw (fun () ->
+    match work () with
+    | `Settled -> on_settled ()
+    | `Interrupted | `Not_started -> ());
+  (* The fiber above is already running and always resolves this. *)
+  match Eio.Cancel.protect (fun () -> Eio.Promise.await_exn created) with
   | Error e ->
     (* Internal_error: the request was valid; the server could not persist
        the task, so it hands out no id and runs nothing. *)
@@ -44,31 +78,5 @@ let start ?(on_settled = fun () -> ()) ~sw ~base_path ~owner ~tool_name ~now ~id
       (Mcp_error_code.to_wire_code Mcp_error_code.Internal_error)
       (S.error_to_string e)
   | Ok record ->
-    let task_id = record.task_id in
-    let settle status =
-      Eio.Cancel.protect (fun () ->
-        record_outcome ~base_path ~task_id ~now status)
-    in
-    (match Eio.Switch.get_error sw with
-     | Some exn ->
-       settle interrupted;
-       raise exn
-     | None ->
-       Eio.Fiber.fork ~sw (fun () ->
-         match
-           Eio.Fiber.yield ();
-           Eio.Switch.run run
-         with
-         | response ->
-           settle (status_of_response response);
-           on_settled ()
-         | exception Eio.Cancel.Cancelled _ -> settle interrupted
-         | exception exn ->
-           let status =
-             internal_failure
-               (Printf.sprintf "tool call raised %s" (Printexc.to_string exn))
-           in
-           settle status;
-           on_settled ()));
     Mcp_transport_protocol.make_response ~id
       (`Assoc (("resultType", `String "task") :: S.task_fields record))

@@ -3769,7 +3769,7 @@ let test_handle_request_routes_task_methods_to_the_store () =
   let owner = { Masc.Mcp_task_store.workspace = base_path; agent_name = "test-operator" } in
   let task =
     match
-      Masc.Mcp_task_store.create ~base_path ~owner ~tool_name:"masc_keeper_msg"
+      Masc.Mcp_task_store.create ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg"
         ~now:"2026-12-01T00:00:00Z"
     with
     | Ok task -> task

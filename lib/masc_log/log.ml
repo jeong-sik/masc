@@ -477,8 +477,8 @@ module Ring = struct
             raise (Sys_error (path ^ ": sink shrank during tail inspection"));
           if Bytes.get tail 0 <> '\n' then begin
             (* Do not truncate or replay ambiguous failed bytes. Separate
-               their row from future records; [fold_jsonl_lines] warns and
-               skips malformed JSON but still strictly decodes valid rows. *)
+               their row from future records; a restore warns and skips
+               malformed JSON but still strictly decodes valid rows. *)
             output_char oc '\n';
             flush oc
           end
@@ -1052,53 +1052,64 @@ module Ring = struct
              (Printf.sprintf "expected JSON object, got %s"
                 (Yojson.Safe.to_string json)))
 
+  let restore_block_bytes = 1024 * 1024
+
+  (* The last [want] entries of a day file, oldest first. The file is read
+     back from its end, so the rows before them are neither read nor decoded.
+     A file that is not there holds none.
+
+     A row that is JSON but no entry raises [Entry_decode_error], the same as
+     at every other boundary. A line that is not JSON is skipped with the
+     warning every JSONL reader prints. *)
+  let newest_entries path ~want =
+    let source = path ^ ", counted from its end" in
+    let seen = ref 0 in
+    (* Puts [lines], the newest first, before [entries]. *)
+    let rec take ~want entries = function
+      | [] -> want, entries
+      | _ :: _ when want = 0 -> 0, entries
+      | line :: older ->
+          (match String.trim line with
+           | "" -> take ~want entries older
+           | row ->
+               incr seen;
+               (match Fs_compat.parse_jsonl_line ~source ~line_no:!seen row with
+                | None -> take ~want entries older
+                | Some json -> take ~want:(want - 1) (entry_of_json json :: entries) older))
+    in
+    (* [cut] is the end of the line that starts before [stop]. *)
+    let rec back ~stop ~cut ~want entries =
+      if want = 0 then entries
+      else if stop = 0 then snd (take ~want entries [ cut ])
+      else
+        let from = Int.max 0 (stop - restore_block_bytes) in
+        let block = Fs_compat.read_slice ~path ~from ~len:(stop - from) in
+        match String.split_on_char '\n' (block ^ cut) with
+        | [] -> entries
+        | cut :: lines ->
+            let want, entries = take ~want entries (List.rev lines) in
+            back ~stop:from ~cut ~want entries
+    in
+    match Unix.stat path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> []
+    | { Unix.st_size; _ } -> back ~stop:st_size ~cut:"" ~want []
+
+  (* Fills the ring with the newest [capacity] entries of today's file, and of
+     yesterday's when today's holds fewer. *)
   let load_from_file dir =
     ensure_dir dir;
-    let today = date_string () in
-    (* Load today's and yesterday's logs *)
-    (* #10392: yesterday's filename uses the same UTC convention as
-       [date_string] so [load_from_file] re-reads what was actually
-       written.  Pre-fix this used [Unix.localtime] which on KST hosts
-       loaded a file 9 hours skewed from the today computation. *)
-    let yesterday = format_utc_date_of (Time_compat.now () -. 86400.0) in
-    (* Drive the fold into a bounded [Queue.t] sized to [capacity].
-       Each new entry pushes onto the tail; if the queue overflows
-       past [capacity] we drop the head (oldest seen).  Combined with
-       the yesterday-then-today fold order this keeps the last
-       [capacity] entries across both files in O(capacity) live
-       memory — the previous accumulator built an unbounded
-       per-file list and only trimmed *after* concatenation, so a
-       full daily log allocated O(line_count) entry records on
-       boot even when [capacity] was much smaller.
-
-       [Fs_compat.fold_jsonl_lines] also gives us non-blocking IO
-       under Eio and max-line-size enforcement via the [~max_size:16 MiB]
-       cap on [Eio.Buf_read.of_flow] (which [Buf_read.lines] then
-       streams under).
-
-       A row that does not decode raises [Entry_decode_error] here, the
-       same as at every other boundary. This fold used to swallow that so
-       rows written before the typed encoder ([raw_level] /
-       [normalized_level] / [legacy_classified]) could pass through as a
-       WARN; those schemas are gone and nothing writes them. *)
-    let buf_ring : entry Queue.t = Queue.create () in
-    (* Highest sequence any row on disk carries, counted over every decoded
-       row rather than the [capacity]-bounded tail the queue keeps: a file
-       whose tail comes from a short-lived run can hold a lower maximum
-       than an earlier run wrote. *)
-    let max_seq_on_disk = ref (-1) in
-    let push_file path =
-      Fs_compat.fold_jsonl_lines
-        ~init:()
-        ~f:(fun () ~line_no:_ json ->
-          let e = entry_of_json json in
-          if e.seq > !max_seq_on_disk then max_seq_on_disk := e.seq;
-          Queue.add e buf_ring;
-          if Queue.length buf_ring > capacity then ignore (Queue.pop buf_ring))
-        path
+    let today = newest_entries (log_file_path dir (date_string ())) ~want:capacity in
+    let restored =
+      match capacity - List.length today with
+      | 0 -> today
+      | want ->
+          (* #10392: yesterday's filename uses the same UTC convention as
+             [date_string] so this re-reads what was actually written.
+             Pre-fix this used [Unix.localtime] which on KST hosts loaded a
+             file 9 hours skewed from the today computation. *)
+          let yesterday = format_utc_date_of (Time_compat.now () -. 86400.0) in
+          newest_entries (log_file_path dir yesterday) ~want @ today
     in
-    push_file (log_file_path dir yesterday);
-    push_file (log_file_path dir today);
     (* [total] is process-local but the JSONL sink is per-UTC-day and
        append-only, so a restart used to re-issue sequences that rows
        already in the file carry.  Measured on
@@ -1107,18 +1118,22 @@ module Ring = struct
        [seq] identified no row, and a dashboard cursor taken before a
        restart landed in the middle of the reissued range, silently
        skipping or replaying records.  Resuming above the on-disk maximum
-       keeps the sequence a key for the whole file. *)
-    let base_seq = !max_seq_on_disk + 1 in
+       keeps the sequence a key for the whole file.
+
+       The restored rows hold that maximum. One process at a time appends
+       here, the one that holds the workspace lease, and it starts above every
+       row it restored, so no row before them has a higher sequence. *)
+    let base_seq = 1 + List.fold_left (fun highest e -> Int.max highest e.seq) (-1) restored in
     Stdlib.Mutex.protect ring_mutex (fun () ->
       let next = ref base_seq in
-      Queue.iter
+      List.iter
         (fun e ->
           buf.(!next mod capacity) <- { e with seq = !next };
           incr next)
-        buf_ring;
+        restored;
       Atomic.set first_seq base_seq;
       Atomic.set total !next);
-    Queue.length buf_ring
+    List.length restored
 
   type sink_io_failure =
     | Unix_failure of { error : Unix.error; call : string; path : string }

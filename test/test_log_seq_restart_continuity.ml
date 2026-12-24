@@ -20,8 +20,8 @@ open Masc
 
 let high_seq_on_disk = 90_000
 
-let utc_today () =
-  let tm = Unix.gmtime (Unix.gettimeofday ()) in
+let utc_day ~days_ago =
+  let tm = Unix.gmtime (Unix.gettimeofday () -. (float_of_int days_ago *. 86400.0)) in
   Printf.sprintf
     "%04d-%02d-%02d"
     (tm.Unix.tm_year + 1900)
@@ -46,22 +46,23 @@ let rec rm_rf path =
     end
     else Sys.remove path
 
+let write_day dir ~days_ago lines =
+  let path =
+    Filename.concat dir (Printf.sprintf "system_log_%s.jsonl" (utc_day ~days_ago))
+  in
+  Out_channel.with_open_bin path (fun oc ->
+    List.iter (fun line -> output_string oc (line ^ "\n")) lines);
+  path
+
 let write_restart_shaped_log dir =
   rm_rf dir;
   Sys.mkdir dir 0o755;
-  let path =
-    Filename.concat dir (Printf.sprintf "system_log_%s.jsonl" (utc_today ()))
-  in
-  let oc = open_out path in
-  List.iter
-    (fun line -> output_string oc (line ^ "\n"))
+  write_day dir ~days_ago:0
     [ row ~seq:0 ~message:"run-a first"
     ; row ~seq:1 ~message:"run-a second"
     ; row ~seq:high_seq_on_disk ~message:"run-a last before restart"
     ; row ~seq:2 ~message:"run-b reissued 2"
-    ];
-  close_out oc;
-  path
+    ]
 
 let restored_rows = 4
 
@@ -106,6 +107,68 @@ let test_next_sequence_clears_every_sequence_on_disk () =
   Alcotest.(check bool) "the daily file is still the sink" true (Sys.file_exists path);
   rm_rf dir
 
+let restored_messages () =
+  Log.Ring.recent ~limit:Log.Ring.capacity ()
+  |> List.map (fun (entry : Log.Ring.entry) -> entry.message)
+
+(* A day file grows to hundreds of thousands of rows. The first row here is
+   JSON but no log entry, so a restore that decoded the whole file would refuse
+   to start. The rows take several read blocks, so some of them lie across two. *)
+let test_only_the_newest_rows_are_read () =
+  let dir = Filename.temp_dir "masc-test-log-restore-tail" "" in
+  let extra = 5 in
+  let last = Log.Ring.capacity + extra - 1 in
+  let message index = Printf.sprintf "row %d" index in
+  let rows = List.init (last + 1) (fun index -> row ~seq:index ~message:(message index)) in
+  ignore (write_day dir ~days_ago:0 ("{}" :: rows) : string);
+  open_file_sink dir;
+  let messages = restored_messages () in
+  Alcotest.(check int) "the ring is full" Log.Ring.capacity (List.length messages);
+  Alcotest.(check bool)
+    "it holds the newest rows, each once and in their order"
+    true
+    (List.equal String.equal (List.init Log.Ring.capacity (fun i -> message (last - i))) messages);
+  Alcotest.(check int)
+    "the sequence resumes above the last row"
+    (last + 1)
+    (Log.Ring.bounds ()).Log.Ring.start_seq;
+  rm_rf dir
+
+let test_yesterday_fills_what_today_lacks () =
+  let dir = Filename.temp_dir "masc-test-log-restore-two-days" "" in
+  ignore
+    (write_day dir ~days_ago:1
+       [ row ~seq:7 ~message:"yesterday first"; row ~seq:8 ~message:"yesterday last" ]
+     : string);
+  ignore (write_day dir ~days_ago:0 [ row ~seq:9 ~message:"today" ] : string);
+  open_file_sink dir;
+  Alcotest.(check (list string))
+    "today's rows follow yesterday's"
+    [ "today"; "yesterday last"; "yesterday first" ]
+    (restored_messages ());
+  rm_rf dir
+
+(* A row longer than a read block, in letters of three bytes each, lies across
+   several blocks and is cut inside letters. A stop in the middle of a write
+   leaves the last row without its line break, or a line that is no JSON. *)
+let test_rows_cut_by_a_block_or_a_stop_are_whole () =
+  let dir = Filename.temp_dir "masc-test-log-restore-cut" "" in
+  let letters = 800_000 in
+  let long = String.concat "" (List.init letters (fun _ -> "\xed\x95\x9c")) in
+  ignore (write_day dir ~days_ago:1 [] : string);
+  let path =
+    write_day dir ~days_ago:0
+      [ row ~seq:1 ~message:"before"; {|{"seq":2,"ts":|}; row ~seq:3 ~message:long ]
+  in
+  Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 path (fun oc ->
+    output_string oc (row ~seq:4 ~message:"no line break"));
+  open_file_sink dir;
+  Alcotest.(check bool)
+    "each row once, whole and in order"
+    true
+    (List.equal String.equal [ "no line break"; long; "before" ] (restored_messages ()));
+  rm_rf dir
+
 let () =
   Alcotest.run
     "log_seq_restart_continuity"
@@ -114,5 +177,17 @@ let () =
             "the sequence resumes above the file"
             `Quick
             test_next_sequence_clears_every_sequence_on_disk
+        ; Alcotest.test_case
+            "only the newest rows are read"
+            `Quick
+            test_only_the_newest_rows_are_read
+        ; Alcotest.test_case
+            "yesterday fills what today lacks"
+            `Quick
+            test_yesterday_fills_what_today_lacks
+        ; Alcotest.test_case
+            "rows cut by a block or a stop are whole"
+            `Quick
+            test_rows_cut_by_a_block_or_a_stop_are_whole
         ] )
     ]

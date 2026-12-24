@@ -91,8 +91,6 @@ let init () =
     [ 0.001; 0.005; 0.01; 0.05; 0.1; 0.5; 1.0; 5.0; 10.0 ];
   reg "masc_file_lock_acquire_seconds"
     [ 0.001; 0.005; 0.01; 0.05; 0.1; 0.5; 1.0; 5.0; 10.0 ];
-  reg "masc_cache_stuck_elapsed_seconds"
-    [ 0.1; 0.5; 1.0; 5.0; 10.0; 30.0; 60.0; 300.0; 600.0 ];
   reg "gen_ai.client.token.usage"
     [ 1.0; 10.0; 100.0; 1000.0; 10000.0; 100000.0; 1000000.0 ];
   reg "mcp.client.operation.duration"

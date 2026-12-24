@@ -267,9 +267,9 @@ let settle ~batch ~task failure =
       seen.batch == batch &&
       Server_state_product_laws.Inventory.outstanding
         String.equal task current.pending_lazy_tasks in
-    match Runtime_concurrency_laws.settle_slot active (Published failure) with
-    | Preserve | Evict -> ()
-    | Install error ->
+    match Runtime_concurrency_laws.publish_while_current active failure with
+    | None -> ()
+    | Some error ->
       let event = match error with
         | None -> Lazy_task_queue.Task_finish task
         | Some error -> Task_fail {task; error} in

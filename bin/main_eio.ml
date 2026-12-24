@@ -629,14 +629,8 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
   (* Enable Eio-aware locking globally (single call replaces per-module enable_eio) *)
   Eio_guard.enable ();
 
-  (* Set global clock for Time_compat (Eio-native timestamps).
-     Dashboard_cache.now() reads from Time_compat directly. *)
+  (* Set global clock for Time_compat (Eio-native timestamps). *)
   Time_compat.set_clock (Eio.Stdenv.clock env);
-
-  (* Register the clock with Dashboard_cache so every
-     [get_or_compute] runs under a timeout. Without this the 37 call sites that
-     do not pass a clock compute without any ceiling. *)
-  Dashboard_cache.set_default_clock (Eio.Stdenv.clock env);
 
   (* Wire Runtime_events listener. After masc#18567 removed dead
      [Http_server_eio.start] (the only prior production caller), this

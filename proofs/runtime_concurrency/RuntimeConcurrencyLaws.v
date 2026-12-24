@@ -5,29 +5,24 @@
     - Fiber-local turn-switch vs root-switch resolution ([Eio_context.get_switch_opt]):
       [switch_resolution], [all_switch_resolutions], [resolve_switch_source],
       and lazy [resolve_switch_lazy]
-    - Dashboard cache claim-holder and unfinished stale-restore matrix
-      ([Dashboard_cache]): [claim_holder], [claim_actor], [holder_of_actor],
-      [try_claim_holder], [abandon_decision], [decide_owner_abandon],
-      [stale_origin], polymorphic [unfinished_kind], polymorphic
-      [stale_restore_action], [decide_stale_restore], [claim_at], [claim_raised],
-      [settle_slot], and [check_wait]
+    - A worker's result replaces the published one only while that worker is
+      current ([Server_startup_state], [Server_rocq_source_events]):
+      [publish_while_current]
 
     Proof-only unbounded models (not extracted):
     1. Global switch-swap hierarchy and concurrent server-fork race refutation
     2. Fiber-local turn-switch binding and server-binding leak refutation
     3. HTTP connection pool single-owner lifecycle and double-release refutation
     4. Cooperative drain yield and spin-without-yield starvation refutation
-    5. Dashboard cache SWR slot lifecycle and background-cancel zombie refutation
-    6. Per-path mutex table pruning and unguarded prune duplicate-mutex refutation
-    7. JSON body serialization/transmission integrity and truncation refutation
-    8. Non-blocking SSE broadcast fanout and blocking-push stall refutation
-    9. FIFO single-slot scheduler and timeout-without-release stuck refutation
-    10. Cache claim contention, abandonment, settlement and owner progress *)
+    5. Per-path mutex table pruning and unguarded prune duplicate-mutex refutation
+    6. JSON body serialization/transmission integrity and truncation refutation
+    7. Non-blocking SSE broadcast fanout and blocking-push stall refutation
+    8. FIFO single-slot scheduler and timeout-without-release stuck refutation *)
 
 From Stdlib Require Import Bool List Arith Lia.
 Import ListNotations.
 
-(** * 1. Extracted Cores: Eio_context Switch Resolution & Dashboard_cache Laws *)
+(** * 1. Extracted Cores: Eio_context Switch Resolution and Publication *)
 
 Inductive switch_resolution : Type :=
 | Sr_turn_switch
@@ -81,121 +76,22 @@ Proof.
     destruct (live r) eqn:L; intuition congruence.
 Qed.
 
-Inductive claim_holder : Type :=
-| Ch_unclaimed
-| Ch_owner_job
-| Ch_waiting_job
-| Ch_abandoned.
+(** Several workers can finish work for one published value. Only the current
+    one replaces it, so a superseded worker changes nothing. *)
+Definition publish_while_current {A : Type} (current : bool) (value : A)
+    : option A :=
+  if current then Some value else None.
 
-Definition all_claim_holders : list claim_holder :=
-  [ Ch_unclaimed; Ch_owner_job; Ch_waiting_job; Ch_abandoned ].
-
-Inductive claim_actor : Type :=
-| Ca_owner
-| Ca_waiter.
-
-Definition all_claim_actors : list claim_actor :=
-  [ Ca_owner; Ca_waiter ].
-
-Definition holder_of_actor (actor : claim_actor) : claim_holder :=
-  match actor with
-  | Ca_owner => Ch_owner_job
-  | Ca_waiter => Ch_waiting_job
-  end.
-
-Definition try_claim_holder
-    (cur : claim_holder) (actor : claim_actor) : option claim_holder :=
-  match cur with
-  | Ch_unclaimed => Some (holder_of_actor actor)
-  | Ch_owner_job => None
-  | Ch_waiting_job => None
-  | Ch_abandoned => None
-  end.
-
-Inductive abandon_decision : Type :=
-| Ad_abandoned_and_clear
-| Ad_keep_for_runner.
-
-Definition all_abandon_decisions : list abandon_decision :=
-  [ Ad_abandoned_and_clear; Ad_keep_for_runner ].
-
-Definition decide_owner_abandon (cur : claim_holder) : abandon_decision :=
-  match cur with
-  | Ch_unclaimed => Ad_abandoned_and_clear
-  | Ch_owner_job => Ad_keep_for_runner
-  | Ch_waiting_job => Ad_keep_for_runner
-  | Ch_abandoned => Ad_keep_for_runner
-  end.
-
-Inductive stale_origin : Type :=
-| So_seeded
-| So_computed
-| So_timeout.
-
-Definition all_stale_origins : list stale_origin :=
-  [ So_seeded; So_computed; So_timeout ].
-
-#[universes(template=no)]
-Inductive unfinished_kind (A : Type) : Type :=
-| Uk_gave_up
-| Uk_timed_out (payload : A)
-| Uk_raised.
-Arguments Uk_gave_up {A}.
-Arguments Uk_timed_out {A} payload.
-Arguments Uk_raised {A}.
-
-Definition all_unfinished_unit : list (unfinished_kind unit) :=
-  [ Uk_gave_up; Uk_timed_out tt; Uk_raised ].
-
-#[universes(template=no)]
-Inductive stale_restore_action (A : Type) : Type :=
-| Sra_keep_with_backoff
-| Sra_replace_with_timeout (payload : A)
-| Sra_expire_immediately.
-Arguments Sra_keep_with_backoff {A}.
-Arguments Sra_replace_with_timeout {A} payload.
-Arguments Sra_expire_immediately {A}.
-
-Definition all_stale_restore_unit : list (stale_restore_action unit) :=
-  [ Sra_keep_with_backoff; Sra_replace_with_timeout tt; Sra_expire_immediately ].
-
-Definition decide_stale_restore {A : Type}
-    (origin : stale_origin) (unfinished : unfinished_kind A)
-  : stale_restore_action A :=
-  match origin with
-  | So_computed => Sra_keep_with_backoff
-  | So_timeout => Sra_keep_with_backoff
-  | So_seeded =>
-    match unfinished with
-    | Uk_gave_up => Sra_keep_with_backoff
-    | Uk_timed_out payload => Sra_replace_with_timeout payload
-    | Uk_raised => Sra_expire_immediately
-    end
-  end.
+Theorem publish_while_current_iff {A : Type} current (value published : A) :
+  publish_while_current current value = Some published <->
+  current = true /\ published = value.
+Proof. destruct current; simpl; intuition congruence. Qed.
 
 Theorem all_enumerations_complete_and_nodup :
-  (forall x, In x all_switch_resolutions) /\ NoDup all_switch_resolutions /\
-  (forall x, In x all_claim_holders) /\ NoDup all_claim_holders /\
-  (forall x, In x all_claim_actors) /\ NoDup all_claim_actors /\
-  (forall x, In x all_abandon_decisions) /\ NoDup all_abandon_decisions /\
-  (forall x, In x all_stale_origins) /\ NoDup all_stale_origins /\
-  (forall x : unfinished_kind unit, In x all_unfinished_unit) /\ NoDup all_unfinished_unit /\
-  (forall x : stale_restore_action unit, In x all_stale_restore_unit) /\ NoDup all_stale_restore_unit.
+  (forall x, In x all_switch_resolutions) /\ NoDup all_switch_resolutions.
 Proof.
-  repeat split.
+  split.
   - intros []; simpl; tauto.
-  - repeat constructor; simpl; intuition discriminate.
-  - intros []; simpl; tauto.
-  - repeat constructor; simpl; intuition discriminate.
-  - intros []; simpl; tauto.
-  - repeat constructor; simpl; intuition discriminate.
-  - intros []; simpl; tauto.
-  - repeat constructor; simpl; intuition discriminate.
-  - intros []; simpl; tauto.
-  - repeat constructor; simpl; intuition discriminate.
-  - intros [| [] |]; simpl; tauto.
-  - repeat constructor; simpl; intuition discriminate.
-  - intros [| [] |]; simpl; tauto.
   - repeat constructor; simpl; intuition discriminate.
 Qed.
 
@@ -214,58 +110,6 @@ Proof.
   - intros []; simpl; discriminate.
   - intros; reflexivity.
   - intros; reflexivity.
-Qed.
-
-Theorem claim_holder_single_winner_and_abandon_safe :
-  (forall cur actor next,
-     try_claim_holder cur actor = Some next <->
-     cur = Ch_unclaimed /\ next = holder_of_actor actor) /\
-  (forall a1 a2 h1,
-     try_claim_holder Ch_unclaimed a1 = Some h1 ->
-     try_claim_holder h1 a2 = None /\
-     decide_owner_abandon h1 = Ad_keep_for_runner).
-Proof.
-  split.
-  - intros [] [] next; simpl; split; intro H.
-    + inversion H; split; reflexivity.
-    + destruct H as [_ Heq]; subst; reflexivity.
-    + inversion H; split; reflexivity.
-    + destruct H as [_ Heq]; subst; reflexivity.
-    + discriminate.
-    + destruct H as [Hc _]; discriminate.
-    + discriminate.
-    + destruct H as [Hc _]; discriminate.
-    + discriminate.
-    + destruct H as [Hc _]; discriminate.
-    + discriminate.
-    + destruct H as [Hc _]; discriminate.
-    + discriminate.
-    + destruct H as [Hc _]; discriminate.
-    + discriminate.
-    + destruct H as [Hc _]; discriminate.
-  - intros [] [] h1 H; simpl in H; inversion H; subst; simpl; split; reflexivity.
-Qed.
-
-Theorem decide_stale_restore_laws :
-  (forall A (origin : stale_origin) (unfinished : unfinished_kind A),
-     decide_stale_restore origin unfinished = Sra_expire_immediately <->
-     origin = So_seeded /\ unfinished = Uk_raised) /\
-  (forall A (origin : stale_origin) (unfinished : unfinished_kind A) (p : A),
-     decide_stale_restore origin unfinished = Sra_replace_with_timeout p <->
-     origin = So_seeded /\ unfinished = Uk_timed_out p) /\
-  (forall A (unfinished : unfinished_kind A),
-     decide_stale_restore So_computed unfinished = Sra_keep_with_backoff /\
-     decide_stale_restore So_timeout unfinished = Sra_keep_with_backoff).
-Proof.
-  split; [| split].
-  - intros A [] []; simpl; split; intro H;
-      try (split; reflexivity); try discriminate;
-      destruct H as [Ho Hu]; discriminate.
-  - intros A [] [] p; simpl; split; intro H;
-      try (inversion H; subst; split; reflexivity);
-      try discriminate;
-      destruct H as [Ho Hu]; try discriminate; inversion Hu; subst; reflexivity.
-  - intros A []; simpl; split; reflexivity.
 Qed.
 
 (** * 2. Proof-Only Models — Switch Hierarchy and HTTP Pool Lifecycle *)
@@ -855,129 +699,7 @@ Proof.
   split; [exact (Hreach (S safety_bound)) | simpl; split; lia].
 Qed.
 
-(** ** 3b. Dashboard cache SWR slot lifecycle model *)
-
-Inductive dcs_slot : Type :=
-| Dcs_absent
-| Dcs_fresh
-| Dcs_stale
-| Dcs_expired
-| Dcs_computing_fg
-| Dcs_computing_bg
-| Dcs_computing_zombie.
-
-Record dcs_state : Type := mk_dcs_state {
-  dcs_cur_slot : dcs_slot;
-  dcs_active_fibers : nat;
-  dcs_stale_reads : nat
-}.
-
-Definition init_dcs_state : dcs_state := mk_dcs_state Dcs_absent 0 0.
-
-Inductive dcs_clean_step : dcs_state -> dcs_state -> Prop :=
-| Dcs_req_miss : forall s,
-    (dcs_cur_slot s = Dcs_absent \/ dcs_cur_slot s = Dcs_expired) ->
-    dcs_clean_step s (mk_dcs_state Dcs_computing_fg (S (dcs_active_fibers s)) (dcs_stale_reads s))
-| Dcs_req_fresh : forall s,
-    dcs_cur_slot s = Dcs_fresh -> dcs_clean_step s s
-| Dcs_req_stale : forall s,
-    dcs_cur_slot s = Dcs_stale ->
-    dcs_clean_step s (mk_dcs_state Dcs_computing_bg (S (dcs_active_fibers s)) (dcs_stale_reads s))
-| Dcs_req_during_bg : forall s,
-    (dcs_cur_slot s = Dcs_computing_bg \/ dcs_cur_slot s = Dcs_computing_zombie) ->
-    dcs_clean_step s (mk_dcs_state (dcs_cur_slot s) (dcs_active_fibers s) (S (dcs_stale_reads s)))
-| Dcs_req_during_fg : forall s,
-    dcs_cur_slot s = Dcs_computing_fg -> dcs_clean_step s s
-| Dcs_fg_ok : forall s,
-    dcs_cur_slot s = Dcs_computing_fg ->
-    dcs_clean_step s (mk_dcs_state Dcs_fresh (dcs_active_fibers s - 1) (dcs_stale_reads s))
-| Dcs_fg_fail : forall s,
-    dcs_cur_slot s = Dcs_computing_fg ->
-    dcs_clean_step s (mk_dcs_state Dcs_absent (dcs_active_fibers s - 1) (dcs_stale_reads s))
-| Dcs_fg_cancel : forall s,
-    dcs_cur_slot s = Dcs_computing_fg ->
-    dcs_clean_step s (mk_dcs_state Dcs_absent (dcs_active_fibers s - 1) (dcs_stale_reads s))
-| Dcs_bg_ok : forall s,
-    dcs_cur_slot s = Dcs_computing_bg ->
-    dcs_clean_step s (mk_dcs_state Dcs_fresh (dcs_active_fibers s - 1) (dcs_stale_reads s))
-| Dcs_bg_fail : forall s,
-    dcs_cur_slot s = Dcs_computing_bg ->
-    dcs_clean_step s (mk_dcs_state Dcs_stale (dcs_active_fibers s - 1) (dcs_stale_reads s))
-| Dcs_expire_fresh : forall s,
-    dcs_cur_slot s = Dcs_fresh ->
-    dcs_clean_step s (mk_dcs_state Dcs_stale (dcs_active_fibers s) (dcs_stale_reads s))
-| Dcs_expire_stale : forall s,
-    dcs_cur_slot s = Dcs_stale ->
-    dcs_clean_step s (mk_dcs_state Dcs_expired (dcs_active_fibers s) (dcs_stale_reads s))
-| Dcs_poll_evict_fg : forall s,
-    dcs_cur_slot s = Dcs_computing_fg ->
-    dcs_clean_step s (mk_dcs_state Dcs_fresh (dcs_active_fibers s - 1) (dcs_stale_reads s)).
-
-Inductive dcs_clean_reachable : dcs_state -> dcs_state -> Prop :=
-| Dcs_refl : forall s, dcs_clean_reachable s s
-| Dcs_trans : forall s1 s2 s3, dcs_clean_reachable s1 s2 -> dcs_clean_step s2 s3 -> dcs_clean_reachable s1 s3.
-
-Inductive dcs_buggy_step : dcs_state -> dcs_state -> Prop :=
-| Dcs_bug_clean : forall s s', dcs_clean_step s s' -> dcs_buggy_step s s'
-| Dcs_bg_cancel : forall s,
-    dcs_cur_slot s = Dcs_computing_bg ->
-    dcs_buggy_step s (mk_dcs_state Dcs_computing_zombie (dcs_active_fibers s - 1) (dcs_stale_reads s)).
-
-Inductive dcs_buggy_reachable : dcs_state -> dcs_state -> Prop :=
-| Dcsb_refl : forall s, dcs_buggy_reachable s s
-| Dcsb_trans : forall s1 s2 s3, dcs_buggy_reachable s1 s2 -> dcs_buggy_step s2 s3 -> dcs_buggy_reachable s1 s3.
-
-Theorem dcs_no_zombie_slot :
-  forall s,
-    dcs_clean_reachable init_dcs_state s ->
-    dcs_cur_slot s <> Dcs_computing_zombie /\
-    ((dcs_cur_slot s = Dcs_computing_fg \/ dcs_cur_slot s = Dcs_computing_bg) ->
-     dcs_active_fibers s >= 1).
-Proof.
-  intros s Hreach.
-  remember init_dcs_state as s0 eqn:Hs0.
-  induction Hreach as [s0' | s1 s2 s3 Hreach IH Hstep]; subst.
-  - unfold init_dcs_state; simpl; split; [discriminate | intros [Hc | Hc]; discriminate].
-  - destruct (IH eq_refl) as [Hnz Hact].
-    inversion Hstep; subst; simpl.
-    + split; [discriminate | intros _; lia].
-    + exact (conj Hnz Hact).
-    + split; [discriminate | intros _; lia].
-    + split; [exact Hnz | exact Hact].
-    + exact (conj Hnz Hact).
-    + split; [discriminate | intros [Hc | Hc]; discriminate].
-    + split; [discriminate | intros [Hc | Hc]; discriminate].
-    + split; [discriminate | intros [Hc | Hc]; discriminate].
-    + split; [discriminate | intros [Hc | Hc]; discriminate].
-    + split; [discriminate | intros [Hc | Hc]; discriminate].
-    + split; [discriminate | intros [Hc | Hc]; discriminate].
-    + split; [discriminate | intros [Hc | Hc]; discriminate].
-    + split; [discriminate | intros [Hc | Hc]; discriminate].
-Qed.
-
-Theorem bug_dcs_bg_cancel_creates_zombie_slot :
-  exists s_bad,
-    dcs_buggy_reachable init_dcs_state s_bad /\
-    dcs_cur_slot s_bad = Dcs_computing_zombie.
-Proof.
-  set (s1 := mk_dcs_state Dcs_computing_fg 1 0).
-  set (s2 := mk_dcs_state Dcs_fresh 0 0).
-  set (s3 := mk_dcs_state Dcs_stale 0 0).
-  set (s4 := mk_dcs_state Dcs_computing_bg 1 0).
-  set (s5 := mk_dcs_state Dcs_computing_zombie 0 0).
-  exists s5; split; [| reflexivity].
-  eapply Dcsb_trans.
-  - eapply Dcsb_trans.
-    + eapply Dcsb_trans.
-      * eapply Dcsb_trans.
-        -- eapply Dcsb_trans; [apply Dcsb_refl | apply Dcs_bug_clean; exact (Dcs_req_miss init_dcs_state (or_introl eq_refl))].
-        -- apply Dcs_bug_clean; exact (Dcs_fg_ok s1 eq_refl).
-      * apply Dcs_bug_clean; exact (Dcs_expire_fresh s2 eq_refl).
-    + apply Dcs_bug_clean; exact (Dcs_req_stale s3 eq_refl).
-  - exact (Dcs_bg_cancel s4 eq_refl).
-Qed.
-
-(** ** 3c. Per-path mutex table pruning model *)
+(** ** 3b. Per-path mutex table pruning model *)
 
 Inductive fls_fiber_state : Type := Fls_idle | Fls_has_mu | Fls_has_flock | Fls_done.
 Inductive fls_freshness : Type := Fls_fresh | Fls_stale.
@@ -1143,7 +865,7 @@ Proof.
   split; [left; reflexivity | split; [left; reflexivity | lia]].
 Qed.
 
-(** ** 3d. JSON body serialization and transmission integrity model *)
+(** ** 3c. JSON body serialization and transmission integrity model *)
 
 Inductive obi_ser_state : Type := Obi_ser_pending | Obi_ser_done.
 Inductive obi_tx_state : Type := Obi_tx_pending | Obi_tx_sent.
@@ -1251,7 +973,7 @@ Proof.
   split; reflexivity.
 Qed.
 
-(** ** 3e. Non-blocking SSE broadcast fanout model *)
+(** ** 3d. Non-blocking SSE broadcast fanout model *)
 
 Record sse_state : Type := mk_sse_state {
   sse_depth : nat -> nat;
@@ -1384,7 +1106,7 @@ Proof.
   intro H; apply H; repeat split; lia.
 Qed.
 
-(** ** 3f. FIFO single-slot scheduler model *)
+(** ** 3e. FIFO single-slot scheduler model *)
 
 Record slot_sched_state : Type := mk_slot_sched_state {
   ss_queue : list nat;
@@ -1485,347 +1207,3 @@ Proof.
   intros [s_next [Hstep Ha0]].
   inversion Hstep; subst; simpl in *; try lia; discriminate.
 Qed.
-
-(** * A claimable Dashboard_cache miss, from installation to settlement.
-
-    [claim_at] is evaluated against the value observed immediately before
-    CAS. The CAS, not the earlier map lookup, linearizes the claim. A caller
-    outside the pool does not hold a worker and must not take a waiting job. *)
-Inductive claim_source := Owner_start | Worker_lookup | Fiber_lookup.
-
-Definition claim_at (source : claim_source) (cur : claim_holder) :=
-  match source with
-  | Owner_start => try_claim_holder cur Ca_owner
-  | Worker_lookup => try_claim_holder cur Ca_waiter
-  | Fiber_lookup => None
-  end.
-
-Inductive claim_outcome (A E : Type) :=
-| Published (entry : A)
-| Failed (error : E)
-| Released.
-Arguments Published {A E} entry.
-Arguments Failed {A E} error.
-Arguments Released {A E}.
-
-Definition claim_raised {A E : Type} (cancelled : bool) (error : E)
-    : claim_outcome A E := if cancelled then Released else Failed error.
-
-Inductive slot_effect (A : Type) := Install (entry : A) | Evict | Preserve.
-Arguments Install {A} entry.
-Arguments Evict {A}.
-Arguments Preserve {A}.
-
-(** A superseded runner still settles its own promise. Its answer cannot
-    replace a fresh slot or evict the new epoch, even on an exception. *)
-Definition settle_slot {A E : Type} (current : bool) (outcome : claim_outcome A E)
-    : slot_effect A :=
-  if current then
-    match outcome with
-    | Published value => Install value
-    | Failed _ | Released => Evict
-    end
-  else Preserve.
-
-Theorem cache_claim_sources :
-  (forall h, claim_at Fiber_lookup h = None) /\
-  (forall h, claim_at Worker_lookup h = Some Ch_waiting_job <-> h = Ch_unclaimed) /\
-  (forall h, claim_at Owner_start h = Some Ch_owner_job <-> h = Ch_unclaimed).
-Proof. repeat split; intros; destruct h; simpl in *; congruence. Qed.
-
-Theorem cache_settlement :
-  forall A E (value : A) (e : E) (o : claim_outcome A E),
-    settle_slot false o = Preserve /\
-    settle_slot true (E := E) (Published value) = Install value /\
-    settle_slot true (A := A) (Failed e) = Evict /\
-    settle_slot true (A := A) (E := E) Released = Evict /\
-    claim_raised (A := A) true e = Released /\
-    claim_raised (A := A) false e = Failed e.
-Proof. intros; repeat split. Qed.
-
-Module CacheClaim.
-
-(** Project one epoch after the miss installs a fresh promise. Pool jobs
-    awaiting their CAS are distinct from sleeping workers. A lookup can
-    lose to a claim or abandonment, even after the map has changed. A
-    completed runner frees a worker. Unrelated work and a losing owner
-    start stutter. The capacity argument covers CPU jobs of weight one
-    at any positive pool size, with no FIFO assumption. It does not model
-    multiplexed I/O weights. The theorem about [slot]
-    concerns the current epoch. External invalidation detaches it from the
-    map, as covered separately by [cache_settlement]. *)
-Inductive job := Owner | Waiter (id : nat).
-Definition actor j := match j with Owner => Ca_owner | Waiter _ => Ca_waiter end.
-Definition answer := claim_outcome unit unit.
-Inductive phase := Offered | Running (who : job) | Settled (who : job) (o : answer) | Aborted.
-Inductive slot := Computing | Ready | Absent.
-
-Record state := State {
-  status : phase;
-  cell : slot;
-  runners : list job;
-  looking : nat;
-  polling : nat;
-  owner_waits : bool
-}.
-
-Definition holder p :=
-  match p with
-  | Offered => Ch_unclaimed
-  | Running j | Settled j _ => holder_of_actor (actor j)
-  | Aborted => Ch_abandoned
-  end.
-
-Definition publish (o : answer) :=
-  match settle_slot true o with
-  | Install _ => Ready
-  | Evict => Absent
-  | Preserve => Computing
-  end.
-
-Definition initial := State Offered Computing [] 0 0 true.
-Definition safe n s :=
-  looking s + polling s + length (runners s) <= n /\
-  match status s with
-  | Offered => cell s = Computing /\ runners s = [] /\ polling s = 0 /\ owner_waits s = true
-  | Running j => cell s = Computing /\ runners s = [j]
-  | Settled _ o => cell s = publish o /\ runners s = [] /\ looking s + polling s < n
-  | Aborted => cell s = Absent /\ runners s = [] /\ owner_waits s = false
-  end.
-
-Inductive action := Lookup | Start | Finish (j : job) | Observe | GiveUp | Poll | Wake | Idle.
-Inductive step (n : nat) : state -> action -> state -> Prop :=
-| ReadSlot p r l k b :
-    l + k + length r < n ->
-    step n (State p Computing r l k b) Lookup (State p Computing r (S l) k b)
-| OwnerTakes p c r l k b :
-    l + k + length r < n ->
-    claim_at Owner_start (holder p) = Some Ch_owner_job ->
-    step n (State p c r l k b) Start (State (Running Owner) c (Owner :: r) l k b)
-| WaiterTakes p c r l k b id :
-    claim_at Worker_lookup (holder p) = Some Ch_waiting_job ->
-    step n (State p c r (S l) k b) Start
-      (State (Running (Waiter id)) c (Waiter id :: r) l k b)
-| Park p c r l k b :
-    claim_at Worker_lookup (holder p) = None ->
-    step n (State p c r (S l) k b) Poll (State p c r l (S k) b)
-| ReturnWorker p c r l k b :
-    step n (State p c r l (S k) b) Wake (State p c r l k b)
-| Complete j c l k b o :
-    step n (State (Running j) c [j] l k b) (Finish j)
-      (State (Settled j o) (publish o) [] l k b)
-| Abandon p c r l k :
-    decide_owner_abandon (holder p) = Ad_abandoned_and_clear ->
-    step n (State p c r l k true) GiveUp (State Aborted Absent r l k false)
-| OwnerLeaves p c r l k :
-    decide_owner_abandon (holder p) = Ad_keep_for_runner ->
-    step n (State p c r l k true) GiveUp (State p c r l k false)
-| ReadOutcome j o c r l k :
-    step n (State (Settled j o) c r l k true) Observe (State (Settled j o) c r l k false)
-| Stutter s : step n s Idle s.
-
-Lemma safe_step n s a t : safe n s -> step n s a t -> safe n t.
-Proof.
-  intros H T. destruct T; unfold safe in *; simpl in *.
-  - destruct p as [|j|j []|]; cbn [publish settle_slot] in *; intuition (congruence || lia).
-  - destruct p as [|[]|[] o|]; simpl in *; try discriminate; intuition (congruence || lia).
-  - destruct p as [|[]|[] o|]; simpl in *; try discriminate; intuition (congruence || lia).
-  - destruct p; simpl in *; try discriminate; intuition lia.
-  - destruct p; simpl in *; intuition lia.
-  - intuition lia.
-  - destruct p as [|[]|[] o|]; simpl in *; try discriminate; intuition.
-  - destruct p; simpl in *; try discriminate; intuition congruence.
-  - intuition.
-  - assumption.
-Qed.
-
-Inductive reachable n : state -> Prop :=
-| Begin : reachable n initial
-| Next s a t : reachable n s -> step n s a t -> reachable n t.
-
-Theorem invariant n s : 0 < n -> reachable n s -> safe n s.
-Proof.
-  intros B R. induction R.
-  - unfold initial, safe; simpl; intuition lia.
-  - eapply safe_step; eauto.
-Qed.
-
-Theorem no_inversion_single_runner n s :
-  0 < n -> reachable n s ->
-  (owner_waits s = true -> polling s < n) /\ length (runners s) <= 1 /\
-  (forall j, status s = Running j -> In j (runners s) /\ cell s = Computing).
-Proof.
-  intros B R. pose proof (invariant n s B R) as H.
-  destruct s as [[|j|j o|] c r l k b]; unfold safe in H; simpl in *;
-    destruct H as [L [C D]]; decompose [and] D; subst; simpl in *;
-    repeat split; intros; try lia; try discriminate; intuition congruence.
-Qed.
-
-(** Weak fairness is on the scheduler, the particular runner and the
-    observer. Cancellation is optional. A finite suffix of polling, work
-    ahead of the owner, lost CAS attempts or other stuttering is allowed.
-    A runner that never returns, raises, or exits its window violates the
-    runner fairness premise. *)
-Definition enabled n s a := exists t, step n s a t.
-Definition fair n (trace : nat -> state) (events : nat -> action) a :=
-  forall i, exists k, i <= k /\ (~ enabled n (trace k) a \/ events k = a).
-
-Section Trace.
-  Variable n : nat.
-  Variable x : nat -> state.
-  Variable ev : nat -> action.
-  Hypothesis workers : 0 < n.
-  Hypothesis init : x 0 = initial.
-  Hypothesis valid : forall k, step n (x k) (ev k) (x (S k)).
-  Hypothesis dispatch : fair n x ev Start.
-  Hypothesis exits : forall j, fair n x ev (Finish j).
-  Hypothesis observes : fair n x ev Observe.
-
-  Lemma legal k : safe n (x k).
-  Proof.
-    induction k; [rewrite init; apply invariant; [assumption|constructor]|].
-    eapply safe_step; eauto.
-  Qed.
-
-  Lemma until_change (P : state -> Prop) a i :
-    fair n x ev a ->
-    (forall s, safe n s -> P s -> enabled n s a) ->
-    (forall s t, step n s a t -> ~ P t) ->
-    exists k, i <= k /\ ~ P (x k).
-  Proof.
-    intros F E D. destruct (F i) as [k [L [N|A]]].
-    - exists k. split; [assumption|]. intro Pk. apply N, E; auto using legal.
-    - exists (S k). split; [lia|]. eapply D. rewrite <- A. apply valid.
-  Qed.
-
-  Lemma stable (P : state -> Prop) i k :
-    P (x i) -> i <= k -> (forall s a t, P s -> step n s a t -> P t) -> P (x k).
-  Proof.
-    intros H L T. induction L; [assumption|]. eapply T; eauto.
-  Qed.
-
-  Theorem claim_settles i j :
-    status (x i) = Running j ->
-    exists k o, i <= k /\ status (x k) = Settled j o.
-  Proof.
-    intro R.
-    destruct (until_change (fun s => status s = Running j) (Finish j) i (exits j))
-      as [k [L K]].
-    - intros [p c r l q b] H J. simpl in J; subst p.
-      unfold safe in H; simpl in H. destruct H as [_ [_ E]]; subst r.
-      eexists. apply (Complete _ _ _ _ _ _ Released).
-    - intros s t H. inversion H; discriminate.
-    - assert (H : status (x k) = Running j \/ exists o, status (x k) = Settled j o).
-      { apply (stable (fun s => status s = Running j \/ exists o, status s = Settled j o) i k);
-          [auto|assumption|].
-        intros s a t P T. destruct T; simpl in *; try assumption;
-          destruct P as [P|[o' P]]; try discriminate; try rewrite P in *;
-          try (destruct j; discriminate); try (destruct j, j0; discriminate);
-          try (inversion P; subst; eauto). }
-      destruct H as [H|[o H]]; [contradiction|]. exists k, o; auto.
-  Qed.
-
-  Lemma observer_returns i j o :
-    status (x i) = Settled j o ->
-    exists k, i <= k /\ owner_waits (x k) = false.
-  Proof.
-    intro R.
-    destruct (until_change
-      (fun s => status s = Settled j o /\ owner_waits s = true)
-      Observe i observes) as [k [L K]].
-    - intros [p c r l q b] _ [J W]. simpl in *; subst.
-      eexists; apply ReadOutcome.
-    - intros s t H. inversion H; simpl; intuition congruence.
-    - exists k. split; [assumption|].
-      assert (H : status (x k) = Settled j o).
-      { apply (stable (fun s => status s = Settled j o) i k); [assumption|assumption|].
-        intros s a t P T. destruct T; simpl in *; try assumption; try discriminate;
-          rewrite P in *; destruct j; try (destruct j0); discriminate. }
-      destruct (owner_waits (x k)); intuition.
-  Qed.
-
-  Theorem owner_returns i :
-    exists k, i <= k /\ owner_waits (x k) = false.
-  Proof.
-    destruct (until_change (fun s => status s = Offered) Start i dispatch)
-      as [k [L K]].
-    - intros [p c r l q b] H J. simpl in J; subst p.
-      unfold safe in H; simpl in H. destruct H as [_ [_ [E [K _]]]]; subst.
-      destruct l.
-      + eexists. apply OwnerTakes; [exact workers|reflexivity].
-      + eexists. apply (WaiterTakes _ _ _ _ _ _ _ 0); reflexivity.
-    - intros s t H. inversion H; discriminate.
-    - destruct (status (x k)) as [|j|j o|] eqn:P; [contradiction| | |].
-      + destruct (claim_settles k j P) as [l [o [L' S]]].
-        destruct (observer_returns l j o S) as [t [L'' E]]. exists t; split; [lia|assumption].
-      + destruct (observer_returns k j o P) as [t [L' E]]. exists t; split; [lia|assumption].
-      + exists k. pose proof (legal k) as H. unfold safe in H. rewrite P in H. tauto.
-  Qed.
-End Trace.
-
-(** The four faults have concrete counterexamples, starting at a miss or
-    after the worker wins. The monitors are independent of the step guards. *)
-Definition looked := State Offered Computing [] 1 0 true.
-Definition won := State (Running (Waiter 0)) Computing [Waiter 0] 0 0 true.
-
-Lemma read_slot n : 0 < n -> reachable n looked.
-Proof. intro B. eapply Next; [constructor|]. apply ReadSlot. exact B. Qed.
-
-Theorem waiter_can_win n : 0 < n -> reachable n won.
-Proof.
-  intro B. eapply Next; [apply read_slot; assumption|].
-  apply WaiterTakes; reflexivity.
-Qed.
-
-(** A late waiter can occupy the only worker after abandonment. The
-    queued owner has already left, so this is not an inversion. *)
-Theorem late_poll_after_abandon :
-  reachable 1 (State Aborted Absent [] 0 1 false).
-Proof.
-  eapply Next; [|apply Park; reflexivity].
-  eapply Next; [apply read_slot; lia|]. apply Abandon; reflexivity.
-Qed.
-
-Theorem polling_without_claim_inverts :
-  reachable 1 looked /\ ~ safe 1 (State Offered Computing [] 0 1 true).
-Proof. split; [apply read_slot; lia|]. unfold safe; simpl; lia. Qed.
-
-Theorem ignoring_claim_doubles_runners :
-  reachable 2 won /\
-  ~ safe 2 (State (status won) Computing (Owner :: runners won) 0 0 true).
-Proof. split; [apply waiter_can_win; lia|]. unfold safe, won; simpl; intuition congruence. Qed.
-
-Theorem failed_runner_must_settle :
-  reachable 1 won /\
-  ~ safe 1 (State (status won) Computing [] 0 0 true).
-Proof. split; [apply waiter_can_win; lia|]. unfold safe, won; simpl; intuition congruence. Qed.
-
-Theorem owner_cannot_evict_claimant :
-  reachable 1 won /\
-  ~ safe 1 (State (status won) Absent (runners won) 0 0 false).
-Proof. split; [apply waiter_can_win; lia|]. unfold safe, won; simpl; intuition congruence. Qed.
-End CacheClaim.
-
-(** On every lookup the request supplies the same deadline. Only the
-    currently observed slot supplies age, even when the request has already
-    waited through other epochs. A closed waiter never evicts the slot. *)
-Inductive wait_action (A : Type) :=
-| Wait_expired (closed : A)
-| Evict_stuck
-| Wait_current.
-Arguments Wait_expired {A} closed.
-Arguments Evict_stuck {A}.
-Arguments Wait_current {A}.
-
-Definition check_wait {A : Type} (expired : option A) (slot_overdue : bool) :=
-  match expired with
-  | Some reason => Wait_expired reason
-  | None => if slot_overdue then Evict_stuck else Wait_current
-  end.
-
-Theorem waiter_and_slot_are_independent :
-  forall A (expired : option A) (reason : A) overdue,
-    check_wait (Some reason) overdue = Wait_expired reason /\
-    (check_wait expired overdue = Evict_stuck <-> expired = None /\ overdue = true) /\
-    (check_wait expired overdue = Wait_current <-> expired = None /\ overdue = false).
-Proof. intros A [e|] reason []; simpl; intuition congruence. Qed.

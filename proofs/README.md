@@ -93,7 +93,7 @@ the product.
 | [`tool_dispatch`](tool_dispatch/) | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml`, `packages/agent_core/lib/llm_provider/stop_reason_wire.ml`. The rows of tool calls: `lib/keeper/keeper_stream_tool_accum.ml` when a stream ends, `lib/keeper/keeper_chat_agent_core_stream_bridge.ml` for the live view of the same stream, `lib/keeper/keeper_chat_store_message_append.ml` when a failed request is settled from its journal |
 | [`tool_batch`](tool_batch/) | `packages/agent_core/lib/agent/agent_tool_batch_plan.ml` and `packages/agent_core/lib/agent/agent_tools.ml` |
 | [`tool_rank`](tool_rank/) | `lib/sample_rank/tool_rank_laws.ml` gives the rounded index, both inclusive and strict empirical coverage indices, and interpolation bracket of a measured population. It routes two or three ordered positions through a partition and decides nearest-even rounding from a remainder, discarded fraction and parity. It also decides whether a stream sample replaces a slot. Under uniform draws each old observation and the newcomer have equal inclusion probability. The random source and binary64 adapter stay in OCaml. `test/test_measured_samples.ml` compares it with exact rationals and `test/test_tool_metrics_series.ml` checks ranks and store projections. |
-| [`runtime_concurrency`](runtime_concurrency/) | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` |
+| [`runtime_concurrency`](runtime_concurrency/) | `lib/eio_context/eio_context.ml`, `lib/server_startup_state.ml`, `lib/server/server_rocq_source_events.ml` |
 | [`keeper_scheduling`](keeper_scheduling/) | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` |
 | [`keeper_fork`](keeper_fork/) | [Fork admission, effect and join](#keeper-fork) |
 | [`writer_recovery`](writer_recovery/) | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` |
@@ -396,8 +396,8 @@ inputs. The client supplies ticket equality and the pending read from
 `Observed` and must avoid reusing tickets while a reply can still arrive.
 Workspace changes are separate session incidents.
 The server gives each source watcher an exclusive publication slot.
-`Observation.live_iff` combines `RuntimeConcurrencyLaws.settle_slot` with
-`Refresh.decide`. An old watcher cannot publish coverage or stop its
+`Observation.live_iff` combines
+`RuntimeConcurrencyLaws.publish_while_current` with `Refresh.decide`. An old watcher cannot publish coverage or stop its
 replacement. `Observation.verified_iff` links the server's publication
 check to a current, uninhibited reply in the TUI.
 `Observation.rebound_rejects_old_answer` rules out a pending answer after
@@ -1025,7 +1025,7 @@ isolates the route, registry, hooks, span and tag callback.
 reservation requires distinct names and no earlier pending inventory.
 The atomic state contains a private batch token and the public startup
 view. Reset and a new reservation allocate different tokens. A worker
-publishes its success or error through `Runtime_concurrency_laws.settle_slot`
+publishes its success or error through `Runtime_concurrency_laws.publish_while_current`
 only for the current token and a pending name. A failed compare-and-set
 repeats both checks. A duplicate or late error cannot degrade the new boot.
 
@@ -1432,25 +1432,6 @@ at every end, with or without a cable. Nothing here bounds that: after
   row gives another answer.
 - `eqb` is equality of keys. Compare flaw ids with `key`, not whole flaws.
 - A rejection without flaws is not a failure of the chain.
-
-### Dashboard cache claims
-
-`RuntimeConcurrencyLaws.CacheClaim` follows one key from installation of a
-claimable miss to its owner's return or retry. The atomic holder update is
-the claim point. A worker can have read the slot but still lose the claim
-after the owner abandons it. The model tracks those lookups separately from
-polling workers. With positive capacity and one CPU job per worker, polling
-cannot occupy the whole pool while the owner waits. At most one runner owns
-this epoch. Giving up does not evict another runner's slot.
-
-Progress assumes weak fairness of dispatch, the particular runner's exit
-and the owner's observation of the promise. It does not promise a bound on
-elapsed time or termination of arbitrary producer code. Multiplexed I/O,
-Eio scheduling and the atomic primitives are outside that argument.
-`settle_slot` protects a replacement token while the previous promise
-settles. `check_wait` separates the caller deadline from the current slot's
-monotonic age. The cache claim, cancellation and lane tests exercise the
-OCaml callers with a real executor pool.
 
 ### Writer questions
 

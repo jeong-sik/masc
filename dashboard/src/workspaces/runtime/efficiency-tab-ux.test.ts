@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
-import { act, fireEvent, render, waitFor } from '@testing-library/react'
-import { commitLocalUpdate } from 'relay-runtime'
+import { fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import {
   authSession,
   releaseAllViewStreams,
@@ -17,7 +16,7 @@ import {
 import { keeperPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { modelWindow } from '../../test-support/tool-series-graphql'
-import { EfficiencyTab, humanCacheEntryStateLabel } from './efficiency-tab'
+import { EfficiencyTab } from './efficiency-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -26,72 +25,11 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function mockEfficiencyResponses(overrides?: {
-  readonly cacheEntryDetails?: readonly Record<string, unknown>[]
-  readonly cacheCounts?: {
-    readonly entries?: number
-    readonly fresh?: number
-    readonly stale?: number
-    readonly expired?: number
-    readonly computing?: number
-    readonly hitRatio?: number
-  }
-}) {
-  const entryDetails = overrides?.cacheEntryDetails ?? [
-    {
-      __typename: 'DashboardCacheReadyEntry',
-      key: 'alpha:fresh',
-      state: 'FRESH',
-      ttlRemainingMs: 1200,
-      staleRemainingMs: 5000,
-    },
-    {
-      __typename: 'DashboardCacheReadyEntry',
-      key: 'beta:stale',
-      state: 'STALE',
-      ttlRemainingMs: 0,
-      staleRemainingMs: 3000,
-    },
-    {
-      __typename: 'DashboardCacheReadyEntry',
-      key: 'gamma:expired',
-      state: 'EXPIRED',
-      ttlRemainingMs: 0,
-      staleRemainingMs: 0,
-    },
-    {
-      __typename: 'DashboardCacheComputingEntry',
-      key: 'delta:computing',
-      computingForMs: 420,
-      hasStaleFallback: true,
-    },
-  ]
-
+function mockEfficiencyResponses() {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const relay = parseGraphqlRequest(url, init)
     const operation = relay?.op ?? null
-    if (operation === 'EfficiencyTabCacheStatsQuery') {
-      return jsonResponse({
-        data: {
-          cacheStats: {
-            entries: overrides?.cacheCounts?.entries ?? entryDetails.length,
-            fresh: overrides?.cacheCounts?.fresh ?? 1,
-            stale: overrides?.cacheCounts?.stale ?? 1,
-            expired: overrides?.cacheCounts?.expired ?? 1,
-            computing: overrides?.cacheCounts?.computing ?? 1,
-            maxEntries: 64,
-            hitsTotal: 88,
-            missesTotal: 12,
-            hitRatio: overrides?.cacheCounts?.hitRatio ?? 0.88,
-            timeoutCircuitOpen: 0,
-            timeoutCircuitTracked: 4,
-            entriesTruncatedTo: 50,
-            entryDetails,
-          },
-        },
-      })
-    }
     if (operation === 'EfficiencyTabModelsMetricsQuery') {
       const vars = modelWindow(relay?.vars)
       return jsonResponse({
@@ -266,118 +204,14 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     vi.restoreAllMocks()
   })
 
-  it('humanizes cache entry states with raw title, screen headings, cache filter, empty row, and Escape clear', async () => {
-    expect(humanCacheEntryStateLabel('fresh')).toBe('신선')
-    expect(humanCacheEntryStateLabel('stale')).toBe('유예 (stale)')
-    expect(humanCacheEntryStateLabel('expired')).toBe('만료')
-    expect(humanCacheEntryStateLabel('computing')).toBe('계산 중')
-
+  it('shows cost and cache, and nothing that Tools or 한도 · 실행 shows', async () => {
     mockEfficiencyResponses()
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 
     await waitFor(() => {
-      expect(container.querySelectorAll('[data-testid="efficiency-cache-entry-row"]')).toHaveLength(4)
+      const headings = Array.from(container.querySelectorAll('h1, h2')).map((h) => h.textContent?.trim())
+      expect(headings).toEqual(['비용 · 캐시', '비용과 요청 수', '프롬프트 캐시 적중률', 'Keeper별 비용'])
     })
-
-    // The screen shows cost and cache, and nothing that Tools or 한도 · 실행 shows.
-    const headings = Array.from(container.querySelectorAll('h1, h2')).map((h) => h.textContent?.trim())
-    expect(headings).toEqual([
-      '비용 · 캐시',
-      '비용과 요청 수',
-      '프롬프트 캐시 적중률',
-      'Keeper별 비용',
-      '대시보드 응답 캐시',
-    ])
-
-    // Summary uses 유예 instead of raw stale while preserving 88.0% and counts
-    const summary = container.querySelector('[data-testid="efficiency-cache-stats-summary"]')?.textContent ?? ''
-    expect(summary).toContain('88.0%')
-    expect(summary).toContain('신선 1 · 유예 1 · 만료 1 · 계산 중 1')
-
-    // Rows render humanized labels with raw state in title
-    const rowStateCell = (key: string) =>
-      container.querySelector(`[data-testid="efficiency-cache-entry-row"][data-cache-key="${key}"] td:nth-child(2)`)
-
-    expect(rowStateCell('alpha:fresh')?.textContent).toBe('신선')
-    expect(rowStateCell('alpha:fresh')?.getAttribute('title')).toBe('fresh')
-    expect(rowStateCell('beta:stale')?.textContent).toBe('유예 (stale)')
-    expect(rowStateCell('beta:stale')?.getAttribute('title')).toBe('stale')
-    expect(rowStateCell('gamma:expired')?.textContent).toBe('만료')
-    expect(rowStateCell('gamma:expired')?.getAttribute('title')).toBe('expired')
-    expect(rowStateCell('delta:computing')?.textContent).toBe('계산 중')
-    expect(rowStateCell('delta:computing')?.getAttribute('title')).toBe('computing')
-
-    const cacheInput = container.querySelector('input[aria-label="캐시 키 필터"]') as HTMLInputElement
-    expect(cacheInput).not.toBeNull()
-
-    // Filter by Korean humanized state
-    fireEvent.change(cacheInput, { target: { value: '유예' } })
-    await waitFor(() => {
-      const rows = container.querySelectorAll('[data-testid="efficiency-cache-entry-row"]')
-      expect(rows).toHaveLength(1)
-      expect(rows[0]?.getAttribute('data-cache-key')).toBe('beta:stale')
-    })
-    expect(container.querySelector('.ap-disclosure-body')?.textContent).toContain('1 / 4')
-
-    // Live Relay update surfaces a previously filtered-out entry immediately
-    act(() => {
-      commitLocalUpdate(getRelayEnvironment(), (store) => {
-        const stats = store.getRoot().getLinkedRecord('cacheStats')
-        const details = stats?.getLinkedRecords('entryDetails')
-        details?.[0]?.setValue('STALE', 'state')
-      })
-    })
-    await waitFor(() => {
-      expect(container.querySelectorAll('[data-testid="efficiency-cache-entry-row"]')).toHaveLength(2)
-      expect(container.querySelector('.ap-disclosure-body')?.textContent).toContain('2 / 4')
-    })
-
-    // Filter by cache key
-    fireEvent.change(cacheInput, { target: { value: 'delta:computing' } })
-    await waitFor(() => {
-      const rows = container.querySelectorAll('[data-testid="efficiency-cache-entry-row"]')
-      expect(rows).toHaveLength(1)
-      expect(rows[0]?.getAttribute('data-cache-key')).toBe('delta:computing')
-    })
-
-    // Empty match shows single colSpan=3 empty row
-    fireEvent.change(cacheInput, { target: { value: 'no-such-cache-key' } })
-    await waitFor(() => {
-      expect(container.querySelectorAll('[data-testid="efficiency-cache-entry-row"]')).toHaveLength(0)
-      const emptyCell = container.querySelector('[data-testid="efficiency-cache-entries-table"] tbody td')
-      expect(emptyCell?.getAttribute('colspan')).toBe('3')
-      expect(emptyCell?.textContent).toBe('검색 조건에 맞는 캐시 항목이 없습니다.')
-    })
-
-    // IME Escape does not clear
-    fireEvent.keyDown(cacheInput, { key: 'Escape', isComposing: true })
-    expect(cacheInput.value).toBe('no-such-cache-key')
-
-    // Committed Escape clears and stops propagation
-    const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-    const parentSpy = vi.fn()
-    document.addEventListener('keydown', parentSpy)
-    act(() => {
-      cacheInput.dispatchEvent(escapeEvent)
-    })
-    document.removeEventListener('keydown', parentSpy)
-    expect(escapeEvent.defaultPrevented).toBe(true)
-    expect(parentSpy).not.toHaveBeenCalled()
-    await waitFor(() => {
-      expect(cacheInput.value).toBe('')
-      expect(container.querySelectorAll('[data-testid="efficiency-cache-entry-row"]')).toHaveLength(4)
-    })
-
-    // Escape on empty input does not preventDefault or stopPropagation
-    const emptyEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-    const emptyParentSpy = vi.fn()
-    document.addEventListener('keydown', emptyParentSpy)
-    act(() => {
-      cacheInput.dispatchEvent(emptyEsc)
-    })
-    document.removeEventListener('keydown', emptyParentSpy)
-    expect(emptyEsc.defaultPrevented).toBe(false)
-    expect(emptyParentSpy).toHaveBeenCalledTimes(1)
   })
 
   it('supports / search focus, Escape clear, quick filters with aria-pressed and active count, and empty filter copy', async () => {

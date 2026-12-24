@@ -199,10 +199,10 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 - `patchbay`: TUI 에 패치베이 랙 화면이 없다. 대시보드 랙이 이 알림으로 다시 읽는다.
 - `lanes`: TUI 에 Lane 목록을 그리는 화면이 없다.
 
-알림 뒤의 읽기가 쓰기 전의 답을 받지 않게 하는 짝:
+알림 뒤의 읽기가 쓰기 전의 답을 받지 않게 하는 짝(#57233):
 
-- 여섯 GET 가운데 서버의 응답 캐시(`Dashboard_cache`)를 거치는 것은 harness 판정과 Keeper 비용 둘이다.
-- 둘 다 쓰는 쪽이 캐시를 먼저 비우고 그다음 알린다. harness 판정은 `Eval_calibration.install_written_observer`, Keeper 비용은 `Keeper_types_support.install_cost_row_written_observer` 로 잇는다(#57233).
+- harness 판정은 GraphQL 이 답을 잠시 들고 있다. `Eval_calibration.install_written_observer` 가 그 답을 먼저 버리고 그다음 알린다.
+- Keeper 비용은 들고 있는 답이 없다. 읽을 때 원장 파일이 바뀌었는지 보고 바뀐 만큼 다시 읽는다. `Keeper_types_support.install_cost_row_written_observer` 는 줄을 쓴 다음에 알린다.
 
 3.3절을 쓴 뒤 바뀐 이름:
 

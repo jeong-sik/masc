@@ -750,112 +750,15 @@ let test_relay_connection_unit () =
 let test_relay_connections_e2e () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
-  let synthetic_cache () : Graphql_api.cache_stats_snapshot =
-    {
-      entries = 3;
-      fresh = 1;
-      stale = 1;
-      expired = 0;
-      computing = 1;
-      max_entries = 128;
-      hits_total = 10;
-      misses_total = 2;
-      hit_ratio = 0.83;
-      timeout_circuit_open = 0;
-      timeout_circuit_tracked = 0;
-      entries_truncated_to = 50;
-      entry_details =
-        [
-          Graphql_api.Cache_ready_entry
-            {
-              key = "k0";
-              state = Graphql_api.Cache_fresh;
-              ttl_remaining_ms = 5000;
-              stale_remaining_ms = 10000;
-            };
-          Graphql_api.Cache_ready_entry
-            {
-              key = "k1";
-              state = Graphql_api.Cache_stale;
-              ttl_remaining_ms = 0;
-              stale_remaining_ms = 4000;
-            };
-          Graphql_api.Cache_computing_entry
-            {
-              key = "k2";
-              computing_for_ms = 300;
-              has_stale_fallback = true;
-            };
-        ];
-    }
-  in
-  let run_ok ?variables_json query =
+  let run_ok query =
     let resp =
       Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-        ~read_cache_stats:synthetic_cache ?variables_json ~query ()
+        ~query ()
     in
     Alcotest.(check bool) "HTTP 200 OK" true (resp.status = `OK);
     Yojson.Safe.from_string resp.body
   in
-  let cache_query =
-    {|query CachePage($first: Int, $after: String, $last: Int, $before: String) {
-        cacheStats {
-          entriesConnection(first: $first, after: $after, last: $last, before: $before) {
-            totalCount
-            pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
-            edges {
-              cursor
-              node {
-                __typename
-                ... on DashboardCacheReadyEntry { key state }
-                ... on DashboardCacheComputingEntry { key computingForMs }
-              }
-            }
-          }
-        }
-      }|}
-  in
-  let p1 =
-    run_ok ~variables_json:(`Assoc [ ("first", `Int 2) ]) cache_query
-    |> member "data" |> member "cacheStats" |> member "entriesConnection"
-  in
-  Alcotest.(check int) "cache p1 totalCount" 3 (p1 |> member "totalCount" |> to_int);
-  Alcotest.(check int) "cache p1 edge count" 2 (List.length (p1 |> member "edges" |> to_list));
-  Alcotest.(check bool) "cache p1 hasNextPage" true
-    (p1 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  Alcotest.(check bool) "cache p1 hasPreviousPage" false
-    (p1 |> member "pageInfo" |> member "hasPreviousPage" |> to_bool);
-  let end_cursor = p1 |> member "pageInfo" |> member "endCursor" |> to_string in
-  let p2 =
-    run_ok
-      ~variables_json:
-        (`Assoc [ ("first", `Int 2); ("after", `String end_cursor) ])
-      cache_query
-    |> member "data" |> member "cacheStats" |> member "entriesConnection"
-  in
-  Alcotest.(check int) "cache p2 totalCount" 3 (p2 |> member "totalCount" |> to_int);
-  let p2_edges = p2 |> member "edges" |> to_list in
-  Alcotest.(check int) "cache p2 edge count" 1 (List.length p2_edges);
-  Alcotest.(check string) "cache p2 node key" "k2"
-    (List.hd p2_edges |> member "node" |> member "key" |> to_string);
-  Alcotest.(check bool) "cache p2 hasNextPage" false
-    (p2 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  Alcotest.(check bool) "cache p2 hasPreviousPage" true
-    (p2 |> member "pageInfo" |> member "hasPreviousPage" |> to_bool);
-
-  (* Negative first and malformed cursor return GraphQL errors *)
-  let neg_json =
-    run_ok ~variables_json:(`Assoc [ ("first", `Int (-1)) ]) cache_query
-  in
-  Alcotest.(check bool) "negative first returns error" true
-    (List.length (neg_json |> member "errors" |> to_list) >= 1);
-  let bad_cursor_json =
-    run_ok ~variables_json:(`Assoc [ ("after", `String "bad-cursor") ]) cache_query
-  in
-  Alcotest.(check bool) "malformed cursor returns error" true
-    (List.length (bad_cursor_json |> member "errors" |> to_list) >= 1);
-
-  (* Other 3 additive connection fields execute cleanly on empty workspace *)
+  (* The additive connection fields execute cleanly on an empty workspace. *)
   let three_conn_query =
     {|{
         verificationRuns {
@@ -1157,7 +1060,7 @@ let test_relay_connection_keyset_unit () =
   assert_err "negative last"
     (Conn.slice_by_key ~codec ~key_of:Fun.id ~last:(-1) [ r1 ])
 
-(* 9. Non-empty E2E pagination across all 4 connections + truncation boundary *)
+(* 9. Non-empty E2E pagination across the 3 connections *)
 let test_relay_connections_nonempty_e2e () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
@@ -1165,10 +1068,10 @@ let test_relay_connections_nonempty_e2e () =
     | Ok v -> v
     | Error msg -> Alcotest.failf "%s: %s" label msg
   in
-  let run_ok ?read_cache_stats ?variables_json query =
+  let run_ok ?variables_json query =
     let resp =
       Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-        ?read_cache_stats ?variables_json ~query ()
+        ?variables_json ~query ()
     in
     Alcotest.(check bool) "HTTP 200 OK" true (resp.status = `OK);
     Yojson.Safe.from_string resp.body
@@ -1444,125 +1347,7 @@ let test_relay_connections_nonempty_e2e () =
       hv_query
   in
   Alcotest.(check bool) "hv malformed cursor rejected" true
-    (List.length (hv_bad |> member "errors" |> to_list) >= 1);
-
-  (* 9d. cacheStats.entriesConnection across the 50-entry truncation boundary *)
-  let cache_boundary_query =
-    {|query CacheBoundary($first: Int, $after: String) {
-        cacheStats {
-          entries
-          entriesTruncatedTo
-          entriesConnection(first: $first, after: $after) {
-            totalCount
-            pageInfo { hasNextPage hasPreviousPage endCursor }
-            edges {
-              cursor
-              node {
-                __typename
-                ... on DashboardCacheReadyEntry { key }
-                ... on DashboardCacheComputingEntry { key }
-              }
-            }
-          }
-        }
-      }|}
-  in
-  let cache_keys conn =
-    conn |> member "edges" |> to_list
-    |> List.map (fun e -> e |> member "node" |> member "key" |> to_string)
-  in
-  Fun.protect
-    ~finally:(fun () -> Dashboard_cache.invalidate_all ())
-    (fun () ->
-      Dashboard_cache.invalidate_all ();
-      let fill_entry i ttl =
-        let key = Printf.sprintf "relay-cache-%03d" i in
-        ignore
-          (Dashboard_cache.get_or_compute key ~ttl
-             (Pool_work.cpu ~name:"test_relay_cache_boundary" (fun () ->
-                  `Assoc [])))
-      in
-      (* Separate TTL tiers well beyond Dashboard_cache.jittered_ttl so that
-         adding 5 short-TTL entries deterministically truncates 000..004. *)
-      for i = 0 to 49 do
-        let ttl = if i < 5 then 10000.0 else 100.0 in
-        fill_entry i ttl
-      done;
-      let snap1 =
-        run_ok ~read_cache_stats:Dashboard_cache.stats_snapshot
-          ~variables_json:(`Assoc [ ("first", `Int 10) ])
-          cache_boundary_query
-        |> member "data" |> member "cacheStats"
-      in
-      let c1 = snap1 |> member "entriesConnection" in
-      Alcotest.(check int) "cache 50 entries" 50
-        (snap1 |> member "entries" |> to_int);
-      Alcotest.(check int) "cache 50 totalCount" 50
-        (c1 |> member "totalCount" |> to_int);
-      let expected_p1 =
-        List.init 10 (fun i -> Printf.sprintf "relay-cache-%03d" i)
-      in
-      Alcotest.(check (list string)) "cache p1 ascending keys" expected_p1
-        (cache_keys c1);
-      let end_cursor =
-        c1 |> member "pageInfo" |> member "endCursor" |> to_string
-      in
-      (* Add 5 more entries with short TTL so Dashboard_cache.stats_snapshot
-         crosses the 50-entry truncation threshold and switches internal sort
-         order from SMap ascending key to ascending ttl_remaining_ms. *)
-      for i = 50 to 54 do
-        fill_entry i 10.0
-      done;
-      let snap2 =
-        run_ok ~read_cache_stats:Dashboard_cache.stats_snapshot
-          ~variables_json:
-            (`Assoc [ ("first", `Int 10); ("after", `String end_cursor) ])
-          cache_boundary_query
-        |> member "data" |> member "cacheStats"
-      in
-      let c2 = snap2 |> member "entriesConnection" in
-      Alcotest.(check int) "cache 55 store entries" 55
-        (snap2 |> member "entries" |> to_int);
-      Alcotest.(check int) "cache 55 truncated totalCount" 50
-        (c2 |> member "totalCount" |> to_int);
-      let expected_p2 =
-        List.init 10 (fun i -> Printf.sprintf "relay-cache-%03d" (i + 10))
-      in
-      Alcotest.(check (list string))
-        "cache p2 continues ascending across 50-entry boundary" expected_p2
-        (cache_keys c2);
-      Alcotest.(check bool) "cache p2 hasPreviousPage" true
-        (c2 |> member "pageInfo" |> member "hasPreviousPage" |> to_bool);
-      Alcotest.(check bool) "cache p2 hasNextPage" true
-        (c2 |> member "pageInfo" |> member "hasNextPage" |> to_bool));
-
-  (* 9e. Introspection descriptions document windowed totalCount semantics *)
-  let desc_query =
-    {|{
-        conn: __type(name: "DashboardCacheEntryConnection") {
-          fields { name description }
-        }
-        stats: __type(name: "DashboardCacheStats") {
-          fields { name description }
-        }
-      }|}
-  in
-  let desc_data = run_ok desc_query |> member "data" in
-  let find_desc type_key field_name =
-    desc_data |> member type_key |> member "fields" |> to_list
-    |> List.find (fun f -> String.equal (f |> member "name" |> to_string) field_name)
-    |> member "description"
-  in
-  Alcotest.(check bool) "DashboardCacheEntryConnection.totalCount has description"
-    true
-    (match find_desc "conn" "totalCount" with
-     | `String s -> String.length s > 0
-     | _ -> false);
-  Alcotest.(check bool) "DashboardCacheStats.entriesConnection has description"
-    true
-    (match find_desc "stats" "entriesConnection" with
-     | `String s -> String.length s > 0
-     | _ -> false)
+    (List.length (hv_bad |> member "errors" |> to_list) >= 1)
 
 let () =
   Alcotest.run "graphql_spec_validation"

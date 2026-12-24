@@ -5,39 +5,23 @@
  *
  * On 24h the charts follow /api/v1/models/metrics/stream; on 7d and 30d they
  * are the last read. The per-Keeper table joins Query.keeperCosts (24 hours)
- * with Query.keeperEfficiency (this month). The last section is this server's
- * own response cache, not a prompt cache.
+ * with Query.keeperEfficiency (this month).
  */
 
 import { html } from '../../lib/html'
 import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import {
-  Suspense,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
 } from 'react'
 import { isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import {
-  RelayEnvironmentProvider,
-  useFragment,
-  usePreloadedQuery,
-  type PreloadedQuery,
-} from 'react-relay'
 import { graphql } from 'relay-runtime'
-import type { EfficiencyTabCacheStatsQuery } from '../../__generated__/EfficiencyTabCacheStatsQuery.graphql'
-import type { EfficiencyTabCacheStats_stats$key } from '../../__generated__/EfficiencyTabCacheStats_stats.graphql'
-import type {
-  EfficiencyTabCacheEntryRow_entry$data,
-  EfficiencyTabCacheEntryRow_entry$key,
-} from '../../__generated__/EfficiencyTabCacheEntryRow_entry.graphql'
 import type {
   EfficiencyTabModelsMetricsQuery,
   EfficiencyTabModelsMetricsQuery$data,
@@ -53,8 +37,6 @@ import type {
 import { useMetricStream } from './use-metric-stream'
 import type uPlot from 'uplot'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
-import { StoreReadBoundary } from '../../core/store-read-boundary'
 import { decodeCachedInput } from '../../lib/cached-input'
 import { err, ok, type Result } from '../../lib/result'
 import type { ApiError } from '../../core/transport'
@@ -97,389 +79,12 @@ import {
 } from './types'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, pairedCacheCoverage, reportedCost } from './efficiency-model'
 import { keeperPath } from '../../routes/paths'
-import { CACHE_STATS_CHANGE_TOPICS, cacheStatsRead, readCacheStatsAfterChange } from './cache-stats-reads'
-
-const efficiencyTabCacheStatsQuery = graphql`
-  query EfficiencyTabCacheStatsQuery {
-    cacheStats {
-      ...EfficiencyTabCacheStats_stats
-    }
-  }
-`
-
-const efficiencyTabCacheStatsFragment = graphql`
-  fragment EfficiencyTabCacheStats_stats on DashboardCacheStats {
-    entries
-    fresh
-    stale
-    expired
-    computing
-    maxEntries
-    hitsTotal
-    missesTotal
-    hitRatio
-    timeoutCircuitOpen
-    timeoutCircuitTracked
-    entriesTruncatedTo
-    entryDetails {
-      __typename
-      ... on DashboardCacheReadyEntry {
-        key
-      }
-      ... on DashboardCacheComputingEntry {
-        key
-      }
-      ...EfficiencyTabCacheEntryRow_entry
-    }
-  }
-`
-
-const efficiencyTabCacheEntryRowFragment = graphql`
-  fragment EfficiencyTabCacheEntryRow_entry on DashboardCacheEntry {
-    __typename
-    ... on DashboardCacheReadyEntry {
-      key
-      state
-      ttlRemainingMs
-      staleRemainingMs
-    }
-    ... on DashboardCacheComputingEntry {
-      key
-      computingForMs
-      hasStaleFallback
-    }
-  }
-`
-
-export type CacheEntryState = 'fresh' | 'stale' | 'expired' | 'computing'
-
-export function humanCacheEntryStateLabel(state: CacheEntryState): string {
-  switch (state) {
-    case 'fresh':
-      return '신선'
-    case 'stale':
-      return '유예 (stale)'
-    case 'expired':
-      return '만료'
-    case 'computing':
-      return '계산 중'
-  }
-}
 
 type KeeperQuickFilter = 'all' | 'spend'
 
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
   const action = sharedListNavDelta(event)
   return action === 'home' || action === 'end' ? null : action
-}
-
-function cacheEntryRowKey(
-  entry: { readonly __typename: string; readonly key?: string },
-  idx: number,
-): string {
-  return 'key' in entry && typeof entry.key === 'string'
-    ? `${entry.__typename}:${entry.key}`
-    : `${entry.__typename}:${idx}`
-}
-
-function mapCacheReadyState(state: string): 'fresh' | 'stale' | 'expired' {
-  switch (state) {
-    case 'FRESH':
-      return 'fresh'
-    case 'STALE':
-      return 'stale'
-    case 'EXPIRED':
-      return 'expired'
-    default:
-      throw new Error(`알 수 없는 DashboardCacheReadyState 값: ${state}`)
-  }
-}
-
-function readCacheEntryState(entry: EfficiencyTabCacheEntryRow_entry$data): CacheEntryState {
-  if (entry.__typename === 'DashboardCacheReadyEntry') {
-    return mapCacheReadyState(entry.state)
-  }
-  if (entry.__typename === 'DashboardCacheComputingEntry') {
-    return 'computing'
-  }
-  throw new Error(`알 수 없는 DashboardCacheEntry union 분기: ${entry.__typename}`)
-}
-
-function CacheEntryStateProbe(props: {
-  readonly rowKey: string
-  readonly entryRef: EfficiencyTabCacheEntryRow_entry$key
-  readonly onReport: (rowKey: string, state: CacheEntryState) => void
-}) {
-  const entry = useFragment(efficiencyTabCacheEntryRowFragment, props.entryRef)
-  const rawState = readCacheEntryState(entry)
-  const { onReport, rowKey } = props
-  useLayoutEffect(() => {
-    onReport(rowKey, rawState)
-  }, [onReport, rowKey, rawState])
-  return null
-}
-
-function EfficiencyTabCacheEntryRow(props: {
-  readonly entryRef: EfficiencyTabCacheEntryRow_entry$key
-}) {
-  const entry = useFragment(efficiencyTabCacheEntryRowFragment, props.entryRef)
-  if (entry.__typename === 'DashboardCacheReadyEntry') {
-    const rawState = mapCacheReadyState(entry.state)
-    return html`
-      <tr data-testid="efficiency-cache-entry-row" data-cache-key=${entry.key}>
-        <td className="mono">${entry.key}</td>
-        <td title=${rawState} style=${{ whiteSpace: 'nowrap' }}>${humanCacheEntryStateLabel(rawState)}</td>
-        <td className="dtable-num mono tnum">TTL ${formatMs(entry.ttlRemainingMs)} · Stale ${formatMs(entry.staleRemainingMs)}</td>
-      </tr>
-    `
-  }
-  if (entry.__typename === 'DashboardCacheComputingEntry') {
-    const rawState: CacheEntryState = 'computing'
-    return html`
-      <tr data-testid="efficiency-cache-entry-row" data-cache-key=${entry.key}>
-        <td className="mono">${entry.key}</td>
-        <td title=${rawState} style=${{ whiteSpace: 'nowrap' }}>${humanCacheEntryStateLabel(rawState)}</td>
-        <td className="dtable-num mono tnum">
-          ${formatMs(entry.computingForMs)}${entry.hasStaleFallback ? ' · stale 폴백' : ''}
-        </td>
-      </tr>
-    `
-  }
-  throw new Error(`알 수 없는 DashboardCacheEntry union 분기: ${entry.__typename}`)
-}
-
-function EfficiencyTabCacheStatsBody(props: {
-  readonly statsRef: EfficiencyTabCacheStats_stats$key
-  readonly refreshError: string | null
-  readonly refreshing: boolean
-  readonly onRefresh: () => void
-}) {
-  const stats = useFragment(efficiencyTabCacheStatsFragment, props.statsRef)
-  const [cacheQuery, setCacheQuery] = useState('')
-  const [entryStates, setEntryStates] = useState<Readonly<Record<string, CacheEntryState>>>({})
-
-  const handleReportEntryState = useCallback((rowKey: string, state: CacheEntryState) => {
-    setEntryStates((prev) => (prev[rowKey] === state ? prev : { ...prev, [rowKey]: state }))
-  }, [])
-
-  const keyedEntries = useMemo(
-    () => stats.entryDetails.map((entry, idx) => ({ entry, rowKey: cacheEntryRowKey(entry, idx) })),
-    [stats.entryDetails],
-  )
-
-  useLayoutEffect(() => {
-    const liveKeys = new Set(keyedEntries.map((item) => item.rowKey))
-    setEntryStates((prev) => {
-      const keys = Object.keys(prev)
-      if (keys.every((key) => liveKeys.has(key))) return prev
-      const next: Record<string, CacheEntryState> = {}
-      for (const key of keys) {
-        if (liveKeys.has(key)) next[key] = prev[key]!
-      }
-      return next
-    })
-  }, [keyedEntries])
-
-  const normalizedCacheQuery = cacheQuery.trim().toLowerCase()
-  const filteredEntries = useMemo(() => {
-    if (normalizedCacheQuery === '') return keyedEntries
-    return keyedEntries.filter(({ entry, rowKey }) => {
-      const key = 'key' in entry && typeof entry.key === 'string' ? entry.key : ''
-      if (key.toLowerCase().includes(normalizedCacheQuery)) return true
-      const state = entryStates[rowKey]
-      if (state === undefined) return false
-      return state.toLowerCase().includes(normalizedCacheQuery)
-        || humanCacheEntryStateLabel(state).toLowerCase().includes(normalizedCacheQuery)
-    })
-  }, [keyedEntries, normalizedCacheQuery, entryStates])
-
-  return html`
-    <section className="wka-card" data-testid="efficiency-cache-stats" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-      <div className="wka-h">
-        <span className="mono tnum" data-testid="efficiency-cache-stats-summary" style=${{ fontSize: 'var(--fs-12)' }}>
-          적중 ${(stats.hitRatio * 100).toFixed(1)}% · 항목 ${stats.entries}/${stats.maxEntries}
-          (신선 ${stats.fresh} · 유예 ${stats.stale} · 만료 ${stats.expired} · 계산 중 ${stats.computing})
-          · 적중 ${stats.hitsTotal} / 미스 ${stats.missesTotal}
-        </span>
-        <button
-          type="button"
-          className="btn-ghost btn-compact"
-          data-testid="efficiency-cache-stats-refresh-btn"
-          disabled=${props.refreshing}
-          onClick=${props.onRefresh}
-        >
-          ${props.refreshing ? '캐시 새로고침 중…' : '캐시 새로고침'}
-        </button>
-      </div>
-      ${props.refreshError !== null && html`
-        <div className="ap-error" role="status" data-testid="efficiency-cache-stats-refresh-error">
-          캐시 통계 새로고침 실패: ${props.refreshError}
-        </div>
-      `}
-      ${stats.entryDetails.length > 0 && html`
-        <details className="ap-disclosure" data-testid="efficiency-cache-entries-details">
-          <summary className="ap-disclosure-trigger">
-            <span>캐시 항목 상세 (${stats.entryDetails.length}개 표시 · 상한 ${stats.entriesTruncatedTo})</span>
-            <span aria-hidden="true">▸</span>
-          </summary>
-          <div className="ap-disclosure-body">
-            ${keyedEntries.map(({ entry, rowKey }) => html`
-              <${CacheEntryStateProbe}
-                key=${`probe:${rowKey}`}
-                rowKey=${rowKey}
-                entryRef=${entry}
-                onReport=${handleReportEntryState}
-              />
-            `)}
-            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', marginBottom: 'var(--sp-2)' }}>
-              <input
-                type="search"
-                className="ap-input"
-                aria-label="캐시 키 필터"
-                placeholder="캐시 키 또는 상태 필터…"
-                value=${cacheQuery}
-                style=${{ flex: '1 1 14rem', minWidth: 0 }}
-                onChange=${(event: Event) => setCacheQuery((event.currentTarget as HTMLInputElement).value)}
-                onKeyDown=${(event: ReactKeyboardEvent<HTMLInputElement>) => {
-                  if (isDismissEscape(event) && cacheQuery !== '') {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    setCacheQuery('')
-                  }
-                }}
-              />
-              ${normalizedCacheQuery !== '' && html`
-                <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                  ${filteredEntries.length} / ${stats.entryDetails.length}
-                </span>
-              `}
-            </div>
-            <div className="dtable-scroll ap-scroll-shadow" style=${{ maxHeight: '240px' }} role="region" aria-label="캐시 항목" tabIndex=${0}>
-              <table className="dtable" aria-label="대시보드 캐시 항목" data-testid="efficiency-cache-entries-table">
-                <thead>
-                  <tr>
-                    <th scope="col">키</th>
-                    <th scope="col" style=${{ whiteSpace: 'nowrap' }}>상태</th>
-                    <th scope="col" className="dtable-num">잔여 / 소요</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${filteredEntries.length === 0
-                    ? html`
-                        <tr>
-                          <td colSpan=${3} className="dtable-absent">검색 조건에 맞는 캐시 항목이 없습니다.</td>
-                        </tr>
-                      `
-                    : filteredEntries.map(({ entry, rowKey }) => html`
-                        <${EfficiencyTabCacheEntryRow} key=${rowKey} entryRef=${entry} />
-                      `)}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </details>
-      `}
-    </section>
-  `
-}
-
-function EfficiencyTabCacheStatsReader(props: {
-  readonly queryRef: PreloadedQuery<EfficiencyTabCacheStatsQuery>
-  readonly refreshError: string | null
-  readonly refreshing: boolean
-  readonly onRefresh: () => void
-}) {
-  const data = usePreloadedQuery<EfficiencyTabCacheStatsQuery>(
-    efficiencyTabCacheStatsQuery,
-    props.queryRef,
-  )
-  return html`
-    <${EfficiencyTabCacheStatsBody}
-      statsRef=${data.cacheStats}
-      refreshError=${props.refreshError}
-      refreshing=${props.refreshing}
-      onRefresh=${props.onRefresh}
-    />
-  `
-}
-
-function EfficiencyCacheStatsLoadingFallback() {
-  return html`
-    <div className="wka-card dtable-absent" data-testid="efficiency-cache-stats-loading">
-      캐시 통계 불러오는 중…
-    </div>
-  `
-}
-
-const CACHE_STATS_UNNAMED_FAILURE = '캐시 통계 조회 실패'
-
-function unansweredDetail(read: UnansweredRead): string {
-  switch (read.kind) {
-    case 'failed':
-      return read.error.message
-    case 'absent':
-    case 'unreported':
-      return read.reason ?? CACHE_STATS_UNNAMED_FAILURE
-  }
-}
-
-function EfficiencyCacheStatsSection() {
-  const opening = useStoreRead(cacheStatsRead)
-  const readAgain = () => {
-    void cacheStatsRead.refresh('manual')
-  }
-  const frame = (children: ReactNode) => html`
-    <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
-      <div className="wka-h"><h2>대시보드 응답 캐시</h2></div>
-      ${children}
-    </div>
-  `
-  const failure = (reason: string) => html`
-    <div style=${{ display: 'flex', justifyContent: 'flex-end' }}>
-      <button
-        type="button"
-        className="btn-ghost btn-compact"
-        data-testid="efficiency-cache-stats-retry-btn"
-        onClick=${readAgain}
-      >
-        캐시 다시 시도
-      </button>
-    </div>
-    <div className="ap-error" role="alert" data-testid="efficiency-cache-stats-error">
-      대시보드 캐시 통계 조회 실패: ${reason}
-    </div>
-  `
-  switch (opening.kind) {
-    case 'not_permitted':
-      return null
-    case 'reading':
-      return frame(html`<${EfficiencyCacheStatsLoadingFallback} />`)
-    case 'unreadable':
-      return frame(failure(unansweredDetail(opening.read)))
-    // The query reference reads the Relay store it was prepared on, so the
-    // section is given that store.
-    case 'readable':
-      return html`
-        <${RelayEnvironmentProvider} environment=${opening.environment}>
-          ${frame(html`
-            <${StoreReadBoundary}
-              read=${cacheStatsRead}
-              unnamed=${CACHE_STATS_UNNAMED_FAILURE}
-              fallback=${failure}
-            >
-              <${Suspense} fallback=${html`<${EfficiencyCacheStatsLoadingFallback} />`}>
-                <${EfficiencyTabCacheStatsReader}
-                  queryRef=${opening.queryRef}
-                  refreshError=${opening.refreshError}
-                  refreshing=${opening.refreshing}
-                  onRefresh=${readAgain}
-                />
-              <//>
-            <//>
-          `)}
-        <//>
-      `
-  }
 }
 
 const efficiencyTabModelsMetricsQuery = graphql`
@@ -763,15 +368,12 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const costsObs = resourceCache.observe<KeeperCostsPayload>(costsKey).value
   const effObs = resourceCache.observe<KeeperEfficiencyPayload>(effKey).value
 
-  const loadSnapshots = (
-    reason: 'mount' | 'sse' | 'manual' = 'mount',
-    sseTopics?: ReadonlySet<string>,
-  ) => {
+  const loadSnapshots = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
     const curSession = authSession.peek()
     if (!canAccessMemberWorkspace(curSession)) return Promise.resolve()
 
     const startEpoch = epoch
-    const jobs: Promise<unknown>[] = [
+    return Promise.all([
       resourceCache.fetch<ModelsMetricsPayload>(
         modelsKey,
         async (signal) => {
@@ -812,18 +414,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         },
         { ttlMs: 60_000, topics: ['keeper_efficiency', 'model_metrics', 'keeper_turn_complete', 'cost'], reason },
       ),
-    ]
-    // The cache statistics section reads when it mounts. Here a press reads,
-    // and so does a change that touches them or a stream that was cut.
-    if (reason === 'manual') {
-      jobs.push(cacheStatsRead.refresh('manual'))
-    } else if (
-      reason === 'sse'
-      && (sseTopics === undefined || Array.from(sseTopics).some((topic) => CACHE_STATS_CHANGE_TOPICS.has(topic)))
-    ) {
-      jobs.push(readCacheStatsAfterChange())
-    }
-    return Promise.all(jobs).then(() => {
+    ]).then(() => {
       if (isEpochCurrent(startEpoch)) markViewSynced()
     })
   }
@@ -842,10 +433,9 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     cacheKey: modelsKey,
   })
 
-  // Changes the metric stream does not carry: costs, efficiency and the response cache.
+  // Changes the metric stream does not carry: costs and efficiency.
   useEffect(() => {
     const watchedTopics = new Set([
-      'cache_stats',
       'model_metrics',
       'telemetry',
       'runtime_resolved',
@@ -853,17 +443,10 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       'keeper_turns',
       'dataset_invalidation',
     ])
-    let pendingTopics = new Set<string>()
     const unsub = subscribeObserverFrames((frame) => {
-      const matched = extractObserverTopics(frame).filter((topic) => watchedTopics.has(topic))
-      if (matched.length > 0) {
-        for (const topic of matched) pendingTopics.add(topic)
+      if (extractObserverTopics(frame).some((topic) => watchedTopics.has(topic))) {
         if (debounceTimerRef.current !== null) clearTimeout(debounceTimerRef.current)
-        debounceTimerRef.current = setTimeout(() => {
-          const topics = pendingTopics
-          pendingTopics = new Set<string>()
-          void loadSnapshots('sse', topics)
-        }, 600)
+        debounceTimerRef.current = setTimeout(() => void loadSnapshots('sse'), 600)
       }
     })
     const recover = () => {
@@ -1267,8 +850,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           />
         </div>
       </section>
-
-      ${canReadMember && html`<${EfficiencyCacheStatsSection} />`}
     </div>
   `
 }

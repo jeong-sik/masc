@@ -62,7 +62,8 @@ export function FastApprovalStrip(): ReactElement | null {
   const [capturedApprovalId, setCapturedApprovalId] = useState<string | null>(null)
   const [capturedRevision, setCapturedRevision] = useState<string | null>(null)
 
-  const headApproval = approvals[0] ?? null
+  // A row another person answers must not hide one this session can answer.
+  const headApproval = approvals.find(row => row.viewerCanAnswer) ?? approvals[0] ?? null
   const inboxEpoch = sessionEpoch.value
   const displayed = visibleInboxAsk.value
   const headAsk = asks.find(ask => displayed?.epoch !== inboxEpoch || displayed.askId !== ask.askId) ?? null

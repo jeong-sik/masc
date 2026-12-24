@@ -1607,15 +1607,17 @@ let authorize_entry (ctx : ctx) ~parent ~field =
 
 (* Whether the caller may answer what a Keeper waits for. The two answer routes
    ([/api/v1/keepers/tool-approval] and [/ask-answer]) ask [Private_mutate] of
-   the Keeper, so a row says yes exactly when its POST would be let through: an
-   Admin for an Operator Keeper, only the owner for a Person's Keeper. A request
-   without an authorization state answers no. *)
+   the Keeper and, of a PAT, the scope to change a Keeper. A row says yes exactly
+   when its POST would be let through: an Admin for an Operator Keeper, only the
+   owner for a Person's Keeper. A request without an authorization state answers
+   no. *)
 let caller_answers_keeper (live : live_ctx) keeper =
   match live.authz_state with
   | None -> false
   | Some state ->
       Keeper_access.check ~state ~caller:(Keeper_access.Caller live.caller)
         ~scope:Keeper_access_scope.Private_mutate ~keeper
+      && Keeper_access.pat_allows_keeper_mutation live.caller
 
 (* The root field whose check each Node type takes (RFC every-entity-is-a-node
    §3.1 point 2). [node(id:)] and every edge to the type ask a caller what this

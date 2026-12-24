@@ -396,6 +396,27 @@ let test_the_route_builds_the_judge_from_the_caller () =
                         "the owner reads and answers their own Keeper's wait only"
                         [ person_keeper, true ]
                         (keepers_seen (Masc_test_rbac_fixture.worker_headers fx));
+                      let owners_read_only_pat =
+                        match
+                          Authz_pat.issue fx.zone ~user_id:fx.worker_user_id
+                            ~draw:(fun () -> "pat-tool-approvals-read-only")
+                            ~scope:
+                              { Authz_types.Authorization_scope.all with
+                                allowed_effects =
+                                  Authz_types.Effect_scope.only
+                                    (Authz_types.Effect.Set.singleton
+                                       Authz_types.Effect.Read_state)
+                              }
+                            ~expires_at_ms:(Some (fx.now_ms () + 3_600_000))
+                        with
+                        | Ok pat -> Masc_test_rbac_fixture.pat_headers pat
+                        | Error error ->
+                          Alcotest.fail (Authz_write.error_to_string error)
+                      in
+                      Alcotest.(check (list (pair string bool)))
+                        "the owner's PAT that may only read is not offered the answer"
+                        [ person_keeper, false ]
+                        (keepers_seen owners_read_only_pat);
                       let player =
                         graphql_response
                           ~headers:(Masc_test_rbac_fixture.player_session_headers fx)

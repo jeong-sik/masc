@@ -254,12 +254,13 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(submitMock).not.toHaveBeenCalled()
     refused.unmount()
 
-    pendingApprovals.value = [{ ...wait, viewerCanAnswer: true }]
+    pendingApprovals.value = [wait, { ...wait, approvalId: 'apr-rbac-2', viewerCanAnswer: true }]
     authSession.value = makeSignedInSession({ role: 'worker', workspaceId: activeWorkspaceId.peek() })
     const owner = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
     expect(owner.container.querySelector(locked)).toBeNull()
     await press('y')
     expect(submitMock).toHaveBeenCalledTimes(1)
+    expect(submitMock.mock.calls[0]![0]).toMatchObject({ approvalId: 'apr-rbac-2' })
     expect(submitMock.mock.calls[0]![1]).toBe('approve')
     owner.unmount()
   })

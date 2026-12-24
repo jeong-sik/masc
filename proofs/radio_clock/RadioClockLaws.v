@@ -645,7 +645,11 @@ Definition describes (minute : minute_due) (w : world) (obs : observation)
   | Song_after_decline =>
       match w_panel w, aired with PA_pickup, A_song => holds candidate | _, _ => false end
   | Notices_after_answer =>
-      match w_panel w with PA_pickup => notice && holds candidate | _ => false end
+      match w_panel w with
+      | PA_pickup =>
+          (notice || match aired with A_report => true | _ => false end) && holds candidate
+      | _ => false
+      end
   | Timed_waits_for_turn =>
       match candidate, w_panel w with
       | A_timed, (PA_waiting | PA_pickup) => true

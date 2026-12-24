@@ -1,12 +1,12 @@
 // The last step of a messenger, when it answers: a trigger policy editor paired side-by-side with live Slack/Discord previews.
-// Writes `<connector>.trigger_policy` via setRuntimeParam (immediate hot-apply + .masc/runtime_params.json persistence).
+// Writes `<connector>.trigger_policy` of runtime.toml, which decides the next message.
 
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
-import { setRuntimeParam } from '../../api/dashboard-runtime'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isDiscordSnowflake } from '../../lib/discord-wire'
 import { html } from '../../lib/html'
 import { pushShellToast } from '../../shell/shell-state'
+import { saveTriggerPolicy } from './connector-policy-save'
 import { DiscordPolicyPreview, SlackPolicyPreview } from './connector-previews'
 import {
   formatTriggerPolicy,
@@ -176,7 +176,7 @@ export function ConnectorPolicyEditor({
     setSaving(true)
     setError(null)
     try {
-      await setRuntimeParam(`${startConnector}.trigger_policy`, wireValue)
+      await saveTriggerPolicy(startConnector, wireValue)
       if (!isEpochCurrent(startEpoch)) return
       // Notify parent to invalidate shared caches / reload even if the user switched connectors
       // or closed the panel while the save was in flight.

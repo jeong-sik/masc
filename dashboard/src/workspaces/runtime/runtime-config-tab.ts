@@ -11,16 +11,11 @@ import {
 } from '../../api/dashboard-runtime'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
-import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
-import { navigate } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
-import { LIVE_VALUES_TITLE } from './live-values-title'
 import { idleJobsNotice } from './runtime-info-format'
-import { RuntimeParamsPanel } from './runtime-params-panel'
 import { isUnsaved, runtimeTomlDraft, type RuntimeSource } from './runtime-toml-draft'
-import { ROUTE, RUNTIME_TOML_PATH } from '../../routes/paths'
 
 type Operation = 'read' | 'preview' | 'save'
 type Feedback = { kind: 'error' | 'status'; lines: string[] }
@@ -33,39 +28,12 @@ function textDiff(before: string, after: string, file: string): string {
   return createTwoFilesPatch(`a/${file}`, `b/${file}`, before, after, 'current', 'proposed', { context: 3 })
 }
 
-type ConfigSection = 'toml' | 'params'
-
-/** `section` is the one the address names. */
-export function RuntimeConfigTab({ section }: { readonly section: ConfigSection }) {
+export function RuntimeConfigTab() {
   const session = authSession.value
   const epoch = sessionEpoch.value
   return canAccessAdmin(session)
-    ? html`<${RuntimeConfiguration} key=${epoch} section=${section} epoch=${epoch} />`
+    ? html`<${RuntimeTomlEditor} key=${epoch} epoch=${epoch} />`
     : html`<p className="ap-muted">워크스페이스 관리자만 설정 원문을 열 수 있습니다.</p>`
-}
-
-function RuntimeConfiguration({ section, epoch }: { readonly section: ConfigSection; readonly epoch: number }) {
-  // A section stays mounted once opened, so a look at the other one keeps its unsaved text.
-  const [opened, setOpened] = useState({ toml: section === 'toml', params: section === 'params' })
-  useEffect(() => {
-    setOpened((previous) => previous[section] ? previous : { ...previous, [section]: true })
-  }, [section])
-
-  return html`
-    <div className="px-4 pt-4 sm:px-6">
-      <${SegmentedControl}
-        ariaLabel="고급 설정"
-        value=${section}
-        options=${[{ value: 'toml', label: 'runtime.toml' }, { value: 'params', label: LIVE_VALUES_TITLE }]}
-        onChange=${(next: ConfigSection) => navigate(next === 'params' ? `${ROUTE.settings}?section=params` : RUNTIME_TOML_PATH)} />
-    </div>
-    ${opened.toml && html`
-      <div hidden=${section !== 'toml'}><${RuntimeTomlEditor} epoch=${epoch} /></div>
-    `}
-    ${opened.params && html`
-      <div hidden=${section !== 'params'}><${RuntimeParamsPanel} epoch=${epoch} /></div>
-    `}
-  `
 }
 
 function RuntimeTomlEditor({ epoch }: { epoch: number }) {

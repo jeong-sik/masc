@@ -62,7 +62,7 @@ import type { WorkspaceViewProps } from '../types'
 import { ConnectorsPanel } from './connectors-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
 import { isOff, switchOf } from './settings-switches'
-import { PARAMS_SECTION, settingsPageOf, type SettingsPageId } from './settings-catalog'
+import { settingsPageOf, type SettingsPageId } from './settings-catalog'
 import { type FieldDraft, forgetStagedEdits, stagedEdits, updateStagedEdits } from './settings-drafts'
 import { revertButtonId, SettingsFieldRow } from './settings-field-row'
 import { isChanged, isDotKeyQuery } from './settings-field-state'
@@ -81,7 +81,6 @@ import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-genera
 import { ReposTab } from '../infra/repos-tab'
 import { PromptsTab } from '../runtime/prompts-tab'
 import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
-import { LIVE_VALUES_TITLE } from '../runtime/live-values-title'
 import { reloadScopeNotice } from './types'
 
 const TARGET = 'runtime'
@@ -535,14 +534,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       keywords: [page.title, ...(page.id === 'file' ? ['toml', 'runtime.toml', '원문'] : memberPage(page.id)?.keywords ?? [])],
       onSelect: () => openByCommand(page.id, addressOfPage(page.id)),
     }))
-    if (!adminLocked) navItems.push({
-      id: 'page:params',
-      label: '/params',
-      description: LIVE_VALUES_TITLE,
-      category: 'Pages',
-      keywords: ['parameters', '실시간', '파라미터'],
-      onSelect: () => openByCommand('file', `${ROUTE.settings}?section=${PARAMS_SECTION}`),
-    })
     const actionItems: SlashCommandItem[] = [
       {
         id: 'action:keys',
@@ -723,7 +714,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         : pageId === 'storage' ? html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`
           : pageId === 'file' ? html`
             <div className="set-card-b" data-testid="settings-file-panel">
-              <${RuntimeConfigTab} section=${routeQuery.section === PARAMS_SECTION ? 'params' : 'toml'} />
+              <${RuntimeConfigTab} />
             </div>` : null
 
   return html`

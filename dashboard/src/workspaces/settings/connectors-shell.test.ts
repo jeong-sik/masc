@@ -42,6 +42,12 @@ import { decodeCheck } from './connector-check'
 import { ConnectorsPanel } from './connectors-panel'
 import { SettingsWorkspace } from './index'
 
+const { saveTriggerPolicy } = vi.hoisted(() => ({
+  saveTriggerPolicy: vi.fn<(connector: 'slack' | 'discord', policy: string) => Promise<void>>(),
+}))
+
+vi.mock('./connector-policy-save', () => ({ saveTriggerPolicy }))
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -435,9 +441,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(resolveRoute('/settings').access).toBe('member')
     expect(SETTINGS_PAGES.filter((page) => resolveRoute(`/settings?section=${page.id}`).access === 'member').map((page) => page.id))
       .toEqual(['connectors', 'repositories', 'prompts'])
-    expect([...SETTINGS_PAGES.map((page) => page.id), 'toml', 'params', 'unknown'].filter((id) => resolveRoute(`/settings/${id}`).access === 'member'))
+    expect([...SETTINGS_PAGES.map((page) => page.id), 'toml', 'unknown'].filter((id) => resolveRoute(`/settings/${id}`).access === 'member'))
       .toEqual(['connectors', 'repositories', 'prompts'])
-    expect(['toml', 'params', 'unknown'].map((id) => resolveRoute(`/settings?section=${id}`).access)).toEqual(['admin', 'admin', 'admin'])
+    expect(['toml', 'unknown'].map((id) => resolveRoute(`/settings?section=${id}`).access)).toEqual(['admin', 'admin'])
 
     const worker = makeSignedInSession({ role: 'worker' })
     const admin = makeSignedInSession({ role: 'admin' })
@@ -1418,13 +1424,10 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     async (stored) => {
       authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
       let policy = stored
-      const mutate = vi.fn(() => {
-        policy = 'user_only:123'
-        return jsonResponse({ ok: true })
-      })
+      saveTriggerPolicy.mockReset().mockImplementation(async () => { policy = 'user_only:123' })
       wireChecks(async () => jsonResponse({}, 404), () => latest([]), () => jsonResponse(gqlGateConnectorsEnvelope(
         SAMPLE_CONNECTORS.map(row => row.connector_id === 'discord' ? { ...row, trigger_policy: policy } : row),
-      )), mutate)
+      )))
 
       const view = render(html`<${ConnectorsPanel} connector="discord" />`)
       await view.findByTestId('connector-policy-invalid-stored-user')
@@ -1434,12 +1437,10 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       fireEvent.change(input, { target: { value: '123' } })
       expect(save.disabled).toBe(false)
       fireEvent.click(save)
-      await waitFor(() => expect(mutate).toHaveBeenCalledWith('/api/v1/runtime/params/set', {
-        param_key: 'discord.trigger_policy', value: 'user_only:123',
-      }))
+      await waitFor(() => expect(saveTriggerPolicy).toHaveBeenCalledWith('discord', 'user_only:123'))
       await waitFor(() => expect(view.queryByTestId('connector-policy-invalid-stored-user')).toBeNull())
       expect(save.disabled).toBe(true)
-      expect(mutate).toHaveBeenCalledTimes(1)
+      expect(saveTriggerPolicy).toHaveBeenCalledTimes(1)
     },
   )
 

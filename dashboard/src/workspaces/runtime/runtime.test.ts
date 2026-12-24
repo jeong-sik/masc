@@ -31,7 +31,7 @@ import {
 import * as observer from '../../core/observer'
 import * as transport from '../../core/transport'
 import { expectStoreReadDeadline } from '../../test-support/relay-deadline'
-import { currentRoute, navigate as goTo, resetRouterForTests, type ResolvedRoute } from '../../routes/router'
+import { currentRoute, navigate as goTo, resetRouterForTests } from '../../routes/router'
 import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
@@ -43,7 +43,6 @@ import {
   laneAddonsRelayData,
 } from '../../test-support/lane-addons-graphql'
 import { fetchLaneAddonsRelay } from './lane-addons-relay'
-import { LIVE_VALUES_TITLE } from './live-values-title'
 import { queriesSelecting } from '../../test-support/relay-query-fields'
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
@@ -52,7 +51,6 @@ import {
 } from '../../test-support/gate-connectors-graphql'
 import { addonView } from '../lanes/addon-route'
 import { RuntimeWorkspace } from './index'
-import { RuntimeConfigTab } from './runtime-config-tab'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, pairedCacheCoverage, reportedCost } from './efficiency-model'
@@ -1415,90 +1413,6 @@ describe('workspaces/runtime', () => {
     fireEvent.click([...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.trim() === '호출')!)
     await vi.waitFor(() => expect(activeViewStreamKey.value).toBe('runtime-tools'))
     await vi.waitFor(() => expect(toolStreamCalls).toHaveLength(2))
-  })
-
-  it('reconciles a pending runtime param write after the section changes and the editor remounts', async () => {
-    registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
-    selectWorkspace('alpha')
-    const path = '/ws/alpha/api/v1/runtime/params'
-    const gqlReadPath = '/ws/alpha/graphql'
-    const key = 'discord.trigger_policy'
-    const readPaths: string[] = []
-    const posts: { url: string; body: unknown }[] = []
-    let current = 'mention_only'
-    let finishWrite = () => {}
-    const writeDone = new Promise<void>((resolve) => { finishWrite = resolve })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.startsWith('/ws/alpha/graphql') && graphqlOperation(url, init) === 'dashboardRuntimeParamsQuery') {
-        readPaths.push(url.split('?')[0]!)
-        return jsonResponse({
-          data: {
-            runtimeParams: [{
-              key,
-              current: { __typename: 'RuntimeParamTextValue', textValue: current },
-              default: { __typename: 'RuntimeParamTextValue', textValue: 'mention_only' },
-              hasOverride: current !== 'mention_only',
-              meta: {
-                valueType: 'enum',
-                description: 'Policy',
-                choices: ['all', 'mention_only'],
-                minValue: null,
-                maxValue: null,
-              },
-            }],
-          },
-        })
-      }
-      if (url.endsWith('/runtime/params/set') || url.endsWith('/runtime/params/clear')) {
-        const body = JSON.parse(String(init?.body))
-        posts.push({ url, body })
-        if (url.endsWith('/set')) {
-          await writeDone
-          current = body.value
-          return jsonResponse({ error: 'response lost' }, 502)
-        }
-        current = 'mention_only'
-        return jsonResponse({ ok: true })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    resetRouterForTests('/settings?section=toml')
-    const Config = ({ route }: { readonly route: ResolvedRoute }) =>
-      html`<${RuntimeConfigTab} section=${route.query.section === 'params' ? 'params' : 'toml'} />`
-    const config = () => html`<${RoutedScreen} screen=${Config} />`
-    render(config(), { container })
-    const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
-      (e) => e.textContent?.trim() === label,
-    )!
-    const observedCurrent = () => Array.from(container.querySelectorAll('dt')).find(
-      (e) => e.textContent === '현재값',
-    )?.nextElementSibling?.textContent
-    await act(() => button(LIVE_VALUES_TITLE).click())
-    await vi.waitFor(() => expect(observedCurrent()).toBe('mention_only'))
-
-    await act(() => {
-      const input = container.querySelector<HTMLInputElement>('input[list]')!
-      input.value = 'user_only:42'
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(() => button('저장').click())
-    await vi.waitFor(() => expect(posts).toEqual([{ url: `${path}/set`, body: { param_key: key, value: 'user_only:42' } }]))
-    await act(() => button('runtime.toml').click())
-    await act(() => button(LIVE_VALUES_TITLE).click())
-    await act(() => render(null, { container }))
-    await act(() => render(config(), { container }))
-    await act(() => button(LIVE_VALUES_TITLE).click())
-    expect(readPaths).toEqual([gqlReadPath])
-    expect(observedCurrent()).toBeUndefined()
-    finishWrite()
-
-    await vi.waitFor(() => expect(observedCurrent()).toBe('user_only:42'))
-    await act(() => button('기본값 복원').click())
-    await vi.waitFor(() => expect(observedCurrent()).toBe('mention_only'))
-    expect(posts[1]).toEqual({ url: `${path}/clear`, body: { param_key: key } })
-    expect(readPaths).toEqual([gqlReadPath, gqlReadPath, gqlReadPath])
   })
 
   it('handles Browser Lane HTTP 503 unattached state gracefully on Addons tab', async () => {

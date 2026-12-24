@@ -108,8 +108,8 @@ keeper_lane_cli_oneshot.mli	failure	Held	-	Silent Not_called	the provider stated
 fusion_official_client.mli	failure	Missing_reply	-	Silent (Unusable Empty_or_partial)	the turn completed with no assistant message; the same fact as Missing_output
 fusion_official_client.mli	failure	Setup_failure	-	Silent Unavailable	the client could not be set up
 fusion_official_client.mli	failure	Codex_failure	-	> runtime_codex_app_server.mli error	read the error
-fusion_official_client.mli	failure	Claude_failure	-	> runtime_claude_code.mli error	read the error
-fusion_official_client.mli	failure	Claude_admission_failure	-	> runtime_claude_code.mli error	the login-only preflight; same type
+fusion_official_client.mli	failure	Claude_failure	-	> runtime_claude_error.mli error	read the error
+fusion_official_client.mli	failure	Claude_admission_failure	-	> runtime_claude_error.mli error	the login-only preflight; same type
 fusion_official_client.mli	failure	Acp_failure	-	> runtime_acp_client.mli error	read the error
 runtime_codex_app_server.mli	error	Invalid_config	-	Silent Unavailable	setup
 runtime_codex_app_server.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start
@@ -148,25 +148,25 @@ runtime_codex_app_server.mli	Codex_error_info.t	Response_stream_disconnected	-	S
 runtime_codex_app_server.mli	Codex_error_info.t	Response_too_many_failed_attempts	-	Silent Lost	the client gave up retrying
 runtime_codex_app_server.mli	Codex_error_info.t	Active_turn_not_steerable	-	Silent Lost	the client's own turn state
 runtime_codex_app_server.mli	Codex_error_info.t	Unrecognized	-	Silent Lost	a value the schema does not name; not read
-runtime_claude_code.mli	error	Invalid_config	-	Silent Unavailable	setup
-runtime_claude_code.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start
-runtime_claude_code.mli	error	Protocol_error	-	Silent Lost	the client broke its protocol
-runtime_claude_code.mli	error	Subscription_required	-	Silent Unavailable	the login has no subscription
-runtime_claude_code.mli	error	Unsupported_control_request	-	Silent Lost	the client asked for something this host does not do
-runtime_claude_code.mli	error	Turn_transport_interrupted	-	Silent Lost	transport
-runtime_claude_code.mli	error	Context_window_exceeded	tool_effect_attempted = false and response_emitted = false	Refused (Sized Input_too_large)	the client typed an overflow and nothing was generated
-runtime_claude_code.mli	error	Context_window_exceeded	tool_effect_attempted = true or response_emitted = true	Refused (Sized Window_reached)	generation had started, so the input fit
-runtime_claude_code.mli	error	Turn_failed	-	Silent Lost	a string; not read
-runtime_claude_code.mli	error	Turn_failed_with_observation	api_error_cause = Some Authentication_failed, Billing_error, or Oauth_org_not_allowed	Silent Unavailable	the login, billing, or OAuth org account was refused
-runtime_claude_code.mli	error	Turn_failed_with_observation	api_error_cause = Some Rate_limit	Silent Busy	the provider rate-limited the turn
-runtime_claude_code.mli	error	Turn_failed_with_observation	api_error_cause = None or Some Other_api_error_cause	Silent Lost	the status is carried and not read here (see the note)
-runtime_claude_code.mli	error	Startup_refused	reason = Org_config_refused	Silent Unavailable	the organization refused the sign-in before the session started
-runtime_claude_code.mli	error	Startup_refused	reason = Org_config_required_unavailable or Other_startup_failure	Silent Lost	the CLI refused to open the session before initialize completed
-runtime_claude_code.mli	error	Stopped_by_host	-	Silent Lost	masc stopped the turn
-runtime_claude_code.mli	error	Quota_blocked	-	Silent Busy	the account's quota
-runtime_claude_code.mli	error	Process_exited	-	Silent Lost	the client died
-runtime_claude_code.mli	error	Unhandled_exception	-	Silent Lost	a host-side exception
-runtime_claude_code.mli	error	Timeout	-	Silent Lost	masc's limit on one step of the client passed
+runtime_claude_error.mli	error	Invalid_config	-	Silent Unavailable	setup
+runtime_claude_error.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start
+runtime_claude_error.mli	error	Protocol_error	-	Silent Lost	the client broke its protocol
+runtime_claude_error.mli	error	Subscription_required	-	Silent Unavailable	the login has no subscription
+runtime_claude_error.mli	error	Unsupported_control_request	-	Silent Lost	the client asked for something this host does not do
+runtime_claude_error.mli	error	Turn_transport_interrupted	-	Silent Lost	transport
+runtime_claude_error.mli	error	Context_window_exceeded	tool_effect_attempted = false and response_emitted = false	Refused (Sized Input_too_large)	the client typed an overflow and nothing was generated
+runtime_claude_error.mli	error	Context_window_exceeded	tool_effect_attempted = true or response_emitted = true	Refused (Sized Window_reached)	generation had started, so the input fit
+runtime_claude_error.mli	error	Turn_failed	-	Silent Lost	a string; not read
+runtime_claude_error.mli	error	Turn_failed_with_observation	api_error_cause = Some Authentication_failed, Billing_error, or Oauth_org_not_allowed	Silent Unavailable	the login, billing, or OAuth org account was refused
+runtime_claude_error.mli	error	Turn_failed_with_observation	api_error_cause = Some Rate_limit	Silent Busy	the provider rate-limited the turn
+runtime_claude_error.mli	error	Turn_failed_with_observation	api_error_cause = None or Some Other_api_error_cause	Silent Lost	the status is carried and not read here (see the note)
+runtime_claude_error.mli	error	Startup_refused	reason = Org_config_refused	Silent Unavailable	the organization refused the sign-in before the session started
+runtime_claude_error.mli	error	Startup_refused	reason = Org_config_required_unavailable or Other_startup_failure	Silent Lost	the CLI refused to open the session before initialize completed
+runtime_claude_error.mli	error	Stopped_by_host	-	Silent Lost	masc stopped the turn
+runtime_claude_error.mli	error	Quota_blocked	-	Silent Busy	the account's quota
+runtime_claude_error.mli	error	Process_exited	-	Silent Lost	the client died
+runtime_claude_error.mli	error	Unhandled_exception	-	Silent Lost	a host-side exception
+runtime_claude_error.mli	error	Timeout	-	Silent Lost	masc's limit on one step of the client passed
 runtime_acp_client.mli	error	Invalid_config	-	Silent Unavailable	setup
 runtime_acp_client.mli	error	Login_missing	-	Silent Unavailable	nobody is logged in to the client; nothing was started
 runtime_acp_client.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start

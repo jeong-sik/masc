@@ -871,8 +871,7 @@ let test_model_pool_wakes_exact () =
 
 (* The Candle loop of 2026-11-09: each maintenance pulse read the retained
    appraisal, the read woke the Add-on host, and the host ran the same
-   request again through Lane_addon_exact.run (lane_addon_runtime.ml, host
-   cycle). Every run started a call the provider refused. Before the stated
+   request again through Lane_addon_exact.run (lane_addon_host_cycle.ml). Every run started a call the provider refused. Before the stated
    reset, no wake starts one now. The reset is a whole second, as Claude Code
    states it; the store writes that as an integer, which every later wake
    reads back with the retained record. *)

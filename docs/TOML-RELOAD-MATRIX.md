@@ -73,7 +73,7 @@ Operational meaning:
 
 - Resolved through `Config_dir_resolver.resolve_for_base_path` and read by
   [`Lane_addon_config`](../lib/lane_addon/lane_addon_config.mli).
-- [`Lane_addon_configuration_pass.start_configuration_service`](../lib/lane_addon/lane_addon_runtime.mli)
+- [`Lane_addon_configuration_pass.start_configuration_service`](../lib/lane_addon/lane_addon_configuration_pass.mli)
   uses the existing maintenance cadence on an independent Pulse. It does not
   join a Keeper turn or supervisor sweep.
 - Package manifest paths and snapshot-file paths resolve from the installation
@@ -90,9 +90,9 @@ Operational meaning:
   [`Runtime_toml`](../lib/runtime/runtime_toml.ml) (`parse_file` for the path,
   `parse_string` for text).
 - The typed `Runtime_schema.config` it gives is checked and turned into the running
-  settings by `materialize_config` in [`runtime.ml`](../lib/runtime/runtime.ml). The
+  settings by `materialize_config` in [`runtime_config_load.ml`](../lib/runtime/runtime_config_load.ml). The
   server start gets there through `Runtime.init_default_degraded_observation`, and a
-  save through `parse_and_validate_config_text` in the same file.
+  save through `Runtime_config_check.parse_and_validate_config_text`.
 - The calls of an order, first to last, are read through
   [`Runtime_lane.ordered_candidates`](../lib/runtime/runtime_lane.ml).
 - The materialized config is held in memory (`Runtime.loaded_state_ref`).

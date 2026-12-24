@@ -175,7 +175,7 @@ let client =
     Oneshot.Execution_failed { runtime_id = ""; cause })
 
 let codex_file = "runtime_codex_app_server.mli"
-let claude_file = "runtime_claude_code.mli"
+let claude_file = "runtime_claude_error.mli"
 let codex = below client "Codex_failure" ~file:codex_file ~type_:"error" (fun e -> Client.Codex_failure e)
 
 let codex_info =

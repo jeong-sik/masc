@@ -1,6 +1,6 @@
 // MASC Dashboard — completion-authority review registry Relay fetcher + mapper.
 //
-// Backend: lib/verification_run_registry.ml -> lib/graphql_api.ml (Query.verificationRuns)
+// Backend: lib/verification_run_registry.ml -> lib/graphql_verification_runs.ml (Query.verificationRuns)
 //
 // Distinct from the verification *requests* surface: a request is what a Keeper
 // submitted, a run is what the completion authority did with it. Only the

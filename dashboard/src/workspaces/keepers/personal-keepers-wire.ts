@@ -4,7 +4,7 @@
  * `Query.providerAccounts`, and `/api/v1/auth/keepers*` mutations/conversations).
  *
  * Server contracts verified against:
- * - `lib/graphql_api.ml` (`Query.personalKeepers`, `Query.providerAccounts`)
+ * - `lib/graphql_api.ml` (`Query.personalKeepers`), `lib/graphql_accounts.ml` (`Query.providerAccounts`)
  * - `lib/auth_preview_keeper.ml` (`list`, `make`, `assign`, `set_readers`)
  * - `lib/server/server_preview_keeper_turn.ml` (`run`)
  * - `lib/server/server_preview_keeper_conversation.ml` (`start`, `read`, `delete`)

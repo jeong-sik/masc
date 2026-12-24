@@ -1,5 +1,5 @@
 (** A request whose Queued receipt is already at the front of the owner's
-    queue. In [lane_addon_runtime.ml] the host loop consumes one decision
+    queue. In [lane_addon_host_cycle.ml] the host loop consumes one decision
     before yielding. [perform_action] saves Running before calling the
     worker. [finalize_actions] closes work still in the queue on owner loss.
 
@@ -113,7 +113,7 @@ Proof.
 Qed.
 
 (** An act that a schedule owes is one of these requests, and the schedule's
-    runner reads the receipt the loop left ([Lane_addon_runtime.scheduled_act]).
+    runner reads the receipt the loop left ([Lane_addon_action_dispatch.scheduled_act]).
     [left_by] is what that receipt says: its state, and whether it names the
     worker that was called. [perform_action] writes the name into the Running
     record. *)

@@ -195,11 +195,11 @@ let save_schedule_occurrence_receipt ~state ~base_path ~keeper_name
       schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id
     in
     let compact = Keeper_event_queue_state.durable_of_projected_receipt receipt in
-    let decision = match previous, compact with
-      | None, Projected_witness _ -> Keeper_schedule_generation.Replace
+    let* decision = match previous, compact with
+      | None, Projected_witness _ -> Ok Keeper_schedule_generation.Replace
       | Some previous, Projected_witness incoming ->
         Keeper_schedule_generation.retain ~base_path ~keeper_name ~state ~previous ~incoming
-      | _, Current_receipt _ -> Keeper_schedule_generation.Conflict in
+      | _, Current_receipt _ -> Ok Keeper_schedule_generation.Conflict in
     (match decision with
      | Keep -> confirm_schedule_receipt ~base_path ~path ~just_written:false
      | Conflict -> Error (Printf.sprintf "schedule occurrence receipt conflicts at %s" path)

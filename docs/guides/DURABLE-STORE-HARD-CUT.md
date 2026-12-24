@@ -249,7 +249,8 @@ When an occurrence returns to an owner that forwarded it, each visible
 change of generation needs a receiving revision strictly after the
 previous generation and no later than the next one. A missing or
 mismatched stamp can hold a return for inspection, including a return
-that predates this recording. Other occurrences can still run. Keep
+that predates this recording. If a stamp cannot be read, the reason for the
+hold names its file. Other occurrences can still run. Keep
 the queue, ledger, stamps and retired receipts together when restoring
 a Keeper. Stop writers, compare the operation at both owners and restore
 matching evidence from the same history. Replaying an earlier operation

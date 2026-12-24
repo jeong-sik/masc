@@ -650,7 +650,7 @@ let schedule_round_trip newest_first () =
       let module G = Keeper_schedule_generation in
       List.iter (fun (previous, incoming) ->
         Alcotest.(check bool) "two terminal generations conflict in both orders" true
-          (G.retain ~base_path ~keeper_name ~state ~previous ~incoming = Conflict);
+          (G.retain ~base_path ~keeper_name ~state ~previous ~incoming = Ok G.Conflict);
         let row = Option.get (S.schedule_occurrence_of_witness incoming) in
         Alcotest.(check bool) "conflict even with only one queue row and one archive" true
           (Result.is_error (G.resolve ~base_path ~keeper_name ~state [row] (Some previous))))

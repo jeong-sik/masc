@@ -179,6 +179,13 @@ val redact_json_with : on_string:(string -> string) -> Yojson.Safe.t -> Yojson.S
     member order and non-string scalars are preserved; two keys that redact to
     the same text are both kept, in order. *)
 
+val redact_json_by :
+  masks_key:(string -> bool) ->
+  on_string:(string -> string) ->
+  Yojson.Safe.t ->
+  Yojson.Safe.t
+(** {!redact_json_with}, with [masks_key] in place of {!is_sensitive_key}. *)
+
 val redact_json_strings : Yojson.Safe.t -> Yojson.Safe.t
 (** {!redact_json_with} with {!redact_text} as the string rewrite, so string
     values are redacted without truncation. *)

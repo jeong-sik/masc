@@ -1174,7 +1174,7 @@ let has_secret_token_shape text =
    Two keys that differ only in their secret redact to the same text; both
    members are kept, in order, so no value is dropped here — a reader that
    folds members by name sees the last one. *)
-let redact_json_with ~on_string json =
+let redact_json_by ~masks_key ~on_string json =
   let rec redact = function
     | `String s -> `String (on_string s)
     | `Assoc fields ->
@@ -1182,7 +1182,7 @@ let redact_json_with ~on_string json =
           (List.map
              (fun (key, value) ->
                let key' = redact_text key in
-               if is_sensitive_key key
+               if masks_key key
                then (key', `String "[REDACTED]")
                else (key', redact value))
              fields)
@@ -1190,5 +1190,8 @@ let redact_json_with ~on_string json =
     | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as json -> json
   in
   redact json
+
+let redact_json_with ~on_string json =
+  redact_json_by ~masks_key:is_sensitive_key ~on_string json
 
 let redact_json_strings json = redact_json_with ~on_string:redact_text json

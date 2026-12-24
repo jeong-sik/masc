@@ -20,9 +20,9 @@ val classifies
 val redact_input :
   redact_text:(string -> string) -> Yojson.Safe.t -> Yojson.Safe.t
 (** The input of a call as an operator may read it. [redact_text] sees each
-    string as the call holds it, before JSON quotes it once more; the value of a
-    sensitive key goes whole, and in a command so does the value a secret flag
-    or variable is given ({!Command_secret_mask}). *)
+    string as the call holds it, before JSON quotes it once more. Every value
+    below a sensitive key is masked but a command, and in a command the value a
+    secret flag or variable is given ({!Command_secret_mask}). *)
 
 val printed_input :
   redact_text:(string -> string) -> Yojson.Safe.t -> string

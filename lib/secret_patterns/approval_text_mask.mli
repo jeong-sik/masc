@@ -29,10 +29,14 @@ val redact : redact_text:(string -> string) -> string -> string
     ({!Keeper_secret_redaction.redact_approval_text}). A second pass hides
     no command, but it can mask one more [name=value] behind a value. *)
 
+val redact_strings : on_string:(string -> string) -> Yojson.Safe.t -> Yojson.Safe.t
+(** {!Secret_patterns.redact_json_with} for an approval. Below a sensitive key it
+    masks each value and not the whole, so a command there still shows
+    ([{"credentials":{"command":"./run"}}], {!Command_secret_mask.mask_values}). *)
+
 val redact_json : redact_text:(string -> string) -> Yojson.Safe.t -> Yojson.Safe.t
-(** {!redact} on each string of the arguments, before they are printed as one
-    line. Keys and the values of sensitive keys go through
-    {!Secret_patterns.redact_json_with}. *)
+(** {!redact_strings} with {!redact}, on the arguments before they are printed as
+    one line. *)
 
 val redact_arguments : redact_text:(string -> string) -> string -> string
 (** {!redact_json} for arguments already printed as JSON; {!redact} for a text

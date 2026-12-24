@@ -180,6 +180,26 @@ let test_every_place_shows_the_next_line () =
     check bool "Slack shows the next line" true (contains text "./run.sh");
     check bool "and not the cookie" false (contains text "abc")
 
+(* A log masks the whole value of [credentials]. An approval has to show what runs. *)
+let test_a_command_below_a_sensitive_key_is_shown () =
+  let input =
+    {|{"credentials":{"command":"./run.sh --password Hunter2; ./next.sh","user":"fake one","pins":[7,null]},"password":{"argv":["./run.sh",{"value":"fake one"}]},"token":"fake one","api_key":7}|}
+  in
+  let expected =
+    {|{"credentials":{"command":"./run.sh --password [REDACTED]; ./next.sh","user":"[REDACTED]","pins":["[REDACTED]","[REDACTED]"]},"password":{"argv":["./run.sh",{"value":"[REDACTED]"}]},"token":"[REDACTED]","api_key":"[REDACTED]"}|}
+  in
+  let redact_text = Secret_patterns.redact_text in
+  let args =
+    Masc.Keeper_tool_approval_policy.printed_input ~redact_text:(Mask.redact ~redact_text)
+      (Yojson.Safe.from_string input)
+  in
+  check string "the arguments" expected args;
+  check string "masked once more for Slack and the transcript" expected
+    (Mask.redact_arguments ~redact_text args);
+  check string "a log keeps its rule"
+    {|{"credentials":"[REDACTED]","password":"[REDACTED]","token":"[REDACTED]","api_key":"[REDACTED]"}|}
+    (Yojson.Safe.to_string (Secret_patterns.redact_json_strings (Yojson.Safe.from_string input)))
+
 (* The dashboard's test reads the same names. *)
 let test_a_key_name_says_its_value_is_a_secret () =
   let open Yojson.Safe.Util in
@@ -216,6 +236,10 @@ let test_a_key_name_says_its_value_is_a_secret () =
   List.iter
     (fun text -> check string "stays as written" text (Secret_key_name.mask_json_text text))
     [ {|{ "run": "./next.sh" }|}; "{ not json"; "" ];
+  (* 0.89.0 stored such a text before a command in it had its secrets masked. *)
+  check string "the secret a command in that text is given"
+    {|{"password_command":"tool --password [REDACTED]; ./run.sh"}|}
+    (Secret_key_name.mask_json_text {|{"password_command":"tool --password Hunter2; ./run.sh"}|});
   (* A shell runs [run1] in each. *)
   List.iter
     (fun command ->
@@ -235,6 +259,8 @@ let () =
         ; test_case "a mask moves no quote" `Quick test_a_mask_moves_no_quote
         ; test_case "a known secret goes whole" `Quick test_a_known_secret_goes_whole
         ; test_case "every place shows the next line" `Quick test_every_place_shows_the_next_line
+        ; test_case "a command below a sensitive key is shown" `Quick
+            test_a_command_below_a_sensitive_key_is_shown
         ; test_case "a key name says its value is a secret" `Quick
             test_a_key_name_says_its_value_is_a_secret
         ] )

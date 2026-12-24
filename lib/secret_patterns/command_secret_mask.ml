@@ -313,6 +313,31 @@ let names_command key =
   || List.exists (fun suffix -> String.ends_with ~suffix key) command_key_suffixes
 ;;
 
+let mask_values ~names_secret json =
+  let rec mask ~under_secret = function
+    | `Assoc fields ->
+      `Assoc
+        (List.map
+           (fun (key, value) ->
+              let mask = mask ~under_secret:(under_secret || names_secret key) in
+              (* Only a text, alone or in a list, is what runs. *)
+              let mask_argument = function
+                | `String _ as text -> text
+                | other -> mask other
+              in
+              ( key
+              , match names_command key, value with
+                | true, `List arguments -> `List (List.map mask_argument arguments)
+                | true, value -> mask_argument value
+                | false, value -> mask value ))
+           fields)
+    | `List items -> `List (List.map (mask ~under_secret) items)
+    | (`String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) as leaf ->
+      if under_secret then `String "[REDACTED]" else leaf
+  in
+  mask ~under_secret:false json
+;;
+
 let rec redact_json = function
   | `Assoc fields -> `Assoc (List.map redact_field fields)
   | `List items -> `List (List.map redact_json items)

@@ -88,6 +88,35 @@ let test_one_model_after_another () =
   Alcotest.(check bool) "and the list is open for the next one" true
     (open_now store = Model (Models_choice.start settings (Add (In_order "main"))))
 
+let test_a_job_leaves_the_default_order () =
+  let settings = Fixture.settings and job = "workspace_memory_curator" in
+  let follows = on (Line (Follows_default job)) settings in
+  let _, requests = press [ enter ] follows in
+  Alcotest.check sent "with the models of the order"
+    (writes [ Set_job_steps { job; steps = Some (specs settings "main") } ])
+    requests;
+  let _, requests = press (letters "+grok-4.7" @ [ enter ]) follows in
+  Alcotest.check sent "or with one that somebody chose"
+    (writes
+       [ Set_job_steps { job; steps = Some [ plain_spec "openrouter" "x-ai/grok-4.7" ] } ])
+    requests
+
+let test_a_job_is_first_told_how_long_its_answers_may_be () =
+  let name = "librarian_memory" in
+  let waits (j : job) =
+    if String.equal j.name name then
+      { j with steps = No_steps; lacks = Some Output_limit; max_output_tokens = None }
+    else j
+  in
+  let settings = { Fixture.settings with jobs = List.map waits Fixture.settings.jobs } in
+  let store = on (Line (Job name)) settings in
+  let _, requests = press ((enter :: letters "8k") @ [ enter ]) store in
+  Alcotest.check sent "one number is all it waits for"
+    (writes [ Setting (Limit_job { job = name; max_output_tokens = Some 8_000 }) ])
+    requests;
+  Alcotest.(check bool) "before that no model is added to it" true
+    (Models_keys.press ~page:10 (plain (Char "+")) store = None)
+
 let test_the_values_of_a_step_go_with_one_key () =
   let settings = Fixture.settings in
   let _, requests = press (letters "x") (on_step "quick-answers" 0 settings) in
@@ -211,6 +240,34 @@ let test_a_change_that_was_not_saved_waits_for_one_key () =
   let store, _ = press [ plain Escape ] store in
   Alcotest.(check bool) "or let go" true (store.save.progress = Quiet)
 
+let test_a_job_waits_for_an_order () =
+  let exact = "librarian_exact" and memory = "librarian_memory" in
+  let unset (j : job) =
+    let lacks = if String.equal j.name memory then Output_limit else Model in
+    { j with steps = No_steps; lacks = Some lacks; max_output_tokens = None }
+  in
+  let settings =
+    {
+      Fixture.settings with
+      default_order = None;
+      jobs = List.map unset Fixture.settings.jobs;
+    }
+  in
+  let lines settings = Models_store.rows (opened settings) in
+  Alcotest.(check (list bool)) "nobody can stand on one that the first order brings a model"
+    [ false; false ]
+    (List.map
+       (fun name ->
+         List.mem (Models_rows.Job name) (lines { settings with orders = []; keepers = [] }))
+       [ exact; memory ]);
+  let opens_something name =
+    Option.is_some (Models_keys.press ~page:10 enter (on (Line (Job name)) settings))
+  in
+  Alcotest.(check bool) "with an order that is not the default it takes its own" true
+    (opens_something exact);
+  Alcotest.(check bool) "a limit is not asked for while the server would refuse it" false
+    (opens_something memory)
+
 let test_down_reaches_every_line () =
   let store = opened Fixture.settings in
   let rows = List.length (Models_store.rows store) in
@@ -323,6 +380,8 @@ let () =
         [
           case "a new order" test_a_new_order_takes_the_name_of_its_model;
           case "one model after another" test_one_model_after_another;
+          case "a job" test_a_job_leaves_the_default_order;
+          case "a job without a limit" test_a_job_is_first_told_how_long_its_answers_may_be;
           case "the values of a step" test_the_values_of_a_step_go_with_one_key;
           case "a Keeper" test_a_keeper_goes_to_another_order;
           case "several Keepers" test_several_keepers_go_together;
@@ -346,5 +405,6 @@ let () =
           case "two steps with one model" test_the_other_step_with_the_same_model;
           case "a question over the list" test_a_question_is_about_the_line_it_was_asked_of;
           case "a menu item that is gone" test_a_menu_item_that_is_gone;
+          case "a job before its order" test_a_job_waits_for_an_order;
         ] );
     ]

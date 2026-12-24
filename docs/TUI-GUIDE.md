@@ -538,13 +538,19 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    - **Accounts**: each service with its accounts in the order they are called,
      their 5-hour and weekly use, when a resting account returns, and how long
      ago an account that needs you refused.
+   - **Internal jobs**: the models for work that is not a Keeper's answer. A job
+     without models of its own follows the default order. `Enter` on that line
+     copies the models of the order that can do the job into it, `+` gives it
+     one model instead, and the settings of the job make it follow the order
+     again. A job that does not run says what it lacks: a limit on its answers,
+     a model, or an account that can do the job.
 
    The last lines of the screen name the keys that work on the selected line:
 
    | Key | Action |
    |---|---|
    | `Tab` / `Shift+Tab` | Go to the next / previous part |
-   | `Enter` | Change the selected model, or open the settings of the order or account |
+   | `Enter` | Change the selected model, or open the settings of the order, account or job |
    | `+` | Add a model after the last one |
    | `<` / `>` | Move the model or the account earlier / later |
    | `e` | Replace this model everywhere it is used |
@@ -565,8 +571,8 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | Before | Now |
    |---|---|
    | Runtime → Quotas & Credits | **Accounts** on this screen |
-   | Runtime → Failover Lanes | **Orders** on this screen, and **Internal job runs** for the runs |
-   | `/lane` | The keys above for an order. For an internal job `runtime.toml`: press `,` and then `Ctrl+E` |
+   | Runtime → Failover Lanes | **Orders** and **Internal jobs** on this screen, and **Internal job runs** for the runs |
+   | `/lane` | The keys above, for an order and for an internal job |
    | Settings → Providers & Models, Routing & Failover | This screen. For anything it does not show `runtime.toml`: press `,` and then `Ctrl+E` |
 2. **Efficiency & Spend**: 4-KPI summary strip, 24h **Prompt Cache Hit Rate
    (%)** Braille chart, 24h dual-axis throughput/spend chart, and group/keeper
@@ -749,8 +755,9 @@ to a new id and edits it from the group chip's **설정**.
 
 ### Viewing & Editing Addon Lanes, Browser Clients & Open Tabs
 
-- **Models of an Addon's jobs**: press `,` and then `Ctrl+E`, and edit
-  `runtime.addon_exact_lanes` in `runtime.toml`.
+- **Models of an Addon's jobs**: open **`5` Runtime → Models** and go to
+  **Internal jobs**. A job an Addon declares stands there beside MASC's own,
+  and its models are changed the same way.
 - **Addon Lanes & Browser Lane Runtime (`5` Runtime → Addons & Browser)**:
   - **Left pane**: live `GET /api/v1/lane-addons` table (`LIVE`/`RETAINED`,
     `phase`, `execution_authority`, `observation_seq`/`rows_count`, declaration

@@ -14,6 +14,9 @@ let says_of_account (settings : Wire_models.t) name says =
   List.concat_map (fun (s : service) -> s.accounts) settings.services
   |> List.exists (fun (a : account) -> String.equal a.name name && says a)
 
+let says_of_job (settings : Wire_models.t) name says =
+  List.exists (fun (j : job) -> String.equal j.name name && says j) settings.jobs
+
 (* What a person wrote down of a model. *)
 let description settings ~service ~model =
   Option.bind (service_named settings service) (fun (s : service) ->
@@ -41,6 +44,10 @@ let setting (settings : Wire_models.t) = function
       says_of_account settings account (fun a -> String.equal a.label label)
   | Limit_account { account; max_concurrent } ->
       says_of_account settings account (fun a -> a.max_concurrent = max_concurrent)
+  | Enable_job { job; enabled } ->
+      says_of_job settings job (fun j -> Bool.equal j.enabled enabled)
+  | Limit_job { job; max_output_tokens } ->
+      says_of_job settings job (fun j -> j.max_output_tokens = max_output_tokens)
 
 let steps_are settings owner specs =
   match Models_edit.steps settings owner with
@@ -87,3 +94,8 @@ let holds (settings : Wire_models.t) = function
       | None -> false
       | Some s ->
           (not s.undecided) && s.start = start && Models_edit.account_order s = accounts)
+  | Set_job_steps { job; steps = Some specs } -> steps_are settings (In_job job) specs
+  | Set_job_steps { job; steps = None } ->
+      says_of_job settings job (fun j ->
+          match j.steps with Own _ -> false | Followed _ | No_steps -> true)
+  | Set_media { seat; step } -> steps_are settings (In_seat seat) (Option.to_list step)

@@ -57,12 +57,11 @@ val report_exact_output_registry
   -> gaps:exact_slot_body_deadline_gap list
   -> Runtime_exact_output_registry.t
   -> unit
-(** Log what [registry] left out: targets whose binding has no catalog row,
-    rejected lane slots (a slot rule 3 left out is counted, not named again),
-    [verifier_exact] slots that cannot judge, and the optional lanes with
-    nothing admitted. A rejected slot's rule-3 gap is read from [gaps] and
-    whether it is turned off from [turned_off_ids], both the ones [registry]
-    was built from.
+(** Log what [registry] left out: rejected lane slots (a slot rule 3 left out
+    is counted, not named again), [verifier_exact] slots that cannot judge, and
+    the optional lanes with nothing admitted. A rejected slot's rule-3 gap is
+    read from [gaps] and whether it is turned off from [turned_off_ids], both
+    the ones [registry] was built from.
     Boot runs it after publishing and
     every config commit that replaces the registry runs it when what it
     reports changed (a kept registry's rejected slots are listed without a

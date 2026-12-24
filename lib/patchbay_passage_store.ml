@@ -26,12 +26,18 @@ let append ~masc_root (line : P.t) =
 
 type reading = {
   tallies : P.tallies;
+  slots : P.slot_counts;
   oldest_at : float option;
   unreadable_lines : int;
 }
 
 let empty_reading =
-  { tallies = P.no_tallies; oldest_at = None; unreadable_lines = 0 }
+  {
+    tallies = P.no_tallies;
+    slots = P.no_slot_counts;
+    oldest_at = None;
+    unreadable_lines = 0;
+  }
 
 let older a b =
   match (a, b) with
@@ -41,6 +47,7 @@ let older a b =
 let merge_readings a b =
   {
     tallies = P.merge_tallies a.tallies b.tallies;
+    slots = P.merge_slot_counts a.slots b.slots;
     oldest_at = older a.oldest_at b.oldest_at;
     unreadable_lines = a.unreadable_lines + b.unreadable_lines;
   }
@@ -61,6 +68,7 @@ let take_line reading entry =
       {
         reading with
         tallies = P.tally_line reading.tallies line;
+        slots = P.count_slot reading.slots line;
         oldest_at = older reading.oldest_at (Some line.at);
       }
   | Error detail ->
@@ -174,7 +182,8 @@ let read ~masc_root ~now =
       let* lines = refresh_lines store ~masc_root ~now in
       Ok
         (Days.fold lines ~init:empty_reading ~f:(fun acc _day file ->
-             merge_readings acc file)))
+             merge_readings acc
+               { file with slots = P.slots_of_day file.slots ~now })))
 
 let delivered_events ~masc_root ~now =
   guarded (fun () ->

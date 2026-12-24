@@ -40,9 +40,9 @@ type pulse =
   ; last_answer : answer option
   }
 
-let slot_seconds = 1800
+let slot_seconds = Half_hour_slots.seconds
 let window_seconds = 86400
-let slot_start at = int_of_float (Float.floor (at /. float_of_int slot_seconds)) * slot_seconds
+let slot_start = Half_hour_slots.start_of
 let empty_tally = { ok = 0; rested = 0; failed = 0 }
 let empty_causes = { scheduled = 0; reacted = 0; chat = 0; own = 0; unknown = 0 }
 
@@ -168,10 +168,7 @@ let note_answer ~base_path ~keeper_name ~at ~runtime_id =
 
 let get ~base_path ~keeper_name = KeyMap.find_opt (base_path, keeper_name) (Atomic.get state)
 
-let window_first_slot ~now =
-  let slots_per_window = window_seconds / slot_seconds in
-  slot_start now - ((slots_per_window - 1) * slot_seconds)
-;;
+let window_first_slot = Half_hour_slots.first_of_day
 
 let count_in_window ~now count (pulse : pulse) =
   let current_slot = slot_start now in

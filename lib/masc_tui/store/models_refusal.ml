@@ -119,8 +119,8 @@ let refusal settings = function
         ~en:(model ^ " is not known to read images. Choose another model.")
   | Makes_no_images { model; _ } ->
       Say.make
-        ~ko:(model ^ " 모델은 그림을 만들지 못합니다. 다른 모델을 고르세요.")
-        ~en:(model ^ " does not make images. Choose another model.")
+        ~ko:(model ^ " 모델은 그림을 만든다고 확인되지 않았습니다. 다른 모델을 고르세요.")
+        ~en:(model ^ " is not known to make images. Choose another model.")
   | Accounts_undecided { service; _ } ->
       let service = Models_words.service settings service in
       Say.make

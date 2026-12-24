@@ -104,7 +104,7 @@ function whoWords({ order, keepers }: ContextDrop, isHere: boolean): BilingualCo
   if (only !== null) return { ko: `${only} Keeper가 쓰는 순서`, en: `The order that ${only} uses` }
   return losing === count
     ? { ko: `Keeper ${count}명이 쓰는 순서`, en: `The order that ${count} Keepers use` }
-    : { ko: `Keeper ${count}명 가운데 ${losing}명이 쓰는 순서`, en: `The order that ${losing} of ${count} Keepers use` }
+    : { ko: `Keeper ${count}명 가운데 ${losing}명이 쓰는 순서`, en: `The order that ${losing} of ${count} Keepers ${losing === 1 ? 'uses' : 'use'}` }
 }
 
 /** What it does to it: before the save, and once it is saved. */

@@ -801,11 +801,7 @@ let list_posts_unchecked ?visibility_filter ?hearth ?author_filter ?exclude_auth
     ?exclude_author_filter ?post_kind_filter ?sort_by ?exclude_system ?exclude_automation ?limit ()
 
 let list_recent_posts_matching_author_unchecked ~author_matches ~limit () =
-  let store = backend () in
-    Board.search_posts
-      store
-      ~predicate:(fun (post : Board.post) -> author_matches post.author)
-      ~limit:(max 0 limit)
+  Board.recent_posts_by_author (backend ()) ~author_matches ~limit
 ;;
 
 let list_posts_after_cursor_unchecked cursor =

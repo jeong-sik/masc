@@ -405,6 +405,13 @@ val posts_after_cursor : store -> float * string option -> post list
     limit returns no posts. *)
 val search_posts : store -> predicate:(post -> bool) -> limit:int -> post list
 
+(** The newest [limit] posts of the authors [author_matches] accepts, in
+    [created_at DESC, post_id ASC] order. It asks about each author who has a
+    post once and reads only the posts it returns. A nonpositive limit returns
+    no posts. *)
+val recent_posts_by_author :
+  store -> author_matches:(Agent_id.t -> bool) -> limit:int -> post list
+
 (** Count posts whose [created_at] lies in [[since, until]] by walking the
     Recent index ([created_at DESC]) and stopping once timestamps fall below
     [since]. Returns [0] when either bound is NaN or [since > until]. *)

@@ -109,6 +109,7 @@ module Agent_id : sig
       Trims input, delegates to {!Validation.Id_shape.validate}, and records
       rejections. Use at external author or actor input boundaries. *)
   val to_string : t -> string
+  val compare : t -> t -> int
 end
 
 (** {1 Visibility & Post Kinds} *)
@@ -569,6 +570,8 @@ val recent_post_key_of_post : post -> recent_post_key
 val compare_recent_post_key : recent_post_key -> recent_post_key -> int
 
 module Recent_post_set : Set.S with type elt = recent_post_key
+
+module Author_map : Map.S with type key = Agent_id.t
 
 val updated_post_key_of_post : post -> float * string
 module Updated_post_set : Set.S with type elt = float * string
@@ -1255,6 +1258,9 @@ type store = {
   (** Incremental observation cursor index, maintained with every post mutation. *)
   mutable recent_post_index : Recent_post_set.t;
   (** Incremental immutable Recent-ordered index ([created_at DESC, post_id ASC]). *)
+  mutable recent_posts_by_author : Recent_post_set.t Author_map.t;
+  (** The keys of [recent_post_index], split by the author of the post. An
+      author with no post has no entry. *)
   comments_by_post : (string, string list) Hashtbl.t;
   (** post_id -> comment_id list. *)
   reactions : (string, reaction) Hashtbl.t;

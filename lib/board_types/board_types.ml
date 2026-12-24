@@ -154,8 +154,11 @@ module Agent_id : sig
   val parse : string -> (t, board_error) result
   val of_string : string -> (t, board_error) result
   val to_string : t -> string
+  val compare : t -> t -> int
 end = struct
   type t = string
+
+  let compare = String.compare
 
   (* SSOT: [Validation.Id_shape] owns the agent id shape. This module carried
      its own copy and drifted twice -- #8625 raised the length cap by hand to
@@ -870,6 +873,8 @@ module Recent_post_set = Set.Make (struct
     let compare = compare_recent_post_key
   end)
 
+module Author_map = Map.Make (Agent_id)
+
 let updated_post_key_of_post (post : post) = post.updated_at, Post_id.to_string post.id
 
 module Updated_post_set = Set.Make (struct
@@ -1489,6 +1494,7 @@ type store = {
   mutable hot_post_index: Hot_post_set.t;                 (** Incremental immutable Hot index *)
   mutable updated_post_index: Updated_post_set.t;         (** Incremental observation cursor index *)
   mutable recent_post_index: Recent_post_set.t;           (** Incremental immutable Recent index *)
+  mutable recent_posts_by_author: Recent_post_set.t Author_map.t; (** The Recent index of each author *)
   comments_by_post: (string, string list) Hashtbl.t;      (** post_id -> comment_id list *)
   reactions: (string, reaction) Hashtbl.t;                 (** unique target/user/emoji reactions *)
   mutable rewrites_due: Rewrites.t;                        (** Files that hold a row that has to go *)

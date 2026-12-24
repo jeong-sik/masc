@@ -479,6 +479,46 @@ let test_invalid_env_name_rejects () =
       (String_util.contains_substring err "invalid keeper secret env name")
 ;;
 
+(* A save writes the value beside the entry and then gives it its name. A read
+   that lists the folder in between still answers with what is saved, and no
+   file can be saved under such a name. *)
+let test_a_value_being_saved_is_no_entry () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let keeper_name = "saving-keeper" in
+  let root = secret_root_default ~base ~keeper_name in
+  let env_dir = Filename.concat root "env" in
+  let ssh_dir = Filename.concat root "files/home/keeper/.ssh" in
+  write_file (Filename.concat env_dir "SAVED") "kept\n";
+  write_file (Filename.concat ssh_dir "id") "key";
+  List.iter
+    (fun name ->
+      Alcotest.(check bool) (name ^ " is a name a save writes under") true
+        (Fs_compat.is_unpublished_write_name name);
+      write_file (Filename.concat env_dir name) "half";
+      write_file (Filename.concat ssh_dir name) "half";
+      match
+        Keeper_secret_projection.set_file_entry ~base_path:base ~keeper_name
+          ~scope:Keeper_secret_projection.Keeper_secret
+          ~container_path:("/home/keeper/.ssh/" ^ name) ~value:"key"
+      with
+      | Ok () -> Alcotest.failf "%s was saved as a name of its own" name
+      | Error reason ->
+        Alcotest.(check bool) "the refusal names the component" true
+          (String_util.contains_substring reason name))
+    [ ".atomic_1.tmp"; ".prep_atomic_1.tmp" ];
+  let entries = Alcotest.(list (pair string string)) in
+  Alcotest.(check (result entries string))
+    "only the saved value" (Ok [ "SAVED", "kept" ])
+    (Keeper_secret_projection.env_entries_for_keeper ~base_path:base ~keeper_name);
+  Alcotest.(check (result entries string))
+    "only the saved file" (Ok [ "/home/keeper/.ssh/id", "key" ])
+    (Keeper_secret_projection.scope_contents ~base_path:base ~keeper_name
+       Keeper_secret_projection.Keeper_secret
+     |> Result.map (fun (contents : Keeper_secret_projection.scope_contents) ->
+       contents.files))
+;;
+
 let test_symlink_file_rejects () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -1088,6 +1128,8 @@ let () =
             test_local_env_inherits_base_secret_without_product_rewrite
         ; Alcotest.test_case "invalid env name rejects" `Quick
             test_invalid_env_name_rejects
+        ; Alcotest.test_case "a value being saved is no entry" `Quick
+            test_a_value_being_saved_is_no_entry
         ; Alcotest.test_case "symlink file rejects" `Quick test_symlink_file_rejects
         ; Alcotest.test_case "symlink env dir rejects" `Quick
             test_symlink_env_dir_rejects

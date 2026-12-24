@@ -613,7 +613,7 @@ Proof.
   - rewrite never_before_itself. clear S1. induction rest as [|next more IHr]; [reflexivity|]. cbn [filter].
     pose proof (Forall_inv F) as N. cbn [fst] in N. rewrite N. f_equal. exact (IHr (Forall_inv_tail F)).
   - assert (B : before one last = true).
-    { rewrite Forall_forall in F. exact (F (last, size) (proj2 (in_app_iff _ _ _) (or_intror (or_introl eq_refl)))). }
+    { rewrite Forall_forall in F. refine (F (last, size) _). apply in_app_iff. right. left. reflexivity. }
     destruct (before last one) eqn:X; [|exact (IH S1)].
     pose proof (before_is_passed_on _ _ _ B X) as Z. rewrite never_before_itself in Z. discriminate Z.
 Qed.

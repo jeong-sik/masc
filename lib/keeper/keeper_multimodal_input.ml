@@ -696,11 +696,17 @@ let load_from_attachment_store ?base_path ~kind (media : user_media_block)
        match payload with
        | Ok (Some raw) -> Ok (att, meta.kind, meta.mime_type, Base64.encode_string raw)
        | Ok None ->
-         (match Agent_core.History.stored ~sha256:meta.sha256 ~bytes:meta.bytes with
-          | Ok stored ->
+         let stored =
+           Option.bind
+             (Result.to_option (Agent_core_sha256.of_hex meta.sha256))
+             (fun sha256 ->
+                Result.to_option (Agent_core.History.stored ~sha256 ~bytes:meta.bytes))
+         in
+         (match stored with
+          | Some stored ->
             Log.Keeper.warn "attachment input missing stored bytes (%s, id=%s)" kind meta.id;
             Error (Media_store_unavailable (Agent_core.History.Missing_bytes stored))
-          | Error _ -> unavailable "Invalid attachment metadata")
+          | None -> unavailable "Invalid attachment metadata")
        | Error err -> read_error err)
 
 let is_attachment_url_ref data =

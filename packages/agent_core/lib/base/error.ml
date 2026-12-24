@@ -345,16 +345,16 @@ let media_error_to_string : History.media_error -> string = function
   | Missing_bytes stored ->
     Printf.sprintf
       "Media store holds no bytes for sha256 %s (%d bytes)"
-      stored.sha256
+      (Agent_core_sha256.to_hex stored.sha256)
       stored.bytes
   | Invalid_base64 { media_type; detail } ->
     Printf.sprintf "%s payload is not padded standard base64: %s" media_type detail
   | Digest_mismatch { expected; actual } ->
     Printf.sprintf
       "Media store returned sha256 %s (%d bytes) for sha256 %s (%d bytes)"
-      actual.sha256
+      (Agent_core_sha256.to_hex actual.sha256)
       actual.bytes
-      expected.sha256
+      (Agent_core_sha256.to_hex expected.sha256)
       expected.bytes
 ;;
 

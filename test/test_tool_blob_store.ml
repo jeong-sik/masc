@@ -1221,7 +1221,7 @@ let test_maintenance_keeps_history_media_of_a_checkpoint () =
       Alcotest.(check int) "the stored image is the only live reference" 1 result.live_references
     done;
     Alcotest.(check (option string)) "the checkpoint image survives" (Some raw)
-      (fetch_ok store ~sha256:stored.sha256);
+      (fetch_ok store ~sha256:(Agent_core_sha256.to_hex stored.sha256));
     Alcotest.(check (option string)) "the unreferenced blob is deleted" None
       (fetch_ok store ~sha256:dead.sha256))
 
@@ -1256,7 +1256,8 @@ let test_maintenance_preserves_sole_snapshot_media_owner () =
     let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
     Alcotest.(check int) "only unrelated candidate is deleted" 1 second.deleted;
     Alcotest.(check (option string)) "snapshot media list remains an ownership edge"
-      (Some "snapshot-only image") (fetch_ok store ~sha256:media.sha256);
+      (Some "snapshot-only image")
+      (fetch_ok store ~sha256:(Agent_core_sha256.to_hex media.sha256));
     Alcotest.(check (option string)) "unrelated candidate is gone" None
       (fetch_ok store ~sha256:dead.sha256))
 ;;
@@ -1313,7 +1314,8 @@ let test_maintenance_outbox_payloads_are_tool_data () =
       None (fetch_ok store ~sha256:dead.sha256);
     List.iter (fun (sha256,bytes) ->
       Alcotest.(check (option string)) "actual owned bytes survive" (Some bytes) (fetch_ok store ~sha256))
-      [media.sha256,"sole sibling media";artifact.sha256,"outbox structured artifact";
+      [Agent_core_sha256.to_hex media.sha256,"sole sibling media";
+       artifact.sha256,"outbox structured artifact";
        marker.sha256,"outbox reserved marker"])) [false; true]
 ;;
 
@@ -1500,7 +1502,7 @@ let test_maintenance_receipt_shaped_messages_keep_history_ownership () =
     let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
     Alcotest.(check int) "receipt-shaped message is still a generic media owner" 0 second.deleted;
     Alcotest.(check (option string)) "source location prevents losing the sole owner"
-      (Some raw) (fetch_ok store ~sha256:media.sha256))) [false;true]
+      (Some raw) (fetch_ok store ~sha256:(Agent_core_sha256.to_hex media.sha256)))) [false;true]
 ;;
 
 let test_maintenance_outbox_source_authority_is_exact_and_top_level () =
@@ -1534,7 +1536,7 @@ let test_maintenance_outbox_source_authority_is_exact_and_top_level () =
     let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
     Alcotest.(check int) "only a whole receipt at its actual source may become opaque" 0 second.deleted;
     Alcotest.(check (option string)) "generic reference remains live after two scans"
-      (Some raw) (fetch_ok store ~sha256:media.sha256)))
+      (Some raw) (fetch_ok store ~sha256:(Agent_core_sha256.to_hex media.sha256))))
     [`Wrong_root;`Invalid_keeper;`Nested_keeper;`Wrong_runtime;`Wrong_outbox;
      `Nested_outbox;`Wrong_filename;`Nested_json;`Jsonl])
     ["undelivered-tools"; "consumed-tool-results"]

@@ -1482,7 +1482,7 @@ let assert_error_media_references ~base_path ~references ~message =
     ["image/png", "image bytes"; "audio/wav", "audio bytes"; "application/pdf", "%PDF-"];
   check Alcotest.bool "error never exposes raw envelope reference" false
     (contains ~needle:(raw_reference references).sha256 message);
-  let private_sha = (Agent_core.History.stored_of_raw "private image").sha256 in
+  let private_sha = Agent_core_sha256.(to_hex (digest_string "private image")) in
   check Alcotest.bool "error does not reference a user-only media body" false
     (List.exists (fun (reference : Tool_output.artifact_ref) -> reference.sha256 = private_sha) references);
   match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256:private_sha with

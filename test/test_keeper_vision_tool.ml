@@ -2880,7 +2880,7 @@ let test_native_image_read_history_media () =
     let bytes = Base64.decode_exn encoded in
     let put raw =
       match (Tool_blob_media_store.of_base_path ~base_path).put ~media_type:"image/png" ~raw with
-      | Ok stored -> stored.Agent_core.History.sha256
+      | Ok stored -> Agent_core_sha256.to_hex stored.Agent_core.History.sha256
       | Error error -> failwith (Agent_core.Error.to_string (Agent_core.Error.Media error))
     in
     let sha256 = put bytes in

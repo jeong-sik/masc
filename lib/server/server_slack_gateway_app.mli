@@ -18,6 +18,9 @@ val from_current_socket :
   app:gateway_app ->
   (unit -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
   (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
+(** Reject a displaced socket before its event can consume a code, including
+    when the installation changed during a sender lookup. A pending
+    verification of the same app returns a retryable refusal immediately. *)
 
 val current_control_app : gateway_app -> event_team_id:string option -> bool
 

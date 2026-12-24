@@ -29,6 +29,8 @@ val after_question_ack :
   ?post_ephemeral:(authorize:(unit -> bool) -> channel_id:string -> user_id:string -> ?thread_ts:string -> text:string -> unit -> (unit, string) result) ->
   (Slack_gateway_state.slack_event -> (Slack_gateway_state.ingress_receipt, 'a) result) ->
   Slack_gateway_state.slack_event -> (Slack_gateway_state.ingress_receipt, 'a) result
+(** A Slack question already had its envelope acknowledged. A host failure
+    can only send a private, unconfirmed notice. Never repeat the admission. *)
 
 val handle_tool_approval_action :
   app:Server_slack_gateway_app.gateway_app -> ingress:Connector_ingress_lane.t ->

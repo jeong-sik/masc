@@ -30,22 +30,6 @@ let keeper_bot_identity ~clock ~bot_token ~on_scopes =
         Slack_rest_client.bots_info ~clock ~token:bot_token ~bot_id ()))
   |> Result.map (fun bot -> bot.Server_slack_open_call.identity)
 
-module For_testing = struct
-  let after_question_ack = Server_slack_controls.after_question_ack
-  let from_current_socket = Server_slack_gateway_app.from_current_socket
-  let submit_event = Server_slack_event_intake.submit_event ?prior_join:None
-  let with_sender_team = Server_slack_names.with_sender_team
-  let submit_ambient_event = Server_slack_event_intake.submit_ambient_event
-  let submit_thread_message = Server_slack_event_intake.submit_thread_message
-  (* A message without files: the Keeper reads what was written. *)
-  let record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id ~channel_name
-      ~thread_ts ~ts ~user_id ~user_name ~content ~mentions_bot ~route ~urgency =
-    Server_slack_original_messages.record_external_attention ~admission:[] ~activity_team_id:None ~base_dir ~keeper_name ~team_id
-      ~channel_id ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content ~authored_text:content ~text:content
-      ~files:[] ~mentions_bot ~route ~urgency
-  let resolve_event_identity = Server_slack_names.resolve_event_identity
-end
-
 (* ---------------------------------------------------------------- *)
 (* Start                                                            *)
 (* ---------------------------------------------------------------- *)

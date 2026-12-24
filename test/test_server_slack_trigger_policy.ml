@@ -21,6 +21,11 @@ let ps p = Slack_gateway_state.trigger_policy_to_string p
 (* A call that does not test viewing contexts gets a cache of its own, so no
    test sees another's. *)
 let fresh_context_cache () = Slack_context_cache.create ~max_entries:16 ()
+
+(* A message without files: the Keeper reads what was written. *)
+let record_external_attention ~content =
+  Server_slack_original_messages.record_external_attention ~admission:[]
+    ~activity_team_id:None ~content ~authored_text:content ~text:content ~files:[]
 let default_str = ps (Server_slack_trigger_policy.default_trigger_policy ())
 
 let with_env key value f =
@@ -348,7 +353,7 @@ let test_a_name_seen_once_is_remembered () =
         queued_receipt ~channel ~keeper_name ~idempotency_key
       in
       let submit ~user_name ~ts =
-        Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
+        Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
           ingress ~dispatch_for_delivery:(fun _ -> dispatch)
           ~clock:(Eio.Stdenv.clock env)
           ~base_dir:(Env_config_core.base_path ())
@@ -386,7 +391,7 @@ let test_a_missing_author_name_is_not_replaced_by_the_id () =
           ~metadata:_ ~content:_ =
         queued_receipt ~channel ~keeper_name ~idempotency_key
       in
-      Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+      Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
         ~team_id:"T123"
         ~deliver:(fun () -> ())
         ingress
@@ -438,7 +443,7 @@ let test_an_app_message_queues_exact_slack_ts () =
         observed_delivery := Some delivery;
         dispatch
       in
-      Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+      Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
         ~team_id:"T123" ~bot_user_id:"B123"
         ~deliver:(fun () ->
           if not !accepted_before_delivery then
@@ -711,7 +716,7 @@ let with_luna_app f =
 
 let ambient_admit env sw base =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  fun ?team_id event -> Server_slack_in_process_gateway.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ?team_id ingress
+  fun ?team_id event -> Server_slack_event_intake.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ?team_id ingress
     ~dispatch_for_delivery:(fun _delivery -> fun ~channel:_ ~channel_user_id:_ ~channel_user_name:_
       ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
       fail "original ambient work must not become a triggered operation")
@@ -807,7 +812,7 @@ let test_triggered_unproven_dispatch_withholds_ack () =
     Gate_protocol.Reply {content="looks successful";structured=None;stats=None;message_request=None} in
   let acks = ref [] in
   let delivery = ambient_delivery "1710000004.000001" in
-  let admit = Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> fail "no notice before durable proof")
+  let admit = Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> fail "no notice before durable proof")
     ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   (match Slack_socket_client.For_testing.deliver ~admit ~send_ack:(fun id -> acks:=id :: !acks) delivery with
    | Error (Gw.Retryable_refusal _) -> () | Ok _ -> fail "unproven reply authorized ACK");
@@ -825,7 +830,7 @@ let test_policy_changed_retry_preserves_original_ambient () =
     ~base_path:base "luna" ~applied_at:(Unix.gettimeofday ()) ~selection |> expect_value in
   let attention_path = Keeper_external_attention.attention_path ~base_path:base ~keeper_name:"luna" in
   let before_padding = (Unix.stat attention_path).Unix.st_size in
-  let _ = Server_slack_in_process_gateway.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
+  let _ = record_external_attention ~base_dir:base ~keeper_name:"luna"
     ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None
     ~ts:"1710000099.000001" ~user_id:"U123" ~user_name:(Some "operator")
     ~content:(String.make (Keeper_external_attention.dedup_window_bytes + 1) 'x')
@@ -835,7 +840,7 @@ let test_policy_changed_retry_preserves_original_ambient () =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
     ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ = fail "policy change minted a new triggered operation" in
-  let triggered = Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
+  let triggered = Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> ()) delivery);
   check int "consumed ambient source stays consumed after policy change" 0 (List.length (pending_queue base));
@@ -854,11 +859,11 @@ let test_policy_changed_retry_preserves_original_operation () =
     let _ = Keeper_chat_operation_queue.submit store ~now:(Unix.gettimeofday ()) ~operation_id ~source ~input:(`String content) |> store_ok in
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let delivery = ambient_delivery "1710000006.000001" in
-  let triggered = Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
+  let triggered = Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   (match Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> raise Exit) delivery with
    | exception Exit -> () | Ok _ | Error _ -> fail "lost ACK not exercised");
-  let ambient = Server_slack_in_process_gateway.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ingress
+  let ambient = Server_slack_event_intake.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
   let inventory = Keeper_chat_operation_store.inventory store |> store_ok in
@@ -868,7 +873,7 @@ let test_policy_changed_retry_preserves_original_operation () =
 
 let test_unknown_original_route_refuses_ack () =
   with_luna_app @@ fun env sw base ->
-  let original = Server_slack_in_process_gateway.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
+  let original = record_external_attention ~base_dir:base ~keeper_name:"luna"
     ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None
     ~ts:"1710000007.000001" ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
     ~mentions_bot:true ~route:"unknown-route" ~urgency:Keeper_external_attention.Ambient |> expect_value in
@@ -885,7 +890,7 @@ let test_unknown_original_route_refuses_ack () =
 
 let test_unreadable_original_history_is_not_absence () =
   with_luna_app @@ fun env sw base ->
-  let _ = Server_slack_in_process_gateway.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
+  let _ = record_external_attention ~base_dir:base ~keeper_name:"luna"
     ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None
     ~ts:"1710000008.000001" ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
     ~mentions_bot:true ~route:"ambient" ~urgency:Keeper_external_attention.Ambient |> expect_value in
@@ -1198,7 +1203,7 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
   in
   let app : Server_slack_gateway_app.gateway_app = { Server_slack_gateway_app.keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
   let submit ~channel_id ~conversation ~ts =
-    Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base
       (Slack_gateway_state.Message_create
          { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
@@ -1247,7 +1252,7 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
   in
   let app : Server_slack_gateway_app.gateway_app = { Server_slack_gateway_app.keeper_name = "luna"; team_id = "TAPP"; bot_token = "xoxb-test" } in
   let submit event =
-    Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app ~team_id:"TAPP" ~bot_user_id:"BAPP" ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base event
     |> expect_ingress
   in
@@ -1522,11 +1527,11 @@ let thread_lanes env sw base ~dispatched =
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let clock = Eio.Stdenv.clock env in
   let reply event =
-    Server_slack_in_process_gateway.For_testing.submit_thread_message ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123"
+    Server_slack_event_intake.submit_thread_message ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123"
       ~bot_user_id:"UBOT" ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock
       ~base_dir:base event in
   let mention event =
-    Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123" ~bot_user_id:"UBOT"
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123" ~bot_user_id:"UBOT"
       ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event in
   reply, mention
 
@@ -1638,7 +1643,7 @@ let test_a_dropped_mention_still_joins_its_thread () =
 let test_a_joined_thread_is_read_back_from_the_attention_log () =
   with_luna_app @@ fun env sw base ->
   let record ?thread_ts ~route ~urgency ts =
-    Server_slack_in_process_gateway.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
+    record_external_attention ~base_dir:base ~keeper_name:"luna"
       ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts ~ts
       ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
       ~mentions_bot:true ~route ~urgency
@@ -1660,7 +1665,7 @@ let test_a_joined_thread_is_read_back_from_the_attention_log () =
 
 let test_an_unreadable_attention_log_withholds_the_thread_ack () =
   with_luna_app @@ fun env sw base ->
-  let _ = Server_slack_in_process_gateway.For_testing.record_external_attention ~base_dir:base ~keeper_name:"luna"
+  let _ = record_external_attention ~base_dir:base ~keeper_name:"luna"
     ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None
     ~ts:"1710000500.000001" ~user_id:"U123" ~user_name:(Some "operator") ~content:"wake the keeper"
     ~mentions_bot:true ~route:"triggered" ~urgency:Keeper_external_attention.Mention |> expect_value in
@@ -1711,7 +1716,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let clock = Eio.Stdenv.clock env in
   let triggered ?bot_user_id event =
-    Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
       ~user_directory:directory ?bot_user_id ingress
       ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event
     |> expect_ingress in
@@ -1756,7 +1761,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
     check string "wire rendering leaves table data intact" expected (List.hd !delivered))
     ["message", "1710000010.000005"; "app_mention", "1710000010.000006"];
   let record_ambient event = expect_ingress
-    (Server_slack_in_process_gateway.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~user_directory:directory
+    (Server_slack_event_intake.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~user_directory:directory
        ~bot_user_id:"UBOT" ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock ~base_dir:base event) in
@@ -1793,7 +1798,7 @@ let test_ambient_mentions_read_by_names_seen_before () =
   in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   expect_ingress
-    (Server_slack_in_process_gateway.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ())
+    (Server_slack_event_intake.submit_ambient_event ~context_cache:(fresh_context_cache ())
        ~app:luna_app ~team_id:"T123" ~user_directory:directory ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock:(Eio.Stdenv.clock env) ~base_dir:base
@@ -1838,7 +1843,7 @@ let submit_direct_message ?conversation env sw base ~team_id ~channel_id ~ts =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch, dispatched = recording_dispatch () in
   let receipt =
-    Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ingress
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env)
       ~base_dir:base (direct_message ?conversation ~team_id ~channel_id ~ts ()) in
   receipt, dispatched ()
@@ -1885,11 +1890,11 @@ let test_both_lanes_record_the_files_of_a_message () =
   in
   let dispatch, _ = recording_dispatch () in
   expect_ingress
-    (Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
+    (Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
        ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base
        (message "1710000020.000001"));
   expect_ingress
-    (Server_slack_in_process_gateway.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ingress
+    (Server_slack_event_intake.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock ~base_dir:base (message "1710000020.000002"));
   let recorded =
@@ -1920,7 +1925,7 @@ let test_only_authored_mentions_survive_enrichment_and_retry () =
      | Message_body -> fail "Slack must reuse the original mention decision");
     dispatch
   in
-  let trigger = Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ())
+  let trigger = Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ())
       ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
       ~dispatch_for_delivery ~clock ~base_dir:base in
   let file =
@@ -1990,7 +1995,7 @@ let test_a_dms_turn_posts_back_into_its_dm () =
   let continuations = ref [] in
   let submit event =
     expect_ingress
-      (Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ingress
+      (Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ingress
          ~dispatch_for_delivery:(fun (delivery : Gate_keeper_backend.connector_delivery) ->
            continuations := delivery.continuation_channel :: !continuations;
            dispatch)
@@ -2069,7 +2074,7 @@ let test_viewing_context_metadata_and_observational_agent_events () =
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
   let submit ev =
-    Server_slack_in_process_gateway.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ())
+    Server_slack_event_intake.submit_event ~app:luna_app ~deliver:(fun () -> ())
       ~context_cache ingress
       ~dispatch_for_delivery:(fun _ -> dispatch)
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
@@ -2143,7 +2148,7 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
   let submit ev =
-    Server_slack_in_process_gateway.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ())
+    Server_slack_event_intake.submit_event ~app:luna_app ~deliver:(fun () -> ())
       ~context_cache ingress
       ~dispatch_for_delivery:(fun _ -> dispatch)
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
@@ -2345,11 +2350,11 @@ let test_a_recovered_direct_message_stays_a_direct_message () =
   let envelope event : Gw.delivery = { envelope_id = Some "slack-dm"; event } in
   let dispatch_for_delivery delivery = Gate_keeper_backend.accept_connector ~delivery ~clock ~config in
   let triggered ~dispatch_for_delivery event =
-    Server_slack_in_process_gateway.For_testing.submit_event ~app:luna_app ~context_cache ~team_id:"T123" ~deliver:ignore ingress
+    Server_slack_event_intake.submit_event ~app:luna_app ~context_cache ~team_id:"T123" ~deliver:ignore ingress
       ~dispatch_for_delivery ~clock ~base_dir:base event
   in
   let ambient ?(app = luna_app) event =
-    Server_slack_in_process_gateway.For_testing.submit_ambient_event ~app ~context_cache ~team_id:"T123" ingress
+    Server_slack_event_intake.submit_ambient_event ~app ~context_cache ~team_id:"T123" ingress
       ~dispatch_for_delivery ~clock ~base_dir:base event
   in
   let socket = Slack_socket_client.For_testing.deliver in
@@ -2452,7 +2457,7 @@ let test_message_and_mention_keep_the_first_admission () =
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
   let submit event =
-    Server_slack_in_process_gateway.For_testing.submit_event ~app:luna_app ~context_cache:(fresh_context_cache ())
+    Server_slack_event_intake.submit_event ~app:luna_app ~context_cache:(fresh_context_cache ())
       ~team_id:"T123" ~bot_user_id:"UBOT" ~deliver:ignore ingress ~dispatch_for_delivery
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base event |> expect_ingress
   in
@@ -2482,7 +2487,7 @@ let test_an_older_file_receipt_is_verified_without_dispatch () =
   let team_id = Some "T123" and ts = "1710000021.000004" in
   let body = "[file] older.pdf" in
   let template =
-    Server_slack_in_process_gateway.For_testing.record_external_attention ~base_dir:(Filename.concat base "template")
+    record_external_attention ~base_dir:(Filename.concat base "template")
       ~keeper_name ~team_id ~channel_id ~channel_name:(Some "general") ~thread_ts:None
       ~ts ~user_id ~user_name:(Some "operator") ~content:body ~mentions_bot:true
       ~route:"triggered" ~urgency:Attention.Mention |> expect_value
@@ -2513,7 +2518,7 @@ let test_an_older_file_receipt_is_verified_without_dispatch () =
   Keeper_owner_registry.submit_operation ~base_path:base ~keeper_name ~operation_id ~source ~input
   |> Result.map_error Keeper_owner_registry.command_error_to_string |> expect_value |> ignore;
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  let trigger event = Server_slack_in_process_gateway.For_testing.submit_event ~app:luna_app ~team_id:"T123"
+  let trigger event = Server_slack_event_intake.submit_event ~app:luna_app ~team_id:"T123"
       ~context_cache:(fresh_context_cache ()) ~deliver:ignore ingress
       ~dispatch_for_delivery:(fun _ -> fail "a committed file was redispatched")
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base event in
@@ -2531,7 +2536,7 @@ let test_an_older_ambient_receipt_needs_both_commits () =
   let module Chat = Keeper_chat_store in
   let keeper_name = "luna" and channel_id = "C123" and user_id = "U123" in
   let team_id = Some "T123" and ts = "1710000021.000005" in
-  let original = Server_slack_in_process_gateway.For_testing.record_external_attention ~base_dir:base ~keeper_name
+  let original = record_external_attention ~base_dir:base ~keeper_name
       ~team_id ~channel_id ~channel_name:(Some "general") ~thread_ts:None ~ts ~user_id
       ~user_name:(Some "operator") ~content:"old admission" ~mentions_bot:false
       ~route:"ambient" ~urgency:Keeper_external_attention.Ambient |> expect_value in
@@ -2624,7 +2629,7 @@ let stop_directory ?(identify = Fun.id) team_id =
 
 let submit_stop ~clock ~base_dir ~ingress ~user_directory ~event_ts ~user_id ~app ~channel_id
     ~thread_ts ~team_id =
-  Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ?user_directory
+  Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app ?user_directory
     ~deliver:(fun () -> fail "a stop delivers nothing") ingress
     ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
       ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
@@ -3108,7 +3113,7 @@ let test_a_feedback_click_is_counted () =
   in
   let click ?(keeper_name = "sol") ?(app = sol_app) ?(user_id = "U0OPERATOR")
       ?(team_id = Some "T123") ?(user_team_id = Some "T123") rating =
-    Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~deliver:(fun () -> fail "a rating delivers nothing")
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app ~deliver:(fun () -> fail "a rating delivers nothing")
       ingress
       ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
         ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
@@ -3299,7 +3304,7 @@ let test_inbound_slack_files_ride_the_operation () =
   let observed = ref None in
   let fork_candidate = ref None in
   let submit event =
-    Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ())
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ())
       ~team_id:"T123" ~bot_user_id:"B123" ingress
       ~dispatch_for_delivery:(fun (delivery : Gate_keeper_backend.connector_delivery)
           ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
@@ -3354,7 +3359,7 @@ let test_inbound_slack_files_ride_the_operation () =
   check bool "the original fork remains available" true (Option.is_some !fork_candidate);
   let ts = "1765400100.000103" in
   let legacy =
-    Server_slack_in_process_gateway.For_testing.record_external_attention ~base_dir:(Filename.concat base "old") ~keeper_name:"luna"
+    record_external_attention ~base_dir:(Filename.concat base "old") ~keeper_name:"luna"
       ~team_id:(Some "T123") ~channel_id:"C123" ~channel_name:None ~thread_ts:None
       ~ts ~user_id:"U123" ~user_name:(Some "operator") ~content:"older file"
       ~mentions_bot:true ~route:"triggered" ~urgency:Keeper_external_attention.Mention
@@ -3477,7 +3482,7 @@ let test_controls_stay_with_the_original_registration () =
     (permitted ~keeper_name:"sol" (bind_control (control_registration "sol") guest_source) ());
   queue "kmsg-current" (bind_control current route);
   let submit event =
-    Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
       ~user_directory:(stop_directory team_id)
       ~deliver:(fun () -> fail "a control starts no turn")
       ~approval_registry:(Keeper_tool_approval_registry.create ())
@@ -3711,7 +3716,7 @@ let test_tool_approval_previous_registration () =
     let find () = Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id in
     let prior = find () |> Option.get in
     let outcome =
-      Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+      Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
         ~deliver:(fun () -> fail "approval must not start a turn")
         ~approval_registry:(Keeper_tool_approval_registry.create ())
         ~approval_late_store:(Keeper_late_approval.create ())
@@ -3803,7 +3808,7 @@ let test_tool_approval_authorized_approve_and_deny () =
       ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
       (fun () ->
          let click () =
-           Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+           Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
              ~deliver:(fun () -> fail "tool approval delivers no reply")
              ~approval_registry:registry ~approval_late_store:late
              ~approval_operator_keeper_authorized:true
@@ -3915,7 +3920,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
        let click ?(app = luna_app) ?(team_id = Some "T123") ~operator_keeper_authorized ~user_id decision =
-         Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app
+         Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app
            ~deliver:(fun () -> fail "tool approval delivers no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_operator_keeper_authorized:operator_keeper_authorized
@@ -4014,7 +4019,7 @@ let test_tool_approval_uses_registered_owner () =
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
        let click ?(operator_keeper_authorized = true) ~user_id () =
-         Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+         Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
            ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_operator_keeper_authorized:operator_keeper_authorized
@@ -4096,7 +4101,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
     (fun () ->
        let send ?(app = sol_app) ~channel_id ~message_ts ~keeper_name
            ~approval_id ~user_id () =
-         Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~deliver:(fun () -> fail "no reply")
+         Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_operator_keeper_authorized:true
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
@@ -4198,7 +4203,7 @@ let test_tool_approval_late_answer_remembered () =
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
        let send_click () =
-         Server_slack_in_process_gateway.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+         Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
            ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_operator_keeper_authorized:true
@@ -4226,7 +4231,7 @@ let test_tool_approval_late_answer_remembered () =
          Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Bot_checked { bot_token; bot })
        in
        let raw_socket app =
-         Server_slack_in_process_gateway.For_testing.from_current_socket ~app (fun () -> fail "an unverified socket submitted work")
+         Server_slack_gateway_app.from_current_socket ~app (fun () -> fail "an unverified socket submitted work")
        in
        let ignored = function
          | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()

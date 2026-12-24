@@ -22,6 +22,9 @@ val submit_ambient_event :
   dispatch_for_delivery:(Masc.Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
   clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
   (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
+(** An event that wakes no turn. A person's message is on disk for the Keeper
+    to read later before the answer is [Ok]. A bot's message and an
+    observational event are ignored. *)
 
 val submit_thread_message :
   app:Server_slack_gateway_app.gateway_app -> ?deliver:(unit -> unit) -> ?team_id:string ->
@@ -33,3 +36,8 @@ val submit_thread_message :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> base_dir:string ->
   Slack_gateway_state.slack_event ->
   (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
+(** A person's channel thread reply the trigger policy left to the host:
+    a turn in a thread the Keeper joined under the current registration.
+    Each invitation has its own registration.
+    Other replies are ambient. [post_ephemeral] catches
+    what the writer is told, as in {!submit_event}. *)

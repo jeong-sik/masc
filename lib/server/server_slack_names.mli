@@ -6,6 +6,10 @@ val resolved_user_name :
 val resolve_event_identity :
   ?user_directory:Slack_user_directory.t -> Slack_gateway_state.slack_event ->
   Slack_gateway_state.slack_event
+(** Inbound identity rendering (issue #28376): the author display label,
+    applied by both submit lanes. [<@U…>] mentions are rendered later,
+    where the bot's own mention is named as the app's Keeper (issue
+    #28401). *)
 
 val remembered_user_name : base_dir:string -> user_id:string -> string option -> string option
 
@@ -26,6 +30,11 @@ val with_sender_team :
   clock:_ Eio.Time.clock -> ?user_directory:Slack_user_directory.t ->
   Slack_gateway_state.slack_event ->
   (Slack_gateway_state.slack_event, Slack_gateway_state.ingress_refusal) result
+(** A person's message or mention that names no writer's workspace gets
+    the one [users.info] names (#60466). Every socket event passes it
+    before its path. A failed or late answer is a retryable refusal; a
+    bot, an answer without the workspace and an absent directory leave
+    the event as it came. *)
 
 val user_directory_of :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> bot_token:string ->

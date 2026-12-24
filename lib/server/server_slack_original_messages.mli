@@ -43,6 +43,7 @@ val record_external_attention :
   files:Slack_gateway_state.inbound_file list -> mentions_bot:bool -> route:string ->
   urgency:Masc.Keeper_external_attention.urgency ->
   (Masc.Keeper_external_attention.item, string) result
+(** The durable attention producer of both the triggered and ambient lanes. *)
 
 val record_reaction_attention :
   admission:(string * string) list -> activity_team_id:string option -> base_dir:string ->

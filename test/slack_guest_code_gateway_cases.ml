@@ -202,7 +202,7 @@ let the_registered_workspace_controls_invites_and_delivery () =
   in
   check string "an in-flight lookup on the old socket cannot spend the invitation" "sender_not_allowed"
     (Rig.receipt_label
-       (Server_slack_in_process_gateway.For_testing.from_current_socket ~app:old_socket (fun () ->
+       (Server_slack_gateway_app.from_current_socket ~app:old_socket (fun () ->
           rig.own_app (direct ~user_id:stranger ~text:invite ~ts:"1710000000.000828"))));
   rig.drain ();
   check (list string) "no notice on the wrong installation" [] !(rig.ephemerals);

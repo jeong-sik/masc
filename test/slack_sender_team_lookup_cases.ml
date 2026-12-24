@@ -1,6 +1,6 @@
 (* A person's message or mention that names no writer's workspace (#60466),
    against a real zone ({!Slack_sender_gate_rig}): every socket event passes
-   {!Server_slack_in_process_gateway.For_testing.with_sender_team} before its
+   {!Server_slack_names.with_sender_team} before its
    path, and it asks [users.info] for the workspace. A linked person's
    message then reaches a turn instead of being turned away as a stranger. *)
 

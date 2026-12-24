@@ -1,7 +1,7 @@
 (* Slack gateway external-attention round trips.
 
    Pins the durable producer the Slack gateway's triggered and ambient lanes
-   share ({!Server_slack_in_process_gateway.For_testing.record_external_attention})
+   share ({!Server_slack_original_messages.record_external_attention})
    and the reply-time resolution ({!mark_attention_resolved}): a recorded
    Slack event is pending with its typed surface/urgency, a duplicate wire
    delivery dedups to the same event identity, and a sent reply retires the
@@ -36,9 +36,11 @@ let pending ~base_path ~keeper_name =
 let record ~base_path ?(team_id = Some "T1") ?(thread_ts = None)
     ?(user_name = Some "user-one") ?(channel_name = None) ~ts ~route ~urgency ()
   =
-  Server_slack_in_process_gateway.For_testing.record_external_attention ~base_dir:base_path
+  let content = "hello keeper" in
+  Server_slack_original_messages.record_external_attention ~admission:[]
+    ~activity_team_id:None ~base_dir:base_path
     ~keeper_name:"alpha" ~team_id ~channel_id:"C1" ~channel_name ~thread_ts ~ts
-    ~user_id:"U1" ~user_name ~content:"hello keeper"
+    ~user_id:"U1" ~user_name ~content ~authored_text:content ~text:content ~files:[]
     ~mentions_bot:(urgency = A.Mention) ~route ~urgency
   |> Result.map (fun item -> item.A.event_id)
 
@@ -160,13 +162,13 @@ let test_resolve_event_identity_maps_author_names () =
       ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = []
       }
   in
-  (match Server_slack_in_process_gateway.For_testing.resolve_event_identity ~user_directory:directory event with
+  (match Server_slack_names.resolve_event_identity ~user_directory:directory event with
    | Slack_gateway_state.Message_create { user_id; user_name; ts; _ } ->
      check string "identity key untouched" "U09L0RHPW7P" user_id;
      check string "dedup key untouched" "1786524720.554309" ts;
      check (option string) "author label resolved" (Some "Vincent") user_name
    | _ -> fail "message event mapped to another variant");
-  (match Server_slack_in_process_gateway.For_testing.resolve_event_identity event with
+  (match Server_slack_names.resolve_event_identity event with
    | Slack_gateway_state.Message_create { user_name; _ } ->
      check (option string) "no directory keeps the raw absence" None user_name
    | _ -> fail "message event mapped to another variant");
@@ -187,7 +189,7 @@ let test_resolve_event_identity_maps_author_names () =
       ; sender_team_id = None
       }
   in
-  match Server_slack_in_process_gateway.For_testing.resolve_event_identity ~user_directory:directory mention with
+  match Server_slack_names.resolve_event_identity ~user_directory:directory mention with
   | Slack_gateway_state.App_mention { user_id; user_name; _ } ->
     check string "mention identity key untouched" "U09L0RHPW7P" user_id;
     check (option string) "mention author label resolved" (Some "Vincent") user_name

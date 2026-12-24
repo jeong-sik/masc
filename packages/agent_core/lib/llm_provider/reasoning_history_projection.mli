@@ -220,7 +220,7 @@ type prefix_drop_cause =
 type prefix_drop =
   { message_index : int
   ; cause : prefix_drop_cause
-  ; stored_message_digest : string option
+  ; stored_message_digest : Agent_core_sha256.t option
   }
 [@@deriving show]
 
@@ -231,7 +231,7 @@ type prefix_verdict =
   ; prefix_drops : prefix_drop list
   ; removed_empty_assistant_indices : int list
   ; reasoning_message_count : int
-  ; final_digest : string
+  ; final_digest : Agent_core_sha256.t
   }
 [@@deriving show]
 
@@ -241,7 +241,7 @@ type prefix_verdict =
 val content_wire_digest
   :  encode_block:(Types.content_block -> Yojson.Safe.t)
   -> Types.content_block list
-  -> string
+  -> Agent_core_sha256.t
 
 (** Drop reasoning whose creation prefix cannot be proven identical to the
     current request. A binding wire (Anthropic today) verifies each signed

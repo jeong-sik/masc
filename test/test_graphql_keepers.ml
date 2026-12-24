@@ -83,7 +83,7 @@ let with_pending_confirm_read_result value f =
       Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn previous)
     f
 
-let with_workspace_clock f =
+let with_workspace_env f =
   Config_dir_resolver.reset ();
   Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
   let base_path = temp_dir () in
@@ -101,7 +101,10 @@ let with_workspace_clock f =
       Config_dir_resolver.reset ();
       Fs_compat.clear_fs ();
       cleanup_dir base_path)
-    (fun () -> f ~clock:(Eio.Stdenv.clock env) ~base_path ~config)
+    (fun () -> f ~env ~base_path ~config)
+
+let with_workspace_clock f =
+  with_workspace_env (fun ~env -> f ~clock:(Eio.Stdenv.clock env))
 
 let with_workspace f = with_workspace_clock (fun ~clock:_ -> f)
 
@@ -830,6 +833,46 @@ let test_keeper_turns_filtering_and_owner_states () =
         (r |> member "waiting" = `Null))
     (degraded |> member "keepers" |> to_list)
 
+(* An operation whose roots are all Keeper queries is resolved, down to
+   [activeTurn], on a pool domain, and the answer is the one the caller's domain
+   gives. One more root of another kind keeps the whole operation on the
+   caller. [reads_keeper] is what [activeTurn]'s resolver asks first, so it sees
+   the domain the resolvers run on. *)
+let test_keeper_queries_execute_on_the_pool () =
+  with_workspace_env @@ fun ~env ~base_path ~config ->
+  seed_persisted_keeper ~base_path ~config "alpha";
+  seed_persisted_keeper ~base_path ~config "beta";
+  with_pending_confirm_read_result (Ok []) @@ fun () ->
+  let roster = "keepers { members { name activeTurn { __typename } } }" in
+  let run query =
+    let asked_on = Atomic.make [] in
+    let rec note domain =
+      let seen = Atomic.get asked_on in
+      if not (Atomic.compare_and_set asked_on seen (domain :: seen)) then note domain
+    in
+    let json =
+      exec_ok ~config ~reads_keeper:(fun _ -> note (Domain.self ()); true) query
+    in
+    Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages json);
+    Yojson.Safe.to_string json, Atomic.get asked_on
+  in
+  let caller = Domain.self () in
+  let expected, _ = run ("{ " ^ roster ^ " }") in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let answered, asked_on = run ("{ " ^ roster ^ " }") in
+  Alcotest.(check string) "the pool gives the same answer" expected answered;
+  Alcotest.(check int) "each Keeper's turn was asked for" 2 (List.length asked_on);
+  Alcotest.(check bool) "no resolver ran on the caller's domain" false
+    (List.mem caller asked_on);
+  let _, asked_on =
+    run ("{ " ^ roster ^ " node(id: \"invalid\") { __typename } }")
+  in
+  Alcotest.(check bool) "a root of another kind keeps the caller's domain" true
+    (asked_on <> [] && List.for_all (( = ) caller) asked_on)
+
 let test_keeper_context_observation_measured_estimated_and_missing () =
   with_workspace @@ fun ~base_path ~config ->
   let seed_with_trace name =
@@ -1469,6 +1512,8 @@ let () =
             `Quick test_keeper_context_observation_measured_estimated_and_missing
         ; Alcotest.test_case "Query.keeperTurns reads_keeper filter and owner states"
             `Quick test_keeper_turns_filtering_and_owner_states
+        ; Alcotest.test_case "Keeper queries execute on the pool"
+            `Quick test_keeper_queries_execute_on_the_pool
         ; Alcotest.test_case "Task holders and Goal.linkedKeepers are Keepers"
             `Quick test_holder_edges_answer_keepers
         ; Alcotest.test_case "holder edges refuse and fail as the roster does"

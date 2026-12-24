@@ -1,5 +1,4 @@
-(* keeper_run_tools_setup — extracted from keeper_run_tools.ml.
-   Contains the full implementation of prepare_agent_setup. *)
+(* keeper_run_tools_setup — the implementation of prepare_agent_setup. *)
 
 open Keeper_types
 open Keeper_meta_contract

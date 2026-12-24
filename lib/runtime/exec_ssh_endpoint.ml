@@ -1,8 +1,7 @@
 (** SSH remote execution endpoint registry entry (Phase 1 SSH lane).
 
-    One [t] per [\[exec.ssh.endpoints.<name>\]] table in runtime.toml
-    (docs/superpowers/specs/2026-08-27-openssh-microvm-exec-design.md §4.2
-    "Config surface"). The registry is parsed by {!Runtime_toml} into
+    One [t] per [\[exec.ssh.endpoints.<name>\]] table in runtime.toml.
+    The registry is parsed by {!Runtime_toml} into
     {!Runtime_schema.config.exec_ssh_endpoints}; keeper dispatch (Phase 1
     task 6) resolves a keeper TOML [remote_endpoint] name against it and an
     unknown name is a config-load error. *)

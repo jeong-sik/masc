@@ -17,8 +17,7 @@ type capability_availability =
   | Node_tools_outside_surface of { tools : string list }
       (** A composition Skill whose plan runs node tools this surface does not
           admit, named by their model names. The composition is withheld from
-          the executable catalog; see
-          {!Keeper_skill_catalog.withhold_compositions_outside}. *)
+          the executable catalog. *)
   | Invalid_definition
   | Missing_configured_skill
 

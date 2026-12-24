@@ -268,7 +268,7 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화는 벽에 �
 경제값은 대략 `amount * 2^(-elapsed/half_life)`이나 실제 계약은
 정수 Q128 산술이다. 전체 반감기는 정확한
 정수 halving, 분수 구간은 보수적 근사이며 이상적인 실수 floor보다 1 milli 낮을 수 있다.
-계산된 감쇠를 이벤트로 계속 쓰지 않는다. 반감기 변경은 `HalfLifeSet`이 기록되는 시점부터
+계산된 감쇠를 이벤트로 계속 쓰지 않는다. 반감기 변경은 `Half_life_set`이 기록되는 시점부터
 효력이 있고 TOML 파일의 수정 시각을 과거 정책 경계로 소급하지 않는다.
 화면 읽기와 Keeper balance 조회는 기록된 경계만 사용하며 금전·장착 writer는 필요한 경계를 발행할 수 있다.
 

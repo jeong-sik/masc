@@ -3,7 +3,7 @@
     Every wire body has the shape [{"error": sentence}], with ["code": code]
     when a client branches on the refusal, followed by any extra route fields.
     [error] is always the sentence a person reads: the TUI shows it after the
-    status ([Tui_decode.http_status_error]) and the dashboard prints it. A
+    status and the dashboard prints it. A
     client that acts on a refusal reads [code], never the sentence.
 
     All wire [code] strings are defined in the closed {!Code} catalog with no

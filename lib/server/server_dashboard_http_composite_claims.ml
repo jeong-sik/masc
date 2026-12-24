@@ -1,7 +1,5 @@
-(** Server_dashboard_http_composite — Composite fleet snapshot,
-    runtime attention, and recommended-actions JSON builders.
+(** Execution receipt and activation readiness JSON of a composite row.
 
-    Extracted from server_dashboard_http.ml during godfile decomposition.
     Depends on Server_dashboard_http_json_utils, Server_dashboard_compact_receipt_json,
     Server_dashboard_fleet_readiness, and various Keeper modules. *)
 

@@ -1,8 +1,4 @@
-(** Shared utility functions.
-
-    Extracted from agent.ml, runtime_server.ml, sessions.ml,
-    direct_evidence.ml, runtime_projection.ml, provider.ml, raw_trace.ml
-    to eliminate duplication. *)
+(** Shared utility functions. *)
 
 let first_some a b =
   match a with

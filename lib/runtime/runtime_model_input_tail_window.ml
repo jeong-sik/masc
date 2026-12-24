@@ -94,8 +94,7 @@ let budget_error_to_string = function
    larger context window can still serve the same turn" -- so it is named with
    the constructor the lane loop already rotates on rather than a new one.
 
-   [limit] is [None] because it is tokens (keeper_turn_runtime_budget reads it
-   as [Provider_overflow { limit_tokens }]) and this window measures bytes.
+   [limit] is [None] because it is tokens and this window measures bytes.
    Reporting a byte figure there would be read as a token count. *)
 let budget_error_to_core_error error =
   Agent_core.Error.Api

@@ -1158,12 +1158,10 @@ let tool_choice_to_openai_json = function
   | None_ -> `String "none"
 ;;
 
-(* Single source of truth for the OpenAI-compatible parallel-tool-call control.
-   Two layers decide *whether* to disable parallel calls (low-level
-   [Backend_openai_request] guards on [tools <> []]; agent-state-aware
-   [Api_openai] guards on [capabilities.supports_tools]); both serialize the
-   field through here so the wire shape lives in one place. OpenAI defaults to
-   parallel calls, so the field is emitted only to turn them off. *)
+(* The parallel-tool-call field of the Chat Completions body
+   ([Backend_openai_request]) and the Responses body
+   ([Backend_openai_responses]). OpenAI defaults to parallel calls, so the
+   field is emitted only to turn them off. *)
 let parallel_tool_calls_fields ~disable_parallel ~tools_present
   : (string * Yojson.Safe.t) list
   =

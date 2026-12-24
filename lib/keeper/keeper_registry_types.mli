@@ -456,9 +456,9 @@ and turn_observation = {
   active_tool_count : int;
       (** Write-through mirror of the turn event bus [pending_tool_count]
           (tools issued but not yet completed). Maintained from the
-          authoritative FSM via [record_turn_tool_inflight]; the supervisor
-          sweep reads it to exclude active tool execution from the
-          [Mid_turn_no_progress] no-progress window.
+          authoritative FSM via [record_turn_tool_inflight].
+          [Keeper_turn_driver_try_provider] reads it so that a running tool
+          does not count as a silent provider.
           [0] outside any tool call. *)
   turn_phase : packed_turn_phase;
   decision_stage : packed_decision_stage;

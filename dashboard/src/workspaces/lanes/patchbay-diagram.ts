@@ -8,10 +8,11 @@
  *
  * Names come from the rack's own rules (`stageCardName`, `portLabelOn`, `humanFilterLabel`,
  * `humanGateLabel`), and every piece of text passes `mermaidLabel`, so no name can change the text's grammar.
- * The text has no state: the same patch and layout give the same text.
+ * The text has no state: the same patch, layout and names give the same text.
  */
 
 import { parseModuleAddr, splitInJack, splitOutJack } from './patchbay-address'
+import type { ChannelNames } from './patchbay-channel-filter'
 import { hasGate } from './patchbay-gate'
 import {
   humanFilterLabel,
@@ -84,14 +85,19 @@ function utilityOf(module: PatchbayPlacedModule, utilities: readonly PatchbayUti
 }
 
 /** What an edge says: the port it leaves, the port it reaches, and the filter and gate the cable holds. */
-function edgeLabel(cable: PatchbayCable, count: number, groupNameById: ReadonlyMap<string, string>): string {
+function edgeLabel(
+  cable: PatchbayCable,
+  count: number,
+  groupNameById: ReadonlyMap<string, string>,
+  channelNames: ChannelNames | undefined,
+): string {
   const out = splitOutJack(cable.fromJack)
   const inp = splitInJack(cable.toJack)
   const from = out === null ? cable.fromJack : portLabelOn(parseModuleAddr(out.module)?.kind ?? null, out.port)
   const to = inp === null ? cable.toJack : portLabelOn(parseModuleAddr(inp.module)?.kind ?? null, inp.port)
   const filter = cable.whenFilter.trim()
   const parts = [count === 1 ? `${from} → ${to}` : `케이블 ${count}개`]
-  if (filter !== '' && filter !== 'any') parts.push(humanFilterLabel(filter))
+  if (filter !== '' && filter !== 'any') parts.push(humanFilterLabel(filter, channelNames))
   if (hasGate(cable.gate)) parts.push(humanGateLabel(cable.gate, groupNameById))
   if (cable.review) parts.push(`검토 ${cable.review}`)
   if (cable.excludeActor) parts.push('행위자 제외')
@@ -149,6 +155,7 @@ export function patchDiagram(
   patch: Pick<PatchbayPatch, 'cables' | 'utilities'>,
   layout: PatchbayRackLayout,
   groupNameById: ReadonlyMap<string, string>,
+  channelNames?: ChannelNames,
 ): PatchDiagram {
   const lines = ['flowchart LR']
   const nodeAt = new Map<string, { readonly id: string; readonly address: string }>()
@@ -191,7 +198,7 @@ export function patchDiagram(
   }
 
   const draw = (wire: DiagramCable, index: number, count: number) => {
-    const label = edgeLabel(wire.cable, count, groupNameById)
+    const label = edgeLabel(wire.cable, count, groupNameById, channelNames)
     const line = edgeLine(wire, patch.utilities)
     return `  ${edgeText(diagramEdgeId(index), wire.from, wire.to, line, label)}`
   }

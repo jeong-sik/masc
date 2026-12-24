@@ -1,8 +1,9 @@
 /**
- * Shared Relay GraphQL readers for `Query.gateConnectors` and
- * `Query.gateConnectorNames`.
+ * Shared Relay GraphQL readers for `Query.gateConnectors`,
+ * `Query.gateConnectorNames` and `Query.gateSlackAppChannels`.
  *
- * Settings -> Connectors reads both through `connectors-shared.ts`. Every
+ * Settings -> Connectors reads the first two through `connectors-shared.ts`,
+ * and the Patchbay Rack the last through `patchbay-slack-channels.ts`. Every
  * enum and union is decoded exhaustively, no bare `id` is selected on a
  * non-`Node` object, and the cursor of each page is checked.
  */
@@ -27,6 +28,7 @@ import type {
   GateConnectorNamesReadQuery,
   GateConnectorNamesReadQuery$data,
 } from '../__generated__/GateConnectorNamesReadQuery.graphql'
+import type { GateSlackAppChannelsReadQuery } from '../__generated__/GateSlackAppChannelsReadQuery.graphql'
 import {
   fetchRelaySnapshot,
   type FetchRelayQueryOptions,
@@ -157,6 +159,15 @@ export const gateConnectorNamesReadQuery = graphql`
         mappingId: id
         name
       }
+    }
+  }
+`
+
+export const gateSlackAppChannelsReadQuery = graphql`
+  query GateSlackAppChannelsReadQuery($keeper: String!) {
+    gateSlackAppChannels(keeper: $keeper) {
+      mappingId: id
+      name
     }
   }
 `
@@ -811,4 +822,25 @@ export async function fetchGateConnectorNamesPageGql(
     afterId: params.afterId,
     previousMappings: params.previousMappings,
   })
+}
+
+/** The channels the Keeper's own Slack app is in. The server answers the operator only. */
+export async function fetchSlackAppChannelsGql(
+  keeper: string,
+  options: FetchRelayQueryOptions = {},
+): Promise<Result<readonly GateConnectorNameMapping[], ApiError>> {
+  const res = await fetchRelaySnapshot<GateSlackAppChannelsReadQuery>(
+    gateSlackAppChannelsReadQuery,
+    { keeper },
+    options,
+  )
+  if (!res.ok) return res
+  const channels: GateConnectorNameMapping[] = []
+  for (const item of res.value.gateSlackAppChannels) {
+    const id = asNonBlank(item.mappingId)
+    const name = asNonBlank(item.name)
+    if (id === null || name === null) return err(decodeError('채널 목록 항목의 ID 또는 이름이 비어 있습니다.'))
+    channels.push({ id, name })
+  }
+  return ok(channels)
 }

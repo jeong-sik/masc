@@ -1,0 +1,55 @@
+/**
+ * The channels each Keeper's own Slack app is in, for the cables that bring it the posts that call its owner.
+ *
+ * The server keeps the names each app learned and answers them to the operator only
+ * (`Query.gateSlackAppChannels`). Anyone else sends no request and reads the channel ids.
+ */
+
+import { useEffect, useState } from 'react'
+import { fetchSlackAppChannelsGql, type GateConnectorNameMapping } from '../../api/gate-connectors-read'
+import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import type { ChannelNames } from './patchbay-channel-filter'
+import { parseOutJack, type PatchbayCable } from './patchbay-model'
+
+export type SlackAppChannels =
+  | { readonly kind: 'ready'; readonly channels: readonly GateConnectorNameMapping[] }
+  | { readonly kind: 'failed' }
+
+/** By Keeper name. A Keeper whose list was not asked for, or has not come yet, is absent. */
+type SlackChannelsByKeeper = ReadonlyMap<string, SlackAppChannels>
+
+const NOT_READ: SlackChannelsByKeeper = new Map()
+const BETWEEN_NAMES = '\n'
+
+/** The Keeper whose app's owner a cable's posts call. Null for every other cable. */
+export function ownerMentionKeeper(cable: Pick<PatchbayCable, 'fromJack'>): string | null {
+  const from = parseOutJack(cable.fromJack)
+  return from?.port.kind === 'owner_mention' && from.owner.kind === 'keeper' ? from.owner.name : null
+}
+
+export function useSlackAppChannels(cables: readonly Pick<PatchbayCable, 'fromJack'>[]): SlackChannelsByKeeper {
+  const epoch = sessionEpoch.value
+  const keepers = canAccessAdmin(authSession.value)
+    ? [...new Set(cables.map(ownerMentionKeeper))].filter((name) => name !== null).sort().join(BETWEEN_NAMES)
+    : ''
+  const [read, setRead] = useState({ epoch, keepers: '', byKeeper: NOT_READ })
+  useEffect(() => {
+    if (keepers === '') return undefined
+    const controller = new AbortController()
+    void Promise.all(keepers.split(BETWEEN_NAMES).map(async (name): Promise<[string, SlackAppChannels]> => {
+      const res = await fetchSlackAppChannelsGql(name, { signal: controller.signal })
+      return [name, res.ok ? { kind: 'ready', channels: res.value } : { kind: 'failed' }]
+    })).then((rows) => {
+      if (controller.signal.aborted || !isEpochCurrent(epoch)) return
+      setRead({ epoch, keepers, byKeeper: new Map(rows) })
+    })
+    return () => controller.abort()
+  }, [epoch, keepers])
+  return read.epoch === epoch && read.keepers === keepers ? read.byKeeper : NOT_READ
+}
+
+/** Every name the lists hold, by channel id. An id names one channel in any workspace. */
+export function slackChannelNames(byKeeper: SlackChannelsByKeeper): ChannelNames {
+  return new Map([...byKeeper.values()].flatMap((list) =>
+    list.kind === 'ready' ? list.channels.map(({ id, name }): [string, string] => [id, name]) : []))
+}

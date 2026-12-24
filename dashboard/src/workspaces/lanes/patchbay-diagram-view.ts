@@ -19,6 +19,7 @@ import { diagramEdgeId, diagramEdgeIds, patchDiagram, type PatchDiagramOverview 
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import { cableFlowStateLabel, type CableFlowState, type PatchbayPatch, type PatchbayRackLayout } from './patchbay-model'
 import type { PatchbayTransport } from './patchbay-relay'
+import { slackChannelNames, useSlackAppChannels } from './patchbay-slack-channels'
 import { useStageReading } from './patchbay-stage-reading'
 
 /**
@@ -115,6 +116,7 @@ export function PatchDiagram(props: {
 }) {
   const { patch, layout } = props
   const [individual, setIndividual] = useState(false)
+  const channelNames = slackChannelNames(useSlackAppChannels(patch.cables))
   if (layout === undefined) {
     return html`<${DiagramNote}
       text="서버가 이 패치의 단 배치를 보내지 않아 그림을 그릴 수 없습니다."
@@ -122,7 +124,7 @@ export function PatchDiagram(props: {
       testId="pb-diagram-no-layout"
     />`
   }
-  const diagram = patchDiagram(patch, layout, props.groupNameById)
+  const diagram = patchDiagram(patch, layout, props.groupNameById, channelNames)
   switch (diagram.kind) {
     case 'text': {
       const { overview } = diagram

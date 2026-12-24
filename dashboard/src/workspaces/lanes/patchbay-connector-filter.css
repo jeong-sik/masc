@@ -29,3 +29,14 @@
 .pb-connector-filter label:has(:checked) { border-color: var(--pb-blue); }
 .pb-connector-filter label:has(:disabled) { cursor: default; }
 .pb-connector-filter input { margin: 0; accent-color: var(--pb-blue); }
+/* An app can be in many channels: the list scrolls inside the strip. */
+.pb-connector-filter .pb-channel-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 96px;
+  overflow-y: auto;
+}
+.pb-connector-filter .pb-channel-choices .pb-seg-item { border: 1px solid var(--pb-hairline-strong); }
+.pb-connector-filter .pb-channel-choices .pb-seg-item[aria-pressed="true"] { border-color: var(--pb-blue); }
+.pb-connector-filter p { margin: 4px 0 0; color: var(--pb-muted); }

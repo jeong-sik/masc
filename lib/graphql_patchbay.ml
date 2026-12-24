@@ -289,6 +289,37 @@ let passage_line_keeper (line : Patchbay_passage.t) =
   | Patchbay_passage.Cable_end _ ->
       None
 
+(* The channel of a post that called the owner. Every other event names its
+   record in [subject_key]. *)
+let passage_line_channel (line : Patchbay_passage.t) =
+  match line.envelope.fact with
+  | Patchbay_signal.Owner_mentioned { channel_id } -> Some channel_id
+  | Patchbay_signal.Tool_called _
+  | Patchbay_signal.Tool_succeeded _
+  | Patchbay_signal.Tool_failed _
+  | Patchbay_signal.Turn_closed
+  | Patchbay_signal.Approval _
+  | Patchbay_signal.Task_submitted
+  | Patchbay_signal.Task_created
+  | Patchbay_signal.Task_transitioned _
+  | Patchbay_signal.Goal_phase_changed _
+  | Patchbay_signal.Goal_criterion_reviewed
+  | Patchbay_signal.Verification_verdict _
+  | Patchbay_signal.Addon_output_committed _
+  | Patchbay_signal.Addon_action_completed _
+  | Patchbay_signal.Schedule_tick _
+  | Patchbay_signal.Group_all_idle
+  | Patchbay_signal.Board_post_published
+  | Patchbay_signal.Board_comment_published
+  | Patchbay_signal.Board_upvoted
+  | Patchbay_signal.Fusion_settled
+  | Patchbay_signal.Fusion_degraded
+  | Patchbay_signal.Walk_ended _
+  | Patchbay_signal.Check_ended _
+  | Patchbay_signal.Connector_message _
+  | Patchbay_signal.Connector_answer _ ->
+      None
+
 let passage_line_refusal (line : Patchbay_passage.t) =
   match line.outcome with
   | Patchbay_passage.Refused { detail } -> Some detail
@@ -4525,6 +4556,14 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (view : passage_line_view) ->
               view.passage_line.envelope.subject_key)
+        ; Schema.field "channelId"
+            ~doc:
+              "The channel of the post, for a post that called the Keeper's \
+               owner. Null for every other event."
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (view : passage_line_view) ->
+              passage_line_channel view.passage_line)
         ; Schema.field "keeperName"
             ~doc:
               "The Keeper the line was for. Null when it was for an add-on, or \

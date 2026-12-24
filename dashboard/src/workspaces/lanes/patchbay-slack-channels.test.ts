@@ -1,0 +1,134 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { h } from '../../lib/html'
+import { ok } from '../../lib/result'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { CablePassageLog } from './patchbay-cable-passages'
+import { OwnerMentionChannels } from './patchbay-owner-mention'
+import { slackChannelNames, useSlackAppChannels, type SlackAppChannels } from './patchbay-slack-channels'
+
+const CALLS = 'keeper:desk.out.owner_mention'
+const APP_CHANNELS: SlackAppChannels = {
+  kind: 'ready',
+  channels: [{ id: 'C0123456789', name: 'general' }, { id: 'C0987654321', name: 'ops' }],
+}
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  resetAuthStateForTests()
+})
+
+describe('OwnerMentionChannels', () => {
+  function mountPicker(initial: string, channels: SlackAppChannels | undefined) {
+    let written = initial
+    function Host() {
+      const [value, setValue] = useState(initial)
+      written = value
+      return h(OwnerMentionChannels, { value, disabled: false, channels, onChange: setValue })
+    }
+    return { view: render(h(Host, {})), written: () => written }
+  }
+
+  it('chooses channels by name and takes them out again', () => {
+    const { view, written } = mountPicker('channel:', APP_CHANNELS)
+    fireEvent.click(view.getByRole('button', { name: '#ops' }))
+    fireEvent.click(view.getByRole('button', { name: '#general' }))
+    expect(written()).toBe('channel:C0987654321,C0123456789')
+    fireEvent.click(view.getByRole('button', { name: '#ops' }))
+    expect(written()).toBe('channel:C0123456789')
+    fireEvent.click(view.getByRole('button', { name: '#general' }))
+    // No channel left is no choice, never every channel.
+    expect(written()).toBe('channel:')
+  })
+
+  it('narrows every channel to the one pressed, and keeps a channel the app does not list', () => {
+    const every = mountPicker('channel:any', APP_CHANNELS)
+    fireEvent.click(every.view.getByRole('button', { name: '#ops' }))
+    expect(every.written()).toBe('channel:C0987654321')
+    cleanup()
+
+    const other = mountPicker('channel:G0987', APP_CHANNELS)
+    fireEvent.click(other.view.getByRole('button', { name: '#general' }))
+    expect(other.written()).toBe('channel:G0987,C0123456789')
+    fireEvent.click(other.view.getByRole('button', { name: 'G0987' }))
+    expect(other.written()).toBe('channel:C0123456789')
+  })
+
+  it('still takes an id when the names could not be read', () => {
+    const { view, written } = mountPicker('channel:', { kind: 'failed' })
+    expect(view.getByRole('status').textContent).toContain('채널 이름을 읽지 못했습니다')
+    fireEvent.change(view.getByLabelText('채널 ID'), { target: { value: 'c0123456789' } })
+    expect(written()).toBe('channel:C0123456789')
+  })
+})
+
+describe('useSlackAppChannels', () => {
+  const asked: unknown[] = []
+
+  beforeEach(() => {
+    asked.length = 0
+    resetRelayEnvironmentForTest()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const request = parseGraphqlRequest(String(input))
+      asked.push([request?.op, request?.vars])
+      return new Response(JSON.stringify({
+        data: { gateSlackAppChannels: [{ mappingId: 'C0123456789', name: 'general' }] },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+  })
+
+  function Names({ jacks }: { readonly jacks: readonly string[] }) {
+    const names = slackChannelNames(useSlackAppChannels(jacks.map((fromJack) => ({ fromJack }))))
+    return h('output', {}, [...names.values()].join(','))
+  }
+
+  it('asks once for each Keeper whose owner a cable listens for', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const view = render(h(Names, { jacks: [CALLS, CALLS, 'keeper:other.out.turn_closed'] }))
+    await waitFor(() => expect(view.getByRole('status').textContent).toBe('general'))
+    expect(asked).toEqual([['GateSlackAppChannelsReadQuery', { keeper: 'desk' }]])
+  })
+
+  it('sends nothing for a member, whom the server refuses the names', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const view = render(h(Names, { jacks: [CALLS] }))
+    await Promise.resolve()
+    expect(view.getByRole('status').textContent).toBe('')
+    expect(asked).toEqual([])
+  })
+})
+
+it('names a passage line by the channel of the post that called the owner', async () => {
+  const line = { at: 1_800_000_000, keeperName: 'desk', outcome: { kind: 'delivered' as const }, inQueue: false }
+  const view = render(h(CablePassageLog, {
+    patchId: 'calls',
+    cableId: 'owner-called',
+    fromJack: CALLS,
+    toJack: 'keeper:desk.in.inbox',
+    recordOldestAt: null,
+    unreadableLines: 0,
+    channelNames: slackChannelNames(new Map([['desk', APP_CHANNELS]])),
+    read: async () => ok({
+      kind: 'lines' as const,
+      total: 2,
+      newest: [
+        { ...line, subjectKey: 'post-2', channelId: 'C0987654321' },
+        { ...line, subjectKey: 'post-1', channelId: 'G0987' },
+      ],
+      waiting: null,
+      unreadQueues: [],
+    }),
+    nowSec: 1_800_000_060,
+  }))
+  fireEvent.click(view.getByTestId('pb-cable-passages-btn'))
+  await waitFor(() => expect(view.getAllByTestId('pb-cable-passage')).toHaveLength(2))
+  const rows = view.getAllByTestId('pb-cable-passage')
+  expect(rows.map((row) => row.querySelector('.pb-cable-passage-subject')?.textContent?.trim())).toEqual(['#ops', 'G0987'])
+  expect(rows[0]?.getAttribute('title')).toContain('post-2')
+})

@@ -131,6 +131,10 @@ val url_credential_re : Re.re
 val pem_header_or_footer : string -> Re.t
 (** The line that starts ([BEGIN ]) or ends ([END ]) a private key block. *)
 
+val pem_private_key_re : Re.re
+(** A private key block, from the line that starts it to the first one that ends it,
+    or to the end of the text where none does. *)
+
 val mask_matches : Re.re -> source_piece list -> source_piece list
 (** Replace nonempty matches with [[REDACTED]], preserving mapped provenance.
     This shares the replacement engine with structural masking; Keeper exact

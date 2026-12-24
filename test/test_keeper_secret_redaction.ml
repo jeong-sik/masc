@@ -1155,8 +1155,8 @@ let test_argument_snapshot_masks_the_secrets_of_its_command () =
 let test_arguments_in_parts_mask_the_secrets_of_their_command () =
   with_exact_secret ~keeper_name:"parts-command" "exact-private-value-7731" @@ fun redaction ->
   let print command = Yojson.Safe.to_string (`Assoc [ "command", `String command; "timeout_sec", `Int 5 ]) in
-  let whole = print "tool --password fakepw99 --retry 3 && DB_PASSWORD=fakepw88 deploy \"줄\"" in
-  let expected = print "tool --password [REDACTED] --retry 3 && DB_PASSWORD=[REDACTED] deploy \"줄\"" in
+  let whole = print "AUTH=\"Bearer abc123fakefake\" tool --password fakepw99 --retry 3 && DB_PASSWORD=fakepw88 deploy \"줄\"" in
+  let expected = print "AUTH=\"Bearer [REDACTED]\" tool --password [REDACTED] --retry 3 && DB_PASSWORD=[REDACTED] deploy \"줄\"" in
   let part text = delta 1 (Agent_core.Types.InputJsonDelta text) in
   let stop = Agent_core.Types.ContentBlockStop { index = 1 } in
   let check_parts label parts =

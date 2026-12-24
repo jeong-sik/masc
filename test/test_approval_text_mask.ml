@@ -272,6 +272,19 @@ let test_printed_arguments_hide_more_and_never_less () =
   List.iter
     (fun text -> check string "written as before" (log text) (shown text))
     [ "{ \"command\" : \"ls -la\" }"; {|{"note":"--password is a flag"}|}; {|{"command":"ls -l|}; "" ];
+  (* The log rule hides all behind a header name, also in the next fields. A mask
+     that takes the name must not bring them back. *)
+  List.iter
+    (fun text ->
+       check bool ("the log rule hides the next field: " ^ text) false (Re.execp (Re.compile (Re.str "later1")) (log text));
+       check bool ("so do the arguments: " ^ text) true (hides text "later1");
+       check bool ("and the secret of the command: " ^ text) true (hides text "fake1"))
+    [ {|{"command":"tool --password fake1\nCookie:Cookie: x","note":"later1"}|}
+    ; {|{"command":"tool --password fake1 --token Bearer Cookie: x","note":"later1"}|}
+    ; {|{"note":"\nCookie:Authorization: x","command":"tool --password fake1 later1"}|}
+    ];
+  check bool "a header at the start of a line, with no secret in a command" true
+    (hides {|{"note":"a\nCookie: fake1","command":"ls"}|} "fake1");
   (* The lines of a private key in more than one string. *)
   let line word = "-----" ^ word ^ " PRIVATE KEY-----" in
   let first, last = line "BEGIN", line "END" in
@@ -290,6 +303,43 @@ let test_printed_arguments_hide_more_and_never_less () =
     ; "names and numbers", [ password; first, `Int 424242; "fakebody", `String last; "next", `String "run2" ]
     ; "two keys", [ password; "lines", strings [ first; last ^ first; "fakebody"; last ^ " run2" ] ]
     ];
+  (* The key takes the bracket that ends the list, so what the log rule leaves is no
+     JSON. A header name in a later field still hides all behind it. *)
+  let twice = "\nCookie:" ^ "Set-Cookie:" in
+  let key_past_the_list =
+    [ password; "lines", strings [ first; "fakebody" ]; "key", `String last ]
+  in
+  let behind_a_header =
+    Yojson.Safe.to_string
+      (`Assoc (key_past_the_list @ [ "note", `String twice; "last", `String "later1" ]))
+  in
+  check bool "the log rule hides what is behind the header" false
+    (Re.execp (Re.compile (Re.str "later1")) (log behind_a_header));
+  List.iter
+    (fun value -> check bool ("a key past the end of a list: " ^ value) true (hides behind_a_header value))
+    [ "later1"; "fake1"; "fakebody" ];
+  let next = Yojson.Safe.to_string (`Assoc (key_past_the_list @ [ "next", `String "run2" ])) in
+  check bool "with no header the next field is shown" false (hides next "run2");
+  check bool "and the secret of the command is hidden" true (hides next "fake1");
+  (* On more than one line, the header takes the quote that ends its own line. *)
+  let lines =
+    "{\"note\":\"" ^ "Cookie: fake2\",\n \"command\":\"tool --password fake1\"}"
+  in
+  List.iter
+    (fun value -> check bool ("arguments on two lines: " ^ value) true (hides lines value))
+    [ "fake1"; "fake2" ];
+  let flag_and_header =
+    "{\"command\":\"--token=fake1 -H '" ^ "Cookie: fake2'\",\n \"timeout_sec\":5}"
+  in
+  List.iter
+    (fun value -> check bool ("a header behind a flag: " ^ value) true (hides flag_and_header value))
+    [ "fake1"; "fake2" ];
+  let no_key =
+    "{\"note\":\"\\nAuthorization:" ^ "X-Api-Key: fake1\\n--password fake2\",\n \"command\":\"--password fake3\"}"
+  in
+  List.iter
+    (fun value -> check bool ("two header names and no key: " ^ value) true (hides no_key value))
+    [ "fake1"; "fake2"; "fake3" ];
   List.iter
     (fun (cut, expected) -> check string "a call cut off in the middle" expected (shown cut))
     [ {|{"command":"tool --password fa|}, {|{"command":"tool --password [REDACTED]|}

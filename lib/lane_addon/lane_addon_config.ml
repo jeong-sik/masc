@@ -266,7 +266,7 @@ let refuse_a_copy package_source package =
   | Manifest_path, Some carried ->
       let name = Lane_addon_carried.name carried in
       Error (Printf.sprintf
-        "manifest_path names a copy of the %s package, which this server carries. Write package = %S in its place, and what this computer needs in arguments"
+        "manifest_path names a copy of the %s package, which this server carries. Write package = %S and operator_authority = true in its place, and what this computer needs in arguments"
         name name)
 
 let bind_package ~source_path ~source_revision ~id fields

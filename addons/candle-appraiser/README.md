@@ -96,12 +96,13 @@ has to move together with the server: the server refuses a declaration whose
 
 A payout that was open stays open under the new id: the server refuses with
 `Original Add-on request is bound to another installation, tool or captured input`.
-It goes on once the old declaration and tables are back. The same holds on the way
-back: wait until no payout is open that began under the new id.
+It goes on once the earlier masc is back with the old declaration and tables. The
+same holds on the way back: wait until no payout is open that began under the new id.
 
 The old volume stays, and what was paid stays in the Candle ledger. To go back,
-restore the old declaration and tables. If the old declaration named `package`,
-also install the earlier masc.
+stop the server, restore the old declaration and tables, and install the earlier
+masc before you start it. This version does not start the old declaration, whether
+it names `package` or a copy with `manifest_path`.
 
 The container had no network and a read-only root. A host process runs as the user
 who runs masc. This worker opens no connection and writes only in its state folder,

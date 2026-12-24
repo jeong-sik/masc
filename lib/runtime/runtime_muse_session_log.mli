@@ -23,7 +23,7 @@
     the prompt's runs linked.
 
     The format is the host's own and has no published schema. This module
-    decodes the five record kinds it needs, requires the envelope
+    decodes the record kinds it needs, requires the envelope
     [schema_version] and [payload_schema_version] it was checked against
     (muse acp 1.4.25), and reports anything else as an {!error}. It never
     substitutes zero for a count it could not read. *)
@@ -180,6 +180,21 @@ val mark : root -> session_id:string -> (mark, error) result
     It reads and decodes on the calling domain, so a server calls it from the
     pool. *)
 val read_turn : mark -> (turn, error) result
+
+(** [compaction_calls mark] is the ACP [toolCallId] of every compaction the
+    host tried since [mark], whether or not it replaced anything. The host
+    writes a [context_compaction_candidate] record for each and then reports
+    it over ACP as a tool call under that record's [id]. In 771 such calls of
+    2026-12-21 to 23 the ids were the same every time, and where both times are
+    known the record came first (muse 1.5). Only these records are held to a
+    schema version.
+
+    WORKAROUND: over ACP only a title says what such a call is, so the journal
+    is read for its id. Root fix: the host marks the tool call itself, as
+    Mistral Vibe does in [_meta.checkpoint_kind].
+
+    It reads and decodes on the calling domain, like {!read_turn}. *)
+val compaction_calls : mark -> (string list, error) result
 
 (** [last_request root ~session_id] searches the journal's complete records
     from newest to oldest for the latest model request. An unterminated final

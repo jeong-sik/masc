@@ -153,6 +153,19 @@ let attempt_rejected_before_dispatch error =
   , Masc.Keeper_attempt_dispatch.Rejected_before_dispatch )
 ;;
 
+(* The error of a turn that [runtime_id] ended after it may have changed
+   something outside. *)
+let effect_fence runtime_id =
+  Driver.core_error_of_masc_internal_error
+    (Driver.Provider_attempt_effect_fenced
+       { runtime_id
+       ; effect_disposition = Masc.Keeper_provider_attempt_effect.Effect_attempted
+       ; cause =
+           Driver.Fenced_core
+             (Keeper_request_failure_core.of_core_error
+                (retryable_network_error "the connection was reset"))
+       })
+
 let accept_empty_no_progress_error scope =
   Driver.core_error_of_masc_internal_error
     (Driver.Accept_rejected
@@ -763,19 +776,21 @@ let test_without_a_spare_an_operator_walk_keeps_its_lane () =
       Alcotest.(check (list string)) "the declared candidates alone"
         [ "primary.test_model"; "fallback.test_model" ] walk.Driver.order)
 
-(* A failed attempt that may have had an effect holds the walk on that
-   candidate: the walk calls neither its next own candidate nor a spare one. *)
+(* A failed attempt that may have had an effect holds this turn on that
+   candidate: the walk calls neither its next own candidate nor a spare one.
+   Both are left to the next turn. *)
 let test_an_effect_fence_holds_the_walk_before_the_spare () =
   with_spare_lane (fun () ->
     let ids =
       (spare_walk_order ~spill:Runtime.Operator_keeper_spill
          ~walk:(Driver.Fresh_walk_by test_recorder)).Driver.order
     in
-    let attempts = ref [] in
+    let attempts = ref [] and deferred = ref [] in
     let result =
       Driver.For_testing.attempt_runtime_candidates
         ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
         ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
+        ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
         ~runtime_id:"mine" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -790,7 +805,10 @@ let test_an_effect_fence_holds_the_walk_before_the_spare () =
      | Ok _ -> Alcotest.fail "the fenced walk succeeded"
      | Error _ -> ());
     Alcotest.(check (list string)) "only the candidate that may have had an effect is called"
-      [ "own_a.wide_model" ] !attempts)
+      [ "own_a.wide_model" ] !attempts;
+    Alcotest.(check (list (list string))) "the next turn gets the others, the spare last"
+      [ [ "own_b.wide_model"; "spare_c.wide_model" ] ]
+      (List.map Driver.deferred_runtime_ids !deferred))
 
 (* Only an operator Keeper's own turn spills: a person's Keeper turn, a guest
    walk whoever hosts it, and a one-shot walk do not. *)
@@ -4746,6 +4764,7 @@ let test_official_protocol_time () =
   let run report =
     Eio_main.run (fun _ ->
       Attempt.run ~event_bus:None ~keeper_name:"protocol-clock"
+        ~effect_cell:(Attempt.Effect_cell.create ())
         (fun ~result_scope:_ recorder ->
           report recorder.response_clock;
           Error (retryable_network_error "fixture")))
@@ -4802,6 +4821,7 @@ let test_preparation_marker_requires_no_prior_dispatch () =
   let enter error =
     Eio_main.run (fun _ ->
       Attempt.run ~event_bus:None ~keeper_name:"dispatch-test"
+        ~effect_cell:(Attempt.Effect_cell.create ())
         (fun ~result_scope:_ _recorder -> Error error))
   in
   let prepared = enter error in
@@ -4942,10 +4962,20 @@ let check_effect_disposition_blocks_same_turn_retry label effect_disposition =
     (label ^ " attempts only the effect owner")
     [ "primary.test_model" ]
     !attempts;
-  Alcotest.(check int)
-    (label ^ " does not defer the same unsafe suffix")
-    0
-    (List.length !deferred)
+  (* The input is still queued. Without a suffix the next turn would send it to
+     the candidate that just failed. The suffix does not start that turn: the
+     input could change something outside a second time. *)
+  Alcotest.(check (list (pair string (list string))))
+    (label ^ " hands the candidate it did not reach to the next turn")
+    [ "primary.test_model", [ "fallback.test_model" ] ]
+    (List.map
+       (fun (hint : Driver.deferred_runtime_lane) ->
+          hint.Driver.failed_runtime_id, Driver.deferred_runtime_ids hint)
+       !deferred);
+  Alcotest.(check (list bool))
+    (label ^ " gives no reason for that turn")
+    [ false ]
+    (List.map Driver.deferred_lane_opens_a_turn !deferred)
 
 let test_attempt_loop_stops_after_effect_attempt () =
   check_effect_disposition_blocks_same_turn_retry
@@ -4957,7 +4987,36 @@ let test_attempt_loop_fails_closed_without_effect_observation () =
     "observation unavailable"
     Masc.Keeper_provider_attempt_effect.Observation_unavailable
 
-(* An unobserved effect fences the hand-over to another candidate. A chat
+(* A tool that failed by itself says nothing against the runtime that called
+   it, so the next cycle stays with that runtime. *)
+let test_a_tools_own_failure_hands_nothing_to_the_next_cycle () =
+  let deferred = ref [] in
+  let result =
+    Driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
+      ~runtime_id:"primary.test_model"
+      ~runtime_id_of:Fun.id
+      ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+      ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
+        ( Error
+            (Keeper_internal_error.core_error_of_masc_internal_error
+               (Keeper_internal_error.Terminal_effect_failed
+                  { failure_class = Tool_result.Runtime_failure
+                  ; effect_disposition = Tool_result.Effect_outcome_unknown
+                  ; detail =
+                      Keeper_terminal_effect_detail.Agent_core_terminal_effect
+                        { detail = "the tool failed" }
+                  }))
+        , None
+        , Masc.Keeper_provider_attempt_effect.Effect_attempted
+        , Masc.Keeper_attempt_dispatch.Dispatched ))
+      [ "primary.test_model"; "fallback.test_model" ]
+  in
+  Alcotest.(check bool) "the turn fails" true (Result.is_error result);
+  Alcotest.(check int) "no suffix is handed on" 0 (List.length !deferred)
+
+(* A fence keeps an operation from every other candidate, now and later. A chat
    operation with saved tool results still resumes on the candidate it failed
    on when the failure passes with time, as it does without a fence. An
    attempted effect stays terminal: the handler's result may not be saved. *)
@@ -4977,7 +5036,7 @@ let check_fence_resumes_on_the_failed_path label effect_disposition ~resumed =
         , None
         , effect_disposition
         , Masc.Keeper_attempt_dispatch.Dispatched ))
-      [ "primary.test_model" ]
+      [ "primary.test_model"; "fallback.test_model" ]
   in
   (match result with
    | Error error ->
@@ -7489,6 +7548,71 @@ let test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded () =
          | Some (Driver.Dispatch_now _) | None -> false);
       Alcotest.(check string) "the stated reset ends the wait"
         "no provider wait" (decide ~now:(now +. 88442.0))))
+;;
+
+(* A failed turn that may have changed something outside, and its suffix. No
+   cycle follows at once: not on an untried runtime, and not on the one that
+   failed while the untried ones rest. That one starts the next turn only while
+   they rest. *)
+let test_a_suffix_after_a_possible_effect_waits_for_the_cadence () =
+  let module Loop = Masc.Keeper_heartbeat_loop in
+  with_runtime_config runtime_toml_quota_lane (fun () ->
+    reset_quota_lane_rests ();
+    Fun.protect ~finally:reset_quota_lane_rests (fun () ->
+      let now = Unix.gettimeofday () in
+      let failed = "shared_a.test_model" in
+      let error = effect_fence failed in
+      let suffix =
+        Driver.For_testing.make_deferred_runtime_lane
+          ~assignment_id:"quota_lane" ~failed_runtime_id:failed
+          ~next_runtime_id:"shared_b.test_model" ~later_runtime_ids:[ "other.test_model" ]
+          ~failure:error
+      in
+      let next_cycle () =
+        match
+          Loop.For_testing.after_failure ~now ~assignment_id:"quota_lane"
+            { Masc.Keeper_unified_turn.error
+            ; runtime_id = failed
+            ; route =
+                Keeper_runtime_failure_route.Exhausted_visible_alive
+                  { terminal =
+                      Keeper_runtime_failure_route.Provider_attempt_effect_fenced
+                        Keeper_runtime_failure_route.Fenced_effect_attempted
+                  }
+            ; source_disposition = Masc.Keeper_unified_turn.Follow_failure_route
+            ; deferred_runtime_lane = Some suffix
+            }
+        with
+        | None -> "at the ordinary cadence"
+        | Some (Loop.Continue_on_deferred_lane { next_runtime_id }) ->
+          "at once on " ^ next_runtime_id
+        | Some (Loop.Wait_for_path_release { release_at; waiting_on; basis = _ }) ->
+          Printf.sprintf "in %.0fs, when %s is released" (release_at -. now) waiting_on
+        | Some (Loop.Turn_stalled { runtime_id }) -> "after a stall of " ^ runtime_id
+      in
+      let starts_with ~at =
+        Driver.resumed_head
+          (Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:at suffix)
+      in
+      let rest ~seconds id =
+        Runtime_candidate_backpressure.note_rate_limit_at ~noted_at:now
+          ~candidate:(quota_lane_candidate id) ~retry_after:(Some seconds)
+      in
+      Alcotest.(check string) "nobody rests" "at the ordinary cadence" (next_cycle ());
+      Alcotest.(check string) "an untried runtime starts that turn" "shared_b.test_model"
+        (starts_with ~at:now);
+      rest ~seconds:120. "shared_b.test_model";
+      rest ~seconds:200. "other.test_model";
+      Alcotest.(check string) "the untried runtimes rest" "at the ordinary cadence"
+        (next_cycle ());
+      Alcotest.(check string) "the runtime that failed starts a turn that comes meanwhile"
+        failed (starts_with ~at:now);
+      rest ~seconds:300. failed;
+      Alcotest.(check string) "every runtime rests"
+        "in 120s, when shared_b.test_model is released" (next_cycle ());
+      (* Last, because reading a later moment drops the rests that ended by then. *)
+      Alcotest.(check string) "an untried runtime starts a turn that comes after the rests"
+        "shared_b.test_model" (starts_with ~at:(now +. 3600.))))
 ;;
 
 (* A provider's dated quota refusal rests the Keeper; it is not a turn failure
@@ -10950,7 +11074,11 @@ let test_checkpoint_denial_defers_exact_frozen_suffix_once () =
     Alcotest.(check (list string))
       "frozen suffix preserved"
       [ "runtime.b"; "runtime.c"; "runtime.d" ]
-      (Driver.deferred_runtime_ids hint)
+      (Driver.deferred_runtime_ids hint);
+    Alcotest.(check bool)
+      "nothing can happen twice, so the suffix opens the next turn"
+      true
+      (Driver.deferred_lane_opens_a_turn hint)
   | hints ->
     Alcotest.failf "expected one deferred suffix, got %d" (List.length hints)
 
@@ -11606,6 +11734,32 @@ let test_heartbeat_restart_resumes_deferred_suffix () =
       (Option.is_none
          (Loop.deferred_lane_for_assignment ~assignment_id:"lane.restart"
             (Loop.restore_deferred_lane_slot ~lane_now:unchanged_lane ~base_path ~keepers_dir:(workspace_keepers_dir base_path) ~keeper_name:"backend"))))
+;;
+
+(* The stored suffix keeps the fence, so a restart does not make the suffix a
+   reason for a turn. *)
+let test_a_restart_keeps_the_fence_of_a_suffix () =
+  with_deferred_store (fun base_path ->
+    let module Loop = Masc.Keeper_heartbeat_loop.For_testing in
+    let restore () =
+      Loop.restore_deferred_lane_slot ~lane_now:unchanged_lane ~base_path
+        ~keepers_dir:(workspace_keepers_dir base_path) ~keeper_name:"backend"
+    in
+    Loop.record_deferred_lane (restore ())
+      (Driver.For_testing.make_deferred_runtime_lane
+         ~assignment_id:"lane.restart"
+         ~failed_runtime_id:"runtime.a"
+         ~next_runtime_id:"runtime.b"
+         ~later_runtime_ids:[ "runtime.c" ]
+         ~failure:(effect_fence "runtime.a"));
+    match Loop.deferred_lane_for_assignment (restore ()) ~assignment_id:"lane.restart" with
+    | None -> Alcotest.fail "the restart lost the suffix"
+    | Some restored ->
+      Alcotest.(check (list string)) "the next turn still starts with the untried runtimes"
+        [ "runtime.b"; "runtime.c" ]
+        (Driver.deferred_runtime_ids restored);
+      Alcotest.(check bool) "and still needs a reason of its own" false
+        (Driver.deferred_lane_opens_a_turn restored))
 ;;
 
 (* A cycle that raises after its dispatch consumed the suffix leaves no
@@ -13217,6 +13371,10 @@ let () =
             `Quick
             test_attempt_loop_fails_closed_without_effect_observation;
           Alcotest.test_case
+            "a tool's own failure hands nothing to the next cycle"
+            `Quick
+            test_a_tools_own_failure_hands_nothing_to_the_next_cycle;
+          Alcotest.test_case
             "fence on an unobserved effect resumes the chat operation"
             `Quick
             test_fence_on_unobserved_effect_resumes_the_chat_operation;
@@ -13448,6 +13606,8 @@ let () =
             `Quick test_a_failure_without_a_suffix_waits_until_a_fresh_walk_head_serves;
           Alcotest.test_case "a fenced failure waits for the rest its attempt recorded" `Quick
             test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded;
+          Alcotest.test_case "a suffix after a possible effect waits for the cadence" `Quick
+            test_a_suffix_after_a_possible_effect_waits_for_the_cadence;
           Alcotest.test_case "reporting cannot restart an expired refusal" `Quick
             test_delayed_failure_release;
           Alcotest.test_case "a dated quota refusal is a rest" `Quick
@@ -13640,6 +13800,10 @@ let () =
             "heartbeat restart resumes the deferred suffix"
             `Quick
             test_heartbeat_restart_resumes_deferred_suffix;
+          Alcotest.test_case
+            "a restart keeps the fence of a suffix"
+            `Quick
+            test_a_restart_keeps_the_fence_of_a_suffix;
           Alcotest.test_case
             "crashing cycle settles no suffix"
             `Quick

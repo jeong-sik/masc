@@ -187,7 +187,8 @@ let owner_turn_rejection_cycle_status
    [Continue_on_deferred_lane]: the head of the walk that resumes the deferred
    suffix is not resting, and a pending input runs on it without a sleep. Each
    suffix a resumed turn leaves names fewer candidates than the one it resumed,
-   so these cycles end when no candidate is left.
+   so these cycles end when no candidate is left. After a possible effect the
+   suffix gives no such answer ([Keeper_turn_driver.deferred_lane_opens_a_turn]).
    [Wait_for_path_release]: the sleep lasts until [release_at]; [waiting_on]
    names the runtime or assignment whose release that is. A wakeup does not
    cut the wait short (#34653).
@@ -286,7 +287,7 @@ type keepalive_turn_outcome = {
 module Deferred_lane_slot = struct
   module Store = Keeper_deferred_runtime_lane_store
 
-  (* [Held] is a suffix the next cycle resumes. [Dispatched] means a dispatch
+  (* [Held] is a suffix the next turn resumes. [Dispatched] means a dispatch
      consumed it and its cycle has not settled; the file still names the suffix
      that dispatch runs. *)
   type state =
@@ -475,9 +476,9 @@ let after_failure_walking ?keeper_name ~spill ~now ~assignment_id
       failure.deferred_runtime_lane
   with
   | None ->
-    (* No path rests and no suffix is deferred: the turn's input is still
-       pending and the plain cadence would run it again. A failure that only
-       the clock heals is the one worth running again at once. *)
+    (* No path rests and no suffix opens the next turn: the turn's input is
+       still pending and the plain cadence would run it again. A failure that
+       only the clock heals is the one worth running again at once. *)
     if Keeper_runtime_failure_route.route_is_stall failure.route
     then Some (Turn_stalled { runtime_id = failure.runtime_id })
     else None
@@ -1158,8 +1159,9 @@ let next_cycle_starts_now ~after_failure ~rollover ~stimuli_acked ~pending_stimu
 
 let cycle_wake ~periodic_due ~deferred_runtime_lane =
   match deferred_runtime_lane with
-  | Some _ -> Keeper_world_observation.Deferred_runtime_lane { periodic_due }
-  | None ->
+  | Some hint when Keeper_turn_driver.deferred_lane_opens_a_turn hint ->
+    Keeper_world_observation.Deferred_runtime_lane { periodic_due }
+  | Some _ | None ->
     if periodic_due
     then Keeper_world_observation.Periodic_tick
     else Keeper_world_observation.Attention_wake
@@ -2222,7 +2224,8 @@ let run_heartbeat_loop
            A failed cycle follows [turn_outcome.after_failure]
            (RFC-provider-path-rest). When the driver deferred the input to a
            path that is not resting, a pending input runs on it at once: the
-           next turn is that path, not the same turn again. When the path the
+           next turn is that path, not the same turn again. After a possible
+           effect it waits for the ordinary cadence instead. When the path the
            input goes to next rests, the sleep lasts until its release, and a
            rate limit or quota wait is not cut short by a stimulus: every wake
            that cut it short re-ran the same refused call (183 failed turns in

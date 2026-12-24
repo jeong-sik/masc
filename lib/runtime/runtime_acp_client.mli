@@ -549,15 +549,26 @@ type mcp_server_qualifier =
       (** Wire payload declared ACP tool kind {!Tool_vendor_mcp} with an
           unqualified tool name. *)
 
-(** A host tool that touches only the host's own session. Grok Build asks
-    before these once MASC's [ask] rule applies ({!Runtime_grok_home}). *)
+(** What a host does inside its own session. It leaves nothing outside, so a
+    turn that did only this can be sent again. Grok Build asks before the first
+    two once MASC's [ask] rule applies ({!Runtime_grok_home}). *)
 type host_session_tool =
-  | Plan_list  (** Grok Build [todo_write]: the session's plan list. *)
+  | Plan_list
+      (** The session's plan list: Grok Build [todo_write], Mistral Vibe
+          [vibe.todo]. *)
   | Mcp_tool_search
-  (** Grok Build [search_tool]: reads the schemas of the session's MCP servers. *)
-
-val host_session_tool_name : host_session_tool -> string
-(** The host's own name for the tool. *)
+      (** Reads the schemas of the session's MCP servers: Grok Build
+          [search_tool], Mistral Vibe [search_tool_functions]. *)
+  | Session_wait
+      (** Waits for time to pass or for the session's next input: Mistral Vibe
+          [self.sleep] and [self.wait]. *)
+  | Context_compaction
+      (** The host puts a summary in place of what the session held. The model
+          calls the three tools above; the host does this one on its own, so it
+          does not show that the model answered. Mistral Vibe marks it in
+          [_meta.checkpoint_kind]. Muse Code marks it only in its journal
+          ({!Runtime_muse_session_log.compaction_calls}), which {!prompt} reads
+          when the prompt is over. *)
 
 type tool_call_identity =
   | Mcp_tool of
@@ -570,8 +581,13 @@ type tool_call_identity =
       }
       (** Read-only lazy MCP schema file lookup strictly inside this client's
           MASC-managed [<gemini_dir>/antigravity-cli/mcp/<server>] directory. *)
-  | Host_session_tool of host_session_tool
-      (** Recognized only from the host's structured tool name under a driver
+  | Host_session_tool of
+      { tool : host_session_tool
+      ; name : string option
+          (** The host's own name for the tool. [None] when it named none, as
+              for a compaction. *)
+      }
+      (** Recognized only from the host's structured name under a driver
           that has such tools, with no kind, [think] or [other]. A policy that
           admits MASC's MCP tools admits it; [Allow_host_image_generation]
           and [Deny_all] do not. *)
@@ -632,7 +648,9 @@ type stream_event =
           [kind], [raw_input], and [identity] reflect the monotonically merged
           [tool_call] + [tool_call_update] wire state ([identity = None] only
           when neither tracked prior state nor this frame carries identity
-          fields). *)
+          fields). {!prompt} also sends one for a call of the prompt that Muse
+          Code's journal turned out to name as a compaction; it holds nothing
+          but [tool_call_id] and [identity]. *)
   | Usage_updated of
       { used : int option
       ; size : int option

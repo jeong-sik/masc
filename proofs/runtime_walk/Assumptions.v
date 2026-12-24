@@ -1,0 +1,28 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascRuntimeWalk Require Import RuntimeWalkLaws.
+From MascRuntimeWalk Require Composition.
+
+Print Assumptions attempted_exactly_when.
+Print Assumptions nothing_observed_exactly_when.
+Print Assumptions nothing_takes_these_back.
+Print Assumptions session_work_counts_as_never_reported.
+Print Assumptions resend_exactly_when.
+Print Assumptions a_turn_of_session_work_alone_may_go_again.
+Print Assumptions a_worse_reading_permits_nothing_more.
+Print Assumptions asked_exactly_when.
+Print Assumptions the_input_moves_on.
+Print Assumptions a_handed_list_is_shorter.
+Print Assumptions session_work_alone_does_not_hold_the_turn.
+
+Print Assumptions Composition.a_refused_body_reached_nothing.
+Print Assumptions Composition.a_refusal_after_session_work_is_answered_smaller.
+Print Assumptions Composition.a_cut_branch_goes_again_only_after_nothing.
+Print Assumptions Composition.the_next_runtime_can_be_called.
+Print Assumptions Composition.one_callable_runtime_is_enough.
+Print Assumptions Composition.the_walk_gives_up_only_on_held_runtimes.
+Print Assumptions Composition.the_next_turn_starts_with_an_untried_runtime.
+Print Assumptions Composition.a_handed_list_opens_a_turn_exactly_when.
+Print Assumptions Composition.after_a_possible_effect_a_turn_has_its_own_reason.
+Print Assumptions Composition.the_next_cycle_starts_at_once_exactly_when.

@@ -12,7 +12,8 @@ type t = Keeper_provider_attempt_effect_core.t =
       (** An effect-capable tool handler was entered; another candidate could duplicate
           the effect. *)
   | Observation_unavailable
-      (** The adapter cannot prove whether an effect was attempted. *)
+      (** The adapter cannot prove whether an effect was attempted, or somebody
+          was already shown text of this attempt. *)
 
 val allows_same_turn_retry : t -> bool
 val to_string : t -> string

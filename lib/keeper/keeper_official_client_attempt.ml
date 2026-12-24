@@ -103,30 +103,42 @@ let dispatch_evidence outcome ~finalized =
 ;;
 
 module Effect_cell = struct
-  type t = Keeper_provider_attempt_effect.t Atomic.t
+  type t = string Runtime_walk_laws.seen Atomic.t
 
-  let create () = Atomic.make Keeper_provider_attempt_effect.No_effect_observed
-  let attempted cell = Atomic.set cell Keeper_provider_attempt_effect.Effect_attempted
+  let create () = Atomic.make Runtime_walk_laws.nothing_yet
 
-  let move cell ~from ~to_ =
-    match Atomic.compare_and_set cell from to_ with
-    | true | false -> ()
+  let note cell report =
+    Atomic_util.update cell (fun seen -> Runtime_walk_laws.note String.equal seen report)
   ;;
 
-  let unobserved cell =
-    move cell
-      ~from:Keeper_provider_attempt_effect.No_effect_observed
-      ~to_:Keeper_provider_attempt_effect.Observation_unavailable
+  let attempted cell = note cell Runtime_walk_laws.Reached_outside
+
+  let own_call cell ~call_id =
+    note cell
+      (if String.equal call_id ""
+       then Runtime_walk_laws.Reached_outside
+       else Runtime_walk_laws.Own_call call_id)
   ;;
 
-  let quiet cell =
-    move cell
-      ~from:Keeper_provider_attempt_effect.Observation_unavailable
-      ~to_:Keeper_provider_attempt_effect.No_effect_observed
-  ;;
-
-  let read = Atomic.get
+  let session_work cell ~call_id = note cell (Runtime_walk_laws.Own_session_work call_id)
+  let unobserved cell = note cell Runtime_walk_laws.Out_of_sight
+  let quiet cell = note cell Runtime_walk_laws.Nothing_ran
+  let text_shown cell = note cell Runtime_walk_laws.Text_shown
+  let read cell = Runtime_walk_laws.effect_of (Atomic.get cell)
 end
+
+let may_start_smaller ~input_source ~official_client_continuation effect_cell =
+  Runtime_walk_laws.may_resend Runtime_walk_laws.Smaller_request
+    { Runtime_walk_laws.callers_own_input =
+        (match input_source with
+         | Keeper_request_source.Sessionless _ -> true
+         | Keeper_request_source.Keeper_history _ -> false)
+    ; goes_on = Option.is_some official_client_continuation
+      (* An official client saves no step of the turn in the Keeper's history. *)
+    ; step_saved = false
+    ; reading = Effect_cell.read effect_cell
+    }
+;;
 
 let fence_effect_capable_call
       ~observe_effect_attempted
@@ -154,12 +166,11 @@ type recorder =
   { on_session_settled : Keeper_official_client_session_store.t -> unit
   ; on_results_ready : Keeper_client_tool_outbox.consumption option -> unit
   ; on_failed_execution : Runtime_observation.runtime_observation -> unit
-  ; effect_cell : Effect_cell.t
   ; response_clock : Response_clock.t
   ; on_input_never_sent : unit -> unit
   }
 
-let run ~event_bus ~keeper_name attempt =
+let run ~event_bus ~keeper_name ~effect_cell attempt =
   let settled_session = Atomic.make None in
   let pending_result_receipts = Atomic.make None in
   let failed_execution = Atomic.make None in
@@ -168,7 +179,6 @@ let run ~event_bus ~keeper_name attempt =
     { on_session_settled = (fun value -> Atomic.set settled_session (Some value))
     ; on_results_ready = (fun value -> Atomic.set pending_result_receipts value)
     ; on_failed_execution = (fun observation -> Atomic.set failed_execution (Some observation))
-    ; effect_cell = Effect_cell.create ()
     ; response_clock = Response_clock.create ()
     ; on_input_never_sent = (fun () -> Atomic.set input_never_sent true)
     }
@@ -192,6 +202,6 @@ let run ~event_bus ~keeper_name attempt =
       (match result with
        | Ok _ -> Atomic.get pending_result_receipts
        | Error _ -> None)
-  ; effect_disposition = Effect_cell.read recorder.effect_cell
+  ; effect_disposition = Effect_cell.read effect_cell
   }
 ;;

@@ -157,6 +157,32 @@ let resumed_member hint runtime_id =
   then Failed_last
   else Retry_of_tried
 
+(* Whether the suffix is itself a reason for the next turn. It is when nothing of
+   the turn that recorded it could happen twice: that turn's input is then
+   unfinished. A fence says that something could. Its suffix only says with whom
+   the next turn starts, and that turn needs a reason of its own. *)
+let deferred_lane_opens_a_turn (hint : deferred_runtime_lane) =
+  match classify_masc_internal_error hint.failure with
+  | Some
+      ( Provider_attempt_effect_fenced { effect_disposition; _ }
+      | Tool_correction_lost { effect_disposition; _ } ) ->
+    Runtime_walk_laws.nothing_to_repeat effect_disposition
+  | Some
+      ( Runtime_exhausted _
+      | Resumable_cli_session _
+      | Accept_rejected _
+      | Internal_unhandled_exception _
+      | Internal_bridge_exception _
+      | Internal_contract_rejected _
+      | Incomplete_tool_transcript _
+      | Terminal_effect_failed _
+      | Host_stopped_turn _
+      | Runtime_connection_closed _
+      | Receipt_persistence_failed _
+      | Gate_replay_repair_required _
+      | Provider_paths_waiting _ )
+  | None -> true
+
 type operation_start =
   | From_admitted_input of { on_input_restart : unit -> bool }
   | From_runtime_retry
@@ -440,9 +466,10 @@ let quota_ordered_runtime_ids ~now ~walk runtime_ids =
    says where the walk starts, so its [Untried] candidates come first, in the
    hint's order. The other candidates the assignment's current lane declares
    follow in declared order, and the runtime that failed goes after all of
-   them: the input is not handed straight back to it, and the walk still
-   reaches it. An assignment that resolves to no lane adds nothing to the
-   hint. A Gate can keep a hint across a spare edit. Keep the recorded
+   them, so the walk still reaches it. [resumed_runtime_lane] then reads their
+   rests: the runtime that failed leads only when every other candidate rests
+   or has just failed. An assignment that resolves to no lane adds nothing to
+   the hint. A Gate can keep a hint across a spare edit. Keep the recorded
    suffix intact, but only let it order candidates the operator Keeper's
    walk still admits, even when a removed spare is still a live binding. *)
 let resumed_walk_order ?keeper_name ~spill hint =
@@ -793,7 +820,9 @@ let stated_walk_rest ?stated_paths ~now ~waiting_on ~release_at deferred =
    (RFC-provider-path-rest §3.1).
 
    A deferred suffix names where the resumed walk starts, and that walk
-   ([deferred_lane_rest]) decides. Without a suffix a multi-candidate
+   ([deferred_lane_rest]) decides. A suffix that opens no turn of its own
+   ([deferred_lane_opens_a_turn]) returns to ordinary cadence when the walk's
+   head serves. Without a suffix a multi-candidate
    assignment follows its fresh walk's rest. A final candidate's quota does
    not rest siblings that failed for unrelated reasons; a serving head returns
    to ordinary cadence, not an immediate replay. A single/unresolved
@@ -829,11 +858,11 @@ let next_dispatch_after_failure ?stated_paths ?keeper_name ?failure_release_at ~
           }
       | Route.Rotate_now _ | Route.Exhausted_visible_alive _ )
     , Some hint ) ->
-    Some
-      (match deferred_lane_rest ?keeper_name ~spill ~now hint with
-       | Walk_head_serving { runtime_id } -> Dispatch_now { runtime_id }
-       | Walk_waits_until { release_at; release_basis = _; resting_runtime_id } ->
-         Wait_until { release_at; waiting_on = resting_runtime_id; basis = Observed_path_rest })
+    (match deferred_lane_rest ?keeper_name ~spill ~now hint with
+     | Walk_head_serving { runtime_id } ->
+       if deferred_lane_opens_a_turn hint then Some (Dispatch_now { runtime_id }) else None
+     | Walk_waits_until { release_at; release_basis = _; resting_runtime_id } ->
+       Some (Wait_until { release_at; waiting_on = resting_runtime_id; basis = Observed_path_rest }))
   | ( Route.Retry_after_observed
         { retry_class = (Route.Rate_limited | Route.Hard_quota _) as retry_class; retry_after }
     , None ) ->
@@ -1707,24 +1736,24 @@ let attempt_runtime_candidates
           still be handed to it, but the walk does not call it (K1). The
           split is read here, after this failure was recorded. *)
        let callable_rest, waiting_rest = split_by_stated_wait (demote_rest rest) in
-       let rest = callable_rest @ List.map fst waiting_rest in
-       let continuation = attempt_continuation ~dispatch error in
-       let request_retry_admitted = match continuation with
-         | Runtime_attempt_dispatch.Next_may_dispatch -> true
-         | Original_must_resolve -> false in
-       let retry_admitted =
-         allow_retry ~runtime_id:attempt_runtime_id ~attempt:idx error
-         && request_retry_admitted
+       let settled_only_here =
+         match attempt_continuation ~dispatch error with
+         | Runtime_attempt_dispatch.Next_may_dispatch -> false
+         | Original_must_resolve -> true
+       in
+       let progress_saved =
+         not (allow_retry ~runtime_id:attempt_runtime_id ~attempt:idx error)
        in
        let effect_retry_admitted =
          Keeper_provider_attempt_effect.allows_same_turn_retry
            effect_disposition
        in
        let terminal_error =
-         match effect_disposition with
-         | Keeper_provider_attempt_effect.No_effect_observed -> error
-         | Keeper_provider_attempt_effect.Effect_attempted
-         | Keeper_provider_attempt_effect.Observation_unavailable ->
+         match settled_only_here, effect_disposition with
+         | true, ( Keeper_provider_attempt_effect.No_effect_observed
+                 | Effect_attempted | Observation_unavailable )
+         | false, No_effect_observed -> error
+         | false, (Effect_attempted | Observation_unavailable) ->
            (* masc#28885: a fence on a turn that also recorded typed
               pre_tool_use rejections gets its own terminal label — the
               model's correction round-trip was the visible casualty.
@@ -1768,7 +1797,7 @@ let attempt_runtime_candidates
              error
          else true
        in
-       let error_is_retryable =
+       let another_may_serve =
          match route with
          | Keeper_runtime_failure_route.Wait_for_stated_release _ ->
            (* This candidate came under a wait during its scope check.
@@ -2014,95 +2043,86 @@ let attempt_runtime_candidates
               defer_to_the_failed_path ();
               lane_terminal terminal)
        in
-       if not request_retry_admitted
-       then lane_terminal (this_candidate error)
-       else if not effect_retry_admitted
-       then (
-         (* A fence on an unobserved effect forbids handing the input to
-            another candidate, but not resuming this chat operation from
-            its checkpoint: the saved tool results are not run again, and
-            only the step that failed is asked again. A stalled stream
-            whose attempt had already shown text to the user reaches this
-            branch with a route that passes with time, so without this
-            call the operation ended where the unfenced branches resume.
-            [Effect_attempted] stays terminal: a tool handler was entered
-            and its result may not be saved. *)
-         (match effect_disposition with
-          | Keeper_provider_attempt_effect.Observation_unavailable ->
-            defer_to_the_failed_path ()
-          | Keeper_provider_attempt_effect.No_effect_observed
-          | Keeper_provider_attempt_effect.Effect_attempted -> ());
-         lane_terminal (this_candidate terminal_error))
-       else if retry_admitted && error_is_retryable
-       then (
-         match callable_rest, waiting_rest with
-         | _ :: _, _ | [], [] ->
-           loop ~observed_overflow ~untried ~turn_dispatch:next_turn_dispatch
-             ~checked_waits_rev (idx + 1) rest
-         | [], (_ :: _ as waiting) ->
-           (* K5: every candidate left is inside a stated wait, so this
-              candidate ends the walk as its last candidate would. [is_last]
-              keeps meaning that the walk has no candidate after this one;
-              widening it would take this branch ahead of the suffix
-              hand-over below. *)
-           let earliest =
-             List.fold_left
-               (fun earliest (_, (until, _)) -> Float.min earliest until)
-               Float.infinity
-               waiting
-           in
-           Log.Keeper.info
-             ?keeper_name:(keeper_name_of_walk_owner walk_owner)
-             "runtime lane %S ends on %s: the %d candidate(s) left wait for the \
-              time their provider stated (earliest %.0f): %s"
-             runtime_id
-             attempt_runtime_id
-             (List.length waiting)
-             earliest
-             (String.concat
-                ","
-                (List.map (fun (candidate, _) -> runtime_id_of candidate) waiting));
-           end_on_this_candidate ~held:(List.map provider_wait waiting))
-       else if is_last
-       then end_on_this_candidate ~held:[]
-       else (
-         (* The walk stops before the end of its lane. It hands the input to
-            the candidates its hint left untried that it has not reached, in
-            walk order. Candidates the chain already tried are not handed the
-            input again: a resumed walk covers the whole lane, and a hint that
-            named them would never shrink, so turns that each stop after a
-            checkpoint would follow one another without end. A walk that
-            reached none of its untried candidates hands no suffix on, because
-            it would name the same untried candidates again. Each suffix of a
-            chain therefore names fewer candidates than the one before, and
-            the chain ends when none is left. With no suffix to hand on, a chat
-            operation may still continue on the path it failed on, above. *)
-         let untried_rest =
-           List.filter
-             (fun candidate ->
-                match member_of candidate with
-                | Untried -> true
-                | Retry_of_tried | Failed_last -> false)
-             rest
-         in
-         (match error_is_retryable, untried, untried_rest with
-          | true, Untried_attempted, next :: later ->
-            Option.iter
-              (fun { continuation = _; on_deferred } ->
-                 on_deferred
-                   { assignment_id = runtime_id
-                   ; failed_runtime_id = attempt_runtime_id
-                   ; next_runtime_id = runtime_id_of next
-                   ; later_runtime_ids = List.map runtime_id_of later
-                   ; failure = error
-                   ; resumed = Not_resumed
-                   ; stated_paths = []
-                   })
-              retry_deferral
-          | true, Untried_attempted, [] | true, No_untried_attempted, _ ->
-            defer_to_the_failed_path ()
-          | false, (Untried_attempted | No_untried_attempted), _ -> ());
-         lane_terminal (this_candidate terminal_error)))
+       (* The rule and its proofs are in proofs/runtime_walk/RuntimeWalkLaws.v.
+          No other candidate gets the input in this turn once something of the
+          attempt could happen twice. A suffix names only candidates that no
+          turn has tried, so each suffix of a chain is shorter than the one
+          before it and the chain ends. *)
+       match
+         Runtime_walk_laws.next_step
+           (fun candidate ->
+              match member_of candidate with
+              | Untried -> true
+              | Retry_of_tried | Failed_last -> false)
+           { Runtime_walk_laws.settled_only_here
+           ; another_may_serve
+           ; progress_saved
+           ; new_turn_follows =
+               (match retry_deferral with
+                | Some { continuation = Restart_cycle; on_deferred = _ } -> true
+                | Some { continuation = Resume_operation_checkpoint _; on_deferred = _ }
+                | None -> false)
+           ; untried_asked =
+               (match untried with
+                | Untried_attempted -> true
+                | No_untried_attempted -> false)
+           ; left_behind = effect_disposition
+           }
+           callable_rest
+           (List.map fst waiting_rest)
+       with
+       | Runtime_walk_laws.Ask (next, others) ->
+         loop ~observed_overflow ~untried ~turn_dispatch:next_turn_dispatch
+           ~checked_waits_rev (idx + 1) (next :: others)
+       | Nobody_to_ask ->
+         (match waiting_rest with
+          | [] -> ()
+          | _ :: _ ->
+            (* K5: every candidate left is inside a stated wait, so this
+               candidate ends the walk as its last candidate would. *)
+            let earliest =
+              List.fold_left
+                (fun earliest (_, (until, _)) -> Float.min earliest until)
+                Float.infinity
+                waiting_rest
+            in
+            Log.Keeper.info
+              ?keeper_name:(keeper_name_of_walk_owner walk_owner)
+              "runtime lane %S ends on %s: the %d candidate(s) left wait for the \
+               time their provider stated (earliest %.0f): %s"
+              runtime_id
+              attempt_runtime_id
+              (List.length waiting_rest)
+              earliest
+              (String.concat
+                 ","
+                 (List.map (fun (candidate, _) -> runtime_id_of candidate) waiting_rest)));
+         end_on_this_candidate ~held:(List.map provider_wait waiting_rest)
+       | Hand_over (next, later) ->
+         (* The suffix keeps the error that the turn ends on, so a fence stays
+            readable in it: [deferred_lane_opens_a_turn]. *)
+         Option.iter
+           (fun { continuation = _; on_deferred } ->
+              on_deferred
+                { assignment_id = runtime_id
+                ; failed_runtime_id = attempt_runtime_id
+                ; next_runtime_id = runtime_id_of next
+                ; later_runtime_ids = List.map runtime_id_of later
+                ; failure = terminal_error
+                ; resumed = Not_resumed
+                ; stated_paths = []
+                })
+           retry_deferral;
+         lane_terminal (this_candidate terminal_error)
+       | Resume_here ->
+         (* Going on from the operation's checkpoint repeats nothing that is
+            saved: only the step that failed is asked again. After an attempt
+            that nobody could observe, a stalled stream that had shown text
+            for example, that is still allowed. After an attempted effect it
+            is not: the handler's result may not be saved. *)
+         defer_to_the_failed_path ();
+         lane_terminal (this_candidate terminal_error)
+       | End_turn -> lane_terminal (this_candidate terminal_error))
   and wait_for_release ~stated_paths ?probe_failure ~idx
         ((first : Keeper_runtime_walk_evidence.held), checked_waits, held) =
     let waiting_on = first.runtime_id and earliest = first.until in
@@ -3282,7 +3302,7 @@ let run_named
       let project_images =
         make_attempt_project_images ~exclude_runtime_ids:!attempted_runtime_ids
       in
-      let streamed_user_text = ref false in
+      let effect_cell = Keeper_official_client_attempt.Effect_cell.create () in
       let attempt_on_event =
         match on_event with
         | None -> None
@@ -3298,7 +3318,8 @@ let run_named
                           | Agent_core.Types.TextSnapshot text )
                       ; _
                       } ->
-                    if not (String.equal text "") then streamed_user_text := true
+                    if not (String.equal text "")
+                    then Keeper_official_client_attempt.Effect_cell.text_shown effect_cell
                   | Agent_core.Types.ContentBlockDelta
                       { delta =
                           ( Agent_core.Types.ThinkingDelta _
@@ -3331,17 +3352,6 @@ let run_named
                   | Agent_core.Types.Timeout _
                   | Agent_core.Types.StreamIncomplete _ -> ());
                forward event)
-      in
-      let fence_if_streamed_user_text effect_disposition =
-        if !streamed_user_text
-        then
-          match effect_disposition with
-          | Keeper_provider_attempt_effect.No_effect_observed ->
-            Keeper_provider_attempt_effect.Observation_unavailable
-          | Keeper_provider_attempt_effect.Observation_unavailable
-          | Keeper_provider_attempt_effect.Effect_attempted ->
-            effect_disposition
-        else effect_disposition
       in
       let native_admission = match native_binding with
         | None -> Ok None
@@ -3815,6 +3825,7 @@ let run_named
             ~event_bus
             ~raw_trace
             ~on_event:attempt_on_event
+            ~effect_cell
             ~account
             ~config
             ())
@@ -3913,7 +3924,7 @@ let run_named
          | Ok _ | Error _ -> ());
         ( selected_runtime_result ?official_client_settlement:codex_attempt.outcome.settled_session runtime ~lane_attempt_index:idx codex_result
         , None
-        , fence_if_streamed_user_text codex_attempt.outcome.effect_disposition
+        , codex_attempt.outcome.effect_disposition
         , Keeper_official_client_attempt.dispatch_evidence codex_attempt.outcome ~finalized:codex_result )
       | Runtime_execution.Acp config ->
         let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
@@ -4016,6 +4027,7 @@ let run_named
               ~event_bus
               ~raw_trace
               ~on_event:attempt_on_event
+              ~effect_cell
               ~config
               ()
         in
@@ -4072,7 +4084,7 @@ let run_named
          | Ok _ | Error _ -> ());
         ( selected_runtime_result ?official_client_settlement:acp_attempt.settled_session runtime ~lane_attempt_index:idx acp_result
         , None
-        , fence_if_streamed_user_text acp_attempt.effect_disposition
+        , acp_attempt.effect_disposition
         , Keeper_official_client_attempt.dispatch_evidence acp_attempt ~finalized:acp_result )
       | Runtime_execution.Claude_code config ->
         let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
@@ -4183,8 +4195,8 @@ let run_named
             ?on_usage_report:on_official_client_usage_report
             ~event_bus
             ~raw_trace
-            ~live_stream_consumer
             ~on_event:attempt_on_event
+            ~effect_cell
             ~account
             ~config
             ())
@@ -4247,7 +4259,7 @@ let run_named
          | Ok _ | Error _ -> ());
         ( selected_runtime_result ?official_client_settlement:claude_attempt.settled_session runtime ~lane_attempt_index:idx claude_result
         , None
-        , fence_if_streamed_user_text claude_attempt.effect_disposition
+        , claude_attempt.effect_disposition
         , Keeper_official_client_attempt.dispatch_evidence claude_attempt ~finalized:claude_result )
       | Runtime_execution.Agent_core sealed ->
        Keeper_turn_account.with_call_slot
@@ -4637,6 +4649,8 @@ let run_named
             ; sw
             ; net
             ; on_event = attempt_on_event
+            ; effect_reading =
+                (fun () -> Keeper_official_client_attempt.Effect_cell.read effect_cell)
             ; on_yield
             ; on_resume
             ; agent_ref
@@ -4689,7 +4703,7 @@ let run_named
           let answered_runtime = Option.value !selected_retry_runtime ~default:runtime in
           ( selected_runtime_result answered_runtime ~lane_attempt_index:idx turn_result
           , checkpoint_after
-          , fence_if_streamed_user_text Keeper_provider_attempt_effect.No_effect_observed
+          , Keeper_official_client_attempt.Effect_cell.read effect_cell
           , provider_attempt_dispatch ~request_serialized:!request_serialized
               turn_result )))))))
        ))))

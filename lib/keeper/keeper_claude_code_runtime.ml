@@ -804,7 +804,7 @@ let session_failure_of_client_error : _ -> Session_store.failure = function
     Recovery Provider_rejected
   | Runtime_claude_code.Context_window_exceeded
       { tool_effect_attempted; response_emitted; _ } ->
-    (* Same activity axis as [context_overflow_retry_safe] above: an
+    (* Same activity axis as [claude_error_to_core_error] above: an
        observation-free overflow exhausted the in-run shrink floor; observed
        response/tool activity instead fenced the retry. Both retain recovery
        on the same identity, but only the former establishes floor rejection. *)
@@ -1015,19 +1015,9 @@ let note_uncertainty_beyond_masc_tools ~built_ins ~declared_servers effect_cell 
 (* What the stream itself shows:
    - An ungranted built-in tool call starting under [Client_default] (or
      outside [Granted names]) records [Effect_attempted].
-   - Non-empty user-visible [Text_delta] emitted to a live stream consumer
-     fences same-turn failover ([Observation_unavailable]) so a backup
-     candidate never silently splices a duplicate reply onto already-streamed
-     tokens.
    - A tool call wrapping a MASC tool is judged by its handler. *)
-let observe_stream_effect ~built_ins ~live_stream_consumer ~streamed_user_text
-    ~effect_cell (event : Runtime_claude_code.stream_event) =
+let observe_stream_effect ~built_ins ~effect_cell (event : Runtime_claude_code.stream_event) =
   match event with
-  | Runtime_claude_code.Text_delta { text; _ } ->
-    if live_stream_consumer && not (String.equal text "")
-    then (
-      streamed_user_text := true;
-      Effect_cell.unobserved effect_cell)
   | Runtime_claude_code.Native_tool_started
       { Runtime_native_tools.origin = Runtime_native_tools.Mcp_wrapper; _ } -> ()
   | Runtime_claude_code.Native_tool_started
@@ -1039,6 +1029,7 @@ let observe_stream_effect ~built_ins ~live_stream_consumer ~streamed_user_text
      | Runtime_native_tools.Client_default, (Some _ | None) ->
        Effect_cell.attempted effect_cell)
   | Runtime_claude_code.Turn_started _
+  | Runtime_claude_code.Text_delta _
   | Runtime_claude_code.Thinking_delta _
   | Runtime_claude_code.Child_content_observed _
   | Runtime_claude_code.Content_block_stopped _
@@ -1074,13 +1065,11 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks ~system_prompt
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
     ~on_transmitted_model_input ~hooks ~context_injector
-    ~context ~terminal_effect_state ~event_bus ~raw_trace ~live_stream_consumer ~on_event ~effect_cell
-    ~context_overflow_retry_safe
+    ~context ~terminal_effect_state ~event_bus ~raw_trace ~on_event ~effect_cell
     ~on_official_client_tool_boundary ~on_official_client_result_handoff ~on_native_action ~on_native_tool_progress ~on_native_tool_completion ~on_native_task_observation ~on_child_content_observation
     ~on_provider_retry ~on_usage_report ~on_tool_execution ~on_failed_execution
     ~(account : Runtime_claude_code.authorized_account) ~(config : Runtime_execution.claude_code) =
   on_results_ready None;
-  context_overflow_retry_safe := false;
   match Eio_context.get_env_opt (), Eio_context.get_clock_opt () with
   | None, _ ->
     Error
@@ -1670,7 +1659,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             ~mcp_resources:(process_config.mcp_servers <> [])
             native_posture
         in
-        let streamed_user_text = ref false in
         let on_input_observation
             (observation : Runtime_claude_input_attribution.observation) =
           (* An interrupted user-message write has unknown delivery even when
@@ -1723,12 +1711,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         let on_stream_event =
           Some
             (fun event ->
-              observe_stream_effect
-                ~built_ins
-                ~live_stream_consumer
-                ~streamed_user_text
-                ~effect_cell
-                event;
+              observe_stream_effect ~built_ins ~effect_cell event;
               Option.iter (fun forward -> forward event) on_stream_event)
         in
         let prompt_sent_at = ref None in
@@ -1797,30 +1780,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
               | Runtime_claude_code.Process_exited _
               | Runtime_claude_code.Unhandled_exception _
               | Runtime_claude_code.Timeout _ ) as error) ->
-           (* A refused Resume sends the vendor's own conversation and the
-              resume prompt, and shrinking history changes neither: the
-              overflow is that conversation, or retained receipts in the
-              resume prompt. The retry is therefore a fresh start, carrying
-              the range of its capacity and the retained-result carrier in the
-              form the capacity-refusal hook left it. A Gate continuation
-              forbids that fresh start --
-              it must stay in its original session -- so that turn ends on the
-              typed overflow instead of respawning the same refused input. *)
-           context_overflow_retry_safe :=
-             (match session_mode, official_client_continuation, error with
-              | Runtime_claude_code.Resume _, Some _, _ -> false
-              | ( ( Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved
-                  | Runtime_claude_code.Resume _ )
-                , (Some _ | None)
-                , Runtime_claude_code.Context_window_exceeded
-                    { tool_effect_attempted = false; response_emitted = false; _ } ) ->
-                true
-              | ((Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved), (Some _ | None), Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = false; response_emitted = true;_})
-              | ((Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved), (Some _ | None), Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = true; response_emitted = _;_})
-              | ((Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved), (Some _ | None), (Runtime_claude_code.Invalid_config _ | (Runtime_claude_code.Spawn_refused _ | (Runtime_claude_code.Protocol_error _ | (Runtime_claude_code.Subscription_required _ | (Runtime_claude_code.Unsupported_control_request _ | (Runtime_claude_code.Turn_transport_interrupted _ | (Runtime_claude_code.Turn_failed _ | (Runtime_claude_code.Turn_failed_with_observation _ | (Runtime_claude_code.Startup_refused _ | (Runtime_claude_code.Stopped_by_host _ | (Runtime_claude_code.Quota_blocked _ | (Runtime_claude_code.Process_exited _ | (Runtime_claude_code.Unhandled_exception _ | Runtime_claude_code.Timeout _))))))))))))))
-              | (Runtime_claude_code.Resume _, None, Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = false; response_emitted = true;_})
-              | (Runtime_claude_code.Resume _, None, Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = true; response_emitted = _;_})
-              | (Runtime_claude_code.Resume _, None, (Runtime_claude_code.Invalid_config _ | (Runtime_claude_code.Spawn_refused _ | (Runtime_claude_code.Protocol_error _ | (Runtime_claude_code.Subscription_required _ | (Runtime_claude_code.Unsupported_control_request _ | (Runtime_claude_code.Turn_transport_interrupted _ | (Runtime_claude_code.Turn_failed _ | (Runtime_claude_code.Turn_failed_with_observation _ | (Runtime_claude_code.Startup_refused _ | (Runtime_claude_code.Stopped_by_host _ | (Runtime_claude_code.Quota_blocked _ | (Runtime_claude_code.Process_exited _ | (Runtime_claude_code.Unhandled_exception _ | Runtime_claude_code.Timeout _)))))))))))))) -> false);
            (* A provider can reject after the prompt was sent but before any
               response or MCP tool effect. Preserve the typed no-effect fact so
               failover is allowed for that narrow case.
@@ -1833,7 +1792,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            (match error with
             | Runtime_claude_code.Startup_refused _ ->
               (* Refused before [initialize] finished, so nothing was written. *)
-              if not !streamed_user_text then Effect_cell.quiet effect_cell;
+              Effect_cell.quiet effect_cell;
               if not !input_write_started then on_input_never_sent ()
             | Runtime_claude_code.Turn_failed_with_observation
                 { tool_effect_attempted = false; response_emitted = false; _ }
@@ -1841,7 +1800,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                 { tool_effect_attempted = false; response_emitted = false; _ }
             | Runtime_claude_code.Context_window_exceeded
                 { tool_effect_attempted = false; response_emitted = false; _ } ->
-              if not !streamed_user_text then Effect_cell.quiet effect_cell
+              Effect_cell.quiet effect_cell
             | Runtime_claude_code.Turn_transport_interrupted _
             | Runtime_claude_code.Process_exited { turn_admitted = true; _ } ->
               note_uncertainty_beyond_masc_tools
@@ -2004,17 +1963,11 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     ?on_native_action
     ?on_usage_report
     ?on_tool_execution
-    ~event_bus ~raw_trace ?live_stream_consumer ~on_event ~(account : Runtime_claude_code.authorized_account)
+    ~event_bus ~raw_trace ~on_event ~effect_cell ~(account : Runtime_claude_code.authorized_account)
     ~(config : Runtime_execution.claude_code) () =
   let first_message = Keeper_turn_history.front_first_message history_front in
-  let live_stream_consumer =
-    match live_stream_consumer with
-    | Some flag -> flag
-    | None -> Option.is_some on_event
-  in
   let quota_scope = Runtime_account_access.claude_quota_scope config.account_home in
   let observed_capacity = ref Capacity.empty in
-  let context_overflow_retry_safe = ref false in
   let rollover_anchor = ref (load_compaction_anchor ~base_path ~keeper_name) in
   let minimal_anchor_only_latched = ref false in
   let rollover_eviction_active = ref false in
@@ -2062,10 +2015,10 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
         (Option.value on_memory_capacity_refusal
            ~default:(fun ~refusal:_ -> Ok Keeper_memory_delivery_reprojection.Unchanged))
   in
-  Keeper_official_client_attempt.run ~event_bus ~keeper_name
+  Keeper_official_client_attempt.run ~event_bus ~keeper_name ~effect_cell
     (fun ~result_scope
          { Keeper_official_client_attempt.on_session_settled; on_results_ready;
-           on_failed_execution; effect_cell; response_clock; on_input_never_sent } ->
+           on_failed_execution; response_clock; on_input_never_sent } ->
       (* Set by the first write of the turn input, finished or not. It spans
          the capacity retries of this attempt. *)
       let input_write_started = ref false in
@@ -2076,10 +2029,17 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
             ~runtime_id)
         (* The provider's typed overflow narrows the initially unbounded turn. *)
         ~starting_capacity:unbounded_model_input_capacity_bytes
+        (* A refused Resume sends the vendor's own conversation and the
+           resume prompt, and shrinking history changes neither: the overflow
+           is that conversation, or retained receipts in the resume prompt.
+           The retry is therefore a fresh start, carrying the range of its
+           capacity and the retained-result carrier in the form the
+           capacity-refusal hook left it. A Gate continuation has to stay in
+           its original session, so its overflow ends the turn on the typed
+           error instead ([session_failure_of_attempt]). *)
         ~same_run_retry_authorized:(fun () ->
-          match input_source with
-          | Keeper_request_source.Sessionless _ -> false
-          | Keeper_request_source.Keeper_history _ -> !context_overflow_retry_safe)
+          Keeper_official_client_attempt.may_start_smaller
+            ~input_source ~official_client_continuation effect_cell)
         ~shrink_capacity:(fun ~capacity ~default_capacity:_ ->
           Capacity.retry_capacity ~capacity !observed_capacity)
         (* The measured history supplies the retry target. Claude Code
@@ -2175,10 +2135,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
           ~terminal_effect_state
           ~event_bus
             ~raw_trace
-            ~live_stream_consumer
             ~on_event
             ~effect_cell
-            ~context_overflow_retry_safe
         ~on_official_client_tool_boundary ~on_official_client_result_handoff ~on_native_action ~on_native_tool_progress ~on_native_tool_completion ~on_native_task_observation ~on_child_content_observation
             ~on_usage_report
             ~on_provider_retry

@@ -4357,6 +4357,40 @@ let test_an_attempted_effect_replaces_every_reading () =
       ; Effect_attempted, Effect_attempted ]
 ;;
 
+let test_shown_text_outlasts_a_quiet_record () =
+  let module Cell = Keeper_official_client_attempt.Effect_cell in
+  check_effect_moves "text shown, then quiet"
+    (fun cell -> Cell.text_shown cell; Cell.quiet cell)
+    Keeper_provider_attempt_effect.
+      [ No_effect_observed, Observation_unavailable
+      ; Observation_unavailable, Observation_unavailable
+      ; Effect_attempted, Effect_attempted ]
+;;
+
+(* A turn starts again with less history when nothing of it can happen twice,
+   its input is the Keeper's own history and no client session holds it. *)
+let test_what_lets_a_turn_start_again_with_less () =
+  let module Cell = Keeper_official_client_attempt.Effect_cell in
+  let keepers_own = Keeper_request_source.Keeper_history { trace_id = "own-history" } in
+  let case label expected ?(input_source = keepers_own) ?continuation report =
+    let cell = Cell.create () in
+    report cell;
+    check bool label expected
+      (Keeper_official_client_attempt.may_start_smaller
+         ~input_source ~official_client_continuation:continuation cell)
+  in
+  case "nothing was reported" true ignore;
+  case "the client compacted its own context" true (fun cell ->
+    Cell.own_call cell ~call_id:"compaction";
+    Cell.session_work cell ~call_id:"compaction");
+  case "the client ran a call that nothing explains" false (fun cell ->
+    Cell.own_call cell ~call_id:"unknown");
+  case "a reader was shown text" false Cell.text_shown;
+  case "the caller made the input" false
+    ~input_source:Keeper_request_source.(Sessionless Completion_review) ignore;
+  case "the turn goes on in a session of the client" false ~continuation:() ignore
+;;
+
 let () =
   run
     "keeper official-client host"
@@ -4765,6 +4799,14 @@ let () =
             "an attempted effect replaces every reading"
             `Quick
             test_an_attempted_effect_replaces_every_reading
+        ; test_case
+            "shown text outlasts a quiet record"
+            `Quick
+            test_shown_text_outlasts_a_quiet_record
+        ; test_case
+            "what lets a turn start again with less history"
+            `Quick
+            test_what_lets_a_turn_start_again_with_less
         ] )
     ]
 ;;

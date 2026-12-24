@@ -164,8 +164,13 @@ and masc_internal_error =
       cause : fenced_cause;
     }
       (** A provider attempt failed after an effect was attempted or after the
-          runtime lost complete effect observation. The exact source must be
-          terminalized as failed, never replayed automatically. *)
+          runtime lost complete effect observation. The turn ends on it, and no
+          other runtime gets the input in the same turn. An operation ends
+          failed or goes on from its own checkpoint. A heartbeat cycle keeps
+          its input queued and waits for its ordinary cadence. When the runtime
+          was at fault and the turn had asked one that no turn before it tried,
+          the next turn asks the ones that are still untried first. The runtime
+          that failed leads again only when they all rest or have just failed. *)
   | Tool_correction_lost of {
       runtime_id : string;
       effect_disposition : Keeper_provider_attempt_effect_core.t;

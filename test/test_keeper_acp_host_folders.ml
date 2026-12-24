@@ -39,6 +39,13 @@ def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
 
+# Muse Code keeps a journal of the session under its HOME.
+def muse_journal(session):
+    folder = os.path.join(os.environ["HOME"], ".local", "share", "muse", "sessions",
+                          "2026", "12", "23", session)
+    os.makedirs(folder, exist_ok=True)
+    return open(os.path.join(folder, "session.jsonl"), "a")
+
 def stop_at_boundary():
     import http.client, urllib.parse
     root = sys.argv[sys.argv.index("--gemini-dir") + 1]
@@ -114,6 +121,8 @@ for line in sys.stdin:
             with open(os.path.join(locked, "kept"), "w") as kept:
                 kept.write("kept")
             os.chmod(locked, 0o500)
+        if scenario in ("quota", "muse-compaction", "muse-unexplained"):
+            muse_journal(session).close()
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "sessionId": session, "configOptions": []}})
     elif method == "session/prompt":
@@ -144,17 +153,36 @@ for line in sys.stdin:
             prompt_id = req_id
             stop_at_boundary()
             continue
-        if scenario == "quota":
+        if scenario in ("quota", "muse-compaction", "muse-unexplained",
+                        "vibe-compaction", "vibe-todo"):
+            # Muse Code writes the compaction down under the id it then reports
+            # it with. Mistral Vibe marks its compaction and names its own tools.
+            if scenario in ("quota", "muse-compaction"):
+                with muse_journal(session) as journal:
+                    journal.write(json.dumps({
+                        "id": "compaction", "schema_version": 1, "payload_schema_version": 1,
+                        "payload": {"kind": "run", "run_id": "run-1", "event": {
+                            "kind": "context_compaction_candidate",
+                            "status": "rejected"}}}) + "\n")
+            mark = {
+                "vibe-compaction": {"kind": "think",
+                                    "_meta": {"checkpoint_kind": "compaction"}},
+                "vibe-todo": {"toolCallId": "todo", "title": "Todo list updated",
+                              "kind": "other", "_meta": {"tool_name": "vibe.todo"}},
+            }.get(scenario, {})
             send({"jsonrpc": "2.0", "method": "session/update", "params": {
                 "sessionId": session,
                 "update": {"sessionUpdate": "tool_call", "toolCallId": "compaction",
-                           "title": "Context compacted", "status": "completed"}}})
-            send({"jsonrpc": "2.0", "id": req_id, "error": {
-                "code": -32603, "message": "Subscription quota exhausted",
-                "data": {"error": {
-                    "kind": "modelError", "message": "Subscription quota exhausted",
-                    "retryable": False,
-                    "quota": {"limitKind": "tierLimit", "resetsAtMs": 4102444800000}}}}})
+                           "title": "Context compacted", "status": "completed", **mark}}})
+            refusal = {"code": -32603, "message": "No answer"}
+            if scenario == "quota":
+                refusal = {
+                    "code": -32603, "message": "Subscription quota exhausted",
+                    "data": {"error": {
+                        "kind": "modelError", "message": "Subscription quota exhausted",
+                        "retryable": False,
+                        "quota": {"limitKind": "tierLimit", "resetsAtMs": 4102444800000}}}}
+            send({"jsonrpc": "2.0", "id": req_id, "error": refusal})
             continue
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": session,
@@ -293,6 +321,7 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
         ~event_bus:None
         ~raw_trace:None
         ~on_event:None
+        ~effect_cell:(Keeper_official_client_attempt.Effect_cell.create ())
         ~config
         ()
     in
@@ -1052,94 +1081,159 @@ let test_stop_precedes_cancelled_result () =
    this suite runs on, and far past the day a relative wait is kept to. *)
 let mock_quota_resets_at = 4102444800.
 
-(* Muse Code 1.5.1 over a spent subscription (2026-12-23): it reports its own
-   compaction as a finished tool call, which fences the turn, and then refuses
-   the prompt with the moment the quota comes back. The account rests until that
-   moment, so the next turn starts on another model. *)
+(* An account that is a mock agent under [driver]. It writes its files at
+   [marker] and plays [scenario]. *)
+type account =
+  { driver : string
+  ; marker : string
+  ; scenario : string
+  }
+
+(* One Keeper turn over an order that asks [accounts] one after the other.
+   [check_turn] gets how the turn ended while the runtimes are still loaded. *)
+let walk_turn ~base_path ~keeper_name ~script ~check_turn accounts =
+  let config_path = Filename.concat base_path "runtime.toml" in
+  Out_channel.with_open_bin config_path (fun output ->
+    Printf.fprintf output
+      {|[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [%s]
+|}
+      (String.concat ", "
+         (List.map
+            (fun { driver; _ } -> Printf.sprintf {|{ service = %S, model = "default" }|} driver)
+            accounts));
+    List.iter
+      (fun { driver; marker; scenario } ->
+         Printf.fprintf output
+           {|[providers.%s_acp]
+protocol = "acp"
+driver = %S
+command = "python3"
+args = [%S, %S, "keep", %S]
+[runtime.services.%s.models.default]
+max-context = 200000
+|}
+           driver driver script marker scenario driver)
+      accounts);
+  let runtime = Runtime.For_testing.snapshot () in
+  let context = Eio_context.snapshot_state () in
+  Runtime_quota_window.reset_for_testing ();
+  Fun.protect
+    ~finally:(fun () ->
+      Eio_context.restore_state context;
+      Runtime_quota_window.reset_for_testing ();
+      Runtime.For_testing.restore runtime;
+      List.iter
+        (fun { marker; _ } ->
+           if exists marker
+           then (
+             let cwd = read_file marker in
+             if exists cwd then Unix.rmdir cwd))
+        accounts)
+  @@ fun () ->
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      Eio_context.set_env env;
+      Eio_context.with_test_env
+        ~net:(Eio.Stdenv.net env)
+        ~clock:(Eio.Stdenv.clock env)
+        ~mono_clock:(Eio.Stdenv.mono_clock env)
+        ~sw
+        (fun () ->
+           (match Runtime.init_default ~config_path with
+            | Ok () -> ()
+            | Error detail -> fail detail);
+           let turn =
+             Keeper_turn_driver.run_named
+               ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
+               ~raw_trace:None
+               ~walk_owner:Keeper_turn_driver.One_shot_walk
+               ~runtime_id:(Runtime.get_default_route ())
+               ~keeper_name
+               ~base_path
+               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+               ~system_prompt:"System prompt."
+               ~goal:"QUESTION"
+               ~agent_core_tools:[]
+               ~sw
+               ~net:(Eio.Stdenv.net env)
+               ()
+           in
+           check string "the eviction" "closed"
+             (outcome_label (Keeper_acp_runtime.evict_keeper ~keeper_name));
+           check_turn turn)))
+;;
+
+let ended_for_review error =
+  match Keeper_turn_driver.classify_masc_internal_error error with
+  | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _) -> true
+  | Some _ | None -> false
+;;
+
+(* Muse Code 1.5.1 over a spent subscription (2026-12-23): it compacts its own
+   context, which leaves nothing outside to review, and then refuses the prompt
+   with the moment the quota comes back. The account rests until that moment, so
+   the next turn starts on another model. *)
 let test_a_dated_quota_refusal_rests_the_account () =
   let keeper_name = "spent-subscription" in
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
-    let config_path = Filename.concat base_path "runtime.toml" in
-    Out_channel.with_open_bin config_path (fun output ->
-      Printf.fprintf output
-        {|[providers.muse_acp]
-protocol = "acp"
-driver = "muse_code"
-command = "python3"
-args = [%S, %S, "keep", "quota"]
-[runtime]
-default = "main"
-[runtime.orders.main]
-steps = [{ service = "muse_code", model = "default" }]
-[runtime.services.muse_code.models.default]
-max-context = 200000
-|}
-        script cwd_marker);
-    let runtime = Runtime.For_testing.snapshot () in
-    let context = Eio_context.snapshot_state () in
-    Runtime_quota_window.reset_for_testing ();
-    Fun.protect
-      ~finally:(fun () ->
-        Eio_context.restore_state context;
-        Runtime_quota_window.reset_for_testing ();
-        Runtime.For_testing.restore runtime;
-        if exists cwd_marker
-        then (
-          let cwd = read_file cwd_marker in
-          if exists cwd then Unix.rmdir cwd))
-    @@ fun () ->
-    Eio_main.run (fun env ->
-      Eio.Switch.run (fun sw ->
-        Eio_context.set_env env;
-        Eio_context.with_test_env
-          ~net:(Eio.Stdenv.net env)
-          ~clock:(Eio.Stdenv.clock env)
-          ~mono_clock:(Eio.Stdenv.mono_clock env)
-          ~sw
-          (fun () ->
-             (match Runtime.init_default ~config_path with
-              | Ok () -> ()
-              | Error detail -> fail detail);
-             let turn =
-               Keeper_turn_driver.run_named
-                 ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
-                 ~raw_trace:None
-                 ~walk_owner:Keeper_turn_driver.One_shot_walk
-                 ~runtime_id:(Runtime.get_default_route ())
-                 ~keeper_name
-                 ~base_path
-                 ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
-                 ~system_prompt:"System prompt."
-                 ~goal:"QUESTION"
-                 ~agent_core_tools:[]
-                 ~sw
-                 ~net:(Eio.Stdenv.net env)
-                 ()
-             in
-             check string "the eviction" "closed"
-               (outcome_label (Keeper_acp_runtime.evict_keeper ~keeper_name));
-             let refusal =
-               match turn with
-               | Ok _ -> fail "a refused prompt was answered"
-               | Error error ->
-                 let text = Agent_core.Error.to_string error in
-                 (match Keeper_turn_driver.classify_masc_internal_error error with
-                  | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _) -> text
-                  | Some _ | None ->
-                    failf "the reported compaction did not fence the turn: %s" text)
-             in
-             let scope =
-               match Runtime.quota_scope_of_runtime_id "muse_acp.default" with
-               | Some scope -> scope
-               | None -> fail "the mock's runtime has no quota scope"
-             in
-             match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
-             | Some { rest = Reset_stated at; _ } ->
-               check (float 0.) "the account rests until the stated moment"
-                 mock_quota_resets_at at
-             | Some { rest = Observed_until _; _ } ->
-               failf "the stated moment was lost: %s" refusal
-             | None -> failf "the refusal rested nothing: %s" refusal))))
+    walk_turn
+      ~base_path
+      ~keeper_name
+      ~script
+      ~check_turn:(fun turn ->
+        let refusal =
+          match turn with
+          | Ok _ -> fail "a refused prompt was answered"
+          | Error error ->
+            let text = Agent_core.Error.to_string error in
+            if ended_for_review error
+            then failf "the compaction was taken for an effect: %s" text;
+            text
+        in
+        let scope =
+          match Runtime.quota_scope_of_runtime_id "muse_code_acp.default" with
+          | Some scope -> scope
+          | None -> fail "the mock's runtime has no quota scope"
+        in
+        match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
+        | Some { rest = Reset_stated at; _ } ->
+          check (float 0.) "the account rests until the stated moment" mock_quota_resets_at at
+        | Some { rest = Observed_until _; _ } -> failf "the stated moment was lost: %s" refusal
+        | None -> failf "the refusal rested nothing: %s" refusal)
+      [ { driver = "muse_code"; marker = cwd_marker; scenario = "quota" } ])
+;;
+
+(* The first model reports one call of its own and then gives no answer, for no
+   reason masc can type. When the call was work on its own session, such as a
+   compaction or its to-do list, nothing reached outside and the turn asks the
+   next model. When nothing says what the call was, asking again could repeat
+   it. *)
+let test_the_model_after_a_call_of_the_first ~driver ~scenario ~next ~asks_next () =
+  let keeper_name = "after-" ^ scenario in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    let next_marker = cwd_marker ^ ".next" in
+    walk_turn
+      ~base_path
+      ~keeper_name
+      ~script
+      ~check_turn:(fun turn ->
+        check bool "the first model was asked" true (exists (cwd_marker ^ ".prompts"));
+        check bool "the next model was asked" asks_next (exists (next_marker ^ ".prompts"));
+        match turn, asks_next with
+        | Ok _, true -> ()
+        | Ok _, false -> fail "a model answered after a call that nothing explains"
+        | Error error, true ->
+          failf "the next model did not answer: %s" (Agent_core.Error.to_string error)
+        | Error error, false ->
+          check bool
+            ("the turn ends for review: " ^ Agent_core.Error.to_string error)
+            true (ended_for_review error))
+      [ { driver; marker = cwd_marker; scenario }
+      ; { driver = next; marker = next_marker; scenario = "answer" }
+      ])
 ;;
 
 let () =
@@ -1203,6 +1297,20 @@ let () =
      @ [ "quota"
          , [ test_case "a dated refusal rests the account until its reset" `Quick
                test_a_dated_quota_refusal_rests_the_account
+           ] ]
+     @ [ "the client's own calls"
+         , [ test_case "Muse Code's compaction lets the next model answer" `Quick
+               (test_the_model_after_a_call_of_the_first ~driver:"muse_code"
+                  ~scenario:"muse-compaction" ~next:"mistral_vibe" ~asks_next:true)
+           ; test_case "Mistral Vibe's compaction lets the next model answer" `Quick
+               (test_the_model_after_a_call_of_the_first ~driver:"mistral_vibe"
+                  ~scenario:"vibe-compaction" ~next:"muse_code" ~asks_next:true)
+           ; test_case "Mistral Vibe's to-do list lets the next model answer" `Quick
+               (test_the_model_after_a_call_of_the_first ~driver:"mistral_vibe"
+                  ~scenario:"vibe-todo" ~next:"muse_code" ~asks_next:true)
+           ; test_case "a call nothing explains ends the turn" `Quick
+               (test_the_model_after_a_call_of_the_first ~driver:"muse_code"
+                  ~scenario:"muse-unexplained" ~next:"mistral_vibe" ~asks_next:false)
            ] ]
      @ [ "writer", [test_case "cancel during input admission" `Quick test_cancelled_admission]
        ; "stop", [ test_case "a late 429 cannot replace the host stop" `Quick

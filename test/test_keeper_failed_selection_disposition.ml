@@ -139,6 +139,49 @@ let test_a_suffix_on_a_serving_path_continues_without_waiting () =
     ]
 ;;
 
+(* [deferred_lane], left by a turn that may have changed something outside. Its
+   input could do that a second time, so no cycle starts for it at once. *)
+let test_a_suffix_after_a_possible_effect_keeps_the_cadence () =
+  let module Driver = Masc.Keeper_turn_driver in
+  List.iter
+    (fun (label, effect_disposition, fence) ->
+       let fenced_lane =
+         Driver.For_testing.make_deferred_runtime_lane
+           ~assignment_id:"assignment-1"
+           ~failed_runtime_id:"lane-a"
+           ~next_runtime_id:"lane-b"
+           ~later_runtime_ids:[]
+           ~failure:
+             (Driver.core_error_of_masc_internal_error
+                (Driver.Provider_attempt_effect_fenced
+                   { runtime_id = "lane-a"
+                   ; effect_disposition
+                   ; cause =
+                       Driver.Fenced_masc
+                         (Driver.Internal_contract_rejected { reason = "test runtime failure" })
+                   }))
+       in
+       let decision =
+         decide
+           ~deferred_runtime_lane:fenced_lane
+           (KFR.Exhausted_visible_alive { terminal = KFR.Provider_attempt_effect_fenced fence })
+       in
+       check_decision label None decision;
+       check bool (label ^ ": no cycle starts at once") false
+         (Loop.For_testing.next_cycle_starts_now
+            ~after_failure:decision
+            ~rollover:Loop.No_rollover
+            ~stimuli_acked:false
+            ~pending_stimulus:(fun () -> true)))
+    [ ( "an effect was attempted"
+      , Masc.Keeper_provider_attempt_effect.Effect_attempted
+      , KFR.Fenced_effect_attempted )
+    ; ( "nobody could see what was done"
+      , Masc.Keeper_provider_attempt_effect.Observation_unavailable
+      , KFR.Fenced_observation_unavailable )
+    ]
+;;
+
 let test_other_failures_without_a_suffix_keep_the_cadence () =
   List.iter
     (fun (label, route) -> check_decision label None (decide route))
@@ -703,6 +746,10 @@ let () =
             "a suffix on a serving path continues without waiting"
             `Quick
             test_a_suffix_on_a_serving_path_continues_without_waiting
+        ; test_case
+            "a suffix after a possible effect keeps the cadence"
+            `Quick
+            test_a_suffix_after_a_possible_effect_keeps_the_cadence
         ; test_case
             "other failures without a suffix keep the cadence"
             `Quick

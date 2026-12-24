@@ -4100,6 +4100,7 @@ let run_direct_attempt
                     ~event_bus:None
                     ~raw_trace:None
                     ~on_event
+                    ~effect_cell:(Keeper_official_client_attempt.Effect_cell.create ())
                     ~account:(Masc_test_deps.authorized_account config.account_home)
                     ~config
                     ())))))
@@ -6813,11 +6814,11 @@ let test_startup_refusal_before_the_user_write_is_pre_dispatch () =
            | Dispatched -> "dispatched")))
 ;;
 
-(* Under [none] the stream decides. A read-only MASC call and the granted
-   schema lookup leave the attempt rotatable after the client goes away;
-   non-empty response text emitted to a live stream consumer, and a built-in
-   the grant does not name, keep it fenced. Under [full] the closed transport
-   alone fences because unintercepted mutating built-ins can run. *)
+(* Under [none] the stream decides. A read-only MASC call, the granted schema
+   lookup and response text leave the attempt rotatable after the client goes
+   away; a built-in the grant does not name keeps it fenced. Who was shown the
+   text is the walk's to report. Under [full] the closed transport alone fences
+   because unintercepted mutating built-ins can run. *)
 let test_a_closed_transport_is_judged_by_what_the_stream_showed () =
   let marker_param : Agent_core.Types.tool_param =
     { name = "marker"; description = "Fixture marker"; param_type = String; required = true }
@@ -6836,12 +6837,12 @@ let test_a_closed_transport_is_judged_by_what_the_stream_showed () =
         incr read_only_calls;
         Ok { Agent_core.Types.content = "MASC_TOOL_RESULT"; content_blocks = None; _meta = None })
   in
-  let attempt ?required_native_posture ?on_event ~tools steps =
+  let attempt ?required_native_posture ~tools steps =
     let base_path = temp_workspace () in
     Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
       with_fixture (steps @ [ Close_transport ]) (fun cli_path ->
         let run () =
-          run_direct_attempt ?required_native_posture ?on_event ~base_path ~cli_path
+          run_direct_attempt ?required_native_posture ~base_path ~cli_path
             ~goal:"CLOSE_AFTER_STREAM" ~tools ()
         in
         let attempt =
@@ -6873,9 +6874,6 @@ let test_a_closed_transport_is_judged_by_what_the_stream_showed () =
   attempt ~tools:[] [ Emit (assistant ~turn_id:"partial" "PARTIAL_ANSWER") ]
   |> check_disposition "none: partial text without live stream consumer stays rotatable"
        Keeper_provider_attempt_effect.No_effect_observed;
-  attempt ~on_event:(fun _ -> ()) ~tools:[] [ Emit (assistant ~turn_id:"partial" "PARTIAL_ANSWER") ]
-  |> check_disposition "none: non-empty Text_delta to live stream consumer fences failover"
-       Keeper_provider_attempt_effect.Observation_unavailable;
   attempt ~required_native_posture:Runtime_native_tools.Native_full ~tools:[] []
   |> check_disposition "full: closed transport alone fences because built-ins can mutate"
        Keeper_provider_attempt_effect.Observation_unavailable

@@ -182,6 +182,7 @@ let with_direct_attempt ?admission_timeout_s ~base_path ~cli_path body =
                   ~event_bus:None
                   ~raw_trace:None
                   ~on_event:None
+                  ~effect_cell:(Keeper_official_client_attempt.Effect_cell.create ())
                   ~account:(Masc_test_deps.authorized_account config.account_home)
                   ~config
                   () in

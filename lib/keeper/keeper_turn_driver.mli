@@ -48,9 +48,11 @@ type resumed_order =
 (** Where the next walk of a failed turn starts. A walk that cannot retry the
     turn's input on its next candidate records the candidates of the chain it
     had not tried ([next_runtime_id], then [later_runtime_ids]) and the runtime
-    whose failure ended it. The next turn walks {!resumed_runtime_lane} of it,
-    not the suffix alone; [resumed] holds that walk's order once it is fixed,
-    and it is not part of the hint. *)
+    whose failure ended it. [failure] is that runtime's error; the hint of a
+    heartbeat turn keeps the fence of the turn around it
+    ({!deferred_lane_opens_a_turn}). The next turn walks
+    {!resumed_runtime_lane} of it, not the suffix alone; [resumed] holds that
+    walk's order once it is fixed, and it is not part of the hint. *)
 type deferred_runtime_lane = private
   { assignment_id : string
   ; failed_runtime_id : string
@@ -194,6 +196,13 @@ val resumed_walk_ids : deferred_runtime_lane -> string list
 val resumed_head : deferred_runtime_lane -> string
 (** The head of {!resumed_walk_ids}: the runtime a turn resuming the hint
     dispatches first and shapes its request for. *)
+
+val deferred_lane_opens_a_turn : deferred_runtime_lane -> bool
+(** Whether the hint is itself a reason for the next turn. It is when nothing of
+    the turn that recorded it could happen twice
+    ({!Runtime_walk_laws.nothing_to_repeat}): that turn's input is unfinished.
+    A hint that a fence left says only with whom the next turn starts. A queued
+    row, a schedule or the periodic clock has to open that turn. *)
 
 (** Who set the time a path's rest ends. [Stated_by_provider]: a usable
     Retry-After, or a quota reset the provider stated in a refusal or a usage
@@ -427,7 +436,8 @@ val assignment_next_dated_release : now:float -> spill:Runtime.spill -> string -
 (** The next dispatch after a failed turn (RFC-provider-path-rest §3.1),
     shared by the heartbeat cycle and the chat lane's deferred retry.
     A deferred suffix dispatches now when the head of its resumed walk
-    serves, else waits as {!deferred_lane_rest} says.
+    serves, else waits as {!deferred_lane_rest} says. A suffix that opens no
+    turn ({!deferred_lane_opens_a_turn}) returns [None] while that head serves.
     Without a suffix a multi-candidate assignment uses its fresh walk's rest:
     a serving head returns [None] (ordinary cadence), while a resting head
     waits for that walk's release. A walk of one candidate, with no spare
@@ -1088,8 +1098,12 @@ module For_testing : sig
       [member_of] says what each candidate
       is to the chain of the hint the walk resumes; without it every
       candidate is [Untried], as in a walk that resumes no hint. A walk that
-      stops before its last candidate defers the [Untried] candidates it did
-      not reach, and defers no suffix when it reached none. *)
+      stops before its last candidate, on a failure that candidate may not
+      share, defers the [Untried] candidates it did not reach, and defers no
+      suffix when it reached none. With [Restart_cycle] a fenced attempt defers
+      them too: the fence ends this turn, and the next one asks them first,
+      unless they rest. {!Runtime_walk_laws.next_step} says which of these ends
+      a failed attempt gets. *)
 
   val accept_no_progress_should_try_next : Agent_core.Error.t -> bool
 

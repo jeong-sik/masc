@@ -1000,8 +1000,12 @@ let session_failure_of_client_error : _ -> Keeper_official_client_session_store.
    retained-results-carrier-shrinks-to-an-address §5.4). It is recorded
    [Vendor_session_full], as in the Claude Code lane: the Gate operation fails
    for good, whether a tool effect came first stays in the record, and the
-   next ordinary turn starts fresh. *)
-let session_failure_of_attempt ~thread_mode ~gate_continuation error
+   next ordinary turn starts fresh.
+
+   An overflow of an ordinary turn is sent again with less only when nothing of
+   the attempt can happen twice ([reading]). Otherwise the least input was never
+   asked for, and the record may not say that the provider refused it. *)
+let session_failure_of_attempt ~thread_mode ~gate_continuation ~reading error
   : Keeper_official_client_session_store.failure
   =
   match thread_mode, gate_continuation, error with
@@ -1011,6 +1015,12 @@ let session_failure_of_attempt ~thread_mode ~gate_continuation error
     Recovery
       (Vendor_session_full
          (if tool_effect_attempted then Activity_observed else No_activity_observed))
+  | ( (Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _)
+    , (true | false)
+    , Runtime_codex_app_server.Context_window_exceeded _ )
+    when not (Keeper_provider_attempt_effect.allows_same_turn_retry reading) ->
+    Recovery (Input_rejected Effect_fenced)
+  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Context_window_exceeded _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Invalid_config _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Spawn_refused _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Reasoning_effort_admission_failed _)
@@ -1021,7 +1031,6 @@ let session_failure_of_attempt ~thread_mode ~gate_continuation error
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Rpc_error _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Subscription_required _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Unsupported_server_request _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Context_window_exceeded _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Turn_failed _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Stopped_by_host _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Turn_interrupted)
@@ -1126,7 +1135,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
     ~context_injector ~context ~terminal_effect_state ~event_bus ~raw_trace ~on_event
-    ~observe_effect_attempted ~observe_successful_tool_completion ~observe_transport_uncertain
+    ~observe_effect_attempted ~observe_successful_tool_completion ~observe_transport_uncertain ~effect_reading
     ~on_tool_execution ~on_official_client_tool_boundary ~on_official_client_result_handoff ~on_native_action ~on_native_tool_completion ~on_native_tool_progress
     ~on_usage_report ~(account : Runtime_codex_app_server.authorized_account)
     ~(config : Runtime_execution.codex_app_server) =
@@ -1894,7 +1903,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            config;
        Claim.fails_as claim
          (session_failure_of_attempt ~thread_mode
-            ~gate_continuation:(Option.is_some official_client_continuation) error);
+            ~gate_continuation:(Option.is_some official_client_continuation)
+            ~reading:(effect_reading ()) error);
        (match !prompt_sent_at, !terminal_http_failure with
         | Some sent, Some (status, received) ->
             let latency_ms =
@@ -2059,8 +2069,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
 ;;
 
 
-(* Uncertainty cannot erase stronger evidence from an earlier attempt. The
-   compare-and-set also preserves an effect observed concurrently. *)
 let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_official_execution_ready = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks
     ~system_prompt ~tools ?(loading_plan = Keeper_official_client_host.All_on_demand) ~initial_messages ~model_input_projection
     ~on_transmitted_model_input ~hooks
@@ -2079,7 +2087,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     ?on_native_tool_completion
     ?on_native_action
     ?on_usage_report
-    ~event_bus ~raw_trace ~on_event ~(account : Runtime_codex_app_server.authorized_account)
+    ~event_bus ~raw_trace ~on_event ~effect_cell
+    ~(account : Runtime_codex_app_server.authorized_account)
     ~(config : Runtime_execution.codex_app_server) () =
   let first_message = Keeper_turn_history.front_first_message history_front in
   let quota_scope =
@@ -2140,10 +2149,10 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
            ~default:(fun ~refusal:_ -> Ok Keeper_memory_delivery_reprojection.Unchanged))
   in
   let outcome =
-    Keeper_official_client_attempt.run ~event_bus ~keeper_name
+    Keeper_official_client_attempt.run ~event_bus ~keeper_name ~effect_cell
       (fun ~result_scope
            { Keeper_official_client_attempt.on_session_settled; on_results_ready;
-             on_failed_execution; effect_cell; response_clock; on_input_never_sent } ->
+             on_failed_execution; response_clock; on_input_never_sent } ->
       (* Set once a complete turn/start is written. It spans the capacity
          retries of this attempt. *)
       let turn_start_written = ref false in
@@ -2166,12 +2175,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
          forbids that fresh start. Its overflow ends the turn on the typed
          error instead ([session_failure_of_attempt]). *)
       ~same_run_retry_authorized:(fun () ->
-        (match input_source with
-         | Keeper_request_source.Sessionless _ -> false
-         | Keeper_request_source.Keeper_history _ -> true)
-        && Option.is_none official_client_continuation
-        && Keeper_provider_attempt_effect.allows_same_turn_retry
-             (Keeper_official_client_attempt.Effect_cell.read effect_cell))
+        Keeper_official_client_attempt.may_start_smaller
+          ~input_source ~official_client_continuation effect_cell)
       ~shrink_capacity:(fun ~capacity ~default_capacity:_ ->
         Option.value
           !observed_next_shrink_capacity_bytes
@@ -2279,6 +2284,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
           ~observe_effect_attempted
           ~observe_successful_tool_completion
         ~observe_transport_uncertain
+          ~effect_reading:(fun () ->
+            Keeper_official_client_attempt.Effect_cell.read effect_cell)
           ~account
           ~config)
       ())

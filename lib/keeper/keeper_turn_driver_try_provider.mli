@@ -588,6 +588,10 @@ type try_provider_ctx =
   ; sw : Eio.Switch.t
   ; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   ; on_event : (Agent_core.Types.sse_event -> unit) option
+  ; effect_reading : unit -> Keeper_provider_attempt_effect.t
+        (** What this attempt has reported so far. The caller reports text that
+            it showed a reader. What only the binding's store knows is not
+            here. *)
   ; on_yield : (unit -> unit) option
   ; on_resume : (unit -> unit) option
   ; agent_ref : Agent_core.Agent.t option ref option

@@ -91,6 +91,8 @@ for line in sys.stdin:
         if overflow_resume and turn_id == 'resumed-turn' and not os.path.exists(capture+'.overflowed'):
             with open(capture+'.overflowed', 'w') as out:
                 out.write('rejected before effects')
+            if os.path.exists(capture+'.text-first'):
+                emit({'method':'item/agentMessage/delta','params':{'threadId':'context-thread','turnId':turn_id,'itemId':'partial','delta':'The answer begins'}})
             emit({'method':'turn/completed','params':{'threadId':'context-thread','turn':{'id':turn_id,'items':[],'status':'failed','error':{'message':'context is full','codexErrorInfo':'contextWindowExceeded'}}}})
             continue
         if overflow_over_injected_bytes is not None and injected_bytes > overflow_over_injected_bytes:
@@ -261,6 +263,7 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
            ~default:(fun report -> reports := report :: !reports))
       ~hooks:(Some hooks) ~context_injector:None ~context:(Some (Agent_core.Context.create ()))
       ?on_usage_report ~event_bus:None ~raw_trace:None ~on_event
+      ~effect_cell:(Keeper_official_client_attempt.Effect_cell.create ())
       ~account:(Masc_test_deps.authorized_account config.account_home) ~config ()
   in
   test ~run ~capture ~reports
@@ -1235,6 +1238,53 @@ let test_a_resume_overflow_retries_with_the_whole_range () =
   | injected ->
     fail (Printf.sprintf "expected one retry injection, saw %d" (List.length injected))
 
+(* The reader has the beginning of an answer when the overflow arrives. A
+   smaller retry would answer that reader a second time. *)
+let test_an_overflow_after_shown_text_is_not_sent_again () =
+  with_fixture ~overflow_resume:true @@ fun ~run:_ ~capture ~reports:_ ->
+  let base_path = Filename.dirname capture in
+  let env = match Eio_context.get_env_opt () with
+    | Some env -> env | None -> fail "fixture Eio environment is missing" in
+  let shown = Buffer.create 32 in
+  let turn () = Eio.Switch.run (fun sw ->
+    Keeper_turn_driver.run_named
+      ~input_source:(Keeper_request_source.Keeper_history {trace_id="context-fixture"})
+      ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+      ~runtime_id:(Runtime.get_default_route ()) ~keeper_name:"context-fixture" ~base_path
+      ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+      ~goal:"Return the fixture marker." ~system_prompt:"Keeper instructions"
+      ~tools:[] ~agent_core_tools:[]
+      ~initial_messages:[Agent_core.Types.user_msg "Previous completed work"]
+      ~context:(Agent_core.Context.create ())
+      ~on_event:(function
+        | Agent_core.Types.ContentBlockDelta { delta = TextDelta text; _ } ->
+          Buffer.add_string shown text
+        | _ -> ())
+      ~sw ~net:env#net ()) in
+  (match turn () with Ok _ -> () | Error error -> fail (Agent_core.Error.to_string error));
+  write (capture ^ ".text-first") "";
+  Buffer.clear shown;
+  let before = List.length (read_requests capture) in
+  let result = turn () in
+  let rows = read_requests capture |> List.filteri (fun index _ -> index >= before) in
+  check string "the reader was shown one beginning" "The answer begins" (Buffer.contents shown);
+  check int "the turn went out once" 1 (List.length (params_of "turn/start" rows));
+  (match result with
+   | Ok _ -> fail "a second answer followed the shown text"
+   | Error error ->
+     (match Keeper_internal_error.classify_masc_internal_error error with
+      | Some (Keeper_internal_error.Provider_attempt_effect_fenced { effect_disposition; _ }) ->
+        check string "nobody can say that nothing happened" "observation_unavailable"
+          (Keeper_provider_attempt_effect.to_string effect_disposition)
+      | Some _ | None -> fail (Agent_core.Error.to_string error)));
+  match Keeper_official_client_session_store.load ~base_path ~keeper_name:"context-fixture"
+        |> Result.map_error Keeper_official_client_session_store.read_error_to_string with
+  | Ok (Some { phase = Recovery_required { failure; _ }; _ }) ->
+    check bool "the next turn is not cut to the least input" true
+      (failure = Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+  | Ok _ -> fail "the overflow left no recovery record"
+  | Error detail -> fail detail
+
 let test_a_ceiling_cuts_inside_the_range () =
   (* Room for the omission preamble and two of the ~4 KiB messages: the
      ceiling cuts deeper than the range's own front at atom 60, and
@@ -2016,6 +2066,7 @@ let () =
   test_case "operator interruption preserves previous Codex settlement" `Quick test_operator_interrupt_preserves_previous_native_settlement;
   test_case "a Start carries the range, not the whole history" `Quick test_start_carries_the_range_not_the_whole_history;
   test_case "a Resume overflow retries with the whole range" `Quick test_a_resume_overflow_retries_with_the_whole_range;
+  test_case "an overflow after shown text is not sent again" `Quick test_an_overflow_after_shown_text_is_not_sent_again;
   test_case "a ceiling cuts inside the range" `Quick test_a_ceiling_cuts_inside_the_range;
   test_case "an overflow floor never restores the last atom" `Quick test_the_overflow_floor_does_not_restore_the_newest_atom;
   test_case "an unknown turn start carries the newest atom" `Quick test_an_unknown_turn_start_carries_the_newest_atom;

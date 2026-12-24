@@ -1,9 +1,10 @@
-(** Durable next-cycle runtime authority.
+(** Durable next-turn runtime authority.
 
     A provider response can checkpoint before MASC's accept predicate rejects
-    it. The input may not be admitted again in the same cycle, so the remaining
-    lane suffix belongs to the next cycle. This store gives that authority the
-    same restart lifetime as the checkpoint it escapes. *)
+    it, and an attempt can fail after it may have changed something outside. The
+    input may not be admitted again in the same cycle, so the remaining lane
+    suffix belongs to the next turn. This store lets it outlive a restart, as
+    the checkpoint and the queued input do. *)
 
 type error =
   | Invalid_keeper_name of string

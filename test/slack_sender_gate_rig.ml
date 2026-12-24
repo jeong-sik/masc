@@ -3,9 +3,9 @@
    [other_keeper], which is no Operator Keeper, hears [other_channel]
    through its own. The Admin's and a member's Slack accounts are linked
    through ID tokens signed with the shared fixture key. Both channels'
-   names are known, so no app asks Slack for them; every ephemeral,
-   suggested prompt and [users.info] lookup is caught, and so is the hand-off
-   of each receipt mark. *)
+   names are known, so no app asks Slack for them; every ephemeral and
+   [users.info] lookup is caught, and so is the hand-off of each receipt
+   mark. *)
 
 open Alcotest
 open Masc
@@ -108,7 +108,6 @@ type t =
       Slack_user_directory.t option -> Gw.slack_event -> (Gw.slack_event, Gw.ingress_refusal) result
         (** What every socket event passes before its path
             ({!G.For_testing.with_sender_team}), with the rig's clock. *)
-  ; prompts_sent : int ref
   ; context_cache : Slack_context_cache.t
   ; drain : unit -> unit  (** Runs what both Keepers' lanes hold. *)
   ; kept : unit -> int * int  (** Attention rows and queued stimuli of [keeper]. *)
@@ -210,7 +209,6 @@ let with_rig ?(on_lookup = fun () -> ()) f =
           ; is_bot = Some (String.equal user_id robot) })
       ~now:(fun () -> 0.0) ()
   in
-  let prompts_sent = ref 0 in
   let context_cache = Slack_context_cache.create ~max_entries:16 () in
   let marked = ref 0 in
   let mark () = incr marked in
@@ -227,9 +225,6 @@ let with_rig ?(on_lookup = fun () -> ()) f =
     G.For_testing.submit_event
       ~app:own_app_gateway
       ~context_cache
-      ~set_suggested_prompts:(fun ~token:_ ~channel_id:_ ~title:_ ~prompts:_ ->
-        incr prompts_sent;
-        Ok ())
       ingress ~dispatch_for_delivery ~clock ~base_dir
       (Gw.App_home_opened
          { channel_id = "D777"; user_id; tab = "messages"
@@ -304,7 +299,6 @@ let with_rig ?(on_lookup = fun () -> ()) f =
     ; user_directory
     ; resolve =
         (fun user_directory ev -> G.For_testing.with_sender_team ~clock ?user_directory ev)
-    ; prompts_sent
     ; context_cache
     ; drain = (fun () -> List.iter drain_lane [ keeper; other_keeper ])
     ; kept

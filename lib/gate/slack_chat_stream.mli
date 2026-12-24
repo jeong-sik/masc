@@ -167,33 +167,6 @@ val rename_session :
 (** [agents.sessions.rename] (scope [chat:write]): set the recall title for
     an agent session thread. *)
 
-(** One starter prompt shown in Slack's [agent_view] Messages tab
-    ([assistant.threads.setSuggestedPrompts]). *)
-type suggested_prompt =
-  { title : string
-  ; message : string
-  }
-
-val max_suggested_prompts : int
-(** Maximum number of prompts Slack accepts in one
-    [assistant.threads.setSuggestedPrompts] call (4). *)
-
-val set_suggested_prompts :
-  ?authorize:(unit -> bool) ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  wait:rate_limit_wait ->
-  token:string ->
-  channel_id:string ->
-  ?title:string ->
-  prompts:suggested_prompt list ->
-  unit ->
-  (unit, error) result
-(** [assistant.threads.setSuggestedPrompts]: set up to {!max_suggested_prompts}
-    dynamic starter prompts for [channel_id], omitting [thread_ts] per Slack's
-    [agent_view] contract. Rejects an empty prompt list without making an HTTP
-    request. *)
-
 val normalize_session_title : string -> (string, string) result
 (** Canonical single-line session title. Rejects an oversized rename. *)
 
@@ -225,14 +198,4 @@ module For_testing : sig
     channel_id:string -> thread_ts:string -> title:string -> Yojson.Safe.t
   (** Pure [agents.sessions.rename] JSON payload builder, exposed for unit
       tests. *)
-
-  val build_set_suggested_prompts_body :
-    channel_id:string ->
-    ?title:string ->
-    prompts:suggested_prompt list ->
-    unit ->
-    Yojson.Safe.t
-  (** Pure [assistant.threads.setSuggestedPrompts] JSON payload builder, exposed
-      for unit tests. Omits [thread_ts] and keeps at most
-      {!max_suggested_prompts} non-empty prompts. *)
 end

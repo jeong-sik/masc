@@ -703,11 +703,9 @@ queued behind another status call until its discard request goes on the wire.
 verified owner. Missing workspace or actor data cannot populate the cache.
 Empty context clears that account's entry. A DM can use its own inline
 context or its sender's cached context. The queued operation retains its
-original context on replay. Opening the Messages tab can also show up to
-four [suggested prompts](https://docs.slack.dev/reference/methods/assistant.threads.setSuggestedPrompts/).
-This method still uses the `assistant.threads` name. `agent_view` requires
-omitting `thread_ts` for suggested prompts. These events and
-`agent_session_title_changed` start no turn.
+original context on replay. These events and `agent_session_title_changed`
+start no turn. The starters on the Messages tab are the manifest's
+`suggested_prompts`; the server sets none.
 
 A processing `agent_view` session has a stop button. For
 [`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/),

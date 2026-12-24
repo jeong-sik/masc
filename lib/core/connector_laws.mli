@@ -230,7 +230,6 @@ type delivery =
 | Approval_prompt of bool * bool
 | Approval_update of bool
 | Question_receipt
-| Home_suggestions
 
 val permit_delivery : role -> bool -> delivery -> bool
 

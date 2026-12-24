@@ -198,7 +198,7 @@ A 가 DM 으로 한 말은 Keeper 의 기억과 대화 기록에 남고, B 와 �
 ## 4. 하지 않는 것
 
 - `assistant_view`, `assistant.threads.*`, `assistant_thread_started` 는 다루지 않는다.
-- 추천 질문을 API 로 바꾸는 기능(`setSuggestedPrompts`)은 넣지 않는다. manifest 의 고정 질문 4개로 시작한다.
+- 추천 질문을 API 로 바꾸는 기능(`setSuggestedPrompts`)은 넣지 않는다. manifest 의 고정 질문을 쓴다. 고정 질문이 있는 앱에서는 Slack 이 `thread_ts` 없는 호출을 [`static_prompts_configured`](https://docs.slack.dev/reference/methods/assistant.threads.setSuggestedPrompts/) 로 거절한다.
 - 대화 제목을 masc 가 바꾸는 기능(`agents.sessions.rename`)은 넣지 않는다.
 - 봇 토큰으로 채널 기록을 마음대로 읽는 도구는 만들지 않는다. 묻는 사람이 못 보는 채널을 Keeper 를 통해 읽게 되기 때문이다.
 

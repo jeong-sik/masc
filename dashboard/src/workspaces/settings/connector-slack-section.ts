@@ -340,7 +340,7 @@ export function SlackConnectorSection({
             <p className="conn-muted" data-testid="slack-agent-features-note">
               <strong>앱 기능</strong> · 실시간 스트리밍(<code>chat.startStream</code>) · 작업 계획(<code>plan</code>) ·
               진행 중 Stop 버튼 중단(<code>agent_session_stopped</code>) · 보고 있는 채널 문맥(<code>app_context_changed</code>) ·
-              맞춤 추천 프롬프트 · 이미지 입력과 파일 업로드(<code>files:read/write</code>)
+              이미지 입력과 파일 업로드(<code>files:read/write</code>)
             </p>
             <p className="conn-muted">
               손님이 요청한 작업의 도구 승인은 등록된 주인이 대시보드나 TUI에서 처리합니다.

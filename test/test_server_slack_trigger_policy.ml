@@ -2161,10 +2161,6 @@ let test_own_app_keeper_posts_by_id_and_refuses_names () =
        (post ~channel_id:"D888"
           (Channel_gate_slack_state.Unreachable Slack_app.App_verifying)))
 
-(* The Messages tab's starters, sent nowhere: these tests read the context
-   the tab carries, not the starters. *)
-let no_suggested_prompts ~token:_ ~channel_id:_ ~title:_ ~prompts:_ = Ok ()
-
 let test_viewing_context_metadata_and_observational_agent_events () =
   with_luna_app @@ fun env sw base ->
   let context_cache = Slack_context_cache.create ~max_entries:16 () in
@@ -2177,7 +2173,7 @@ let test_viewing_context_metadata_and_observational_agent_events () =
   in
   let submit ev =
     G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ())
-      ~context_cache ~set_suggested_prompts:no_suggested_prompts ingress
+      ~context_cache ingress
       ~dispatch_for_delivery:(fun _ -> dispatch)
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
   in
@@ -2251,7 +2247,7 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
   in
   let submit ev =
     G.For_testing.submit_event ~app:luna_app ~deliver:(fun () -> ())
-      ~context_cache ~set_suggested_prompts:no_suggested_prompts ingress
+      ~context_cache ingress
       ~dispatch_for_delivery:(fun _ -> dispatch)
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
   in
@@ -2344,140 +2340,6 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
   let m5 = send_dm ~user_id:"U123" ~ts:"1710000040.000005" () in
   check (option string) "cleared cache emits no viewing_context" None
     (List.assoc_opt "viewing_context" m5)
-
-let test_app_home_opened_sets_suggested_prompts_best_effort () =
-  let has_substring ~needle haystack =
-    let nlen = String.length needle and hlen = String.length haystack in
-    let rec scan i =
-      if i + nlen > hlen then false
-      else if String.sub haystack i nlen = needle then true
-      else scan (i + 1)
-    in
-    scan 0
-  in
-  let pure_title, pure_prompts =
-    G.For_testing.suggested_prompts_for_keeper
-      ~keeper_name:"sol"
-      ~context_entities:[ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
-      ~current_task_id:(Some "task-42")
-      ~board_interests:[ "ops"; "release"; "qa" ]
-  in
-  check bool "title names keeper" true (has_substring ~needle:"sol" pure_title);
-  check int "prompts capped at Slack limit (4)"
-    Slack_chat_stream.max_suggested_prompts (List.length pure_prompts);
-  (match pure_prompts with
-   | [ p1; p2; p3; p4 ] ->
-     check bool "first prompt mentions active task" true
-       (has_substring ~needle:"task-42" p1.Slack_chat_stream.message);
-     check string "second prompt offers viewing channel summary" "보고 있는 채널 요약"
-       p2.Slack_chat_stream.title;
-     check bool "third prompt tailored to first board interest" true
-       (has_substring ~needle:"ops" p3.Slack_chat_stream.title);
-     check bool "fourth prompt tailored to second board interest" true
-       (has_substring ~needle:"release" p4.Slack_chat_stream.title)
-   | _ -> fail "expected 4 suggested prompts");
-  with_temp_base @@ fun () ->
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
-  Eio.Switch.run @@ fun sw ->
-  let requested = Env_config_core.base_path () in
-  Fs_compat.mkdir_p requested;
-  Eio.Switch.on_release sw (fun () -> rm_rf requested);
-  let config = Workspace_core.default_config requested in
-  ignore (Workspace_core.init config ~agent_name:(Some "test"));
-  let base = config.Workspace_utils_backend_setup.base_path in
-  let sol_app : G.gateway_app =
-    { G.keeper_name = "sol"; team_id = "T123"; bot_token = "xoxb-sol-prompts" }
-  in
-  let sol_meta =
-    match
-      Masc_test_deps.meta_of_json_fixture
-        (`Assoc
-           [ "name", `String "sol"
-           ; "current_task_id", `String "task-77"
-           ])
-    with
-    | Ok meta -> meta
-    | Error detail -> fail detail
-  in
-  (match Keeper_meta_store.replace_snapshot config sol_meta with
-   | Ok () -> ()
-   | Error detail -> fail detail);
-  let failures = ref 0 in
-  let ingress =
-    Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> incr failures) ()
-  in
-  let context_cache = Slack_context_cache.create ~max_entries:16 () in
-  let home_called = ref false in
-  let prompts_sent, resolve_prompts = Eio.Promise.create () in
-  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
-      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
-    queued_receipt ~channel ~keeper_name ~idempotency_key
-  in
-  (match
-     G.For_testing.submit_event ~app:sol_app ~context_cache
-       ~set_suggested_prompts:(fun ~token:_ ~channel_id:_ ~title:_ ~prompts:_ ->
-         home_called := true;
-         Ok ())
-       ingress ~dispatch_for_delivery:(fun _ -> dispatch)
-       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
-       (Gw.App_home_opened
-          { channel_id = "D777"; user_id = "U123"; tab = "home"
-          ; context_entities = []; team_id = Some "T123"
-          })
-   with
-   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
-   | Ok _ | Error _ -> fail "tab=home must ACK as Observational_event");
-  check bool "tab=home does not set suggested prompts" false !home_called;
-  (match
-     G.For_testing.submit_event ~app:sol_app ~context_cache
-       ~set_suggested_prompts:(fun ~token ~channel_id ~title ~prompts ->
-         Eio.Promise.resolve resolve_prompts (token, channel_id, title, prompts);
-         Ok ())
-       ingress ~dispatch_for_delivery:(fun _ -> dispatch)
-       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
-       (Gw.App_home_opened
-          { channel_id = "D777"; user_id = "U123"; tab = "messages"
-          ; context_entities = [ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
-          ; team_id = Some "T123"
-          })
-   with
-   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
-   | Ok _ | Error _ -> fail "tab=messages must ACK as Observational_event");
-  let token, channel_id, title, prompts = Eio.Promise.await prompts_sent in
-  check string "the Keeper's own app's bot token is used" "xoxb-sol-prompts" token;
-  check string "DM channel_id passed" "D777" channel_id;
-  check bool "title names sol" true
-    (match title with Some t -> has_substring ~needle:"sol" t | None -> false);
-  check int "4 prompts sent" 4 (List.length prompts);
-  check bool "first prompt reads persisted current_task_id" true
-    (has_substring ~needle:"task-77" (List.hd prompts).Slack_chat_stream.message);
-  (* Best-effort error tolerance on Keeper's own app: Slack rejection never
-     blocks ACK or fails the ingress lane. *)
-  let own_done, resolve_own = Eio.Promise.create () in
-  let own_app : G.gateway_app =
-    { G.keeper_name = "luna"; team_id = "T999"; bot_token = "xoxb-luna-own" }
-  in
-  (match
-     G.For_testing.submit_event ~app:own_app ~context_cache
-       ~set_suggested_prompts:(fun ~token ~channel_id ~title:_ ~prompts:_ ->
-         Eio.Promise.resolve resolve_own (token, channel_id);
-         Error (Slack_chat_stream.Rejected { error = "missing_scope"; messages = [] }))
-       ingress ~dispatch_for_delivery:(fun _ -> dispatch)
-       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
-       (Gw.App_home_opened
-          { channel_id = "D888"; user_id = "U456"; tab = "messages"
-          ; context_entities = []; team_id = Some "T999"
-          })
-   with
-   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
-   | Ok _ | Error _ -> fail "app_home_opened must ACK even when prompts fail");
-  let own_token, own_channel = Eio.Promise.await own_done in
-  check string "own app bot token used" "xoxb-luna-own" own_token;
-  check string "own app DM channel passed" "D888" own_channel;
-  check int "best-effort suggested prompts failure never triggers ingress on_failure"
-    0 !failures
 
 (* RFC a-slack-app-is-one-keepers-agent §3.3: the stop button of an agent
    session stops that thread's work and nothing else. Driven through
@@ -4421,8 +4283,6 @@ let () =
             test_viewing_context_metadata_and_observational_agent_events
         ; test_case "viewing context cache populated by app_context_changed/app_home_opened and consulted on inbound" `Quick
             test_viewing_context_cache_populated_and_consulted_on_inbound
-        ; test_case "app_home_opened sets Keeper-tailored suggested prompts best-effort" `Quick
-            test_app_home_opened_sets_suggested_prompts_best_effort
         ; test_case "a feedback click is counted" `Quick test_a_feedback_click_is_counted
         ; test_case "authorized Slack click settles Approve and Deny" `Quick
             test_tool_approval_authorized_approve_and_deny

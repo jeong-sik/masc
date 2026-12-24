@@ -711,8 +711,7 @@ Inductive delivery :=
   | Isolated_answer (same_grant : bool)
   | Approval_prompt (operator private_room : bool)
   | Approval_update (operator : bool)
-  | Question_receipt
-  | Home_suggestions.
+  | Question_receipt.
 
 Definition permit_delivery (who : role) (current_app : bool) (what : delivery) : bool :=
   if current_app then
@@ -730,11 +729,6 @@ Definition permit_delivery (who : role) (current_app : bool) (what : delivery) :
       | Isolated_reply | Decline => false
       end
     | Question_receipt => may_answer (SlackActor who)
-    | Home_suggestions =>
-      match route_for who Observation with
-      | Owner_turn => true
-      | Isolated_reply | Decline => false
-      end
     end
   else false.
 
@@ -779,8 +773,8 @@ Theorem no_authority_after_revocation : forall app what,
 Proof. destruct app, what; reflexivity. Qed.
 
 (** A refusal only tells a caller how to obtain access. An acknowledgement
-    of a decision or a suggestion derived from private Keeper state instead
-    requires the speaker to retain access when the work is issued. *)
+    of a decision instead requires the speaker to retain access when the
+    work is issued. *)
 Theorem decision_authority : forall who app op,
   permit_delivery who app (Approval_update op) = true <->
   who = Owner /\ app = true /\ op = true.
@@ -788,10 +782,6 @@ Proof. destruct who, app, op; simpl; intuition discriminate. Qed.
 
 Theorem receipt_authority : forall who app,
   permit_delivery who app Question_receipt = true <-> who = Owner /\ app = true.
-Proof. destruct who, app; simpl; intuition discriminate. Qed.
-
-Theorem suggestions_authority : forall who app,
-  permit_delivery who app Home_suggestions = true <-> who = Owner /\ app = true.
 Proof. destruct who, app; simpl; intuition discriminate. Qed.
 
 (** A failed multipart reply can be called unsent only if none of its

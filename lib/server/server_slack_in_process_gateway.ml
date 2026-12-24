@@ -573,95 +573,6 @@ let viewing_context_metadata = function
     ; "viewing_context", formatted
     ]
 
-let has_viewable_context entities =
-  List.exists
-    (function
-      | Gw.Channel_context _ | Gw.Message_context _ -> true
-      | Gw.Other_context _ -> false)
-    entities
-
-let suggested_prompts_for_keeper ~keeper_name ~context_entities
-    ~current_task_id ~board_interests =
-  let first =
-    match current_task_id with
-    | Some task_id when not (String.equal (String.trim task_id) "") ->
-      { Slack_chat_stream.title = "진행 중인 작업 확인"
-      ; message =
-          Printf.sprintf "%s, 현재 진행 중인 작업(%s) 상태를 요약해줘."
-            keeper_name task_id
-      }
-    | Some _ | None ->
-      { Slack_chat_stream.title = "현재 상태 요약"
-      ; message =
-          Printf.sprintf "%s, 지금 진행 중인 작업과 최근 맥락을 요약해줘."
-            keeper_name
-      }
-  in
-  let context_prompt =
-    if has_viewable_context context_entities then
-      [ { Slack_chat_stream.title = "보고 있는 채널 요약"
-        ; message = "지금 보고 있는 채널의 최근 대화를 핵심만 요약해줘."
-        }
-      ]
-    else []
-  in
-  let interest_prompts =
-    board_interests
-    |> List.filter_map (fun raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None
-      else
-        Some
-          { Slack_chat_stream.title = Printf.sprintf "%s 현황" trimmed
-          ; message =
-              Printf.sprintf "%s, %s 관련 최신 현황과 확인할 점을 정리해줘."
-                keeper_name trimmed
-          })
-  in
-  let defaults =
-    [ { Slack_chat_stream.title = "오늘 우선순위 정리"
-      ; message =
-          Printf.sprintf "%s, 오늘 우선 처리할 항목을 정리해줘." keeper_name
-      }
-    ; { Slack_chat_stream.title = "새 작업 요청하기"
-      ; message =
-          Printf.sprintf "%s, 새 작업을 맡기고 싶어. 어떤 정보가 필요해?"
-            keeper_name
-      }
-    ]
-  in
-  let rec take n acc = function
-    | [] -> List.rev acc
-    | _ when n <= 0 -> List.rev acc
-    | x :: rest -> take (n - 1) (x :: acc) rest
-  in
-  let title = Printf.sprintf "%s에게 무엇을 물어볼까요?" keeper_name in
-  let prompts =
-    take Slack_chat_stream.max_suggested_prompts []
-      ((first :: context_prompt) @ interest_prompts @ defaults)
-  in
-  (title, prompts)
-
-let read_keeper_prompt_hints ~base_dir ~keeper_name =
-  let hints_of_meta (meta : Keeper_meta_contract.keeper_meta) =
-    ( Option.map Keeper_id.Task_id.to_string meta.current_task_id
-    , meta.board_interests )
-  in
-  match Keeper_registry.get ~base_path:base_dir keeper_name with
-  | Some entry -> hints_of_meta entry.meta
-  | None ->
-    let path =
-      Filename.concat
-        (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
-        (Keeper_runtime_root_entry.keeper_basename ~keeper_name
-           Keeper_runtime_root_entry.Metadata)
-    in
-    (match
-       Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_dir path
-     with
-     | Ok (Some meta) -> hints_of_meta meta
-     | Ok None | Error _ -> (None, []))
-
 (* A refusal can explain how to obtain access without disclosing a
    Keeper decision. Private follow-ups also require a fresh speaker check.
    Neither callback can undo the decision already recorded on disk. *)
@@ -721,49 +632,6 @@ let private_follow_up (app : gateway_app) ~sender_team_id ~user_id what =
     Connector_laws.permit_delivery (Slack_sender_access.role decision)
       (Option.equal String.equal sender_team_id (Some app.team_id))
       (what ~operator_keeper))
-
-let schedule_suggested_prompts ~(app : gateway_app) ~authorize ?set_suggested_prompts ~ingress ~clock
-    ~base_dir ~channel_id ~keeper_name ~context_entities () =
-  let token = app.bot_token in
-  let send =
-    match set_suggested_prompts with
-    | Some fn -> fn
-    | None ->
-      fun ~token ~channel_id ~title ~prompts ->
-        Slack_chat_stream.set_suggested_prompts ~authorize ~clock
-          ~wait:Slack_chat_stream.Return_at_once ~token ~channel_id ?title
-          ~prompts ()
-  in
-  let lane = Connector_ingress_lane.Keeper_lane keeper_name in
-  let event_id =
-    Connector_ingress_lane.
-      { source = "slack_suggested_prompts"
-      ; opaque_id = Printf.sprintf "%s:%s" keeper_name channel_id
-      }
-  in
-  let work () =
-    let current_task_id, board_interests =
-      read_keeper_prompt_hints ~base_dir ~keeper_name
-    in
-    let title, prompts =
-      suggested_prompts_for_keeper ~keeper_name ~context_entities
-        ~current_task_id ~board_interests
-    in
-    match send ~token ~channel_id ~title:(Some title) ~prompts with
-    | Ok () -> ()
-    | Error error ->
-      Log.Server.debug
-        "Slack setSuggestedPrompts best-effort failed keeper=%s channel=%s: %s"
-        keeper_name channel_id
-        (Format.asprintf "%a" Slack_chat_stream.pp_error error)
-  in
-  (match Connector_ingress_lane.submit ingress ~lane ~event_id work with
-   | Ok () -> ()
-   | Error error ->
-     Log.Server.debug
-       "Slack setSuggestedPrompts handoff skipped keeper=%s channel=%s: %s"
-       keeper_name channel_id
-       (Connector_ingress_lane.submit_error_to_string error))
 
 (* The original observation is authoritative even after a crash between
    recording it and dispatching the operation. Slack may omit or add files
@@ -1997,7 +1865,7 @@ let finish_original ~app ~writer ~registration ~bot_user_id ~deliver ~ingress ~d
         ~user_id ~sender_team_id original
 
 let submit_event ~(app : gateway_app) ?prior_join ?deliver ?team_id ?user_directory ?bot_user_id
-    ~context_cache ?set_suggested_prompts
+    ~context_cache
     ?approval_registry ?approval_late_store
     ?approval_operator_keeper_authorized
     ?edit_message ?post_ephemeral ?reaction_reads ingress
@@ -2278,25 +2146,6 @@ let submit_event ~(app : gateway_app) ?prior_join ?deliver ?team_id ?user_direct
       opener;
     Log.Server.info "Slack app_home_opened tab=%s channel=%s user=%s context_entities=%d"
       tab channel_id user_id (List.length context_entities);
-    if Option.is_some opener && String.equal tab "messages"
-       && not (String.equal (String.trim channel_id) "")
-    then begin
-      let authorize =
-        same_installation app (fun () ->
-          let place = Slack_sender_access.Direct_message
-              (receiver_team app ~event_team_id ~gateway_team_id:team_id) in
-          let decision =
-            Slack_sender_access.decide_saved (Runtime_account_access.keeper_access_environment ())
-              ~keeper:keeper_name ~sender_team_id:event_team_id ~sender_user_id:user_id
-              ~place ~registration:(Option.join opener)
-          in
-          Connector_laws.permit_delivery (Slack_sender_access.role decision)
-            (Option.equal String.equal event_team_id (Some app.team_id))
-            Connector_laws.Home_suggestions)
-      in
-      schedule_suggested_prompts ~app ?set_suggested_prompts ~ingress ~clock
-        ~authorize ~base_dir ~channel_id ~keeper_name ~context_entities ()
-    end;
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.App_context_changed { user_id; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
@@ -2556,7 +2405,6 @@ module For_testing = struct
   let with_sender_team = with_sender_team
   let submit_ambient_event = submit_ambient_event
   let submit_thread_message = submit_thread_message
-  let suggested_prompts_for_keeper = suggested_prompts_for_keeper
   (* A message without files: the Keeper reads what was written. *)
   let record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id ~channel_name
       ~thread_ts ~ts ~user_id ~user_name ~content ~mentions_bot ~route ~urgency =

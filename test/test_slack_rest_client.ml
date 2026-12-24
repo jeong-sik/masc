@@ -1228,9 +1228,6 @@ let test_withdrawn_delivery_stops_at_the_transport () =
   check bool "close" true
     (stopped (Stream.set_session_status ~authorize ~wait ~token ~channel_id ~thread_ts
                 ~status:Stream.Session_closed ()));
-  check bool "home" true
-    (stopped (Stream.set_suggested_prompts ~authorize ~wait ~token ~channel_id
-                ~prompts:[ { Stream.title = "Continue"; message = "Continue working" } ] ()));
   let name = match R.reaction_name_of_string "eyes" with Ok name -> name | Error why -> fail why in
   let no_mark = function
     | Error (R.Transport R.Delivery_withdrawn) -> true

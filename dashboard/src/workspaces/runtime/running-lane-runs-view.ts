@@ -1,5 +1,5 @@
 /**
- * Quotas · 지금: the Exact lane runs open now, one row each (RFC
+ * 「지금 실행」: the Exact lane runs open now, one row each (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D13). A run is
  * open from its registration until it finishes, which is not the same as
  * calling a model now. The runtime is written only when the run ends, so the

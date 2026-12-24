@@ -19,9 +19,12 @@ export {
 }
 
 export function RuntimeWorkspace(props: WorkspaceViewProps) {
-  switch (normalizeRuntimeSubroute(props.subroute)) {
+  const screen = normalizeRuntimeSubroute(props.subroute)
+  switch (screen) {
     case 'quotas':
-      return html`<${QuotasTab} ...${props} />`
+    case 'quotas-limits':
+    case 'quotas-usage':
+      return html`<${QuotasTab} ...${props} screen=${screen} />`
     case 'efficiency':
       return html`<${EfficiencyTab} ...${props} />`
     case 'job-runs':

@@ -6,6 +6,8 @@ import type { WorkspaceViewProps } from '../types'
 export type ObservabilitySubroute =
   | 'pulse'
   | 'quotas'
+  | 'quotas-limits'
+  | 'quotas-usage'
   | 'efficiency'
   | 'job-runs'
   | 'tools'
@@ -15,6 +17,8 @@ export type ObservabilitySubroute =
 export function normalizeObservabilitySubroute(raw: string): ObservabilitySubroute {
   switch (raw) {
     case 'quotas':
+    case 'quotas-limits':
+    case 'quotas-usage':
     case 'efficiency':
     case 'job-runs':
     case 'tools':

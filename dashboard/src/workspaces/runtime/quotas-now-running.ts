@@ -1,5 +1,5 @@
 /**
- * Quotas · 지금, the top: the turns running now (RFC
+ * 「지금 실행」, the top: the turns running now (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D2). The account,
  * then the model, then one row per open Keeper turn: the Keeper, what the turn
  * is doing and when it last moved. The rows stay open and in Keeper order inside
@@ -206,9 +206,9 @@ export function NowRunningTurns(props: NowRunningTurnsProps) {
   const nowSec = useNowMs(view !== null && view.rows.length > 0) / 1000
 
   return html`
-    <section className="qo-section qo-now-running" data-testid="qo-now-running" aria-label="지금 도는 것">
+    <section className="qo-section qo-now-running" data-testid="qo-now-running" aria-label="지금 도는 Keeper 턴">
       <header className="qo-head">
-        <h2>지금 도는 것</h2>
+        <h2>Keeper 턴</h2>
         ${view !== null && html`
           <div className="qo-aside">
             <span className="qo-now-running-head tnum" data-testid="qo-now-running-head">${runningTurnsHead(view)}</span>

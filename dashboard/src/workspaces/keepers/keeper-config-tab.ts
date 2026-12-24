@@ -17,7 +17,6 @@
 import { KEEPER_GROUP_COPY, KEEPER_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
-import { ShellIcon } from '../../shell/icons'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
@@ -1054,7 +1053,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 <details className="ap-disclosure">
                   <summary className="ap-disclosure-trigger">
                     환경변수 관리
-                    <${ShellIcon} name="chevron" />
                   </summary>
                   <div className="ap-disclosure-body">
                     <p className="ap-card-sub">저장한 값은 다시 표시되지 않습니다.</p>

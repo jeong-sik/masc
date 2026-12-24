@@ -13,6 +13,7 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
@@ -177,7 +178,7 @@ export function InvitesTab(): ReactElement {
       <section className="ap-card">
         <header className="ap-card-head">
           <h2 className="ap-card-title">초대 (${invites.length})</h2>
-          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
+          <${RefreshButton} onRefresh=${reload} />
         </header>
 
         ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}

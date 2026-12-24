@@ -381,7 +381,6 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         <details className="ap-disclosure" data-testid="tool-call-inspector-secondary-meta">
           <summary className="ap-disclosure-trigger">
             <span>실행 메타데이터 (${secondaryMetaSummary.join(' · ')})</span>
-            <span aria-hidden="true">▸</span>
           </summary>
           <div className="ap-disclosure-body">
             <div className="kp-pill-row">

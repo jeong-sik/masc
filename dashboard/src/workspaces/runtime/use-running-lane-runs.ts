@@ -1,5 +1,5 @@
 /**
- * What Quotas · 지금 reads for the Exact lane runs open now (RFC
+ * What 「지금 실행」 reads for the Exact lane runs open now (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D13).
  *
  * The run list is read by an Admin alone (the route is CanAdmin), so another

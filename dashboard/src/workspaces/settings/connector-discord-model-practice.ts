@@ -17,7 +17,7 @@ export function DiscordModelPractice({ botName }: { readonly botName?: string })
     <details className="ap-disclosure conn-model-practice">
       <summary className="ap-disclosure-trigger">
         <span>이번 질문에 쓸 모델 고르기</span>
-        <span className="conn-muted">답장 연습 <span className="conn-model-chevron" aria-hidden="true">⌄</span></span>
+        <span className="conn-muted">답장 연습</span>
       </summary>
       <div className="ap-disclosure-body">
         <div className="chat-preview">

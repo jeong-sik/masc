@@ -11,6 +11,7 @@
 
 import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import './account-ux.css'
 import {
@@ -167,7 +168,7 @@ export function ChangesTab(): ReactElement {
             관리자 전용 화면입니다. 접근 변경 기록을 최신순으로 표시합니다.
           </p>
         </div>
-        <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
+        <${RefreshButton} onRefresh=${reload} />
       </header>
 
       ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}

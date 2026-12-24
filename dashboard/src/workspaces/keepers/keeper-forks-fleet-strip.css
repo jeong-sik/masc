@@ -1,5 +1,4 @@
 /* The Fork·Walk status of the fleet, folded at the end of Pulse. */
-.kp-forks > [aria-expanded="true"] .ap-icon { transform: rotate(90deg); }
 .kp-forks-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .kp-forks-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .kp-forks-quiet { color: var(--fg-3); font-size: var(--fs-11); }

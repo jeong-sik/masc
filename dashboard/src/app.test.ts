@@ -110,7 +110,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
   })
 
   const timelineSetup = '/keepers?view=connectors&setup=add'
-  it.each(['/infra/sandboxes', timelineSetup])('blocks a worker on %s without fetching protected data', async path => {
+  it.each(['/infra/sandboxes', '/observability/quotas/limits', '/observability/quotas/usage', timelineSetup])('blocks a worker on %s without fetching protected data', async path => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/health') {

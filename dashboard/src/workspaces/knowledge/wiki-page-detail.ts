@@ -326,7 +326,6 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
         <details className="ap-disclosure" data-testid="wiki-links-disclosure">
           <summary className="ap-disclosure-trigger">
             <span>연결 문서: Backlinks ${pageDetail.backlinks.length} · Outgoing ${pageDetail.outgoing_links.length}</span>
-            <span aria-hidden="true">▸</span>
           </summary>
           <div className="ap-disclosure-body">
             <div className="kn-grid-links">

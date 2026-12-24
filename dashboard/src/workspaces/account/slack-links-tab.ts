@@ -11,6 +11,7 @@
 
 import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
 import { pushShellToast } from '../../shell/shell-state'
@@ -191,9 +192,7 @@ export function SlackLinksTab(): ReactElement {
                 ${busy?.kind === 'connecting' ? words.connecting : words.connect}
               </button>
             `}
-            <button type="button" className="btn-ghost" data-action="reload" onClick=${() => { void reload() }}>
-              ${words.reload}
-            </button>
+            <${RefreshButton} onRefresh=${reload} />
           </div>
         </header>
 

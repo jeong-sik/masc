@@ -96,7 +96,6 @@ function ShimDisclosure(props: { readonly shim: ShimParity; readonly open: boole
           <span>Shim 빌드</span>
           <${WordPill} word=${shimWord(shim)} />
         </span>
-        <span aria-hidden="true">${props.open ? '▾' : '▸'}</span>
       </button>
       ${props.open && html`
         <div className="ap-disclosure-body" data-testid="sandbox-shim-parity-body">
@@ -227,7 +226,6 @@ function VolumeGcSection(props: {
               ${report !== null && report.observedAt !== null && html`<${Ago} atSec=${report.observedAt} />`}
             </span>
           </span>
-          <span aria-hidden="true">${props.open ? '▾' : '▸'}</span>
         </button>
         <button
           type="button"

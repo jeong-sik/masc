@@ -20,6 +20,7 @@ import {
   useState,
   type SyntheticEvent,
 } from 'react'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
@@ -229,7 +230,7 @@ export function MembersTab(): ReactElement {
             관리자 전용 화면입니다. 역할 변경·비활성화·삭제를 관리합니다. 마지막 관리자는 해제하거나 삭제할 수 없습니다.
           </p>
         </div>
-        <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
+        <${RefreshButton} onRefresh=${reload} />
       </header>
 
       ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}

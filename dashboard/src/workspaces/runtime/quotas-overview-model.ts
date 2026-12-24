@@ -32,7 +32,7 @@ import {
 
 const UNMETERED_SORT_SENTINEL = 101
 
-// ── 공식 클라이언트 / 제공사 풀 식별 (닫힌 합타입, 문자열 휴리스틱 없음) ──
+// ── 공식 클라이언트 / 제공자 풀 식별 (닫힌 합타입, 문자열 휴리스틱 없음) ──
 
 export type OfficialClientFamily =
   | { readonly kind: 'claude_code'; readonly poolId: 'client:claude_code'; readonly title: 'Claude Code' }
@@ -141,7 +141,7 @@ export interface CanonicalScopeNaming {
 
 /** Assign one canonical naming record per `scope_id` across all scopes of each pool
  *  (active + silent together) so account ordinals and emails never diverge between
- *  `제공사별 가용 상태`, `한도를 알려 주지 않은 계정`, `토큰 · 24시간`, and `지금 도는 요청`. */
+ *  `제공자별 한도`, `한도를 알려 주지 않은 계정`, and `토큰 · 24시간`. */
 function resolveCanonicalScopeNamings(
   enrichedScopes: readonly EnrichedQuotaScope[],
   accountEmails: ReadonlyMap<string, string>,
@@ -275,7 +275,7 @@ export function formatRemainingPct(pct: number): string {
   return `${Math.round(pct)}%`
 }
 
-// ── 남은 한도 (제공사 풀 + 개별 계정 단위) ──
+// ── 남은 한도 (제공자 풀 + 개별 계정 단위) ──
 
 /** A window's length in words: 5시간, 7일, 90분, or the provider's label. */
 export function windowLengthLabel(kind: ProviderUsageWindowKind): string {

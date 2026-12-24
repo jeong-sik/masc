@@ -951,7 +951,6 @@ export function DiscordConnectorSection({
         <details className="ap-disclosure" data-testid="discord-setup-checklist" open=${canAdmin && !discordDisabled && configInvalidReason === null && (!tokenPresent || inNoServer)}>
           <summary className="ap-disclosure-trigger">
             <span>Discord 봇 권한과 초대 주소</span>
-            <span className="conn-muted" aria-hidden="true">▾</span>
           </summary>
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">

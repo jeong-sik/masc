@@ -164,7 +164,6 @@ export function KeeperPersonalMemory({ keeperName, ownership, initialPostcardId,
     >
       <summary className="ap-disclosure-trigger">
         <span>개인 기억 · Discord 계정별</span>
-        <span aria-hidden="true">${open ? '▾' : '▸'}</span>
       </summary>
       <div className="ap-disclosure-body">
         ${open && canAccessKeeperPrivateContent(ownership, authSession.value) && html`<${PersonalMemoryList}

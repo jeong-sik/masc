@@ -1,6 +1,6 @@
 /**
  * Pulse's Quotas line (RFC Quotas D10): 「턴 열림 a · 쓸 수 있는 계정 k ·
- * 막힘 x · 24h 비용 $c」. Each count comes from the function Quotas · 지금
+ * 막힘 x · 24h 비용 $c」. Each count comes from the function 「지금 실행」
  * and the usage tab use, so the line and the tab show the same numbers. A
  * session that may not read the operator's accounts and costs sees the turns
  * alone.
@@ -82,7 +82,7 @@ function markOf(refreshFailed: boolean, late: boolean): PulseQuotasMark | null {
   return late ? '지연됨' : null
 }
 
-/** Quotas · 지금's 확인됨 and 막힘 groups, over the lanes of the runtime
+/** 「지금 실행」's 확인됨 and 막힘 groups, over the lanes of the runtime
  *  document; the first read that holds no value says why there is none. */
 function accountCounts(
   accounts: Observed<RuntimeAccountsPayload>,
@@ -107,7 +107,7 @@ function openTurnsPart(turns: Observed<ReadonlyMap<string, KeeperTurnRead>>): Pu
   if (turns.kind !== 'value') {
     return { ...base, text: formatObserved(turns, () => ''), tone: 'plain', note: failureOf(turns) }
   }
-  // The rows Quotas · 지금 lists, and the Keepers whose turn it could not read.
+  // The rows 「지금 실행」 lists, and the Keepers whose turn it could not read.
   const view = runningTurnsView(turns.data, NO_FLEET_TURN_PREVIEWS, NO_RUNTIMES, NO_ACCOUNTS)
   const count = String(view.rows.length)
   if (view.unread.length === 0) return { ...base, text: count, tone: 'plain', note: null }
@@ -139,7 +139,7 @@ export function pulseQuotasLine(
   const counts = accountCounts(accounts, resolved)
   const known = counts.kind === 'value' ? counts.data : null
   // An Exact lane registry the server could not read leaves the accounts only
-  // its lanes use out of the count, as Quotas · 지금 says (D12).
+  // its lanes use out of the count, as 「지금 실행」 says (D12).
   const exactUnread =
     resolved.kind === 'value' && resolved.data.exact_lanes.state === 'unavailable'
       ? `내부 작업의 모델을 읽지 못해 Keeper가 쓰는 순서만 비교했습니다 · ${resolved.data.exact_lanes.reason}`

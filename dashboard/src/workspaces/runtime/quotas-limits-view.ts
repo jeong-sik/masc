@@ -1,5 +1,5 @@
 /**
- * Quotas · 한도: what each provider and account has left and when it frees
+ * 「한도」: what each provider and account has left and when it frees
  * (RFC quotas-says-who-works-what-is-usable-and-when-limits-free, D1). A row
  * opens the account drawer (quotas-account-drawer.ts).
  */

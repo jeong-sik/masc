@@ -1,5 +1,5 @@
 /**
- * The turns running now, for the top of Quotas · 지금 (RFC
+ * The turns running now, for the top of 「지금 실행」 (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D2): one row per
  * open Keeper turn with what it is doing and when it last moved, under the
  * account and the model of the runtime its latest attempt went to.

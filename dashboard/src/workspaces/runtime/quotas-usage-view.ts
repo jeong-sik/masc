@@ -1,5 +1,5 @@
 /**
- * Quotas · 사용량: tokens and cost over the last 24 hours and the provider
+ * 「사용량」: tokens and cost over the last 24 hours and the provider
  * usage history over the chosen window (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D1·D7).
  */

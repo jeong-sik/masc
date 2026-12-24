@@ -645,7 +645,6 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                 Memory OS 내부 상태
                 ${hasInternalsError && html` <span className="kp-pill" data-tone="warn">⚠ 읽기 오류</span>`}
               </span>
-              <span aria-hidden="true">▸</span>
             </summary>
             <div className="ap-disclosure-body">
             <section className="kp-grid-4" aria-label="Memory OS 내부 상태">
@@ -894,7 +893,6 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       >
         <summary className="ap-disclosure-trigger">
           <span>메모리 복구 · 철회 도구</span>
-          <span aria-hidden="true">${toolsOpen ? '▾' : '▸'}</span>
         </summary>
         <div className="ap-disclosure-body">
           <div className="kp-grid-2">
@@ -1014,7 +1012,6 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
               <span className="kp-pill" data-tone="warn">⚠ undecodable ${journal.undecodable_lines}</span>
             `}
           </span>
-          <span aria-hidden="true">▸</span>
         </summary>
         <div className="ap-disclosure-body">
       <section className="kp-card" aria-label="Memory Journal 및 활동 로그">

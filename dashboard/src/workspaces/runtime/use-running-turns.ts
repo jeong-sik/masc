@@ -1,5 +1,5 @@
 /**
- * What Quotas · 지금 reads for the turns running now (RFC
+ * What 「지금 실행」 reads for the turns running now (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D2).
  *
  * The turns read is a snapshot the server answers when a turn begins or ends.

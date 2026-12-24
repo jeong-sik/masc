@@ -1933,7 +1933,6 @@ export function InboxTab(props: WorkspaceViewProps) {
             <details className="ap-disclosure">
               <summary className="ap-disclosure-trigger">
                 <span>판정 세부 정보</span>
-                <span aria-hidden="true">▸</span>
               </summary>
               <div className="ap-disclosure-body">
                 <div className="wk-kv-grid">

@@ -886,7 +886,7 @@ describe('PulseWorkspace DOM Integration', () => {
     // DOM node budget check (<1,200)
     expect(container.querySelectorAll('*').length).toBeLessThan(1200)
 
-    // The Quotas line counts as Quotas · 지금 does: one lane holds the three
+    // The Quotas line counts as 「지금 실행」 does: one lane holds the three
     // accounts, two not yet seen to work and xAI without its key; the cost is
     // the metrics' sum.
     await waitFor(() => {
@@ -896,7 +896,7 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(line.querySelector('[data-part="blocked_accounts"]')?.getAttribute('data-tone')).toBe('warn')
       expect(line.querySelector('[data-part="cost_24h"]')?.textContent).toContain('$1.45')
     })
-    fireEvent.click(getAllByRole('button', { name: '한도 · 실행 열기 →' })[0]!)
+    fireEvent.click(getAllByRole('button', { name: '지금 실행 열기 →' })[0]!)
     expect(onNavigate).toHaveBeenCalledWith(ROUTE.runtimeQuotas)
 
     // Zero inline style attributes on Pulse elements (outside uPlot/primitive internals)

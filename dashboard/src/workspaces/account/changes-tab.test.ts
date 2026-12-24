@@ -201,7 +201,7 @@ describe('Account → 접근 변경 tab', () => {
     await act(async () => { fireEvent.click(loadMoreButton()!) })
     await waitFor(() => expect(lateOlderPage).toHaveLength(1))
 
-    const refresh = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === '새로 읽기')!
+    const refresh = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === '새로고침')!
     await act(async () => { fireEvent.click(refresh) })
     await waitFor(() => expect(rowSeqs()).toEqual(['50', '49']))
 

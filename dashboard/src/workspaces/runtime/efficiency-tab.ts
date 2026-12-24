@@ -1,7 +1,7 @@
 /**
  * Usage > 비용 · 캐시: what the models cost and how much of each prompt came
  * from the cache, per hour and per Keeper. Tool failures are on Tools > 호출
- * and account limits on 한도 · 실행.
+ * and account limits on 한도.
  *
  * On 24h the charts follow /api/v1/models/metrics/stream; on 7d and 30d they
  * are the last read. The per-Keeper table joins Query.keeperCosts (24 hours)

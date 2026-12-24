@@ -1,27 +1,26 @@
 /**
- * Observability → Quotas: three tabs over one set of reads (RFC
+ * Observability → 사용량 · 한도: three screens over one set of reads (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D1).
  *
- * - 지금 (quotas-now-view.ts): whether Keepers can work, the runtimes resting,
+ * - 지금 실행 (quotas-now-view.ts): whether Keepers can work, the runtimes resting,
  *   and the requests running now.
  * - 한도 (quotas-limits-view.ts): what each account has left; a row opens
  *   the account drawer (quotas-account-drawer.ts).
  * - 사용량 (quotas-usage-view.ts): tokens over 24 hours and the provider usage
  *   history over the time window.
- * - This file reads for all three and draws the tab bar, so a tab switch does
- *   not read again. The header says when the tab's oldest read arrived, or
+ * - This file reads for all three, so going from one to another does not read
+ *   again. The header says when the screen's oldest read arrived, or
  *   that a re-read failed and when the last one succeeded (D11,
  *   quotas-freshness.ts). Operator accounts (GraphQL Query.runtimeAccounts), their
  *   usage history (GraphQL Query.providerUsageHistory over 1, 7 or 14 days)
- *   and the metrics (GraphQL Query.runtimeMetrics) are Admin reads (operator-accounts-read.ts), so a member
- *   has the now tab alone.
+ *   and the metrics (GraphQL Query.runtimeMetrics) are Admin reads (operator-accounts-read.ts), so the menu
+ *   opens limits and usage to an Admin alone.
  * - Keys and CLI logins are not managed here: a member's own in Account →
  *   모델 계정, the shared ones on the Models screen (credentialsPath).
  */
 
 import { html } from '../../lib/html'
 import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
-import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { graphql } from 'relay-runtime'
 import type {
@@ -96,7 +95,7 @@ import {
   type RuntimeResolvedPayload,
   type WorkspaceViewProps,
 } from './types'
-import { parseQuotasView, QUOTAS_VIEWS, quotasPath, ROUTE, type QuotasView } from '../../routes/paths'
+import { ROUTE } from '../../routes/paths'
 
 /** Distinct from Efficiency's `'runtime:keeper-costs:24h'` cache key so
  *  Quotas's narrower `Query.keeperCosts` selection (without `p95_latency_ms`)
@@ -207,12 +206,6 @@ function mapQuotasKeeperGatewaySpend(
   })
 }
 
-const QUOTAS_VIEW_LABEL: Readonly<Record<QuotasView, string>> = {
-  now: '지금',
-  limits: '한도',
-  usage: '사용량',
-}
-
 /** Where this session signs in again or changes a key: an Admin the shared
  *  accounts, a member their own. */
 function credentialsPath(session: AuthSession): string {
@@ -269,7 +262,10 @@ function metricsRead(
   }
 }
 
-export function QuotasTab(props: WorkspaceViewProps) {
+type QuotasScreen = 'quotas' | 'quotas-limits' | 'quotas-usage'
+
+export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasScreen }) {
+  const { screen } = props
   const providerDays = timeWindowProviderDays(timeWindow.value)
   const session = authSession.value
   const epoch = sessionEpoch.value
@@ -496,26 +492,19 @@ export function QuotasTab(props: WorkspaceViewProps) {
     onInspect: props.onInspect,
   }
   const credentialsHref = credentialsPath(session)
-  // Limits and usage read only what an Admin may read, so a member has the
-  // now tab alone: no tab bar, and a link to limits or usage opens now, as an
-  // unknown tab does.
-  const views: readonly QuotasView[] = canManageHost ? QUOTAS_VIEWS : ['now']
-  const requestedView = parseQuotasView(props.entityTab)
-  const view: QuotasView = views.includes(requestedView) ? requestedView : 'now'
-  const viewTabs = useManualTabs(view)
-  // The reads each tab draws from. A member's accounts and run reads are
+  // The reads each screen draws from. A member's accounts and run reads are
   // absent and give no time.
   const showGatewaySpend = overview.accounts.kind === 'ready'
     && overview.accounts.data.some(({ scope }) => scopeReportsOpencodeGoUsage(scope))
-  const tabReads: Readonly<Record<QuotasView, readonly Observed<unknown>[]>> = {
-    now: [resolvedObs, accountsObs, laneRunsObs],
-    limits: showGatewaySpend ? [accountsObs, resolvedObs, gatewaySpendObs] : [accountsObs, resolvedObs],
-    usage: [runtimeMetricsObs, keeperCostsObs, historyObs, accountsObs, resolvedObs],
+  const screenReads: Readonly<Record<QuotasScreen, readonly Observed<unknown>[]>> = {
+    quotas: [resolvedObs, accountsObs, laneRunsObs],
+    'quotas-limits': showGatewaySpend ? [accountsObs, resolvedObs, gatewaySpendObs] : [accountsObs, resolvedObs],
+    'quotas-usage': [runtimeMetricsObs, keeperCostsObs, historyObs, accountsObs, resolvedObs],
   }
-  const freshness = tabFreshness(tabReads[view])
-  // The open runs are drawn on the now tab alone, which reads them on mount
-  // and on the stream; the button reads them with the rest of that tab.
-  const refresh = () => Promise.all([loadAll('manual'), view === 'now' ? loadRunningLaneRuns('manual') : null])
+  const freshness = tabFreshness(screenReads[screen])
+  // The open runs are drawn on 지금 실행 alone, which reads them on mount
+  // and on the stream; the button reads them with the rest of that screen.
+  const refresh = () => Promise.all([loadAll('manual'), screen === 'quotas' ? loadRunningLaneRuns('manual') : null])
   // A section that failed with nothing kept says so in its own alert. A kept
   // value hides its failure, so the head is the only place that says it.
   const headIsAlert = freshness.kind === 'failed' && freshness.lastSuccessAtMs !== null
@@ -524,7 +513,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     <div className="ov" data-testid="runtime-quotas-tab">
       <header className="ov-head">
         <div>
-          <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.quotas)}</h1>
+          <h1>${resolveCopy(NAV_L2_SEGMENT_COPY[screen])}</h1>
           <p
             className=${freshness.kind === 'failed' ? 'ov-sub qo-note-failed' : 'ov-sub'}
             role=${headIsAlert ? 'alert' : undefined}
@@ -538,36 +527,18 @@ export function QuotasTab(props: WorkspaceViewProps) {
         </div>
       </header>
 
-      ${views.length > 1 && html`
-        <div className="ap-viewseg" ...${viewTabs.list} aria-label="Quotas 탭" style=${{ alignSelf: 'flex-start' }}>
-          ${views.map((id) => html`
-            <button
-              key=${id}
-              type="button"
-              ...${viewTabs.tab(id)}
-              className=${`ap-viewbtn ${view === id ? 'on' : ''}`}
-              data-testid=${`quotas-tab-${id}`}
-              onClick=${() => props.onNavigate(quotasPath(id))}
-            >
-              ${QUOTAS_VIEW_LABEL[id]}
-            </button>
-          `)}
-        </div>
-      `}
-
       ${resolvedObs.kind === 'failed' && html`
         <div className="ap-error" role="alert">할당량 요약 조회 실패: ${resolvedObs.error.message}</div>
       `}
 
-      <div className="ap-tab-body" ...${views.length > 1 ? viewTabs.panel : {}}>
-      ${view === 'now' && html`
+      ${screen === 'quotas' && html`
         <${QuotasNowView}
           overview=${overview}
           canManageHost=${canManageHost}
           onNavigate=${props.onNavigate}
         />
       `}
-      ${view === 'limits' && html`
+      ${screen === 'quotas-limits' && html`
         <${QuotasLimitsView}
           overview=${overview}
           enrichedScopes=${enrichedScopes}
@@ -579,7 +550,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           onNavigate=${props.onNavigate}
         />
       `}
-      ${view === 'usage' && html`
+      ${screen === 'quotas-usage' && html`
         <${QuotasUsageView}
           overview=${overview}
           historyObs=${historyObs}
@@ -588,7 +559,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
           providerDays=${providerDays}
         />
       `}
-      </div>
     </div>
   `
 }

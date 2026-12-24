@@ -1,5 +1,5 @@
 /**
- * Quotas · 지금: the turns running now, the Exact lane runs open now, the
+ * 「지금 실행」: the turns running now, the Exact lane runs open now, the
  * Keeper and Exact lane lines, and the accounts by the server's standing (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D1, D2, D8, D13).
  */

@@ -649,11 +649,13 @@
   height: 0.4rem;
   border-right: 1px solid currentColor;
   border-bottom: 1px solid currentColor;
-  rotate: -45deg;
+  margin-top: -0.2rem;
+  rotate: 45deg;
 }
 
 .kpt-provider-parts details[open] > .kpt-provider-part-summary::after {
-  rotate: 45deg;
+  margin-top: 0.2rem;
+  rotate: 225deg;
 }
 
 .kpt-provider-part-summary:hover,

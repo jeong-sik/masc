@@ -1,5 +1,5 @@
 /**
- * Quotas · 지금, under the turns: the Exact lane runs open now (RFC
+ * 「지금 실행」, under the turns: the Exact lane runs open now (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D13). One row
  * per run: the lane, who asked or what it reviews, and when it started.
  * Oldest first, so a new run joins at the bottom and the rows above keep

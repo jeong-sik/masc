@@ -237,7 +237,7 @@ describe('provider pool grouping and human naming', () => {
     }
 
     // 1-to-1 attribution parity: every active & silent scope shares the exact same canonical providerTitle
-    // in `제공사별 가용 상태` / `silent` and `humanRuntimeLabel` (`토큰 · 24시간` & `지금 도는 요청`).
+    // in `제공자별 한도` / `silent` and `humanRuntimeLabel` (`토큰 · 24시간`).
     const rtMap = new Map([
       ['claude_code_f2458adc.claude-opus', runtime('claude_code_f2458adc.claude-opus', {
         provider: 'claude_code_f2458adc',

@@ -246,7 +246,6 @@ function PulseTaskLoopDetails(props: {
     <details className="ap-disclosure" data-testid="pulse-task-loop-details">
       <summary className="ap-disclosure-trigger">
         <span>반려·참고 상세${detailNotes.length > 0 ? ` (${detailNotes.length})` : ''}</span>
-        <span aria-hidden="true">▸</span>
       </summary>
       <div className="ap-disclosure-body">
         <div className="pulse-kv-grid">

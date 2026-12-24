@@ -1264,6 +1264,28 @@
   display: none;
 }
 
+/* The one mark of a fold: down while it is closed, up while it is open. */
+.ap-disclosure-trigger::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: -4px 3px 0;
+  border-bottom: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+:is(details[open] > .ap-disclosure-trigger, .ap-disclosure-trigger[aria-expanded="true"])::after {
+  margin-top: 4px;
+  transform: rotate(225deg);
+}
+
+/* What is said beside the name stands next to the mark. */
+.ap-disclosure-trigger > :first-child {
+  margin-inline-end: auto;
+}
+
 .ap-disclosure-trigger:hover {
   background: var(--bg-2);
   color: var(--fg-1);
@@ -1876,10 +1898,6 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   color: var(--fg-1);
   font-weight: 600;
   font-size: var(--fs-13);
-}
-
-.ap-service-picker [aria-expanded="true"] .ap-icon {
-  transform: rotate(180deg);
 }
 
 .ap-service-note {

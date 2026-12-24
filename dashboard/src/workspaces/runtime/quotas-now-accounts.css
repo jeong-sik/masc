@@ -1,4 +1,4 @@
-/* Quotas · 지금: the Keeper and Exact lane lines and the accounts by the
+/* 지금 실행: what has no verified account, and the accounts by the
    server's standing (quotas-now-accounts.ts). */
 
 .qo-keeper-line {
@@ -10,7 +10,6 @@
   font-size: var(--fs-12);
   color: var(--fg-2);
 }
-.qo-keeper-line-label { font-weight: 600; color: var(--fg-1); }
 .qo-keeper-line-note {
   padding: 0;
   border: 0;

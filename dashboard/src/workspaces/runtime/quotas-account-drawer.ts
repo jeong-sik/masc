@@ -1,5 +1,5 @@
 /**
- * The drawer of one account on Quotas · 한도: its badge, what it has left in
+ * The drawer of one account on 「한도」: its badge, what it has left in
  * each window, when it was last spent, its history, the runtimes, lanes and
  * Keepers that use it, and where its credential lives (never the credential).
  */

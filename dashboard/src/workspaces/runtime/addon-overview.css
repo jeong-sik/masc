@@ -224,12 +224,12 @@
   width: 7px;
   height: 7px;
   flex: none;
-  margin-right: 3px;
+  margin: -4px 3px 0;
   border-bottom: 1.5px solid var(--fg-2);
   border-right: 1.5px solid var(--fg-2);
-  transform: rotate(-45deg);
+  transform: rotate(45deg);
 }
-.la-fold[open] > summary::after { transform: rotate(45deg); }
+.la-fold[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
 .la-fold[open] > summary { border-bottom: 1px solid var(--line-1); border-end-end-radius: 0; border-end-start-radius: 0; }
 .la-body {
   display: flex;

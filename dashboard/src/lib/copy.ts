@@ -106,7 +106,9 @@ export const NAV_SUBTAB_COPY = Object.freeze({
  *  A screen's own title is the name on the menu entry that opens it, so the
  *  screens read it from here and from {@link NAV_SUBTAB_COPY}. */
 export const NAV_L2_SEGMENT_COPY = Object.freeze({
-  quotas: { ko: '한도 · 실행', en: 'Limits & Live' },
+  quotas: { ko: '지금 실행', en: 'Running Now' },
+  'quotas-limits': { ko: '한도', en: 'Limits' },
+  'quotas-usage': { ko: '사용량', en: 'Usage' },
   efficiency: { ko: '비용 · 캐시', en: 'Cost & Cache' },
   'job-runs': { ko: '내부 작업 기록', en: 'Internal Job Runs' },
   sandboxes: { ko: '샌드박스 · 디스크', en: 'Sandboxes & Disk' },
@@ -225,7 +227,7 @@ export const COMMON_COPY = Object.freeze({
 export type CommonCopyKey = keyof typeof COMMON_COPY
 
 /** What a running turn is doing. The Keeper chat, the roster line and
- *  Quotas · 지금 say the same state with the same word. Those lines are
+ *  「지금 실행」 say the same state with the same word. Those lines are
  *  written in Korean, so they read `.ko` and stay in one language whatever
  *  the UI language is. */
 export const TURN_ACTIVITY_COPY = Object.freeze({

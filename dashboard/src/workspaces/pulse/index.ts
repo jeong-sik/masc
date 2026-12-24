@@ -5,7 +5,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  * - Hero Strip (`Active Keepers`, `Tasks Done/24h & Verify`, `Turns/24h`),
  *   zero empty `0.000 Candle` box.
  * - Quotas line (open turns, usable and blocked accounts, 24h cost) under the
- *   strip, counted as Quotas · 지금 counts them (RFC quotas D10).
+ *   strip, counted as 「지금 실행」 counts them (RFC quotas D10).
  * - Attention Queue Card (pending Approvals / Keeper Asks / Channel Gate /
  *   Goal confirmations / awaiting verifications / Failed Keepers).
  * - Company Fleet 24h Sparklines (`uPlot` synced to global `timeWindow` + 28–36px portrait avatars).
@@ -870,7 +870,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                       })
                                     }}
                                   >
-                                    추이 ${openSparklines.has(group.group) ? '▾' : '▸'}
+                                    추이 ${openSparklines.has(group.group) ? '▴' : '▾'}
                                   </button>
                                 </div>
                               </div>
@@ -1266,7 +1266,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               >
                 <summary className="ap-disclosure-trigger">
                   <span>Candle · 조회 실패</span>
-                  <span aria-hidden="true">▸</span>
                 </summary>
                 <div className="ap-disclosure-body">
                   <div className="pulse-card-head">

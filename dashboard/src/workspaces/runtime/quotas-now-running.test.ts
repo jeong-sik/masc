@@ -51,7 +51,7 @@ const inTurn = (p: KeeperActiveTurnPreview): KeeperTurnRead => ({
 const turnsOf = (rows: ReadonlyArray<readonly [string, KeeperTurnRead]>): Observed<ReadonlyMap<string, KeeperTurnRead>> =>
   ({ kind: 'value', data: new Map(rows), stale: false, updatedAt: NOW * 1000 })
 
-describe('the turns running now on the now tab (RFC quotas D2)', () => {
+describe('the turns running now on 「지금 실행」 (RFC quotas D2)', () => {
   let host: HTMLElement
 
   beforeEach(() => {

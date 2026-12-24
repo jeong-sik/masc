@@ -20,6 +20,8 @@ export const ROUTE = {
   knowledgeMemory: '/knowledge/memory',
   keepers: '/keepers',
   runtimeQuotas: '/observability/quotas',
+  runtimeQuotasLimits: '/observability/quotas/limits',
+  runtimeQuotasUsage: '/observability/quotas/usage',
   runtimeEfficiency: '/observability/efficiency',
   jobRuns: '/observability/job-runs',
   runtimeTools: '/observability/tools',
@@ -268,22 +270,6 @@ export const KEEPER_SLACK_BOT_SECTION = 'slack-bot'
 export function keeperSlackBotPath(keeper: string): string {
   const params = new URLSearchParams({ section: KEEPER_SLACK_BOT_SECTION })
   return `${keeperPath(keeper, 'config')}?${params}`
-}
-
-/** The tabs of the Quotas page, in the order the page shows them. The bare
- *  Quotas path opens the first. */
-export const QUOTAS_VIEWS = ['now', 'limits', 'usage'] as const
-
-export type QuotasView = (typeof QUOTAS_VIEWS)[number]
-
-/** The Quotas tab a path segment names; an unknown or missing one is `now`. */
-export function parseQuotasView(segment: string | undefined): QuotasView {
-  return QUOTAS_VIEWS.find((view) => view === segment) ?? 'now'
-}
-
-/** The path of one Quotas tab. */
-export function quotasPath(view: QuotasView): string {
-  return `${ROUTE.runtimeQuotas}/${view}`
 }
 
 /** The path of one Settings section. */

@@ -34,8 +34,6 @@ import {
   keeperPath,
   MUSIC_STUDIO_SEGMENT,
   musicStudioPath,
-  parseQuotasView,
-  quotasPath,
   ROUTE,
   settingsSectionPath,
   type KeeperEntityTab,
@@ -212,7 +210,9 @@ export interface SubrouteMeta {
 /** Per-subroute RBAC & provenance SSOT for Observability (independent of grouped L1 tabs). */
 export const OBSERVABILITY_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
   { id: 'pulse', labelCopy: NAV_SUBTAB_COPY.pulse, path: ROUTE.pulse, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-  { id: 'quotas', labelCopy: NAV_L2_SEGMENT_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'quotas', labelCopy: NAV_L2_SEGMENT_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', defaultProvenance: 'SYNCED' },
+  { id: 'quotas-limits', labelCopy: NAV_L2_SEGMENT_COPY['quotas-limits'], path: ROUTE.runtimeQuotasLimits, access: 'admin', defaultProvenance: 'SYNCED' },
+  { id: 'quotas-usage', labelCopy: NAV_L2_SEGMENT_COPY['quotas-usage'], path: ROUTE.runtimeQuotasUsage, access: 'admin', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'efficiency', labelCopy: NAV_L2_SEGMENT_COPY.efficiency, path: ROUTE.runtimeEfficiency, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'job-runs', labelCopy: NAV_L2_SEGMENT_COPY['job-runs'], path: ROUTE.jobRuns, access: 'admin', defaultProvenance: 'SYNCED' },
   { id: 'tools', labelCopy: NAV_SUBTAB_COPY.tools, path: ROUTE.runtimeTools, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
@@ -318,7 +318,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     defaultProvenance: 'LIVE SSE',
     subtabs: [
       { id: 'pulse', labelCopy: NAV_SUBTAB_COPY.pulse, path: ROUTE.pulse, access: 'member', activeSubroutes: ['pulse'], supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-      { id: 'quotas', labelCopy: NAV_SUBTAB_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', activeSubroutes: ['quotas', 'efficiency', 'job-runs'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'quotas', labelCopy: NAV_SUBTAB_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', activeSubroutes: ['quotas', 'quotas-limits', 'quotas-usage', 'efficiency', 'job-runs'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'tools', labelCopy: NAV_SUBTAB_COPY.tools, path: ROUTE.runtimeTools, access: 'member', activeSubroutes: ['tools'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'sandboxes', labelCopy: NAV_SUBTAB_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', activeSubroutes: ['sandboxes', 'logs'], defaultProvenance: 'SYNCED' },
     ],
@@ -391,7 +391,9 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'knowledge-artifacts', workspace: 'knowledge', subroute: 'artifacts', path: ROUTE.knowledgeArtifacts, keywords: ['artifact', 'html', 'markdown', '아티팩트', '산출물'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
   { id: 'knowledge-memory', workspace: 'knowledge', subroute: 'memory', path: ROUTE.knowledgeMemory, keywords: ['memory', 'world', 'conflict', 'diff', '기억', '메모리', '공유 기억', '세계 기억', '월드 메모리'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'obs-pulse', workspace: 'observability', subroute: 'pulse', path: ROUTE.pulse, keywords: ['overview', 'pulse', 'kpi', 'heartbeat', '펄스', '관측', '개요'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-  { id: 'obs-quotas', workspace: 'observability', subroute: 'quotas', path: ROUTE.runtimeQuotas, keywords: ['provider', 'quota', 'rate limit', '429', '프로바이더', '할당량', 'codex', 'claude', 'antigravity', 'glm', 'kimi', '한도', '사용량', '제공자'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'obs-quotas', workspace: 'observability', subroute: 'quotas', path: ROUTE.runtimeQuotas, keywords: ['running', 'live', 'turn', 'keeper', 'account', '실행', '도는 것', '턴', '계정', '막힘', '제공자'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'obs-quotas-limits', workspace: 'observability', subroute: 'quotas-limits', path: ROUTE.runtimeQuotasLimits, keywords: ['provider', 'quota', 'rate limit', '429', '프로바이더', '할당량', 'codex', 'claude', 'antigravity', 'glm', 'kimi', '한도', '잔액', '제공자'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'obs-quotas-usage', workspace: 'observability', subroute: 'quotas-usage', path: ROUTE.runtimeQuotasUsage, keywords: ['provider', 'usage', 'token', '프로바이더', '사용량', '사용률', '토큰', '제공자'], access: 'admin', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'obs-efficiency', workspace: 'observability', subroute: 'efficiency', path: ROUTE.runtimeEfficiency, keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율', 'prompt', 'token', '토큰', '비용'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'obs-job-runs', workspace: 'observability', subroute: 'job-runs', path: ROUTE.jobRuns, keywords: ['job', 'run', 'history', 'exact', 'judge', 'verifier', 'librarian', '내부 작업', '기록', '이력', '검증', '심판'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-tools', workspace: 'observability', subroute: 'tools', path: ROUTE.runtimeTools, keywords: ['tool', 'skill', '도구', 'mcp', 'skills', '스킬', '호출', '실패율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
@@ -620,26 +622,12 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
   }
 
   if (head === 'observability') {
-    const valid = OBSERVABILITY_SUBROUTES
-    const requested = (segments[1] ?? 'pulse').toLowerCase()
-    const tab = valid.find((t) => t.id === requested) ?? valid[0]!
-    if (tab.id === 'quotas') {
-      // The bare path stays bare, like the Account profile; the time window
-      // reads only usage, the other two tabs are always now.
-      const segment = segments[2]?.toLowerCase()
-      const view = parseQuotasView(segment)
-      return {
-        path: segment === view ? quotasPath(view) : ROUTE.runtimeQuotas,
-        workspace: 'observability',
-        subroute: tab.id,
-        entityId: undefined,
-        entityTab: view,
-        query,
-        access: tab.access,
-        supportsTimeWindow: view === 'usage' && tab.supportsTimeWindow === true,
-        defaultProvenance: tab.defaultProvenance ?? 'SYNCED',
-      }
+    // A screen may own two segments; an address below no screen opens the one above it.
+    const at = (depth: number) => {
+      const path = `/${segments.slice(0, depth).join('/').toLowerCase()}`
+      return OBSERVABILITY_SUBROUTES.find((screen) => screen.path === path)
     }
+    const tab = at(3) ?? at(2) ?? OBSERVABILITY_SUBROUTES[0]!
     return {
       path: tab.path,
       workspace: 'observability',

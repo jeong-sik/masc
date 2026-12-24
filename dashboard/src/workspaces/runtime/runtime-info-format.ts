@@ -163,13 +163,13 @@ export function runtimeIdentityParts(
 export function failedAttemptReasonLabel(failure: RuntimeAttemptFailure): string {
   switch (failure) {
     case 'server_error':
-      return '제공사 서버 오류'
+      return '제공자 서버 오류'
     case 'provider_capacity':
-      return '제공사 용량 부족'
+      return '제공자 용량 부족'
     case 'network_transient':
       return '일시적 네트워크 오류'
     case 'provider_timeout':
-      return '제공사 응답 시간 초과'
+      return '제공자 응답 시간 초과'
     default: {
       const unreachable: never = failure
       return unreachable

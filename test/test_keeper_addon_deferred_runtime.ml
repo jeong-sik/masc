@@ -183,26 +183,29 @@ let test_actual_deferred_worker_lifecycle () =
       config with
      | Ok count -> check int "loader has one real current metadata owner" 1 count
      | Error error -> fail (Keeper_owner_registry.install_error_to_string error));
-    let package = Lane_addon_manifest.load ~path:"../addons/candle-appraiser/lane.toml"
-      |> Result.map_error Lane_addon_manifest.error_to_string |> get in
+    (* The server carries this package, so the declaration names it. It resolves
+       to the folder [masc carried-addon-setup] writes. *)
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let carried = Lane_addon_carried.Candle_appraiser in
+    ignore (io (fun () -> Lane_addon_carried.install ~packages carried)
+      |> Result.map_error (Lane_addon_carried.install_error_to_string carried) |> get);
     let directory = R.configuration_directory config in
     let source = Filename.concat directory "actual-deferred.toml" in
-    (* The package is the repository's, outside this test workspace, so the
-       declaration carries the operator's line (RFC
-       lane-declaration-operator-authority 6.3). *)
     let declaration enabled = Printf.sprintf {|id = "actual-deferred"
 operator_authority = true
 enabled = %b
 run_id = "actual-deferred"
-manifest_path = %S
+package = %S
 [binding]
 sources = []
-|} enabled (Filename.concat package.directory "lane.toml") in
+|} enabled (Lane_addon_carried.name carried) in
     let reconcile () = R.reconcile_configuration ~config ~directory |> get |> ignore in
     let enabled value = io (fun () -> write source (declaration value));reconcile () in
     (* A second, admitted addon export keeps the deferred listing non-empty,
        so the denied bundle below still carries the discovery loader. Its
-       repository manifest is outside the test workspace too. *)
+       repository manifest is outside this test workspace, so the declaration
+       carries the operator's line (RFC lane-declaration-operator-authority
+       6.3). *)
     let second_package = Lane_addon_manifest.load ~path:"fixtures/lane-addons/companion/lane.toml"
       |> Result.map_error Lane_addon_manifest.error_to_string |> get in
     let second_source = Filename.concat directory "actual-deferred-companion.toml" in

@@ -719,7 +719,7 @@ let with_unified_autonomous_cycle ?(last_turn_id = 0) ?(takes_up = takes_nothing
                               ~hitl_resolutions
                               ~shared_context:!shared_context ()) with
                       | Ok (`Ran result) -> result
-                      | Ok (`Busy reason) -> fail (Keeper_owner.autonomous_block_to_string reason)
+                      | Ok (`Busy reason) -> fail (Keeper_turn_slot.autonomous_block_to_string reason)
                       | Ok `Interrupted -> fail "fixture autonomous child was interrupted"
                       | Error error -> fail (Keeper_owner_registry.command_error_to_string error)
                     in

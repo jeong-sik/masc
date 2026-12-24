@@ -3217,14 +3217,14 @@ let test_live_chat_stream_ownership_roundtrip () =
       (admitted_reply events) (tui_live_stream_reply events)
   done
 
-(* Query.keeperTurns: Keeper_turn_preview and Keeper_owner.turn_lane projected
+(* Query.keeperTurns: Keeper_turn_preview and Keeper_turn_slot.turn_lane projected
    through GraphQL round-trip cleanly into Wire_fleet.active_turn. *)
 let test_keeper_turns_preview_roundtrip () =
   let module Preview = Masc.Keeper_turn_preview in
   let gql_lane = function
-    | Masc.Keeper_owner.Autonomous -> "AUTONOMOUS"
-    | Masc.Keeper_owner.Chat_operation -> "CHAT_OPERATION"
-    | Masc.Keeper_owner.Maintenance -> "MAINTENANCE"
+    | Masc.Keeper_turn_slot.Autonomous -> "AUTONOMOUS"
+    | Masc.Keeper_turn_slot.Chat_operation -> "CHAT_OPERATION"
+    | Masc.Keeper_turn_slot.Maintenance -> "MAINTENANCE"
   in
   let gql_activity = function
     | Preview.Preparing -> "PREPARING"
@@ -3378,7 +3378,7 @@ let test_keeper_turns_preview_roundtrip () =
                                   [
                                     ( "lane",
                                       `String
-                                        (gql_lane Masc.Keeper_owner.Autonomous) );
+                                        (gql_lane Masc.Keeper_turn_slot.Autonomous) );
                                     ("turnRef", `String "trace-rt#42");
                                     ("startedAtUnix", `Float 1795503000.0);
                                     ("interruptToken", `String "itok-rt-1");
@@ -3397,7 +3397,7 @@ let test_keeper_turns_preview_roundtrip () =
                                   [
                                     ( "lane",
                                       `String
-                                        (gql_lane Masc.Keeper_owner.Chat_operation)
+                                        (gql_lane Masc.Keeper_turn_slot.Chat_operation)
                                     );
                                     ("turnRef", `Null);
                                     ("startedAtUnix", `Float 1795503010.0);

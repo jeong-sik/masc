@@ -85,7 +85,7 @@ type keepalive_cycle_status =
           No turn ran and nothing advanced the failure streak. *)
   | Turn_cycle_interrupted
   | Turn_cycle_crashed
-  | Turn_cycle_busy of Keeper_owner.autonomous_block
+  | Turn_cycle_busy of Keeper_turn_slot.autonomous_block
   | Turn_cycle_rested
       (** The turn ended as {!Keeper_unified_turn.Turn_rested}: the provider
           stated when its quota resets and the refused attempt had no tool
@@ -102,7 +102,7 @@ type work_heartbeat_action =
   | Preserve_work_heartbeat
 
 type keepalive_cycle_action =
-  | Defer_autonomous_work of Keeper_owner.autonomous_block
+  | Defer_autonomous_work of Keeper_turn_slot.autonomous_block
   | Skip_interrupted_turn
   | Skip_unadmitted_cycle
       (** No turn status and no work-health refresh; the refusing site

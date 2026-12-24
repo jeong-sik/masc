@@ -189,7 +189,7 @@ let write keeper ts text =
     Keeper_chat_operation_payload.input_to_json ~message:text ~user_blocks:[]
       ~turn_instructions:None ~surface_context:None ~attachments:[]
   in
-  let ({ existing; _ } : Keeper_owner.operation_acceptance) =
+  let ({ existing; _ } : Keeper_operation_inventory.operation_acceptance) =
     Keeper_owner_registry.submit_operation ~base_path:keeper.config.base_path ~keeper_name
       ~operation_id:(get (Op.Operation_id.of_string ts)) ~source ~input
     |> require Keeper_owner_registry.command_error_to_string

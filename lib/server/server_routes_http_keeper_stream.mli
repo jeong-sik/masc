@@ -399,7 +399,7 @@ val operation_runner :
   state:Mcp_server.server_state ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   turn_reactions:Server_slack_turn_reactions.t ->
-  Keeper_owner.operation_runner
+  Keeper_operation_runner.operation_runner
 (** Production runner installed into every Keeper Owner. It leaves the FIFO
     head Queued until the Keeper registry entry exists and is healthy, then
     claims exactly once, streams events by runtime base, Keeper and operation id,
@@ -480,7 +480,7 @@ module For_testing : sig
     operation_state:(unit -> (Keeper_chat_operation.state, string) result) ->
     pending_continuation:(unit -> (Keeper_direct_gate_continuation.pending option, string) result) ->
     outcome:queued_turn_outcome option -> delivery:(unit, string) result ->
-    Keeper_owner.operation_execution
+    Keeper_operation_runner.operation_execution
   val parse_request :
     ?base_path:string ->
     media_store:Agent_core.History.media_store ->
@@ -636,7 +636,7 @@ module For_testing : sig
     keeper_name:string ->
     claimed_operation_id:Keeper_owner.Chat_operation.Operation_id.t option ->
     operations:Keeper_chat_operation.t list ->
-    execution:Keeper_owner.operation_execution ->
+    execution:Keeper_operation_runner.operation_execution ->
     unit
   val on_queued_operation_cancelled :
     base_path:string ->

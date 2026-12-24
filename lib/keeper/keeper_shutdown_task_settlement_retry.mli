@@ -8,7 +8,7 @@ type error =
   | Store_error of Keeper_shutdown_store.error
   | Ineligible_operation
   | Owner_unavailable of Keeper_owner_registry.lookup_error
-  | Owner_observation_failed of Keeper_owner.error
+  | Owner_observation_failed of Keeper_owner_error.error
   | Owner_stopping
   | Owner_metadata_absent
   | Owner_trace_changed

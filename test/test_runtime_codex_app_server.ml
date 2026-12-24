@@ -4988,7 +4988,7 @@ steps = [%s]
                               let settlement = match Keeper_owner_registry.run_autonomous_turn
                                   ~base_path ~keeper_name:meta.name (fun () -> with_turn run) with
                                 | Ok (`Ran settlement) -> settlement
-                                | Ok (`Busy block) -> fail (Keeper_owner.autonomous_block_to_string block)
+                                | Ok (`Busy block) -> fail (Keeper_turn_slot.autonomous_block_to_string block)
                                 | Ok `Interrupted -> fail "production fixture Owner child was interrupted"
                                 | Error error -> fail (Keeper_owner_registry.command_error_to_string error) in
                               (* Read while the turn's runtime catalog is

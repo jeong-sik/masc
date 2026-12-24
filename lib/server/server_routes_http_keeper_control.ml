@@ -273,7 +273,7 @@ let handle_keeper_turns_list state request reqd =
         let turn_json =
           match Keeper_owner.turn_in_flight owner with
           | None -> `Null
-          | Some (turn : Keeper_owner.turn_in_flight) ->
+          | Some (turn : Keeper_turn_slot.turn_in_flight) ->
             (* The live glance rides only a running turn: the preview plane
                is process memory that outlives turn end unread, and gating
                it here is what keeps a stale tail unreachable. *)
@@ -293,7 +293,7 @@ let handle_keeper_turns_list state request reqd =
                   preview
             in
             `Assoc
-              [ ("lane", `String (Keeper_owner.turn_lane_to_string turn.lane))
+              [ ("lane", `String (Keeper_turn_slot.turn_lane_to_string turn.lane))
               ; ("turn_ref", match Keeper_autonomous_stream.current ~base_path:config.base_path ~keeper_name with
                    | None -> `Null | Some turn_ref -> Ids.Turn_ref.to_yojson turn_ref)
               ; ("started_at_unix", `Float turn.started_at)
@@ -509,8 +509,8 @@ let handle_keeper_run_next state ~actor request reqd =
             ~base_path ~keeper_name:name ~operation_id ~interrupt_token:token () with
           | Error error -> respond_error `Conflict (Keeper_chat_public_error.of_command_error error)
               (Keeper_owner_registry.command_error_to_string error)
-          | Ok Keeper_owner.Run_next_paused -> respond_error `Conflict Keeper_paused "Keeper is explicitly paused; resume it before run-next"
-          | Ok (Keeper_owner.Run_next_applied result) ->
+          | Ok Keeper_turn_slot.Run_next_paused -> respond_error `Conflict Keeper_paused "Keeper is explicitly paused; resume it before run-next"
+          | Ok (Keeper_turn_slot.Run_next_applied result) ->
             let interrupt_error = Option.map
                 (control_public_error Server_keeper_chat_public_error.Interrupt_failed)
                 result.interrupt_error in
@@ -575,8 +575,8 @@ let handle_keeper_turn_interrupt ~actor state request reqd =
           | Ok (result, control_token) ->
             ("chat_control_token", `String control_token) ::
             (match result with
-             | Keeper_owner.Pending_admission_paused -> ["signalled", `Bool false; "paused", `Bool true; "reason", `String "paused_pending_admission"]
-             | Keeper_owner.Interrupt_result Operation_interrupt_signalled -> ["signalled", `Bool true]
+             | Keeper_turn_slot.Pending_admission_paused -> ["signalled", `Bool false; "paused", `Bool true; "reason", `String "paused_pending_admission"]
+             | Keeper_turn_slot.Interrupt_result Operation_interrupt_signalled -> ["signalled", `Bool true]
              | Interrupt_result (Operation_not_current _) -> ["signalled", `Bool false; "reason", `String "observed_turn_changed"]
              | Interrupt_result Operation_settling -> ["signalled", `Bool false; "reason", `String "settling"]
              | Interrupt_result Operation_maintenance_running ->
@@ -601,8 +601,8 @@ let handle_keeper_turn_interrupt ~actor state request reqd =
                | Ok (result, control_token) ->
                  ("chat_control_token", `String control_token) ::
                  (match result with
-                  | Keeper_owner.Pending_admission_paused -> ["signalled", `Bool false; "paused", `Bool true; "reason", `String "paused_pending_admission"]
-                  | Keeper_owner.Interrupt_result Operation_interrupt_signalled -> ["signalled", `Bool true]
+                  | Keeper_turn_slot.Pending_admission_paused -> ["signalled", `Bool false; "paused", `Bool true; "reason", `String "paused_pending_admission"]
+                  | Keeper_turn_slot.Interrupt_result Operation_interrupt_signalled -> ["signalled", `Bool true]
                   | Interrupt_result (Operation_not_current {running_operation_id}) ->
                     ["signalled", `Bool false; "reason", `String "operation_not_current"] @
                     Option.fold ~none:[] ~some:(fun id -> ["current_request_id", `String (Keeper_chat_operation.Operation_id.to_string id)]) running_operation_id

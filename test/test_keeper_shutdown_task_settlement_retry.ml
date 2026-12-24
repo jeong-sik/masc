@@ -187,7 +187,7 @@ let test_live_owner_child_and_registered_lane_are_refused () =
   with_fixture ~claimed:0 (fun ~config ~operation ->
     let owner = require Keeper_owner_registry.lookup_error_to_string
       (Keeper_owner_registry.get ~base_path:config.base_path ~keeper_name:operation.keeper_name) in
-    ignore (require Keeper_owner.error_to_string (Keeper_owner.transition_shutdown owner
+    ignore (require Keeper_owner_error.error_to_string (Keeper_owner.transition_shutdown owner
       ~from_operation_id:operation.operation_id ~to_operation_id:None));
     Eio.Switch.run @@ fun sw ->
     let started, start = Eio.Promise.create () in
@@ -198,7 +198,7 @@ let test_live_owner_child_and_registered_lane_are_refused () =
         Eio.Promise.resolve start (); Eio.Promise.await release) in
       Eio.Stream.add ended result);
     Eio.Promise.await started;
-    ignore (require Keeper_owner.error_to_string
+    ignore (require Keeper_owner_error.error_to_string
       (Keeper_owner.restore_shutdown owner ~operation_id:operation.operation_id));
     Fun.protect ~finally:(fun () -> Eio.Promise.resolve finish ()) (fun () ->
       assert_refused_unchanged ~config ~operation (function Retry.Owner_turn_present -> true | _ -> false)

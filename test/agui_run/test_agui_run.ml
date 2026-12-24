@@ -770,7 +770,7 @@ let test_a_batch_member_attaches_and_ends_with_its_batch () =
   let claimed, signal_claimed = Eio.Promise.create () in
   let finish, release_finish = Eio.Promise.create () in
   let executions = ref 0 in
-  let failed kind detail = Keeper_owner.Operation_failed { kind; detail; issue = None; outcome_ref = None } in
+  let failed kind detail = Keeper_operation_runner.Operation_failed { kind; detail; issue = None; outcome_ref = None } in
   let execute ~sw:_ ~keeper_name:_ ~claim =
     incr executions;
     ignore (Eio.Promise.try_resolve signal_before_claim () : bool);
@@ -781,7 +781,7 @@ let test_a_batch_member_attaches_and_ends_with_its_batch () =
       Eio.Promise.await finish;
       failed Keeper_chat_operation.Turn_exception "the batch ends"
     | Ok None -> failed Keeper_chat_operation.No_queued_operation "nothing to claim"
-    | Error error -> failed Keeper_chat_operation.Store_unavailable (Keeper_owner.error_to_string error)
+    | Error error -> failed Keeper_chat_operation.Store_unavailable (Keeper_owner_error.error_to_string error)
   in
   with_server ~execute (fun server ->
     let first = post server (run_input ~run_id:"run-1" [ user ~id:"u1" (`String "first") ]) in

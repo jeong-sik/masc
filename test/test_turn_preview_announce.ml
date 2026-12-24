@@ -174,7 +174,7 @@ let test_a_burst_is_sent_once_after_the_interval () =
         match Keeper_owner.run_maintenance_if_idle owner observe_turn with
         | Ok (`Ran ()) -> ()
         | Ok (`Busy _) -> fail "the registered Owner should be idle"
-        | Error err -> fail (Keeper_owner.error_to_string err)))
+        | Error err -> fail (Keeper_owner_error.error_to_string err)))
 ;;
 
 (* A person's Keeper turn tells the account observer stream its progress at

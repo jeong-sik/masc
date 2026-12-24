@@ -118,7 +118,7 @@ type keepalive_cycle_status =
   | Turn_cycle_owner_rejected
   | Turn_cycle_interrupted
   | Turn_cycle_crashed
-  | Turn_cycle_busy of Keeper_owner.autonomous_block
+  | Turn_cycle_busy of Keeper_turn_slot.autonomous_block
   | Turn_cycle_rested
 
 type cycle_turn_result =
@@ -130,7 +130,7 @@ type work_heartbeat_action =
   | Preserve_work_heartbeat
 
 type keepalive_cycle_action =
-  | Defer_autonomous_work of Keeper_owner.autonomous_block
+  | Defer_autonomous_work of Keeper_turn_slot.autonomous_block
   | Skip_interrupted_turn
   | Skip_unadmitted_cycle
   | Record_turn_status of cycle_turn_result * work_heartbeat_action
@@ -164,7 +164,7 @@ let owner_turn_rejection_cycle_status
   : keepalive_cycle_status
   =
   match error with
-  | Keeper_owner_registry.Command_rejected Keeper_owner.Owner_stopping
+  | Keeper_owner_registry.Command_rejected Keeper_owner_error.Owner_stopping
   | Keeper_owner_registry.Command_lookup_failed
       Keeper_owner_registry.Inventory_stopping -> Turn_cycle_without_turn
   | Keeper_owner_registry.Command_lookup_failed
@@ -174,11 +174,11 @@ let owner_turn_rejection_cycle_status
       | Keeper_owner_registry.Owner_initialization_failed _ )
   | Keeper_owner_registry.Command_lifecycle_reserved _
   | Keeper_owner_registry.Command_rejected
-      ( Keeper_owner.Reducer_rejected _
-      | Keeper_owner.Operation_rejected _
-      | Keeper_owner.Store_unavailable _
-      | Keeper_owner.Store_fenced _
-      | Keeper_owner.Owner_closed ) -> Turn_cycle_owner_rejected
+      ( Keeper_owner_error.Reducer_rejected _
+      | Keeper_owner_error.Operation_rejected _
+      | Keeper_owner_error.Store_unavailable _
+      | Keeper_owner_error.Store_fenced _
+      | Keeper_owner_error.Owner_closed ) -> Turn_cycle_owner_rejected
 ;;
 
 (* What a failed cycle leaves the next one (RFC-provider-path-rest). A rest
@@ -1830,12 +1830,12 @@ let run_keepalive_unified_turn
          ~meta:meta_after_triage
          ~decided_channel:!decided_channel
          ~wake:!outcome_wake)
-  | Ok (`Busy ((Keeper_owner.Turn_busy (Some in_flight)) as block)) ->
+  | Ok (`Busy ((Keeper_turn_slot.Turn_busy (Some in_flight)) as block)) ->
     Log.Keeper.info
       ~keeper_name:meta_after_triage.name
       "keeper owner busy before stimulus intake: %s"
-      (Keeper_owner.autonomous_block_to_string
-         (Keeper_owner.Turn_busy (Some in_flight)));
+      (Keeper_turn_slot.autonomous_block_to_string
+         (Keeper_turn_slot.Turn_busy (Some in_flight)));
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_busy block
     ; waiting_for_slack = false
@@ -1848,9 +1848,9 @@ let run_keepalive_unified_turn
     }
   | Ok
       (`Busy
-        (( Keeper_owner.Turn_busy None
-         | Keeper_owner.Admission_paused
-         | Keeper_owner.Shutdown_requested _ ) as block)) ->
+        (( Keeper_turn_slot.Turn_busy None
+         | Keeper_turn_slot.Admission_paused
+         | Keeper_turn_slot.Shutdown_requested _ ) as block)) ->
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_busy block
     ; waiting_for_slack = false
@@ -2146,13 +2146,13 @@ let run_heartbeat_loop
               m.name
               ~reasons:
                 [ "keeper_owner_"
-                  ^ Keeper_owner.autonomous_block_kind block
+                  ^ Keeper_turn_slot.autonomous_block_kind block
                 ];
             Log.Keeper.info
               ~keeper_name:m.name
               "Keeper Owner deferred autonomous work: %s; this keepalive cycle \
                records no turn status, crash, or work-health refresh"
-              (Keeper_owner.autonomous_block_to_string block)
+              (Keeper_turn_slot.autonomous_block_to_string block)
          | Skip_interrupted_turn ->
            Log.Keeper.info
              ~keeper_name:m.name

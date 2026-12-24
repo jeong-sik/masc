@@ -413,7 +413,7 @@ let attach ~base_path ~keeper_name operation_id =
   match operation with
   | None -> Error `Gone
   | Some operation ->
-    Ok { Keeper_owner.operation; existing = true; queued_count = projection.queued_count }
+    Ok { Keeper_operation_inventory.operation; existing = true; queued_count = projection.queued_count }
 ;;
 
 let public_error_frame ~keeper_name ~incident_id kind ~detail =
@@ -450,7 +450,7 @@ type turn =
    its live frames. An operation already there sends the snapshot and end
    now when it settled, or once it settles (RFC D3 「이벤트 순서」). *)
 let serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn
-    (acceptance : Keeper_owner.operation_acceptance) =
+    (acceptance : Keeper_operation_inventory.operation_acceptance) =
   let operation = acceptance.operation in
   let operation_key = Keeper_chat_operation.Operation_id.to_string turn.operation_id in
   let rows () =

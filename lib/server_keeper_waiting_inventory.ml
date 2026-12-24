@@ -874,9 +874,9 @@ let owner_shutdown_rows ~config keeper_name = function
   let in_flight_detail =
     match in_flight with
     | None -> `Null
-    | Some (info : Keeper_owner.turn_in_flight) ->
+    | Some (info : Keeper_turn_slot.turn_in_flight) ->
       `Assoc
-        [ "lane", `String (Keeper_owner.turn_lane_to_string info.lane)
+        [ "lane", `String (Keeper_turn_slot.turn_lane_to_string info.lane)
         ; "started_at", `Float info.started_at
         ; "started_at_iso", unix_iso_json (Some info.started_at)
         ]

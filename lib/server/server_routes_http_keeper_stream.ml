@@ -3028,12 +3028,12 @@ let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~failure_issue
   (* A state read can itself fail after the turn published its terminal.
      Keep that publication alongside whichever failure the Owner accepts. *)
   let failed ?outcome_ref kind detail =
-    Keeper_owner.Operation_failed { kind; detail; issue = failure_issue; outcome_ref } in
+    Keeper_operation_runner.Operation_failed { kind; detail; issue = failure_issue; outcome_ref } in
   match operation_state () with
   | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
   | Ok Keeper_chat_operation.Queued ->
     (match pending_continuation () with
-     | Ok (Some _) -> Keeper_owner.Operation_deferred
+     | Ok (Some _) -> Keeper_operation_runner.Operation_deferred
      | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
      | Ok None -> failed Keeper_chat_operation.Turn_invariant
          "queued operation has no committed continuation")
@@ -3046,7 +3046,7 @@ let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~failure_issue
          "Owner operation returned no terminal turn outcome"
      | Some (Delivered { outcome_ref }) ->
        match delivery with
-       | Ok () -> Keeper_owner.Operation_succeeded { outcome_ref }
+       | Ok () -> Keeper_operation_runner.Operation_succeeded { outcome_ref }
        | Error detail -> failed ~outcome_ref Keeper_chat_operation.Delivery_failed detail)
   | Ok (Keeper_chat_operation.Succeeded _ | Keeper_chat_operation.Failed _ | Keeper_chat_operation.Cancelled _) ->
     failed Keeper_chat_operation.Turn_invariant "claimed operation was already terminal"
@@ -3264,16 +3264,16 @@ let create_operation_event_bus ~sw ~base_path ~keeper_name ~continuation_channel
   in
   Keeper_chat_events.create ~first_seq ?now ~recorder:{ sw; record } ()
 
-let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_executor =
+let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.operation_executor =
   let base_path = (Mcp_server.workspace_config state).base_path in
   fun ~sw ~keeper_name ~claim ->
   let failed ?outcome_ref kind detail =
-    Keeper_owner.Operation_failed { kind; detail; issue = None; outcome_ref }
+    Keeper_operation_runner.Operation_failed { kind; detail; issue = None; outcome_ref }
   in
   let execute_admitted admission_token =
     match claim () with
     | Error error ->
-      failed Keeper_chat_operation.Store_unavailable (Keeper_owner.error_to_string error)
+      failed Keeper_chat_operation.Store_unavailable (Keeper_owner_error.error_to_string error)
     | Ok None ->
       failed
         Keeper_chat_operation.No_queued_operation
@@ -3891,8 +3891,8 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
        The same failure explains every operation in this batch. *)
     let failure_detail =
       match execution with
-      | Keeper_owner.Operation_succeeded _ | Keeper_owner.Operation_deferred -> None
-      | Keeper_owner.Operation_failed { detail; _ } ->
+      | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_deferred -> None
+      | Keeper_operation_runner.Operation_failed { detail; _ } ->
         let masked () =
           let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
           Keeper_secret_redaction.redact_text redaction detail
@@ -3944,7 +3944,7 @@ let on_queued_operation_cancelled ~base_path ~keeper_name ~operations =
     operations
 ;;
 
-let operation_runner ~state ~clock ~turn_reactions : Keeper_owner.operation_runner =
+let operation_runner ~state ~clock ~turn_reactions : Keeper_operation_runner.operation_runner =
   let base_path = (Mcp_server.workspace_config state).base_path in
   { ready =
       (fun ~keeper_name ->
@@ -4324,10 +4324,10 @@ let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request r
       (* The response head: RUN_STARTED with how the submit was taken
          (RFC-agui-1-0-conformance D2 「응답 머리」). *)
       let head_frame (acceptance, interactive) =
-        let operation = acceptance.Keeper_owner.operation in
+        let operation = acceptance.Keeper_operation_inventory.operation in
         let state = operation_run_state operation.state in
         let interactive =
-          Option.map (fun (receipt : Keeper_owner.interactive_receipt) ->
+          Option.map (fun (receipt : Keeper_turn_slot.interactive_receipt) ->
             let public_interrupt_error detail =
               let public = Server_keeper_chat_public_error.make
                   ~incident_id:operation_id Interrupt_failed in
@@ -4377,7 +4377,7 @@ let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request r
       (* Replay before live: the journal from [since_seq] on goes out
          through the same pure projection the live adapter uses, with the ts
          the bus stamped, so the bytes equal the frames the client missed. *)
-      let replay_frames (acceptance : Keeper_owner.operation_acceptance) =
+      let replay_frames (acceptance : Keeper_operation_inventory.operation_acceptance) =
         match acceptance.existing, payload.since_seq with
         | true, resume ->
           journal_replay_frames ~base_path ~keeper_name:payload.name ~operation_id ~resume

@@ -84,16 +84,17 @@ let usage_delta ?(turns = 1) () : Reducer.usage_delta =
 (* A turn commit that adds one usage delta and keeps every other runtime
    field. [meta] is the snapshot the owner holds, so the trace id matches and
    the identity check passes. *)
-let usage_commit ?next_trace_id (meta : Keeper_meta_contract.keeper_meta)
+let usage_commit ?next_trace_id ?(usage = usage_delta ())
+      ?(proactive_observation = Reducer.Unchanged) (meta : Keeper_meta_contract.keeper_meta)
   : Reducer.meta_command
   =
   Commit_turn_runtime
     { expected_trace_id = meta.runtime.trace_id
-    ; usage = usage_delta ()
+    ; usage
     ; counters = { proactive_count = 0; proactive_visible_count = 0 }
     ; next_keeper_id = meta.keeper_id
     ; next_trace_id = Option.value next_trace_id ~default:meta.runtime.trace_id
-    ; proactive_observation = Unchanged
+    ; proactive_observation
     ; usage_cursor = Unchanged
     ; last_usage_resolution = Unchanged
     ; message_scope_ack_id = Unchanged
@@ -700,6 +701,48 @@ let test_store_failure_fences_mutations () =
       false
       (holds_fixture_task (Option.get projection.meta))
   | Error error -> fail ("store fence blocked exact projection: " ^ Owner.error_to_string error)
+;;
+
+(* The reader treats a file it cannot decode as no meta, so such a meta is
+   refused before the store is asked. Nothing was written, so nothing is fenced:
+   the next command commits. *)
+let test_meta_that_would_not_read_back_fails_only_its_command () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let written = ref [] in
+  let store =
+    { Owner.replace = (fun meta -> written := meta :: !written; Ok ())
+    ; remove = (fun _ -> Ok ())
+    }
+  in
+  let meta = make_meta "refused-write" in
+  let owner =
+    owner_ok (start_owner ~sw ~store ~keeper_name:meta.name ~initial_meta:(Some meta))
+  in
+  (* The usage of a turn is checked before the meta is built; this time is not. *)
+  let not_a_number =
+    usage_commit
+      ~proactive_observation:
+        (Reducer.Changed { meta.runtime.proactive_rt with last_ts = Float.nan })
+      meta
+  in
+  (match Owner.apply_meta owner not_a_number with
+   | Error (Owner.Reducer_rejected (Reducer.Meta_would_not_read_back detail)) ->
+     check bool "the refusal names the value" true
+       (Astring.String.is_infix ~affix:"last_proactive_ts must be finite" detail)
+   | Error error -> fail ("wrong refusal: " ^ Owner.error_to_string error)
+   | Ok _ -> fail "a timestamp that is no number was accepted");
+  check int "the store was not asked" 0 (List.length !written);
+  ignore
+    (owner_ok
+       (Owner.apply_meta
+          owner
+          (Pause
+             { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
+             ; updated_at = "after-refusal"
+             })));
+  check (list bool) "the next command is written" [ true ]
+    (List.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.paused) !written)
 ;;
 
 let test_visible_post_publish_failure_is_not_durable_success () =
@@ -7015,7 +7058,7 @@ let test_root_inventory_reads_undecodable_meta_as_absent_and_boot_rematerializes
            "keeper meta unreadable at %s, treating as absent (accumulated \
             counters in it are lost; the declaration re-materialises the \
             keeper): invalid current keeper meta: fields outside the current \
-            schema: last_compaction_check_ts; runtime reset required"
+            schema: last_compaction_check_ts"
            meta_path
        in
        let baseline = latest_log_seq () in
@@ -8814,6 +8857,10 @@ let () =
             "store failure fences mutations"
             `Quick
             test_store_failure_fences_mutations
+        ; test_case
+            "a meta that would not read back fails only its command"
+            `Quick
+            test_meta_that_would_not_read_back_fails_only_its_command
         ; test_case
             "visible publication is not durable success"
             `Quick

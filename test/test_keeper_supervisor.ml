@@ -649,7 +649,7 @@ let test_declarative_boot_rematerializes_incompatible_meta () =
           "keeper meta unreadable at %s, treating as absent (accumulated \
            counters in it are lost; the declaration re-materialises the \
            keeper): invalid current keeper meta: fields outside the current \
-           schema: goal; runtime reset required"
+           schema: goal"
           meta_path
       in
       check int "the loss is named once, in the reader's WARN" 1

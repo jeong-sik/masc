@@ -9,7 +9,7 @@ let invalid_currentf format =
     (fun detail ->
        Invalid_current
          (Printf.sprintf
-            "invalid current keeper meta: %s; runtime reset required"
+            "invalid current keeper meta: %s"
             detail))
     format
 ;;

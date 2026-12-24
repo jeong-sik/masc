@@ -2,7 +2,7 @@
 
     Feature tests for the 2026-08-16 incident where one non-canonical
     [last_proactive_outcome] value (["\"\"​"]) bricked a keeper: the strict
-    parser demanded "runtime reset required", the keepalive scan re-logged the
+    parser refused the file, the keepalive scan re-logged the
     same WARN every iteration, and the keeper dropped out of the keepalive
     set until an external rewrite fixed the file.
 

@@ -32,9 +32,7 @@ let expect_rejected label json =
     check bool (label ^ " has stable classification") true
       (Astring.String.is_prefix
          ~affix:"invalid current keeper meta:"
-         detail);
-    check bool (label ^ " requires reset") true
-      (Astring.String.is_infix ~affix:"runtime reset required" detail)
+         detail)
   | Ok _ -> Alcotest.failf "%s unexpectedly decoded" label
 ;;
 
@@ -72,30 +70,6 @@ let test_current_writer_roundtrip_and_keyset () =
   let actual = List.map fst writer_fields |> List.sort String.compare in
   check (list string) "writer emits exactly the current key set" expected actual;
   expect_current "writer roundtrip" (Keeper_meta_json.meta_to_json meta)
-;;
-
-let test_current_writer_rejects_non_finite_values () =
-  let meta =
-    match Keeper_meta_json_parse.meta_of_json (current_json ()) with
-    | Ok meta -> meta
-    | Error detail -> Alcotest.fail detail
-  in
-  let invalid =
-    { meta with
-      runtime =
-        { meta.runtime with
-          usage =
-            { meta.runtime.usage with last_turn_ts = Float.nan }
-        }
-    }
-  in
-  match Keeper_meta_json.current_write_json invalid with
-  | Error detail ->
-    check bool
-      "write-side non-finite rejection is current-schema classified"
-      true
-      (Astring.String.is_infix ~affix:"must be finite" detail)
-  | Ok _ -> Alcotest.fail "current writer accepted a non-finite value"
 ;;
 
 let test_every_current_field_is_required () =
@@ -157,7 +131,7 @@ let test_key_validation_order () =
     | Ok _ -> failf "%s unexpectedly accepted" label
     | Error error ->
       check string label
-        ("invalid current keeper meta: " ^ expected ^ "; runtime reset required")
+        ("invalid current keeper meta: " ^ expected)
         (Schema.validation_error_detail error)
   in
   diagnostic "first repeated key wins over extras and missing fields"
@@ -336,8 +310,6 @@ let () =
             "retired compaction failure authority requires reset"
             `Quick
             test_retired_compaction_failure_authority_requires_reset
-        ; test_case "writer rejects non-finite values" `Quick
-            test_current_writer_rejects_non_finite_values
         ; test_case "v1 cut and v2 usage state roundtrip" `Quick
             test_v1_requires_reset_and_v2_usage_state_roundtrips
         ; test_case "client-turn totals preserve the conversation cursor" `Quick

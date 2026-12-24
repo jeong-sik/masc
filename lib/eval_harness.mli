@@ -1,79 +1,26 @@
-(** Eval_harness — scenario-based behavioural evaluation for Keeper
-    agents.
-
-    Defines scenario / grader / metric types and the pass@k / summary helpers.
-    METR Task Standard / OpenAI Harness inspired.
+(** Eval_harness — scenario, run and suite records, pass@k and the text report
+    of the coding evaluation.
 
     The coding-eval report ([test/coding_eval_report.ml]) is the only
-    caller. It reads the typed records, {!summarize_runs} and
-    {!report_to_string}. The [score_std_dev] aggregator is hidden.
+    caller. It decides each run's score and [passed]; {!summarize_runs} counts
+    them and {!report_to_string} prints them.
 
     @since 2.73.0 *)
 
-(** {1 Grader types} *)
-
-type match_mode =
-  | Exact
-  | Contains
-  | Regex of string
-  | NotContains
-
-type deterministic_grader = {
-  field : string;
-  expected : string;
-  mode : match_mode;
-  weight : float;
-  description : string;
-}
-
-type model_grader = {
-  prompt_template : string;
-  rubric : string;
-  weight : float;
-  description : string;
-}
-
-type grader =
-  | Deterministic of deterministic_grader
-  | ModelBased of model_grader
-
-(** {1 Scenario types} *)
-
-type tool_expectation = {
-  selector : Eval_tool_selector.t;
-  required : bool;
-  max_calls : int option;
-  args_contain : string option;
-}
+(** {1 Scenario} *)
 
 type scenario = {
   id : string;
   name : string;
-  description : string;
   category : string;
-  goal : string;
-  setup_messages : string list;
-  expected_outcome : string;
-  tool_expectations : tool_expectation list;
-  graders : grader list;
-  tags : string list;
 }
 
 (** {1 Result types} *)
-
-type grader_result = {
-  grader_desc : string;
-  score : float;
-  weight : float;
-  passed : bool;
-  detail : string;
-}
 
 type eval_run = {
   scenario_id : string;
   run_index : int;
   trace_id : string;
-  scores : grader_result list;
   weighted_score : float;
   passed : bool;
   tool_calls_made : string list;

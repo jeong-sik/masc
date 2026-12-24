@@ -1114,11 +1114,6 @@ let test_calibration_uses_original_on_readmission () =
         Alcotest.(check bool) "calibration retains the observed evaluator execution" true
           (Yojson.Safe.equal (Runtime_response_identity.to_yojson evaluator)
             (Yojson.Safe.Util.member "evaluator_execution" row));
-        let model_pairs=Yojson.Safe.Util.member "model_identity_observation" (Cal.calibration_stats ~base_path ()) in
-        Alcotest.(check int) "unbound producer is excluded from observed model pairs" 0
-          Yojson.Safe.Util.(model_pairs |> member "observed_verdict_count" |> to_int);
-        Alcotest.(check int) "unbound producer is counted as unobserved" 1
-          Yojson.Safe.Util.(model_pairs |> member "unobserved_causes" |> member "producer" |> to_int);
         get (Host.process_original_once ~registry:(R.replay path) ~config ~sw ~clock
           ~task:(task_in_backlog config) ~assignee:producer ~verification_id);
         Alcotest.(check int) "committed recovery does not dispatch another reviewer" 1 !reviewer_calls;

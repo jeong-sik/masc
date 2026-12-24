@@ -34,10 +34,12 @@ import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
+import { VerificationEvidenceFiles } from './verification-evidence-files'
 import { VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
+import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
@@ -652,11 +654,17 @@ export function TasksTab(props: TasksTabProps) {
       setFeedback({ kind: 'err', message: '검증 증거 조회 실패: 응답에 증거 정보가 없습니다.' })
       return
     }
+    const data = mapVerificationEvidence(evidence)
     props.onInspect({
       title: '검증 제출 증거',
       subtitle: `${req.taskId} · ${req.requestId}`,
       kind: 'verification_evidence',
-      data: mapVerificationEvidence(evidence),
+      data,
+      render: () => html`
+        <${VerificationEvidenceFiles} key=${req.requestId}
+          taskId=${req.taskId} verificationId=${req.requestId} access=${evidence.access} />
+        <div className="wk-mt-2"><${StructuredPayloadView} value=${data} defaultCollapsed=${false} /></div>
+      `,
     })
   }
 

@@ -717,7 +717,7 @@ export async function downloadAttachment(
   return ok(undefined)
 }
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
+export function triggerBlobDownload(blob: Blob, filename: string): void {
   const objectUrl = URL.createObjectURL(blob)
   try {
     const link = document.createElement('a')

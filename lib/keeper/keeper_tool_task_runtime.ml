@@ -424,6 +424,10 @@ let handle_keeper_task_tool_with_outcome
          ~message:(Yojson.Safe.to_string data)
          data
      | Ok goal_task_ids, Ok { Workspace.observed_prepared = prepared; recovered_from } ->
+       (* The page is encoded once for its revision and once for the answer,
+          and [query] reads every Task's text. All of it is a function of the
+          backlog just read, so it is one pool job. *)
+       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
        let page_key (task : Masc_domain.task) =
          { Keeper_tasks_list_cursor.priority = task.priority
          ; created_at = task.created_at

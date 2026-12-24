@@ -418,6 +418,64 @@ let test_tasks_list_names_the_newest_tasks () =
          (List.length (List.sort_uniq String.compare (page @ newest))))
 ;;
 
+let task_list_pool_jobs () =
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> U.(lanes |> member lane |> member "by_name" |> to_list))
+  |> List.filter (fun job ->
+    String.ends_with
+      ~suffix:"Keeper_tool_task_runtime.handle_keeper_task_tool_with_outcome"
+      U.(job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + U.(job |> member "count" |> to_int)) 0
+;;
+
+(* A page of Tasks is encoded for its revision and again for the answer. Both
+   are one pool job, and the answer is the one given without a pool. *)
+let test_tasks_list_is_answered_on_the_pool ~env () =
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_path)
+    (fun () ->
+       let config = Masc.Workspace.default_config base_path in
+       ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
+       let meta = keeper_meta () in
+       List.iter
+         (fun title ->
+            ignore
+              (Task.handle_keeper_task_tool
+                 ~config
+                 ~meta
+                 ~name:"keeper_task_create"
+                 ~args:
+                   (`Assoc
+                     [ "title", `String title
+                     ; "description", `String "pool fixture"
+                     ; "priority", `Int 3
+                     ])))
+         [ "wanted one"; "other"; "wanted two" ];
+       let list () =
+         (Task.handle_keeper_task_tool_with_outcome
+            ~config
+            ~meta
+            ~name:"keeper_tasks_list"
+            ~args:(`Assoc [ "limit", `Int 2; "query", `String "wanted" ]))
+           .Masc.Keeper_tool_execution.raw_output
+       in
+       let inline = list () in
+       Eio.Switch.run
+       @@ fun sw ->
+       Domain_pool_ref.set
+         (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+       Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+       @@ fun () ->
+       let before = task_list_pool_jobs () in
+       let pooled = list () in
+       check int "one pool job answers the list" 1 (task_list_pool_jobs () - before);
+       check int "the query's two Tasks are answered" 2
+         U.(Yojson.Safe.from_string pooled |> member "matching_count" |> to_int);
+       check string "the same answer" inline pooled)
+;;
+
 (* Paging walks the whole backlog in a fixed order without a row repeating or
    vanishing between pages, the last page says so by carrying no cursor, and a
    cursor is refused -- never silently reset to page one -- when it is not one
@@ -1871,6 +1929,10 @@ let () =
             "keeper_tasks_list names the newest tasks"
             `Quick
             test_tasks_list_names_the_newest_tasks
+        ; test_case
+            "keeper_tasks_list is answered on the pool"
+            `Quick
+            (test_tasks_list_is_answered_on_the_pool ~env)
         ; test_case
             "keeper_tasks_list pages with a cursor"
             `Quick

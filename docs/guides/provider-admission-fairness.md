@@ -87,8 +87,7 @@ both existing waiters and subsequent arrivals.
 ## Prefer dedicated accounts for Librarian lanes
 
 Separate the accounts or endpoints backing Keepers from those backing Librarian
-background synthesis whenever possible (see
-[RFC-librarian-seat-separation-and-keeper-first-admission](../rfc/RFC-librarian-seat-separation-and-keeper-first-admission.md)):
+background synthesis whenever possible:
 
 - Because running `Background` calls are non-preemptive and Librarian
   consolidations hold permits much longer than interactive Keeper turns (around

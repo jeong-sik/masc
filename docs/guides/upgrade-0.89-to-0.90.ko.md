@@ -497,6 +497,8 @@ runtime.toml refused path=…: runtime config parse failed (…):
   `"no-thinking-control"`을 `"none"`으로 바꿉니다.
 - **`web_search`만 나오면** 사본의 `[web_search]`에서 `provider`와 `fallbacks` 줄을 지웁니다. 쓸
   검색 서비스는 `provider_order` 하나에 차례대로 적습니다.
+  이 줄이 남아 있거나 `provider_order`에 모르는 이름이 있으면 서버가 설정 모드로도 켜지지 않아,
+  화면에서 고칠 수 없습니다.
   - `provider_order`가 이미 있으면 더 적을 것이 없습니다. 0.89.0도 그 줄만 썼습니다.
   - 없으면 지운 두 줄의 순서대로 `provider_order = "tavily,exa"`처럼 적습니다. 0.89.0은 적은
     서비스가 모두 실패하면 키가 있는 다른 서비스도 썼습니다. 0.90.0은 적은 서비스만 쓰므로, 계속 쓸

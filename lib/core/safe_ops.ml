@@ -398,12 +398,12 @@ let float_of_string_with_default ~default str =
 
    [parse_json_safe] is pure - it trims, repairs UTF-8 into a fresh buffer and
    calls Yojson - so the pool can run it. A handoff is not worth it for a
-   small document, and the boundary is where the parse itself becomes a run
-   the scheduler trace counts as long. That one measurement gives about
-   14.5 MB/s, so 10 ms is roughly 150 KB; this is the power of two below it.
-   It rests on a single sample, so read it as an order of magnitude rather
-   than a tuned value. *)
-let json_parse_offload_min_bytes = 128 * 1024
+   small document. Measured on an M3 Max with documents of short rows, Yojson
+   takes 10 to 14 us of CPU a KB, and a handoff takes the calling domain 7 to
+   21 us between 1 and 128 KB. A document of about 9 KB takes 0.1 ms, the
+   longest run that should hold the main domain's other fibers; this is the
+   power of two below it. *)
+let json_parse_offload_min_bytes = 8 * 1024
 
 let offload_json_parse ~name value ~context str =
   if String.length str < json_parse_offload_min_bytes

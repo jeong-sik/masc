@@ -179,15 +179,15 @@ let undelivered_reply (operation : Keeper_chat_operation.t) =
   | Failed { failure = { kind = Delivery_failed; detail; _ }; _ } ->
     let reply_to =
       match Keeper_chat_operation_payload.source_of_json operation.source with
-      | Ok source -> source.continuation_channel
-      | Error reason -> Channel.Unrouted { reason }
+      | Ok source -> reply_value source.continuation_channel
+      | Error problem -> Printf.sprintf "unreadable(%S)" problem
     in
     let key = Prompt_names.keeper_context_undelivered_reply in
     let line =
       match
         Prompt_registry.render_prompt_template key
           [ "received_at", Masc_domain.iso8601_of_unix_seconds operation.created_at
-          ; "reply_to", reply_value reply_to
+          ; "reply_to", reply_to
           ; "reason", Keeper_request_failure.sanitize_person_text detail
           ]
       with

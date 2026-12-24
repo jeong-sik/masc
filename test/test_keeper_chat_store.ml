@@ -3746,6 +3746,7 @@ let settled_failure key content =
   ; failure_kind = None
   ; turn_ref = None
   ; route = lazy K.Row_route.none
+  ; tool_calls = lazy []
   }
 ;;
 
@@ -3772,14 +3773,17 @@ let test_settlement_reuses_an_existing_terminal_failure () =
       in
       let before = read_file path in
       let route = lazy (Alcotest.fail "a reused row must not force the settlement route") in
+      let tool_calls = lazy (Alcotest.fail "a reused row must not read the tool calls") in
       let generic = "The operation could not complete" in
       (match K.append_settled_failure_once ~base_dir ~keeper_name
-          ~delivery_key ~content:generic ~route () with
+          ~delivery_key ~content:generic ~route ~tool_calls () with
        | Ok (K.Already_present { row_id = existing }) ->
          Alcotest.(check string) "single settlement returns the terminal row" row_id existing
        | Ok (K.Appended _) -> Alcotest.fail "the single settlement added a second failure"
        | Error detail -> Alcotest.fail detail);
-      let candidate = { (settled_failure "kmsg-detailed-failure" generic) with route } in
+      let candidate =
+        { (settled_failure "kmsg-detailed-failure" generic) with route; tool_calls }
+      in
       (match K.append_settled_failures_once ~base_dir ~keeper_name [ (), candidate ] with
        | Ok [ (), Ok (K.Already_present { row_id = existing }) ] ->
          Alcotest.(check string) "batch settlement returns the terminal row" row_id existing
@@ -3796,7 +3800,8 @@ let test_settlement_reuses_an_existing_terminal_failure () =
        | Ok (K.Already_present _) -> Alcotest.fail "the assistant row already existed"
        | Error detail -> Alcotest.fail detail);
       (match K.append_settled_failure_once ~base_dir ~keeper_name
-          ~delivery_key:assistant_key ~content:generic ~route:(lazy K.Row_route.none) () with
+          ~delivery_key:assistant_key ~content:generic ~route:(lazy K.Row_route.none)
+          ~tool_calls:(lazy []) () with
        | Ok (K.Appended _) -> ()
        | Ok (K.Already_present _) -> Alcotest.fail "assistant output absorbed the settlement failure"
        | Error detail -> Alcotest.fail detail);
@@ -3818,7 +3823,7 @@ let test_settled_failure_batch_answers_each_failure_once () =
         match
           K.append_settled_failure_once ~base_dir ~keeper_name
             ~delivery_key:(operation_delivery_key "kmsg-batch-earlier")
-            ~content:"earlier failure" ~route:(lazy K.Row_route.none) ()
+            ~content:"earlier failure" ~route:(lazy K.Row_route.none) ~tool_calls:(lazy []) ()
         with
         | Ok (K.Appended { row_id }) -> row_id
         | Ok (K.Already_present _) -> Alcotest.fail "the earlier failure already existed"
@@ -3889,7 +3894,7 @@ let test_settled_failure_batch_writes_the_single_append_row () =
       let content = "Keeper request failed: parity" in
       (match
          K.append_settled_failure_once ~base_dir ~keeper_name:"single-keeper" ~delivery_key
-           ~content ~route:(lazy route) ()
+           ~content ~route:(lazy route) ~tool_calls:(lazy []) ()
        with
        | Ok (K.Appended _) -> ()
        | Ok (K.Already_present _) | Error _ -> Alcotest.fail "the single append wrote nothing");
@@ -3901,6 +3906,7 @@ let test_settled_failure_batch_writes_the_single_append_row () =
                ; failure_kind = None
                ; turn_ref = None
                ; route = lazy route
+               ; tool_calls = lazy []
                } )
            ]
        with
@@ -4285,7 +4291,8 @@ let test_persisted_tool_execution_identity_is_one_ssot () =
       let before_repair = read_file path in
       (match K.append_settled_failure_once ~base_dir ~keeper_name
           ~delivery_key:(operation_delivery_key "kmsg-settled-failure-assistant-role")
-          ~content:"authoritative failed settlement" ~route:(lazy K.Row_route.none) () with
+          ~content:"authoritative failed settlement" ~route:(lazy K.Row_route.none)
+          ~tool_calls:(lazy []) () with
        | Error _ -> ()
        | Ok _ -> Alcotest.fail "an assistant row acknowledged a settled failure");
       Alcotest.(check string) "invalid failure provenance is preserved for repair"
@@ -4813,7 +4820,7 @@ let test_request_failure_kind_turn_ref_and_redaction () =
      | Error err -> Alcotest.fail err);
     (match K.append_settled_failure_once ~base_dir ~keeper_name ~delivery_key:key2
         ~failure_kind:Keeper_request_failure.Failure_kind.Not_started
-        ~turn_ref:tref2 ~route:(lazy K.Row_route.none)
+        ~turn_ref:tref2 ~route:(lazy K.Row_route.none) ~tool_calls:(lazy [])
         ~content:"spawn refused at /private/var/tmp/cli.sock" () with
      | Ok (K.Appended _) -> ()
      | Ok (K.Already_present _) -> Alcotest.fail "unexpected duplicate settled"

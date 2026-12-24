@@ -157,6 +157,13 @@ let check_goal_id ~what goal_id =
         (Goal_id_rule.error_to_string error))
     (Goal_id_rule.validate goal_id)
 
+(* A Slack channel's id: [C] for a channel, [G] for an older private one. A DM
+   ([D]) is not a channel, and no event of [out.owner_mention] comes from one. *)
+let valid_channel_id id =
+  String.length id >= 2
+  && (Char.equal id.[0] 'C' || Char.equal id.[0] 'G')
+  && String.for_all (function 'A' .. 'Z' | '0' .. '9' -> true | _ -> false) id
+
 let parse_filter raw =
   let trimmed = String.trim raw in
   if String.equal trimmed "any" then
@@ -173,6 +180,21 @@ let parse_filter raw =
               | Some writer when Outside_text_laws.mem_standing seen writer ->
                   Error (Printf.sprintf "duplicate channel writer %S" name)
               | Some writer -> parse (writer :: seen) rest)
+        in
+        parse [] (String.split_on_char ',' raw)
+    | Some ("channel", "any") ->
+        Ok (Patchbay_signal.Filter_channels Connector_laws.Every_channel)
+    | Some ("channel", raw) ->
+        let rec parse seen = function
+          | [] ->
+              Ok
+                (Patchbay_signal.Filter_channels
+                   (Connector_laws.These_channels (List.rev seen)))
+          | id :: _ when not (valid_channel_id id) ->
+              Error (Printf.sprintf "%S is not a channel id" id)
+          | id :: _ when List.exists (String.equal id) seen ->
+              Error (Printf.sprintf "duplicate channel %S" id)
+          | id :: rest -> parse (id :: seen) rest
         in
         parse [] (String.split_on_char ',' raw)
     | Some ("verdict", v_raw) -> (
@@ -212,6 +234,9 @@ let filter_to_string = function
   | Patchbay_signal.Filter_any -> "any"
   | Patchbay_signal.Filter_writers writers ->
       "writer:" ^ String.concat "," (List.map Outside_text_vocabulary.standing writers)
+  | Patchbay_signal.Filter_channels Connector_laws.Every_channel -> "channel:any"
+  | Patchbay_signal.Filter_channels (Connector_laws.These_channels ids) ->
+      "channel:" ^ String.concat "," ids
   | Patchbay_signal.Filter_verdict v ->
       "verdict:" ^ Patchbay_signal.verdict_to_string v
   | Patchbay_signal.Filter_tool_name name -> "tool:" ^ name
@@ -964,20 +989,24 @@ let map_indexed_result fn items =
   loop 0 [] items
 
 (* What only an Operator declares (RFC a-patch-cable-runs-a-named-keeper-walk
-   §3.10): a walk, which runs a Keeper's persona and runtime, and a cable into
-   a port that acts on an event or runs on it. *)
+   §3.10): a walk, which runs a Keeper's persona and runtime, a cable into a
+   port that acts on an event or runs on it, and a cable that wakes the Keeper
+   for posts that call its owner. *)
 let declares_operator_parts ~walks ~outside_text ~cables =
   not (List.is_empty walks) || not (List.is_empty outside_text)
   || List.exists
        (fun (cable : Patchbay_signal.cable) ->
-         Patchbay_first_class.requires_operator_authority_in_port cable.to_jack.port)
+         Patchbay_first_class.requires_operator_authority_in_port cable.to_jack.port
+         || Patchbay_first_class.requires_operator_authority_out_port
+              cable.from_jack.port)
        cables
 
 let needs_operator_authority (doc : patch_doc) =
   declares_operator_parts ~walks:doc.walks ~outside_text:doc.outside_text ~cables:doc.cables
 
 let operator_parts =
-  "[[outside_text]], [[walks]] or in.act:<action_id>, in.deliberate or in.run cables"
+  "[[outside_text]], [[walks]] or in.act:<action_id>, in.deliberate, in.run or \
+   out.owner_mention cables"
 
 (* A card placed by [patch].mounted or [[bays]] for a utility or a walk the
    patch does not declare has no kind to draw and no jacks to wire. *)
@@ -1095,7 +1124,7 @@ let outside_text_problems ~keeper rows =
             "%s의 내장 도구는 승인 없이 외부에서 작업할 수 있습니다. 실행 도구 설정에서 내장 도구를 읽기 전용으로 바꾸거나 꺼 주세요."
             name)
       | Refused (No_writers | No_asks | Asks_inward) ->
-          Some "글의 출처와 승인할 외부 작업을 선택해 주세요."
+          Some "글의 출처와 승인할 작업을 선택해 주세요."
     in
     match lookup name with
     | Not_registered -> check false Native_none
@@ -1137,7 +1166,7 @@ let parse_outside_text idx entries =
       let* rule_ask = names "ask" Outside_text_vocabulary.effect_named in
       let rule = Outside_text_laws.{ rule_keeper; rule_writers; rule_ask } in
       if Outside_text_laws.row_shape_ok rule then Ok rule
-      else invalid "choose writers and effects outside the current conversation"
+      else invalid "choose writers, and effects other than within"
 
 (* Split out the policy independently of the graph. A bad cable cannot
    erase a request for human approval in the same file. *)
@@ -1458,24 +1487,37 @@ let admission ~owner_standing ~receiver (doc : patch_doc) keeper_name =
   Patchbay_loop_laws.Recipients.admission String.equal owner_standing authority
     (fun () -> receiver keeper_name)
 
+let keeper_of = function
+  | Patchbay_first_class.Mod_keeper name -> [ name ]
+  | Patchbay_first_class.Mod_group _
+  | Patchbay_first_class.Mod_goal _
+  | Patchbay_first_class.Mod_tasks
+  | Patchbay_first_class.Mod_verifier
+  | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_board _
+  | Patchbay_first_class.Mod_schedule _
+  | Patchbay_first_class.Mod_addon _
+  | Patchbay_first_class.Mod_tool _
+  | Patchbay_first_class.Mod_utility _
+  | Patchbay_first_class.Mod_walk _ ->
+      []
+
+(* A person's Keeper is not woken by what it observes, so a cable that would
+   wake one is refused when it is saved. *)
+let owner_mention_of_a_person ~is_operator_keeper (doc : patch_doc) =
+  List.concat_map
+    (fun (cable : Patchbay_signal.cable) ->
+      if
+        Patchbay_first_class.equal_out_port cable.from_jack.port
+          Patchbay_first_class.Out_owner_mention
+      then keeper_of cable.from_jack.owner
+      else [])
+    doc.cables
+  |> List.find_opt (fun name -> not (is_operator_keeper name))
+
 (* A cable with a connector jack at one end only counts too. The laws refuse it
    once the patch is on; whose Keeper it names is asked on every save. *)
 let connector_path_keepers (doc : patch_doc) =
-  let keeper_of = function
-    | Patchbay_first_class.Mod_keeper name -> [ name ]
-    | Patchbay_first_class.Mod_group _
-    | Patchbay_first_class.Mod_goal _
-    | Patchbay_first_class.Mod_tasks
-    | Patchbay_first_class.Mod_verifier
-    | Patchbay_first_class.Mod_fusion _
-    | Patchbay_first_class.Mod_board _
-    | Patchbay_first_class.Mod_schedule _
-    | Patchbay_first_class.Mod_addon _
-    | Patchbay_first_class.Mod_tool _
-    | Patchbay_first_class.Mod_utility _
-    | Patchbay_first_class.Mod_walk _ ->
-        []
-  in
   List.concat_map
     (fun (cable : Patchbay_signal.cable) ->
       (if Patchbay_first_class.is_connector_source cable.from_jack.port then
@@ -2212,6 +2254,15 @@ let checked_for_save ~config_root ~caller ~existing ~group_members
         match authorize_write ~receiver ~caller ~existing ~candidate:doc with
         | Error err -> Error (Save_rejected (auth_error_to_string err))
         | Ok doc -> (
+            match owner_mention_of_a_person ~is_operator_keeper doc with
+            | Some name ->
+                Error
+                  (Save_rejected
+                     (Printf.sprintf
+                        "keeper:%s is not an operator's Keeper, and \
+                         out.owner_mention wakes no other"
+                        name))
+            | None ->
             match
               Patchbay_signal.validate_graph ~patch_id:valid_id
                 ~utilities:doc.utilities ~walks:(walk_ids doc.walks)

@@ -8,6 +8,11 @@ Print Assumptions enumerations_complete_and_nodup.
 Print Assumptions response_stop_enumeration_complete_and_nodup.
 Print Assumptions tool_execution_admitted_iff_stop_tool_use.
 Print Assumptions non_tool_stop_cannot_execute.
+Print Assumptions only_a_call_that_never_ran_loses_its_row.
+Print Assumptions ToolRows.an_executed_call_keeps_its_row.
+Print Assumptions a_settlement_writes_each_run_call_once.
+Print Assumptions a_second_settlement_adds_nothing.
+Print Assumptions a_crash_shows_the_tools_a_finished_turn_shows.
 Print Assumptions outcome_of_option_exact_iff_and_surjective.
 Print Assumptions observer_owner_iff.
 Print Assumptions selected_endpoint_refusal.

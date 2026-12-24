@@ -34,13 +34,13 @@ val start_runtime_attempt
   -> Keeper_chat_events.runtime_attempt_scope_disposition
 (** Mark the exact resolved-candidate attempt boundary before its first stream
     event. The first attempt retains the initial scope; every later attempt
-    advances to a fresh scope and quarantines every unsealed row from the
-    failed attempt, including syntactically finalized tool blocks. Already
-    sealed source evidence remains append-only. The returned closed disposition
-    carries that same pre-advance authority so the live bridge cannot
-    independently disagree about whether to tombstone the prior scope. This lets
-    blank provider message ids replay within one attempt without aliasing a
-    lane fallback or outer retry. *)
+    advances to a fresh scope and quarantines every unsealed row of a call
+    that did not run in the failed attempt, including syntactically finalized
+    tool blocks. Already sealed source evidence remains append-only. The
+    returned closed disposition carries that same pre-advance authority so the
+    live bridge cannot independently disagree about whether to tombstone the
+    prior scope. This lets blank provider message ids replay within one attempt
+    without aliasing a lane fallback or outer retry. *)
 
 val on_event : t -> Agent_core.Types.sse_event -> unit
 (** Feed one raw AGENT_CORE stream event. A tool-bearing [ContentBlockStart] opens a
@@ -50,14 +50,14 @@ val on_event : t -> Agent_core.Types.sse_event -> unit
     starts a fresh server scope even when the provider message id is blank or
     reused. So does a [Connected] that arrives while the scope is unsealed and
     holds part of a response: that response was cut and its request went out
-    again, so its rows are quarantined. Within an unsealed response, an exact
-    repeated [MessageStart] retains its scope; a different message quarantines
-    any open tool occurrence before starting a fresh message scope. A duplicate
-    tool start is idempotent only before payload; after payload or stop it is
-    quarantined. A [MediaDelta] marks its index as media-occupied until the
-    block's terminator. Canonical producer streams announce media first;
-    bare-media handling remains a defense for direct callers. Other non-tool
-    events are ignored. *)
+    again, so the rows of its calls that did not run are quarantined. Within an
+    unsealed response, an exact repeated [MessageStart] retains its scope; a
+    different message quarantines any open tool occurrence before starting a
+    fresh message scope. A duplicate tool start is idempotent only before
+    payload; after payload or stop it is quarantined. A [MediaDelta] marks its
+    index as media-occupied until the block's terminator. Canonical producer
+    streams announce media first; bare-media handling remains a defense for
+    direct callers. Other non-tool events are ignored. *)
 
 val seal_turn :
   t ->
@@ -121,8 +121,8 @@ val record_official_execution_id :
   t -> block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t ->
   (Keeper_chat_events.tool_stream_occurrence, string) result
 (** The official producer supplies its active block index and exact committed
-    invocation receipt. No provider-id search or reconstructed ordinal. The row
-    survives an outer cancellation; actual stream corruption still rejects it. *)
+    invocation receipt. No provider-id search or reconstructed ordinal. Once
+    this answers [Ok], the call ran: its row stays however the stream ends. *)
 
 val take_protocol_errors :
   t ->
@@ -132,15 +132,18 @@ val take_protocol_errors :
     list
 (** Drain stream-integrity failures observed since the prior call. An event
     whose lifecycle or delta kind conflicts with the exact occurrence is
-    quarantined from persistence and reported with its typed protocol kind. *)
+    reported with its typed protocol kind, and a call that did not run is
+    quarantined from persistence. *)
 
 val to_tool_calls : t -> Keeper_chat_store.tool_call list
 (** The tool calls finalized so far, in the order the provider opened them.
-    Quarantined protocol conflicts are omitted. Providerless rows remain visible
-    as delivery evidence and may still receive canonical execution identity
-    through the producer-owned admission mapping. *)
+    A call with an accepted result is always among them
+    ({!Tool_dispatch_laws.rows_after}). A call without one is omitted when its
+    scope failed or its stream contradicted itself. Providerless rows remain
+    visible as delivery evidence and may still receive canonical execution
+    identity through the producer-owned admission mapping. *)
 
 val to_tool_calls_for_failure : t -> Keeper_chat_store.tool_call list
 (** Atomically invalidate an unsealed active provider scope and snapshot only
-    failure-safe tool rows. A scope already sealed by Agent Core is immutable
-    execution evidence and is retained. *)
+    failure-safe tool rows: the calls that ran, and every call of a scope
+    already sealed by Agent Core, which is immutable execution evidence. *)

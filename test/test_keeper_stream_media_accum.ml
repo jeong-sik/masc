@@ -569,7 +569,7 @@ let test_failed_request_reloads_completed_media_across_attempts () =
       in
       let failure = "Runtime attempts failed after producing completed media." in
       Server_keeper_operation_transcript.persist ~base_dir ~keeper_name ~operation_id
-        ~resumed_from:None
+        ~run:Server_keeper_operation_transcript.First_run
         ~settlement:
           (Server_keeper_operation_transcript.Request_failed
              { content = failure; failure_kind = None })

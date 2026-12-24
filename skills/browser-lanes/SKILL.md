@@ -1,6 +1,6 @@
 ---
 name: browser-lanes
-description: "Reads and operates web pages in a connected browser: lists tabs, reads text, snapshots, scenes and screenshots, clicks, fills, navigates, runs several steps as one workflow. On an ego lite browser a Keeper also opens a task space of its own in the Profile whose sign-ins the work needs, and lists the browser's Profiles and spaces. Use for any Browser tool call, Slack Web collection, public feeds, continuing a TUI observation, and when a browser call is refused or a connection is lost. References are read when the work reaches them: connection (own spaces, Profiles, sign-in hand-off, lost connections), observation (read scope, selectors, workflow methods), advanced (frames, dialogs, uploads, downloads), verification, extraction, and one file per site."
+description: "Reads and operates web pages in a connected browser: lists tabs, reads text, snapshots, scenes and screenshots, clicks, fills, navigates, runs several steps as one workflow. On an ego lite browser a Keeper also opens a task space of its own in the Profile whose sign-ins the work needs, and lists the browser's Profiles and spaces. Use for any Browser tool call, Slack Web collection, public feeds, and when a browser call is refused or a connection is lost. References are read when the work reaches them: connection (own spaces, Profiles, sign-in hand-off, lost connections), observation (read scope, selectors), workflow (native methods and waits), advanced (frames, dialogs, uploads, downloads), verification, extraction, and one file per site."
 ---
 
 # Browser Lane
@@ -20,8 +20,8 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 **방법**
 
 - 고르기: lane을 생략한 `BrowserTabs`로 시작한다. 서버가 현재 연결을 확인해 고른다.
-  응답 `browserSelection`의 lane과 clientId를 이후 모든 호출에 쓴다. BrowserGoto도 그 lane으로 잇는다.
-  명시한 lane/clientId는 자동 선택보다 우선한다.
+  응답 `browserSelection`의 clientId를 이후 모든 호출에 쓴다. 명시한 clientId는 자동 선택보다 우선한다.
+  `lane`은 넣지 않는다. BrowserInteract와 BrowserGoto는 `lane`이 있으면 인자 오류로 거절한다.
 - 내 Space: BrowserAct `{"action":"open_space","name":"<이름>"}`를 부르고 응답의 clientId로 이어 간다.
   자세한 것은 [연결과 소유권](references/connection.md)의 「이름으로 Space 열기」에 있다.
 - 신원: Profile은 로그인(신원) 묶음이고 Space는 한 Profile 안의 탭 묶음이다.
@@ -32,7 +32,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
   HTML5 드롭은 `html5_drop`, 다운로드는 `list_downloads`다.
   프레임은 snapshot으로 다룬다([고급 조작](references/advanced.md)).
   응답 `browserCapabilities.operations`의 tool/action/mode를 읽는다. constraints는 `requiredActions`에 준 기능의 행에만 붙는다.
-  다른 기능의 constraints는 그 기능을 `requiredActions`에 넣고 같은 lane/clientId로 BrowserTabs를 다시 불러 읽는다.
+  다른 기능의 constraints는 그 기능을 `requiredActions`에 넣고 같은 clientId로 BrowserTabs를 다시 불러 읽는다.
 
 **유의**
 
@@ -46,7 +46,6 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 
 - 작업 중인 브라우저가 끊겼거나 조작을 지원하지 않으면 현재 연결의 상태부터 확인한다([연결과 소유권](references/connection.md)).
   연결을 다시 이어 live 인증 화면에서 계속한다. 별도 API·수집 버퍼는 그 화면의 관측이 아니다.
-- `complete=false`이면 `unavailableTabs`의 ID와 오류를 확인한다. 목록의 다른 탭은 계속 쓸 수 있다. 읽지 못한 탭은 열려 있을 수 있다.
 - 불가능한 기능 조합은 입력 전에 `required_browser_actions_unavailable`와 후보별 `missingActions`로 거절된다.
   ego 연결은 브라우저 줌(`page_zoom`)과 프레임 전용 읽기(`read_frames`)를 구현하지 않아 그 요구는 거절된다. Safari는 현재 어댑터가 없다.
 
@@ -67,7 +66,8 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
   `selector`에는 관측한 ref(`@12`), role·text locator, CSS를 쓸 수 있고 Ego SDK가 직접 해석한다.
 - 묶기: `BrowserInteract action=workflow`에 관측한 `clientId`·`tabId`·`expectedUrl`과 native `method`를 담은 `steps`를 준다.
   SDK가 순서대로 실행하고 마지막 snapshot을 돌려준다.
-- 관측 범위·selector·옵션과 메서드별 필드, native 대기 계약은 [읽기와 관측 복구](references/observation.md)에 있다.
+- snapshot 범위와 selector는 [읽기와 관측 복구](references/observation.md)에, workflow의 메서드별 필드와 대기는
+  [여러 동작을 workflow로](references/workflow.md)에 있다.
 
 **유의**
 
@@ -77,7 +77,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 - 조작 뒤에는 새 snapshot으로 실제 결과를 확인한다.
 - workflow는 시작 URL만 검사한다. 이동 뒤에는 `waitForURL`·`waitForSelector` 등으로 결과를 기다린다.
   중간 화면을 보고 새 판단을 해야 하면 거기서 나눠 호출한다.
-- scene/regions와 documentId/nodeId는 TUI 관측을 이어가거나 좌표가 필요할 때 쓴다.
+- scene/regions와 documentId/nodeId는 의미 영역을 고르거나 좌표가 필요할 때 쓴다.
   한 호출의 대상은 Ego ref와 documentId/nodeId 중 한 가지다.
 
 **코너 케이스**
@@ -85,52 +85,6 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 - 페이지가 바뀌었거나 stale/unknown ref 오류가 나면 같은 탭에서 ref를 새로 읽는다.
 - workflow가 실패하면 응답의 `completed`가 이미 된 단계다. 남은 단계만 새 호출로 잇는다.
   전체를 다시 돌리면 된 단계가 한 번 더 일어난다.
-
-## TUI에서 받은 화면 이어가기
-
-**할 수 있는 일**
-
-- TUI의 `y` 관측에 있는 lane·clientId·tabId·url로 그 탭을 바로 읽고 조작한다.
-- 당시 선택 내용의 설명이면 충분한 text로 답한다. 최신 내용이나 더 넓은 범위가 필요하면 같은 탭에서 관측을 이어간다.
-
-**방법**
-
-| 필요한 관측 | BrowserRead |
-|---|---|
-| regions에서 선택한 영역 본문 | mode=scene, 선택 documentId/nodeId를 scope로 |
-| content에서 같은 범위 더 읽기 | mode=scene, 기존 scope 유지 |
-| 의미 영역을 골라야 함 | mode=regions, 필요한 기존 scope 유지 |
-
-- `targetKind`와 `defaultAction`이 있으면 선택 대상과 TUI Enter의 동작을 설명한다. 요청에 맞는 동작이면 그 input을 쓴다.
-- region의 기본 동작은 **영역 읽기**다. 안의 링크로 가려면 그 링크를 대상으로 고른다.
-- 도구 인자에는 복사된 JSON 가운데 현재 도구 스키마에 있는 필드만 쓴다.
-- scope가 null이면 생략한다. scope에는 영역의 documentId/nodeId를 쓴다. 관측된 url을 expectedUrl로 쓴다.
-- TUI Browser Lane에 여러 관측 탭이 보이면 `1`–`9`로 표시된 탭을 직접 고를 수 있다.
-  같은 탭을 다시 누르면 현재 관측과 스크롤을 유지하고, 다른 탭을 고르면 그 탭을 새로 읽는다.
-- TUI의 `m`은 semantic shortcut이다. 처음에는 `regions`를 관측하고, 다음 `m`에서 정확히 하나인 `main` landmark를,
-  없을 때 정확히 하나인 `article` landmark를 scope로 읽는다.
-
-**유의**
-
-- content의 텍스트나 버튼은 선택 요소이고 읽기 범위가 아니다.
-- expectedUrl·scope·navigationSource는 최상위 scene/regions 읽기에서만 지원한다.
-- control의 기본 click 뒤에는 새 관측으로 페이지가 바뀌었는지 확인한다.
-- TUI에서 href가 관측된 control의 Enter는 관찰된 same-tab `follow_link`로 실행된다.
-  follow receipt의 destination URL과 navigation source를 다음 scene read에 넘기면
-  같은 URL reload나 오래된 document가 새 문서와 구분된다.
-- 어느 페이지인지는 새 읽기의 제목·URL·본문으로 확인한다.
-- role 문자열은 관측 경계에서 semantic variant로 분류한다. 알 수 없는 role은 목록에만 남는다.
-  primary 영역은 landmark role로만 정해지고, 후보가 여럿이면 `v` 영역 목록에서 운영자가 고른다.
-
-**코너 케이스**
-
-- scene context row의 `page scroll x=… y=…`는 새로 관측한 실제 page offset이다.
-  pointer/nested pane 좌표, 문서 전체 길이, feed completeness는 이 값에 들어 있지 않다.
-- 같은 source·client·tab·document·view·scope를 다시 관측하면 status row에
-  `Δ +new · -out · =same · changed` 형태의 관측 delta가 붙는다. node ID 중복은 한 번만 세며,
-  geometry-only scroll은 changed가 아니다. `out`은 이번 viewport 관측에서 빠진 것이지 사이트에서 삭제됐다는 뜻이 아니다.
-  문서·URL·view·scope가 바뀌거나 첫 관측이면 delta를 만들지 않는다. 현재 관측 범위의 진행 힌트이며
-  feed 전체 수집이나 완전성을 증명하지 않는다.
 
 ## 필요한 것만 읽고 조작하기
 
@@ -148,7 +102,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
     요청한 페이지 계열 하나 — [Reddit형](references/sites/reddit.md) 또는
     [X/Twitter형](references/sites/microblog.md). 로그인·게시·투표·DM은 이 read-only 지침의 범위가 아니다.
   - `keeper_skill`의 Available 목록에 요청한 사이트용 스킬이 따로 있으면(운영자가 추가한 사이트 스킬 등)
-    그것도 읽어 이 스킬과 함께 쓴다. identity는 그 목록에서 복사한다.
+    그것도 읽어 이 스킬과 함께 쓴다. 이름은 그 목록에서 복사한다.
 - snapshot 말고 다른 읽기: 본문과 참조가 함께 필요하면 scene, 텍스트만 필요하면 text, 추가 컨트롤 정보가 필요하면 elements를 쓴다.
   elements에 `within`(CSS selector)을 주면 그 요소와 그 안의 컨트롤만 돌려준다.
   대상은 관측된 역할·이름·문맥과 main/article/이름 있는 section 등 의미 영역으로 고른다.
@@ -203,6 +157,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 
 - 내 Space·Profile·로그인 인계·끊긴 연결: [연결과 소유권](references/connection.md).
 - scene 범위·참조 오류, CSS selector, screenshot·큰 artifact: [읽기와 관측 복구](references/observation.md).
+- 정해진 여러 동작을 한 번에 실행: [여러 동작을 workflow로](references/workflow.md).
 - iframe, JS 대화상자, 업로드·다운로드: [고급 조작](references/advanced.md).
 - RSS/Atom 등 별도 추출 경로 검토: [추출 선택지](references/extraction.md).
 - 반복 실측·종료 증명 요청: [검증 절차](references/verification.md).

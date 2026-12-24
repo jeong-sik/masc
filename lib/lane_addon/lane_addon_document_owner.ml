@@ -16,8 +16,7 @@ let admits owner ~source_revision = String.equal owner.revision source_revision
 let permits owner ~keeper ~source_revision =
   String.equal owner.keeper keeper && admits owner ~source_revision
 let digest = function
-  | `String value when String.length value = 64
-      && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) value -> Ok value
+  | `String value when String_util.is_lowercase_sha256_hex value -> Ok value
   | _ -> Error "invalid declaration ownership source revision"
 (* One row is the whole decision: the owner it names, or nobody. *)
 let encode ~root ~source_path owner =

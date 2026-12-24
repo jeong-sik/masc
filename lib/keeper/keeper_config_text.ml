@@ -1,21 +1,3 @@
-(** Keeper_config_text — String/UTF-8 processing, bool parsing, input key
-    validation, and prompt text normalization.
-
-    Extracted from [keeper_config.ml] during godfile decomposition.
-    These functions have no back-references to keeper_config itself —
-    they depend only on Keeper_id, Safe_identifier and the standard
-    library.
-
-    @since God file decomposition *)
-
-(* ── Bool / string parsing ──────────────────────────────────── *)
-
-let bool_of_string raw =
-  let v = String.trim raw |> String.lowercase_ascii in
-  if v = "1" || v = "true" || v = "yes" || v = "y" || v = "on" then Some true
-  else if v = "0" || v = "false" || v = "no" || v = "n" || v = "off" then Some false
-  else None
-
 (* ── Name validation ────────────────────────────────────────── *)
 
 let validate_name name =

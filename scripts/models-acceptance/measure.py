@@ -249,7 +249,7 @@ def picture(tools: Tools) -> None:
     """The Models screen for the README, in both languages, once every account has answered, rested or been refused."""
     if tools.fonts is None:
         raise RuntimeError("the picture is drawn in the font of the dashboard: --fonts")
-    with fresh(tools, "picture") as running:
+    with fresh(tools, "picture", worlds.IN_THE_PICTURE) as running:
         meet_the_accounts(running, PAST_EVERY_ACCOUNT)
         for language in ("en", "ko"):
             hand = browser.perform(running.server, "picture", {}, running.world.root / f"models-{language}.png",

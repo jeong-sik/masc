@@ -891,63 +891,6 @@ let test_api_common_content_block_roundtrip () =
     blocks
 ;;
 
-let test_error_domain_full_roundtrip () =
-  let errors : Agent_core.Error.t list =
-    [ Agent_core.Error.Api (Retry.RateLimited { retry_after = Some 2.0; message = "slow" })
-    ; Agent_core.Error.Api (Retry.AuthError { message = "bad key" })
-    ; Agent_core.Error.Api (Retry.ServerError { status = 500; message = "internal" })
-    ; Agent_core.Error.Config (MissingEnvVar { var_name = "API_KEY" })
-    ; Agent_core.Error.Config (UnsupportedProvider { detail = "unknown" })
-    ; Agent_core.Error.Config
-        (InvalidConfig { field = "model"; detail = "must not be empty" })
-    ; Agent_core.Error.Mcp (ServerStartFailed { command = "node"; detail = "not found" })
-    ; Agent_core.Error.Mcp (InitializeFailed { detail = "timeout" })
-    ; Agent_core.Error.Mcp (ToolListFailed { detail = "parse" })
-    ; Agent_core.Error.Mcp (ToolCallFailed { tool_name = "fs_read"; detail = "denied" })
-    ; Agent_core.Error.Mcp
-        (HttpTransportFailed { url = "http://x"; detail = "conn refused" })
-    ; Agent_core.Error.Internal "something broke"
-    ]
-  in
-  (* Roundtrip: core_error -> poly -> core_error.
-     Note: provider errors lose the original message during roundtrip
-     (provider_to_api uses fixed messages), so we only verify the
-     core_error variant structure is preserved, not exact message text. *)
-  List.iter
-    (fun err ->
-       let poly = Error_domain.of_core_error err in
-       let back = Error_domain.to_core_error poly in
-       let s1 = Agent_core.Error.to_string err in
-       let s2 = Agent_core.Error.to_string back in
-       (* Verify both produce non-empty strings *)
-       Alcotest.(check bool)
-         "roundtrip non-empty"
-         true
-         (String.length s1 > 0 && String.length s2 > 0);
-       (* Verify is_retryable is preserved *)
-       Alcotest.(check bool)
-         "retryable preserved"
-         (Agent_core.Error.is_retryable err)
-         (Agent_core.Error.is_retryable back))
-    errors
-;;
-
-let test_error_domain_context () =
-  let err = `Auth_error "bad key" in
-  let ctx = Error_domain.with_stage "api_call" err in
-  let s = Error_domain.ctx_to_string ctx in
-  Alcotest.(check bool)
-    "contains stage"
-    true
-    (String.length s > 0
-     &&
-     try
-       ignore (Str.search_forward (Str.regexp_string "[api_call]") s 0);
-       true
-     with
-     | Not_found -> false)
-;;
-
 let test_safe_cohttp_response_flow_guarantees_min_read_buffer () =
   Eio_main.run
   @@ fun _env ->
@@ -1241,7 +1184,7 @@ let test_anthropic_rate_limit_headers_parsing () =
 
 let () =
   Alcotest.run
-    "HTTP Client & Error Domain"
+    "HTTP Client"
     [ ( "inject_stream_param"
       , [ Alcotest.test_case "basic" `Quick test_inject_stream_param_basic
         ; Alcotest.test_case
@@ -1398,10 +1341,6 @@ let () =
             "multi refill large payload"
             `Quick
             test_safe_cohttp_response_flow_multi_refill_large_payload
-        ] )
-    ; ( "error_domain"
-      , [ Alcotest.test_case "full roundtrip" `Quick test_error_domain_full_roundtrip
-        ; Alcotest.test_case "error context" `Quick test_error_domain_context
         ] )
     ; ( "rate_limit_headers"
       , [ Alcotest.test_case

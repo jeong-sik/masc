@@ -356,6 +356,18 @@ let outward = function
 | Sends_to_network -> true
 | Runs_code -> true
 
+(** val askable : effect_kind -> bool **)
+
+let askable = function
+| Within -> false
+| Answers_here -> true
+| Posts_elsewhere -> true
+| Hands_off -> true
+| Persists -> true
+| Writes_outside -> true
+| Sends_to_network -> true
+| Runs_code -> true
+
 (** val mem_standing : standing list -> standing -> bool **)
 
 let mem_standing sts w =
@@ -639,25 +651,27 @@ let rule_asks e r =
     account_fact) -> 'a1 principal -> effect_kind -> verdict **)
 
 let decide p_eqb k_eqb mgr k rules record fact pr e =
-  if outward e
-  then (match rules with
-        | Rules_read rs ->
-          (match record with
-           | Recorded ids ->
-             if existsb (rule_matches (standings p_eqb mgr fact pr ids) e)
-                  (rules_for k_eqb k rs)
-             then Ask
-             else Run
-           | Unrecorded ->
-             if existsb (rule_asks e) (rules_for k_eqb k rs) then Ask else Run)
-        | Rules_unread ->
-          (match record with
-           | Recorded ids ->
-             (match standings p_eqb mgr fact pr ids with
-              | [] -> Run
-              | _ :: _ -> Ask)
-           | Unrecorded -> Ask))
-  else Run
+  match rules with
+  | Rules_read rs ->
+    if askable e
+    then (match record with
+          | Recorded ids ->
+            if existsb (rule_matches (standings p_eqb mgr fact pr ids) e)
+                 (rules_for k_eqb k rs)
+            then Ask
+            else Run
+          | Unrecorded ->
+            if existsb (rule_asks e) (rules_for k_eqb k rs) then Ask else Run)
+    else Run
+  | Rules_unread ->
+    if outward e
+    then (match record with
+          | Recorded ids ->
+            (match standings p_eqb mgr fact pr ids with
+             | [] -> Run
+             | _ :: _ -> Ask)
+          | Unrecorded -> Ask)
+    else Run
 
 (** val unread_account :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
@@ -705,7 +719,7 @@ let needs_person p_eqb rules record fact pr =
     principal -> effect_kind -> bool **)
 
 let unread_account_asks p_eqb k_eqb k rules record fact pr e =
-  (&&) (outward e)
+  (&&) (askable e)
     (match rules with
      | Rules_read rs ->
        (match record with
@@ -860,7 +874,7 @@ let save_check registered p r =
              (match r.rule_ask with
               | [] -> Refused No_asks
               | _ :: _ ->
-                if forallb outward r.rule_ask
+                if forallb askable r.rule_ask
                 then Saved
                 else Refused Asks_inward))
         | Native_none ->
@@ -870,7 +884,7 @@ let save_check registered p r =
              (match r.rule_ask with
               | [] -> Refused No_asks
               | _ :: _ ->
-                if forallb outward r.rule_ask
+                if forallb askable r.rule_ask
                 then Saved
                 else Refused Asks_inward))
         | Native_read ->
@@ -880,7 +894,7 @@ let save_check registered p r =
              (match r.rule_ask with
               | [] -> Refused No_asks
               | _ :: _ ->
-                if forallb outward r.rule_ask
+                if forallb askable r.rule_ask
                 then Saved
                 else Refused Asks_inward))
         | Native_full -> Refused Native_full_keeper)
@@ -893,7 +907,7 @@ let row_shape_ok r =
   | _ :: _ ->
     (match r.rule_ask with
      | [] -> false
-     | _ :: _ -> forallb outward r.rule_ask)
+     | _ :: _ -> forallb askable r.rule_ask)
 
 (** val read_tables : 'a1 table_read list -> 'a1 rules_state **)
 

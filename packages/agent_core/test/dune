@@ -114,7 +114,6 @@
   test_eio_cancellability
   test_elicitation
   test_error
-  test_error_domain
   test_event_bus
   test_event_envelope
   test_execution_json
@@ -225,7 +224,6 @@
   test_eio_cancellability
   test_elicitation
   test_error
-  test_error_domain
   test_event_bus
   test_event_envelope
   test_execution_json

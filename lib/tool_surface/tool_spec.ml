@@ -45,6 +45,16 @@ let create
     reason;
     allow_direct_call_when_hidden; title }
 
+let of_catalog ~name ~description ~module_tag ~input_schema ~handler_binding =
+  match
+    Tool_catalog.execution_policy_of_metadata ~tool_name:name (Tool_catalog.metadata name)
+  with
+  | Error error -> invalid_arg (Tool_catalog.execution_policy_error_to_string error)
+  | Ok (policy : Tool_catalog.execution_policy) ->
+    create ~name ~description ~module_tag ~input_schema ~handler_binding
+      ~is_read_only:policy.is_read_only ~is_idempotent:policy.is_idempotent
+      ~mcp_context_required:policy.mcp_context_required ()
+
 (* ================================================================ *)
 (* Conversion                                                       *)
 (* ================================================================ *)

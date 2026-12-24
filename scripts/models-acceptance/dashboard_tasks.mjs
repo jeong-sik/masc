@@ -14,7 +14,7 @@ const SAVE_MS = 20_000
 const OPEN_MS = 45_000
 const ANSWER_MS = 90_000
 const SETTLE_MS = 400
-const PICTURE_FOOT_PX = 20
+const PICTURE_FOOT_PX = 24
 const SAVE_PATH = '/api/v1/runtime/models'
 const LOCALES = { ko: 'ko-KR', en: 'en-US' }
 const MENU = { ko: '모델', en: 'Models' }
@@ -164,6 +164,9 @@ async function letIn(id) {
 
 /** What the form says right above the button that saves. */
 const refused = async () => ({ notes: await read(editor.getByTestId('models-note')) })
+
+// What of the window the picture at the end is of. All of it when no task says.
+let frame
 
 // --- The tasks ---------------------------------------------------------------------------------------------------
 
@@ -378,7 +381,7 @@ const tasks = {
     return { size, note: (await read(page.locator('.mdl-pop'))).join(' ') }
   },
 
-  /** Nothing is done here: the picture ends where the orders and the accounts do. */
+  /** Nothing is done here. The picture is the screen without the bars around it, down to where the orders and the accounts end. */
   picture: async () => {
     await menu()
     await page.mouse.move(0, 0)
@@ -386,7 +389,10 @@ const tasks = {
       Math.max(...found.map((element) => element.getBoundingClientRect().bottom)))
     await page.setViewportSize({ width: 1440, height: Math.ceil(ends) + PICTURE_FOOT_PX })
     await page.waitForTimeout(SETTLE_MS)
-    return { mails: await read(page.getByText('@')), console: problems }
+    const { x, y, width } = await page.locator('.mdl').boundingBox()
+    frame = { x, y, width, height: Math.ceil(ends) + PICTURE_FOOT_PX - y }
+    const heads = await page.locator('.mdl-section-head').evaluateAll((found) => found.map((head) => head.getBoundingClientRect().height))
+    return { mails: await read(page.getByText('@')), heads, console: problems }
   },
 
   // The four planted faults, as far as the screen lets a person go.
@@ -444,6 +450,6 @@ try {
 // A window that is open lies over the screen, and is what a person reads.
 const seen = await page.evaluate(() =>
   (document.querySelector('.mdl-dialog') ?? document.querySelector('.mdl') ?? document.body).innerText).catch(() => '')
-if (shot) await page.screenshot({ path: shot }).catch(() => {})
+if (shot) await page.screenshot({ path: shot, clip: frame }).catch(() => {})
 await browser.close()
 console.log(JSON.stringify({ ...hand, screens: routes.size, seconds, said, error, saves, problems, seen: seen.slice(0, 4000) }))

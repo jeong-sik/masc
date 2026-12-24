@@ -17,6 +17,11 @@ val is_auth_header_key : string -> bool
     from its deployment block (#37435), in declared order. *)
 val dropped_capability_key_names : Runtime_schema.model_capabilities -> string list
 
+val normalize_http_request_path :
+  kind:Llm_provider.Provider_config.provider_kind -> base_url:string -> request_path:string -> string
+(** The path to ask under [base_url]. An OpenAI-compatible base that names its
+    version already takes the path without it. *)
+
 val http_protocol_metadata :
   ?declarations:Llm_provider.Catalog_snapshot.t -> Runtime_schema.provider ->
   ((Llm_provider.Provider_config.provider_kind * string), string) result

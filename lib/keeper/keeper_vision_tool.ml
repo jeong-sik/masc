@@ -143,27 +143,12 @@ let run_artifact_job ~label f =
       Eio_guard.check_if_ready ();
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ f
 
-let base_path_of_vision_store_dir dir =
-  (* Walk up from [<base>/.masc/config/keepers/<keeper>.vision] or
-     [<base>/.masc/keepers/<keeper>.vision] to find the [.masc] parent.
-     When a test passes an isolated temp dir without [.masc], return [None]
-     so legacy [Vision_artifact_store] reads still work seamlessly. *)
-  let rec find_masc_parent depth cur =
-    if depth <= 0 then None
-    else
-      let parent = Filename.dirname cur in
-      if String.equal parent cur then None
-      else if String.equal (Filename.basename cur) ".masc" then Some parent
-      else find_masc_parent (depth - 1) parent
-  in
-  find_masc_parent 6 dir
-
 let attachment_store_of ?base_path () =
   let bp =
     match base_path with
     | Some bp when String.trim bp <> "" -> bp
     | Some _ | None ->
-      (match base_path_of_vision_store_dir (Config_dir_resolver.keepers_dir ()) with
+      (match Common.base_path_of_masc_subdir (Config_dir_resolver.keepers_dir ()) with
        | Some root -> root
        | None -> Env_config_core.base_path ())
   in
@@ -221,7 +206,7 @@ let load_artifact ~dir handle =
     | Error _ -> Error (Store.Malformed_handle raw)
     | Ok sha256 ->
       let from_attachment_store =
-        match base_path_of_vision_store_dir dir with
+        match Common.base_path_of_masc_subdir dir with
         | None -> Ok None
         | Some base_path ->
           let store = Attachment_store.create ~base_path in
@@ -474,8 +459,8 @@ let normalize_media_type value =
    carry: a type it cannot read would go to the provider at full size. *)
 let supported_image_media_types =
   List.map
-    Keeper_vision_downscale.media_type_to_string
-    Keeper_vision_downscale.all_media_types
+    Image_format.wire_mime
+    Image_format.all
 
 let supported_image_media_type media_type =
   List.mem media_type supported_image_media_types
@@ -509,24 +494,10 @@ let json_member_opt key = function
   | `Assoc fields -> List.assoc_opt key fields
   | _ -> None
 
-(* Magic-byte identification, shared so the TUI composer and this tool agree on
-   what counts as an image. Two copies of a byte-prefix table drift the moment
-   one side learns a format the other does not. *)
 let sniff_image_media_type bytes =
-  let starts prefix =
-    let lp = String.length prefix in
-    String.length bytes >= lp && String.equal (String.sub bytes 0 lp) prefix
-  in
-  let named media_type = Ok (Keeper_vision_downscale.media_type_to_string media_type) in
-  if starts "\x89PNG" then named Keeper_vision_downscale.Png
-  else if starts "\xff\xd8\xff" then named Keeper_vision_downscale.Jpeg
-  else if starts "GIF8" then named Keeper_vision_downscale.Gif
-  else if
-    String.length bytes >= 12
-    && String.equal (String.sub bytes 0 4) "RIFF"
-    && String.equal (String.sub bytes 8 4) "WEBP"
-  then named Keeper_vision_downscale.Webp
-  else
+  match Image_format.of_bytes bytes with
+  | Some format -> Ok (Image_format.wire_mime format)
+  | None ->
     Error
       (Printf.sprintf
          "could not identify image media type; expected one of %s"

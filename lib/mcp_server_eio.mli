@@ -86,6 +86,8 @@ val create_state_eio :
 
     @param clock Eio time clock for [Mcp_server_eio_helpers.wait_for_message_eio] timeouts
     @param sw Eio.Switch for structured concurrency
+    @param task_sw Where a call answered with a [taskId] goes on, for a transport
+    whose [sw] ends with the request
     @param mcp_session_id Optional HTTP MCP session ID for identity continuity
     @param sender The caller [Auth_gate] admitted
     @param state Server state
@@ -94,6 +96,7 @@ val create_state_eio :
 val handle_request :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   sw:Eio.Switch.t ->
+  ?task_sw:Eio.Switch.t ->
   ?profile:tool_profile ->
   ?mcp_session_id:string ->
   ?otel_mcp_protocol_version:string ->

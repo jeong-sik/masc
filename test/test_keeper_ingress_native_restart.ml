@@ -389,6 +389,18 @@ streaming = false
     let binding : Native.binding = {base_path=root;keeper_name;operation_id;
       execution_digest=operation.execution_digest;session_dir;session_id} in
     if not fresh then resumed_proof := Some (check_resume_authority ~env ~root binding);
+    (* The stream route asks the same two questions before it dispatches the
+       claimed run. *)
+    let run =
+      Server_keeper_operation_transcript.run_of_claim
+        ~pending:
+          (Keeper_direct_gate_continuation.pending ~base_path:root ~keeper_name ~operation_id
+           |> require "pending continuation")
+        ~native_call:(native_state binding) in
+    check bool "after a process died, the claim reopens the call it left open" (not fresh)
+      (match run with
+       | Server_keeper_operation_transcript.Reopened (_ : Keeper_native_call.t) -> true
+       | First_run | Resumed _ | Restarted _ -> false);
     let gate = Keeper_tool_approval_gate.create ~origin:Keeper_tool_approval_gate.Non_slack
         ~registry:(Keeper_tool_approval_registry.create ())
         ~late_approvals:(Keeper_late_approval.create ()) ~publish:(fun _ -> ())

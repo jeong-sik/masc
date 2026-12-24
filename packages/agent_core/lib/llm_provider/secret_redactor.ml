@@ -561,69 +561,10 @@ let redact_private_key_block s =
     Buffer.contents buf
 ;;
 
-let is_sensitive_header_name name =
-  match String.lowercase_ascii (String.trim name) with
-  | "authorization"
-  | "proxy-authorization"
-  | "cookie"
-  | "set-cookie"
-  | "www-authenticate"
-  | "proxy-authenticate"
-  | "authentication-info"
-  | "proxy-authentication-info"
-  | "api-key"
-  | "x-api-key"
-  | "x-goog-api-key"
-  | "x-auth-token" -> true
-  | _ -> false
-;;
-
-let is_sensitive_json_key name =
-  is_sensitive_header_name name
-  ||
-  match String.lowercase_ascii (String.trim name) with
-  | "access_key"
-  | "access_key_id"
-  | "access_token"
-  | "api_key"
-  | "api_secret"
-  | "api_token"
-  | "apikey"
-  | "auth_token"
-  | "bearer_token"
-  | "client_secret"
-  | "credential"
-  | "credentials"
-  | "id_token"
-  | "passphrase"
-  | "password"
-  | "passwd"
-  | "private_key"
-  | "refresh_token"
-  | "secret"
-  | "secret_access_key"
-  | "secret_key"
-  | "secretaccesskey"
-  | "session_token"
-  | "token" -> true
-  | _ -> false
-;;
-
 let builtin_prefixes =
-  [ "Bearer "
-  ; "Bearer\t"
-  ; "x-goog-api-key:"
-  ; "x-auth-token:"
-  ; "x-api-key:"
-  ; "api-key:"
-  ; "Proxy-Authorization:"
-  ; "Authorization:"
-  ; "Set-Cookie:"
-  ; "Cookie:"
-  ; "api_key="
-  ; "token="
-  ; "key="
-  ]
+  [ "Bearer "; "Bearer\t" ]
+  @ List.map (fun name -> name ^ ":") Secret_patterns.sensitive_header_names
+  @ [ "api_key="; "token="; "key=" ]
 ;;
 
 let redact_common_tokens s =
@@ -646,7 +587,7 @@ let rec redact_json (json : Yojson.Safe.t) : Yojson.Safe.t =
       (List.map
          (fun (k, v) ->
             let k' = redact_string k in
-            if is_sensitive_json_key k then k', `String "[REDACTED]"
+            if Secret_patterns.is_sensitive_key k then k', `String "[REDACTED]"
             else k', redact_json v)
          pairs)
   | `List xs -> `List (List.map redact_json xs)

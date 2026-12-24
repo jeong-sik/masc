@@ -648,8 +648,12 @@ let test_handle_request_server_discover_2026 () =
    | _ -> Alcotest.fail "supportedVersions not a list");
   Alcotest.(check bool) "has serverInfo" true
     (List.mem_assoc "serverInfo" result);
-  Alcotest.(check bool) "has capabilities" true
-    (List.mem_assoc "capabilities" result);
+  Alcotest.(check bool) "announces the task extension" true
+    (match List.assoc_opt "capabilities" result with
+     | Some capabilities ->
+       Yojson.Safe.Util.member "extensions" capabilities
+       = `Assoc [ "io.modelcontextprotocol/tasks", `Assoc [] ]
+     | None -> false);
   cleanup_dir base_path
 
 let stdio_modern_params ?(version = "2026-07-28") () =
@@ -678,8 +682,8 @@ let run_stdio_messages ?(on_handled = fun _ _ _ -> ()) ~clock ~sw state messages
     method stdin = input
     method stdout = output_writer
   end in
-  let handle_request ~clock ~sw ~mcp_session_id state request =
-    let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ?mcp_session_id state request in
+  let handle_request ~clock ~sw ~task_sw ~mcp_session_id state request =
+    let response = Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~task_sw ?mcp_session_id state request in
     on_handled mcp_session_id request response;
     response
   in
@@ -776,7 +780,7 @@ let test_stdio_admission_and_subscription_cancellation () =
    request takes the real handler. [run_stdio_messages] sends one message and
    reads its answer before the next, so it cannot show a ping answered while a
    call is in flight. [with_concurrent_stdio] writes without waiting. *)
-let parked_tool_call ~release ~on_enter ~on_cancel ~clock ~sw ~mcp_session_id state request =
+let parked_tool_call ~release ~on_enter ~on_cancel ~clock ~sw ~task_sw ~mcp_session_id state request =
   let json = Yojson.Safe.from_string request in
   match Yojson.Safe.Util.member "method" json with
   | `String "tools/call" ->
@@ -787,7 +791,7 @@ let parked_tool_call ~release ~on_enter ~on_cancel ~clock ~sw ~mcp_session_id st
       [ "jsonrpc", `String "2.0"
       ; "id", Yojson.Safe.Util.member "id" json
       ; "result", `Assoc [] ]
-  | _ -> Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ?mcp_session_id state request
+  | _ -> Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~task_sw ?mcp_session_id state request
 
 (* A legacy session, so a legacy [ping] (no [_meta]) is admitted and answers
    with a result. *)
@@ -896,6 +900,84 @@ let test_stdio_cancellation_stops_a_running_tool_call () =
         (Yojson.Safe.Util.member "id" next = `Int 2
          && Yojson.Safe.Util.member "result" next = `Assoc [])))
 
+(* Over stdio the request's switch ends with its answer, so the call behind a
+   taskId has to run somewhere else, and still end with the server. *)
+let test_stdio_task_outlives_its_request_but_not_the_server () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let store = Filename.concat (Filename.concat base_path ".masc") "mcp-tasks" in
+  let modern =
+    ( "_meta"
+    , `Assoc
+        [ Mcp_transport_protocol.protocol_version_meta_key, `String "2026-07-28"
+        ; ( Mcp_transport_protocol.client_capabilities_meta_key
+          , `Assoc [ "extensions", `Assoc [ Masc.Mcp_task_methods.extension_id, `Assoc [] ] ] )
+        ] )
+  in
+  let result_field name response =
+    Yojson.Safe.Util.(response |> member "result" |> member name) in
+  let run ~after_sec f =
+    let entered, set_entered = Eio.Promise.create () in
+    let cancelled, set_cancelled = Eio.Promise.create () in
+    let released, set_released = Eio.Promise.create () in
+    let handle_call_tool_eio ~sw:_ ~clock:_ ~profile:_ ~protocol:_ ?mcp_session_id:_
+          ~bearer:_ ?keeper_caller:_ _state id _request =
+      Eio.Promise.resolve set_entered ();
+      (try Eio.Promise.await released
+       with Eio.Cancel.Cancelled _ as exn -> Eio.Promise.resolve set_cancelled (); raise exn);
+      Mcp_transport_protocol.make_response ~id (`Assoc [ "content", `List [] ])
+    in
+    let handle_request ~clock ~sw ~task_sw ~mcp_session_id state request =
+      Masc.Mcp_server_eio_protocol.handle_request ~handle_call_tool_eio
+        ~handle_read_resource_eio:(fun ?caller:_ ?keeper_caller:_ _ _ _ -> `Assoc [])
+        ~sender:Masc_test_deps.operator_principal ~clock ~sw ~task_sw ?mcp_session_id state
+        request
+    in
+    Masc_test_deps.with_file_owned_values
+      [ Env_config_runtime.Transport.mcp_task_after_store_name, string_of_float after_sec ]
+      (fun () ->
+        with_concurrent_stdio ~clock ~sw ~handle_request state (fun ~send ~read_response ->
+          send
+            (stdio_request ~id:(`Int 1)
+               ~params:(`Assoc [ "name", `String "masc_status"; modern ]) "tools/call");
+          Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await entered);
+          f ~send ~read_response
+            ~release:(fun () -> Eio.Promise.resolve set_released ())
+            ~await_cancel:(fun () ->
+              Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await cancelled))))
+  in
+  run ~after_sec:60. (fun ~send ~read_response:_ ~release:_ ~await_cancel ->
+    send (stdio_request ~params:(`Assoc [ "requestId", `Int 1 ]) "notifications/cancelled");
+    await_cancel ());
+  Alcotest.(check bool) "a cancel before the task id leaves no task" false
+    (Sys.file_exists store);
+  run ~after_sec:0.01 (fun ~send ~read_response ~release ~await_cancel:_ ->
+    let task_id = result_field "taskId" (read_response ()) in
+    let status () =
+      send (stdio_request ~id:(`Int 2) ~params:(`Assoc [ "taskId", task_id; modern ]) "tasks/get");
+      result_field "status" (read_response ())
+    in
+    Alcotest.(check bool) "the call goes on after its request ended" true
+      (status () = `String "working");
+    release ();
+    let rec settle () =
+      match status () with
+      | `String "working" -> Eio.Time.sleep clock 0.005; settle ()
+      | status -> status
+    in
+    Alcotest.(check bool) "and completes" true (settle () = `String "completed"));
+  let left = ref "" in
+  run ~after_sec:0.01 (fun ~send:_ ~read_response ~release:_ ~await_cancel:_ ->
+    left := Yojson.Safe.Util.to_string (result_field "taskId" (read_response ())));
+  let record = Yojson.Safe.from_file (Filename.concat store (!left ^ ".json")) in
+  Alcotest.(check bool) "a task the server left behind is failed" true
+    (Yojson.Safe.Util.(record |> member "status" |> member "kind") = `String "failed")
+
 (* A sink that pauses either before or after its first byte. In both cases the
    response has committed under the output lock; the second response is still
    waiting for that lock. No wall-clock delay decides the ordering. *)
@@ -939,7 +1021,7 @@ let test_stdio_requires_enabled_guard () =
     (fun () ->
       let state = Mcp_eio.For_testing.create_state ~base_path () in
       Eio_guard.disable ();
-      let handle_request ~clock:_ ~sw:_ ~mcp_session_id:_ _ _ =
+      let handle_request ~clock:_ ~sw:_ ~task_sw:_ ~mcp_session_id:_ _ _ =
         Alcotest.fail "request handler must not run" in
       Alcotest.check_raises "guard checked before reading stdin"
         (Invalid_argument "run_stdio requires Eio_guard.enable () for its entire lifetime")
@@ -976,7 +1058,7 @@ let test_stdio_eof_drains_committed_response () =
         end in
         let response = `Assoc
           [ "jsonrpc", `String "2.0"; "id", `Int 1; "result", `Assoc [] ] in
-        let handle_request ~clock:_ ~sw:_ ~mcp_session_id:_ _state request =
+        let handle_request ~clock:_ ~sw:_ ~task_sw:_ ~mcp_session_id:_ _state request =
           let id = Yojson.Safe.Util.member "id" (Yojson.Safe.from_string request) in
           match id with
           | `Int 1 -> response
@@ -1073,7 +1155,7 @@ let test_stdio_write_failure_never_appends_another_frame () =
           method stdin = input
           method stdout = stdout
         end in
-        let handle_request ~clock:_ ~sw:_ ~mcp_session_id:_ _state request =
+        let handle_request ~clock:_ ~sw:_ ~task_sw:_ ~mcp_session_id:_ _state request =
           let id = Yojson.Safe.Util.member "id" (Yojson.Safe.from_string request) in
           if id = `Int 2 then Eio.Promise.resolve signal_second ();
           `Assoc [ "jsonrpc", `String "2.0"; "id", id; "result", `Assoc [] ] in
@@ -1177,8 +1259,8 @@ let test_stdio_parent_cancel_drains_external_subscription_send () =
         method stdin = input
         method stdout = stdout
       end in
-      let handle_request ~clock ~sw ~mcp_session_id state request =
-        Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ?mcp_session_id state request in
+      let handle_request ~clock ~sw ~task_sw ~mcp_session_id state request =
+        Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~task_sw ?mcp_session_id state request in
       Eio.Fiber.fork ~sw (fun () ->
         let cancelled =
           try Eio.Cancel.sub (fun context ->
@@ -1279,8 +1361,8 @@ let test_stdio_prior_failure_precedes_drain_cancellation () =
         method stdin = stdin
         method stdout = stdout
       end in
-      let handle_request ~clock ~sw ~mcp_session_id state request =
-        Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ?mcp_session_id state request in
+      let handle_request ~clock ~sw ~task_sw ~mcp_session_id state request =
+        Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~task_sw ?mcp_session_id state request in
       Eio.Fiber.fork ~sw (fun () ->
         let error =
           try Eio.Cancel.sub (fun context ->
@@ -1334,8 +1416,8 @@ let test_stdio_eof_reports_external_send_failure () =
         method stdin = input
         method stdout = stdout
       end in
-      let handle_request ~clock ~sw ~mcp_session_id state request =
-        Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ?mcp_session_id state request in
+      let handle_request ~clock ~sw ~task_sw ~mcp_session_id state request =
+        Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~task_sw ?mcp_session_id state request in
       Eio.Fiber.fork ~sw (fun () ->
         let error =
           try Masc.Mcp_server_eio_protocol.run_stdio ~handle_request ~sw ~env:stdio_env state; None
@@ -5173,6 +5255,8 @@ let eio_tests = [
     test_stdio_ping_is_answered_during_a_long_tool_call;
   "stdio cancellation stops a running tool call", `Quick,
     test_stdio_cancellation_stops_a_running_tool_call;
+  "stdio task outlives its request but not the server", `Quick,
+    test_stdio_task_outlives_its_request_but_not_the_server;
   "stdio requires enabled guard", `Quick, test_stdio_requires_enabled_guard;
   "stdio EOF drains committed response", `Quick,
     test_stdio_eof_drains_committed_response;

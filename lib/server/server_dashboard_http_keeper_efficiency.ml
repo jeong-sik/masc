@@ -23,12 +23,11 @@ let month_parameter req =
 let active_only_parameter req =
   match Server_utils.query_param req "active_only" with
   | None -> Ok false
+  | Some raw when String.trim raw = "" -> Ok false
   | Some raw ->
-    let trimmed = String.lowercase_ascii (String.trim raw) in
-    (match trimmed with
-     | "" | "false" | "0" -> Ok false
-     | "true" | "1" -> Ok true
-     | _ -> Error (Printf.sprintf "invalid active_only: %s (expected true or false)" raw))
+    String_util.bool_of_word raw
+    |> Option.to_result
+         ~none:(Printf.sprintf "invalid active_only: %s (expected true or false)" raw)
 ;;
 
 let error_json code detail = Server_refusal.json ~code detail

@@ -67,12 +67,6 @@ let meta_to_json (m : keeper_meta) : Yojson.Safe.t =
 module Snapshot_digest = struct
   type t = string
 
-  let is_lower_hex = function
-    | '0' .. '9'
-    | 'a' .. 'f' -> true
-    | _ -> false
-  ;;
-
   let of_meta meta =
     meta
     |> meta_to_json
@@ -82,7 +76,7 @@ module Snapshot_digest = struct
   ;;
 
   let of_string value =
-    if String.length value = 64 && String.for_all is_lower_hex value
+    if String_util.is_lowercase_sha256_hex value
     then Ok value
     else Error "metadata snapshot digest must be exactly 64 lowercase hexadecimal characters"
   ;;

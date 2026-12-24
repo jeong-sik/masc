@@ -55,7 +55,7 @@ let turn_end (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Board_upvoted | Patchbay_signal.Fusion_settled
   | Patchbay_signal.Fusion_degraded | Patchbay_signal.Walk_ended _
   | Patchbay_signal.Check_ended _ | Patchbay_signal.Connector_message _
-  | Patchbay_signal.Connector_answer _ ->
+  | Patchbay_signal.Connector_answer _ | Patchbay_signal.Owner_mentioned _ ->
       None
 
 let compare_receiver a b =
@@ -138,7 +138,7 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_check_passed | FC.Out_check_failed | FC.Out_check_stopped
   | FC.Out_check_invalid
   (* A person writes it, and no delivery of a cable does. *)
-  | FC.Out_connector_message
+  | FC.Out_connector_message | FC.Out_owner_mention
   (* The host follows its cable for each answer; the engine emits nothing on
      it (RFC connector-requests-and-human-approval §3.1). *)
   | FC.Out_connector_answer _ ->
@@ -158,7 +158,8 @@ let filter_kind : Patchbay_signal.cable_filter -> Laws.filter_kind = function
   | Patchbay_signal.Filter_has_ref
       ( FC.Task_ref | FC.Goal_ref | FC.Verification_ref | FC.Board_post_ref
       | FC.Schedule_occurrence_ref | FC.Check_ref )
-  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_tool_name _
+  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_channels _
+  | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_tool_name _
   | Patchbay_signal.Filter_goal_id _ ->
       Laws.FL_Other
 

@@ -381,7 +381,14 @@ val public_content :
     Event/correlation identities stay intact. The public replay journal stores
     this safe copy, so reconnects reproduce the public live event. This pure
     projection leaves the original in-process event and private operation
-    failure intact for diagnostics; {!redact_content} keeps its behavior. *)
+    failure intact for diagnostics; {!redact_content} keeps its behavior.
+    An approval's texts reach [redact_text] in parts ({!Approval_text_mask}),
+    so a Keeper's values go through {!mask_approval_values} first. *)
+
+val mask_approval_values :
+  Keeper_secret_redaction.t -> keeper_chat_event -> keeper_chat_event
+(** Replaces the Keeper's exact values in the whole texts of a
+    [Tool_approval_requested]; any other event comes back unchanged. *)
 
 type published =
   { seq : int

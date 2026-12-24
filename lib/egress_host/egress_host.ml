@@ -155,45 +155,50 @@ let rule_to_string rule =
   else Printf.sprintf "%s:%d" (rule_host_to_string rule.rule_host) rule.port
 ;;
 
-(* The port is split off here, at the last colon, and nowhere else. A second
-   splitter could disagree with this one about which bytes are the host, and
-   a disagreement about that boundary is what an allowlist bypass is. The
-   host parser refuses a colon outright, so a host that kept one would be
-   refused rather than silently re-read. *)
-let split_port raw =
+type port_part =
+  | No_port
+  | Port of int
+  | Port_not_a_number
+  | Port_out_of_range
+
+let split_authority raw =
   match String.rindex_opt raw ':' with
-  | None -> Ok (raw, default_rule_port)
+  | None -> raw, No_port
   | Some index ->
-    let host = String.sub raw 0 index in
     let port_text = String.sub raw (index + 1) (String.length raw - index - 1) in
-    (match int_of_string_opt port_text with
-     | Some port when port > 0 && port <= 65535 -> Ok (host, port)
-     (* Not a port, so the colon belongs to the host -- and a host with a
-        colon in it is refused by the host parser, which is where that
-        refusal should come from. *)
-     | Some _ | None -> Ok (raw, default_rule_port))
+    ( String.sub raw 0 index
+    , match int_of_string_opt port_text with
+      | None -> Port_not_a_number
+      | Some port when port <= 0 || port > 65535 -> Port_out_of_range
+      | Some port -> Port port )
 ;;
 
 let rule_of_string raw =
-  match split_port raw with
-  | Error _ as error -> error
-  | Ok (host_text, port) ->
-    let wildcard_prefix = "*." in
-    let prefix_length = String.length wildcard_prefix in
-    if
-      String.length host_text > prefix_length
-      && String.starts_with ~prefix:wildcard_prefix host_text
-    then (
-      let apex =
-        String.sub host_text prefix_length (String.length host_text - prefix_length)
-      in
-      match normalize apex with
-      | Error _ as error -> error
-      | Ok labels -> Ok { rule_host = Subdomains_of labels; port })
-    else (
-      match parse host_text with
-      | Error _ as error -> error
-      | Ok host -> Ok { rule_host = Exact host; port })
+  let host_text, port =
+    match split_authority raw with
+    | host, Port port -> host, port
+    | host, No_port -> host, default_rule_port
+    (* Not a port, so the colon belongs to the host -- and a host with a
+       colon in it is refused by the host parser, which is where that
+       refusal should come from. *)
+    | _, (Port_not_a_number | Port_out_of_range) -> raw, default_rule_port
+  in
+  let wildcard_prefix = "*." in
+  let prefix_length = String.length wildcard_prefix in
+  if
+    String.length host_text > prefix_length
+    && String.starts_with ~prefix:wildcard_prefix host_text
+  then (
+    let apex =
+      String.sub host_text prefix_length (String.length host_text - prefix_length)
+    in
+    match normalize apex with
+    | Error _ as error -> error
+    | Ok labels -> Ok { rule_host = Subdomains_of labels; port })
+  else (
+    match parse host_text with
+    | Error _ as error -> error
+    | Ok host -> Ok { rule_host = Exact host; port })
 ;;
 
 let equal_rule_host left right =

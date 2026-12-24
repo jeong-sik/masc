@@ -12,6 +12,7 @@ import {
   type LaneArchetype,
 } from './lane-identity'
 import { writerFilterLabel } from './patchbay-channel-writers'
+import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET } from './patchbay-channel-filter'
 import { GOAL_PHASES, type GoalPhase } from '../work/types'
 import {
   isBlank,
@@ -537,6 +538,8 @@ export type ParsedOutPort =
   | { readonly kind: 'connector_message' }
   /** A channel turn produced an answer, subject to the configured review. */
   | { readonly kind: 'connector_answer' }
+  /** Someone else's channel post called the owner of the Keeper's Slack app. */
+  | { readonly kind: 'owner_mention' }
 
 export type ParsedInPort =
   | { readonly kind: 'keeper_inbox' }
@@ -752,6 +755,7 @@ function parseOutPort(owner: ParsedModuleAddr, name: string): ParsedOutPort | nu
         : null
     case 'connector_message':
     case 'connector_answer':
+    case 'owner_mention':
       return owner.kind === 'keeper' ? { kind: name } : null
     default:
       return null
@@ -823,7 +827,7 @@ export function newCable(
     fromJack,
     toJack,
     wake: 'NOW',
-    whenFilter: 'any',
+    whenFilter: bringsOwnerMentions({ fromJack }) ? NO_CHANNEL_YET : 'any',
     excludeActor: skipsActorAtFirst(toJack),
     gate: null,
     lastSubjectKey: null,
@@ -870,6 +874,7 @@ function carriesPayloadRef(port: ParsedOutPort): boolean {
     case 'walk_failed':
     case 'connector_message':
     case 'connector_answer':
+    case 'owner_mention':
       return false
     case 'walk_answered':
     case 'board_event':
@@ -1039,7 +1044,8 @@ function detectTurnlessCycle(
 
 /** As the server's `Patchbay_toml.needs_operator_authority`: a walk, or a cable into a port that acts for a Keeper or
  *  an Add-on. A fusion seat is the dashboard's way of writing such a cable. A connector path is written as an operator's
- *  unless the patch belongs to a person: the server then asks whether the Keeper is theirs. */
+ *  unless the patch belongs to a person: the server then asks whether the Keeper is theirs. Posts that call an app's
+ *  owner reach a Keeper through an operator's patch only. */
 export function patchRequiresOperatorAuthority(
   patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'>
     & Partial<Pick<PatchbayPatch, 'owned' | 'utilities' | 'walks' | 'outsideText'>>,
@@ -1048,6 +1054,7 @@ export function patchRequiresOperatorAuthority(
     || (patch.outsideText?.length ?? 0) > 0
     || (patch.walks !== undefined && patch.walks.length > 0)
     || patch.cables.some((cable) => {
+      if (bringsOwnerMentions(cable)) return true
       const port = parseInJack(cable.toJack)?.port
       if (port === undefined) return false
       return inPortNeedsOperatorAuthority(port.kind) || (isConnectorInPort(port) && patch.owned !== true)
@@ -1068,6 +1075,11 @@ export function carriesConnector(cable: Pick<PatchbayCable, 'fromJack' | 'toJack
   const from = parseOutJack(cable.fromJack)
   const to = parseInJack(cable.toJack)
   return (from !== null && isConnectorOutPort(from.port)) || (to !== null && isConnectorInPort(to.port))
+}
+
+/** A cable that brings the Keeper the channel posts that call its app's owner. */
+export function bringsOwnerMentions(cable: Pick<PatchbayCable, 'fromJack'>): boolean {
+  return parseOutJack(cable.fromJack)?.port.kind === 'owner_mention'
 }
 
 /** As `Patchbay_first_class.requires_operator_authority_in_port`: these ports act for a Keeper or an Add-on. */
@@ -1129,6 +1141,11 @@ export function canConnectJacks(
     }
     // The server verifies that an owned patch and its Keeper have the same owner.
     if (options?.isAdmin === false && !options.owned) return { ok: false, reason: 'operator_authority_required' }
+  }
+  if (from.port.kind === 'owner_mention') {
+    if (to.port.kind !== 'keeper_inbox' || from.owner.kind !== 'keeper' || to.target.kind !== 'keeper'
+      || from.owner.name !== to.target.name) return { ok: false, reason: 'incompatible_module_port' }
+    if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
   }
   if (from.owner.kind === 'schedule' && (to.target.kind !== 'keeper' || to.port.kind !== 'keeper_inbox')) {
     return { ok: false, reason: 'incompatible_module_port' }
@@ -1323,6 +1340,8 @@ function gateState(gate: Gate, ctx: GateEvalContext): PatchbayGateState {
 }
 
 export function wakeOptionsFor(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>): typeof WAKE_OPTIONS {
+  // The host delivers such a post at once.
+  if (bringsOwnerMentions(cable)) return WAKE_OPTIONS.filter(option => option.mode === 'NOW')
   const from = parseOutJack(cable.fromJack)
   const to = parseInJack(cable.toJack)
   if (from?.owner.kind === 'addon' && from.port.kind === 'addon_output'
@@ -1775,7 +1794,7 @@ export function humanFilterLabel(filter: string): string {
     case 'has_ref:check':
       return '검사 참조 포함'
     default:
-      return writerFilterLabel(filter)
+      return isChannelFilter(filter) ? channelFilterLabel(filter) : writerFilterLabel(filter)
   }
 }
 
@@ -1872,6 +1891,8 @@ export function shortPortLabel(port: string): string {
       return '채널 메시지'
     case 'connector_answer':
       return '채널 답변'
+    case 'owner_mention':
+      return '주인을 부른 채널 글'
     case 'connector_turn':
       return '채널 턴'
     case 'connector_reply':

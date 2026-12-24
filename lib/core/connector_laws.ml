@@ -994,3 +994,48 @@ let session_stop preserve requested =
   match preserve with
   | Some latest -> latest
   | None -> requested
+
+type 'c channel_choice =
+| Every_channel
+| These_channels of 'c list
+
+type ('c, 'a) channel_post = { post_channel : 'c; post_in_channel : bool;
+                               post_by_person : bool; post_writer : 'a;
+                               post_calls : 'a list; post_calls_keeper : 
+                               bool }
+
+type owner_call =
+| Owner_call_dropped
+| Owner_call_observed
+
+(** val channel_chosen :
+    ('a1 -> 'a1 -> bool) -> 'a1 channel_choice -> 'a1 -> bool **)
+
+let channel_chosen same choice channel =
+  match choice with
+  | Every_channel -> true
+  | These_channels chosen -> existsb (same channel) chosen
+
+(** val calls_owner :
+    ('a2 -> 'a2 -> bool) -> 'a2 -> ('a1, 'a2) channel_post -> bool **)
+
+let calls_owner same owner post =
+  (&&)
+    ((&&)
+      ((&&) ((&&) post.post_in_channel post.post_by_person)
+        (negb post.post_calls_keeper))
+      (negb (same owner post.post_writer)))
+    (existsb (same owner) post.post_calls)
+
+(** val owner_call_for :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 channel_choice option
+    -> 'a2 -> ('a1, 'a2) channel_post -> owner_call **)
+
+let owner_call_for same_channel same_account cable owner post =
+  match cable with
+  | Some choice ->
+    if (&&) (calls_owner same_account owner post)
+         (channel_chosen same_channel choice post.post_channel)
+    then Owner_call_observed
+    else Owner_call_dropped
+  | None -> Owner_call_dropped

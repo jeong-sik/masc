@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for where the signal bridge follows an answer
+;; (proofs/signal_follow/SignalFollowLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_signal_follow_laws)
+ (public_name masc.signal_follow_laws)
+ (wrapped false))

@@ -50,7 +50,7 @@ val disable : unit -> unit
 val enabled : unit -> bool
 
 val install_from_env : unit -> unit
-(** If [MASC_EXEC_TAP] is truthy ([1]/[true]/[yes]), open the output file
+(** If [MASC_EXEC_TAP] is a true word ({!String_util.bool_of_word}), open the output file
     at [MASC_EXEC_TAP_OUT] (default [audits/exec-corpus.jsonl]) for append
     and install a line-atomic writer.  No-op otherwise.  Safe to call
     multiple times — later calls replace the writer. *)

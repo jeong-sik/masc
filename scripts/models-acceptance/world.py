@@ -234,10 +234,15 @@ display-name = "Studio box"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:{port}/studio-box/v1"
 exact-body-timeout-s = 120.0
+"""
 
+
+def studio_key(root: Path) -> str:
+    """The server of our own asks for a key. The screen then says that it is paid per use."""
+    return f"""
 [providers.studio-box.credentials]
 type = "file"
-path = "{keys / "studio-box"}"
+path = "{root / "keys" / "studio-box"}"
 """
 
 
@@ -393,10 +398,14 @@ class Start:
     models: Callable[[Path, int], str]
     # Whether this computer is signed in to Claude Code and to Codex, outside any account folder of masc.
     signed_in_here: bool = False
+    # Whether the server of our own answers whoever asks.
+    keyless: bool = False
 
 
-ON_ORDERS = Start(tuple(KEEPERS), lambda root, port: ORDERS + accounts(root, port))
-WITH_ONE_KEPT_ASIDE = Start(tuple(KEEPERS), lambda root, port: ORDERS + accounts(root, port) + kept_aside(root, port))
+ON_ORDERS = Start(tuple(KEEPERS), lambda root, port: ORDERS + accounts(root, port) + studio_key(root))
+WITH_ONE_KEPT_ASIDE = Start(tuple(KEEPERS), lambda root, port: ORDERS + accounts(root, port) + studio_key(root) + kept_aside(root, port))
+# The README shows this one: a server that wants no key is somebody's own machine, and the screen says so.
+IN_THE_PICTURE = Start(tuple(KEEPERS), lambda root, port: ORDERS + accounts(root, port), keyless=True)
 FROM_0_88 = Start(("planner", "writer"), written_for_0_88, signed_in_here=True)
 
 
@@ -461,7 +470,8 @@ def make(root: Path, repo: Path, provider: Provider, start: Start = ON_ORDERS) -
             "glm-new": Key("glm-new", "glm")}
     for name in ("glm-a", "router-a", "studio-box"):
         private_file(root / "keys" / name, f"stand-in-key-{name}\n")
-    provider.set_keys({f"stand-in-key-{name}": key for name, key in keys.items()})
+    provider.set_keys({f"stand-in-key-{name}": key for name, key in keys.items()}
+                      | ({"": keys["studio-box"]} if start.keyless else {}))
     config = base / ".masc/config"
     settings = config / "runtime.toml"
     settings.write_text(before_the_models(settings.read_text()) + start.models(root, provider.port))

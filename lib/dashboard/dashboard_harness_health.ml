@@ -6,8 +6,6 @@ type label_request =
   ; label_reason : string
   }
 
-let notes_hash_hex_length = 64
-
 (* The label is the verdict the human holds, in the calibration vocabulary —
    not agreement with the machine. Divergence mining compares this against
    the evaluator's verdict under the same notes hash, so an operator who
@@ -25,16 +23,9 @@ let parse_label_body body =
     let ( let* ) = Result.bind in
     let* label_notes_hash = string_of "notes_hash" in
     let* () =
-      if
-        String.length label_notes_hash = notes_hash_hex_length
-        && String.for_all
-             (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
-             label_notes_hash
+      if String_util.is_lowercase_sha256_hex label_notes_hash
       then Ok ()
-      else
-        Error
-          (Printf.sprintf "notes_hash must be %d lowercase hex characters"
-             notes_hash_hex_length)
+      else Error "notes_hash must be 64 lowercase hex characters"
     in
     let* label_verdict =
       match string_of "verdict" with

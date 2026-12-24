@@ -72,14 +72,6 @@ type verdict_decision =
 
 let option_of_non_empty value = if String.equal value "" then None else Some value
 
-let trim_non_empty = function
-  | None -> None
-  | Some value ->
-    (match String.trim value with
-     | "" -> None
-     | trimmed -> Some trimmed)
-;;
-
 let status_to_laws : Masc_domain.task_status -> (string, string, string, string) Laws.status =
   function
   | Masc_domain.Todo -> Laws.Todo
@@ -146,7 +138,7 @@ let decide_operator_cancel ~operator_id ~task_status ~now ~reason =
     operator_id
     (status_to_laws task_status)
     now
-    (trim_non_empty reason)
+    (String_util.option_trim reason)
   |> outcome_to_result ~ok:decision_of_laws ~err:invalid_of_laws
 ;;
 

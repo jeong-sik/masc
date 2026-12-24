@@ -12,8 +12,8 @@ val protect :
 (** Like [Fun.protect], but a failing [finally] is logged under [module_name]
     and [finally_label] instead of replacing the exception of the body. When
     the body returned normally, the failure is also re-raised if
-    [MASC_STRICT_FINALIZERS] is ["1"], ["true"], ["yes"] or ["on"] (case and
-    surrounding whitespace ignored). [Eio.Cancel.Cancelled] from [finally] is
+    [MASC_STRICT_FINALIZERS] is a true word ({!String_util.bool_of_word}).
+    [Eio.Cancel.Cancelled] from [finally] is
     always re-raised. *)
 
 val masc_dirname : string
@@ -57,6 +57,11 @@ val masc_dir_from_base_path : base_path:string -> string
 (** [masc_dir_from_base_path ~base_path] is
     [Filename.concat base_path masc_dirname]. Canonical way to spell
     [<base_path>/.masc]. *)
+
+val base_path_of_masc_subdir : string -> string option
+(** The base path a directory belongs to: the parent of the nearest
+    {!masc_dirname} on the way up from it, itself included. [None] for a path
+    with none. The path is read as text, and the disk is not asked. *)
 
 val keepers_runtime_dirname : string
 (** OUTPUT root segment for server-written keeper runtime state. Single literal

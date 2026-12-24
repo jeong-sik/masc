@@ -1475,3 +1475,106 @@ Qed.
 
 Theorem open_session_stop requested : session_stop None requested = requested.
 Proof. reflexivity. Qed.
+
+(** The registered owner can let their Keeper read a post that calls them.
+    A cable names the channels. The post becomes something the Keeper has
+    seen. Its writer gets no turn and no standing from it. *)
+Inductive channel_choice (C : Type) := Every_channel | These_channels (chosen : list C).
+Arguments Every_channel {C}.
+Arguments These_channels {C} _.
+
+Record channel_post (C A : Type) := {
+  post_channel : C;
+  post_in_channel : bool;
+  post_by_person : bool;
+  post_writer : A;
+  post_calls : list A;
+  post_calls_keeper : bool }.
+Arguments post_channel {C A} _.
+Arguments post_in_channel {C A} _.
+Arguments post_by_person {C A} _.
+Arguments post_writer {C A} _.
+Arguments post_calls {C A} _.
+Arguments post_calls_keeper {C A} _.
+
+Inductive owner_call := Owner_call_dropped | Owner_call_observed.
+
+Definition channel_chosen {C} (same : C -> C -> bool)
+    (choice : channel_choice C) (channel : C) : bool :=
+  match choice with
+  | Every_channel => true
+  | These_channels chosen => existsb (same channel) chosen
+  end.
+
+Definition calls_owner {C A} (same : A -> A -> bool) (owner : A)
+    (post : channel_post C A) : bool :=
+  post_in_channel post && post_by_person post && negb (post_calls_keeper post)
+  && negb (same owner (post_writer post)) && existsb (same owner) (post_calls post).
+
+Definition owner_call_for {C A} (same_channel : C -> C -> bool)
+    (same_account : A -> A -> bool) (cable : option (channel_choice C))
+    (owner : A) (post : channel_post C A) : owner_call :=
+  match cable with
+  | None => Owner_call_dropped
+  | Some choice =>
+      if (calls_owner same_account owner post
+          && channel_chosen same_channel choice (post_channel post))%bool
+      then Owner_call_observed
+      else Owner_call_dropped
+  end.
+
+Theorem no_cable_drops_owner_calls {C A} same_channel same_account owner
+    (post : channel_post C A) :
+  owner_call_for same_channel same_account None owner post = Owner_call_dropped.
+Proof. reflexivity. Qed.
+
+Theorem channel_chosen_exact {C} (same : C -> C -> bool)
+    (reads : forall x y, same x y = true <-> x = y) choice channel :
+  channel_chosen same choice channel = true <->
+  choice = Every_channel \/
+  exists chosen, choice = These_channels chosen /\ In channel chosen.
+Proof.
+  destruct choice as [|chosen]; simpl.
+  - intuition.
+  - rewrite existsb_exists. split.
+    + intros [seen [H E]]. apply reads in E. subst. eauto.
+    + intros [H | [other [E H]]]; [discriminate|].
+      injection E as <-. exists channel. split; [exact H|]. apply reads. reflexivity.
+Qed.
+
+Theorem owner_call_exact {C A} same_channel same_account
+    (channels : forall x y : C, same_channel x y = true <-> x = y)
+    (accounts : forall x y : A, same_account x y = true <-> x = y)
+    cable owner (post : channel_post C A) :
+  owner_call_for same_channel same_account cable owner post = Owner_call_observed <->
+  post_in_channel post = true /\ post_by_person post = true /\
+  post_calls_keeper post = false /\ post_writer post <> owner /\
+  In owner (post_calls post) /\
+  exists choice, cable = Some choice /\
+    (choice = Every_channel \/
+     exists chosen, choice = These_channels chosen /\ In (post_channel post) chosen).
+Proof.
+  assert (called : existsb (same_account owner) (post_calls post) = true <->
+                   In owner (post_calls post)).
+  { rewrite existsb_exists. split.
+    - intros [x [H E]]. apply accounts in E. subst. exact H.
+    - intros H. exists owner. split; [exact H|]. apply accounts. reflexivity. }
+  assert (own : same_account owner (post_writer post) = false <-> post_writer post <> owner).
+  { split.
+    - intros E H. rewrite (proj2 (accounts _ _) (eq_sym H)) in E. discriminate.
+    - intros H. destruct (same_account owner (post_writer post)) eqn:E; [|reflexivity].
+      apply accounts in E. congruence. }
+  destruct cable as [choice|]; simpl.
+  - destruct (calls_owner same_account owner post
+              && channel_chosen same_channel choice (post_channel post))%bool eqn:E.
+    + split; [intros _|reflexivity].
+      unfold calls_owner in E. rewrite !Bool.andb_true_iff, !Bool.negb_true_iff in E.
+      destruct E as [[[[[I P] K] O] M] S].
+      apply own in O. apply called in M.
+      apply (channel_chosen_exact same_channel channels) in S. eauto 9.
+    + split; [discriminate|]. intros [I [P [K [O [M [other [H S]]]]]]].
+      injection H as <-. apply own in O. apply called in M.
+      apply (channel_chosen_exact same_channel channels) in S.
+      unfold calls_owner in E. rewrite I, P, K, O, M, S in E. discriminate.
+  - split; [discriminate|]. intros [_ [_ [_ [_ [_ [choice [H _]]]]]]]. discriminate.
+Qed.

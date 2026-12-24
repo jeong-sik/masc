@@ -44,14 +44,7 @@ let file_object_of_yojson (json : Yojson.Safe.t) : (file_object, string) result 
 ;;
 
 let normalize_base_url base_url =
-  let trimmed = String.trim base_url in
-  let rec strip_slash s =
-    let len = String.length s in
-    if len > 0 && Char.equal s.[len - 1] '/'
-    then strip_slash (String.sub s 0 (len - 1))
-    else s
-  in
-  strip_slash trimmed
+  Agent_core_strings.trim_trailing_slashes (String.trim base_url)
 ;;
 
 let auth_headers ~(api_key : string) : (string * string) list =

@@ -19,9 +19,12 @@ type slack_api_error = private
           [account_inactive], [missing_args]. *)
   | Missing_scope  (** [missing_scope] *)
   | Transient of string
-      (** Slack says it may pass: [ratelimited], [internal_error],
-          [fatal_error], [service_unavailable], [request_timeout], and the
-          migration answers [team_added_to_org], [org_login_required]. *)
+      (** Slack says it may pass: [ratelimited], [service_unavailable],
+          [request_timeout], the migration answers [team_added_to_org] and
+          [org_login_required], and a fault of Slack's own
+          ({!Slack_rest_client.May_have_applied}). The calls read here open a
+          connection or ask who the app is, so one that was applied may be
+          sent again. *)
   | Unknown of string  (** Any other name, as Slack sent it. *)
 
 val slack_api_error_of_string : string -> slack_api_error

@@ -170,6 +170,20 @@ let asking_writers turn ~facts ids =
 
 type decision = Run | Reject of string | Ask of review
 
+(* Whether a rule may name this answer and no rule could be read. Nobody asked
+   for the answer to an observed post, and a colleague may have written it
+   (RFC a-cable-brings-the-posts-that-call-the-owner D5). A conversation that
+   holds nobody else's words has no writer a rule could name. *)
+let answers_past_unread_rules turn ~rules (kind : Law.effect_kind) =
+  match turn.sender, rules, kind with
+  | Observation, Law.Rules_unread, Answers_here -> true
+  | Observation, Law.Rules_unread,
+    ( Within | Posts_elsewhere | Hands_off | Persists | Writes_outside | Sends_to_network
+    | Runs_code )
+  | Observation, Law.Rules_read _, _
+  | (Other_channel | Refused | Unverified _ | Guest _ | Manager _), _, _ -> false
+;;
+
 let check ?before_review ?(approval_requested = false) turn ~identity_tool_index ~tool_name ~input =
   (* The ordinary tool policy may already have asked. Bind that question
      to this Slack request without introducing any new prompts. *)
@@ -181,10 +195,9 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
   let keeper = turn.meta.name in
   let rules = rules turn in
   let may_ask kind =
-    Law.outward kind
-    && match rules with
-       | Law.Rules_read rows -> List.exists (Law.rule_asks kind) rows
-       | Law.Rules_unread -> true
+    match rules with
+    | Law.Rules_read rows -> Law.askable kind && List.exists (Law.rule_asks kind) rows
+    | Law.Rules_unread -> Law.outward kind
   in
   match rules with
   | Law.Rules_read [] when not bind_slack -> Run
@@ -192,9 +205,13 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
     let resolve = classify turn ~identity_tool_index ~tool_name ~input in
     match resolve () with
     | Error reason -> Reject reason
-    | Ok target when not (bind_slack || may_ask target.kind) -> Run
+    | Ok target
+      when not
+             (bind_slack || may_ask target.kind
+              || answers_past_unread_rules turn ~rules target.kind) -> Run
     | Ok target ->
       let kind = target.kind in
+      let unread_rules = answers_past_unread_rules turn ~rules kind in
       let rec capture prepare =
         let snapshot = lazy (facts turn) in
         match sender_status turn snapshot, prepare with
@@ -209,7 +226,7 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
           let facts = Lazy.force snapshot in
           let answerer = answerer_of turn ~rules ~writers ~facts kind in
           match answerer with
-          | Law.No_question when not bind_slack -> Run
+          | Law.No_question when not (bind_slack || unread_rules) -> Run
           | Law.No_question | Law.Asks_judge | Law.Asks_person ->
             (match writers with
              | Law.Unrecorded ->
@@ -221,7 +238,14 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
                Reject "The account records cannot be read right now. The tool did not run."
              | Recorded writers ->
                let writers = asking_writers turn ~facts writers in
-               Ask { turn; tool_name; input; resolve; target; writers; facts; answerer })
+               (match unread_rules, writers with
+                | true, _ :: _ ->
+                  Reject
+                    "The Patchbay approval rules cannot be read, so whether this answer \
+                     needs approval is unknown. The tool did not run."
+                | true, [] when not bind_slack -> Run
+                | true, [] | false, _ ->
+                  Ask { turn; tool_name; input; resolve; target; writers; facts; answerer }))
       in
       capture before_review
 ;;

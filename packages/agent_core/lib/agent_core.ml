@@ -66,7 +66,6 @@ module Provider_failure_attribution = Provider_failure_attribution
 module Retry = Llm_provider.Retry
 module Error = Agent_core_base.Error
 module Agent_input_request = Agent_core_base.Agent_input_request
-module Error_domain = Error_domain
 module Hooks = Agent_core_base.Hooks
 module Tracing = Tracing
 module Tool_contract = Agent_core_base.Tool_contract

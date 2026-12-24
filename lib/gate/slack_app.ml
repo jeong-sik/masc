@@ -9,10 +9,13 @@ let slack_api_error_of_string = function
     | "not_allowed_token_type" | "account_inactive" | "missing_args" ) as name ->
     Auth_rejected name
   | "missing_scope" -> Missing_scope
-  | ( "ratelimited" | "internal_error" | "fatal_error" | "service_unavailable"
-    | "request_timeout" | "team_added_to_org" | "org_login_required" ) as name ->
+  | ( "ratelimited" | "service_unavailable" | "request_timeout" | "team_added_to_org"
+    | "org_login_required" ) as name ->
     Transient name
-  | other -> Unknown other
+  | other ->
+    (match Slack_rest_client.refusal_outcome_of_code other with
+     | May_have_applied -> Transient other
+     | Applied_nothing | Refused_request -> Unknown other)
 
 type slack_call_error =
   | Call_withdrawn

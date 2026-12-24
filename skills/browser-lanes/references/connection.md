@@ -3,9 +3,9 @@
 ## 자동 선택과 고정된 작업
 
 처음 BrowserTabs에서 lane을 생략하면 서버가 사용 가능한
-브라우저를 선택한다. browserSelection의 lane과 clientId를 이후 호출에 복사한다.
+브라우저를 선택한다. browserSelection의 clientId를 이후 호출에 복사한다.
 browser_binding_required는 tabId가 어느 브라우저의 것인지 빠졌다는 뜻이다.
-원래 관측의 lane/clientId를 넣어 고친다. ambiguous_browsers이면 browsers 목록에서
+원래 관측의 clientId를 넣어 고친다. ambiguous_browsers이면 browsers 목록에서
 작업 대상을 확인해 명시한다. no_available_browser이면 브라우저 연결이
 필요하다. 이 오류들은 브라우저 명령을 보내기 전에 반환된다.
 
@@ -18,11 +18,11 @@ sandbox를 보여 준다.
 
 - live의 연결 부재는 브라우저 프로세스, 브라우저 Add-on, 서버 연결 중 어디서나
   발생할 수 있다. 결과의 `error`가 경우를 나눈다.
-  - `ambiguous_browser_clients`: `clients`에서 하나를 골라 그 clientId로 다시 부른다.
-  - `selected_client_disconnected`: 고른 연결(`clientId`)이 끊겼다. 남은 연결이 있으면
+  - `ambiguous_browser_clients`: `BrowserTabs mode=connections`의 `clients`에서 하나를 골라 그 clientId로 다시 부른다.
+  - `selected_client_disconnected`: 호출에 넣은 clientId의 연결이 끊겼다. 남은 연결이 있으면
     그 연결의 탭 목록부터 다시 읽고, 없으면 `no_live_client`와 같이 한다.
-  - `no_live_client`: 이 lane에 연결된 브라우저가 없다. `inventoryIssues`에
-    사라진 Space가 있으면 `take_over`(lane=live)로 다시 연다. 번호로 선언한 Space는 거절되고 선언을
+  - `no_live_client`: 이 lane에 연결된 브라우저가 없다. `BrowserTabs mode=connections`의
+    `inventoryIssues`에 사라진 Space가 있으면 `take_over`(lane=live)로 다시 연다. 번호로 선언한 Space는 거절되고 선언을
     바꿔야 열린다. 사용자 소유로 남은 Space는 아래 「사용자 소유로 남은 Space 회수」대로 한다.
     그 밖에는 `open_space`로 내 Space를 열어 본다. 운영자가 붙인 ego 설치가 돌지 않으면 그 호출도 거절되고, 그때는 운영자에게 알린다.
 - ego 연결(`ego_task_space`)에서 알아 둘 것:
@@ -38,10 +38,7 @@ sandbox를 보여 준다.
     사람이 해야 하는 단계가 나오면 아래 로그인 인계를 따른다.
 - 특정 탭을 읽을 수 없으면 그 문제를 알린다. 다른 탭에서 읽은 것은 그 탭의 결과로 적는다.
 
-탭 목록이 `complete=false`이면 일부 탭의 메타데이터를 읽지 못한 것이다.
-`unavailableTabs`의 ID와 오류를 남기고 읽을 수 있는 요청 대상 탭에서 계속한다.
-요청 대상 자체가 그 목록에 있으면 그 탭은 미확인으로 남긴다. 시간 초과 뒤에는
-조작이 적용됐는지 불확실하므로 현재 페이지부터 읽는다.
+시간 초과 뒤에는 조작이 적용됐는지 불확실하므로 현재 페이지부터 읽는다.
 
 ## 로그인·인증 인계
 
@@ -49,7 +46,7 @@ Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다
 운영자의 현재 화면을 앞으로 가져오지는 않는다. `hand_off`도 창 표시나 로그인
 성공의 증명이 아니라 제어권 인계다.
 
-1. 현재 관측의 lane/clientId/tabId와 페이지 주소를 보관한다. BrowserAct
+1. 현재 관측의 clientId/tabId와 페이지 주소를 보관한다. BrowserAct
    `hand_off`를 같은 live clientId로 한 번 호출해 공간 전체를 운영자에게 넘긴다.
    성공 결과의 `spaceId`와 `spaceName`은 그 공간의 SDK 정보다.
    인계 전에 agent가 제어 중인 공간의 관리 Page(명시적으로 adopt한 Page 포함)를 활성화하려면
@@ -154,4 +151,3 @@ Space인지 확인한 뒤 그 Space만 정리한다.
 연결이 끊긴 다른 원인(브라우저 종료, 브라우저 Add-on 문제)과
 이 케이스를 구분하는 근거는 `inventoryIssues`다. 해당 이슈가 없는데
 client가 없으면 `no_live_client` 절차를 따른다.
-

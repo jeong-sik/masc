@@ -102,8 +102,7 @@ let read_result fields =
       | Some (`String source) when String.trim source <> "" -> Ok (Some source)
       | Some _ | None -> Error "source_id must name the original source or be null for source-free requests" in
     let* sha256 = text fields "sha256" in
-    let* () = if String.length sha256 = 64 && String.for_all
-        (function '0'..'9' | 'a'..'f' -> true | _ -> false) sha256 then Ok ()
+    let* () = if String_util.is_lowercase_sha256_hex sha256 then Ok ()
       else Error "sha256 requires the advertised lowercase SHA-256" in
     let* offset = match List.assoc_opt "offset" fields with
       | Some (`Int offset) when offset >= 0 -> Ok offset

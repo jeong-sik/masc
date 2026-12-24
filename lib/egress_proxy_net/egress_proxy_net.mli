@@ -73,6 +73,10 @@ type event =
     being unobserved, and an allowlist that only records its refusals still
     cannot answer "where did this keeper go". *)
 
+val sockaddr_refusal : Eio.Net.Sockaddr.stream -> string option
+(** [None] for a public global unicast address, else why it is not one. See
+    {!For_testing.ip_refusal_of_string}. *)
+
 module For_testing : sig
   val address_failed_to_answer : exn -> bool
   (** Whether a failed connect earns trying the next address.

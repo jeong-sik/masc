@@ -1281,7 +1281,8 @@ let installed_addons_of_config ~access (config : Workspace_utils.config) =
 
 let collect_filter_goal_ids acc = function
   | Patchbay_signal.Filter_any
-  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_verdict _
+  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_channels _
+  | Patchbay_signal.Filter_verdict _
   | Patchbay_signal.Filter_tool_name _
   | Patchbay_signal.Filter_has_ref _ ->
       acc
@@ -1440,11 +1441,6 @@ let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
          "att_<64hex>" attachment id (see keeper_generate_image.ml:861). *)
       let* _sha256 = Attachment_store.parse_id raw_att_id in
       let cover_url = Attachment_store.url_of_id raw_att_id in
-      let* () =
-        if String.starts_with ~prefix:"/api/v1/attachments/att_" cover_url then
-          Ok ()
-        else Error "invalid generated attachment url"
-      in
       let runtime_id =
         match Option.bind (json_field "runtime_id" fields) json_string_opt with
         | Some s when not (String.equal (String.trim s) "") -> s
@@ -1892,7 +1888,7 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
       match gen.generate ~base_path:config.base_path ~prompt with
       | Ok (cover_url, runtime_id) ->
           if
-            String.starts_with ~prefix:"/api/v1/attachments/" cover_url
+            String.starts_with ~prefix:Attachment_store.url_prefix cover_url
             && not (String.equal (String.trim runtime_id) "")
           then Generate_cover_ok { cover_url; runtime_id }
           else Generate_cover_unavailable "invalid generated attachment url"
@@ -4081,7 +4077,7 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (_ : snapshot_view) ->
-              List.map Outside_text_vocabulary.effect_name Outside_text_vocabulary.outward_effects)
+              List.map Outside_text_vocabulary.effect_name Outside_text_vocabulary.askable_effects)
         ; Schema.field "outsideTextReadable"
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]

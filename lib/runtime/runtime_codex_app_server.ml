@@ -1231,30 +1231,6 @@ let item_kind_of_item ~stage item =
   | None -> protocol_error stage "item is missing type"
 ;;
 
-let sniff_codex_image_mime bytes =
-  let len = String.length bytes in
-  if len >= 8
-     && bytes.[0] = '\x89'
-     && bytes.[1] = 'P'
-     && bytes.[2] = 'N'
-     && bytes.[3] = 'G'
-     && bytes.[4] = '\r'
-     && bytes.[5] = '\n'
-     && bytes.[6] = '\x1a'
-     && bytes.[7] = '\n'
-  then Some "image/png"
-  else if len >= 3 && bytes.[0] = '\xff' && bytes.[1] = '\xd8' && bytes.[2] = '\xff'
-  then Some "image/jpeg"
-  else if len >= 12
-          && String.sub bytes 0 4 = "RIFF"
-          && String.sub bytes 8 4 = "WEBP"
-  then Some "image/webp"
-  else if len >= 6
-          && (String.sub bytes 0 6 = "GIF87a" || String.sub bytes 0 6 = "GIF89a")
-  then Some "image/gif"
-  else None
-;;
-
 let decode_codex_image_payload ?declared_mime raw =
   let trimmed = String.trim raw in
   if trimmed = "" then None
@@ -1296,8 +1272,8 @@ let decode_codex_image_payload ?declared_mime raw =
     | Ok data_bytes when String.length data_bytes = 0 -> None
     | Ok data_bytes ->
       let mime_type =
-        match sniff_codex_image_mime data_bytes with
-        | Some sniffed -> sniffed
+        match Image_format.of_bytes data_bytes with
+        | Some format -> Image_format.wire_mime format
         | None ->
           (match mime_from_uri, declared_mime with
            | Some m, _ when String.trim m <> "" -> String.trim m

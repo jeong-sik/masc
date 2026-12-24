@@ -5,12 +5,13 @@
     already there.
     [append_terminal_message_once] writes the terminal row of a delivery. A
     [terminal_row] says which: a [Reply] is an assistant row in the
-    [Terminal_result] slot, a [Failed_request] is a failed-request row in the
-    same slot, and a [Settled_failure] is a failed-request row in its own
-    slot unless the delivery already has a terminal failure.
-    [append_assistant_message_once], [append_request_failure_once] and
-    [append_settled_failure_once] are fixed to one of the three.
-    [append_settled_failures_once] appends a list of failures, each a
+    [Terminal_result] slot, and a [Failed_request] is a failed-request row in
+    the same slot. [append_assistant_message_once] and
+    [append_request_failure_once] are fixed to one of the two.
+    [append_settled_failure_once] writes a failed-request row in the
+    [Settled_failure] slot unless the delivery already has a terminal failure,
+    and before it the tool rows of the calls that ran and have none.
+    [append_settled_failures_once] does so for a list of failures, each a
     [Settled_failure.t], against one read of the transcript.
     [append_user_message_once] writes the user row of a delivery. Its
     [mention_policy] selects parsed, connector-supplied or no mentions.
@@ -30,10 +31,6 @@ open Keeper_chat_types
 type terminal_row =
   | Reply of string
   | Failed_request of
-      { content : string
-      ; failure_kind : Keeper_request_failure.Failure_kind.t option
-      }
-  | Settled_failure of
       { content : string
       ; failure_kind : Keeper_request_failure.Failure_kind.t option
       }
@@ -80,12 +77,18 @@ val append_request_failure_once :
   ?stream_lifecycle:stream_lifecycle_event list -> unit ->
   (append_once_result, string) result
 
+val tool_calls_without_row_elsewhere :
+  base_dir:string -> keeper_name:string ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  tool_call list -> (tool_call list, string) result
+
 val append_settled_failure_once :
   base_dir:string -> keeper_name:string ->
   delivery_key:Keeper_chat_delivery_identity.delivery_key -> content:string ->
   ?failure_kind:Keeper_request_failure.Failure_kind.t ->
   ?turn_ref:Ids.Turn_ref.t ->
-  route:Row_route.t Lazy.t -> unit -> (append_once_result, string) result
+  route:Row_route.t Lazy.t -> tool_calls:tool_call list Lazy.t -> unit ->
+  (append_once_result, string) result
 
 module Settled_failure :
   sig
@@ -95,6 +98,7 @@ module Settled_failure :
       failure_kind : Keeper_request_failure.Failure_kind.t option;
       turn_ref : Ids.Turn_ref.t option;
       route : Row_route.t lazy_t;
+      tool_calls : tool_call list lazy_t;
     }
   end
 

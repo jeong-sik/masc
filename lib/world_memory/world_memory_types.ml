@@ -284,15 +284,25 @@ let is_private_scope scope = Option.is_some (private_scope_owner scope)
 
 let is_world_fact_id id = String.starts_with ~prefix:"wf-" id
 
-let scrub_proposal (p : proposal) = { p with source_fact_ids = [] }
+type reader =
+  | Operator_reader
+  | Keeper_reader of string
+  | Workspace_reader
 
-let scrub_provenance_for_workspace_reader = function
-  | Proposed_by proposal -> Proposed_by (scrub_proposal proposal)
-  | Proposed_by_keepers proposals -> Proposed_by_keepers (List.map scrub_proposal proposals)
+let scrub_provenance ~reader provenance =
+  let scrub (p : proposal) =
+    match reader with
+    | Operator_reader -> p
+    | Keeper_reader keeper when String.equal p.keeper_id keeper -> p
+    | Keeper_reader _ | Workspace_reader -> { p with source_fact_ids = [] }
+  in
+  match provenance with
+  | Proposed_by proposal -> Proposed_by (scrub proposal)
+  | Proposed_by_keepers proposals -> Proposed_by_keepers (List.map scrub proposals)
 ;;
 
-let scrub_fact_for_workspace_reader fact =
-  { fact with provenance = scrub_provenance_for_workspace_reader fact.provenance }
+let scrub_fact ~reader fact =
+  { fact with provenance = scrub_provenance ~reader fact.provenance }
 ;;
 
 let validate_facet raw =

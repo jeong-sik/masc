@@ -24,13 +24,13 @@ description: "Checks whether recorded evidence supports a completion claim and i
 5. **확인한 만큼 말한다.** 증거의 위치와 아직 확인하지 않은 범위를 함께 적는다.
    화면 동작을 요구한 Task는 소스 리뷰나 빌드 성공만으로 끝내지 않는다.
 
-## 마지막 Execute가 실제로 돌았나
+## 마지막 실행이 실제로 돌았나
 
-`keeper_lane_status`의 `last_dispatch`는 microvm·원격 SSH 엔드포인트의 마지막
-Execute 결과다. `outcome=payload_finished`면 `status`가 명령 종료 상태이고,
+`keeper_lane_status`의 `last_dispatch`는 microvm·원격 SSH 엔드포인트에서 내가 마지막으로
+한 레인 작업의 결과다. Execute가 아니라 사전 점검일 수도 있다. `outcome=payload_finished`면 `status`가 명령 종료 상태이고,
 `lane_failed`면 실행 레인이 실패한 것이다. `at_unix`와 대상 엔드포인트를 확인한다.
-다른 Execute가 실행되면 이 기록은 바뀌므로 해당 작업의 출력 참조도 보존한다.
-Docker 레인이나 서버 재시작 뒤에는 `last_dispatch=null`일 수 있다.
+다른 레인 작업이 실행되면 이 기록은 바뀌므로 해당 작업의 출력 참조도 보존한다.
+`last_dispatch`는 Docker 레인에서 항상 null이고, 다른 레인에서는 서버 재시작 뒤 첫 작업 전까지 null이다.
 null만으로 미실행을 단정하지 않는다. 이 기록은 명령 실행 여부를 보여줄 뿐,
 출력이 완료 조건을 충족하는지는 따로 판단한다.
 

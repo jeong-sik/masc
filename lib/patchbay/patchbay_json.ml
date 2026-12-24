@@ -275,6 +275,8 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
   | Patchbay_signal.Connector_answer writer ->
       `Assoc [ ("kind", `String "connector_answer");
                ("writer", `String (Outside_text_vocabulary.standing writer)) ]
+  | Patchbay_signal.Owner_mentioned { channel_id } ->
+      `Assoc [ ("kind", `String "owner_mentioned"); ("channel_id", `String channel_id) ]
 
 let trigger_fact_of_yojson ~ctx j =
   let connector fields make =
@@ -461,6 +463,10 @@ let trigger_fact_of_yojson ~ctx j =
       Patchbay_signal.Check_ended { check; ending }
   | "connector_message" -> connector fields (fun writer -> Patchbay_signal.Connector_message writer)
   | "connector_answer" -> connector fields (fun writer -> Patchbay_signal.Connector_answer writer)
+  | "owner_mentioned" ->
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "channel_id" ] fields in
+      let+ channel_id = require_non_blank_string ~ctx fields "channel_id" in
+      Patchbay_signal.Owner_mentioned { channel_id }
   | other ->
       Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
 

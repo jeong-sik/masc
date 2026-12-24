@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for what the signal bridge tells of the things it
+;; looks at again and again (proofs/signal_watch/SignalWatchLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_signal_watch_laws)
+ (public_name masc.signal_watch_laws)
+ (wrapped false))

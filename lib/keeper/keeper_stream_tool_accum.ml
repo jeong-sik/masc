@@ -88,7 +88,6 @@ type t = {
   mutable stream_phase : Keeper_stream_phase.t;
   mutable invalid_scopes : int list;
   mutable failed_scopes : int list;
-  mutable official_executions : Keeper_chat_events.tool_stream_occurrence list;
   mutable runtime_attempt_seen : bool;
   (* Agent Core seals a streamed scope with the exact admission mapping before
      execution. Provider ids remain correlation data and never select a row. *)
@@ -112,7 +111,6 @@ let create () =
   ; stream_phase = Keeper_stream_phase.Accepting_content
   ; invalid_scopes = []
   ; failed_scopes = []
-  ; official_executions = []
   ; runtime_attempt_seen = false
   ; turns = []
   ; unmapped_turns = []
@@ -140,14 +138,6 @@ let discard_open_scope t stream_scope =
     List.filter
       (fun (_, (block : open_block)) -> block.stream_scope <> stream_scope)
       t.blocks;
-;;
-
-let discard_scope_tools t stream_scope =
-  discard_open_scope t stream_scope;
-  t.finalized <-
-    List.filter
-      (fun (_, (block : finalized_block)) -> block.stream_scope <> stream_scope)
-      t.finalized
 ;;
 
 let invalidate_current_scope t =
@@ -1051,8 +1041,6 @@ let record_official_execution_id t ~block_index ~tool_call_id ~execution_id =
     (* The producer emitted complete arguments before admitting this invocation.
        Persist the committed row even if cancellation wins before its block stop. *)
     finalize_block t block_index;
-    if not (List.exists (occurrence_equal occurrence) t.official_executions)
-    then t.official_executions <- occurrence :: t.official_executions;
     Ok occurrence
 ;;
 
@@ -1099,6 +1087,19 @@ let finalize_open_blocks t =
   t.blocks
   |> List.map fst
   |> List.iter (finalize_block t)
+;;
+
+(* An accepted result is what says that a call ran. An official client runs its
+   tools while its stream is open, so the end of the stream does not say it. *)
+let has_run (_, (block : finalized_block)) = Option.is_some block.call.execution_id
+
+let end_current_scope t how =
+  let stream_scope = t.current_stream_scope in
+  finalize_open_blocks t;
+  t.finalized <-
+    Tool_dispatch_laws.rows_after has_run
+      (fun (_, (block : finalized_block)) -> block.stream_scope = stream_scope)
+      how t.finalized
 ;;
 
 let content_event_allowed t (evt : Agent_core.Types.sse_event) =
@@ -1159,13 +1160,10 @@ let on_event t (evt : Agent_core.Types.sse_event) =
     (match Keeper_stream_phase.on_stop_reason t.stream_phase stop_reason with
      | Keeper_stream_phase.Stop_reason_unchanged -> ()
      | Keeper_stream_phase.Stop_reason_first stop_reason ->
-       (* EndTurn and UnmatchedToolCalls may still reconcile to StopToolUse.
-          Every other non-executable stop reason is terminal for these blocks,
-          so keep the source-map inventory aligned with response admission. *)
-       (if Agent_core.Llm_provider.Stop_reason_wire.discard_tool_blocks_before_reconciliation
-             stop_reason
-        then discard_scope_tools t t.current_stream_scope
-        else finalize_open_blocks t);
+       (* A call that did not run and that this stop does not start has no
+          row, as response admission keeps no block for it. *)
+       end_current_scope t
+         (Agent_core.Llm_provider.Stop_reason_wire.scope_end_of_stop_reason stop_reason);
        t.stream_phase <- Keeper_stream_phase.Stop_reason_seen stop_reason;
        close_message_scope t
      | Keeper_stream_phase.Stop_reason_conflict -> invalidate_current_scope t)
@@ -1359,31 +1357,26 @@ let on_event t (evt : Agent_core.Types.sse_event) =
   (* A liveness timeout ends the attempt the same way; the bridge quarantines
      the scope's open tool blocks under [Sse_timeout]. *)
   | Agent_core.Types.Timeout _ -> invalidate_current_scope t
-  | Agent_core.Types.StreamIncomplete { reason } ->
-    let stream_scope = t.current_stream_scope in
-    let (_ : string) = reason in
+  | Agent_core.Types.StreamIncomplete { reason = (_ : string) } ->
     (* Incomplete disposition drops ToolUse blocks in the canonical producer
        while preserving valid text/media. Mirror that projection without
-       poisoning the whole scope: remove every tool occurrence in this scope,
-       so a subsequent source-free close remains valid. The live bridge emits
-       the reader-facing quarantine diagnostic. *)
-    discard_scope_tools t stream_scope
+       poisoning the whole scope: remove every call of this scope that did not
+       run, so a subsequent source-free close remains valid. The live bridge
+       emits the reader-facing quarantine diagnostic. *)
+    end_current_scope t Tool_dispatch_laws.Cut_off
   | Agent_core.Types.Connected
   | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.ResponsesOutputItems _ | Agent_core.Types.PromptProgress _ | Agent_core.Types.Ping -> ()
   end
 ;;
 
 let to_tool_calls t =
+  let cut (_, (finalized : finalized_block)) =
+    List.mem finalized.stream_scope t.invalid_scopes
+    || List.mem finalized.stream_scope t.failed_scopes
+    || List.mem (finalized.stream_scope, finalized.block_index) t.quarantined
+  in
   t.finalized
-  |> List.filter (fun (_, (finalized : finalized_block)) ->
-    (not (List.mem finalized.stream_scope t.invalid_scopes))
-    && (not (List.mem finalized.stream_scope t.failed_scopes)
-        || List.exists
-             (fun (occurrence : Keeper_chat_events.tool_stream_occurrence) ->
-                occurrence.stream_scope = finalized.stream_scope
-                && occurrence.block_index = finalized.block_index)
-             t.official_executions)
-    && not (List.mem (finalized.stream_scope, finalized.block_index) t.quarantined))
+  |> Tool_dispatch_laws.rows_after has_run cut Tool_dispatch_laws.Cut_off
   |> List.sort (fun (left, _) (right, _) -> Int.compare left right)
   |> List.map (fun (_, finalized) -> finalized.call)
 

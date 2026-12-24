@@ -221,12 +221,7 @@ let speaker_of_endpoint endpoint =
 let default_agent_voices () = []
 ;;
 
-let normalize_base_url value =
-  let trimmed = String.trim value in
-  if String.length trimmed > 1 && String.ends_with ~suffix:"/" trimmed
-  then String.sub trimmed 0 (String.length trimmed - 1)
-  else trimmed
-;;
+let normalize_base_url value = Host_address.trim_trailing_slashes (String.trim value)
 
 (* Where the overlay reaches the MASC server.
 
@@ -257,21 +252,12 @@ let default_session_base_url () =
 
 let compose_endpoint_url ~base_url ~path =
   let base_uri = Uri.of_string base_url in
-  let base_path = Uri.path base_uri in
-  let base_path =
-    if base_path = ""
-    then "/"
-    else if String.ends_with ~suffix:"/" base_path && String.length base_path > 1
-    then String.sub base_path 0 (String.length base_path - 1)
-    else base_path
-  in
+  let base_path = Host_address.trim_trailing_slashes (Uri.path base_uri) in
   let final_path =
     if path = "/mcp"
     then
       if String.ends_with ~suffix:"/mcp" base_path
       then base_path
-      else if base_path = "/"
-      then "/mcp"
       else base_path ^ "/mcp"
     else if path = "/health"
     then
@@ -279,11 +265,7 @@ let compose_endpoint_url ~base_url ~path =
       then base_path
       else if String.ends_with ~suffix:"/mcp" base_path
       then String.sub base_path 0 (String.length base_path - 4) ^ "/health"
-      else if base_path = "/"
-      then "/health"
       else base_path ^ "/health"
-    else if base_path = "/"
-    then path
     else base_path ^ path
   in
   Uri.with_path base_uri final_path |> Uri.to_string

@@ -3715,7 +3715,7 @@
 (test
  (name test_keeper_vision_downscale)
  (modules test_keeper_vision_downscale)
- (libraries alcotest masc masc.masc_process eio eio_main unix))
+ (libraries alcotest masc masc.media_format masc.masc_process eio eio_main unix))
 
 (test
  (name test_keeper_vision_ingest)
@@ -5746,6 +5746,7 @@
   yojson
   otoml
   masc.failure_progress_laws
+  masc.masc_core
   masc.outside_text_laws
   masc.patchbay
   masc.patchbay_loop_laws
@@ -5868,6 +5869,7 @@
 (include stanzas/test_signal_triggers_contract.inc)
 (include stanzas/test_signal_triggers_codecs.inc)
 (include stanzas/test_signal_triggers_streams.inc)
+(include stanzas/test_signal_bridge.inc)
 (include stanzas/test_webhook_protocol.inc)
 (include stanzas/test_keeper_fork_account_seat.inc)
 (include stanzas/test_keeper_tool_effect.inc)

@@ -185,20 +185,31 @@ let test_continuation_rows_land_once () =
     check int "one binding and one tool row" 2 (List.length (rows ~base_dir)))
 ;;
 
-let test_rejected_mapping_drops_the_projection () =
+let test_rejected_mapping_keeps_the_calls_that_ran () =
   with_base_dir "keeper-loop-projection-rejected" (fun base_dir ->
     let t = prepared ~base_dir () in
-    (* An open block is not execution authority: sealing over it is rejected. *)
-    P.on_event t (start ~index:0 ~tool_id:"open-call" ~tool_name:"Read");
-    P.on_event t (json_snapshot ~index:0 {|{"path":"partial.ml"}|});
-    P.on_tool_stream_observation t (turn_collected [ 0 ]);
-    (match persist t ~base_dir with
-     | P.Projection_dropped (P.Mapping_rejected _) -> ()
-     | P.Projection_dropped (P.Input_binding_unavailable _ | P.Append_failed _) ->
-       fail "rejected mapping reported under another reason"
-     | P.Projected _ -> fail "rejected mapping still projected rows"
-     | P.Nothing_to_project -> fail "rejected mapping reported as nothing to project");
-    check int "no row" 0 (List.length (K.load ~base_dir ~keeper_name)))
+    P.on_event t (start ~index:0 ~tool_id:"ran" ~tool_name:"Edit");
+    P.on_event t (json_snapshot ~index:0 {|{"path":"lib/a.ml"}|});
+    P.on_tool_stream_observation t
+      (H.Official_tool_result
+         { block_index = 0
+         ; tool_call_id = "ran"
+         ; execution_id = Ids.Execution_id.of_string "exec-ran"
+         });
+    (* The turn closes over an open block, so the close is rejected. *)
+    P.on_event t (start ~index:1 ~tool_id:"open-call" ~tool_name:"Read");
+    P.on_event t (json_snapshot ~index:1 {|{"path":"partial.ml"}|});
+    P.on_tool_stream_observation t (H.Turn_closed_without_sources { turn = 0 });
+    let persisted =
+      P.persist_continuation t ~base_dir ~keeper_name ~turn_ref ~turn_failed:false
+    in
+    check bool "the rejection is reported" true (Option.is_some persisted.P.rejection);
+    expect_appended persisted.P.outcome;
+    match tools ~base_dir with
+    | [ row ] ->
+      check (option string) "the row is the call that ran" (Some "exec-ran")
+        (Option.map Ids.Execution_id.to_string row.execution_id)
+    | rows -> fail (Printf.sprintf "expected the row of one call, got %d" (List.length rows)))
 ;;
 
 let test_no_tool_calls_projects_nothing () =
@@ -304,10 +315,10 @@ let test_a_quarantined_row_is_reported () =
             (fun (kind, (occurrence : E.tool_stream_occurrence), _) ->
                kind = E.Tool_args_without_start && occurrence.block_index = 0)
             errors));
-    (match persisted.P.outcome with
-     | P.Projected (K.Appended _) -> fail "a quarantined row was projected"
-     | P.Projected (K.Already_present _) | P.Nothing_to_project | P.Projection_dropped _ -> ());
-    check int "no row" 0 (List.length (K.load ~base_dir ~keeper_name)))
+    check bool "the rejection is reported" true (Option.is_some persisted.P.rejection);
+    expect_appended persisted.P.outcome;
+    check int "the quarantined call has no row" 0 (List.length (tools ~base_dir));
+    check int "the turn keeps its input binding" 1 (List.length (rows ~base_dir)))
 ;;
 
 (* The same approvals can continue in a later actual turn. Their common
@@ -405,6 +416,7 @@ let test_unrelated_writers_cannot_poison_an_autonomous_owner () =
       ; failure_kind = None
       ; turn_ref = None
       ; route = Lazy.from_val K.Row_route.none
+      ; tool_calls = Lazy.from_val []
       } in
     (match K.append_settled_failures_once ~base_dir ~keeper_name [ (), failure ] with
      | Ok [ (), Error _ ] -> ()
@@ -516,7 +528,8 @@ let () =
   run "keeper_loop_tool_projection"
     [ ( "continuation turn"
       , [ test_case "common tools land once under the actual turn" `Quick test_continuation_rows_land_once
-        ; test_case "a rejected mapping drops the projection" `Quick test_rejected_mapping_drops_the_projection
+        ; test_case "a rejected mapping keeps the calls that ran" `Quick
+            test_rejected_mapping_keeps_the_calls_that_ran
         ; test_case "an unprepared turn without tools projects nothing" `Quick test_no_tool_calls_projects_nothing
         ; test_case "a failed turn keeps only sealed evidence" `Quick test_failed_turn_keeps_only_sealed_evidence
         ; test_case "missing or changed preparation survives attempt boundaries" `Quick

@@ -1,14 +1,4 @@
-(** Keeper_config_text — String/UTF-8 processing, bool parsing, input key
-    validation, and prompt text normalization.
-
-    Extracted from [keeper_config.ml] during godfile decomposition.
-
-    @since God file decomposition *)
-
-(* ── Bool / string parsing ──────────────────────────────────── *)
-
-
-val bool_of_string : string -> bool option
+(** Keeper names and UTF-8 repair. *)
 
 (* ── Name validation ────────────────────────────────────────── *)
 

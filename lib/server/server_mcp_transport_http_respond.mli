@@ -101,23 +101,6 @@ val respond_sse_rate_limited :
     [sse_connection_rate_limited]; dashboards / log greps depend on
     the exact spelling. *)
 
-val error_body :
-  ?id:Yojson.Safe.t ->
-  ?data:Yojson.Safe.t ->
-  code:Mcp_error_code.t ->
-  string ->
-  Yojson.Safe.t
-(** [error_body ?id ?data ~code msg] builds a JSON-RPC 2.0 error
-    object suitable for either a stand-alone response body or
-    embedding in an SSE batch / multi-response array. Splitting it
-    out makes the wire shape diffable and testable without
-    instantiating an [Http_reqd.t].
-
-    Defaults: [id = `Null] (per JSON-RPC 2.0 §5.1), no [data] field.
-
-    Used internally by {!respond_mcp_error}; exposed here for callers
-    that build SSE batch frames with any {!Mcp_error_code.t}. *)
-
 val respond_mcp_error :
   ?extra_headers:(string * string) list ->
   ?data:Yojson.Safe.t ->

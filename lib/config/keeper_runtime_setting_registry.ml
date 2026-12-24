@@ -1413,6 +1413,7 @@ let all =
         [ "Server_runtime_startup_maintenance.prune_jsonl_at_resolved_window"
         ; "Server_runtime_startup_maintenance.startup_sweep_orphan_hygiene"
         ; "Tool_metrics_persist.hydrate"
+        ; "Keeper_chat_failure_projection.persist_all"
         ]
       ~category:Maintenance
       "Days of dated JSONL day files kept under .masc"
@@ -1605,6 +1606,17 @@ let all =
       ~consumers:[ "Keeper_chat_discord"; "Keeper_chat_slack" ]
       ~category:Transport
       "Seconds between coalesced message previews on Slack and Discord"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:
+        (Reader (fun () ->
+           display_file_float (Env_config_runtime.Transport.mcp_task_after_sec ())))
+      ~env_name:Env_config_runtime.Transport.mcp_task_after_store_name
+      ~toml_key:Env_config_runtime.Transport.mcp_task_after_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Mcp_server_eio_protocol.run_tool_call" ]
+      ~category:Transport
+      "Seconds a tools/call may run before a client that supports MCP tasks gets a taskId"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.max_body_bytes ())))

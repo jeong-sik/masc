@@ -160,7 +160,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
   ```
 
 - 쓰기는 한 줄 쓰기 `append_line_once` 로 한다(D3). 새로 붙은 행(`Appended`)이면 `announce_if_appended` 가 `keeper_chat_appended` 를 한 번 낸다. 이미 있던 행(`Already_present`)이면 내지 않는다. TurnRecord 를 쓸 때 내던 자율 턴용 신호(`keeper_turn_record_writer.ml:76`)는 지운다. 남겨 두면 행이 생기기 전에 신호가 가고, 답 행이 있는 턴은 신호가 두 번 간다.
-- 도구 투사는 지금처럼 승인으로 이어진 턴에서만 돈다(`Hitl_approved` 가 있을 때만 `tool_projection = Some _`, `keeper_unified_turn_execution.ml:171-178`). 답 행 쓰기는 투사 결과와 상관없다. 투사가 `Mapping_rejected`·`Input_binding_unavailable`·`Append_failed` 로 버려져도 잃는 것은 도구 행뿐이다. 그 경고 로그(`:578`)는 지금 그대로다.
+- 도구 투사는 지금처럼 승인으로 이어진 턴에서만 돈다(`Hitl_approved` 가 있을 때만 `tool_projection = Some _`, `keeper_unified_turn_execution.ml:171-178`). 답 행 쓰기는 투사 결과와 상관없다. 투사가 `Input_binding_unavailable`·`Append_failed` 로 버려져도 잃는 것은 도구 행뿐이다. 그 경고 로그(`:578`)는 지금 그대로다.
 - 승인 없이 도는 보통 턴은 도구 행을 따로 쓰지 않는다. 입력 연결 행은 gate 가 준비한 입력이 있어야 만들 수 있는데, 보통 턴에는 그 입력이 없다. 도구 기록은 D5 대로 페이지 렌더가 붙인다. 턴 하나에 행 하나면 대화 창 계산(D4)도 단순하다.
 - 쓰기가 실패하면 저장소가 `report_store_failure` 로 실패를 남긴다(이미 있는 경로). 턴의 판정은 바꾸지 않는다. 턴은 이미 일어났고 TurnRecord 와 내부 기록에 남아 있다. 화면에서는 그 턴이 빠진다.
 - TurnRecord 를 쓴 뒤 판정에 닿기 전에 서버가 죽으면 그 턴의 답 행은 영영 없다. 되살리는 읽기 경로는 D7 에서 지운다. 이 빈칸은 서버가 죽은 시점에만 생기므로 받아들인다.

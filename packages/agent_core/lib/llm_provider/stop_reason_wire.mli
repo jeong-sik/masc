@@ -89,10 +89,9 @@ val reconcile : Types.stop_reason -> has_tool_blocks:bool -> Types.stop_reason
     provider reconciliation, before history and replay witnesses are retained. *)
 val tool_execution_admitted : Types.stop_reason -> bool
 
-(** Whether a stream stop reason proves that its tool blocks cannot execute
-    before the producer's final reconciliation. [EndTurn] and
-    [UnmatchedToolCalls] return [false] because {!reconcile} upgrades them to
-    [StopToolUse] when complete tool blocks are present. All other
-    non-executable reasons return [true]. *)
-val discard_tool_blocks_before_reconciliation : Types.stop_reason -> bool
+(** How this stop ends the stream that a tool call was announced in, for
+    {!Tool_dispatch_laws.keeps_tool_row}. The call is a tool block, so the
+    reason is the one {!reconcile} gives with tool blocks: [EndTurn] and
+    [UnmatchedToolCalls] become [StopToolUse] and start the call. *)
+val scope_end_of_stop_reason : Types.stop_reason -> Tool_dispatch_laws.scope_end
 

@@ -360,8 +360,6 @@ let option_float = function
   | Some value -> Printf.sprintf "some:%.17g" value
 ;;
 
-let credential_header name = Secret_redactor.is_sensitive_header_name name
-
 let plan_fingerprint
       ~(config : Provider_config.t)
       ~(capabilities : Capabilities.capabilities)
@@ -401,7 +399,7 @@ let plan_fingerprint
   List.iter
     (fun (name, value) ->
        add_part material name;
-       add_part material (if credential_header name then "<redacted>" else value))
+       add_part material (if Secret_patterns.is_sensitive_header_name name then "<redacted>" else value))
     wire.headers;
   Fingerprint (sha256 (Buffer.contents material))
 ;;

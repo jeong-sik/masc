@@ -376,6 +376,19 @@ Definition outward (e : effect_kind) : bool :=
   | Runs_code => true
   end.
 
+(** An effect a row may name: every one another person can notice. An answer
+    in this conversation asks only where a row names it
+    ([an_answer_asks_only_where_a_row_names_it]). *)
+Definition askable (e : effect_kind) : bool :=
+  match e with
+  | Within => false
+  | Answers_here | Posts_elsewhere | Hands_off | Persists | Writes_outside
+  | Sends_to_network | Runs_code => true
+  end.
+
+Lemma outward_askable : forall e, outward e = true -> askable e = true.
+Proof. intros [] H; try reflexivity; discriminate H. Qed.
+
 Definition mem_standing (sts : list standing) (w : standing) : bool :=
   existsb (standing_eqb w) sts.
 
@@ -671,19 +684,22 @@ Section Model.
     mem_effect (rule_ask r) e.
 
   (** Unread rows ask before every outward effect of a session that holds a
-      writer with a standing, or whose record is missing. A missing record
-      asks only what Keeper [k]'s rows ask, whatever their writers. *)
+      writer with a standing, or whose record is missing; they hold no answer
+      in this conversation. A missing record asks only what Keeper [k]'s rows
+      ask, whatever their writers. *)
   Definition decide (k : K) (rules : rules_state K) (record : record_state P S)
       (fact : S -> S -> account_fact P) (pr : principal P) (e : effect_kind) : verdict :=
-    if outward e then
-      match rules with
-      | Rules_unread =>
+    match rules with
+    | Rules_unread =>
+        if outward e then
           match record with
           | Unrecorded => Ask
           | Recorded ids =>
               match standings fact pr ids with [] => Run | _ :: _ => Ask end
           end
-      | Rules_read rs =>
+        else Run
+    | Rules_read rs =>
+        if askable e then
           match record with
           | Unrecorded =>
               if existsb (rule_asks e) (rules_for k rs) then Ask else Run
@@ -691,8 +707,8 @@ Section Model.
               if existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)
               then Ask else Run
           end
-      end
-    else Run.
+        else Run
+    end.
 
   Lemma rules_for_In : forall k rs r, In r (rules_for k rs) <-> In r rs /\ rule_keeper r = k.
   Proof.
@@ -724,12 +740,12 @@ Section Model.
   Qed.
 
   (** L1. A row is kept: a writer it names in a session of its Keeper makes
-      every outward effect it names ask. *)
+      every effect it names ask, an answer in this conversation too. *)
   Theorem rule_is_enforced :
     forall k rs ids fact pr e r w,
       In r rs -> rule_keeper r = k ->
       In w (rule_writers r) -> In w (standings fact pr ids) ->
-      In e (rule_ask r) -> outward e = true ->
+      In e (rule_ask r) -> askable e = true ->
       decide k (Rules_read rs) (Recorded ids) fact pr e = Ask.
   Proof.
     intros k rs ids fact pr e r w Hr Hk Hw Hs He Ho.
@@ -748,29 +764,32 @@ Section Model.
   Theorem ask_has_a_reason :
     forall k rules record fact pr e,
       decide k rules record fact pr e = Ask ->
-      outward e = true /\
+      askable e = true /\
       ( (exists rs ids r, rules = Rules_read rs /\ record = Recorded ids /\
            In r (rules_for k rs) /\ rule_matches (standings fact pr ids) e r = true)
       \/ (exists rs r, rules = Rules_read rs /\ record = Unrecorded /\
            In r (rules_for k rs) /\ In e (rule_ask r))
-      \/ (rules = Rules_unread /\
+      \/ (rules = Rules_unread /\ outward e = true /\
            (record = Unrecorded \/
             exists ids, record = Recorded ids /\ standings fact pr ids <> []))).
   Proof.
     intros k rules record fact pr e H. unfold decide in H.
-    destruct (outward e) eqn:Ho; [|discriminate H]. split; [reflexivity|].
-    destruct rules as [rs|]; destruct record as [ids|].
-    - left. destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:Ex;
-        [|discriminate H].
-      apply existsb_exists in Ex. destruct Ex as [r [Hin Hm]].
-      exists rs, ids, r. split; [reflexivity|]. split; [reflexivity|]. split; assumption.
-    - right; left. destruct (existsb (rule_asks e) (rules_for k rs)) eqn:Ex; [|discriminate H].
-      apply existsb_exists in Ex. destruct Ex as [r [Hin Hm]].
-      exists rs, r. split; [reflexivity|]. split; [reflexivity|]. split; [exact Hin|].
-      apply mem_effect_In. exact Hm.
-    - right; right. split; [reflexivity|]. right. exists ids. split; [reflexivity|].
+    destruct rules as [rs|].
+    - destruct (askable e) eqn:Ho; [|discriminate H]. split; [reflexivity|].
+      destruct record as [ids|].
+      + left. destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:Ex;
+          [|discriminate H].
+        apply existsb_exists in Ex. destruct Ex as [r [Hin Hm]].
+        exists rs, ids, r. split; [reflexivity|]. split; [reflexivity|]. split; assumption.
+      + right; left. destruct (existsb (rule_asks e) (rules_for k rs)) eqn:Ex; [|discriminate H].
+        apply existsb_exists in Ex. destruct Ex as [r [Hin Hm]].
+        exists rs, r. split; [reflexivity|]. split; [reflexivity|]. split; [exact Hin|].
+        apply mem_effect_In. exact Hm.
+    - destruct (outward e) eqn:Ho; [|discriminate H]. split; [exact (outward_askable e Ho)|].
+      right; right. split; [reflexivity|]. split; [reflexivity|].
+      destruct record as [ids|]; [right|left; reflexivity].
+      exists ids. split; [reflexivity|].
       destruct (standings fact pr ids); [discriminate H | discriminate].
-    - right; right. split; [reflexivity|]. left. reflexivity.
   Qed.
 
   (** L3. A Keeper without rows runs as before, whatever its record. *)
@@ -779,7 +798,7 @@ Section Model.
       rules_for k rs = [] -> decide k (Rules_read rs) record fact pr e = Run.
   Proof.
     intros k rs record fact pr e H. unfold decide. rewrite H.
-    destruct (outward e); [destruct record; reflexivity | reflexivity].
+    destruct (askable e); [destruct record; reflexivity | reflexivity].
   Qed.
 
   (** L4. A session that holds only the principal's own text runs. *)
@@ -788,16 +807,32 @@ Section Model.
       standings fact pr ids = [] -> decide k rules (Recorded ids) fact pr e = Run.
   Proof.
     intros k rules ids fact pr e H. unfold decide. rewrite H.
-    destruct (outward e); [|reflexivity].
-    destruct rules as [rs|]; [|reflexivity].
-    rewrite (existsb_all_false _ (rule_matches_nil e)). reflexivity.
+    destruct rules as [rs|]; [|destruct (outward e); reflexivity].
+    rewrite (existsb_all_false _ (rule_matches_nil e)). destruct (askable e); reflexivity.
   Qed.
 
-  (** L5. Reading and answering in this conversation never ask. *)
-  Theorem inward_runs :
-    forall k rules record fact pr e,
-      outward e = false -> decide k rules record fact pr e = Run.
-  Proof. intros k rules record fact pr e H. unfold decide. rewrite H. reflexivity. Qed.
+  (** L5. Reading never asks. *)
+  Theorem reading_runs :
+    forall k rules record fact pr, decide k rules record fact pr Within = Run.
+  Proof. intros k [rs|] record fact pr; reflexivity. Qed.
+
+  (** L5. An answer in this conversation asks only where a row of this Keeper
+      names it: rows that name none, and rows that could not be read, let it
+      run. *)
+  Theorem an_answer_asks_only_where_a_row_names_it :
+    forall k rules record fact pr,
+      decide k rules record fact pr Answers_here = Ask ->
+      exists rs r, rules = Rules_read rs /\ In r (rules_for k rs) /\
+        In Answers_here (rule_ask r).
+  Proof.
+    intros k rules record fact pr H. apply ask_has_a_reason in H.
+    destruct H as [_ [[rs [ids [r [Hr [_ [Hin Hm]]]]]] | [[rs [r [Hr [_ [Hin Ha]]]]] | [_ [Ho _]]]]].
+    - exists rs, r. split; [exact Hr|]. split; [exact Hin|].
+      unfold rule_matches in Hm. apply andb_prop in Hm. destruct Hm as [_ Ha].
+      apply mem_effect_In. exact Ha.
+    - exists rs, r. split; [exact Hr|]. split; [exact Hin | exact Ha].
+    - discriminate Ho.
+  Qed.
 
   (** L6. More writers only add asks. *)
   Theorem more_writers_only_add_asks :
@@ -807,16 +842,17 @@ Section Model.
       decide k rules (Recorded ids') fact pr e = Ask.
   Proof.
     intros k rules ids ids' fact pr e Hi H. unfold decide in *.
-    destruct (outward e); [|discriminate H].
     destruct rules as [rs|].
-    - destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:E;
+    - destruct (askable e); [|discriminate H].
+      destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:E;
         [|discriminate H].
       apply existsb_exists in E. destruct E as [r [Hr Hm]].
       assert (existsb (rule_matches (standings fact pr ids') e) (rules_for k rs) = true) as ->;
         [|reflexivity].
       apply existsb_exists. exists r. split; [exact Hr|].
       apply (rule_matches_incl (standings fact pr ids)); [apply standings_incl; exact Hi | exact Hm].
-    - destruct (standings fact pr ids) as [|s l] eqn:E; [discriminate H|].
+    - destruct (outward e); [|discriminate H].
+      destruct (standings fact pr ids) as [|s l] eqn:E; [discriminate H|].
       assert (In s (standings fact pr ids')) as Hs.
       { apply (standings_incl fact pr ids ids' Hi). rewrite E. left. reflexivity. }
       destruct (standings fact pr ids') as [|s' l'] eqn:E'; [|reflexivity].
@@ -831,7 +867,7 @@ Section Model.
       decide k (Rules_read rs') record fact pr e = Ask.
   Proof.
     intros k rs rs' record fact pr e Hi H. unfold decide in *.
-    destruct (outward e); [|discriminate H].
+    destruct (askable e); [|discriminate H].
     destruct record as [ids|].
     - destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:E;
         [|discriminate H].
@@ -845,14 +881,16 @@ Section Model.
       apply existsb_exists. exists r. split; [apply (rules_for_incl k rs rs' Hi); exact Hr | exact Hm].
   Qed.
 
-  (** L6. Rows that could not be read ask at least what readable rows ask. *)
+  (** L6. Rows that could not be read ask at least what readable rows ask
+      before an outward effect. *)
   Theorem unread_rows_ask_at_least :
     forall k rs record fact pr e,
+      outward e = true ->
       decide k (Rules_read rs) record fact pr e = Ask ->
       decide k Rules_unread record fact pr e = Ask.
   Proof.
-    intros k rs record fact pr e H. unfold decide in *.
-    destruct (outward e); [|discriminate H].
+    intros k rs record fact pr e Ho H. unfold decide in *.
+    rewrite (outward_askable e Ho) in H. rewrite Ho.
     destruct record as [ids|]; [|reflexivity].
     destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:E;
       [|discriminate H].
@@ -871,8 +909,8 @@ Section Model.
       decide k rules Unrecorded fact pr e = Ask.
   Proof.
     intros k rules ids fact pr e H. unfold decide in *.
-    destruct (outward e); [|discriminate H].
-    destruct rules as [rs|]; [|reflexivity].
+    destruct rules as [rs|]; [|destruct (outward e); [reflexivity | exact H]].
+    destruct (askable e); [|discriminate H].
     destruct (existsb (rule_matches (standings fact pr ids) e) (rules_for k rs)) eqn:E;
       [|discriminate H].
     apply existsb_exists in E. destruct E as [r [Hr Hm]].
@@ -917,7 +955,7 @@ Section Model.
   Definition unread_account_asks (k : K) (rules : rules_state K)
       (record : record_state P S) (fact : S -> S -> account_fact P)
       (pr : principal P) (e : effect_kind) : bool :=
-    outward e &&
+    askable e &&
     match rules, record with
     | Rules_read rs, Recorded ids =>
         existsb (unread_account fact pr) ids && existsb (rule_asks e) (rules_for k rs)
@@ -982,7 +1020,7 @@ Section Model.
   Theorem an_unread_account_is_left_to_a_person :
     forall j k rs r ids i fact pr e,
       In i ids -> unread_account fact pr i = true ->
-      In r rs -> rule_keeper r = k -> rule_asks e r = true -> outward e = true ->
+      In r rs -> rule_keeper r = k -> rule_asks e r = true -> askable e = true ->
       answered_by j k (Rules_read rs) (Recorded ids) fact pr e = Asks_person.
   Proof.
     intros j k rs r ids i fact pr e Hi Hu Hr Hk Ha Ho.
@@ -1140,7 +1178,7 @@ Section Model.
       decide k (Rules_read rs)
         (Recorded (session_run [] [Entered (carried Unrecorded)])) fact pr e = Ask
       <->
-      outward e = true /\
+      askable e = true /\
       exists r, In r rs /\ rule_keeper r = k /\
         In Unknown (rule_writers r) /\ In e (rule_ask r).
   Proof.
@@ -1534,7 +1572,7 @@ Section Model.
           | _ :: _ =>
               match rule_ask r with
               | [] => Refused No_asks
-              | _ :: _ => if forallb outward (rule_ask r) then Saved else Refused Asks_inward
+              | _ :: _ => if forallb askable (rule_ask r) then Saved else Refused Asks_inward
               end
           end
       end.
@@ -1546,19 +1584,19 @@ Section Model.
   Proof. reflexivity. Qed.
 
   (** L16. A saved row names a registered Keeper the host can see act, some
-      writers, and only outward effects. *)
+      writers, and only effects another person can notice. *)
   Theorem a_saved_row_is_enforceable :
     forall registered p r,
       save_check registered p r = Saved ->
       registered = true /\ p <> Native_full /\ rule_writers r <> [] /\
-      rule_ask r <> [] /\ (forall e, In e (rule_ask r) -> outward e = true).
+      rule_ask r <> [] /\ (forall e, In e (rule_ask r) -> askable e = true).
   Proof.
     intros registered p [keeper ws es] H. unfold save_check in H. simpl in *.
     destruct registered; simpl in H; [|discriminate H].
     destruct p; [ | | | discriminate H];
       (destruct ws as [|w ws]; [discriminate H|];
        destruct es as [|e es]; [discriminate H|];
-       destruct (forallb outward (e :: es)) eqn:Ef; [|discriminate H];
+       destruct (forallb askable (e :: es)) eqn:Ef; [|discriminate H];
        split; [reflexivity|]; split; [discriminate|]; split; [discriminate|];
        split; [discriminate|];
        intros x Hx; rewrite forallb_forall in Ef; apply Ef; exact Hx).
@@ -1583,7 +1621,7 @@ Section Model.
     | _ :: _ =>
         match rule_ask r with
         | [] => false
-        | _ :: _ => forallb outward (rule_ask r)
+        | _ :: _ => forallb askable (rule_ask r)
         end
     end.
 
@@ -1837,7 +1875,7 @@ Proof. split; reflexivity. Qed.
     own turn stays theirs in the next person's turn. *)
 Definition decide_with_stored_standing (stored : list standing) (k : nat)
     (rs : list (rule nat)) (e : effect_kind) : verdict :=
-  if outward e then
+  if askable e then
     if existsb (rule_matches stored e) (rules_for Nat.eqb k rs) then Ask else Run
   else Run.
 Theorem bug_standing_stored_in_the_record :

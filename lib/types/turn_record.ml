@@ -370,11 +370,7 @@ let as_positive_int name json =
 
 let as_sha256_digest name json =
   let* value = as_string name json in
-  let is_lower_hex = function
-    | '0' .. '9' | 'a' .. 'f' -> true
-    | _ -> false
-  in
-  if String.length value = 64 && String.for_all is_lower_hex value
+  if String_util.is_lowercase_sha256_hex value
   then Ok value
   else
     Error

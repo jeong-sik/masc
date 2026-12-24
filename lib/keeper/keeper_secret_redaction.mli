@@ -61,6 +61,11 @@ val redact_text : t -> string -> string
     spelling longer than the largest secret file a snapshot reads (64 KiB)
     is not matched; the value as written still is. *)
 
+val redact_values : t -> string -> string
+(** Replaces the exact values only, in the spellings {!redact_text} knows. It
+    comes before {!Approval_text_mask}, which reads a text in parts: a value that
+    crosses two of them matches in neither. *)
+
 val redact_approval_text : t -> string -> string
 (** {!redact_text} for a text a person reads to approve a call. The exact values
     are replaced alike; the generic patterns are held to the value itself, so what

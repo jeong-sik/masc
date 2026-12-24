@@ -39,8 +39,8 @@ include Server_mcp_transport_http_agui
    the body in well under 50 ms, so the first (and only) chunk flushes
    immediately.
 
-   The same late-write guard as [Http_reqd.respond_with_string]: a request
-   that can no longer take a response raises [Failure], logged at WARN. *)
+   A write the request can no longer take is logged as
+   [Http_reqd.respond_with_string] logs one. *)
 let safe_respond_chunked reqd response body =
   try
     let writer = Http_reqd.respond_with_streaming reqd response in
@@ -48,15 +48,7 @@ let safe_respond_chunked reqd response body =
     Http_reqd.Body_writer.close writer
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
-  | Failure msg ->
-      Log.Server.warn
-        "[mcp-http-post] respond_chunked skipped (reqd invalid state; \
-         2026-05-05 AGENT_CORE cancel race): %s"
-        msg
-  | exn ->
-      Log.Server.warn
-        "[mcp-http-post] respond_chunked unexpected exception: %s"
-        (Printexc.to_string exn)
+  | exn -> Http_reqd.log_rejected_write exn
 
 let body_jsonrpc_method = Server_mcp_transport_http_headers.body_jsonrpc_method
 
@@ -620,7 +612,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                 (match !inline_sse with
                                 | Some response ->
                                     stream_post_sse_json ~session_id response
-                                      (error_body ~code:Mcp_error_code.Internal_error ?id:response_id
+                                      (Mcp_error_code.error_body ~code:Mcp_error_code.Internal_error ?id:response_id
                                          "Internal server error");
                                     stream_post_sse_finish response
                                 | None ->

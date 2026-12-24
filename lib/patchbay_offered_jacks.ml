@@ -89,6 +89,7 @@ let out_jack_authority jack =
   match Patchbay_jack_rings.source jack with
   | Patchbay_jack_rings.Connector_path ->
       Patchbay_first_class.port_authority Patchbay_first_class.In_connector_turn
+  | Patchbay_jack_rings.Owner_mention -> Patchbay_first_class.Operator_patch
   | Patchbay_jack_rings.Observer
   | Patchbay_jack_rings.Utility_output
   | Patchbay_jack_rings.Addon_output (_ : string)
@@ -121,6 +122,7 @@ let static_out_ports =
     Patchbay_first_class.Out_check_stopped;
     Patchbay_first_class.Out_check_invalid;
     Patchbay_first_class.Out_connector_message;
+    Patchbay_first_class.Out_owner_mention;
     Patchbay_first_class.Out_connector_answer { review = None };
     Patchbay_first_class.Out_goal_phase_changed;
     Patchbay_first_class.Out_goal_executing;

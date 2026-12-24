@@ -1,4 +1,20 @@
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
 type dispatch_outcome =
 | Outcome_handled
 | Outcome_no_handler
@@ -125,3 +141,38 @@ let tool_execution_admitted = function
 | Context_window_exceeded -> false
 | Unmatched_tool_calls -> false
 | Unknown_stop -> false
+
+type scope_end =
+| Provider_stopped of response_stop_class
+| Cut_off
+
+(** val keeps_tool_row : bool -> scope_end -> bool **)
+
+let keeps_tool_row ran how =
+  if ran
+  then true
+  else (match how with
+        | Provider_stopped reason -> tool_execution_admitted reason
+        | Cut_off -> false)
+
+(** val rows_after :
+    ('a1 -> bool) -> ('a1 -> bool) -> scope_end -> 'a1 list -> 'a1 list **)
+
+let rows_after ran ended how rows =
+  filter (fun one ->
+    if ended one then keeps_tool_row (ran one) how else true) rows
+
+(** val rows_owed :
+    ('a2 -> 'a2 -> bool) -> 'a2 list -> ('a1 * 'a2 option) list ->
+    ('a1 * 'a2) list **)
+
+let rec rows_owed same held = function
+| [] -> []
+| p :: rest ->
+  let (one, o) = p in
+  (match o with
+   | Some ran ->
+     if existsb (same ran) held
+     then rows_owed same held rest
+     else (one, ran) :: (rows_owed same (ran :: held) rest)
+   | None -> rows_owed same held rest)

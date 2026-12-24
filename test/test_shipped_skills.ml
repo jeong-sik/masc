@@ -28,6 +28,32 @@ let test_every_shipped_skill_is_admitted () =
   List.iter (fun name -> ignore (parsed name : Skills.skill)) packages
 ;;
 
+let rec markdown_files dir =
+  Sys.readdir dir
+  |> Array.to_list
+  |> List.sort String.compare
+  |> List.concat_map (fun name ->
+    let path = Filename.concat dir name in
+    if Sys.is_directory path
+    then markdown_files path
+    else if Filename.check_suffix name ".md"
+    then [ path ]
+    else [])
+;;
+
+(* keeper_skill answers a larger file with a head and tail preview, so the
+   middle of the instructions never reaches a Keeper that reads it once. *)
+let test_every_shipped_file_fits_one_read () =
+  let limit = Common.max_tool_result_wire_bytes in
+  let too_long =
+    markdown_files skills_root
+    |> List.filter_map (fun path ->
+      let bytes = (Unix.stat path).Unix.st_size in
+      if bytes > limit then Some (Printf.sprintf "%s: %d bytes" path bytes) else None)
+  in
+  check (list string) (Printf.sprintf "files over %d bytes" limit) [] too_long
+;;
+
 let () =
   run
     "shipped skills"
@@ -36,6 +62,12 @@ let () =
             "every shipped skill is admitted"
             `Quick
             test_every_shipped_skill_is_admitted
+        ] )
+    ; ( "delivery"
+      , [ test_case
+            "every shipped file fits one read"
+            `Quick
+            test_every_shipped_file_fits_one_read
         ] )
     ]
 ;;

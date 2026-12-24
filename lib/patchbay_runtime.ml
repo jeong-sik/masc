@@ -658,6 +658,8 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
       seen "A connector user's message opened a turn"
   | Patchbay_signal.Connector_answer _ ->
       seen "A turn's answer was about to go to a connector user"
+  | Patchbay_signal.Owner_mentioned _ ->
+      seen "A post in a channel called this Keeper's owner"
 
 (* What happened, in one sentence. *)
 let note_sentence = function
@@ -853,6 +855,7 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
         (check_ending_event_ko ending)
   | Patchbay_signal.Connector_message _ -> "채널 요청으로 턴을 시작했어요."
   | Patchbay_signal.Connector_answer _ -> "채널에 보낼 답변이 나왔어요."
+  | Patchbay_signal.Owner_mentioned _ -> "채널 글이 이 Keeper의 주인을 불렀어요."
 
 (* ------------------------------------------------------------------------- *)
 (* Keeper delivery (stages RFC §7.7)                                         *)
@@ -2347,6 +2350,23 @@ let follow_connector_message ~writer ~(config : Workspace.config)
       | None -> Ok ()
       | Some reason -> Error (not_vouched patch reason))
 
+let owner_mention_cable ~config ~keeper_name ~channel_id =
+  Patchbay_connector_path.read_owner_mention ~config_root:(config_root_of config)
+    ~keeper_name ~channel_id
+  |> Result.map_error (fun () -> Connector_path_unread)
+
+let owner_mention_withheld ~config ({ cable; _ } : Patchbay_connector_path.owner_mention) =
+  Option.bind cable.gate (connector_gate ~config)
+
+let record_owner_mention ~(config : Workspace.config) ~keeper_name ~channel_id ~event_id
+    ({ patch; cable; channels = _ } : Patchbay_connector_path.owner_mention) outcome =
+  record_passage ~config ~now:(Time_compat.now ()) ~patch_id:patch.id ~cable_id:cable.id
+    ~ends:(Patchbay_signal.ends_of_cable cable)
+    ~envelope:(Patchbay_connector_path.owner_mention_event ~keeper_name ~channel_id ~event_id)
+    ~receiver:(Patchbay_passage.Keeper { name = keeper_name; wake = cable.wake })
+    outcome;
+  Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
+
 type connector_answer_refusal =
   | Review_blocked of Patch_walk_laws.block_reason
   | Review_failed of Patch_walk_laws.failure
@@ -3063,8 +3083,7 @@ let dispatch_tool_envelope ~config envelope =
 let observe_lane_tool_success observer_id ~config ~keeper_name ~tool_name content =
   match Json_util.assoc_member_opt "patchbay_subject" content with
   | Some (`String subject)
-    when String.length subject = 64
-         && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) subject ->
+    when String_util.is_lowercase_sha256_hex subject ->
       let attempt =
         match Json_util.assoc_member_opt "patchbay_retry" content with
         | Some (`Bool true) -> next_event_id ~prefix:"act"

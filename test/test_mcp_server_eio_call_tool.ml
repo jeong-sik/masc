@@ -237,6 +237,129 @@ let test_invalid_call_params_do_not_reach_dispatch_handler () =
     check int "legacy extensions still reach dispatch" 2 !handler_calls)
 ;;
 
+(* The injected call parks until [release] is called, so the test decides how
+   long it takes. *)
+let with_parked_call f =
+  Masc_test_deps.with_file_owned_values
+    [ Env_config_runtime.Transport.mcp_task_after_store_name, "0.01" ]
+  @@ fun () ->
+  with_call_tool_state (fun env sw state ->
+    let clock = Eio.Stdenv.clock env in
+    Eio.Time.with_timeout_exn clock 10. @@ fun () ->
+    let released, set_released = Eio.Promise.create () in
+    let calls = ref 0 in
+    let handle_call_tool_eio ~sw:_ ~clock:_ ~profile:_ ~protocol:_ ?mcp_session_id:_
+          ~bearer:_ ?keeper_caller:_ _state id _request =
+      incr calls;
+      Eio.Promise.await released;
+      Mcp_transport_protocol.make_response ~id
+        (`Assoc [ "content", `List []; "isError", `Bool false ])
+    in
+    let rpc ?(profile = Masc.Mcp_server_eio.Full) ?(extension = true) ?(elicitation = false)
+          method_ fields =
+      let capabilities =
+        (if extension
+         then [ "extensions", `Assoc [ Masc.Mcp_task_methods.extension_id, `Assoc [] ] ]
+         else [])
+        @ if elicitation then [ "elicitation", `Assoc [ "form", `Assoc [] ] ] else []
+      in
+      let meta =
+        `Assoc
+          [ Mcp_transport_protocol.protocol_version_meta_key, `String "2026-07-28"
+          ; Mcp_transport_protocol.client_capabilities_meta_key, `Assoc capabilities ]
+      in
+      Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc_test_deps.operator_principal
+        ~handle_call_tool_eio
+        ~handle_read_resource_eio:(fun ?caller:_ ?keeper_caller:_ _state _id _params -> `Assoc [])
+        ~clock ~sw ~profile state
+        (Yojson.Safe.to_string
+           (`Assoc
+             [ "jsonrpc", `String "2.0"; "id", `Int 1; "method", `String method_
+             ; "params", `Assoc (("_meta", meta) :: fields) ]))
+    in
+    f ~clock ~sw ~calls ~release:(fun () -> Eio.Promise.resolve set_released ()) ~rpc)
+;;
+
+let result_field name response = U.(response |> member "result" |> member name)
+
+let rec poll_until_done ~clock ~get task_id =
+  let task = get task_id in
+  if result_field "status" task = `String "working"
+  then (
+    Eio.Time.sleep clock 0.005;
+    poll_until_done ~clock ~get task_id)
+  else task
+;;
+
+let test_a_slow_call_gets_a_task_id () =
+  with_parked_call (fun ~clock ~sw:_ ~calls ~release ~rpc ->
+    let get task_id = rpc "tasks/get" [ "taskId", task_id ] in
+    let handed = rpc "tools/call" [ "name", `String "masc_status" ] in
+    check yojson "the answer is a task" (`String "task") (result_field "resultType" handed);
+    let task_id = result_field "taskId" handed in
+    check yojson "still working" (`String "working") (result_field "status" (get task_id));
+    release ();
+    let task = poll_until_done ~clock ~get task_id in
+    check yojson "completed" (`String "completed") (result_field "status" task);
+    check yojson "with the call's result" (`Bool false)
+      (U.member "isError" (result_field "result" task));
+    check int "ran once" 1 !calls)
+;;
+
+let test_a_confirmed_call_gets_its_task_id_after_the_answer () =
+  with_parked_call (fun ~clock ~sw:_ ~calls ~release ~rpc ->
+    let delete extra =
+      rpc ~elicitation:true "tools/call"
+        ([ "name", `String "masc_board_delete"
+         ; "arguments", `Assoc [ "post_id", `String "p-none" ] ]
+         @ extra)
+    in
+    let ask_then_answer action =
+      let asked = delete [] in
+      check yojson "asks first" (`String "input_required") (result_field "resultType" asked);
+      check yojson "no task while asking" `Null (result_field "taskId" asked);
+      match result_field "inputRequests" asked with
+      | `Assoc [ (key, _) ] ->
+        delete
+          [ "requestState", result_field "requestState" asked
+          ; "inputResponses", `Assoc [ key, `Assoc [ "action", `String action ] ] ]
+      | other -> failf "expected one question, got %s" (Yojson.Safe.to_string other)
+    in
+    let declined = ask_then_answer "decline" in
+    check yojson "a refusal is a plain result" (`String "complete")
+      (result_field "resultType" declined);
+    check int "and nothing ran" 0 !calls;
+    let accepted = ask_then_answer "accept" in
+    check yojson "the accepted call is a task" (`String "task")
+      (result_field "resultType" accepted);
+    release ();
+    let get task_id = rpc "tasks/get" [ "taskId", task_id ] in
+    check yojson "and completes" (`String "completed")
+      (result_field "status" (poll_until_done ~clock ~get (result_field "taskId" accepted)));
+    check int "ran once" 1 !calls)
+;;
+
+let test_a_client_that_cannot_poll_waits_for_the_result () =
+  List.iter
+    (fun (label, profile, extension, name) ->
+      with_parked_call (fun ~clock ~sw ~calls ~release ~rpc ->
+        let answered =
+          Eio.Fiber.fork_promise ~sw (fun () ->
+            rpc ~profile ~extension "tools/call" [ "name", `String name ])
+        in
+        Eio.Time.sleep clock 0.1;
+        check bool (label ^ ": no answer yet") false (Eio.Promise.is_resolved answered);
+        release ();
+        let response = Eio.Promise.await_exn answered in
+        check yojson (label ^ ": the result itself") (`String "complete")
+          (result_field "resultType" response);
+        check yojson (label ^ ": no task id") `Null (result_field "taskId" response);
+        check int (label ^ ": ran once") 1 !calls))
+    [ "extension not declared", Masc.Mcp_server_eio.Full, false, "masc_status"
+    ; "the seat cannot poll", Masc.Mcp_server_eio.Seat, true, "masc_play_room"
+    ]
+;;
+
 let call_with_result ?mcp_session_id ?observe_invocation ?protocol ?wire_result ~env ~sw state result =
   Masc.Mcp_server_eio_call_tool.handle_call_tool_eio
     ~execute_tool_eio:
@@ -1397,6 +1520,11 @@ let () =
             test_call_request_rejects_noncanonical_shapes;
           test_case "invalid call params stop before dispatch" `Quick
             test_invalid_call_params_do_not_reach_dispatch_handler;
+          test_case "a slow call gets a task id" `Quick test_a_slow_call_gets_a_task_id;
+          test_case "a confirmed call gets its task id after the answer" `Quick
+            test_a_confirmed_call_gets_its_task_id_after_the_answer;
+          test_case "a client that cannot poll waits for the result" `Quick
+            test_a_client_that_cannot_poll_waits_for_the_result;
           test_case "typed outcome alone controls projection" `Quick
             test_typed_outcome_alone_controls_projection;
           test_case "explicit JSON values keep structured content" `Quick

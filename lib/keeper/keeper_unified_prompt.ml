@@ -883,8 +883,22 @@ let autonomous_input_speaker observation =
 (* The User message below quotes the scheduled requests, the answered Asks and
    the webhooks these reads select ([prepare_prompt_internal]). An Ask answer's
    [answered_by] is a kind of speaker ({!Keeper_input_speaker.person}), not an
-   account anyone verified; a schedule row names no writer at all. *)
+   account anyone verified; a schedule row names no writer at all. The
+   connector posts the turn observes stand in the context, whose rows name
+   nobody, so the accounts that wrote them are named here with the rest. *)
 let autonomous_user_message_writers observation =
+  let observed_posts =
+    List.filter_map
+      (fun (event : Keeper_world_observation.pending_board_event) ->
+         match event.event_kind with
+         | External_attention counterpart -> Some counterpart.writer
+         | Board_post_created _ | Board_post_updated _ | Board_comment_added _
+         | Board_reaction_changed _ | Board_vote_cast _ | Fork_completed _
+         | Schedule_due _ | Completion_authority_rejected _ | Task_outcome _
+         | Task_cancelled _ | Work_event _ | Delegate_completed _
+         | Composition_completed | Ask_answered_row _ -> None)
+      observation.Keeper_world_observation.pending_board_events
+  in
   let quoted_event =
     List.exists
       (fun event ->
@@ -892,10 +906,13 @@ let autonomous_user_message_writers observation =
          || Option.is_some (Keeper_world_observation.webhook_received event))
       observation.Keeper_world_observation.pending_board_events
   in
-  match quoted_event, answered_ask_rows observation with
-  | false, [] -> []
-  | true, ([] | _ :: _) | false, _ :: _ ->
-    Outside_text_laws.entry_writers (Outside_text_laws.Carried_row None)
+  let quoted =
+    match quoted_event, answered_ask_rows observation with
+    | false, [] -> []
+    | true, ([] | _ :: _) | false, _ :: _ ->
+      Outside_text_laws.entry_writers (Outside_text_laws.Carried_row None)
+  in
+  quoted @ Outside_text_laws.entry_writers (Outside_text_laws.Carried_row (Some observed_posts))
 ;;
 
 module For_testing = struct

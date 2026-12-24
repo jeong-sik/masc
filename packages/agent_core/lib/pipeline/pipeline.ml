@@ -890,12 +890,10 @@ let tag_error stage result =
   match result with
   | Ok _ as ok -> ok
   | Error e ->
-    let poly = Error_domain.of_core_error e in
-    let ctx = Error_domain.with_stage stage poly in
     Log.warn
       _log
       "pipeline stage failed"
-      [ Log.S ("stage", stage); Log.S ("error", Error_domain.ctx_to_string ctx) ];
+      [ Log.S ("stage", stage); Log.S ("error", Error.to_string e) ];
     (* Stage context is observation-only. Return canonical [Error.t]
        unchanged, including typed fields and provider attribution. *)
     Error e

@@ -101,10 +101,8 @@ let advertised_bind_address address =
   | Ipaddr.V6 v6 ->
     if Ipaddr.V6.compare v6 Ipaddr.V6.unspecified = 0 then loopback_peer else address
 
-(* Sole owner of URL-shaped trailing-slash trimming. This is the lowest
-   layer that needs it ([Env_config_core] depends on this module, not the
-   other way round), so callers above reach it here instead of keeping a
-   copy.
+(* agent_core has its own [Agent_core_strings.trim_trailing_slashes]: it does
+   not depend on this library.
 
    [""] and ["/"] both become [""]. Paths, where ["/"] is the root and must
    survive, use [Env_config_core.strip_path_trailing_slashes] instead — a

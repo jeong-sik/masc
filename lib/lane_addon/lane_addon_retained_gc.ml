@@ -40,9 +40,6 @@ let is_lower_hex = function
   | '0' .. '9' | 'a' .. 'f' -> true
   | _ -> false
 
-let is_sha256_hex s =
-  String.length s = 64 && String.for_all is_lower_hex s
-
 let is_shard_name s =
   String.length s = 2 && is_lower_hex s.[0] && is_lower_hex s.[1]
 
@@ -50,7 +47,7 @@ let match_suffix ~ext name =
   let ext_len = String.length ext in
   if String.length name = 64 + ext_len && Filename.check_suffix name ext then
     let stem = String.sub name 0 64 in
-    if is_sha256_hex stem then Some stem else None
+    if String_util.is_lowercase_sha256_hex stem then Some stem else None
   else None
 
 let classify_retained_name area name =

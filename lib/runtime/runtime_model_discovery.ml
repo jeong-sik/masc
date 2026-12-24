@@ -151,13 +151,10 @@ let with_catalog_image_input (connection : connection) (model : model) =
       | None, _ | Some _, Error _ -> None
     in
     {model with supports_image_input = catalog_capability}
-let model_list_base_path base =
-  let path = Uri.path base in
-  if String.ends_with ~suffix:"/" path then String.sub path 0 (String.length path - 1)
-  else path
+let model_list_base_path base = Host_address.trim_trailing_slashes (Uri.path base)
 
 let messages_model_list_uri base =
-  let path = Uri.path base |> Host_address.trim_trailing_slashes in
+  let path = model_list_base_path base in
   let path =
     if String.ends_with ~suffix:"/models" path then path
     else if String.ends_with ~suffix:"/v1" path then path ^ "/models"

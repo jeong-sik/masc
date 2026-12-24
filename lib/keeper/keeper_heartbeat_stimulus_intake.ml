@@ -21,6 +21,8 @@ type stimulus_intake_result =
   | Stimulus_board_unavailable of Keeper_world_observation_board_signal.board_unavailable
   | Stimulus_connector_retry_later of Keeper_external_attention.read_error
   | Stimulus_connector_missing of string
+  | Stimulus_owner_mention_withdrawn of string
+  | Stimulus_owner_mention_cable_unread of string
   | Stimulus_ask_retry_later of Keeper_ask_store.read_error
   | Stimulus_ask_missing of string
   | Stimulus_ask_not_answered of string
@@ -34,12 +36,15 @@ type event_queue_intake_error =
   | Board_unavailable of Keeper_world_observation_board_signal.board_unavailable
   | Connector_read_failed of Keeper_external_attention.read_error
   | Connector_item_missing of string
+  | Owner_mention_cable_unread of string
   | Ask_read_failed of Keeper_ask_store.read_error
   | Fork_result_unavailable of string * string
   | Completion_rejection_read_failed of string
   | Invalid_verdict of string
 
 let event_queue_intake_error_to_string = function
+  | Owner_mention_cable_unread event_id ->
+    "cannot read which cable brings a post that calls the owner: " ^ event_id
   | Pending_selection_failed detail ->
     "event queue pending selection failed: " ^ detail
   | Board_unavailable unavailable ->
@@ -65,6 +70,7 @@ let event_queue_intake_error_reason_label = function
     "event_queue_board_unavailable"
   | Connector_read_failed _ -> "event_queue_connector_read_failed"
   | Connector_item_missing _ -> "event_queue_connector_item_missing"
+  | Owner_mention_cable_unread _ -> "event_queue_owner_mention_cable_unread"
   | Ask_read_failed _ -> "event_queue_ask_read_failed"
   | Invalid_verdict _ -> "event_queue_invalid_verdict"
   | Completion_rejection_read_failed _ -> "event_queue_completion_rejection_read_failed"
@@ -73,7 +79,7 @@ let event_queue_intake_error_reason_label = function
 
 let event_queue_intake_error_counts_as_cycle_failure = function
   | Pending_selection_failed _ -> true
-  | Connector_read_failed _ | Connector_item_missing _
+  | Connector_read_failed _ | Connector_item_missing _ | Owner_mention_cable_unread _
   | Board_unavailable _ | Ask_read_failed _
   | Completion_rejection_read_failed _ | Invalid_verdict _
   | Fork_result_unavailable _ -> false
@@ -223,6 +229,20 @@ let recorded_attention_item_by_event_id ~base_path ~keeper_name ~event_id =
   |> Result.map (List.assoc_opt event_id)
 ;;
 
+(* A post that called the owner waits in the queue like any other. The cable
+   that brought it may be off, or its channel taken out, by the time a turn
+   can open (RFC a-cable-brings-the-posts-that-call-the-owner D6). *)
+let owner_mention_standing ~base_path ~keeper_name item =
+  match Slack_message_admission.owner_mention_channel item with
+  | None -> `Stands
+  | Some channel_id ->
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+    (match Patchbay_connector_path.read_owner_mention ~config_root ~keeper_name ~channel_id with
+     | Ok (Some _) -> `Stands
+     | Ok None -> `Withdrawn
+     | Error () -> `Unread)
+;;
+
 let event_queue_trigger_of_stimulus (stim : Keeper_event_queue.stimulus) =
   match stim.payload with
   | Keeper_event_queue.Bootstrap -> Some Keeper_world_observation.Bootstrap_stimulus
@@ -357,13 +377,20 @@ let observe_single_heartbeat_stimulus
        | Error error -> Stimulus_connector_retry_later error
        | Ok None -> Stimulus_connector_missing ca.event_id
        | Ok (Some item) ->
-         Log.Keeper.info
-           "turn entry: connector attention stimulus observed event_id=%s (keeper=%s)"
-           ca.event_id
-           meta_after_triage.name;
-         Stimulus_observed
-           [ Keeper_world_observation.pending_board_event_of_external_attention
-               ~meta:meta_after_triage item ])
+         (match
+            owner_mention_standing ~base_path:ctx.config.base_path
+              ~keeper_name:meta_after_triage.name item
+          with
+          | `Withdrawn -> Stimulus_owner_mention_withdrawn ca.event_id
+          | `Unread -> Stimulus_owner_mention_cable_unread ca.event_id
+          | `Stands ->
+            Log.Keeper.info
+              "turn entry: connector attention stimulus observed event_id=%s (keeper=%s)"
+              ca.event_id
+              meta_after_triage.name;
+            Stimulus_observed
+              [ Keeper_world_observation.pending_board_event_of_external_attention
+                  ~meta:meta_after_triage item ]))
     | Keeper_event_queue.Hitl_resolved r ->
       (* The approval has left the queue, so this cycle no longer skips. There
          is no observation to fabricate: the typed resolution itself is
@@ -443,6 +470,7 @@ let observe_single_heartbeat_stimulus
   match intake_result with
   | Stimulus_board_unavailable _
   | Stimulus_connector_retry_later _ | Stimulus_connector_missing _
+  | Stimulus_owner_mention_withdrawn _ | Stimulus_owner_mention_cable_unread _
   | Stimulus_ask_retry_later _ | Stimulus_ask_missing _
   | Stimulus_completion_rejection_obsolete | Stimulus_completion_rejection_retry_later _
   | Stimulus_invalid_verdict _
@@ -1390,6 +1418,22 @@ let intake
               let rest = List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
                 Option.is_none (connector_attention_event_id selection.source)) rest in
               loop remaining observations_rev selections_rev first_withdrawn rest
+            | Stimulus_owner_mention_cable_unread event_id ->
+              retain_for_retry (Owner_mention_cable_unread event_id)
+            | Stimulus_owner_mention_withdrawn event_id ->
+              (match Keeper_registry_event_queue.ack_pending_result
+                 ~base_path keeper_name ~selection with
+               | Ok () ->
+                 Log.Keeper.info
+                   "turn entry: no cable brings this post any more event_id=%s (keeper=%s)"
+                   event_id keeper_name;
+                 loop remaining observations_rev selections_rev first_withdrawn rest
+               | Error message ->
+                 ( List.rev observations_rev
+                 , List.rev selections_rev
+                 , first_withdrawn
+                 , Some (selection, Pending_selection_failed
+                     ("failed to acknowledge a post no cable brings any more: " ^ message)) ))
             | Stimulus_ask_retry_later error -> retain_for_retry (Ask_read_failed error)
             | Stimulus_ask_missing ask_id ->
               ack_terminal_ask ~ask_id ("ask answer source missing: " ^ ask_id)

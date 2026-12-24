@@ -2718,6 +2718,7 @@ let a_person_reads_the_jacks_over_mcp () =
       "a Keeper's jacks, with whose patch may name each"
       [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false,"own_keeper_only":false}|}
       ; {|{"jack":"keeper:alpha.out.connector_message","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.out.owner_mention","produced":true,"operator_only":true,"own_keeper_only":false}|}
       ; {|{"jack":"keeper:alpha.out.connector_answer","produced":true,"operator_only":false,"own_keeper_only":true}|}
       ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false,"own_keeper_only":false}|}
       ; {|{"jack":"keeper:alpha.in.connector_turn","operator_only":false,"own_keeper_only":true}|}
@@ -2726,6 +2727,7 @@ let a_person_reads_the_jacks_over_mcp () =
       (let alpha = jacks ~module_:"keeper:alpha" () in
        [ row "out_jacks" "keeper:alpha.out.turn_closed" alpha
        ; row "out_jacks" "keeper:alpha.out.connector_message" alpha
+       ; row "out_jacks" "keeper:alpha.out.owner_mention" alpha
        ; row "out_jacks" "keeper:alpha.out.connector_answer" alpha
        ; row "in_jacks" "keeper:alpha.in.inbox" alpha
        ; row "in_jacks" "keeper:alpha.in.connector_turn" alpha

@@ -1461,7 +1461,8 @@ let project_wake ~base_dir ~keeper_name ~guild_id ~message_id ~author_id
   (* An existing transcript slot can still be missing its durable
      stimulus. Retry delivery with the same event key in both cases. *)
   let* () = still_current () in
-  let* () = Server_connector_attention_delivery.deliver ~base_path:base_dir
+  let* (_ : Server_connector_attention_delivery.delivered) =
+    Server_connector_attention_delivery.deliver ~base_path:base_dir
     ~keeper_name ~event_id:original.event_id ~channel
   in
   match pending with

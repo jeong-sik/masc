@@ -10,8 +10,8 @@ proofs/turn_phase	MascTurnPhase	TurnPhaseLaws.v	keeper_turn_phase_laws	lib/keepe
 proofs/chat_operation_reducer	MascChatOperationReducer	ChatOperationReducerLaws.v	keeper_chat_operation_reducer_laws	lib/keeper_chat_operations	41
 proofs/keeper_heartbeat	MascKeeperHeartbeat	KeeperHeartbeatLaws.v	keeper_heartbeat_laws	lib/keeper_heartbeat_laws	19
 proofs/server_state_product	MascServerStateProduct	ServerStateProductLaws.v	server_state_product_laws	lib/server_state_product_laws	28
-proofs/tool_dispatch	MascToolDispatch	ToolDispatchLaws.v	tool_dispatch_laws	lib/tool_dispatch_laws	35
-proofs/tool_batch	MascToolBatch	ToolBatchLaws.v	tool_batch_laws	lib/tool_batch_laws	56
+proofs/tool_dispatch	MascToolDispatch	ToolDispatchLaws.v	tool_dispatch_laws	lib/tool_dispatch_laws	40
+proofs/tool_batch	MascToolBatch	ToolBatchLaws.v	tool_batch_laws	lib/tool_batch_laws	57
 proofs/tool_rank	MascToolRank	ToolRankLaws.v	tool_rank_laws	lib/sample_rank	39
 proofs/runtime_concurrency	MascRuntimeConcurrency	RuntimeConcurrencyLaws.v	runtime_concurrency_laws	lib/runtime_concurrency_laws	55
 proofs/keeper_scheduling	MascKeeperScheduling	KeeperSchedulingLaws.v	keeper_scheduling_laws	lib/keeper_scheduling_laws	35
@@ -45,7 +45,7 @@ proofs/keeper_fork	MascKeeperFork	KeeperForkLaws.v	keeper_fork_laws	lib/keeper_s
 proofs/failure_progress	MascFailureProgress	FailureProgressLaws.v	failure_progress_laws	lib/failure_progress_laws	42
 proofs/radio_clock	MascRadioClock	RadioClockLaws.v	radio_clock_laws	lib/radio_clock_laws	35
 proofs/group_membership	MascGroupMembership	GroupMembershipLaws.v	group_membership_laws	lib/group_membership_laws	17
-proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	88
+proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	89
 proofs/quiz_questions	MascQuizQuestions	QuizQuestionLaws.v	quiz_question_laws	lib/quiz_question_laws	4
 proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_action_laws	12
 proofs/lane_host_progress	MascLaneHostProgress	LaneHostProgressLaws.v	lane_host_progress_laws	lib/lane_host_progress_laws	18
@@ -71,7 +71,7 @@ proofs/browser_opening	MascBrowserOpening	BrowserOpeningLaws.v	browser_opening_l
 proofs/browser_space	MascBrowserSpace	BrowserSpaceLaws.v	browser_space_laws	lib/browser_space_laws	10
 proofs/browser_outcome	MascBrowserOutcome	BrowserOutcomeLaws.v	browser_outcome_laws	lib/browser_outcome_laws	9
 proofs/quiz_grades	MascQuizGrades	QuizGradeLaws.v	quiz_grade_laws	lib/quiz_grade_laws	16
-proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	124
+proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	127
 proofs/camera_preview	MascCameraPreview	CameraPreviewLaws.v	camera_preview_laws	lib/camera_worker	11
 proofs/page_access	MascPageAccess	PageAccessLaws.v	page_access_laws	lib/page_access_laws	3
 proofs/machine_pad	MascMachinePad	MachinePadLaws.v	machine_pad_laws	lib/machine_pad_laws	18
@@ -87,3 +87,6 @@ proofs/signal_pulses	MascSignalPulses	SignalPulseLaws.v	signal_pulse_laws	lib/si
 proofs/signal_knocks	MascSignalKnocks	SignalKnockLaws.v	signal_knock_laws	lib/signal_knock_laws	5
 proofs/signal_tone	MascSignalTone	SignalToneLaws.v	signal_tone_laws	lib/signal_tone_laws	5
 proofs/signal_topics	MascSignalTopics	SignalTopicLaws.v	signal_topic_laws	lib/signal_topic_laws	3
+proofs/signal_follow	MascSignalFollow	SignalFollowLaws.v	signal_follow_laws	lib/signal_follow_laws	5
+proofs/signal_watch	MascSignalWatch	SignalWatchLaws.v	signal_watch_laws	lib/signal_watch_laws	4
+proofs/signal_flow	MascSignalFlow	SignalFlowLaws.v	signal_flow_laws	lib/signal_flow_laws	4

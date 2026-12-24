@@ -402,7 +402,9 @@ val autonomous_user_message_writers :
     a-turn-that-read-others-text-asks-before-acting-outward §3.5): the wake cue
     and the reply-delivery note are the host's; an admitted scheduled request,
     an answered Ask and a received webhook are rows that keep no record of who
-    wrote them, so any of them makes the message [Unknown_writer]'s. *)
+    wrote them, so any of them makes the message [Unknown_writer]'s. The
+    accounts that wrote the connector posts the turn observes are here too:
+    those posts stand in the context, where no row names its writer. *)
 
 val format_workspace_memory_observation :
   ?access:Keeper_request_tool_access.t ->

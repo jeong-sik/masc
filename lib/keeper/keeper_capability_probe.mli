@@ -111,7 +111,8 @@ type invocation =
       }
       (** The provider answered and the model called nothing. *)
   | Provider_rejected of { detail : string }
-      (** The request never produced a response — quota, auth, transport. *)
+      (** The request never produced a response — quota, auth, transport.
+          [detail] is {!Provider_http_error.to_message}. *)
 
 val invocation_to_string : invocation -> string
 
@@ -119,12 +120,6 @@ val arguments_problem_json : Llm_provider.Tool_call_input.parse_error -> Yojson.
 (** [{"kind":"invalid_json","message":...}] or [{"kind":"not_object"}], for
     callers that render [Tool_arguments_unreadable] without linking the
     provider library themselves. *)
-
-val detail_of_http_error : Llm_provider.Http_client.http_error -> string
-(** Render a provider error for [Provider_rejected.detail]. Exhaustive over
-    the closed error type; an [Unknown_provider_failure] keeps its raw
-    exception reason so an operator can tell a seeding bug from a quota
-    rejection without rerunning under a debugger. *)
 
 (** Why a probe could not be attempted at all. *)
 type invocation_error =

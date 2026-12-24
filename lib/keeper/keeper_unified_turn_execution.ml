@@ -554,6 +554,14 @@ let run (ctx : ctx)
             occurrence.block_index
             detail)
        persisted.Keeper_loop_tool_projection.quarantined;
+     Option.iter
+       (Log.Keeper.warn
+          ~keeper_name:meta.name
+          "%s: continuation turn %s has tool calls without a row, tool stream \
+           occurrence mapping rejected: %s"
+          meta.name
+          (Ids.Turn_ref.to_string turn_ref))
+       persisted.Keeper_loop_tool_projection.rejection;
      (match persisted.Keeper_loop_tool_projection.outcome with
       | Keeper_loop_tool_projection.Nothing_to_project -> ()
       | Keeper_loop_tool_projection.Projected (Keeper_chat_store.Appended _) -> ()

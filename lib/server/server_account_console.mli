@@ -44,7 +44,8 @@ val console_redirect_target : string
     dashboard assets, and of the dashboard page apart from the page's style
     nonce and its single sandboxed preview frame URL: scripts, stylesheets,
     fonts, images (plus [data:] URIs), and
-    same-origin connections only, with [script-src-attr 'none'],
+    same-origin connections only, with WebAssembly but no [eval]
+    (['wasm-unsafe-eval'], for the music player), [script-src-attr 'none'],
     [object-src 'none'], [style-src-attr 'unsafe-inline'] (for dynamic chart
     and virtualized row positioning), no inline scripts, no forms, and no
     framing of the dashboard. *)

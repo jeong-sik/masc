@@ -239,7 +239,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
   })
 
   it('keeps unknown task totals unknown when only the other task metric is reported', () => {
-    const makeShell = (done: number | null, awaiting: number | null) => observedValue({
+    const makeShell = (done: number | null, awaiting: number | null, rejected: number | null) => observedValue({
       generated_at: null,
       project: null,
       version: null,
@@ -252,12 +252,12 @@ describe('Pulse Workspace — Model & Formatters', () => {
         oldest_unanswered_rejection_at: null,
         turns_24h: null,
         verifications_passed_24h: null,
-        verifications_rejected_24h: null,
+        verifications_rejected_24h: rejected,
       },
       groups: [],
     })
-    const makeKpis = (done: number | null, awaiting: number | null) => buildPulseKpis({
-      shell: makeShell(done, awaiting),
+    const makeKpis = (done: number | null, awaiting: number | null, rejected: number | null = 0) => buildPulseKpis({
+      shell: makeShell(done, awaiting, rejected),
       keepers: observedAbsent(),
       costs: observedAbsent(),
     })
@@ -271,6 +271,11 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(formatObserved(awaitingUnknown.value)).toBe('4')
     expect(awaitingUnknown.secondary).toBe('검증 대기 미확인')
     expect(awaitingUnknown.exactTooltip).toBe('24h 완료 4건')
+
+    // A day whose rejections could not be counted is not a day without one.
+    const tone = (rejected: number | null) => makeKpis(4, 0, rejected).find((kpi) => kpi.id === 'tasks_24h')!.tone
+    expect(tone(0)).toBe('ok')
+    expect(tone(null)).toBe('default')
   })
 
   it('sorts attention queue by severity and maps routes accurately', () => {

@@ -193,19 +193,23 @@ export function buildPulseKpis(params: {
     } else {
       const doneFmt = done !== null ? formatCompactCount(done) : null
       const awaitFmt = awaiting !== null ? formatCompactCount(awaiting) : null
-      const rejected = shell.data.scorecard.verifications_rejected_24h ?? 0
+      const rejected = shell.data.scorecard.verifications_rejected_24h
       const secParts: string[] = []
       secParts.push(awaitFmt !== null ? `검증 대기 ${awaitFmt.short}` : '검증 대기 미확인')
-      if (rejected > 0) secParts.push(`반려 ${rejected}`)
+      if (rejected === null) secParts.push('반려 미확인')
+      else if (rejected > 0) secParts.push(`반려 ${rejected}`)
+      const rejectedNote = rejected !== null && rejected > 0 ? ` · 24h 반려 ${rejected}건` : ''
       tasksKpi = {
         id: 'tasks_24h',
         label: HERO_LABELS.tasks,
         value: doneFmt !== null ? observedValue(doneFmt.short) : observedUnreported(),
         exactTooltip: doneFmt !== null
-          ? `24h 완료 ${doneFmt.exact}건${awaitFmt ? ` · 검증 대기 ${awaitFmt.exact}건` : ''}${rejected > 0 ? ` · 24h 반려 ${rejected}건` : ''}`
-          : (awaitFmt !== null ? `검증 대기 ${awaitFmt.exact}건${rejected > 0 ? ` · 24h 반려 ${rejected}건` : ''}` : null),
+          ? `24h 완료 ${doneFmt.exact}건${awaitFmt ? ` · 검증 대기 ${awaitFmt.exact}건` : ''}${rejectedNote}`
+          : (awaitFmt !== null ? `검증 대기 ${awaitFmt.exact}건${rejectedNote}` : null),
         secondary: secParts.join(' · '),
-        tone: rejected > 0 ? 'bad' : awaiting !== null && awaiting > 0 ? 'warn' : done !== null && done > 0 ? 'ok' : 'default',
+        tone: rejected !== null && rejected > 0 ? 'bad'
+          : awaiting !== null && awaiting > 0 ? 'warn'
+            : rejected !== null && done !== null && done > 0 ? 'ok' : 'default',
         route: ROUTE.workTasks,
       }
     }

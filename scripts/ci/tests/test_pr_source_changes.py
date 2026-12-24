@@ -87,6 +87,7 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/test_radio_receiver_version.py",
             "addons/tests/test_radio_recording_decider.py",
             "addons/tests/test_radio_canonical_recordings.py",
+            "addons/tests/test_radio_station_in_ocaml.py",
             "addons/tests/radio_player.test.cjs",
             "addons/tests/radio_report.test.cjs",
             "addons/tests/radio_ci_requirements.txt",
@@ -98,6 +99,10 @@ class RadioWebInputs(unittest.TestCase):
             "lib/radio_recording_laws/radio_recording_laws.ml",
             "lib/radio_recording_wire/radio_recording_wire.ml",
             "bin/masc_radio_recording.ml",
+            "lib/radio_station/radio_station_config.ml",
+            "lib/radio_schedule_laws/radio_schedule_laws.ml",
+            "lib/iana_zone/iana_zone.ml",
+            "bin/masc_addon_worker.ml",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",
         ):

@@ -1,0 +1,23 @@
+(include_subdirs no)
+
+;; The radio station's settings file, station.toml, and which programme of a
+;; channel is on the air at an instant (radio RFC #60381 layer 3). The rules of
+;; the schedule are proved in proofs/radio_schedule; this reads the file and
+;; the clock for them. addons/radio/models.py says the same in Python until the
+;; core moves.
+
+(library
+ (name radio_station)
+ (public_name masc.radio_station)
+ (libraries
+  masc.fs_compat
+  masc.addon_records
+  masc.iana_zone
+  masc.otoml_strings
+  masc.radio_schedule_laws
+  masc.result_list
+  otoml
+  unix
+  uucp
+  uunf
+  yojson))

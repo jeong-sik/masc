@@ -27,9 +27,10 @@ add-on's receiver, installer and CLI web tests (`test_radio_web.py`,
 `test_radio_receiver_version.py`). `type-check` runs `dune build @check` when a
 file outside `docs/`, `changelog.d/`, `dashboard/`, `proofs/` (and
 `CHANGELOG.md`) changed, and when `radio_web` is true also builds
-`masc-radio-recording` and runs its recording tests
-(`test_radio_recording_decider.py`, `test_radio_canonical_recordings.py`); a
-native stack is type-checked once, at its top pull request. `rocq-proofs`
+`masc-radio-recording` and `masc-addon-worker` and runs the tests that ask them
+(`test_radio_recording_decider.py`, `test_radio_canonical_recordings.py`,
+`test_radio_station_in_ocaml.py`); a native stack is type-checked once, at its
+top pull request. `rocq-proofs`
 verifies Rocq proofs and extracted OCaml parity when proof inputs, extracted
 `lib/**/*_laws.ml(i)`, `scripts/ci/tests/test_rocq_*.py`, or the
 workflow/decision script change, and skips on other PRs; a native

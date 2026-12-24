@@ -3,7 +3,7 @@
    it beside masc, where a carried host package's command is looked up. *)
 
 let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | \
-             candle-appraiser | vst-phrase | music-studio | music-diagnostic | signal-hub | signal-send [options]"
+             candle-appraiser | vst-phrase | music-studio | music-diagnostic | signal-hub | signal-send | radio-settings [options]"
 
 let () =
   match List.tl (Array.to_list Sys.argv) with
@@ -45,4 +45,12 @@ let () =
   (* The operator starts these two beside a signal source. *)
   | "signal-hub" :: arguments -> exit (Eio_main.run (fun env -> Signal_bridge.hub env arguments))
   | "signal-send" :: arguments -> exit (Eio_main.run (fun env -> Signal_bridge.send env arguments))
+  (* What a station.toml means, before a radio station reads it. *)
+  | "radio-settings" :: arguments ->
+    (match Radio_station.Inspect.request_of_args arguments with
+     | Error message -> prerr_endline message; exit 2
+     | Ok request ->
+       (match Radio_station.Inspect.run request stdout with
+        | Ok () -> ()
+        | Error message -> prerr_endline message; exit 1))
   | _ -> prerr_endline usage; exit 2

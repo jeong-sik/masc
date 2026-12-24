@@ -1,0 +1,13 @@
+(** The settings as the JSON the station's identity is taken from.
+
+    The running station drops a song or a notice it had prepared when the
+    identity changes, and shows the identity in its status. Nothing stores
+    it. The JSON leaves out the settings that [addons/radio/models.py] leaves
+    out while they have their default, so one digest compares all that the two
+    read from a file. *)
+
+val to_json : Radio_station_config.t -> Yojson.Safe.t
+
+val revision : Radio_station_config.t -> (string, string) result
+(** The SHA-256 of the settings, the same as [StationConfig.revision] of
+    [addons/radio/models.py] gives for the same file. *)

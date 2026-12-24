@@ -190,7 +190,7 @@ describe('the patch flowchart on screen', () => {
     expect(named).toHaveLength(inks.length - 1)
     expect(new Set(named).size).toBe(named.length)
     // A name the page does not define would leave its line uncoloured without a word.
-    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'patchbay.css'), 'utf8')
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'patchbay-theme.css'), 'utf8')
     const block = (selector: string) => {
       const start = css.indexOf(`${selector} {`)
       expect(start).toBeGreaterThanOrEqual(0)

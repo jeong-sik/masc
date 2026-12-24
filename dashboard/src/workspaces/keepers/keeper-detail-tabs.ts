@@ -22,7 +22,7 @@ interface DetailTabsProps {
 }
 
 // On the list route the shell has no Keeper navigation. On a named route it has the
-// first row, and keepers.css leaves only the second row here. The detail pane
+// first row, and keepers-header.css leaves only the second row here. The detail pane
 // can be much narrower than the viewport after resizing the roster.
 export function KeeperDetailTabs({ activeTab, query, onSelectTab, panelId }: DetailTabsProps) {
   const lang = currentUiLang()

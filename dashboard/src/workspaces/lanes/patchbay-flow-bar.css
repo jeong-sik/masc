@@ -1,0 +1,287 @@
+/* ── Bar 2: Swapping Single-Row Flow Chips / Inline Inspector ───────── */
+
+.pb-bar2 {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 40px;
+  padding: 6px 12px;
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pb-bar2--expanded,
+.pb-bar2--active {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
+.pb-bar2--active {
+  border-color: color-mix(in srgb, var(--pb-blue) 45%, var(--pb-hairline));
+}
+
+.pb-bar2--armed {
+  border-color: color-mix(in srgb, var(--pb-orange) 55%, var(--pb-hairline));
+}
+
+.pb-bar2-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  flex: none;
+}
+
+.pb-bar2-right:empty { display: none; }
+
+/* Keep the pointer over the same wire while its last passage appears.
+   Long subject keys stay available in the title and cable inspector. */
+.pb-bar2--flows .pb-flow-activity {
+  flex: 0 0 min(24ch, 24%);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-flow-activity:empty { visibility: hidden; }
+
+/* Wrap whole routes before shortening either endpoint. Even a compact rack
+   should not collapse several different senders to the same ellipsis. */
+.pb-flows {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pb-flow-btn {
+  --pb-flow-color: var(--pb-orange);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--pb-hairline);
+  border-radius: 4px;
+  background: var(--pb-surface-subtle);
+  color: var(--pb-ink-soft);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 0 1 auto;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.pb-flow-text {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* The two ends split the chip's width evenly and each is cut on its own, so a long receiver does not
+   squeeze the sender: chips from ingest-a, ingest-b and ingest-c to one long receiver read 「inges…」
+   when the sender only got what the receiver left. An end shorter than its half keeps only its width. */
+.pb-flow-end {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-flow-arrow {
+  flex: none;
+  white-space: pre;
+}
+
+.pb-flow-btn[data-signal="gate"] { --pb-flow-color: var(--pb-green); }
+.pb-flow-btn[data-signal="tool"] { --pb-flow-color: var(--pb-ochre); }
+.pb-flow-btn[data-signal="addon"] { --pb-flow-color: var(--pb-blue); }
+.pb-flow-btn[data-signal="trigger"] { --pb-flow-color: var(--pb-orange); }
+
+/* The channels an owner-mention cable takes posts from. */
+.pb-flow-channels {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--pb-ink);
+}
+
+/* Keep the state word readable on both themes, including when the chip is dim. */
+.pb-flow-state {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pb-ink-soft);
+}
+
+.pb-flow-btn[data-state="live"] .pb-flow-state { color: var(--pb-pulse-ink); }
+.pb-flow-btn[data-state="warm"] .pb-flow-state {
+  color: color-mix(in srgb, var(--pb-blue) 71%, var(--pb-ink));
+}
+.pb-flow-btn[data-state="undelivered"] .pb-flow-state {
+  color: color-mix(in srgb, var(--pb-ochre) 55%, var(--pb-ink));
+}
+
+.pb-flow-num {
+  color: color-mix(in srgb, var(--pb-flow-color) 65%, var(--pb-ink));
+  font-weight: 600;
+  font-size: 12px;
+  flex: none;
+}
+
+.pb-bar2--flows .pb-bar-label { color: var(--pb-ink-soft); }
+
+.pb-flow-btn:hover,
+.pb-flow-btn[data-active="true"] {
+  border-color: var(--pb-flow-color);
+  background: color-mix(in srgb, var(--pb-flow-color) 10%, var(--pb-surface));
+  color: var(--pb-ink);
+}
+
+.pb-flows-toggle {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px dashed var(--pb-hairline-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--pb-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+
+.pb-flows-toggle:hover {
+  background: var(--pb-surface-hover);
+  color: var(--pb-ink);
+}
+
+.pb-power-track {
+  display: inline-flex;
+  align-items: center;
+  width: 22px;
+  height: 14px;
+  padding: 2px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+
+.pb-power-track::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.pb-power-switch[aria-checked="true"] .pb-power-track {
+  justify-content: flex-end;
+}
+
+/* 상태 in one sentence: on or off, the last pass, how many cables carry a signal now, how many are stopped. */
+.pb-status-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--fs-12);
+  color: var(--pb-ink-soft);
+}
+
+.pb-status-rest {
+  overflow-wrap: anywhere;
+}
+
+/* What the open patch does, in the words saved with it. */
+.pb-patch-desc {
+  margin: 0;
+  max-width: 80ch;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-13);
+  line-height: var(--lh-body);
+  color: var(--pb-ink);
+}
+
+.pb-status-line[data-blocked="true"] .pb-status-rest {
+  color: var(--pb-ochre);
+}
+
+/* Edits on the rack the server does not have yet; shown in both modes so leaving 편집 does not hide them. */
+.pb-unsaved-tag {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  background: color-mix(in srgb, var(--pb-orange) 14%, transparent);
+  color: var(--pb-orange);
+}
+
+.pb-route-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pb-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+/* A question the reader must answer is never cut; it takes the bar's free width and wraps. */
+.pb-route-text--whole {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  white-space: normal;
+  overflow: visible;
+}
+
+.pb-activity-meta {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--pb-muted);
+  padding: 2px 7px;
+  background: var(--pb-surface-subtle);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 4px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.pb-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pb-muted);
+  white-space: nowrap;
+}

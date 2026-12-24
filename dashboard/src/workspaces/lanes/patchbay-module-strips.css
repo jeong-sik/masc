@@ -1,0 +1,327 @@
+/* ── Flat Matte Vertical Module Strips ──────────────────────────────── */
+
+.pb-strip-card {
+  /* A crowded shelf narrows its cards down to their widest jack, and their jack rows wrap: with six
+     groups and twelve Keepers, 59 of 100 cable ends sat in the scrolled-away part of the shelf. */
+  flex: 1 1 auto;
+  min-width: min-content;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 6px;
+  transition: opacity 150ms ease, border-color 150ms ease;
+}
+
+.pb-strip-card--gate {
+  min-width: 162px;
+}
+
+.pb-strip-card--group {
+  /* The member list wraps inside the card; without a cap the card grows to hold every name on one line. */
+  max-width: 340px;
+}
+
+.pb-strip-card--addon,
+.pb-strip-card--keepers {
+  flex: 0.85 1 auto;
+}
+
+.pb-install-links {
+  display: flex;
+  align-items: center;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  color: var(--pb-muted);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+
+.pb-install-links a {
+  color: var(--pb-ink);
+  text-decoration: underline;
+  text-underline-offset: .22em;
+  padding: 5px 0;
+  white-space: nowrap;
+}
+
+.pb-install-links a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* A long name does not widen its card; it is cut with an ellipsis and read whole in the module summary.
+   An empty card (제어 모듈, walk, 개인 Keeper) has no summary, so its short lines still set its width. */
+.pb-strip-card:not(.pb-strip-card--empty) .pb-strip-title,
+.pb-strip-card:not(.pb-strip-card--empty) .pb-strip-sub {
+  contain: inline-size;
+}
+
+/* One 받은함 jack per Keeper: 20 Keepers made this card 2051px wide. The jacks wrap inside a capped card. */
+.pb-strip-card--keepers {
+  max-width: 560px;
+}
+
+.pb-strip-card--empty {
+  border-style: dashed;
+  background: transparent;
+}
+
+/* An empty card's button (walk, 개인 Keeper) keeps its own width under the lines above it; the column would stretch it. */
+.pb-strip-card--empty .pb-btn {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+
+.pb-strip-card--fault {
+  border-color: color-mix(in srgb, var(--pb-orange) 50%, var(--pb-hairline));
+}
+
+/* In 편집 a card the patch does not use yet is faint; a flow or goal focus (data-dimmed) is fainter and wins. */
+.pb-strip-card[data-unused="true"] { opacity: 0.6; }
+.pb-strip-card[data-dimmed="true"] { opacity: 0.25; }
+.pb-strip-card[data-pulsed="true"] { border-color: var(--pb-orange); }
+.pb-strip-card[data-blocked="true"] { border-color: var(--pb-ochre); }
+
+.pb-strip-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  min-width: 0;
+}
+
+.pb-strip-kicker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 20px;
+}
+
+/* A title's own width is not counted (contain: inline-size above), so beside a button it takes what the row has left. */
+.pb-strip-kicker-row > .pb-strip-title {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.pb-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pb-muted);
+  white-space: nowrap;
+}
+
+/* The head buttons wrap under the kicker, so they do not set a card's narrowest width: in 편집 the
+   group cards stopped at 216px and pushed the Keepers card past the shelf's edge. */
+.pb-strip-head-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.pb-strip-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--pb-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-strip-sub {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--pb-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The tool card has no separate module summary. Keep its heading and
+   connected count readable even when all the other outputs are folded. */
+.pb-strip-card--tools .pb-strip-body {
+  padding-inline: var(--sp-2);
+}
+
+.pb-tool-title {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.3;
+  color: var(--pb-ink);
+}
+
+.pb-tool-info {
+  /* A wider tool card moves the jacks without necessarily resizing the
+     whole shelf. Give open and closed disclosures the same intrinsic width. */
+  contain: inline-size;
+  contain-intrinsic-inline-size: 5rem;
+  font-size: var(--fs-12);
+  color: var(--pb-muted);
+  line-height: var(--lh-body);
+}
+
+.pb-tool-info summary {
+  display: list-item;
+  cursor: pointer;
+  padding-block: var(--sp-1);
+  min-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+.pb-tool-info p {
+  margin: var(--sp-1) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.pb-role-sub { color: var(--pb-ink-soft); }
+
+.pb-more-btn {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--pb-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pb-more-btn:hover {
+  background: var(--pb-surface-hover);
+  color: var(--pb-ink);
+}
+
+.pb-subtle-note,
+.pb-empty-note {
+  font-size: 11.5px;
+  color: var(--pb-muted);
+}
+
+/* ── Utility Focal Readouts ─────────────────────────────────────────── */
+
+.pb-gate-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--pb-ink-soft);
+}
+
+.pb-gate-status[data-state="open"] { color: var(--pb-green); }
+.pb-gate-status[data-state="closed"] { color: var(--pb-muted); }
+.pb-gate-status[data-state="dynamic"] { color: var(--pb-ochre); }
+
+.pb-branch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.pb-branch-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.pb-branch-name { font-weight: 600; color: var(--pb-ink); }
+.pb-branch-cond { color: var(--pb-muted); }
+
+.pb-fault-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--pb-ink-soft);
+}
+
+/* The server's sentence on what it found in a refused file, on its own line under the file's name. */
+.pb-fault-detail {
+  display: block;
+  color: var(--pb-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ── Voice Member List & Footer (Row 2 Teams) ───────────────────────── */
+
+/* The 「Keeper 넣기·빼기」 list in a group card's head. */
+.pb-member-move {
+  min-width: 0;
+  max-width: 144px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--pb-muted);
+}
+
+.pb-member-move:hover:not(:disabled),
+.pb-member-move:focus-visible {
+  color: var(--pb-ink);
+}
+
+.pb-member-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 5px;
+}
+
+/* A member and the note on what it lacks for the group, kept on one line together. */
+.pb-member-with-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pb-member-qualification {
+  font-size: 11.5px;
+  color: var(--pb-ink);
+}
+
+.pb-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 4px;
+  margin: -1px -4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--pb-ink-soft);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pb-member {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.pb-member .pb-member-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-member:hover,
+.pb-member[aria-expanded="true"] {
+  background: var(--pb-surface-hover);
+  color: var(--pb-ink);
+}

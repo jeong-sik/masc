@@ -1,0 +1,353 @@
+/* ── Chat + Opt-In 380px Right Debug Companion ── */
+.kp-chat-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kp-chat-shell[data-companion-open="true"] {
+  grid-template-columns: minmax(0, 1fr) 380px;
+}
+
+.kp-chat-shell[data-companion-open="true"][data-companion-resizable="true"] {
+  grid-template-columns: minmax(0, 1fr) 6px minmax(260px, min(var(--kp-companion-w, 380px), 60%));
+}
+
+@media (max-width: 1279px) {
+  .kp-chat-shell[data-companion-open="true"],
+  .kp-chat-shell[data-companion-open="true"][data-companion-resizable="true"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) clamp(20%, calc(100% - 26rem), 45%);
+  }
+  .kp-chat-shell[data-companion-open="true"][data-reply-evidence-open="true"] {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 3fr);
+  }
+  .kp-chat-shell[data-companion-open="true"] > .kp-companion-split-handle {
+    display: none;
+  }
+  .kp-chat-shell[data-companion-open="true"] .kp-companion {
+    border-left: none;
+    border-top: 1px solid var(--line-1);
+  }
+}
+
+.kp-chat-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kp-chat-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--ws-pad, var(--sp-4));
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.kp-chat-toolbar .btn-ghost,
+.kp-chat-toolbar .btn-ghost.kp-toggle-btn {
+  height: 28px;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.kp-chat-stage {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kp-chat-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--ws-pad, var(--sp-4));
+  min-width: 0;
+  min-height: 0;
+}
+
+.kp-chat-feed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.kp-scroll-bottom-btn {
+  position: absolute;
+  right: var(--sp-4);
+  bottom: var(--sp-3);
+  z-index: var(--z-sticky);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-2);
+  background: var(--bg-3);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  box-shadow: var(--shadow-2);
+  cursor: pointer;
+}
+
+.kp-scroll-bottom-btn:hover {
+  background: var(--bg-4);
+  border-color: var(--line-3);
+}
+
+.kp-scroll-bottom-btn[data-has-unseen="true"] {
+  border-color: var(--brass-border);
+  background: var(--brass-soft);
+  color: var(--brass-1);
+}
+
+.kp-msg-time {
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  color: var(--fg-3);
+}
+
+/* The cache chip opens the turn's cache detail. The button around it keeps the hit area a phone
+   needs (44px) without drawing it; the chip inside is a plain .kp-pill. */
+.kp-turn-cache-trigger {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.kp-turn-cache-trigger:hover .kp-pill {
+  background-image: linear-gradient(var(--white-8), var(--white-8));
+}
+
+.kp-turn-cache-trigger:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.ap-shell[data-mobile="true"] .kp-turn-cache-trigger {
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
+.kp-msg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  max-width: min(var(--chat-measure, 78ch), 100%);
+  padding: var(--sp-3);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-radius);
+  --card-fill: var(--card-bg);
+  --subbar-underlay: transparent;
+  background: var(--card-fill);
+  min-width: 0;
+}
+
+.kp-msg[data-role="user"] {
+  align-self: flex-end;
+  --card-fill: var(--card-bg-raised);
+}
+
+.kp-msg[data-role="request_failure"] {
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--err-border);
+  --card-fill: var(--err-soft);
+}
+
+.kp-msg[data-role="tool"] {
+  --card-fill: var(--card-bg-quiet);
+  font-family: var(--code-font-family, var(--font-mono));
+  font-size: var(--fs-12);
+}
+
+.kp-msg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  min-width: 0;
+}
+
+.kp-msg-body {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  color: var(--fg-1);
+  font-size: var(--chat-font-size, var(--fs-13));
+  line-height: var(--lh-body);
+}
+
+.kp-msg-body pre,
+.kp-msg-body pre code {
+  font-size: var(--code-font-size, var(--fs-12));
+}
+
+:root[data-chat-layout="compact"] .kp-chat-list {
+  padding: var(--sp-2) var(--sp-3);
+}
+
+:root[data-chat-layout="compact"] .kp-chat-feed {
+  gap: var(--sp-1);
+}
+
+:root[data-chat-layout="compact"] .kp-msg {
+  padding: var(--sp-1) var(--sp-2);
+}
+
+.kp-discord-reply {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line-2);
+}
+
+.kp-discord-reply .kp-msg-head,
+.kp-discord-reply textarea {
+  width: 100%;
+}
+
+.kp-msg-thinking {
+  padding: var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--fg-3);
+}
+
+.kp-toggle-btn,
+.btn-ghost.kp-toggle-btn {
+  min-height: 24px;
+  font-size: var(--fs-11);
+  padding: var(--sp-0) var(--sp-2);
+  line-height: 1.25;
+}
+
+.kp-toggle-btn[data-active="true"] {
+  background: var(--button-ghost-bg-pressed);
+  color: var(--fg-1);
+}
+
+.kp-block-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-block-card {
+  padding: var(--sp-2);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-inset-radius);
+  --subbar-underlay: transparent;
+  background: var(--card-inset-bg);
+  font-size: var(--fs-12);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.kp-block-card--tool {
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--info-border);
+}
+
+.kp-block-card--memory {
+  background: var(--brass-soft);
+}
+
+.kp-block-card--auto {
+  background: var(--warn-soft);
+}
+
+.kp-block-card--delegate {
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--brass-border);
+}
+
+.kp-delegate-prompt {
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.kp-delegate-jump {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-sub-details {
+  margin-top: var(--sp-1);
+  padding-top: var(--sp-1);
+  border-top: 1px dashed var(--line-1);
+}
+
+.kp-sub-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  cursor: pointer;
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  list-style: none;
+}
+
+/* Keep the disclosure summary compact beside one or two delegate jump chips
+   when collapsed, wrap the chips onto their own row once many targets compete
+   for the line, and give an opened disclosure full card width so nested tool
+   cards and JSON payloads are never squeezed into a narrow side column. */
+.kp-collapsible-shell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+}
+
+.kp-collapsible-details {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.kp-collapsible-details[open] {
+  flex: 1 0 100%;
+  width: 100%;
+}
+
+.kp-collapsible-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kp-collapsible-details[open] + .kp-collapsible-actions {
+  flex-basis: 100%;
+  padding-top: var(--sp-1);
+  border-top: 1px dashed var(--line-1);
+}

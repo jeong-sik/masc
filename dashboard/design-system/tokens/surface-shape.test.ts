@@ -207,10 +207,10 @@ const MOBILE_TOOL_ROW_SHAPE: Shape = [
   ...NOTHING_ELSE,
 ]
 const INSET_BOX_RULES = RULES.filter(
-  (rule) => !(rule.file === 'workspaces/keepers/keepers.css' && MOBILE_TOOL_ROW_SELECTORS.has(rule.selector)),
+  (rule) => !(rule.file === 'workspaces/keepers/keeper-chat-composer.css' && MOBILE_TOOL_ROW_SELECTORS.has(rule.selector)),
 )
 const MOBILE_TOOL_ROW_RULES = RULES.filter(
-  (rule) => rule.file === 'workspaces/keepers/keepers.css' && MOBILE_TOOL_ROW_SELECTORS.has(rule.selector),
+  (rule) => rule.file === 'workspaces/keepers/keeper-chat-composer.css' && MOBILE_TOOL_ROW_SELECTORS.has(rule.selector),
 )
 
 const CARD_NAME = /\.([a-z][a-z0-9-]*-card)(?![\w-])/g

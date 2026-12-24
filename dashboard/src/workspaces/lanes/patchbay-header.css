@@ -1,0 +1,210 @@
+/* ── Bar 1: 상태 on top, then the 설정 · 편집 · 보기 tool groups ───────── */
+
+.pb-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 6px;
+}
+
+.pb-header .pb-btn {
+  min-height: var(--btn-h);
+  padding-inline: var(--sp-2);
+  font-size: var(--fs-12);
+}
+
+/* 상태: the patch, its switch and what it is doing on one line; the flows it reaches on the next. */
+.pb-header-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.pb-header-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+}
+
+/* The tool groups keep a fixed order. A group moves to the next line whole; its buttons wrap only inside it. */
+.pb-header-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--pb-hairline);
+}
+
+.pb-tool-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.pb-tool-group--view {
+  margin-left: auto;
+}
+
+/* The rack alone fills the window; Esc or the header button closes it. */
+.pb-root[data-fullscreen="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  padding: 12px 16px;
+  overflow: auto;
+  background: var(--pb-chassis-bg);
+}
+
+/* The overlay is a window-high flex column. A child that may shrink (the chassis clips its overflow) would be
+   squeezed to fit and cut the cards; the overlay scrolls instead. */
+.pb-root[data-fullscreen="true"] > * {
+  flex-shrink: 0;
+}
+
+.pb-fullscreen-btn {
+  margin-inline-start: var(--sp-1);
+}
+
+.pb-lane-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px;
+  border: 1px solid var(--pb-hairline);
+  border-radius: 6px;
+  background: var(--pb-surface-subtle);
+  color: var(--pb-ink);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  flex: none;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.pb-lane-head:hover {
+  border-color: var(--pb-hairline-strong);
+  background: var(--pb-surface-hover);
+}
+
+.pb-lane-head[aria-expanded="true"] {
+  border-color: var(--pb-blue);
+}
+
+.pb-lane-head-arch {
+  padding-right: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: var(--pb-ink);
+}
+
+.pb-lane-head-arch[data-archetype="goal"] { color: var(--pb-orange); }
+.pb-lane-head-arch[data-archetype="pipeline"] { color: var(--pb-blue); }
+.pb-lane-head-arch[data-archetype="watch"] { color: var(--pb-ochre); }
+.pb-lane-head-arch[data-archetype="solo"] { color: var(--pb-green); }
+
+.pb-pop-preset-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pb-pop-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pb-pop-badge {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  background: var(--chip-bg);
+  color: var(--pb-muted);
+}
+
+.pb-pop-badge[data-archetype="goal"] {
+  color: var(--pb-orange);
+  background: color-mix(in srgb, var(--pb-orange) 14%, transparent);
+}
+
+.pb-pop-badge[data-archetype="pipeline"] {
+  color: var(--pb-blue);
+  background: color-mix(in srgb, var(--pb-blue) 14%, transparent);
+}
+
+.pb-pop-badge[data-archetype="watch"] {
+  color: var(--pb-ochre);
+  background: color-mix(in srgb, var(--pb-ochre) 14%, transparent);
+}
+
+.pb-pop-badge[data-archetype="solo"] {
+  color: var(--pb-green);
+  background: color-mix(in srgb, var(--pb-green) 14%, transparent);
+}
+
+.pb-sheet-head-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pb-sheet-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pb-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  max-width: 100%;
+  background: var(--pb-surface-subtle);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 5px;
+}
+
+.pb-select {
+  border: 0;
+  background: transparent;
+  color: var(--pb-ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  max-width: 168px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.pb-select option {
+  background: var(--pb-surface);
+  color: var(--pb-ink);
+}

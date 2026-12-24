@@ -1,0 +1,31 @@
+/* Diff Viewer */
+.kp-diff {
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-0);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  overflow-x: auto;
+  max-height: 320px;
+}
+
+.kp-diff-line {
+  display: block;
+  white-space: pre;
+}
+
+.kp-diff-line[data-kind="add"] {
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+}
+
+.kp-diff-line[data-kind="del"] {
+  background: var(--err-soft);
+  color: var(--err-fg);
+}
+
+.kp-diff-line[data-kind="hunk"] {
+  color: var(--info-fg);
+}

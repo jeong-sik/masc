@@ -1,0 +1,34 @@
+/* MASC Keepers Workspace — 2-Pane Flattened Shell + Chat + Debug Companion + 5 Tabs
+ * Pure OKLCH CSS vars, min-width: 0 on all flex/grid children, tabular-nums, zero raw hex, zero inline style.
+ */
+
+.kp-root {
+  container: keeper-panes / size;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-0);
+}
+
+
+
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .kp-root {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  [data-keeper-pane="list"] .kp-stage,
+  [data-keeper-pane="detail"] .kp-roster {
+    display: none;
+  }
+
+  /* The composer stays at the bottom of the chat pane. Without this the
+     stage keeps its tablet minimum and runs on under the composer, hiding
+     the newest message until the pane is scrolled. */
+  [data-keeper-pane="detail"] .kp-chat-stage {
+    min-height: 0;
+  }
+}

@@ -1,0 +1,291 @@
+/* ── Hierarchical Work Trace, Tool Activity Groups & Live Autonomous Card ── */
+
+.kp-turn-trace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--line-2);
+  min-width: 0;
+}
+
+.kp-hierarchy-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--line-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kp-activity-single {
+  align-self: stretch;
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--line-1);
+  --card-fill: transparent;
+  --subbar-underlay: transparent;
+  min-width: 0;
+}
+
+.kp-activity-group,
+.kp-tool-subgroup {
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--card-border);
+  min-width: 0;
+}
+
+.kp-activity-group {
+  border-radius: var(--card-radius);
+  --card-fill: var(--card-bg-quiet);
+  --subbar-underlay: transparent;
+  background: var(--card-fill);
+}
+
+/* A subgroup sits in a message's turn trace, so it is a box inside a card. */
+.kp-tool-subgroup {
+  border-radius: var(--card-inset-radius);
+  --subbar-underlay: var(--card-inset-bg);
+  background: var(--card-inset-bg);
+}
+
+.kp-activity-group-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+  list-style: none;
+  min-width: 0;
+}
+
+.kp-live-turn-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-3);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-radius);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--brass-border);
+  --card-fill: var(--card-bg);
+  --subbar-underlay: transparent;
+  background: var(--card-fill);
+  min-width: 0;
+}
+
+.kp-live-dot {
+  --live-dot-size: 12px;
+  inline-size: var(--live-dot-size);
+  block-size: var(--live-dot-size);
+  border: 2px solid var(--brass-border);
+  border-top-color: var(--brass-1);
+  border-radius: var(--radius-circle);
+  flex: 0 0 auto;
+  animation: kp-turn-spin 900ms linear infinite;
+}
+
+@keyframes kp-turn-spin {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-live-dot { animation: none; }
+}
+
+.ap-shell[data-window-focused="false"] .kp-live-dot {
+  animation-play-state: paused;
+}
+
+.kp-turn-progress,
+.kp-turn-progress-active {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.kp-turn-progress {
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+/* The mark stays beside the sentence it marks: a sentence too long for the
+   row breaks inside itself and does not drop under the mark. */
+.kp-turn-progress-active {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* In the middle of the sentence's first line, however many lines it takes. */
+.kp-turn-progress-active > .kp-live-dot {
+  margin-block-start: calc((1lh - var(--live-dot-size)) / 2);
+}
+
+/* One sentence: what is open and for how long, then the turn and for how long. */
+.kp-turn-progress-line { min-width: 0; }
+
+.kp-turn-progress-active strong { color: var(--brass-1); }
+.kp-turn-progress-active[data-tone="bad"] strong { color: var(--err-fg); }
+.kp-turn-worked { color: var(--ok-fg); }
+.kp-turn-elapsed { font-variant-numeric: tabular-nums; }
+
+.kp-turn-progress-active[data-live="false"] strong {
+  color: var(--fg-2);
+}
+
+.kp-live-turn-status {
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  line-height: var(--lh-body);
+}
+
+/* Of the card's lines only one that says the turn stopped short is colored. */
+.kp-live-turn-status[data-tone="bad"] { color: var(--err-fg); }
+
+.kp-live-turn-tail {
+  font-size: var(--fs-12);
+  color: var(--fg-3);
+  font-style: italic;
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* What the stream says beside the reply: retry, protocol break, checkpoint,
+   an interrupt that did not land. */
+.kp-stream-notice {
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-left: 2px solid var(--line-1);
+  overflow-wrap: anywhere;
+}
+
+.kp-stream-notice[data-kind="retry"],
+.kp-stream-notice[data-kind="interrupt"] { border-left-color: var(--warn-border); color: var(--warn-fg); }
+.kp-stream-notice[data-kind="protocol_error"] { border-left-color: var(--err-fg); color: var(--err-fg); }
+.kp-stream-notice[data-kind="checkpoint"] { border-left-color: var(--info-border); }
+
+/* RFC open-tool-carries-cohort-and-reach D4: one row per open piece of work. */
+.kp-open-work {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  min-width: 0;
+  /* A row ends with its time. Across a wide column that set the time 620 to
+     830px from the words it measures. 64 characters hold a long tool name
+     (an MCP prefix and 25 more), where the call stands, where it reaches and
+     a time of minutes on one line, inside a batch too. */
+  max-inline-size: 64ch;
+}
+
+.kp-open-work-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-open-work-glyph { color: var(--brass-1); }
+.kp-open-work-row[data-tone="thinking"] .kp-open-work-glyph { color: var(--info-fg); }
+.kp-open-work-phrase { overflow-wrap: anywhere; }
+.kp-open-work-reach { color: var(--fg-3); }
+.kp-open-work-row[data-leaves-masc="true"] .kp-open-work-reach { color: var(--warn-fg); }
+.kp-open-work-elapsed { margin-left: auto; color: var(--fg-3); }
+
+.kp-open-work-batch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.kp-open-work-batch-head { color: var(--brass-1); font-weight: 600; }
+.kp-open-work-batch > .kp-open-work {
+  padding-left: var(--sp-3);
+  border-left: 1px solid var(--line-1);
+}
+
+.kp-waiting-strip > summary {
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.kp-waiting-strip {
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+/* An opened strip scrolls inside itself; the transcript and composer stay put. */
+.kp-waiting-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
+  max-height: min(40vh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+}
+
+/* The list takes keyboard focus so arrow keys and Page Up/Down scroll it. */
+.kp-waiting-groups:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  border-radius: var(--radius-xs);
+}
+
+.kp-waiting-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-radius);
+  --card-fill: var(--card-bg);
+  --subbar-underlay: transparent;
+  background: var(--card-fill);
+  min-width: 0;
+}
+
+.kp-waiting-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-waiting-count {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--fg-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-waiting-age {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.kp-waiting-members {
+  margin: 0;
+  padding-left: var(--sp-4);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.kp-waiting-what {
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}

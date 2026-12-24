@@ -1,0 +1,106 @@
+/* ── Native MASC Modular Workflow Patchbay (v5) ───────────────────────
+ * Calm flat matte surfaces, 1px hairline structure, strictly <= 2 compact
+ * header bars, plain Korean typography (>= 11px everywhere), zero audio-gear
+ * cosplay, distinct A2 concave receptor (↓ 받음) vs filled circular emitter
+ * (↑ 내보냄) sockets, honest 4-state temporal signal curves inside one open
+ * central corridor, and 1-step preset role assignment sheet.
+ */
+
+.pb-root {
+  /* Vivid 4-color signal curve palette */
+  --pb-orange: #ff5a26;
+  --pb-pulse-ink: var(--pb-orange);
+  --pb-blue: #4a8eff;
+  --pb-ochre: #f0a824;
+  --pb-green: #26c47e;
+  --pb-closed: #646a76;
+  --pb-glow-alpha: 0.24;
+  --pb-glow-hot: 0.52;
+  --pb-flow-ink: oklch(1 0 0 / 0.64);
+
+  /* Dark theme — native matte graphite */
+  --pb-chassis-bg: #111317;
+  --pb-surface: var(--bg-2, #181b20);
+  --pb-surface-subtle: #14171c;
+  --pb-surface-hover: #21252c;
+  --pb-out-tint: oklch(1 0 0 / 0.036);
+  --pb-in-tint: oklch(0 0 0 / 0.14);
+  --pb-hairline: oklch(1 0 0 / 0.085);
+  --pb-hairline-strong: oklch(1 0 0 / 0.16);
+  --pb-ink: #f4f4f6;
+  --pb-ink-soft: #c7cbd3;
+  --pb-muted: #abb0b9;
+  --pb-ring-idle: #525763;
+  --pb-bore-idle: #0c0d10;
+  --pb-shadow-cord: oklch(0 0 0 / 0.34);
+  --pb-bead-fill: #ffffff;
+  --pb-tag-bg: #181b20;
+  --pb-popover-shadow: 0 10px 28px oklch(0 0 0 / 0.45);
+
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-family: var(--font-sans);
+  color: var(--pb-ink);
+}
+
+[data-theme="light"] .pb-root {
+  /* Ink against both neutral and warm light surfaces. */
+  --pb-orange: #962d12;
+  --pb-pulse-ink: color-mix(in srgb, var(--pb-orange) 76%, var(--pb-ink));
+  --pb-blue: #1b4999;
+  --pb-ochre: #704200;
+  --pb-green: #10583a;
+  --pb-closed: #9ca3af;
+  --pb-glow-alpha: 0.16;
+  --pb-glow-hot: 0.36;
+  --pb-flow-ink: oklch(1 0 0 / 0.78);
+
+  --pb-chassis-bg: var(--bg-1);
+  --pb-surface: var(--bg-2);
+  --pb-surface-subtle: var(--bg-1);
+  --pb-surface-hover: var(--bg-3);
+  --pb-out-tint: oklch(0 0 0 / 0.028);
+  --pb-in-tint: oklch(0 0 0 / 0.012);
+  --pb-hairline: oklch(0 0 0 / 0.08);
+  --pb-hairline-strong: oklch(0 0 0 / 0.16);
+  --pb-ink: #18181b;
+  --pb-ink-soft: #3f3f46;
+  --pb-muted: #54545d;
+  --pb-ring-idle: #a1a1aa;
+  --pb-bore-idle: #27272a;
+  --pb-shadow-cord: oklch(0 0 0 / 0.12);
+  --pb-bead-fill: #ffffff;
+  --pb-tag-bg: #ffffff;
+  --pb-popover-shadow: 0 10px 28px oklch(0 0 0 / 0.14);
+}
+
+.pb-root .mono {
+  font-family: var(--font-mono);
+}
+
+.pb-root .tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Status Dots ────────────────────────────────────────────────────── */
+
+.pb-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--pb-muted);
+}
+
+.pb-dot[data-state="idle"] { background: var(--pb-green); }
+.pb-dot[data-state="busy"] { background: var(--pb-orange); }
+.pb-dot[data-state="warn"] { background: var(--pb-ochre); }
+.pb-dot[data-state="off"],
+.pb-dot[data-state="stopped"] {
+  background: transparent;
+  border: 1.5px solid var(--pb-muted);
+  box-sizing: border-box;
+}

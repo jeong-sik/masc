@@ -1,0 +1,245 @@
+/* ── A2 Corridor-Facing Jack Bays: ↓ 받음 (U-Cup) vs ↑ 내보냄 (Emitter) */
+
+.pb-bay {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.pb-bay--top {
+  margin-top: auto;
+  border-top: 1px solid var(--pb-hairline);
+  border-radius: 0 0 5px 5px;
+}
+
+.pb-bay--bot {
+  border-bottom: 1px solid var(--pb-hairline);
+  border-radius: 5px 5px 0 0;
+}
+
+.pb-bay-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 6px 9px;
+  flex: 1 1 auto;
+  /* Its jack row wraps, so its narrowest is one jack wide. */
+  min-width: min-content;
+}
+
+.pb-bay-group--in {
+  background: var(--pb-in-tint);
+}
+
+.pb-bay-group--out {
+  background: var(--pb-out-tint);
+}
+
+.pb-bay[data-split="true"] .pb-bay-group--out {
+  border-left: 1px solid var(--pb-hairline);
+}
+
+.pb-bay-dir {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--pb-muted);
+  text-align: center;
+  line-height: 1.1;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.pb-bay-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-around;
+  gap: 10px 8px;
+}
+
+.pb-port {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 34px;
+  flex: 0 0 auto;
+  transition: opacity 140ms ease;
+}
+
+.pb-port[data-dimmed="true"] { opacity: 0.24; }
+
+.pb-port-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--pb-muted);
+  max-width: 124px;
+  user-select: none;
+}
+
+.pb-port-owner,
+.pb-port-event {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-port-owner {
+  font-size: var(--fs-10);
+  opacity: 0.8;
+}
+
+.pb-port[data-wired="true"] .pb-port-label {
+  color: var(--pb-ink-soft);
+}
+
+/* Shared socket geometry */
+.pb-sock {
+  --sock-accent: var(--pb-orange);
+  position: relative;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: var(--pb-surface);
+  cursor: pointer;
+  flex: none;
+  box-sizing: border-box;
+  transition: border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease, background 120ms ease;
+}
+
+.pb-sock[data-tone="orange"] { --sock-accent: var(--pb-orange); }
+.pb-sock[data-tone="blue"] { --sock-accent: var(--pb-blue); }
+.pb-sock[data-tone="ochre"] { --sock-accent: var(--pb-ochre); }
+.pb-sock[data-tone="green"] { --sock-accent: var(--pb-green); }
+
+/* A2 Receptor (`↓ 받음` / IN): concave open-lip U-cup rounded-square slot */
+.pb-sock--in {
+  border: 1.8px solid var(--pb-ring-idle);
+  background: var(--pb-chassis-bg);
+}
+
+.pb-sock--in[data-pb-shelf="top"] {
+  border-radius: 6px 6px 2px 2px;
+  border-bottom-color: transparent;
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--pb-ink) 4%, transparent);
+}
+
+.pb-sock--in[data-pb-shelf="bot"] {
+  border-radius: 2px 2px 6px 6px;
+  border-top-color: transparent;
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--pb-ink) 4%, transparent);
+}
+
+.pb-sock-cup {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  border: 1.5px solid var(--pb-ring-idle);
+  background: transparent;
+  box-sizing: border-box;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.pb-sock--in[data-wired="true"] {
+  border-color: var(--sock-accent);
+}
+
+.pb-sock--in[data-wired="true"][data-pb-shelf="top"] { border-bottom-color: transparent; }
+.pb-sock--in[data-wired="true"][data-pb-shelf="bot"] { border-top-color: transparent; }
+
+.pb-sock--in[data-wired="true"] .pb-sock-cup {
+  border-color: var(--sock-accent);
+  background: color-mix(in srgb, var(--sock-accent) 28%, transparent);
+}
+
+/* A2 Emitter (`↑ 내보냄` / OUT): filled-core circular signal dot */
+.pb-sock--out {
+  border-radius: 50%;
+  border: 1.75px solid var(--pb-ring-idle);
+  background: var(--pb-surface);
+  /* A touch that starts on this jack drags a cable out; it does not scroll the shelf. */
+  touch-action: none;
+}
+
+.pb-sock-emitter {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pb-ring-idle);
+  transition: background 120ms ease, transform 120ms ease;
+}
+
+.pb-sock--out[data-wired="true"] {
+  border-color: var(--sock-accent);
+  background: color-mix(in srgb, var(--sock-accent) 14%, var(--pb-surface));
+}
+
+.pb-sock--out[data-wired="true"] .pb-sock-emitter {
+  background: var(--sock-accent);
+}
+
+/* Nothing rings this jack: its ring is broken and its core hollow, wired or not. */
+.pb-sock--out[data-silent="true"] {
+  border-style: dashed;
+}
+
+.pb-sock--out[data-silent="true"] .pb-sock-emitter {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--pb-ring-idle);
+}
+
+.pb-sock:hover:not(:disabled) {
+  border-color: var(--sock-accent);
+  transform: scale(1.1);
+}
+
+.pb-sock--in:hover:not(:disabled)[data-pb-shelf="top"] { border-bottom-color: transparent; }
+.pb-sock--in:hover:not(:disabled)[data-pb-shelf="bot"] { border-top-color: transparent; }
+
+.pb-sock[data-readonly="true"],
+.pb-sock:disabled {
+  cursor: default;
+}
+
+.pb-sock--out[data-armed="true"] {
+  border-color: var(--pb-orange);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pb-orange) 26%, transparent);
+  transform: scale(1.12);
+}
+
+.pb-sock--out[data-armed="true"] .pb-sock-emitter {
+  background: var(--pb-orange);
+}
+
+.pb-sock--in[data-compat="yes"] {
+  border-color: var(--pb-green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pb-green) 24%, transparent);
+  cursor: pointer;
+}
+
+.pb-sock--in[data-compat="yes"][data-pb-shelf="top"] { border-bottom-color: transparent; }
+.pb-sock--in[data-compat="yes"][data-pb-shelf="bot"] { border-top-color: transparent; }
+
+.pb-sock[data-flashing="true"] {
+  border-color: var(--pb-orange);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--pb-orange) 30%, transparent);
+}
+
+.pb-sock--out[data-flashing="true"] .pb-sock-emitter,
+.pb-sock--in[data-flashing="true"] .pb-sock-cup {
+  background: var(--pb-orange);
+  border-color: var(--pb-orange);
+}

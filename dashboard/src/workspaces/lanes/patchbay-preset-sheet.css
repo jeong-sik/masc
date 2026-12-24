@@ -1,0 +1,257 @@
+/* ── 1-Step Preset Keeper Role Assignment Sheet ─────────────────────── */
+
+.pb-sheet-backdrop[open] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: var(--sp-3);
+  border: 0;
+  background: transparent;
+  color: var(--pb-ink);
+  overscroll-behavior: contain;
+}
+
+.pb-sheet-backdrop::backdrop {
+  background: var(--dialog-overlay-bg);
+}
+
+.pb-role-sheet {
+  width: min(100%, 560px);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 10px;
+  box-shadow: var(--pb-popover-shadow);
+}
+
+.pb-role-sheet > * {
+  flex-shrink: 0;
+}
+
+.pb-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pb-sheet-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--pb-ink);
+}
+
+.pb-sheet-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--pb-muted);
+}
+
+.pb-sheet-groups {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--sp-3);
+  background: var(--pb-surface-subtle);
+  border: 1px solid var(--pb-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.pb-sheet-groups li {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-12);
+}
+
+.pb-sheet-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  width: 100%;
+  padding-block: var(--sp-2);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.pb-sheet-step-no {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5em;
+  height: 1.5em;
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 999px;
+  color: var(--pb-muted);
+}
+
+.pb-sheet-step[aria-current="step"] .pb-sheet-step-no {
+  border-color: var(--pb-blue);
+  background: var(--pb-blue);
+  color: var(--pb-surface);
+}
+
+.pb-sheet-step-count {
+  color: var(--pb-muted);
+}
+
+.pb-sheet-seats {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--pb-hairline);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-12);
+}
+
+.pb-sheet-seats-head,
+.pb-sheet-seats-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.pb-sheet-seats-nav {
+  justify-content: flex-end;
+}
+
+.pb-sheet-groups li + li,
+.pb-roster-choice + .pb-roster-choice {
+  border-top: 1px solid var(--pb-hairline);
+}
+
+.pb-sheet-role-desc {
+  margin-inline-start: auto;
+  color: var(--pb-muted);
+}
+
+.pb-roster-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--sp-1);
+  font-size: var(--fs-12);
+}
+
+.pb-roster-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding-block: var(--sp-2);
+  overflow-wrap: anywhere;
+}
+
+.pb-sheet-seats [role="status"] { padding-block: var(--sp-1); }
+.pb-roster-choice .pb-tpl-note { grid-column: 1 / -1; }
+.pb-sheet-seats .ap-input { min-width: 0; width: 100%; }
+
+.pb-sheet-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--pb-hairline);
+}
+
+.pb-sheet-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--pb-ochre) 48%, transparent);
+  background: color-mix(in srgb, var(--pb-ochre) 10%, var(--pb-surface-subtle));
+}
+
+.pb-sheet-conflict-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pb-ink);
+}
+
+.pb-conflict-options {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pb-conflict-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--pb-hairline);
+  background: var(--pb-surface);
+  color: var(--pb-ink-soft);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pb-conflict-opt input[type="radio"] {
+  margin-top: 2px;
+  flex: none;
+}
+
+.pb-conflict-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pb-conflict-label {
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.pb-conflict-hint {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--pb-muted);
+}
+
+.pb-conflict-opt[data-selected="true"] {
+  border-color: var(--pb-blue);
+  color: var(--pb-ink);
+  font-weight: 600;
+}
+
+.pb-conflict-opt code {
+  font-size: 11.5px;
+}
+
+.pb-sheet-progress {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--pb-muted);
+}
+
+.pb-sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-inline-start: auto;
+}

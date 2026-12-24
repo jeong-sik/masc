@@ -27,12 +27,18 @@ val take : string -> t
     host is removed, and [antigravity-cli] is there. [dir] is an existing
     folder of the current user. Raises [Sys_error] or [Unix.Unix_error].
 
-    The host before it can still be running: a Keeper's new host starts before
-    the host it replaces is closed. agy reads its MCP address once, at its
-    start, so the earlier host keeps its own. *)
+    The host before it has been closed, but its child can outlive the wait for
+    its end. agy reads its MCP address once, at its start, so that child keeps
+    its own. *)
 
 val leave : t -> (string list -> 'a) -> 'a
 (** [leave t remove] calls [remove] once with the paths that go with this
     host: everything in the folder but the conversations. The list is empty
     when another host has taken the folder since, and when this host has left
     it before. No host takes the folder while [remove] runs. *)
+
+val sweep : string -> unit
+(** [sweep dir] removes what the host of a server that was killed left in
+    [dir], the copy of the login among it: everything but the conversations.
+    Does nothing while a host of this server has the folder. Raises
+    [Sys_error] or [Unix.Unix_error]. *)

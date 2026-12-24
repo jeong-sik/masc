@@ -663,10 +663,6 @@ let dashboard_purge_artifact_plan ~keeper_name context =
   ; Keeper_path_store_artifact Turn_events_dir
   ; Keeper_path_store_artifact Host_exchange_dir
   ; Keeper_path_store_artifact Volume_repairs_dir
-    (* The Antigravity conversations are in the user config directory, by the
-       Keeper's name. Left behind, they are the old Keeper's words in the
-       folder a same-name successor's host starts with. *)
-  ; Keeper_antigravity_dir_artifact
     (* Turns read the tool approval stance by Keeper name. Left behind, a
        successor of a Keeper that ran without approval runs without it too. *)
   ; Keeper_tool_approval_artifact
@@ -679,6 +675,12 @@ let dashboard_purge_artifact_plan ~keeper_name context =
        both lets a same-name successor inherit the external services; leaving
        only one leaves offered tools that fail to authenticate. *)
   ; Keeper_identity_and_secrets_artifact
+    (* The Antigravity conversations are in the user config directory, by the
+       Keeper's name. Left behind, they are the old Keeper's words in the
+       folder a same-name successor's host starts with. After the approvals and
+       the secrets: a host that has not ended yet can still write here, and the
+       purge stops at a folder it cannot empty. *)
+  ; Keeper_antigravity_dir_artifact
   ; Agent_artifact_bundle agent_aliases
     (* The runtime directory holds the record of who wrote the conversation
        ({!Keeper_session_record}). It goes last: a purge that stops part way

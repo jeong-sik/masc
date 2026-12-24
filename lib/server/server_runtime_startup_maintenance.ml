@@ -1333,6 +1333,28 @@ let sweep_stale_current_tasks ~base_path =
        { base_report with failed = base_report.failed + 1 })
 ;;
 
+(* Not in the systhread below: the folders' lock is a fiber's. *)
+let sweep_antigravity_folders ~config_dir ~base_path =
+  let warn path detail =
+    Log.Server.warn "startup Antigravity folder sweep: %s: %s" path detail
+  in
+  let folders =
+    match Unix.realpath base_path with
+    | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+    | canonical_base -> Keeper_native_cwd.antigravity_dirs_made ~config_dir ~canonical_base
+  in
+  match folders with
+  | Error detail -> warn base_path detail
+  | Ok folders ->
+    List.iter
+      (fun folder ->
+         match Runtime_antigravity_kept_dir.sweep folder with
+         | () -> ()
+         | exception Sys_error detail -> warn folder detail
+         | exception Unix.Unix_error (error, _, _) -> warn folder (Unix.error_message error))
+      folders
+;;
+
 let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
   let base_path = config.base_path in

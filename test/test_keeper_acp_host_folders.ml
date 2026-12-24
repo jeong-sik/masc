@@ -525,8 +525,79 @@ let test_only_a_keepers_turn_keeps_its_antigravity_folder host_switch () =
       (read_file (Filename.concat turn "antigravity-cli/conversations/of-a-host")))
 ;;
 
-(* A Keeper's new host starts before the one it replaces is closed, so the
-   earlier one ends while the folder holds the later one's files. *)
+(* Two hosts of a Keeper never run in the folder at once: a start that fails
+   would take the files of a host that goes on. *)
+let test_the_earlier_antigravity_host_ends_before_the_next_starts () =
+  let keeper_name = "agy-one-at-a-time" in
+  with_keeper keeper_name (fun ~config_dir ~base_path ~script ~cwd_marker ->
+    let kept_home =
+      match
+        Keeper_native_cwd.antigravity_dir ~config_dir:(Some config_dir) ~base_path ~keeper_name
+      with
+      | Ok folder -> folder
+      | Error detail -> fail detail
+    in
+    let snapshot = Eio_context.snapshot_state () in
+    Fun.protect ~finally:(fun () -> Eio_context.restore_state snapshot) @@ fun () ->
+    Eio_main.run (fun env ->
+      Eio_context.set_env env;
+      Eio.Switch.run (fun sw ->
+        let acquire ~runtime_id cli_path =
+          let config : Runtime_execution.acp_client =
+            { driver = Runtime_acp_client.Antigravity
+            ; cli_path
+            ; args = [ script; cwd_marker; "keep"; "answer" ]
+            ; strip_env = []
+            ; skills_dirs = []
+            ; model = Runtime_acp_client.keep_cli_default
+            ; effort = None
+            ; mode = None
+            ; contributor_mode = Runtime_acp_client.default_contributor_mode
+            ; oauth_source = None
+            }
+          in
+          let key : Keeper_acp_pool.key =
+            { keeper_name
+            ; runtime_id
+            ; tool_surface_sha256 = "tools"
+            ; process_config_sha256 = "config"
+            ; cwd = Keeper_acp_pool.Isolated_per_spawn
+            ; dangerously_skip_permissions = false
+            }
+          in
+          Keeper_acp_host.acquire_persistent_entry
+            ~on_initialize_error:(fun (_ : Runtime_acp_client.error) -> ())
+            ~root_sw:sw
+            ~env
+            ~proc_mgr:(Eio.Stdenv.process_mgr env)
+            ~clock:(Eio.Stdenv.clock env)
+            ~key
+            ~native_posture:Runtime_native_tools.Native_none
+            ~skills_dirs:[]
+            ~pinned_tool_specs:[]
+            ~agent_compaction:None
+            ~git_author_environment:[]
+            ~kept_home:(Some kept_home)
+            ~keeps_session:true
+            ~config
+        in
+        match acquire ~runtime_id:"first" "python3" with
+        | Error error -> failf "the first host: %s" (Runtime_acp_client.error_to_string error)
+        | Ok (first : Keeper_acp_host.pool_entry) ->
+          check bool "the first host runs" true (Runtime_acp_client.is_alive first.client);
+          (match
+             acquire ~runtime_id:"second" (Filename.concat base_path "no-such-client")
+           with
+           | Ok (_ : Keeper_acp_host.pool_entry) -> fail "a missing client started"
+           | Error (_ : Runtime_acp_client.error) -> ());
+          check bool "it ended before the next one took its folder" false
+            (Runtime_acp_client.is_alive first.client);
+          check (list string) "only the conversations are left" [ "brain"; "conversations" ]
+            (entries (Filename.concat kept_home "antigravity-cli")))))
+;;
+
+(* A host whose child was not reaped in time ends while the folder holds the
+   next one's files. *)
 let test_a_replaced_host_leaves_the_files_of_the_next () =
   let module Kept = Runtime_antigravity_kept_dir in
   let folder = Filename.temp_dir "masc-agy-kept-" "" |> Unix.realpath in
@@ -541,6 +612,9 @@ let test_a_replaced_host_leaves_the_files_of_the_next () =
     Unix.mkdir (Filename.concat folder "antigravity-cli/conversations") 0o700;
     Unix.mkdir (Filename.concat folder "antigravity-cli/mcp") 0o700;
     check (list string) "the replaced host takes nothing away" [] (left_by first);
+    Kept.sweep folder;
+    check bool "a sweep leaves the files of a host that runs" true
+      (exists (Filename.concat folder "config"));
     check (list string) "the last one takes all but the conversations" [ "config"; "mcp" ]
       (left_by second);
     check (list string) "once" [] (left_by second))
@@ -1434,7 +1508,9 @@ let () =
                test_declared_folders_stay_out_of_private_folders
            ] ]
      @ [ "an Antigravity folder"
-         , [ test_case "a replaced host leaves the files of the next" `Quick
+         , [ test_case "the earlier host ends before the next one starts" `Quick
+               test_the_earlier_antigravity_host_ends_before_the_next_starts
+           ; test_case "a replaced host leaves the files of the next" `Quick
                test_a_replaced_host_leaves_the_files_of_the_next
            ] ]
      @ [ "handoff list"

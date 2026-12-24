@@ -561,7 +561,15 @@ let acquire_persistent_entry
   match Keeper_acp_pool.find_opt pool key with
   | Some entry when Acp.is_alive entry.client -> Ok entry
   | previous ->
-    Option.iter (evict_entry_if_same key) previous;
+    (match config.driver, kept_home with
+     | Acp.Antigravity, Some _ ->
+       (* The next host starts in the folder this one runs in and replaces its
+          files, so this one is closed first. Its conversation stays there for
+          the next host to resume. *)
+       Keeper_acp_pool.evict_keeper pool ~keeper_name:key.keeper_name ~close:release_pool_entry
+     | Acp.Antigravity, None
+     | (Acp.Kimi_code | Acp.Mistral_vibe | Acp.Muse_code | Acp.Grok_build), (Some _ | None) ->
+       Option.iter (evict_entry_if_same key) previous);
     let* fresh =
       spawn_persistent_entry
         ~on_initialize_error

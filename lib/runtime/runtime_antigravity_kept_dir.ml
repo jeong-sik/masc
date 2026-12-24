@@ -17,9 +17,9 @@ let written_by_masc dir =
        [ "settings.json"; "mcp"; "antigravity-oauth-token" ]
 ;;
 
-(* The host that took each folder last. Two hosts of one Keeper overlap when
-   the second replaces the first, and the first must not remove what was
-   written for the second. *)
+(* The host that took each folder last. A host whose child was not reaped in
+   time ends after the next one took the folder, and must not remove what was
+   written for that one. *)
 let last_host : (string, unit ref) Hashtbl.t = Hashtbl.create 16
 
 (* Not [use_rw]: a removal that raises must not close the folder to every
@@ -38,7 +38,11 @@ let take dir =
   { dir; host }
 ;;
 
-let entries dir = Sys.readdir dir |> Array.to_list |> List.map (Filename.concat dir)
+let entries dir =
+  if Sys.file_exists dir
+  then Sys.readdir dir |> Array.to_list |> List.map (Filename.concat dir)
+  else []
+;;
 
 let all_but_conversations dir =
   match
@@ -64,4 +68,10 @@ let leave t remove =
         Hashtbl.remove last_host t.dir;
         remove (all_but_conversations t.dir)
       | Some _ | None -> remove []))
+;;
+
+let sweep dir =
+  Eio.Mutex.use_ro lock (fun () ->
+    if not (Hashtbl.mem last_host dir)
+    then List.iter Fs_compat.remove_tree (all_but_conversations dir))
 ;;

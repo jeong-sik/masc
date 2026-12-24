@@ -1593,10 +1593,10 @@ let is_file_read (wire : tool_call_wire) =
 
 (* A read of what the host itself saved for its session: every path the call
    names is a file inside [saved_results_root], once links and [..] are
-   resolved. *)
+   resolved. A call that names an MCP server is that server's. *)
 let reads_saved_results ~saved_results_root (wire : tool_call_wire) =
   match saved_results_root with
-  | Some root when is_file_read wire ->
+  | Some root when is_file_read wire && Option.is_none wire.meta_server_name ->
     (match extract_schema_read_paths wire with
      | Some (_ :: _ as paths) -> List.for_all (read_path_within ~read_roots:[ root ]) paths
      | Some [] | None -> false)

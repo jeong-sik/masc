@@ -576,7 +576,6 @@ let purge_keeper_identity_and_secrets config keeper_name =
        Ok ())
 ;;
 
-(* The Keeper's hosts are closed before the plan runs, so none writes there. *)
 let purge_keeper_antigravity_dir config keeper_name =
   let base_path = config.Workspace.base_path in
   match Unix.realpath base_path with

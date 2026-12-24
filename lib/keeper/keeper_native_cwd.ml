@@ -243,3 +243,19 @@ let antigravity_dir_path ~config_dir ~canonical_base ~keeper_name =
        (Option.map (fun base ->
           List.fold_left Filename.concat base [ antigravity_dirs; sha256_hex keeper_name ]))
 ;;
+
+let antigravity_dirs_made ~config_dir ~canonical_base =
+  Result.bind (base_folder ~config_dir ~canonical_base) (function
+    | None -> Ok []
+    | Some base ->
+      let parent = Filename.concat base antigravity_dirs in
+      catching_file_errors (fun () ->
+        if not (Sys.file_exists parent)
+        then Ok []
+        else
+          Sys.readdir parent
+          |> Array.to_list
+          |> List.map (Filename.concat parent)
+          |> List.filter (fun dir -> (Unix.lstat dir).Unix.st_kind = Unix.S_DIR)
+          |> Result.ok))
+;;

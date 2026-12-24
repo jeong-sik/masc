@@ -103,3 +103,10 @@ val base_folder
     existing base path. [Ok None] when those folders are never made in
     [config_dir]: it is [None] or lies inside the base path. [Error] names a
     relative [config_dir]. Creates, checks and removes nothing. *)
+
+val antigravity_dirs_made
+  :  config_dir:string option
+  -> canonical_base:string
+  -> (string list, string) result
+(** Every folder {!antigravity_dir} has made for that base path. [Error] when
+    they cannot be listed, and as for {!base_folder}. *)

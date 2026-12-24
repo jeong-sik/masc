@@ -1823,6 +1823,9 @@ let start_post_ready_owner_lanes
   start_maintenance ~sw ~task:Orphan_hygiene_sweep
     ~run:(fun () ->
       Server_runtime_startup_maintenance.startup_sweep_orphan_hygiene state;
+      Server_runtime_startup_maintenance.sweep_antigravity_folders
+        ~config_dir:(Env_config_core.masc_config_dir_opt ())
+        ~base_path:(Mcp_server.workspace_config state).base_path;
       startup_sweep_document_renderer state);
   start_maintenance ~sw ~task:Evicted_marker_prune
     ~run:(fun () ->

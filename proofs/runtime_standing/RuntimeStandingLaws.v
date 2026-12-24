@@ -52,11 +52,13 @@ Inductive cause :=
 | Cause_provider
 | Cause_connection
 | Cause_request
-| Cause_key_missing.
+| Cause_key_missing
+| Cause_program_missing.
 
 Definition all_causes : list cause :=
   [ Cause_rate; Cause_window; Cause_payment; Cause_credential
-  ; Cause_provider; Cause_connection; Cause_request; Cause_key_missing ].
+  ; Cause_provider; Cause_connection; Cause_request; Cause_key_missing
+  ; Cause_program_missing ].
 
 (** The five states, in the order the first that holds is chosen. *)
 Inductive state :=
@@ -177,11 +179,14 @@ Definition scope_rest_cause_cause (c : scope_rest_cause) : cause :=
 
 (** The facts about an account that block every runtime on it. The caller
     reads them from the credential state and the scope refusal table.
+    [af_program_missing]: the account answers through an official client, and
+    the program of that client is not on this computer.
     [af_every_request_refused]: the smallest request MASC composes was
     refused with no reason, as the request before it was. The provider named
     no cause, so it is shown as a refused request, not as a credential or a
     payment. *)
 Record account_facts := {
+  af_program_missing : bool;
   af_key_missing : bool;
   af_credential_refused : bool;
   af_payment_refused_undated : bool;
@@ -190,17 +195,20 @@ Record account_facts := {
 }.
 
 Definition no_account_facts : account_facts :=
-  {| af_key_missing := false
+  {| af_program_missing := false
+   ; af_key_missing := false
    ; af_credential_refused := false
    ; af_payment_refused_undated := false
    ; af_quota_refused_undated := false
    ; af_every_request_refused := false |}.
 
-(** When several facts hold, one is shown: key missing, then credential,
-    then payment, then usage window, then every request refused. A cause the
+(** When several facts hold, one is shown: program missing, then key missing,
+    then credential, then payment, then usage window, then every request
+    refused. Without the program neither a key nor a login helps. A cause the
     provider stated comes before the one MASC infers. *)
 Definition account_cause (a : account_facts) : option cause :=
-  if af_key_missing a then Some Cause_key_missing
+  if af_program_missing a then Some Cause_program_missing
+  else if af_key_missing a then Some Cause_key_missing
   else if af_credential_refused a then Some Cause_credential
   else if af_payment_refused_undated a then Some Cause_payment
   else if af_quota_refused_undated a then Some Cause_window
@@ -1122,6 +1130,18 @@ Theorem an_account_fact_blocks_every_runtime :
 Proof.
   intros now facts s c H; unfold runtime_standing.
   destruct (account_cause facts); [reflexivity | congruence].
+Qed.
+
+(** Whatever else holds of the account, the missing program is what a person
+    has to see to first. *)
+Theorem a_missing_program_is_named_first :
+  forall now facts s c,
+    af_program_missing facts = true ->
+    st_state (runtime_standing now facts s c) = Blocked_account /\
+    st_cause (runtime_standing now facts s c) = Some Cause_program_missing.
+Proof.
+  intros now facts s c H; unfold runtime_standing, account_cause.
+  rewrite H; split; reflexivity.
 Qed.
 
 Theorem an_unseen_runtime_is_unverified :

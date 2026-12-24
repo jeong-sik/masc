@@ -70,6 +70,7 @@ val current : config:Workspace.config -> now:float -> (alert list, unread) resul
     says of its credential
     ({!Runtime_accounts_view.account.declared_credential}) is named first; for
     a usable one {!Runtime_credential_refusal.held_for_person} names the cause.
+    There is no alert for one whose program is not on this computer.
     A refusal held from before is about the key that is gone, and it still
     clears only when a call is answered.
 

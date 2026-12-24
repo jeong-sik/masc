@@ -1244,6 +1244,57 @@ let program folder name =
   Unix.chmod path 0o700
 ;;
 
+(* A workspace that was opened without [masc setup], on a computer that has
+   neither program the shipped settings call. *)
+let test_an_account_whose_program_is_not_here_answers_nobody () =
+  let computer = temp_dir () in
+  let text =
+    match Embedded_config.read Shipped_runtime_toml.file with
+    | None -> fail "this build has no settings to ship"
+    | Some shipped ->
+      with_part
+        ~text:shipped
+        "\n[runtime.assignments]\n"
+        "\n[runtime.assignments]\nplanner = \"main\"\n"
+  in
+  let set = Masc_test_deps.with_process_env in
+  set "PATH" (Some computer)
+  @@ fun () ->
+  set "HOME" (Some computer)
+  @@ fun () ->
+  set "CODEX_INSTALL_DIR" None
+  @@ fun () ->
+  with_settings ~text
+  @@ fun ~config ~config_path:_ ->
+  let read_now () =
+    let settings = settings config in
+    let main = order_of settings "main" in
+    let standings =
+      main
+      |> member "steps"
+      |> to_list
+      |> List.concat_map (fun step -> step |> member "calls" |> to_list)
+      |> List.map (fun call -> call |> member "account" |> to_string, member "standing" call)
+    in
+    standings, member "answersNow" main, member "next" (keeper_of settings "planner")
+  in
+  let missing = parsed {|{"state":"BLOCKED_ACCOUNT","cause":"PROGRAM_MISSING","until":null}|} in
+  let standings, answers_now, next = read_now () in
+  check (list (pair string json)) "it says so of both"
+    [ "claude-code", missing; "codex", missing ]
+    standings;
+  check json "nobody answers in the order" `Null answers_now;
+  check json "nor a Keeper that is on it" `Null next;
+  program computer "claude";
+  let standings, answers_now, _ = read_now () in
+  check (list (pair string json)) "one that is installed later is found by the next reading"
+    [ "claude-code", parsed {|{"state":"UNVERIFIED","cause":null,"until":null}|}
+    ; "codex", missing
+    ]
+    standings;
+  check string "and answers" "claude-code" (answers_now |> member "account" |> to_string)
+;;
+
 let test_what_this_computer_has_can_be_connected () =
   let computer = temp_dir () in
   let folder name = Filename.concat computer name in
@@ -1411,6 +1462,10 @@ let () =
             "an account nothing can call is passed over"
             `Quick
             test_an_account_nothing_can_call_is_passed_over
+        ; test_case
+            "an account whose program is not here answers nobody"
+            `Quick
+            test_an_account_whose_program_is_not_here_answers_nobody
         ; test_case
             "a failure is read as the Keeper reads it"
             `Quick

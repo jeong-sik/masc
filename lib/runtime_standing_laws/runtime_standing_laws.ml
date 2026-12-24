@@ -83,11 +83,12 @@ type cause =
 | Cause_connection
 | Cause_request
 | Cause_key_missing
+| Cause_program_missing
 
 (** val all_causes : cause list **)
 
 let all_causes =
-  Cause_rate :: (Cause_window :: (Cause_payment :: (Cause_credential :: (Cause_provider :: (Cause_connection :: (Cause_request :: (Cause_key_missing :: [])))))))
+  Cause_rate :: (Cause_window :: (Cause_payment :: (Cause_credential :: (Cause_provider :: (Cause_connection :: (Cause_request :: (Cause_key_missing :: (Cause_program_missing :: []))))))))
 
 type state =
 | Blocked_account
@@ -173,32 +174,35 @@ let scope_rest_cause_cause = function
 | Scope_window -> Cause_window
 | Scope_payment -> Cause_payment
 
-type account_facts = { af_key_missing : bool; af_credential_refused : 
-                       bool; af_payment_refused_undated : bool;
+type account_facts = { af_program_missing : bool; af_key_missing : bool;
+                       af_credential_refused : bool;
+                       af_payment_refused_undated : bool;
                        af_quota_refused_undated : bool;
                        af_every_request_refused : bool }
 
 (** val no_account_facts : account_facts **)
 
 let no_account_facts =
-  { af_key_missing = false; af_credential_refused = false;
-    af_payment_refused_undated = false; af_quota_refused_undated = false;
-    af_every_request_refused = false }
+  { af_program_missing = false; af_key_missing = false;
+    af_credential_refused = false; af_payment_refused_undated = false;
+    af_quota_refused_undated = false; af_every_request_refused = false }
 
 (** val account_cause : account_facts -> cause option **)
 
 let account_cause a =
-  if a.af_key_missing
-  then Some Cause_key_missing
-  else if a.af_credential_refused
-       then Some Cause_credential
-       else if a.af_payment_refused_undated
-            then Some Cause_payment
-            else if a.af_quota_refused_undated
-                 then Some Cause_window
-                 else if a.af_every_request_refused
-                      then Some Cause_request
-                      else None
+  if a.af_program_missing
+  then Some Cause_program_missing
+  else if a.af_key_missing
+       then Some Cause_key_missing
+       else if a.af_credential_refused
+            then Some Cause_credential
+            else if a.af_payment_refused_undated
+                 then Some Cause_payment
+                 else if a.af_quota_refused_undated
+                      then Some Cause_window
+                      else if a.af_every_request_refused
+                           then Some Cause_request
+                           else None
 
 type 'time rate_limit = { rl_noted_at : 'time; rl_retry_ends : 'time option }
 

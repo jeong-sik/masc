@@ -29,6 +29,8 @@ let account_cause (account : Runtime_accounts_view.account) =
   | [] -> None
   | _ :: _ ->
     (match account.declared_credential with
+     (* The Models screen says it, with how to install the program. *)
+     | No_program -> None
      | No_key -> Some Key_unreadable
      | No_login -> Some Home_unusable
      | Usable ->

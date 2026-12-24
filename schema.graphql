@@ -7754,6 +7754,7 @@ enum RuntimeStandingCause {
   CONNECTION
   REQUEST
   KEY_MISSING
+  PROGRAM_MISSING
 }
 
 enum RuntimeStandingState {

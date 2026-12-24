@@ -1,0 +1,328 @@
+"""masc-addon-worker radio-settings reads a station.toml as models.py reads it.
+
+Each case is a station.toml made from a seed. The program and models.py must
+both take it or both refuse it. For one they take, the identity of the settings
+and what each channel has on at instants around clock changes must be the same.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+import json
+from pathlib import Path
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+
+from models import ChannelConfig, SlotFormat, StationConfig  # noqa: E402
+
+PROGRAM = "masc-addon-worker"
+STATIONS = 240
+BROKEN = 400
+ANSWER_SECONDS = 120
+
+# Hours that come twice or never, by half an hour, at midnight and for a day.
+ZONES = ("Asia/Seoul", "UTC", "America/New_York", "Europe/Dublin", "Australia/Lord_Howe", "America/Havana",
+         "Pacific/Chatham", "Pacific/Apia", "Africa/Casablanca", "Asia/Beirut", "America/St_Johns")
+KEEPERS = ("sangsu", "Mina.K", "dj-one", "a", "night_owl", "rin", "Yuri", "tomas.v")
+TRACKS = ("dQw4w9WgXcQ", "spotify:track:" + "a1B2" * 5 + "zZ", "apple:1440857781", "vault:" + "0a" * 32,
+          "sc:" + "9f" * 16)
+WORDS = ("늦은 밤의 노래", "Morning  coffee", " 재즈 ", "Cafe\u0301 au lait", "뉴스 & 날씨", 'say "hi"', "a\\b", "1988")
+
+
+def toml(value: object) -> str:
+    match value:
+        case bool():
+            return "true" if value else "false"
+        case int() | float():
+            return repr(value)
+        case str():
+            return '"' + "".join(f"\\u{ord(c):04x}" if ord(c) < 32 or ord(c) == 127 or c in '"\\' else c
+                                 for c in value) + '"'
+        case list():
+            return "[" + ", ".join(toml(item) for item in value) + "]"
+        case dict():
+            return "{" + ", ".join(f"{toml(key)} = {toml(item)}" for key, item in value.items()) + "}"
+        case _:
+            raise AssertionError(f"no TOML for {value!r}")
+
+
+def document(station: dict[str, object]) -> str:
+    return "".join(f"{key} = {toml(value)}\n" for key, value in station.items())
+
+
+def some(rng: random.Random, values: tuple[str, ...], most: int) -> list[str]:
+    return rng.sample(values, rng.randint(0, min(most, len(values))))
+
+
+def shows(rng: random.Random, hosts: tuple[str, ...], newsroom: list[str]) -> list[object]:
+    marks = sorted(rng.sample(range(25), 2 * rng.randint(0, 6)))
+    rows: list[object] = []
+    for index, (start, end) in enumerate(zip(marks[::2], marks[1::2])):
+        row: dict[str, object] = {"start_hour": start, "end_hour": end, "title": rng.choice(WORDS)}
+        if rng.random() < 0.3:
+            row["index"] = 100 + index
+        for key in ("concept", "topic", "audience", "aim", "direction", "sound", "lens", "credit"):
+            if rng.random() < 0.3:
+                row[key] = rng.choice((*WORDS, ""))
+        if rng.random() < 0.25:
+            row["format"] = "reading"
+        else:
+            if rng.random() < 0.7:
+                row["host"] = rng.choice((*hosts, "")) if hosts else ""
+            if rng.random() < 0.5:
+                row["panelists"] = some(rng, KEEPERS, 3)
+            if rng.random() < 0.2:
+                row["review_music_breaks"] = rng.random() < 0.5
+            if rng.random() < 0.2:
+                row["review_panel_sources"] = rng.random() < 0.5
+            if newsroom and rng.random() < 0.2:
+                row["music_editor"] = rng.choice(newsroom)
+        rows.append(row)
+    rng.shuffle(rows)
+    return rows
+
+
+def numbers(rng: random.Random) -> dict[str, object]:
+    limits = {"pre_break_seconds": (15, 200), "max_pre_break_seconds": (200, 600), "break_reminder_seconds": (0, 300),
+              "standby_failover_seconds": (0, 600), "standby_offer_timeout_seconds": (30, 600),
+              "idle_spot_delay_seconds": (2, 120), "notice_repeat_seconds": (0, 3600),
+              "timed_window_seconds": (60, 500), "timed_rest_seconds": (0, 86400), "request_hold_seconds": (1, 3600),
+              "reading_after_silence_seconds": (60, 3600), "handover_seconds": (30, 900),
+              "voice_lookahead_seconds": (5, 120), "tts_http_timeout_seconds": (5, 120),
+              "dialogue_first_audio_timeout_seconds": (1, 60), "ffmpeg_encode_timeout_seconds": (5, 120),
+              "local_tts_timeout_seconds": (5, 900), "speech_retry_seconds": (5, 600),
+              "panel_ask_timeout_seconds": (30, 900), "panel_buffer_seconds": (1, 900), "panel_idle_seconds": (0, 900),
+              "panel_followup_seconds": (0, 900), "panel_review_seconds": (0, 900),
+              "panel_pickup_hold_seconds": (1, 3600), "max_consecutive_spots": (0, 20), "song_cooldown_hours": (0, 99),
+              "fallback_excerpt_cooldown_hours": (0, 99), "same_recording_seconds": (0, 10)}
+    return {key: rng.randint(*span) for key, span in limits.items() if rng.random() < 0.3}
+
+
+def flags(rng: random.Random) -> dict[str, object]:
+    keys = ("buffer_panel_after_song", "review_repeated_questions", "recover_unread_reviews", "explicit_panel_turns",
+            "review_prepared_replies", "require_station_music_choice", "auto_dj_enabled", "one_song_ahead",
+            "trust_cf_headers", "allow_open_hosting", "one_play_per_day", "repeat_break_music", "prefer_auto_sources",
+            "listener_promos_for_originals")
+    return {key: rng.random() < 0.5 for key in keys if rng.random() < 0.3}
+
+
+def speech(rng: random.Random) -> dict[str, object]:
+    models: list[object] = [rng.choice(("runtime", {"model": "runtime"})),
+                            rng.choice(("eleven_flash_v2_5", {"model": "eleven_flash_v2_5", "voice": "warm"})),
+                            {"model": "studio-box", "voice": "low"}, "supertonic"]
+    rng.shuffle(models)
+    plan: dict[str, object] = {"models": models}
+    if rng.random() < 0.5:
+        plan["supertonic_voice"] = "F1"
+    if rng.random() < 0.5:
+        plan["backchannel_models"] = ["eleven_v4_turbo"]
+    if rng.random() < 0.5:
+        plan["direction"] = "천천히,\n낮은 목소리로  말한다"
+    if rng.random() < 0.3:
+        plan["dialect"] = "서울말"
+    return plan
+
+
+def station(rng: random.Random) -> dict[str, object]:
+    """A station.toml that both sides should take, unless two channels share a host."""
+    newsroom = some(rng, KEEPERS, 3)
+    settings: dict[str, object] = {"timezone": rng.choice(ZONES), **numbers(rng), **flags(rng)}
+    for key, values in (("name", WORDS), ("motto", (*WORDS, "")), ("device_name", WORDS), ("country", ("kr", "JP")),
+                        ("language", ("ko", "en")), ("default_host", (*KEEPERS, "")),
+                        ("outlet", ("https://example.org/a?b=1", "")), ("script_delivery", ("scripted", "ad_lib"))):
+        if rng.random() < 0.4:
+            settings[key] = rng.choice(values)
+    if rng.random() < 0.3:
+        settings["station_music"] = rng.choice((True, False, "on_failure"))
+    if rng.random() < 0.3:
+        settings["timed_minutes"] = rng.sample((0, 15, 30, 45), rng.randint(0, 4))
+    if rng.random() < 0.3:
+        settings["decide_timeout_seconds"] = rng.choice((0.05, 0.1, 0.2, 0.125))
+    if rng.random() < 0.3:
+        settings.update(listener_report_seconds=rng.randint(60, 600), listener_tab_limit=rng.randint(1, 10000))
+    if rng.random() < 0.3:
+        settings["listener_promos"] = [rng.choice("0123456789abcdef") * 64 for _ in range(3)]
+    if rng.random() < 0.3:
+        settings["unavailable_youtube_embeds"] = ["zzzzzzzzzzz", "dQw4w9WgXcQ", "zzzzzzzzzzz"]
+    if "panel_buffer_seconds" in settings and rng.random() < 0.5:
+        settings["panel_start_seconds"] = rng.randint(1, 900)
+    participants: dict[str, object] = {
+        "hosts": some(rng, KEEPERS, 4), "panelists": some(rng, KEEPERS, 4), "standby_hosts": some(rng, KEEPERS, 2),
+        "newsroom": newsroom, "credits": {name: rng.choice(WORDS) for name in some(rng, KEEPERS, 3)}}
+    if newsroom:
+        participants["calendar_editor"] = rng.choice(newsroom)
+        participants["news_editor"] = rng.choice(newsroom)
+    whole: dict[str, object] = {"station": settings, "participants": participants}
+    if rng.random() < 0.4:
+        whole["local_voices"] = {"studio-box": {"voices": {"low": "낮은 목소리"}, "timeout_seconds": 60}}
+        participants["speech"] = {name: speech(rng) for name in some(rng, KEEPERS, 2)}
+    if rng.random() < 0.3:
+        whole["studio"] = {"sound-desk": {"label": "소리"}, "x" * 60: {"label": "긴 이름", "direction": "맡은 일"}}
+    if rng.random() < 0.3:
+        local = "local:" + "7c" * 32
+        whole["recordings"] = [{"tracks": list(TRACKS[:2])},
+                               {"tracks": [local, *TRACKS[2:]], "local_sha256": {local: "1d" * 32}}]
+    if rng.random() < 0.2:
+        whole["shows"] = shows(rng, KEEPERS, newsroom)
+        return whole
+    channels: list[object] = []
+    # Each channel has presenters of its own, so most stations load.
+    for index in range(rng.randint(1, 3)):
+        own = KEEPERS[index * 2:index * 2 + 2] if rng.random() < 0.9 else KEEPERS
+        entry: dict[str, object] = {"id": f"ch-{index}", "name": rng.choice(WORDS), "shows": shows(rng, own, newsroom)}
+        if rng.random() < 0.5:
+            entry["default_host"] = own[0]
+        if rng.random() < 0.3:
+            entry["enabled"] = rng.random() < 0.5
+        if rng.random() < 0.3:
+            entry["frequency"] = "91.9"
+        if newsroom and rng.random() < 0.3:
+            entry["brief_editor"] = rng.choice(newsroom)
+        channels.append(entry)
+    whole["channels"] = channels
+    return whole
+
+
+WRONG = ("x" * 700, -1, 10**9, 0.5, True, ["no such"], {"no": "such"}, "https://example.org", "a..b", "Two\nlines",
+         "\u200b", "010-1234-5678", "[x]", "Ends in a dot.", 24, 1)
+
+
+def broken(rng: random.Random) -> dict[str, object]:
+    """A station with one value replaced, one key added or one key taken away."""
+    whole = station(rng)
+    places: list[tuple[Callable[[object], None], Callable[[], object]]] = []
+
+    def visit(value: object) -> None:
+        if isinstance(value, dict):
+            for key in value:
+                places.append((lambda new, at=value, key=key: at.__setitem__(key, new),
+                               lambda at=value, key=key: at.pop(key)))
+                visit(value[key])
+            places.append((lambda new, at=value: at.__setitem__("no_such_key", new), lambda: None))
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                places.append((lambda new, at=value, index=index: at.__setitem__(index, new),
+                               lambda at=value, index=index: at.append(at[index])))
+                visit(item)
+
+    visit(whole)
+    put, take = rng.choice(places)
+    if rng.random() < 0.2:
+        take()
+    else:
+        put(rng.choice(WRONG))
+    return whole
+
+
+def instants(rng: random.Random, zone: str) -> list[int]:
+    """Random seconds, and seconds around the days on which this zone's clocks change."""
+    tz = ZoneInfo(zone)
+    found = [rng.randrange(1_262_304_000, 2_524_608_000) for _ in range(6)]
+    # In 2011 Apia skipped a whole day.
+    for year in (2011, 2026):
+        start = datetime(year, 1, 1, tzinfo=ZoneInfo("UTC"))
+        hours = [start + timedelta(hours=hour) for hour in range(0, 24 * 366, 6)]
+        for before, after in zip(hours, hours[1:]):
+            if before.astimezone(tz).utcoffset() != after.astimezone(tz).utcoffset():
+                low = int(before.timestamp())
+                found += [low + rng.randrange(-3 * 3600, 12 * 3600) for _ in range(4)]
+    return found
+
+
+def on_air(config: StationConfig, channel: ChannelConfig, now: int) -> dict[str, object]:
+    tz = config.tz()
+    show, start, end = channel.current_show(now, tz)
+    earlier = channel.previous_show(start, tz)
+    following = channel.next_show(now, tz, {})
+    today = channel.day_schedule(now, tz, {})
+    return {"channel": channel.id, "title": show.title if show else None, "start": start, "end": end,
+            "host": channel.active_host(now, tz), "panel": list(config.panel_roster(channel, now)),
+            "previous": {"title": earlier[0].title, "start": earlier[1]} if earlier else None,
+            "next": {key: following[key] for key in ("title", "start", "end")} if following else None,
+            "today": [{key: row[key] for key in ("title", "start", "end")} for row in today]}
+
+
+@dataclass(frozen=True, slots=True)
+class Case:
+    path: Path
+    config: StationConfig | None
+    refusal: str
+
+
+@unittest.skipUnless(shutil.which(PROGRAM), f"{PROGRAM} is not installed")
+class StationInOcaml(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+
+    def case(self, name: str, text: str) -> Case:
+        path = self.folder / name
+        path.write_text(text, encoding="utf-8")
+        path.chmod(0o600)
+        try:
+            return Case(path, StationConfig.load(path), "")
+        except ValueError as error:
+            return Case(path, None, str(error))
+
+    def ask(self, cases: list[Case], at: list[int]) -> list[dict[str, object]]:
+        command = [PROGRAM, "radio-settings", *(word for second in at for word in ("--at", str(second))),
+                   *(str(case.path) for case in cases)]
+        done = subprocess.run(command, capture_output=True, text=True, timeout=ANSWER_SECONDS, check=False)
+        self.assertEqual(done.returncode, int(any(case.config is None for case in cases)), done.stderr)
+        return [json.loads(line) for line in done.stdout.splitlines()]
+
+    def test_the_same_stations_have_the_same_identity_and_programmes(self) -> None:
+        rng = random.Random(62_000)
+        taken = readings = 0
+        for zone in ZONES:
+            at = instants(rng, zone)
+            cases = []
+            for index in range(STATIONS // len(ZONES)):
+                whole = station(rng)
+                whole["station"]["timezone"] = zone  # type: ignore[index]
+                cases.append(self.case(f"{zone.replace('/', '-')}-{index}.toml", document(whole)))
+            for case, answer in zip(cases, self.ask(cases, at), strict=True):
+                with self.subTest(case=case.path.name, refusal=case.refusal):
+                    if case.config is None:
+                        self.assertIn("refused", answer, case.path.read_text())
+                        continue
+                    taken += 1
+                    readings += any(show.format is SlotFormat.READING
+                                    for channel in case.config.channels for show in channel.shows)
+                    self.assertEqual(answer.get("revision"), case.config.revision,
+                                     (answer, case.path.read_text()))
+                    for second, spoken in zip(at, answer["instants"], strict=True):  # type: ignore[arg-type]
+                        for channel, said in zip(case.config.channels, spoken["channels"], strict=True):
+                            if said["previous"]:
+                                del said["previous"]["end"]
+                            self.assertEqual(said, on_air(case.config, channel, second), (zone, second))
+        # The comparison means something only while most stations load.
+        self.assertGreater(taken, STATIONS // 2)
+        self.assertGreater(readings, STATIONS // 10)
+
+    def test_the_same_mistakes_are_refused(self) -> None:
+        rng = random.Random(62_001)
+        cases = [self.case(f"{index}.toml", document(broken(rng))) for index in range(BROKEN)]
+        refused = 0
+        for case, answer in zip(cases, self.ask(cases, []), strict=True):
+            with self.subTest(case=case.path.name, refusal=case.refusal):
+                if case.config is None:
+                    refused += 1
+                    self.assertIn("refused", answer, case.path.read_text())
+                else:
+                    self.assertEqual(answer.get("revision"), case.config.revision, (answer, case.path.read_text()))
+        self.assertGreater(refused, BROKEN // 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

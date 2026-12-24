@@ -15,15 +15,17 @@ set -e
 # server then sets neither, so name both: OCAMLRUNPARAM='s=4M,o=100' is a
 # minor heap of 4M words (32 MiB) with the same space_overhead.
 
-# Optional: load OPAM environment if available (must never be fatal for MCP startup)
-if command -v opam >/dev/null 2>&1; then
-    eval "$(opam env 2>/dev/null)" >/dev/null 2>/dev/null || true
-fi
-
 # A relative --base-path is relative to the folder this script is called in.
 CALLER_DIR="$PWD"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+
+# Optional: load OPAM environment if available (must never be fatal for MCP startup)
+# In the checkout, because opam finds a switch made with `opam switch create .`
+# from the current folder.
+if command -v opam >/dev/null 2>&1; then
+    eval "$(opam env 2>/dev/null)" >/dev/null 2>/dev/null || true
+fi
 
 # Build concurrency limit: use half of available cores to prevent system freeze
 # when multiple worktrees trigger simultaneous dune builds.
@@ -597,14 +599,7 @@ WORKSPACE_EIO_EXE="$SCRIPT_DIR/../_build/default/masc/bin/main_eio.exe"
 LOCAL_EIO_EXE="$SCRIPT_DIR/_build/default/bin/main_eio.exe"
 WORKSPACE_STDIO_EIO_EXE="$SCRIPT_DIR/../_build/default/masc/bin/main_stdio_eio.exe"
 LOCAL_STDIO_EIO_EXE="$SCRIPT_DIR/_build/default/bin/main_stdio_eio.exe"
-MASC_EIO_EXE=""
 MASC_STDIO_EIO_EXE=""
-
-if [ -x "$LOCAL_EIO_EXE" ]; then
-    MASC_EIO_EXE="$LOCAL_EIO_EXE"
-elif [ -x "$WORKSPACE_EIO_EXE" ]; then
-    MASC_EIO_EXE="$WORKSPACE_EIO_EXE"
-fi
 
 if [ -x "$LOCAL_STDIO_EIO_EXE" ]; then
     MASC_STDIO_EIO_EXE="$LOCAL_STDIO_EIO_EXE"
@@ -612,25 +607,32 @@ elif [ -x "$WORKSPACE_STDIO_EIO_EXE" ]; then
     MASC_STDIO_EIO_EXE="$WORKSPACE_STDIO_EIO_EXE"
 fi
 
-# Build the server when no executable was found.
-if [ "$HTTP_MODE" = "true" ] && [ -z "$MASC_EIO_EXE" ]; then
-    echo "Building MASC MCP server from source..." >&2
-    if ! command -v dune >/dev/null 2>&1; then
-        echo "Error: dune not found. Install dune first." >&2
-        exit 1
-    fi
-    if build_dune_target_with_lock "bin/main_eio.exe" "main_eio.exe"; then
-        :
+# Dune knows every input of the server, packages and embedded files included,
+# so it decides at each start whether there is anything to build.
+if [ "$HTTP_MODE" = "true" ]; then
+    if command -v dune >/dev/null 2>&1; then
+        echo "Bringing the MASC MCP server build up to date..." >&2
+        if build_dune_target_with_lock "bin/main_eio.exe" "main_eio.exe"; then
+            MASC_EIO_EXE="$LOCAL_EIO_EXE"
+        else
+            build_status=$?
+            echo "Error: build failed (status=$build_status)." >&2
+            exit "$build_status"
+        fi
+        if [ ! -x "$MASC_EIO_EXE" ]; then
+            echo "Error: the build left no $MASC_EIO_EXE." >&2
+            exit 1
+        fi
     else
-        build_status=$?
-        echo "Error: build failed (status=$build_status)." >&2
-        exit "$build_status"
-    fi
-    if [ -x "$LOCAL_EIO_EXE" ]; then
-        MASC_EIO_EXE="$LOCAL_EIO_EXE"
-    else
-        echo "Error: build failed." >&2
-        exit 1
+        if [ -x "$LOCAL_EIO_EXE" ]; then
+            MASC_EIO_EXE="$LOCAL_EIO_EXE"
+        elif [ -x "$WORKSPACE_EIO_EXE" ]; then
+            MASC_EIO_EXE="$WORKSPACE_EIO_EXE"
+        else
+            echo "Error: dune not found. Install dune first." >&2
+            exit 1
+        fi
+        echo "dune not found; starting the server that was built earlier." >&2
     fi
 fi
 
@@ -651,29 +653,6 @@ if [ "$HTTP_MODE" = "false" ] && [ -z "$MASC_STDIO_EIO_EXE" ]; then
     else
         echo "Error: failed to build stdio server." >&2
         exit 1
-    fi
-fi
-
-# Rebuild when sources are newer than the executable (avoids stale binary runs)
-if [ "$HTTP_MODE" = "true" ] && [ -n "$MASC_EIO_EXE" ] \
-    && command -v dune >/dev/null 2>&1; then
-    if find "$SCRIPT_DIR/bin" "$SCRIPT_DIR/lib" \
-        -type f \( -name '*.ml' -o -name '*.mli' -o -name 'dune' \) \
-        -newer "$MASC_EIO_EXE" 2>/dev/null | head -n 1 | grep -q .; then
-        echo "Rebuilding MASC MCP server (stale executable detected)..." >&2
-        if build_dune_target_with_lock "bin/main_eio.exe" "main_eio.exe"; then
-            :
-        else
-            build_status=$?
-            echo "Error: rebuild failed (status=$build_status)." >&2
-            exit "$build_status"
-        fi
-
-        if [ -x "$LOCAL_EIO_EXE" ]; then
-            MASC_EIO_EXE="$LOCAL_EIO_EXE"
-        elif [ -x "$WORKSPACE_EIO_EXE" ]; then
-            MASC_EIO_EXE="$WORKSPACE_EIO_EXE"
-        fi
     fi
 fi
 

@@ -151,9 +151,16 @@ exit 0
   write_file exe_path content;
   Unix.chmod exe_path 0o755
 
+let write_dune_local repo_root content =
+  let scripts_dir = Filename.concat repo_root "scripts" in
+  mkdir_p scripts_dir;
+  write_executable (Filename.concat scripts_dir "dune-local.sh") content
+
+(* An executable that is current: Dune has nothing to build for it. *)
 let make_fake_eio_exe repo_root =
   let exe_path = Filename.concat repo_root "_build/default/bin/main_eio.exe" in
-  write_fake_eio_exe exe_path ~marker:"local"
+  write_fake_eio_exe exe_path ~marker:"local";
+  write_dune_local repo_root "#!/bin/sh\nexit 0\n"
 
 let write_failing_dashboard_build_helper repo_root marker =
   let scripts_dir = Filename.concat repo_root "scripts" in
@@ -323,6 +330,7 @@ with tempfile.TemporaryDirectory(prefix="masc-start-pty-") as tmp:
         executable(commands / name, "#!/bin/sh\nexit 1\n")
     executable(commands / "dune",
                '#!/bin/sh\ntouch "$BUILD_ATTEMPT"\nexit 99\n')
+    executable(root / "scripts/dune-local.sh", "#!/bin/sh\nexit 0\n")
     executable(commands / "masc-tui",
                '#!/bin/sh\ntouch "$TUI_ATTEMPT"\nexit 98\n')
     executable(root / "_build/default/bin/main_eio.exe", '''#!/bin/sh
@@ -539,13 +547,10 @@ let test_worktree_prefers_local_build_over_workspace_build () =
       mkdir_p worktree;
       let script = Filename.concat worktree "start-masc.sh" in
       copy_script (script_path ()) script;
-      let local_exe =
-        Filename.concat worktree "_build/default/bin/main_eio.exe"
-      in
       let workspace_exe =
         Filename.concat repo_root "_build/default/masc/bin/main_eio.exe"
       in
-      write_fake_eio_exe local_exe ~marker:"local";
+      make_fake_eio_exe worktree;
       write_fake_eio_exe workspace_exe ~marker:"workspace";
       let capture = Filename.concat dir "captured-pref.txt" in
       let code, stdout, stderr =
@@ -741,20 +746,46 @@ let test_dune_cache_temp_error_retries_with_cache_disabled () =
             (String_util.contains_substring stderr
                "fake dune build recovered with cache disabled")))
 
-let test_stale_executable_requires_build_lock () =
+let test_http_start_runs_what_dune_builds_now () =
+  with_temp_dir "start-masc-script-current-build" (fun dir ->
+      with_temp_dir "start-masc-current-build-fake-bin" (fun fake_bin ->
+          let script = Filename.concat dir "start-masc.sh" in
+          let rebuilt = Filename.concat dir "rebuilt.exe" in
+          let capture = Filename.concat dir "captured-current-build.txt" in
+          copy_script (script_path ()) script;
+          make_fake_eio_exe dir;
+          write_fake_eio_exe rebuilt ~marker:"rebuilt";
+          write_dune_local dir
+            (Printf.sprintf
+               "#!/bin/sh\nset -eu\n[ \"$*\" = \"build bin/main_eio.exe\" ]\ncp %s _build/default/bin/main_eio.exe\n"
+               (quote rebuilt));
+          write_executable (Filename.concat fake_bin "dune")
+            "#!/bin/sh\nexit 99\n";
+          let code, stdout, stderr =
+            run_script ~cwd:dir script
+              ~env:
+                [
+                  ("FAKE_CAPTURE_FILE", capture);
+                  ("PATH", fake_bin ^ ":" ^ Sys.getenv "PATH");
+                ]
+              [ "--http"; "--port"; "9968"; "--base-path"; dir ]
+          in
+          if code <> 0 then
+            failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s"
+              code stdout stderr;
+          check bool "the executable of this build is started" true
+            (String_util.contains_substring (read_file capture)
+               "FAKE_EXE_MARKER=rebuilt")))
+
+let test_held_build_lock_stops_the_start () =
   with_temp_dir "start-masc-script-build-lock" (fun dir ->
       with_temp_dir "start-masc-build-lock-fake-bin" (fun fake_bin ->
           let script = Filename.concat dir "start-masc.sh" in
           let lock_dir = Filename.concat dir "masc-build.lock" in
           let capture = Filename.concat dir "captured-stale-lock.txt" in
-          let source = Filename.concat dir "bin/main_eio.ml" in
           copy_script (script_path ()) script;
           ignore (make_config_root dir);
           make_fake_eio_exe dir;
-          mkdir_p (Filename.dirname source);
-          write_file source "let () = ()\n";
-          let future = Unix.time () +. 10.0 in
-          Unix.utimes source future future;
           mkdir_p lock_dir;
           write_file (Filename.concat lock_dir "pid") (string_of_int (Unix.getpid ()));
           mkdir_p fake_bin;
@@ -770,9 +801,9 @@ let test_stale_executable_requires_build_lock () =
                 ]
               [ "--http"; "--port"; "9972"; "--base-path"; dir ]
           in
-          check bool "startup refuses stale executable when build lock is held" true
+          check bool "start script fails while another build holds the lock" true
             (code <> 0);
-          check bool "stale executable was not started" false
+          check bool "earlier executable is not started" false
             (Sys.file_exists capture);
           check bool "lock holder is reported" true
             (String_util.contains_substring stderr "Another MASC build in progress");
@@ -950,8 +981,10 @@ let () =
             test_stale_dune_artifacts_are_cleaned_and_retried;
           test_case "Dune cache temp errors retry with cache disabled" `Quick
             test_dune_cache_temp_error_retries_with_cache_disabled;
-	          test_case "stale executable requires build lock" `Quick
-	            test_stale_executable_requires_build_lock;
+          test_case "HTTP start runs what Dune builds now" `Quick
+            test_http_start_runs_what_dune_builds_now;
+          test_case "held build lock stops the start" `Quick
+            test_held_build_lock_stops_the_start;
 	          test_case "stdio skips dashboard build and HTTP preflight" `Quick
             test_stdio_skips_dashboard_build_and_http_preflight;
           test_case

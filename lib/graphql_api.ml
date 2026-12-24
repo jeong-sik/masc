@@ -28,6 +28,62 @@ let max_query_depth = Graphql_schema_meta.max_query_depth
 let validated_doc_cache_max_entries = 128
 let validated_doc_cache_max_query_bytes = 32_768
 
+(* Both execute on a pool domain ([Graphql_execution.create]'s [pool_fields]).
+   What a Goal, a Task, a review run and a Keeper reach from each other comes
+   from the goal store, the backlog, the task history and the run ledgers on
+   disk, from registries held in an atomic, and from the approval queue behind
+   its lock. One holder of that lock waits for the pool: the queue's load when
+   the server starts. A field added below them that reaches state of the main
+   domain breaks that. *)
+let goals_query_field =
+  Schema.io_field "goals"
+    ~typ:(Schema.non_null Graphql_planning.goals_result_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"goals" with
+      | Error msg -> Error msg
+      | Ok live -> (
+          match Lazy.force live.Graphql_request_context.pending_approvals_lookup with
+          | Error err -> Ok (Graphql_planning.goals_as_approval_queue_unavailable err)
+          | Ok pending_approvals -> (
+              match Graphql_request_context.load_goals_memoized live with
+              | Error unavailable ->
+                  Ok (Graphql_planning.goals_as_store_unavailable unavailable)
+              | Ok { Graphql_request_context.mg_goals = goals; _ } -> (
+                  match Lazy.force live.Graphql_request_context.goal_links_lookup with
+                  | Error detail ->
+                      Ok
+                        (Graphql_planning.goals_as_task_links_unavailable { Graphql_goal_ledgers.detail; goals })
+                  | Ok _table ->
+                      Ok
+                        (Graphql_planning.goals_as_snapshot
+                           {
+                             Graphql_planning.generated_at = Masc_domain.now_iso ();
+                             goals;
+                             pending_approvals_total =
+                               List.length pending_approvals;
+                             rollup = Goal_store.compute_rollup goals;
+                           })))))
+
+let tasks_query_field =
+  Schema.io_field "tasks"
+    ~typ:(Schema.non_null Graphql_planning.tasks_result_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"tasks" with
+      | Error msg -> Error msg
+      | Ok live ->
+          (match Graphql_request_context.load_tasks_memoized live with
+           | Error detail -> Ok (Graphql_planning.tasks_as_backlog_unavailable detail)
+           | Ok mt ->
+               Ok
+                 (Graphql_planning.tasks_as_snapshot
+                    {
+                      Graphql_planning.ts_generated_at = Masc_domain.now_iso ();
+                      ts_tasks = mt.Graphql_goal_ledgers.mt_tasks;
+                      ts_backlog = Graphql_planning.compute_task_backlog_counts mt.Graphql_goal_ledgers.mt_tasks;
+                    })))
+
 let execution =
   Graphql_execution.create ~introspection:Graphql_request_context.Introspection_only
     ~query_name:"Query" ~mutation_name:"Mutation"
@@ -39,6 +95,8 @@ let execution =
       @ Graphql_mounted_fields.gate_bundle.pool_fields
       @ [ Graphql_mounted_fields.world_memory_and_skills_fields.world_memory_field
         ; Graphql_mounted_fields.runtime_resolved_query_field
+        ; goals_query_field
+        ; tasks_query_field
         ])
     ~read_first_fields:[ Graphql_mounted_fields.models_metrics_query_field ]
     ([ Schema.io_field "node"
@@ -70,34 +128,7 @@ let execution =
                | Error unavailable ->
                    Graphql_request_context.taint_response_cache live;
                    Ok (Graphql_planning.planning_as_unavailable unavailable)))
-    ; Schema.io_field "goals"
-        ~typ:(Schema.non_null Graphql_planning.goals_result_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"goals" with
-          | Error msg -> Error msg
-          | Ok live -> (
-              match Lazy.force live.Graphql_request_context.pending_approvals_lookup with
-              | Error err -> Ok (Graphql_planning.goals_as_approval_queue_unavailable err)
-              | Ok pending_approvals -> (
-                  match Graphql_request_context.load_goals_memoized live with
-                  | Error unavailable ->
-                      Ok (Graphql_planning.goals_as_store_unavailable unavailable)
-                  | Ok { Graphql_request_context.mg_goals = goals; _ } -> (
-                      match Lazy.force live.Graphql_request_context.goal_links_lookup with
-                      | Error detail ->
-                          Ok
-                            (Graphql_planning.goals_as_task_links_unavailable { Graphql_goal_ledgers.detail; goals })
-                      | Ok _table ->
-                          Ok
-                            (Graphql_planning.goals_as_snapshot
-                               {
-                                 Graphql_planning.generated_at = Masc_domain.now_iso ();
-                                 goals;
-                                 pending_approvals_total =
-                                   List.length pending_approvals;
-                                 rollup = Goal_store.compute_rollup goals;
-                               })))))
+    ; goals_query_field
     ; Schema.io_field "keeperGroups"
         ~typ:(Schema.non_null Graphql_keeper_groups.keeper_groups_result_typ)
         ~args:Arg.[]
@@ -1540,23 +1571,7 @@ let execution =
                      ~width ?utc_offset_min ?tool_name ()
                    |> Result.map_error Gql_field_error.failed))
     ; Graphql_mounted_fields.models_metrics_query_field
-    ; Schema.io_field "tasks"
-        ~typ:(Schema.non_null Graphql_planning.tasks_result_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"tasks" with
-          | Error msg -> Error msg
-          | Ok live ->
-              (match Graphql_request_context.load_tasks_memoized live with
-               | Error detail -> Ok (Graphql_planning.tasks_as_backlog_unavailable detail)
-               | Ok mt ->
-                   Ok
-                     (Graphql_planning.tasks_as_snapshot
-                        {
-                          Graphql_planning.ts_generated_at = Masc_domain.now_iso ();
-                          ts_tasks = mt.Graphql_goal_ledgers.mt_tasks;
-                          ts_backlog = Graphql_planning.compute_task_backlog_counts mt.Graphql_goal_ledgers.mt_tasks;
-                        })))
+    ; tasks_query_field
     ; Schema.io_field "repositoryPulls"
         ~typ:(Schema.non_null Graphql_repositories.repository_pulls_typ)
         ~args:Arg.[]

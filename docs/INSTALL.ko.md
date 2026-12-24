@@ -72,6 +72,11 @@ Apple Silicon Mac에서 릴리스를 받아 첫 Keeper 대화를 확인하는 �
 
 인텔 Mac은 지원하지 않습니다. 설치할 버전의 릴리스 후보 검증 결과와 배포 자산을 확인하세요.
 
+macOS 15에서 쓸 수 있는 마지막 버전은
+[v0.90.0](https://github.com/jeong-sik/masc/releases/tag/v0.90.0)입니다. 그 릴리스에
+붙은 `install.sh`를 `--version v0.90.0`으로 실행하세요. 이후 버전의 설치기는
+macOS 15에서 멈춥니다.
+
 Linux 바이너리는 Ubuntu 22.04 컨테이너에서 빌드하므로 **glibc 2.35 이상**이
 필요합니다. Ubuntu 22.04, Debian 12, RHEL 10 그리고 그 이후 배포판이 해당합니다.
 더 높은 버전을 요구하는 바이너리가 나오면 릴리스가 실패하므로, 이 기준은

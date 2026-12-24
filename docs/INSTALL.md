@@ -76,6 +76,11 @@ On an Apple Silicon Mac, follow the release from download to the first Keeper tu
 Intel Macs are unsupported. Check the successful release candidate run and
 the published assets for the version you plan to install.
 
+The last release for macOS 15 is
+[v0.90.0](https://github.com/jeong-sik/masc/releases/tag/v0.90.0). Use the
+`install.sh` attached to that release with `--version v0.90.0`; later installers
+stop on macOS 15.
+
 The Linux binaries are built inside an Ubuntu 22.04 container, so they need
 **glibc 2.35 or newer** — Ubuntu 22.04, Debian 12, RHEL 10 and anything later.
 The release fails rather than publishing a binary that asks for more, so this

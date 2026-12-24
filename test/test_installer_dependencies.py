@@ -161,6 +161,7 @@ class PortableBootstrap(unittest.TestCase):
         result = self.run_installer(['--version', 'v9.9.9'], TEST_MACOS_VERSION='15.7')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('minimum macOS 26.0', result.stderr)
+        self.assertIn('/releases/tag/v0.90.0', result.stderr)
 
     def test_offline_uninstall_needs_no_interpreter(self):
         self.fixture.old()

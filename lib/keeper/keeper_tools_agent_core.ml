@@ -38,7 +38,8 @@ type image_admission = Image_input_admitted | Image_input_unavailable
 
 (* [attached_service] says whether the Keeper's turn offers a tool of an
    attached service. Only then does it offer the one tool that reads such a
-   service's documents. *)
+   service's documents. A REST read needs a key and no attached service, so
+   its tool is offered either way. *)
 let descriptor_admitted ?(image_generation_admitted = true) ~(attached_service : bool) admission
       (descriptor : Keeper_tool_descriptor.t) =
   match descriptor.runtime_handler with
@@ -68,6 +69,7 @@ let descriptor_admitted ?(image_generation_admitted = true) ~(attached_service :
   | Keeper_tool_descriptor.Tool_artifact_read
   | Keeper_tool_descriptor.Tool_skill_validate
   | Keeper_tool_descriptor.Tool_identity_link
+  | Keeper_tool_descriptor.Tool_identity_rest
   | Keeper_tool_descriptor.Tool_artifact_draft
   | Keeper_tool_descriptor.Tool_artifact_publish
   | Keeper_tool_descriptor.Tool_skill_publish

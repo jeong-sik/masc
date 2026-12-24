@@ -12,6 +12,7 @@ val artifact_publish : Masc_domain.tool_schema
 val skill_validate : Masc_domain.tool_schema
 val identity_link : Masc_domain.tool_schema
 val identity_resource : Masc_domain.tool_schema
+val identity_rest : Masc_domain.tool_schema
 val skill_publish : Masc_domain.tool_schema
 val skill_update : Masc_domain.tool_schema
 val keeper_analyze_image : Masc_domain.tool_schema

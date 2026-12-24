@@ -121,6 +121,7 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
   | Tool_skill_validate
   | Tool_identity_link
   | Tool_identity_resource
+  | Tool_identity_rest
   | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
   | Tool_skill_update
   | Tool_workspace_memory_read
@@ -217,6 +218,7 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_skill_validate
   | Tool_identity_link
   | Tool_identity_resource
+  | Tool_identity_rest
   | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
   | Tool_skill_update
   | Tool_workspace_memory_read
@@ -330,6 +332,13 @@ let handle_in_process ctx descriptor args =
   | Tool_identity_resource ->
     Some
       (Keeper_identity_resource.handle ~config:ctx.config ~keeper_name:ctx.meta.name
+         ?clock:ctx.clock
+         ~inline_ceiling_bytes:(fun () ->
+            Tool_output.inline_ceiling_bytes (result_projection_for ctx descriptor))
+         ~args ())
+  | Tool_identity_rest ->
+    Some
+      (Keeper_identity_rest.handle ~config:ctx.config ~keeper_name:ctx.meta.name
          ?clock:ctx.clock
          ~inline_ceiling_bytes:(fun () ->
             Tool_output.inline_ceiling_bytes (result_projection_for ctx descriptor))

@@ -28,6 +28,7 @@ let expected =
   ; "keeper_skill_validate"
   ; "keeper_identity_link"
   ; "keeper_identity_resource"
+  ; "keeper_identity_rest"
   ; "keeper_skill_publish"
   ; "keeper_skill_update"
   ; "masc_file_list"

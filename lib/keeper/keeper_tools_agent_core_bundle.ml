@@ -39,6 +39,7 @@ let runtime_media_gate_of_descriptor (descriptor : Keeper_tool_descriptor.t) =
   | Keeper_tool_descriptor.Tool_artifact_read
   | Keeper_tool_descriptor.Tool_skill_validate
   | Keeper_tool_descriptor.Tool_identity_link
+  | Keeper_tool_descriptor.Tool_identity_rest
   | Keeper_tool_descriptor.Tool_artifact_draft
   | Keeper_tool_descriptor.Tool_artifact_publish
   | Keeper_tool_descriptor.Tool_skill_publish
@@ -188,6 +189,7 @@ let receipt_wait_on_completed
   | Keeper_tool_descriptor.Tool_skill_validate
   | Keeper_tool_descriptor.Tool_identity_link
   | Keeper_tool_descriptor.Tool_identity_resource
+  | Keeper_tool_descriptor.Tool_identity_rest
   | Keeper_tool_descriptor.Tool_artifact_draft
   | Keeper_tool_descriptor.Tool_artifact_publish
   | Keeper_tool_descriptor.Tool_skill_publish

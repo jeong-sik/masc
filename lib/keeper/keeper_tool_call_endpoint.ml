@@ -207,6 +207,7 @@ let handler_settles_endpoint = function
   | Descriptor.Tool_skill_validate
   | Descriptor.Tool_identity_link
   | Descriptor.Tool_identity_resource
+  | Descriptor.Tool_identity_rest
   | Descriptor.Tool_artifact_draft
   | Descriptor.Tool_artifact_publish
   | Descriptor.Tool_skill_publish

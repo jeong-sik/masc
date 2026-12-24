@@ -60,7 +60,7 @@ interface KeyForm {
   readonly failure: string | null
 }
 
-type Busy = 'save-key' | `verify:${string}` | `remove:${string}`
+type Busy = `verify:${string}` | `remove:${string}`
 
 export interface ProviderAccountsTabProps {
   readonly onNavigate?: (path: string) => void
@@ -72,6 +72,8 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
   const { accountsObs, integrationsObs, accounts, integrations } = useProviderAccountsRead()
   const [keyForm, setKeyForm] = useState<KeyForm | null>(null)
   const [busy, setBusy] = useState<Busy | null>(null)
+  /* Apart from `busy`: a check or a removal can end while a key is still being saved. */
+  const [savingKey, setSavingKey] = useState(false)
   const [banner, setBanner] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const mountedRef = useRef(true)
@@ -89,6 +91,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     setKeyForm(null)
     setBanner(null)
     setBusy(null)
+    setSavingKey(false)
   }, [epoch, session.kind])
 
   const connectRows = useMemo(() => {
@@ -201,7 +204,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     if (!canAccessMemberWorkspace(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     const providerId = keyForm.providerId.trim()
-    setBusy('save-key')
+    setSavingKey(true)
     setKeyForm((form) => form && { ...form, failure: null })
     const result = await apiMutate<unknown>('POST', addPath, {
       integration_id: providerId,
@@ -215,7 +218,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
         : readKeyAddAnswer(result.error.status, result.error.body)
     if (sent.kind === 'signed_out') {
       if (mountedRef.current) {
-        setBusy(null)
+        setSavingKey(false)
         setKeyForm(null)
         setBanner(resolveCopy({ ko: '세션이 만료되었습니다. 다시 로그인한 뒤 키를 등록하세요.', en: 'Your session has ended. Sign in again, then add the key.' }))
       }
@@ -229,7 +232,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
       if (refresh) void loadProviderAccounts('manual')
       return
     }
-    setBusy(null)
+    setSavingKey(false)
     if (sent.kind === 'stored') {
       setKeyForm(null)
       pushShellToast(resolveCopy({ ko: `${accountName(providerId, integrations)} API 키를 저장했습니다.`, en: `The API key of ${accountName(providerId, integrations)} is saved.` }), 'success')
@@ -265,7 +268,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     void loadProviderAccounts('manual')
   }
 
-  const anyBusy = busy !== null || login.busy !== null
+  const anyBusy = busy !== null || savingKey || login.busy !== null
   const filteredAccounts = useMemo(
     () => accounts.filter((acc, i) => matchesAccountQuery(query, providerAccountSearchFields(acc, integrations, `acct-${i}`))),
     [accounts, integrations, query],
@@ -384,7 +387,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
                   key=${keyForm.providerId}
                   service=${accountName(keyForm.providerId, integrations)}
                   secret=${keyForm.secret}
-                  saving=${busy === 'save-key'}
+                  saving=${savingKey}
                   failure=${keyForm.failure}
                   onSecret=${(secret: string) => setKeyForm((form) => form && { ...form, secret })}
                   onClose=${() => setKeyForm(null)}

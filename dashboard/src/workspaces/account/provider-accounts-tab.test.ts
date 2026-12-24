@@ -279,6 +279,62 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
     expect(alerts).toContain(outcome === 'offer gone' ? 'No service has this name.' : 'The account could not be removed.')
   })
 
+  it('keeps the form of a key that is being saved while another account is removed', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
+    let answer = () => {}
+    const held = new Promise<void>((resolve) => { answer = resolve })
+    const takesKey = (integrationId: string, displayName: string) => ({
+      integrationId,
+      displayName,
+      connect: ['KEY'],
+      models: [],
+      calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const operation = graphqlOperation(url, init)
+      if (url === '/api/v1/setup/accounts/key') {
+        await held
+        return jsonResponse({ error: 'The provider refused the key.', code: 'key_refused' }, 400)
+      }
+      if (operation === 'ProviderAccountsReadQuery') {
+        return jsonResponse({ data: { providerAccounts: {
+          accounts: [{ providerAccountId: 'pa-old', integrationId: 'anthropic', kind: 'KEY_READABLE', blocked: null }],
+          runtimes: [],
+        } } })
+      }
+      if (operation === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [takesKey('openai', 'OpenAI'), takesKey('anthropic', 'Anthropic')] } })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ProviderAccountsTab} />`, { container })
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="person-connect-row"]')).toHaveLength(2))
+    await vi.waitFor(() => expect(buttonNamed(container, '제거')).toBeDefined())
+    const [openai, anthropic] = [...container.querySelectorAll('[data-testid="person-connect-row"]')]
+    buttonNamed(openai!, 'API 키로 연결')!.click()
+    await flushUi(10)
+    const form = container.querySelector('[data-testid="personal-key-form"]') as HTMLFormElement
+    const key = form.querySelector('input') as HTMLInputElement
+    key.value = '[REDACTED]'
+    key.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi(10)
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(buttonNamed(form, '닫기')?.disabled).toBe(true))
+
+    buttonNamed(container, '제거')!.click()
+    await vi.waitFor(() => expect(shellToasts.value.some((toast) => toast.message.includes('제거했습니다'))).toBe(true))
+    await flushUi(10)
+    expect(buttonNamed(form, '닫기')?.disabled).toBe(true)
+    expect(buttonNamed(form, '저장 중…')?.disabled).toBe(true)
+    expect(buttonNamed(anthropic!, 'API 키로 연결')?.disabled).toBe(true)
+
+    answer()
+    await vi.waitFor(() => expect(form.querySelector('[role="alert"]')?.textContent).toContain('The provider refused the key.'))
+    expect(buttonNamed(form, '닫기')?.disabled).toBe(false)
+  })
+
   it('lets a worker start their own provider login (Manage_own_provider), stays off host setup routes, and ends the login on a session change', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'u-worker',

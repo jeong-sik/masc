@@ -36,7 +36,7 @@ let test_lines_to_json_ignores_empty_lines () =
     json
 
 let test_lines_to_json_limit_truncates () =
-  let json = Keeper_tool_shared_runtime.lines_to_json ~limit:2 "a\nb\nc\nd" in
+  let json = Keeper_tool_shared_runtime.lines_to_json ~limit:2 "a\nb\nc\nd\ne" in
   match json with
   | `List items ->
     Alcotest.(check int) "limit=2 keeps 2 lines + omission marker" 3
@@ -45,7 +45,7 @@ let test_lines_to_json_limit_truncates () =
      | `String s ->
        Alcotest.(check bool) "omission marker mentions count"
          true
-         (String.starts_with ~prefix:"...[2 more lines omitted" s)
+         (String.contains s '3')
      | other ->
        Alcotest.failf "expected omission string, got %a"
          (Yojson.Safe.pretty_print ~std:false)         other)
@@ -74,40 +74,56 @@ let test_lines_to_json_byte_budget () =
   | other ->
     Alcotest.failf "expected `List, got %a" (Yojson.Safe.pretty_print ~std:false) other
 
+(* The text can be the first bytes of a longer one, which end anywhere in a
+   line. *)
+let test_lines_to_json_cut_text_is_not_the_whole () =
+  match Keeper_tool_shared_runtime.lines_to_json ~cut:true "a.ml:1:x\nb.ml:1:x\nc.m" with
+  | `List [ `String first; `String second; `String _omitted ] ->
+    Alcotest.(check (list string)) "the unfinished line is no match"
+      [ "a.ml:1:x"; "b.ml:1:x" ] [ first; second ]
+  | other ->
+    Alcotest.failf "expected two lines and an omission marker, got %a"
+      (Yojson.Safe.pretty_print ~std:false) other
+
+(* A cut line begins with the first [kept] bytes of [source] and goes on with a
+   note. *)
+let check_cut label ~source ~kept line =
+  let rec shared n =
+    if n < String.length source && n < String.length line && source.[n] = line.[n]
+    then shared (n + 1)
+    else n
+  in
+  Alcotest.(check int) (label ^ ": bytes kept") kept (shared 0);
+  Alcotest.(check bool) (label ^ ": a note follows them") true (String.length line > kept)
+
 (* A file stored as one line (minified JSON) is one 300,000-byte match. The
    byte budget keeps the first line whatever its size, so it used to come back
    whole. *)
 let test_lines_to_json_single_long_line_is_cut () =
-  let json = Keeper_tool_shared_runtime.lines_to_json (String.make 300_000 'x') in
+  let source = String.make 300_000 'x' in
+  let json = Keeper_tool_shared_runtime.lines_to_json source in
   match json with
-  | `List [ `String line ] ->
-    Alcotest.(check string) "default cap keeps 2000 bytes and says how much was cut"
-      (String.make 2_000 'x' ^ "...[cut: 2000 of 300000 bytes kept]")
-      line
+  | `List [ `String line ] -> check_cut "the default cap" ~source ~kept:2_000 line
   | other ->
     Alcotest.failf "expected one line, got %a" (Yojson.Safe.pretty_print ~std:false) other
 
 let test_lines_to_json_line_cap_never_exceeds_the_budget () =
-  let json =
-    Keeper_tool_shared_runtime.lines_to_json ~max_bytes:1_000 (String.make 5_000 'z')
-  in
+  let source = String.make 5_000 'z' in
+  let json = Keeper_tool_shared_runtime.lines_to_json ~max_bytes:1_000 source in
   match json with
   | `List [ `String line ] ->
-    Alcotest.(check string) "a budget below the line cap lowers the cap"
-      (String.make 1_000 'z' ^ "...[cut: 1000 of 5000 bytes kept]")
-      line
+    check_cut "a budget below the line cap" ~source ~kept:1_000 line
   | other ->
     Alcotest.failf "expected one line, got %a" (Yojson.Safe.pretty_print ~std:false) other
 
 let test_lines_to_json_long_line_keeps_the_other_matches () =
-  let text = String.concat "\n" [ "first"; String.make 50_000 'y'; "last" ] in
+  let long_line = String.make 50_000 'y' in
+  let text = String.concat "\n" [ "first"; long_line; "last" ] in
   let json = Keeper_tool_shared_runtime.lines_to_json ~max_line_bytes:100 text in
   match json with
   | `List [ `String first; `String cut; `String last ] ->
     Alcotest.(check string) "line before the long one" "first" first;
-    Alcotest.(check string) "the long line"
-      (String.make 100 'y' ^ "...[cut: 100 of 50000 bytes kept]")
-      cut;
+    check_cut "the long line" ~source:long_line ~kept:100 cut;
     Alcotest.(check string) "line after the long one" "last" last
   | other ->
     Alcotest.failf "expected three lines, got %a" (Yojson.Safe.pretty_print ~std:false) other
@@ -119,9 +135,7 @@ let test_lines_to_json_cut_does_not_split_a_character () =
   let json = Keeper_tool_shared_runtime.lines_to_json ~max_line_bytes:100 line in
   match json with
   | `List [ `String cut ] ->
-    Alcotest.(check string) "33 whole characters kept"
-      (String.concat "" (List.init 33 (fun _ -> "가")) ^ "...[cut: 99 of 300 bytes kept]")
-      cut;
+    check_cut "33 whole characters" ~source:line ~kept:99 cut;
     Alcotest.(check bool) "valid UTF-8" true (String.is_valid_utf_8 cut)
   | other ->
     Alcotest.failf "expected one line, got %a" (Yojson.Safe.pretty_print ~std:false) other
@@ -131,8 +145,7 @@ let test_lines_to_json_cut_does_not_split_a_character () =
 let test_cut_to_bytes_keeps_what_fits () =
   Alcotest.(check string) "text of exactly max_bytes is kept" "abc"
     (Keeper_tool_shared_runtime.cut_to_bytes ~max_bytes:3 "abc");
-  Alcotest.(check string) "one byte over is cut and counted"
-    "abc...[cut: 3 of 4 bytes kept]"
+  check_cut "one byte over" ~source:"abcd" ~kept:3
     (Keeper_tool_shared_runtime.cut_to_bytes ~max_bytes:3 "abcd")
 
 (* ---- process_status_to_json --------------------------------------- *)
@@ -372,6 +385,8 @@ let () =
             test_lines_to_json_cut_does_not_split_a_character
         ; Alcotest.test_case "cut_to_bytes keeps what fits" `Quick
             test_cut_to_bytes_keeps_what_fits
+        ; Alcotest.test_case "a cut text is not the whole" `Quick
+            test_lines_to_json_cut_text_is_not_the_whole
         ] )
     ; ( "process_status_to_json"
       , [ Alcotest.test_case "exited 0" `Quick test_process_status_exited_zero

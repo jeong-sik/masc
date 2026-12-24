@@ -37,6 +37,10 @@ let validate_rg_inputs ~pattern:_ ~file_type =
 
 let rg_type_list_max_bytes = 1_000_000
 
+(* The search asks its backend for one byte more than this, which tells an
+   output of exactly this size from a longer one. *)
+let rg_output_max_bytes = 1_000_000
+
 (* [ -e path ] exits with this status when nothing can be found at the path. *)
 let path_missing_exit = 1
 
@@ -275,7 +279,17 @@ let try_handle_with_authority
                   ())
            in
            let rg_in_sandbox target =
-               let base_argv = [ "rg"; "-n"; "-m"; string_of_int limit ] in
+               (* rg prints the path, the line number and the beginning of a line
+                  above [--max-columns], so one long line cannot take the output
+                  that the other matches need. [-m] bounds each file: one match
+                  more than is shown tells a file with [limit] matches from one
+                  with more. *)
+               let base_argv =
+                 [ "rg"; "-n"; "-m"; string_of_int (limit + 1)
+                 ; "--max-columns"; string_of_int default_max_line_bytes
+                 ; "--max-columns-preview"
+                 ]
+               in
                let type_argv = if file_type <> "" then [ "--type"; file_type ] else [] in
                let glob_argv = if glob <> "" then [ "--glob"; glob ] else [] in
                (match
@@ -287,7 +301,7 @@ let try_handle_with_authority
                          argv-injection-shaped failure; 24h audit #7). *)
                       base_argv @ type_argv @ glob_argv @ [ "-e"; pattern; cpath ])
                     ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ]
-                    ~max_bytes:1_000_000
+                    ~max_bytes:(rg_output_max_bytes + 1)
                     ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read ())
                     ()
                 with
@@ -323,7 +337,12 @@ let try_handle_with_authority
                          ; "pattern", `String pattern
                          ; "via", `String (Keeper_sandbox_read_runner.backend_via ~meta)
                          ; "status", Keeper_alerting_path.process_status_to_json st
-                         ; "matches", (if is_ok then lines_to_json ~limit out else `List [])
+                         ; ( "matches"
+                           , if is_ok
+                             then
+                               lines_to_json ~limit
+                                 ~cut:(String.length out > rg_output_max_bytes) out
+                             else `List [] )
                          ]
                          @ error_detail
                          @ Keeper_tool_call_endpoint.named_result_fields named)

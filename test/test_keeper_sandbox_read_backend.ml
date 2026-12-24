@@ -2068,8 +2068,8 @@ let test_grep_preserves_regex_bytes_through_remote_dispatch () =
     let argv = match Exec_ssh_protocol.decode_request (read_file frame_path) with
       | Error detail -> Alcotest.fail detail
       | Ok (request, _) -> request.argv in
-    (match argv with
-     | [ "rg"; "-n"; "-m"; _limit; "-e"; actual_pattern; "/app/grep.txt" ] ->
+    (match List.rev argv with
+     | "/app/grep.txt" :: actual_pattern :: "-e" :: _ ->
        Alcotest.(check string) "only the declared case flag transforms the regex"
          expected_pattern actual_pattern
      | _ -> Alcotest.failf "unexpected Grep command: %s" (String.concat " " argv));
@@ -3148,6 +3148,75 @@ let test_search_real_no_match_survives_entrypoint_override () =
         (Yojson.Safe.Util.member "ok" data = `Bool true
          && Yojson.Safe.Util.member "matches" data = `List [])
     | None -> Alcotest.fail "completed search lost its structured data")
+
+(* What Grep lists when this host's rg searches [files]. The fake docker drops
+   the last argument, the container spelling of the Keeper's folder, and
+   searches the folder itself, one file after the other in name order. *)
+let grep_with_host_rg ~files fields =
+  let base, config, meta = setup_config "host-search" in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
+  let meta = { meta with sandbox_image = Some "base" } in
+  let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  ensure_dir host_root;
+  List.iter (fun (name, text) -> write_file (Filename.concat host_root name) text) files;
+  let script =
+    {|case "$1" in
+  info|image) printf '[]\n'; exit 0;;
+  run) ;;
+  *) exit 2;;
+esac
+while [ "$1" != alpine:test ]; do shift; done
+shift
+[ "$1" = rg ] || exit 2
+shift
+kept=$(($# - 1))
+while [ "$kept" -gt 0 ]; do
+  set -- "$@" "$1"
+  shift
+  kept=$((kept - 1))
+done
+shift
+cd |}
+    ^ Filename.quote host_root
+    ^ {| || exit 2
+exec rg --sort path "$@" .
+|}
+  in
+  with_fake_docker ~guest:true script @@ fun () ->
+  match
+    Masc.Keeper_workspace_read_ops.try_handle_with_outcome
+      ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"."
+      ~args:(`Assoc (("path", `String ".") :: fields))
+  with
+  | Some { data = Some data; _ } ->
+    Yojson.Safe.Util.(member "matches" data |> to_list |> filter_string)
+  | Some { data = None; raw_output; _ } ->
+    Alcotest.failf "Grep gave no structured answer: %s" raw_output
+  | None -> Alcotest.fail "Grep was not dispatched"
+
+(* The match is at the end of a line longer than all the output Grep reads. *)
+let test_a_long_line_does_not_hide_the_other_matches () =
+  let matches =
+    grep_with_host_rg [ "pattern", `String "needle" ]
+      ~files:
+        [ "a_long.json", String.make 1_100_000 'x' ^ "needle\n"
+        ; "b.ml", "let needle = 1\n"
+        ; "c.ml", "let needle = 2\n"
+        ]
+  in
+  Alcotest.(check (list string)) "every file with a match is named"
+    [ "./a_long.json"; "./b.ml"; "./c.ml" ]
+    (List.map (fun line -> List.hd (String.split_on_char ':' line)) matches)
+
+let test_a_file_with_more_matches_than_shown_says_so () =
+  let listed ~matching_lines =
+    grep_with_host_rg [ "pattern", `String "needle"; "limit", `Int 2 ]
+      ~files:[ "many.txt", String.concat "" (List.init matching_lines (fun _ -> "needle\n")) ]
+    |> List.length
+  in
+  Alcotest.(check int) "two matches are the whole answer" 2 (listed ~matching_lines:2);
+  Alcotest.(check int) "a third one adds an entry that says so" 3 (listed ~matching_lines:3)
 
 (* [max_bytes] used to be a trim of a finished answer: [cat] wrote the whole
    file, the drainer read every byte to EOF, and only then was the prefix cut.
@@ -4625,6 +4694,10 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_search_missing_program_is_runtime_failure;
           Alcotest.test_case "entrypoint override preserves real search no-match" `Quick
             test_search_real_no_match_survives_entrypoint_override;
+          Alcotest.test_case "a long line does not hide the other matches" `Quick
+            test_a_long_line_does_not_hide_the_other_matches;
+          Alcotest.test_case "a file with more matches than shown says so" `Quick
+            test_a_file_with_more_matches_than_shown_says_so;
           Alcotest.test_case "read asks the sandbox for a bounded prefix" `Quick
             test_read_asks_the_sandbox_for_a_bounded_prefix;
           Alcotest.test_case "fallback uses Docker_spawn slot" `Quick

@@ -145,23 +145,33 @@ val shell_readonly_limit : Yojson.Safe.t -> int
     [rg] error text is cut to. *)
 val search_result_max_bytes : int
 
+(** Longest line [lines_to_json] shows whole by default. *)
+val default_max_line_bytes : int
+
 (** [cut_to_bytes ~max_bytes text] is [text] when it fits. Otherwise it is
     the longest prefix of at most [max_bytes] bytes that ends on a UTF-8
-    boundary, followed by [...[cut: K of N bytes kept]] with the kept and
-    original sizes. *)
+    boundary, followed by a note that gives the size kept and says that the
+    rest is not shown. *)
 val cut_to_bytes : max_bytes:int -> string -> string
 
 (** Project [text] to a JSON array of lines, capped by [limit]
-    lines and [max_bytes] total payload. The omitted-tail line
-    surfaces a hint for the LLM to narrow its search.
+    lines and [max_bytes] total payload. When lines are left out, the last
+    entry says so, with the number that is known to be missing: the source of
+    [text] can hold more. It also hints the LLM to narrow its search.
 
-    A line longer than [max_line_bytes] (default 2,000, never above
-    [max_bytes]) goes through {!cut_to_bytes}. One line therefore adds at
-    most [max_line_bytes] plus the cut note, instead of its whole length. *)
+    [cut] (default [false]) says that [text] is only the beginning of its
+    source. Its unfinished last line is then left out, and the last entry is
+    there however few lines [text] holds.
+
+    A line longer than [max_line_bytes] (default {!default_max_line_bytes},
+    never above [max_bytes]) goes through {!cut_to_bytes}. One line therefore
+    adds at most [max_line_bytes] plus the cut note, instead of its whole
+    length. *)
 val lines_to_json
   :  ?limit:int
   -> ?max_bytes:int
   -> ?max_line_bytes:int
+  -> ?cut:bool
   -> string
   -> Yojson.Safe.t
 

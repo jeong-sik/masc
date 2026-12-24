@@ -4993,7 +4993,7 @@
 (test
  (name test_world_constitution_store)
  (modules test_world_constitution_store)
- (libraries alcotest masc unix fs_compat))
+ (libraries alcotest masc masc.masc_core eio eio_main yojson unix fs_compat))
 
 (test
  (name test_world_constitution_prompt)

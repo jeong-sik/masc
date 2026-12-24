@@ -605,6 +605,66 @@ let test_append_at_reports_directory_unavailable_when_regular_file_blocks_dir ()
       Alcotest.(check string) "blocking regular file kept intact" payload
         (Fs_compat.load_file blocking_path))
 
+(* Pool jobs whose name ends with [suffix]: {!Pool_wait} records a job when a
+   worker takes it, so work run in place is not counted. *)
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let json = Pool_wait.to_json () in
+  List.concat_map
+    (fun lane ->
+      match member lane json with
+      | `Null -> []
+      | counted -> to_list (member "by_name" counted))
+    [ "read"; "background" ]
+  |> List.fold_left
+       (fun count entry ->
+         if String.ends_with ~suffix (to_string (member "name" entry))
+         then count + to_int (member "count" entry)
+         else count)
+       0
+
+let with_a_pool f =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests f
+
+(* The ledger is decoded in the job that reads it, whichever reader asks. *)
+let test_the_ledger_is_decoded_on_the_pool () =
+  with_world (fun base_path ->
+      add ~base_path (article "a norm in force");
+      let resolve_subject _ = true in
+      let in_one_job reader read =
+        let before = pool_jobs_named reader in
+        let held = read () in
+        Alcotest.(check int) (reader ^ " is one pool job") 1 (pool_jobs_named reader - before);
+        held
+      in
+      let norms = Alcotest.(check (list string)) "the norm in force" [ "a norm in force" ] in
+      with_a_pool (fun () ->
+          norms
+            (texts
+               (in_one_job "World_constitution_store.load" (fun () ->
+                    load_or_fail ~base_path ())));
+          norms
+            (article_texts
+               (in_one_job "World_constitution_store.load_articles" (fun () ->
+                    load_articles_or_fail ~base_path ())));
+          match
+            in_one_job "World_constitution_store.load_held" (fun () ->
+                Store.load_held ~base_path ~resolve_subject)
+          with
+          | Error error -> Alcotest.failf "%s" (Store.read_error_to_string error)
+          | Ok held ->
+            norms (article_texts held.Store.articles);
+            (match
+               in_one_job "World_constitution_store.load_articles_at" (fun () ->
+                   Store.load_articles_at ~base_path ~resolve_subject held.Store.at)
+             with
+             | Ok (Some articles) -> norms (article_texts articles)
+             | Ok None -> Alcotest.fail "the ledger no longer begins with what it held"
+             | Error error -> Alcotest.failf "%s" (Store.read_error_to_string error))))
+
 let () =
   Alcotest.run "world_constitution_store"
     [ ( "paths",
@@ -636,6 +696,8 @@ let () =
             `Quick test_replacing_retires_the_bundle_and_adds_the_replacement;
           Alcotest.test_case "replacing keeps unrelated norms in place" `Quick
             test_replacing_keeps_unrelated_norms_in_place;
+          Alcotest.test_case "the ledger is decoded on the pool" `Quick
+            test_the_ledger_is_decoded_on_the_pool;
         ] );
       ( "isolation",
         [ Alcotest.test_case "a read keeps errors and source bytes" `Quick

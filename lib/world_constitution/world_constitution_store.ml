@@ -247,17 +247,21 @@ let read_contents ~base_path =
   | None -> Ok None
   | Some contents -> Ok (Some contents)
 
+(* Every turn renders the articles, and the ledger only grows, so its lines are
+   decoded where they are read: in one job off the main domain. *)
+let decoded ~name ~base_path decode =
+  Domain_pool_ref.submit_io_or_inline ~name (fun () ->
+    Result.map decode (read_contents ~base_path))
+
 let load ~base_path ~resolve_subject =
-  match read_contents ~base_path with
-  | Error _ as error -> error
-  | Ok None -> Ok { end_offset = 0; articles = []; entries = []; rejected = []; isolated = [] }
-  | Ok (Some contents) -> Ok (parse ~resolve_subject contents)
+  decoded ~name:__FUNCTION__ ~base_path (function
+    | None -> { end_offset = 0; articles = []; entries = []; rejected = []; isolated = [] }
+    | Some contents -> parse ~resolve_subject contents)
 
 let load_articles ~base_path ~resolve_subject =
-  match read_contents ~base_path with
-  | Error _ as error -> error
-  | Ok None -> Ok []
-  | Ok (Some contents) -> Ok (parse_with ~keep_history:false ~resolve_subject contents).articles
+  decoded ~name:__FUNCTION__ ~base_path (function
+    | None -> []
+    | Some contents -> (parse_with ~keep_history:false ~resolve_subject contents).articles)
 
 type position = {
   end_offset : int;
@@ -275,25 +279,21 @@ let position_of contents =
     digest = Agent_core_sha256.(digest_string contents |> to_hex) }
 
 let load_held ~base_path ~resolve_subject =
-  match read_contents ~base_path with
-  | Error _ as error -> error
-  | Ok contents ->
+  decoded ~name:__FUNCTION__ ~base_path (fun contents ->
     let contents = Option.value contents ~default:"" in
     let ledger = parse_with ~keep_history:false ~resolve_subject contents in
-    Ok { articles = ledger.articles; at = position_of (complete_lines contents);
-         status = projection_status ledger }
+    { articles = ledger.articles; at = position_of (complete_lines contents);
+      status = projection_status ledger })
 
 (* Appends never rewrite a complete line already written, and a position ends
    at one, so the first [end_offset] bytes of the ledger now are the ledger
    [position] read, exactly when they still hash to its digest. *)
 let load_articles_at ~base_path ~resolve_subject (position : position) =
-  match read_contents ~base_path with
-  | Error _ as error -> error
-  | Ok contents ->
+  decoded ~name:__FUNCTION__ ~base_path (fun contents ->
     let contents = Option.value contents ~default:"" in
-    if position.end_offset < 0 || position.end_offset > String.length contents then Ok None
+    if position.end_offset < 0 || position.end_offset > String.length contents then None
     else
       let prefix = String.sub contents 0 position.end_offset in
       if String.equal (position_of prefix).digest position.digest
-      then Ok (Some (parse_with ~keep_history:false ~resolve_subject prefix).articles)
-      else Ok None
+      then Some (parse_with ~keep_history:false ~resolve_subject prefix).articles
+      else None)

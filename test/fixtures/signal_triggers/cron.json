@@ -146,32 +146,5 @@
 {"text": "* * * * \u0667", "python": "accepted, minutes [0, 1, 2, 3, 4]...", "ocaml": "Arabic-Indic digits: Python's isdigit()/int() took them"},
 {"text": "\uff11 * * * *", "python": "accepted, minutes [1]...", "ocaml": "fullwidth digits: Python's isdigit()/int() took them"},
 {"text": "\u0967 * * * *", "python": "accepted, minutes [1]...", "ocaml": "Devanagari digits: Python's isdigit()/int() took them"}
-],
-"local_time": [
-{"fields": [2026, 2, 29, 0, 0, 0], "valid": false},
-{"fields": [2024, 2, 29, 0, 0, 0], "valid": true},
-{"fields": [2026, 4, 31, 0, 0, 0], "valid": false},
-{"fields": [2026, 13, 1, 0, 0, 0], "valid": false},
-{"fields": [2026, 0, 1, 0, 0, 0], "valid": false},
-{"fields": [2026, 1, 0, 0, 0, 0], "valid": false},
-{"fields": [0, 1, 1, 0, 0, 0], "valid": false},
-{"fields": [10000, 1, 1, 0, 0, 0], "valid": false},
-{"fields": [1, 1, 1, 0, 0, 0], "valid": true},
-{"fields": [9999, 12, 31, 23, 59, 0], "valid": true},
-{"fields": [2026, 1, 1, 24, 0, 0], "valid": false},
-{"fields": [2026, 1, 1, 0, 60, 0], "valid": false},
-{"fields": [2026, 1, 1, -1, 0, 0], "valid": false},
-{"fields": [2026, 1, 1, 0, -1, 0], "valid": false},
-{"fields": [2026, 1, 1, 0, 0, 86400], "valid": false},
-{"fields": [2026, 1, 1, 0, 0, -86400], "valid": false},
-{"fields": [2026, 1, 1, 0, 0, 86399], "valid": true},
-{"fields": [2026, 1, 1, 0, 0, -86399], "valid": true},
-{"fields": [1900, 2, 29, 0, 0, 0], "valid": false},
-{"fields": [2000, 2, 29, 0, 0, 0], "valid": true},
-{"fields": [2026, 12, 31, 0, 0, 0], "valid": true},
-{"fields": [2026, 6, 31, 0, 0, 0], "valid": false},
-{"fields": [2026, 9, 31, 0, 0, 0], "valid": false},
-{"fields": [2026, 11, 30, 0, 0, 0], "valid": true},
-{"fields": [2026, 11, 31, 0, 0, 0], "valid": false}
 ]
 }

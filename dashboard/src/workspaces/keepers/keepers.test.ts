@@ -5117,7 +5117,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         },
         recent_turns: {
           known_since: 1_700_000_000,
-          slots: [{ starts_at: 1_700_000_000, ok: 2, rested: 1, failed: 4, scheduled: 3, reacted: 2, chat: 1, own: 1, unknown: 0 }],
+          slots: [{ starts_at: 1_700_001_000, ok: 2, rested: 1, failed: 4, scheduled: 3, reacted: 2, chat: 1, own: 1, unknown: 0 }],
         },
       },
       {

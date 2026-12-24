@@ -58,8 +58,10 @@ import {
   userPrefs,
   activeContrast,
   activeTheme,
+  THEME_PRESETS,
   type ThemePreset,
 } from '../lib/user-prefs'
+import { DENSITY_NAME, THEME_NAME } from '../lib/appearance-names'
 import {
   closeCommandPalette,
   commandPaletteOpen,
@@ -94,6 +96,16 @@ const GROUP_NAME = {
   Theme: { ko: '화면 표시', en: 'Appearance' },
   Action: { ko: '실행', en: 'Action' },
 } as const satisfies Partial<Record<CommandGroup, BilingualCopy>>
+
+/** Other words a person may type for a theme. */
+const THEME_KEYWORDS: Readonly<Record<ThemePreset, readonly string[]>> = {
+  system: ['system', 'auto', 'os', '자동'],
+  dark: ['dark', 'slate', '다크'],
+  midnight: ['midnight', 'oled', 'black', '미드나잇'],
+  ash: ['ash', 'gray', 'grey', '애쉬'],
+  light: ['light', 'white', '라이트', '흰색'],
+  'paper-sepia': ['paper', 'sepia', '세피아'],
+}
 
 const menuName = (workspace: WorkspaceId): string => resolveCopy(WORKSPACE_NAV_BY_ID[workspace].labelCopy)
 
@@ -246,10 +258,6 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   const currentTheme = activeTheme.peek()
   const currentContrast = activeContrast.peek()
   const currentPrefs = userPrefs.peek()
-  const applyPresetFromPalette = (preset: ThemePreset, label: string) => {
-    updateUserPrefs({ theme: preset })
-    pushShellToast(`테마 변경: ${label}`, 'info')
-  }
 
   cmds.push(
     {
@@ -262,63 +270,21 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       group: 'Theme',
       run: () => {
         const next = toggleThemeMode()
-        pushShellToast(`테마 변경: ${next === 'light' ? 'Warm Archival Paper (Light)' : 'Tempered Slate (Dark)'}`, 'info')
+        pushShellToast(`테마 변경: ${THEME_NAME[next]}`, 'info')
       },
     },
-    {
-      id: 'theme:preset-system',
-      label: '시스템 테마 따르기',
+    ...THEME_PRESETS.map((theme) => ({
+      id: `theme:preset-${theme}`,
+      label: `테마: ${THEME_NAME[theme]}`,
       category: resolveCopy(GROUP_NAME.Theme),
-      keywords: ['theme', 'system', 'auto', 'os', '테마', '시스템'],
-      group: 'Theme',
-      subtitle: currentPrefs.theme === 'system' ? '사용 중' : undefined,
-      run: () => applyPresetFromPalette('system', 'System Auto'),
-    },
-    {
-      id: 'theme:preset-dark',
-      label: 'Dark · Tempered Slate',
-      category: resolveCopy(GROUP_NAME.Theme),
-      keywords: ['theme', 'dark', 'slate', 'default', '다크'],
-      group: 'Theme',
-      subtitle: currentPrefs.theme === 'dark' ? '사용 중' : undefined,
-      run: () => applyPresetFromPalette('dark', 'Dark · Tempered Slate'),
-    },
-    {
-      id: 'theme:preset-midnight',
-      label: 'Midnight · OLED',
-      category: resolveCopy(GROUP_NAME.Theme),
-      keywords: ['theme', 'midnight', 'oled', 'black', '미드나잇'],
-      group: 'Theme',
-      subtitle: currentPrefs.theme === 'midnight' ? '사용 중' : undefined,
-      run: () => applyPresetFromPalette('midnight', 'Midnight · OLED'),
-    },
-    {
-      id: 'theme:preset-ash',
-      label: 'Ash · Cool Slate',
-      category: resolveCopy(GROUP_NAME.Theme),
-      keywords: ['theme', 'ash', 'cool', 'slate', '애쉬'],
-      group: 'Theme',
-      subtitle: currentPrefs.theme === 'ash' ? '사용 중' : undefined,
-      run: () => applyPresetFromPalette('ash', 'Ash · Cool Slate'),
-    },
-    {
-      id: 'theme:preset-light',
-      label: 'Light · Warm Paper',
-      category: resolveCopy(GROUP_NAME.Theme),
-      keywords: ['theme', 'light', 'paper', 'archival', '라이트'],
-      group: 'Theme',
-      subtitle: currentPrefs.theme === 'light' ? '사용 중' : undefined,
-      run: () => applyPresetFromPalette('light', 'Light · Warm Paper'),
-    },
-    {
-      id: 'theme:preset-paper-sepia',
-      label: 'Paper · Sepia',
-      category: resolveCopy(GROUP_NAME.Theme),
-      keywords: ['theme', 'sepia', 'parchment', 'warm', '세피아'],
-      group: 'Theme',
-      subtitle: currentPrefs.theme === 'paper-sepia' ? '사용 중' : undefined,
-      run: () => applyPresetFromPalette('paper-sepia', 'Paper · Sepia'),
-    },
+      keywords: ['theme', '테마', ...THEME_KEYWORDS[theme]],
+      group: 'Theme' as const,
+      subtitle: currentPrefs.theme === theme ? '사용 중' : undefined,
+      run: () => {
+        updateUserPrefs({ theme })
+        pushShellToast(`테마 변경: ${THEME_NAME[theme]}`, 'info')
+      },
+    })),
     {
       id: 'theme:high-contrast',
       label: currentContrast === 'high'
@@ -334,14 +300,14 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     },
     {
       id: 'theme:cycle-density',
-      label: `화면 밀도 변경 (${currentPrefs.density})`,
+      label: `화면 간격 바꾸기 (${DENSITY_NAME[currentPrefs.density]})`,
       category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['density', 'compact', 'normal', 'comfortable', 'spacing', '밀도'],
       group: 'Theme',
-      subtitle: '좁게 → 기본 → 넓게',
+      subtitle: `${DENSITY_NAME.compact} → ${DENSITY_NAME.normal} → ${DENSITY_NAME.comfortable}`,
       run: () => {
         const next = cycleDensityPref()
-        pushShellToast(`UI 밀도 변경: ${next}`, 'info')
+        pushShellToast(`화면 간격: ${DENSITY_NAME[next]}`, 'info')
       },
     },
     {
@@ -353,7 +319,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       subtitle: '+5% (최대 135%)',
       run: () => {
         const next = stepUiScale(0.05)
-        pushShellToast(`UI 배율: ${Math.round(next * 100)}%`, 'info')
+        pushShellToast(`전체 크기: ${Math.round(next * 100)}%`, 'info')
       },
     },
     {
@@ -365,7 +331,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       subtitle: '-5% (최소 85%)',
       run: () => {
         const next = stepUiScale(-0.05)
-        pushShellToast(`UI 배율: ${Math.round(next * 100)}%`, 'info')
+        pushShellToast(`전체 크기: ${Math.round(next * 100)}%`, 'info')
       },
     },
     {
@@ -377,7 +343,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       subtitle: `현재 ${Math.round(currentPrefs.uiScale * 100)}%`,
       run: () => {
         updateUserPrefs({ uiScale: 1 })
-        pushShellToast('UI 배율: 100%', 'info')
+        pushShellToast('전체 크기: 100%', 'info')
       },
     },
   )

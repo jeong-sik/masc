@@ -177,10 +177,10 @@ const PENDING_FIELDS: ReadonlySet<string> = new Set([
   'pb-dsl-select', 'pb-field', 'pb-group-check-field', 'pb-logs-select', 'pb-quiet-input',
   'pb-select', 'pb-wiz-field', 'pb-wiz-input', 'rp-field', 'rset-field', 'set-field-input',
   'set-field-textarea', 'set-unit-select', 'source-payload-field', 'spv-search-input',
-  'storage-field', 'u-select', 'up-select', 'wk-field', 'wk-flex-input', 'wk-input', 'wk-select',
+  'storage-field', 'u-select', 'wk-field', 'wk-flex-input', 'wk-input', 'wk-select',
   'wk-textarea',
 ])
-const PENDING_FIELDS_COUNT = 48
+const PENDING_FIELDS_COUNT = 47
 
 const RULES = stylesheetRules(resolve(process.cwd(), 'src'))
 

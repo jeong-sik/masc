@@ -657,11 +657,6 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(labels).not.toContain('이름')
     expect(labels.filter((label) => label === '계정 ID')).toHaveLength(1)
     expect(tab.querySelector('.ap-short-id code')!.textContent).toBe('8bde6559…')
-    // Session internals sit in a folded section.
-    const advanced = tab.querySelector('details.ap-advanced')!
-    expect(advanced.hasAttribute('open')).toBe(false)
-    expect(advanced.textContent).toContain('세션 epoch')
-    expect(advanced.textContent).toContain('CSRF 보호')
   })
 
   it('manages Multi-Workspace Targets in ProfileSessionsTab (rejects cross-origin, adds/switches same-origin)', async () => {

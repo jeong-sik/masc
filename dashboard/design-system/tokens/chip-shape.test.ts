@@ -20,7 +20,7 @@ import.meta.glob('../../src/**/*.css', { eager: true })
 const CHIPS: readonly string[] = [
   'kp-pill', 'pulse-pill', 'kp-status-label', 'kpt-badge', 'ap-badge', 'ap-fast-pill',
   'ap-rail-badge', 'ap-subtab-badge', 'ap-pill', 'att-audio-badge',
-  'att-card-badge', 'rack-wh-chip', 'rack-wh-pill', 'set-pill', 'up-preview-chip', 'v2-sync-pill',
+  'att-card-badge', 'rack-wh-chip', 'rack-wh-pill', 'set-pill', 'v2-sync-pill',
   'kb-chip', 'ln-pill', 'pb-pop-badge', 'pb-lock-tag', 'pb-unsaved-tag', 'pb-custom-badge',
   'pb-wt-tag', 'pb-wt-pill', 'pb-wh-badge', 'pb-wh-proto-tag', 'pb-wh-proto-chip', 'kn-badge',
   'kn-status-pill', 'dpv-format-badge', 'hem-format-badge', 'rich-code-badge', 'rich-synth-badge',

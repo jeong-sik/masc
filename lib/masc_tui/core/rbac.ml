@@ -59,7 +59,7 @@ type route_access =
   | Workspace_read
   | Workspace_write
   | Member_read
-  | Keeper_operator_decision
+  | Keeper_answer of { viewer_can_answer : bool }
   | Admin_only
   | Manage_own_provider
   | Provider_login
@@ -78,6 +78,7 @@ type deny_reason =
   | Human_credential_required
   | Requires_worker_or_admin
   | Session_credential_required
+  | Answered_by_another
 
 type access_verdict =
   | Allowed
@@ -232,7 +233,9 @@ let decide_signed_in ~(principal : principal) ~role
   match req with
   | Always_public | Identity_probe -> Allowed
   | Workspace_read | Workspace_write | Own_keeper_sandbox_read -> workspace_access
-  | Admin_only | Infra_operator_read | Keeper_operator_decision -> admin_access
+  | Keeper_answer { viewer_can_answer = true } -> Allowed
+  | Keeper_answer { viewer_can_answer = false } -> Denied Answered_by_another
+  | Admin_only | Infra_operator_read -> admin_access
   | Member_read | Artifact_catalog_read | Provider_login | Manage_own_provider
   | Manage_own_keeper -> member_access
   | Observer_sse -> (
@@ -246,7 +249,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
   match req with
   | Always_public -> Allowed
   | Identity_probe | Workspace_read | Workspace_write | Member_read
-  | Keeper_operator_decision | Admin_only | Manage_own_provider | Provider_login | Infra_operator_read
+  | Keeper_answer _ | Admin_only | Manage_own_provider | Provider_login | Infra_operator_read
   | Artifact_catalog_read | Manage_own_keeper | Own_keeper_sandbox_read
   | Observer_sse | Machine_play -> (
       match session with
@@ -267,7 +270,6 @@ let tracked_capabilities =
     Workspace_read;
     Workspace_write;
     Member_read;
-    Keeper_operator_decision;
     Admin_only;
     Manage_own_provider;
     Provider_login;
@@ -363,7 +365,8 @@ let route_access_rank = function
   | Own_keeper_sandbox_read -> 8
   | Observer_sse -> 9
   | Machine_play -> 10
-  | Keeper_operator_decision -> 11
+  | Keeper_answer { viewer_can_answer = false } -> 11
+  | Keeper_answer { viewer_can_answer = true } -> 12
   | Provider_login -> 15
   | Infra_operator_read -> 16
   | Artifact_catalog_read -> 17
@@ -463,6 +466,10 @@ let deny_reason_say = function
       Say.make
         ~ko:"이 기능은 사용자 자격 증명이 필요합니다"
         ~en:"This feature requires a human credential"
+  | Answered_by_another ->
+      Say.make
+        ~ko:"이 Keeper에 답할 권한이 없습니다. 개인 Keeper는 주인만, 운영 Keeper는 관리자만 답할 수 있습니다"
+        ~en:"You cannot answer this Keeper. A personal Keeper's owner answers it, and an admin answers an operator Keeper"
   | Requires_worker_or_admin ->
       Say.make
         ~ko:"현재 역할(Player)에서는 워크스페이스 조회/작업이 제한됩니다"
@@ -622,6 +629,7 @@ let short_deny_reason_say = function
   | Pat_cannot_admin -> Say.make ~ko:"PAT 관리자 불가" ~en:"PAT cannot admin"
   | Human_credential_required ->
       Say.make ~ko:"서비스 계정 불가" ~en:"service denied"
+  | Answered_by_another -> Say.make ~ko:"답할 권한 없음" ~en:"cannot answer"
   | Requires_worker_or_admin ->
       Say.make ~ko:"Worker/Admin 필요" ~en:"worker/admin required"
   | Session_credential_required ->

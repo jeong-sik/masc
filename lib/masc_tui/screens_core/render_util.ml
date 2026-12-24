@@ -427,6 +427,7 @@ let draw_locked_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Rbac.Probing_auth
         | Rbac.Auth_required _
         | Rbac.Human_credential_required
+        | Rbac.Answered_by_another
         | Rbac.Requires_worker_or_admin ->
             Say.resolve lang
               (Say.make ~ko:"[r] 세션 다시 확인 · [?] 허용된 단축키 보기"

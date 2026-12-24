@@ -367,6 +367,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
               };
             ];
           resolution = Wire_approvals.Ask_open;
+          viewer_can_answer = true;
         };
         {
           ask_id = "ask-2";
@@ -390,6 +391,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
               };
             ];
           resolution = Wire_approvals.Ask_open;
+          viewer_can_answer = true;
         };
       ]
   in
@@ -407,6 +409,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           because = Some "verification";
           asked_at = 1700000005.0;
           timeout_sec = Some 300.0;
+          viewer_can_answer = true;
         };
       ]
   in
@@ -5203,6 +5206,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             because = Some "testing";
             asked_at = 1700000000.0;
             timeout_sec = Some 300.0;
+            viewer_can_answer = true;
           }));
   let gate_json =
     `Assoc
@@ -5249,6 +5253,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                 };
               ];
             resolution = Wire_approvals.Ask_open;
+            viewer_can_answer = true;
           }));
   assert_scroll_exact ~label:"Work > Inbox pane 1 (Payload_goal_confirmation)"
     ~get_off:(fun m -> m.work.detail_scroll_offset)
@@ -7976,6 +7981,7 @@ let mk_single_ask ?(ask_id = "ask-single-1") ?(keeper = "alpha")
         };
       ];
     resolution = Wire_approvals.Ask_open;
+    viewer_can_answer = true;
   }
 
 let mk_multi_question_ask () : Wire_approvals.ask_row =
@@ -8024,6 +8030,7 @@ let mk_multi_question_ask () : Wire_approvals.ask_row =
         };
       ];
     resolution = Wire_approvals.Ask_open;
+    viewer_can_answer = true;
   }
 
 let mk_many_choice_ask () : Wire_approvals.ask_row =
@@ -8049,6 +8056,7 @@ let mk_many_choice_ask () : Wire_approvals.ask_row =
         };
       ];
     resolution = Wire_approvals.Ask_open;
+    viewer_can_answer = true;
   }
 
 let find_ask_post cmds =
@@ -8446,6 +8454,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
           };
         ];
       resolution = Wire_approvals.Ask_open;
+      viewer_can_answer = true;
     }
   in
   let m_alpha0 = m_with_asks [ full_alpha_ask ] in

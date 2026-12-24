@@ -84,8 +84,9 @@ type route_access =
       (** Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. Covers Board,
           published artifacts, and keeper-scoped memory diff. *)
-  | Keeper_operator_decision
-      (** Keeper Ask and held tool decisions: account Admin with {!Session}. *)
+  | Keeper_answer of { viewer_can_answer : bool }
+      (** The answer to one Keeper's question or held tool call. The server
+          says on each row whether this credential may give it. *)
   | Admin_only
       (** [CanAdmin]: account Admin with {!Session}. *)
   | Manage_own_provider
@@ -121,6 +122,7 @@ type deny_reason =
   | Human_credential_required
   | Requires_worker_or_admin
   | Session_credential_required
+  | Answered_by_another
 
 type access_verdict =
   | Allowed

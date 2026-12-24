@@ -116,6 +116,7 @@ let sample_ask ?(id = "ask-1") ?(keeper = "alpha") () : Wire_approvals.ask_row =
         };
       ];
     resolution = Wire_approvals.Ask_open;
+    viewer_can_answer = true;
   }
 
 let sample_tool_approval ?(id = "ap-1") ?(keeper = "alpha") () :
@@ -130,6 +131,7 @@ let sample_tool_approval ?(id = "ap-1") ?(keeper = "alpha") () :
     because = None;
     asked_at = 90.0;
     timeout_sec = Some 300.0;
+    viewer_can_answer = true;
   }
 
 let sample_goal ?(id = "g-1") ?(phase = Wire_goals.Awaiting_confirmation) () :
@@ -15461,6 +15463,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
       because = None;
       asked_at = 1700000000.0;
       timeout_sec = Some 60.0;
+      viewer_can_answer = true;
     }
   in
   (* UX-01: Pulse Attention [Y]/[N]/[J] honors triage_index and clears blocking Inbox filter *)
@@ -16424,6 +16427,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
           };
         ];
       resolution = Wire_approvals.Ask_open;
+      viewer_can_answer = true;
     }
   in
   let sample_apr : Wire_approvals.held_tool_approval =
@@ -16437,6 +16441,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       because = None;
       asked_at = 1700000000.0;
       timeout_sec = Some 60.0;
+      viewer_can_answer = true;
     }
   in
   let m_ask =
@@ -17424,6 +17429,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
       because = None;
       asked_at = 1795250000.0;
       timeout_sec = Some 60.0;
+      viewer_can_answer = true;
     }
   in
   let sample_ask : Wire_approvals.ask_row =
@@ -17446,6 +17452,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
           };
         ];
       resolution = Wire_approvals.Ask_open;
+      viewer_can_answer = true;
     }
   in
   let base_attention =
@@ -18112,6 +18119,7 @@ let test_ux_sweep_12_fixes () =
       because = None;
       asked_at = 100.0;
       timeout_sec = Some 60.0;
+      viewer_can_answer = true;
     }
   in
   let ask1 : Wire_approvals.ask_row =
@@ -18137,6 +18145,7 @@ let test_ux_sweep_12_fixes () =
           };
         ];
       resolution = Wire_approvals.Ask_open;
+      viewer_can_answer = true;
     }
   in
   let goal2 : Wire_goals.goal =
@@ -18167,6 +18176,26 @@ let test_ux_sweep_12_fixes () =
     in
     Model.rebuild_attention { base_with_ws with work }
   in
+  (* A member owns the Keeper of ta-0. The row says so, and Y answers it. A row
+     that is another person's to answer sends nothing, for an Admin too. *)
+  let approvals_sent ~auth_session ~viewer_can_answer =
+    let work =
+      Work_store.apply_tool_approvals ~observed_at:t0
+        [ { ta0 with viewer_can_answer } ]
+        base_with_ws.work
+    in
+    let m = Model.rebuild_attention { base_with_ws with auth_session; work } in
+    let _, cmds = Update.execute_action ~now:t0 m Keymap.Fast_approve_top in
+    has_cmd
+      (function
+        | Cmd.Http_post { req = Cmd.Post_tool_approval _; _ } -> true
+        | _ -> false)
+      (Rbac_policy.filter_cmds auth_session cmds)
+  in
+  Alcotest.(check bool) "the Keeper's owner approves" true
+    (approvals_sent ~auth_session:Rbac.worker_session ~viewer_can_answer:true);
+  Alcotest.(check bool) "an Admin cannot approve for another person's Keeper" false
+    (approvals_sent ~auth_session:Rbac.admin_session ~viewer_can_answer:false);
   (* Move cursor to row 1 (ask-1) *)
   let m_p1, _ = step m_pulse (mk_key Keymap.Input.Down) in
   Alcotest.(check bool) "Item 1: strip shows exact selected row 1 (ask-1)" true
@@ -22104,6 +22133,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
           };
         ];
       resolution = Wire_approvals.Ask_open;
+      viewer_can_answer = true;
     }
   in
   let m_addons1, _ =

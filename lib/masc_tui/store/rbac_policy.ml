@@ -189,9 +189,12 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_action _
   | Cmd.Post_lane_addon_observe _
   | Cmd.Post_lane_addon_evidence _
-  | Cmd.Post_lane_addon_act _ ->
+  | Cmd.Post_lane_addon_act _
+  (* Which Keepers this account answers is on their rows
+     ([Rbac.Keeper_answer]), read before the command is made. *)
+  | Cmd.Post_ask_answer _
+  | Cmd.Post_tool_approval _ ->
       Rbac.Workspace_write
-  | Cmd.Post_ask_answer _ | Cmd.Post_tool_approval _ -> Rbac.Keeper_operator_decision
   (* Admin_only mutations (including D4 host-affecting connector/addon routes) *)
   | Cmd.Post_connector_bind _
   | Cmd.Post_connector_unbind _
@@ -397,14 +400,14 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
 let route_access_of_overlay : Nav.overlay -> Rbac.route_access = function
   | Nav.Palette | Nav.Account | Nav.Incidents | Nav.Help | Nav.System_gate _ ->
       Rbac.Always_public
-  | Nav.Ask_answer -> Rbac.Keeper_operator_decision
+  | Nav.Ask_answer -> Rbac.Workspace_write
   | Nav.Settings _ -> Rbac.Admin_only
   | Nav.Queue_context _ -> Rbac.Workspace_read
   | Nav.Inline_action kind -> route_access_of_inline_action kind
 
 let route_access_of_ask_modal (modal : Model.ask_modal) =
   match modal.lane_addon_declaration_id with
-  | None -> Rbac.Keeper_operator_decision
+  | None -> Rbac.Keeper_answer { viewer_can_answer = modal.ask.viewer_can_answer }
   | Some _ -> Rbac.Admin_only
 
 let route_access_of_menu_target : Nav.menu_target -> Rbac.route_access =
@@ -608,12 +611,12 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Board_vote _
   | Keymap.Cycle_hearth_or_overrule
   | Keymap.Find_or_show_facts
-  | Keymap.Interrupt_turn ->
-      Rbac.Workspace_write
-  | Keymap.Account_login | Keymap.Poll_account_login -> Rbac.Provider_login
+  | Keymap.Interrupt_turn
   | Keymap.Fast_approve_top
   | Keymap.Fast_deny_top
-  | Keymap.Ask_select_choice _ -> Rbac.Keeper_operator_decision
+  | Keymap.Ask_select_choice _ ->
+      Rbac.Workspace_write
+  | Keymap.Account_login | Keymap.Poll_account_login -> Rbac.Provider_login
   | Keymap.Open_settings
   | Keymap.Open_external_editor
   | Keymap.Probe_sandbox

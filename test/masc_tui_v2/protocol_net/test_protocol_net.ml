@@ -1087,11 +1087,12 @@ let test_wire_work () =
          (parse_json
             {|{
               "data": { "keeperToolApprovals": [
-                { "keeperName": "k1", "toolCallId": "tc-1", "approvalId": "ap-1", "tool": "bash", "args": "{}", "question": "ok?", "because": "shell", "askedAt": 1795252000.0, "timeoutSec": 60.0 }
+                { "keeperName": "k1", "toolCallId": "tc-1", "approvalId": "ap-1", "tool": "bash", "args": "{}", "question": "ok?", "because": "shell", "askedAt": 1795252000.0, "timeoutSec": 60.0, "viewerCanAnswer": false }
               ] }
             }|}))
   in
-  Alcotest.(check int) "1 pending approval" 1 (List.length approvals);
+  Alcotest.(check (list bool)) "one approval, for another to answer" [ false ]
+    (List.map (fun (row : Wire_approvals.held_tool_approval) -> row.viewer_can_answer) approvals);
   let ap_dec =
     Wire_approvals.encode_tool_approval_decision ~keeper:"k1" ~tool_call_id:"tc-1"
       ~approval_id:"ap-1" ~decision:Wire_approvals.Tool_deny ()

@@ -15,6 +15,7 @@ type keeper_tool_approval = {
   because : string;
   asked_at <json name="askedAt"> : float;
   timeout_sec <json name="timeoutSec"> : float nullable;
+  viewer_can_answer <json name="viewerCanAnswer"> : bool;
 }
 
 type query_root = {

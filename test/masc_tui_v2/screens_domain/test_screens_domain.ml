@@ -2527,6 +2527,7 @@ let test_wave2_tools_artifacts_board_renders () =
                  };
                ];
              resolution = Wire_approvals.Ask_open;
+             viewer_can_answer = true;
            };
          ]
     |> Runtime_store.apply_browser_op_receipt ~observed_at:now_mono

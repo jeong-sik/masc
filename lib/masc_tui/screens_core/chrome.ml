@@ -1922,7 +1922,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               | Rbac.Workspace_write
               | Rbac.Member_read
               | Rbac.Admin_only
-              | Rbac.Keeper_operator_decision
+              | Rbac.Keeper_answer _
               | Rbac.Manage_own_provider
               | Rbac.Provider_login
               | Rbac.Infra_operator_read

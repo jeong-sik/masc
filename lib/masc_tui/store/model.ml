@@ -1053,8 +1053,9 @@ let uses_keeper_split ~width m =
 
 let fast_approval_entry_access (e : Attention.entry) =
   match e.payload with
-  | Attention.Payload_tool_approval _ | Attention.Payload_ask _ ->
-      Rbac.Keeper_operator_decision
+  | Attention.Payload_tool_approval { viewer_can_answer; _ }
+  | Attention.Payload_ask { viewer_can_answer; _ } ->
+      Rbac.Keeper_answer { viewer_can_answer }
   | Attention.Payload_gate _ | Attention.Payload_goal_confirmation _ ->
       Rbac.Admin_only
 
@@ -4300,6 +4301,9 @@ let ask_modal_for_lane_addon (row : Wire_runtime.lane_addon_ask_row) : ask_modal
       context = row.context;
       questions = row.questions;
       resolution = row.resolution;
+      (* An Add-on's question is an Admin's to answer
+         ([Rbac_policy.route_access_of_ask_modal]). *)
+      viewer_can_answer = false;
     }
   in
   { (ask_modal_for ask) with lane_addon_declaration_id = Some row.declaration_id }

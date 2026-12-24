@@ -66,6 +66,7 @@ type keeper_ask = {
   context : string nullable;
   questions : keeper_ask_question list;
   resolution : keeper_ask_resolution;
+  viewer_can_answer <json name="viewerCanAnswer"> : bool;
 }
 
 type keeper_asks_list = {

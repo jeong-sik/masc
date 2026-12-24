@@ -36,7 +36,7 @@ let rec rm_rf path =
     else Sys.remove path
 ;;
 
-let with_workspace f () =
+let with_workspace_env f () =
   let base_path = Filename.temp_file "turn-bridge-turn-log" "" in
   Sys.remove base_path;
   Unix.mkdir base_path 0o700;
@@ -45,8 +45,10 @@ let with_workspace f () =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  Fun.protect ~finally:Fs_compat.clear_fs (fun () -> f base_path)
+  Fun.protect ~finally:Fs_compat.clear_fs (fun () -> f env base_path)
 ;;
+
+let with_workspace f = with_workspace_env (fun _env base_path -> f base_path)
 
 let log_path base_path =
   Keeper_turn_log_store.path_for_keepers_dir
@@ -1040,6 +1042,62 @@ let test_an_answer_is_the_one_the_whole_record_gives =
     [ 1, 2; 2, 5; 3, 15 ]
 ;;
 
+(* Jobs a pool worker took whose name ends with [suffix]. Work run in place is
+   not counted. *)
+let jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let counted = Pool_wait.to_json () in
+  List.concat_map
+    (fun lane -> counted |> member lane |> member "by_name" |> to_list)
+    [ "read"; "background" ]
+  |> List.filter (fun job -> String.ends_with ~suffix (job |> member "name" |> to_string))
+  |> List.fold_left (fun sum job -> sum + (job |> member "count" |> to_int)) 0
+;;
+
+(* Enough turns that the log decodes in several chunks. *)
+let many_turns = 150
+
+(* Each question is answered by one pool job, with what it answers in place:
+   the chunks of the log and of the history make no job of their own. *)
+let test_each_question_is_one_pool_job =
+  with_workspace_env
+  @@ fun env base_path ->
+  let (_ : int) = start_record base_path in
+  let (_ : written) = write_turn ~client:(Some session_a) base_path 1 in
+  for n = 2 to many_turns do
+    let (_ : written) = write_turn ~client:(Some session_b) base_path n in
+    ()
+  done;
+  check bool "the turn log is longer than one chunk" true
+    (size (log_path base_path) > 2 * Private_jsonl_scan.inline_chunk_bytes);
+  let whole () = bridged_texts base_path ~existing_messages:[] in
+  let tail () =
+    match bridged_after ~head_closed_messages:0 base_path ~first_message:0 ~tail_messages:[] with
+    | Bridge.Bridged messages -> List.map Agent_core.Types.text_of_message messages
+    | Bridge.Whole_history_required reason ->
+      fail (Bridge.whole_history_required_to_string reason)
+  in
+  let resumed () = Option.to_list (handoff_text base_path session_a) in
+  let in_place = [ whole (); tail (); resumed () ] in
+  Eio.Switch.run
+  @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+  @@ fun () ->
+  let names =
+    [ "uncheckpointed_official_turns"
+    ; "uncheckpointed_official_turns_after"
+    ; "intervening_context_for_official_resume"
+    ; "decode_chunk"
+    ]
+  in
+  let before = List.map jobs_named names in
+  check (list (list string)) "the pool gives the same answers" in_place
+    [ whole (); tail (); resumed () ];
+  check (list int) "one job for each question and none for a chunk" [ 1; 1; 1; 0 ]
+    (List.map2 (fun name before -> jobs_named name - before) names before)
+;;
+
 let () =
   run
     "keeper_turn_bridge_turn_log"
@@ -1069,6 +1127,7 @@ let () =
             test_the_answer_lies_past_one_locked_read
         ; test_case "an answer is the one the whole record gives" `Quick
             test_an_answer_is_the_one_the_whole_record_gives
+        ; test_case "each question is one pool job" `Quick test_each_question_is_one_pool_job
         ] )
     ]
 ;;

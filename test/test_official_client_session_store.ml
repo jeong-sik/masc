@@ -2263,6 +2263,47 @@ let test_typed_read_preserves_lookup_and_content_failures () =
     check string "the rejected object is untouched" rejected (Fs_compat.load_file state_path))
 ;;
 
+let binding_decodes_on_the_pool () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:".decode_binding" (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+let test_a_binding_is_decoded_on_the_pool () =
+  with_workspace "masc-binding-pool-" (fun base_path ->
+    Eio_main.run
+    @@ fun env ->
+    Eio.Switch.run
+    @@ fun sw ->
+    Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+    Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+    @@ fun () ->
+    let keeper_name = "pool-keeper" in
+    let claimed =
+      claim
+        ~base_path
+        ~keeper_name
+        ~expected:None
+        ~client_kind:Claude_code
+        ~owner_epoch
+        ~runtime_id:"claude-sub"
+        ~tool_surface_sha256:empty_surface
+        ~updated_at:1.
+      |> Result.get_ok
+    in
+    let before = binding_decodes_on_the_pool () in
+    (match load ~base_path ~keeper_name with
+     | Ok (Some loaded) -> check bool "the claim reads back" true (loaded = claimed)
+     | Ok None -> fail "the claim is missing"
+     | Error error -> fail (read_error_to_string error));
+    check int "one load is one decode on the pool" 1
+      (binding_decodes_on_the_pool () - before))
+;;
+
 let test_per_runtime_session_retention_survives_runtime_switch () =
   with_workspace "masc-runtime-retention-" (fun base_path ->
     let keeper_name = "switch-keeper" in
@@ -2504,6 +2545,8 @@ let () =
             "context message schema participates in resume digest"
             `Quick
             test_context_message_schema_is_part_of_the_resume_digest
+        ; test_case "a binding is decoded on the pool" `Quick
+            test_a_binding_is_decoded_on_the_pool
         ; test_case
             "per-runtime session retention survives runtime switch"
             `Quick

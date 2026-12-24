@@ -617,6 +617,51 @@ let test_native_provider_step_roundtrip () =
     | _ -> Alcotest.fail "native provider step identity was not durable"
 ;;
 
+(* The runner suspends, as a pool does. Three fibers record at once; one of
+   them is cancelled while it waits for the first one's write. *)
+let test_offloaded_records_keep_their_order_and_survive_a_cancellation () =
+  Eio_main.run @@ fun _env ->
+  with_temp_dir @@ fun root ->
+  let path = Filename.concat root "offloaded.jsonl" in
+  let offloaded = ref 0 in
+  let offload =
+    { Offload.offload =
+        (fun work ->
+          incr offloaded;
+          Eio.Fiber.yield ();
+          Eio.Fiber.yield ();
+          work ())
+    }
+  in
+  let sink = unwrap (Raw_trace.create ~offload ~path ()) in
+  let active = unwrap (Raw_trace.start_run sink ~agent_name:"agent" ~prompt:"go" ()) in
+  let record hook_name =
+    unwrap (Raw_trace.record_hook_invoked active ~hook_name ~hook_decision:"continue" ())
+  in
+  Eio.Fiber.all
+    [ (fun () -> record "first")
+    ; (fun () ->
+        match
+          Eio.Cancel.sub (fun cancellation ->
+            Eio.Fiber.both
+              (fun () -> record "cancelled")
+              (fun () -> Eio.Cancel.cancel cancellation (Failure "the turn stopped"));
+            Eio.Fiber.check ())
+        with
+        | () -> Alcotest.fail "the recording fiber was not cancelled"
+        | exception Eio.Cancel.Cancelled _ -> ())
+    ; (fun () -> record "last")
+    ];
+  let rows = unwrap (Raw_trace.read_all ~path ()) in
+  Alcotest.(check int) "every record went through the runner" (List.length rows) !offloaded;
+  Alcotest.(check (list int)) "sequence numbers follow the file" [ 1; 2; 3; 4 ]
+    (List.map (fun (row : Raw_trace.record) -> row.seq) rows);
+  Alcotest.(check (list string)) "every event is in the file"
+    [ "cancelled"; "first"; "last" ]
+    (List.filter_map (fun (row : Raw_trace.record) -> row.hook_name) rows
+     |> List.sort String.compare)
+;;
+
 let test_record_of_json_rejects_invalid_tool_choice () =
   let json =
     `Assoc
@@ -1089,6 +1134,10 @@ let () =
             "native provider step roundtrip"
             `Quick
             test_native_provider_step_roundtrip
+        ; Alcotest.test_case
+            "offloaded records keep their order and survive a cancellation"
+            `Quick
+            test_offloaded_records_keep_their_order_and_survive_a_cancellation
         ] )
     ; ( "type_yojson"
       , [ Alcotest.test_case "run_ref" `Quick test_run_ref_yojson

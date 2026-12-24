@@ -6,9 +6,7 @@
 
 include Mcp_schema
 
-type offload = { offload : 'a. (unit -> 'a) -> 'a }
-
-let in_place = { offload = (fun work -> work ()) }
+type offload = Offload.t = { offload : 'a. (unit -> 'a) -> 'a }
 
 (* The SDK's stdio transport parses and prints each message on the fiber that
    reads and writes it. A reply can hold a whole screen or file, so this
@@ -139,7 +137,7 @@ let valid_response_limit = function
 module Channel = struct
   type t = Sdk_client.t
 
-  let create ~input ~output ?max_response_bytes ?sampling_handler ?(offload = in_place) () =
+  let create ~input ~output ?max_response_bytes ?sampling_handler ?(offload = Offload.in_place) () =
     match valid_response_limit max_response_bytes with
     | Error detail -> Error detail
     | Ok () ->

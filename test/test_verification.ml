@@ -474,9 +474,9 @@ let shared_timer = VP.Retry_scheduled { delay = VP.Shared_timer }
    lock another writer held. *)
 let test_only_a_stop_that_time_can_clear_requests_a_retry () =
   let refused_by_task error =
-    CA.For_testing.commit_failed_of_apply_error (CA.For_testing.Workspace_commit_refused error)
+    CA.For_testing.commit_failed_of_waiting
+      (Not_applied (CA.For_testing.Workspace_commit_refused error))
   in
-  let refused_by_worker = CA.For_testing.commit_failed_of_worker_error in
   List.iter
     (fun (label, cause) ->
        match CA.For_testing.retry_request_of_stop_cause cause with
@@ -492,9 +492,11 @@ let test_only_a_stop_that_time_can_clear_requests_a_retry () =
     ; ( "a verdict whose Task could not be read"
       , refused_by_task (Masc_domain.System (Masc_domain.System_error.IoError "unreadable backlog")) )
     ; ( "a verdict whose record store did not answer"
-      , refused_by_worker (Masc.Verifier_review_worker.Persistence_unavailable "store closed") )
-    ; ( "a verdict whose commit nobody confirmed"
-      , refused_by_worker (Masc.Verifier_review_worker.Execution_pending "commit observation unavailable") )
+      , CA.For_testing.commit_failed_of_load_error
+          (Masc.Verifier_review_owner.Load_store_unavailable "store closed") )
+    ; ( "a verdict whose Task nobody could look at"
+      , CA.For_testing.commit_failed_of_waiting (Not_read "unreadable backlog") )
+    ; "a verdict that its Task does not show", CA.For_testing.commit_failed_of_waiting Not_shown
     ];
   List.iter
     (fun (label, cause) ->
@@ -511,7 +513,8 @@ let test_only_a_stop_that_time_can_clear_requests_a_retry () =
                 (Masc_domain.Task_error.VerificationSuperseded
                    { task_id = "task-1"; requested = "vrf-1"; current = "vrf-2" })) )
        ; ( "a verdict whose record is corrupt"
-         , refused_by_worker (Masc.Verifier_review_worker.Original_corrupt "digest mismatch") )
+         , CA.For_testing.commit_failed_of_load_error
+             (Masc.Verifier_review_owner.Corrupt_original "digest mismatch") )
        ])
 ;;
 

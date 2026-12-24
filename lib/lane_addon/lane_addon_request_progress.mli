@@ -1,40 +1,68 @@
 (** Host-owned facts about one retained request. Recording a fact does not
     dispatch a worker, validate a model answer, authorize an effect or save a
-    domain state. The original host adapter owns all of those boundaries. *)
-type observation = Waiting of Yojson.Safe.t | Outcome_unknown of Yojson.Safe.t
-  | Absent of Yojson.Safe.t
-type refusal_stage = Before_dispatch | Execution
-type refusal = { stage : refusal_stage; evidence : Yojson.Safe.t }
-type change = { before : Yojson.Safe.t; after : Yojson.Safe.t }
-type commit = { judgment : Yojson.Safe.t; change : change }
-type successor = { request_id : string; request_digest : string }
+    domain state. The original host adapter owns all of those boundaries.
+
+    Which fact may follow which is proven ([proofs/request_progress]). The
+    types are those of the proof, with the JSON and the approvals that a host
+    keeps in them. *)
+type 'json observation_of = 'json Request_progress_laws.sighting =
+  | Waiting of 'json
+  | Outcome_unknown of 'json
+  | Absent of 'json
+type observation = Yojson.Safe.t observation_of
+type refusal_stage = Request_progress_laws.refusal_stage = Before_dispatch | Execution
+type 'json refusal_of = 'json Request_progress_laws.no_answer =
+  { stage : refusal_stage; evidence : 'json }
+type refusal = Yojson.Safe.t refusal_of
+type 'json change_of = 'json Request_progress_laws.edit = { before : 'json; after : 'json }
+type change = Yojson.Safe.t change_of
+type 'json commit_of = 'json Request_progress_laws.settling =
+  { judgment : 'json; change : 'json change_of }
+type commit = Yojson.Safe.t commit_of
+type 'text successor_of = 'text Request_progress_laws.child =
+  { request_id : 'text; request_digest : 'text }
+type successor = string successor_of
 (** The child request by its original request ID and the digest its owner
     record names it by; the child's body is stored once, by its own record. *)
-type approval =
-  | Intent_pending of Lane_addon_request_approval.intent
-  | Waiting_for_approval of Lane_addon_request_approval.intent * Lane_addon_request_approval.wait
-type event =
-  | Approval_intended of Lane_addon_request_approval.intent
-  | Approval_wait_retained of Lane_addon_request_approval.wait
-  | Transport_observed of Yojson.Safe.t
+type ('intent, 'wait) approval_of = ('intent, 'wait) Request_progress_laws.approval_fact =
+  | Intent_pending of 'intent
+  | Waiting_for_approval of 'intent * 'wait
+type approval = (Lane_addon_request_approval.intent, Lane_addon_request_approval.wait) approval_of
+type ('json, 'text, 'intent, 'wait, 'receipt) event_of =
+      ('json, 'text, 'intent, 'wait, 'receipt) Request_progress_laws.fact =
+  | Approval_intended of 'intent
+  | Approval_wait_retained of 'wait
+  | Transport_observed of 'json
   | Dispatch_intended
-  | Admission_declined of Yojson.Safe.t
-  | Execution_observed of observation
-  | Judgment_retained of Yojson.Safe.t
-  | Commit_intended of change
-  | Commit_uncertain of Yojson.Safe.t
-  | Commit_retry_observed of Yojson.Safe.t
-  | Commit_observed of Yojson.Safe.t
-  | Commit_conflicted of Yojson.Safe.t
-  | Refused of refusal
-  | Successor_intended of successor
-  | Successor_observed of string
-  | Observer of Lane_addon_request_receipt.event
-type phase = Captured | Admission_wait of Yojson.Safe.t | Dispatch_pending of observation option
-  | Judged of Yojson.Safe.t | Committing of commit
-  | Commit_unknown of commit * Yojson.Safe.t | Finished of commit
-  | Conflicted of commit * Yojson.Safe.t | Rejected of refusal
-  | Subdividing of refusal * successor | Subdivided of refusal * successor
+  | Admission_declined of 'json
+  | Execution_observed of 'json observation_of
+  | Judgment_retained of 'json
+  | Commit_intended of 'json change_of
+  | Commit_uncertain of 'json
+  | Commit_retry_observed of 'json
+  | Commit_observed of 'json
+  | Commit_conflicted of 'json
+  | Refused of 'json refusal_of
+  | Successor_intended of 'text successor_of
+  | Successor_observed of 'text
+  | Observer of ('receipt, 'text) Lane_addon_request_receipt.event_of
+type event =
+  ( Yojson.Safe.t, string, Lane_addon_request_approval.intent, Lane_addon_request_approval.wait
+  , Lane_addon_request_receipt.receipt ) event_of
+type ('json, 'text) phase_of = ('json, 'text) Request_progress_laws.standing =
+  | Captured
+  | Admission_wait of 'json
+  | Dispatch_pending of 'json observation_of option
+  | Judged of 'json
+  | Committing of 'json commit_of
+  | Commit_unknown of 'json commit_of * 'json
+  | Finished of 'json commit_of
+  | Conflicted of 'json commit_of * 'json
+  | Rejected of 'json refusal_of
+  | Subdividing of 'json refusal_of * 'text successor_of
+  | Subdivided of 'json refusal_of * 'text successor_of
+type phase = (Yojson.Safe.t, string) phase_of
+type owed = Request_progress_laws.owed = Nothing_owed | The_change | The_report
 type t
 val captured : t
 val phase : t -> phase
@@ -60,6 +88,10 @@ val observer : t -> Lane_addon_request_receipt.t
     Conflicted or Refused (including its successor-link phases) fact. The domain
     owner must additionally validate the entire receipt against its original
     capture/judgment and confirm registry durability before recording an ACK. *)
+val owes : t -> owed
+(** What the host still has to do for the request: bring its judgment to the
+    Task or the Goal, or tell the registry how it ended. [Nothing_owed] also
+    covers a request that has no judgment yet and one that was refused. *)
 val append : t -> event -> (t, string) result
 (** Canonicalize payloads and validate the next transition. Dispatch is recorded
     before each admission RPC. Only an admission declined because it was not

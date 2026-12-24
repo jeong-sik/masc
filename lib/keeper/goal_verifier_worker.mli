@@ -236,16 +236,13 @@ val run :
     tool observations atomically before returning control to the Goal host.
     Host proof commitment and run-registry publication remain separate. *)
 
-val commit :
+val settle :
   store:Lane_addon_store.t -> retained:retained ->
   change:Lane_addon_request_progress.change ->
   observe:(Lane_addon_request_progress.change -> (Yojson.Safe.t, string) result) ->
   apply:(Lane_addon_request_progress.change -> (unit, string) result) ->
-  (unit, error) result
-(** Host-only application of the retained structured judgment. [change.after]
-    must bind its original_digest and complete receipt. Recovery always uses
-    the original intent, confirms an exact authoritative after-state, or
-    retries only after observing that intent's own before-state. Divergence
-    records a conflict, never permission to rebase or apply another decision.
-    The host authenticates the actual Goal domain payload and owns the proof,
-    run-registry, Candle and human-confirmation boundaries. *)
+  (retained * string Lane_addon_request_commit.ending, error) result
+(** One pass of {!Lane_addon_request_commit.settle} over the original as it is
+    stored now. The host builds [change] from {!retained_judgment} and owns the
+    proof, run-registry, Candle and human-confirmation boundaries. The original
+    that comes back holds what the pass wrote. *)

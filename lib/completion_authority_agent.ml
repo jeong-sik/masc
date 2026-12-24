@@ -855,31 +855,19 @@ let observe_original_change ~config ~original ~judgment ~authority change =
   | Task_deletion_recorded _ -> Error "original commit Task has deletion receipt"
 
 let apply_original_change ~config ~original ~judgment ~authority ~evidence_reads change =
-  let module W=Verifier_review_worker in
   let module AR=Task.Anti_rationalization in
-  let task_id=(Verifier_review_original.review_request original).AR.task_id in
-  let verification_id=Verifier_review_original.verification_id original in
-  let decode change=Verifier_review_commit_intent.decode ~original ~judgment ~authority change in
-  match decode change with
-  | Error detail -> Error (W.Outcome_unknown {error=Invalid_commit_intent detail; detail})
-  | Ok (notes,_started_at,result,review_verdict) ->
-    (* A review verdict always carries its reads or the reason it has none;
-       the commit's argument is optional for a human verdict only. *)
-    match Workspace.commit_verdict_r config ~authority
-      ~verdict:(completion_verdict_of_review review_verdict) ~task_id:task_id ~verification_id
-      ~notes ~evaluator_runtime:result.AR.evaluator_runtime ~evidence_reads () with
-    | Ok _ -> Ok ()
-    | Error error ->
-      let failure = Workspace_commit_refused error in
-      let detail = Masc_domain.masc_error_to_string error in
-      (match error with
-       | Masc_domain.Task
-           (Masc_domain.Task_error.InvalidState _ | BacklogVersionConflict _
-            | VerificationSuperseded _ | TransitionRejected _) ->
-         Error (W.Authority_refused {error=failure; detail})
-       | Task (NotFound _ | AlreadyClaimed _ | InvalidId _)
-       | Agent _ | Auth _ | System _ ->
-         Error (W.Outcome_unknown {error=failure; detail}))
+  let* notes,_started_at,result,review_verdict =
+    Verifier_review_commit_intent.decode ~original ~judgment ~authority change
+    |> Result.map_error (fun detail -> Invalid_commit_intent detail) in
+  (* A review verdict always carries its reads or the reason it has none;
+     the commit's argument is optional for a human verdict only. *)
+  Workspace.commit_verdict_r config ~authority
+    ~verdict:(completion_verdict_of_review review_verdict)
+    ~task_id:(Verifier_review_original.review_request original).AR.task_id
+    ~verification_id:(Verifier_review_original.verification_id original)
+    ~notes ~evaluator_runtime:result.AR.evaluator_runtime ~evidence_reads ()
+  |> Result.map ignore
+  |> Result.map_error (fun error -> Workspace_commit_refused error)
 
 let owner_load_error_detail = function
   | Verifier_review_owner.Not_found -> "original absent"
@@ -891,31 +879,37 @@ let outlook_of_owner_load_error = function
   | Not_found | Corrupt_original _ -> Not_known_to_pass
 ;;
 
-(* A commit the worker bridge left pending is retained: the next look reads the
-   Task again and applies the verdict only if it has not arrived. *)
-let commit_failed_of_worker_error (error : Verifier_review_worker.error) =
-  let detail, outlook =
-    match error with
-    | Verifier_review_worker.Execution_pending detail | Persistence_unavailable detail ->
-      detail, Passes_with_time
-    | Original_not_found -> "original absent", Not_known_to_pass
-    | Question_changed -> "the submitted question changed", Not_known_to_pass
-    | Authority_changed change ->
-      Verifier_review_authority_change.to_string change, Not_known_to_pass
-    | Attempt_closed -> "the attempt is over without a verdict", Not_known_to_pass
-    | Authority_unavailable detail | Original_corrupt detail | Grants_mismatch detail
-    | Execution_repair_required detail -> detail, Not_known_to_pass
-  in
-  Commit_failed { detail; outlook }
+let commit_failed_of_load_error error =
+  Commit_failed
+    { detail = owner_load_error_detail error; outlook = outlook_of_owner_load_error error }
 ;;
 
-let commit_failed_of_apply_error = function
-  | Invalid_commit_intent detail -> Commit_failed { detail; outlook = Not_known_to_pass }
-  | Workspace_commit_refused error ->
+let commit_apply_error_detail = function
+  | Invalid_commit_intent detail -> detail
+  | Workspace_commit_refused error -> Masc_domain.masc_error_to_string error
+;;
+
+(* The record says that the verdict is still owed: the next look reads the Task
+   again and applies the verdict only if it has not arrived. *)
+let commit_failed_of_waiting : commit_apply_error Lane_addon_request_commit.waiting -> stop_cause
+  = function
+  | Not_read detail ->
     Commit_failed
-      { detail = Masc_domain.masc_error_to_string error
-      ; outlook = (if Masc_domain.is_retryable error then Passes_with_time else Not_known_to_pass)
+      { detail = "the Task of a kept verdict could not be read: " ^ detail
+      ; outlook = Passes_with_time
       }
+  | Not_shown ->
+    Commit_failed
+      { detail = "the verdict was applied and its Task does not show it"
+      ; outlook = Passes_with_time
+      }
+  | Not_applied (Workspace_commit_refused refusal as error) ->
+    Commit_failed
+      { detail = commit_apply_error_detail error
+      ; outlook = (if Masc_domain.is_retryable refusal then Passes_with_time else Not_known_to_pass)
+      }
+  | Not_applied (Invalid_commit_intent _ as error) ->
+    Commit_failed { detail = commit_apply_error_detail error; outlook = Not_known_to_pass }
 ;;
 
 let commit_verdict_with_effects ~observe_original ~apply_original
@@ -924,13 +918,10 @@ let commit_verdict_with_effects ~observe_original ~apply_original
       ~verification_id ~authority ~verdict:_ ~notes:_ ~verdict_label ~on_commit
       ~(evaluator_runtime : string option) =
   let module O = Verifier_review_owner in
-  let module W = Verifier_review_worker in
   let module P = Lane_addon_request_progress in
-  let module AR = Task.Anti_rationalization in
   let operation () =
     let* retained = O.load_retained ~store ~verification_id ~attempt ~installation_id ~package_id
-      |> Result.map_error (fun error -> Commit_failed
-        {detail=owner_load_error_detail error;outlook=outlook_of_owner_load_error error}) in
+      |> Result.map_error commit_failed_of_load_error in
     let original=O.original retained in
     (* What the record holds reads the same on the next look. *)
     let from_record read =
@@ -940,36 +931,13 @@ let commit_verdict_with_effects ~observe_original ~apply_original
       | Committing commit | Commit_unknown (commit,_) | Finished commit | Conflicted (commit,_) -> Ok commit.judgment
       | Captured | Admission_wait _ | Dispatch_pending _ | Rejected _ | Subdividing _ | Subdivided _ ->
         Error "domain commit lacks original retained judgment") in
-    let* before,_started_at = from_record (
-      let status = match Lane_addon_request_progress.phase (O.progress retained) with
-        | Committing commit | Commit_unknown (commit,_) | Finished commit | Conflicted (commit,_) ->
-          (match commit.change.before with
-           | `Assoc fields -> (match List.assoc_opt "status" fields with
-               | Some json -> Masc_domain.task_status_of_yojson json
-               | None -> Error "original commit before-state has no Task status")
-           | _ -> Error "original commit before-state is malformed")
-        | Judged _ -> Verifier_review_publication.captured_before retained
-        | Captured | Admission_wait _ | Dispatch_pending _ | Rejected _ | Subdividing _ | Subdivided _ ->
-          Error "original review has no commit before-state" in
-      let* status=status in
-      match status with
-      | Masc_domain.AwaitingVerification awaiting when awaiting.verification_id=verification_id
-          && awaiting.assignee=(Verifier_review_original.review_request original).AR.agent_name ->
-        Ok (`Assoc ["task_id",`String task.id;"status",Masc_domain.task_status_to_yojson status],awaiting.started_at)
-      | Masc_domain.AwaitingVerification _ | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ ->
-        Error "domain commit preparation differs from original verification") in
-    let* captured_status=from_record (Verifier_review_publication.captured_before retained) in
-    let* captured=from_record (Verifier_review_commit_intent.before_of_status ~original captured_status) in
-    let* ()=from_record (if Yojson.Safe.equal before captured then Ok ()
-      else Error "domain intent before-state differs from the captured original") in
-    let* change=from_record (Verifier_review_commit_intent.prepare ~original ~judgment ~authority ~before) in
-    let after=change.P.after in
-    let decode change = Verifier_review_commit_intent.decode
-      ~original ~judgment ~authority change in
-    let* ()=from_record (match P.phase (O.progress retained) with
-      | Finished commit -> let* _=decode commit.change in Ok ()
-      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-      | Commit_unknown _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> Ok ()) in
+    (* The record holds everything that the change follows from: the Task that
+       the review began with, and the judgment. A record that already keeps
+       another change is refused before the Task is read. *)
+    let* change = from_record (
+      let* status = Verifier_review_publication.captured_before retained in
+      let* before = Verifier_review_commit_intent.before_of_status ~original status in
+      Verifier_review_commit_intent.prepare ~original ~judgment ~authority ~before) in
     (* What the review read before it reported is read from its execution
        journal when the domain first applies the change, and once: a commit
        that applies nothing, because the verdict is already published or the
@@ -982,16 +950,20 @@ let commit_verdict_with_effects ~observe_original ~apply_original
     let observe=observe_original ~config ~original ~judgment ~authority in
     let apply change =
       apply_original ~config ~original ~judgment ~authority ~evidence_reads:(Lazy.force evidence_reads) change in
-    match W.commit_attempt ~store ~verification_id ~attempt ~installation_id ~package_id
-      ~change:{P.before;after} ~observe ~apply with
-    | Ok () ->
+    let* _, ending =
+      Lane_addon_request_commit.settle ~progress:O.progress
+        ~save:(fun retained event ->
+          O.advance ~store retained event |> Result.map_error commit_failed_of_load_error)
+        ~change ~observe ~apply ~told:commit_apply_error_detail retained in
+    match ending with
+    | Settled ->
       Log.Misc.info "system LLM completion authority confirmed task_id=%s verification_id=%s authority=%s verdict=%s"
         task.id verification_id (Masc_domain.completion_authority_actor authority) verdict_label;
       Ok (Committed,on_commit)
-    | Error (W.Worker_error error) -> Error (commit_failed_of_worker_error error)
-    | Error (W.Apply_failed error) -> Error (commit_failed_of_apply_error error)
-    | Error (W.Commit_conflicted {commit; observed}) ->
-      let* _ = from_record (decode commit.P.change) in
+    | Waiting waiting -> Error (commit_failed_of_waiting waiting)
+    | Another_change -> from_record (Error "the record keeps another change than the one its judgment asks for")
+    | Not_judged -> from_record (Error "domain commit lacks original retained judgment")
+    | Superseded {commit=_; observed} ->
       let* terminal_authority = from_record
         (Verifier_review_publication.terminal_authority_of_conflict ~task_id:task.id observed) in
       Log.Misc.info
@@ -2522,8 +2494,8 @@ module For_testing = struct
       | Some batch -> batch.sweep || Review_keys.mem {task_id;verification_id} batch.keys
 
   let not_reviewed_of_result = not_reviewed_of_result
-  let commit_failed_of_worker_error = commit_failed_of_worker_error
-  let commit_failed_of_apply_error = commit_failed_of_apply_error
+  let commit_failed_of_load_error = commit_failed_of_load_error
+  let commit_failed_of_waiting = commit_failed_of_waiting
   let retry_request_of_stop_cause = retry_request_of_stop_cause
   let retry_delay_sec = retry_delay_sec
   let stall_disposition_of_scheduling = stall_disposition_of_scheduling

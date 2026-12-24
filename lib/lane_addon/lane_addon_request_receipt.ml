@@ -28,11 +28,19 @@ let of_json json =
   let* expected = Lane_addon_action.canonical (to_json receipt) in
   if Yojson.Safe.equal json expected then Ok receipt
   else Error "original observer receipt digest or time mismatch"
-type stage = Registration | Completion
-type event = Intended of stage * receipt | Recorded of stage * string
-type publication = Unobserved | Pending of receipt | Acknowledged of receipt
-type t = { registration:publication; completion:publication }
-let empty = {registration=Unobserved;completion=Unobserved}
+type stage = Request_progress_laws.observer_stage = Registration | Completion
+type ('receipt, 'digest) event_of = ('receipt, 'digest) Request_progress_laws.note =
+  | Intended of stage * 'receipt
+  | Recorded of stage * 'digest
+type event = (receipt, string) event_of
+type 'receipt publication_of = 'receipt Request_progress_laws.publication =
+  | Unobserved
+  | Pending of 'receipt
+  | Acknowledged of 'receipt
+type publication = receipt publication_of
+type 'receipt notes_of = 'receipt Request_progress_laws.notes =
+  { registration : 'receipt publication_of; completion : 'receipt publication_of }
+type t = receipt notes_of
 let stage_name = function Registration -> "registration" | Completion -> "completion"
 let event_to_json = function
   | Intended (stage,receipt) -> `Assoc ["event",`String ("observer_" ^ stage_name stage ^ "_intended");
@@ -59,29 +67,3 @@ let event_of_json json =
   | "observer_registration_recorded" -> recorded Registration
   | "observer_completion_recorded" -> recorded Completion
   | _ -> Error "unknown observer event"
-let append state event =
-  (* [receipt] is private at the interface: an intended receipt already passed
-     [make] or [of_json]. Only acknowledgements contain caller-supplied text. *)
-  let* () = match event with
-    | Intended _ -> Ok ()
-    | Recorded (_,digest) when String.trim digest <> "" -> Ok ()
-    | Recorded _ -> Error "observer acknowledgement requires its original digest" in
-  match event with
-  | Intended (Registration,receipt) -> (match state.registration,state.completion with
-      | Unobserved,Unobserved -> Ok {state with registration=Pending receipt}
-      | (Pending _ | Acknowledged _),(Unobserved | Pending _ | Acknowledged _)
-      | Unobserved,(Pending _ | Acknowledged _) -> Error "observer registration intent already exists")
-  | Intended (Completion,receipt) -> (match state.registration,state.completion with
-      | (Pending _ | Acknowledged _),Unobserved -> Ok {state with completion=Pending receipt}
-      | Unobserved,(Unobserved | Pending _ | Acknowledged _)
-      | (Pending _ | Acknowledged _),(Pending _ | Acknowledged _) ->
-        Error "observer completion requires an original registration and no previous completion")
-  | Recorded (Registration,digest) -> (match state.registration with
-      | Pending receipt when String.equal receipt.digest digest -> Ok {state with registration=Acknowledged receipt}
-      | Unobserved | Pending _ | Acknowledged _ -> Error "observer registration acknowledgement differs from pending intent")
-  | Recorded (Completion,digest) -> (match state.registration,state.completion with
-      | Acknowledged _,Pending receipt when String.equal receipt.digest digest ->
-        Ok {state with completion=Acknowledged receipt}
-      | (Unobserved | Pending _),(Unobserved | Pending _ | Acknowledged _)
-      | Acknowledged _,(Unobserved | Pending _ | Acknowledged _) ->
-        Error "observer completion acknowledgement lacks its registered original intent")

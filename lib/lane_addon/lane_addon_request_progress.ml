@@ -1,34 +1,71 @@
 open Result.Syntax
 module Approval = Lane_addon_request_approval
-type observation = Waiting of Yojson.Safe.t | Outcome_unknown of Yojson.Safe.t
-  | Absent of Yojson.Safe.t
-type refusal_stage = Before_dispatch | Execution
-type refusal = { stage : refusal_stage; evidence : Yojson.Safe.t }
-type change = { before : Yojson.Safe.t; after : Yojson.Safe.t }
-type commit = { judgment : Yojson.Safe.t; change : change }
-type successor = { request_id : string; request_digest : string }
-type approval = Intent_pending of Approval.intent | Waiting_for_approval of Approval.intent * Approval.wait
-type event = Approval_intended of Approval.intent | Approval_wait_retained of Approval.wait
-  | Transport_observed of Yojson.Safe.t
-  | Dispatch_intended | Admission_declined of Yojson.Safe.t | Execution_observed of observation
-  | Judgment_retained of Yojson.Safe.t | Commit_intended of change
-  | Commit_uncertain of Yojson.Safe.t | Commit_retry_observed of Yojson.Safe.t
-  | Commit_observed of Yojson.Safe.t | Commit_conflicted of Yojson.Safe.t
-  | Refused of refusal | Successor_intended of successor
-  | Successor_observed of string | Observer of Lane_addon_request_receipt.event
-type phase = Captured | Admission_wait of Yojson.Safe.t | Dispatch_pending of observation option
-  | Judged of Yojson.Safe.t | Committing of commit
-  | Commit_unknown of commit * Yojson.Safe.t | Finished of commit
-  | Conflicted of commit * Yojson.Safe.t | Rejected of refusal
-  | Subdividing of refusal * successor | Subdivided of refusal * successor
-type t = { events_rev : event list; phase : phase; approval:approval option;
-  transport:Yojson.Safe.t option; observer:Lane_addon_request_receipt.t }
-let captured = {events_rev=[];phase=Captured;approval=None;transport=None;observer=Lane_addon_request_receipt.empty}
-let phase t = t.phase
-let events t = List.rev t.events_rev
-let transport_observation t = t.transport
-let approval t = t.approval
-let observer t = t.observer
+type 'json observation_of = 'json Request_progress_laws.sighting =
+  | Waiting of 'json
+  | Outcome_unknown of 'json
+  | Absent of 'json
+type observation = Yojson.Safe.t observation_of
+type refusal_stage = Request_progress_laws.refusal_stage = Before_dispatch | Execution
+type 'json refusal_of = 'json Request_progress_laws.no_answer =
+  { stage : refusal_stage; evidence : 'json }
+type refusal = Yojson.Safe.t refusal_of
+type 'json change_of = 'json Request_progress_laws.edit = { before : 'json; after : 'json }
+type change = Yojson.Safe.t change_of
+type 'json commit_of = 'json Request_progress_laws.settling =
+  { judgment : 'json; change : 'json change_of }
+type commit = Yojson.Safe.t commit_of
+type 'text successor_of = 'text Request_progress_laws.child =
+  { request_id : 'text; request_digest : 'text }
+type successor = string successor_of
+type ('intent, 'wait) approval_of = ('intent, 'wait) Request_progress_laws.approval_fact =
+  | Intent_pending of 'intent
+  | Waiting_for_approval of 'intent * 'wait
+type approval = (Approval.intent, Approval.wait) approval_of
+type ('json, 'text, 'intent, 'wait, 'receipt) event_of =
+      ('json, 'text, 'intent, 'wait, 'receipt) Request_progress_laws.fact =
+  | Approval_intended of 'intent
+  | Approval_wait_retained of 'wait
+  | Transport_observed of 'json
+  | Dispatch_intended
+  | Admission_declined of 'json
+  | Execution_observed of 'json observation_of
+  | Judgment_retained of 'json
+  | Commit_intended of 'json change_of
+  | Commit_uncertain of 'json
+  | Commit_retry_observed of 'json
+  | Commit_observed of 'json
+  | Commit_conflicted of 'json
+  | Refused of 'json refusal_of
+  | Successor_intended of 'text successor_of
+  | Successor_observed of 'text
+  | Observer of ('receipt, 'text) Lane_addon_request_receipt.event_of
+type event =
+  ( Yojson.Safe.t, string, Approval.intent, Approval.wait
+  , Lane_addon_request_receipt.receipt ) event_of
+type ('json, 'text) phase_of = ('json, 'text) Request_progress_laws.standing =
+  | Captured
+  | Admission_wait of 'json
+  | Dispatch_pending of 'json observation_of option
+  | Judged of 'json
+  | Committing of 'json commit_of
+  | Commit_unknown of 'json commit_of * 'json
+  | Finished of 'json commit_of
+  | Conflicted of 'json commit_of * 'json
+  | Rejected of 'json refusal_of
+  | Subdividing of 'json refusal_of * 'text successor_of
+  | Subdivided of 'json refusal_of * 'text successor_of
+type phase = (Yojson.Safe.t, string) phase_of
+type owed = Request_progress_laws.owed = Nothing_owed | The_change | The_report
+type t =
+  ( Yojson.Safe.t, string, Approval.intent, Approval.wait
+  , Lane_addon_request_receipt.receipt ) Request_progress_laws.kept
+let captured : t = Request_progress_laws.captured
+let phase (t : t) = t.phase
+let events (t : t) = List.rev t.events_rev
+let transport_observation (t : t) = t.transport
+let approval (t : t) = t.approval
+let observer (t : t) = t.observer
+let owes : t -> owed = Request_progress_laws.owes
 let envelope kind fields = `Assoc (("event", `String kind) :: fields)
 let evidence_event kind evidence = envelope kind ["evidence",evidence]
 let event_to_json = function
@@ -107,111 +144,30 @@ let event_of_json json =
       | _ -> Error "unknown request refusal stage" in
     Ok (Refused {stage;evidence=List.assoc "evidence" fields})
   | _ -> Error "unknown request progress event"
-let invalid () = Error "event does not follow the original request progress"
-let step phase = function
-  | Transport_observed _ -> Ok phase
-  | Approval_intended _ | Approval_wait_retained _ -> (match phase with
-      | Captured -> Ok phase
-      | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-      | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _
-      | Subdividing _ | Subdivided _ -> invalid ())
-  | Observer (Lane_addon_request_receipt.Intended (Completion,_)) -> (match phase with
-      | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> Ok phase
-      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-      | Commit_unknown _ -> Error "observer completion requires an original terminal domain fact")
-  | Observer (Lane_addon_request_receipt.Intended (Registration,_)
-      | Lane_addon_request_receipt.Recorded ((Registration | Completion),_)) -> Ok phase
-  | Dispatch_intended -> (match phase with
-      | Captured | Admission_wait _ -> Ok (Dispatch_pending None)
-      | Dispatch_pending _ | Judged _ | Committing _ | Commit_unknown _
-      | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> invalid ())
-  | Admission_declined evidence -> (match phase with
-      | Dispatch_pending None -> Ok (Admission_wait evidence)
-      | Captured | Admission_wait _ | Dispatch_pending (Some _) | Judged _
-      | Committing _ | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> invalid ())
-  | Execution_observed observation -> (match phase with
-      | Dispatch_pending _ -> Ok (Dispatch_pending (Some observation))
-      | Captured | Admission_wait _ | Judged _ | Committing _ | Commit_unknown _
-      | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> invalid ())
-  | Judgment_retained judgment -> (match phase with
-      | Dispatch_pending _ -> Ok (Judged judgment)
-      | Captured | Admission_wait _ | Judged _ | Committing _ | Commit_unknown _
-      | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> invalid ())
-  | Commit_intended change -> (match phase with
-      | Judged judgment -> Ok (Committing {judgment;change})
-      | Captured | Admission_wait _ | Dispatch_pending _ | Committing _ | Commit_unknown _
-      | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> invalid ())
-  | Commit_uncertain evidence -> (match phase with
-      | Committing commit | Commit_unknown (commit,_) -> Ok (Commit_unknown (commit,evidence))
-      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> invalid ())
-  | Commit_retry_observed before -> (match phase with
-      | Commit_unknown (commit,_) ->
-        if Yojson.Safe.equal before commit.change.before
-            && not (Yojson.Safe.equal before commit.change.after) then Ok (Committing commit)
-        else Error "commit retry observation does not establish the original before-state"
-      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-      | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> invalid ())
-  | Commit_observed after -> (match phase with
-      | Committing commit | Commit_unknown (commit,_) ->
-        if Yojson.Safe.equal after commit.change.after then Ok (Finished commit)
-        else Error "commit observation does not match the original expected state"
-      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> invalid ())
-  | Commit_conflicted observed -> (match phase with
-      | Committing commit | Commit_unknown (commit,_) ->
-        if Yojson.Safe.equal observed commit.change.after then Error "expected state is a confirmation, not a conflict"
-        else Ok (Conflicted (commit,observed))
-      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> invalid ())
-  | Refused refusal -> (match phase,refusal.stage with
-      | (Captured | Admission_wait _),Before_dispatch | Dispatch_pending _,Execution -> Ok (Rejected refusal)
-      | (Captured | Admission_wait _),Execution | Dispatch_pending _,Before_dispatch
-      | (Judged _ | Committing _ | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _),
-        (Before_dispatch | Execution) -> invalid ())
-  | Successor_intended successor -> (match phase with
-      (* Each consumer decides which refusals may lead to a successor; this
-         machine only keeps the one intent and its acknowledgement. *)
-      | Rejected ({stage=(Execution | Before_dispatch);_} as refusal) -> Ok (Subdividing (refusal,successor))
-      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-      | Commit_unknown _ | Finished _ | Conflicted _
-      | Subdividing _ | Subdivided _ -> invalid ())
-  | Successor_observed request_id -> (match phase with
-      | Subdividing (refusal,successor) ->
-        if String.equal request_id successor.request_id then Ok (Subdivided (refusal,successor))
-        else Error "successor acknowledgement differs from its original intent"
-      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-      | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _ | Subdivided _ -> invalid ())
+let misfit_to_string : Request_progress_laws.misfit -> string = function
+  | Out_of_order -> "event does not follow the original request progress"
+  | Not_where_the_change_starts ->
+    "commit retry observation does not establish the original before-state"
+  | Not_where_the_change_leads -> "commit observation does not match the original expected state"
+  | No_other_state -> "the state a change starts from or leads to is not a conflict"
+  | Another_child -> "successor acknowledgement differs from its original intent"
+  | Not_over -> "observer completion requires an original terminal domain fact"
+  | Transport_known -> "transport observation is immutable and may be retained only once"
+  | Approval_unlinked ->
+    "approval wait does not follow its exact immutable intent, or approval fact is duplicated"
+  | Note_out_of_order ->
+    "observer event does not follow its original registration or completion intent"
 (* Private fold boundary. Callers below have either decoded the wire event or
    validated a public event; repeating its wire codec here rehashes receipts. *)
-let append_validated t event =
-  let* transport = match event,t.transport with
-    | Transport_observed evidence,None -> Ok (Some evidence)
-    | Transport_observed _,Some _ -> Error "transport observation is immutable and may be retained only once"
-    | (Approval_intended _ | Approval_wait_retained _ | Dispatch_intended
-      | Admission_declined _ | Execution_observed _ | Judgment_retained _
-      | Commit_intended _ | Commit_uncertain _ | Commit_retry_observed _
-      | Commit_observed _ | Commit_conflicted _ | Refused _ | Successor_intended _
-      | Successor_observed _ | Observer _),(None | Some _) -> Ok t.transport in
-  let* approval = match event,t.approval with
-    | Approval_intended intent,None -> Ok (Some (Intent_pending intent))
-    | Approval_wait_retained wait,Some (Intent_pending intent)
-        when Approval.wait_matches_intent intent wait ->
-      Ok (Some (Waiting_for_approval (intent,wait)))
-    | Approval_intended _,Some (Intent_pending _ | Waiting_for_approval _)
-    | Approval_wait_retained _,(None | Some (Intent_pending _ | Waiting_for_approval _)) ->
-      Error "approval wait does not follow its exact immutable intent, or approval fact is duplicated"
-    | (Transport_observed _ | Dispatch_intended | Admission_declined _ | Execution_observed _ | Judgment_retained _
-      | Commit_intended _ | Commit_uncertain _ | Commit_retry_observed _
-      | Commit_observed _ | Commit_conflicted _ | Refused _ | Successor_intended _
-      | Successor_observed _ | Observer _),
-      (None | Some (Intent_pending _ | Waiting_for_approval _)) -> Ok t.approval in
-  let* phase = step t.phase event in
-  let* observer = match event with
-    | Observer event -> Lane_addon_request_receipt.append t.observer event
-    | Transport_observed _ | Approval_intended _ | Approval_wait_retained _
-    | Dispatch_intended | Admission_declined _ | Execution_observed _ | Judgment_retained _
-    | Commit_intended _ | Commit_uncertain _ | Commit_retry_observed _ | Commit_observed _
-    | Commit_conflicted _ | Refused _ | Successor_intended _ | Successor_observed _ -> Ok t.observer in
-  Ok {events_rev=event :: t.events_rev;phase;approval;transport;observer}
-let append t event =
+let append_validated (t : t) (event : event) : (t, string) result =
+  let digest_of (receipt : Lane_addon_request_receipt.receipt) = receipt.digest in
+  match
+    Request_progress_laws.add Yojson.Safe.equal String.equal Approval.wait_matches_intent digest_of
+      t event
+  with
+  | Taken t -> Ok t
+  | Left_out misfit -> Error (misfit_to_string misfit)
+let append t (event : event) =
   let* event = match event with
     (* Receipt and approval construction are opaque. Their append boundaries
        check linkage and ordering; other public payloads still need codecs. *)

@@ -617,15 +617,9 @@ let pending_commits ~terminal_pending ~store ~verification_ids ~installation_id 
 (* Whether a recovery may have something to do with a record, told by its
    progress alone. *)
 let unsettled record =
-  let progress = Owner.Record.progress record in
-  match Progress.phase progress with
-  | Judged _ | Committing _ | Commit_unknown _ -> true
-  | Finished _ | Conflicted _ ->
-    (match (Progress.observer progress).completion with
-     | Acknowledged _ -> false
-     | Unobserved | Pending _ -> true)
-  | Captured | Admission_wait _ | Dispatch_pending _ | Rejected _
-  | Subdividing _ | Subdivided _ -> false
+  match Progress.owes (Owner.Record.progress record) with
+  | The_change | The_report -> true
+  | Nothing_owed -> false
 
 (* The order [pending_commits] answers in. A listing is in the order of the
    record files' names, which are digests. *)

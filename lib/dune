@@ -308,6 +308,8 @@
   masc.result_list
   masc.lane_action_laws
   masc.lane_action_wire
+  ; Lane_addon_request_progress and Lane_addon_request_commit ask it.
+  masc.request_progress_laws
   masc.runtime_toml_namespace
   masc.browser_configuration
   masc.config_journal

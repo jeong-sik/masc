@@ -129,6 +129,57 @@ let test_commit_recovery_uses_original_before_after_and_judgment () = with_store
   invalid store finished (Progress.Refused {stage=Progress.Execution;evidence=evidence "late refusal"});
   check_events "reopened terminal preserves all original facts" (events finished) (load (Store.create ~root)))
 
+(* Every way one call can go: where it leaves the domain, what it answers, and
+   whether the look after it can be taken. Only the domain decides the end. *)
+let test_a_judgment_ends_by_what_its_domain_shows () =
+  let module Commit = Lane_addon_request_commit in
+  let third = `Assoc ["ledger",`String "another writer committed"] in
+  let record events = List.fold_left (fun record event -> get (Progress.append record event))
+    Progress.captured events in
+  let judged = record [Progress.Dispatch_intended; Judgment_retained judgment] in
+  let settle ?(after=after) ~observe ~apply record = get (Commit.settle ~progress:Fun.id
+    ~save:Progress.append ~change:{Progress.before;after} ~observe ~apply ~told:Fun.id record) in
+  let untouched _ = Alcotest.fail "a change that is not its own was looked at or applied" in
+  let told : string Commit.ending -> string = function
+    | Settled -> "settled" | Superseded _ -> "superseded" | Another_change -> "another change"
+    | Not_judged -> "not judged" | Waiting (Not_read _) -> "not read" | Waiting (Not_applied _) -> "not applied"
+    | Waiting Not_shown -> "not shown" in
+  let check label expected ending = Alcotest.(check string) label expected (told ending) in
+  List.iter (fun (moved_to,shown) ->
+    List.iter (fun (answer,unmoved) ->
+      List.iter (fun blind_after ->
+        let domain = ref before and calls = ref 0 and blind = ref false in
+        let observe _ = if !blind then Error "the domain is closed" else Ok !domain in
+        let apply _ =
+          incr calls; blind := blind_after;
+          if !calls=1 then (domain := moved_to; answer) else (domain := after; Ok ()) in
+        let kept,ending = settle ~observe ~apply judged in
+        check "the first pass" (if blind_after then "not read" else Option.value shown ~default:unmoved) ending;
+        let again,ending = settle ~observe ~apply kept in
+        if !blind then (
+          check "a pass that cannot look" "not read" ending;
+          Alcotest.check json "it adds nothing to the record" (Progress.to_json kept) (Progress.to_json again));
+        blind := false;
+        let again,_ = settle ~observe ~apply again in
+        let last,ending = settle ~observe:(fun _ -> blind := false; Ok !domain) ~apply again in
+        check "the end is what the domain shows" (Option.value shown ~default:"settled") ending;
+        Alcotest.(check int) "a call that moved the domain is not made again"
+          (if Option.is_some shown then 1 else 2) !calls;
+        check "a record that keeps another change" "another change"
+          (snd (settle ~after:third ~observe:untouched ~apply:untouched last));
+        check "an end is told without a look" (Option.value shown ~default:"settled")
+          (snd (settle ~observe:untouched ~apply:untouched last)))
+        [false;true])
+      [Ok (),"not shown"; Error "refused","not applied"])
+    [after,Some "settled"; third,Some "superseded"; before,None];
+  let cut = record [Progress.Dispatch_intended; Judgment_retained judgment;
+    Commit_intended {Progress.before;after}] in
+  let kept,ending = settle ~after:third ~observe:untouched ~apply:untouched cut in
+  check "a cut pass of another change" "another change" ending;
+  Alcotest.check json "its record stays as it was" (Progress.to_json cut) (Progress.to_json kept);
+  check "a request without a judgment" "not judged"
+    (snd (settle ~observe:untouched ~apply:untouched (record [Progress.Dispatch_intended])))
+
 let test_conflict_and_refusal_are_terminal_facts () = with_store (fun _ store ->
   let intent = commit store in
   let observed = `Assoc ["ledger",`String "another writer committed"] in
@@ -817,6 +868,8 @@ let () = Alcotest.run "Original Add-on request progress" ["owner",[
   Alcotest.test_case "restart keeps unknown and late original result" `Quick test_restart_preserves_unknown_and_late_original_result;
   Alcotest.test_case "whole expected history and exact acknowledgement" `Quick test_expected_history_and_exact_uncertain_ack_are_distinct;
   Alcotest.test_case "commit resumes original before after and judgment" `Quick test_commit_recovery_uses_original_before_after_and_judgment;
+  Alcotest.test_case "a judgment ends by what its domain shows" `Quick
+    test_a_judgment_ends_by_what_its_domain_shows;
   Alcotest.test_case "conflict and refusal remain terminal" `Quick test_conflict_and_refusal_are_terminal_facts;
   Alcotest.test_case "malformed history is not absence or replacement" `Quick test_strict_load_rejects_invalid_or_tampered_history;
   Alcotest.test_case "missing original cannot be recreated" `Quick test_missing_original_cannot_be_recreated_by_update;

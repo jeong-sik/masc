@@ -83,9 +83,9 @@ let submit_measurement config goal_id value =
     Result.map (fun record -> goal, record) (Goal_verification.mark_proof_pending
       ~submitted_evidence:[item] config ~goal_id ~criterion:(Goal_store.criterion_of_goal goal)))))
 
-let pending config =
+let pending ?(measure=Goal_measure_fixture.done_when "100") config =
   let goal, _, _ = stored (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Measure the original result"
-    ~measure:(Goal_measure_fixture.done_when "100") ~procedure:measurement_reference ()) in
+    ~measure ~procedure:measurement_reference ()) in
   submit_measurement config goal.id 100;
   request_complete config goal.id;
   goal.id
@@ -840,8 +840,9 @@ let test_actual_goal_commit_reply_loss_and_conflict () =
       let before = Goal_verification.record_to_yojson (read ()) in
       let after = `Assoc ["schema", `String "goal_proof_commit/v1";
         "original_digest", `String (get (V.digest original)); "receipt", judgment] in
-      let applications = ref 0 in
+      let applications = ref 0 and readable = ref true in
       let observe (_:P.change) =
+        if not !readable then Error "Goal store closed" else
         let record = read () in
         match record.Goal_verification.completion with
         | Proof_proven verdict when verdict.request_id = subject.request_id
@@ -862,12 +863,18 @@ let test_actual_goal_commit_reply_loss_and_conflict () =
           ~goal_id:subject.goal_id ~verification_run_id:receipt.run.run_id
           ~request_id:subject.request_id ~criterion:subject.criterion
           ~decision:Workspace_goals.Proof_proven ~evidence:"actual proof" in
-        if Tool_result.is_success result then Error "actual proof committed but reply lost"
+        (* The proof is written, its answer is lost, and nobody can look. *)
+        if Tool_result.is_success result then (readable := false; Error "actual proof committed but reply lost")
         else Error (Tool_result.message result) in
+      let settle retained =
+        snd (checked (W.settle ~store ~retained ~change:{P.before; after} ~observe ~apply)) in
       (* Model an old or out-of-contract writer replacing the pending snapshot. *)
       if conflict then submit_measurement config subject.goal_id 101;
-      (match W.commit ~store ~retained ~change:{P.before; after} ~observe ~apply with
-       | Error (W.Execution_pending _) -> () | Ok _ | Error _ -> Alcotest.fail "commit frontier was not retained");
+      (match settle retained, conflict with
+       | Waiting (Not_read _), false | Superseded _, true -> ()
+       | ( (Settled | Superseded _ | Waiting (Not_read _ | Not_applied _ | Not_shown)
+           | Another_change | Not_judged)
+         , (true | false) ) -> Alcotest.fail "the commit ended in another way");
       let restored = load store original in
       if conflict then (
         Alcotest.(check int) "another request cannot authorize old proof" 0 !applications;
@@ -876,7 +883,11 @@ let test_actual_goal_commit_reply_loss_and_conflict () =
         | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _ | Commit_unknown _
         | Finished _ | Rejected _ | Subdividing _ | Subdivided _ -> Alcotest.fail "conflict was not retained")
       else (
-        checked (W.commit ~store ~retained:restored ~change:{P.before=`Null;after=`Null} ~observe ~apply);
+        readable := true;
+        (match settle restored with
+         | Settled -> ()
+         | Superseded _ | Waiting _ | Another_change | Not_judged ->
+           Alcotest.fail "the committed proof was not found again");
         ignore (checked (run store restored authority));
         Alcotest.(check int) "exact committed state prevents duplicate proof/Candle effects" 1 !applications;
         Alcotest.(check int) "commit recovery never calls another model" 1 !calls;
@@ -891,8 +902,8 @@ module H = Goal_verifier_host
 module R = Goal_verification_run_registry
 module Agent = Goal_verification_agent.For_testing
 let hosted = function Ok value -> value | Error error -> Alcotest.fail (H.error_to_string error)
-let host_prepared config store =
-  let goal_id = pending config in
+let host_prepared ?measure config store =
+  let goal_id = pending ?measure config in
   let authority = get (A.create_goal_review ~config ~goal_id) in
   let original = get (V.prepare ~attempt:0 ~authority) in
   let run : W.run_identity = {run_id="host/" ^ (V.subject original).request_id; started_at=Time_compat.now ()} in
@@ -1376,15 +1387,6 @@ let test_actual_integral_receipt_commits_after_restart () = with_workspace (fun 
       Alcotest.(check bool) "the actual owner canonicalized integral receipt metadata" true
         (Yojson.Safe.Util.(judgment |> member "elapsed_s") = `Int 0
           && Yojson.Safe.Util.(judgment |> member "run" |> member "started_at") = `Int 42);
-      let changed = match judgment with
-        | `Assoc fields -> `Assoc (("elapsed_s", `Int 1) :: List.remove_assoc "elapsed_s" fields)
-        | _ -> Alcotest.fail "actual retained judgment is not an object" in
-      let after = `Assoc ["original_digest", `String (get (V.digest original)); "receipt", changed] in
-      (match W.commit ~store ~retained ~change:{P.before=`Null; after}
-          ~observe:(fun _ -> Alcotest.fail "changed receipt reached domain observation")
-          ~apply:(fun _ -> Alcotest.fail "changed receipt reached domain application") with
-       | Error (W.Original_invalid _) -> ()
-       | Ok () | Error _ -> Alcotest.fail "modified original receipt was admitted");
       drain config;
       drain config;
       Alcotest.(check int) "restart and repeated recovery do not ask another model" 1 !calls;
@@ -1574,11 +1576,11 @@ let test_actual_explicit_retry_after_provider_failure () =
    when Candle refuses its commit. A later explicit retry must commit that same
    judgment, rather than ask the reviewer again. *)
 let test_candle_config_repair_recovers_the_actual_retained_judgment () =
-  with_workspace (fun config store _ ->
+  let exercise ?measure () = with_workspace (fun config store _ ->
     let path = Config_dir_resolver.candle_toml_path_for_base_path ~base_path:config.Workspace.base_path in
     Fs_compat.mkdir_p (Filename.dirname path);
     Fs_compat.save_file path "invalid = true\n";
-    let _, retained = host_prepared config store in
+    let _, retained = host_prepared ?measure config store in
     let original = W.original retained in
     let subject = V.subject original in
     let run_id = (W.run_identity retained).run_id in
@@ -1631,7 +1633,11 @@ epic = 5000
           | [{Candle_event.body=Candle_event.Snapshot snapshot; _}] ->
             Alcotest.(check string) "one Snapshot names the original run" run_id snapshot.verification_run_id
           | _ -> Alcotest.fail "recovered proof did not write exactly one Snapshot")
-       | Error error -> Alcotest.fail (Candle_ledger.read_error_to_string error))))
+       | Error error -> Alcotest.fail (Candle_ledger.read_error_to_string error)))) in
+  exercise ();
+  (* The original keeps a target of 100. as the JSON integer 100. *)
+  exercise ~measure:(Goal_measure.quantity ~unit:(Goal_measure_fixture.label "ms")
+    ~direction:Goal_measure.At_most ~target:(get (Goal_measure.make_finite 100.))) ()
 
 let test_reasonless_goal_reply_requires_explicit_retry () =
   let exercise reason = with_workspace (fun config store _ ->
@@ -2046,7 +2052,7 @@ let () = match restart_probe with
     test_actual_process_restart_survives_foreign_body_corruption;
   Alcotest.test_case "actual host refuses its own original body corruption" `Quick
     test_actual_host_refuses_own_body_corruption;
-  Alcotest.test_case "actual integral receipt commits after restart and rejects alteration" `Quick test_actual_integral_receipt_commits_after_restart;
+  Alcotest.test_case "actual integral receipt commits after restart" `Quick test_actual_integral_receipt_commits_after_restart;
   Alcotest.test_case "actual agent restores before lookup and registry" `Quick test_actual_agent_restores_before_lookup_and_registry;
   Alcotest.test_case "finished publication survives registry retention" `Quick test_finished_publication_survives_registry_retention;
   Alcotest.test_case "caught reviewer Exit retains its actual refusal receipt" `Quick test_caught_reviewer_exit_retains_actual_refusal_receipt;

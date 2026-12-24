@@ -719,11 +719,12 @@ let test_actual_host_commit_cancel_after_domain_write () =
     get (Host.process_original_once ~registry:(R.replay path) ~config ~sw ~clock
       ~task ~assignee:producer ~verification_id);
     Alcotest.(check string) "stale Awaiting call preserves acknowledged Committed history" bytes (Fs_compat.load_file path);
-    (match W.commit_attempt ~store ~verification_id ~attempt:0 ~installation_id ~package_id
-       ~change:{P.before=`Null;after=`Null}
-       ~observe:(fun _ -> Alcotest.fail "acknowledged Finished reread the domain")
-       ~apply:(fun _ -> Alcotest.fail "acknowledged Finished reapplied") with
-     | Ok () -> () | Error _ -> Alcotest.fail "authenticated Finished receipt was not reusable");
+    get (Host.commit_original_with_effects
+       ~observe:(fun ~config:_ ~original:_ ~judgment:_ ~authority:_ _ ->
+         Alcotest.fail "a verdict that reached its Task read the Task again")
+       ~apply:(fun ~config:_ ~original:_ ~judgment:_ ~authority:_ ~evidence_reads:_ _ ->
+         Alcotest.fail "a verdict that reached its Task was applied again")
+       ~config ~task:restarted ~store ~attempt:0 ~installation_id ~package_id ~verification_id ~notes);
     Alcotest.(check int) "domain cancellation does not call another model" 1 !calls)))
 
 let test_judgment_recovery_precedes_actual_preparation () =
@@ -769,20 +770,29 @@ let test_commit_unknown_recovers_exact_original () = with_workspace (fun config 
     let before=`Assoc ["verification_id",`String verification_id;"phase",`String "awaiting"] in
     let after=`Assoc ["original_digest",`String digest;"review",O.result_to_json result;
       "notes",`String (domain_notes result);"verification_id",`String verification_id;"phase",`String "rejected"] in
-    let canonical json=get (Masc.Lane_addon_action.canonical json) in
-    let before=canonical before and after=canonical after in
-    let domain=ref before and commits=ref 0 in
-    let observe (_:Masc.Lane_addon_request_progress.change)=Ok !domain in
-    let apply (_:Masc.Lane_addon_request_progress.change)=
-      incr commits;domain:=after;Error (W.Outcome_unknown
-         {error="reply lost after domain commit";detail="reply lost after domain commit"}) in
-    (match W.commit_attempt ~store ~verification_id ~attempt:0 ~installation_id ~package_id
-      ~change:{Masc.Lane_addon_request_progress.before;after} ~observe ~apply with
-     | Error (W.Apply_failed _) -> () | Ok _ | Error _ -> Alcotest.fail "unknown commit not retained");
+    let domain=ref before and commits=ref 0 and readable=ref true in
+    let observe (_:P.change)=if !readable then Ok !domain else Error "the Task store is closed" in
+    (* The change arrives, its answer is lost, and nobody can look. *)
+    let apply (_:P.change)=
+      incr commits;domain:=after;readable:=false;Error "reply lost after domain commit" in
+    let load ()=loaded (O.load_retained ~store ~verification_id ~attempt:0 ~installation_id ~package_id) in
+    let kept ()=List.length (P.events (O.progress (load ()))) in
+    let settle ()=loaded (Masc.Lane_addon_request_commit.settle ~progress:O.progress
+      ~save:(fun retained event -> O.advance ~store retained event)
+      ~change:{P.before;after} ~observe ~apply ~told:Fun.id (load ())) |> snd in
+    let expect_unread ()=match settle () with
+      | Masc.Lane_addon_request_commit.Waiting (Not_read _) -> ()
+      | Waiting (Not_applied _ | Not_shown) | Settled | Superseded _ | Another_change | Not_judged ->
+        Alcotest.fail "a commit that nobody could look at was given an end" in
+    expect_unread ();
+    let held=kept () in
+    expect_unread ();
+    Alcotest.(check int) "a look that cannot be taken adds nothing to the record" held (kept ());
     ignore (loaded (run store a 0));
-    get (W.commit_attempt ~store ~verification_id ~attempt:0 ~installation_id ~package_id
-      ~change:{Masc.Lane_addon_request_progress.before=`Null;after=`Null}
-      ~observe ~apply |> Result.map_error (fun _ -> "commit recovery failed"));
+    readable:=true;
+    (match settle () with
+     | Settled -> ()
+     | Waiting _ | Superseded _ | Another_change | Not_judged -> Alcotest.fail "the commit was not found again");
     Alcotest.(check int) "lost commit reply causes no duplicate domain effect" 1 !commits;
     Alcotest.(check int) "lost commit reply causes no new provider" 1 !calls))
 
@@ -1187,44 +1197,39 @@ let test_actual_before_apply_authority_race () =
   List.iter (fun terminal -> with_observed_host (fun ~config ~store ~clock ~sw:_ ~task ~first ~authority ~calls ->
     ignore (loaded (run_observed ~clock ~task ~store ~installation_id:host_installation
       ~package_id:host_package first authority));
-    let saved=load_host store in
-    let judgment=match P.phase (O.progress saved) with
-      | Judged judgment -> judgment
-      | _ -> Alcotest.fail "actual worker did not retain its judgment" in
-    let before=get (Masc.Verifier_review_commit_intent.before_of_status
-      ~original:first (get (Publication.captured_before saved))) in
-    let change=get (Masc.Verifier_review_commit_intent.prepare ~original:first ~judgment
-      ~authority:Publication.authority ~before) in
     let reads=ref 0 and applies=ref 0 in
-    let observe change = incr reads;
-      Host.observe_original ~config ~original:first ~judgment
-        ~authority:Publication.authority change in
-    let apply change =
+    let observe ~config ~original ~judgment ~authority change = incr reads;
+      Host.observe_original ~config ~original ~judgment ~authority change in
+    let apply ~config ~original ~judgment ~authority ~evidence_reads change =
       incr applies;ignore (operator_act config terminal);
-      let refused=Host.apply_original ~config ~original:first ~judgment
-        ~authority:Publication.authority ~evidence_reads:`Null change in
+      let refused=Host.apply_original ~config ~original ~judgment ~authority ~evidence_reads change in
       (match refused with
-       | Error (W.Authority_refused {error=Host.Workspace_commit_refused
-           (Masc_domain.Task (Masc_domain.Task_error.InvalidState _));_}) -> ()
+       | Error (Host.Workspace_commit_refused (Masc_domain.Task (Masc_domain.Task_error.InvalidState _))) -> ()
        | _ -> Alcotest.fail "real operator race did not produce the actual typed InvalidState refusal");
       refused in
-    let attempted=W.commit_attempt ~store ~verification_id ~attempt:0
-      ~installation_id:host_installation ~package_id:host_package ~change ~observe ~apply in
-    let observed=match attempted with
-      | Error (W.Commit_conflicted {observed;_}) -> observed
-      | Ok _ | Error _ -> Alcotest.fail "actual before/apply race did not retain its authoritative conflict" in
+    let commit ~observe ~apply store =
+      match Host.commit_original_with_effects ~observe ~apply ~config ~task ~store ~attempt:0
+        ~installation_id:host_installation ~package_id:host_package ~verification_id ~notes:"unused" with
+      | Error detail -> detail
+      | Ok () -> Alcotest.fail "a verdict that lost to the operator was reported as committed" in
+    let told=commit ~observe ~apply store in
+    let observed=match P.phase (O.progress (load_host store)) with
+      | Conflicted (_,observed) -> observed
+      | _ -> Alcotest.fail "actual before/apply race did not retain its authoritative conflict" in
     Alcotest.(check int) "one real apply; refusal never reapplies" 1 !applies;
     Alcotest.(check int) "one before-read and one refusal read" 2 !reads;
     (match terminal,Publication.terminal_authority_of_conflict ~task_id observed with
-     | (`Done | `Cancelled),Ok _ | `Rejected,Error _ -> ()
+     | (`Done | `Cancelled),Ok authority ->
+       expect_superseded ~authority (Error told)
+     | `Rejected,Error detail -> Alcotest.(check string) "a rejected Task has no terminal authority" detail told
      | _ -> Alcotest.fail "nonterminal refusal was confused with quiet terminal authority");
     let reopened=Masc.Lane_addon_store.create ~root:(Masc.Lane_addon_store.root store) in
-    (match W.commit_attempt ~store:reopened ~verification_id ~attempt:0
-       ~installation_id:host_installation ~package_id:host_package ~change:{P.before=`Null;after=`Null}
-       ~observe:(fun _ -> Alcotest.fail "cached conflict reread the Task")
-       ~apply:(fun _ -> Alcotest.fail "cached conflict reapplied") with
-     | Error (W.Commit_conflicted _) -> ()
-     | Ok _ | Error _ -> Alcotest.fail "reopened original lost its typed conflict");
+    Alcotest.(check string) "a reopened original tells the same end without another look" told
+      (commit reopened
+         ~observe:(fun ~config:_ ~original:_ ~judgment:_ ~authority:_ _ ->
+           Alcotest.fail "cached conflict reread the Task")
+         ~apply:(fun ~config:_ ~original:_ ~judgment:_ ~authority:_ ~evidence_reads:_ _ ->
+           Alcotest.fail "cached conflict reapplied"));
     Alcotest.(check int) "operator race and restart retain one review" 1 !calls)) [`Done;`Cancelled;`Rejected]
 
 let test_atomic_judgment_observation_unconfirmed () = with_observed_host

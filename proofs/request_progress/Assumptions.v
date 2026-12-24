@@ -1,0 +1,27 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascRequestProgress Require Import RequestProgressLaws.
+From MascRequestProgress Require Composition.
+
+Print Assumptions a_record_holds_every_fact_it_took.
+Print Assumptions a_record_read_back_is_the_same.
+Print Assumptions a_request_is_sent_again_only_after_it_was_declined.
+Print Assumptions a_request_seen_to_run_is_never_sent_again.
+Print Assumptions an_approval_is_asked_before_the_first_send.
+Print Assumptions a_wait_belongs_to_its_intent.
+Print Assumptions a_judgment_is_never_replaced.
+Print Assumptions an_intended_change_is_never_replaced.
+Print Assumptions a_finished_change_was_seen.
+Print Assumptions a_conflict_saw_another_state.
+Print Assumptions an_end_is_final.
+Print Assumptions a_completion_waits_for_the_end.
+Print Assumptions a_judgment_is_owed_until_it_is_told.
+Print Assumptions every_fact_of_a_pass_is_taken.
+Print Assumptions what_the_call_answered_decides_nothing.
+Print Assumptions the_change_is_made_only_where_it_starts.
+Print Assumptions a_pass_without_an_end_saw_none.
+Print Assumptions a_pass_that_cannot_look_writes_nothing.
+Print Assumptions the_rule_before_grew_with_every_pass.
+Print Assumptions a_change_is_made_at_most_once.
+Print Assumptions Composition.a_task_takes_a_judgment_at_most_once.

@@ -203,6 +203,13 @@ type ask_question_draft = {
   mode : ask_answer_mode;
 }
 
+module Ask_draft_key : sig
+  type t = string * string
+  val compare : t -> t -> int
+end
+
+module Ask_draft_map : Map.S with type key = Ask_draft_key.t
+
 type ask_modal = {
   ask : Wire_approvals.ask_row;
   lane_addon_declaration_id : string option;
@@ -335,13 +342,6 @@ type t = {
   mouse_selection : mouse_selection_state;
   terminal_focused : bool;
 }
-
-module Ask_draft_key : sig
-  type t = string * string
-  val compare : t -> t -> int
-end
-
-module Ask_draft_map : Map.S with type key = Ask_draft_key.t
 
 type ask_modal_row =
   | Ask_row_choice of int * Wire_approvals.ask_choice

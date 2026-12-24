@@ -18,6 +18,8 @@ const SETTLE_MS = 400
 // Longer than the screen takes a read for new, and longer than a save that nobody asked for would take to go out.
 const STALE_MS = 17_000
 const UNASKED_MS = 3_000
+// A read has its query in the address.
+const READS = /\/graphql(\?|$)/
 const PICTURE_FOOT_PX = 24
 const SAVE_PATH = '/api/v1/runtime/models'
 const LOCALES = { ko: 'ko-KR', en: 'en-US' }
@@ -366,14 +368,14 @@ const tasks = {
   /** The server runs, somebody is at the file, and one read of the screen fails. The press on that notice may only read. */
   'half-edited': async ({ file, text: halfway }) => {
     await menu()
+    await page.route(READS, (route) => route.abort())
     writeFileSync(file, halfway)
-    await page.route('**/graphql', (route) => route.abort())
     await page.goto(`${origin}/dashboard/#/keepers`)
     await page.waitForTimeout(STALE_MS)
     await menu()
     const behind = page.getByRole('alert').filter({ hasText: '지금 상태를 읽지 못했습니다' })
     await behind.waitFor({ timeout: OPEN_MS })
-    await page.unroute('**/graphql')
+    await page.unroute(READS)
     await click(behind.getByRole('button', { name: '다시 읽기' }))
     const asks = page.getByRole('alert').filter({ hasText: '설정 파일이 화면 밖에서 바뀌었습니다' })
     await asks.waitFor({ timeout: OPEN_MS })

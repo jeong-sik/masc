@@ -65,7 +65,10 @@ def up_after(running: Running) -> int:
 def judged(running: Running, case: Case, hand: Hand, at_first: int, before: Mapping[str, object] | None) -> list[str]:
     """What is wrong, or nothing."""
     wrong = [hand.error] if hand.error else []
-    now = settings(running.server)
+    try:
+        now = settings(running.server)
+    except RuntimeError as unread:
+        return [*wrong, f"{started(running)} Keepers started, and the settings cannot be read: {str(unread)[:200]}"]
     if case.runs_at_first:
         assert before is not None
         if hand.said.get("unasked") != 0:

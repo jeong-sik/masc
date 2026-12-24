@@ -31,6 +31,8 @@ MORE = "계정에서 더 찾기"
 LOST = re.compile(r"^ [ ▎]\s+「[^」]+」 (순서|작업) \d+번$")
 REFUSED = "서버가 이 설정을 받지 않아서"
 UNREAD = "서버가 아직 읽지 않아서"
+NOT_READ = "모델 설정을 읽지 못했습니다"
+WAITS = (REFUSED, UNREAD, NOT_READ)
 CONNECTED = "계정을 연결했습니다"
 SIGNED_IN = "계정에 로그인했습니다"
 ANSWERED = "답했습니다"
@@ -65,7 +67,7 @@ class Models:
 
     def open(self) -> None:
         self.person.press(RUNTIME)
-        self.person.terminal.wait("the Models screen", lambda rows: any("부릅니다" in row or REFUSED in row or UNREAD in row for row in rows), START_S)
+        self.person.terminal.wait("the Models screen", lambda rows: any(word in row for word in ("부릅니다", *WAITS) for row in rows), START_S)
         self.person.terminal.stand_still(0.4)
 
     # Where things stand.
@@ -249,11 +251,11 @@ def undo(at: Models, want: Want) -> None:
     at.save(lambda: at.person.press("u"))
 
 
-def taken_in(at: Models, want: Want, waits: str) -> Mapping[str, object]:
+def taken_in(at: Models) -> Mapping[str, object]:
     """One key, and the orders of the file are the ones that are used."""
-    before = [row.strip() for row in at.rows() if waits in row]
+    before = [row.strip() for row in at.rows() if any(word in row for word in WAITS)]
     at.person.press("r")
-    at.person.terminal.wait("the settings of the corrected file", lambda rows: not any(REFUSED in row or UNREAD in row for row in rows)
+    at.person.terminal.wait("the settings of the corrected file", lambda rows: not any(word in row for word in WAITS for row in rows)
                             and any("부릅니다" in row for row in rows), SAVE_S)
     return {"before": before}
 
@@ -265,11 +267,11 @@ def corrected_beside(at: Models, want: Want) -> Mapping[str, object]:
     at.person.terminal.stand_still(2)
     early = len(saves(at.world)) - sent
     Path(want["file"]).write_text(want["text"])
-    return {"early": early, **taken_in(at, want, REFUSED)}
+    return {"early": early, **taken_in(at)}
 
 
 def corrected_before(at: Models, want: Want) -> Mapping[str, object]:
-    return taken_in(at, want, UNREAD)
+    return taken_in(at)
 
 
 def window(at: Models, want: Want) -> Mapping[str, object]:

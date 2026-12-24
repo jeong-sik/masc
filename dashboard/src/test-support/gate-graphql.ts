@@ -469,10 +469,6 @@ export function gqlDashboardGatePendingItem(
         noAdmittedSource: true,
       },
     },
-    continuationChannel: {
-      __typename: 'DashboardGateChannelKeeper',
-      keeperName: 'fixture-origin-recipient',
-    },
     inputJson: '{}',
     inputMasked: false,
     originalInputJson: null,

@@ -1,7 +1,7 @@
 
 import { asInt, asNonEmptyString, asNumber, asString } from '../lib/json-coerce'
 import { isRecord } from '../lib/type-guards'
-import { normalizeKeeperApprovalOrigin, normalizeKeeperApprovalContinuationChannel } from '../lib/keeper-approval-origin'
+import { normalizeKeeperApprovalOrigin } from '../lib/keeper-approval-origin'
 import { decodeApprovalQueuePhase } from '../lib/gate-approval-labels'
 import type {
     KeeperApprovalCableHandover, KeeperApprovalQueueItem, KeeperExactAttemptState,
@@ -263,6 +263,7 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
     'waiting_s',
     'turn_id',
     'origin',
+    // Allowed, not read: no view shows the reply route, so a new kind of route must not hide the request.
     'continuation_channel',
     'task_id',
     'goal_id',
@@ -282,8 +283,7 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
     )
   ) return null
   const origin = normalizeKeeperApprovalOrigin(raw.origin)
-  const continuationChannel = normalizeKeeperApprovalContinuationChannel(raw.continuation_channel)
-  if (origin === null || continuationChannel === null) return null
+  if (origin === null) return null
   const cableHandover = raw.cable_handover == null ? null : normalizeCableHandover(raw.cable_handover)
   if (raw.cable_handover != null && cableHandover === null) return null
   const id = asString(raw.id, '').trim()
@@ -372,7 +372,6 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
   if (!validPair) return null
   return {
     origin,
-    continuation_channel: continuationChannel,
     id,
     keeper_name: keeperName,
     tool_name: toolName,

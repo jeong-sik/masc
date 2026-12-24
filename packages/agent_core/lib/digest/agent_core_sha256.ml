@@ -54,7 +54,43 @@ let digesti_string iter =
   get !ctx
 
 let equal = D.equal
+let compare = D.unsafe_compare
 let to_hex = D.to_hex
+
+type hex_error =
+  | Hex_length of int
+  | Hex_character of { index : int; found : char }
+
+(* Two characters write one byte. *)
+let hex_length = 2 * digest_size
+
+let hex_digit = function
+  | '0' .. '9' as digit -> Some (Char.code digit - Char.code '0')
+  | 'a' .. 'f' as digit -> Some (Char.code digit - Char.code 'a' + 10)
+  | _ -> None
+
+let of_hex text =
+  let raw = Bytes.make digest_size '\000' in
+  let rec read index =
+    if index = hex_length then Ok (D.of_raw_string (Bytes.to_string raw))
+    else
+      match hex_digit text.[index] with
+      | None -> Error (Hex_character { index; found = text.[index] })
+      | Some digit ->
+        (* The second character of a pair moves the first one up four bits. *)
+        let byte = index / 2 in
+        Bytes.set_uint8 raw byte ((16 * Bytes.get_uint8 raw byte) + digit);
+        read (index + 1)
+  in
+  let length = String.length text in
+  if length = hex_length then read 0 else Error (Hex_length length)
+
+let hex_error_to_string = function
+  | Hex_length length ->
+    Printf.sprintf "expected %d lowercase hexadecimal characters, got length %d" hex_length length
+  | Hex_character { index; found } ->
+    Printf.sprintf "expected lowercase hexadecimal character at index %d, got %C" index found
+
 let consistent_of_hex_opt = D.consistent_of_hex_opt
 let to_raw_string = D.to_raw_string
 

@@ -214,7 +214,7 @@ type get_request =
   | Get_gate_tool_events of { window_minutes : int option }
   | Get_keeper_waiting_inventory of { keeper : string }
   | Get_keeper_board_attention_status of { keeper : string }
-  (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets & Runtime Params *)
+  (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets *)
   | Get_skill_editor_sources
   | Get_skill_editor_tools
   | Get_async_requests
@@ -527,7 +527,7 @@ type post_request =
       tool_name : string;
       arguments : Yojson.Safe.t;
     }
-  (* Wave 4 Layer 3: Skill Editor, Prompts, Presets & Runtime Params *)
+  (* Wave 4 Layer 3: Skill Editor, Prompts, Presets *)
   | Post_skill_editor_read of {
       reference : string;
       reference_json : Yojson.Safe.t;

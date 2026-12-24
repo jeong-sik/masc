@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for which tone a sound holds
+;; (proofs/signal_tone/SignalToneLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_signal_tone_laws)
+ (public_name masc.signal_tone_laws)
+ (wrapped false))

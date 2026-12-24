@@ -81,18 +81,14 @@ type hit = private
   | Peak of { rms_db : float }
 
 val analyze : detector -> string -> hit option
-(** [analyze_pcm16] on one frame of 16-bit audio, the first of these
-    that holds:
-    - with DTMF on and the frame at -35 dBFS or more: the strongest row
-      and column tone (the first on a tie) when both have power, twice
-      their sum over the mean square is at least 0.25, and each is more
-      than three times the second strongest of its group;
-    - with a target and the frame at -35 dBFS or more: twice the target's
-      power over the mean square at least 0.25;
-    - with a peak, the frame's level at the peak or above.
+(** What one frame of 16-bit audio holds ([Signal_tone_laws.hear], on the
+    powers measured here): a key, whose row and column tones are each more
+    than three times as strong as any other of their group and make up a
+    quarter of the sound; else the target, when it makes up a quarter of the
+    sound; both only from -35 dBFS; else a peak, when the sound is at that
+    level or above.
 
-    The watcher passed frames of {!frame_bytes} bytes; the caller cuts the
-    stream the same way. *)
+    The caller cuts the stream into frames of {!frame_bytes} bytes. *)
 
 val signal : hit -> Signal_kind.t * (string * Yojson.Safe.t) list
 (** The [audio_freq] signal for a hit, without [trigger_kind] and
@@ -109,14 +105,12 @@ val frame_bytes : detector -> int
     ended in the middle of a frame ended the watcher; that last part was
     not analyzed. *)
 
-type cooldown
-(** When the watcher last reported a hit. A value; {!admit} gives the next
-    one. *)
+type told
+(** When a hit was last told. A value; {!tell} gives the next one. *)
 
-val cooldown : cooldown
-(** No hit reported yet: the watcher's [last_emit = 0.0]. *)
+val none_told : told
 
-val admit : cooldown -> now:float -> cooldown * bool
-(** Whether a hit at [now] (wall-clock seconds, as [time.time()]) is
-    reported: 1.5 seconds or more after the last reported hit. A
-    hit that is not reported does not restart the cooldown. *)
+val tell : told -> now:int -> bool * told
+(** Whether a hit at [now], nanoseconds on a clock that does not go back, is
+    told: the first one, and one that comes 1.5 seconds or more after the last
+    one told ([Signal_tone_laws.tell]). *)

@@ -7,23 +7,11 @@ let protocol_of_string text =
 
 let protocol_to_string = function Tcp -> "tcp" | Udp -> "udp"
 
-module Peers = Map.Make (String)
-
-(* A held peer: its knocks newest first, and when it was taken on, which
-   breaks a tie between peers to forget as Python's dict order did. *)
-type held = { newest : int * float; older : (int * float) list; order : int }
-
-let knocks held = List.rev (held.newest :: held.older)
-let last_at held = snd held.newest
-
 type t = {
-  first : int;
-  rest : int list;
-  window : float;
+  sequence : int list;
+  window : int;
   max_peers : int;
-  peers : held Peers.t;
-  count : int;
-  next_order : int;
+  held : string Signal_knock_laws.held;
 }
 
 type error = Sequence_length of int | Port_out_of_range of int | Bad_window of float | Bad_max_peers of int
@@ -32,88 +20,29 @@ let default_window = 10.0
 let default_max_peers = 1024
 let max_ports = 16
 let max_port = 65535
+let ns_per_second = 1e9
 
-let create ?(window = default_window) ?(max_peers = default_max_peers) ports =
-  let length = List.length ports in
-  match ports with
-  | [] -> Error (Sequence_length length)
-  | first :: rest ->
-    if length > max_ports then Error (Sequence_length length)
-    else (
-      match List.find_opt (fun port -> port < 0 || port > max_port) ports with
-      | Some port -> Error (Port_out_of_range port)
-      | None ->
-        if not (Float.is_finite window && window > 0.) then Error (Bad_window window)
-        else if max_peers <= 0 then Error (Bad_max_peers max_peers)
-        else Ok { first; rest; window; max_peers; peers = Peers.empty; count = 0; next_order = 0 })
+(* Some 30 years: a time and a window added up fit in an int. *)
+let max_window = 1e9
 
-let sequence tracker = tracker.first :: tracker.rest
-
-let forget peer tracker =
-  if Peers.mem peer tracker.peers then { tracker with peers = Peers.remove peer tracker.peers; count = tracker.count - 1 }
-  else tracker
-
-(* Room for one more peer: those quiet for longer than the window go
-   first, then the one whose last knock is oldest, the first taken on of
-   equals, as Python's min over the dict found it. *)
-let make_room tracker ~now =
-  let quiet = Peers.filter (fun _ held -> now -. last_at held > tracker.window) tracker.peers in
-  let tracker = Peers.fold (fun peer _ tracker -> forget peer tracker) quiet tracker in
-  if tracker.count < tracker.max_peers then tracker
+let create ?(window = default_window) ?(max_peers = default_max_peers) sequence =
+  let length = List.length sequence in
+  if length < 1 || length > max_ports then Error (Sequence_length length)
   else
-    match List.sort (fun (_, a) (_, b) -> Int.compare a.order b.order) (Peers.bindings tracker.peers) with
-    | [] -> tracker
-    | (peer, held) :: others ->
-      let oldest, _ =
-        List.fold_left
-          (fun (oldest, at) (peer, held) -> if last_at held < at then (peer, last_at held) else (oldest, at))
-          (peer, last_at held) others in
-      forget oldest tracker
+    match List.find_opt (fun port -> port < 0 || port > max_port) sequence with
+    | Some port -> Error (Port_out_of_range port)
+    | None ->
+      if not (window > 0. && window <= max_window) then Error (Bad_window window)
+      else if max_peers <= 0 then Error (Bad_max_peers max_peers)
+      else Ok { sequence; window = Float.to_int (window *. ns_per_second); max_peers; held = [] }
 
-let rec take count = function
-  | [] -> []
-  | item :: rest -> if count <= 0 then [] else item :: take (count - 1) rest
-
-let last count items =
-  let length = List.length items in
-  List.filteri (fun index _ -> index >= length - count) items
-
-let ports_of knocks = List.map fst knocks
+let sequence tracker = tracker.sequence
 
 let record tracker ~peer ~port ~now =
-  match tracker.rest with
-  | [] -> (tracker, port = tracker.first)
-  | _ :: _ -> (
-    let sequence = sequence tracker in
-    let length = List.length sequence in
-    match Peers.find_opt peer tracker.peers with
-    | None ->
-      if port <> tracker.first then (tracker, false)
-      else begin
-        let tracker = if tracker.count >= tracker.max_peers then make_room tracker ~now else tracker in
-        let held = { newest = (port, now); older = []; order = tracker.next_order } in
-        ( { tracker with
-            peers = Peers.add peer held tracker.peers;
-            count = tracker.count + 1;
-            next_order = tracker.next_order + 1 },
-          false )
-      end
-    | Some held ->
-      let recent = last length (List.filter (fun (_, at) -> now -. at <= tracker.window) (knocks held) @ [ (port, now) ]) in
-      (* Equal ports mean equal length, Python's first test. Every knock
-         kept is at most the window before now, so the span from the first
-         to now is too: Python's span test always held. *)
-      if List.equal Int.equal (ports_of recent) sequence then (forget peer tracker, true)
-      else begin
-        let rec keep size =
-          if size < 1 then []
-          else
-            let suffix = last size recent in
-            if List.equal Int.equal (ports_of suffix) (take size sequence) then suffix else keep (size - 1) in
-        match List.rev (keep (min (List.length recent) (length - 1))) with
-        | [] -> (forget peer tracker, false)
-        | newest :: older -> ({ tracker with peers = Peers.add peer { held with newest; older } tracker.peers }, false)
-      end)
+  let rings, held =
+    Signal_knock_laws.knocked String.equal tracker.sequence tracker.window tracker.max_peers tracker.held peer port now
+  in
+  ({ tracker with held }, rings)
 
 let method_prefixes = [ "GET "; "POST "; "PUT "; "DELETE "; "HEAD "; "OPTIONS "; "PATCH "; "CONNECT "; "TRACE " ]
 let host_prefix = "host:"

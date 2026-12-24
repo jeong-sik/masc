@@ -1,0 +1,51 @@
+(include_subdirs no)
+
+;; The Music Studio Lane Add-on worker (add-on OCaml RFC #60623, layer 7), run
+;; as `masc-addon-worker music-studio --project-root DIR`. It speaks MCP to the
+;; host on stdio, and asks the installed music programs about the songs. Who
+;; opens a song, what becomes of a request for a phrase and how a call is said
+;; to have ended is masc.studio_arrangement_laws; the manifest is written into
+;; the worker.
+
+(library
+ (name music_studio_worker)
+ (public_name masc.music_studio_worker)
+ ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
+ (flags (:standard -open Masc_sqlite3))
+ (libraries
+  digestif
+  eio
+  eio.unix
+  masc.addon_worker
+  masc.json_field
+  masc.lane_addon_call_context
+  masc.lane_addon_tool_result
+  masc.lane_worker_manifest
+  masc.lane_worker_reply
+  masc.lane_worker_server
+  masc.music_companion
+  masc.sqlite_file
+  masc.string_util
+  masc.studio_arrangement_laws
+  masc.tool_types
+  mcp_protocol
+  mcp_protocol.eio
+  unix
+  uuidm
+  yojson))
+
+; -m plain produces
+;   val read : string -> string option
+;   val file_list : string list
+; with each path relative to addons/music-studio. The sandbox holds only the
+; manifest, so nothing else of the package reaches the binary.
+
+(rule
+ (target music_studio_worker_files.ml)
+ (deps
+  (sandbox always)
+  ../../addons/music-studio/lane.toml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/music-studio))))

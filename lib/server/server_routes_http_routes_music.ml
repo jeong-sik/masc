@@ -67,31 +67,13 @@ let assets = [
 let studio_file dir = Filename.concat dir "studio-command.mjs"
 let asset_file dir name = Filename.concat (Filename.concat dir "studio-web") name
 
-(* Why the revision of the installed companion cannot be read. *)
-type unread =
-  | Not_on_path
-  | Unresolved of string
-  | Not_revisioned of string
-
 (* The installed companion against the one this build was made from
    (#57537). Studio runs either way: the state reports which music code it
    runs, and blocks nothing. *)
 type companion_revision =
   | Matches of string
   | Differs of { expected : string; actual : string }
-  | Unknown of { expected : string; reason : unread }
-
-(* The bundle the masc-alphatex on PATH links into. scripts/install-alphatex.sh
-   names each bundle by its revision. *)
-let bundle_of_viewer = function
-  | None -> Error Not_on_path
-  | Some viewer ->
-      match Unix.realpath viewer with
-      | exception Unix.Unix_error (error, _, _) -> Error (Unresolved (Unix.error_message error))
-      | path ->
-          let dir = Filename.dirname path in
-          if String_util.is_lowercase_sha256_hex (Filename.basename dir) then Ok dir
-          else Error (Not_revisioned dir)
+  | Unknown of { expected : string; reason : Music_companion.unread }
 
 let companion_revision ~expected = function
   | Error reason -> Unknown { expected; reason }
@@ -105,9 +87,9 @@ let companion_revision_json = function
       `Assoc ["state", `String "differs"; "expected", `String expected; "actual", `String actual]
   | Unknown { expected; reason } ->
       let reason = match reason with
-        | Not_on_path -> ["reason", `String "not_on_path"]
-        | Unresolved error -> ["reason", `String "unresolved"; "detail", `String error]
-        | Not_revisioned dir -> ["reason", `String "not_revisioned"; "detail", `String dir] in
+        | Music_companion.Not_on_path -> ["reason", `String "not_on_path"]
+        | Music_companion.Unresolved error -> ["reason", `String "unresolved"; "detail", `String error]
+        | Music_companion.Not_revisioned dir -> ["reason", `String "not_revisioned"; "detail", `String dir] in
       `Assoc (("state", `String "unknown") :: ("expected", `String expected) :: reason)
 
 let serves_studio dir =
@@ -118,8 +100,8 @@ let serves_studio dir =
 (* The served files and the revision reported come from one resolution. *)
 let resolve () =
   Systhread_host.run ~label:__FUNCTION__ (fun () ->
-    let bundle = bundle_of_viewer (Executable_path.absolute_on_path "masc-alphatex") in
-    let installation = match bundle, Executable_path.absolute_on_path "node" with
+    let bundle = Music_companion.bundle () in
+    let installation = match bundle, Music_companion.node () with
       | Ok dir, Some node when serves_studio dir -> Some (node, dir)
       | Ok _, _ | Error _, _ -> None in
     installation, bundle)

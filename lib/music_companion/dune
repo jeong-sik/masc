@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Where this computer has the programs that hold the songs of Music Studio.
+;; The server and the Music Studio worker look with the same function.
+
+(library
+ (name music_companion)
+ (public_name masc.music_companion)
+ (libraries masc.string_util masc_core unix))

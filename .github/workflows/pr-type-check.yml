@@ -80,7 +80,7 @@ on:
 permissions:
   contents: read
 
-# No `concurrency` group: no run of this workflow cancels another.
+# No `concurrency` group: two runs of one head never cancel each other.
 #
 # A cancelled run leaves `changes` and `type-check` check runs with a
 # cancelled conclusion on its head, and when one head has several check
@@ -95,9 +95,12 @@ permissions:
 # `cancel-in-progress: false` cancels the one left pending when a third run
 # of that head arrives.
 #
-# Cost: a push of a new head no longer cancels the run of the previous head,
-# which now runs to the end. Most runs skip `type-check` and end in under a
-# minute; a run that type-checks takes up to about ten minutes of a runner.
+# A new head does stop the runs of the heads before it: the first step of
+# `changes` cancels them by run id. Their check runs sit on commits the pull
+# request has left, so none of them is a required check of the new head. In the
+# day before 2026-12-24 about 410 of 1270 pull request runs were still going
+# when the next head arrived; most branches push their changelog fragment
+# within three minutes of opening, because the file is named after the number.
 
 jobs:
   changes:
@@ -105,6 +108,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: write # cancel the runs of older heads
     outputs:
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
@@ -112,6 +116,37 @@ jobs:
       radio_web: ${{ steps.filter.outputs.radio_web }}
       graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
     steps:
+      # A lower run number keeps a late run from stopping a newer one, and the
+      # head comparison leaves the second run of this same head alone. This job
+      # is a required check, so a refused API call shows on this step and does
+      # not fail the job. A fork's token cannot cancel runs.
+      - name: Stop the runs of this pull request's older heads
+        if: >-
+          github.event.action == 'synchronize'
+          && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          older="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs" \
+              -f branch="$HEAD_REF" -f event=pull_request -F per_page=50 \
+            | jq -r --arg repo "$GITHUB_REPOSITORY" --arg head "$HEAD_SHA" --argjson run "$GITHUB_RUN_NUMBER" '
+                .workflow_runs[]
+                | select(.head_repository.full_name == $repo and .head_sha != $head
+                         and .run_number < $run and .status != "completed")
+                | "\(.id) \(.head_sha)"')"
+          failed=0
+          while read -r id sha; do
+            [ -n "$id" ] || continue
+            printf 'stopping run %s of %s\n' "$id" "$sha"
+            gh api --silent --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || failed=1
+          done <<<"$older"
+          exit "$failed"
+
       # No checkout and no REST call. The file list is the difference between
       # the pull request's merge commit and its first parent (the base branch,
       # lower stack layers included), read with a blobless two-commit fetch:

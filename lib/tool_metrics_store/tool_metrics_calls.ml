@@ -1,0 +1,286 @@
+open Result.Syntax
+open Tool_metrics_sql
+module Hours = Map.Make (Int)
+
+let hour_of ts = Float.to_int (Float.floor ts) / Masc_time_constants.hour_int
+let start_of_hour hour = Float.of_int (hour * Masc_time_constants.hour_int)
+
+let caller_of_statement statement index =
+  match Sqlite3.column statement index with
+  | Sqlite3.Data.NULL -> Ok None
+  | Sqlite3.Data.TEXT text ->
+    Ok (if String.trim text = "" then None else Some text)
+  | ( Sqlite3.Data.NONE
+    | Sqlite3.Data.INT _
+    | Sqlite3.Data.FLOAT _
+    | Sqlite3.Data.BLOB _ ) as other ->
+    Error ("tool metric caller is not text: " ^ Sqlite3.Data.to_string_debug other)
+
+let select =
+  "SELECT e.ts, e.tool_name, e.disposition, e.duration_ms, s.result_bytes, \
+   c.failure_class, k.caller \
+   FROM tool_metric_events e \
+   LEFT JOIN tool_metric_result_sizes s ON s.record_id = e.record_id \
+   LEFT JOIN tool_metric_failure_classes c ON c.record_id = e.record_id \
+   LEFT JOIN tool_metric_callers k ON k.record_id = e.record_id"
+;;
+
+(* A tool and a Keeper are named by many calls. One string serves them all. *)
+let shared names name =
+  match Hashtbl.find_opt names name with
+  | Some kept -> kept
+  | None ->
+    Hashtbl.add names name name;
+    name
+;;
+
+let sample_of_statement ~names statement =
+  let* disposition =
+    Tool_metrics_series.disposition_of_string (Sqlite3.column_text statement 2)
+  in
+  (* NULL is a call whose size was not recorded, not a call of size zero. *)
+  let* result_bytes =
+    match Sqlite3.column statement 4 with
+    | Sqlite3.Data.NULL -> Ok None
+    | Sqlite3.Data.INT bytes -> Ok (Some (Int64.to_int bytes))
+    | (Sqlite3.Data.NONE | Sqlite3.Data.FLOAT _ | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _) as other ->
+      Error
+        ("tool metric result size is not an integer: " ^ Sqlite3.Data.to_string_debug other)
+  in
+  (* NULL is a failure whose class was not recorded, or a call that did not fail. *)
+  let* failure_class =
+    match Sqlite3.column statement 5 with
+    | Sqlite3.Data.NULL -> Ok None
+    | Sqlite3.Data.TEXT text ->
+      (match Tool_result.tool_failure_class_of_string text with
+       | Some failure_class -> Ok (Some failure_class)
+       | None -> Error ("unknown persisted tool metric failure class: " ^ text))
+    | (Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.FLOAT _ | Sqlite3.Data.BLOB _) as other ->
+      Error
+        ("tool metric failure class is not text: " ^ Sqlite3.Data.to_string_debug other)
+  in
+  let* caller = caller_of_statement statement 6 in
+  Ok
+    { Tool_metrics_series.ts = Sqlite3.column_double statement 0
+    ; tool_name = shared names (Sqlite3.column_text statement 1)
+    ; disposition
+    ; duration_ms = Sqlite3.column_double statement 3
+    ; result_bytes
+    ; failure_class
+    ; caller = Option.map (shared names) caller
+    }
+;;
+
+type row = { rowid : int; record_id : string }
+
+(* What the table holds in one snapshot. Rows are only ever added, under a
+   rowid above every other, or deleted by age. *)
+type extent = { last_row : row; first_ts : float }
+
+type held =
+  { file : Sqlite_database_file.t
+  ; first_hour : int  (** every stored call of this hour and later is in [hours] *)
+  ; read_to : row  (** the last row of the table when it was read *)
+  ; asked_hour : int  (** the first hour a read asked for since [hours] last lost any *)
+  ; hours : Tool_metrics_series.sample list Hours.t
+  ; names : (string, string) Hashtbl.t
+  }
+
+type t =
+  { calls : Tool_metrics_series.sample list Hours.t
+  ; stored_from : float  (** older calls in [calls] are no longer in the table *)
+  }
+
+(* [held] is replaced, and its [names] added to, only under [lock]. Everything
+   done under it is a blocking C call, so no fiber waits for the lock while
+   another fiber of its own thread has it. *)
+let lock = Mutex.create ()
+let held : held option ref = ref None
+let forget () = Mutex.protect lock (fun () -> held := None)
+
+let in_snapshot db f =
+  let* () = exec db ~operation:"begin reading tool metrics" "BEGIN" in
+  match f () with
+  | Ok value ->
+    let* () = exec db ~operation:"finish reading tool metrics" "COMMIT" in
+    Ok value
+  | Error _ as error ->
+    ignore (exec db ~operation:"roll back reading tool metrics" "ROLLBACK" : (unit, string) result);
+    error
+;;
+
+let extent db =
+  let operation = "read the extent of tool metrics" in
+  with_statement
+    db
+    ~operation
+    "SELECT rowid, record_id, (SELECT MIN(ts) FROM tool_metric_events) \
+     FROM tool_metric_events ORDER BY rowid DESC LIMIT 1"
+    (fun statement ->
+       let found = ref None in
+       let* (_ : int) =
+         fold_statement db statement ~operation ~f:(fun row ->
+           let last_row =
+             { rowid = Sqlite3.column_int row 0; record_id = Sqlite3.column_text row 1 }
+           in
+           found := Some { last_row; first_ts = Sqlite3.column_double row 2 };
+           Ok ())
+       in
+       Ok !found)
+;;
+
+let still_stored db { rowid; record_id } =
+  let operation = "find the last tool metric read" in
+  with_statement
+    db
+    ~operation
+    "SELECT 1 FROM tool_metric_events WHERE rowid = ?1 AND record_id = ?2"
+    (fun statement ->
+       let* () =
+         bind_all
+           db
+           statement
+           ~operation
+           [ Sqlite3.Data.INT (Int64.of_int rowid); Sqlite3.Data.TEXT record_id ]
+       in
+       let* rows = fold_statement db statement ~operation ~f:(fun _ -> Ok ()) in
+       Ok (rows = 1))
+;;
+
+let add_rows db ~names ~where values hours =
+  let operation = "read tool metric calls" in
+  with_statement db ~operation (select ^ where) (fun statement ->
+    let* () = bind_all db statement ~operation values in
+    let hours = ref hours in
+    let* (_ : int) =
+      fold_statement db statement ~operation ~f:(fun row ->
+        let* call = sample_of_statement ~names row in
+        let* () = Tool_metrics_series.validate_sample call in
+        hours := Hours.add_to_list (hour_of call.ts) call !hours;
+        Ok ())
+    in
+    Ok !hours)
+;;
+
+(* Every call from [hour] on. [None] when the table is empty. *)
+let load db ~file ~hour =
+  let* extent = extent db in
+  match extent with
+  | None -> Ok None
+  | Some { last_row; first_ts } ->
+    let names = Hashtbl.create 256 in
+    let* hours =
+      add_rows
+        db
+        ~names
+        ~where:" WHERE e.ts >= ?1"
+        [ Sqlite3.Data.FLOAT (start_of_hour hour) ]
+        Hours.empty
+    in
+    Ok
+      (Some
+         ( { file; first_hour = hour; read_to = last_row; asked_hour = hour; hours; names }
+         , first_ts ))
+;;
+
+let last_hour hours = Option.map fst (Hours.max_binding_opt hours)
+
+(* [kept] with the rows added since. Finding its last row again says that the
+   table was not rebuilt and that every row added since has a higher rowid.
+   [None] when that row is gone. *)
+let extend db (kept : held) ~hour =
+  let* extent = extent db in
+  let* same_table = still_stored db kept.read_to in
+  match extent with
+  | Some { last_row; first_ts } when same_table ->
+    let* hours =
+      (* [+e.ts] keeps SQLite on the rowid range, which is the short one. *)
+      add_rows
+        db
+        ~names:kept.names
+        ~where:" WHERE e.rowid > ?1 AND +e.ts >= ?2"
+        [ Sqlite3.Data.INT (Int64.of_int kept.read_to.rowid)
+        ; Sqlite3.Data.FLOAT (start_of_hour kept.first_hour)
+        ]
+        kept.hours
+    in
+    let asked_hour = Int.min hour kept.asked_hour in
+    let kept =
+      if Option.equal Int.equal (last_hour hours) (last_hour kept.hours)
+      then { kept with read_to = last_row; asked_hour; hours }
+      else
+        { kept with
+          read_to = last_row
+        ; first_hour = asked_hour
+        ; asked_hour = hour
+        ; hours = Hours.filter (fun held_hour _ -> held_hour >= asked_hour) hours
+        }
+    in
+    Ok (Some (kept, first_ts))
+  | Some _ | None -> Ok None
+;;
+
+let reaches kept ~file ~hour =
+  Sqlite_database_file.same kept.file file && kept.first_hour <= hour
+;;
+
+(* The snapshot is taken under the lock, so it is never older than the one
+   [held] came from. *)
+let extend_held db ~file ~hour =
+  Mutex.protect lock (fun () ->
+    match !held with
+    | Some kept when reaches kept ~file ~hour ->
+      let* extended = in_snapshot db (fun () -> extend db kept ~hour) in
+      held := Option.map fst extended;
+      Ok extended
+    | Some _ | None -> Ok None)
+;;
+
+(* A first read of a month takes seconds, so it does not hold the lock. Of two
+   that ran together, the one that reaches further back stays. *)
+let load_and_hold db ~file ~hour =
+  let* loaded = in_snapshot db (fun () -> load db ~file ~hour) in
+  Option.iter
+    (fun (kept, _) ->
+       Mutex.protect lock (fun () ->
+         match !held with
+         | Some other when reaches other ~file ~hour -> ()
+         | Some _ | None -> held := Some kept))
+    loaded;
+  Ok loaded
+;;
+
+let read ~file db ~since =
+  let hour = hour_of since in
+  let* extended = extend_held db ~file ~hour in
+  let* current =
+    match extended with
+    | Some _ -> Ok extended
+    | None -> load_and_hold db ~file ~hour
+  in
+  Ok
+    (match current with
+     | Some (kept, first_ts) -> { calls = kept.hours; stored_from = first_ts }
+     | None -> { calls = Hours.empty; stored_from = since })
+;;
+
+let iter { calls; stored_from } ~since ~f =
+  let from = Float.max since stored_from in
+  let rec each : Tool_metrics_series.sample list -> _ = function
+    | [] -> Ok ()
+    | call :: rest when call.ts < from -> each rest
+    | call :: rest ->
+      (match f call with
+       | Ok () -> each rest
+       | Error _ as error -> error)
+  in
+  let rec each_hour hours =
+    match Seq.uncons hours with
+    | None -> Ok ()
+    | Some ((_, calls), later) ->
+      (match each calls with
+       | Ok () -> each_hour later
+       | Error _ as error -> error)
+  in
+  each_hour (Hours.to_seq_from (hour_of since) calls)
+;;

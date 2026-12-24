@@ -1500,7 +1500,7 @@ let history_reader ~page ~limit ~project =
     Sqlite_read_cache.create ~storage:(Sqlite_file.Owned sqlite_journal)
       ~capacity:16 ~max_idle_per_path:1 ~configure:ignore
   in
-  let load db =
+  let load ~file:_ db =
     let* snapshot, changes =
       with_read_tx db (fun db ->
         let* () = require_schema db in

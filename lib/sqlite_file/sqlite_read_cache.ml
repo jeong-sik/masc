@@ -138,7 +138,7 @@ let read pool ~path ~follow ~present ~key ~valid ~cacheable ~error ~load =
     match List.assoc_opt key answers with
     | Some value when valid value -> Ok (value, remember value)
     | Some _ | None ->
-      match load reader.db with
+      match load ~file:reader.file reader.db with
       | Error _ as failure -> failure
       | Ok value ->
         let stable =

@@ -70,8 +70,10 @@ val read_series :
     store through
     {!insert}, {!prune} or {!iter_all} creates, so a database file that this
     version has not opened yet cannot be read here. Uses a private read-only
-    connection, without taking the writer lock. Month-long scans may take
-    about a second on a busy store; run this off the Eio event loop. *)
+    connection, without taking the writer lock. A read takes only the calls
+    added since the one before it, except that the first, and one that starts
+    earlier than those before it, reads its whole window: seconds for a month
+    on a busy store. Run this off the Eio event loop. *)
 
 type series_observation = {
   series : Tool_metrics_series.t;

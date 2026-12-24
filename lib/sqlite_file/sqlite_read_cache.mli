@@ -22,12 +22,13 @@ val read :
   valid:('value -> bool) ->
   cacheable:('value -> bool) ->
   error:(string -> 'err) ->
-  load:(Sqlite3.db -> ('value, 'err) result) ->
+  load:(file:Sqlite_database_file.t -> Sqlite3.db -> ('value, 'err) result) ->
   ('value option, 'err) result
 (** Resolve the selected file on each call. A missing file or one for
     which [present] is false returns [Ok None]. [key] is immutable and structurally comparable. [valid] checks any
     non-database constraints, such as moving window bounds. [load] must
-    consume one consistent snapshot and leave no transaction open.
+    consume one consistent snapshot and leave no transaction open; [file] is
+    the file its connection has open.
     A changing database or a partial result can be returned without
     remembering it. Errors retire the reader. *)
 

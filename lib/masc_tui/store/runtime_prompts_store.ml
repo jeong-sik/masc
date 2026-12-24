@@ -2,10 +2,12 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 let prompt_urgency_rank (p : Wire_prompts.prompt_item) =
-  if String.equal p.source "missing" then 0
-  else if p.has_override && p.override_default_moved then 1
-  else if p.has_override then 2
-  else 3
+  match p.source with
+  | Prompts_graphql_t.MISSING -> 0
+  | Prompts_graphql_t.(OVERRIDE | FILE) ->
+      if p.has_override && p.override_default_moved then 1
+      else if p.has_override then 2
+      else 3
 
 let focus_prompts ~pp_customized_only ~filter_query
     (cat : Wire_prompts.prompts_catalog) =

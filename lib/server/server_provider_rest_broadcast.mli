@@ -20,7 +20,9 @@
     alert; a list that cannot be read keeps the last one and tells nothing.
     Between
     wakes it waits for the next record, or until the earliest dated release on
-    any Keeper's walk, whichever comes first; it keeps no timer per Keeper. A
+    any Keeper's walk, whichever comes first; it keeps no timer per Keeper.
+    What a wake reads and compares is one job on the worker pool; the fiber
+    makes the announcements. A
     failed recomputation is logged and the previous values are kept, so the
     fiber never fails its switch. *)
 

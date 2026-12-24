@@ -386,9 +386,13 @@ the file has changed. A key that none of these tables has is an error and not a
 warning. A running server then goes on with the settings it has, and says where the
 key is.
 
-A server that starts on a file it refuses, or without one, comes up without Keepers.
+A server that refuses the accounts or the orders of its file comes up without Keepers.
 Its log and the dashboard say why. Correct the settings and save them, and the server
 starts the Keepers at once. The dashboard has the whole file under
 **Settings → Settings file**. When you corrected it in an editor of your
 own, choose **Read it now** on the Models screen, run `masc setup` once or restart the
 server. Any save does it too, on the Models screen or with `masc models connect`.
+
+A file that MASC cannot open, that is no TOML, or that has a wrong value in another
+setting keeps the server from starting, and the last lines it prints say why. A server
+that finds no file writes the one MASC ships with and starts on that.

@@ -89,8 +89,8 @@ the workspace.
 
 ## A server that waits for its settings
 
-A server that finds no `runtime.toml`, or one it refuses, still takes the workspace
-and its port. It comes up without Keepers and logs why, and `/health` says
+A server that refuses the accounts or the orders of `runtime.toml` still takes the
+workspace and its port. It comes up without Keepers and logs why, and `/health` says
 `setup_required` in `startup.model_runtime` to a signed-in caller. The owner can sign
 in and change the settings. The first save the server accepts starts the Keepers at
 once: a change on the Models screen or with `masc models connect`, a connected account,
@@ -98,6 +98,10 @@ or the whole file from the dashboard. When the file was corrected in an editor, 
 **Read it now** on the Models screen, run `masc setup` once, or
 restart the server. What each table takes is in the
 [runtime.toml reference](../RUNTIME-TOML-REFERENCE.md).
+
+A file that cannot be opened, that is no TOML, or that has a wrong value in another
+setting ends the server while it starts, and the last lines it prints say why. A server
+that finds no file writes the one MASC ships with and starts on that.
 
 ## Other commands
 

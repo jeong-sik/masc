@@ -4,6 +4,10 @@ module Priority = Server_thread_priority
 external own_priority : unit -> (int * int) option = "masc_test_own_priority"
 
 let print_own_flag = "--print-own-priority"
+let raise_flag = "--raise-and-print-own-priority"
+
+(* The priority the server gives its threads, xnu's BASEPRI_USER_INITIATED. *)
+let server_priority = 37
 
 let print_own () =
   match own_priority () with
@@ -11,7 +15,18 @@ let print_own () =
   | None -> print_endline "none"
 ;;
 
+let raise_and_print_own () =
+  let before = own_priority () in
+  match Priority.raise_all () with
+  | Priority.Kept when own_priority () = before -> print_own ()
+  | Priority.Kept -> failwith "the priority was kept and is another one"
+  | Priority.Raised -> failwith "the priority was raised"
+  | Priority.Not_mac -> failwith "this is no Mac"
+  | Priority.Refused error -> failwith (Unix.error_message error)
+;;
+
 let print_own_argv = [ Sys.executable_name; print_own_flag ]
+let niced_argv = [ "/usr/bin/nice"; "-n"; "10"; Sys.executable_name; raise_flag ]
 
 (* What this program says of its own first thread when [run] executes it with
    that output and waits for it to end. *)
@@ -26,12 +41,12 @@ let of_a_child run =
   | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _ -> fail "the child did not answer"
 ;;
 
-let forked output =
+let forked argv output =
   match Unix.fork () with
   | 0 ->
     (try
        Unix.dup2 output Unix.stdout;
-       Unix.execv Sys.executable_name (Array.of_list print_own_argv)
+       Unix.execv (List.hd argv) (Array.of_list argv)
      with
      | Unix.Unix_error _ -> Unix._exit 127)
   | pid -> snd (Unix.waitpid [] pid)
@@ -64,16 +79,22 @@ let test_every_later_thread_is_raised () =
   match Priority.raise_all () with
   | Priority.Refused error -> fail (Unix.error_message error)
   | Priority.Not_mac -> check place "nothing is read either" None ordinary
+  | Priority.Kept -> check place "the priority is the one it had" ordinary (own_priority ())
   | Priority.Raised ->
     let raised = own_priority () in
     (match ordinary, raised with
-     | Some (before, _), Some (after, _) ->
-       check bool "the calling thread is above ordinary threads" true (after > before)
+     | Some (before, policy), Some (after, _) ->
+       check int
+         (Printf.sprintf "the calling thread, which had %d under policy %d, is raised" before
+            policy)
+         server_priority after
      | None, _ | _, None -> fail "the priority of this thread was not read");
     check place "a system thread" raised (of_a_thread ());
     (* Before the first domain, after which OCaml refuses to fork. *)
     check place "a program run from a forked child is an ordinary one" ordinary
-      (of_a_child forked);
+      (of_a_child (forked print_own_argv));
+    check place "a program started with nice keeps its priority" ordinary
+      (of_a_child (forked niced_argv));
     check (pair place place) "a domain and a system thread of it" (raised, raised)
       (Domain.join (Domain.spawn (fun () -> own_priority (), of_a_thread ())));
     check place "so is a program the server starts" ordinary (of_a_child spawned);
@@ -84,6 +105,8 @@ let test_every_later_thread_is_raised () =
 let () =
   if Array.exists (String.equal print_own_flag) Sys.argv
   then print_own ()
+  else if Array.exists (String.equal raise_flag) Sys.argv
+  then raise_and_print_own ()
   else
     run "server thread priority"
       [ ( "macOS"

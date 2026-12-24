@@ -15,6 +15,10 @@ type outcome =
   | Raised
       (** The calling thread has the priority, and each later thread is given it
           as it starts. *)
+  | Kept
+      (** Nothing changed. The process was started with a priority of its own
+          (nice, taskpolicy, launchd), or macOS did not give the calling
+          thread this one. *)
   | Refused of Unix.error
       (** Nothing changed. [ENOSYS]: this macOS does not tell a process of its
           new threads. *)

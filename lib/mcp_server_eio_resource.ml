@@ -1600,12 +1600,16 @@ let handle_read_resource_eio ~sender state id params =
                          (match caller with
                           | Operator_admin -> Ok ()
                           | Named_reader agent_name ->
-                            if Attachment_store.has_ephemeral_pin store ~keeper:agent_name ~sha256
-                            then Ok ()
-                            else
-                              Error
-                                ( Mcp_error_code.Insufficient_scope
-                                , "Ephemeral attachment resource requires admin permission or matching keeper pin" ))
+                            (match Attachment_store.check_ephemeral_pin store ~keeper:agent_name ~sha256 with
+                             | Ok true -> Ok ()
+                             | Ok false ->
+                               Error
+                                 ( Mcp_error_code.Insufficient_scope
+                                 , "Ephemeral attachment resource requires admin permission or matching keeper pin" )
+                             | Error detail ->
+                               Error
+                                 ( Mcp_error_code.Internal_error
+                                 , Attachment_store.get_error_to_string (Attachment_store.Read_failed detail) )))
                      in
                      (match allowed with
                       | Error _ as err -> err

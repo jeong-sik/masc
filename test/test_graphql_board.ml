@@ -676,7 +676,7 @@ let test_attachment_node_is_the_posts_attachment () =
     read_node ~config ~caller:worker ~board_reader:(member_reader "bob")
       ~reads_attachment:(fun _ (meta : Attachment_store.meta) ->
         judged := meta.id :: !judged;
-        allow)
+        Ok allow)
       ~on:"Attachment" ~fields:attachment_fields
       (Graphql_node_ref.Attachment id)
   in

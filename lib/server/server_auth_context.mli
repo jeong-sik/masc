@@ -66,14 +66,15 @@ val board_reader_of
 
 (** Whether the caller may read a stored attachment. A durable one is open to
     every member. An ephemeral one is open to its uploader and to a caller who
-    sees a Keeper that holds it ({!visible_keeper_names}). Reads the pins on a
-    system thread. *)
+    sees a Keeper that holds it ({!visible_keeper_names}). [Error _] when none
+    of those pins is held and one of them could not be read. Reads the pins on
+    a system thread. *)
 val may_read_attachment
   :  state:Authz_state.t
   -> caller:Auth_gate.authenticated
   -> Attachment_store.t
   -> Attachment_store.meta
-  -> bool
+  -> (bool, Attachment_store.get_error) result
 
 (** D4 / #55931 access scopes for Keeper-scoped HTTP endpoints. On an
     Operator Keeper, "Admin session" below also covers a PAT whose scope

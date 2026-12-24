@@ -97,7 +97,10 @@ val serve_attachment_by_sha256 :
     then answers [404]. *)
 
 val serve_get_subpath :
-  may_read:(Attachment_store.t -> Attachment_store.meta -> bool) ->
+  may_read:
+    (Attachment_store.t ->
+    Attachment_store.meta ->
+    (bool, Attachment_store.get_error) result) ->
   extra_headers:(string * string) list ->
   base_path:string ->
   Httpun.Request.t ->
@@ -106,7 +109,8 @@ val serve_get_subpath :
 (** [GET /api/v1/attachments/limits], [<id>], [<id>/meta], [<id>/rendition],
     [<id>/pages/<n>], [<id>/rendition.pdf], and [<id>/text] for a caller the
     route has already admitted. [may_read] decides each attachment found; a
-    refusal answers [403 forbidden_ephemeral_scope]. The single-user route
+    refusal answers [403 forbidden_ephemeral_scope] and an [Error _]
+    [503 attachment_unreadable]. The single-user route
     passes the token rule above; {!Server_account_dashboard_bridge} passes its
     own. [extra_headers] go on every byte/rendition response and its [304]; the
     account server adds [Vary: Cookie] so that a browser asks again once the
@@ -114,7 +118,10 @@ val serve_get_subpath :
 
 val serve_get_subpath_with_runner :
   ?runner:Document_renderer.runner ->
-  may_read:(Attachment_store.t -> Attachment_store.meta -> bool) ->
+  may_read:
+    (Attachment_store.t ->
+    Attachment_store.meta ->
+    (bool, Attachment_store.get_error) result) ->
   extra_headers:(string * string) list ->
   base_path:string ->
   Httpun.Request.t ->

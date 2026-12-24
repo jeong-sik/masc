@@ -1704,10 +1704,10 @@ let test_multi_keeper_identical_ephemeral_capture_isolation () =
    with
    | Ok _ -> ()
    | Error err -> fail (Attachment_store.put_error_to_string err));
-  check bool "keeper-a pin evicted" false
-    (Attachment_store.has_ephemeral_pin store ~keeper:"keeper-a" ~sha256:sha);
-  check bool "keeper-b pin still held" true
-    (Attachment_store.has_ephemeral_pin store ~keeper:"keeper-b" ~sha256:sha);
+  check (result bool string) "keeper-a pin evicted" (Ok false)
+    (Attachment_store.check_ephemeral_pin store ~keeper:"keeper-a" ~sha256:sha);
+  check (result bool string) "keeper-b pin still held" (Ok true)
+    (Attachment_store.check_ephemeral_pin store ~keeper:"keeper-b" ~sha256:sha);
   let dir_a = Keeper_vision_tool.vision_store_dir ~base_path:base_dir ~keeper_name:"keeper-a" () in
   let dir_b = Keeper_vision_tool.vision_store_dir ~base_path:base_dir ~keeper_name:"keeper-b" () in
   let dir_c = Keeper_vision_tool.vision_store_dir ~base_path:base_dir ~keeper_name:"keeper-c" () in

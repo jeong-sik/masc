@@ -318,17 +318,10 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
              with
              | Error _ -> Error Store_failed
              | Ok false ->
-               (* A durable file can only have disappeared between reads.
-                  On an ephemeral file, distinguish a missing permission
-                  from a pin whose storage could not be read. *)
+               (* A durable file can only have disappeared between reads. *)
                (match meta.retention with
                 | Attachment_store.Durable -> Error Not_stored
-                | Ephemeral _ ->
-                  match Attachment_store.check_ephemeral_pin store
-                          ~keeper:keeper_name ~sha256:meta.sha256 with
-                  | Error _ -> Error Store_failed
-                  | Ok false -> Error Not_readable_by_keeper
-                  | Ok true -> Error Store_failed)
+                | Ephemeral _ -> Error Not_readable_by_keeper)
              | Ok true ->
                (match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
                 | Error _ -> Error Store_failed

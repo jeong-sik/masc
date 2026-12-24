@@ -1009,7 +1009,7 @@ let make_populated_model ~cols ~rows ~lang =
     |> Config_store.stage_patch ~full_key:"keeper.group"
          (Wire_config.Set_scalar
             { table = "keeper"; key = "group"; value = "MASC Platform" })
-    |> Config_store.apply_patch_response ~dry_run:true
+    |> Config_store.apply_patch_response ~dry_run:true ~ops:[]
          {
            applied = false;
            dry_run = true;

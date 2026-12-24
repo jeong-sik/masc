@@ -181,9 +181,12 @@ val clear_in_flight : t -> t
 val apply_patch_response :
   ?target:Wire_config.config_target ->
   dry_run:bool ->
+  ops:Wire_config.patch_op list ->
   Wire_config.patch_response ->
   t ->
   t
+(** [ops] are the edits the request carried. A save unstages those and keeps
+    an edit staged or changed while the save was out. *)
 val apply_patch_error :
   ?target:Wire_config.config_target -> dry_run:bool -> string -> t -> t
 

@@ -310,7 +310,7 @@ let execute_post t ~epoch req =
             in
             Some
               (Msg.Reply_config_patch
-                 { target = patch_req.target; dry_run = patch_req.dry_run; result })
+                 { target = patch_req.target; dry_run = patch_req.dry_run; ops = patch_req.ops; result })
         | Cmd.Post_tui_preference _ ->
             let result = post_ack t ~path ~body in
             Some

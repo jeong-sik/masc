@@ -30,14 +30,6 @@ let run_pending_editor ?(can_launch = fun () -> true)
     | None -> ()
   end
 
-let read_file_or_empty path =
-  match In_channel.open_bin path with
-  | ic ->
-      Fun.protect
-        ~finally:(fun () -> In_channel.close_noerr ic)
-        (fun () -> Ok (In_channel.input_all ic))
-  | exception Sys_error _ -> Ok ""
-
 let run_editor_roundtrip t ~suffix ?reference initial =
   ignore (Atomic.fetch_and_add t.Executor_state.wiki_editor_gen 1 : int);
   Atomic.set t.Executor_state.editor_active true;
@@ -311,9 +303,16 @@ let execute_editor_escape_hatch t target =
         match editor_file_path ~base_path:t.Executor_state.cli.base_path target with
       | None -> ()
       | Some path -> (
-          let initial =
-            match read_file_or_empty path with Ok s -> s | Error _ -> ""
-          in
+          match Safe_ops.read_file_opt_result path with
+          | Error err ->
+              (* An empty form here would replace the file on save. *)
+              emit_ack
+                ~label:(Say.make ~ko:"키퍼 TOML 읽기 실패" ~en:"Read Keeper TOML")
+                (Error
+                   (Msg.Transport
+                      (Health.Other_io (Safe_ops.read_file_error_to_string err))))
+          | Ok found -> (
+          let initial = Option.value found ~default:"" in
           match run_editor_roundtrip t ~suffix:".toml" initial with
           | Error abort ->
               let detail = Masc_cli_editor.abort_detail ~ko abort in
@@ -339,7 +338,7 @@ let execute_editor_escape_hatch t target =
                     emit_ack
                       ~label:(Say.make ~ko:"TOML 저장 실패" ~en:"Save TOML")
                       (Error (Msg.Transport (Health.Other_io err)))
-              end))
+              end)))
   | Cmd.Edit_wiki_page page ->
       if Atomic.get t.Executor_state.editor_active then ()
       else

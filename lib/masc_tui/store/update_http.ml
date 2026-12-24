@@ -1911,10 +1911,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_work.work_mutation ~now ~label ~attention_id ~decision_kind ~target_id ~keeper result m
   | Msg.Reply_tool_approval { keeper; approval_id; attention_id; decision; result } ->
       Update_http_work.tool_approval ~now ~keeper ~approval_id ~attention_id ~decision result m
-  | Msg.Reply_board_feed result ->
-      Update_http_knowledge.board_feed ~now result m
-  | Msg.Reply_board_feed_meta meta ->
-      Update_http_knowledge.board_feed_meta meta m
+  | Msg.Reply_board_feed { filter; result } ->
+      Update_http_knowledge.board_feed ~now ~filter result m
+  | Msg.Reply_board_feed_meta { filter; meta } ->
+      Update_http_knowledge.board_feed_meta ~filter meta m
   | Msg.Reply_board_thread { post_id; result } ->
       Update_http_knowledge.board_thread ~now ~post_id result m
   | Msg.Reply_board_thread_meta meta ->
@@ -3166,7 +3166,8 @@ let apply_http_reply ~now (m : Model.t) reply =
         | Some sort_by -> Knowledge_board_store.set_board_sort sort_by m.knowledge
         | None -> m.knowledge
       in
-      ({ m with config; lang; theme_preset; knowledge }, [])
+      let next = { m with config; lang; theme_preset; knowledge } in
+      (next, View_fetches.board_reads_for_new_filter ~before:m next)
   | Msg.Reply_tui_preferences (Error err) ->
       read_err_reply
         ~fail:
@@ -3193,12 +3194,12 @@ let apply_http_reply ~now (m : Model.t) reply =
           ~source:Health.Source_client_http ~ko:"설정 스키마 조회"
           ~en:"Config schema fetch" err
       else (m, [])
-  | Msg.Reply_config_patch { target; dry_run; result = Ok resp } ->
+  | Msg.Reply_config_patch { target; dry_run; ops; result = Ok resp } ->
       let matches_current =
         Config_store.equal_config_target target m.config.target
       in
       let config =
-        Config_store.apply_patch_response ~target ~dry_run resp m.config
+        Config_store.apply_patch_response ~target ~dry_run ~ops resp m.config
       in
       let next = { m with config } in
       if dry_run then
@@ -3228,7 +3229,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           else []
         in
         (next, refresh_cmds)
-  | Msg.Reply_config_patch { target; dry_run; result = Error err } ->
+  | Msg.Reply_config_patch { target; dry_run; ops = _; result = Error err } ->
       let config =
         Config_store.apply_patch_error ~target ~dry_run
           (Msg.http_error_detail err) m.config

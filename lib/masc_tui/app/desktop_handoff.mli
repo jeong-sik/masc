@@ -16,11 +16,13 @@ val resolve_artifact_export_dir :
 
 val build_artifact_export_filename :
   filename_stem:string -> id:string -> ext:string -> string
-(** Build a sanitized filename ([<safe_stem>-<short_id>.html|.md]) rejecting
-    extensions outside [.html] and [.md]. *)
+(** Build a sanitized filename ([<safe_stem>-<short_id><ext>]). [ext] is kept
+    for [.html], [.md], [.png], [.jpg], [.webp] and [.gif]. Any other becomes
+    [.bin], which {!is_safe_local_export_file} refuses. *)
 
 val is_safe_local_export_file : string -> bool
-(** [true] iff [path] is an existing regular file ending in [.html] or [.md]. *)
+(** [true] iff [path] is an existing regular file with an extension
+    {!build_artifact_export_filename} keeps. *)
 
 val wait_reap_pid :
   ?timeout_s:float -> ?cancelled:(unit -> bool) -> int -> (unit, string) result

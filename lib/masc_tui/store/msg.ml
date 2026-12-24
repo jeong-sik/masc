@@ -475,8 +475,14 @@ type http_reply =
       decision : Wire_approvals.tool_approval_decision;
       result : (Wire_approvals.tool_approval_outcome, http_error) result;
     }
-  | Reply_board_feed of (Wire_board.board_feed, http_error) result
-  | Reply_board_feed_meta of Wire_board.board_feed_meta
+  | Reply_board_feed of {
+      filter : Wire_board.Feed_filter.t;
+      result : (Wire_board.board_feed, http_error) result;
+    }
+  | Reply_board_feed_meta of {
+      filter : Wire_board.Feed_filter.t;
+      meta : Wire_board.board_feed_meta;
+    }
   | Reply_board_hearths of
       (Wire_board.board_hearth_entry list, http_error) result
   | Reply_board_thread of {
@@ -757,6 +763,7 @@ type http_reply =
   | Reply_config_patch of {
       target : Wire_config.config_target;
       dry_run : bool;
+      ops : Wire_config.patch_op list;
       result : (Wire_config.patch_response, http_error) result;
     }
   | Reply_mcp_action_refused of { modal : Nav.inline_action_kind; reason : string }

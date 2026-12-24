@@ -12,11 +12,16 @@ open Masc_tui_protocol
 
 val board_feed :
   now:Clock.Mono.t ->
+  filter:Wire_board.Feed_filter.t ->
   (Wire_board.board_feed, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
+(** A feed or a failure asked with another [filter] than the Board shows is
+    dropped: the change of filter sent the read that answers it, or the
+    Board sends it when it is shown again. *)
 
 val board_feed_meta :
+  filter:Wire_board.Feed_filter.t ->
   Wire_board.board_feed_meta ->
   Model.t ->
   Model.t * Cmd.t list

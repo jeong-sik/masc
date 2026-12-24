@@ -39,6 +39,10 @@ val press_vote :
 
 val clear_armed_vote : Knowledge_state.t -> Knowledge_state.t
 
+val board_filter : Knowledge_state.t -> Wire_board.Feed_filter.t
+(** The filter the Board shows now. A feed asked with another one is not its
+    answer. *)
+
 val apply_board :
   observed_at:Clock.Mono.t -> Wire_board.board_feed -> Knowledge_state.t -> Knowledge_state.t
 val apply_board_hearths :

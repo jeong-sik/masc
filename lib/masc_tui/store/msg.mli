@@ -257,8 +257,16 @@ type http_reply =
       result : (Wire_approvals.tool_approval_outcome, http_error) result;
     }
   (* Knowledge *)
-  | Reply_board_feed of (Wire_board.board_feed, http_error) result
-  | Reply_board_feed_meta of Wire_board.board_feed_meta
+  | Reply_board_feed of {
+      filter : Wire_board.Feed_filter.t;
+      result : (Wire_board.board_feed, http_error) result;
+    }
+      (** [filter] is the one the request was sent with. Two feeds with
+          different filters can be out at once. *)
+  | Reply_board_feed_meta of {
+      filter : Wire_board.Feed_filter.t;
+      meta : Wire_board.board_feed_meta;
+    }
   | Reply_board_hearths of
       (Wire_board.board_hearth_entry list, http_error) result
   | Reply_board_thread of {
@@ -543,6 +551,7 @@ type http_reply =
   | Reply_config_patch of {
       target : Wire_config.config_target;
       dry_run : bool;
+      ops : Wire_config.patch_op list;  (** The edits the request carried. *)
       result : (Wire_config.patch_response, http_error) result;
     }
   | Reply_mcp_action_refused of { modal : Nav.inline_action_kind; reason : string }

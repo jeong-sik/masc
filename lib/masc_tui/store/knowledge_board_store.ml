@@ -473,6 +473,13 @@ let toggle_succession_chain ~root_id t =
   in
   { next with Knowledge_state.selected_index; scroll_offset }
 
+let board_filter (t : Knowledge_state.t) =
+  {
+    Wire_board.Feed_filter.sort_by = t.board_sort_by;
+    hearth = t.board_hearth;
+    signal_only = t.board_signal_only;
+  }
+
 let apply_board ~observed_at feed t =
   (* Keep the row the reader was on. An uncached jump target comes first, so a
      feed that now lists it selects its row and the detail keeps showing it;

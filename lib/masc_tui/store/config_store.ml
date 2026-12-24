@@ -1125,7 +1125,7 @@ let clear_in_flight t =
   in
   { t with dry_run_preview; save_state }
 
-let apply_patch_response ?target ~dry_run (resp : Wire_config.patch_response) t =
+let apply_patch_response ?target ~dry_run ~ops (resp : Wire_config.patch_response) t =
   let req_target = Option.value target ~default:t.target in
   let matches_current = equal_config_target req_target t.target in
   if dry_run then
@@ -1138,14 +1138,20 @@ let apply_patch_response ?target ~dry_run (resp : Wire_config.patch_response) t 
       | Some _ as sid -> sid
       | None -> t.last_snapshot_id
     in
+    let unsaved = String_map.filter (fun _ op -> not (List.mem op ops)) in
     let dirty_by_target =
-      List.filter (fun (tg, _) -> not (equal_config_target tg req_target))
+      List.filter_map
+        (fun (tg, dirty) ->
+          if not (equal_config_target tg req_target) then Some (tg, dirty)
+          else
+            let dirty = unsaved dirty in
+            if String_map.is_empty dirty then None else Some (tg, dirty))
         t.dirty_by_target
     in
     if matches_current then
       {
         t with
-        dirty_fields = String_map.empty;
+        dirty_fields = unsaved t.dirty_fields;
         dirty_by_target;
         discard_confirm_armed = false;
         dry_run_preview = Dry_run_idle;

@@ -15768,7 +15768,35 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
   Alcotest.(check bool) "UX-09 explicit /lang en updates lang" true
     (Say.equal_lang m_explicit_en.lang Say.Lang_en);
   Alcotest.(check bool) "UX-09 explicit /lang clears cli_lang_override" false
-    m_explicit_en.cli_lang_override
+    m_explicit_en.cli_lang_override;
+  (* The Board is asked while the saved sort is still on its way. *)
+  let m_board = Model.initial ~auth_session:Rbac.admin_session () in
+  let m_board =
+    { m_board with
+      nav = { m_board.nav with workspace = Nav.Knowledge };
+      knowledge = Knowledge_store.set_tab Nav.Knowledge_board m_board.knowledge }
+  in
+  let _, cmds =
+    Update.step ~now:t0 m_board
+      (Msg.Http_reply
+         {
+           epoch = m_board.epoch;
+           reply =
+             Msg.Reply_tui_preferences (Ok { server_prefs with board_sort = Some "hot" });
+         })
+  in
+  Alcotest.(check int) "the saved sort asks for the Board again" 1
+    (List.length
+       (List.filter
+          ((function
+            | Cmd.Http_get
+                { req =
+                    Cmd.Get_board_feed
+                      { filter = { Wire_board.Feed_filter.sort_by = Wire_board.Sort_hot; _ }; _ }
+                ; _ } ->
+                true
+            | _ -> false) [@warning "-4"])
+          (Cmd.flatten cmds)))
 
 let test_ux_batch2_modals_settings_overlays () =
   let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
@@ -19168,13 +19196,17 @@ let test_ux_sweep_12_fixes () =
            epoch = m_board_cold.epoch;
            reply =
              Msg.Reply_board_feed
-               (Ok
-                  {
-                    Wire_board.posts = [ post1; post2 ];
-                    count = 2;
-                    sort_by = "recent";
-                    signal_only = true;
-                  });
+               {
+                 filter = Knowledge_board_store.board_filter m_board_cold.knowledge;
+                 result =
+                   Ok
+                    {
+                      Wire_board.posts = [ post1; post2 ];
+                      count = 2;
+                      sort_by = "recent";
+                      signal_only = true;
+                    };
+               };
          })
   in
   Alcotest.(check bool)
@@ -21707,13 +21739,17 @@ let test_work_and_board_crud_requests_and_guards () =
            epoch = m_board0.epoch;
            reply =
              Msg.Reply_board_feed
-               (Ok
-                  {
-                    Wire_board.posts = [ sample_post ];
-                    count = 1;
-                    sort_by = "recent";
-                    signal_only = true;
-                  });
+               {
+                 filter = Knowledge_board_store.board_filter m_board0.knowledge;
+                 result =
+                   Ok
+                    {
+                      Wire_board.posts = [ sample_post ];
+                      count = 1;
+                      sort_by = "recent";
+                      signal_only = true;
+                    };
+               };
          })
   in
   let m_reply_r, _ =
@@ -27392,13 +27428,17 @@ let test_uncached_knowledge_jumps () =
            epoch = m.epoch;
            reply =
              Msg.Reply_board_feed
-               (Ok
-                  {
-                    Wire_board.posts;
-                    count = List.length posts;
-                    sort_by = "recent";
-                    signal_only = true;
-                  });
+               {
+                 filter = Knowledge_board_store.board_filter m.knowledge;
+                 result =
+                   Ok
+                    {
+                      Wire_board.posts;
+                      count = List.length posts;
+                      sort_by = "recent";
+                      signal_only = true;
+                    };
+               };
          })
   in
   let fed_first, fed_first_cmds = feed_reply jumped [ listed ] in
@@ -37085,6 +37125,9 @@ let () =
                            {
                              target = Wire_config.Target_keeper "alpha";
                              dry_run = false;
+                             ops =
+                               [ Wire_config.Set_scalar
+                                   { table = "keeper"; key = "model"; value = "m1" } ];
                              result = Ok resp;
                            };
                      })
@@ -37119,6 +37162,104 @@ let () =
               Alcotest.(check bool)
                 "stale alpha schema error does not fail beta schema slot" false
                 (match m3.config.schema with Observed.Failed _ -> true | _ -> false));
+          Alcotest.test_case
+            "an edit made while a settings save is out stays staged" `Quick
+            (fun () ->
+              let set key value =
+                Wire_config.Set_scalar { table = "keeper"; key; value }
+              in
+              let stage key value =
+                Config_store.stage_patch ~full_key:("keeper." ^ key) (set key value)
+              in
+              let sent = [ set "group" "g1"; set "model" "m1" ] in
+              let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+              let config =
+                Config_store.empty
+                |> Config_store.set_target (Wire_config.Target_keeper "alpha")
+                |> stage "group" "g1" |> stage "model" "m1"
+                |> Config_store.mark_save_in_flight
+                |> stage "model" "m2" |> stage "voice" "v1"
+              in
+              let resp : Wire_config.patch_response =
+                {
+                  applied = true;
+                  dry_run = false;
+                  target = "keeper:alpha";
+                  changed = true;
+                  before_sha256 = "a";
+                  new_sha256 = "b";
+                  snapshot_id = None;
+                  snapshot_path = None;
+                  reload_scope = Wire_config.Next_turn;
+                  unified_diff = "";
+                  diff_hunks = [];
+                  validation_warnings = [];
+                }
+              in
+              let saved, _ =
+                Update.step ~now:t1 { m0 with config }
+                  (Msg.Http_reply
+                     {
+                       epoch = m0.epoch;
+                       reply =
+                         Msg.Reply_config_patch
+                           {
+                             target = Wire_config.Target_keeper "alpha";
+                             dry_run = false;
+                             ops = sent;
+                             result = Ok resp;
+                           };
+                     })
+              in
+              let staged (config : Config_store.t) =
+                List.map fst (Config_store.String_map.bindings config.dirty_fields)
+              in
+              Alcotest.(check (list string)) "the saved edit is gone, the later two stay"
+                [ "keeper.model"; "keeper.voice" ] (staged saved.config);
+              let returned =
+                saved.config
+                |> Config_store.set_target (Wire_config.Target_keeper "beta")
+                |> Config_store.set_target (Wire_config.Target_keeper "alpha")
+              in
+              Alcotest.(check (list string)) "they are still there after another target"
+                [ "keeper.model"; "keeper.voice" ] (staged returned));
+          Alcotest.test_case
+            "a Board feed asked with another filter does not replace the list" `Quick
+            (fun () ->
+              let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+              let old_filter = Knowledge_board_store.board_filter m0.knowledge in
+              let m =
+                { m0 with
+                  knowledge = Knowledge_board_store.set_board_sort Wire_board.Sort_hot m0.knowledge }
+              in
+              let reply (m : Model.t) filter result =
+                fst
+                  (Update.step ~now:t1 m
+                     (Msg.Http_reply
+                        { epoch = m.epoch; reply = Msg.Reply_board_feed { filter; result } }))
+              in
+              let feed count =
+                Ok { Wire_board.posts = []; count; sort_by = "hot"; signal_only = true }
+              in
+              let count (m : Model.t) =
+                Option.map (fun (feed : Wire_board.board_feed) -> feed.count)
+                  (Observed.to_option m.knowledge.board)
+              in
+              let current =
+                reply m (Knowledge_board_store.board_filter m.knowledge) (feed 2)
+              in
+              Alcotest.(check (option int)) "the feed for this filter is shown" (Some 2)
+                (count current);
+              let late = reply current old_filter (feed 9) in
+              Alcotest.(check (option int)) "the late feed is dropped" (Some 2) (count late);
+              Alcotest.(check bool) "the list still counts as fresh" false
+                (Observed.is_stale late.knowledge.board);
+              let failed =
+                reply current old_filter
+                  (Error (Msg.Http_error { status = 500; body = "boom"; api_error = None }))
+              in
+              Alcotest.(check bool) "a late failure does not mark the list stale" false
+                (Observed.is_stale failed.knowledge.board));
           Alcotest.test_case
             "Knowledge_store multi-doc tabs: closed-sum identity, FIFO cap, dedup, cycling, neighbor fallback, layout rect"
             `Quick

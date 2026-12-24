@@ -634,9 +634,9 @@ let test_streams_and_d4_elevations () =
     [
       Cmd.Get_board_feed
         {
-          sort_by = "recent";
-          hearth = None;
-          signal_only = false;
+          filter =
+            { Wire_board.Feed_filter.sort_by = Wire_board.Sort_recent; hearth = None;
+              signal_only = false };
           limit = Some 20;
           offset = None;
         };

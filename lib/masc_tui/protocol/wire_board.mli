@@ -181,3 +181,14 @@ val board_sort_of_string : string -> board_sort option
 val board_sort_to_string : board_sort -> string
 val equal_board_sort : board_sort -> board_sort -> bool
 val next_board_sort : board_sort -> board_sort
+
+(** Which posts a feed was asked for. *)
+module Feed_filter : sig
+  type t = {
+    sort_by : board_sort;
+    hearth : string option;
+    signal_only : bool;
+  }
+
+  val equal : t -> t -> bool
+end

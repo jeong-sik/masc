@@ -652,16 +652,7 @@ let active_local_operator_admin (state : Authz_state.t) =
       Authz_external_identity.local_operator
   with
   | None -> None
-  | Some user_id ->
-    let subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id) in
-    let not_pending =
-      match Authz_state.revocation state subject with
-      | Authz_records.Revocation_state.Not_pending -> true
-      | Authz_records.Revocation_state.Pending -> false
-    in
-    if Authz_principal_state.is_admin state.Authz_state.principals user_id && not_pending
-    then Some user_id
-    else None
+  | Some user_id -> if Authz_state.acts_as_admin state user_id then Some user_id else None
 ;;
 
 let local_operator_available t ~base_path =

@@ -94,20 +94,17 @@ let authenticate (trusted : Authz_zone.trusted) ~now_ms token =
     ->
     if not (Token.Digest.equal secret_digest (Token.secret_digest token))
     then Error Secret_differs
+    else if Authz_state.is_held state (Subject.Pat pat_id)
+    then Error Revocation_pending
     else (
-      match Authz_state.revocation state (Subject.Pat pat_id) with
-      | Revocation_state.Pending -> Error Revocation_pending
-      | Revocation_state.Not_pending ->
-        if not (Authz_principal_state.is_active state.principals user_id)
-        then Error (Principal_inactive user_id)
-        else (
-          match Authz_state.revocation state (Subject.Principal (Principal.Human user_id)) with
-          | Revocation_state.Pending -> Error (Principal_revocation_pending user_id)
-          | Revocation_state.Not_pending ->
-            let expires_at =
-              Option.map (fun at_ms -> Float.of_int at_ms /. ms_per_second) expires_at_ms
-            in
-            Ok { user_id; pat_id; pat_scope = { Pat_scope.scope; expires_at } }))
+      match Authz_state.standing state user_id with
+      | Authz_state.Inactive -> Error (Principal_inactive user_id)
+      | Authz_state.Held -> Error (Principal_revocation_pending user_id)
+      | Authz_state.Acting ->
+        let expires_at =
+          Option.map (fun at_ms -> Float.of_int at_ms /. ms_per_second) expires_at_ms
+        in
+        Ok { user_id; pat_id; pat_scope = { Pat_scope.scope; expires_at } })
 ;;
 
 let revoke zone ~user_id pat_id =

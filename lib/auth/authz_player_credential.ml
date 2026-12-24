@@ -96,10 +96,9 @@ let authenticate (trusted : Authz_zone.trusted) ~now_ms token =
       } ->
     if not (Token.Digest.equal secret_digest (Token.secret_digest token))
     then Error Secret_differs
-    else (
-      match Authz_state.revocation state (Subject.Player_credential credential_id) with
-      | Revocation_state.Pending -> Error Revocation_pending
-      | Revocation_state.Not_pending -> Ok { player_name; credential_id; expires_at_ms })
+    else if Authz_state.is_held state (Subject.Player_credential credential_id)
+    then Error Revocation_pending
+    else Ok { player_name; credential_id; expires_at_ms }
 ;;
 
 let revoke zone ~author credential_id =

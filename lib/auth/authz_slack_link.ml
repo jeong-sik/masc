@@ -123,15 +123,13 @@ let active_link (trusted : Authz_zone.trusted) ~team_id ~slack_user_id =
   match Authz_slack_link_state.link_of_account state.slack_links ~team_id ~slack_user_id with
   | None -> Error Not_linked
   | Some (link_id, user_id) ->
-    (match Authz_state.revocation state (Subject.Slack_link link_id) with
-     | Revocation_state.Pending -> Error (Link_revocation_pending user_id)
-     | Revocation_state.Not_pending ->
-       if not (Authz_principal_state.is_active state.principals user_id)
-       then Error (Principal_inactive user_id)
-       else (
-         match Authz_state.revocation state (Subject.Principal (Principal.Human user_id)) with
-         | Revocation_state.Pending -> Error (Principal_revocation_pending user_id)
-         | Revocation_state.Not_pending -> Ok (link_id, user_id)))
+    if Authz_state.is_held state (Subject.Slack_link link_id)
+    then Error (Link_revocation_pending user_id)
+    else (
+      match Authz_state.standing state user_id with
+      | Authz_state.Inactive -> Error (Principal_inactive user_id)
+      | Authz_state.Held -> Error (Principal_revocation_pending user_id)
+      | Authz_state.Acting -> Ok (link_id, user_id))
 ;;
 
 let owner trusted ~team_id ~slack_user_id =

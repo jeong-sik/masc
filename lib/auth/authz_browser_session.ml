@@ -152,21 +152,18 @@ let authenticate (trusted : Authz_zone.trusted) ~now_ms (cookie : Cookie.t) =
            secret_digest
            (Authz_session_event.Secret_digest.of_secret cookie.Cookie.secret))
     then Error Secret_differs
+    else if Authz_state.is_held state (Subject.Session cookie.Cookie.session_id)
+    then Error Revocation_pending
     else (
-      match Authz_state.revocation state (Subject.Session cookie.Cookie.session_id) with
-      | Revocation_state.Pending -> Error Revocation_pending
-      | Revocation_state.Not_pending ->
-        if not (Authz_principal_state.is_active state.principals user_id)
-        then Error (Principal_inactive user_id)
-        else (
-          match Authz_state.revocation state (Subject.Principal (Principal.Human user_id)) with
-          | Revocation_state.Pending -> Error (Principal_revocation_pending user_id)
-          | Revocation_state.Not_pending ->
-            Ok
-              { user_id
-              ; session_id = cookie.Cookie.session_id
-              ; expires_at_ms = issued_at_ms + Authz_session_state.lifetime_ms
-              }))
+      match Authz_state.standing state user_id with
+      | Authz_state.Inactive -> Error (Principal_inactive user_id)
+      | Authz_state.Held -> Error (Principal_revocation_pending user_id)
+      | Authz_state.Acting ->
+        Ok
+          { user_id
+          ; session_id = cookie.Cookie.session_id
+          ; expires_at_ms = issued_at_ms + Authz_session_state.lifetime_ms
+          })
 ;;
 
 let sign_out zone ~user_id session_id =

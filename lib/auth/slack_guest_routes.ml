@@ -286,11 +286,7 @@ let connection_name = function
 let listed t state id status (grant_id, { Gs.engine_name; subject }) =
   match subject with
   | E.By_code { team_id; slack_user_id; owner_link } when Authz_record.Hash.equal owner_link id ->
-    let pending =
-      match S.revocation state (Authz_records.Subject.Slack_guest_grant grant_id) with
-      | Authz_records.Revocation_state.Pending -> true
-      | Authz_records.Revocation_state.Not_pending -> false
-    in
+    let pending = S.is_held state (Authz_records.Subject.Slack_guest_grant grant_id) in
     let guest =
       { keeper_name = Engine_name.to_string engine_name; grant_id
       ; sender_team_id = Slack_team_id.to_string team_id

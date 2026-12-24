@@ -5,7 +5,6 @@ let ( let* ) = Result.bind
 module Exchange = Oidc_slack_exchange
 module Transaction = Oidc_login_transaction
 module Subject = Authz_records.Subject
-module Revocation_state = Authz_records.Revocation_state
 
 type clients =
   { shared : Login_client.t option
@@ -83,12 +82,6 @@ let unbound_to_string = function
 
 let check condition error = if condition then Ok () else Error error
 
-let not_pending state subject error =
-  match Authz_state.revocation state subject with
-  | Revocation_state.Not_pending -> Ok ()
-  | Revocation_state.Pending -> Error error
-;;
-
 (* Whether the session that started the link still acts for its person, with
    the checks of Authz_browser_session.authenticate except the secret, which
    neither the callback nor a Slack message can show. *)
@@ -99,9 +92,13 @@ let acting (state : Authz_state.t) ~now_ms ~person ~session =
       (Authz_session_state.find_active state.sessions session ~now_ms)
   in
   let* () = check (Authz_types.User_id.equal user_id person) Session_of_another in
-  let* () = not_pending state (Subject.Session session) Session_revocation_pending in
-  let* () = check (Authz_principal_state.is_active state.principals person) Person_inactive in
-  not_pending state (Subject.Principal (Authz_types.Principal.Human person)) Person_revocation_pending
+  let* () =
+    check (not (Authz_state.is_held state (Subject.Session session))) Session_revocation_pending
+  in
+  match Authz_state.standing state person with
+  | Authz_state.Acting -> Ok ()
+  | Authz_state.Inactive -> Error Person_inactive
+  | Authz_state.Held -> Error Person_revocation_pending
 ;;
 
 (* [browser] is the person whose session cookie came with the callback, if one

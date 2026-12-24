@@ -625,25 +625,13 @@ type engine_keeper_admission =
   | Unregistered_keeper
   | Authz_uncertain
 
-let principal_active_and_unheld state user_id =
-  Ps.is_active state.Authz_state.principals user_id
-  &&
-  match
-    Authz_state.revocation
-      state
-      (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
-  with
-  | Authz_records.Revocation_state.Not_pending -> true
-  | Authz_records.Revocation_state.Pending -> false
-;;
-
 let trusted_engine_keeper_admission (trusted : Authz_zone.trusted) engine_name =
   let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   match Authz_keeper_state.engine_owner authz_state.Authz_state.keepers engine_name with
   | None -> Unregistered_keeper
   | Some Authz_keeper_state.Operator -> Registered_operator_keeper
   | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
-      if principal_active_and_unheld authz_state owner then
+      if Authz_state.acts authz_state owner then
         let runtime_assigned =
           match Authz_keeper_state.find authz_state.Authz_state.keepers ~owner keeper_id with
           | Some keeper -> keeper.Authz_keeper_state.runtime
@@ -702,7 +690,7 @@ let patch_owner_standing_of reading owner =
   | Records_unread, Ok (_ : Authz_types.User_id.t) -> Patch_owner_unread
   | Records trusted, Ok user_id ->
     let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-    if principal_active_and_unheld authz_state user_id
+    if Authz_state.acts authz_state user_id
     then Patch_owner_active
     else Patch_owner_inactive
 ;;
@@ -720,7 +708,7 @@ let active_authz_keeper_names () =
          |> List.filter_map
               (fun
                 (owner, (_ : Authz_types.Keeper_id.t), (keeper : Authz_keeper_state.keeper)) ->
-                if principal_active_and_unheld authz_state owner
+                if Authz_state.acts authz_state owner
                 then Some (Authz_types.Engine_name.to_string keeper.engine_name)
                 else None)
        in
@@ -785,7 +773,7 @@ let multi_account ~zone ~base_path ~now request claim =
     else on_trusted (fun (_ : Authz_zone.trusted) (_ : Authz_state.t) -> Ok ())
   | Own_account { user_id; provider_account_id } ->
     on_trusted (fun (_ : Authz_zone.trusted) state ->
-      if principal_active_and_unheld state user_id
+      if Authz_state.acts state user_id
       then (
         let ( let* ) = Result.bind in
         let* runtime_root = person_root ~base_path state user_id in
@@ -1027,7 +1015,7 @@ let authorize_person request (person : _ person_sealed) =
        Error (No_operator_keeper keeper_name)
      | Own_account { user_id; provider_account_id } ->
        on_trusted zone (fun (_ : Authz_zone.trusted) state ->
-         if principal_active_and_unheld state user_id
+         if Authz_state.acts state user_id
          then (
            let ( let* ) = Result.bind in
            let* runtime_root = person_root ~base_path state user_id in
@@ -1258,7 +1246,7 @@ let authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id reques
     then Error (Not_the_account_key requested_id)
     else
       on_trusted zone (fun (_ : Authz_zone.trusted) state ->
-        if principal_active_and_unheld state user_id
+        if Authz_state.acts state user_id
         then (
           let* () =
             Result.map_error

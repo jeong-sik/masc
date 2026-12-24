@@ -68,7 +68,7 @@ it('says that nothing calls an account only when the server runs the settings th
   const account = makeAccount('a', 0, { standing: null })
   const codex = makeService('codex', [account])
   const words = (running: boolean) =>
-    accountWords(makeSettings({ running, services: [codex], keepers: [makeKeeper('planner', null, { outsideOrders: true })] }), codex, account, NOW).ko
+    accountWords(makeSettings({ running, services: [codex], keepers: [makeKeeper('planner', null)] }), codex, account, NOW).ko
   expect(words(true)).toBe('부르는 곳이 없습니다')
   expect(words(false)).toBe('상태를 모릅니다')
 })

@@ -196,12 +196,12 @@ let set_apart (settings : Wire_models.t) =
     (fun (k : keeper) -> if k.follows_default then None else Some k.name)
     settings.keepers
 
-(* The default is not an order, and one Keeper was given something else too. *)
+(* The default names no order, and what one Keeper was given names none either. *)
 let on_no_order (settings : Wire_models.t) =
   let is_off (k : keeper) = k.follows_default || String.equal k.name "novelist" in
   let off (k : keeper) =
     if is_off k then
-      { k with order = None; outside_orders = true; next = None; next_after = []; skipped = [] }
+      { k with order = None; next = None; next_after = []; skipped = [] }
     else k
   in
   { settings with default_order = None; keepers = List.map off settings.keepers }
@@ -209,7 +209,7 @@ let on_no_order (settings : Wire_models.t) =
 let test_keepers_on_no_order_take_the_default_along () =
   let settings = on_no_order Fixture.settings in
   let all =
-    List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings Outside_orders)
+    List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings)
   in
   Alcotest.check changes "one of them is assigned by name"
     [ Assign { keepers = [ "planner" ]; order = Some "main" } ]
@@ -221,27 +221,22 @@ let test_keepers_on_no_order_take_the_default_along () =
     ]
     (made settings (Put_keepers { keepers = all; order = "main" }))
 
-let test_the_first_order_leaves_who_has_something_else () =
+let test_everybody_goes_by_the_first_order () =
   let spec = List.hd (specs Fixture.settings "reviewers") in
-  let answered = { (on_no_order Fixture.settings) with orders = [] } in
-  let first settings =
-    made settings (New_order { name = "main"; call = { spec; describe = None } })
-  in
-  let order = Set_order { order = "main"; steps = [ spec ]; max_context = None } in
-  Alcotest.check changes "whoever was given something else stays with it"
-    [ order ] (first answered);
+  let settings = { (on_no_order Fixture.settings) with orders = [] } in
+  Alcotest.check changes "it is the default, and whoever was given a name of none follows it"
+    [
+      Set_order { order = "main"; steps = [ spec ]; max_context = None };
+      Setting (Set_default { order = "main" });
+      Assign { keepers = set_apart settings; order = None };
+    ]
+    (made settings (New_order { name = "main"; call = { spec; describe = None } }));
   let line =
-    Models_choice.current answered (Models_choice.start answered (First_of None))
+    Models_choice.current settings (Models_choice.start settings (First_of None))
   in
   Alcotest.(check (option string)) "and it is called what a first order always is"
     (Some "main")
-    (Option.map (Models_decision.new_name answered None) line);
-  let waiting (k : keeper) =
-    { k with order = None; follows_default = true; outside_orders = false }
-  in
-  Alcotest.check changes "it is the default when nobody has anything else"
-    [ order; Setting (Set_default { order = "main" }) ]
-    (first { answered with keepers = List.map waiting answered.keepers })
+    (Option.map (Models_decision.new_name settings None) line)
 
 let test_an_order_everybody_uses () =
   let settings = Fixture.settings in
@@ -666,10 +661,6 @@ let test_an_order_that_answers_for_another () =
     (comes_to Answers settings (planner settings.keepers));
   Alcotest.(check bool) "its last call failed and nobody is left after it" true
     (comes_to Retried passed_on last);
-  Alcotest.(check bool) "after that one it leaves the orders" true
-    (comes_to Outside passed_on { last with outside_orders = true });
-  Alcotest.(check bool) "it starts outside them" true
-    (comes_to Outside passed_on { last with next = None; outside_orders = true });
   Alcotest.(check bool) "it calls nobody" true
     (comes_to Stuck passed_on { last with next = None })
 
@@ -700,7 +691,7 @@ let () =
           Alcotest.test_case "on no order" `Quick
             test_keepers_on_no_order_take_the_default_along;
           Alcotest.test_case "the first order" `Quick
-            test_the_first_order_leaves_who_has_something_else;
+            test_everybody_goes_by_the_first_order;
           Alcotest.test_case "all of them" `Quick test_an_order_everybody_uses;
           Alcotest.test_case "of a removed order" `Quick
             test_the_users_of_a_removed_order_move_first;

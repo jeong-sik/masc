@@ -322,23 +322,15 @@ let for_everybody settings order =
 
 let first_order = "main"
 
-let answers_everybody (settings : Wire_models.t) =
-  settings.orders = []
-  && not (List.exists (fun (k : keeper) -> k.outside_orders) settings.keepers)
-
-let keeps_old_ways (settings : Wire_models.t) =
-  settings.orders = [] && not (answers_everybody settings)
-
-let new_order settings name spec =
+let new_order (settings : Wire_models.t) name spec =
   Set_order { order = name; steps = [ spec ]; max_context = None }
-  ::
-  (if answers_everybody settings then [ Setting (Set_default { order = name }) ] else [])
+  :: (if settings.orders = [] then for_everybody settings name else [])
 
 let plain ~service ({ model; effort } : Wire_model_connections.suggestion) : spec =
   { service; model; effort; thinking = None; accounts = None; request = [] }
 
-let begun_with settings spec =
-  if answers_everybody settings then new_order settings first_order spec else []
+let begun_with (settings : Wire_models.t) spec =
+  if settings.orders = [] then new_order settings first_order spec else []
 
 let put_keepers settings keepers order =
   let moves_default = moves_default settings keepers in

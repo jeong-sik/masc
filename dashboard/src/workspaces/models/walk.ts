@@ -28,14 +28,10 @@ export function outlookAt(settings: ModelSettings, place: Place): Outlook {
   return call ? outlookOf(call) : 'unknown'
 }
 
-/** `outside` hangs on a model that no order has. The server names none, nor says whether it is ready. */
-export type TurnOutlook = Outlook | 'outside'
-
 /** What comes of the next turn of a Keeper on an order: the best of the calls it makes. `null` when it makes none. */
-export function outlookOfTurn(settings: ModelSettings, { next, nextAfter, outsideOrders }: ModelKeeper): TurnOutlook | null {
+export function outlookOfTurn(settings: ModelSettings, { next, nextAfter }: ModelKeeper): Outlook | null {
   const calls = [...(next ? [next] : []), ...nextAfter].map((place) => outlookAt(settings, place))
   if (calls.includes('answers')) return 'answers'
   if (calls.includes('unknown')) return 'unknown'
-  if (outsideOrders) return 'outside'
   return calls.length > 0 ? 'retried' : null
 }

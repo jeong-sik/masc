@@ -66,9 +66,6 @@ let will_be_called (settings : Wire_models.t) suggested service =
         ~en:
           (Printf.sprintf "After this, %s will call it too."
              (String.concat ", " (List.map (Printf.sprintf "“%s”") orders)))
-  | [], [], (Some _ | None) when not (Models_edit.answers_everybody settings) ->
-      Say.make ~ko:"연결만 합니다. Keeper는 지금 쓰는 모델을 그대로 씁니다."
-        ~en:"It is only connected. Your Keepers go on with the models they use now."
   | [], [], Some model ->
       let model = Models_words.model (Models_edit.plain ~service model) in
       Say.make

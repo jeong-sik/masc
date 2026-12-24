@@ -119,7 +119,6 @@ export const modelsScreenQueryNode = graphql`
           step
           account
         }
-        outsideOrders
         resumesAt
         skipped {
           order

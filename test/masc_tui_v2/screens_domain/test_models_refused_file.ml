@@ -16,7 +16,7 @@ let answer ~services =
       "contextCap": null, "defaultOrder": null, "spareOrder": null, "orders": [],
       "services": %s,
       "keepers": [{
-        "name": "planner", "order": null, "followsDefault": true, "outsideOrders": false,
+        "name": "planner", "order": null, "followsDefault": true,
         "next": null, "nextAfter": [], "resumesAt": null, "skipped": [], "lastAnswered": null
       }],
       "jobs": [], "media": []

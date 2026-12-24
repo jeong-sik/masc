@@ -13,7 +13,7 @@ import { useAreHeld, type Save } from './saving'
 import type { StepDraft } from './step-draft'
 import { StepEditor } from './step-editor'
 import { useInSight } from './use-in-sight'
-import { keepsOldWays, releasedWords } from './who-uses-edits'
+import { releasedWords } from './who-uses-edits'
 import { counted, readTokens, say, tokenWords } from './words'
 
 /** What the first order there is is called, here as in the terminal. */
@@ -102,8 +102,7 @@ export function NewOrder({ keeper, onBegun, onClose, onMade }: {
   const window = readTokens(size)
   const isSizeWrong = size.trim() !== '' && window === null
   const count = stored.keepers.length
-  const canTakeAll = !keepsOldWays(stored)
-  const everybody = canTakeAll && (chosen ?? stored.orders.length === 0)
+  const everybody = chosen ?? stored.orders.length === 0
   const reach = (at: number, isShared: boolean): string | null => {
     // Whom it is for is said once, under the models.
     if (keeper !== null) return null
@@ -144,7 +143,7 @@ export function NewOrder({ keeper, onBegun, onClose, onMade }: {
         `}
         foot=${keeper !== null
           ? html`<p className="mdl-hint">${say(`${keeper} Keeper만 이 순서를 씁니다. 다른 Keeper는 그대로입니다.`, `Only ${keeper} uses it. The other Keepers stay as they are.`)}</p>`
-          : count > 0 && canTakeAll && html`<${EverybodyField} count=${count} isChosen=${everybody} onChoose=${setChosen} />`}
+          : count > 0 && html`<${EverybodyField} count=${count} isChosen=${everybody} onChoose=${setChosen} />`}
         onClose=${close}
         edit=${(drafts: readonly StepDraft[]) => {
           const form = { name: name === '' ? freeName(stored, drafts[0]?.model ?? '') : name, drafts, window }

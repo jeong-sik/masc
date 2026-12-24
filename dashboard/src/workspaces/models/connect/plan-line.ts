@@ -88,11 +88,9 @@ export interface PlanLineProps {
 export function PlanLine(props: PlanLineProps) {
   const { settings, placeable, plan, turn } = props
   const [isChoosing, setChoosing] = useState(false)
-  // That of `untouched` is the same for every service, and the window says it once.
-  const says = [plan.kind === 'untouched' ? null : planWords(plan), turn].filter((words) => words !== null)
-  if (says.length === 0) return null
+  const says = [planWords(plan), ...(turn === null ? [] : [turn])]
   const drop = dropFor(settings, placeable, plan)
-  const canChoose = plan.kind !== 'called' && plan.kind !== 'untouched' && placeable.suggested !== null
+  const canChoose = plan.kind !== 'called' && placeable.suggested !== null
   return html`
     <div className="mdl-plan">
       <p className="mdl-hint">

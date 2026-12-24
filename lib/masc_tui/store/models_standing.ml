@@ -136,8 +136,7 @@ let unknown = Say.make ~ko:"상태를 모릅니다" ~en:"State unknown"
 
 (* The server judges no account that nothing calls, and calls no step it
    refuses. An account that some other step does call is only unknown for now, and
-   so is each of them while the server runs no settings: something that is no
-   order may call it. *)
+   so is each of them while the server runs no settings. *)
 let account ~clock settings (account : account) =
   let is_called (_, _, (step : step)) =
     Option.is_none step.refusal

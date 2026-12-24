@@ -67,15 +67,13 @@ let behind (next : keeper_position) after =
 
 type last_resort = { spare : string; answers : bool }
 
-(* Nobody knows when the turn leaves the orders. *)
 let last_resort (settings : Wire_models.t) ~own (keeper : keeper) (next : keeper_position) =
   let is_in name ({ order; _ } : keeper_position) = String.equal name order in
   let is_own = is_in own in
   let goes_on (o : order) = String.equal o.name own && o.goes_on_to_spare in
   match settings.spare_order with
   | Some spare
-    when (not keeper.outside_orders)
-         && List.exists goes_on settings.orders
+    when List.exists goes_on settings.orders
          && is_own next
          && Option.fold ~none:true ~some:is_own (behind next keeper.next_after).later ->
       (* An account that waits for its time or for a person is not among those that are
@@ -83,16 +81,16 @@ let last_resort (settings : Wire_models.t) ~own (keeper : keeper) (next : keeper
       Some { spare; answers = List.exists (is_in spare) keeper.next_after }
   | Some _ | None -> None
 
+(* The last call on that account answered, or it was not called yet. *)
 let is_ready settings ({ order; step; runtime_id; _ } : keeper_position) =
   not
     (Models_standing.is_unsure
        (Models_edit.step_at settings (In_order order) step)
        ~runtime_id)
 
-type outlook = Answers | Outside | Retried | Stuck
+type outlook = Answers | Retried | Stuck
 
 let outlook settings (keeper : keeper) =
   let calls = Option.to_list keeper.next @ keeper.next_after in
   if List.exists (is_ready settings) calls then Answers
-  else if keeper.outside_orders then Outside
   else match calls with [] -> Stuck | _ :: _ -> Retried

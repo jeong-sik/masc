@@ -9,7 +9,6 @@ import { serviceNamed } from '../model-types'
 import { useModels } from '../models-view'
 import { askedOf } from '../standing-words'
 import { counted, say } from '../words'
-import { keepsOldWays } from '../who-uses-edits'
 import { BusyLine, OutcomeLines, PageLink, Press, TerminalLogin, useFocusAfter } from './connect-parts'
 import { planFor, planWords, turnWords, type Picked } from './connect-plan'
 import { OWN_SERVER_ROW, serviceRow, type ConnectSession } from './connect-session'
@@ -224,7 +223,7 @@ export function OwnServerRow({ session, server }: { readonly session: ConnectSes
           void session.flow.connect(OWN_SERVER_ROW, { connecting: { with: address, label: name }, plan: ALONE, first: null })
         }}
       />
-      ${!keepsOldWays(stored) && html`<p className="mdl-hint">${resolveCopy(planWords(ALONE))}</p>`}
+      <p className="mdl-hint">${resolveCopy(planWords(ALONE))}</p>
     <//>
   `
 }

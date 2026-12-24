@@ -5483,7 +5483,6 @@ type ModelKeeper {
   name: String!
   order: String
   followsDefault: Boolean!
-  outsideOrders: Boolean!
   next: ModelKeeperPosition
   nextAfter: [ModelKeeperPosition!]!
   resumesAt: Float

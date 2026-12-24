@@ -9,7 +9,6 @@ import type { Change } from '../changes'
 import type { Edit } from '../edit'
 import { accountsInOrder, ownSteps, seatName, serviceNamed, type ModelOffer, type ModelSettings, type ModelStep, type SeatName } from '../model-types'
 import { newOrder } from '../order-edits'
-import { keepsOldWays } from '../who-uses-edits'
 import { modelWords } from '../words'
 import type { Connecting } from './connect-account'
 import type { FirstModel } from './connections-read'
@@ -20,8 +19,6 @@ export type CallPlan =
   | { readonly kind: 'join'; readonly order: string; readonly first: FirstModel }
   /** No Keeper has a model yet: the first order is made with it, and every Keeper goes by that. */
   | { readonly kind: 'begin'; readonly first: FirstModel }
-  /** There is no order, and a Keeper has a model that was set the old way. It goes on with that. */
-  | { readonly kind: 'untouched' }
   /** Nothing will call it. A person chose that, or there is no model to suggest. */
   | { readonly kind: 'left_out' }
 
@@ -63,7 +60,6 @@ export function planFor(settings: ModelSettings, { service, suggested }: Placeab
   if (callers.length > 0) {
     return { kind: 'called', orders: callers.filter(({ steps }) => steps.some((step) => step.service === service && !step.ownAccounts)).map(({ name }) => name) }
   }
-  if (keepsOldWays(settings)) return { kind: 'untouched' }
   const first = picked?.first ?? suggested
   if (first === null || picked?.order === null) return { kind: 'left_out' }
   const order = settings.orders.find(({ name }) => name === picked?.order)?.name ?? settings.defaultOrder ?? settings.orders[0]?.name
@@ -97,13 +93,12 @@ export function toSend(settings: ModelSettings, connecting: Connecting, plan: Ca
       return { connecting: { ...connecting, call: { order: plan.order, model, ...(effort !== null && { effort }) } }, changes: [], put: putFor(settings, service, plan) }
     }
     case 'begin': {
-      if (settings.orders.length > 0 || keepsOldWays(settings)) return alone
+      if (settings.orders.length > 0) return alone
       const edit = placing(settings, service, plan)
       const drawn = edit.draw(settings)
       return drawn ? { connecting, changes: edit.changes(drawn, settings), put: putFor(settings, service, plan) } : alone
     }
     case 'called':
-    case 'untouched':
     case 'left_out':
       return alone
   }
@@ -181,8 +176,6 @@ export function planWords(plan: CallPlan): BilingualCopy {
         en: `Every Keeper will answer with ${model.en}.`,
       }
     }
-    case 'untouched':
-      return { ko: '연결만 합니다. Keeper는 지금 쓰는 모델을 그대로 씁니다.', en: 'It is only connected. Your Keepers go on with the models they use now.' }
     case 'left_out':
       return alone
   }

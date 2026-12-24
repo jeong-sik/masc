@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { makeAccount, makeJob, makeKeeper, makeOrder, makeService, makeSettings, makeStep } from '../../../test-support/model-settings'
-import type { ModelKeeper, ModelStep } from '../model-types'
+import { makeAccount, makeJob, makeOrder, makeService, makeSettings, makeStep } from '../../../test-support/model-settings'
+import type { ModelStep } from '../model-types'
 import { placesOnlyOf } from '../only-steps'
 import { planFor, turnOf, type Put } from './connect-plan'
 import { stepNumber } from './place-words'
@@ -17,13 +17,6 @@ const inOrders = (...orders: ReturnType<typeof makeOrder>[]) => {
   const accountsOf = (service: string) => [...new Set(steps.flatMap((step) => (step.service === service ? step.calls.map(({ account }) => account) : [])))]
   return makeSettings({ orders, services: [...new Set(steps.map(({ service }) => service))].map((service) => makeService(service, accountsOf(service).map((name, place) => makeAccount(name, place)))) })
 }
-
-it('makes the first order only while no Keeper has a model from the old way', () => {
-  const waiting = makeKeeper('writer', null, { followsDefault: true })
-  const plan = (...keepers: ModelKeeper[]) => planFor(makeSettings({ defaultOrder: null, keepers }), GLM).kind
-
-  expect([plan(), plan(waiting), plan(waiting, { ...waiting, outsideOrders: true })]).toEqual(['begin', 'begin', 'untouched'])
-})
 
 it('goes by the settings of the moment for the model and the place a person picked', () => {
   const plan = (orders: ReturnType<typeof makeOrder>[], order: string | null, defaultOrder = orders[0]?.name ?? null) =>

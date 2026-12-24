@@ -64,15 +64,10 @@ let step_removed (at : Models_edit.at) =
         ~ko:(Printf.sprintf "%s에서 %s 모델을 뺐습니다." where.ko model.ko)
         ~en:(Printf.sprintf "Removed %s from %s." model.en where.en)
 
-let order_made (settings : Wire_models.t) name =
-  let made =
-    Say.make
-      ~ko:(Printf.sprintf "「%s」 순서를 만들었습니다." name)
-      ~en:(Printf.sprintf "Made “%s”." name)
-  in
-  if Models_edit.keeps_old_ways settings then
-    Say.concat ~sep:" " [ made; Models_reach.keepers_stay ]
-  else made
+let order_made name =
+  Say.make
+    ~ko:(Printf.sprintf "「%s」 순서를 만들었습니다." name)
+    ~en:(Printf.sprintf "Made “%s”." name)
 
 let keepers_moved settings keepers order =
   let who = Models_reach.moved_keepers keepers in
@@ -195,7 +190,7 @@ let saved settings : Models_edit.t -> Say.t = function
   | Drop_values at -> values_dropped settings at
   | Move_step { at; by } -> step_moved settings at by
   | Remove_step at -> step_removed at
-  | New_order { name; _ } -> order_made settings name
+  | New_order { name; _ } -> order_made name
   | Limit_order { order; tokens = None } ->
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트가 기본 상한을 따릅니다." order)

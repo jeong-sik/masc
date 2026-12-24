@@ -172,19 +172,13 @@ it('asks for each number a job needs as it is refused for it, and sends all of t
   expect(server.sent[3]?.changes).toMatchObject([{ steps: [{ model: 'nova' }] }, { max_output_tokens: 9000 }])
 })
 
-it.each<[string, boolean, readonly string[]]>([
-  ['serves everybody with the first order when no Keeper has a model', false, ['set_order', 'set_default']],
-  ['leaves the Keepers what they were given the old way', true, ['set_order']],
-])('%s', async (_, outsideOrders, sent) => {
-  server.begin(at('r1', { orders: [], defaultOrder: null, keepers: [makeKeeper('planner', null, { followsDefault: true, outsideOrders })] }))
+it('serves everybody with the first order', async () => {
+  server.begin(at('r1', { orders: [], defaultOrder: null, keepers: [makeKeeper('planner', null, { followsDefault: true })] }))
   open()
-  // Only a Keeper without a model waits for the first order, so only for that one the form opens by itself.
-  expect([screen.queryByTestId('models-old-ways') !== null, screen.queryByTestId('models-new-order') === null]).toEqual([outsideOrders, outsideOrders])
-  if (outsideOrders) await press(screen.getByRole('button', { name: '새 순서' }))
   await pickModel('sol')
   server.saves(at('r2'))
   await press(within(editor()).getByRole('button', { name: /^만들기/ }))
-  expect(server.sent.map(({ changes }) => changes)).toMatchObject([sent.map((change) => ({ change }))])
+  expect(server.sent.map(({ changes }) => changes)).toMatchObject([[{ change: 'set_order' }, { change: 'set_default' }]])
 })
 
 it('takes out the step that is open, wherever and however somebody left it meanwhile, and saves nothing once it is gone', async () => {
@@ -406,13 +400,6 @@ it('says how many Keepers lose a choice of their own to an order for everybody, 
   server.begin(at('r1', { spareOrder: 'review', keepers: [makeKeeper('planner', 'main', { followsDefault: true })] }))
   open()
   expect((await everybody()).textContent).not.toContain('배정이 풀립니다')
-})
-
-it('shows a Keeper once, on its order, when it may call something outside the orders too', () => {
-  server.begin(at('r1', { keepers: [makeKeeper('planner', 'main', { outsideOrders: true })] }))
-  open()
-  expect(screen.getAllByTestId('models-keeper')).toHaveLength(1)
-  expect(screen.queryByTestId('models-no-order')).toBeNull()
 })
 
 it.each<[string, Partial<ModelSettings>]>([

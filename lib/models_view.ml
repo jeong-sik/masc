@@ -86,14 +86,12 @@ type turn_start =
   { order : string
   ; next : place option
   ; next_after : place list
-  ; leaves_orders : bool
   ; resumes_at : float option
   ; skipped : skip list
   }
 
 type given =
   | Order of turn_start
-  | Outside_orders
   | Nothing
 
 type keeper =
@@ -577,7 +575,6 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
   { order
   ; next = Option.bind next place
   ; next_after = List.filter_map place (List.drop 1 answerers)
-  ; leaves_orders = List.exists (fun id -> Option.is_none (place id)) answerers
   ; resumes_at
   ; skipped =
       List.filter_map
@@ -598,10 +595,9 @@ let keeper_view ~now ~base_path ~snapshot ~target_of ~spare ~readings ~positions
        | Runtime_dispatch_lanes.Explicit -> false)
   ; given =
       (match target with
-       | None -> Nothing
        | Some order when List.mem_assoc order positions ->
          Order (turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name:name order)
-       | Some (_ : string) -> Outside_orders)
+       | Some _ | None -> Nothing)
   ; last_answered = last_answer ~readings ~base_path ~keeper_name:name
   }
 ;;

@@ -21,7 +21,6 @@ import type { Save } from './saving'
 import { StepChip } from './step-chip'
 import { draftOf, type StepDraft } from './step-draft'
 import { Misfit, StepEditor } from './step-editor'
-import { keepsOldWays } from './who-uses-edits'
 import { counted, jobWords, say, seatKindWords, seatWords, tokenText, tokenWords } from './words'
 
 /** Gives the focus back to the button that opened something, once that is closed. */
@@ -171,7 +170,6 @@ export function Jobs() {
   if (shown.jobs.length === 0 && shown.media.length === 0) return null
   // Before the first order nothing is to be done about these here: it brings them their models.
   const idle = stored.orders.length === 0 ? stored.jobs.filter((job) => job.enabled && job.steps.length === 0) : []
-  const canTakeAll = !keepsOldWays(stored)
   const jobs = shown.jobs.filter((job) => !idle.some(({ name }) => name === job.name))
   return html`
     <section className="mdl-jobs" aria-labelledby="mdl-jobs-title">
@@ -180,8 +178,8 @@ export function Jobs() {
         <p className="mdl-hint">${say('MASC가 뒤에서 하는 일입니다. 모델을 따로 정할 수 있습니다.', 'What MASC does behind the scenes. Each job can have a model of its own.')}</p>
       </header>
       ${idle.length > 0 && html`<p className="mdl-hint">${say(
-        `작업 ${idle.length}개는 모델이 없어 아직 돌지 않습니다. ${canTakeAll ? '모든' : '따로 정하지 않은'} Keeper가 쓰는 순서를 만들면 그 순서를 따릅니다.`,
-        `Without a model, ${counted(idle.length, 'job')} cannot run yet. Make ${canTakeAll ? 'an order for every Keeper' : 'a default order'}, and it serves ${idle.length === 1 ? 'the job' : 'them'} too.`,
+        `작업 ${idle.length}개는 모델이 없어 아직 돌지 않습니다. 모든 Keeper가 쓰는 순서를 만들면 그 순서를 따릅니다.`,
+        `Without a model, ${counted(idle.length, 'job')} cannot run yet. Make an order for every Keeper, and it serves ${idle.length === 1 ? 'the job' : 'them'} too.`,
       )}</p>`}
       ${jobs.length + shown.media.length > 0 && html`
         <ul className="mdl-job-list">

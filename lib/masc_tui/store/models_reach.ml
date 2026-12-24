@@ -14,10 +14,6 @@ let moved_keepers = function
       let who = keepers (List.length names) in
       Say.make ~ko:(who.ko ^ "을") ~en:who.en
 
-let keepers_stay =
-  Say.make ~ko:"Keeper는 그대로 있습니다. w 로 옮기세요."
-    ~en:"Your Keepers stay where they are. Move them with w."
-
 let jobs count =
   Say.make
     ~ko:(Printf.sprintf "내부 작업 %d개" count)
@@ -368,16 +364,15 @@ let choice settings (choice : Models_choice.t) line =
     | First_of named ->
         let name = Models_decision.new_name settings named line in
         let next =
-          if Models_edit.answers_everybody settings && settings.keepers = [] then
+          if settings.orders = [] && settings.keepers = [] then
             Say.make
               ~ko:
                 "아직 Keeper가 없습니다. 따로 정하지 않은 Keeper와 내부 작업은 모두 이 순서를 쓰게 됩니다."
               ~en:
                 "There is no Keeper yet. Every Keeper and internal job without a choice of \
                  its own will use this order."
-          else if Models_edit.answers_everybody settings then
+          else if settings.orders = [] then
             Say.make ~ko:"모든 Keeper가 이 순서를 씁니다." ~en:"Every Keeper goes by it."
-          else if settings.orders = [] then keepers_stay
           else Say.make ~ko:"다음 모델은 + 로 더합니다." ~en:"Add more with +."
         in
         [

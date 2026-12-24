@@ -168,7 +168,6 @@ let test_where_a_turn_goes_last () =
   resort "it goes on to the spare order" (Some ("spare", true)) planner;
   resort "where nobody can be called" (Some ("spare", false))
     { planner with next_after = before };
-  resort "not when it also leaves the orders" None { planner with outside_orders = true };
   resort "the next step is told of as that" None
     { planner with next_after = in_the_spare };
   resort "nor when it is there already" None ~next:(List.hd in_the_spare) planner
@@ -203,28 +202,6 @@ let test_what_goes_with_an_account () =
     (true, false)
     (stays "claude-home", stays "glm-home")
 
-(* {1 Settings without orders} *)
-
-let test_who_goes_on_with_old_settings () =
-  let told file =
-    let elsewhere (k : keeper) = { k with order = None; outside_orders = true } in
-    Models_about.old_ways
-      {
-        Fixture.settings with
-        file;
-        orders = [];
-        default_order = None;
-        keepers = List.map elsewhere Fixture.settings.keepers;
-      }
-  in
-  let runs = told Running in
-  let waits = told (Unread { revision = "r5"; is_running = false }) in
-  let same says expected told = Alcotest.(check bool) says expected (told = runs) in
-  same "the Keepers do not go on before the server has read them" false waits;
-  same "nor when it refuses them" false (told (Rejected "not a model"));
-  same "they do while only the file has changed" true
-    (told (Unread { revision = "r5"; is_running = true }))
-
 let () =
   let case name test = Alcotest.test_case name `Quick test in
   Alcotest.run "models_told"
@@ -236,5 +213,4 @@ let () =
         ] );
       ("of a turn", [ case "where it goes last" test_where_a_turn_goes_last ]);
       ("of an account", [ case "what goes with it" test_what_goes_with_an_account ]);
-      ("of old settings", [ case "who goes on" test_who_goes_on_with_old_settings ]);
     ]

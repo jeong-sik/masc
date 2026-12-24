@@ -3,14 +3,12 @@
 import { useState } from 'react'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
-import { hasNoModel, isInUse, orderNamed, walksAnOrder, type ModelOrder, type ModelSettings } from './model-types'
+import { isInUse, orderNamed, walksAnOrder, type ModelOrder, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { NewOrder } from './new-order'
 import { OrderCard } from './order-card'
 import { OrderKeepers } from './order-keepers'
-import { OldWays } from './old-ways'
 import { useNoteSpot } from './save-note'
-import { keepsOldWays } from './who-uses-edits'
 import { ContextCap } from './window-choice'
 import { counted, say } from './words'
 
@@ -20,26 +18,17 @@ function inShownOrder(settings: ModelSettings): readonly ModelOrder[] {
   return [...settings.orders].sort((a, b) => rank(a) - rank(b))
 }
 
-/** The Keepers on no order: those without any model, and those that were given one the old way. */
+/** The Keepers on no order, which have no model. */
 function KeepersOnNone({ onNewOrder }: { readonly onNewOrder: (keeper: string) => void }) {
   const { shown } = useModels()
-  const without = shown.keepers.filter(hasNoModel)
-  const outside = shown.keepers.filter((keeper) => !walksAnOrder(keeper) && !hasNoModel(keeper))
+  const without = shown.keepers.filter((keeper) => !walksAnOrder(keeper))
+  if (without.length === 0) return null
   return html`
-    ${without.length > 0 && html`
-      <article className="mdl-card" data-testid="models-no-model">
-        <header className="mdl-card-head"><h3>${say('모델이 없는 Keeper', 'Keepers without a model')}</h3></header>
-        <p className="mdl-hint">${say('순서로 옮기면 답할 수 있습니다.', 'Move them to an order, and they can answer.')}</p>
-        <${OrderKeepers} keepers=${without} jobs=${0} onNewOrder=${onNewOrder} />
-      </article>
-    `}
-    ${outside.length > 0 && html`
-      <article className="mdl-card" data-testid="models-no-order">
-        <header className="mdl-card-head"><h3>${say('순서를 쓰지 않는 Keeper', 'Keepers on no order')}</h3></header>
-        <p className="mdl-hint">${say('순서로 옮기면 누가 답하는지 보이고, 여기서 바꿀 수 있습니다.', 'Move them to an order to see who answers them, and to change it here.')}</p>
-        <${OrderKeepers} keepers=${outside} jobs=${0} onNewOrder=${onNewOrder} />
-      </article>
-    `}
+    <article className="mdl-card" data-testid="models-no-model">
+      <header className="mdl-card-head"><h3>${say('모델이 없는 Keeper', 'Keepers without a model')}</h3></header>
+      <p className="mdl-hint">${say('순서로 옮기면 답할 수 있습니다.', 'Move them to an order, and they can answer.')}</p>
+      <${OrderKeepers} keepers=${without} jobs=${0} onNewOrder=${onNewOrder} />
+    </article>
   `
 }
 
@@ -68,8 +57,7 @@ export function Orders() {
     kept.includes(firstName(order.name)) || isInUse(shown, order) || isNew(order) || noteSpot === `order ${order.name}`
   const folded = orders.filter((order) => !isShown(order))
   // What opened by itself, since there was no order, is not needed any more once there is one, unless the person has begun on it.
-  // Keepers that have their models the old way do not wait for one.
-  const isMaking = mayChange && adds !== null && (adds.by === 'person' || (stored.orders.length === 0 && !keepsOldWays(stored)))
+  const isMaking = mayChange && adds !== null && (adds.by === 'person' || stored.orders.length === 0)
   const addFor = (keeper: string) => setAdds({ by: 'person', keeper })
   const card = (order: ModelOrder) => {
     const first = firstName(order.name)
@@ -106,13 +94,12 @@ export function Orders() {
           </button>
         `}
       </header>
-      ${keepsOldWays(stored) && html`<div className="mdl-note"><div className="mdl-note-text"><${OldWays} /></div></div>`}
       ${isMaking && html`<${NewOrder}
         keeper=${adds.by === 'person' ? adds.keeper : null}
         onBegun=${() => { if (adds.by === 'itself') setAdds({ by: 'person', keeper: null }) }}
         onClose=${() => setAdds(null)} onMade=${(name: string) => setKept([...kept, name])}
       />`}
-      ${!isMaking && orders.length === 0 && !keepsOldWays(stored) && html`<p className="mdl-hint">${say('아직 순서가 없습니다.', 'There are no orders yet.')}</p>`}
+      ${!isMaking && orders.length === 0 && html`<p className="mdl-hint">${say('아직 순서가 없습니다.', 'There are no orders yet.')}</p>`}
       ${cards}
     </section>
   `

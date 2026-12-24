@@ -33,13 +33,6 @@ it('blames no account while the server has not read a file that is fine', () => 
   expect(headlineOf({ changedRevision: 'r2' })).toContain(CANNOT)
 })
 
-it('neither promises nor denies an answer from outside the orders', () => {
-  const outside = headlineOf({ keepers: [makeKeeper('planner', 'main', { outsideOrders: true })] })
-  expect(outside).toContain('순서 밖의 모델')
-  expect(outside).not.toContain(CANNOT)
-  expect(outside).not.toContain('답할 수 있습니다')
-})
-
 it('names the one account that waits for a person, as another service can have one of the same name', () => {
   const said = (cause: 'CREDENTIAL' | 'KEY_MISSING', ...waiting: readonly string[]) => headlineOf({
     services: ['Codex', 'Muse'].map((label) => makeService(label, [

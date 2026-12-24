@@ -187,12 +187,8 @@ type last_answer = {
 type keeper = {
   name : string;
   order : string option;
-      (** [None] when it is on none: it is {!outside_orders}, or nothing was
-          chosen for it yet and nobody answers it. *)
+      (** [None] when it is on none, and nobody answers it. *)
   follows_default : bool;
-  outside_orders : bool;
-      (** Its next turn also calls something that is not an order, first or after
-          {!next}. The server says neither who that is nor whether it answers. *)
   next : keeper_position option;
   next_after : keeper_position list;
       (** Who is called when [next] does not answer, then when that one does not,

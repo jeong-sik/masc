@@ -50,12 +50,6 @@ function verdictFor(check: Check, name: string, settings: ModelSettings): Verdic
 
 /** Where on the screen behind a person puts it into an order, when that cannot be done here. */
 function elsewhereWords(settings: ModelSettings, plan: CallPlan, hasModel: boolean): string | null {
-  if (plan.kind === 'untouched') {
-    return say(
-      '여기를 닫고, 새 순서를 만들고 Keeper를 그 순서로 옮기세요. 옮기기 전에는 쓰던 모델을 그대로 씁니다.',
-      'Close this, make a new order, and move your Keepers to it. Until you move them they go on with the models they use now.',
-    )
-  }
   if (plan.kind === 'called') {
     return say(
       '이 서비스를 쓰는 모델마다 부를 계정을 따로 골라 두었습니다. 여기를 닫고 순서 카드에서 그 모델에 이 계정도 고르세요.',

@@ -5,11 +5,8 @@ import { resolveCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
 import { isUnmodifiedKeyDown, preventRepeatedEnter } from '../../../lib/keyboard'
 import { ShellIcon } from '../../../shell/icons'
-import { useModels } from '../models-view'
-import { keepsOldWays } from '../who-uses-edits'
 import { billingWords, say } from '../words'
 import { Press } from './connect-parts'
-import { planWords } from './connect-plan'
 import { connectServer } from './connect-server'
 import { findsFound, findsOwnServer, findsService, foundRow, openConnectSession, OWN_SERVER_ROW, serviceRow, type ConnectSession } from './connect-session'
 import { fetchConnections, type ConnectableService, type Connections } from './connections-read'
@@ -93,7 +90,6 @@ function Rows({ session, connections, query }: { readonly session: ConnectSessio
 }
 
 export function ConnectPanel({ session, search }: { readonly session: ConnectSession; readonly search: RefObject<HTMLInputElement | null> }) {
-  const { stored } = useModels()
   const [query, setQuery] = useState('')
   const list = useRef<HTMLDivElement>(null)
   const { connections, isLooking, trouble } = session.look.value
@@ -121,7 +117,6 @@ export function ConnectPanel({ session, search }: { readonly session: ConnectSes
           }}
         />
       </div>
-      ${keepsOldWays(stored) && html`<p className="mdl-hint">${resolveCopy(planWords({ kind: 'untouched' }))}</p>`}
       <div ref=${list} className="mdl-connect-list" tabIndex=${-1} aria-busy=${isLooking ? 'true' : undefined}>
         ${trouble !== null && html`
           <div className="mdl-note" role="alert">

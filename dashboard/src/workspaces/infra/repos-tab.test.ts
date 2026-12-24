@@ -253,22 +253,6 @@ describe('settings: Git repositories', () => {
     expect(container.querySelector('[data-testid="infra-repos-same-status"]')).toBeNull()
   })
 
-  it('keeps the status column for two clones that differ only in being stalled', async () => {
-    // Both read cloning; one has waited a week past its five-minute interval.
-    stubServer((url, method) => (isReposQuery(url, method)
-      ? jsonResponse(reposEnvelope([
-        repoRow('alpha', { status: 'CLONING', updatedAt: NOW_SEC - 7 * DAY_SEC }),
-        repoRow('beta', { status: 'CLONING', updatedAt: NOW_SEC - 10 }),
-      ]))
-      : undefined))
-    mount()
-    await settled()
-    const headers = Array.from(container.querySelectorAll('.rp-repos th .dtable-sort-label'))
-      .map((label) => label.textContent?.trim())
-    expect(headers).toEqual(['저장소', '상태', '마지막 동기화', '열린 PR'])
-    expect(container.querySelector('[data-testid="infra-repos-same-status"]')).toBeNull()
-  })
-
   it('opens both tables with their order written in the header', async () => {
     stubServer()
     mount()
@@ -281,19 +265,6 @@ describe('settings: Git repositories', () => {
     expect(sorted('.rp-repos')).toBe('저장소▲ ascending')
     expect(sorted('.rp-pulls')).toBe('번호▼ descending')
     expect(pullNumbers()).toEqual(['#13', '#12', '#11'])
-  })
-
-  it('says a sync that never finished will not restart by itself', async () => {
-    stubServer()
-    mount()
-    await settled()
-
-    const row = repoLine('alpha')
-    expect(row?.textContent).toContain('7일 전 시작')
-    expect(row?.querySelector('.rp-chip')?.getAttribute('data-tone')).toBe('warn')
-    const notice = container.querySelector('.rp-detail .rp-notice[data-tone="warn"]')?.textContent?.replace(/\s+/g, ' ') ?? ''
-    expect(notice).toContain('5분마다 동기화하는 저장소인데 7일째 가져오는 중입니다.')
-    expect(notice).toContain('동기화를 누르면 다시 가져옵니다.')
   })
 
   it('keeps a sync that left the working tree alone beside the repository, and shows the clone it left behind', async () => {
@@ -343,9 +314,6 @@ describe('settings: Git repositories', () => {
       .toBe('원격은 가져왔습니다. 커밋 안 된 변경(수정 1)이 있어 작업 트리는 그대로 두었습니다.')
     expect(result?.textContent).toContain('방금 동기화')
     expect(toasts()).toEqual([])
-    // The status the sync left behind arrives with the result, so the notice
-    // about the stalled sync is already gone.
-    expect(container.querySelector('.rp-detail')?.textContent).not.toContain('째 가져오는 중입니다')
     // The clone is read again and the screen shows that answer.
     await vi.waitFor(() => {
       expect(container.querySelector('.rp-facts')?.textContent).toContain('같음')

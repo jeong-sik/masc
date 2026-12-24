@@ -2290,18 +2290,6 @@ let all =
       ~category:Dashboard
       "How many tool-call rows one activity summary reads for one Keeper"
   ; shipped_file_setting
-      ~range:(float_range ~min:30.0 ~max:Masc_time_constants.day ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float (Env_config_runtime.Dashboard.agent_quiet_threshold_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.agent_quiet_threshold_env
-      ~toml_key:Env_config_runtime.Dashboard.agent_quiet_threshold_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Runtime_settings.dashboard_agent_quiet_threshold_sec" ]
-      ~category:Dashboard
-      "Seconds without activity after which a label calls an agent quiet"
-  ; shipped_file_setting
       ~range:(float_range ~min:60.0 ~max:(7.0 *. Masc_time_constants.day) ())
       ~effective:
         (Reader
@@ -2312,7 +2300,7 @@ let all =
       ~value_kind:(Float Number_unit.Seconds)
       ~consumers:[ "Runtime_settings.dashboard_agent_stuck_threshold_sec" ]
       ~category:Dashboard
-      "Seconds without activity after which a label calls an agent stuck"
+      "Seconds without activity after which the dashboard calls an agent stuck"
   ]
 ;;
 

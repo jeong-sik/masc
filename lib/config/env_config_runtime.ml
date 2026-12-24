@@ -811,15 +811,6 @@ module Dashboard = struct
       activity_summary_rows_env
   ;;
 
-  let agent_quiet_threshold_env = "MASC_DASHBOARD_AGENT_QUIET_THRESHOLD_SEC"
-  let agent_quiet_threshold_toml_key = "dashboard.agent_quiet_threshold_sec"
-
-  let agent_quiet_threshold_sec () =
-    get_float
-      ~default:(Shipped_runtime_toml.float agent_quiet_threshold_toml_key)
-      agent_quiet_threshold_env
-  ;;
-
   let agent_stuck_threshold_env = "MASC_DASHBOARD_AGENT_STUCK_THRESHOLD_SEC"
   let agent_stuck_threshold_toml_key = "dashboard.agent_stuck_threshold_sec"
 

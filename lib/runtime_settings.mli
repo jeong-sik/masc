@@ -87,10 +87,6 @@ val dashboard_max_recent_messages : int Runtime_params.param
 val dashboard_min_border_length : int Runtime_params.param
 (** Section-border minimum length.  Range \[20, 200\].  Default 45. *)
 
-val dashboard_agent_quiet_threshold_sec : float Runtime_params.param
-(** Quiet-agent-warning threshold (seconds).
-    Range \[30.0, 1 day\]. *)
-
 val dashboard_agent_stuck_threshold_sec : float Runtime_params.param
 (** Stuck-agent-warning threshold (seconds).
     Range \[60.0, 7 days\]. *)

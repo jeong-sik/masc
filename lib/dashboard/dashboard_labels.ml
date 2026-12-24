@@ -43,23 +43,6 @@ let group ~stuck_after status elapsed =
 let classify_agent ~now (agent : Masc_domain.agent) =
   group ~stuck_after:(stuck_after ()) agent.status (age ~now agent.last_seen)
 
-let translate_agent_status ~now status last_seen =
-  let elapsed = age ~now last_seen in
-  match group ~stuck_after:(stuck_after ()) status elapsed, elapsed with
-  | Offline, _ -> "offline"
-  | Idle, _ -> "idle"
-  | (Working | Stuck), None -> "STUCK (no liveness evidence)"
-  | Stuck, Some seconds ->
-      let reason =
-        if status = Masc_domain.Busy then "marked busy but no progress" else "needs check"
-      in
-      Printf.sprintf "STUCK (%.0fm, %s)" (seconds /. 60.) reason
-  | Working, Some seconds ->
-      if status = Masc_domain.Busy then "working (busy)"
-      else if seconds > Runtime_params.get Runtime_settings.dashboard_agent_quiet_threshold_sec
-      then Printf.sprintf "quiet (%.0fm)" (seconds /. 60.)
-      else "working"
-
 type observation = { agent : Masc_domain.agent; elapsed_s : float option }
 
 type roster =

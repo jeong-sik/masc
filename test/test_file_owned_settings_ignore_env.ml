@@ -199,7 +199,6 @@ let file_owned_keys =
   ; "dashboard.keeper_action_stale_sec"
   ; "dashboard.access_change_ring_entries"
   ; "dashboard.activity_summary_rows"
-  ; "dashboard.agent_quiet_threshold_sec"
   ; "dashboard.agent_stuck_threshold_sec"
   ]
 ;;
@@ -907,29 +906,26 @@ let test_the_official_client_numbers_come_from_the_file () =
 
 (* The file gives the value the server starts with; the operator's own value,
    set while it runs, still comes first. *)
-let test_the_agent_label_thresholds_start_from_the_file () =
-  let quiet = Masc.Runtime_settings.dashboard_agent_quiet_threshold_sec in
+let test_the_stuck_threshold_starts_from_the_file () =
   let stuck = Masc.Runtime_settings.dashboard_agent_stuck_threshold_sec in
   Fun.protect
     ~finally:(fun () ->
-      Runtime_params.clear quiet;
+      Runtime_params.clear stuck;
       Config_boot_overrides.reset_for_tests ())
   @@ fun () ->
   Config_boot_overrides.reset_for_tests ();
-  Runtime_params.clear quiet;
   Runtime_params.clear stuck;
   with_runtime_toml
-    "[dashboard]\nagent_quiet_threshold_sec = 45.0\nagent_stuck_threshold_sec = 90.0\n"
+    "[dashboard]\nagent_stuck_threshold_sec = 90.0\n"
     (fun base_path ->
        match Keeper_runtime_config.load_and_apply ~base_path with
        | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure)
        | Ok (_ : int) ->
-         check (float 0.) "quiet starts from the file" 45. (Runtime_params.get quiet);
          check (float 0.) "stuck starts from the file" 90. (Runtime_params.get stuck);
-         (match Runtime_params.set quiet 120. with
+         (match Runtime_params.set stuck 120. with
           | Ok () -> ()
           | Error detail -> fail detail);
-         check (float 0.) "the operator's value comes first" 120. (Runtime_params.get quiet))
+         check (float 0.) "the operator's value comes first" 120. (Runtime_params.get stuck))
 ;;
 
 (* The staged settings file is written once the links are placed, so a disk
@@ -1091,8 +1087,8 @@ let tests () =
             test_the_muse_permission_profile_comes_from_the_file
         ; test_case "the official client numbers come from the file" `Quick
             test_the_official_client_numbers_come_from_the_file
-        ; test_case "the agent label thresholds start from the file" `Quick
-            test_the_agent_label_thresholds_start_from_the_file
+        ; test_case "the stuck threshold starts from the file" `Quick
+            test_the_stuck_threshold_starts_from_the_file
         ; test_case "a failed write takes its staged settings file away" `Quick
             test_a_failed_write_takes_its_staged_file_away
         ; test_case "a declared name answers from the file only" `Quick

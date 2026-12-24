@@ -452,19 +452,13 @@ module Dashboard : sig
       summary reads for one Keeper, at least 1. A value below 1 is refused
       where the summary reads. *)
 
-  val agent_quiet_threshold_env : string
-  val agent_quiet_threshold_toml_key : string
-
-  val agent_quiet_threshold_sec : unit -> float
-  (** [dashboard.agent_quiet_threshold_sec]: seconds without activity after
-      which a label calls an agent quiet, until the operator sets another value
-      while the server runs. *)
-
   val agent_stuck_threshold_env : string
   val agent_stuck_threshold_toml_key : string
 
   val agent_stuck_threshold_sec : unit -> float
-  (** [dashboard.agent_stuck_threshold_sec]: the same for stuck. *)
+  (** [dashboard.agent_stuck_threshold_sec]: seconds without activity after
+      which the dashboard calls an agent stuck, until the operator sets another
+      value while the server runs. *)
 end
 
 (** {1 Internal timers / cache TTLs} *)

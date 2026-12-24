@@ -248,7 +248,6 @@ let success_json ~audit command = function
       ; "reconciled_attempt", `Int result.reconciled_attempt
       ; "repair_detail", `String result.repair_detail
       ; "review_scheduled", `Bool result.review_scheduled
-      ; "post_commit_errors", `List []
       ; "audit", audit
       ]
 ;;

@@ -1842,7 +1842,9 @@ let read_keeper_turns config =
 
 (* One notice makes every open screen ask again at once. Reads that overlap
    share one scan. A read that arrives after a scan has started waits for the
-   next, so no answer is older than its question. *)
+   next, so no answer is older than its question. The key is the folder: a
+   read asked just after the workspace was replaced can join one asked under
+   the earlier configuration, and both read the same files. *)
 let turn_reads : (string, (turns_waiting, string) result) Single_flight.t =
   Single_flight.create ()
 ;;

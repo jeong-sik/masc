@@ -1182,23 +1182,6 @@ export function decodeModelsMetricsPayload(raw: unknown): ModelsMetricsPayload {
   return { ...(rec as unknown as ModelsMetricsPayload), models }
 }
 
-export function decodeMultiAccountProviderAccounts(raw: unknown): MultiAccountProviderAccountsResponse {
-  const ctx = 'GET /api/v1/auth/provider-accounts'
-  const rec = expectWireRecord(raw, ctx)
-  const provider_accounts = 'provider_accounts' in rec && rec.provider_accounts !== undefined
-    ? expectOptionalRecordArrayField<MultiAccountProviderAccount>(rec, 'provider_accounts', ctx)
-    : undefined
-  const accounts = 'accounts' in rec && rec.accounts !== undefined
-    ? expectOptionalRecordArrayField<MultiAccountProviderAccount>(rec, 'accounts', ctx)
-    : undefined
-  const runtimes = expectOptionalRecordArrayField<NonNullable<MultiAccountProviderAccountsResponse['runtimes']>[number]>(
-    rec,
-    'runtimes',
-    ctx,
-  )
-  return { ...(rec as unknown as MultiAccountProviderAccountsResponse), provider_accounts, accounts, runtimes }
-}
-
 // ── View SSE ──
 
 function waitForSseRetry(attempt: number, serverFloorMs: number | null, signal: AbortSignal): Promise<boolean> {

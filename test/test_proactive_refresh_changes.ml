@@ -362,6 +362,25 @@ let test_deadline_inside_spacing_keeps_its_time () =
       check int "that read also answers the change" 3 !reads)
 ;;
 
+let check_failure_warnings ?warn_first_failure expected =
+  List.iter
+    (fun (count, warns) ->
+      check bool (Printf.sprintf "failure %d" count) warns
+        (Refresh.For_testing.should_warn_refresh_failure ?warn_first_failure
+           ~failure_threshold:3 count))
+    expected
+;;
+
+let test_repeated_failures_warn_at_doubling_counts () =
+  check_failure_warnings
+    [ 1, true; 2, false; 3, true; 4, true; 5, false; 6, false; 7, false; 8, true ]
+;;
+
+let test_the_first_failure_can_stay_quiet () =
+  check_failure_warnings ~warn_first_failure:false
+    [ 1, false; 2, false; 3, true; 4, true; 5, false; 8, true ]
+;;
+
 let () =
   run "change-driven refresh"
     [ "read debt",
@@ -381,4 +400,8 @@ let () =
       [ test_case "a burst of changes is one read per spacing" `Quick test_change_burst_is_one_read_per_spacing
       ; test_case "a change after the spacing reads at once" `Quick test_change_after_spacing_reads_at_once
       ; test_case "a deadline inside the spacing keeps its time" `Quick test_deadline_inside_spacing_keeps_its_time
+      ]
+    ; "failure warnings",
+      [ test_case "repeated failures warn at doubling counts" `Quick test_repeated_failures_warn_at_doubling_counts
+      ; test_case "the first failure can stay quiet" `Quick test_the_first_failure_can_stay_quiet
       ] ]

@@ -27,7 +27,7 @@ let draw_changes ~(model : Model.t) ~grid ~(rect : Rect.t) ~(theme : Theme.t) =
         Table.compute_viewport ~total_rows:total ~viewport_rows:rect.h ~scroll:0
           ~selected:sel
       in
-      let focused = Model.pane_focused model 0 in
+      let focused = Pane_focus.pane_focused model 0 in
       List.iteri
         (fun local_i (c : Wire_infra.git_status_change) ->
           let y = rect.y + local_i in

@@ -73,8 +73,8 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       else
         let lang = model.lang in
         let q_count = List.length modal.ask.questions in
-        let live_status = Model.ask_live_status model modal.ask.ask_id in
-        let all_done = Model.ask_modal_all_answered modal in
+        let live_status = Ask_modal_draft.ask_live_status model modal.ask.ask_id in
+        let all_done = Ask_modal_draft.ask_modal_all_answered modal in
         let title =
           Say.resolve lang
             (Say.make
@@ -83,7 +83,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         in
         let is_sending =
           modal.submitting
-          || Model.equal_ask_live_status live_status Model.Ask_live_in_flight
+          || Ask_modal_draft.equal_ask_live_status live_status Model.Ask_live_in_flight
         in
         let badge_tone =
           match live_status with
@@ -205,7 +205,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 if !cx < x0 + content_w then begin
                   let is_act = Int.equal idx modal.question_idx in
                   let mark, mark_st =
-                    match Model.ask_question_response modal qi with
+                    match Ask_modal_draft.ask_question_response modal qi with
                     | Some Wire_approvals.Ask_skipped -> ("⊘", whisper_st)
                     | Some (Wire_approvals.Ask_chose _ | Wire_approvals.Ask_wrote _) ->
                         ("✓", ok_st)
@@ -252,7 +252,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             end
           end;
           (* 3. Active Question Prompt + Interactive Rows + Footer *)
-          match Model.ask_modal_current_question modal with
+          match Ask_modal_draft.ask_modal_current_question modal with
           | None ->
               if !y < bot then
                 ignore
@@ -263,8 +263,8 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                            (Say.make ~ko:"표시할 질문이 없습니다."
                               ~en:"No questions available in this Ask."))))
           | Some q ->
-              let draft = Model.ask_question_draft_for modal q in
-              let rows = Model.ask_modal_rows q in
+              let draft = Ask_modal_draft.ask_question_draft_for modal q in
+              let rows = Ask_modal_draft.ask_modal_rows q in
               let total_rows = List.length rows in
               let footer_h = if bot - !y >= 5 then 1 else 0 in
               let body_bot = Int.max !y (bot - footer_h) in
@@ -281,7 +281,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               let prompt_overflow = ref None in
               if md_h > 0 then begin
                 let prompt_md =
-                  Model.ask_modal_prompt_markdown ~compact:(md_h <= 4)
+                  Ask_modal_draft.ask_modal_prompt_markdown ~compact:(md_h <= 4)
                     modal.ask q
                 in
                 let total_md_lines =
@@ -361,7 +361,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   match rows_arr.(row_idx) with
                   | Model.Ask_row_choice (idx, ch) ->
                       let selected =
-                        Model.equal_ask_answer_mode draft.mode
+                        Ask_modal_draft.equal_ask_answer_mode draft.mode
                           Model.Ask_mode_choices
                         && List.exists (String.equal ch.choice_id)
                              draft.choice_ids
@@ -373,7 +373,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                             if selected then "[x]" else "[ ]"
                       in
                       let key_s =
-                        match Model.ask_choice_hotkey_char idx with
+                        match Ask_modal_draft.ask_choice_hotkey_char idx with
                         | Some kc -> Printf.sprintf "[%c] " kc
                         | None -> ""
                       in
@@ -409,7 +409,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       | Some _ | None -> ())
                   | Model.Ask_row_free_text ->
                       let is_active_ft =
-                        Model.equal_ask_answer_mode draft.mode
+                        Ask_modal_draft.equal_ask_answer_mode draft.mode
                           Model.Ask_mode_free_text
                         && not (String.equal (String.trim draft.free_text) "")
                       in
@@ -471,7 +471,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                              (Grapheme.truncate_to_width ~max_width:rem_w ph))
                   | Model.Ask_row_skip ->
                       let is_skipped =
-                        Model.equal_ask_answer_mode draft.mode
+                        Ask_modal_draft.equal_ask_answer_mode draft.mode
                           Model.Ask_mode_skipped
                       in
                       let lbl =

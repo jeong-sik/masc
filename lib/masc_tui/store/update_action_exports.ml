@@ -38,7 +38,7 @@ let copy_selected ~now (m : Model.t) =
         match m.image_inspector with
         | Some _ -> `Other
         | None -> (
-            match Model.focused_artifact m with
+            match Pane_focus.focused_artifact m with
             | Some a -> `Artifact a
             | None -> `Other))
     | Some
@@ -242,7 +242,7 @@ let copy_selected ~now (m : Model.t) =
                     | None -> None
                     | Some p ->
                         if
-                          Model.is_board_detail_active m
+                          Pane_focus.is_board_detail_active m
                           && m.knowledge.thread_view
                              = Knowledge_state.Thread_comments
                         then
@@ -289,7 +289,7 @@ let copy_selected ~now (m : Model.t) =
                       (fun (r : Wire_infra.repository) -> r.url)
                       (Infra_store.selected_repository m.infra)
                 | Nav.Infra_code ->
-                    if Model.detail_pane_focused ~detail_index:1 m then
+                    if Pane_focus.detail_pane_focused ~detail_index:1 m then
                       match Infra_store.open_file_for_current m.infra with
                       | Some f -> Some f.content
                       | None ->
@@ -329,7 +329,7 @@ let copy_selected ~now (m : Model.t) =
                 match m.work.active_tab with
                 | Nav.Work_pipeline -> (
                     match m.nav.pane_index with
-                    | 1 when Model.work_pipeline_has_linked_card m ->
+                    | 1 when Pane_layout.work_pipeline_has_linked_card m ->
                         Option.map
                           (fun (v : Wire_verification.verification_request) ->
                             v.task_title)
@@ -387,7 +387,7 @@ let copy_selected ~now (m : Model.t) =
                 | Nav.Runtime_addons_browser ->
                     if m.runtime.addon_catalog_mode then
                       match
-                        Runtime_store.selected_addon_catalog_entry m.runtime
+                        Runtime_addons_store.selected_addon_catalog_entry m.runtime
                       with
                       | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
                           Some manifest_path
@@ -398,31 +398,31 @@ let copy_selected ~now (m : Model.t) =
                       Option.map
                         (fun (inst : Wire_runtime.addon_instance) ->
                           inst.instance_id)
-                        (Runtime_store.selected_addon_instance m.runtime)
+                        (Runtime_addons_store.selected_addon_instance m.runtime)
                     else (
                       match m.runtime.browser_right_focus with
                       | `Clients ->
                           Option.map
                             (fun (cl : Wire_runtime.browser_client_row) ->
                               cl.client_id)
-                            (Runtime_store.selected_browser_client m.runtime)
+                            (Runtime_browser_store.selected_browser_client m.runtime)
                       | `Tabs -> (
-                          match Runtime_store.selected_browser_tab m.runtime with
+                          match Runtime_browser_store.selected_browser_tab m.runtime with
                           | Some tb -> Some tb.url
                           | None ->
                               Option.map
                                 (fun (cl : Wire_runtime.browser_client_row) ->
                                   cl.client_id)
-                                (Runtime_store.selected_browser_client
+                                (Runtime_browser_store.selected_browser_client
                                    m.runtime)))
                 | Nav.Runtime_tools_usage -> (
                     match m.runtime.tools_subview with
-                    | Runtime_store.Tools_catalog_tree ->
+                    | Runtime_state.Tools_catalog_tree ->
                         Option.map
                           (fun (e : Wire_runtime.tool_catalog_entry) -> e.name)
-                          (Runtime_store.selected_tool_catalog_entry m.runtime)
-                    | Runtime_store.Tools_usage_calls ->
-                        let slot = Runtime_store.selected_tool_usage m.runtime in
+                          (Runtime_tools_store.selected_tool_catalog_entry m.runtime)
+                    | Runtime_state.Tools_usage_calls ->
+                        let slot = Runtime_tools_store.selected_tool_usage m.runtime in
                         let latency = function None -> `Null | Some ms -> `Float ms in
                         let window = Tool_usage.window m.runtime.tool_usage in
                         Option.map
@@ -437,9 +437,9 @@ let copy_selected ~now (m : Model.t) =
                               ; "p50_ms", latency s.p50_ms
                               ; "p95_ms", latency s.p95_ms ]))
                           (Observed.to_option slot)
-                    | Runtime_store.Tools_keeper_skills ->
+                    | Runtime_state.Tools_keeper_skills ->
                         Model.tools_surface_keeper m
-                    | Runtime_store.Tools_quality_gate -> (
+                    | Runtime_state.Tools_quality_gate -> (
                         match Observed.to_option m.runtime.tool_quality with
                         | Some tq ->
                             let idx =
@@ -452,43 +452,43 @@ let copy_selected ~now (m : Model.t) =
                                 r.name)
                               (List.nth_opt tq.by_tool idx)
                         | None -> None)
-                    | Runtime_store.Tools_prompts_presets -> (
+                    | Runtime_state.Tools_prompts_presets -> (
                         match m.runtime.pp_section with
-                        | Runtime_store.Sec_prompts ->
+                        | Runtime_state.Sec_prompts ->
                             Option.map
                               (fun (p : Wire_runtime.prompt_item) -> p.key)
-                              (Runtime_store.selected_prompt_item m.runtime)
-                        | Runtime_store.Sec_presets ->
+                              (Runtime_prompts_store.selected_prompt_item m.runtime)
+                        | Runtime_state.Sec_presets ->
                             Option.map
                               (fun (p : Wire_runtime.preset_manifest) ->
                                 p.name)
-                              (Runtime_store.selected_preset_manifest
+                              (Runtime_prompts_store.selected_preset_manifest
                                  m.runtime)
-                        | Runtime_store.Sec_params ->
+                        | Runtime_state.Sec_params ->
                             Option.map
                               (fun (p : Wire_runtime.runtime_param_item) ->
                                 p.key)
-                              (Runtime_store.selected_runtime_param
+                              (Runtime_prompts_store.selected_runtime_param
                                  m.runtime)
-                        | Runtime_store.Sec_async_requests ->
+                        | Runtime_state.Sec_async_requests ->
                             Option.map
                               (fun (r : Wire_runtime.async_request_row) ->
                                 r.request_id)
-                              (Runtime_store.selected_async_request
+                              (Runtime_prompts_store.selected_async_request
                                  m.runtime)))
                 | Nav.Runtime_connectors ->
                     Option.map
                       (fun (c : Wire_runtime.connector_row) -> c.connector_id)
-                      (Runtime_store.selected_connector m.runtime)
+                      (Runtime_connectors_store.selected_connector m.runtime)
                 | Nav.Runtime_models -> None
                 | Nav.Runtime_efficiency_spend ->
                     Option.map
-                      (fun (r : Runtime_store.keeper_spend_row) -> r.keeper)
-                      (Runtime_store.selected_keeper_spend_row m.runtime)
+                      (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
+                      (Runtime_spend_store.selected_keeper_spend_row m.runtime)
                 | Nav.Runtime_job_runs ->
                     Option.map
                       (fun (run : Wire_runtime.exact_lane_run) -> run.run_id)
-                      (Runtime_store.selected_job_run m.runtime)))))
+                      (Runtime_lane_runs_store.selected_job_run m.runtime)))))
   in
   match text_opt with
   | Some txt ->
@@ -530,7 +530,7 @@ let open_external ~now (m : Model.t) =
           };
       ] )
   in
-  match Model.personal_memory_focused m with
+  match Pane_focus.personal_memory_focused m with
   | Some view ->
       (match Personal_memory_store.selected view with
        | None -> m, []
@@ -560,7 +560,7 @@ let open_external ~now (m : Model.t) =
   | Some (Nav.System_gate Nav.Media_viewer) -> (
       match m.image_inspector with
       | Some st -> (
-          match Model.current_inspected_image st with
+          match Image_inspector_model.current_inspected_image st with
           | Some img ->
               let raw_name =
                 Option.value img.filename
@@ -588,7 +588,7 @@ let open_external ~now (m : Model.t) =
                 ] )
           | None -> (m, []))
       | None -> (
-          match Model.focused_artifact m with
+          match Pane_focus.focused_artifact m with
           | Some art -> export_and_open_artifact art
           | None -> (m, [])))
   | Some
@@ -793,7 +793,7 @@ let open_external ~now (m : Model.t) =
                   then
                     let url_opt =
                       Option.bind
-                        (Runtime_store.selected_browser_tab m.runtime)
+                        (Runtime_browser_store.selected_browser_tab m.runtime)
                         (fun (tb : Wire_runtime.browser_tab_row) ->
                           extract_first_http_url tb.url)
                     in

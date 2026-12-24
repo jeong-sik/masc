@@ -45,7 +45,7 @@ let keeper_on_screen (m : Model.t) =
 
 let open_models (m : Model.t) =
   let m = { m with nav = { m.nav with overlay = None } } in
-  if Model.models_in_front m && Option.is_none (Model.active_inspector m) then (m, [])
+  if Pane_focus.models_in_front m && Option.is_none (Model.active_inspector m) then (m, [])
   else
     let open_list models =
       match keeper_on_screen m with
@@ -54,8 +54,8 @@ let open_models (m : Model.t) =
     in
     let runtime =
       m.runtime
-      |> Runtime_store.set_tab Nav.Runtime_models
-      |> Runtime_store.map_models open_list
+      |> Runtime_state.set_tab Nav.Runtime_models
+      |> Runtime_spend_store.map_models open_list
     in
     Nav_jump.jump_to_workspace ~return_from:m { m with runtime } Nav.Runtime
 
@@ -430,7 +430,7 @@ let upvote_board_target ~now (m : Model.t) =
   | None -> (m, [])
   | Some p ->
       if
-        Model.is_board_detail_active m
+        Pane_focus.is_board_detail_active m
         && m.knowledge.thread_view = Knowledge_state.Thread_comments
       then
         match thread_vote_target ~post_id:p.id m.knowledge with
@@ -536,8 +536,8 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry
           | Model.Micro -> Masc_tui_ui.Layout.Micro
         in
         let br =
-          Rect.make ~x:0 ~y:0 ~w:(Model.inner_body_width m)
-            ~h:(Model.inner_body_height m)
+          Rect.make ~x:0 ~y:0 ~w:(Pane_layout.inner_body_width m)
+            ~h:(Pane_layout.inner_body_height m)
         in
         let body_after_bar =
           match
@@ -551,7 +551,7 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry
           if Model.is_zoomed_active m then body_after_bar
           else
             let left_ratio =
-              Model.effective_split_ratio_for_width ~total_w:body_after_bar.w
+              Sidebar_layout.effective_split_ratio_for_width ~total_w:body_after_bar.w
                 ~base:0.44 m
             in
             snd
@@ -660,7 +660,7 @@ let set_personal_memory (m : Model.t) personal_memory =
 
 (* Esc steps back once: from the confirmation to the list, then out. *)
 let back_out_of_personal_memory (m : Model.t) =
-  if Model.personal_memory_confirming m then
+  if Pane_focus.personal_memory_confirming m then
     set_personal_memory m
       (Personal_memory_store.cancel_confirmation m.personal_memory)
   else set_personal_memory m (Personal_memory_store.close m.personal_memory)
@@ -791,7 +791,7 @@ let dispatch_keeper_pause ~now ~name (m : Model.t) =
 
 let dispatch_keeper_resume ~now ~name (m : Model.t) =
   let operator_operation_id, m1 =
-    Model.get_or_create_resume_op_id ~keeper:name m
+    Resume_ops.get_or_create_resume_op_id ~keeper:name m
   in
   dispatch_keeper_lifecycle ~now
     ~op:(Wire_keeper_lifecycle.Keeper_resume { operator_operation_id })
@@ -813,12 +813,12 @@ let dispatch_keeper_shutdown ~now ~name (m : Model.t) =
 (* [U] cuts a connection. One press only asks; the request goes out on a second
    press on the same target while the window is open. *)
 let unbind_on_second_press ~now ~target ~ask ~sent ~req (m : Model.t) =
-  if Model.unbind_is_armed ~now target m then
+  if Armed_actions.unbind_is_armed ~now target m then
     ( Model.with_toast ~now ~level:Model.Toast_info sent
         { m with unbind_armed = None }
     , [ Cmd.Http_post { epoch = m.epoch; req } ] )
   else
-    ( Model.with_toast ~now ~duration_s:Model.unbind_arm_window_s
+    ( Model.with_toast ~now ~duration_s:Armed_actions.unbind_arm_window_s
         ~level:Model.Toast_warning ask
         { m with unbind_armed = Some (target, now) }
     , [] )
@@ -826,7 +826,7 @@ let unbind_on_second_press ~now ~target ~ask ~sent ~req (m : Model.t) =
 (* The server keeps one state from before a restore. A second restore sent while
    the first is still at work would leave nothing of the state from before both. *)
 let restore_preset ~now ~name (m : Model.t) =
-  match Runtime_store.restore_out m.runtime with
+  match Runtime_prompts_store.restore_out m.runtime with
   | Some out ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make
@@ -837,7 +837,7 @@ let restore_preset ~now ~name (m : Model.t) =
   | None ->
       let runtime =
         { m.runtime with
-          preset_restore = Some (name, Runtime_store.Restore_sent) }
+          preset_restore = Some (name, Runtime_state.Restore_sent) }
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
@@ -857,18 +857,18 @@ let restore_preset_on_second_press ~now ~name (m : Model.t) =
     { m.runtime with preset_restore; detail_scroll_offset = 0 }
   in
   if
-    Option.is_some (Runtime_store.restore_out m.runtime)
-    || Model.asks_to_restore_preset m
-       && Option.is_some (Runtime_store.preset_detail_for ~name m.runtime)
+    Option.is_some (Runtime_prompts_store.restore_out m.runtime)
+    || Pane_focus.asks_to_restore_preset m
+       && Option.is_some (Runtime_prompts_store.preset_detail_for ~name m.runtime)
   then restore_preset ~now ~name { m with runtime = on_top m.runtime.preset_restore }
   else
     let opened =
       { m with
         nav = { m.nav with pane_index = 1; sidebar_focused = false };
-        runtime = on_top (Some (name, Runtime_store.Restore_asked));
+        runtime = on_top (Some (name, Runtime_state.Restore_asked));
       }
     in
-    if Model.asks_to_restore_preset opened then
+    if Pane_focus.asks_to_restore_preset opened then
       ( opened
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_preset_show { name } } ]
       )

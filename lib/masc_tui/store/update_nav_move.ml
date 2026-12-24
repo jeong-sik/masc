@@ -18,7 +18,7 @@ let move_sidebar (m : Model.t) (dir : Keymap.move_dir) =
     in
     let inner_h = Nav_sidebar.sidebar_inner_height m in
     let scroll =
-      Model.sidebar_viewport_start ~inner_h ~scroll:m.nav.sidebar_scroll
+      Sidebar_layout.sidebar_viewport_start ~inner_h ~scroll:m.nav.sidebar_scroll
         ~cursor:next_cursor
     in
     let m_moved =
@@ -151,7 +151,7 @@ let apply_move (m : Model.t) dir =
       | None
         when Nav.equal_workspace m.nav.workspace Nav.Keepers
              && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_chat
-             && (Model.focusable_pane_count m >= 2
+             && (Pane_layout.focusable_pane_count m >= 2
                 || (Model.is_zoomed_active m)) -> (
           let embedded = not (Model.is_zoomed_active m) in
           match Model.selected_keeper_name m with
@@ -374,8 +374,8 @@ let apply_move (m : Model.t) dir =
             else
               let next_modal =
                 match dir with
-                | Keymap.Up -> Model.modal_cycle_field ~delta:(-1) modal
-                | Keymap.Down -> Model.modal_cycle_field ~delta:1 modal
+                | Keymap.Up -> Modal_form.modal_cycle_field ~delta:(-1) modal
+                | Keymap.Down -> Modal_form.modal_cycle_field ~delta:1 modal
                 | Keymap.Left
                 | Keymap.Right
                 | Keymap.Home
@@ -387,7 +387,7 @@ let apply_move (m : Model.t) dir =
               let modal_edit_cursor =
                 match dir with
                 | Keymap.Up | Keymap.Down ->
-                    String.length (Model.modal_active_field_value next_modal)
+                    String.length (Modal_form.modal_active_field_value next_modal)
                 | Keymap.Left
                 | Keymap.Right
                 | Keymap.Home
@@ -409,21 +409,21 @@ let apply_move (m : Model.t) dir =
             let next_modal =
               if modal.editing_free_text then
                 match dir with
-                | Keymap.Left -> Model.ask_modal_edit_free_text (Move Left) modal
+                | Keymap.Left -> Ask_modal_draft.ask_modal_edit_free_text (Move Left) modal
                 | Keymap.Right ->
-                    Model.ask_modal_edit_free_text (Move Right) modal
-                | Keymap.Home -> Model.ask_modal_edit_free_text (Move Line_start) modal
-                | Keymap.End -> Model.ask_modal_edit_free_text (Move Line_end) modal
+                    Ask_modal_draft.ask_modal_edit_free_text (Move Right) modal
+                | Keymap.Home -> Ask_modal_draft.ask_modal_edit_free_text (Move Line_start) modal
+                | Keymap.End -> Ask_modal_draft.ask_modal_edit_free_text (Move Line_end) modal
                 | Keymap.Up | Keymap.Down | Keymap.Page_up | Keymap.Page_down ->
                     modal
               else
                 match dir with
-                | Keymap.Up -> Model.ask_modal_move_cursor ~delta:(-1) modal
-                | Keymap.Down -> Model.ask_modal_move_cursor ~delta:1 modal
-                | Keymap.Page_up -> Model.ask_modal_move_cursor ~delta:(-5) modal
-                | Keymap.Page_down -> Model.ask_modal_move_cursor ~delta:5 modal
-                | Keymap.Home -> Model.ask_modal_set_cursor 0 modal
-                | Keymap.End -> Model.ask_modal_set_cursor 100000 modal
+                | Keymap.Up -> Ask_modal_draft.ask_modal_move_cursor ~delta:(-1) modal
+                | Keymap.Down -> Ask_modal_draft.ask_modal_move_cursor ~delta:1 modal
+                | Keymap.Page_up -> Ask_modal_draft.ask_modal_move_cursor ~delta:(-5) modal
+                | Keymap.Page_down -> Ask_modal_draft.ask_modal_move_cursor ~delta:5 modal
+                | Keymap.Home -> Ask_modal_draft.ask_modal_set_cursor 0 modal
+                | Keymap.End -> Ask_modal_draft.ask_modal_set_cursor 100000 modal
                 | Keymap.Left | Keymap.Right -> modal
             in
             ({ m with ask_modal = Some next_modal }, []))
@@ -470,7 +470,7 @@ let apply_move (m : Model.t) dir =
                 if body_h <= 0 then 0
                 else
                   let total_lines =
-                    match Model.focused_artifact m with
+                    match Pane_focus.focused_artifact m with
                     | None -> 0
                     | Some art -> (
                         let detail_opt =
@@ -522,7 +522,7 @@ let apply_move (m : Model.t) dir =
           (Nav.Auth_gate | Nav.Server_offline | Nav.Micro_viewport)) ->
         (m, [])
     | None ->
-        if Model.sidebar_has_focus m then
+        if Sidebar_layout.sidebar_has_focus m then
           match dir with
           | Keymap.Up | Keymap.Down | Keymap.Page_up | Keymap.Page_down
           | Keymap.Home | Keymap.End ->
@@ -533,7 +533,7 @@ let apply_move (m : Model.t) dir =
                 when (not (Nav.is_overlay_menu_target it.target))
                      && not
                           (Nav.equal_menu_target it.target
-                             (Model.active_menu_target m)) ->
+                             (Sidebar_layout.active_menu_target m)) ->
                   Nav_open.activate_sidebar_cursor m
               | Some it ->
                   let base = Nav_sidebar.exit_sidebar_focus m in
@@ -542,7 +542,7 @@ let apply_move (m : Model.t) dir =
                     | Nav.Menu_keeper_tab _
                       when Option.is_none (Model.active_inspector base)
                            && (not base.nav.zoomed)
-                           && Model.focusable_pane_count base >= 2 ->
+                           && Pane_layout.focusable_pane_count base >= 2 ->
                         if base.nav.pane_index >= 1 then base.nav.pane_index
                         else 0
                     | Nav.Menu_keeper_tab _
@@ -589,10 +589,10 @@ let apply_move (m : Model.t) dir =
         | Keymap.Left ->
             if m.nav.pane_index > 0 then
               step_spatial_pane (m.nav.pane_index - 1)
-            else if Model.sidebar_visible m then (Nav_sidebar.enter_sidebar_focus m, [])
+            else if Sidebar_layout.sidebar_visible m then (Nav_sidebar.enter_sidebar_focus m, [])
             else (m, [])
         | Keymap.Right ->
-            let n = Model.focusable_pane_count m in
+            let n = Pane_layout.focusable_pane_count m in
             if m.nav.pane_index + 1 < n then
               step_spatial_pane (m.nav.pane_index + 1)
             else (m, [])
@@ -611,7 +611,7 @@ let apply_move (m : Model.t) dir =
               let ch = max 1 (raw_ch - trace_hdr_h) in
               let hdr_h = 2 + if ch >= 6 then 1 else 0 in
               let body_h = max 1 (ch - hdr_h) in
-              let pad_x = Model.card_pad_x m ~width:cw in
+              let pad_x = Pane_layout.card_pad_x m ~width:cw in
               let inner_w = max 1 (cw - (2 * pad_x)) in
               let theme = Theme.of_preset m.theme_preset in
               let keeper_context =
@@ -1009,7 +1009,7 @@ let apply_move (m : Model.t) dir =
             | Some (Nav.Verification_inspector _ as active) ->
                 let sd = scroll_delta dir in
                 if
-                  Option.equal Int.equal (Model.dive_work_json_pane_index m)
+                  Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m)
                     (Some m.nav.pane_index)
                 then
                   let max_scroll = Update_nav_scroll_limits.dive_max_scroll m active in
@@ -1030,7 +1030,7 @@ let apply_move (m : Model.t) dir =
                 if m.nav.pane_index = 1 then
                   let bp = Surface_frame.ui_bp m in
                   let br = Surface_frame.ui_body_rect m in
-                  let top_h = Model.tool_inspector_top_height ~body_h:br.h in
+                  let top_h = Sidebar_layout.tool_inspector_top_height ~body_h:br.h in
                   let series_rect =
                     match
                       Masc_tui_ui.Layout.split_v_bp bp br
@@ -1044,7 +1044,7 @@ let apply_move (m : Model.t) dir =
                   in
                   let buckets_n =
                     Tool_usage.bucket_count
-                      (Runtime_store.tool_detail ~name:tool_name m.runtime)
+                      (Runtime_tools_store.tool_detail ~name:tool_name m.runtime)
                   in
                   let max_scroll =
                     Runtime_scroll_limits.tool_series_buckets_max_scroll ~bp ~model:m
@@ -1426,11 +1426,11 @@ let apply_move (m : Model.t) dir =
                             }
                           , [] )
                     | Nav.Work_tasks ->
-                        if Model.is_work_task_zoomed m then (
+                        if Pane_layout.is_work_task_zoomed m then (
                           let sd = scroll_delta dir in
                           if
                             Option.equal Int.equal
-                              (Model.dive_work_json_pane_index m)
+                              (Pane_layout.dive_work_json_pane_index m)
                               (Some pane_index)
                           then
                             let max_scroll =
@@ -1465,7 +1465,7 @@ let apply_move (m : Model.t) dir =
                                        ~task:tk m.work)
                                 in
                                 let two_main =
-                                  Model.task_dive_has_two_main_panes m tk.id
+                                  Pane_layout.task_dive_has_two_main_panes m tk.id
                                 in
                                 let scroll_verif =
                                   has_verif
@@ -1493,7 +1493,7 @@ let apply_move (m : Model.t) dir =
                                 let detail_r =
                                   if body_r.w >= 96 then
                                     let ratio =
-                                      Model.effective_split_ratio_for_width
+                                      Sidebar_layout.effective_split_ratio_for_width
                                         ~total_w:body_r.w ~base:0.54 m
                                     in
                                     match
@@ -1577,10 +1577,10 @@ let apply_move (m : Model.t) dir =
                             in
                             ({ m with work }, []))
                     | Nav.Work_pipeline ->
-                        if Model.is_work_goal_zoomed m then (
+                        if Pane_layout.is_work_goal_zoomed m then (
                           if
                             Option.equal Int.equal
-                              (Model.dive_work_json_pane_index m)
+                              (Pane_layout.dive_work_json_pane_index m)
                               (Some pane_index)
                           then
                             let sd = scroll_delta dir in
@@ -1618,7 +1618,7 @@ let apply_move (m : Model.t) dir =
                                 ({ m with work }, []))
                         else
                           let has_linked_card =
-                            Model.work_pipeline_has_linked_card m
+                            Pane_layout.work_pipeline_has_linked_card m
                           in
                           let is_detail =
                             pane_index = 2
@@ -1635,7 +1635,7 @@ let apply_move (m : Model.t) dir =
                                   let right_r =
                                     if br.w >= 96 then
                                       let ratio =
-                                        Model.effective_split_ratio_for_width
+                                        Sidebar_layout.effective_split_ratio_for_width
                                           ~total_w:br.w ~base:0.46 m
                                       in
                                       match
@@ -1935,10 +1935,10 @@ let apply_move (m : Model.t) dir =
                     let prev_browser_cid =
                       Option.map
                         (fun (c : Wire_runtime.browser_client_row) -> c.client_id)
-                        (Runtime_store.selected_browser_client rt)
+                        (Runtime_browser_store.selected_browser_client rt)
                     in
                     let prev_catalog_manifest =
-                      match Runtime_store.selected_addon_catalog_entry rt with
+                      match Runtime_addons_store.selected_addon_catalog_entry rt with
                       | Some (Wire_runtime.Catalog_package { manifest_path; _ })
                         ->
                           Some manifest_path
@@ -1949,7 +1949,7 @@ let apply_move (m : Model.t) dir =
                     let prev_connector_id =
                       Option.map
                         (fun (c : Wire_runtime.connector_row) -> c.connector_id)
-                        (Runtime_store.selected_connector rt)
+                        (Runtime_connectors_store.selected_connector rt)
                     in
                     let is_detail_scroll =
                       match rt.active_tab, pane_index with
@@ -1957,20 +1957,20 @@ let apply_move (m : Model.t) dir =
                         ->
                           true
                       | Nav.Runtime_tools_usage, _
-                        when Runtime_store.equal_tools_subview rt.tools_subview
-                               Runtime_store.Tools_usage_calls ->
+                        when Runtime_state.equal_tools_subview rt.tools_subview
+                               Runtime_state.Tools_usage_calls ->
                           true
                       | Nav.Runtime_tools_usage, 0
-                        when Runtime_store.equal_tools_subview rt.tools_subview
-                               Runtime_store.Tools_keeper_skills ->
+                        when Runtime_state.equal_tools_subview rt.tools_subview
+                               Runtime_state.Tools_keeper_skills ->
                           true
                       | Nav.Runtime_tools_usage, (0 | 1)
-                        when Runtime_store.equal_tools_subview rt.tools_subview
-                               Runtime_store.Tools_quality_gate ->
+                        when Runtime_state.equal_tools_subview rt.tools_subview
+                               Runtime_state.Tools_quality_gate ->
                           true
                       | Nav.Runtime_tools_usage, 1
-                        when Runtime_store.equal_tools_subview rt.tools_subview
-                               Runtime_store.Tools_prompts_presets ->
+                        when Runtime_state.equal_tools_subview rt.tools_subview
+                               Runtime_state.Tools_prompts_presets ->
                           true
                       | ( ( Nav.Runtime_models
                           | Nav.Runtime_efficiency_spend
@@ -2006,7 +2006,7 @@ let apply_move (m : Model.t) dir =
                           in
                           let left_rect, right_rect =
                             let left_ratio =
-                              Model.effective_split_ratio_for_width
+                              Sidebar_layout.effective_split_ratio_for_width
                                 ~total_w:body_rect.w ~base:0.52 m
                             in
                             Masc_tui_ui.Layout.adaptive_split_2
@@ -2059,7 +2059,7 @@ let apply_move (m : Model.t) dir =
                               if
                                 left_inner.h >= 10
                                 && Option.is_some
-                                     (Runtime_store.selected_addon_instance rt)
+                                     (Runtime_addons_store.selected_addon_instance rt)
                               then 4
                               else 0
                             in
@@ -2163,7 +2163,7 @@ let apply_move (m : Model.t) dir =
                             | _ -> br
                           in
                           match rt.tools_subview with
-                          | Runtime_store.Tools_usage_calls ->
+                          | Runtime_state.Tools_usage_calls ->
                               let main_rect =
                                 match
                                   Masc_tui_ui.Layout.split_v body_rect
@@ -2196,7 +2196,7 @@ let apply_move (m : Model.t) dir =
                               let tbl_rect =
                                 if bottom_rect.w >= 86 then
                                   let ratio =
-                                    Model.effective_split_ratio_for_width
+                                    Sidebar_layout.effective_split_ratio_for_width
                                       ~total_w:bottom_rect.w ~base:0.62 m
                                   in
                                   match
@@ -2212,12 +2212,12 @@ let apply_move (m : Model.t) dir =
                               in
                               let tbl_inner = Surface_frame.ui_card_inner tbl_rect in
                               max 1 (tbl_inner.h - 2)
-                          | Runtime_store.Tools_catalog_tree ->
+                          | Runtime_state.Tools_catalog_tree ->
                               let inner = Surface_frame.ui_card_inner body_rect in
                               max 1 (inner.h - 2)
-                          | Runtime_store.Tools_keeper_skills ->
+                          | Runtime_state.Tools_keeper_skills ->
                               let left_ratio =
-                                Model.effective_split_ratio_for_width
+                                Sidebar_layout.effective_split_ratio_for_width
                                   ~total_w:body_rect.w ~base:0.52 m
                               in
                               let left_rect, right_rect =
@@ -2232,9 +2232,9 @@ let apply_move (m : Model.t) dir =
                                 Surface_frame.ui_card_inner target_r |> Surface_frame.ui_pad_content ~bp
                               in
                               max 1 (c.h - 5)
-                          | Runtime_store.Tools_quality_gate ->
+                          | Runtime_state.Tools_quality_gate ->
                               let left_ratio =
-                                Model.effective_split_ratio_for_width
+                                Sidebar_layout.effective_split_ratio_for_width
                                   ~total_w:body_rect.w ~base:0.52 m
                               in
                               let left_rect, right_rect =
@@ -2249,9 +2249,9 @@ let apply_move (m : Model.t) dir =
                                 Surface_frame.ui_card_inner target_r |> Surface_frame.ui_pad_content ~bp
                               in
                               max 1 c.h
-                          | Runtime_store.Tools_prompts_presets ->
+                          | Runtime_state.Tools_prompts_presets ->
                               let left_ratio =
-                                Model.effective_split_ratio_for_width
+                                Sidebar_layout.effective_split_ratio_for_width
                                   ~total_w:body_rect.w ~base:0.46 m
                               in
                               let left_rect, right_rect =
@@ -2286,13 +2286,13 @@ let apply_move (m : Model.t) dir =
                         && pane_index = 1
                         && next_rt.browser_right_focus = `Clients
                       then
-                        match Runtime_store.selected_browser_client next_rt with
+                        match Runtime_browser_store.selected_browser_client next_rt with
                         | Some cl
                           when not
                                  (Option.equal String.equal prev_browser_cid
                                     (Some cl.client_id)) -> (
                             match
-                              Runtime_store.browser_tabs_for
+                              Runtime_browser_store.browser_tabs_for
                                 ~client_id:cl.client_id next_rt
                             with
                             | Observed.Value { freshness = Observed.Fresh; _ }
@@ -2319,7 +2319,7 @@ let apply_move (m : Model.t) dir =
                         && next_rt.addon_catalog_mode && pane_index = 0
                       then
                         match
-                          Runtime_store.selected_addon_catalog_entry next_rt
+                          Runtime_addons_store.selected_addon_catalog_entry next_rt
                         with
                         | Some
                             (Wire_runtime.Catalog_package { manifest_path; _ })
@@ -2346,12 +2346,12 @@ let apply_move (m : Model.t) dir =
                           Nav.Runtime_connectors
                         && pane_index = 0
                       then
-                        match Runtime_store.selected_connector next_rt with
+                        match Runtime_connectors_store.selected_connector next_rt with
                         | Some conn
                           when not (Option.equal String.equal prev_connector_id
                                       (Some conn.connector_id)) ->
                             let scope = Wire_runtime.Channel_names in
-                            (match Runtime_store.connector_name_page
+                            (match Runtime_connectors_store.connector_name_page
                                      ~connector_id:conn.connector_id ~scope next_rt with
                             | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
                                 [ Cmd.Http_get { epoch = m.epoch;

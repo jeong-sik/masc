@@ -10,7 +10,7 @@ let view (m : Model.t) =
       && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox
       && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
       && Option.is_none (Model.active_inspector m) && Option.is_none m.nav.overlay
-      && not (Model.sidebar_has_focus m)
+      && not (Sidebar_layout.sidebar_has_focus m)
       && Model.selected_keeper_name m = Some target.keeper
       && Model.wardrobe_target ~keeper:target.keeper m = Some target
       && Rbac.is_allowed m.auth_session Rbac.Workspace_read -> Some (target, scene)

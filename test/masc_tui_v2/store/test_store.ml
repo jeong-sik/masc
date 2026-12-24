@@ -371,7 +371,7 @@ let test_three_channel_separation () =
   in
   Alcotest.(check int) "3 attention items" 3 (Attention.count m9.attention);
   let top =
-    match Model.fast_approval_strip_item m9 with
+    match Fast_approval_strip.fast_approval_strip_item m9 with
     | Some e -> e
     | None -> Alcotest.fail "expected top fast-path item"
   in
@@ -403,7 +403,7 @@ let test_three_channel_separation () =
   in
   Alcotest.(check bool) "fast approve sent Post_tool_approval" true approved_sent;
   let next_top =
-    match Model.fast_approval_strip_item m10 with
+    match Fast_approval_strip.fast_approval_strip_item m10 with
     | Some e -> e.id
     | None -> ""
   in
@@ -1418,7 +1418,7 @@ let test_subscriptions_bounded_and_zero_polling () =
         {
           base with
           nav = { base.nav with workspace = Nav.Runtime };
-          runtime = Runtime_store.set_tab tab base.runtime;
+          runtime = Runtime_state.set_tab tab base.runtime;
         }
       in
       let expected_view =
@@ -2537,7 +2537,7 @@ let test_round1_settings_and_overlay_transitions () =
   Alcotest.(check bool) "Unfocused_nav restored after Incidents Esc" true
     (List.exists
        (fun s -> match s with Keymap.Unfocused_nav -> true | _ -> false)
-       (Model.focus_scope_chain m_after_inc));
+       (Pane_focus.focus_scope_chain m_after_inc));
   let m_pal, _ =
     Update.step ~now:t0 m_after_inc
       (Msg.Key_event (char_key ~ctrl:true "k"))
@@ -2895,7 +2895,7 @@ let test_round2_store_regressions () =
          })
   in
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"beta"
        m_status.runtime
    with
    | Observed.Value { data = read; _ } when read = beta_status -> ()
@@ -2915,7 +2915,7 @@ let test_round2_store_regressions () =
          })
   in
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"beta"
        m_status_failed.runtime
    with
    | Observed.Failed _ -> ()
@@ -2964,14 +2964,14 @@ let test_round2_store_regressions () =
          })
   in
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"beta"
        m_beta_failed_after_alpha.runtime
    with
    | Observed.Failed _ -> ()
    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
        Alcotest.fail "beta's failed read after alpha's success was masked");
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"alpha"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"alpha"
        m_beta_failed_after_alpha.runtime
    with
    | Observed.Value { data = read; _ } when read = alpha_status -> ()
@@ -2997,7 +2997,7 @@ let test_round2_store_regressions () =
          })
   in
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"alpha"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"alpha"
        m_alpha_forbidden.runtime
    with
    | Observed.Failed { Observed.retryable = false; _ } -> ()
@@ -3012,7 +3012,7 @@ let test_round2_store_regressions () =
     Update.step ~now:t2 m_alpha_forbidden (Msg.Key_event (char_key "j"))
   in
   (match
-     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+     Runtime_tools_store.keeper_board_attention_status_for ~keeper:"beta"
        m_beta_after_alpha_err.runtime
    with
    | Observed.Absent -> ()
@@ -3423,7 +3423,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   in
   let counts usage =
     let runtime = { m7.runtime with tool_usage = usage } in
-    let hero = Model.pulse_hero_metrics { m7 with runtime } in
+    let hero = Pulse_scorecard.pulse_hero_metrics { m7 with runtime } in
     Observed.to_option hero.tool_calls_24h, Observed.to_option hero.p95_latency_ms
   in
   let idle : Wire_tool_series.summary =
@@ -3435,7 +3435,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     (None, None) (counts Tool_usage.empty);
   Alcotest.(check (pair (option int) (option (float 0.)))) "observed zero survives nonempty model metrics"
     (Some 0, None) (counts (Tool_usage.publish ~observed_at:t1 idle Tool_usage.empty));
-  let hero = Model.pulse_hero_metrics m7 in
+  let hero = Pulse_scorecard.pulse_hero_metrics m7 in
   Alcotest.(check (option int)) "hero turns_24h = 10" (Some 10)
     (Observed.to_option hero.turns_24h);
   Alcotest.(check (option int)) "hero tool_calls_24h = 120" (Some 120)
@@ -3448,14 +3448,14 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check (option string)) "Pulse displays the roster Candle supply" (Some "7500")
     hero.candle_circulating_milli;
   Alcotest.(check int) "cache_hit_series_24h has 1 bucket" 1
-    (List.length (Runtime_store.cache_hit_series_24h m7.runtime));
+    (List.length (Runtime_spend_store.cache_hit_series_24h m7.runtime));
   Alcotest.(check bool) "velocity_series_24h uses Velocity_tokens" true
-    (match Runtime_store.velocity_series_24h m7.runtime with
-    | Runtime_store.Velocity_tokens [ _ ] -> true
-    | Runtime_store.Velocity_tokens _
-    | Runtime_store.Velocity_calls_and_spend _
-    | Runtime_store.Velocity_tool_calls_and_p95 _
-    | Runtime_store.Velocity_empty ->
+    (match Runtime_spend_store.velocity_series_24h m7.runtime with
+    | Runtime_spend_store.Velocity_tokens [ _ ] -> true
+    | Runtime_spend_store.Velocity_tokens _
+    | Runtime_spend_store.Velocity_calls_and_spend _
+    | Runtime_spend_store.Velocity_tool_calls_and_p95 _
+    | Runtime_spend_store.Velocity_empty ->
         false);
   let unpriced_mm =
     { mm with
@@ -3474,13 +3474,13 @@ let test_v25_data_pipeline_and_settings_2pane () =
          { epoch = m6.epoch; reply = Msg.Reply_models_metrics (Ok unpriced_mm) })
   in
   Alcotest.(check bool) "unpriced cost keeps the call bucket and timestamp" true
-    (match Runtime_store.velocity_series_24h m8.runtime with
-    | Runtime_store.Velocity_calls_and_spend [ (ts, calls, None) ] ->
+    (match Runtime_spend_store.velocity_series_24h m8.runtime with
+    | Runtime_spend_store.Velocity_calls_and_spend [ (ts, calls, None) ] ->
         ts = 1795250000.0 && calls = 40.0
-    | Runtime_store.Velocity_calls_and_spend _
-    | Runtime_store.Velocity_tokens _
-    | Runtime_store.Velocity_tool_calls_and_p95 _
-    | Runtime_store.Velocity_empty -> false);
+    | Runtime_spend_store.Velocity_calls_and_spend _
+    | Runtime_spend_store.Velocity_tokens _
+    | Runtime_spend_store.Velocity_tool_calls_and_p95 _
+    | Runtime_spend_store.Velocity_empty -> false);
   (* 5. Settings 2-Pane Tree -> Inspector + '/' search *)
   let mk_field table key value : Wire_config.schema_field =
     {
@@ -3643,7 +3643,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
          { epoch = m_sh.epoch; reply = Msg.Reply_keeper_costs (Ok kc_initial) })
   in
   Alcotest.(check (option (float 0.01))) "initial cost from keeper_costs = 0.75"
-    (Some 0.75) (Observed.to_option (Model.effective_scorecard m_kc).cost_24h_usd);
+    (Some 0.75) (Observed.to_option (Pulse_scorecard.effective_scorecard m_kc).cost_24h_usd);
   let m_mm_fresh, _ =
     Update.step ~now:t1 m_kc
       (Msg.Http_reply
@@ -3652,9 +3652,9 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check (option (float 0.01)))
     "fresher models_metrics updates cost to 2.40 (no stale latching)"
     (Some 2.40)
-    (Observed.to_option (Model.effective_scorecard m_mm_fresh).cost_24h_usd);
+    (Observed.to_option (Pulse_scorecard.effective_scorecard m_mm_fresh).cost_24h_usd);
   (* #143 P2-5: per-keeper fallback never stamps fleet-wide cache_hit_pct onto individual keepers *)
-  let rows_fb = Runtime_store.keeper_spend_rows m_mm_fresh.runtime in
+  let rows_fb = Runtime_spend_store.keeper_spend_rows m_mm_fresh.runtime in
   Alcotest.(check int) "1 fallback keeper spend row" 1 (List.length rows_fb);
   Alcotest.(check (option (float 0.1)))
     "per-keeper fallback cache_hit_pct stays Unreported (not fleet 94.5%)"
@@ -4344,11 +4344,11 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     true
     (match m_gconf_mod.inline_modal with
     | Some md ->
-        String.equal (Model.modal_field_value ~key:"confirm_request_id" md) ""
+        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) ""
         && String.equal
-             (Model.modal_field_value ~key:"confirm_verification_run_id" md)
+             (Modal_form.modal_field_value ~key:"confirm_verification_run_id" md)
              ""
-        && String.equal (Model.modal_field_value ~key:"confirm_operator_id" md) ""
+        && String.equal (Modal_form.modal_field_value ~key:"confirm_operator_id" md) ""
     | None -> false);
   (* Empty proof submit is rejected without POST *)
   let m_gconf_err, cmds_gconf_empty = step m_gconf_mod (key Keymap.Input.Enter) in
@@ -4433,13 +4433,13 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   Alcotest.(check bool) "confirmation reply prefills server proof fields" true
     (match m_gconf_prefilled.inline_modal with
     | Some md ->
-        String.equal (Model.modal_field_value ~key:"confirm_request_id" md) "srv-req-42"
+        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) "srv-req-42"
         && String.equal
-             (Model.modal_field_value ~key:"confirm_verification_run_id" md)
+             (Modal_form.modal_field_value ~key:"confirm_verification_run_id" md)
              "srv-run-99"
-        && String.equal (Model.modal_field_value ~key:"confirm_operator_id" md) "op-admin"
+        && String.equal (Modal_form.modal_field_value ~key:"confirm_operator_id" md) "op-admin"
         && String.equal
-             (Model.modal_field_value ~key:"confirm_criterion_revision" md)
+             (Modal_form.modal_field_value ~key:"confirm_criterion_revision" md)
              "rev-7"
     | None -> false);
   (* A reply for a different goal must not clobber the open modal. *)
@@ -4456,7 +4456,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   Alcotest.(check bool) "confirmation reply for other goal leaves modal untouched" true
     (match m_gconf_other.inline_modal with
     | Some md ->
-        String.equal (Model.modal_field_value ~key:"confirm_request_id" md) ""
+        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) ""
     | None -> false);
   (* A proof payload naming another goal than requested must be ignored. *)
   let m_gconf_mismatch, _ =
@@ -4476,7 +4476,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     true
     (match m_gconf_mismatch.inline_modal with
     | Some md ->
-        String.equal (Model.modal_field_value ~key:"confirm_request_id" md) ""
+        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) ""
     | None -> false);
   (* Prefilled proof submits with Enter, no typing. *)
   let _, cmds_gconf_auto = step m_gconf_prefilled (key Keymap.Input.Enter) in
@@ -4725,7 +4725,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         base.revision;
       Alcotest.(check string) "auto-opened modal body uses fresh page"
         "# Guide\n\nRevision 4 body."
-        (Model.modal_field_value ~key:"wiki_body" modal)
+        (Modal_form.modal_field_value ~key:"wiki_body" modal)
   | _ -> Alcotest.fail "expected edit modal to auto-open on Reply_wiki_page");
   (* Navigating away before the reply arrives clears pending without hijacking. *)
   let m_waway =
@@ -5190,7 +5190,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   Alcotest.(check bool) "Server_offline [s] emits Start_local_server" true
     (has_cmd (function Cmd.Start_local_server -> true | _ -> false) cmds_start);
   let m_mod, cmds_mod = Update.execute_slash ~now:t0 m0 Slash.Model in
-  Alcotest.(check bool) "/model opens Models" true (Model.models_in_front m_mod);
+  Alcotest.(check bool) "/model opens Models" true (Pane_focus.models_in_front m_mod);
   Alcotest.(check bool) "/model reads the model settings" true
     (has_cmd
        (function Cmd.Http_get { req = Cmd.Get_model_settings; _ } -> true | _ -> false)
@@ -5535,12 +5535,12 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
       m2 with
       nav = { m2.nav with workspace = Nav.Runtime };
       runtime =
-        Runtime_store.set_tab Nav.Runtime_efficiency_spend m2.runtime;
+        Runtime_state.set_tab Nav.Runtime_efficiency_spend m2.runtime;
     }
   in
   let display_names =
-    Runtime_store.keeper_spend_display_rows m_rt.runtime
-    |> List.map (fun (r : Runtime_store.keeper_spend_row) -> r.keeper)
+    Runtime_spend_store.keeper_spend_display_rows m_rt.runtime
+    |> List.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
   in
   Alcotest.(check (list string))
     "keeper_spend_display_rows follows company total USD desc then member USD desc"
@@ -5553,14 +5553,14 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
         Update.step ~now:t1 m (Msg.Key_event (key Keymap.Input.Down))
       in
       let sel =
-        Option.map (fun (r : Runtime_store.keeper_spend_row) -> r.keeper)
-          (Runtime_store.selected_keeper_spend_row m'.runtime)
+        Option.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
+          (Runtime_spend_store.selected_keeper_spend_row m'.runtime)
       in
       walk_down m' (steps - 1) (sel :: acc)
   in
   let initial_sel =
-    Option.map (fun (r : Runtime_store.keeper_spend_row) -> r.keeper)
-      (Runtime_store.selected_keeper_spend_row m_rt.runtime)
+    Option.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
+      (Runtime_spend_store.selected_keeper_spend_row m_rt.runtime)
   in
   let trace = walk_down m_rt 4 [ initial_sel ] in
   Alcotest.(check (list (option string)))
@@ -5569,7 +5569,7 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
     trace
 
 let test_company_cache_hit_uses_paired_tokens () =
-  let mk name calls paired_input paired_read : Runtime_store.keeper_spend_row =
+  let mk name calls paired_input paired_read : Runtime_spend_store.keeper_spend_row =
     let cache_hit_pct =
       match paired_input, paired_read with
       | Some input, Some read when input > 0 ->
@@ -5598,7 +5598,7 @@ let test_company_cache_hit_uses_paired_tokens () =
     ]
   in
   Alcotest.(check (option (float 0.001))) "sum paired tokens before dividing"
-    (Some 86.0) (Runtime_store.cache_hit_pct_of_spend_rows rows);
+    (Some 86.0) (Runtime_spend_store.cache_hit_pct_of_spend_rows rows);
   let one =
     { (mk "one" 1 None None) with cache_hit_pct = Observed.known ~observed_at:t0 50.0 }
   in
@@ -5606,9 +5606,9 @@ let test_company_cache_hit_uses_paired_tokens () =
     { (mk "two" 1 None None) with cache_hit_pct = Observed.known ~observed_at:t0 90.0 }
   in
   Alcotest.(check (option (float 0.001))) "single legacy ratio remains usable"
-    (Some 50.0) (Runtime_store.cache_hit_pct_of_spend_rows [ one ]);
+    (Some 50.0) (Runtime_spend_store.cache_hit_pct_of_spend_rows [ one ]);
   Alcotest.(check (option (float 0.001))) "no unweighted legacy average"
-    None (Runtime_store.cache_hit_pct_of_spend_rows [ one; two ])
+    None (Runtime_spend_store.cache_hit_pct_of_spend_rows [ one; two ])
 
 let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   let mk_post ?chain id title ts : Wire_board.board_post =
@@ -6120,10 +6120,10 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 0 };
       runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_connectors
-        |> Runtime_store.apply_connectors ~observed_at:t0 conns6
-        |> Runtime_store.apply_mcp_clients ~observed_at:t0
+        Runtime_state.empty
+        |> Runtime_state.set_tab Nav.Runtime_connectors
+        |> Runtime_connectors_store.apply_connectors ~observed_at:t0 conns6
+        |> Runtime_mcp_store.apply_mcp_clients ~observed_at:t0
              { Wire_runtime.clients = mcps2; read_failures = [] };
     }
   in
@@ -6141,10 +6141,10 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
     [ { (List.hd conns6) with configured_bindings = Some (Wire_runtime.Bindings_read bindings) } ]
   in
   let shrunk =
-    { (Runtime_store.apply_connectors ~observed_at:t0 (with_bindings 3) Runtime_store.empty) with
+    { (Runtime_connectors_store.apply_connectors ~observed_at:t0 (with_bindings 3) Runtime_state.empty) with
       connector_binding_selected_index = 2
     }
-    |> Runtime_store.apply_connectors ~observed_at:t0 (with_bindings 2)
+    |> Runtime_connectors_store.apply_connectors ~observed_at:t0 (with_bindings 2)
   in
   Alcotest.(check int) "the binding selection follows a shorter list" 1
     shrunk.connector_binding_selected_index;
@@ -6425,7 +6425,7 @@ let test_nav_left_right_subtab_cycling_and_guards () =
     (Nav.equal_keepers_fleet_mode m_k_r.fleet.fleet_mode Nav.Fleet_companies);
   let m_k_sb, _ = step m_k (key Keymap.Input.Left) in
   Alcotest.(check bool) "Keepers pane 0 Left enters docked sidebar focus" true
-    (Model.sidebar_has_focus m_k_sb);
+    (Sidebar_layout.sidebar_has_focus m_k_sb);
   let m_k1, _ = step m_k (char_key "]") in
   Alcotest.(check bool) "Keepers ']' -> Fleet_attention" true
     (Nav.equal_keepers_fleet_mode m_k1.fleet.fleet_mode Nav.Fleet_attention);
@@ -6448,7 +6448,7 @@ let test_nav_left_right_subtab_cycling_and_guards () =
     m_w_l.nav.pane_index;
   let m_w_sb, _ = step m_w_l (key Keymap.Input.Left) in
   Alcotest.(check bool) "Work pane 0 Left enters sidebar focus" true
-    (Model.sidebar_has_focus m_w_sb);
+    (Sidebar_layout.sidebar_has_focus m_w_sb);
   let m_w1, _ = step m_w (char_key "]") in
   Alcotest.(check bool) "Work ']' -> Work_tasks" true
     (Nav.equal_work_tab m_w1.work.active_tab Nav.Work_tasks);
@@ -6977,7 +6977,7 @@ let test_p1_work_inbox_ask_approval_sync () =
     "triage_index=0 (tool approval) is Workspace_focused, not Ask_choice_focused"
     true
     (Nav.equal_focus_scope
-       (Model.active_focus_scope m_inbox)
+       (Pane_focus.active_focus_scope m_inbox)
        (Nav.Workspace_focused Nav.Work));
   let m_press1_on_ap, cmds_press1_ap =
     Update.step ~now:t0 m_inbox (Msg.Key_event (char_key "1"))
@@ -7022,7 +7022,7 @@ let test_p1_work_inbox_ask_approval_sync () =
   Alcotest.(check bool)
     "triage_index=1 on pane 0 stays Workspace_focused Work" true
     (Nav.equal_focus_scope
-       (Model.active_focus_scope m_i1)
+       (Pane_focus.active_focus_scope m_i1)
        (Nav.Workspace_focused Nav.Work));
   let m_i2, _ =
     Update.step ~now:t0 m_i1 (Msg.Key_event (key Keymap.Input.Down))
@@ -7030,13 +7030,13 @@ let test_p1_work_inbox_ask_approval_sync () =
   Alcotest.(check bool)
     "triage_index=2 on pane 0 stays Workspace_focused Work" true
     (Nav.equal_focus_scope
-       (Model.active_focus_scope m_i2)
+       (Pane_focus.active_focus_scope m_i2)
        (Nav.Workspace_focused Nav.Work));
   let m_b_pane0, cmds_b_pane0 =
     Update.step ~now:t0 m_i2 (Msg.Key_event (char_key "b"))
   in
   Alcotest.(check bool) "Work_inbox pane 0 'b' focuses sidebar instead of Ask"
-    true (Model.sidebar_has_focus m_b_pane0);
+    true (Sidebar_layout.sidebar_has_focus m_b_pane0);
   Alcotest.(check (option string))
     "Work_inbox pane 0 'b' emits 0 Post_ask_answer" None
     (has_ask_post cmds_b_pane0);
@@ -7074,7 +7074,7 @@ let test_p1_work_inbox_ask_approval_sync () =
   Alcotest.(check bool)
     "triage_index=2 on pane 1 enters Ask_choice_focused" true
     (Nav.equal_focus_scope
-       (Model.active_focus_scope m_i2_pane1)
+       (Pane_focus.active_focus_scope m_i2_pane1)
        Nav.Ask_choice_focused);
   (* Pressing 'a' on pane 1 answers ask-2, NOT ask-1; bare '1' stays workspace switch! *)
   let _, cmds_ans =
@@ -7127,7 +7127,7 @@ let test_p1_work_inbox_ask_approval_sync () =
   let selected = { m_local_inbox with attention = Attention.select_triage_index 1 two_tools } in
   let shown_id =
     Option.map (fun (entry : Attention.entry) -> entry.id)
-      (Model.fast_approval_strip_item selected)
+      (Fast_approval_strip.fast_approval_strip_item selected)
   in
   Alcotest.(check (option string)) "Inbox strip shows the selected second tool"
     (Some "tool:ap-2") shown_id;
@@ -7140,7 +7140,7 @@ let test_p1_work_inbox_ask_approval_sync () =
         { selected with work = Work_store.set_inbox_subview subview selected.work }
       in
       Alcotest.(check bool) "Inbox strip is hidden outside Queue" true
-        (Option.is_none (Model.fast_approval_strip_item off_queue));
+        (Option.is_none (Fast_approval_strip.fast_approval_strip_item off_queue));
       let keepers =
         { m_local_keepers with
           work = Work_store.set_inbox_subview subview m_local_keepers.work }
@@ -7306,10 +7306,10 @@ let test_p2_grouped_top_header_row0_restoration () =
     }
   in
   let rt0 =
-    Runtime_store.empty
-    |> Runtime_store.sync_keeper_companies fleet_ks
-    |> Runtime_store.set_tab Nav.Runtime_efficiency_spend
-    |> Runtime_store.apply_efficiency ~observed_at:t0 eff
+    Runtime_state.empty
+    |> Runtime_spend_store.sync_keeper_companies fleet_ks
+    |> Runtime_state.set_tab Nav.Runtime_efficiency_spend
+    |> Runtime_spend_store.apply_efficiency ~observed_at:t0 eff
   in
   let rt_deep =
     List.fold_left
@@ -12084,9 +12084,9 @@ let test_feature_wave1_store_and_polish_nits () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 1 };
       runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_addons_browser
-        |> Runtime_store.apply_browser_lane ~observed_at:t0
+        Runtime_state.empty
+        |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_browser_store.apply_browser_lane ~observed_at:t0
              {
                ok = true;
                available = true;
@@ -12101,7 +12101,7 @@ let test_feature_wave1_store_and_polish_nits () =
     }
   in
   Alcotest.(check int) "Runtime_addons_browser has 2 focusable panes" 2
-    (Model.focusable_pane_count m_ab);
+    (Pane_layout.focusable_pane_count m_ab);
   let _, cmds_t = Update.step ~now:t1 m_ab (Msg.Key_event (char_key "t")) in
   Alcotest.(check bool) "[t] emits Post_browser_tabs for selected client" true
     (has_cmd
@@ -12135,7 +12135,7 @@ let test_feature_wave1_store_and_polish_nits () =
   Alcotest.(check bool) "stale Reply_browser_tabs ignored" true
     (Option.is_none
        (Observed.to_option
-          (Runtime_store.browser_tabs_for ~client_id:"ego-other"
+          (Runtime_browser_store.browser_tabs_for ~client_id:"ego-other"
              m_ab_stale.runtime)));
   let m_ab_tabs, _ =
     Update.step ~now:t1 m_ab
@@ -12237,12 +12237,12 @@ let test_feature_wave1_store_and_polish_nits () =
       server_identity = { m0.server_identity with health = Some health };
     }
   in
-  (match Model.active_view_ssot_mode m_live with
+  (match View_freshness.active_view_ssot_mode m_live with
   | Model.Live_sse _ -> ()
   | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
       Alcotest.fail "Pulse should be Live_sse");
   let m_work = { m_live with nav = { m_live.nav with workspace = Nav.Work } } in
-  (match Model.active_view_ssot_mode m_work with
+  (match View_freshness.active_view_ssot_mode m_work with
   | Model.Synced_snapshot _ -> ()
   | Model.Live_sse _ | Model.Snapshot_only _ ->
       Alcotest.fail "Work should be Synced_snapshot");
@@ -12253,7 +12253,7 @@ let test_feature_wave1_store_and_polish_nits () =
       infra = Infra_store.set_tab Nav.Infra_repos_changes m_live.infra;
     }
   in
-  (match Model.active_view_ssot_mode m_repos with
+  (match View_freshness.active_view_ssot_mode m_repos with
   | Model.Snapshot_only _ -> ()
   | Model.Live_sse _ | Model.Synced_snapshot _ ->
       Alcotest.fail "Infra > Repos & Changes should be Snapshot_only");
@@ -12409,7 +12409,7 @@ let test_feature_wave1_store_and_polish_nits () =
     {
       m_live with
       nav = { m_live.nav with workspace = Nav.Runtime };
-      runtime = Runtime_store.set_tab Nav.Runtime_efficiency_spend m_live.runtime;
+      runtime = Runtime_state.set_tab Nav.Runtime_efficiency_spend m_live.runtime;
       freshness =
         {
           m_live.freshness with
@@ -12417,7 +12417,7 @@ let test_feature_wave1_store_and_polish_nits () =
         };
     }
   in
-  (match Model.active_view_ssot_mode m_eff_live with
+  (match View_freshness.active_view_ssot_mode m_eff_live with
   | Model.Live_sse { live_count = 3; planned_count = 3; _ } -> ()
   | _ -> Alcotest.fail "expected Live_sse 3/3 on Runtime_efficiency_spend");
   let m_failover, _ =
@@ -12454,7 +12454,7 @@ let test_feature_wave1_store_and_polish_nits () =
   in
   Alcotest.(check int) "Item 9: Keepers Focus Mode drops view-scoped stream from Subscriptions.plan"
     2 (List.length (Subscriptions.plan m_dive_mem));
-  (match Model.active_view_ssot_mode m_dive_mem with
+  (match View_freshness.active_view_ssot_mode m_dive_mem with
   | Model.Synced_snapshot _ -> ()
   | _ -> Alcotest.fail "Item 9: Keepers Keeper_memory must report Synced_snapshot");
   let m_dive_chat =
@@ -12472,7 +12472,7 @@ let test_feature_wave1_store_and_polish_nits () =
         };
     }
   in
-  (match Model.active_view_ssot_mode m_dive_chat with
+  (match View_freshness.active_view_ssot_mode m_dive_chat with
   | Model.Live_sse { stream_name = "fleet/stream"; live_count = 2; planned_count = 2; _ } -> ()
   | _ -> Alcotest.fail "Item 9: Keepers Keeper_chat must report Live_sse 2/2 (not inherited 3/3)");
 
@@ -12532,10 +12532,10 @@ let test_feature_wave1_store_and_polish_nits () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 1 };
       runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_addons_browser
-        |> Runtime_store.apply_browser_lane ~observed_at:t0 bl_snap
-        |> Runtime_store.apply_browser_tabs ~observed_at:t0
+        Runtime_state.empty
+        |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 bl_snap
+        |> Runtime_browser_store.apply_browser_tabs ~observed_at:t0
              ~client_id:"ego-client-focus-1" tabs_snap;
     }
   in
@@ -12632,9 +12632,9 @@ let test_pr54465_p2_fixes () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 1 };
       runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_addons_browser
-        |> Runtime_store.apply_browser_lane ~observed_at:t0 bl;
+        Runtime_state.empty
+        |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 bl;
     }
   in
   let m_bl_err, _ =
@@ -12653,10 +12653,10 @@ let test_pr54465_p2_fixes () =
                };
          })
   in
-  (match Runtime_store.browser_tabs_for ~client_id:"ego-a" m_bl_err.runtime with
+  (match Runtime_browser_store.browser_tabs_for ~client_id:"ego-a" m_bl_err.runtime with
   | Observed.Failed _ -> ()
   | _ -> Alcotest.fail "P2-1: expected ego-a browser_tabs slot to be Failed");
-  (match Runtime_store.browser_tabs_for ~client_id:"ego-b" m_bl_err.runtime with
+  (match Runtime_browser_store.browser_tabs_for ~client_id:"ego-b" m_bl_err.runtime with
   | Observed.Absent -> ()
   | _ -> Alcotest.fail "P2-1: expected ego-b browser_tabs slot to stay Absent");
 
@@ -12890,10 +12890,10 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 1 };
       runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_addons_browser
-        |> Runtime_store.apply_browser_lane ~observed_at:t0 bl
-        |> Runtime_store.mark_browser_tabs_failed ~at:t0 ~client_id:"ego-2"
+        Runtime_state.empty
+        |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 bl
+        |> Runtime_browser_store.mark_browser_tabs_failed ~at:t0 ~client_id:"ego-2"
              ~reason:"HTTP 403" ~retryable:false;
     }
   in
@@ -12917,13 +12917,13 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
   let press_char m c = press_key m (Keymap.Input.Char c) in
   (* 1. Wide docks sidebar automatically; Shift+Tab from pane 0 jumps straight left into Menu *)
   Alcotest.(check bool) "Wide auto-docks left sidebar" true
-    (Model.sidebar_docked m0);
-  Alcotest.(check bool) "Body owns initial focus" true (Model.body_has_focus m0);
+    (Sidebar_layout.sidebar_docked m0);
+  Alcotest.(check bool) "Body owns initial focus" true (Pane_focus.body_has_focus m0);
   let m_sb, _ = press_shift_tab m0 in
   Alcotest.(check bool) "Shift+Tab from pane 0 enters sidebar" true
     m_sb.nav.sidebar_focused;
   Alcotest.(check bool) "Body yields focus when sidebar focused" false
-    (Model.body_has_focus m_sb);
+    (Pane_focus.body_has_focus m_sb);
   (* 2. Down in sidebar moves cursor non-destructively (keeps workspace & inspector intact) *)
   let m_goals_cur, cmds_cur = press_key m_sb Keymap.Input.Down in
   Alcotest.(check bool)
@@ -12947,7 +12947,7 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
   Alcotest.(check bool) "Enter transfers focus to body" false
     m_body.nav.sidebar_focused;
   Alcotest.(check bool) "Body has focus after Enter" true
-    (Model.body_has_focus m_body);
+    (Pane_focus.body_has_focus m_body);
   Alcotest.(check int) "Body enters at pane 0" 0 m_body.nav.pane_index;
   (* 4. System overlay item (Settings) does NOT pop modal on arrow hover; opens on Enter *)
   let settings_idx = Nav.menu_item_index Nav.Menu_settings in
@@ -12971,16 +12971,16 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
     m_b1.nav.sidebar_focused;
   let m_b2, _ = press_char m_b1 "b" in
   Alcotest.(check bool) "Second 'b' collapses docked sidebar" false
-    (Model.sidebar_visible m_b2);
+    (Sidebar_layout.sidebar_visible m_b2);
   let m_narrow = Model.initial ~auth_session:Rbac.admin_session ~cols:96 ~rows:28 () in
   Alcotest.(check bool) "Narrow hides sidebar by default" false
-    (Model.sidebar_visible m_narrow);
+    (Sidebar_layout.sidebar_visible m_narrow);
   let m_drawer, _ = press_char m_narrow "b" in
   Alcotest.(check bool) "Narrow 'b' opens floating drawer" true
-    (Model.sidebar_drawer_open m_drawer && m_drawer.nav.sidebar_focused);
+    (Sidebar_layout.sidebar_drawer_open m_drawer && m_drawer.nav.sidebar_focused);
   let m_esc_drawer, _ = press_key m_drawer Keymap.Input.Escape in
   Alcotest.(check bool) "Esc closes compact floating drawer" false
-    (Model.sidebar_drawer_open m_esc_drawer || m_esc_drawer.nav.sidebar_focused);
+    (Sidebar_layout.sidebar_drawer_open m_esc_drawer || m_esc_drawer.nav.sidebar_focused);
   (* 6. Ctrl+K Palette indexes all 21 screens including Artifacts and Goals *)
   let m_pal =
     {
@@ -12998,9 +12998,9 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
          | _ -> false)
        pal_entries);
   (* 7. Mouse click on Sidebar item navigates directly to Artifacts; clicking right pane focuses pane 1 *)
-  let sr = Option.get (Model.sidebar_rect m0) in
+  let sr = Option.get (Pane_layout.sidebar_rect m0) in
   let art_idx = Nav.menu_item_index (Nav.Menu_knowledge Nav.Knowledge_artifacts) in
-  let art_vis_row = Model.sidebar_cursor_visual_row ~cursor:art_idx in
+  let art_vis_row = Sidebar_layout.sidebar_cursor_visual_row ~cursor:art_idx in
   let click_x_1based = sr.x + 3 + 1 in
   let click_y_1based = sr.y + 1 + art_vis_row + 1 in
   let m_clicked_art, cmds_art =
@@ -13015,7 +13015,7 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
   Alcotest.(check bool) "Mouse click hands focus to body" false
     m_clicked_art.nav.sidebar_focused;
   Alcotest.(check bool) "Mouse click triggers view fetches" true (cmds_art <> []);
-  let body_r = Model.body_rect m_clicked_art in
+  let body_r = Pane_layout.body_rect m_clicked_art in
   let right_col_1based = body_r.x + (body_r.w * 3 / 4) + 1 in
   let body_row_1based = body_r.y + 4 + 1 in
   let m_clicked_p1, _ =
@@ -13037,13 +13037,13 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
      clears sidebar_focused and returns focus to body without trapping keys *)
   let m_shrunk, _ = step m_clicked_b (Msg.Resize { cols = 100; rows = 30 }) in
   Alcotest.(check bool) "Shrink <132 hides auto-docked sidebar" false
-    (Model.sidebar_visible m_shrunk);
+    (Sidebar_layout.sidebar_visible m_shrunk);
   Alcotest.(check bool) "Shrink <132 clears sidebar_focused" false
     m_shrunk.nav.sidebar_focused;
   Alcotest.(check bool) "Shrink <132 clears sidebar_has_focus" false
-    (Model.sidebar_has_focus m_shrunk);
+    (Sidebar_layout.sidebar_has_focus m_shrunk);
   Alcotest.(check bool) "Shrink <132 restores body_has_focus" true
-    (Model.body_has_focus m_shrunk);
+    (Pane_focus.body_has_focus m_shrunk);
   let m_shrunk_next, _ =
     step m_shrunk (Msg.Key_event (char_key "]"))
   in
@@ -13056,9 +13056,9 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
     Nav_open.navigate_menu_target m0 (Nav.Menu_infra Nav.Infra_activity_logs)
   in
   Alcotest.(check bool) "Unfocused docked sidebar on Infra > Logs" false
-    (Model.sidebar_has_focus m_infra_logs);
+    (Sidebar_layout.sidebar_has_focus m_infra_logs);
   let sr_logs =
-    match Model.sidebar_rect m_infra_logs with
+    match Pane_layout.sidebar_rect m_infra_logs with
     | Some r -> r
     | None -> Alcotest.fail "expected docked sidebar rect on 140x40"
   in
@@ -13075,16 +13075,16 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
   (* UX-27: Wheel over unfocused sidebar only scrolls sidebar_scroll without
      stealing focus, switching workspace, wiping inspector, or popping modals. *)
   Alcotest.(check bool) "Wheel over unfocused sidebar keeps focus in body" false
-    (Model.sidebar_has_focus m_wheel_settings);
+    (Sidebar_layout.sidebar_has_focus m_wheel_settings);
   Alcotest.(check bool) "Wheel over sidebar stays on Infra workspace" true
     (Nav.equal_workspace m_wheel_settings.nav.workspace Nav.Infra);
   Alcotest.(check bool) "Wheel over sidebar does not auto-pop modal" true
     (Option.is_none m_wheel_settings.nav.overlay);
   (* Review regression 3: Compact Auto_folded_pill click above footer does NOT
-     falsely focus composer when Model.composer_rect is None *)
+     falsely focus composer when Pane_layout.composer_rect is None *)
   let m_compact = Model.initial ~auth_session:Rbac.admin_session ~cols:85 ~rows:26 ~lang:Say.Lang_ko () in
   Alcotest.(check bool) "Compact Pulse idle has no composer_rect" true
-    (Option.is_none (Model.composer_rect m_compact));
+    (Option.is_none (Pane_layout.composer_rect m_compact));
   let m_compact_click, _ =
     step m_compact
       (Msg.Mouse_event (Keymap.Input.Left_press { col = 10; row = 24 }))
@@ -14888,7 +14888,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
          }
   in
   let check_turns label expected fleet =
-    let hero = Model.pulse_hero_metrics { m0 with fleet } in
+    let hero = Pulse_scorecard.pulse_hero_metrics { m0 with fleet } in
     Alcotest.(check bool) label true
       (Observed.equal Int.equal expected hero.turns_24h)
   in
@@ -14974,7 +14974,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   (* Advancing wall clock via Msg.Tick past 24h refreshes BOTH Fleet_roster.total_turns_24h
      AND the cached scorecard (m.fleet.shell.scorecard_24h.turns_24h). *)
   let m1 =
-    { m0 with fleet = f_wall } |> Model.sync_effective_scorecard ~now:t0
+    { m0 with fleet = f_wall } |> Pulse_scorecard.sync_effective_scorecard ~now:t0
   in
   let scorecard_turns (m : Model.t) =
     match Observed.to_option m.fleet.shell with
@@ -15040,7 +15040,7 @@ let test_media_viewer_follows_artifact_dive_target () =
     "focused_artifact resolves selected Knowledge_artifacts entry"
     (Some art_dive.id)
     (Option.map (fun (a : Wire_artifacts.artifact_entry) -> a.id)
-       (Model.focused_artifact m0));
+       (Pane_focus.focused_artifact m0));
   let step_char ch m =
     Update.step ~now:t1 m
       (Msg.Key_event
@@ -15238,7 +15238,7 @@ let test_media_viewer_follows_artifact_dive_target () =
   in
   Alcotest.(check bool) "filtered-empty list returns None from focused_artifact"
     true
-    (Option.is_none (Model.focused_artifact m_filtered_empty));
+    (Option.is_none (Pane_focus.focused_artifact m_filtered_empty));
   let m_v_empty, cmds_v_empty = step_char "v" m_filtered_empty in
   Alcotest.(check bool) "filtered-empty [v] does not toggle artifact_view_mode"
     true
@@ -15461,7 +15461,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
     |> Attention.select_triage_index 1
   in
   let m_pulse = { m0 with attention = attn } in
-  (match Model.fast_approval_strip_item m_pulse with
+  (match Fast_approval_strip.fast_approval_strip_item m_pulse with
    | Some e ->
        Alcotest.(check bool) "UX-01 Pulse strip matches triage_index=1 (apr-2)"
          true
@@ -15512,7 +15512,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
   Alcotest.(check bool) "UX-02 Resize to Micro blurs filter" false
     m_micro.nav.filter_focused;
   Alcotest.(check bool) "UX-02 Micro body_has_focus is false" false
-    (Model.body_has_focus m_micro);
+    (Pane_focus.body_has_focus m_micro);
   (* The resize closed the fields under the typist's hands, so typed keys are
      held until Esc. This case is about the Micro block, not that hold. *)
   let m_micro_released, _ =
@@ -15632,7 +15632,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
     m_shrunk.nav.pane_index;
   Alcotest.(check bool)
     "UX-03 Crossing <132 while sidebar unfocused drops floating drawer" false
-    (Model.sidebar_drawer_open m_shrunk);
+    (Sidebar_layout.sidebar_drawer_open m_shrunk);
   let m_unfocused_drawer =
     {
       m_shrunk with
@@ -15640,12 +15640,12 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
     }
   in
   Alcotest.(check bool) "UX-03 unfocused drawer is open" true
-    (Model.sidebar_drawer_open m_unfocused_drawer);
+    (Sidebar_layout.sidebar_drawer_open m_unfocused_drawer);
   let m_drawer_esc, _ =
     Update.execute_action ~now:t0 m_unfocused_drawer Keymap.Pop_back_or_close
   in
   Alcotest.(check bool) "UX-03 Esc closes unfocused floating drawer" false
-    (Model.sidebar_drawer_open m_drawer_esc);
+    (Sidebar_layout.sidebar_drawer_open m_drawer_esc);
 
   (* UX-05: Toggle_zoom keeps truthful ZOOM focus label & restores pane_index on unzoom *)
   let m_zoomed, _ =
@@ -15700,7 +15700,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
      && Nav.equal_workspace restored.nav.workspace Nav.Keepers);
   let menu, _ = press focused "b" in
   Alcotest.(check bool) "b exits Keeper focus and hands input to the menu" true
-    ((not menu.nav.zoomed) && Model.sidebar_has_focus menu);
+    ((not menu.nav.zoomed) && Sidebar_layout.sidebar_has_focus menu);
   Alcotest.(check string) "Focus and menu keep the unsent draft" "unfinished"
     (Drafts.draft_for ~keeper:"alpha" menu.drafts).text;
   let m_k_ctx_p0 =
@@ -15712,7 +15712,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
   in
   Alcotest.(check bool)
     "UX-08 active_menu_target keeps Keeper_trace even on pane 0" true
-    (match Model.active_menu_target m_k_ctx_p0 with
+    (match Sidebar_layout.active_menu_target m_k_ctx_p0 with
      | Nav.Menu_keeper_tab Nav.Keeper_trace -> true
      | _ -> false);
 
@@ -15876,7 +15876,7 @@ let test_ux_batch2_modals_settings_overlays () =
   let m_m4, _ = step m_m3 (char_key "b") in
   let cur_val m =
     match m.Model.inline_modal with
-    | Some mdl -> Model.modal_active_field_value mdl
+    | Some mdl -> Modal_form.modal_active_field_value mdl
     | None -> ""
   in
   Alcotest.(check string) "UX-11 inline modal Left + insert edits mid-string"
@@ -16062,7 +16062,7 @@ let test_ux_batch2_modals_settings_overlays () =
 
   (* UX-14: Inline modal field help lookup populated *)
   Alcotest.(check bool) "UX-14 modal_field_help returns help for memory_act" true
-    (Option.is_some (Model.modal_field_help ~key:"memory_act"));
+    (Option.is_some (Modal_form.modal_field_help ~key:"memory_act"));
 
   (* UX-15: /btw scroll, copy y, and Enter-close when answered *)
   let long_reply =
@@ -16236,12 +16236,12 @@ let test_ux_batch2_modals_settings_overlays () =
     }
   in
   let m_wiki_modal =
-    Model.open_wiki_edit_modal_for_detail sample_wiki_detail m_stale_cursor
+    Wiki_edit_modal.open_wiki_edit_modal_for_detail sample_wiki_detail m_stale_cursor
   in
   Alcotest.(check int)
     "PR54557 open_wiki_edit_modal_for_detail initializes modal_edit_cursor to field 0 byte length"
     (match m_wiki_modal.inline_modal with
-    | Some modal -> String.length (Model.modal_active_field_value modal)
+    | Some modal -> String.length (Modal_form.modal_active_field_value modal)
     | None -> -1)
     m_wiki_modal.nav.modal_edit_cursor;
   Alcotest.(check bool)
@@ -16305,7 +16305,7 @@ let test_ux_batch2_modals_settings_overlays () =
   Alcotest.(check int)
     "PR54557 harness overrule opener initializes modal_edit_cursor"
     (match m_overrule.inline_modal with
-    | Some modal -> String.length (Model.modal_active_field_value modal)
+    | Some modal -> String.length (Modal_form.modal_active_field_value modal)
     | None -> -1)
     m_overrule.nav.modal_edit_cursor;
   Alcotest.(check bool)
@@ -16450,12 +16450,12 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   in
   let m_b, cmds_b = step m_ask (char_key ~alt:true "b") in
   Alcotest.(check bool) "UX-21 Alt+b from Ask focuses docked sidebar without submitting Ask choice 2"
-    true (Model.sidebar_has_focus m_b);
+    true (Sidebar_layout.sidebar_has_focus m_b);
   Alcotest.(check int) "UX-21 Alt+b emits no Ask HTTP submission" 0
     (List.length cmds_b);
   let m_b2, cmds_b2 = step m_b (char_key "b") in
   Alcotest.(check bool) "UX-21 bare b while sidebar focused collapses sidebar instead of submitting Ask choice 2"
-    false (Model.sidebar_visible m_b2);
+    false (Sidebar_layout.sidebar_visible m_b2);
   Alcotest.(check int) "UX-21 bare b from focused sidebar emits 0 Ask HTTP submissions"
     0 (List.length cmds_b2);
   let _, cmds_a = step m_ask (char_key "b") in
@@ -16471,7 +16471,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   in
   Alcotest.(check bool) "UX-21 sidebar focus takes precedence over Ask_choice_focused"
     true
-    (match Model.active_focus_scope m_sb with
+    (match Pane_focus.active_focus_scope m_sb with
     | Nav.Workspace_focused Nav.Work -> true
     | Nav.Global | Nav.Workspace_focused _ | Nav.Inspector_focused _
     | Nav.Composer_focused | Nav.Ask_choice_focused | Nav.Approval_strip_focused
@@ -16542,7 +16542,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     }
   in
   Alcotest.(check int) "UX-22 Work_candle_scorecard has 2 focusable panes" 2
-    (Model.focusable_pane_count m_candle);
+    (Pane_layout.focusable_pane_count m_candle);
   let m_candle_p1, _ = step m_candle (key Keymap.Input.Tab) in
   Alcotest.(check int) "UX-22 Tab focuses Ledger Events pane 1" 1
     m_candle_p1.nav.pane_index;
@@ -16577,7 +16577,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     }
   in
   Alcotest.(check int) "UX-23 Work_tasks has 2 focusable panes" 2
-    (Model.focusable_pane_count m_tasks);
+    (Pane_layout.focusable_pane_count m_tasks);
   let m_tasks_p1, _ = step m_tasks (key Keymap.Input.Tab) in
   let m_tasks_sc, _ = step m_tasks_p1 (key Keymap.Input.Down) in
   Alcotest.(check bool) "UX-23 Work_tasks pane 1 scrolls detail_scroll_offset" true
@@ -16613,7 +16613,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     }
   in
   Alcotest.(check int) "UX-23 Work_schedules has 2 focusable panes" 2
-    (Model.focusable_pane_count m_scheds);
+    (Pane_layout.focusable_pane_count m_scheds);
   let m_scheds_p1, _ = step m_scheds (key Keymap.Input.Tab) in
   let m_scheds_sc, _ = step m_scheds_p1 (key Keymap.Input.Down) in
   Alcotest.(check bool) "UX-23 Work_schedules pane 1 scrolls detail_scroll_offset" true
@@ -16651,7 +16651,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     }
   in
   Alcotest.(check bool) "UX-24 verifs hidden in very short pipeline viewport" false
-    (Model.work_pipeline_verifs_visible m_pipe_tiny);
+    (Pane_layout.work_pipeline_verifs_visible m_pipe_tiny);
   let m_pipe_a, cmds_pipe_a = step m_pipe_tiny (char_key "a") in
   Alcotest.(check int) "UX-24 hidden verif [a] does not submit HTTP mutation" 0
     (List.length cmds_pipe_a);
@@ -16669,7 +16669,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     }
   in
   Alcotest.(check int) "UX-25 Zoomed Work > Tasks with Raw JSON on wide viewport has 2 panes" 2
-    (Model.focusable_pane_count m_dive);
+    (Pane_layout.focusable_pane_count m_dive);
   let m_dive_p1, _ = step m_dive (key Keymap.Input.Tab) in
   Alcotest.(check int) "UX-25 Tab focuses Raw JSON pane 1" 1
     m_dive_p1.nav.pane_index;
@@ -16690,7 +16690,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     }
   in
   Alcotest.(check int) "UX-26 Keepers empty filtered roster has 1 focusable pane" 1
-    (Model.focusable_pane_count m_k_empty);
+    (Pane_layout.focusable_pane_count m_k_empty);
   let bool_field : Wire_config.schema_field =
     {
       table = "keeper";
@@ -16764,7 +16764,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
        cmds_diff);
 
   (* UX-27: Chat stream preserves scrollback anchor; sidebar wheel only scrolls sidebar;
-     Model.pane_rects hit-tests 3-pane layout on Left_press. *)
+     Pane_layout.pane_rects hit-tests 3-pane layout on Left_press. *)
   let f_chat =
     fleet0
     |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha-1" ~request_id:"req-1"
@@ -16804,8 +16804,8 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   in
   Alcotest.(check bool) "UX-27 sidebar wheel does not wipe inspector" true
     (Option.is_some m_sb_wheel.nav.inspector);
-  let rects_pipe = Model.pane_rects m_pipe_tiny in
-  Alcotest.(check bool) "UX-27 Model.pane_rects computes non-empty rects" true
+  let rects_pipe = Pane_layout.pane_rects m_pipe_tiny in
+  Alcotest.(check bool) "UX-27 Pane_layout.pane_rects computes non-empty rects" true
     (rects_pipe <> []);
   let m_pipe_wide =
     {
@@ -16814,7 +16814,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       work = Work_store.set_tab Nav.Work_pipeline m0.work;
     }
   in
-  let wide_rects = Model.pane_rects m_pipe_wide in
+  let wide_rects = Pane_layout.pane_rects m_pipe_wide in
   Alcotest.(check bool) "UX-27 wide pipeline exposes >=2 pane rects" true
     (List.length wide_rects >= 2);
   let last_idx = List.length wide_rects - 1 in
@@ -17040,12 +17040,12 @@ let test_ux_batch4_knowledge_runtime_infra () =
       Alcotest.(check string)
         "UX-29 multiline wiki [e] preserves raw multiline markdown"
         multi_wiki.body_markdown
-        (Model.modal_field_raw_value ~key:"wiki_body" modal);
+        (Modal_form.modal_field_raw_value ~key:"wiki_body" modal);
       Alcotest.(check bool)
         "UX-29 wiki_body field enables native multiline editing" true
         (List.exists
            (fun (f : Model.modal_form_field) ->
-             String.equal f.key "wiki_body" && Model.modal_field_multiline f)
+             String.equal f.key "wiki_body" && Modal_form.modal_field_multiline f)
            modal.fields));
 
   (* UX-30: set_memory_diff_window resets selection/scroll/reading *)
@@ -17192,7 +17192,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; pane_index = 0 };
       runtime =
-        Runtime_store.set_tab Nav.Runtime_addons_browser m0.runtime;
+        Runtime_state.set_tab Nav.Runtime_addons_browser m0.runtime;
     }
   in
   let m_addons_o, addons_o_cmds = step m_addons (char_key "o") in
@@ -17246,9 +17246,9 @@ let test_ux_batch4_knowledge_runtime_infra () =
   in
   let rt_tabs =
     m0.runtime
-    |> Runtime_store.set_tab Nav.Runtime_addons_browser
-    |> Runtime_store.apply_browser_lane ~observed_at:t0 br_lane
-    |> Runtime_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
+    |> Runtime_state.set_tab Nav.Runtime_addons_browser
+    |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 br_lane
+    |> Runtime_browser_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
          {
            client_id = Some "cli-1";
            tabs = [ tab_row 10 "https://a.test"; tab_row 20 "https://b.test" ];
@@ -17256,11 +17256,11 @@ let test_ux_batch4_knowledge_runtime_infra () =
            unavailable_count = 0;
            error = None;
          }
-    |> Runtime_store.toggle_browser_right_focus
+    |> Runtime_browser_store.toggle_browser_right_focus
     |> Runtime_store.move_selection ~pane_index:1 ~delta:1
   in
   let rt_tabs_refreshed =
-    Runtime_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
+    Runtime_browser_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
       {
         client_id = Some "cli-1";
         tabs =
@@ -17373,7 +17373,7 @@ let check_replaced_board_form ~now ~kind ~input (first : Model.t) first_commands
        | Some modal, Some (Nav.Inline_action visible) ->
            modal.submitting && Option.is_none modal.error
            && Nav.equal_inline_action_kind visible kind
-           && String.equal (Model.modal_active_field_value modal) input
+           && String.equal (Modal_form.modal_active_field_value modal) input
        | _ -> false);
     let failed = deliver next replacement_commands (Error error) in
     Alcotest.(check bool) "the replacement's own failure unlocks it for retry" true
@@ -17447,12 +17447,12 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
   in
   let locked_inline_modal =
     {
-      (Model.inline_modal_for (Nav.Board_comment { post_id = "p1"; parent_id = None })) with
+      (Modal_form.inline_modal_for (Nav.Board_comment { post_id = "p1"; parent_id = None })) with
       submitting = true;
     }
   in
   let locked_ask_modal =
-    { (Model.ask_modal_for sample_ask) with submitting = true }
+    { (Ask_modal_draft.ask_modal_for sample_ask) with submitting = true }
   in
   let locked_config =
     Config_store.empty
@@ -18182,7 +18182,7 @@ let test_ux_sweep_12_fixes () =
   (* Move cursor to row 1 (ask-1) *)
   let m_p1, _ = step m_pulse (mk_key Keymap.Input.Down) in
   Alcotest.(check bool) "Item 1: strip shows exact selected row 1 (ask-1)" true
-    (match Model.fast_approval_strip_item m_p1 with
+    (match Fast_approval_strip.fast_approval_strip_item m_p1 with
      | Some { payload = Attention.Payload_ask a; _ } -> String.equal a.ask_id "ask-1"
      | _ -> false);
   let m_p1_y, cmds_p1_y = step m_p1 (char_k ~shift:true "Y") in
@@ -18244,7 +18244,7 @@ let test_ux_sweep_12_fixes () =
   in
   Alcotest.(check bool) "Item 1: in-flight selected row does not jump strip to row 0"
     true
-    (Option.is_none (Model.fast_approval_strip_item m_p2_inflight));
+    (Option.is_none (Fast_approval_strip.fast_approval_strip_item m_p2_inflight));
   let _, cmds_inflight_y = step m_p2_inflight (char_k ~shift:true "Y") in
   Alcotest.(check int) "Item 1: Y on in-flight row 2 never approves row 0" 0
     (List.length (Cmd.flatten cmds_inflight_y));
@@ -18549,7 +18549,7 @@ let test_ux_sweep_12_fixes () =
   (* Item 7: Zoomed Work > Goals 2 sections (Linked Tasks & Verifier Runs) + Enter drill *)
   let m_gd, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "g-exec" in
   Alcotest.(check int) "Item 7: Zoomed Goal has 2 focusable panes" 2
-    (Model.focusable_pane_count m_gd);
+    (Pane_layout.focusable_pane_count m_gd);
   let m_gd_down, _ = step m_gd (mk_key Keymap.Input.Down) in
   Alcotest.(check int) "Item 7: Zoomed Goal pane 0 Down moves task cursor to 1" 1
     m_gd_down.work.goal_dive_task_index;
@@ -18653,7 +18653,7 @@ let test_ux_sweep_12_fixes () =
     true
     (match m_sched_modal.inline_modal with
      | Some md ->
-         String.equal (Model.modal_field_value ~key:"keeper" md) "alpha"
+         String.equal (Modal_form.modal_field_value ~key:"keeper" md) "alpha"
          && md.active_field = 2
      | None -> false);
 
@@ -18716,7 +18716,7 @@ let test_ux_sweep_12_fixes () =
        cmds_gp_ok);
   Alcotest.(check bool) "Item 9 (Finding #10): Goal_drop marks submitting while in flight" true
     (match m_gp_sub.inline_modal with
-     | Some md -> md.submitting && String.equal (Model.modal_field_value ~key:"note" md) "obsolete"
+     | Some md -> md.submitting && String.equal (Modal_form.modal_field_value ~key:"note" md) "obsolete"
      | None -> false);
   let m_gp_err, _ =
     Update.step ~now:t0 m_gp_sub
@@ -18743,7 +18743,7 @@ let test_ux_sweep_12_fixes () =
      | Some md ->
          (not md.submitting)
          && Option.is_some md.error
-         && String.equal (Model.modal_field_value ~key:"note" md) "obsolete"
+         && String.equal (Modal_form.modal_field_value ~key:"note" md) "obsolete"
      | None -> false);
   let m_gp_closed, _ =
     Update.step ~now:t0 m_gp_sub
@@ -18878,7 +18878,7 @@ let test_ux_sweep_12_fixes () =
   let opened, _ = Work_decisions.reject_verification_request ~now:t0 m_vfail v_fail in
   let typed =
     match opened.inline_modal with
-    | Some modal -> Model.modal_update_active_field (fun _ -> "Missing fixture") modal
+    | Some modal -> Modal_form.modal_update_active_field (fun _ -> "Missing fixture") modal
     | None -> Alcotest.fail "expected rejection form with current data"
   in
   let ready = { opened with inline_modal = Some typed } in
@@ -18971,7 +18971,7 @@ let test_ux_sweep_12_fixes () =
     }
   in
   Alcotest.(check int) "Item 7 (Finding #7): Zoomed Goal wide + Raw JSON has 3 panes" 3
-    (Model.focusable_pane_count m_gd_json);
+    (Pane_layout.focusable_pane_count m_gd_json);
   let m_gd_j2 = { m_gd_json with nav = { m_gd_json.nav with pane_index = 2 } } in
   let m_gd_j2_dn, _ = step m_gd_j2 (mk_key Keymap.Input.Down) in
   Alcotest.(check bool)
@@ -18991,14 +18991,14 @@ let test_ux_sweep_12_fixes () =
   Alcotest.(check bool)
     "Item 7 (Finding #7): Zoomed Goal <88 cols Raw JSON scrolls JSON and leaves task cursor at 0"
     true
-    (Model.focusable_pane_count m_gd_narrow_json = 1
+    (Pane_layout.focusable_pane_count m_gd_narrow_json = 1
      && m_gd_nj_dn.nav.json_scroll_offset > 0
      && m_gd_nj_dn.work.goal_dive_task_index = 0);
 
   (* === 10. Zoomed Task independent Description & Verification scroll + Enter === *)
   let m_td1, _ = Nav_jump.jump_to_task ~zoomed:true m_work "tk-1" in
   Alcotest.(check int) "Item 10: Zoomed Task with linked verification has 2 panes" 2
-    (Model.focusable_pane_count m_td1);
+    (Pane_layout.focusable_pane_count m_td1);
   let desc_max, _ = Work_scroll_limits.task_dive_scroll_bounds m_td1 tk1 in
   Alcotest.(check bool) "Item 10: long Description yields positive desc_max" true
     (desc_max > 0);
@@ -19221,7 +19221,7 @@ let test_ux_sweep_12_fixes () =
   Alcotest.(check bool)
     "Finding #5: Ask skip (N) advances triage_index past in-flight Ask so strip stays live"
     true
-    (Option.is_some (Model.fast_approval_strip_item m_skip_next));
+    (Option.is_some (Fast_approval_strip.fast_approval_strip_item m_skip_next));
 
   (* Finding #9: Zoomed Task pane 1 PgDn + description=None single-pane Verification *)
   let many_reqs = List.init 30 (fun i -> Printf.sprintf "required-artifact-%02d" i) in
@@ -19264,7 +19264,7 @@ let test_ux_sweep_12_fixes () =
   Alcotest.(check bool)
     "Finding #9: Zoomed Task description=None + v_opt=Some has 1 pane, scrolls verif & Enter dives"
     true
-    (Model.focusable_pane_count m_td_nd = 1
+    (Pane_layout.focusable_pane_count m_td_nd = 1
      && m_td_nd_dn.work.task_dive_verif_scroll > 0
      && match Model.active_inspector m_td_nd_enter with
         | Some (Nav.Verification_inspector "ver-nodesc") -> true
@@ -19356,7 +19356,7 @@ let test_ux_sweep_12_fixes () =
     (Some "gate:gate-b2")
     (Option.map
        (fun (e : Attention.entry) -> e.id)
-       (Model.fast_approval_strip_item m_gr_sub));
+       (Fast_approval_strip.fast_approval_strip_item m_gr_sub));
 
   (* Round-2 #496 hardening: expired quit_armed_at (>2.5s) clears arm AND lets Esc pop dive *)
   let t_expired = Clock.Mono.of_ns 15_000_000_000L in
@@ -19590,7 +19590,7 @@ let test_ux_sweep_12_fixes () =
     "CR P2 #3: overlay over filtered Inbox keeps strip on gate:gate-b2 (never Alpha)"
     (Some "gate:gate-b2")
     (Option.map (fun (e : Attention.entry) -> e.id)
-       (Model.fast_approval_strip_item m_f_b2_help));
+       (Fast_approval_strip.fast_approval_strip_item m_f_b2_help));
   let m_f_cleared, _ = Nav_filter.set_active_filter_query "" m_f_b2 in
   Alcotest.(check (option int))
     "CR P2 #3: clearing filter syncs selected_index_in_filtered to 2 (gate:gate-b2)"
@@ -19624,8 +19624,8 @@ let test_ux_sweep_12_fixes () =
          m.attention);
     Alcotest.(check bool) (reason ^ ": inspector and action strip are closed")
       true
-      (m.nav.pane_index = 0 && Model.focusable_pane_count m = 1
-       && Option.is_none (Model.fast_approval_strip_item m));
+      (m.nav.pane_index = 0 && Pane_layout.focusable_pane_count m = 1
+       && Option.is_none (Fast_approval_strip.fast_approval_strip_item m));
     let _, cmds = step m (char_k ~shift:true "Y") in
     Alcotest.(check bool) (reason ^ ": Y sends no approval") false
       (has_cmd
@@ -19649,7 +19649,7 @@ let test_ux_sweep_12_fixes () =
   Alcotest.(check (option string)) "clearing the filter restores Beta2"
     (Some "gate:gate-b2")
     (Option.map (fun (e : Attention.entry) -> e.id)
-       (Model.fast_approval_strip_item m_f_restored));
+       (Fast_approval_strip.fast_approval_strip_item m_f_restored));
   let gate_snapshot pending : Wire_gate.gate_snapshot =
     { generated_at = None; pending; pending_error = None; retry_meta = [];
       rules = []; rules_error = None; recent_resolved = [];
@@ -19688,7 +19688,7 @@ let test_ux_sweep_12_fixes () =
     "CR P2 #3: clearing filter after Gate_reject auto-advance stays on gate:gate-b2"
     (Some "gate:gate-b2")
     (Option.map (fun (e : Attention.entry) -> e.id)
-       (Model.fast_approval_strip_item m_gr_cleared));
+       (Fast_approval_strip.fast_approval_strip_item m_gr_cleared));
   Alcotest.(check (option string))
     "CR P2 #3: switching to Pulse after filtered auto-advance keeps gate:gate-b2 selected"
     (Some "gate:gate-b2")
@@ -21464,7 +21464,7 @@ let test_work_and_board_crud_requests_and_guards () =
   (match m_tr_open.inline_modal with
   | Some ({ kind = Nav.Task_transition_form { task_id = "task-unlinked" }; _ } as st) ->
       Alcotest.(check string) "Todo task defaults to claim" "claim"
-        (Model.modal_field_value ~key:"task_action" st)
+        (Modal_form.modal_field_value ~key:"task_action" st)
   | _ -> Alcotest.fail "[c] on Work_tasks must open Task_transition_form");
   let m_tr_cycled, _ =
     Update.step ~now:t0 m_tr_open (Msg.Key_event (key Keymap.Input.Right))
@@ -22058,7 +22058,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     {
       m0 with
       nav = { m0.nav with workspace = Nav.Runtime; sidebar_focused = false };
-      runtime = Runtime_store.set_tab Nav.Runtime_addons_browser m0.runtime;
+      runtime = Runtime_state.set_tab Nav.Runtime_addons_browser m0.runtime;
     }
   in
   let addon_fetches =
@@ -22933,7 +22933,7 @@ let test_skill_mutation_reference () =
   let catalog surfaces =
     let snap : Wire_runtime.skills_snapshot =
       { state = "ready"; snapshot_revision = Some "rev"; surfaces; shadows = []; rejections = [] } in
-    { initial with runtime = Runtime_store.apply_skills ~observed_at:now snap initial.runtime }
+    { initial with runtime = Runtime_skills_store.apply_skills ~observed_at:now snap initial.runtime }
   in
   let available = catalog [alpha; beta] in
   let beta_json = reference_json beta.reference "team" "rev" in
@@ -22942,7 +22942,7 @@ let test_skill_mutation_reference () =
       snapshot_revision = "rev"; source_text = "before"; access }
   in
   let cached ?(reference_json = beta_json) access =
-    { available with runtime = Runtime_store.apply_skill_editor_loaded ~observed_at:now
+    { available with runtime = Runtime_skills_store.apply_skill_editor_loaded ~observed_at:now
         ~reference:"compile" (loaded reference_json access) available.runtime }
   in
   let submit m kind text =
@@ -22950,7 +22950,7 @@ let test_skill_mutation_reference () =
     match opened.inline_modal with
     | None -> Alcotest.fail "skill form did not open"
     | Some form ->
-        let typed = Model.modal_update_active_field (fun _ -> text) form in
+        let typed = Modal_form.modal_update_active_field (fun _ -> text) form in
         let _, cmds = Update_nav_submit.submit_inline_modal ~now { opened with inline_modal = Some typed } in
         Cmd.flatten cmds
   in
@@ -23454,7 +23454,7 @@ let test_layer1_input_esc_focus_traps () =
     {
       base with
       nav = { base.nav with overlay = Some (Nav.Inline_action Nav.Btw_query) };
-      inline_modal = Some (Model.inline_modal_for Nav.Btw_query);
+      inline_modal = Some (Modal_form.inline_modal_for Nav.Btw_query);
       drafts =
         {
           base.drafts with
@@ -23478,7 +23478,7 @@ let test_layer1_input_esc_focus_traps () =
     {
       base with
       nav = { base.nav with overlay = Some Nav.Ask_answer };
-      ask_modal = Some (Model.ask_modal_for ask);
+      ask_modal = Some (Ask_modal_draft.ask_modal_for ask);
     }
   in
   let m_ask_help, _ =
@@ -23555,7 +23555,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     in
     { base with work; fleet } |> Model.rebuild_attention
   in
-  let p_rects = Model.pane_rects m_pulse in
+  let p_rects = Pane_layout.pane_rects m_pulse in
   Alcotest.(check int) "#4: Wide Pulse with attention has 4 pane_rects" 4
     (List.length p_rects);
   (match p_rects with
@@ -23624,9 +23624,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let runtime =
       base.runtime
-      |> Runtime_store.set_tab Nav.Runtime_tools_usage
-      |> Runtime_store.set_tools_subview Runtime_store.Tools_usage_calls
-      |> Runtime_store.map_tool_usage (Tool_usage.publish ~observed_at:t0 summary)
+      |> Runtime_state.set_tab Nav.Runtime_tools_usage
+      |> Runtime_state.set_tools_subview Runtime_state.Tools_usage_calls
+      |> Runtime_tools_store.map_tool_usage (Tool_usage.publish ~observed_at:t0 summary)
     in
     { base with nav = { base.nav with workspace = Nav.Runtime }; runtime }
   in
@@ -23643,7 +23643,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let runtime =
       base.runtime
-      |> Runtime_store.map_tool_usage (fun usage ->
+      |> Runtime_tools_store.map_tool_usage (fun usage ->
         let query = Option.get (Tool_usage.for_tool usage "bash") in
         match Tool_usage.receive ~started_at:t0 ~observed_at:t0 ~inspector:(Some "bash")
                 query (Ok {summary with tool_filter = Some "bash"}) usage with
@@ -23663,7 +23663,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     }
   in
   Alcotest.(check int) "#5a: Tool_dive exposes 2 focusable panes" 2
-    (Model.focusable_pane_count m_tool_dive);
+    (Pane_layout.focusable_pane_count m_tool_dive);
   let m_td_tab, _ = step_k m_tool_dive (key Keymap.Input.Tab) in
   Alcotest.(check int) "#5a: Tab in Tool_dive focuses bucket series pane 1" 1
     m_td_tab.nav.pane_index;
@@ -23728,7 +23728,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   in
   Alcotest.(check int)
     "#6: Keepers split with Keeper_tool_calls exposes 3 panes (Fleet/Calls/Detail)"
-    3 (Model.focusable_pane_count m_kp_tc_base);
+    3 (Pane_layout.focusable_pane_count m_kp_tc_base);
   let m_kp_p1, _ = step_k m_kp_tc_base (key Keymap.Input.Tab) in
   let m_kp_p2, _ = step_k m_kp_p1 (key Keymap.Input.Tab) in
   Alcotest.(check int) "#6: 2nd Tab focuses right call detail pane (2)" 2
@@ -23747,7 +23747,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   in
   Alcotest.(check int)
     "#6: Keepers zoomed Keeper_tool_calls exposes 2 inner panes" 2
-    (Model.focusable_pane_count m_kp_zoomed);
+    (Pane_layout.focusable_pane_count m_kp_zoomed);
   let m_kp_z_tab, _ = step_k m_kp_zoomed (key Keymap.Input.Tab) in
   let m_kp_z_dn, _ = step_k m_kp_z_tab (key Keymap.Input.Down) in
   Alcotest.(check bool)
@@ -23841,7 +23841,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     (m_inb_dn.work.detail_scroll_offset > 0);
 
   (* #14c: Body mouse wheel hit-tests hovered pane without stealing keyboard focus *)
-  let td_rects = Model.pane_rects m_tool_dive in
+  let td_rects = Pane_layout.pane_rects m_tool_dive in
   (match td_rects with
   | [ _; r_series ] ->
       let m_whl, _ =
@@ -23894,7 +23894,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     {
       base with
       nav = { base.nav with overlay = Some Nav.Ask_answer };
-      ask_modal = Some (Model.ask_modal_for ask);
+      ask_modal = Some (Ask_modal_draft.ask_modal_for ask);
     }
   in
   let m_ask_chat, _ = step_k m_ask_ov (char_key "C") in
@@ -23930,7 +23930,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       nav = { base.nav with workspace = Nav.Runtime };
       runtime =
         {
-          (Runtime_store.set_tab Nav.Runtime_addons_browser base.runtime) with
+          (Runtime_state.set_tab Nav.Runtime_addons_browser base.runtime) with
           addon_catalog_mode = true;
         };
     }
@@ -24030,7 +24030,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
          m_mem_d.knowledge.memory_diff_window
          (Knowledge_state.Window_revs { from_rev = 1; to_rev = 4 }));
 
-  (* #17: All 6 keeper tabs map 1:1 in Nav.all_menu_items & Model.active_menu_target *)
+  (* #17: All 6 keeper tabs map 1:1 in Nav.all_menu_items & Sidebar_layout.active_menu_target *)
   Alcotest.(check int) "#17: Nav.all_menu_items has 34 items" 34
     (List.length Nav.all_menu_items);
   List.iter
@@ -24044,7 +24044,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
         }
       in
       Alcotest.(check bool) "#17: active_menu_target maps keeper tab 1:1" true
-        (Nav.equal_menu_target (Model.active_menu_target m_k)
+        (Nav.equal_menu_target (Sidebar_layout.active_menu_target m_k)
            (Nav.Menu_keeper_tab kt)))
     Nav.all_keeper_tabs;
 
@@ -24101,9 +24101,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     let runtime =
       {
         (base.runtime
-        |> Runtime_store.set_tab Nav.Runtime_tools_usage
-        |> Runtime_store.set_tools_subview Runtime_store.Tools_keeper_skills
-        |> Runtime_store.apply_tools_dashboard ~observed_at:t0 tools_snap)
+        |> Runtime_state.set_tab Nav.Runtime_tools_usage
+        |> Runtime_state.set_tools_subview Runtime_state.Tools_keeper_skills
+        |> Runtime_tools_store.apply_tools_dashboard ~observed_at:t0 tools_snap)
         with
         scroll_offset = 3;
       }
@@ -24169,7 +24169,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   in
   Alcotest.(check bool)
     "#20c: has_active_memory_reading is false outside Memory scope" false
-    (Model.has_active_memory_reading m_stale_mr)
+    (Pane_layout.has_active_memory_reading m_stale_mr)
 
 let test_keeper_lifecycle_controls_and_guards () =
   let ws_id : Wire_common.workspace_identity =
@@ -24288,7 +24288,7 @@ let test_keeper_lifecycle_controls_and_guards () =
          })
   in
   Alcotest.(check (option string)) "uncommitted failure keeps pending op_id"
-    (Some op_id_1) (Model.resume_op_id_for ~keeper:"alpha" m_w1_fail);
+    (Some op_id_1) (Resume_ops.resume_op_id_for ~keeper:"alpha" m_w1_fail);
   (* [a] quick-action also reuses the exact same operator_operation_id SSOT *)
   let _, cmds_a_reuse =
     Update.step ~now:t1 m_w1_fail (Msg.Key_event (char_key "a"))
@@ -24354,7 +24354,7 @@ let test_keeper_lifecycle_controls_and_guards () =
          })
   in
   Alcotest.(check (option string)) "202 committed clears pending op_id" None
-    (Model.resume_op_id_for ~keeper:"alpha" m_w1_202);
+    (Resume_ops.resume_op_id_for ~keeper:"alpha" m_w1_202);
   Alcotest.(check bool) "202 committed dispatches Keeper_boot follow-up" true
     (match find_post cmds_w1_202 with
     | Some
@@ -24691,7 +24691,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     | ( Some (Nav.Inline_action (Nav.Keeper_lifecycle_form { keeper = "gamma" }))
       , Some modal ) ->
         String.equal
-          (Model.modal_field_value ~key:"lifecycle_action" modal)
+          (Modal_form.modal_field_value ~key:"lifecycle_action" modal)
           "shutdown"
         && not modal.submitting
     | _ -> false);
@@ -24887,7 +24887,7 @@ let test_keeper_lifecycle_controls_and_guards () =
          })
   in
   Alcotest.(check bool) "timeout keeps resume op_id pinned" true
-    (Model.resume_op_id_for ~keeper:"alpha" m_res_timeout = Some op_pinned);
+    (Resume_ops.resume_op_id_for ~keeper:"alpha" m_res_timeout = Some op_pinned);
   let m_after_pause_ok, _ =
     Update.step ~now:t1 m_res_timeout
       (Msg.Http_reply
@@ -24916,7 +24916,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   in
   Alcotest.(check bool)
     "successful Keeper_pause clears stale timeout-pinned resume op_id" true
-    (Option.is_none (Model.resume_op_id_for ~keeper:"alpha" m_after_pause_ok));
+    (Option.is_none (Resume_ops.resume_op_id_for ~keeper:"alpha" m_after_pause_ok));
   let _, cmds_res_fresh =
     Update.step ~now:t1 m_after_pause_ok
       (Msg.Key_event (char_key ~shift:true "W"))
@@ -25163,7 +25163,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     m_a
   in
   (* Exact t0 + 2.5s Tick expiry clears BOTH arm and arm toast *)
-  let t_exact_25 = Clock.Mono.after_s t0 Model.keeper_stop_arm_window_s in
+  let t_exact_25 = Clock.Mono.after_s t0 Armed_actions.keeper_stop_arm_window_s in
   let m_tick_25, _ =
     Update.step ~now:t_exact_25 (arm_gamma ()) (Msg.Tick { wall_unix = 1002.5 })
   in
@@ -25173,7 +25173,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   (* Mouse click on Composer disarms AND clears arm toast; subsequent Esc blurs Composer *)
   let m_a_comp = arm_gamma () in
   let cr =
-    match Model.composer_rect m_a_comp with
+    match Pane_layout.composer_rect m_a_comp with
     | Some r -> r
     | None -> Alcotest.fail "expected composer_rect at 140x40"
   in
@@ -25197,7 +25197,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   (* Mouse click on Sidebar disarms AND clears arm toast *)
   let m_a_sb = arm_gamma () in
   let sr =
-    match Model.sidebar_rect m_a_sb with
+    match Pane_layout.sidebar_rect m_a_sb with
     | Some r -> r
     | None -> Alcotest.fail "expected docked sidebar_rect at 140x40"
   in
@@ -25212,7 +25212,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     && Option.is_none m_clicked_sb.toast);
   (* Mouse wheel on 4 Keepers body disarms AND clears arm toast *)
   let m_a_wh = arm_gamma () in
-  let br = Model.body_rect m_a_wh in
+  let br = Pane_layout.body_rect m_a_wh in
   let m_wheeled, _ =
     Update.step ~now:t1 m_a_wh
       (Msg.Mouse_event
@@ -25384,7 +25384,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (has_get
        (function Cmd.Get_keepers_roster -> true | _ -> false)
        cmds_modal_err_http);
-  (* Keeper_lifecycle_form resume uses Model.get_or_create_resume_op_id & preserves modal_submission_id across 202 boot follow-up *)
+  (* Keeper_lifecycle_form resume uses Resume_ops.get_or_create_resume_op_id & preserves modal_submission_id across 202 boot follow-up *)
   let m_modal_alpha0, _ =
     Update.step ~now:t0 m0 (Msg.Key_event (char_key "x"))
   in
@@ -25420,7 +25420,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         Alcotest.(check (option string))
           "modal resume pins op_id in keeper_resume_op_ids"
           (Some operator_operation_id)
-          (Model.resume_op_id_for ~keeper:"alpha" m_modal_res_sub);
+          (Resume_ops.resume_op_id_for ~keeper:"alpha" m_modal_res_sub);
         (operator_operation_id, req_seq, sid)
     | _ -> Alcotest.fail "expected modal Keeper_resume POST with modal_submission_id"
   in
@@ -25568,7 +25568,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   Alcotest.(check (option string))
     "delayed R1 ok=true (req_seq < minted_seq) preserves R2 resume op_id"
     (Some r2_op_id)
-    (Model.resume_op_id_for ~keeper:"alpha" m_after_delayed_r1);
+    (Resume_ops.resume_op_id_for ~keeper:"alpha" m_after_delayed_r1);
   let m_r3_sent, cmds_r3 = run_slash m_after_delayed_r1 "/pause alpha" in
   let r3_seq =
     match find_post cmds_r3 with
@@ -25608,7 +25608,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   let m_after_r3, _ = settle_pause m_r3_sent in
   Alcotest.(check (option string))
     "subsequent R3 ok=true (req_seq > minted_seq) clears R2 resume op_id" None
-    (Model.resume_op_id_for ~keeper:"alpha" m_after_r3);
+    (Resume_ops.resume_op_id_for ~keeper:"alpha" m_after_r3);
 
   let late_partial ?(req_seq = r2_req_seq) ?modal_submission_id (model : Model.t) =
     Update.step ~now:t1 model
@@ -25626,11 +25626,11 @@ let test_keeper_lifecycle_controls_and_guards () =
     (Option.is_none (find_post after_pause)
      && has_get (function Cmd.Get_keepers_roster -> true | _ -> false) after_pause);
   let newer, _ = run_slash m_after_r3 "/resume alpha" in
-  let fresh_id = Model.resume_op_id_for ~keeper:"alpha" newer in
+  let fresh_id = Resume_ops.resume_op_id_for ~keeper:"alpha" newer in
   let after_old_partial, old_cmds = late_partial newer in
   Alcotest.(check bool) "a retired resume's 202 cannot issue a boot over a successor resume" true
     (Option.is_some fresh_id && fresh_id <> Some r2_op_id
-     && Model.resume_op_id_for ~keeper:"alpha" after_old_partial = fresh_id
+     && Resume_ops.resume_op_id_for ~keeper:"alpha" after_old_partial = fresh_id
      && Option.is_none (find_post old_cmds));
 
   (* A form can retry the same pinned ID while the later pause is in flight. *)
@@ -25649,7 +25649,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   in
   let retired, _ = settle_pause submitting in
   Alcotest.(check bool) "pause retires the ID while the exact form still submits" true
-    (Option.is_none (Model.resume_op_id_for ~keeper:"alpha" retired)
+    (Option.is_none (Resume_ops.resume_op_id_for ~keeper:"alpha" retired)
      && match retired.inline_modal with
         | Some modal -> modal.submitting && modal.submission_id = modal_submission_id
         | None -> false);
@@ -26657,7 +26657,7 @@ let discord_reply_form content =
   match form.inline_modal with
   | Some modal ->
       { form with inline_modal =
-          Some (Model.modal_update_active_field (fun _ -> content) modal) }
+          Some (Modal_form.modal_update_active_field (fun _ -> content) modal) }
   | None -> Alcotest.fail "Discord source did not open its reply form"
 
 let discord_press ?ctrl m k =
@@ -26718,7 +26718,7 @@ let discord_form_files m = discord_files_on (discord_modal_kind m) m
 let discord_field field (m : Model.t) =
   match m.inline_modal with
   | Some modal ->
-      Model.modal_field_raw_value
+      Modal_form.modal_field_raw_value
         ~key:(Discord_reply_store.field_key field) modal
   | None -> Alcotest.fail "the Discord reply form is not open"
 
@@ -27005,7 +27005,7 @@ let test_discord_reply_voice_message () =
     match voice.inline_modal with
     | Some modal ->
         { voice with inline_modal =
-            Some (Model.modal_update_active_field (fun _ -> "ogg") modal) }
+            Some (Modal_form.modal_update_active_field (fun _ -> "ogg") modal) }
     | None -> Alcotest.fail "the Discord reply form is not open"
   in
   discord_check_held "an unknown way to send is not guessed" by_hand;
@@ -27218,7 +27218,7 @@ let test_discord_reply_source_and_receipt () =
   let reject = Msg.Http_error { status = 400; body = "too long"; api_error = None } in
   let rejected = received sending request workspace (Error reject) in
   Alcotest.(check (option string)) "initial rejection restores editable content" (Some content)
-    (Option.map Model.modal_active_field_value rejected.inline_modal);
+    (Option.map Modal_form.modal_active_field_value rejected.inline_modal);
   let unobserved = received sending request workspace (Error (Msg.Transport Health.Timeout)) in
   let checking, cmds = enter unobserved in
   let status, _ = posted cmds in
@@ -27773,7 +27773,7 @@ let test_keeper_failing_since () =
         |> Fleet_roster.apply_roster_extras extras;
     }
   in
-  let since_of name = Model.keeper_failing_since ~name m in
+  let since_of name = Keeper_banner.keeper_failing_since ~name m in
   Alcotest.(check (option (float 0.0))) "a failing keeper names when it began"
     (Some since) (since_of "fails");
   Alcotest.(check (option (float 0.0))) "a degraded keeper names it too"
@@ -27844,7 +27844,7 @@ let test_keeper_turn_failure_streak () =
         |> Fleet_roster.apply_roster_extras extras;
     }
   in
-  let streak_of name = Model.keeper_turn_failure_streak ~name m in
+  let streak_of name = Keeper_banner.keeper_turn_failure_streak ~name m in
   let check_streak label expected name =
     Alcotest.(check bool) label true (streak_of name = expected)
   in
@@ -27853,12 +27853,12 @@ let test_keeper_turn_failure_streak () =
     "restored";
   Alcotest.(check (option (float 0.0))) "a restored streak gives the row no start"
     None
-    (Model.keeper_failing_since ~name:"restored" m);
+    (Keeper_banner.keeper_failing_since ~name:"restored" m);
   check_streak "a heartbeat failure's start is not the streak's" (Some restored)
     "restored-heartbeat";
   Alcotest.(check (option (float 0.0))) "the row has the heartbeat failure's start"
     (Some (since +. 60.0))
-    (Model.keeper_failing_since ~name:"restored-heartbeat" m);
+    (Keeper_banner.keeper_failing_since ~name:"restored-heartbeat" m);
   check_streak "a failing keeper without the field names nothing" None "no-streak";
   check_streak "a degraded keeper names it too" (Some started) "degraded";
   check_streak "a paused keeper names nothing" None "paused";
@@ -28004,7 +28004,7 @@ let test_wiki_body_link_follow_and_back () =
   in
   let link_of (m : Model.t) slug = Knowledge_documents_store.selected_wiki_link ~slug m.knowledge in
   Alcotest.(check bool) "the zoomed page card is the wiki detail" true
-    (Model.is_wiki_detail_active m_wiki);
+    (Pane_focus.is_wiki_detail_active m_wiki);
   let m_plain_enter, _ = step m_wiki (key Keymap.Input.Enter) in
   Alcotest.(check (option string)) "Enter with no link selected keeps the page"
     (Some "page-a") (shown m_plain_enter);
@@ -28168,9 +28168,9 @@ let test_keeper_runtime_account_email () =
     Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
   in
   let loaded =
-    Runtime_store.apply_setup_inventory ~observed_at:t0 inventory m0.runtime
+    Runtime_accounts_store.apply_setup_inventory ~observed_at:t0 inventory m0.runtime
   in
-  let email = Runtime_store.runtime_account_email in
+  let email = Runtime_accounts_store.runtime_account_email in
   Alcotest.(check (option string)) "a read login names its email"
     (Some "alice@example.com")
     (email loaded "claude_code_ac22e641.claude-opus");
@@ -28469,9 +28469,9 @@ let test_runtime_usability_partition_and_currency_summary () =
     }
   in
   let rt =
-    Runtime_store.empty
-    |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
-    |> Runtime_store.apply_usage_windows ~observed_at:t0
+    Runtime_state.empty
+    |> Runtime_spend_store.apply_runtime_resolved ~observed_at:t0 resolved
+    |> Runtime_accounts_store.apply_usage_windows ~observed_at:t0
          {
             accounts =
               [
@@ -28503,17 +28503,17 @@ let test_runtime_usability_partition_and_currency_summary () =
   let scoped = { resolved with runtimes = [ shared; { shared with id = "sibling" } ] } in
   let scoped_store =
     rt
-    |> Runtime_store.apply_runtime_resolved ~observed_at:t0 scoped
-    |> Runtime_store.apply_usage_windows ~observed_at:t0
+    |> Runtime_spend_store.apply_runtime_resolved ~observed_at:t0 scoped
+    |> Runtime_accounts_store.apply_usage_windows ~observed_at:t0
          { accounts = [ blocked; ready ] }
   in
   Alcotest.(check bool) "a sibling using the same provider stays ready" true
-    (Runtime_store.account_usability scoped_store ready
-     = Runtime_store.Usable_api_unreported Runtime_store.Api_configured_unreported);
+    (Runtime_accounts_store.account_usability scoped_store ready
+     = Runtime_accounts_store.Usable_api_unreported Runtime_accounts_store.Api_configured_unreported);
   Alcotest.(check bool) "the refused account is held back by its own standing" true
-    (Runtime_store.account_usability scoped_store blocked
-     = Runtime_store.Held_back credential_refused);
-  let up = Runtime_store.partition_accounts_by_usability ~now_unix rt in
+    (Runtime_accounts_store.account_usability scoped_store blocked
+     = Runtime_accounts_store.Held_back credential_refused);
+  let up = Runtime_accounts_store.partition_accounts_by_usability ~now_unix rt in
   Alcotest.(check int) "3 usable credits/overage (openrouter, deepseek, claude_code)"
     3 (List.length up.usable_credits);
   Alcotest.(check int) "2 usable subs (zai + post-reset ollama_cloud)"
@@ -28526,38 +28526,38 @@ let test_runtime_usability_partition_and_currency_summary () =
     [ "kimi"; "anthropic_bad"; "xai" ]
     (List.map (fun ((a : Wire_runtime.account_usage), _) -> a.scope_id) up.unusable);
   Alcotest.(check bool) "openai_key is Api_configured_unreported" true
-    (Runtime_store.account_usability rt acc_openai_key
-     = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_configured_unreported);
+    (Runtime_accounts_store.account_usability rt acc_openai_key
+     = Runtime_accounts_store.Usable_api_unreported
+         Runtime_accounts_store.Api_configured_unreported);
   Alcotest.(check bool) "local ollama with token is Api_local_runtime" true
-    (Runtime_store.account_usability rt acc_ollama_local
-     = Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime);
+    (Runtime_accounts_store.account_usability rt acc_ollama_local
+     = Runtime_accounts_store.Usable_api_unreported Runtime_accounts_store.Api_local_runtime);
   Alcotest.(check bool) "remote not_required is Api_no_credential_required" true
-    (Runtime_store.account_usability rt acc_remote_open
-     = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_no_credential_required);
+    (Runtime_accounts_store.account_usability rt acc_remote_open
+     = Runtime_accounts_store.Usable_api_unreported
+         Runtime_accounts_store.Api_no_credential_required);
   Alcotest.(check bool) "a spent limit the server does not hold back stays a subscription" true
-    (Runtime_store.account_usability rt acc_ollama_post_reset
-     = Runtime_store.Usable_subscription);
+    (Runtime_accounts_store.account_usability rt acc_ollama_post_reset
+     = Runtime_accounts_store.Usable_subscription);
   Alcotest.(check bool) "kimi, deferred on its window, is held back" true
-    (Runtime_store.account_usability rt acc_exhausted_sub
-     = Runtime_store.Held_back window_spent);
+    (Runtime_accounts_store.account_usability rt acc_exhausted_sub
+     = Runtime_accounts_store.Held_back window_spent);
   Alcotest.(check bool) "anthropic_bad, blocked on its credential, is held back" true
-    (Runtime_store.account_usability rt acc_refused
-     = Runtime_store.Held_back credential_refused);
+    (Runtime_accounts_store.account_usability rt acc_refused
+     = Runtime_accounts_store.Held_back credential_refused);
   Alcotest.(check bool) "xai, blocked for its missing key, is held back" true
-    (Runtime_store.account_usability rt acc_xai_missing
-     = Runtime_store.Held_back key_missing);
+    (Runtime_accounts_store.account_usability rt acc_xai_missing
+     = Runtime_accounts_store.Held_back key_missing);
   Alcotest.(check bool) "an account no runtime uses is No_runtime" true
-    (Runtime_store.account_usability rt { acc_openai_key with standing = None }
-     = Runtime_store.No_runtime);
+    (Runtime_accounts_store.account_usability rt { acc_openai_key with standing = None }
+     = Runtime_accounts_store.No_runtime);
   Alcotest.(check bool) "a spent window alone holds nothing back (D4)" true
-    (Runtime_store.account_usability rt
+    (Runtime_accounts_store.account_usability rt
        { acc_exhausted_sub with standing = verified_standing }
-     = Runtime_store.Usable_subscription);
+     = Runtime_accounts_store.Usable_subscription);
   Alcotest.(check (list string)) "multi-currency credit totals (USD first, RMB->CNY; excludes kimi booster)"
     [ "$42.50"; "CNY 50.00" ]
-    (Runtime_store.summarize_credit_balances_of_partition ~now_unix up);
+    (Runtime_accounts_store.summarize_credit_balances_of_partition ~now_unix up);
   (* A credit plan read before its period ended: the $12.00 left of the
      included credit went with the period, the purchased $5.00 did not. *)
   let included_of_last_period =
@@ -28577,7 +28577,7 @@ let test_runtime_usability_partition_and_currency_summary () =
   in
   Alcotest.(check (list string)) "credit totals leave out a window past its reset"
     [ "$5.00" ]
-    (Runtime_store.account_credit_balances_summary ~now_unix
+    (Runtime_accounts_store.account_credit_balances_summary ~now_unix
        (mk_acc ~id:"ollama_cloud_refilled"
           ~cred:(Some Wire_runtime.Credential_configured)
           ~state:
@@ -28661,7 +28661,7 @@ let test_antigravity_subscription_gates () =
     | Wire_runtime.Account_not_reported_since_start
     | Wire_runtime.Account_reported_no_windows _ -> false
   in
-  let usability = Runtime_store.account_usability Runtime_store.empty in
+  let usability = Runtime_accounts_store.account_usability Runtime_state.empty in
   let left = bucket ~group:0 ~at:(reset +. 60.) "left" 1.0 in
   let remaining = bucket ~group:1 "another" 0.5 in
   let groups = account [ remaining; left; bucket ~group:1 "short" 1.0 ] in
@@ -28678,7 +28678,7 @@ let test_antigravity_subscription_gates () =
   Alcotest.(check bool) "a nearly spent window is not exhausted" false
     (spent_at ~now_unix (account [left; bucket ~group:1 "partial" 0.999]));
   Alcotest.(check bool) "a grouped report leaves the server's standing in charge" true
-    (usability groups = Runtime_store.Usable_subscription);
+    (usability groups = Runtime_accounts_store.Usable_subscription);
   Alcotest.(check bool) "one remaining Antigravity bucket leaves the plan open"
     false (spent_at ~now_unix partial);
   Alcotest.(check bool) "every Antigravity bucket spent is a spent limit"
@@ -28688,7 +28688,7 @@ let test_antigravity_subscription_gates () =
   Alcotest.(check bool) "a spent shared subscription gate is a spent limit"
     true (spent_at ~now_unix independently_blocked);
   Alcotest.(check bool) "a spent report the server does not hold back stays usable"
-    true (usability all_spent = Runtime_store.Usable_subscription)
+    true (usability all_spent = Runtime_accounts_store.Usable_subscription)
 
 let test_runtime_ids_separate_accounts_sharing_a_provider () =
   let t0 = Clock.Mono.of_ns 2_000_000_000L in
@@ -28804,25 +28804,25 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
     }
   in
   let rt =
-    Runtime_store.empty
-    |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
-    |> Runtime_store.apply_usage_windows ~observed_at:t0 usage
-    |> Runtime_store.apply_runtime_metrics ~observed_at:t0 metrics
+    Runtime_state.empty
+    |> Runtime_spend_store.apply_runtime_resolved ~observed_at:t0 resolved
+    |> Runtime_accounts_store.apply_usage_windows ~observed_at:t0 usage
+    |> Runtime_spend_store.apply_runtime_metrics ~observed_at:t0 metrics
   in
   Alcotest.(check bool)
     "team-a stays usable while the other openai account is refused" true
-    (Runtime_store.account_usability rt acc_team_a
-     = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_configured_unreported);
+    (Runtime_accounts_store.account_usability rt acc_team_a
+     = Runtime_accounts_store.Usable_api_unreported
+         Runtime_accounts_store.Api_configured_unreported);
   Alcotest.(check bool)
     "team-b is held back by the standing the server sends with it" true
-    (Runtime_store.account_usability rt acc_team_b
-     = Runtime_store.Held_back payment_refused);
+    (Runtime_accounts_store.account_usability rt acc_team_b
+     = Runtime_accounts_store.Held_back payment_refused);
   Alcotest.(check bool)
     "an account names its key from the runtimes it lists" true
-    (Runtime_store.account_usability rt acc_legacy
-     = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_configured_unreported);
+    (Runtime_accounts_store.account_usability rt acc_legacy
+     = Runtime_accounts_store.Usable_api_unreported
+         Runtime_accounts_store.Api_configured_unreported);
   let observed_at = Clock.Mono.after_ms t0 1 in
   let reconfigured =
     {
@@ -28837,7 +28837,7 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
     }
   in
   let after_reconfigure =
-    Runtime_store.apply_runtime_resolved ~observed_at reconfigured rt
+    Runtime_spend_store.apply_runtime_resolved ~observed_at reconfigured rt
   in
   Alcotest.(check bool)
     "calls and costs stay on their recorded runtime IDs after credential changes"
@@ -28861,7 +28861,7 @@ let test_held_back_accounts_order () =
     }
   in
   let rt =
-    Runtime_store.apply_usage_windows ~observed_at:t0
+    Runtime_accounts_store.apply_usage_windows ~observed_at:t0
       {
         accounts =
           [
@@ -28876,13 +28876,13 @@ let test_held_back_accounts_order () =
                     ~until:(now_unix +. 60.0) Wire_runtime_standing.Deferred));
           ];
       }
-      Runtime_store.empty
+      Runtime_state.empty
   in
   Alcotest.(check (list string)) "dated hold, undated hold, unused account"
     [ "c-deferred"; "b-blocked"; "a-unused" ]
     (List.map
        (fun ((a : Wire_runtime.account_usage), _) -> a.scope_id)
-       (Runtime_store.partition_accounts_by_usability ~now_unix rt).unusable)
+       (Runtime_accounts_store.partition_accounts_by_usability ~now_unix rt).unusable)
 
 (* The account read carries the standing the server decided (RFC quotas D4):
    an object, or null for an account no runtime uses. A word the TUI does not
@@ -29766,7 +29766,7 @@ let () =
                   m_shut with
                   inline_modal =
                     Option.map
-                      (Model.modal_update_active_field (fun _ -> "wrong"))
+                      (Modal_form.modal_update_active_field (fun _ -> "wrong"))
                       m_shut.inline_modal;
                 }
               in
@@ -29784,7 +29784,7 @@ let () =
                   m_shut with
                   inline_modal =
                     Option.map
-                      (Model.modal_update_active_field (fun _ -> "alpha"))
+                      (Modal_form.modal_update_active_field (fun _ -> "alpha"))
                       m_shut.inline_modal;
                 }
               in
@@ -29846,12 +29846,12 @@ let () =
                 {
                   m with
                   inline_modal =
-                    Option.map (Model.modal_update_active_field (fun _ -> value))
+                    Option.map (Modal_form.modal_update_active_field (fun _ -> value))
                       m.inline_modal;
                 }
               in
               let field (m : Model.t) =
-                Option.map (Model.modal_field_raw_value ~key:"text") m.inline_modal
+                Option.map (Modal_form.modal_field_raw_value ~key:"text") m.inline_modal
               in
               let submit m expected_text =
                 let next, cmds = Update_nav_submit.submit_inline_modal ~now:t0 m in
@@ -30553,9 +30553,9 @@ let () =
                   nav = { m1.nav with workspace = Nav.Runtime };
                   runtime =
                     m1.runtime
-                    |> Runtime_store.set_tab Nav.Runtime_tools_usage
-                    |> Runtime_store.set_tools_subview
-                         Runtime_store.Tools_quality_gate;
+                    |> Runtime_state.set_tab Nav.Runtime_tools_usage
+                    |> Runtime_state.set_tools_subview
+                         Runtime_state.Tools_quality_gate;
                 }
               in
               let vf = View_fetches.fetches_for_current_view m_rt in
@@ -30773,7 +30773,7 @@ let () =
                       m_del_bad with
                       inline_modal =
                         Some
-                          (Model.modal_update_active_field
+                          (Modal_form.modal_update_active_field
                              (fun _ -> "DELETE") modal);
                     }
                 | None -> Alcotest.fail "expected Skill_delete_confirm modal"
@@ -30970,10 +30970,10 @@ let () =
                 in
                 let runtime =
                   m1.runtime
-                  |> Runtime_store.set_tab Nav.Runtime_tools_usage
-                  |> Runtime_store.set_tools_subview
-                       Runtime_store.Tools_keeper_skills
-                  |> Runtime_store.apply_skill_editor_sources ~observed_at:t0
+                  |> Runtime_state.set_tab Nav.Runtime_tools_usage
+                  |> Runtime_state.set_tools_subview
+                       Runtime_state.Tools_keeper_skills
+                  |> Runtime_skills_store.apply_skill_editor_sources ~observed_at:t0
                        [ "workspace" ]
                 in
                 { m1 with nav; runtime }
@@ -30987,7 +30987,7 @@ let () =
               Alcotest.(check string) "[n] prefills source_id from skill_editor_sources"
                 "workspace"
                 (match m_new_sk.inline_modal with
-                | Some modal -> Model.modal_field_value ~key:"source_id" modal
+                | Some modal -> Modal_form.modal_field_value ~key:"source_id" modal
                 | None -> "");
               let _, cmds_ref_k = press "R" m_skills_view in
               Alcotest.(check bool) "[R] on Tools_keeper_skills emits Post_skills_refresh"
@@ -31015,7 +31015,7 @@ let () =
                 {
                   m_d with
                   runtime =
-                    Runtime_store.apply_skill_editor_loaded ~observed_at:t0
+                    Runtime_skills_store.apply_skill_editor_loaded ~observed_at:t0
                       ~reference:"my-skill" ro_loaded m_d.runtime;
                 }
               in
@@ -31065,7 +31065,7 @@ let () =
                 {
                   m_p with
                   runtime =
-                    Runtime_store.apply_presets_listing ~observed_at:t0
+                    Runtime_prompts_store.apply_presets_listing ~observed_at:t0
                       presets_snap m_p.runtime;
                 }
               in
@@ -31289,7 +31289,7 @@ let () =
               Alcotest.(check bool)
                 "a new session drops the answer, so the outcome is not known" true
                 (match m_renewed.runtime.preset_restore with
-                | Some ("beta", Runtime_store.Restore_unknown _) -> true
+                | Some ("beta", Runtime_state.Restore_unknown _) -> true
                 | Some _ | None -> false);
               let autosave =
                 {
@@ -31338,8 +31338,8 @@ let () =
                   nav = { m0.nav with workspace = Nav.Runtime; pane_index = 0 };
                   runtime =
                     m0.runtime
-                    |> Runtime_store.set_tab Nav.Runtime_job_runs
-                    |> Runtime_store.apply_exact_lane_runs ~observed_at:t0
+                    |> Runtime_state.set_tab Nav.Runtime_job_runs
+                    |> Runtime_lane_runs_store.apply_exact_lane_runs ~observed_at:t0
                          [
                            {
                              run_id = "run-42";
@@ -31430,7 +31430,7 @@ let () =
               in
               Alcotest.(check bool) "stale exact_run_detail ignored" true
                 (Option.is_none
-                   (Runtime_store.exact_run_detail_for ~run_id:"run-other" m_stale.runtime));
+                   (Runtime_lane_runs_store.exact_run_detail_for ~run_id:"run-other" m_stale.runtime));
               (* Addons & Browser Operator mode *)
               let inst : Wire_runtime.addon_instance =
                 {
@@ -31488,15 +31488,15 @@ let () =
                   nav = { m1.nav with pane_index = 0 };
                   runtime =
                     m1.runtime
-                    |> Runtime_store.set_tab Nav.Runtime_addons_browser
-                    |> Runtime_store.apply_lane_addons ~observed_at:t0
+                    |> Runtime_state.set_tab Nav.Runtime_addons_browser
+                    |> Runtime_addons_store.apply_lane_addons ~observed_at:t0
                          {
                            configuration_complete = true;
                            instances = [ inst ];
                            declarations = [];
                            issues = [];
                          }
-                    |> Runtime_store.apply_browser_lane ~observed_at:t0
+                    |> Runtime_browser_store.apply_browser_lane ~observed_at:t0
                          {
                            ok = true;
                            available = true;
@@ -31508,7 +31508,7 @@ let () =
                            issues = [];
                            detail = None;
                          }
-                    |> Runtime_store.apply_browser_tabs ~observed_at:t0
+                    |> Runtime_browser_store.apply_browser_tabs ~observed_at:t0
                          ~client_id:"cl-1"
                          {
                            client_id = Some "cl-1";
@@ -31566,7 +31566,7 @@ let () =
                    cmds_sl);
               let refresh_addon (m : Model.t) =
                 let snapshot = Option.get (Observed.to_option m.runtime.lane_addons) in
-                let runtime = Runtime_store.apply_lane_addons ~observed_at:t1
+                let runtime = Runtime_addons_store.apply_lane_addons ~observed_at:t1
                     {snapshot with instances = [{inst with instance_id = "later-instance"}]} m.runtime in
                 {m with runtime}
               in
@@ -32351,7 +32351,7 @@ let () =
               Alcotest.(check bool) "Work_tasks [z] enables zoom" true
                 m_wt_z.nav.zoomed;
               Alcotest.(check int) "Work_tasks zoomed focusable_pane_count = 1" 1
-                (Model.focusable_pane_count m_wt_z);
+                (Pane_layout.focusable_pane_count m_wt_z);
               let m_wt_un, _ = step_k m_wt_z (key Keymap.Input.Escape) in
               Alcotest.(check bool) "Work_tasks Esc unzooms and restores pane 1"
                 true
@@ -32370,7 +32370,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Runtime };
                   runtime =
-                    Runtime_store.set_tab Nav.Runtime_job_runs base.runtime;
+                    Runtime_state.set_tab Nav.Runtime_job_runs base.runtime;
                 }
               in
               Alcotest.(check bool) "Runtime_job_runs stays non-zoomable" false
@@ -32380,7 +32380,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Runtime };
                   runtime =
-                    Runtime_store.set_tab Nav.Runtime_efficiency_spend
+                    Runtime_state.set_tab Nav.Runtime_efficiency_spend
                       base.runtime;
                 }
               in
@@ -32397,11 +32397,11 @@ let () =
               in
               Alcotest.(check bool)
                 "80x24 Infra_sandboxes unzoomed detail_visible = false" false
-                (Model.detail_visible compact_sb);
+                (Pane_layout.detail_visible compact_sb);
               let compact_sb_z, _ = step_k compact_sb (char_key "z") in
               Alcotest.(check bool)
                 "80x24 Infra_sandboxes zoomed detail_visible = true" true
-                (compact_sb_z.nav.zoomed && Model.detail_visible compact_sb_z);
+                (compact_sb_z.nav.zoomed && Pane_layout.detail_visible compact_sb_z);
               (* 3. workspace_return_stack preserves Ask_answer draft and restores on Esc *)
               let ask = sample_ask ~id:"ask-ws-ret" ~keeper:"alpha" () in
               let m_ask =
@@ -32415,7 +32415,7 @@ let () =
                       overlay = Some Nav.Ask_answer;
                     };
                   work = Work_store.set_tab Nav.Work_inbox base.work;
-                  ask_modal = Some (Model.ask_modal_for ask);
+                  ask_modal = Some (Ask_modal_draft.ask_modal_for ask);
                 }
               in
               let m_jumped, _ =
@@ -32550,7 +32550,7 @@ let () =
               Alcotest.(check bool)
                 "Incidents [o] Source_runtime opens Models"
                 true
-                (Model.models_in_front m_j_rt
+                (Pane_focus.models_in_front m_j_rt
                 && Option.is_none (Model.active_inspector m_j_rt)
                 && Int.equal (List.length m_j_rt.nav.workspace_return_stack) 1);
               let m_j_rt_back, _ = step_k m_j_rt (key Keymap.Input.Escape) in
@@ -33897,7 +33897,7 @@ let () =
                 Update.execute_slash ~now:t0 m_kp_focus Slash.Model
               in
               Alcotest.(check bool) "/model in Keepers Focus Mode looks for alpha" true
-                (Model.models_in_front m_models
+                (Pane_focus.models_in_front m_models
                  &&
                  match m_models.runtime.models.Models_store.panel with
                  | Some (Models_panel.Keepers { query; _ }) -> String.equal query "alpha"
@@ -34020,7 +34020,7 @@ let () =
               let m_cfg_a, _ = step_k m_cfg_p1 (char_key "a") in
               Alcotest.(check bool)
                 "Keepers > Config [a] opens Models" true
-                (Model.models_in_front m_cfg_a);
+                (Pane_focus.models_in_front m_cfg_a);
               let m_cfg_e, _ = step_k m_cfg_p1 (char_key "e") in
               Alcotest.(check bool)
                 "Keepers > Config [e] opens Settings scoped to Target_keeper alpha"
@@ -34040,7 +34040,7 @@ let () =
                       workspace = Nav.Work;
                       overlay = Some Nav.Ask_answer;
                     };
-                  ask_modal = Some (Model.ask_modal_for ask_row);
+                  ask_modal = Some (Ask_modal_draft.ask_modal_for ask_row);
                 }
               in
               let m_ask_c, _ = step_k m_ask (char_key ~shift:true "C") in
@@ -34685,8 +34685,8 @@ let () =
                 (fun (label, (m : Model.t)) ->
                   Alcotest.(check int)
                     ("pane_rects matches focusable_pane_count: " ^ label)
-                    (Model.focusable_pane_count m)
-                    (List.length (Model.pane_rects m)))
+                    (Pane_layout.focusable_pane_count m)
+                    (List.length (Pane_layout.pane_rects m)))
                 zoomed_views);
           Alcotest.test_case
             "Wave 3 Layer 3: Depth-1 inspector replacement, Ask return preservation, Skill delete close, scroll isolation"
@@ -34749,7 +34749,7 @@ let () =
                       overlay = Some Nav.Ask_answer;
                     };
                   work = Work_store.set_tab Nav.Work_inbox base.work;
-                  ask_modal = Some (Model.ask_modal_for ask);
+                  ask_modal = Some (Ask_modal_draft.ask_modal_for ask);
                 }
               in
               let m_a1, _ =
@@ -34849,9 +34849,9 @@ let () =
                   nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 };
                   runtime =
                     {
-                      (Runtime_store.set_tab Nav.Runtime_tools_usage base.runtime)
+                      (Runtime_state.set_tab Nav.Runtime_tools_usage base.runtime)
                       with
-                      tools_subview = Runtime_store.Tools_keeper_skills;
+                      tools_subview = Runtime_state.Tools_keeper_skills;
                     };
                 }
               in
@@ -35177,7 +35177,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 };
                   runtime =
-                    Runtime_store.set_tab Nav.Runtime_connectors base.runtime;
+                    Runtime_state.set_tab Nav.Runtime_connectors base.runtime;
                 }
               in
               let m_rt_ce, _ = step_k m_rt_c (char_key "e") in
@@ -35212,21 +35212,21 @@ let () =
               Alcotest.(check bool) "initial terminal_focused is true" true
                 m0.terminal_focused;
               Alcotest.(check bool) "focused pane 1 active before blur" true
-                (Model.pane_focused m0 1);
+                (Pane_focus.pane_focused m0 1);
               Alcotest.(check bool) "detail_pane_focused active before blur" true
-                (Model.detail_pane_focused ~detail_index:1 m0);
+                (Pane_focus.detail_pane_focused ~detail_index:1 m0);
               let m_blur, _ =
                 Update.step ~now:t0 m0 (Msg.Terminal_focus false)
               in
               Alcotest.(check bool) "terminal_focused becomes false on Focus_out"
                 false m_blur.terminal_focused;
               Alcotest.(check bool) "body_has_focus false while terminal blurred"
-                false (Model.body_has_focus m_blur);
+                false (Pane_focus.body_has_focus m_blur);
               Alcotest.(check bool) "pane_focused false while terminal blurred"
-                false (Model.pane_focused m_blur 1);
+                false (Pane_focus.pane_focused m_blur 1);
               Alcotest.(check bool)
                 "detail_pane_focused false while terminal blurred" false
-                (Model.detail_pane_focused ~detail_index:1 m_blur);
+                (Pane_focus.detail_pane_focused ~detail_index:1 m_blur);
               Alcotest.(check int)
                 "logical pane_index preserved during terminal blur" 1
                 m_blur.nav.pane_index;
@@ -35236,9 +35236,9 @@ let () =
               Alcotest.(check bool) "terminal_focused restored on Focus_in" true
                 m_refocus.terminal_focused;
               Alcotest.(check bool) "pane_focused restored identically" true
-                (Model.pane_focused m_refocus 1);
+                (Pane_focus.pane_focused m_refocus 1);
               Alcotest.(check bool) "detail_pane_focused restored identically"
-                true (Model.detail_pane_focused ~detail_index:1 m_refocus);
+                true (Pane_focus.detail_pane_focused ~detail_index:1 m_refocus);
               (* Composer & sidebar logical focus survive blur/refocus without losing text *)
               let m_comp =
                 {
@@ -35274,19 +35274,19 @@ let () =
               Alcotest.(check bool) "logical sidebar_focused preserved on blur"
                 true m_side_blur.nav.sidebar_focused);
           Alcotest.test_case
-            "Model.keeper_hero_height SSOT & Infra_repos_changes split PR scroll parity"
+            "Keeper_banner.keeper_hero_height SSOT & Infra_repos_changes split PR scroll parity"
             `Quick (fun () ->
-              (* 1. Model.keeper_hero_height thresholds & tab matrix *)
+              (* 1. Keeper_banner.keeper_hero_height thresholds & tab matrix *)
               List.iter
                 (fun tab ->
                   Alcotest.(check int) "no keeper -> 0 (embedded)" 0
-                    (Model.keeper_hero_height ~embedded:true ~tab
+                    (Keeper_banner.keeper_hero_height ~embedded:true ~tab
                        ~has_keeper:false ~inner_h:30);
                   Alcotest.(check int) "no keeper -> 0 (zoomed)" 0
-                    (Model.keeper_hero_height ~embedded:false ~tab
+                    (Keeper_banner.keeper_hero_height ~embedded:false ~tab
                        ~has_keeper:false ~inner_h:30);
                   Alcotest.(check int) "embedded inner_h=9 -> 0" 0
-                    (Model.keeper_hero_height ~embedded:true ~tab
+                    (Keeper_banner.keeper_hero_height ~embedded:true ~tab
                        ~has_keeper:true ~inner_h:9);
                   let expected_embedded_10 =
                     match tab with
@@ -35299,7 +35299,7 @@ let () =
                   in
                   Alcotest.(check int) "embedded inner_h=10 matches tab"
                     expected_embedded_10
-                    (Model.keeper_hero_height ~embedded:true ~tab
+                    (Keeper_banner.keeper_hero_height ~embedded:true ~tab
                        ~has_keeper:true ~inner_h:10);
                   let expected_zoomed_22 =
                     match tab with
@@ -35311,11 +35311,11 @@ let () =
                         5
                   in
                   Alcotest.(check int) "zoomed inner_h=21 -> 0" 0
-                    (Model.keeper_hero_height ~embedded:false ~tab
+                    (Keeper_banner.keeper_hero_height ~embedded:false ~tab
                        ~has_keeper:true ~inner_h:21);
                   Alcotest.(check int) "zoomed inner_h=22 matches tab"
                     expected_zoomed_22
-                    (Model.keeper_hero_height ~embedded:false ~tab
+                    (Keeper_banner.keeper_hero_height ~embedded:false ~tab
                        ~has_keeper:true ~inner_h:22))
                 Nav.all_keeper_tabs;
               (* 2. Chat_transcript.keeper_content_rect_size consumes hero SSOT *)
@@ -35484,11 +35484,11 @@ let () =
                   runtime =
                     {
                       (m0.runtime
-                      |> Runtime_store.set_tab Nav.Runtime_tools_usage
-                      |> Runtime_store.set_tools_subview
-                           Runtime_store.Tools_prompts_presets)
+                      |> Runtime_state.set_tab Nav.Runtime_tools_usage
+                      |> Runtime_state.set_tools_subview
+                           Runtime_state.Tools_prompts_presets)
                       with
-                      pp_section = Runtime_store.Sec_async_requests;
+                      pp_section = Runtime_state.Sec_async_requests;
                       async_requests =
                         Observed.known ~observed_at:t0
                           {
@@ -36951,14 +36951,14 @@ let () =
                    (Cmd.flatten cmds_modes));
               (* 5. Per-keeper waiting inventory 404 does not poison other keepers *)
               let rt_404 =
-                Runtime_store.mark_keeper_waiting_inventory_absent ~keeper:"gone"
+                Runtime_tools_store.mark_keeper_waiting_inventory_absent ~keeper:"gone"
                   m0.runtime
               in
               Alcotest.(check bool) "404 keeper marked absent" true
-                (Runtime_store.is_keeper_waiting_inventory_absent ~keeper:"gone"
+                (Runtime_tools_store.is_keeper_waiting_inventory_absent ~keeper:"gone"
                    rt_404);
               Alcotest.(check bool) "other keeper not marked absent" false
-                (Runtime_store.is_keeper_waiting_inventory_absent ~keeper:"alpha"
+                (Runtime_tools_store.is_keeper_waiting_inventory_absent ~keeper:"alpha"
                    rt_404));
           Alcotest.test_case
             "R6: wire_observer decodes dashboard_observation, schedule & pending-confirm invalidations"
@@ -37890,12 +37890,12 @@ let () =
               let prompt_keys rt =
                 List.map
                   (fun (p : Wire_runtime.prompt_item) -> p.key)
-                  (Runtime_store.filtered_prompts rt)
+                  (Runtime_prompts_store.filtered_prompts rt)
               in
               let param_keys rt =
                 List.map
                   (fun (p : Wire_runtime.runtime_param_item) -> p.key)
-                  (Runtime_store.filtered_runtime_params rt)
+                  (Runtime_prompts_store.filtered_runtime_params rt)
               in
               let prompts_cat : Wire_runtime.prompts_catalog =
                 {
@@ -37914,17 +37914,17 @@ let () =
                 }
               in
               let rt_base =
-                Runtime_store.empty
-                |> Runtime_store.set_tab Nav.Runtime_tools_usage
-                |> Runtime_store.set_tools_subview
-                     Runtime_store.Tools_prompts_presets
+                Runtime_state.empty
+                |> Runtime_state.set_tab Nav.Runtime_tools_usage
+                |> Runtime_state.set_tools_subview
+                     Runtime_state.Tools_prompts_presets
               in
               Alcotest.(check bool)
                 "default pp_customized_only is true" true
                 rt_base.pp_customized_only;
               let rt_p =
                 rt_base
-                |> Runtime_store.apply_prompts_catalog ~observed_at:t0
+                |> Runtime_prompts_store.apply_prompts_catalog ~observed_at:t0
                      prompts_cat
               in
               Alcotest.(check (list string))
@@ -37933,8 +37933,8 @@ let () =
                 (prompt_keys rt_p);
               Alcotest.(check int)
                 "Sec_prompts pp_hidden_default_count counts hidden defaults" 2
-                (Runtime_store.pp_hidden_default_count rt_p);
-              let rt_p_all = Runtime_store.toggle_pp_customized_only rt_p in
+                (Runtime_prompts_store.pp_hidden_default_count rt_p);
+              let rt_p_all = Runtime_prompts_store.toggle_pp_customized_only rt_p in
               Alcotest.(check bool)
                 "toggle_pp_customized_only switches to false" false
                 rt_p_all.pp_customized_only;
@@ -37952,7 +37952,7 @@ let () =
                 (prompt_keys rt_p_all);
               Alcotest.(check int)
                 "Sec_prompts pp_hidden_default_count is 0 when showing all" 0
-                (Runtime_store.pp_hidden_default_count rt_p_all);
+                (Runtime_prompts_store.pp_hidden_default_count rt_p_all);
               let rt_p_search =
                 rt_p |> Runtime_store.set_filter "  def.  "
               in
@@ -37962,10 +37962,10 @@ let () =
                 (prompt_keys rt_p_search);
               Alcotest.(check int)
                 "Sec_prompts pp_hidden_default_count is 0 during active search" 0
-                (Runtime_store.pp_hidden_default_count rt_p_search);
+                (Runtime_prompts_store.pp_hidden_default_count rt_p_search);
               let rt_p_clean =
                 rt_base
-                |> Runtime_store.apply_prompts_catalog ~observed_at:t0
+                |> Runtime_prompts_store.apply_prompts_catalog ~observed_at:t0
                      {
                        prompts = [ mk_prompt "def.only1"; mk_prompt "def.only2" ];
                        held_back = [];
@@ -37977,7 +37977,7 @@ let () =
                 (prompt_keys rt_p_clean);
               Alcotest.(check int)
                 "Sec_prompts fallback reports 0 hidden defaults" 0
-                (Runtime_store.pp_hidden_default_count rt_p_clean);
+                (Runtime_prompts_store.pp_hidden_default_count rt_p_clean);
               let rt_p_def_sel =
                 {
                   rt_p_all with
@@ -37987,7 +37987,7 @@ let () =
                 }
               in
               let rt_p_clamped =
-                Runtime_store.toggle_pp_customized_only rt_p_def_sel
+                Runtime_prompts_store.toggle_pp_customized_only rt_p_def_sel
               in
               Alcotest.(check int)
                 "hiding selected default clamps pp_selected_index" 4
@@ -38011,9 +38011,9 @@ let () =
               in
               let rt_par =
                 rt_base
-                |> Runtime_store.set_prompts_presets_section
-                     Runtime_store.Sec_params
-                |> Runtime_store.apply_runtime_params ~observed_at:t0
+                |> Runtime_state.set_prompts_presets_section
+                     Runtime_state.Sec_params
+                |> Runtime_prompts_store.apply_runtime_params ~observed_at:t0
                      params_snap
               in
               Alcotest.(check (list string))
@@ -38022,11 +38022,11 @@ let () =
                 (param_keys rt_par);
               Alcotest.(check int)
                 "Sec_params pp_hidden_default_count counts hidden defaults" 2
-                (Runtime_store.pp_hidden_default_count rt_par);
+                (Runtime_prompts_store.pp_hidden_default_count rt_par);
               Alcotest.(check (list string))
                 "Sec_params all mode stably sorts [SET] -> [DEF]"
                 [ "p.set.1"; "p.set.2"; "p.def.1"; "p.def.2" ]
-                (param_keys (Runtime_store.toggle_pp_customized_only rt_par));
+                (param_keys (Runtime_prompts_store.toggle_pp_customized_only rt_par));
               let rt_par_search = rt_par |> Runtime_store.set_filter "p.def" in
               Alcotest.(check (list string))
                 "Sec_params filter finds defaults while pp_customized_only=true"
@@ -38034,12 +38034,12 @@ let () =
                 (param_keys rt_par_search);
               Alcotest.(check int)
                 "Sec_params pp_hidden_default_count is 0 during active search" 0
-                (Runtime_store.pp_hidden_default_count rt_par_search);
+                (Runtime_prompts_store.pp_hidden_default_count rt_par_search);
               let rt_par_clean =
                 rt_base
-                |> Runtime_store.set_prompts_presets_section
-                     Runtime_store.Sec_params
-                |> Runtime_store.apply_runtime_params ~observed_at:t0
+                |> Runtime_state.set_prompts_presets_section
+                     Runtime_state.Sec_params
+                |> Runtime_prompts_store.apply_runtime_params ~observed_at:t0
                      {
                        parameters =
                          [ mk_param "p.clean.1"; mk_param "p.clean.2" ];
@@ -38051,17 +38051,17 @@ let () =
                 (param_keys rt_par_clean);
               Alcotest.(check int)
                 "Sec_params fallback reports 0 hidden defaults" 0
-                (Runtime_store.pp_hidden_default_count rt_par_clean);
+                (Runtime_prompts_store.pp_hidden_default_count rt_par_clean);
               Alcotest.(check int)
                 "Sec_presets reports 0 hidden defaults" 0
-                (Runtime_store.pp_hidden_default_count
-                   (Runtime_store.set_prompts_presets_section
-                      Runtime_store.Sec_presets rt_p));
+                (Runtime_prompts_store.pp_hidden_default_count
+                   (Runtime_state.set_prompts_presets_section
+                      Runtime_state.Sec_presets rt_p));
               Alcotest.(check int)
                 "Sec_async_requests reports 0 hidden defaults" 0
-                (Runtime_store.pp_hidden_default_count
-                   (Runtime_store.set_prompts_presets_section
-                      Runtime_store.Sec_async_requests rt_p));
+                (Runtime_prompts_store.pp_hidden_default_count
+                   (Runtime_state.set_prompts_presets_section
+                      Runtime_state.Sec_async_requests rt_p));
               let alt_m : Keymap.Input.key_event =
                 {
                   key = Keymap.Input.Char "m";
@@ -38095,7 +38095,7 @@ let () =
                 (Some "ovr.a")
                 (Option.map
                    (fun (p : Wire_runtime.prompt_item) -> p.key)
-                   (Runtime_store.selected_prompt_item m_p1.runtime));
+                   (Runtime_prompts_store.selected_prompt_item m_p1.runtime));
               let m_p2, _ = Update.step ~now:t0 m_p1 (Msg.Key_event alt_m) in
               Alcotest.(check bool)
                 "2nd Alt+M toggles Sec_prompts back to focused" true
@@ -38105,7 +38105,7 @@ let () =
                 (Some "ovr.a")
                 (Option.map
                    (fun (p : Wire_runtime.prompt_item) -> p.key)
-                   (Runtime_store.selected_prompt_item m_p2.runtime));
+                   (Runtime_prompts_store.selected_prompt_item m_p2.runtime));
               let m_params =
                 {
                   m0 with
@@ -38123,7 +38123,7 @@ let () =
                 (Some "p.set.2")
                 (Option.map
                    (fun (p : Wire_runtime.runtime_param_item) -> p.key)
-                   (Runtime_store.selected_runtime_param m_par1.runtime));
+                   (Runtime_prompts_store.selected_runtime_param m_par1.runtime));
               let m_par2, _ =
                 Update.step ~now:t0 m_par1 (Msg.Key_event alt_m)
               in
@@ -38135,13 +38135,13 @@ let () =
                 (Some "p.set.2")
                 (Option.map
                    (fun (p : Wire_runtime.runtime_param_item) -> p.key)
-                   (Runtime_store.selected_runtime_param m_par2.runtime));
+                   (Runtime_prompts_store.selected_runtime_param m_par2.runtime));
               let m_presets =
                 {
                   m_prompts with
                   runtime =
-                    Runtime_store.set_prompts_presets_section
-                      Runtime_store.Sec_presets m_prompts.runtime;
+                    Runtime_state.set_prompts_presets_section
+                      Runtime_state.Sec_presets m_prompts.runtime;
                 }
               in
               let m_presets1, _ =

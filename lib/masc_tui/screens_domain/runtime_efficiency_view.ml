@@ -7,8 +7,8 @@ open Masc_tui_store
 module H = Domain_helpers
 
 let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
-    ~bp ~lang ~(model : Model.t) ~(rt : Runtime_store.t)
-    (spend_rows : Runtime_store.keeper_spend_row list) =
+    ~bp ~lang ~(model : Model.t) ~(rt : Runtime_state.t)
+    (spend_rows : Runtime_spend_store.keeper_spend_row list) =
   let inner =
     Card.draw ~cache grid ~rect ~theme
       (H.card_spec ~subtitle:"24h"
@@ -61,7 +61,7 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                ~style:val_style value)
       end
     in
-    let cache_obs = Runtime_store.effective_cache_hit_pct rt in
+    let cache_obs = Runtime_spend_store.effective_cache_hit_pct rt in
     let cache_val = Format_val.format_observed Format_val.Percent cache_obs ~lang in
     let cache_style, cache_ratio =
       match Observed.to_option cache_obs with
@@ -75,19 +75,19 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           , Some (Float.max 0.0 (Float.min 1.0 (pct /. 100.0))) )
       | None -> (H.whisper_style ~theme (), None)
     in
-    let spend_bd = Runtime_store.spend_24h_breakdown rt in
+    let spend_bd = Runtime_spend_store.spend_24h_breakdown rt in
     let spend_val =
       Format_val.format_observed Format_val.Usd spend_bd.total_usd ~lang
     in
     let spend_label =
       match spend_bd.source with
-      | Runtime_store.Spend_provider_24h ->
+      | Runtime_spend_store.Spend_provider_24h ->
           Say.resolve lang
             (Say.make ~ko:"24h 프로바이더 지출" ~en:"24h Provider Spend")
-      | Runtime_store.Spend_keeper_turns_24h ->
+      | Runtime_spend_store.Spend_keeper_turns_24h ->
           Say.resolve lang
             (Say.make ~ko:"24h 키퍼 귀속 지출" ~en:"24h Keeper Spend")
-      | Runtime_store.Spend_unreported ->
+      | Runtime_spend_store.Spend_unreported ->
           Say.resolve lang (Say.make ~ko:"24h 총 지출" ~en:"24h Total Spend")
     in
     let spend_sub =
@@ -95,18 +95,18 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         ( spend_bd.source
         , Observed.to_option spend_bd.keeper_attributed_usd )
       with
-      | Runtime_store.Spend_provider_24h, Some kp_usd ->
+      | Runtime_spend_store.Spend_provider_24h, Some kp_usd ->
           Printf.sprintf "%s %s"
             (Say.resolve lang (Say.make ~ko:"키퍼" ~en:"Kp"))
             (Format_val.format_value Format_val.Usd kp_usd)
-      | Runtime_store.Spend_provider_24h, None ->
+      | Runtime_spend_store.Spend_provider_24h, None ->
           Say.resolve lang (Say.make ~ko:"프로바이더" ~en:"Provider")
-      | Runtime_store.Spend_keeper_turns_24h, _ ->
+      | Runtime_spend_store.Spend_keeper_turns_24h, _ ->
           Say.resolve lang (Say.make ~ko:"키퍼 귀속" ~en:"Keeper-only")
-      | Runtime_store.Spend_unreported, _ -> "24h"
+      | Runtime_spend_store.Spend_unreported, _ -> "24h"
     in
     let calls_val, calls_sub =
-      match Runtime_store.tool_series_totals rt with
+      match Runtime_spend_store.tool_series_totals rt with
       | Some (calls, fails, p95_opt) ->
           let p95_s =
             match p95_opt with
@@ -125,7 +125,7 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | None -> (
           match Observed.to_option rt.runtime_metrics with
           | Some r -> List.length r.runtimes
-          | None -> List.length (Runtime_store.runtime_options rt))
+          | None -> List.length (Runtime_accounts_store.runtime_options rt))
     in
     let active_roster =
       match Observed.to_option model.fleet.keepers with
@@ -142,7 +142,7 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         let active_n = List.length active_roster in
         let retired_n =
           List.fold_left
-            (fun acc (r : Runtime_store.keeper_spend_row) ->
+            (fun acc (r : Runtime_spend_store.keeper_spend_row) ->
               if Hashtbl.mem roster_tbl r.keeper then acc else acc + 1)
             0 spend_rows
         in
@@ -168,7 +168,7 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             else "" )
       else
         let keepers_n = List.length spend_rows in
-        let cos = List.length (Runtime_store.company_spend_rollups rt) in
+        let cos = List.length (Runtime_spend_store.company_spend_rollups rt) in
         ( Printf.sprintf "%d %s · %d %s" models_n
             (Say.resolve lang (Say.make ~ko:"모델" ~en:"mdl"))
             keepers_n
@@ -201,8 +201,8 @@ let is_observed_loading = function
     ->
       false
 
-let build_cache_hit_samples ~(rt : Runtime_store.t) =
-  let hourly = Runtime_store.cache_hit_series_24h rt in
+let build_cache_hit_samples ~(rt : Runtime_state.t) =
+  let hourly = Runtime_spend_store.cache_hit_series_24h rt in
   let has_hourly = List.exists (fun (_, p) -> Option.is_some p) hourly in
   if has_hourly then
     Array.of_list
@@ -240,12 +240,12 @@ let build_cache_hit_samples ~(rt : Runtime_store.t) =
         else [| Chart.Series.Absent |]
 
 (* Prompt cache hit % over 24 hours. *)
-let draw_cache_hits ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
+let draw_cache_hits ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
     ~rect:(cache_rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let series_stats = Chart.Series.stats ~observed_at:model.freshness.last_mono in
-  let cache_pct_obs = Runtime_store.effective_cache_hit_pct rt in
+  let cache_pct_obs = Runtime_spend_store.effective_cache_hit_pct rt in
   let cache_badge_txt =
     Format_val.format_observed Format_val.Percent cache_pct_obs ~lang
   in
@@ -336,15 +336,15 @@ let draw_cache_hits ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
   end
 
 (* What the Keepers got through in 24 hours, in and out on independent Y axes. *)
-let draw_velocity ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
+let draw_velocity ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
     ~rect:(dual_rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let series_stats = Chart.Series.stats ~observed_at:model.freshness.last_mono in
-  let vel_kind = Runtime_store.velocity_series_24h rt in
+  let vel_kind = Runtime_spend_store.velocity_series_24h rt in
   let dual_title, dual_subtitle, dual_scale, upper_series, lower_series =
     match vel_kind with
-    | Runtime_store.Velocity_tokens pts ->
+    | Runtime_spend_store.Velocity_tokens pts ->
         let up = Array.of_list (List.map (fun (_, u, _) -> Chart.Series.sample u) pts) in
         let dn = Array.of_list (List.map (fun (_, _, l) -> Chart.Series.sample l) pts) in
         let uc, upk, uavg = series_stats up in
@@ -373,7 +373,7 @@ let draw_velocity ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
             avg = lavg;
             delta_pct = None;
           } )
-    | Runtime_store.Velocity_calls_and_spend pts ->
+    | Runtime_spend_store.Velocity_calls_and_spend pts ->
         let up = Array.of_list (List.map (fun (_, u, _) -> Chart.Series.sample u) pts) in
         let dn_raw =
           Array.of_list
@@ -423,9 +423,9 @@ let draw_velocity ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
             avg = lavg;
             delta_pct = None;
           } )
-    | Runtime_store.Velocity_tool_calls_and_p95 buckets ->
+    | Runtime_spend_store.Velocity_tool_calls_and_p95 buckets ->
         let series_stats =
-          match Observed.observed_at (Runtime_store.daily_tool_usage rt) with
+          match Observed.observed_at (Runtime_tools_store.daily_tool_usage rt) with
           | Some observed_at -> Chart.Series.stats ~observed_at
           | None -> series_stats
         in
@@ -471,12 +471,12 @@ let draw_velocity ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
             avg = lavg;
             delta_pct = None;
           } )
-    | Runtime_store.Velocity_empty ->
+    | Runtime_spend_store.Velocity_empty ->
         let empty_sample =
           if
             is_observed_loading rt.models_metrics
             || is_observed_loading rt.efficiency
-            || is_observed_loading (Runtime_store.daily_tool_usage rt)
+            || is_observed_loading (Runtime_tools_store.daily_tool_usage rt)
           then [| Chart.Series.Unread |]
           else [| Chart.Series.Absent |]
         in
@@ -528,8 +528,8 @@ let draw_velocity ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
   end
 
 (* Cost and efficiency of each company and Keeper, with the window the rows are of. *)
-let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
-    ~(spend_rows : Runtime_store.keeper_spend_row list) ~rect:(bottom_rect : Rect.t)
+let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
+    ~(spend_rows : Runtime_spend_store.keeper_spend_row list) ~rect:(bottom_rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let active_roster_tbl : (string, unit) Hashtbl.t = Hashtbl.create 32 in
@@ -547,12 +547,12 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
     if not active_roster_loaded then (List.length spend_rows, 0)
     else
       List.fold_left
-        (fun (act, ret) (r : Runtime_store.keeper_spend_row) ->
+        (fun (act, ret) (r : Runtime_spend_store.keeper_spend_row) ->
           if Hashtbl.mem active_roster_tbl r.keeper then (act + 1, ret)
           else (act, ret + 1))
         (0, 0) spend_rows
   in
-  let grouped_companies = Runtime_store.grouped_keeper_spend_rows rt in
+  let grouped_companies = Runtime_spend_store.grouped_keeper_spend_rows rt in
   let group_count = List.length grouped_companies in
   let groups_subtitle =
     if group_count > 0 then
@@ -591,22 +591,22 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
            ~en:(Printf.sprintf "%s (%dd) · Group Spend" month days_covered))
   in
   let tbl_badge, tbl_subtitle =
-    match Runtime_store.keeper_spend_table_window rt with
-    | Runtime_store.Spend_window_mtd { month; days_covered } ->
+    match Runtime_spend_store.keeper_spend_table_window rt with
+    | Runtime_spend_store.Spend_window_mtd { month; days_covered } ->
         let badge =
           H.make_badge ~tone:Theme.Status_ai
             (Say.resolve lang
                (Say.make ~ko:"월간 누계 (MTD)" ~en:"Month-to-Date (MTD)"))
         in
         (Some badge, monthly_subtitle ~month ~days_covered)
-    | Runtime_store.Spend_window_month_complete { month; days_covered } ->
+    | Runtime_spend_store.Spend_window_month_complete { month; days_covered } ->
         let badge =
           H.make_badge ~tone:Theme.Status_ai
             (Say.resolve lang
                (Say.make ~ko:"월간 마감" ~en:"Month Complete"))
         in
         (Some badge, monthly_subtitle ~month ~days_covered)
-    | Runtime_store.Spend_window_24h { window_minutes } ->
+    | Runtime_spend_store.Spend_window_24h { window_minutes } ->
         let hrs = Int.max 1 (window_minutes / 60) in
         let badge =
           H.make_badge ~tone:Theme.Status_active
@@ -616,11 +616,11 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
                   ~en:(Printf.sprintf "%dh Keeper-Attributed" hrs)))
         in
         (Some badge, groups_subtitle)
-    | Runtime_store.Spend_window_none -> (None, groups_subtitle)
+    | Runtime_spend_store.Spend_window_none -> (None, groups_subtitle)
   in
   let tbl_inner =
     Card.draw ~cache grid ~rect:bottom_rect ~theme
-      (H.card_spec ~focused:(Model.body_has_focus model) ?badge:tbl_badge
+      (H.card_spec ~focused:(Pane_focus.body_has_focus model) ?badge:tbl_badge
          ~subtitle:tbl_subtitle
          (Say.resolve lang
             (Say.make ~ko:"회사 · 키퍼별 비용 효율 표"
@@ -636,14 +636,14 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
       H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp tbl_inner) ~theme
         ~lang obs_hint
     else
-      let display_rows = Runtime_store.keeper_spend_display_rows rt in
+      let display_rows = Runtime_spend_store.keeper_spend_display_rows rt in
       let total_spend_all =
         List.fold_left
-          (fun acc (r : Runtime_store.keeper_spend_row) -> acc +. r.cost_usd)
+          (fun acc (r : Runtime_spend_store.keeper_spend_row) -> acc +. r.cost_usd)
           0.0 display_rows
       in
       let all_cost_complete =
-        List.for_all (fun (r : Runtime_store.keeper_spend_row) -> r.cost_complete) display_rows
+        List.for_all (fun (r : Runtime_spend_store.keeper_spend_row) -> r.cost_complete) display_rows
       in
       let columns : Table.column list =
         [
@@ -696,18 +696,18 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
       in
       let table_rows =
         List.concat_map
-          (fun (grp : Runtime_store.company_spend_group) ->
+          (fun (grp : Runtime_spend_store.company_spend_group) ->
             let comp = grp.company in
             let tot_usd = grp.total_cost_usd in
             let members = grp.members in
             let tot_calls, tot_turns =
               List.fold_left
-                (fun (calls, turns) (m : Runtime_store.keeper_spend_row) ->
+                (fun (calls, turns) (m : Runtime_spend_store.keeper_spend_row) ->
                   (calls + m.calls, turns + m.turns))
                 (0, 0) members
             in
             let comp_cache_cell =
-              match Runtime_store.cache_hit_pct_of_spend_rows members with
+              match Runtime_spend_store.cache_hit_pct_of_spend_rows members with
               | Some pct when Float.is_finite pct ->
                 let tone =
                   if pct >= 70.0 then Theme.Status_ok
@@ -774,7 +774,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
             in
             let member_rows =
               List.map
-                (fun (m : Runtime_store.keeper_spend_row) ->
+                (fun (m : Runtime_spend_store.keeper_spend_row) ->
                   let cache_cell =
                     match Observed.to_option m.cache_hit_pct with
                     | Some pct when Float.is_finite pct ->
@@ -876,7 +876,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
       ignore
         (Table.draw grid ~rect:tbl_inner ~theme ~caps:H.default_caps ~lang
            ~col_gap:(Layout.table_col_gap bp) ~scroll:rt.scroll_offset
-           ?selected:selected_keeper_row_idx ~focused:(Model.body_has_focus model)
+           ?selected:selected_keeper_row_idx ~focused:(Pane_focus.body_has_focus model)
            ~columns table_rows)
   end
 
@@ -886,10 +886,10 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
   let rt =
     match Observed.to_option model.fleet.keepers with
     | Some ks when ks <> [] ->
-        Runtime_store.sync_keeper_companies ks model.runtime
+        Runtime_spend_store.sync_keeper_companies ks model.runtime
     | Some _ | None -> model.runtime
   in
-  let spend_rows = Runtime_store.keeper_spend_rows rt in
+  let spend_rows = Runtime_spend_store.keeper_spend_rows rt in
   let kpi_h = if rect.h >= 24 then 4 else 3 in
   let charts_ratio = if rect.h >= 34 then 0.48 else 0.44 in
   let kpi_rect, charts_rect, bottom_rect =

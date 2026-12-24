@@ -2,2566 +2,52 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
-module String_map = Map.Make (String)
-module String_set = Set.Make (String)
-module Connector_names_map = Map.Make (struct
-  type t = string * Wire_runtime.connector_name_scope
-  let compare = Stdlib.compare
-end)
-
-type api_unreported_kind =
-  | Api_local_runtime
-  | Api_no_credential_required
-  | Api_configured_unreported
-  | Api_client_managed_unreported
-  | Api_person_scoped
-  | Api_key_missing
-  | Api_credential_unreported
-  | Api_spend_only
-
-type account_usability =
-  | Usable_credit
-  | Usable_overage of { in_use : bool }
-  | Usable_subscription
-  | Usable_api_unreported of api_unreported_kind
-  | Held_back of Wire_runtime_standing.t
-  | No_runtime
-
-type usability_partition = {
-  usable_credits : Wire_runtime.account_usage list;
-  usable_subscriptions : Wire_runtime.account_usage list;
-  usable_api_ready : Wire_runtime.account_usage list;
-  unusable : (Wire_runtime.account_usage * Wire_runtime_standing.t option) list;
-}
-
-type velocity_series_kind =
-  | Velocity_tokens of (float * float * float) list
-  | Velocity_calls_and_spend of (float * float * float option) list
-  | Velocity_tool_calls_and_p95 of Wire_tool_series.bucket list
-  | Velocity_empty
-
-type keeper_spend_row = {
-  keeper : string;
-  company : string;
-  calls : int;
-  turns : int;
-  input_tokens : int;
-  output_tokens : int;
-  cache_paired_read_tokens : int option;
-  cache_paired_input_tokens : int option;
-  cache_hit_pct : float Observed.t;
-  cost_usd : float;
-  cost_complete : bool;
-  cost_per_turn_usd : float option;
-}
-
-type company_spend_row = {
-  company : string;
-  keeper_count : int;
-  calls : int;
-  turns : int;
-  cost_usd : float;
-  cost_complete : bool;
-}
-
-type company_spend_group = {
-  company : string;
-  total_cost_usd : float;
-  cost_complete : bool;
-  members : keeper_spend_row list;
-}
-
-type tools_subview =
-  | Tools_usage_calls
-  | Tools_catalog_tree
-  | Tools_keeper_skills
-  | Tools_quality_gate
-  | Tools_prompts_presets
-
-type prompts_presets_section =
-  | Sec_prompts
-  | Sec_presets
-  | Sec_params
-  | Sec_async_requests
-
-type preset_restore =
-  | Restore_asked
-  | Restore_sent
-  | Restore_failed of string
-  | Restore_unknown of string
-  | Restore_unread of string
-  | Restore_done of Wire_runtime.preset_restore_report
-
-type tool_family_group = {
-  family : string option;
-  tools : Wire_runtime.tool_catalog_entry list;
-}
-
-type catalog_calls = Unreported_calls | Observed_calls of int | Partial_calls of int
-
-type tool_domain_group = {
-  domain : string;
-  families : tool_family_group list;
-  total_calls : catalog_calls;
-}
-
-type tool_selection = {
-  entry : Wire_runtime.tool_catalog_entry;
-  header_row : int;
-  item_row : int;
-}
-
-type tool_catalog = {
-  groups : tool_domain_group list;
-  count : int;
-  selected : tool_selection option;
-}
-
-(* The picture the screen route last answered for a machine view (#49804).
-   The stream announces frames; the picture is read after each announcement. *)
-type machine_screen =
-  | Screen_waiting
-  | Screen_shown of Masc_tui_term.Png_decode.rgba_image
-  | Screen_failed of string
-
-(* One screen read runs at a time. A frame announced while it runs asks for
-   one more read when it returns, so the last announcement is always read. *)
-type machine_screen_read =
-  | Screen_idle
-  | Screen_reading of { again : bool }
-
-type machine_view = {
-  subscription : Wire_machine_stream.subscription;
-  instance_id : string;
-  publication : Wire_machine_stream.publication option;
-  screen : machine_screen;
-  screen_read : machine_screen_read;
-}
-
-type t = {
-  active_tab : Nav.runtime_tab;
-  usage_windows : Wire_runtime.provider_usage_windows Observed.t;
-  keeper_costs : Wire_runtime.keeper_costs_window Observed.t;
-  efficiency : Wire_runtime.efficiency_month Observed.t;
-  models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
-  runtime_metrics : Wire_runtime.runtime_metrics_snapshot Observed.t;
-  runtime_resolved : Wire_runtime.runtime_resolved_snapshot Observed.t;
-  setup_inventory : Wire_runtime.setup_inventory Observed.t;
-  setup_login : Wire_runtime.setup_login_receipt option;
-  setup_login_auth_url : string option;
-  setup_login_device_code : string option;
-  setup_login_input_ready : bool;
-  setup_login_output_lines : string list;
-  setup_login_attempt : int;
-      (* The number of the latest login start this TUI sent. A login stream's
-         receipts, output and input acks count only while they carry it, so a
-         stream the user left behind cannot rewrite the login now shown. *)
-  exact_lane_runs : Wire_runtime.exact_lane_run list Observed.t;
-  exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
-  addon_declaration_doc :
-    (string * Wire_runtime.addon_declaration_document) Observed.t;
-  pending_addon_decl_path : string option;
-  addon_last_action_receipt : Wire_runtime.addon_action_receipt Observed.t;
-  addon_slice : Wire_runtime.addon_slice_snapshot Observed.t;
-  addon_req_seq : int;
-  browser_scene : (int * Wire_runtime.browser_scene_snapshot) Observed.t;
-  browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
-  browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
-  models : Models_store.t;
-  tool_usage : Tool_usage.t;
-  tools_dashboard : Tool_dashboard.t;
-  tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
-  tool_quality_absent : bool;
-  gate_tool_events : Wire_gate.gate_tool_events_snapshot Observed.t;
-  gate_tool_events_absent : bool;
-  keeper_waiting_inventory :
-    (string * Wire_runtime.keeper_waiting_inventory) Observed.t;
-  keeper_waiting_inventory_absent_keepers : String_set.t;
-  keeper_board_attention_status :
-    Wire_runtime.board_attention_status Observed.t String_map.t;
-  mcp_tools_list : Wire_runtime.mcp_tool_schema_entry list Observed.t;
-  mcp_call_result : Wire_runtime.mcp_tool_call_result Observed.t;
-  mcp_call_form : (int * Nav.inline_action_kind) option;
-  mcp_next_rpc_id : int;
-  skills : Wire_runtime.skills_snapshot Observed.t;
-  skill_editor_sources : string list Observed.t;
-  skill_editor_sources_absent : bool;
-  skill_editor_sources_auth_denied : bool;
-  skill_editor_tools : Wire_runtime.skill_authoring_tool list Observed.t;
-  skill_editor_tools_absent : bool;
-  skill_editor_tools_auth_denied : bool;
-  skill_editor_loaded : (string * Wire_runtime.skill_editor_loaded) Observed.t;
-  skill_editor_preview : Wire_runtime.skill_editor_preview Observed.t;
-  skill_selected_index : int;
-  skill_scroll_offset : int;
-  async_requests : Wire_runtime.async_requests_snapshot Observed.t;
-  async_requests_absent : bool;
-  async_requests_auth_denied : bool;
-  prompts_catalog : Wire_runtime.prompts_catalog Observed.t;
-  prompts_absent : bool;
-  presets_listing : Wire_runtime.presets_listing Observed.t;
-  presets_absent : bool;
-  presets_auth_denied : bool;
-  pending_preset_select : string option;
-  preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
-  preset_restore : (string * preset_restore) option;
-  runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
-  runtime_params_absent : bool;
-  pp_customized_only : bool;
-  pp_section : prompts_presets_section;
-  pp_selected_index : int;
-  pp_scroll_offset : int;
-  tools_subview : tools_subview;
-  tools_surface_keeper_idx : int;
-  tools_catalog_selected_index : int;
-  tools_catalog_scroll_offset : int;
-  connectors : Wire_runtime.connector_row list Observed.t;
-  connector_names : Wire_runtime.connector_names_page Observed.t Connector_names_map.t;
-  browser_lane : Wire_runtime.browser_lane_status Observed.t;
-  browser_tabs : Wire_runtime.browser_tabs_response Observed.t String_map.t;
-  lane_addons : Wire_runtime.lane_addons_snapshot Observed.t;
-  machine_view : machine_view option;
-  next_machine_view_id : int;
-  lane_addon_asks : Wire_runtime.lane_addon_ask_row list Observed.t;
-  addon_catalog_mode : bool;
-  addon_package_catalog : Wire_runtime.addon_package_catalog Observed.t;
-  addon_catalog_selected_index : int;
-  addon_catalog_scroll_offset : int;
-  addon_package_preview :
-    (string * Wire_runtime.addon_package_preview) Observed.t;
-  mcp_clients : Wire_runtime.mcp_clients_snapshot Observed.t;
-  keeper_companies : string String_map.t;
-  selected_index : int;
-  scroll_offset : int;
-  connector_selected_index : int;
-  connector_scroll_offset : int;
-  connector_binding_selected_index : int;
-  connector_binding_scroll_offset : int;
-  mcp_client_selected_index : int;
-  mcp_client_scroll_offset : int;
-  addon_selected_index : int;
-  addon_scroll_offset : int;
-  browser_client_selected_index : int;
-  browser_client_scroll_offset : int;
-  browser_tab_selected_index : int;
-  browser_tab_scroll_offset : int;
-  browser_right_focus : [ `Clients | `Tabs ];
-  detail_scroll_offset : int;
-  filter_query : string;
-}
-
-let equal_tools_subview a b =
-  match a, b with
-  | Tools_usage_calls, Tools_usage_calls
-  | Tools_catalog_tree, Tools_catalog_tree
-  | Tools_keeper_skills, Tools_keeper_skills
-  | Tools_quality_gate, Tools_quality_gate
-  | Tools_prompts_presets, Tools_prompts_presets ->
-      true
-  | ( Tools_usage_calls
-    , ( Tools_catalog_tree
-      | Tools_keeper_skills
-      | Tools_quality_gate
-      | Tools_prompts_presets ) )
-  | ( Tools_catalog_tree
-    , ( Tools_usage_calls
-      | Tools_keeper_skills
-      | Tools_quality_gate
-      | Tools_prompts_presets ) )
-  | ( Tools_keeper_skills
-    , ( Tools_usage_calls
-      | Tools_catalog_tree
-      | Tools_quality_gate
-      | Tools_prompts_presets ) )
-  | ( Tools_quality_gate
-    , ( Tools_usage_calls
-      | Tools_catalog_tree
-      | Tools_keeper_skills
-      | Tools_prompts_presets ) )
-  | ( Tools_prompts_presets
-    , ( Tools_usage_calls
-      | Tools_catalog_tree
-      | Tools_keeper_skills
-      | Tools_quality_gate ) ) ->
-      false
-
-let equal_prompts_presets_section a b =
-  match (a, b) with
-  | Sec_prompts, Sec_prompts
-  | Sec_presets, Sec_presets
-  | Sec_params, Sec_params
-  | Sec_async_requests, Sec_async_requests ->
-      true
-  | Sec_prompts, (Sec_presets | Sec_params | Sec_async_requests)
-  | Sec_presets, (Sec_prompts | Sec_params | Sec_async_requests)
-  | Sec_params, (Sec_prompts | Sec_presets | Sec_async_requests)
-  | Sec_async_requests, (Sec_prompts | Sec_presets | Sec_params) ->
-      false
-
-let empty =
-  {
-    active_tab = Nav.Runtime_models;
-    usage_windows = Observed.unreported;
-    keeper_costs = Observed.unreported;
-    efficiency = Observed.unreported;
-    models_metrics = Observed.unreported;
-    runtime_metrics = Observed.unreported;
-    runtime_resolved = Observed.unreported;
-    setup_inventory = Observed.unreported;
-    setup_login = None;
-    setup_login_auth_url = None;
-    setup_login_device_code = None;
-    setup_login_input_ready = false;
-    setup_login_output_lines = [];
-    setup_login_attempt = 0;
-    exact_lane_runs = Observed.unreported;
-    exact_run_detail = Observed.absent;
-    addon_declaration_doc = Observed.absent;
-    pending_addon_decl_path = None;
-    addon_last_action_receipt = Observed.absent;
-    addon_slice = Observed.absent;
-    addon_req_seq = 1;
-    browser_scene = Observed.absent;
-    browser_screenshot = Observed.absent;
-    browser_last_receipt = Observed.absent;
-    models = Models_store.empty;
-    tool_usage = Tool_usage.empty;
-    tools_dashboard = Tool_dashboard.empty;
-    tool_quality = Observed.unreported;
-    tool_quality_absent = false;
-    gate_tool_events = Observed.unreported;
-    gate_tool_events_absent = false;
-    keeper_waiting_inventory = Observed.absent;
-    keeper_waiting_inventory_absent_keepers = String_set.empty;
-    keeper_board_attention_status = String_map.empty;
-    mcp_tools_list = Observed.unreported;
-    mcp_call_result = Observed.absent;
-    mcp_call_form = None;
-    mcp_next_rpc_id = 1;
-    skills = Observed.unreported;
-    skill_editor_sources = Observed.unreported;
-    skill_editor_sources_absent = false;
-    skill_editor_sources_auth_denied = false;
-    skill_editor_tools = Observed.unreported;
-    skill_editor_tools_absent = false;
-    skill_editor_tools_auth_denied = false;
-    skill_editor_loaded = Observed.absent;
-    skill_editor_preview = Observed.absent;
-    skill_selected_index = 0;
-    skill_scroll_offset = 0;
-    async_requests = Observed.unreported;
-    async_requests_absent = false;
-    async_requests_auth_denied = false;
-    prompts_catalog = Observed.unreported;
-    prompts_absent = false;
-    presets_listing = Observed.unreported;
-    presets_absent = false;
-    presets_auth_denied = false;
-    pending_preset_select = None;
-    preset_detail = Observed.absent;
-    preset_restore = None;
-    runtime_params = Observed.unreported;
-    runtime_params_absent = false;
-    pp_customized_only = true;
-    pp_section = Sec_prompts;
-    pp_selected_index = 0;
-    pp_scroll_offset = 0;
-    tools_subview = Tools_usage_calls;
-    tools_surface_keeper_idx = 0;
-    tools_catalog_selected_index = 0;
-    tools_catalog_scroll_offset = 0;
-    connectors = Observed.unreported;
-    connector_names = Connector_names_map.empty;
-    browser_lane = Observed.unreported;
-    browser_tabs = String_map.empty;
-    lane_addons = Observed.unreported;
-    machine_view = None;
-    next_machine_view_id = 0;
-    lane_addon_asks = Observed.unreported;
-    addon_catalog_mode = false;
-    addon_package_catalog = Observed.unreported;
-    addon_catalog_selected_index = 0;
-    addon_catalog_scroll_offset = 0;
-    addon_package_preview = Observed.absent;
-    mcp_clients = Observed.unreported;
-    keeper_companies = String_map.empty;
-    selected_index = 0;
-    scroll_offset = 0;
-    connector_selected_index = 0;
-    connector_scroll_offset = 0;
-    connector_binding_selected_index = 0;
-    connector_binding_scroll_offset = 0;
-    mcp_client_selected_index = 0;
-    mcp_client_scroll_offset = 0;
-    addon_selected_index = 0;
-    addon_scroll_offset = 0;
-    browser_client_selected_index = 0;
-    browser_client_scroll_offset = 0;
-    browser_tab_selected_index = 0;
-    browser_tab_scroll_offset = 0;
-    browser_right_focus = `Clients;
-    detail_scroll_offset = 0;
-    filter_query = "";
-  }
-
 let adjust_grouped_scroll = Store_scroll.adjust_grouped_scroll
-let set_tools_subview tools_subview t =
-  {
-    t with
-    tools_subview;
-    scroll_offset = 0;
-    detail_scroll_offset = 0;
-  }
 
 let cycle_tools_subview t =
   let next =
-    match t.tools_subview with
-    | Tools_usage_calls -> Tools_catalog_tree
-    | Tools_catalog_tree -> Tools_keeper_skills
-    | Tools_keeper_skills -> Tools_quality_gate
-    | Tools_quality_gate -> Tools_prompts_presets
-    | Tools_prompts_presets -> Tools_usage_calls
+    match t.Runtime_state.tools_subview with
+    | Runtime_state.Tools_usage_calls -> Runtime_state.Tools_catalog_tree
+    | Runtime_state.Tools_catalog_tree -> Runtime_state.Tools_keeper_skills
+    | Runtime_state.Tools_keeper_skills -> Runtime_state.Tools_quality_gate
+    | Runtime_state.Tools_quality_gate -> Runtime_state.Tools_prompts_presets
+    | Runtime_state.Tools_prompts_presets -> Runtime_state.Tools_usage_calls
   in
-  set_tools_subview next t
-
-let set_prompts_presets_section pp_section t =
-  {
-    t with
-    pp_section;
-    pp_selected_index = 0;
-    pp_scroll_offset = 0;
-    detail_scroll_offset = 0;
-  }
+  Runtime_state.set_tools_subview next t
 
 let cycle_prompts_presets_section ?(delta = 1) t =
   let next =
     if delta >= 0 then
-      match t.pp_section with
-      | Sec_prompts -> Sec_presets
-      | Sec_presets -> Sec_params
-      | Sec_params -> Sec_async_requests
-      | Sec_async_requests -> Sec_prompts
+      match t.Runtime_state.pp_section with
+      | Runtime_state.Sec_prompts -> Runtime_state.Sec_presets
+      | Runtime_state.Sec_presets -> Runtime_state.Sec_params
+      | Runtime_state.Sec_params -> Runtime_state.Sec_async_requests
+      | Runtime_state.Sec_async_requests -> Runtime_state.Sec_prompts
     else
-      match t.pp_section with
-      | Sec_prompts -> Sec_async_requests
-      | Sec_presets -> Sec_prompts
-      | Sec_params -> Sec_presets
-      | Sec_async_requests -> Sec_params
+      match t.Runtime_state.pp_section with
+      | Runtime_state.Sec_prompts -> Runtime_state.Sec_async_requests
+      | Runtime_state.Sec_presets -> Runtime_state.Sec_prompts
+      | Runtime_state.Sec_params -> Runtime_state.Sec_presets
+      | Runtime_state.Sec_async_requests -> Runtime_state.Sec_params
   in
-  set_prompts_presets_section next t
-
-let cycle_tools_window t =
-  {
-    t with
-    tool_usage = Tool_usage.cycle t.tool_usage;
-    tool_quality = Observed.invalidate t.tool_quality;
-    tool_quality_absent = false;
-    gate_tool_events = Observed.invalidate t.gate_tool_events;
-    gate_tool_events_absent = false;
-    scroll_offset = 0;
-    detail_scroll_offset = 0;
-  }
-
-let selected_tools_surface_keeper ~keeper_names t =
-  let sorted = List.sort String.compare keeper_names in
-  let len = List.length sorted in
-  if len <= 0 then None
-  else List.nth_opt sorted (Text_util.clamp_index len t.tools_surface_keeper_idx)
-
-let step_tools_surface_keeper ~keeper_names ~delta t =
-  let sorted = List.sort String.compare keeper_names in
-  let len = List.length sorted in
-  if len <= 0 then (t, None)
-  else
-    let next_idx = (t.tools_surface_keeper_idx + delta) mod len in
-    let tools_surface_keeper_idx =
-      if next_idx < 0 then next_idx + len else next_idx
-    in
-    let name = List.nth_opt sorted tools_surface_keeper_idx in
-    let next =
-      {
-        t with
-        tools_surface_keeper_idx;
-        tools_dashboard = Tool_dashboard.select ~keeper:name t.tools_dashboard;
-        keeper_waiting_inventory =
-          Observed.invalidate t.keeper_waiting_inventory;
-        scroll_offset = 0;
-        detail_scroll_offset = 0;
-      }
-    in
-    (next, name)
-
-let set_tab active_tab t =
-  {
-    t with
-    active_tab;
-    pending_addon_decl_path = None;
-    selected_index = 0;
-    scroll_offset = 0;
-    connector_selected_index = 0;
-    connector_scroll_offset = 0;
-    connector_binding_selected_index = 0;
-    connector_binding_scroll_offset = 0;
-    mcp_client_selected_index = 0;
-    mcp_client_scroll_offset = 0;
-    tools_catalog_selected_index = 0;
-    tools_catalog_scroll_offset = 0;
-    skill_selected_index = 0;
-    skill_scroll_offset = 0;
-    pp_selected_index = 0;
-    pp_scroll_offset = 0;
-    addon_selected_index = 0;
-    addon_scroll_offset = 0;
-    browser_client_selected_index = 0;
-    browser_client_scroll_offset = 0;
-    browser_tab_selected_index = 0;
-    browser_tab_scroll_offset = 0;
-    browser_right_focus = `Clients;
-    detail_scroll_offset = 0;
-  }
+  Runtime_state.set_prompts_presets_section next t
 
 let cycle_tab dir t =
   let next_tab =
     match dir with
-    | Keymap.Next -> Nav.next_runtime_tab t.active_tab
-    | Keymap.Prev -> Nav.prev_runtime_tab t.active_tab
+    | Keymap.Next -> Nav.next_runtime_tab t.Runtime_state.active_tab
+    | Keymap.Prev -> Nav.prev_runtime_tab t.Runtime_state.active_tab
   in
-  set_tab next_tab t
-
-let best_cache_hit_pct_of ~models_metrics ~runtime_metrics ~efficiency =
-  let first_val xs =
-    List.find_opt Observed.is_value xs
-    |> Option.value ~default:Observed.unreported
-  in
-  let rt_pct =
-    match Observed.to_option runtime_metrics with
-    | Some (r : Wire_runtime.runtime_metrics_snapshot) -> r.fleet_cache_hit_pct
-    | None -> Observed.unreported
-  in
-  let mdl_pct =
-    match Observed.to_option models_metrics with
-    | Some (m : Wire_runtime.models_metrics_snapshot) -> m.fleet_cache_hit_pct
-    | None -> Observed.unreported
-  in
-  let eff_pct =
-    match Observed.to_option efficiency with
-    | Some (e : Wire_runtime.efficiency_month) -> e.fleet.fleet_cache_hit_pct
-    | None -> Observed.unreported
-  in
-  first_val [ rt_pct; mdl_pct; eff_pct ]
-
-let sync_efficiency_cache_pct t =
-  let best =
-    best_cache_hit_pct_of ~models_metrics:t.models_metrics
-      ~runtime_metrics:t.runtime_metrics ~efficiency:t.efficiency
-  in
-  if not (Observed.is_value best) then t
-  else
-    let efficiency =
-      Observed.map
-        (fun (eff : Wire_runtime.efficiency_month) ->
-          if Observed.is_value eff.fleet.fleet_cache_hit_pct then eff
-          else
-            {
-              eff with
-              fleet = { eff.fleet with fleet_cache_hit_pct = best };
-            })
-        t.efficiency
-    in
-    { t with efficiency }
-
-let apply_usage_windows ~observed_at usage_windows t =
-  {
-    t with
-    usage_windows =
-      Observed.settle (Observed.answer ~observed_at usage_windows) t.usage_windows;
-  }
-
-let apply_keeper_costs ~observed_at keeper_costs t =
-  {
-    t with
-    keeper_costs =
-      Observed.settle (Observed.answer ~observed_at keeper_costs) t.keeper_costs;
-  }
-
-let apply_efficiency ~observed_at efficiency t =
-  {
-    t with
-    efficiency =
-      Observed.settle (Observed.answer ~observed_at efficiency) t.efficiency;
-  }
-  |> sync_efficiency_cache_pct
-
-let apply_models_metrics ~observed_at models_metrics t =
-  {
-    t with
-    models_metrics =
-      Observed.settle (Observed.answer ~observed_at models_metrics) t.models_metrics;
-  }
-  |> sync_efficiency_cache_pct
-
-let apply_runtime_metrics ~observed_at runtime_metrics t =
-  {
-    t with
-    runtime_metrics =
-      Observed.settle (Observed.answer ~observed_at runtime_metrics) t.runtime_metrics;
-  }
-  |> sync_efficiency_cache_pct
-
-let apply_runtime_resolved ~observed_at (snap : Wire_runtime.runtime_resolved_snapshot) t =
-  {
-    t with
-    runtime_resolved =
-      Observed.settle (Observed.answer ~observed_at snap) t.runtime_resolved;
-  }
-
-let apply_setup_inventory ~observed_at inv t =
-  {
-    t with
-    setup_inventory =
-      Observed.settle (Observed.answer ~observed_at inv) t.setup_inventory;
-  }
-
-let is_terminal_setup_login_status status =
-  Wire_runtime.is_terminal_setup_login_status
-    (Wire_runtime.classify_setup_login_status status)
-
-let is_setup_login ~login_id t =
-  match t.setup_login with
-  | Some receipt -> String.equal receipt.login_id login_id
-  | None -> false
-
-let apply_setup_login_receipt (receipt : Wire_runtime.setup_login_receipt) t =
-  let same_session = is_setup_login ~login_id:receipt.login_id t in
-  let is_terminal = is_terminal_setup_login_status receipt.status in
-  {
-    t with
-    setup_login = Some receipt;
-    setup_login_auth_url = if same_session then t.setup_login_auth_url else None;
-    setup_login_device_code =
-      if same_session then t.setup_login_device_code else None;
-    setup_login_input_ready =
-      if is_terminal || not same_session then false
-      else t.setup_login_input_ready;
-    setup_login_output_lines =
-      if same_session then t.setup_login_output_lines else [];
-  }
-
-let begin_setup_login t =
-  let attempt = t.setup_login_attempt + 1 in
-  (attempt, { t with setup_login_attempt = attempt })
-
-let is_current_setup_login_attempt ~attempt t = Int.equal attempt t.setup_login_attempt
-
-let active_setup_login_id t =
-  match t.setup_login with
-  | Some receipt
-    when (not (is_terminal_setup_login_status receipt.status))
-         && not (String.equal (String.trim receipt.login_id) "") ->
-      Some receipt.login_id
-  | Some _ | None -> None
-
-let apply_setup_login_output ~text ~auth_url ~device_code t =
-  let trimmed = String.trim text in
-  let lines =
-    if String.equal trimmed "" then t.setup_login_output_lines
-    else
-      let next = trimmed :: t.setup_login_output_lines in
-      List.filteri (fun i _ -> i < 40) next
-  in
-  {
-    t with
-    setup_login_auth_url =
-      (match (t.setup_login_auth_url, auth_url) with
-      | Some _ as existing, (Some _ | None) -> existing
-      | None, (Some _ as u) -> u
-      | None, None -> None);
-    setup_login_device_code =
-      (match device_code with
-      | Some _ as c -> c
-      | None -> t.setup_login_device_code);
-    setup_login_output_lines = lines;
-  }
-
-let mark_setup_login_input_ready ready t =
-  { t with setup_login_input_ready = ready }
-
-let apply_exact_lane_runs ~observed_at runs t =
-  {
-    t with
-    exact_lane_runs =
-      Observed.settle (Observed.answer ~observed_at runs) t.exact_lane_runs;
-  }
-
-let daily_tool_usage t = Tool_usage.observation Tool_usage.daily t.tool_usage
-let selected_tool_usage t = Tool_usage.selected_summary t.tool_usage
-let map_tool_usage f t = { t with tool_usage = f t.tool_usage }
-let map_models f t = { t with models = f t.models }
-
-let apply_tools_dashboard ~observed_at
-    (snap : Wire_runtime.tools_dashboard_snapshot) t =
-  let tools_dashboard = Tool_dashboard.apply_snapshot ~observed_at snap t.tools_dashboard in
-  { t with tools_dashboard }
-
-let filtered_skill_surfaces t =
-  match Observed.to_option t.skills with
-  | None -> []
-  | Some sk ->
-      let q = String.trim t.filter_query in
-      if String.equal q "" then sk.surfaces
-      else
-        List.filter
-          (fun (sf : Wire_runtime.skill_surface_entry) ->
-            Text_util.contains_ci ~needle:q sf.reference
-            || Text_util.contains_ci ~needle:q (Wire_runtime.skill_surface_kind_label sf.kind)
-            || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q) sf.summary)
-          sk.surfaces
-
-let selected_skill_surface t =
-  let xs = filtered_skill_surfaces t in
-  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.skill_selected_index)
-
-let find_skill_surface ~reference t =
-  let needle = String.trim reference in
-  if String.equal needle "" then None
-  else match Observed.to_option t.skills with
-  | None -> None
-  | Some sk -> (
-      match
-        List.find_opt
-          (fun (sf : Wire_runtime.skill_surface_entry) ->
-            String.equal sf.reference needle)
-          sk.surfaces
-      with
-      | Some _ as exact -> exact
-      | None ->
-          List.find_opt
-            (fun (sf : Wire_runtime.skill_surface_entry) ->
-              Text_util.contains_ci ~needle sf.reference)
-            sk.surfaces)
-
-(* A higher-priority source can replace a skill without changing its
-   display name. Keep the previous structured reference until the new
-   read settles so the mutation guard still rejects a changed revision. *)
-let refresh_skill_source t =
-  match Observed.to_option t.skill_editor_loaded with
-  | None -> t.skill_editor_loaded
-  | Some (requested, loaded) ->
-      match find_skill_surface ~reference:requested t with
-      | Some { reference; reference_json = Some current; _ }
-        when String.equal reference loaded.reference
-             && not (Yojson.Safe.equal current loaded.reference_json) ->
-          Observed.invalidate t.skill_editor_loaded
-      | Some _ | None -> t.skill_editor_loaded
-
-let apply_skills ~observed_at snap t =
-  let base =
-    { t with skills = Observed.settle (Observed.answer ~observed_at snap) t.skills }
-  in
-  let len = List.length (filtered_skill_surfaces base) in
-  let skill_selected_index = Text_util.clamp_index len base.skill_selected_index in
-  let skill_scroll_offset =
-    Int.min skill_selected_index (Int.max 0 base.skill_scroll_offset)
-  in
-  { base with skill_selected_index; skill_scroll_offset;
-              skill_editor_loaded = refresh_skill_source base }
-
-let apply_skill_editor_sources ~observed_at sources t =
-  {
-    t with
-    skill_editor_sources =
-      Observed.settle (Observed.answer ~observed_at sources) t.skill_editor_sources;
-    skill_editor_sources_absent = false;
-    skill_editor_sources_auth_denied = false;
-  }
-
-let apply_skill_editor_tools ~observed_at tools t =
-  {
-    t with
-    skill_editor_tools =
-      Observed.settle (Observed.answer ~observed_at tools) t.skill_editor_tools;
-    skill_editor_tools_absent = false;
-    skill_editor_tools_auth_denied = false;
-  }
-
-let apply_skill_editor_loaded ~observed_at ~reference loaded t =
-  {
-    t with
-    skill_editor_loaded =
-      Observed.settle
-        (Observed.answer ~observed_at (reference, loaded))
-        t.skill_editor_loaded;
-  }
-
-let skill_editor_loaded_for ~reference t =
-  match Observed.to_option t.skill_editor_loaded with
-  | Some (r, loaded)
-    when String.equal r reference || String.equal loaded.reference reference ->
-      Some loaded
-  | Some _ | None -> None
-
-type skill_mutation_target =
-  | Loaded_skill of Wire_runtime.skill_editor_loaded
-  | Catalog_skill of Yojson.Safe.t
-
-let skill_mutation_target ~reference t =
-  if String.equal (String.trim reference) "" then None
-  else
-    let loaded =
-      match Observed.to_option t.skill_editor_loaded with
-      | Some (_, skill) when String.equal skill.reference reference -> Some skill
-      | Some _ | None -> None
-    in
-    let entries =
-      match Observed.to_option t.skills with
-      | None -> []
-      | Some snapshot ->
-          List.filter (fun (entry : Wire_runtime.skill_surface_entry) ->
-              String.equal entry.reference reference) snapshot.surfaces
-    in
-    match entries, loaded with
-    | _ :: _ :: _, _ -> None
-    | [ { reference_json = Some actual; _ } ], Some skill
-      when not (Yojson.Safe.equal actual skill.reference_json) -> None
-    | ([] | [ _ ]), Some skill -> Some (Loaded_skill skill)
-    | [ { reference_json = Some actual; _ } ], None -> Some (Catalog_skill actual)
-    | ([] | [ { reference_json = None; _ } ]), None -> None
-
-let skill_write_reference ~reference t =
-  match skill_mutation_target ~reference t with
-  | Some (Loaded_skill { access = Wire_runtime.Skill_read_write; reference_json; _ }
-         | Catalog_skill reference_json) -> Some reference_json
-  | Some (Loaded_skill { access = Skill_read_only; _ }) | None -> None
-
-let apply_skill_editor_preview ~observed_at preview t =
-  {
-    t with
-    skill_editor_preview =
-      Observed.settle (Observed.answer ~observed_at preview) t.skill_editor_preview;
-  }
-
-let prompt_urgency_rank (p : Wire_runtime.prompt_item) =
-  if String.equal p.source "missing" then 0
-  else if p.has_override && p.override_default_moved then 1
-  else if p.has_override then 2
-  else 3
-
-let focus_prompts ~pp_customized_only ~filter_query
-    (cat : Wire_runtime.prompts_catalog) =
-  let sorted =
-    List.stable_sort
-      (fun a b -> Int.compare (prompt_urgency_rank a) (prompt_urgency_rank b))
-      cat.prompts
-  in
-  let q = String.trim filter_query in
-  if not (String.equal q "") then
-    let matches =
-      List.filter
-        (fun (p : Wire_runtime.prompt_item) ->
-          Text_util.contains_ci ~needle:q p.key
-          || Text_util.contains_ci ~needle:q p.category
-          || Text_util.contains_ci ~needle:q p.description)
-        sorted
-    in
-    (matches, 0)
-  else if not pp_customized_only then (sorted, 0)
-  else
-    let urgent = List.filter (fun p -> prompt_urgency_rank p < 3) sorted in
-    match urgent with
-    | [] -> (sorted, 0)
-    | _ :: _ -> (urgent, List.length sorted - List.length urgent)
-
-let filtered_prompts t =
-  match Observed.to_option t.prompts_catalog with
-  | None -> []
-  | Some cat ->
-      fst
-        (focus_prompts ~pp_customized_only:t.pp_customized_only
-           ~filter_query:t.filter_query cat)
-
-let selected_prompt_item t =
-  let xs = filtered_prompts t in
-  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.pp_selected_index)
-
-let filtered_presets t =
-  match Observed.to_option t.presets_listing with
-  | None -> []
-  | Some listing ->
-      let q = String.trim t.filter_query in
-      if String.equal q "" then listing.presets
-      else
-        List.filter
-          (fun (p : Wire_runtime.preset_manifest) ->
-            Text_util.contains_ci ~needle:q p.name || Text_util.contains_ci ~needle:q p.description)
-          listing.presets
-
-let selected_preset_manifest t =
-  let xs = filtered_presets t in
-  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.pp_selected_index)
-
-let find_preset_index ~name xs =
-  let rec loop i = function
-    | [] -> None
-    | (p : Wire_runtime.preset_manifest) :: rest ->
-        if String.equal p.name name then Some i else loop (i + 1) rest
-  in
-  loop 0 xs
-
-let select_preset_by_name name t =
-  let xs = filtered_presets t in
-  match find_preset_index ~name xs with
-  | Some idx ->
-      let changed =
-        (not (equal_prompts_presets_section t.pp_section Sec_presets))
-        || not (Int.equal idx t.pp_selected_index)
-      in
-      {
-        t with
-        pp_section = Sec_presets;
-        pp_selected_index = idx;
-        pp_scroll_offset = idx;
-        pending_preset_select = None;
-        detail_scroll_offset = (if changed then 0 else t.detail_scroll_offset);
-        preset_detail =
-          (match t.preset_detail with
-          | Observed.Value { data = n, _; _ } when String.equal n name ->
-              t.preset_detail
-          | Observed.Value _
-          | Observed.Loading _
-          | Observed.Absent
-          | Observed.Unreported
-          | Observed.Failed _ ->
-              Observed.absent);
-      }
-  | None ->
-      {
-        t with
-        pp_section = Sec_presets;
-        pending_preset_select = Some name;
-        preset_detail = Observed.absent;
-      }
-
-let runtime_param_urgency_rank (p : Wire_runtime.runtime_param_item) =
-  if p.has_override then 0 else 1
-
-let focus_runtime_params ~pp_customized_only ~filter_query
-    (rp : Wire_runtime.runtime_params_snapshot) =
-  let sorted =
-    List.stable_sort
-      (fun a b ->
-        Int.compare
-          (runtime_param_urgency_rank a)
-          (runtime_param_urgency_rank b))
-      rp.parameters
-  in
-  let q = String.trim filter_query in
-  if not (String.equal q "") then
-    let matches =
-      List.filter
-        (fun (p : Wire_runtime.runtime_param_item) ->
-          Text_util.contains_ci ~needle:q p.key
-          || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
-               p.description)
-        sorted
-    in
-    (matches, 0)
-  else if not pp_customized_only then (sorted, 0)
-  else
-    let overridden =
-      List.filter
-        (fun (p : Wire_runtime.runtime_param_item) -> p.has_override)
-        sorted
-    in
-    match overridden with
-    | [] -> (sorted, 0)
-    | _ :: _ -> (overridden, List.length sorted - List.length overridden)
-
-let filtered_runtime_params t =
-  match Observed.to_option t.runtime_params with
-  | None -> []
-  | Some rp ->
-      fst
-        (focus_runtime_params ~pp_customized_only:t.pp_customized_only
-           ~filter_query:t.filter_query rp)
-
-let selected_runtime_param t =
-  let xs = filtered_runtime_params t in
-  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.pp_selected_index)
-
-let filtered_async_requests t =
-  match Observed.to_option t.async_requests with
-  | None -> []
-  | Some snap ->
-      let q = String.trim t.filter_query in
-      if String.equal q "" then snap.requests
-      else
-        List.filter
-          (fun (r : Wire_runtime.async_request_row) ->
-            Text_util.contains_ci ~needle:q r.request_id
-            || Text_util.contains_ci ~needle:q r.keeper_name
-            || Text_util.contains_ci ~needle:q r.status)
-          snap.requests
-
-let selected_async_request t =
-  let xs = filtered_async_requests t in
-  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.pp_selected_index)
-
-let pp_section_len t =
-  match t.pp_section with
-  | Sec_prompts -> List.length (filtered_prompts t)
-  | Sec_presets -> List.length (filtered_presets t)
-  | Sec_params -> List.length (filtered_runtime_params t)
-  | Sec_async_requests -> List.length (filtered_async_requests t)
-
-let clamp_pp_selection t =
-  let len = pp_section_len t in
-  let pp_selected_index = Text_util.clamp_index len t.pp_selected_index in
-  let pp_scroll_offset =
-    Int.min pp_selected_index (Int.max 0 t.pp_scroll_offset)
-  in
-  { t with pp_selected_index; pp_scroll_offset }
-
-let pp_hidden_default_count t =
-  match t.pp_section with
-  | Sec_prompts -> (
-      match Observed.to_option t.prompts_catalog with
-      | None -> 0
-      | Some cat ->
-          snd
-            (focus_prompts ~pp_customized_only:t.pp_customized_only
-               ~filter_query:t.filter_query cat))
-  | Sec_params -> (
-      match Observed.to_option t.runtime_params with
-      | None -> 0
-      | Some rp ->
-          snd
-            (focus_runtime_params ~pp_customized_only:t.pp_customized_only
-               ~filter_query:t.filter_query rp))
-  | Sec_presets | Sec_async_requests -> 0
-
-let preserve_pp_selection_in ~keys ~selected_key next =
-  let rec find target i = function
-    | [] -> None
-    | k :: rest ->
-        if String.equal k target then Some i else find target (i + 1) rest
-  in
-  match Option.bind selected_key (fun k -> find k 0 keys) with
-  | Some idx ->
-      {
-        next with
-        pp_selected_index = idx;
-        pp_scroll_offset = Int.min (Int.max 0 next.pp_scroll_offset) idx;
-      }
-  | None ->
-      let clamped = clamp_pp_selection next in
-      { clamped with detail_scroll_offset = 0 }
-
-let toggle_pp_customized_only t =
-  let selected_key =
-    match t.pp_section with
-    | Sec_prompts ->
-        Option.map (fun (p : Wire_runtime.prompt_item) -> p.key)
-          (selected_prompt_item t)
-    | Sec_params ->
-        Option.map (fun (p : Wire_runtime.runtime_param_item) -> p.key)
-          (selected_runtime_param t)
-    | Sec_presets | Sec_async_requests -> None
-  in
-  let next = { t with pp_customized_only = not t.pp_customized_only } in
-  match next.pp_section with
-  | Sec_prompts ->
-      let keys =
-        List.map (fun (p : Wire_runtime.prompt_item) -> p.key)
-          (filtered_prompts next)
-      in
-      preserve_pp_selection_in ~keys ~selected_key next
-  | Sec_params ->
-      let keys =
-        List.map (fun (p : Wire_runtime.runtime_param_item) -> p.key)
-          (filtered_runtime_params next)
-      in
-      preserve_pp_selection_in ~keys ~selected_key next
-  | Sec_presets | Sec_async_requests -> clamp_pp_selection next
-
-let apply_async_requests ~observed_at snap t =
-  {
-    t with
-    async_requests = Observed.settle (Observed.answer ~observed_at snap) t.async_requests;
-    async_requests_absent = false;
-    async_requests_auth_denied = false;
-  }
-  |> clamp_pp_selection
-
-let apply_prompts_catalog ~observed_at cat t =
-  {
-    t with
-    prompts_catalog =
-      Observed.settle (Observed.answer ~observed_at cat) t.prompts_catalog;
-    prompts_absent = false;
-  }
-  |> clamp_pp_selection
-
-let apply_presets_listing ~observed_at listing t =
-  let base =
-    {
-      t with
-      presets_listing =
-        Observed.settle (Observed.answer ~observed_at listing) t.presets_listing;
-      presets_absent = false;
-      presets_auth_denied = false;
-    }
-  in
-  match base.pending_preset_select with
-  | Some name -> (
-      match find_preset_index ~name (filtered_presets base) with
-      | Some idx ->
-          {
-            base with
-            pp_selected_index = idx;
-            pp_scroll_offset = idx;
-            pending_preset_select = None;
-          }
-      | None -> { base with pending_preset_select = None } |> clamp_pp_selection)
-  | None -> (
-      match base.pp_section with
-      | Sec_presets ->
-          (* The first restore puts [_autosave] in the list, ahead of the preset
-             whose detail says how the restore went. *)
-          let name (p : Wire_runtime.preset_manifest) = p.name in
-          preserve_pp_selection_in
-            ~keys:(List.map name (filtered_presets base))
-            ~selected_key:(Option.map name (selected_preset_manifest t))
-            base
-      | Sec_prompts | Sec_params | Sec_async_requests -> clamp_pp_selection base)
-
-let apply_preset_detail ~observed_at ~name detail t =
-  {
-    t with
-    preset_detail =
-      Observed.settle (Observed.answer ~observed_at (name, detail)) t.preset_detail;
-  }
-
-let preset_detail_for ~name t =
-  match Observed.to_option t.preset_detail with
-  | Some (n, d) when String.equal n name -> Some d
-  | Some _ | None -> None
-
-let restore_out t =
-  match t.preset_restore with
-  | Some (name, Restore_sent) -> Some name
-  | Some
-      ( _
-      , ( Restore_asked | Restore_failed _ | Restore_unknown _ | Restore_unread _
-        | Restore_done _ ) )
-  | None ->
-      None
-
-let apply_runtime_params ~observed_at rp t =
-  {
-    t with
-    runtime_params = Observed.settle (Observed.answer ~observed_at rp) t.runtime_params;
-    runtime_params_absent = false;
-  }
-  |> clamp_pp_selection
-
-let apply_browser_lane ~observed_at lane t =
-  {
-    t with
-    browser_lane =
-      Observed.settle (Observed.answer ~observed_at lane) t.browser_lane;
-  }
-
-let browser_tabs_for ~client_id t =
-  match String_map.find_opt client_id t.browser_tabs with
-  | Some obs -> obs
-  | None -> Observed.absent
-
-let mark_browser_tabs_loading ~read ~client_id t =
-  {
-    t with
-    browser_tabs =
-      (* The tab list is dropped while it is re-read, as before: the screen
-         shows a spinner only for [Loading]. *)
-      String_map.add client_id (Observed.reserve read Observed.unreported) t.browser_tabs;
-  }
-
-let mark_browser_tabs_failed ~at ~client_id ~reason ~retryable t =
-  let held =
-    match String_map.find_opt client_id t.browser_tabs with
-    | Some tabs -> Observed.without_value tabs
-    | None -> Observed.unreported
-  in
-  {
-    t with
-    browser_tabs =
-      String_map.add client_id
-        (Observed.settle (Observed.answer_failed (Observed.failure ~reason ~retryable ~at)) held)
-        t.browser_tabs;
-  }
-
-let apply_lane_addons ~observed_at snap t =
-  {
-    t with
-    lane_addons =
-      Observed.settle (Observed.answer ~observed_at snap) t.lane_addons;
-  }
-
-let apply_lane_addon_asks ~observed_at asks t =
-  {
-    t with
-    lane_addon_asks =
-      Observed.settle (Observed.answer ~observed_at asks) t.lane_addon_asks;
-  }
-
-let lane_addon_asks_list t =
-  match Observed.to_option t.lane_addon_asks with
-  | Some rows -> rows
-  | None -> []
-
-let open_lane_addon_asks t =
-  List.filter
-    (fun (row : Wire_runtime.lane_addon_ask_row) ->
-      match row.resolution with
-      | Wire_approvals.Ask_open -> true
-      | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
-    (lane_addon_asks_list t)
-
-let apply_mcp_clients ~observed_at
-    (snapshot : Wire_runtime.mcp_clients_snapshot) t =
-  {
-    t with
-    mcp_clients =
-      Observed.settle (Observed.answer ~observed_at snapshot) t.mcp_clients;
-  }
-
-let toggle_browser_right_focus t =
-  let browser_right_focus =
-    match t.browser_right_focus with
-    | `Clients -> `Tabs
-    | `Tabs -> `Clients
-  in
-  { t with browser_right_focus }
-
-let runtime_options t =
-  match Observed.to_option t.runtime_resolved with
-  | Some snap -> snap.runtimes
-  | None -> []
-
-(* A provider id hashes the connection, not the account, so the id does not
-   say which login a runtime runs on; the email the setup inventory read for
-   that provider does. The inventory also lists each provider's runtime ids,
-   so one read answers both steps. Only a read login names an email: a
-   runtime no provider lists, a provider with no row, or a login not read
-   gives [None], never another provider's email. *)
-let runtime_account_email t runtime_id =
-  match Observed.to_option t.setup_inventory with
-  | None -> None
-  | Some inventory -> (
-      match
-        List.find_opt
-          (fun (integration : Wire_runtime.setup_integration) ->
-            List.exists (String.equal runtime_id) integration.configured_runtime_ids)
-          inventory.integrations
-      with
-      | None -> None
-      | Some integration ->
-          Option.bind
-            (List.find_opt
-               (fun (row : Wire_runtime.setup_account_email) ->
-                 String.equal row.integration_id integration.id)
-               inventory.account_emails)
-            (fun (row : Wire_runtime.setup_account_email) -> row.email))
-
-let all_accounts t =
-  match Observed.to_option t.usage_windows with
-  | Some uw -> uw.accounts
-  | None -> []
-
-let account_display_name ?(lang = Say.Lang_ko) t acc =
-  Wire_runtime.human_provider_label ~lang ~runtimes:(runtime_options t)
-    ~all_accounts:(all_accounts t) acc
-
-let max_subscription_pct (acc : Wire_runtime.account_usage) =
-  match acc.state with
-  | Wire_runtime.Account_reported windows ->
-      List.fold_left
-        (fun best (w : Wire_runtime.usage_window) ->
-          let pct =
-            match w.role, w.utilization with
-            | ( Wire_runtime.Role_counts_other_use
-              | Wire_runtime.Role_display_only_credit
-              | Wire_runtime.Role_unclassified_limit ), _ ->
-                -1.0
-            | Wire_runtime.Role_gates_model_calls, Wire_runtime.Util_fraction f
-              when Float.is_finite f ->
-                f *. 100.0
-            | Wire_runtime.Role_gates_model_calls, Wire_runtime.Util_percent p ->
-                Float.of_int p
-            | Wire_runtime.Role_gates_model_calls,
-              ( Wire_runtime.Util_credit_unlimited
-              | Wire_runtime.Util_credit_overage _ ) ->
-                0.0
-            | Wire_runtime.Role_gates_model_calls,
-              ( Wire_runtime.Util_fraction _
-              | Wire_runtime.Util_usd _
-              | Wire_runtime.Util_credit_balance _
-              | Wire_runtime.Util_credit_retracted ) ->
-                -1.0
-          in
-          Float.max best pct)
-        0.0 windows
-  | Wire_runtime.Account_not_reported_since_start
-  | Wire_runtime.Account_reported_no_windows _ ->
-      0.0
-
-let valid_now_unix = function
-  | Some now when Float.is_finite now && now > 0.0 -> Some now
-  | Some _ | None -> None
-
-let is_window_reset_elapsed ~now_unix (w : Wire_runtime.usage_window) =
-  match now_unix with
-  | Some now -> Wire_runtime.is_window_reset_elapsed ~now_unix:now w
-  | None -> false
-
-let is_window_spent_at ~now_unix (w : Wire_runtime.usage_window) =
-  let raw_spent =
-    match w.utilization with
-    | Wire_runtime.Util_fraction f -> (not (Float.is_finite f)) || f >= 1.0
-    | Wire_runtime.Util_percent p -> p >= 100
-    | Wire_runtime.Util_usd { used; limit = Some lim } -> used >= lim
-    | Wire_runtime.Util_usd { limit = None; _ } -> false
-    | Wire_runtime.Util_credit_balance { remaining; _ } ->
-        (not (Float.is_finite remaining)) || remaining <= 0.0
-    | Wire_runtime.Util_credit_unlimited
-    | Wire_runtime.Util_credit_overage _
-    | Wire_runtime.Util_credit_retracted ->
-        false
-  in
-  if not raw_spent then false else not (is_window_reset_elapsed ~now_unix w)
-
-let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
-  match Observed.to_option t.runtime_resolved with
-  | None -> []
-  | Some snap ->
-      (* The account read lists the runtimes that use the account; the
-         runtime document names no account (RFC operator-quota-under-accounts
-         §4.2). *)
-      List.filter
-        (fun (r : Wire_runtime.runtime_option) -> List.mem r.id acct.runtime_ids)
-        snap.runtimes
-
-let credential_state_rank = function
-  | Wire_runtime.Credential_configured -> 0
-  | Wire_runtime.Credential_not_required -> 1
-  | Wire_runtime.Credential_client_managed -> 2
-  | Wire_runtime.Credential_person_scoped -> 3
-  | Wire_runtime.Credential_missing -> 4
-  | Wire_runtime.Credential_unconfigured -> 5
-
-let resolve_account_credential_state (acct : Wire_runtime.account_usage)
-    (matching_runtimes : Wire_runtime.runtime_option list) =
-  match acct.credential_state with
-  | Some _ as cs -> cs
-  | None ->
-      List.fold_left
-        (fun best (r : Wire_runtime.runtime_option) ->
-          match (best, r.credential_state) with
-          | _, None -> best
-          | None, Some cs -> Some cs
-          | Some b, Some cs ->
-              if credential_state_rank cs < credential_state_rank b then Some cs
-              else best)
-        None matching_runtimes
-
-let has_balance_or_cap (acct : Wire_runtime.account_usage) =
-  match acct.state with
-  | Wire_runtime.Account_reported ws ->
-      List.exists
-        (fun (w : Wire_runtime.usage_window) ->
-          match w.utilization with
-          | Wire_runtime.Util_usd { limit = Some lim; _ } ->
-              Float.is_finite lim && lim > 0.0
-          | Wire_runtime.Util_credit_balance { remaining; _ } -> (
-              match w.role with
-              | Wire_runtime.Role_display_only_credit -> false
-              | Wire_runtime.Role_gates_model_calls
-              | Wire_runtime.Role_counts_other_use
-              | Wire_runtime.Role_unclassified_limit ->
-                  Float.is_finite remaining && remaining > 0.0)
-          | Wire_runtime.Util_usd { limit = None; _ }
-          | Wire_runtime.Util_fraction _
-          | Wire_runtime.Util_percent _
-          | Wire_runtime.Util_credit_unlimited
-          | Wire_runtime.Util_credit_overage _
-          | Wire_runtime.Util_credit_retracted ->
-              false)
-        ws
-  | Wire_runtime.Account_not_reported_since_start
-  | Wire_runtime.Account_reported_no_windows _ ->
-      false
-
-(* What kind of key an account that reports no balance uses. The server
-   blocks an account whose key is missing (D4, order 1), so
-   [Api_key_missing] here means the two server reads disagree; the row then
-   shows both. *)
-let api_kind_of t (acct : Wire_runtime.account_usage) =
-  let matching_runtimes = matching_runtimes_of t acct in
-  let is_local_scope =
-    matching_runtimes <> []
-    && List.for_all
-         (fun (r : Wire_runtime.runtime_option) -> r.is_local)
-         matching_runtimes
-  in
-  if is_local_scope then Api_local_runtime
-  else
-    match resolve_account_credential_state acct matching_runtimes with
-    | Some Wire_runtime.Credential_not_required ->
-        if matching_runtimes = [] then Api_local_runtime
-        else Api_no_credential_required
-    | Some Wire_runtime.Credential_configured -> Api_configured_unreported
-    | Some Wire_runtime.Credential_client_managed ->
-        Api_client_managed_unreported
-    | Some Wire_runtime.Credential_person_scoped -> Api_person_scoped
-    | Some
-        (Wire_runtime.Credential_missing | Wire_runtime.Credential_unconfigured)
-      ->
-        Api_key_missing
-    | None -> Api_credential_unreported
-
-let account_usability t (acct : Wire_runtime.account_usage) =
-  match acct.standing with
-  | None -> No_runtime
-  | Some standing -> (
-      if Wire_runtime_standing.holds_calls_back standing then Held_back standing
-      else
-        (* A spent window or balance is a limit the account row draws; only
-           the server's standing says whether calls are held back (D4). *)
-        match acct.cost_state with
-        | Format_val.Exhausted_zero | Format_val.Subscription_zero ->
-            Usable_subscription
-        | Format_val.Credit_amount _ -> Usable_credit
-        | Format_val.Amount _ ->
-            if has_balance_or_cap acct then Usable_credit
-            else Usable_api_unreported Api_spend_only
-        | Format_val.Overage { in_use } -> Usable_overage { in_use }
-        | Format_val.Unreported -> Usable_api_unreported (api_kind_of t acct))
-
-(* When the server says a held-back account's last rest ends, if that is
-   still ahead. A block that waits on a fix has no such time. *)
-let held_until ~now_unix (standing : Wire_runtime_standing.t option) =
-  match standing with
-  | Some { Wire_runtime_standing.until = Some (at, _); _ } -> (
-      match now_unix with
-      | Some now when Float.compare at now <= 0 -> None
-      | Some _ | None -> Some at)
-  | Some { Wire_runtime_standing.until = None; _ } | None -> None
-
-let partition_accounts_by_usability ?now_unix t =
-  let now_unix = valid_now_unix now_unix in
-  let credits = ref [] in
-  let subs = ref [] in
-  let api_ready = ref [] in
-  let unusable = ref [] in
-  List.iter
-    (fun (acc : Wire_runtime.account_usage) ->
-      match account_usability t acc with
-      | Usable_credit | Usable_overage _ -> credits := acc :: !credits
-      | Usable_subscription -> subs := acc :: !subs
-      | Usable_api_unreported _ -> api_ready := acc :: !api_ready
-      | Held_back standing -> unusable := (acc, Some standing) :: !unusable
-      | No_runtime -> unusable := (acc, None) :: !unusable)
-    (all_accounts t);
-  let sort_credits =
-    List.stable_sort
-      (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
-        let rank (x : Wire_runtime.account_usage) =
-          match x.cost_state with
-          | Format_val.Credit_amount _ -> 0
-          | Format_val.Amount _ -> 1
-          | Format_val.Overage _ -> 2
-          | Format_val.Subscription_zero | Format_val.Exhausted_zero
-          | Format_val.Unreported ->
-              3
-        in
-        let r = Int.compare (rank a) (rank b) in
-        if r <> 0 then r
-        else
-          String.compare (account_display_name t a) (account_display_name t b))
-      (List.rev !credits)
-  in
-  let sort_subs =
-    List.stable_sort
-      (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
-        let c =
-          Float.compare (max_subscription_pct a) (max_subscription_pct b)
-        in
-        if c <> 0 then c
-        else
-          String.compare (account_display_name t a) (account_display_name t b))
-      (List.rev !subs)
-  in
-  let sort_api_ready =
-    (* Runtime metrics carry a runtime ID. A binding can change credentials
-       within the metrics window, so those counts stay in Efficiency & Spend. *)
-    List.stable_sort
-      (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
-        String.compare (account_display_name t a) (account_display_name t b))
-      (List.rev !api_ready)
-  in
-  (* Holds that end on their own come first, soonest end first; then holds
-     that wait on a fix; then accounts no runtime uses, as the dashboard
-     folds them last (D8). *)
-  let unusable_rank standing =
-    match (standing, held_until ~now_unix standing) with
-    | Some _, Some _ -> 0
-    | Some _, None -> 1
-    | None, (Some _ | None) -> 2
-  in
-  let sort_unusable =
-    List.stable_sort
-      (fun (a, sa) (b, sb) ->
-        let by_name () =
-          String.compare (account_display_name t a) (account_display_name t b)
-        in
-        match Int.compare (unusable_rank sa) (unusable_rank sb) with
-        | 0 -> (
-            match (held_until ~now_unix sa, held_until ~now_unix sb) with
-            | Some ra, Some rb ->
-                let c = Float.compare ra rb in
-                if c <> 0 then c else by_name ()
-            | Some _, None | None, Some _ | None, None -> by_name ())
-        | c -> c)
-      (List.rev !unusable)
-  in
-  {
-    usable_credits = sort_credits;
-    usable_subscriptions = sort_subs;
-    usable_api_ready = sort_api_ready;
-    unusable = sort_unusable;
-  }
-
-let account_credit_totals_map ~now_unix (acct : Wire_runtime.account_usage) =
-  match acct.state with
-  | Wire_runtime.Account_not_reported_since_start
-  | Wire_runtime.Account_reported_no_windows _ ->
-      String_map.empty
-  | Wire_runtime.Account_reported ws ->
-      (* A window past its reset says nothing about now, so its amount is in
-         no total, as [Wire_runtime.classify_account_cost_state] leaves it out
-         of the account's line. *)
-      let ws =
-        List.filter (fun w -> not (is_window_reset_elapsed ~now_unix w)) ws
-      in
-      let plan_spent =
-        List.exists
-          (fun (w : Wire_runtime.usage_window) ->
-            match w.role with
-            | Wire_runtime.Role_counts_other_use
-            | Wire_runtime.Role_display_only_credit
-            | Wire_runtime.Role_unclassified_limit ->
-                false
-            | Wire_runtime.Role_gates_model_calls -> (
-                match w.utilization with
-                | Wire_runtime.Util_fraction _ | Wire_runtime.Util_percent _ ->
-                    is_window_spent_at ~now_unix w
-                | Wire_runtime.Util_usd _
-                | Wire_runtime.Util_credit_balance _
-                | Wire_runtime.Util_credit_unlimited
-                | Wire_runtime.Util_credit_overage _
-                | Wire_runtime.Util_credit_retracted ->
-                    false))
-          ws
-      in
-      let key_cap_rem =
-        List.fold_left
-          (fun best (w : Wire_runtime.usage_window) ->
-            match w.utilization with
-            | Wire_runtime.Util_usd { used; limit = Some lim }
-              when Float.is_finite lim && lim > 0.0 -> (
-                let rem = Float.max 0.0 (lim -. used) in
-                match best with
-                | Some prev when Float.compare prev rem <= 0 -> best
-                | Some _ | None -> Some rem)
-            | Wire_runtime.Util_usd _
-            | Wire_runtime.Util_credit_balance _
-            | Wire_runtime.Util_fraction _
-            | Wire_runtime.Util_percent _
-            | Wire_runtime.Util_credit_unlimited
-            | Wire_runtime.Util_credit_overage _
-            | Wire_runtime.Util_credit_retracted ->
-                best)
-          None ws
-      in
-      let raw_map =
-        List.fold_left
-          (fun acc (w : Wire_runtime.usage_window) ->
-            match w.utilization with
-            | Wire_runtime.Util_credit_balance { currency; remaining; _ }
-              when Float.is_finite remaining
-                   && remaining > 0.0
-                   && not (is_window_spent_at ~now_unix w)
-                   && not
-                        (match w.role with
-                         | Wire_runtime.Role_display_only_credit -> plan_spent
-                         | Wire_runtime.Role_gates_model_calls
-                         | Wire_runtime.Role_counts_other_use
-                         | Wire_runtime.Role_unclassified_limit ->
-                             false) ->
-                let canon = Format_val.canonicalize_currency currency in
-                let prev =
-                  Option.value (String_map.find_opt canon acc) ~default:0.0
-                in
-                String_map.add canon (prev +. remaining) acc
-            | Wire_runtime.Util_credit_balance _
-            | Wire_runtime.Util_usd _
-            | Wire_runtime.Util_fraction _
-            | Wire_runtime.Util_percent _
-            | Wire_runtime.Util_credit_unlimited
-            | Wire_runtime.Util_credit_overage _
-            | Wire_runtime.Util_credit_retracted ->
-                acc)
-          String_map.empty ws
-      in
-      (match (String_map.find_opt "USD" raw_map, key_cap_rem) with
-       | Some usd_sum, Some cap_rem ->
-           let eff = Float.min usd_sum cap_rem in
-           if eff > 0.0 then String_map.add "USD" eff raw_map
-           else String_map.remove "USD" raw_map
-       | None, Some cap_rem when cap_rem > 0.0 ->
-           String_map.add "USD" cap_rem raw_map
-       | Some _, None | None, Some _ | None, None -> raw_map)
-
-let format_currency_totals_map totals =
-  String_map.bindings totals
-  |> List.sort (fun (a, _) (b, _) ->
-         match (String.equal a "USD", String.equal b "USD") with
-         | true, false -> -1
-         | false, true -> 1
-         | _ -> String.compare a b)
-  |> List.map (fun (currency, sum) ->
-         Format_val.format_credit_amount ~currency sum)
-
-let account_credit_balances_summary ?now_unix acct =
-  let now_unix = valid_now_unix now_unix in
-  account_credit_totals_map ~now_unix acct |> format_currency_totals_map
-
-let summarize_credit_balances_of_partition ?now_unix (p : usability_partition) =
-  let now_unix = valid_now_unix now_unix in
-  let totals =
-    List.fold_left
-      (fun acc acct ->
-        let acct_map = account_credit_totals_map ~now_unix acct in
-        String_map.fold
-          (fun cur v m ->
-            let prev = Option.value (String_map.find_opt cur m) ~default:0.0 in
-            String_map.add cur (prev +. v) m)
-          acct_map acc)
-      String_map.empty p.usable_credits
-  in
-  format_currency_totals_map totals
-
-let effective_cache_hit_pct t =
-  best_cache_hit_pct_of ~models_metrics:t.models_metrics
-    ~runtime_metrics:t.runtime_metrics ~efficiency:t.efficiency
-
-type spend_24h_source =
-  | Spend_provider_24h
-  | Spend_keeper_turns_24h
-  | Spend_unreported
-
-type spend_24h_breakdown = {
-  source : spend_24h_source;
-  total_usd : float Observed.t;
-  provider_usd : float Observed.t;
-  keeper_attributed_usd : float Observed.t;
-  system_unattributed_usd : float option;
-}
-
-type spend_table_window =
-  | Spend_window_mtd of { month : string; days_covered : int }
-  | Spend_window_month_complete of { month : string; days_covered : int }
-  | Spend_window_24h of { window_minutes : int }
-  | Spend_window_none
-
-let provider_spend_24h_usd t =
-  match Observed.to_option t.models_metrics with
-  | Some m when Observed.is_value m.fleet_cost_usd -> m.fleet_cost_usd
-  | Some _ | None -> (
-      match Observed.to_option t.runtime_metrics with
-      | Some r when Observed.is_value r.fleet_cost_usd -> r.fleet_cost_usd
-      | Some _ | None -> Observed.unreported)
-
-let keeper_attributed_spend_24h_usd t =
-  match t.keeper_costs with
-  | Observed.Value { data; observed_at; _ } ->
-      let sum, seen =
-        List.fold_left
-          (fun (acc, any) (row : Wire_runtime.keeper_cost_row) ->
-            match Observed.to_option row.total_cost_usd with
-            | Some c when Float.is_finite c -> (acc +. c, true)
-            | Some _ | None -> (acc, any))
-          (0.0, false) data.rows
-      in
-      if seen then Observed.known ~observed_at sum else Observed.unreported
-  | Observed.Loading _ | Observed.Absent | Observed.Unreported
-  | Observed.Failed _ ->
-      Observed.unreported
-
-let effective_spend_24h_usd t =
-  let prov = provider_spend_24h_usd t in
-  if Observed.is_value prov then prov else keeper_attributed_spend_24h_usd t
-
-let spend_24h_breakdown t =
-  let provider_usd = provider_spend_24h_usd t in
-  let keeper_attributed_usd = keeper_attributed_spend_24h_usd t in
-  let source, total_usd =
-    if Observed.is_value provider_usd then (Spend_provider_24h, provider_usd)
-    else if Observed.is_value keeper_attributed_usd then
-      (Spend_keeper_turns_24h, keeper_attributed_usd)
-    else (Spend_unreported, Observed.unreported)
-  in
-  (* A Keeper's unread records are missing from its sum, so the difference would
-     be that Keeper's spend and not the system's. *)
-  let every_record_read =
-    match Observed.to_option t.keeper_costs with
-    | Some costs ->
-        List.for_all
-          (fun (row : Wire_runtime.keeper_cost_row) -> not row.rows_unread)
-          costs.rows
-    | None -> false
-  in
-  let system_unattributed_usd =
-    match
-      (Observed.to_option provider_usd, Observed.to_option keeper_attributed_usd)
-    with
-    | Some p, Some k
-      when every_record_read && Float.is_finite p && Float.is_finite k
-           && p > k +. 0.005 ->
-        Some (p -. k)
-    | _ -> None
-  in
-  {
-    source;
-    total_usd;
-    provider_usd;
-    keeper_attributed_usd;
-    system_unattributed_usd;
-  }
-
-let keeper_spend_table_window t =
-  match Observed.to_option t.efficiency with
-  | Some eff when eff.keepers <> [] -> (
-      match eff.window_kind with
-      | Some Wire_runtime.Efficiency_month_complete ->
-          Spend_window_month_complete
-            { month = eff.month; days_covered = eff.days_covered }
-      | Some Wire_runtime.Efficiency_month_mtd | None ->
-          Spend_window_mtd
-            { month = eff.month; days_covered = eff.days_covered })
-  | Some _ | None -> (
-      match Observed.to_option t.keeper_costs with
-      | Some kc when kc.rows <> [] ->
-          Spend_window_24h { window_minutes = kc.window_minutes }
-      | Some _ | None -> Spend_window_none)
-
-let tool_series_totals t =
-  match Observed.to_option (daily_tool_usage t) with
-  | None -> None
-  | Some s -> Some (s.total_calls, s.total_failures, s.p95_ms)
-
-let cache_hit_series_24h t =
-  let from_buckets (buckets : Wire_runtime.aggregated_metrics_bucket list) =
-    List.map
-      (fun (b : Wire_runtime.aggregated_metrics_bucket) ->
-        (b.ts_start, b.cache_hit_pct))
-      buckets
-  in
-  match Observed.to_option t.models_metrics with
-  | Some m when m.hourly_buckets <> [] -> from_buckets m.hourly_buckets
-  | Some _ | None -> (
-      match Observed.to_option t.runtime_metrics with
-      | Some r when r.hourly_buckets <> [] -> from_buckets r.hourly_buckets
-      | Some _ | None -> [])
-
-let velocity_series_24h t =
-  let token_pts_of_eff (eff : Wire_runtime.efficiency_month) =
-    List.filter_map
-      (fun (s : Wire_runtime.token_velocity_sample) ->
-        match
-          ( Observed.to_option s.input_tok_per_min
-          , Observed.to_option s.output_tok_per_min )
-        with
-        | Some inp, Some outp ->
-            let cr = Option.value ~default:0.0 (Observed.to_option s.cache_read_tok_per_min) in
-            Some (s.at_unix, Float.max inp cr, outp)
-        | _ -> None)
-      eff.velocity
-  in
-  let from_eff =
-    match Observed.to_option t.efficiency with
-    | Some eff -> token_pts_of_eff eff
-    | None -> []
-  in
-  if from_eff <> [] then Velocity_tokens from_eff
-  else
-    let buckets =
-      match Observed.to_option t.models_metrics with
-      | Some m when m.hourly_buckets <> [] -> m.hourly_buckets
-      | Some _ | None -> (
-          match Observed.to_option t.runtime_metrics with
-          | Some r -> r.hourly_buckets
-          | None -> [])
-    in
-    let token_pts_of_buckets =
-      List.filter_map
-        (fun (b : Wire_runtime.aggregated_metrics_bucket) ->
-          match (b.input_tokens, b.output_tokens) with
-          | Some inp, Some outp ->
-              Some (b.ts_start, Float.of_int inp, Float.of_int outp)
-          | _ -> None)
-        buckets
-    in
-    if token_pts_of_buckets <> [] then Velocity_tokens token_pts_of_buckets
-    else if buckets <> [] then
-      Velocity_calls_and_spend
-        (List.map
-           (fun (b : Wire_runtime.aggregated_metrics_bucket) ->
-             (b.ts_start, Float.of_int b.entry_count, b.total_cost_usd))
-           buckets)
-    else
-      match Observed.to_option (daily_tool_usage t) with
-      | Some { series = ts; _ } when ts.buckets <> [] ->
-          Velocity_tool_calls_and_p95 ts.buckets
-      | Some _ | None -> Velocity_empty
-
-let sync_keeper_companies (ks : Wire_keepers_roster.keeper_summary list) t =
-  let grouped = Keeper_companies.group_by_company ks in
-  let resolved = Hashtbl.create (max 16 (List.length ks)) in
-  List.iter
-    (fun (g : Keeper_companies.company_group) ->
-      List.iter
-        (fun (k : Wire_keepers_roster.keeper_summary) ->
-          Hashtbl.replace resolved k.name g.company)
-        g.keepers)
-    grouped;
-  let keeper_companies =
-    List.fold_left
-      (fun acc (k : Wire_keepers_roster.keeper_summary) ->
-        let from_group = Hashtbl.find_opt resolved k.name in
-        let raw_c = String.trim k.company in
-        let has_explicit_company =
-          (not (String.equal raw_c ""))
-          && (not (String.equal (String.lowercase_ascii raw_c) "ungrouped"))
-          && not (String.equal raw_c "Other")
-        in
-        let comp =
-          match from_group with
-          | Some g when not (String.equal g "Other") -> g
-          | Some _ | None ->
-              if has_explicit_company then raw_c else "Other"
-        in
-        String_map.add k.name comp acc)
-      String_map.empty ks
-  in
-  { t with keeper_companies }
-
-let keeper_costs_24h_assoc t =
-  match Observed.to_option t.keeper_costs with
-  | None -> []
-  | Some kc ->
-      List.filter_map
-        (fun (r : Wire_runtime.keeper_cost_row) ->
-          match Observed.to_option r.total_cost_usd with
-          | Some c -> Some (r.keeper_name, c)
-          | None -> None)
-        kc.rows
-
-(* The roster carries no cost or tokens; keeper-costs is their one source.
-   A keeper the response lists no row for reads as [Absent]. *)
-let keeper_cost_field ~keeper t field =
-  let value =
-    Observed.bind t.keeper_costs (fun (kc : Wire_runtime.keeper_costs_window) ->
-        match
-          List.find_opt
-            (fun (r : Wire_runtime.keeper_cost_row) ->
-              String.equal r.keeper_name keeper)
-            kc.rows
-        with
-        | Some r -> field r
-        | None -> Observed.absent)
-  in
-  if Observed.is_stale t.keeper_costs then Observed.invalidate value else value
-
-let keeper_cost_usd ~keeper t =
-  keeper_cost_field ~keeper t (fun (r : Wire_runtime.keeper_cost_row) ->
-      r.total_cost_usd)
-
-let keeper_tokens ~keeper t =
-  keeper_cost_field ~keeper t (fun (r : Wire_runtime.keeper_cost_row) ->
-      r.total_tokens)
-
-let keeper_costs_window_label t =
-  match Observed.to_option t.keeper_costs with
-  | Some kc -> Some (Printf.sprintf "%dh" (Int.max 1 (kc.window_minutes / 60)))
-  | None -> None
-
-let compare_keeper_spend (a : keeper_spend_row) (b : keeper_spend_row) =
-  let c = Float.compare b.cost_usd a.cost_usd in
-  if c <> 0 then c
-  else
-    let cc = Int.compare b.calls a.calls in
-    if cc <> 0 then cc else String.compare a.keeper b.keeper
-
-let keeper_spend_rows t : keeper_spend_row list =
-  let company_of name =
-    match String_map.find_opt name t.keeper_companies with
-    | Some c -> c
-    | None ->
-        Option.value ~default:"Other"
-          (Wire_keepers_roster.classify_company_single ~group:None name)
-  in
-  let raw =
-    match Observed.to_option t.efficiency with
-    | Some eff when eff.keepers <> [] ->
-        List.map
-          (fun (k : Wire_runtime.keeper_efficiency_row) : keeper_spend_row ->
-            {
-              keeper = k.keeper;
-              company = company_of k.keeper;
-              calls = k.calls;
-              turns = k.turns;
-              input_tokens = k.input_tokens;
-              output_tokens = k.output_tokens;
-              cache_paired_read_tokens = k.cache_paired_read_tokens;
-              cache_paired_input_tokens = k.cache_paired_input_tokens;
-              cache_hit_pct = k.cache_hit_pct;
-              cost_usd = k.cost_usd;
-              cost_complete = k.cost_complete;
-              cost_per_turn_usd =
-                (if k.turns > 0 then Some (k.cost_usd /. Float.of_int k.turns)
-                else None);
-            })
-          eff.keepers
-        |> List.stable_sort compare_keeper_spend
-    | Some _ | None -> (
-        match Observed.to_option t.keeper_costs with
-        | None -> []
-        | Some kc ->
-            List.map
-              (fun (r : Wire_runtime.keeper_cost_row) : keeper_spend_row ->
-                let cost_usd =
-                  Option.value ~default:0.0 (Observed.to_option r.total_cost_usd)
-                in
-                let tok =
-                  Option.value ~default:0 (Observed.to_option r.total_tokens)
-                in
-                {
-                  keeper = r.keeper_name;
-                  company = company_of r.keeper_name;
-                  calls = r.sample_count;
-                  turns = r.sample_count;
-                  input_tokens = tok;
-                  output_tokens = 0;
-                  cache_paired_read_tokens = None;
-                  cache_paired_input_tokens = None;
-                  cache_hit_pct = Observed.unreported;
-                  cost_usd;
-                  cost_complete =
-                    Option.is_some (Observed.to_option r.total_cost_usd)
-                    && r.cost_missing_samples = 0
-                    && not r.rows_unread;
-                  cost_per_turn_usd =
-                    (if r.sample_count > 0 then
-                       Some (cost_usd /. Float.of_int r.sample_count)
-                    else None);
-                })
-              kc.rows
-            |> List.stable_sort compare_keeper_spend)
-  in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then raw
-  else
-    List.filter
-      (fun (r : keeper_spend_row) ->
-        Text_util.contains_ci ~needle:q r.keeper || Text_util.contains_ci ~needle:q r.company)
-      raw
-
-let cache_hit_pct_of_spend_rows rows =
-  let paired_input, paired_read, paired_count =
-    List.fold_left
-      (fun (input_total, read_total, count) (row : keeper_spend_row) ->
-        match row.cache_paired_input_tokens, row.cache_paired_read_tokens with
-        | Some input, Some read when input > 0 && read >= 0 && read <= input ->
-            (input_total + input, read_total + read, count + 1)
-        | Some _, Some _ | Some _, None | None, Some _ | None, None ->
-            (input_total, read_total, count))
-      (0, 0, 0) rows
-  in
-  if paired_count > 0 then
-    Some (100.0 *. Float.of_int paired_read /. Float.of_int paired_input)
-  else
-    match rows with
-    | [ row ] -> Observed.to_option row.cache_hit_pct
-    | [] | _ :: _ :: _ -> None
-
-let grouped_keeper_spend_rows t : company_spend_group list =
-  let rows = keeper_spend_rows t in
-  let comp_tbl : (string, keeper_spend_row list) Hashtbl.t = Hashtbl.create 8 in
-  List.iter
-    (fun (r : keeper_spend_row) ->
-      let prev =
-        match Hashtbl.find_opt comp_tbl r.company with Some xs -> xs | None -> []
-      in
-      Hashtbl.replace comp_tbl r.company (r :: prev))
-    rows;
-  Hashtbl.fold
-    (fun company rev_members acc ->
-      let members = List.stable_sort compare_keeper_spend (List.rev rev_members) in
-      let total_cost_usd =
-        List.fold_left
-          (fun s (m : keeper_spend_row) -> s +. m.cost_usd)
-          0.0 members
-      in
-      let cost_complete = List.for_all (fun (m : keeper_spend_row) -> m.cost_complete) members in
-      { company; total_cost_usd; cost_complete; members } :: acc)
-    comp_tbl []
-  |> List.sort (fun (a : company_spend_group) (b : company_spend_group) ->
-         let c = Float.compare b.total_cost_usd a.total_cost_usd in
-         if c <> 0 then c else String.compare a.company b.company)
-
-let keeper_spend_display_rows t : keeper_spend_row list =
-  List.concat_map
-    (fun (g : company_spend_group) -> g.members)
-    (grouped_keeper_spend_rows t)
-
-let selected_keeper_spend_row t =
-  let rows = keeper_spend_display_rows t in
-  List.nth_opt rows (Text_util.clamp_index (List.length rows) t.selected_index)
-
-let company_spend_rollups t =
-  let rows = keeper_spend_rows t in
-  let tbl : (string, int * int * int * float * bool) Hashtbl.t = Hashtbl.create 8 in
-  List.iter
-    (fun (r : keeper_spend_row) ->
-      let kc, calls, turns, cost, complete =
-        match Hashtbl.find_opt tbl r.company with
-        | Some v -> v
-        | None -> (0, 0, 0, 0.0, true)
-      in
-      Hashtbl.replace tbl r.company
-        (kc + 1, calls + r.calls, turns + r.turns, cost +. r.cost_usd,
-         complete && r.cost_complete))
-    rows;
-  Hashtbl.fold
-    (fun company (keeper_count, calls, turns, cost_usd, cost_complete) acc ->
-      { company; keeper_count; calls; turns; cost_usd; cost_complete } :: acc)
-    tbl []
-  |> List.sort (fun a b ->
-         let c = Float.compare b.cost_usd a.cost_usd in
-         if c <> 0 then c else String.compare a.company b.company)
-
-let tool_entry ~name t =
-  Option.bind (Observed.to_option (Tool_dashboard.catalog t.tools_dashboard)) (fun dashboard ->
-    List.find_opt (fun (entry : Wire_runtime.tool_catalog_entry) -> String.equal entry.name name)
-      dashboard.entries)
-
-let tool_backend ~name t =
-  match tool_entry ~name t with
-  | Some entry -> entry.backend_name
-  | None -> name
-
-let tool_detail ~name t =
-  Tool_usage.detail ~tool:(tool_backend ~name t) t.tool_usage
-
-let filtered_tool_catalog_entries t =
-  let entries = match Observed.to_option (Tool_dashboard.catalog t.tools_dashboard) with
-    | Some dashboard -> dashboard.entries
-    | None -> []
-  in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then entries
-  else
-    List.filter
-      (fun (e : Wire_runtime.tool_catalog_entry) ->
-        Text_util.contains_ci ~needle:q e.name
-        || Text_util.contains_ci ~needle:q e.backend_name
-        || Text_util.contains_ci ~needle:q e.domain
-        || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q) e.family
-        || List.exists (Text_util.contains_ci ~needle:q) e.public_names
-        || List.exists (Text_util.contains_ci ~needle:q) e.surfaces
-        ||
-        match e.description with
-        | Some d -> Text_util.contains_ci ~needle:q d
-        | None -> false)
-      entries
-
-(* The declaration orders the groups this build knows. A newer server's
-   groups follow, by name. *)
-let compare_domains a b =
-  match Tool_domain.of_wire a, Tool_domain.of_wire b with
-  | Some x, Some y -> Stdlib.compare x y
-  | Some _, None -> -1
-  | None, Some _ -> 1
-  | None, None -> String.compare a b
-
-let catalog_calls entries =
-  let add (seen, sum, reported) (entry : Wire_runtime.tool_catalog_entry) =
-    if String_set.mem entry.backend_name seen then seen, sum, reported
-    else
-      let seen = String_set.add entry.backend_name seen in
-      match entry.observation with
-      | None -> seen, sum, reported
-      | Some stats -> seen, sum + stats.calls, reported + 1
-  in
-  let seen, sum, reported = List.fold_left add (String_set.empty, 0, 0) entries in
-  if reported = 0 then Unreported_calls
-  else if reported = String_set.cardinal seen then Observed_calls sum
-  else Partial_calls sum
-
-let group_tools entries : tool_domain_group list =
-  let dom_tbl : (string, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
-    Hashtbl.create (List.length Tool_domain.all)
-  in
-  List.iter
-    (fun (e : Wire_runtime.tool_catalog_entry) ->
-      let prev =
-        match Hashtbl.find_opt dom_tbl e.domain with Some xs -> xs | None -> []
-      in
-      Hashtbl.replace dom_tbl e.domain (e :: prev))
-    entries;
-  let cmp_tool (a : Wire_runtime.tool_catalog_entry)
-      (b : Wire_runtime.tool_catalog_entry) =
-    let c =
-      match a.observation, b.observation with
-      | Some left, Some right -> Int.compare right.calls left.calls
-      | Some _, None -> -1
-      | None, Some _ -> 1
-      | None, None -> 0
-    in
-    if c <> 0 then c else String.compare a.name b.name
-  in
-  Hashtbl.fold
-    (fun domain items acc ->
-      let fam_tbl : (string option, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
-        Hashtbl.create (List.length items)
-      in
-      List.iter
-        (fun (e : Wire_runtime.tool_catalog_entry) ->
-          let prev =
-            match Hashtbl.find_opt fam_tbl e.family with
-            | Some xs -> xs
-            | None -> []
-          in
-          Hashtbl.replace fam_tbl e.family (e :: prev))
-        items;
-      let families =
-        Hashtbl.fold
-          (fun family tools facc ->
-            { family; tools = List.sort cmp_tool tools } :: facc)
-          fam_tbl []
-        |> List.sort (fun (a : tool_family_group) (b : tool_family_group) ->
-               Option.compare String.compare a.family b.family)
-      in
-      let total_calls = catalog_calls items in
-      { domain; families; total_calls } :: acc)
-    dom_tbl []
-  |> List.sort (fun (a : tool_domain_group) (b : tool_domain_group) ->
-         compare_domains a.domain b.domain)
-
-let locate_tool ~index groups =
-  let rec domain header remaining = function
-    | [] -> None
-    | (group : tool_domain_group) :: rest ->
-      let has_families = List.length group.families > 1 in
-      let rec family cursor remaining first = function
-        | [] -> domain cursor remaining rest
-        | (group : tool_family_group) :: more ->
-          let count = List.length group.tools in
-          let start = if has_families then cursor + 1 else cursor in
-          if remaining >= count then family (start + count) (remaining - count) false more
-          else
-            let item_row = start + remaining in
-            let header_row =
-              if remaining > 0 then item_row else if first then header else cursor
-            in
-            Option.map (fun entry -> { entry; header_row; item_row })
-              (List.nth_opt group.tools remaining)
-      in
-      family (header + 1) remaining true group.families
-  in
-  domain 0 index groups
-
-let tool_catalog_after_move t ~delta =
-  let entries = filtered_tool_catalog_entries t in
-  let count = List.length entries in
-  let groups = group_tools entries in
-  let current = Text_util.clamp_index count t.tools_catalog_selected_index in
-  let index = Text_util.clamp_index count (current + delta) in
-  let selected = locate_tool ~index groups in
-  index, { groups; count; selected }
-
-let tool_catalog t = snd (tool_catalog_after_move t ~delta:0)
-
-let selected_tool_catalog_entry t =
-  Option.map (fun selected -> selected.entry) (tool_catalog t).selected
-
-let mcp_client_read_failures t =
-  match Observed.to_option t.mcp_clients with
-  | Some (snap : Wire_runtime.mcp_clients_snapshot) -> snap.read_failures
-  | None -> []
-
-let filtered_mcp_clients t =
-  let items =
-    match Observed.to_option t.mcp_clients with
-    | Some (snap : Wire_runtime.mcp_clients_snapshot) -> snap.clients
-    | None -> []
-  in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then items
-  else
-    List.filter
-      (fun (c : Wire_runtime.mcp_client_row) ->
-        Text_util.contains_ci ~needle:q c.name
-        || Text_util.contains_ci ~needle:q c.agent_type
-        || Text_util.contains_ci ~needle:q c.status
-        || (match c.keeper_name with
-            | Some k -> Text_util.contains_ci ~needle:q k
-            | None -> false)
-        || List.exists (Text_util.contains_ci ~needle:q) c.capabilities)
-      items
-
-let connector_name_page ~connector_id ~scope t =
-  Connector_names_map.find_opt (connector_id, scope) t.connector_names
-  |> Option.value ~default:Observed.unreported
-
-let update_connector_name_page ~connector_id ~scope update t =
-  let page = update (connector_name_page ~connector_id ~scope t) in
-  { t with
-    connector_names = Connector_names_map.add (connector_id, scope) page t.connector_names }
-
-let connector_target_names ~connector_id ~scope t =
-  Observed.to_option (connector_name_page ~connector_id ~scope t)
-  |> Option.fold ~none:[] ~some:(fun (page : Wire_runtime.connector_names_page) -> page.mappings)
-
-let connector_channel_names ~connector_id =
-  connector_target_names ~connector_id ~scope:Wire_runtime.Channel_names
-
-let connector_channel_name ~connector_id ~channel_id t =
-  List.find_map
-    (fun (m : Wire_runtime.connector_name_mapping) ->
-      if String.equal m.id channel_id then Some m.name else None)
-    (connector_channel_names ~connector_id t)
-
-let connector_bindings (c : Wire_runtime.connector_row) =
-  match c.configured_bindings with
-  | Some (Wire_runtime.Bindings_read bindings) -> bindings
-  | Some (Wire_runtime.Bindings_unreadable _) | None -> []
-
-let filtered_connectors t =
-  let cs =
-    match Observed.to_option t.connectors with
-    | Some xs -> xs
-    | None -> []
-  in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then cs
-  else
-    List.filter
-      (fun (c : Wire_runtime.connector_row) ->
-        Text_util.contains_ci ~needle:q c.connector_id
-        || Text_util.contains_ci ~needle:q c.display_name
-        || List.exists
-             (fun (b : Wire_runtime.connector_binding) ->
-               let channel_name =
-                 match b.target with
-                 | Wire_runtime.Channel_target channel_id ->
-                     connector_channel_name ~connector_id:c.connector_id
-                       ~channel_id t
-                 | Wire_runtime.Server_target _ -> None
-               in
-               Text_util.contains_ci ~needle:q (Wire_runtime.binding_target_id b.target)
-               || Text_util.contains_ci ~needle:q b.keeper_name
-               || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
-                    channel_name)
-             (connector_bindings c)
-        ||
-        match c.error with
-        | Some err -> Text_util.contains_ci ~needle:q err
-        | None -> false)
-      cs
-
-let keeps_binding_rows (c : Wire_runtime.connector_row) =
-  Option.is_some c.configured_bindings
-
-let bindable_connectors t = List.filter keeps_binding_rows (filtered_connectors t)
-
-let filtered_addon_instances t =
-  let items =
-    match Observed.to_option t.lane_addons with
-    | Some snap -> snap.instances
-    | None -> []
-  in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then items
-  else
-    List.filter
-      (fun (inst : Wire_runtime.addon_instance) ->
-        Text_util.contains_ci ~needle:q inst.title
-        || Text_util.contains_ci ~needle:q inst.addon_id
-        || Text_util.contains_ci ~needle:q inst.instance_id
-        || (match inst.execution_kind with
-            | Some k -> Text_util.contains_ci ~needle:q k
-            | None -> false)
-        || List.exists (Text_util.contains_ci ~needle:q) inst.action_names)
-      items
-
-let declaration_for_addon (inst : Wire_runtime.addon_instance) t =
-  match Observed.to_option t.lane_addons with
-  | None -> None
-  | Some snap ->
-      List.find_opt
-        (fun (d : Wire_runtime.addon_declaration) ->
-          Option.equal String.equal d.instance_id (Some inst.instance_id)
-          || Option.equal String.equal inst.config_declaration_id (Some d.id)
-          || String.equal d.id inst.addon_id)
-        snap.declarations
-
-let selected_addon_instance t =
-  let items = filtered_addon_instances t in
-  List.nth_opt items (Text_util.clamp_index (List.length items) t.addon_selected_index)
-
-let selected_live_machine t =
-  match selected_addon_instance t with
-  | Some inst -> (
-      match inst.runtime_presence, inst.phase with
-      | Addon_live, (Addon_attached | Addon_observing) ->
-          Option.map
-            (fun source -> (source, inst.instance_id))
-            (Wire_machine_stream.source_of_addon_id inst.addon_id)
-      | Addon_live, (Addon_detaching | Addon_detached | Addon_failed | Addon_phase_other _)
-      | Addon_retained, _ -> None)
-  | None -> None
-
-let open_machine_view ~instance_id source t =
-  let subscription = { Wire_machine_stream.source; id = t.next_machine_view_id } in
-  {
-    t with
-    machine_view = Some { subscription; instance_id; publication = None;
-                          screen = Screen_waiting; screen_read = Screen_idle };
-    next_machine_view_id = t.next_machine_view_id + 1;
-  }
-
-let close_machine_view ?(restore_selection = false) t =
-  match t.machine_view with
-  | Some view when restore_selection ->
-      let addon_selected_index =
-        filtered_addon_instances t
-        |> List.find_index (fun (row : Wire_runtime.addon_instance) ->
-               String.equal row.instance_id view.instance_id)
-        |> Option.value ~default:t.addon_selected_index
-      in
-      { t with machine_view = None; addon_selected_index }
-  | Some _ -> { t with machine_view = None }
-  | None -> t
-
-let apply_machine_publication ~subscription publication t =
-  match t.machine_view with
-  | Some view when Wire_machine_stream.equal_subscription subscription view.subscription ->
-      (* A new frame keeps the last picture on screen until its own arrives. *)
-      let screen, screen_read, read =
-        match publication, view.screen_read with
-        | Wire_machine_stream.Frame _, Screen_idle ->
-            view.screen, Screen_reading { again = false }, Some subscription
-        | Wire_machine_stream.Frame _, Screen_reading _ ->
-            view.screen, Screen_reading { again = true }, None
-        | (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable), Screen_idle ->
-            Screen_waiting, Screen_idle, None
-        | (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable), Screen_reading _ ->
-            Screen_waiting, Screen_reading { again = false }, None
-      in
-      ( { t with machine_view = Some { view with publication = Some publication; screen; screen_read } },
-        read )
-  | Some _ | None -> t, None
-
-let apply_machine_screen ~subscription result t =
-  match t.machine_view with
-  | Some view when Wire_machine_stream.equal_subscription subscription view.subscription ->
-      (* A picture that returns after the machine stopped is not shown. *)
-      let screen =
-        match view.publication, result with
-        | Some (Wire_machine_stream.Frame _), Ok picture -> Screen_shown picture
-        | Some (Wire_machine_stream.Frame _), Error reason -> Screen_failed reason
-        | Some (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable), (Ok _ | Error _)
-        | None, (Ok _ | Error _) -> view.screen
-      in
-      let screen_read, read =
-        match view.screen_read with
-        | Screen_reading { again = true } -> Screen_reading { again = false }, Some subscription
-        | Screen_reading { again = false } | Screen_idle -> Screen_idle, None
-      in
-      ({ t with machine_view = Some { view with screen; screen_read } }, read)
-  | Some _ | None -> t, None
-
-let filtered_browser_clients t =
-  let items =
-    match Observed.to_option t.browser_lane with
-    | Some bl -> bl.clients
-    | None -> []
-  in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then items
-  else
-    List.filter
-      (fun (c : Wire_runtime.browser_client_row) ->
-        Text_util.contains_ci ~needle:q c.client_id
-        || Text_util.contains_ci ~needle:q c.browser
-        || Text_util.contains_ci ~needle:q c.transport
-        || (match c.space with
-            | Some sp -> Text_util.contains_ci ~needle:q sp.space_name
-            | None -> false)
-        || (match c.ownership with
-            | Some o -> Text_util.contains_ci ~needle:q o
-            | None -> false)
-        || List.exists
-             (fun (act : Wire_runtime.browser_interaction_row) ->
-               Text_util.contains_ci ~needle:q act.action
-               ||
-               match act.actor with
-               | Some a -> Text_util.contains_ci ~needle:q a
-               | None -> false)
-             c.interactions)
-      items
-
-let selected_browser_client t =
-  let items = filtered_browser_clients t in
-  List.nth_opt items
-    (Text_util.clamp_index (List.length items) t.browser_client_selected_index)
-
-let filtered_browser_tabs t =
-  match selected_browser_client t with
-  | None -> []
-  | Some cl -> (
-      match Observed.to_option (browser_tabs_for ~client_id:cl.client_id t) with
-      | None -> []
-      | Some resp ->
-          let q = String.trim t.filter_query in
-          if String.equal q "" then resp.tabs
-          else
-            List.filter
-              (fun (tb : Wire_runtime.browser_tab_row) ->
-                Text_util.contains_ci ~needle:q tb.title
-                || Text_util.contains_ci ~needle:q tb.url
-                ||
-                match tb.label with
-                | Some l -> Text_util.contains_ci ~needle:q l
-                | None -> false)
-              resp.tabs)
-
-let selected_browser_tab t =
-  let items = filtered_browser_tabs t in
-  List.nth_opt items
-    (Text_util.clamp_index (List.length items) t.browser_tab_selected_index)
-
-let apply_browser_tabs ~observed_at ~client_id resp t =
-  let selected_client_matches =
-    match selected_browser_client t with
-    | Some cl -> String.equal cl.client_id client_id
-    | None -> false
-  in
-  let prev_tab_id =
-    if selected_client_matches then
-      Option.map
-        (fun (tb : Wire_runtime.browser_tab_row) -> tb.id)
-        (selected_browser_tab t)
-    else None
-  in
-  let next_map =
-    let held =
-      Option.value ~default:Observed.unreported
-        (String_map.find_opt client_id t.browser_tabs)
-    in
-    String_map.add client_id
-      (Observed.settle (Observed.answer ~observed_at resp) held)
-      t.browser_tabs
-  in
-  if not selected_client_matches then
-    { t with browser_tabs = next_map }
-  else
-    let next_t = { t with browser_tabs = next_map } in
-    let tabs = filtered_browser_tabs next_t in
-    let idx =
-      match prev_tab_id with
-      | Some want_id ->
-          let rec find i = function
-            | [] -> 0
-            | (tb : Wire_runtime.browser_tab_row) :: rest ->
-                if Int.equal tb.id want_id then i else find (i + 1) rest
-          in
-          find 0 tabs
-      | None -> 0
-    in
-    let scroll =
-      if idx = 0 then 0
-      else
-        Store_scroll.adjust_scroll ~scroll:t.browser_tab_scroll_offset idx
-    in
-    {
-      next_t with
-      browser_tab_selected_index = idx;
-      browser_tab_scroll_offset = scroll;
-    }
-
-let job_runs t =
-  Job_runs.matching ~query:t.filter_query
-    (Option.value ~default:[] (Observed.to_option t.exact_lane_runs))
-
-let selected_job_run t =
-  let runs = job_runs t in
-  List.nth_opt runs (Text_util.clamp_index (List.length runs) t.selected_index)
-
-let selected_connector t =
-  let cs = filtered_connectors t in
-  List.nth_opt cs (Text_util.clamp_index (List.length cs) t.connector_selected_index)
-
-let selected_connector_binding t =
-  Option.bind (selected_connector t) (fun c ->
-    let bindings = connector_bindings c in
-    List.nth_opt bindings
-      (Text_util.clamp_index (List.length bindings) t.connector_binding_selected_index))
-
-(* A refresh can shrink the selected connector's binding list; the stored index
-   stays on a row the screen draws. *)
-let apply_connectors ~observed_at connectors t =
-  let t =
-    {
-      t with
-      connectors =
-        Observed.settle (Observed.answer ~observed_at connectors) t.connectors;
-    }
-  in
-  let length =
-    match selected_connector t with
-    | Some c -> List.length (connector_bindings c)
-    | None -> 0
-  in
-  let connector_binding_selected_index =
-    Text_util.clamp_index length t.connector_binding_selected_index
-  in
-  {
-    t with
-    connector_binding_selected_index;
-    connector_binding_scroll_offset =
-      Int.min t.connector_binding_scroll_offset connector_binding_selected_index;
-  }
+  Runtime_state.set_tab next_tab t
 
 let visual_row_for_selection t ~selected_index =
-  match t.active_tab with
+  match t.Runtime_state.active_tab with
   | Nav.Runtime_efficiency_spend ->
-      let groups = grouped_keeper_spend_rows t in
+      let groups = Runtime_spend_store.grouped_keeper_spend_rows t in
       let rec walk vis_row item_idx = function
         | [] -> (selected_index, selected_index)
-        | (g : company_spend_group) :: rest ->
-            let n = List.length g.members in
+        | (g : Runtime_spend_store.company_spend_group) :: rest ->
+            let n = List.length g.Runtime_spend_store.members in
             if selected_index < item_idx + n then
               let offset = selected_index - item_idx in
               let row = vis_row + 1 + offset in
@@ -2576,27 +62,25 @@ let visual_row_for_selection t ~selected_index =
   | Nav.Runtime_addons_browser ->
       (selected_index, selected_index)
 
-let reset_detail_scroll t = { t with detail_scroll_offset = 0 }
-
 let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t =
-  match t.active_tab with
-  | Nav.Runtime_models -> map_models (Models_keys.scroll delta) t
+  match t.Runtime_state.active_tab with
+  | Nav.Runtime_models -> Runtime_spend_store.map_models (Models_keys.scroll delta) t
   | Nav.Runtime_efficiency_spend ->
-      let len = List.length (keeper_spend_display_rows t) in
-      let selected_index = Text_util.clamp_index len (t.selected_index + delta) in
+      let len = List.length (Runtime_spend_store.keeper_spend_display_rows t) in
+      let selected_index = Text_util.clamp_index len (t.Runtime_state.selected_index + delta) in
       let header_row, vis_row = visual_row_for_selection t ~selected_index in
       let scroll_offset =
-        adjust_grouped_scroll ?viewport_rows ~scroll:t.scroll_offset ~header_row
+        adjust_grouped_scroll ?viewport_rows ~scroll:t.Runtime_state.scroll_offset ~header_row
           vis_row
       in
-      { t with selected_index; scroll_offset }
+      { t with Runtime_state.selected_index; scroll_offset }
   | Nav.Runtime_job_runs ->
-      let runs = job_runs t in
-      { t with selected_index = Text_util.clamp_index (List.length runs) (t.selected_index + delta) }
+      let runs = Runtime_lane_runs_store.job_runs t in
+      { t with Runtime_state.selected_index = Text_util.clamp_index (List.length runs) (t.Runtime_state.selected_index + delta) }
   | Nav.Runtime_tools_usage -> (
-      match t.tools_subview with
-      | Tools_usage_calls ->
-          let buckets_n = Tool_usage.bucket_count (selected_tool_usage t) in
+      match t.Runtime_state.tools_subview with
+      | Runtime_state.Tools_usage_calls ->
+          let buckets_n = Tool_usage.bucket_count (Runtime_tools_store.selected_tool_usage t) in
           let max_scroll =
             match max_detail_scroll with
             | Some ms -> max 0 ms
@@ -2605,64 +89,64 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                 max 0 (buckets_n - vis)
           in
           let scroll_offset =
-            Store_scroll.clamp_scroll ~max_scroll (t.scroll_offset + delta)
+            Store_scroll.clamp_scroll ~max_scroll (t.Runtime_state.scroll_offset + delta)
           in
-          { t with scroll_offset }
-      | Tools_catalog_tree ->
-          let tools_catalog_selected_index, catalog = tool_catalog_after_move t ~delta in
+          { t with Runtime_state.scroll_offset }
+      | Runtime_state.Tools_catalog_tree ->
+          let tools_catalog_selected_index, catalog = Runtime_tools_store.tool_catalog_after_move t ~delta in
           let header_row, vis_row =
-            match catalog.selected with
-            | Some item -> item.header_row, item.item_row
+            match catalog.Runtime_tools_store.selected with
+            | Some item -> item.Runtime_tools_store.header_row, item.Runtime_tools_store.item_row
             | None -> 0, 0
           in
           let tools_catalog_scroll_offset =
             adjust_grouped_scroll ?viewport_rows
-              ~scroll:t.tools_catalog_scroll_offset ~header_row vis_row
+              ~scroll:t.Runtime_state.tools_catalog_scroll_offset ~header_row vis_row
           in
           {
             t with
-            tools_catalog_selected_index;
+            Runtime_state.tools_catalog_selected_index;
             tools_catalog_scroll_offset;
           }
-      | Tools_keeper_skills ->
+      | Runtime_state.Tools_keeper_skills ->
           if pane_index = 1 then
-            let len = List.length (filtered_skill_surfaces t) in
+            let len = List.length (Runtime_skills_store.filtered_skill_surfaces t) in
             let skill_selected_index =
-              Text_util.clamp_index len (t.skill_selected_index + delta)
+              Text_util.clamp_index len (t.Runtime_state.skill_selected_index + delta)
             in
             let skill_scroll_offset =
               Store_scroll.adjust_scroll ?viewport_rows
-                ~scroll:t.skill_scroll_offset skill_selected_index
+                ~scroll:t.Runtime_state.skill_scroll_offset skill_selected_index
             in
-            { t with skill_selected_index; skill_scroll_offset }
+            { t with Runtime_state.skill_selected_index; skill_scroll_offset }
           else
             let max_scroll =
               match max_detail_scroll with
               | Some ms -> max 0 ms
               | None -> (
-                  match Observed.to_option (Tool_dashboard.current_surface t.tools_dashboard) with
+                  match Observed.to_option (Tool_dashboard.current_surface t.Runtime_state.tools_dashboard) with
                   | Some (Wire_runtime.Keeper_surface_available s) ->
                       let vis = max 1 (Option.value viewport_rows ~default:10) in
                       max 0 (List.length s.tools + 8 - vis)
                   | Some (Keeper_surface_unavailable _) | None -> 0)
             in
             let scroll_offset =
-              Store_scroll.clamp_scroll ~max_scroll (t.scroll_offset + delta)
+              Store_scroll.clamp_scroll ~max_scroll (t.Runtime_state.scroll_offset + delta)
             in
-            { t with scroll_offset }
-      | Tools_quality_gate ->
+            { t with Runtime_state.scroll_offset }
+      | Runtime_state.Tools_quality_gate ->
           if pane_index = 1 then
             let max_scroll =
               match max_detail_scroll with
               | Some ms -> max 0 ms
               | None -> (
                   let rej_n =
-                    match Observed.to_option t.gate_tool_events with
+                    match Observed.to_option t.Runtime_state.gate_tool_events with
                     | Some ev -> List.length ev.tool_rejections
                     | None -> 0
                   in
                   let wait_n =
-                    match Observed.to_option t.keeper_waiting_inventory with
+                    match Observed.to_option t.Runtime_state.keeper_waiting_inventory with
                     | Some (_, inv) -> List.length inv.rows
                     | None -> 0
                   in
@@ -2671,15 +155,15 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
             in
             let detail_scroll_offset =
               Store_scroll.clamp_scroll ~max_scroll
-                (t.detail_scroll_offset + delta)
+                (t.Runtime_state.detail_scroll_offset + delta)
             in
-            { t with detail_scroll_offset }
+            { t with Runtime_state.detail_scroll_offset }
           else
             let max_scroll =
               match max_detail_scroll with
               | Some ms -> max 0 ms
               | None -> (
-                  match Observed.to_option t.tool_quality with
+                  match Observed.to_option t.Runtime_state.tool_quality with
                   | Some tq ->
                       let vis = max 1 (Option.value viewport_rows ~default:10) in
                       let total_lines =
@@ -2696,112 +180,112 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                   | None -> 0)
             in
             let scroll_offset =
-              Store_scroll.clamp_scroll ~max_scroll (t.scroll_offset + delta)
+              Store_scroll.clamp_scroll ~max_scroll (t.Runtime_state.scroll_offset + delta)
             in
-            { t with scroll_offset }
-      | Tools_prompts_presets ->
+            { t with Runtime_state.scroll_offset }
+      | Runtime_state.Tools_prompts_presets ->
           if pane_index = 1 then
             let max_scroll =
               match max_detail_scroll with Some ms -> max 0 ms | None -> 200
             in
             let detail_scroll_offset =
               Store_scroll.clamp_scroll ~max_scroll
-                (t.detail_scroll_offset + delta)
+                (t.Runtime_state.detail_scroll_offset + delta)
             in
-            { t with detail_scroll_offset }
+            { t with Runtime_state.detail_scroll_offset }
           else
-            let len = pp_section_len t in
+            let len = Runtime_prompts_store.pp_section_len t in
             let pp_selected_index =
-              Text_util.clamp_index len (t.pp_selected_index + delta)
+              Text_util.clamp_index len (t.Runtime_state.pp_selected_index + delta)
             in
             let pp_scroll_offset =
               Store_scroll.adjust_scroll ?viewport_rows
-                ~scroll:t.pp_scroll_offset pp_selected_index
+                ~scroll:t.Runtime_state.pp_scroll_offset pp_selected_index
             in
-            let changed = not (Int.equal pp_selected_index t.pp_selected_index) in
+            let changed = not (Int.equal pp_selected_index t.Runtime_state.pp_selected_index) in
             let preset_detail =
-              if changed && equal_prompts_presets_section t.pp_section Sec_presets
+              if changed && Runtime_state.equal_prompts_presets_section t.Runtime_state.pp_section Runtime_state.Sec_presets
               then Observed.absent
-              else t.preset_detail
+              else t.Runtime_state.preset_detail
             in
             {
               t with
               pp_selected_index;
               pp_scroll_offset;
               preset_detail;
-              detail_scroll_offset =
-                (if changed then 0 else t.detail_scroll_offset);
+              Runtime_state.detail_scroll_offset =
+                (if changed then 0 else t.Runtime_state.detail_scroll_offset);
             })
   | Nav.Runtime_connectors ->
       (* Panes: 0 connectors, 1 the selected connector's bindings, 2 MCP
          clients. *)
       if pane_index = 2 then
-        let len = List.length (filtered_mcp_clients t) in
+        let len = List.length (Runtime_mcp_store.filtered_mcp_clients t) in
         let mcp_client_selected_index =
-          Text_util.clamp_index len (t.mcp_client_selected_index + delta)
+          Text_util.clamp_index len (t.Runtime_state.mcp_client_selected_index + delta)
         in
         let mcp_client_scroll_offset =
           Store_scroll.adjust_scroll ?viewport_rows
-            ~scroll:t.mcp_client_scroll_offset mcp_client_selected_index
+            ~scroll:t.Runtime_state.mcp_client_scroll_offset mcp_client_selected_index
         in
-        { t with mcp_client_selected_index; mcp_client_scroll_offset }
+        { t with Runtime_state.mcp_client_selected_index; mcp_client_scroll_offset }
       else if pane_index = 1 then
         let len =
-          match selected_connector t with
-          | Some c -> List.length (connector_bindings c)
+          match Runtime_connectors_store.selected_connector t with
+          | Some c -> List.length (Runtime_connectors_store.connector_bindings c)
           | None -> 0
         in
         let connector_binding_selected_index =
-          Text_util.clamp_index len (t.connector_binding_selected_index + delta)
+          Text_util.clamp_index len (t.Runtime_state.connector_binding_selected_index + delta)
         in
         let connector_binding_scroll_offset =
           Store_scroll.adjust_scroll ?viewport_rows
-            ~scroll:t.connector_binding_scroll_offset
+            ~scroll:t.Runtime_state.connector_binding_scroll_offset
             connector_binding_selected_index
         in
         {
           t with
-          connector_binding_selected_index;
+          Runtime_state.connector_binding_selected_index;
           connector_binding_scroll_offset;
         }
       else
-        let len = List.length (filtered_connectors t) in
+        let len = List.length (Runtime_connectors_store.filtered_connectors t) in
         let connector_selected_index =
-          Text_util.clamp_index len (t.connector_selected_index + delta)
+          Text_util.clamp_index len (t.Runtime_state.connector_selected_index + delta)
         in
         let connector_scroll_offset =
           Store_scroll.adjust_scroll ?viewport_rows
-            ~scroll:t.connector_scroll_offset connector_selected_index
+            ~scroll:t.Runtime_state.connector_scroll_offset connector_selected_index
         in
         let moved =
-          not (Int.equal connector_selected_index t.connector_selected_index)
+          not (Int.equal connector_selected_index t.Runtime_state.connector_selected_index)
         in
         {
           t with
           connector_selected_index;
           connector_scroll_offset;
-          connector_binding_selected_index =
-            (if moved then 0 else t.connector_binding_selected_index);
-          connector_binding_scroll_offset =
-            (if moved then 0 else t.connector_binding_scroll_offset);
+          Runtime_state.connector_binding_selected_index =
+            (if moved then 0 else t.Runtime_state.connector_binding_selected_index);
+          Runtime_state.connector_binding_scroll_offset =
+            (if moved then 0 else t.Runtime_state.connector_binding_scroll_offset);
         }
   | Nav.Runtime_addons_browser ->
-      if t.addon_catalog_mode then
+      if t.Runtime_state.addon_catalog_mode then
         if pane_index = 1 then
           let max_scroll =
             match max_detail_scroll with Some ms -> max 0 ms | None -> 0
           in
           let detail_scroll_offset =
             Store_scroll.clamp_scroll ~max_scroll
-              (t.detail_scroll_offset + delta)
+              (t.Runtime_state.detail_scroll_offset + delta)
           in
-          { t with detail_scroll_offset }
+          { t with Runtime_state.detail_scroll_offset }
         else
           let entries =
-            match Observed.to_option t.addon_package_catalog with
+            match Observed.to_option t.Runtime_state.addon_package_catalog with
             | None -> []
             | Some cat ->
-                let q = String.trim t.filter_query in
+                let q = String.trim t.Runtime_state.filter_query in
                 if String.equal q "" then cat.entries
                 else
                   List.filter
@@ -2822,375 +306,151 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
           in
           let len = List.length entries in
           let addon_catalog_selected_index =
-            Text_util.clamp_index len (t.addon_catalog_selected_index + delta)
+            Text_util.clamp_index len (t.Runtime_state.addon_catalog_selected_index + delta)
           in
           let addon_catalog_scroll_offset =
             Store_scroll.adjust_scroll ?viewport_rows
-              ~scroll:t.addon_catalog_scroll_offset
+              ~scroll:t.Runtime_state.addon_catalog_scroll_offset
               addon_catalog_selected_index
           in
           {
             t with
             addon_catalog_selected_index;
             addon_catalog_scroll_offset;
-            detail_scroll_offset = 0;
+            Runtime_state.detail_scroll_offset = 0;
           }
       else if pane_index = 1 then
-        match t.browser_right_focus with
+        match t.Runtime_state.browser_right_focus with
         | `Clients ->
-            let len = List.length (filtered_browser_clients t) in
+            let len = List.length (Runtime_browser_store.filtered_browser_clients t) in
             let browser_client_selected_index =
-              Text_util.clamp_index len (t.browser_client_selected_index + delta)
+              Text_util.clamp_index len (t.Runtime_state.browser_client_selected_index + delta)
             in
             let browser_client_scroll_offset =
               Store_scroll.adjust_scroll ?viewport_rows
-                ~scroll:t.browser_client_scroll_offset
+                ~scroll:t.Runtime_state.browser_client_scroll_offset
                 browser_client_selected_index
             in
             let changed =
               not
                 (Int.equal browser_client_selected_index
-                   t.browser_client_selected_index)
+                   t.Runtime_state.browser_client_selected_index)
             in
             {
               t with
               browser_client_selected_index;
               browser_client_scroll_offset;
-              browser_tab_selected_index =
-                (if changed then 0 else t.browser_tab_selected_index);
-              browser_tab_scroll_offset =
-                (if changed then 0 else t.browser_tab_scroll_offset);
+              Runtime_state.browser_tab_selected_index =
+                (if changed then 0 else t.Runtime_state.browser_tab_selected_index);
+              Runtime_state.browser_tab_scroll_offset =
+                (if changed then 0 else t.Runtime_state.browser_tab_scroll_offset);
             }
         | `Tabs ->
-            let len = List.length (filtered_browser_tabs t) in
+            let len = List.length (Runtime_browser_store.filtered_browser_tabs t) in
             let browser_tab_selected_index =
-              Text_util.clamp_index len (t.browser_tab_selected_index + delta)
+              Text_util.clamp_index len (t.Runtime_state.browser_tab_selected_index + delta)
             in
             let browser_tab_scroll_offset =
               Store_scroll.adjust_scroll ?viewport_rows
-                ~scroll:t.browser_tab_scroll_offset browser_tab_selected_index
+                ~scroll:t.Runtime_state.browser_tab_scroll_offset browser_tab_selected_index
             in
-            { t with browser_tab_selected_index; browser_tab_scroll_offset }
+            { t with Runtime_state.browser_tab_selected_index; browser_tab_scroll_offset }
       else
-        let len = List.length (filtered_addon_instances t) in
+        let len = List.length (Runtime_addons_store.filtered_addon_instances t) in
         let addon_selected_index =
-          Text_util.clamp_index len (t.addon_selected_index + delta)
+          Text_util.clamp_index len (t.Runtime_state.addon_selected_index + delta)
         in
         let addon_scroll_offset =
-          Store_scroll.adjust_scroll ?viewport_rows ~scroll:t.addon_scroll_offset
+          Store_scroll.adjust_scroll ?viewport_rows ~scroll:t.Runtime_state.addon_scroll_offset
             addon_selected_index
         in
-        { t with addon_selected_index; addon_scroll_offset }
+        { t with Runtime_state.addon_selected_index; addon_scroll_offset }
 
 let set_filter filter_query t =
   {
     t with
     filter_query;
-    selected_index = 0;
-    scroll_offset = 0;
-    connector_selected_index = 0;
-    connector_scroll_offset = 0;
-    connector_binding_selected_index = 0;
-    connector_binding_scroll_offset = 0;
-    mcp_client_selected_index = 0;
-    mcp_client_scroll_offset = 0;
-    tools_catalog_selected_index = 0;
-    tools_catalog_scroll_offset = 0;
-    skill_selected_index = 0;
-    skill_scroll_offset = 0;
-    pp_selected_index = 0;
-    pp_scroll_offset = 0;
-    addon_selected_index = 0;
-    addon_scroll_offset = 0;
-    browser_client_selected_index = 0;
-    browser_client_scroll_offset = 0;
-    browser_tab_selected_index = 0;
-    browser_tab_scroll_offset = 0;
-    detail_scroll_offset = 0;
+    Runtime_state.selected_index = 0;
+    Runtime_state.scroll_offset = 0;
+    Runtime_state.connector_selected_index = 0;
+    Runtime_state.connector_scroll_offset = 0;
+    Runtime_state.connector_binding_selected_index = 0;
+    Runtime_state.connector_binding_scroll_offset = 0;
+    Runtime_state.mcp_client_selected_index = 0;
+    Runtime_state.mcp_client_scroll_offset = 0;
+    Runtime_state.tools_catalog_selected_index = 0;
+    Runtime_state.tools_catalog_scroll_offset = 0;
+    Runtime_state.skill_selected_index = 0;
+    Runtime_state.skill_scroll_offset = 0;
+    Runtime_state.pp_selected_index = 0;
+    Runtime_state.pp_scroll_offset = 0;
+    Runtime_state.addon_selected_index = 0;
+    Runtime_state.addon_scroll_offset = 0;
+    Runtime_state.browser_client_selected_index = 0;
+    Runtime_state.browser_client_scroll_offset = 0;
+    Runtime_state.browser_tab_selected_index = 0;
+    Runtime_state.browser_tab_scroll_offset = 0;
+    Runtime_state.detail_scroll_offset = 0;
   }
 
 let mark_stale_all ~now t =
   {
     t with
-    usage_windows = Observed.invalidate t.usage_windows;
-    keeper_costs = Observed.invalidate t.keeper_costs;
-    efficiency = Observed.invalidate t.efficiency;
-    models_metrics = Observed.invalidate t.models_metrics;
-    runtime_metrics = Observed.invalidate t.runtime_metrics;
-    runtime_resolved = Observed.invalidate t.runtime_resolved;
-    setup_inventory = Observed.invalidate t.setup_inventory;
-    exact_lane_runs = Observed.invalidate t.exact_lane_runs;
-    exact_run_detail = Observed.invalidate t.exact_run_detail;
-    addon_declaration_doc = Observed.invalidate t.addon_declaration_doc;
+    Runtime_state.usage_windows = Observed.invalidate t.Runtime_state.usage_windows;
+    keeper_costs = Observed.invalidate t.Runtime_state.keeper_costs;
+    efficiency = Observed.invalidate t.Runtime_state.efficiency;
+    models_metrics = Observed.invalidate t.Runtime_state.models_metrics;
+    runtime_metrics = Observed.invalidate t.Runtime_state.runtime_metrics;
+    runtime_resolved = Observed.invalidate t.Runtime_state.runtime_resolved;
+    setup_inventory = Observed.invalidate t.Runtime_state.setup_inventory;
+    exact_lane_runs = Observed.invalidate t.Runtime_state.exact_lane_runs;
+    exact_run_detail = Observed.invalidate t.Runtime_state.exact_run_detail;
+    addon_declaration_doc = Observed.invalidate t.Runtime_state.addon_declaration_doc;
     pending_addon_decl_path = None;
     addon_last_action_receipt =
-      Observed.invalidate t.addon_last_action_receipt;
-    addon_slice = Observed.invalidate t.addon_slice;
-    browser_scene = Observed.invalidate t.browser_scene;
-    browser_screenshot = Observed.invalidate t.browser_screenshot;
-    browser_last_receipt = Observed.invalidate t.browser_last_receipt;
-    models = Models_store.invalidate t.models;
-    tool_usage = Tool_usage.invalidate ~now t.tool_usage;
-    tools_dashboard = Tool_dashboard.invalidate ~now t.tools_dashboard;
-    tool_quality = Observed.invalidate t.tool_quality;
+      Observed.invalidate t.Runtime_state.addon_last_action_receipt;
+    addon_slice = Observed.invalidate t.Runtime_state.addon_slice;
+    browser_scene = Observed.invalidate t.Runtime_state.browser_scene;
+    browser_screenshot = Observed.invalidate t.Runtime_state.browser_screenshot;
+    browser_last_receipt = Observed.invalidate t.Runtime_state.browser_last_receipt;
+    models = Models_store.invalidate t.Runtime_state.models;
+    tool_usage = Tool_usage.invalidate ~now t.Runtime_state.tool_usage;
+    tools_dashboard = Tool_dashboard.invalidate ~now t.Runtime_state.tools_dashboard;
+    tool_quality = Observed.invalidate t.Runtime_state.tool_quality;
     tool_quality_absent = false;
-    gate_tool_events = Observed.invalidate t.gate_tool_events;
+    gate_tool_events = Observed.invalidate t.Runtime_state.gate_tool_events;
     gate_tool_events_absent = false;
-    keeper_waiting_inventory = Observed.invalidate t.keeper_waiting_inventory;
-    keeper_waiting_inventory_absent_keepers = String_set.empty;
+    keeper_waiting_inventory = Observed.invalidate t.Runtime_state.keeper_waiting_inventory;
+    keeper_waiting_inventory_absent_keepers = Runtime_state.String_set.empty;
     keeper_board_attention_status =
-      String_map.map Observed.invalidate t.keeper_board_attention_status;
-    mcp_tools_list = Observed.invalidate t.mcp_tools_list;
-    skills = Observed.invalidate t.skills;
-    skill_editor_sources = Observed.invalidate t.skill_editor_sources;
+      Runtime_state.String_map.map Observed.invalidate t.Runtime_state.keeper_board_attention_status;
+    mcp_tools_list = Observed.invalidate t.Runtime_state.mcp_tools_list;
+    skills = Observed.invalidate t.Runtime_state.skills;
+    skill_editor_sources = Observed.invalidate t.Runtime_state.skill_editor_sources;
     skill_editor_sources_absent = false;
     skill_editor_sources_auth_denied = false;
-    skill_editor_tools = Observed.invalidate t.skill_editor_tools;
+    skill_editor_tools = Observed.invalidate t.Runtime_state.skill_editor_tools;
     skill_editor_tools_absent = false;
     skill_editor_tools_auth_denied = false;
-    skill_editor_loaded = Observed.invalidate t.skill_editor_loaded;
-    skill_editor_preview = Observed.invalidate t.skill_editor_preview;
-    async_requests = Observed.invalidate t.async_requests;
+    skill_editor_loaded = Observed.invalidate t.Runtime_state.skill_editor_loaded;
+    skill_editor_preview = Observed.invalidate t.Runtime_state.skill_editor_preview;
+    async_requests = Observed.invalidate t.Runtime_state.async_requests;
     async_requests_absent = false;
     async_requests_auth_denied = false;
-    prompts_catalog = Observed.invalidate t.prompts_catalog;
+    prompts_catalog = Observed.invalidate t.Runtime_state.prompts_catalog;
     prompts_absent = false;
-    presets_listing = Observed.invalidate t.presets_listing;
+    presets_listing = Observed.invalidate t.Runtime_state.presets_listing;
     presets_absent = false;
     presets_auth_denied = false;
-    preset_detail = Observed.invalidate t.preset_detail;
-    runtime_params = Observed.invalidate t.runtime_params;
+    preset_detail = Observed.invalidate t.Runtime_state.preset_detail;
+    runtime_params = Observed.invalidate t.Runtime_state.runtime_params;
     runtime_params_absent = false;
-    connectors = Observed.invalidate t.connectors;
-    browser_lane = Observed.invalidate t.browser_lane;
-    browser_tabs = String_map.map Observed.invalidate t.browser_tabs;
-    lane_addons = Observed.invalidate t.lane_addons;
-    lane_addon_asks = Observed.invalidate t.lane_addon_asks;
-    addon_package_catalog = Observed.invalidate t.addon_package_catalog;
-    addon_package_preview = Observed.invalidate t.addon_package_preview;
-    mcp_clients = Observed.invalidate t.mcp_clients;
-  }
-
-let toggle_addon_catalog_mode t =
-  {
-    t with
-    addon_catalog_mode = not t.addon_catalog_mode;
-    addon_catalog_selected_index = 0;
-    addon_catalog_scroll_offset = 0;
-  }
-
-let apply_addon_package_catalog ~observed_at cat t =
-  let len = List.length cat.Wire_runtime.entries in
-  {
-    t with
-    addon_package_catalog =
-      Observed.settle (Observed.answer ~observed_at cat) t.addon_package_catalog;
-    addon_catalog_selected_index = Text_util.clamp_index len t.addon_catalog_selected_index;
-  }
-
-let apply_addon_package_preview ~observed_at ~manifest_path prev t =
-  {
-    t with
-    addon_package_preview =
-      Observed.settle
-        (Observed.answer ~observed_at (manifest_path, prev))
-        t.addon_package_preview;
-  }
-
-let filtered_addon_catalog_entries t =
-  match Observed.to_option t.addon_package_catalog with
-  | None -> []
-  | Some cat ->
-      let q = String.trim t.filter_query in
-      if String.equal q "" then cat.entries
-      else
-        List.filter
-          (function
-            | Wire_runtime.Catalog_issue { path; message } ->
-                Text_util.contains_ci ~needle:q path || Text_util.contains_ci ~needle:q message
-            | Wire_runtime.Catalog_package
-                { manifest_path; title; description; ui_category; _ } ->
-                Text_util.contains_ci ~needle:q manifest_path
-                || Text_util.contains_ci ~needle:q title
-                || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
-                     description
-                || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
-                     ui_category)
-          cat.entries
-
-let selected_addon_catalog_entry t =
-  let xs = filtered_addon_catalog_entries t in
-  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.addon_catalog_selected_index)
-
-let addon_preview_for ~manifest_path t =
-  match Observed.to_option t.addon_package_preview with
-  | Some (p, prev) when String.equal p manifest_path -> Some prev
-  | Some _ | None -> None
-
-let apply_tool_quality ~observed_at tq t =
-  {
-    t with
-    tool_quality = Observed.settle (Observed.answer ~observed_at tq) t.tool_quality;
-    tool_quality_absent = false;
-  }
-
-let apply_gate_tool_events ~observed_at ev t =
-  {
-    t with
-    gate_tool_events =
-      Observed.settle (Observed.answer ~observed_at ev) t.gate_tool_events;
-    gate_tool_events_absent = false;
-  }
-
-let apply_keeper_waiting_inventory ~observed_at ~keeper inv t =
-  {
-    t with
-    keeper_waiting_inventory =
-      Observed.settle
-        (Observed.answer ~observed_at (keeper, inv))
-        t.keeper_waiting_inventory;
-    keeper_waiting_inventory_absent_keepers =
-      String_set.remove keeper t.keeper_waiting_inventory_absent_keepers;
-  }
-
-let keeper_board_attention_status_for ~keeper t =
-  match String_map.find_opt keeper t.keeper_board_attention_status with
-  | Some obs -> obs
-  | None -> Observed.absent
-
-let update_keeper_board_attention_status ~keeper f t =
-  let held =
-    match String_map.find_opt keeper t.keeper_board_attention_status with
-    | Some obs -> obs
-    | None -> Observed.unreported
-  in
-  {
-    t with
-    keeper_board_attention_status =
-      String_map.add keeper (f held) t.keeper_board_attention_status;
-  }
-
-let apply_keeper_board_attention_status ~observed_at ~keeper status t =
-  update_keeper_board_attention_status ~keeper
-    (Observed.settle (Observed.answer ~observed_at status))
-    t
-
-let is_keeper_waiting_inventory_absent ~keeper t =
-  String_set.mem keeper t.keeper_waiting_inventory_absent_keepers
-
-let mark_keeper_waiting_inventory_absent ~keeper t =
-  let keeper_waiting_inventory =
-    match Observed.to_option t.keeper_waiting_inventory with
-    | Some (k, _) when String.equal k keeper -> Observed.absent
-    | Some _ | None -> t.keeper_waiting_inventory
-  in
-  {
-    t with
-    keeper_waiting_inventory;
-    keeper_waiting_inventory_absent_keepers =
-      String_set.add keeper t.keeper_waiting_inventory_absent_keepers;
-  }
-
-let clear_keeper_waiting_inventory_absent ~keeper t =
-  {
-    t with
-    keeper_waiting_inventory_absent_keepers =
-      String_set.remove keeper t.keeper_waiting_inventory_absent_keepers;
-  }
-
-let keeper_waiting_inventory_for ~keeper t =
-  if is_keeper_waiting_inventory_absent ~keeper t then None
-  else
-    match Observed.to_option t.keeper_waiting_inventory with
-    | Some (k, inv) when String.equal k keeper -> Some inv
-    | Some _ | None -> None
-
-let apply_mcp_tools_list ~observed_at tools t =
-  {
-    t with
-    mcp_tools_list =
-      Observed.settle (Observed.answer ~observed_at tools) t.mcp_tools_list;
-  }
-
-let mcp_tool_schema_for ~name t =
-  match Observed.to_option t.mcp_tools_list with
-  | None -> None
-  | Some xs ->
-      List.find_opt
-        (fun (e : Wire_runtime.mcp_tool_schema_entry) ->
-          String.equal e.name name)
-        xs
-
-let apply_mcp_call_result ~observed_at res t =
-  {
-    t with
-    mcp_call_result =
-      Observed.settle (Observed.answer ~observed_at res) t.mcp_call_result;
-  }
-
-let next_mcp_rpc_id t =
-  let id = t.mcp_next_rpc_id in
-  ({ t with mcp_next_rpc_id = id + 1 }, id)
-
-let apply_exact_run_detail ~observed_at ~run_id detail t =
-  {
-    t with
-    exact_run_detail =
-      Observed.settle (Observed.answer ~observed_at (run_id, detail)) t.exact_run_detail;
-  }
-
-let exact_run_detail_for ~run_id t =
-  match Observed.to_option t.exact_run_detail with
-  | Some (id, d) when String.equal id run_id -> Some d
-  | Some _ | None -> None
-
-let apply_addon_declaration_doc ~observed_at ~source_path doc t =
-  {
-    t with
-    addon_declaration_doc =
-      Observed.settle
-        (Observed.answer ~observed_at (source_path, doc))
-        t.addon_declaration_doc;
-    pending_addon_decl_path = None;
-  }
-
-let apply_addon_action_receipt ~observed_at recp t =
-  {
-    t with
-    addon_last_action_receipt =
-      Observed.settle (Observed.answer ~observed_at recp) t.addon_last_action_receipt;
-  }
-
-let apply_addon_slice ~observed_at sl t =
-  { t with addon_slice = Observed.settle (Observed.answer ~observed_at sl) t.addon_slice }
-
-let addon_request_nonce =
-  let pid = Unix.getpid () in
-  let ms = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
-  Printf.sprintf "%d-%Lx" pid ms
-
-let next_addon_request_id t =
-  let n = t.addon_req_seq in
-  ( { t with addon_req_seq = n + 1 },
-    Printf.sprintf "tui-addon-%s-%d" addon_request_nonce n )
-
-let apply_browser_scene ~observed_at ~tab_id sc t =
-  {
-    t with
-    browser_scene =
-      Observed.settle (Observed.answer ~observed_at (tab_id, sc)) t.browser_scene;
-  }
-
-let apply_browser_screenshot ~observed_at ~tab_id shot t =
-  {
-    t with
-    browser_screenshot =
-      Observed.settle (Observed.answer ~observed_at (tab_id, shot)) t.browser_screenshot;
-  }
-
-let apply_browser_op_receipt ~observed_at recp t =
-  {
-    t with
-    browser_last_receipt =
-      Observed.settle (Observed.answer ~observed_at recp) t.browser_last_receipt;
+    connectors = Observed.invalidate t.Runtime_state.connectors;
+    browser_lane = Observed.invalidate t.Runtime_state.browser_lane;
+    browser_tabs = Runtime_state.String_map.map Observed.invalidate t.Runtime_state.browser_tabs;
+    lane_addons = Observed.invalidate t.Runtime_state.lane_addons;
+    lane_addon_asks = Observed.invalidate t.Runtime_state.lane_addon_asks;
+    addon_package_catalog = Observed.invalidate t.Runtime_state.addon_package_catalog;
+    addon_package_preview = Observed.invalidate t.Runtime_state.addon_package_preview;
+    mcp_clients = Observed.invalidate t.Runtime_state.mcp_clients;
   }

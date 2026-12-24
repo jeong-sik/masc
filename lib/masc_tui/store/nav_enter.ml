@@ -262,9 +262,9 @@ let enter_plan (m : Model.t) : enter_plan =
       | Nav.Work -> (
           match m.work.active_tab with
           | Nav.Work_pipeline -> (
-              if Model.is_work_goal_zoomed m then
+              if Pane_layout.is_work_goal_zoomed m then
                 if
-                  Option.equal Int.equal (Model.dive_work_json_pane_index m)
+                  Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m)
                     (Some m.nav.pane_index)
                 then Enter_noop
                 else
@@ -289,7 +289,7 @@ let enter_plan (m : Model.t) : enter_plan =
                         | None -> Enter_noop
               else
                 match m.nav.pane_index with
-                | 1 when Model.work_pipeline_has_linked_card m -> (
+                | 1 when Pane_layout.work_pipeline_has_linked_card m -> (
                     match Work_store.selected_verification m.work with
                     | Some v ->
                         Enter_open_inspector
@@ -300,9 +300,9 @@ let enter_plan (m : Model.t) : enter_plan =
                     | Some _ -> Enter_toggle_zoom
                     | None -> Enter_noop))
           | Nav.Work_tasks -> (
-              if Model.is_work_task_zoomed m then
+              if Pane_layout.is_work_task_zoomed m then
                 if
-                  Option.equal Int.equal (Model.dive_work_json_pane_index m)
+                  Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m)
                     (Some m.nav.pane_index)
                 then Enter_noop
                 else
@@ -310,7 +310,7 @@ let enter_plan (m : Model.t) : enter_plan =
                   | None -> Enter_noop
                   | Some tk ->
                       let on_verif_pane =
-                        if Model.task_dive_has_two_main_panes m tk.id then
+                        if Pane_layout.task_dive_has_two_main_panes m tk.id then
                           m.nav.pane_index = 1
                         else m.nav.pane_index = 0
                       in
@@ -427,11 +427,11 @@ let enter_plan (m : Model.t) : enter_plan =
           match m.runtime.active_tab with
           | Nav.Runtime_models -> Enter_noop
           | Nav.Runtime_job_runs -> (
-              match Runtime_store.selected_job_run m.runtime with
+              match Runtime_lane_runs_store.selected_job_run m.runtime with
               | Some run -> Enter_open_inspector (Nav.Exact_run_inspector run.run_id)
               | None -> Enter_noop)
           | Nav.Runtime_efficiency_spend -> (
-              match Runtime_store.selected_keeper_spend_row m.runtime with
+              match Runtime_spend_store.selected_keeper_spend_row m.runtime with
               | Some row ->
                   Enter_jump_keeper
                     {
@@ -442,21 +442,21 @@ let enter_plan (m : Model.t) : enter_plan =
               | None -> Enter_noop)
           | Nav.Runtime_tools_usage -> (
               match m.runtime.tools_subview with
-              | Runtime_store.Tools_catalog_tree -> (
-                  match Runtime_store.selected_tool_catalog_entry m.runtime with
+              | Runtime_state.Tools_catalog_tree -> (
+                  match Runtime_tools_store.selected_tool_catalog_entry m.runtime with
                   | Some entry ->
                       Enter_open_inspector (Nav.Tool_inspector entry.name)
                   | None -> Enter_noop)
-              | Runtime_store.Tools_keeper_skills
-                when Model.detail_pane_focused ~detail_index:1 m -> (
-                  match Runtime_store.selected_skill_surface m.runtime with
+              | Runtime_state.Tools_keeper_skills
+                when Pane_focus.detail_pane_focused ~detail_index:1 m -> (
+                  match Runtime_skills_store.selected_skill_surface m.runtime with
                   | Some sf ->
                       Enter_open_inspector (Nav.Skill_inspector sf.reference)
                   | None -> Enter_noop)
-              | Runtime_store.Tools_prompts_presets -> (
+              | Runtime_state.Tools_prompts_presets -> (
                   match m.runtime.pp_section with
-                  | Runtime_store.Sec_presets -> (
-                      match Runtime_store.selected_preset_manifest m.runtime with
+                  | Runtime_state.Sec_presets -> (
+                      match Runtime_prompts_store.selected_preset_manifest m.runtime with
                       | Some p ->
                           Enter_dispatch
                             [
@@ -467,18 +467,18 @@ let enter_plan (m : Model.t) : enter_plan =
                                 };
                             ]
                       | None -> Enter_noop)
-                  | Runtime_store.Sec_prompts
-                  | Runtime_store.Sec_params
-                  | Runtime_store.Sec_async_requests ->
+                  | Runtime_state.Sec_prompts
+                  | Runtime_state.Sec_params
+                  | Runtime_state.Sec_async_requests ->
                       Enter_noop)
-              | Runtime_store.Tools_usage_calls
-              | Runtime_store.Tools_keeper_skills
-              | Runtime_store.Tools_quality_gate ->
+              | Runtime_state.Tools_usage_calls
+              | Runtime_state.Tools_keeper_skills
+              | Runtime_state.Tools_quality_gate ->
                   Enter_noop)
           | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (
               (* The catalog lists installed packages only; there is no folder
                  to walk into (#56655). *)
-              match Runtime_store.selected_addon_catalog_entry m.runtime with
+              match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
               | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
                   Enter_dispatch
                     [
@@ -489,14 +489,14 @@ let enter_plan (m : Model.t) : enter_plan =
                         };
                     ]
               | Some (Wire_runtime.Catalog_issue _) | None -> Enter_noop)
-          | Nav.Runtime_addons_browser when Model.pane_focused m 0 ->
-              (match Option.bind (Runtime_store.selected_addon_instance m.runtime)
+          | Nav.Runtime_addons_browser when Pane_focus.pane_focused m 0 ->
+              (match Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
                        Wire_music.studio_instance with
               | Some id when Rbac.is_allowed m.auth_session Rbac.Admin_only ->
                   Enter_dispatch [Cmd.Open_terminal_program (Cmd.Music_lane id)]
               | Some _ -> Enter_noop
               | None when Rbac.is_allowed m.auth_session Rbac.Machine_play ->
-                  (match Runtime_store.selected_live_machine m.runtime with
+                  (match Runtime_addons_store.selected_live_machine m.runtime with
                   | Some (source, instance_id) -> Enter_open_machine_stream { source; instance_id }
                   | None -> Enter_noop)
               | None -> Enter_noop)
@@ -514,17 +514,17 @@ let enter_plan (m : Model.t) : enter_plan =
                 | None -> Enter_noop
                 | Some path ->
                     let left_ratio =
-                      Model.effective_split_ratio_for_width
-                        ~total_w:(Model.inner_body_width m) ~base:0.32 m
+                      Sidebar_layout.effective_split_ratio_for_width
+                        ~total_w:(Pane_layout.inner_body_width m) ~base:0.32 m
                     in
                     let diff_cols =
                       Code_review_layout.effective_diff_pane_width
                         ~zoomed:(Model.is_zoomed_active m)
                         ~viewport_rows:m.viewport.rows
-                        ~sidebar_width:(Model.effective_sidebar_width m)
+                        ~sidebar_width:(Sidebar_layout.effective_sidebar_width m)
                         ~left_ratio
                         ~viewport_cols:m.viewport.cols
-                        ~sidebar_docked:(Model.sidebar_docked m) ()
+                        ~sidebar_docked:(Sidebar_layout.sidebar_docked m) ()
                     in
                     let rows =
                       Infra_store.review_diff_rows ~cols:diff_cols m.infra
@@ -644,7 +644,7 @@ let unzoom_view (m : Model.t) : Model.t =
       infra = { m.infra with show_raw_json = false };
     }
   in
-  let max_pane = max 0 (Model.focusable_pane_count m0 - 1) in
+  let max_pane = max 0 (Pane_layout.focusable_pane_count m0 - 1) in
   let restored =
     match m.nav.pre_zoom_pane_index with
     | Some p -> max 0 (min max_pane p)
@@ -666,7 +666,7 @@ let toggle_zoom_view (m : Model.t) : Model.t * bool * Cmd.t list =
     let z_pane =
       if
         Nav.equal_workspace m.nav.workspace Nav.Keepers
-        && Model.keeper_preview_has_inner_split m
+        && Pane_layout.keeper_preview_has_inner_split m
         && m.nav.pane_index >= 2
       then 1
       else 0
@@ -771,7 +771,7 @@ let dive_selected (m : Model.t) =
   | Enter_fetch_tool_result { keeper; execution_id; params } ->
       dispatch_tool_result_fetch ~keeper ~execution_id ~params m
   | Enter_open_machine_stream { source; instance_id } ->
-      ({ m with runtime = Runtime_store.open_machine_view ~instance_id source m.runtime }, [])
+      ({ m with runtime = Runtime_addons_store.open_machine_view ~instance_id source m.runtime }, [])
   | Enter_open_inspector insp -> Nav_open.open_inspector m insp
   | Enter_attention entry -> Attention_answers.dive_attention_entry m entry
   | Enter_fetch_memory_diff ->
@@ -865,9 +865,9 @@ type enter_hint =
    (Update_key_keeper_config.dispatch_keeper_config_key, behind the same condition): Enter
    starts editing the selected field, or confirms the edit in progress. *)
 let enter_hint (m : Model.t) =
-  if Model.sidebar_has_focus m then
+  if Sidebar_layout.sidebar_has_focus m then
     Enter_hint_dive
-  else if Model.is_keeper_config_active m && not (Drafts.is_focused m.drafts) then
+  else if Pane_focus.is_keeper_config_active m && not (Drafts.is_focused m.drafts) then
     if Config_store.is_editing_field m.config then Enter_hint_confirm_field
     else Enter_hint_edit_field
   else if

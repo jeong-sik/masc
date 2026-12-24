@@ -530,9 +530,9 @@ let reread_gate_tool_events (m : Model.t) =
     && Nav.equal_runtime_tab runtime.active_tab Nav.Runtime_tools_usage
     &&
     match runtime.tools_subview with
-    | Runtime_store.Tools_quality_gate -> true
-    | Runtime_store.Tools_keeper_skills | Runtime_store.Tools_usage_calls
-    | Runtime_store.Tools_catalog_tree | Runtime_store.Tools_prompts_presets ->
+    | Runtime_state.Tools_quality_gate -> true
+    | Runtime_state.Tools_keeper_skills | Runtime_state.Tools_usage_calls
+    | Runtime_state.Tools_catalog_tree | Runtime_state.Tools_prompts_presets ->
         false
   in
   (next, if shown then View_fetches.fetches_for_current_view next else [])
@@ -757,7 +757,7 @@ let apply_tui_dataset (m : Model.t) = function
 (* efficiency and runtime_metrics keep the rule every metrics notice had: RFC
    tui-rereads-what-the-notice-names did not measure which notices change
    them. *)
-let invalidate_efficiency_and_runtime_metrics (rt : Runtime_store.t) =
+let invalidate_efficiency_and_runtime_metrics (rt : Runtime_state.t) =
   {
     rt with
     efficiency = Observed.invalidate rt.efficiency;
@@ -936,10 +936,10 @@ let apply_observation_changed ~now (m : Model.t)
         Option.is_none (Model.active_inspector next)
         && Nav.equal_workspace next.nav.workspace Nav.Runtime
         && Nav.equal_runtime_tab next.runtime.active_tab Nav.Runtime_tools_usage
-        && Runtime_store.equal_tools_subview next.runtime.tools_subview
-             Runtime_store.Tools_prompts_presets
-        && Runtime_store.equal_prompts_presets_section next.runtime.pp_section
-             Runtime_store.Sec_async_requests
+        && Runtime_state.equal_tools_subview next.runtime.tools_subview
+             Runtime_state.Tools_prompts_presets
+        && Runtime_state.equal_prompts_presets_section next.runtime.pp_section
+             Runtime_state.Sec_async_requests
       in
       let cmds =
         if viewing_async && not next.runtime.async_requests_auth_denied then
@@ -1292,7 +1292,7 @@ let apply_observer_event ~now (m : Model.t) = function
       in
       let runtime =
         let cleared =
-          Runtime_store.clear_keeper_waiting_inventory_absent ~keeper m.runtime
+          Runtime_tools_store.clear_keeper_waiting_inventory_absent ~keeper m.runtime
         in
         if slot_matches then
           {
@@ -1323,8 +1323,8 @@ let apply_observer_event ~now (m : Model.t) = function
               | Nav.Runtime
                 when Nav.equal_runtime_tab next.runtime.active_tab
                        Nav.Runtime_tools_usage
-                     && Runtime_store.equal_tools_subview
-                          next.runtime.tools_subview Runtime_store.Tools_quality_gate
+                     && Runtime_state.equal_tools_subview
+                          next.runtime.tools_subview Runtime_state.Tools_quality_gate
                 ->
                   Option.equal String.equal (Model.tools_surface_keeper next) (Some keeper)
               | Nav.Runtime | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra ->
@@ -1345,7 +1345,7 @@ let apply_observer_event ~now (m : Model.t) = function
       in
       let runtime =
         let cleared =
-          Runtime_store.clear_keeper_waiting_inventory_absent ~keeper m.runtime
+          Runtime_tools_store.clear_keeper_waiting_inventory_absent ~keeper m.runtime
         in
         if slot_matches then
           {
@@ -1369,8 +1369,8 @@ let apply_observer_event ~now (m : Model.t) = function
             | Nav.Runtime
               when Nav.equal_runtime_tab next.runtime.active_tab
                      Nav.Runtime_tools_usage
-                   && Runtime_store.equal_tools_subview
-                        next.runtime.tools_subview Runtime_store.Tools_quality_gate
+                   && Runtime_state.equal_tools_subview
+                        next.runtime.tools_subview Runtime_state.Tools_quality_gate
               ->
                 Option.equal String.equal (Model.tools_surface_keeper next) (Some keeper)
             | Nav.Runtime | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra ->
@@ -1683,7 +1683,7 @@ let apply_sse_event ~now (m : Model.t) = function
       if Option.is_none (Model.active_machine_view m) then (m, [])
       else
         let runtime, read =
-          Runtime_store.apply_machine_publication ~subscription publication m.runtime
+          Runtime_addons_store.apply_machine_publication ~subscription publication m.runtime
         in
         if runtime == m.runtime then (m, [])
         else
@@ -1697,13 +1697,13 @@ let apply_sse_event ~now (m : Model.t) = function
       ( {
           m with
           runtime =
-            Runtime_store.apply_models_metrics ~observed_at:now snap m.runtime;
+            Runtime_spend_store.apply_models_metrics ~observed_at:now snap m.runtime;
         }
-        |> Model.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard ~now
       , [] )
   | Msg.Sse_tool_series summary ->
       let runtime =
-        Runtime_store.map_tool_usage (Tool_usage.publish ~observed_at:now summary) m.runtime
+        Runtime_tools_store.map_tool_usage (Tool_usage.publish ~observed_at:now summary) m.runtime
       in
       ({ m with runtime }, [])
 
@@ -1736,7 +1736,7 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
             match stream with
             | Subscriptions.Stream_machine subscription when machine_view_refused ->
                 (* An unavailable stream starts no screen read. *)
-                fst (Runtime_store.apply_machine_publication
+                fst (Runtime_addons_store.apply_machine_publication
                   ~subscription Wire_machine_stream.Unavailable m.runtime)
             | Subscriptions.Stream_observer
             | Subscriptions.Stream_fleet

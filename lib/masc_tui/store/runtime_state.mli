@@ -1,0 +1,189 @@
+(** What the Runtime destination has read, and where the operator stands in each of its tabs. *)
+
+open Masc_tui_core
+open Masc_tui_protocol
+
+module String_map : Map.S with type key = string
+
+module String_set : Set.S with type elt = string
+
+module Connector_names_map : Map.S with type key = string * Wire_runtime.connector_name_scope
+
+type tools_subview =
+  | Tools_usage_calls
+  | Tools_catalog_tree
+  | Tools_keeper_skills
+  | Tools_quality_gate
+  | Tools_prompts_presets
+
+type prompts_presets_section =
+  | Sec_prompts
+  | Sec_presets
+  | Sec_params
+  | Sec_async_requests
+
+(** What the detail of a preset says of restoring it, beside what it holds. *)
+type preset_restore =
+  | Restore_asked  (** One more [a] in the detail restores it. *)
+  | Restore_sent  (** No other restore goes out before its answer comes. *)
+  | Restore_failed of string  (** It was not restored, and why. *)
+  | Restore_unknown of string
+      (** Nothing says whether it was restored, and what came in place of an
+          answer. *)
+  | Restore_unread of string
+      (** It was restored, and why its report could not be read. *)
+  | Restore_done of Wire_runtime.preset_restore_report
+
+(** The picture the screen route last answered for a machine view (#49804).
+    The stream announces frames; the picture is read after each announcement. *)
+type machine_screen =
+  | Screen_waiting
+  | Screen_shown of Masc_tui_term.Png_decode.rgba_image
+  | Screen_failed of string
+
+(** One screen read runs at a time. A frame announced while it runs asks for
+    one more read when it returns, so the last announcement is always read. *)
+type machine_screen_read =
+  | Screen_idle
+  | Screen_reading of { again : bool }
+
+type machine_view = {
+  subscription : Wire_machine_stream.subscription;
+  instance_id : string;
+  publication : Wire_machine_stream.publication option;
+  screen : machine_screen;
+  screen_read : machine_screen_read;
+}
+
+type t = {
+  active_tab : Nav.runtime_tab;
+  usage_windows : Wire_runtime.provider_usage_windows Observed.t;
+  keeper_costs : Wire_runtime.keeper_costs_window Observed.t;
+  efficiency : Wire_runtime.efficiency_month Observed.t;
+  models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
+  runtime_metrics : Wire_runtime.runtime_metrics_snapshot Observed.t;
+  runtime_resolved : Wire_runtime.runtime_resolved_snapshot Observed.t;
+  setup_inventory : Wire_runtime.setup_inventory Observed.t;
+  setup_login : Wire_runtime.setup_login_receipt option;
+      (** The latest receipt of the login that this person started or polled. *)
+  setup_login_auth_url : string option;
+  setup_login_device_code : string option;
+  setup_login_input_ready : bool;
+  setup_login_output_lines : string list;
+  setup_login_attempt : int;
+      (** The number of the latest login start this TUI sent. A login stream's
+         receipts, output and input acks count only while they carry it, so a
+         stream the user left behind cannot rewrite the login now shown. *)
+  exact_lane_runs : Wire_runtime.exact_lane_run list Observed.t;
+  exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
+  addon_declaration_doc :
+    (string * Wire_runtime.addon_declaration_document) Observed.t;
+  pending_addon_decl_path : string option;
+  addon_last_action_receipt : Wire_runtime.addon_action_receipt Observed.t;
+  addon_slice : Wire_runtime.addon_slice_snapshot Observed.t;
+  addon_req_seq : int;
+  browser_scene : (int * Wire_runtime.browser_scene_snapshot) Observed.t;
+  browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
+  browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
+  models : Models_store.t;  (** The Models screen. *)
+  tool_usage : Tool_usage.t;
+  tools_dashboard : Tool_dashboard.t;
+  tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
+  tool_quality_absent : bool;
+  gate_tool_events : Wire_gate.gate_tool_events_snapshot Observed.t;
+  gate_tool_events_absent : bool;
+  keeper_waiting_inventory :
+    (string * Wire_runtime.keeper_waiting_inventory) Observed.t;
+  keeper_waiting_inventory_absent_keepers : String_set.t;
+  keeper_board_attention_status :
+    Wire_runtime.board_attention_status Observed.t String_map.t;
+      (** Per-Keeper Board-attention status read, keyed by Keeper name so one
+          Keeper's value or failure never hides or impersonates another's. *)
+  mcp_tools_list : Wire_runtime.mcp_tool_schema_entry list Observed.t;
+  mcp_call_result : Wire_runtime.mcp_tool_call_result Observed.t;
+  mcp_call_form : (int * Nav.inline_action_kind) option;
+  mcp_next_rpc_id : int;
+  skills : Wire_runtime.skills_snapshot Observed.t;
+  skill_editor_sources : string list Observed.t;
+  skill_editor_sources_absent : bool;
+  skill_editor_sources_auth_denied : bool;
+  skill_editor_tools : Wire_runtime.skill_authoring_tool list Observed.t;
+  skill_editor_tools_absent : bool;
+  skill_editor_tools_auth_denied : bool;
+  skill_editor_loaded : (string * Wire_runtime.skill_editor_loaded) Observed.t;
+  skill_editor_preview : Wire_runtime.skill_editor_preview Observed.t;
+  skill_selected_index : int;
+  skill_scroll_offset : int;
+  async_requests : Wire_runtime.async_requests_snapshot Observed.t;
+  async_requests_absent : bool;
+  async_requests_auth_denied : bool;
+  prompts_catalog : Wire_runtime.prompts_catalog Observed.t;
+  prompts_absent : bool;
+  presets_listing : Wire_runtime.presets_listing Observed.t;
+  presets_absent : bool;
+  presets_auth_denied : bool;
+  pending_preset_select : string option;
+  preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
+  preset_restore : (string * preset_restore) option;
+    (** The preset the last restore was of. After a step nothing is asked unless
+        {!Pane_focus.asks_to_restore_preset} holds. *)
+  runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
+  runtime_params_absent : bool;
+  pp_customized_only : bool;
+  pp_section : prompts_presets_section;
+  pp_selected_index : int;
+  pp_scroll_offset : int;
+  tools_subview : tools_subview;
+  tools_surface_keeper_idx : int;
+  tools_catalog_selected_index : int;
+  tools_catalog_scroll_offset : int;
+  connectors : Wire_runtime.connector_row list Observed.t;
+  connector_names : Wire_runtime.connector_names_page Observed.t Connector_names_map.t;
+  browser_lane : Wire_runtime.browser_lane_status Observed.t;
+  browser_tabs : Wire_runtime.browser_tabs_response Observed.t String_map.t;
+  lane_addons : Wire_runtime.lane_addons_snapshot Observed.t;
+  machine_view : machine_view option;
+  next_machine_view_id : int;
+  lane_addon_asks : Wire_runtime.lane_addon_ask_row list Observed.t;
+  addon_catalog_mode : bool;
+  addon_package_catalog : Wire_runtime.addon_package_catalog Observed.t;
+  addon_catalog_selected_index : int;
+  addon_catalog_scroll_offset : int;
+  addon_package_preview :
+    (string * Wire_runtime.addon_package_preview) Observed.t;
+  mcp_clients : Wire_runtime.mcp_clients_snapshot Observed.t;
+  keeper_companies : string String_map.t;
+  selected_index : int;
+  scroll_offset : int;
+  connector_selected_index : int;
+  connector_scroll_offset : int;
+  connector_binding_selected_index : int;
+      (** Row in the selected connector's binding list. *)
+  connector_binding_scroll_offset : int;
+  mcp_client_selected_index : int;
+  mcp_client_scroll_offset : int;
+  addon_selected_index : int;
+  addon_scroll_offset : int;
+  browser_client_selected_index : int;
+  browser_client_scroll_offset : int;
+  browser_tab_selected_index : int;
+  browser_tab_scroll_offset : int;
+  browser_right_focus : [ `Clients | `Tabs ];
+  detail_scroll_offset : int;
+  filter_query : string;
+}
+
+val equal_tools_subview : tools_subview -> tools_subview -> bool
+
+val set_tools_subview : tools_subview -> t -> t
+
+val empty : t
+
+val set_tab : Nav.runtime_tab -> t -> t
+
+val reset_detail_scroll : t -> t
+
+val equal_prompts_presets_section :
+  prompts_presets_section -> prompts_presets_section -> bool
+
+val set_prompts_presets_section : prompts_presets_section -> t -> t

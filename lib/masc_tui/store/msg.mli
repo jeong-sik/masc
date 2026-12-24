@@ -90,7 +90,7 @@ type 'a personal_memory_answer =
           workspace or instance. *)
 
 (** Which request a setup-login receipt answers. A login stream answers the
-    start numbered [attempt] ({!Runtime_store.begin_setup_login}); a status
+    start numbered [attempt] ({!Runtime_accounts_store.begin_setup_login}); a status
     read answers the login it named. *)
 type setup_login_origin =
   | Login_stream of { attempt : int }

@@ -158,7 +158,7 @@ let draw ~table_focused ~grid ~cache ~observed_at
   let tbl_rect, err_rect =
     if bottom_rect.w >= 86 then
       let ratio =
-        Model.effective_split_ratio_for_width ~total_w:bottom_rect.w ~base:0.62
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:bottom_rect.w ~base:0.62
           model
       in
       match

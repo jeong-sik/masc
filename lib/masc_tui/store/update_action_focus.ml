@@ -18,7 +18,7 @@ let toggle_sidebar ~now (m : Model.t) =
             nav = { m.nav with zoomed = false; pre_zoom_pane_index = None };
           }
         in
-        let max_pane = max 0 (Model.focusable_pane_count m0 - 1) in
+        let max_pane = max 0 (Pane_layout.focusable_pane_count m0 - 1) in
         let restored_pane =
           match m.nav.pre_zoom_pane_index with
           | Some p -> max 0 (min max_pane p)
@@ -28,10 +28,10 @@ let toggle_sidebar ~now (m : Model.t) =
       else m
     in
     let next =
-      if not (Model.sidebar_visible restored) then
+      if not (Sidebar_layout.sidebar_visible restored) then
         Nav_sidebar.enter_sidebar_focus
           { restored with nav = { restored.nav with sidebar_open = Some true } }
-      else if not (Model.sidebar_has_focus restored) then
+      else if not (Sidebar_layout.sidebar_has_focus restored) then
         Nav_sidebar.enter_sidebar_focus restored
       else
         {
@@ -46,7 +46,7 @@ let toggle_sidebar ~now (m : Model.t) =
     in
     if
       leaving_focus
-      && not (Int.equal (Model.inner_body_width next) (Model.inner_body_width m))
+      && not (Int.equal (Pane_layout.inner_body_width next) (Pane_layout.inner_body_width m))
     then Memory_diagram_open.refresh_open_memory_diagram ~now next
     else (next, [])
 
@@ -169,9 +169,9 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
             let delta =
               match dir with Keymap.Next -> 1 | Keymap.Prev -> -1
             in
-            let next_modal = Model.modal_cycle_field ~delta modal in
+            let next_modal = Modal_form.modal_cycle_field ~delta modal in
             let modal_edit_cursor =
-              String.length (Model.modal_active_field_value next_modal)
+              String.length (Modal_form.modal_active_field_value next_modal)
             in
             ( {
                 m with
@@ -186,23 +186,23 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
           let delta = match dir with Keymap.Next -> 1 | Keymap.Prev -> -1 in
           let next_modal =
             modal
-            |> Model.ask_modal_set_editing_free_text false
-            |> Model.ask_modal_step_question ~delta
+            |> Ask_modal_draft.ask_modal_set_editing_free_text false
+            |> Ask_modal_draft.ask_modal_step_question ~delta
           in
           ({ m with ask_modal = Some next_modal }, []))
   | Some (Nav.Account | Nav.Help | Nav.Incidents | Nav.System_gate _) -> (m, [])
   | None ->
-      let n = Model.focusable_pane_count m in
+      let n = Pane_layout.focusable_pane_count m in
       let sync_pane (base : Model.t) next_pane =
         Nav_clamp.clamp_for_pane
           { base with nav = { base.nav with pane_index = next_pane } }
       in
-      if Model.sidebar_has_focus m then
+      if Sidebar_layout.sidebar_has_focus m then
         let base = Nav_sidebar.exit_sidebar_focus m in
         let target_pane =
           match dir with
           | Keymap.Next -> 0
-          | Keymap.Prev -> Int.max 0 (Model.focusable_pane_count base - 1)
+          | Keymap.Prev -> Int.max 0 (Pane_layout.focusable_pane_count base - 1)
         in
         (sync_pane base target_pane, [])
       else (
@@ -214,14 +214,14 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
         | Keymap.Next ->
             if out_of_range then (sync_pane m 0, [])
             else if cur + 1 < n then (sync_pane m (cur + 1), [])
-            else if Model.sidebar_visible m then
+            else if Sidebar_layout.sidebar_visible m then
               (Nav_sidebar.enter_sidebar_focus m, [])
             else if n <= 1 then (m, [])
             else (sync_pane m 0, [])
         | Keymap.Prev ->
             if out_of_range then (sync_pane m (Int.max 0 (n - 1)), [])
             else if cur > 0 then (sync_pane m (cur - 1), [])
-            else if Model.sidebar_visible m then
+            else if Sidebar_layout.sidebar_visible m then
               (Nav_sidebar.enter_sidebar_focus m, [])
             else if n <= 1 then (m, [])
             else (sync_pane m (n - 1), []))
@@ -256,7 +256,7 @@ let focus_composer (m : Model.t) =
             inline_modal = None;
             image_inspector = None;
             ask_modal =
-              (if Model.has_preserved_ask_return nav then m0.ask_modal
+              (if Pane_layout.has_preserved_ask_return nav then m0.ask_modal
                else None);
             drafts =
               m0.drafts
@@ -289,7 +289,7 @@ let focus_filter (m : Model.t) =
         else
           let m = Nav_sidebar.exit_sidebar_focus m in
         (
-        if Model.is_keeper_config_active m then
+        if Pane_focus.is_keeper_config_active m then
           ( {
               m with
               nav = { m.nav with filter_focused = true };
@@ -303,7 +303,7 @@ let focus_filter (m : Model.t) =
           | None -> (
               match m.nav.workspace with
               | Nav.Pulse -> focus_composer_for_slash m
-              | Nav.Runtime when Model.models_in_front m -> focus_composer_for_slash m
+              | Nav.Runtime when Pane_focus.models_in_front m -> focus_composer_for_slash m
               | Nav.Keepers
                 when Model.is_in_keeper_chat m
                      || (Model.is_zoomed_active m) ->
@@ -321,9 +321,9 @@ let focus_filter (m : Model.t) =
                   , [] )))
 
 let dive_selected ~now (m : Model.t) =
-  if Model.sidebar_has_focus m then
+  if Sidebar_layout.sidebar_has_focus m then
     Nav_open.activate_sidebar_cursor m
-  else if Option.is_some (Model.personal_memory_focused m) then
+  else if Option.is_some (Pane_focus.personal_memory_focused m) then
     begin_personal_memory_confirmation ~now m
   else
     match Model.active_inspector m with
@@ -411,7 +411,7 @@ let open_queue_context (m : Model.t) =
       Nav_open.open_overlay m (Nav.Queue_context Nav.Drawer_queue)
 
 let move ~now (m : Model.t) (dir : Keymap.move_dir) =
-  match Model.personal_memory_focused m, dir with
+  match Pane_focus.personal_memory_focused m, dir with
   | Some _, (Keymap.Up | Down | Page_up | Page_down | Home | End) ->
       ( set_personal_memory m
           (Personal_memory_store.move ~direction:dir
@@ -449,14 +449,14 @@ let move ~now (m : Model.t) (dir : Keymap.move_dir) =
       Update_nav_move.apply_move m dir
 
 let open_personal_memory (m : Model.t) =
-  match Model.personal_memory_focused m with
+  match Pane_focus.personal_memory_focused m with
   | Some _ ->
       ( set_personal_memory m
           (Personal_memory_store.close m.personal_memory)
       , [] )
   | None -> (
       match
-        if Model.sidebar_has_focus m then None
+        if Sidebar_layout.sidebar_has_focus m then None
         else active_keeper_for_tab Nav.Keeper_memory m
       with
       | Some keeper -> View_fetches.open_personal_memory ~keeper m
@@ -467,16 +467,16 @@ let quit_app ~now (m : Model.t) =
     match m.quit_armed_at with
     | Some armed_at ->
         let elapsed = Clock.Mono.seconds_since now ~since:armed_at in
-        elapsed >= 0.0 && elapsed <= Model.quit_arm_window_s
+        elapsed >= 0.0 && elapsed <= Armed_actions.quit_arm_window_s
     | None -> false
   in
   if is_armed then
-    (Model.disarm_quit m, [ Cmd.Quit Exit_reason.Quit_key ])
+    (Armed_actions.disarm_quit m, [ Cmd.Quit Exit_reason.Quit_key ])
   else
     let next =
       { m with quit_armed_at = Some now }
-      |> Model.with_toast ~now ~duration_s:Model.quit_arm_window_s
+      |> Model.with_toast ~now ~duration_s:Armed_actions.quit_arm_window_s
            ~tag:Model.Toast_quit_arm ~level:Model.Toast_warning
-           Model.quit_arm_toast_message
+           Armed_actions.quit_arm_toast_message
     in
     (next, [])

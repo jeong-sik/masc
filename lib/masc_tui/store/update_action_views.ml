@@ -52,24 +52,24 @@ let toggle_expand ~now (m : Model.t) =
       | None -> (m, [])
       | Some modal when modal.editing_free_text -> (m, [])
       | Some modal -> (
-          match Model.ask_modal_current_row modal with
+          match Ask_modal_draft.ask_modal_current_row modal with
           | Some (Model.Ask_row_choice (idx, _)) ->
               ( {
                   m with
                   ask_modal =
-                    Some (Model.ask_modal_toggle_or_select_choice idx modal);
+                    Some (Ask_modal_draft.ask_modal_toggle_or_select_choice idx modal);
                 }
               , [] )
           | Some Model.Ask_row_free_text ->
               ( {
                   m with
-                  ask_modal = Some (Model.ask_modal_enter_free_text modal);
+                  ask_modal = Some (Ask_modal_draft.ask_modal_enter_free_text modal);
                 }
               , [] )
           | Some Model.Ask_row_skip ->
               ( {
                   m with
-                  ask_modal = Some (Model.ask_modal_toggle_skip modal);
+                  ask_modal = Some (Ask_modal_draft.ask_modal_toggle_skip modal);
                 }
               , [] )
           | None -> (m, [])))
@@ -88,8 +88,8 @@ let toggle_expand ~now (m : Model.t) =
       | Nav.System_gate _ ) ->
       (m, [])
   | None ->
-      if Model.sidebar_has_focus m then
-        (Model.toggle_active_sidebar_section m, [])
+      if Sidebar_layout.sidebar_has_focus m then
+        (Sidebar_layout.toggle_active_sidebar_section m, [])
       else (
       match Model.active_inspector m with
       | Some (Nav.Verification_inspector _) ->
@@ -238,15 +238,15 @@ let toggle_expand ~now (m : Model.t) =
                     ( {
                         m with
                         runtime =
-                          Runtime_store.toggle_browser_right_focus m.runtime;
+                          Runtime_browser_store.toggle_browser_right_focus m.runtime;
                       }
                     , [] )
                   else (m, [])
               | Nav.Runtime_tools_usage
-                when Runtime_store.equal_tools_subview
+                when Runtime_state.equal_tools_subview
                        m.runtime.tools_subview
-                       Runtime_store.Tools_prompts_presets
-                     && Model.detail_pane_focused ~detail_index:1 m ->
+                       Runtime_state.Tools_prompts_presets
+                     && Pane_focus.detail_pane_focused ~detail_index:1 m ->
                   let detail_payload_fold =
                     Model.toggle_fold_mode m.nav.detail_payload_fold
                   in
@@ -265,8 +265,8 @@ let toggle_expand ~now (m : Model.t) =
               match m.work.active_tab with
               | Nav.Work_tasks ->
                   if
-                    Model.is_work_task_zoomed m
-                    || Model.detail_pane_focused ~detail_index:1 m
+                    Pane_layout.is_work_task_zoomed m
+                    || Pane_focus.detail_pane_focused ~detail_index:1 m
                   then
                     let infra = Infra_store.toggle_raw_json m.infra in
                     let next =
@@ -288,11 +288,11 @@ let toggle_expand ~now (m : Model.t) =
                     (next, [])
               | Nav.Work_pipeline ->
                   let detail_idx =
-                    if Model.work_pipeline_has_linked_card m then 2 else 1
+                    if Pane_layout.work_pipeline_has_linked_card m then 2 else 1
                   in
                   if
-                    Model.is_work_goal_zoomed m
-                    || Model.detail_pane_focused ~detail_index:detail_idx m
+                    Pane_layout.is_work_goal_zoomed m
+                    || Pane_focus.detail_pane_focused ~detail_index:detail_idx m
                   then
                     let infra = Infra_store.toggle_raw_json m.infra in
                     let next =
@@ -330,7 +330,7 @@ let toggle_expand ~now (m : Model.t) =
           | Nav.Infra -> (
               match m.infra.active_tab with
               | Nav.Infra_activity_logs
-                when Model.detail_pane_focused ~detail_index:1 m ->
+                when Pane_focus.detail_pane_focused ~detail_index:1 m ->
                   let detail_payload_fold =
                     Model.toggle_fold_mode m.nav.detail_payload_fold
                   in
@@ -384,7 +384,7 @@ let toggle_expand ~now (m : Model.t) =
                       ({ m with infra }, cmds)
                   | Some _ | None -> (m, []))
               | Nav.Infra_sandboxes
-                when Model.detail_pane_focused ~detail_index:1 m ->
+                when Pane_focus.detail_pane_focused ~detail_index:1 m ->
                   ( {
                       m with
                       infra =
@@ -408,7 +408,7 @@ let cycle_memory_view ~now (m : Model.t) =
   let trace_keeper_opt =
     if
       Option.is_none m.nav.overlay
-      && (not (Model.sidebar_has_focus m))
+      && (not (Sidebar_layout.sidebar_has_focus m))
       && Option.is_none (Model.active_inspector m)
       && Nav.equal_workspace m.nav.workspace Nav.Keepers
       && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
@@ -427,7 +427,7 @@ let cycle_memory_view ~now (m : Model.t) =
   | None ->
       let in_memory =
         Option.is_none m.nav.overlay
-        && (not (Model.sidebar_has_focus m))
+        && (not (Sidebar_layout.sidebar_has_focus m))
         &&
         match Model.active_inspector m with
         | Some _ -> false
@@ -460,7 +460,7 @@ let cycle_memory_view ~now (m : Model.t) =
 let toggle_memory_sort (m : Model.t) =
   let in_memory =
     Option.is_none m.nav.overlay
-    && (not (Model.sidebar_has_focus m))
+    && (not (Sidebar_layout.sidebar_has_focus m))
     &&
     match Model.active_inspector m with
     | Some _ -> false
@@ -562,7 +562,7 @@ let cycle_sort_or_speak ~now (m : Model.t) =
             (next, View_fetches.fetches_for_current_view next)
         | Nav.Work
           when Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
-               && not (Model.is_work_goal_zoomed m) ->
+               && not (Pane_layout.is_work_goal_zoomed m) ->
             let work = Work_store.cycle_goal_sort_mode m.work in
             let lbl =
               match work.goal_sort_mode with
@@ -637,7 +637,7 @@ let cycle_time_window (m : Model.t) =
   else
     match Model.active_inspector m with
     | Some (Nav.Tool_inspector _) ->
-        let runtime = Runtime_store.cycle_tools_window m.runtime in
+        let runtime = Runtime_tools_store.cycle_tools_window m.runtime in
         let next = { m with runtime } in
         (next, View_fetches.fetches_for_current_view next)
     | Some
@@ -717,7 +717,7 @@ let cycle_time_window (m : Model.t) =
         | Nav.Runtime
           when Nav.equal_runtime_tab m.runtime.active_tab
                  Nav.Runtime_tools_usage ->
-            let runtime = Runtime_store.cycle_tools_window m.runtime in
+            let runtime = Runtime_tools_store.cycle_tools_window m.runtime in
             let next = { m with runtime } in
             (next, View_fetches.fetches_for_current_view next)
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
@@ -781,7 +781,7 @@ let cycle_view_mode ~now (m : Model.t) =
                     (next, View_fetches.fetches_for_current_view next)
                 | Nav.Work
                   when Nav.equal_work_tab m.work.active_tab Nav.Work_tasks
-                       && not (Model.is_work_task_zoomed m) ->
+                       && not (Pane_layout.is_work_task_zoomed m) ->
                     let work = Work_store.cycle_task_status_filter m.work in
                     ({ m with work }, [])
                 | Nav.Work
@@ -806,7 +806,7 @@ let cycle_view_mode ~now (m : Model.t) =
                 | Nav.Knowledge
                   when Nav.equal_knowledge_tab m.knowledge.active_tab
                          Nav.Knowledge_board
-                       && Model.is_board_detail_active m ->
+                       && Pane_focus.is_board_detail_active m ->
                     ( {
                         m with
                         knowledge =
@@ -919,11 +919,11 @@ let step_revision ~now (m : Model.t) (dir : Keymap.cycle_dir) =
   let delta = match dir with Keymap.Prev -> -1 | Keymap.Next -> 1 in
   let can_split_resize =
     Option.is_none m.nav.overlay
-    && not (Model.sidebar_has_focus m)
+    && not (Sidebar_layout.sidebar_has_focus m)
     &&
     match Model.active_inspector m with
     | Some (Nav.Verification_inspector _) ->
-        m.infra.show_raw_json && Model.inner_body_width m >= 88
+        m.infra.show_raw_json && Pane_layout.inner_body_width m >= 88
     | Some
         ( Nav.Tool_inspector _
         | Nav.Skill_inspector _
@@ -935,19 +935,19 @@ let step_revision ~now (m : Model.t) (dir : Keymap.cycle_dir) =
         || (Nav.equal_workspace m.nav.workspace Nav.Knowledge
             && Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_wiki)
-        || ((Model.is_work_goal_zoomed m || Model.is_work_task_zoomed m)
+        || ((Pane_layout.is_work_goal_zoomed m || Pane_layout.is_work_task_zoomed m)
             && m.infra.show_raw_json
-            && Model.inner_body_width m >= 88)
+            && Pane_layout.inner_body_width m >= 88)
   in
-  if Option.is_none m.nav.overlay && Model.sidebar_has_focus m then
+  if Option.is_none m.nav.overlay && Sidebar_layout.sidebar_has_focus m then
     let next =
-      Model.adjust_sidebar_width ~delta:(delta * 2) m
+      Sidebar_layout.adjust_sidebar_width ~delta:(delta * 2) m
       |> Nav_clamp.clamp_for_pane
     in
     (next, [])
   else if
     Option.is_none m.nav.overlay
-    && (not (Model.sidebar_has_focus m))
+    && (not (Sidebar_layout.sidebar_has_focus m))
     && Option.is_none (Model.active_inspector m)
     && Nav.equal_workspace m.nav.workspace Nav.Keepers
     && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
@@ -964,22 +964,22 @@ let step_revision ~now (m : Model.t) (dir : Keymap.cycle_dir) =
     | None -> (m, [])
   else if
     Option.is_none m.nav.overlay
-    && (not (Model.sidebar_has_focus m))
+    && (not (Sidebar_layout.sidebar_has_focus m))
     && Option.is_none (Model.active_inspector m)
     && Nav.equal_workspace m.nav.workspace Nav.Infra
     && Infra_store.code_review_active m.infra
   then
     let left_ratio =
-      Model.effective_split_ratio_for_width
-        ~total_w:(Model.inner_body_width m) ~base:0.32 m
+      Sidebar_layout.effective_split_ratio_for_width
+        ~total_w:(Pane_layout.inner_body_width m) ~base:0.32 m
     in
     let diff_cols =
       Code_review_layout.effective_diff_pane_width
         ~zoomed:(Model.is_zoomed_active m) ~viewport_rows:m.viewport.rows
-        ~sidebar_width:(Model.effective_sidebar_width m)
+        ~sidebar_width:(Sidebar_layout.effective_sidebar_width m)
         ~left_ratio
         ~viewport_cols:m.viewport.cols
-        ~sidebar_docked:(Model.sidebar_docked m) ()
+        ~sidebar_docked:(Sidebar_layout.sidebar_docked m) ()
     in
     let infra =
       Infra_store.step_review_hunk ~cols:diff_cols ~delta m.infra
@@ -987,7 +987,7 @@ let step_revision ~now (m : Model.t) (dir : Keymap.cycle_dir) =
     ({ m with infra }, [])
   else if
     Option.is_none m.nav.overlay
-    && (not (Model.sidebar_has_focus m))
+    && (not (Sidebar_layout.sidebar_has_focus m))
     && Option.is_none (Model.active_inspector m)
     && Nav.equal_workspace m.nav.workspace Nav.Knowledge
     && Nav.equal_knowledge_tab m.knowledge.active_tab
@@ -997,7 +997,7 @@ let step_revision ~now (m : Model.t) (dir : Keymap.cycle_dir) =
   then step_artifact_revision ~now ~delta m
   else if can_split_resize then
     let next =
-      Model.adjust_split_ratio ~delta:(Float.of_int delta *. 0.04) m
+      Sidebar_layout.adjust_split_ratio ~delta:(Float.of_int delta *. 0.04) m
       |> Nav_clamp.clamp_for_pane
     in
     (next, [])
@@ -1010,12 +1010,12 @@ let reset_pane_sizes ~now (m : Model.t) =
       m.nav.sidebar_width_delta <> 0
       || not
            (Float.equal
-              (Model.clamp_split_ratio_delta m.nav.split_ratio_delta)
+              (Sidebar_layout.clamp_split_ratio_delta m.nav.split_ratio_delta)
               0.0)
     in
     if not changed then (m, [])
     else
-      let next = Model.reset_pane_sizes m |> Nav_clamp.clamp_for_pane in
+      let next = Sidebar_layout.reset_pane_sizes m |> Nav_clamp.clamp_for_pane in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
              ~ko:"패널 분할·사이드바 너비를 기본값으로 복원했습니다"
@@ -1071,7 +1071,7 @@ let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
             | Nav.Knowledge
               when Nav.equal_knowledge_tab m.knowledge.active_tab
                      Nav.Knowledge_board
-                   && Model.is_board_detail_active m -> (
+                   && Pane_focus.is_board_detail_active m -> (
                 match Knowledge_board_store.board_detail_post_id m.knowledge with
                 | Some post_id ->
                     let knowledge =
@@ -1080,7 +1080,7 @@ let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
                     in
                     ({ m with knowledge }, [])
                 | None -> (m, []))
-            | Nav.Knowledge when Model.is_wiki_detail_active m ->
+            | Nav.Knowledge when Pane_focus.is_wiki_detail_active m ->
                 Wiki_links.step_wiki_link ~now ~delta m
             | Nav.Knowledge
               when Nav.equal_knowledge_tab m.knowledge.active_tab
@@ -1089,9 +1089,9 @@ let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
             | Nav.Runtime
               when Nav.equal_runtime_tab m.runtime.active_tab
                      Nav.Runtime_tools_usage
-                   && Runtime_store.equal_tools_subview
+                   && Runtime_state.equal_tools_subview
                         m.runtime.tools_subview
-                        Runtime_store.Tools_prompts_presets ->
+                        Runtime_state.Tools_prompts_presets ->
                 let runtime =
                   Runtime_store.cycle_prompts_presets_section ~delta
                     m.runtime
@@ -1101,12 +1101,12 @@ let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
             | Nav.Runtime
               when Nav.equal_runtime_tab m.runtime.active_tab
                      Nav.Runtime_tools_usage
-                   && (Runtime_store.equal_tools_subview
+                   && (Runtime_state.equal_tools_subview
                          m.runtime.tools_subview
-                         Runtime_store.Tools_keeper_skills
-                       || Runtime_store.equal_tools_subview
+                         Runtime_state.Tools_keeper_skills
+                       || Runtime_state.equal_tools_subview
                             m.runtime.tools_subview
-                            Runtime_store.Tools_quality_gate) ->
+                            Runtime_state.Tools_quality_gate) ->
                 let next = Model.step_tools_surface_keeper ~delta m in
                 (next, View_fetches.fetches_for_current_view next)
             | Nav.Infra when Infra_store.code_review_active m.infra ->
@@ -1174,7 +1174,7 @@ let toggle_memory_chart ~now (m : Model.t) =
     Option.is_none m.nav.overlay
     && Option.is_none (Memory_diagram.active_diagram m)
     && Option.is_none m.knowledge.memory_reading
-    && (not (Model.sidebar_has_focus m))
+    && (not (Sidebar_layout.sidebar_has_focus m))
     &&
     match Model.active_inspector m with
     | Some _ -> false

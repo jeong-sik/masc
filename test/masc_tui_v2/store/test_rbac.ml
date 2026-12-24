@@ -720,7 +720,7 @@ let test_unified_bootstrap_and_demotion_cleanup () =
                streams
          | _ -> false)
        cmds2);
-  (match Model.active_view_ssot_mode m2 with
+  (match View_freshness.active_view_ssot_mode m2 with
   | Model.Live_sse { planned_count = 2; _ } -> ()
   | Model.Live_sse _ | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
       Alcotest.fail "Account Pulse should count Observer + Fleet streams");
@@ -746,7 +746,7 @@ let test_unified_bootstrap_and_demotion_cleanup () =
       infra = { m2.infra with logs_loaded = true };
       runtime =
         m2.runtime
-        |> Runtime_store.apply_usage_windows ~observed_at:t0
+        |> Runtime_accounts_store.apply_usage_windows ~observed_at:t0
              { accounts = [] };
     }
   in
@@ -788,12 +788,12 @@ let test_unified_bootstrap_and_demotion_cleanup () =
   in
   Alcotest.(check bool) "worker PAT Synced_snapshot degrades to Snapshot_only (no observer)"
     true
-    (match Model.active_view_ssot_mode m_pat_wiki with
+    (match View_freshness.active_view_ssot_mode m_pat_wiki with
     | Model.Snapshot_only _ -> true
     | Model.Live_sse _ | Model.Synced_snapshot _ -> false);
   let m_player = Model.initial ~auth_session:Rbac.player_session () in
   Alcotest.(check bool) "player_session SSOT mode is Snapshot_only" true
-    (match Model.active_view_ssot_mode m_player with
+    (match View_freshness.active_view_ssot_mode m_player with
     | Model.Snapshot_only _ -> true
     | Model.Live_sse _ | Model.Synced_snapshot _ -> false);
 
@@ -1344,10 +1344,10 @@ let test_own_login_in_account_overlay () =
       opened with
       runtime =
         opened.runtime
-        |> Runtime_store.apply_setup_login_receipt (own_login ~login_id:"own-1" "running")
-        |> Runtime_store.apply_setup_login_output ~text:"fixture output"
+        |> Runtime_accounts_store.apply_setup_login_receipt (own_login ~login_id:"own-1" "running")
+        |> Runtime_accounts_store.apply_setup_login_output ~text:"fixture output"
              ~auth_url:(Some page) ~device_code:(Some "fixture-code")
-        |> Runtime_store.mark_setup_login_input_ready true;
+        |> Runtime_accounts_store.mark_setup_login_input_ready true;
     }
   in
   let press key = snd (Update.step ~now:t0 running (Msg.Key_event (char_key key))) in
@@ -1419,11 +1419,11 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
             { epoch = m.epoch; reply = Msg.Reply_setup_login_receipt { origin; result } }))
   in
   let start (m : Model.t) =
-    let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
+    let attempt, runtime = Runtime_accounts_store.begin_setup_login m.runtime in
     (attempt, { m with runtime })
   in
   let is_current login_id (m : Model.t) =
-    Option.equal String.equal (Runtime_store.active_setup_login_id m.runtime) (Some login_id)
+    Option.equal String.equal (Runtime_accounts_store.active_setup_login_id m.runtime) (Some login_id)
   in
   (* A reply that is ignored leaves the login state, the toast and the
      incidents as they were. *)

@@ -138,7 +138,7 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 
 다른 Keeper의 줄·extras는 보존한다. `roster_total`, `roster_truncated`, `candle_summary`는 전체 목록 응답에서만 갱신한다. 목록 칸에 값이 아직 없으면 전체 조회를 요청하고, 줄 하나를 전체 목록처럼 게시하지 않는다. 줄 조회의 성공으로 전체 목록의 freshness나 진행 중인 읽기를 정산하지 않는다.
 
-반영한 뒤에는 합쳐진 전체 줄을 기준으로 선택을 유지하고, 선택한 Keeper가 빠졌으면 기존 선택 복구 규칙을 적용한다. 같은 줄 집합으로 `Runtime_store.sync_keeper_companies`와 scorecard·404 대체 표시를 갱신한다. 현재 화면이나 열린 상세창이 stale인 해당 Keeper의 `turn_records`를 쓰면 기존 후속 읽기를 실행한다.
+반영한 뒤에는 합쳐진 전체 줄을 기준으로 선택을 유지하고, 선택한 Keeper가 빠졌으면 기존 선택 복구 규칙을 적용한다. 같은 줄 집합으로 `Runtime_spend_store.sync_keeper_companies`와 scorecard·404 대체 표시를 갱신한다. 현재 화면이나 열린 상세창이 stale인 해당 Keeper의 `turn_records`를 쓰면 기존 후속 읽기를 실행한다.
 
 **줄과 전체 목록이 엇갈릴 때**
 

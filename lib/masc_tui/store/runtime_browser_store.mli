@@ -1,0 +1,55 @@
+(** Browser: its clients, their tabs, and the page read from one. *)
+
+open Masc_tui_core
+open Masc_tui_protocol
+
+val apply_browser_lane :
+  observed_at:Clock.Mono.t -> Wire_runtime.browser_lane_status -> Runtime_state.t -> Runtime_state.t
+
+val browser_tabs_for :
+  client_id:string -> Runtime_state.t -> Wire_runtime.browser_tabs_response Observed.t
+
+val apply_browser_tabs :
+  observed_at:Clock.Mono.t ->
+  client_id:string ->
+  Wire_runtime.browser_tabs_response ->
+  Runtime_state.t ->
+  Runtime_state.t
+
+val mark_browser_tabs_loading :
+  read:Observed.read -> client_id:string -> Runtime_state.t -> Runtime_state.t
+
+val mark_browser_tabs_failed :
+  at:Clock.Mono.t ->
+  client_id:string ->
+  reason:string ->
+  retryable:bool ->
+  Runtime_state.t ->
+  Runtime_state.t
+
+val toggle_browser_right_focus : Runtime_state.t -> Runtime_state.t
+
+val filtered_browser_clients : Runtime_state.t -> Wire_runtime.browser_client_row list
+
+val filtered_browser_tabs : Runtime_state.t -> Wire_runtime.browser_tab_row list
+
+val selected_browser_client : Runtime_state.t -> Wire_runtime.browser_client_row option
+
+val selected_browser_tab : Runtime_state.t -> Wire_runtime.browser_tab_row option
+
+val apply_browser_scene :
+  observed_at:Clock.Mono.t ->
+  tab_id:int ->
+  Wire_runtime.browser_scene_snapshot ->
+  Runtime_state.t ->
+  Runtime_state.t
+
+val apply_browser_screenshot :
+  observed_at:Clock.Mono.t ->
+  tab_id:int ->
+  Wire_runtime.browser_screenshot_meta ->
+  Runtime_state.t ->
+  Runtime_state.t
+
+val apply_browser_op_receipt :
+  observed_at:Clock.Mono.t -> Wire_runtime.browser_op_receipt -> Runtime_state.t -> Runtime_state.t

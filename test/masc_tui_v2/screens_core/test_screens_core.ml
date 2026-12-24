@@ -682,9 +682,9 @@ let populated_model ~cols ~rows ~lang =
     }
   in
   let runtime =
-    Runtime_store.empty
-    |> Runtime_store.apply_efficiency ~observed_at:Clock.Mono.zero efficiency
-    |> Runtime_store.apply_runtime_resolved ~observed_at:Clock.Mono.zero runtime_resolved
+    Runtime_state.empty
+    |> Runtime_spend_store.apply_efficiency ~observed_at:Clock.Mono.zero efficiency
+    |> Runtime_spend_store.apply_runtime_resolved ~observed_at:Clock.Mono.zero runtime_resolved
   in
   let fleet_metrics : Wire_infra.tool_metrics_24h =
     Wire_infra.Tools_measured
@@ -1221,7 +1221,7 @@ let test_all_7_overlays () =
                   base with
                   drafts = btw_streaming;
                   nav = { base.nav with overlay = Some (Nav.Inline_action kind) };
-                  inline_modal = Some (Model.inline_modal_for kind);
+                  inline_modal = Some (Modal_form.inline_modal_for kind);
                 }
               in
               let g, _ = render_full ~model:m ~cols ~rows in
@@ -2135,14 +2135,14 @@ let test_build_commit_display_in_help_and_settings () =
   (* 1. Pure Model build-label & mismatch helpers *)
   let m_bare = Model.initial ~auth_session:Rbac.admin_session ~tui_version:"0.81.0" ~tui_commit:None () in
   Alcotest.(check string) "tui_build_label without commit" "v0.81.0"
-    (Model.tui_build_label m_bare);
+    (Server_build_label.tui_build_label m_bare);
   Alcotest.(check (option string)) "server_build_label when unknown" None
-    (Model.server_build_label m_bare);
+    (Server_build_label.server_build_label m_bare);
   Alcotest.(check bool) "no mismatch when commits missing" false
-    (Model.build_commit_mismatch m_bare);
+    (Server_build_label.build_commit_mismatch m_bare);
   let m_short = Model.initial ~auth_session:Rbac.admin_session ~tui_version:"0.81.0" ~tui_commit:(Some "abc") () in
   Alcotest.(check string) "tui_build_label safe on short commit" "v0.81.0 (abc)"
-    (Model.tui_build_label m_short);
+    (Server_build_label.tui_build_label m_short);
   let m_full =
     let m0 =
       Model.initial ~auth_session:Rbac.admin_session ~tui_version:"0.81.0"
@@ -2159,11 +2159,11 @@ let test_build_commit_display_in_help_and_settings () =
     }
   in
   Alcotest.(check string) "tui_build_label 8-char short SHA"
-    "v0.81.0 (2a58dc57)" (Model.tui_build_label m_full);
+    "v0.81.0 (2a58dc57)" (Server_build_label.tui_build_label m_full);
   Alcotest.(check (option string)) "server_build_label 8-char short SHA"
-    (Some "v0.81.0 (4a271ac5)") (Model.server_build_label m_full);
+    (Some "v0.81.0 (4a271ac5)") (Server_build_label.server_build_label m_full);
   Alcotest.(check bool) "mismatch detected when commits differ" true
-    (Model.build_commit_mismatch m_full);
+    (Server_build_label.build_commit_mismatch m_full);
   let m_same =
     {
       m_full with
@@ -2175,7 +2175,7 @@ let test_build_commit_display_in_help_and_settings () =
     }
   in
   Alcotest.(check bool) "no mismatch when commits equal" false
-    (Model.build_commit_mismatch m_same)
+    (Server_build_label.build_commit_mismatch m_same)
 
 let test_wave2_sidebar_keepers_sync_and_overlays () =
   (* 1. Wide 140x40 renders docked Left Sidebar *)

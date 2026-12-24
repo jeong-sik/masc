@@ -212,7 +212,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
     | Keymap.Input.Char "e" when Update_key_text.is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
-               match Runtime_store.active_setup_login_id m.runtime with
+               match Runtime_accounts_store.active_setup_login_id m.runtime with
                | Some login_id ->
                    Nav_forms.open_inline_modal m
                      (Nav.Setup_login_input_form { login_id })
@@ -225,7 +225,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
     | Keymap.Input.Char "x" when Update_key_text.is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
-               match Runtime_store.active_setup_login_id m.runtime with
+               match Runtime_accounts_store.active_setup_login_id m.runtime with
                | Some login_id ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make
@@ -248,7 +248,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
     | Keymap.Input.Char "L" when Update_key_text.is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
-               match Runtime_store.active_setup_login_id m.runtime with
+               match Runtime_accounts_store.active_setup_login_id m.runtime with
                | Some login_id ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make

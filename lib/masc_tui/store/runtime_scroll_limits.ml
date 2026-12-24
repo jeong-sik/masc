@@ -29,7 +29,7 @@ let tool_series_buckets_max_scroll ~bp ~(model : Model.t) ~(rect : Rect.t)
     let tbl_rect =
       if bottom_rect.w >= 86 then
         let ratio =
-          Model.effective_split_ratio_for_width ~total_w:bottom_rect.w
+          Sidebar_layout.effective_split_ratio_for_width ~total_w:bottom_rect.w
             ~base:0.62 model
         in
         match
@@ -57,7 +57,7 @@ let runtime_tools_keeper_pane0_max_scroll (m : Model.t) =
   in
   let left_rect, _ =
     let left_ratio =
-      Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52 m
+      Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52 m
     in
     Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
       ~left_ratio ~top_ratio:0.50 bp body_rect
@@ -93,7 +93,7 @@ let runtime_tools_quality_pane0_max_scroll (m : Model.t) =
   in
   let left_rect, _ =
     let left_ratio =
-      Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52 m
+      Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52 m
     in
     Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
       ~left_ratio ~top_ratio:0.50 bp body_rect
@@ -131,7 +131,7 @@ let runtime_detail_max_scroll (m : Model.t) =
     if zoomed then r
     else
       let eff_ratio =
-        Model.effective_split_ratio_for_width ~total_w:r.w ~base:left_ratio m
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:r.w ~base:left_ratio m
       in
       snd
         (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
@@ -141,7 +141,7 @@ let runtime_detail_max_scroll (m : Model.t) =
   | Nav.Runtime_models | Nav.Runtime_job_runs -> 0
   | Nav.Runtime_tools_usage -> (
       match m.runtime.tools_subview with
-      | Runtime_store.Tools_keeper_skills -> (
+      | Runtime_state.Tools_keeper_skills -> (
           let right_rect =
             detail_rect_for ~left_ratio:0.52 ~top_ratio:0.50 body_rect
           in
@@ -160,7 +160,7 @@ let runtime_detail_max_scroll (m : Model.t) =
                 in
                 let vis = max 1 (rc.h - hdr_rows) in
                 max 0 (List.length sk.surfaces - vis))
-      | Runtime_store.Tools_quality_gate ->
+      | Runtime_state.Tools_quality_gate ->
           let right_rect =
             detail_rect_for ~left_ratio:0.52 ~top_ratio:0.50 body_rect
           in
@@ -191,7 +191,7 @@ let runtime_detail_max_scroll (m : Model.t) =
           in
           let total_lines = gate_n + wait_n in
           if Rect.is_empty rc then 0 else max 0 (total_lines - rc.h)
-      | Runtime_store.Tools_prompts_presets ->
+      | Runtime_state.Tools_prompts_presets ->
           let right_rect =
             detail_rect_for ~left_ratio:0.46 ~top_ratio:0.48 body_rect
           in
@@ -202,14 +202,14 @@ let runtime_detail_max_scroll (m : Model.t) =
               List.length (Runtime_detail_lines.runtime_pp_detail_lines ~width:rc.w m)
             in
             max 0 (total_lines - rc.h)
-      | Runtime_store.Tools_usage_calls ->
-          let buckets_n = Tool_usage.bucket_count (Runtime_store.selected_tool_usage m.runtime) in
+      | Runtime_state.Tools_usage_calls ->
+          let buckets_n = Tool_usage.bucket_count (Runtime_tools_store.selected_tool_usage m.runtime) in
           tool_series_buckets_max_scroll ~bp ~model:m ~rect:body_rect ~buckets_n
-      | Runtime_store.Tools_catalog_tree -> 0)
+      | Runtime_state.Tools_catalog_tree -> 0)
   | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (
-      match Runtime_store.selected_addon_catalog_entry m.runtime with
+      match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
       | Some (Wire_runtime.Catalog_package { manifest_path; _ }) -> (
-          match Runtime_store.addon_preview_for ~manifest_path m.runtime with
+          match Runtime_addons_store.addon_preview_for ~manifest_path m.runtime with
           | None -> 0
           | Some preview ->
               let right_rect =
@@ -236,13 +236,13 @@ let runtime_pane_max_scroll ~pane_index (m : Model.t) =
     match m.runtime.active_tab with
     | Nav.Runtime_tools_usage -> (
         match m.runtime.tools_subview with
-        | Runtime_store.Tools_keeper_skills ->
+        | Runtime_state.Tools_keeper_skills ->
             runtime_tools_keeper_pane0_max_scroll m
-        | Runtime_store.Tools_quality_gate ->
+        | Runtime_state.Tools_quality_gate ->
             runtime_tools_quality_pane0_max_scroll m
-        | Runtime_store.Tools_usage_calls
-        | Runtime_store.Tools_catalog_tree
-        | Runtime_store.Tools_prompts_presets ->
+        | Runtime_state.Tools_usage_calls
+        | Runtime_state.Tools_catalog_tree
+        | Runtime_state.Tools_prompts_presets ->
             runtime_detail_max_scroll m)
     | Nav.Runtime_models
     | Nav.Runtime_efficiency_spend

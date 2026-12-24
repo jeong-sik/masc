@@ -4,7 +4,7 @@ open Masc_tui_protocol
 let on_runtime f (m : Model.t) = { m with runtime = f m.runtime }
 
 let addon_preview_matches_active (m : Model.t) manifest_path =
-  match Runtime_store.selected_addon_catalog_entry m.runtime with
+  match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
   | Some (Wire_runtime.Catalog_package { manifest_path = cur; _ }) ->
       String.equal cur manifest_path
   | Some (Wire_runtime.Catalog_issue _) | None
@@ -15,7 +15,7 @@ let machine_screen (reply : Wire_machine_stream.subscription * (Masc_tui_term.Pn
   match reply with
   | subscription, result ->
       let runtime, read =
-        Runtime_store.apply_machine_screen ~subscription
+        Runtime_addons_store.apply_machine_screen ~subscription
           (Result.map_error Msg.http_error_detail result) m.runtime
       in
       if runtime == m.runtime then (m, [])
@@ -31,7 +31,7 @@ let connectors ~now
   match result with
   | Ok conns ->
       let runtime =
-        Runtime_store.apply_connectors ~observed_at:now conns m.runtime
+        Runtime_connectors_store.apply_connectors ~observed_at:now conns m.runtime
       in
       let next = { m with runtime } in
       let name_cmds =
@@ -41,11 +41,11 @@ let connectors ~now
           && Nav.equal_runtime_tab next.runtime.active_tab
                Nav.Runtime_connectors
         then
-          match Runtime_store.selected_connector next.runtime with
+          match Runtime_connectors_store.selected_connector next.runtime with
           | None -> []
           | Some c ->
               let scope = Wire_runtime.Channel_names in
-              (match Runtime_store.connector_name_page ~connector_id:c.connector_id ~scope next.runtime with
+              (match Runtime_connectors_store.connector_name_page ~connector_id:c.connector_id ~scope next.runtime with
               | Observed.Unreported ->
                   [ Cmd.Http_get
                       { epoch = next.epoch;
@@ -58,7 +58,7 @@ let connectors ~now
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
+            (on_runtime (fun (x : Runtime_state.t) ->
                { x with connectors = settle_failed_read x.connectors })))
         ~source:(Health.Source_runtime "connectors") ~ko:"커넥터 조회"
         ~en:"Connectors fetch" err m
@@ -68,7 +68,7 @@ let browser_lane ~now
   match result with
   | Ok bl ->
       let runtime =
-        Runtime_store.apply_browser_lane ~observed_at:now bl m.runtime
+        Runtime_browser_store.apply_browser_lane ~observed_at:now bl m.runtime
       in
       let next = { m with runtime } in
       let tab_cmds =
@@ -78,11 +78,11 @@ let browser_lane ~now
           && Nav.equal_runtime_tab next.runtime.active_tab
                Nav.Runtime_addons_browser
         then
-          match Runtime_store.selected_browser_client next.runtime with
+          match Runtime_browser_store.selected_browser_client next.runtime with
           | Some cl ->
               let already_settled =
                 match
-                  Runtime_store.browser_tabs_for ~client_id:cl.client_id
+                  Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id
                     next.runtime
                 with
                 | Observed.Value { freshness = Observed.Fresh; _ }
@@ -112,7 +112,7 @@ let browser_lane ~now
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
+            (on_runtime (fun (x : Runtime_state.t) ->
                { x with browser_lane = settle_failed_read x.browser_lane })))
         ~source:(Health.Source_runtime "browser") ~ko:"브라우저 레인 조회"
         ~en:"Browser lane fetch" err m
@@ -123,7 +123,7 @@ let browser_tabs ~now ~client_id
   | Ok resp ->
       (* Guard against stale tab responses after the operator selected another client. *)
       let matches_selected =
-        match Runtime_store.selected_browser_client m.runtime with
+        match Runtime_browser_store.selected_browser_client m.runtime with
         | Some cl -> String.equal cl.client_id client_id
         | None -> false
       in
@@ -132,13 +132,13 @@ let browser_tabs ~now ~client_id
         ( {
             m with
             runtime =
-              Runtime_store.apply_browser_tabs ~observed_at:now ~client_id resp
+              Runtime_browser_store.apply_browser_tabs ~observed_at:now ~client_id resp
                 m.runtime;
           }
         , [] )
   | Error err ->
       let matches_selected =
-        match Runtime_store.selected_browser_client m.runtime with
+        match Runtime_browser_store.selected_browser_client m.runtime with
         | Some cl -> String.equal cl.client_id client_id
         | None -> false
       in
@@ -151,7 +151,7 @@ let browser_tabs ~now ~client_id
           | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
         in
         let runtime =
-          Runtime_store.mark_browser_tabs_failed ~at:now ~client_id
+          Runtime_browser_store.mark_browser_tabs_failed ~at:now ~client_id
             ~reason:(Msg.http_error_detail err) ~retryable m.runtime
         in
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "browser_tabs")
@@ -165,7 +165,7 @@ let lane_addons ~now
       ( {
           m with
           runtime =
-            Runtime_store.apply_lane_addons ~observed_at:now snap m.runtime;
+            Runtime_addons_store.apply_lane_addons ~observed_at:now snap m.runtime;
         }
       , [] )
   | Error err -> (
@@ -185,7 +185,7 @@ let lane_addons ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (on_runtime (fun (x : Runtime_state.t) ->
                    { x with lane_addons = settle_failed_read x.lane_addons })))
             ~source:(Health.Source_runtime "lane_addons")
             ~ko:"애드온 레인 조회" ~en:"Lane addons fetch" err m)
@@ -197,7 +197,7 @@ let lane_addon_asks ~now
       ( {
           m with
           runtime =
-            Runtime_store.apply_lane_addon_asks ~observed_at:now asks m.runtime;
+            Runtime_addons_store.apply_lane_addon_asks ~observed_at:now asks m.runtime;
         }
       , [] )
   | Error err -> (
@@ -217,7 +217,7 @@ let lane_addon_asks ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
+                (on_runtime (fun (x : Runtime_state.t) ->
                    {
                      x with
                      lane_addon_asks = settle_failed_read x.lane_addon_asks;
@@ -296,11 +296,11 @@ let addon_package_catalog ~now
   match result with
   | Ok cat ->
       let runtime =
-        Runtime_store.apply_addon_package_catalog ~observed_at:now cat m.runtime
+        Runtime_addons_store.apply_addon_package_catalog ~observed_at:now cat m.runtime
       in
       let next = { m with runtime } in
       let preview_cmds =
-        match Runtime_store.selected_addon_catalog_entry next.runtime with
+        match Runtime_addons_store.selected_addon_catalog_entry next.runtime with
         | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
             [
               Cmd.Http_get
@@ -318,7 +318,7 @@ let addon_package_catalog ~now
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
+            (on_runtime (fun (x : Runtime_state.t) ->
                {
                  x with
                  addon_package_catalog =
@@ -336,7 +336,7 @@ let addon_package_preview ~now ~manifest_path
         ( {
             m with
             runtime =
-              Runtime_store.apply_addon_package_preview ~observed_at:now
+              Runtime_addons_store.apply_addon_package_preview ~observed_at:now
                 ~manifest_path prev m.runtime;
           }
         , [] )
@@ -352,7 +352,7 @@ let addon_package_preview ~now ~manifest_path
             Update_reply_failure.read_err_reply ~now
               ~fail:
                 (fun { settle_failed_read } ->
-                  (on_runtime (fun (x : Runtime_store.t) ->
+                  (on_runtime (fun (x : Runtime_state.t) ->
                      {
                        x with
                        addon_package_preview =
@@ -366,7 +366,7 @@ let connector_names ~now ~connector ~(scope : Wire_runtime.connector_name_scope)
   match result with
   | Ok page ->
       let runtime =
-        Runtime_store.update_connector_name_page ~connector_id:connector ~scope
+        Runtime_connectors_store.update_connector_name_page ~connector_id:connector ~scope
           (Observed.settle (Observed.answer ~observed_at:now page)) m.runtime
       in
       ({ m with runtime }, [])
@@ -374,7 +374,7 @@ let connector_names ~now ~connector ~(scope : Wire_runtime.connector_name_scope)
       let context = Say.make ~ko:"커넥터 이름 목록 조회" ~en:"Connector names fetch" in
       let failure = Msg.read_failure ~request:context ~at:now err in
       let runtime =
-        Runtime_store.update_connector_name_page ~connector_id:connector ~scope
+        Runtime_connectors_store.update_connector_name_page ~connector_id:connector ~scope
           (Observed.settle (Observed.answer_failed failure)) m.runtime
       in
       (match err with
@@ -395,15 +395,15 @@ let lane_addon_declaration ~now ~source_path
       if not matches_pending then (m, [])
       else
         let runtime =
-          Runtime_store.apply_addon_declaration_doc ~observed_at:now ~source_path
+          Runtime_addons_store.apply_addon_declaration_doc ~observed_at:now ~source_path
             doc m.runtime
         in
         (* A reply does not take the keyboard from an open overlay or from
            what is being typed. *)
         if
           Option.is_some m.nav.overlay
-          || Model.personal_memory_confirming m
-          || Model.models_types_text m
+          || Pane_focus.personal_memory_confirming m
+          || Pane_focus.models_types_text m
         then ({ m with runtime }, [])
         else
           let modal_kind =
@@ -414,7 +414,7 @@ let lane_addon_declaration ~now ~source_path
                 expected_source_revision = Some doc.source_revision;
               }
           in
-          let base_modal = Model.inline_modal_for modal_kind in
+          let base_modal = Modal_form.inline_modal_for modal_kind in
           let fields =
             List.map
               (fun (f : Model.modal_form_field) ->
@@ -462,7 +462,7 @@ let lane_addon_action_status ~now
   match result with
   | Ok recp ->
       let runtime =
-        Runtime_store.apply_addon_action_receipt ~observed_at:now recp m.runtime
+        Runtime_addons_store.apply_addon_action_receipt ~observed_at:now recp m.runtime
       in
       let toast =
         Say.make
@@ -490,7 +490,7 @@ let lane_addon_slice ~now
     (result : (Wire_runtime.addon_slice_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok sl ->
-      let runtime = Runtime_store.apply_addon_slice ~observed_at:now sl m.runtime in
+      let runtime = Runtime_addons_store.apply_addon_slice ~observed_at:now sl m.runtime in
       let toast =
         Say.make
           ~ko:(Printf.sprintf "애드온 슬라이스 로드 (%d행)" sl.row_count)
@@ -501,7 +501,7 @@ let lane_addon_slice ~now
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
+            (on_runtime (fun (x : Runtime_state.t) ->
                { x with addon_slice = settle_failed_read x.addon_slice })))
         ~source:(Health.Source_runtime "addons") ~ko:"애드온 슬라이스 조회"
         ~en:"Addon slice fetch" err m
@@ -541,7 +541,7 @@ let lane_addon_operator ~now ~instance_id ~mode_label
         }
       in
       let runtime =
-        Runtime_store.apply_addon_action_receipt ~observed_at:now receipt
+        Runtime_addons_store.apply_addon_action_receipt ~observed_at:now receipt
           m.runtime
       in
       let toast =
@@ -574,8 +574,8 @@ let browser_scene ~now ~client_id ~tab_id
   | Ok sc ->
       let matches_selection =
         match
-          ( Runtime_store.selected_browser_client m.runtime
-          , Runtime_store.selected_browser_tab m.runtime )
+          ( Runtime_browser_store.selected_browser_client m.runtime
+          , Runtime_browser_store.selected_browser_tab m.runtime )
         with
         | Some cl, Some tb ->
             String.equal cl.client_id client_id && Int.equal tb.id tab_id
@@ -585,7 +585,7 @@ let browser_scene ~now ~client_id ~tab_id
       if not matches_selection then (m, [])
       else
         let runtime =
-          Runtime_store.apply_browser_scene ~observed_at:now ~tab_id sc
+          Runtime_browser_store.apply_browser_scene ~observed_at:now ~tab_id sc
             m.runtime
         in
         let toast =
@@ -600,7 +600,7 @@ let browser_scene ~now ~client_id ~tab_id
         ({ m with runtime } |> Model.with_toast ~now ~level:Model.Toast_info toast, [])
   | Error err ->
       let matches_selection =
-        match Runtime_store.selected_browser_client m.runtime with
+        match Runtime_browser_store.selected_browser_client m.runtime with
         | Some cl -> String.equal cl.client_id client_id
         | None -> true
       in
@@ -609,7 +609,7 @@ let browser_scene ~now ~client_id ~tab_id
         Update_reply_failure.read_err_reply ~now
           ~fail:
             (fun { settle_failed_read } ->
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (on_runtime (fun (x : Runtime_state.t) ->
                  { x with browser_scene = settle_failed_read x.browser_scene })))
           ~source:(Health.Source_runtime "browser")
           ~ko:(Printf.sprintf "브라우저 장면 조회 (#%d)" tab_id)
@@ -621,8 +621,8 @@ let browser_screenshot ~now ~client_id ~tab_id
   | Ok shot ->
       let matches_selection =
         match
-          ( Runtime_store.selected_browser_client m.runtime
-          , Runtime_store.selected_browser_tab m.runtime )
+          ( Runtime_browser_store.selected_browser_client m.runtime
+          , Runtime_browser_store.selected_browser_tab m.runtime )
         with
         | Some cl, Some tb ->
             String.equal cl.client_id client_id && Int.equal tb.id tab_id
@@ -632,7 +632,7 @@ let browser_screenshot ~now ~client_id ~tab_id
       if not matches_selection then (m, [])
       else
         let runtime =
-          Runtime_store.apply_browser_screenshot ~observed_at:now ~tab_id shot
+          Runtime_browser_store.apply_browser_screenshot ~observed_at:now ~tab_id shot
             m.runtime
         in
         let toast =
@@ -648,7 +648,7 @@ let browser_screenshot ~now ~client_id ~tab_id
         , [] )
   | Error err ->
       let matches_selection =
-        match Runtime_store.selected_browser_client m.runtime with
+        match Runtime_browser_store.selected_browser_client m.runtime with
         | Some cl -> String.equal cl.client_id client_id
         | None -> true
       in
@@ -657,7 +657,7 @@ let browser_screenshot ~now ~client_id ~tab_id
         Update_reply_failure.read_err_reply ~now
           ~fail:
             (fun { settle_failed_read } ->
-              (on_runtime (fun (x : Runtime_store.t) ->
+              (on_runtime (fun (x : Runtime_state.t) ->
                  {
                    x with
                    browser_screenshot = settle_failed_read x.browser_screenshot;

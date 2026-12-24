@@ -178,7 +178,7 @@ let refresh_skills ~close_inspector (m_base : Model.t) =
 let inspected_skill (m : Model.t) =
   match Model.active_inspector m with
   | Some (Nav.Skill_inspector reference) ->
-      (match Runtime_store.skill_editor_loaded_for ~reference m.runtime with
+      (match Runtime_skills_store.skill_editor_loaded_for ~reference m.runtime with
        | Some loaded -> Some loaded.reference
        | None -> Some reference)
   | Some (Nav.Verification_inspector _ | Nav.Tool_inspector _
@@ -234,7 +234,7 @@ let skill ~now ~modal_submission_id ~action ~reference result (m : Model.t) =
     owns_form ~modal_submission_id:(Some modal_submission_id) kind m
     && match action, m.inline_modal with
        | `Create, Some modal ->
-           String.equal reference (String.trim (Model.modal_field_value ~key:"package_id" modal))
+           String.equal reference (String.trim (Modal_form.modal_field_value ~key:"package_id" modal))
        | `Save, _ | `Delete, _ -> true
        | `Create, None -> false
   in

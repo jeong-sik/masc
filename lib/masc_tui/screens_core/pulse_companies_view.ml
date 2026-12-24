@@ -42,7 +42,7 @@ let attention_items_for_grouping (m : Model.t) =
 
 let company_groups_for_pulse (m : Model.t) =
   let attn_items = attention_items_for_grouping m in
-  let keeper_costs_24h = Runtime_store.keeper_costs_24h_assoc m.runtime in
+  let keeper_costs_24h = Runtime_spend_store.keeper_costs_24h_assoc m.runtime in
   Fleet_roster.company_groups_with_costs ~attention:attn_items
     ~now_unix:m.freshness.last_wall_unix ~keeper_costs_24h m.fleet
 
@@ -225,7 +225,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Say.Lang_ko -> Render_util.int_s total_keepers ^ " 키퍼"
             | Say.Lang_en -> Render_util.int_s total_keepers ^ " Keepers"
           in
-          let spend = Runtime_store.spend_24h_breakdown model.runtime in
+          let spend = Runtime_spend_store.spend_24h_breakdown model.runtime in
           let subtitle =
             match spend.system_unattributed_usd with
             | None -> keepers
@@ -248,7 +248,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         (Say.make ~ko:"[4] 키퍼 · [Enter] 상세" ~en:"[4] Keepers · [Enter]")
     in
     let pane_focused =
-      Model.body_has_focus model
+      Pane_focus.body_has_focus model
       && Model.equal_pulse_pane (Model.active_pulse_pane model)
            Model.Pulse_companies
     in

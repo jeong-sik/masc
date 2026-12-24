@@ -80,7 +80,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
       | None -> None
       | Some st ->
           let fetch_current (m' : Model.t) (st' : Model.image_inspector_state) =
-            match Model.current_inspected_image st' with
+            match Image_inspector_model.current_inspected_image st' with
             | Some img ->
                 ( { m' with image_inspector = Some st' }
                 , [
@@ -92,37 +92,37 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
           let update_st st' = Some ({ m with image_inspector = Some st' }, []) in
           match norm.key with
           | Keymap.Input.Char ("+" | "=") when Update_key_text.is_printable_key norm ->
-              update_st (Model.inspector_zoom_by ~factor:1.5 st)
+              update_st (Image_inspector_model.inspector_zoom_by ~factor:1.5 st)
           | Keymap.Input.Char ("-" | "_") when Update_key_text.is_printable_key norm ->
-              update_st (Model.inspector_zoom_by ~factor:(1.0 /. 1.5) st)
+              update_st (Image_inspector_model.inspector_zoom_by ~factor:(1.0 /. 1.5) st)
           | Keymap.Input.Char "0" when Update_key_text.is_printable_key norm ->
-              update_st (Model.inspector_reset_view st)
+              update_st (Image_inspector_model.inspector_reset_view st)
           | Keymap.Input.Left when (not norm.mods.ctrl) && not norm.mods.alt ->
-              update_st (Model.inspector_pan_by ~dx:(-0.2) ~dy:0.0 st)
+              update_st (Image_inspector_model.inspector_pan_by ~dx:(-0.2) ~dy:0.0 st)
           | Keymap.Input.Right when (not norm.mods.ctrl) && not norm.mods.alt ->
-              update_st (Model.inspector_pan_by ~dx:0.2 ~dy:0.0 st)
+              update_st (Image_inspector_model.inspector_pan_by ~dx:0.2 ~dy:0.0 st)
           | Keymap.Input.Up when (not norm.mods.ctrl) && not norm.mods.alt ->
-              update_st (Model.inspector_pan_by ~dx:0.0 ~dy:(-0.2) st)
+              update_st (Image_inspector_model.inspector_pan_by ~dx:0.0 ~dy:(-0.2) st)
           | Keymap.Input.Down when (not norm.mods.ctrl) && not norm.mods.alt ->
-              update_st (Model.inspector_pan_by ~dx:0.0 ~dy:0.2 st)
+              update_st (Image_inspector_model.inspector_pan_by ~dx:0.0 ~dy:0.2 st)
           | Keymap.Input.Char "h" when Update_key_text.is_printable_key norm ->
-              update_st (Model.inspector_pan_by ~dx:(-0.2) ~dy:0.0 st)
+              update_st (Image_inspector_model.inspector_pan_by ~dx:(-0.2) ~dy:0.0 st)
           | Keymap.Input.Char "l" when Update_key_text.is_printable_key norm ->
-              update_st (Model.inspector_pan_by ~dx:0.2 ~dy:0.0 st)
+              update_st (Image_inspector_model.inspector_pan_by ~dx:0.2 ~dy:0.0 st)
           | Keymap.Input.Char "k" when Update_key_text.is_printable_key norm ->
-              update_st (Model.inspector_pan_by ~dx:0.0 ~dy:(-0.2) st)
+              update_st (Image_inspector_model.inspector_pan_by ~dx:0.0 ~dy:(-0.2) st)
           | Keymap.Input.Char "j" when Update_key_text.is_printable_key norm ->
-              update_st (Model.inspector_pan_by ~dx:0.0 ~dy:0.2 st)
+              update_st (Image_inspector_model.inspector_pan_by ~dx:0.0 ~dy:0.2 st)
           | Keymap.Input.Char ("[" | "<") when Update_key_text.is_printable_key norm ->
               let st' =
-                Model.inspector_select_delta
+                Image_inspector_model.inspector_select_delta
                   ~read:(Cmd.read_of_inspector_image ~epoch:m.epoch ~now) ~delta:(-1) st
               in
               if st'.index = st.index then Some (m, [])
               else Some (fetch_current m st')
           | Keymap.Input.Char ("]" | ">") when Update_key_text.is_printable_key norm ->
               let st' =
-                Model.inspector_select_delta
+                Image_inspector_model.inspector_select_delta
                   ~read:(Cmd.read_of_inspector_image ~epoch:m.epoch ~now) ~delta:1 st
               in
               if st'.index = st.index then Some (m, [])
@@ -138,7 +138,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
               in
               Some (fetch_current m st')
           | Keymap.Input.Char "y" when Update_key_text.is_printable_key norm -> (
-              match Model.current_inspected_image st with
+              match Image_inspector_model.current_inspected_image st with
               | Some img ->
                   let payload =
                     Option.value img.attachment_id ~default:img.media_path
@@ -151,7 +151,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
                     , [ Cmd.Copy_clipboard payload ] )
               | None -> Some (m, []))
           | Keymap.Input.Char "e" when Update_key_text.is_printable_key norm -> (
-              match Model.current_inspected_image st with
+              match Image_inspector_model.current_inspected_image st with
               | Some img ->
                   let raw_name =
                     Option.value img.filename
@@ -237,7 +237,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
   | Nav.Media_viewer, Keymap.Input.Char "?" when Update_key_text.is_printable_key norm ->
       Some (Update_actions.execute_action ~now m Keymap.Open_help)
   | Nav.Media_viewer, Keymap.Input.Char "r" when Update_key_text.is_printable_key norm -> (
-      match Model.focused_artifact m with
+      match Pane_focus.focused_artifact m with
       | Some art ->
           Some
             ( Model.with_toast ~now ~level:Model.Toast_info
@@ -263,7 +263,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
   | Nav.Media_viewer, Keymap.Input.Char "y" when Update_key_text.is_printable_key norm ->
       Some (Update_actions.execute_action ~now m Keymap.Copy_selected)
   | Nav.Media_viewer, Keymap.Input.Char "H" when Update_key_text.is_printable_key norm -> (
-      match Model.focused_artifact m with
+      match Pane_focus.focused_artifact m with
       | Some art ->
           Some
             ( Model.with_toast ~now ~level:Model.Toast_info
@@ -278,7 +278,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
                 m
             , [] ))
   | Nav.Media_viewer, Keymap.Input.Char "e" when Update_key_text.is_printable_key norm -> (
-      match Model.focused_artifact m with
+      match Pane_focus.focused_artifact m with
       | Some art ->
           let ext =
             Wire_artifacts.artifact_extension

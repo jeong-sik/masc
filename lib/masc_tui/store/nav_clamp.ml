@@ -1,7 +1,7 @@
 open Masc_tui_core
 
 let clamp_for_pane (m : Model.t) =
-  let pane_count = Model.focusable_pane_count m in
+  let pane_count = Pane_layout.focusable_pane_count m in
   let clamped_pane =
     if pane_count <= 1 then 0
     else Int.max 0 (Int.min (pane_count - 1) m.nav.pane_index)
@@ -21,14 +21,14 @@ let clamp_for_pane (m : Model.t) =
           let zoomed = Model.is_zoomed_active m in
           match m.nav.workspace with
           | Nav.Work ->
-              if Model.is_work_goal_zoomed m || Model.is_work_task_zoomed m then
+              if Pane_layout.is_work_goal_zoomed m || Pane_layout.is_work_task_zoomed m then
                 m
               else
               let eff_pane =
                 if not zoomed then pane_index
                 else
                   match m.work.active_tab with
-                  | Nav.Work_pipeline when Model.work_pipeline_has_linked_card m ->
+                  | Nav.Work_pipeline when Pane_layout.work_pipeline_has_linked_card m ->
                       2
                   | Nav.Work_pipeline
                   | Nav.Work_tasks
@@ -43,7 +43,7 @@ let clamp_for_pane (m : Model.t) =
                 m with
                 work =
                   Work_store.move_selection ~pane_index:eff_pane
-                    ~has_linked_card:(Model.work_pipeline_has_linked_card m)
+                    ~has_linked_card:(Pane_layout.work_pipeline_has_linked_card m)
                     ~viewport_rows ~max_detail_scroll ~delta:0 m.work;
               }
           | Nav.Runtime ->

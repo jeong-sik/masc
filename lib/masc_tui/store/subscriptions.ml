@@ -97,7 +97,7 @@ let view_scoped_stream (m : Model.t) : stream_id option =
               None
           | Nav.Runtime_addons_browser ->
               Option.map
-                (fun (view : Runtime_store.machine_view) -> Stream_machine view.subscription)
+                (fun (view : Runtime_state.machine_view) -> Stream_machine view.subscription)
                 (Model.active_machine_view m)
           | Nav.Runtime_efficiency_spend -> Some Stream_model_metrics
           | Nav.Runtime_tools_usage -> Some Stream_tool_metrics_series)

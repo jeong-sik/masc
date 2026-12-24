@@ -205,7 +205,7 @@ let desired_inspector_graphic ~(probe : Probe.observation) ~term_program
   match protocol with
   | Graphics.Unsupported_protocol -> None
   | Graphics.Kitty_protocol | Graphics.ITerm2_protocol -> (
-      match model.image_inspector, Model.image_inspector_viewport_rect ~model with
+      match model.image_inspector, Image_inspector_model.image_inspector_viewport_rect ~model with
       | Some st, Some rect when rect.w >= 4 && rect.h >= 2 -> (
           (* On iTerm2, OSC 1337 does not support source-pixel cropping, so
              only use native iTerm2 at 100% zoom and let Halfblock draw zoomed crops. *)
@@ -231,7 +231,7 @@ let desired_inspector_graphic ~(probe : Probe.observation) ~term_program
                         ~rows:rect.h
                     in
                     let view =
-                      Model.inspector_viewport_window ~img_px:(iw, ih)
+                      Image_inspector_model.inspector_viewport_window ~img_px:(iw, ih)
                         ~zoom:st.zoom ~pan_x:st.pan_x ~pan_y:st.pan_y
                         ~cols:fit_cols ~rows:fit_rows
                     in
@@ -327,7 +327,7 @@ let cached_png_digest png =
 
 let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
     ~(model : Model.t) =
-  if composer_popup_open model || Model.sidebar_drawer_open model then None
+  if composer_popup_open model || Sidebar_layout.sidebar_drawer_open model then None
   else
   let eff_term_program = if in_tmux then None else term_program in
   let protocol =
@@ -560,7 +560,7 @@ module Work_task_presentation = struct
   let visible (m : Model.t) =
     Nav.equal_workspace m.nav.workspace Nav.Work
     && Nav.equal_work_tab m.work.active_tab Nav.Work_tasks
-    && Model.body_has_focus m && not (Model.sidebar_drawer_open m)
+    && Pane_focus.body_has_focus m && not (Sidebar_layout.sidebar_drawer_open m)
     && Option.is_none (Model.active_inspector m)
     && (match Rbac_policy.decide_work_tab m.auth_session Nav.Work_tasks with
         | Rbac.Allowed -> true | Rbac.Denied _ -> false)
@@ -730,8 +730,8 @@ let should_toggle_mouse_capture (m : Model.t) (kev : Input_decoder.key_event) =
   && (not (Model.is_too_small_viewport m.viewport))
   && (not (Model.equal_breakpoint m.breakpoint Model.Micro))
   && Option.is_none m.nav.overlay
-  && (not (Model.sidebar_has_focus m))
-  && (not (Model.is_text_capture_active m))
+  && (not (Sidebar_layout.sidebar_has_focus m))
+  && (not (Pane_focus.is_text_capture_active m))
   && (not on_knowledge_memory)
   && not korean_in_keeper_chat
 
@@ -740,13 +740,13 @@ let armed_expiry_deadline_ns (m : Model.t) : int64 option =
     Option.map
       (fun (_, armed_at) ->
         Clock.Mono.to_ns
-          (Clock.Mono.after_s armed_at Model.keeper_stop_arm_window_s))
+          (Clock.Mono.after_s armed_at Armed_actions.keeper_stop_arm_window_s))
       m.keeper_stop_armed
   in
   let quit_dl =
     Option.map
       (fun armed_at ->
-        Clock.Mono.to_ns (Clock.Mono.after_s armed_at Model.quit_arm_window_s))
+        Clock.Mono.to_ns (Clock.Mono.after_s armed_at Armed_actions.quit_arm_window_s))
       m.quit_armed_at
   in
   earliest_opt stop_dl quit_dl
@@ -1185,7 +1185,7 @@ let can_launch_pending_wiki_editor (m : Model.t) =
   (not (Model.is_too_small_viewport m.viewport))
   && (not (Model.equal_breakpoint m.breakpoint Model.Micro))
   && Option.is_none m.nav.overlay
-  && (not (Model.is_text_capture_active m))
+  && (not (Pane_focus.is_text_capture_active m))
   &&
   match Model.active_inspector m with
   | Some _ -> false
@@ -1201,7 +1201,7 @@ let can_launch_pending_wiki_editor (m : Model.t) =
 let can_launch_pending_runtime_editor (m : Model.t) =
   not (Model.is_too_small_viewport m.viewport)
   && not (Model.equal_breakpoint m.breakpoint Model.Micro)
-  && not (Model.is_text_capture_active m)
+  && not (Pane_focus.is_text_capture_active m)
   && (match Rbac_policy.decide_editor_target m.auth_session Cmd.Edit_runtime_toml with
       | Rbac.Allowed -> true
       | Rbac.Denied _ -> false)
@@ -1604,7 +1604,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                   ~en:"Native terminal drag-select ON (mouse capture OFF)"
             in
             model :=
-              !model |> Model.disarm_quit |> Model.disarm_keeper_stop
+              !model |> Armed_actions.disarm_quit |> Armed_actions.disarm_keeper_stop
               |> Model.with_toast ~now ~level:Model.Toast_info notice;
             scheduler :=
               Frame_scheduler.mark_dirty
@@ -1805,9 +1805,9 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     && Option.fold ~none:true ~some:(fun id ->
                          Nav.equal_workspace m.nav.workspace Nav.Runtime
                          && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
-                         && Model.pane_focused m 0 && not m.runtime.addon_catalog_mode
+                         && Pane_focus.pane_focused m 0 && not m.runtime.addon_catalog_mode
                          && Option.equal String.equal (Some id)
-                              (Option.bind (Runtime_store.selected_addon_instance m.runtime)
+                              (Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
                                  Masc_tui_protocol.Wire_music.studio_instance)) selected)
                   ~can_launch:(fun () ->
                     (not !should_quit)
@@ -2040,8 +2040,8 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     (* Settled drag-select text is copied once via the async
                        clipboard path; the executor publishes the outcome
                        toast. The highlight stays until the next key/wheel. *)
-                    if Model.mouse_selection_is_pending_copy !model then begin
-                      (match Model.mouse_selection_rect !model with
+                    if Mouse_selection.mouse_selection_is_pending_copy !model then begin
+                      (match Mouse_selection.mouse_selection_rect !model with
                       | Some rect ->
                           let text =
                             Selection.extract_text (Presenter.front_grid presenter)
@@ -2051,7 +2051,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                             Cmd_executor.execute executor
                               (Cmd.Copy_clipboard text)
                       | None -> ());
-                      model := Model.mark_mouse_selection_copied !model
+                      model := Mouse_selection.mark_mouse_selection_copied !model
                     end;
                     presented_run_next :=
                       Option.map (fun target -> frame_model.epoch, target)

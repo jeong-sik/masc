@@ -122,8 +122,8 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
     push_all ~tone (Detail_text.wrap_prefixed_lines ~width:w ~prefix s)
   in
   (match rt.pp_section with
-  | Runtime_store.Sec_prompts -> (
-      match Runtime_store.selected_prompt_item rt with
+  | Runtime_state.Sec_prompts -> (
+      match Runtime_prompts_store.selected_prompt_item rt with
       | None ->
           push
             (Say.resolve lang
@@ -175,8 +175,8 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                            body_n))
                else "Effective Prompt Body");
             push_all body_wrapped))
-  | Runtime_store.Sec_presets -> (
-      match Runtime_store.selected_preset_manifest rt with
+  | Runtime_state.Sec_presets -> (
+      match Runtime_prompts_store.selected_preset_manifest rt with
       | None ->
           push
             (Say.resolve lang
@@ -193,36 +193,36 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                   "Overrides: %d · Keepers: %d · Assignments: %d · Lanes: %d"
                   pm.override_count (List.length pm.keepers) pm.assignment_count
                   pm.lane_count));
-          let detail = Runtime_store.preset_detail_for ~name:pm.name rt in
+          let detail = Runtime_prompts_store.preset_detail_for ~name:pm.name rt in
           (match rt.preset_restore with
           | Some (name, restore) when String.equal name pm.name ->
               List.iter
                 (fun (tone, say) ->
                   push_all ~tone (Detail_text.wrap_lines ~width:w (Say.resolve lang say)))
                 (match restore with
-                | Runtime_store.Restore_asked when Option.is_none detail -> []
-                | Runtime_store.Restore_asked ->
+                | Runtime_state.Restore_asked when Option.is_none detail -> []
+                | Runtime_state.Restore_asked ->
                     [
                       ( Detail_text.Line_warn
                       , Say.make
                           ~ko:"[a] 를 한 번 더 누르면 복원합니다 · [Esc] 취소"
                           ~en:"Press [a] again to restore · [Esc] to cancel" );
                     ]
-                | Runtime_store.Restore_sent ->
+                | Runtime_state.Restore_sent ->
                     [
                       ( Detail_text.Line_plain
                       , Say.make
                           ~ko:"복원하는 중입니다. 서버의 답을 기다립니다"
                           ~en:"Restoring. Waiting for the server to answer" );
                     ]
-                | Runtime_store.Restore_failed reason ->
+                | Runtime_state.Restore_failed reason ->
                     [
                       ( Detail_text.Line_error
                       , Say.make
                           ~ko:("복원하지 못했습니다: " ^ reason)
                           ~en:("The restore failed: " ^ reason) );
                     ]
-                | Runtime_store.Restore_unknown reason ->
+                | Runtime_state.Restore_unknown reason ->
                     [
                       ( Detail_text.Line_warn
                       , Say.make
@@ -248,7 +248,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                             ^ ", the restore has begun, and another one would \
                                leave nothing of the state from before") );
                     ]
-                | Runtime_store.Restore_unread reason ->
+                | Runtime_state.Restore_unread reason ->
                     [
                       ( Detail_text.Line_warn
                       , Say.make
@@ -259,7 +259,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                             ("Restored. What it skipped is not known, since the \
                               answer could not be read: " ^ reason) );
                     ]
-                | Runtime_store.Restore_done report ->
+                | Runtime_state.Restore_done report ->
                     preset_restored_lines report)
           | Some _ | None -> ());
           match detail with
@@ -375,8 +375,8 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                 (fun (k, r) ->
                   push_kv ~prefix:"  assign " (Printf.sprintf "@%s -> %s" k r))
                 (List.take 12 d.assignments)))
-  | Runtime_store.Sec_params -> (
-      match Runtime_store.selected_runtime_param rt with
+  | Runtime_state.Sec_params -> (
+      match Runtime_prompts_store.selected_runtime_param rt with
       | None ->
           push
             (Say.resolve lang
@@ -399,7 +399,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
           push_kv ~prefix:"Description: "
             (Chat_secrets.scrub_secrets_in_text
                (Option.value p.description ~default:"—")))
-  | Runtime_store.Sec_async_requests -> (
+  | Runtime_state.Sec_async_requests -> (
       (match Observed.to_option rt.async_requests with
       | Some { state = Wire_runtime.Async_ready c; _ } ->
           push_all
@@ -422,7 +422,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                 (Chat_secrets.scrub_secrets_in_text e))
             error_detail
       | None -> ());
-      match Runtime_store.selected_async_request rt with
+      match Runtime_prompts_store.selected_async_request rt with
       | None -> (
           match Observed.to_option rt.async_requests with
           | Some { state = Wire_runtime.Async_unavailable _; _ } ->

@@ -181,7 +181,7 @@ let history_layout_of ~(model : Model.t) ~keeper_name ~width =
     origin_mode = model.fleet.chat_origin_mode;
     tools_mode = Chat_tool_groups.tools_mode model;
     thinking_mode = model.fleet.chat_thinking_mode;
-    runtimes = Runtime_store.runtime_options model.runtime;
+    runtimes = Runtime_accounts_store.runtime_options model.runtime;
     cut_replies = Fleet_transcript_view.cut_replies_by_row ~keeper:keeper_name model.fleet;
     retained_image_height =
       Chat_media.retained_image_height ~model ~keeper:keeper_name ~width;

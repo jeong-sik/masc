@@ -5,11 +5,11 @@ let open_inline_modal (m : Model.t) kind =
   match Rbac_policy.decide_inline_action m.auth_session kind with
   | Rbac.Denied reason -> Nav_open.rbac_denied_nav m reason
   | Rbac.Allowed ->
-  let modal = Model.inline_modal_for kind in
+  let modal = Modal_form.inline_modal_for kind in
   let modal =
     match kind with
     | Nav.Skill_edit_form { reference } | Nav.Skill_delete_confirm { reference } ->
-        { modal with skill_target_at_open = Runtime_store.skill_write_reference ~reference m.runtime }
+        { modal with skill_target_at_open = Runtime_skills_store.skill_write_reference ~reference m.runtime }
     | Nav.Discord_reply_form _ ->
         { modal with fields = Discord_reply_draft.discord_reply_fields (Discord_reply_draft.discord_reply_attempt m kind) modal }
     | Nav.Ma_keeper_turn_form { keeper_id; _ } -> (
@@ -132,7 +132,7 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Browser_interact_form _ ->
         modal
   in
-  let modal_edit_cursor = String.length (Model.modal_active_field_value modal) in
+  let modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal) in
   let return_overlay =
     if Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account) then
       Some Nav.Account
@@ -160,7 +160,7 @@ let open_inline_modal (m : Model.t) kind =
   in
   let config = Config_store.cancel_edit_field m.config in
   let ask_modal =
-    if Model.has_preserved_ask_return nav then m.ask_modal else None
+    if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
   in
   let discord_replies =
     match Discord_reply_draft.discord_reply_form m kind with
@@ -184,7 +184,7 @@ let open_ask_modal ?preselect_choice_1based (m : Model.t)
   match Rbac_policy.decide_overlay m.auth_session Nav.Ask_answer with
   | Rbac.Denied reason -> Nav_open.rbac_denied_nav m reason
   | Rbac.Allowed ->
-  let modal = Model.ask_modal_for ?preselect_choice_1based ask in
+  let modal = Ask_modal_draft.ask_modal_for ?preselect_choice_1based ask in
   let nav =
     {
       m.nav with
@@ -204,8 +204,8 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
     && Nav.equal_workspace m.nav.workspace Nav.Work
     && Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
     && m.nav.pane_index = 1
-    && Model.work_pipeline_has_linked_card m
-    && not (Model.work_pipeline_verifs_visible m)
+    && Pane_layout.work_pipeline_has_linked_card m
+    && not (Pane_layout.work_pipeline_verifs_visible m)
   then
     ( Model.with_toast ~now ~level:Model.Toast_warning
         (Work_scroll_limits.hidden_verif_toast_msg m)
@@ -249,7 +249,7 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
             | Some hv -> valid_hash_of hv
             | None -> None)
         | Nav.Work, Nav.Work_pipeline ->
-            if Model.is_work_goal_zoomed m then (
+            if Pane_layout.is_work_goal_zoomed m then (
               match Work_store.selected_goal m.work with
               | None -> None
               | Some g -> (
@@ -277,7 +277,7 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
                         |> List.map (fun (tk : Wire_tasks.task) -> tk.id)
                       in
                       find_hash_for_task_ids tids))
-            else if m.nav.pane_index = 1 && Model.work_pipeline_verifs_visible m
+            else if m.nav.pane_index = 1 && Pane_layout.work_pipeline_verifs_visible m
             then
               match Work_store.selected_verification m.work with
               | Some v -> find_hash_for_task_ids [ v.task_id ]
@@ -309,7 +309,7 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
   in
   match resolved_hash with
   | Some seed_hash ->
-      let modal0 = Model.inline_modal_for (Nav.Harness_overrule seed_hash) in
+      let modal0 = Modal_form.inline_modal_for (Nav.Harness_overrule seed_hash) in
       let fields =
         List.map
           (fun (f : Model.modal_form_field) ->
@@ -331,7 +331,7 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
           filter_focused = false;
           sidebar_focused = false;
           sidebar_open = Nav_sidebar.close_drawer_if_floating m;
-          modal_edit_cursor = String.length (Model.modal_active_field_value modal);
+          modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal);
         }
       in
       let drafts =
@@ -339,7 +339,7 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
       in
       let config = Config_store.cancel_edit_field m.config in
       let ask_modal =
-        if Model.has_preserved_ask_return nav then m.ask_modal else None
+        if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
       in
       ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
   | None ->
@@ -367,7 +367,7 @@ let open_schedule_form_populated (m : Model.t) =
   match Rbac_policy.decide_inline_action m.auth_session Nav.Schedule_form with
   | Rbac.Denied reason -> Nav_open.rbac_denied_nav m reason
   | Rbac.Allowed ->
-  let modal0 = Model.inline_modal_for Nav.Schedule_form in
+  let modal0 = Modal_form.inline_modal_for Nav.Schedule_form in
   let keeper_default = Option.value (Model.target_keeper m) ~default:"" in
   let fields =
     List.map
@@ -388,12 +388,12 @@ let open_schedule_form_populated (m : Model.t) =
       filter_focused = false;
       sidebar_focused = false;
       sidebar_open = Nav_sidebar.close_drawer_if_floating m;
-      modal_edit_cursor = String.length (Model.modal_active_field_value modal);
+      modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal);
     }
   in
   let drafts = m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m in
   let config = Config_store.cancel_edit_field m.config in
   let ask_modal =
-    if Model.has_preserved_ask_return nav then m.ask_modal else None
+    if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
   in
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])

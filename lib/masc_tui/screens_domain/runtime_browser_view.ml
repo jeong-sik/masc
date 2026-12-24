@@ -21,7 +21,7 @@ let draw ~(model : Model.t) ~cache
     in
     let sel_tab_id =
       Option.map (fun (tb : Wire_runtime.browser_tab_row) -> tb.id)
-        (Runtime_store.selected_browser_tab rt)
+        (Runtime_browser_store.selected_browser_tab rt)
     in
     let tab_matches tid =
       match sel_tab_id with
@@ -64,7 +64,7 @@ let draw ~(model : Model.t) ~cache
   in
   let right_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 1)
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 1)
          ~subtitle:right_focus_tag
          ~badge:
            (H.make_badge ~glyph:Glyph.Live_idle ~tone:Theme.Status_historical
@@ -202,7 +202,7 @@ let draw ~(model : Model.t) ~cache
            Text_util.clamp_index (List.length clients) rt.browser_client_selected_index
          in
          let clients_focused =
-           Model.pane_focused model 1
+           Pane_focus.pane_focused model 1
            && match rt.browser_right_focus with `Clients -> true | `Tabs -> false
          in
          ignore
@@ -245,7 +245,7 @@ let draw ~(model : Model.t) ~cache
     if tabs_h >= 2 then begin
       let pad_x = H.pad_x ~bp tabs_rect in
       let sel_cl_label =
-        match Runtime_store.selected_browser_client rt with
+        match Runtime_browser_store.selected_browser_client rt with
         | Some cl ->
             Printf.sprintf "%s (%d) · %s"
               (Say.resolve lang (Say.make ~ko:"열린 탭" ~en:"Open Tabs"))
@@ -259,14 +259,14 @@ let draw ~(model : Model.t) ~cache
         Rect.make ~x:tabs_rect.x ~y:(tabs_rect.y + 1) ~w:tabs_rect.w
           ~h:(Int.max 0 (tabs_rect.h - 1))
       in
-      match Runtime_store.selected_browser_client rt with
+      match Runtime_browser_store.selected_browser_client rt with
       | None ->
           H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tabs_body) ~theme
             (Say.resolve lang
                (Say.make ~ko:"브라우저 클라이언트를 선택하면 탭이 표시됩니다"
                   ~en:"Select a browser client to inspect open tabs"))
       | Some cl -> (
-          match Runtime_store.browser_tabs_for ~client_id:cl.client_id rt with
+          match Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id rt with
           | Observed.Value { data = resp; _ } -> (
               match resp.error with
               | Some err ->
@@ -389,7 +389,7 @@ let draw ~(model : Model.t) ~cache
                     Text_util.clamp_index (List.length tabs) rt.browser_tab_selected_index
                   in
                   let tabs_focused =
-                    Model.pane_focused model 1
+                    Pane_focus.pane_focused model 1
                     && match rt.browser_right_focus with
                        | `Tabs -> true
                        | `Clients -> false

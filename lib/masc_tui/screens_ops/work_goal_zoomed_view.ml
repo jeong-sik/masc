@@ -184,10 +184,10 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
       | None -> None
     in
     let main_focused =
-      Model.body_has_focus model
+      Pane_focus.body_has_focus model
       &&
-      match Model.dive_work_json_pane_index model with
-      | Some idx -> not (Model.pane_focused model idx)
+      match Pane_layout.dive_work_json_pane_index model with
+      | Some idx -> not (Pane_focus.pane_focused model idx)
       | None -> true
     in
     let header_hotkey =
@@ -314,8 +314,8 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
               ~h:(Int.max 0 (body_bot - !y))
           in
           if not (Rect.is_empty rest_rect) then begin
-            let tasks_focused = Model.pane_focused model 0 in
-            let verifs_focused = Model.pane_focused model 1 in
+            let tasks_focused = Pane_focus.pane_focused model 0 in
+            let verifs_focused = Pane_focus.pane_focused model 1 in
             let tasks_r, verif_r =
               match
                 Layout.split_v ~gap:0 rest_rect [ Layout.Ratio 0.42; Layout.Flex 1 ]

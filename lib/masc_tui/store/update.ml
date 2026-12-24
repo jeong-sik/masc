@@ -69,15 +69,15 @@ let connector_picker_selection (m : Model.t) =
             (Some (Nav.Inline_action Nav.Connector_form))) then None
   else
     Option.bind m.inline_modal (fun modal ->
-        let connector = Model.modal_field_value ~key:"connector" modal in
+        let connector = Modal_form.modal_field_value ~key:"connector" modal in
         let known =
           Observed.to_option m.runtime.connectors
           |> Option.fold ~none:false ~some:(List.exists (fun (row : Wire_runtime.connector_row) ->
                  String.equal row.connector_id connector
-                 && Runtime_store.keeps_binding_rows row))
+                 && Runtime_connectors_store.keeps_binding_rows row))
         in
         if known then
-          Option.map (fun scope -> connector, scope) (Model.connector_form_names_scope modal)
+          Option.map (fun scope -> connector, scope) (Modal_form.connector_form_names_scope modal)
         else None)
 
 let reconcile_connector_picker ~(before : Model.t) ~(after : Model.t) cmds =
@@ -87,7 +87,7 @@ let reconcile_connector_picker ~(before : Model.t) ~(after : Model.t) cmds =
     match connector_picker_selection after with
     | Some (connector, scope) as selection
       when selection <> connector_picker_selection before ->
-        (match Runtime_store.connector_name_page ~connector_id:connector ~scope after.runtime with
+        (match Runtime_connectors_store.connector_name_page ~connector_id:connector ~scope after.runtime with
         | Observed.Value { freshness = Observed.Fresh; _ }
           when scope <> Wire_runtime.Server_names -> cmds
         | Observed.Loading read
@@ -116,8 +116,8 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
   (* When shrinking across the docking threshold while the sidebar was not
      focused, drop an explicit docked-open pin so an unfocused floating drawer
      cannot cover the narrowed body. *)
-  let was_docked = Model.sidebar_docked m in
-  let is_docked = Model.sidebar_docked next0 in
+  let was_docked = Sidebar_layout.sidebar_docked m in
+  let is_docked = Sidebar_layout.sidebar_docked next0 in
   let sidebar_open =
     if was_docked && (not is_docked) && not m.nav.sidebar_focused then
       match next0.nav.sidebar_open with
@@ -129,12 +129,12 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
   (* Clear sidebar focus if shrinking hid the sidebar so keyboard focus can
      never remain trapped on an invisible surface. *)
   let sidebar_focused =
-    if Model.sidebar_visible next1 then next1.nav.sidebar_focused else false
+    if Sidebar_layout.sidebar_visible next1 then next1.nav.sidebar_focused else false
   in
   let next2 = { next1 with nav = { next1.nav with sidebar_focused } } in
   (* Clamp pane_index to the resized layout's focusable pane count so focus can
      never linger on a pane that collapsed away. *)
-  let max_pane = max 0 (Model.focusable_pane_count next2 - 1) in
+  let max_pane = max 0 (Pane_layout.focusable_pane_count next2 - 1) in
   let pane_index = max 0 (min max_pane next2.nav.pane_index) in
   (* Entering Micro (<80x24) or too-small (<40x12) locks text surfaces so hidden
      Composer/Filter/Settings edits cannot silently absorb keystrokes. *)
@@ -199,7 +199,7 @@ let apply_resize ~now (m : Model.t) ~cols ~rows =
       }
     in
     if micro_locked then
-      let next = Model.disarm_keeper_stop next in
+      let next = Armed_actions.disarm_keeper_stop next in
       {
         next with
         account = Account_store.disarm_clear_token next.account;
@@ -374,10 +374,10 @@ let apply_voice_event ~now (m : Model.t) = function
       let can_focus_composer =
         Option.is_none m.nav.overlay
         && (not m.nav.filter_focused)
-        && (not (Model.sidebar_has_focus m))
-        && (not (Model.is_keeper_config_active m && Config_store.is_editing_field m.config))
-        && (not (Model.personal_memory_confirming m))
-        && (not (Model.models_types_text m))
+        && (not (Sidebar_layout.sidebar_has_focus m))
+        && (not (Pane_focus.is_keeper_config_active m && Config_store.is_editing_field m.config))
+        && (not (Pane_focus.personal_memory_confirming m))
+        && (not (Pane_focus.models_types_text m))
         && (not (Model.is_too_small_viewport m.viewport))
         && not (Model.equal_breakpoint m.breakpoint Model.Micro)
       in
@@ -414,10 +414,10 @@ let apply_voice_event ~now (m : Model.t) = function
 
 let studio_key (m : Model.t) (ev : Masc_tui_term.Input_decoder.key_event) =
   let open Masc_tui_term.Input_decoder in
-  if ev.mods.ctrl || ev.mods.alt || Model.sidebar_has_focus m
+  if ev.mods.ctrl || ev.mods.alt || Sidebar_layout.sidebar_has_focus m
      || (ev.mods.shift && equal_key ev.key Tab)
      || not (Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_studio)
-     || not (Nav.equal_focus_scope (Model.active_focus_scope m)
+     || not (Nav.equal_focus_scope (Pane_focus.active_focus_scope m)
                (Nav.Workspace_focused Nav.Knowledge))
      || not (Rbac.is_allowed m.auth_session Rbac.Workspace_read)
   then None
@@ -474,20 +474,20 @@ let step_raw ~now (m : Model.t) = function
           Cmd.Voice_cmd Cmd.Probe_capabilities;
         ] )
   | Msg.Key_event ev ->
-      let m = Model.clear_mouse_selection m in
+      let m = Mouse_selection.clear_mouse_selection m in
       (match studio_key m ev with
        | None -> Update_key.apply_key_event ~now m ev
        | Some key ->
            let studio, effects = Tui_studio.step_key m.studio key in
            (apply_studio_effects ~now { m with studio } effects, []))
   | Msg.Paste_text text ->
-      Update_paste.apply_paste ~now (Model.clear_mouse_selection m) text
+      Update_paste.apply_paste ~now (Mouse_selection.clear_mouse_selection m) text
   | Msg.Mouse_event ev -> Update_mouse.apply_mouse ~now m ev
   | Msg.Terminal_focus focused ->
       if Bool.equal m.terminal_focused focused then (m, [])
       else ({ m with terminal_focused = focused }, [])
   | Msg.Resize { cols; rows } ->
-      apply_resize ~now (Model.clear_mouse_selection m) ~cols ~rows
+      apply_resize ~now (Mouse_selection.clear_mouse_selection m) ~cols ~rows
   | Msg.Tick { wall_unix } ->
       (* Zero idle HTTP polling: ticks only record wall time, expire toasts,
          update voice recording elapsed seconds, read a pending Keeper
@@ -507,8 +507,8 @@ let step_raw ~now (m : Model.t) = function
         match m.quit_armed_at with
         | Some armed_at ->
             let elapsed = Clock.Mono.seconds_since now ~since:armed_at in
-            if elapsed < 0.0 || elapsed >= Model.quit_arm_window_s then
-              Model.disarm_quit m
+            if elapsed < 0.0 || elapsed >= Armed_actions.quit_arm_window_s then
+              Armed_actions.disarm_quit m
             else m
         | None -> m
       in
@@ -516,8 +516,8 @@ let step_raw ~now (m : Model.t) = function
         match m_quit_checked.keeper_stop_armed with
         | Some (_, armed_at) ->
             let elapsed = Clock.Mono.seconds_since now ~since:armed_at in
-            if elapsed < 0.0 || elapsed >= Model.keeper_stop_arm_window_s then
-              Model.disarm_keeper_stop m_quit_checked
+            if elapsed < 0.0 || elapsed >= Armed_actions.keeper_stop_arm_window_s then
+              Armed_actions.disarm_keeper_stop m_quit_checked
             else m_quit_checked
         | None -> m_quit_checked
       in
@@ -526,7 +526,7 @@ let step_raw ~now (m : Model.t) = function
           { m_stop_checked with freshness; fleet; drafts }
           |> Model.expire_toast ~now
         in
-        if wall_advanced then Model.sync_effective_scorecard ~now m' else m'
+        if wall_advanced then Pulse_scorecard.sync_effective_scorecard ~now m' else m'
       in
       let keeper_context, due_oauth =
         Keeper_context_store.take_due_oauth_reads ~now next0.keeper_context
@@ -685,12 +685,12 @@ let step_raw ~now (m : Model.t) = function
       if
         not
           (Epoch.is_current ~current:m.epoch ~reply:epoch
-          && Runtime_store.is_current_setup_login_attempt ~attempt m.runtime)
+          && Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime)
       then (m, [])
       else
         let prev_url = m.runtime.setup_login_auth_url in
         let runtime =
-          Runtime_store.apply_setup_login_output ~text ~auth_url ~device_code
+          Runtime_accounts_store.apply_setup_login_output ~text ~auth_url ~device_code
             m.runtime
         in
         let m1 = { m with runtime } in
@@ -718,11 +718,11 @@ let step_raw ~now (m : Model.t) = function
       if
         not
           (Epoch.is_current ~current:m.epoch ~reply:epoch
-          && Runtime_store.is_current_setup_login_attempt ~attempt m.runtime)
+          && Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime)
       then (m, [])
       else
         let runtime =
-          Runtime_store.mark_setup_login_input_ready true m.runtime
+          Runtime_accounts_store.mark_setup_login_input_ready true m.runtime
         in
         ({ m with runtime }, [])
   | Msg.Models_told { epoch; attempt; news } ->
@@ -775,7 +775,7 @@ let step_raw ~now (m : Model.t) = function
         (match m.image_inspector with
         | None -> (m, [])
         | Some st -> (
-            match Model.current_inspected_image st with
+            match Image_inspector_model.current_inspected_image st with
             | Some img when String.equal img.media_path url ->
                 let fetched =
                   match result with
@@ -876,25 +876,25 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         else r0.mcp_call_result
       in
       {
-        (Runtime_store.close_machine_view r0) with
+        (Runtime_addons_store.close_machine_view r0) with
         mcp_call_form = None;
         mcp_call_result;
         pending_addon_decl_path = None;
         (* The answer comes in the old epoch and is dropped. *)
         preset_restore =
           (match r0.preset_restore with
-          | Some (name, Runtime_store.Restore_sent) ->
+          | Some (name, Runtime_state.Restore_sent) ->
               Some
                 ( name
-                , Runtime_store.Restore_unknown
+                , Runtime_state.Restore_unknown
                     "the session was renewed before the answer came" )
-          | Some (_, Runtime_store.Restore_unknown _) as unknown -> unknown
+          | Some (_, Runtime_state.Restore_unknown _) as unknown -> unknown
           | Some
               ( _
-              , ( Runtime_store.Restore_asked
-                | Runtime_store.Restore_failed _
-                | Runtime_store.Restore_unread _
-                | Runtime_store.Restore_done _ ) )
+              , ( Runtime_state.Restore_asked
+                | Runtime_state.Restore_failed _
+                | Runtime_state.Restore_unread _
+                | Runtime_state.Restore_done _ ) )
           | None ->
               (* The next server may hold another preset of that name. *)
               None);
@@ -960,7 +960,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         (* A first [U] asked about a target of the epoch that just ended. *)
         unbind_armed = None;
       }
-      |> Model.disarm_keeper_stop
+      |> Armed_actions.disarm_keeper_stop
       |> Update_models.lost
     in
     if outcome_unknown then
@@ -1017,12 +1017,12 @@ let settle_personal_memory ~now ~(before : Model.t) (after : Model.t) =
       if
         identity_left || rows_refused
         || Option.is_some after.knowledge.memory_diagram
-        || Option.is_none (Model.personal_memory_in_front after)
+        || Option.is_none (Pane_focus.personal_memory_in_front after)
       then
         { after with
           personal_memory = Personal_memory_store.close after.personal_memory
         }
-      else if Model.personal_memory_confirming after then after
+      else if Pane_focus.personal_memory_confirming after then after
       else
         { after with
           personal_memory =
@@ -1214,7 +1214,7 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
                  { m with config = { m.config with schema } })
          | Cmd.Get_connector_names { connector; scope } ->
              let runtime =
-               Runtime_store.update_connector_name_page ~connector_id:connector ~scope
+               Runtime_connectors_store.update_connector_name_page ~connector_id:connector ~scope
                  (Observed.reserve read) m.runtime
              in
              { m with runtime }
@@ -1236,12 +1236,12 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
              { m with runtime = { m.runtime with tools_dashboard } }
          | Cmd.Get_tool_series query ->
              let runtime =
-               Runtime_store.map_tool_usage (Tool_usage.reserve ~read query) m.runtime
+               Runtime_tools_store.map_tool_usage (Tool_usage.reserve ~read query) m.runtime
              in
              { m with runtime }
          | Cmd.Get_model_settings ->
              { m with
-               runtime = Runtime_store.map_models (Models_store.reserve read) m.runtime }
+               runtime = Runtime_spend_store.map_models (Models_store.reserve read) m.runtime }
          | Cmd.Get_keeper_sandbox { keeper } ->
              (* Refresh can invalidate the selection before this pass.
                 The authorized command still owns the response. *)
@@ -1320,12 +1320,12 @@ let step_unguarded ~now (m : Model.t) msg =
   let next0 =
     if Option.is_some next0.runtime.machine_view
        && Option.is_none (Model.active_machine_view next0)
-    then { next0 with runtime = Runtime_store.close_machine_view next0.runtime }
+    then { next0 with runtime = Runtime_addons_store.close_machine_view next0.runtime }
     else next0
   in
   let next0 =
     if Option.is_none next0.nav.overlay then
-      let max_pane = Int.max 0 (Model.focusable_pane_count next0 - 1) in
+      let max_pane = Int.max 0 (Pane_layout.focusable_pane_count next0 - 1) in
       let clamped = Int.max 0 (Int.min max_pane next0.nav.pane_index) in
       if Int.equal clamped next0.nav.pane_index then next0
       else { next0 with nav = { next0.nav with pane_index = clamped } }
@@ -1351,27 +1351,27 @@ let step_unguarded ~now (m : Model.t) msg =
   let next0 =
     match next0.keeper_stop_armed with
     | Some (armed_name, _)
-      when (not (Model.is_keeper_lifecycle_surface next0))
+      when (not (Pane_focus.is_keeper_lifecycle_surface next0))
            || not
                 (Option.equal String.equal
                    (Model.target_keeper_for_lifecycle next0)
                    (Some armed_name)) ->
-        Model.disarm_keeper_stop next0
+        Armed_actions.disarm_keeper_stop next0
     | Some _ | None -> next0
   in
   let next0 =
     match next0.runtime.preset_restore with
-    | Some (_, Runtime_store.Restore_asked)
-      when not (Model.asks_to_restore_preset next0) ->
+    | Some (_, Runtime_state.Restore_asked)
+      when not (Pane_focus.asks_to_restore_preset next0) ->
         { next0 with runtime = { next0.runtime with preset_restore = None } }
     | Some
         ( _
-        , ( Runtime_store.Restore_asked
-          | Runtime_store.Restore_sent
-          | Runtime_store.Restore_failed _
-          | Runtime_store.Restore_unknown _
-          | Runtime_store.Restore_unread _
-          | Runtime_store.Restore_done _ ) )
+        , ( Runtime_state.Restore_asked
+          | Runtime_state.Restore_sent
+          | Runtime_state.Restore_failed _
+          | Runtime_state.Restore_unknown _
+          | Runtime_state.Restore_unread _
+          | Runtime_state.Restore_done _ ) )
     | None ->
         next0
   in
@@ -1394,7 +1394,7 @@ let step_unguarded ~now (m : Model.t) msg =
         let on_pk_surface =
           Option.is_none next0.nav.overlay
           && Option.is_none (Model.active_inspector next0)
-          && (not (Model.sidebar_has_focus next0))
+          && (not (Sidebar_layout.sidebar_has_focus next0))
           && (not (Drafts.is_focused next0.drafts))
           && (not next0.nav.filter_focused)
           && Nav.equal_workspace next0.nav.workspace Nav.Keepers
@@ -1433,7 +1433,7 @@ let step_unguarded ~now (m : Model.t) msg =
        || Option.equal String.equal
             (Model.inspected_tool_backend m) (Model.inspected_tool_backend next)
     then next
-    else { next with runtime = Runtime_store.map_tool_usage Tool_usage.leave_detail next.runtime }
+    else { next with runtime = Runtime_tools_store.map_tool_usage Tool_usage.leave_detail next.runtime }
   in
   let raw_final_cmds =
     if next == m then cmds
@@ -1516,7 +1516,7 @@ let typing_guard_notice =
 
 let holds_input ~now (m : Model.t) msg =
   match
-    Typing_guard.admit ~now ~typing:(Model.is_typing_text m) m.typing_guard
+    Typing_guard.admit ~now ~typing:(Pane_focus.is_typing_text m) m.typing_guard
       (arrival_of_msg msg)
   with
   | Typing_guard.Hold, _ -> true
@@ -1527,7 +1527,7 @@ let holds_input ~now (m : Model.t) msg =
    The field's own code is not asked. *)
 let step ~now (m : Model.t) msg =
   let arrival = arrival_of_msg msg in
-  let was_typing = Model.is_typing_text m in
+  let was_typing = Pane_focus.is_typing_text m in
   match Typing_guard.admit ~now ~typing:was_typing m.typing_guard arrival with
   | Typing_guard.Hold, guard -> ({ m with typing_guard = guard }, [])
   | Typing_guard.Pass, guard ->
@@ -1540,7 +1540,7 @@ let step ~now (m : Model.t) msg =
       else
         let settled =
           Typing_guard.settle ~now ~was_typing
-            ~is_typing:(Model.is_typing_text next) guard arrival
+            ~is_typing:(Pane_focus.is_typing_text next) guard arrival
         in
         let started =
           (not (Typing_guard.is_holding ~now guard))

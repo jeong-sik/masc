@@ -34,7 +34,7 @@ let render ~(studio : Tui_studio.state) ~(model : Model.t) ~cache ~(rect : Rect.
     let lang = model.lang in
     let bp = H.layout_bp ~model ~rect in
     let body = H.body_rect ~bp rect in
-    let focused = Model.pane_focused model 0 in
+    let focused = Pane_focus.pane_focused model 0 in
     let subtitle =
       Printf.sprintf
         "%s · %d BPM · %s · %s"

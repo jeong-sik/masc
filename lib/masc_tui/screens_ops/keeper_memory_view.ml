@@ -40,7 +40,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
       else (Rect.empty, rect)
     in
     let personal =
-      match Model.personal_memory_in_front model with
+      match Pane_focus.personal_memory_in_front model with
       | Some view when String.equal view.keeper name -> Some view
       | Some _ | None -> None
     in

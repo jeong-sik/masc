@@ -48,7 +48,7 @@ let draw_compact_preview_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
       in
       let cost_s =
         Format_val.format_observed Format_val.Usd
-          (Runtime_store.keeper_cost_usd ~keeper:name model.runtime)
+          (Runtime_spend_store.keeper_cost_usd ~keeper:name model.runtime)
           ~lang:model.lang
       in
       let candle_s =
@@ -160,11 +160,11 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let cost_s =
       Format_val.format_observed Format_val.Usd
-        (Runtime_store.keeper_cost_usd ~keeper:name model.runtime)
+        (Runtime_spend_store.keeper_cost_usd ~keeper:name model.runtime)
         ~lang:model.lang
     in
     let cost_label =
-      match Runtime_store.keeper_costs_window_label model.runtime with
+      match Runtime_spend_store.keeper_costs_window_label model.runtime with
       | Some w -> Ops_common.say model ~ko:(w ^ " 비용") ~en:(w ^ " Cost")
       | None -> Ops_common.say model ~ko:"비용" ~en:"Cost"
     in
@@ -274,7 +274,7 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
                 let tok_s =
                   Format_val.format_observed Format_val.Tokens
                     (Observed.map Float.of_int
-                       (Runtime_store.keeper_tokens ~keeper:name model.runtime))
+                       (Runtime_spend_store.keeper_tokens ~keeper:name model.runtime))
                     ~lang:model.lang
                 in
                 ignore
@@ -367,7 +367,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
     in
     let media_caps_pill =
       if Nav.equal_keeper_tab tab Nav.Keeper_chat then
-        let runtimes = Runtime_store.runtime_options model.runtime in
+        let runtimes = Runtime_accounts_store.runtime_options model.runtime in
         let matched_rt =
           match keeper_opt with
           | None -> None
@@ -446,7 +446,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
         .trace_section
     in
     let card_focused =
-      Model.body_has_focus model && ((not embedded) || model.nav.pane_index >= 1)
+      Pane_focus.body_has_focus model && ((not embedded) || model.nav.pane_index >= 1)
     in
     let hotkey =
       if not card_focused then None
@@ -517,7 +517,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
              ~en:"Press [D] again to confirm stop · [Esc] Cancel")
       else if embedded then
         Some (Ops_common.say model ~ko:"[Enter/z] 확대" ~en:"[Enter/z] Zoom")
-      else if Model.is_memory_diff_pin_surface model then
+      else if Pane_focus.is_memory_diff_pin_surface model then
         Some
           (Ops_common.say model ~ko:"[D] 비교 구간 고정" ~en:"[D] Pin Diff")
       else if Nav.equal_keeper_tab tab Nav.Keeper_chat then
@@ -539,7 +539,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
     else
       let after_hero =
         let hero_h =
-          Model.keeper_hero_height ~embedded ~tab
+          Keeper_banner.keeper_hero_height ~embedded ~tab
             ~has_keeper:(Option.is_some keeper_opt) ~inner_h:inner.h
         in
         match keeper_opt with
@@ -566,16 +566,16 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
         if Rect.is_empty content_rect then content_rect
         else
           let n_rows =
-            Model.keeper_diagnostic_banner_height ~name ~avail_h:content_rect.h
+            Keeper_banner.keeper_diagnostic_banner_height ~name ~avail_h:content_rect.h
               model
           in
           if n_rows <= 0 then content_rect
           else
-            let rows = Model.keeper_diagnostic_banner ~name model in
+            let rows = Keeper_banner.keeper_diagnostic_banner ~name model in
             let banner_rect, rest_rect = Rect.split_v content_rect ~top_h:n_rows in
             let bg = Color.of_rgb theme.surface_2 in
             List.iteri
-              (fun idx (row : Model.keeper_banner_row) ->
+              (fun idx (row : Keeper_banner.keeper_banner_row) ->
                 if idx < n_rows then begin
                   let ry = banner_rect.y + idx in
                   let r_line =

@@ -976,8 +976,8 @@ let make_rich_model ~lang ~cols ~rows =
   in
   let runtime =
     m0.runtime
-    |> Runtime_store.apply_runtime_resolved ~observed_at:now_mono resolved
-    |> Runtime_store.apply_usage_windows ~observed_at:now_mono
+    |> Runtime_spend_store.apply_runtime_resolved ~observed_at:now_mono resolved
+    |> Runtime_accounts_store.apply_usage_windows ~observed_at:now_mono
          ({
             accounts =
               [
@@ -988,8 +988,8 @@ let make_rich_model ~lang ~cols ~rows =
                 acct_unreported;
               ];
           })
-    |> Runtime_store.apply_efficiency ~observed_at:now_mono efficiency
-    |> Runtime_store.apply_exact_lane_runs ~observed_at:now_mono
+    |> Runtime_spend_store.apply_efficiency ~observed_at:now_mono efficiency
+    |> Runtime_lane_runs_store.apply_exact_lane_runs ~observed_at:now_mono
          [
            {
              run_id = "ex-1";
@@ -1000,7 +1000,7 @@ let make_rich_model ~lang ~cols ~rows =
              started_at_unix = now_unix -. 60.0;
            };
          ]
-    |> Runtime_store.map_tool_usage
+    |> Runtime_tools_store.map_tool_usage
          (Tool_usage.publish ~observed_at:now_mono
             { tool_filter = None; series = tool_series;
               total_calls = 4260; total_failures = 36; total_deferred = 24;
@@ -1008,10 +1008,10 @@ let make_rich_model ~lang ~cols ~rows =
               failure_classes = { dependency_unavailable = 0; policy_rejection = 0;
                 runtime_failure = 0; workflow_rejection = 0;
                 operator_cancelled = 0; unclassified = 36 } })
-    |> Runtime_store.apply_tools_dashboard ~observed_at:now_mono
+    |> Runtime_tools_store.apply_tools_dashboard ~observed_at:now_mono
          (Tui_tools_fixture.snapshot ~observed_at:now_mono
             ["masc_board_post", "Post to board", 412, 3])
-    |> Runtime_store.apply_connectors ~observed_at:now_mono
+    |> Runtime_connectors_store.apply_connectors ~observed_at:now_mono
          [
            {
              connector_id = "telegram-ops";
@@ -1033,7 +1033,7 @@ let make_rich_model ~lang ~cols ~rows =
              gateway = None;
            };
          ]
-    |> Runtime_store.apply_browser_lane ~observed_at:now_mono
+    |> Runtime_browser_store.apply_browser_lane ~observed_at:now_mono
          {
            ok = true;
            available = true;
@@ -1069,7 +1069,7 @@ let make_rich_model ~lang ~cols ~rows =
              ];
            issues = [];
          }
-    |> Runtime_store.apply_lane_addons ~observed_at:now_mono
+    |> Runtime_addons_store.apply_lane_addons ~observed_at:now_mono
          {
            configuration_complete = true;
            declarations =
@@ -1112,7 +1112,7 @@ let make_rich_model ~lang ~cols ~rows =
              ];
            issues = [];
          }
-    |> Runtime_store.apply_browser_tabs ~observed_at:now_mono
+    |> Runtime_browser_store.apply_browser_tabs ~observed_at:now_mono
          ~client_id:"ego-space-1"
          {
            client_id = Some "ego-space-1";
@@ -1134,7 +1134,7 @@ let make_rich_model ~lang ~cols ~rows =
            unavailable_count = 0;
            error = None;
          }
-    |> Runtime_store.apply_mcp_clients ~observed_at:now_mono
+    |> Runtime_mcp_store.apply_mcp_clients ~observed_at:now_mono
          {
            Wire_runtime.clients =
              [
@@ -1838,7 +1838,7 @@ let test_p1_p2_verifier_regressions () =
   (* P2-2: Efficiency table can select the last keeper cleanly *)
   let rt_eff_last =
     m_base.runtime
-    |> Runtime_store.set_tab Nav.Runtime_efficiency_spend
+    |> Runtime_state.set_tab Nav.Runtime_efficiency_spend
     |> Runtime_store.move_selection ~delta:1
   in
   let g_eff_last =
@@ -2095,21 +2095,21 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   (* 1. Keeper-costs only: Spend_keeper_turns_24h & Spend_window_24h *)
   let rt_kp_only =
     m0.runtime
-    |> Runtime_store.apply_keeper_costs ~observed_at:now_mono keeper_costs
+    |> Runtime_spend_store.apply_keeper_costs ~observed_at:now_mono keeper_costs
   in
-  let bd_kp = Runtime_store.spend_24h_breakdown rt_kp_only in
+  let bd_kp = Runtime_spend_store.spend_24h_breakdown rt_kp_only in
   Alcotest.(check bool) "keeper-only source = Spend_keeper_turns_24h" true
-    (bd_kp.source = Runtime_store.Spend_keeper_turns_24h);
+    (bd_kp.source = Runtime_spend_store.Spend_keeper_turns_24h);
   Alcotest.(check (option (float 0.01))) "keeper-only total = 7.83" (Some 7.83)
     (Observed.to_option bd_kp.total_usd);
   Alcotest.(check (option (float 0.01))) "keeper-only system delta = None" None
     bd_kp.system_unattributed_usd;
-  (match Runtime_store.keeper_spend_table_window rt_kp_only with
-  | Runtime_store.Spend_window_24h { window_minutes = 1440 } -> ()
-  | Runtime_store.Spend_window_24h _
-  | Runtime_store.Spend_window_mtd _
-  | Runtime_store.Spend_window_month_complete _
-  | Runtime_store.Spend_window_none ->
+  (match Runtime_spend_store.keeper_spend_table_window rt_kp_only with
+  | Runtime_spend_store.Spend_window_24h { window_minutes = 1440 } -> ()
+  | Runtime_spend_store.Spend_window_24h _
+  | Runtime_spend_store.Spend_window_mtd _
+  | Runtime_spend_store.Spend_window_month_complete _
+  | Runtime_spend_store.Spend_window_none ->
       Alcotest.fail "expected Spend_window_24h(1440)");
   (* 2. Add models/metrics ($82.57 24h provider total, peak 4200 calls & $6.12/h)
      and monthly MTD efficiency (40 keepers = 32 active + 8 retired). *)
@@ -2208,13 +2208,13 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   in
   let rt_full =
     rt_kp_only
-    |> Runtime_store.set_tab Nav.Runtime_efficiency_spend
-    |> Runtime_store.apply_models_metrics ~observed_at:now_mono models_metrics
-    |> Runtime_store.apply_efficiency ~observed_at:now_mono eff_mtd
+    |> Runtime_state.set_tab Nav.Runtime_efficiency_spend
+    |> Runtime_spend_store.apply_models_metrics ~observed_at:now_mono models_metrics
+    |> Runtime_spend_store.apply_efficiency ~observed_at:now_mono eff_mtd
   in
-  let bd_full = Runtime_store.spend_24h_breakdown rt_full in
+  let bd_full = Runtime_spend_store.spend_24h_breakdown rt_full in
   Alcotest.(check bool) "provider source = Spend_provider_24h" true
-    (bd_full.source = Runtime_store.Spend_provider_24h);
+    (bd_full.source = Runtime_spend_store.Spend_provider_24h);
   Alcotest.(check (option (float 0.01))) "provider total = 82.57" (Some 82.57)
     (Observed.to_option bd_full.total_usd);
   Alcotest.(check (option (float 0.01))) "keeper attributed = 7.83" (Some 7.83)
@@ -2222,7 +2222,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   Alcotest.(check (option (float 0.01))) "system delta = 74.74" (Some 74.74)
     bd_full.system_unattributed_usd;
   let rt_unread =
-    Runtime_store.apply_keeper_costs ~observed_at:now_mono
+    Runtime_spend_store.apply_keeper_costs ~observed_at:now_mono
       { keeper_costs with
         rows =
           List.map
@@ -2234,13 +2234,13 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   in
   Alcotest.(check (option (float 0.01)))
     "unread Keeper records are not system spend" None
-    (Runtime_store.spend_24h_breakdown rt_unread).system_unattributed_usd;
-  (match Runtime_store.keeper_spend_table_window rt_full with
-  | Runtime_store.Spend_window_mtd { month = "2026-11"; days_covered = 22 } -> ()
-  | Runtime_store.Spend_window_mtd _
-  | Runtime_store.Spend_window_month_complete _
-  | Runtime_store.Spend_window_24h _
-  | Runtime_store.Spend_window_none ->
+    (Runtime_spend_store.spend_24h_breakdown rt_unread).system_unattributed_usd;
+  (match Runtime_spend_store.keeper_spend_table_window rt_full with
+  | Runtime_spend_store.Spend_window_mtd { month = "2026-11"; days_covered = 22 } -> ()
+  | Runtime_spend_store.Spend_window_mtd _
+  | Runtime_spend_store.Spend_window_month_complete _
+  | Runtime_spend_store.Spend_window_24h _
+  | Runtime_spend_store.Spend_window_none ->
       Alcotest.fail "expected Spend_window_mtd(2026-11, 22)");
   let g =
     render_into ~cols:140 ~rows:40 (fun ~cache ~rect gr ->
@@ -2259,14 +2259,14 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
     }
   in
   let rt_complete =
-    Runtime_store.apply_efficiency ~observed_at:now_mono eff_complete rt_full
+    Runtime_spend_store.apply_efficiency ~observed_at:now_mono eff_complete rt_full
   in
-  (match Runtime_store.keeper_spend_table_window rt_complete with
-  | Runtime_store.Spend_window_month_complete { month = "2026-10"; days_covered = 31 } -> ()
-  | Runtime_store.Spend_window_month_complete _
-  | Runtime_store.Spend_window_mtd _
-  | Runtime_store.Spend_window_24h _
-  | Runtime_store.Spend_window_none ->
+  (match Runtime_spend_store.keeper_spend_table_window rt_complete with
+  | Runtime_spend_store.Spend_window_month_complete { month = "2026-10"; days_covered = 31 } -> ()
+  | Runtime_spend_store.Spend_window_month_complete _
+  | Runtime_spend_store.Spend_window_mtd _
+  | Runtime_spend_store.Spend_window_24h _
+  | Runtime_spend_store.Spend_window_none ->
       Alcotest.fail "expected Spend_window_month_complete(2026-10, 31)")
 
 let test_wave2_tools_artifacts_board_renders () =
@@ -2348,9 +2348,9 @@ let test_wave2_tools_artifacts_board_renders () =
   in
   let rt0 =
     m_base.runtime
-    |> Runtime_store.set_tab Nav.Runtime_tools_usage
-    |> Runtime_store.apply_tools_dashboard ~observed_at:now_mono live_dash
-    |> Runtime_store.apply_skills ~observed_at:now_mono skills
+    |> Runtime_state.set_tab Nav.Runtime_tools_usage
+    |> Runtime_tools_store.apply_tools_dashboard ~observed_at:now_mono live_dash
+    |> Runtime_skills_store.apply_skills ~observed_at:now_mono skills
   in
   let rt1 = Runtime_store.cycle_tools_subview rt0 in
   let rt2 = Runtime_store.cycle_tools_subview rt1 in
@@ -2372,8 +2372,8 @@ let test_wave2_tools_artifacts_board_renders () =
   (* Wave 4 Layer 3: Tools_prompts_presets (4 sections) & Skill_dive invariants *)
   let rt_pp_base =
     rt2
-    |> Runtime_store.set_tools_subview Runtime_store.Tools_prompts_presets
-    |> Runtime_store.apply_prompts_catalog ~observed_at:now_mono
+    |> Runtime_state.set_tools_subview Runtime_state.Tools_prompts_presets
+    |> Runtime_prompts_store.apply_prompts_catalog ~observed_at:now_mono
          {
            prompts =
              [
@@ -2396,7 +2396,7 @@ let test_wave2_tools_artifacts_board_renders () =
            held_back =
              [ { key = "bad.prompt"; bytes = 99999; reason = "size limit" } ];
          }
-    |> Runtime_store.apply_presets_listing ~observed_at:now_mono
+    |> Runtime_prompts_store.apply_presets_listing ~observed_at:now_mono
          {
            presets =
              [
@@ -2413,7 +2413,7 @@ let test_wave2_tools_artifacts_board_renders () =
              ];
            unreadable = [ { name = "corrupt"; reason = "bad json" } ];
          }
-    |> Runtime_store.apply_runtime_params ~observed_at:now_mono
+    |> Runtime_prompts_store.apply_runtime_params ~observed_at:now_mono
          {
            parameters =
              [
@@ -2428,7 +2428,7 @@ let test_wave2_tools_artifacts_board_renders () =
                };
              ];
          }
-    |> Runtime_store.apply_async_requests ~observed_at:now_mono
+    |> Runtime_prompts_store.apply_async_requests ~observed_at:now_mono
          {
            state =
              Wire_runtime.Async_ready
@@ -2454,7 +2454,7 @@ let test_wave2_tools_artifacts_board_renders () =
   in
   List.iter
     (fun (lbl, sec) ->
-      let rt_s = Runtime_store.set_prompts_presets_section sec rt_pp_base in
+      let rt_s = Runtime_state.set_prompts_presets_section sec rt_pp_base in
       let g_pp =
         render_into ~cols:140 ~rows:40 (fun ~cache ~rect gr ->
             Screen_runtime.render ~model:{ m_base with runtime = rt_s } ~cache
@@ -2462,14 +2462,14 @@ let test_wave2_tools_artifacts_board_renders () =
       in
       assert_grid_invariants ~label:("Wave4L3/" ^ lbl) g_pp)
     [
-      ("Prompts", Runtime_store.Sec_prompts);
-      ("Presets", Runtime_store.Sec_presets);
-      ("Params", Runtime_store.Sec_params);
-      ("Async", Runtime_store.Sec_async_requests);
+      ("Prompts", Runtime_state.Sec_prompts);
+      ("Presets", Runtime_state.Sec_presets);
+      ("Params", Runtime_state.Sec_params);
+      ("Async", Runtime_state.Sec_async_requests);
     ];
   let rt_sd =
     rt2
-    |> Runtime_store.apply_skill_editor_loaded ~observed_at:now_mono
+    |> Runtime_skills_store.apply_skill_editor_loaded ~observed_at:now_mono
          ~reference:"ocaml-coding"
          {
            reference = "ocaml-coding";
@@ -2487,7 +2487,7 @@ let test_wave2_tools_artifacts_board_renders () =
   assert_grid_invariants ~label:"Wave4L3/SkillDive" g_sd;
   let rt_l4 =
     rt_sd
-    |> Runtime_store.apply_exact_run_detail ~observed_at:now_mono ~run_id:"run-42"
+    |> Runtime_lane_runs_store.apply_exact_run_detail ~observed_at:now_mono ~run_id:"run-42"
          {
            run_id = "run-42";
            run_kind = "exact_output";
@@ -2503,7 +2503,7 @@ let test_wave2_tools_artifacts_board_renders () =
            output_json = Some (`Assoc [ ("verdict", `String "pass") ]);
            raw_json = `Assoc [ ("run_id", `String "run-42") ];
          }
-    |> Runtime_store.apply_lane_addon_asks ~observed_at:now_mono
+    |> Runtime_addons_store.apply_lane_addon_asks ~observed_at:now_mono
          [
            {
              declaration_id = "decl-1";
@@ -2526,7 +2526,7 @@ let test_wave2_tools_artifacts_board_renders () =
              resolution = Wire_approvals.Ask_open;
            };
          ]
-    |> Runtime_store.apply_browser_op_receipt ~observed_at:now_mono
+    |> Runtime_browser_store.apply_browser_op_receipt ~observed_at:now_mono
          { ok = true; summary = "click done"; data_json = None; error = None }
   in
   let g_erd =
@@ -2541,7 +2541,7 @@ let test_wave2_tools_artifacts_board_renders () =
           ~model:
             {
               m_base with
-              runtime = Runtime_store.set_tab Nav.Runtime_addons_browser rt_l4;
+              runtime = Runtime_state.set_tab Nav.Runtime_addons_browser rt_l4;
             }
           ~cache ~rect gr)
   in
@@ -2897,9 +2897,9 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
     }
   in
   (* Chrome hands the screen an inset body rect (x > 0) of the size
-     [Model.inner_body_width] x [Model.inner_body_height]. *)
+     [Pane_layout.inner_body_width] x [Pane_layout.inner_body_height]. *)
   let draw (m : Model.t) =
-    let w = Model.inner_body_width m and h = Model.inner_body_height m in
+    let w = Pane_layout.inner_body_width m and h = Pane_layout.inner_body_height m in
     let grid = Cell_grid.create ~cols:(w + 1) ~rows:(h + 1) in
     let cache = Card.Cache.create () in
     Screen_knowledge.render ~model:m ~cache ~rect:(Rect.make ~x:1 ~y:1 ~w ~h)
@@ -2934,7 +2934,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
     (fun (label, cols, rows, zoomed, pane_index) ->
       let m = model ~cols ~rows ~zoomed ~pane_index ~loaded:true in
       Alcotest.(check bool) (label ^ ": the page card is the wiki detail") true
-        (Model.is_wiki_detail_active m);
+        (Pane_focus.is_wiki_detail_active m);
       check_max_scroll label m;
       let picked, _ = Wiki_links.step_wiki_link ~now:now_mono ~delta:1 m in
       Alcotest.(check (option string)) (label ^ ": > picks the link")
@@ -3029,8 +3029,8 @@ let test_runtime_connectors_slack_config_state () =
     let m0 = make_rich_model ~lang:Say.Lang_ko ~cols:160 ~rows:40 in
     let rt =
       m0.runtime
-      |> Runtime_store.set_tab Nav.Runtime_connectors
-      |> Runtime_store.apply_connectors ~observed_at:now_mono [ row ]
+      |> Runtime_state.set_tab Nav.Runtime_connectors
+      |> Runtime_connectors_store.apply_connectors ~observed_at:now_mono [ row ]
     in
     let grid =
       render_into ~cols:160 ~rows:40 (fun ~cache ~rect g ->
@@ -3364,12 +3364,12 @@ let test_sandbox_d5_progressive_disclosure () =
   Alcotest.(check (list string))
     "empty entries keep core columns only"
     [ "keeper"; "backend"; "status" ]
-    (col_ids (Screen_infra.sandbox_table_columns_for ~entries:[]));
+    (col_ids (Infra_sandboxes_view.sandbox_table_columns_for ~entries:[]));
   Alcotest.(check (list string))
     "declared entries keep core columns only"
     [ "keeper"; "backend"; "status" ]
     (col_ids
-       (Screen_infra.sandbox_table_columns_for
+       (Infra_sandboxes_view.sandbox_table_columns_for
           ~entries:
             [
               Infra_store.Declared
@@ -3379,7 +3379,7 @@ let test_sandbox_d5_progressive_disclosure () =
     "microvm with zero metrics drops rtt and fail24"
     [ "keeper"; "backend"; "status"; "host_pool"; "network"; "shim_acct" ]
     (col_ids
-       (Screen_infra.sandbox_table_columns_for
+       (Infra_sandboxes_view.sandbox_table_columns_for
           ~entries:[ Infra_store.Reported (Wire_infra.Sandbox_microvm guest) ]));
   let ssh_pool : Wire_infra.ssh_pool =
     {
@@ -3410,7 +3410,7 @@ let test_sandbox_d5_progressive_disclosure () =
     "reachable ssh with metrics keeps rtt and fail24, drops network"
     [ "keeper"; "backend"; "status"; "rtt"; "host_pool"; "shim_acct"; "fail24" ]
     (col_ids
-       (Screen_infra.sandbox_table_columns_for
+       (Infra_sandboxes_view.sandbox_table_columns_for
           ~entries:
             [
               Infra_store.Reported

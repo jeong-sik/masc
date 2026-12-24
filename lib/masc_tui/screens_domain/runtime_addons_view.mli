@@ -11,7 +11,7 @@ val render :
 
 val render_machine_stream :
   model:Masc_tui_store.Model.t ->
-  view:Masc_tui_store.Runtime_store.machine_view ->
+  view:Masc_tui_store.Runtime_state.machine_view ->
   cache:Masc_tui_ui.Card.Cache.t ->
   rect:Masc_tui_core.Rect.t ->
   theme:Masc_tui_core.Theme.t ->

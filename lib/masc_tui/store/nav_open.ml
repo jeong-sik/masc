@@ -142,7 +142,7 @@ let open_overlay (m : Model.t) overlay =
     | Nav.Help ->
         if
           Option.equal Nav.equal_overlay return_overlay (Some Nav.Ask_answer)
-          || Model.has_preserved_ask_return nav
+          || Pane_layout.has_preserved_ask_return nav
         then m.ask_modal
         else None
     | Nav.Palette
@@ -152,11 +152,11 @@ let open_overlay (m : Model.t) overlay =
     | Nav.Queue_context _
     | Nav.Inline_action _
     | Nav.System_gate _ ->
-        if Model.has_preserved_ask_return nav then m.ask_modal else None
+        if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
   in
   let inline_modal =
     match overlay with
-    | Nav.Inline_action kind -> Some (Model.inline_modal_for kind)
+    | Nav.Inline_action kind -> Some (Modal_form.inline_modal_for kind)
     | Nav.Palette
     | Nav.Account
     | Nav.Settings _
@@ -187,7 +187,7 @@ let open_overlay (m : Model.t) overlay =
       inline_modal;
       ask_modal;
     }
-    |> Model.sync_sidebar_cursor |> Nav_jump.refresh_queue_on_entry
+    |> Sidebar_layout.sync_sidebar_cursor |> Nav_jump.refresh_queue_on_entry
   in
   (next, View_fetches.fetches_for_current_view next)
 
@@ -324,7 +324,7 @@ let open_inspector (m : Model.t) (insp : Nav.inspector) =
     | Nav.Verification_inspector _ | Nav.File_inspector _ -> m.runtime
   in
   let ask_modal =
-    if Model.has_preserved_ask_return nav then m.ask_modal else None
+    if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
   in
   let next =
     {
@@ -351,7 +351,7 @@ let navigate_menu_target ?(keep_sidebar_focus = false) (m : Model.t)
       let cursor = Nav.menu_item_index target in
       let inner_h = Nav_sidebar.sidebar_inner_height next in
       let scroll =
-        Model.sidebar_viewport_start ~inner_h ~scroll:m.nav.sidebar_scroll
+        Sidebar_layout.sidebar_viewport_start ~inner_h ~scroll:m.nav.sidebar_scroll
           ~cursor
       in
       ( {
@@ -387,11 +387,11 @@ let navigate_menu_target ?(keep_sidebar_focus = false) (m : Model.t)
       let m1, cmds1 = Nav_jump.switch_workspace { m with fleet } Nav.Keepers in
       let next, cmds =
         match Model.selected_keeper_name m1 with
-        | Some _ when Model.focusable_pane_count m1 >= 2 ->
+        | Some _ when Pane_layout.focusable_pane_count m1 >= 2 ->
             let m2 =
               { m1 with nav = { m1.nav with pane_index = 1 } }
               |> Nav_jump.sync_config_for_keeper_view
-              |> Model.sync_sidebar_cursor
+              |> Sidebar_layout.sync_sidebar_cursor
             in
             (m2, cmds1 @ View_fetches.fetches_for_current_view m2)
         | Some name when not keep_sidebar_focus ->
@@ -405,7 +405,7 @@ let navigate_menu_target ?(keep_sidebar_focus = false) (m : Model.t)
   | Nav.Menu_runtime tab ->
       let runtime =
         if Nav.equal_runtime_tab m.runtime.active_tab tab then m.runtime
-        else Runtime_store.set_tab tab m.runtime
+        else Runtime_state.set_tab tab m.runtime
       in
       Nav_jump.switch_workspace { m with runtime } Nav.Runtime |> preserve_sidebar
   | Nav.Menu_infra tab ->
@@ -448,7 +448,7 @@ let close_inspector ?(preserve_overlay = false) (m : Model.t) =
       let nav_cleared =
         { m.nav with inspector = None; inspector_return = None }
       in
-      let keep_ask = Model.has_preserved_ask_return nav_cleared in
+      let keep_ask = Pane_layout.has_preserved_ask_return nav_cleared in
       let restored_overlay, restored_ask_modal =
         if preserve_overlay then (m.nav.overlay, m.ask_modal)
         else
@@ -508,7 +508,7 @@ let close_inspector ?(preserve_overlay = false) (m : Model.t) =
             };
         }
       in
-      let max_pane = max 0 (Model.focusable_pane_count next1 - 1) in
+      let max_pane = max 0 (Pane_layout.focusable_pane_count next1 - 1) in
       let clamped_pane = max 0 (min max_pane ret_pane) in
       let next2 =
         { next1 with nav = { next1.nav with pane_index = clamped_pane } }

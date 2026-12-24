@@ -1570,8 +1570,8 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
         ~dry_run_preview:model.config.dry_run_preview
 
 let format_build_summary (model : Model.t) =
-  let tui_lbl = Model.tui_build_label model in
-  let server_lbl = Model.server_build_label model in
+  let tui_lbl = Server_build_label.tui_build_label model in
+  let server_lbl = Server_build_label.server_build_label model in
   let sep = " " ^ Glyph.to_utf8 Glyph.Separator_dot ^ " " in
   match (String.equal tui_lbl "", server_lbl) with
   | true, None -> None
@@ -1579,7 +1579,7 @@ let format_build_summary (model : Model.t) =
   | true, Some srv -> Some ("Server " ^ srv)
   | false, Some srv ->
       let mark =
-        if Model.build_commit_mismatch model then
+        if Server_build_label.build_commit_mismatch model then
           " " ^ Glyph.to_utf8 Glyph.Warning_triangle
         else ""
       in
@@ -1599,8 +1599,8 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Rbac.Allowed ->
     let lang = model.lang in
     let dirty_n = Config_store.dirty_count model.config in
-    let tui_lbl = Model.tui_build_label model in
-    let server_lbl = Model.server_build_label model in
+    let tui_lbl = Server_build_label.tui_build_label model in
+    let server_lbl = Server_build_label.server_build_label model in
     let show_server_in_subtitle = modal_r.w >= 132 && dirty_n = 0 in
     let subtitle =
       if show_server_in_subtitle then format_build_summary model
@@ -1776,7 +1776,7 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         if not show_server_in_subtitle then
           match server_lbl with
           | Some srv ->
-              let mismatch = Model.build_commit_mismatch model in
+              let mismatch = Server_build_label.build_commit_mismatch model in
               let txt =
                 if mismatch then
                   Printf.sprintf "Server %s %s" srv

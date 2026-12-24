@@ -121,10 +121,10 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
       | None -> None
     in
     let task_main_focused =
-      Model.body_has_focus model
+      Pane_focus.body_has_focus model
       &&
-      match Model.dive_work_json_pane_index model with
-      | Some idx -> not (Model.pane_focused model idx)
+      match Pane_layout.dive_work_json_pane_index model with
+      | Some idx -> not (Pane_focus.pane_focused model idx)
       | None -> true
     in
     let spec : Card.spec =
@@ -243,10 +243,10 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
           let has_two_panes =
             Option.is_some tk.description && Option.is_some v_opt
           in
-          let desc_focused = Option.is_some tk.description && Model.pane_focused model 0 in
+          let desc_focused = Option.is_some tk.description && Pane_focus.pane_focused model 0 in
           let verif_focused =
-            (has_two_panes && Model.pane_focused model 1)
-            || ((not has_two_panes) && Option.is_some v_opt && Model.pane_focused model 0)
+            (has_two_panes && Pane_focus.pane_focused model 1)
+            || ((not has_two_panes) && Option.is_some v_opt && Pane_focus.pane_focused model 0)
           in
           let rest_h = Int.max 0 (body_bot - !y) in
           let empty_v_notice_h =
@@ -583,7 +583,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
       let tasks_rect, detail_rect =
         if body_rect.w >= 96 then
           let ratio =
-            Model.effective_split_ratio_for_width ~total_w:body_rect.w
+            Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
               ~base:0.54 model
           in
           match
@@ -612,7 +612,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
             Some
               (Ops_common.say model ~ko:"[v/Space] 상태 · [h] 재정의"
                  ~en:"[v/Space] Status · [h] Overrule");
-          focused = Model.pane_focused model 0;
+          focused = Pane_focus.pane_focused model 0;
         }
       in
       let t_inner = Card.draw ~cache grid ~rect:tasks_rect ~theme t_spec in
@@ -757,7 +757,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
           let table = Table.draw_virtual grid ~rect:t_inner ~theme
                ~caps:Ops_common.default_caps ~lang:model.lang
                ~scroll:model.work.scroll_offset ?selected:task_sel_opt
-               ~focused:(Model.pane_focused model 0)
+               ~focused:(Pane_focus.pane_focused model 0)
                ~col_gap:(Layout.table_col_gap bp) ~columns:cols
                ~total_rows:n_tasks row_at in
           if table.selected_visible then report_selection ()
@@ -785,7 +785,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                  else
                    Ops_common.say model ~ko:"[Enter/z] 확대 · [Space] JSON · [x] 취소"
                      ~en:"[Enter/z] Zoom · [Space] JSON · [x] Cancel");
-            focused = Model.detail_pane_focused ~detail_index:1 model;
+            focused = Pane_focus.detail_pane_focused ~detail_index:1 model;
           }
         in
         let d_inner = Card.draw ~cache grid ~rect:detail_rect ~theme d_spec in

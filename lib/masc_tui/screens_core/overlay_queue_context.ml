@@ -643,11 +643,11 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              | Some k ->
                  (* Cost comes from keeper-costs over its trailing window. *)
                  let cost_label =
-                   match Runtime_store.keeper_costs_window_label model.runtime with
+                   match Runtime_spend_store.keeper_costs_window_label model.runtime with
                    | Some w -> say ~ko:("비용 " ^ w) ~en:("Cost " ^ w)
                    | None -> say ~ko:"비용" ~en:"Cost"
                  in
-                 let cost = Runtime_store.keeper_cost_usd ~keeper model.runtime in
+                 let cost = Runtime_spend_store.keeper_cost_usd ~keeper model.runtime in
                  let turns_s =
                    Format_val.format_observed Format_val.Count
                      (Observed.map float_of_int k.total_turns)

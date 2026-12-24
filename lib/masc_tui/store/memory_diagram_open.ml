@@ -192,7 +192,7 @@ let launch_memory_diagram_chart ~now ~keeper ~(content_rect : Rect.t) ~kind
   let nav =
     match Model.active_inspector m, m.nav.workspace with
     | None, (Nav.Knowledge | Nav.Keepers)
-      when (not (Model.is_zoomed_active m)) && Model.focusable_pane_count m > 1 ->
+      when (not (Model.is_zoomed_active m)) && Pane_layout.focusable_pane_count m > 1 ->
         { m.nav with pane_index = 1 }
     | ( None
       , ( Nav.Pulse
@@ -513,7 +513,7 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                 ~en:"No memory evolution event available for diagram" )
         | Knowledge_state.View_facts -> (
             match
-              Knowledge_memory_store.selected_memory_fact_row ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper m)) ~keeper m.knowledge,
+              Knowledge_memory_store.selected_memory_fact_row ?captures:(Observed.to_option (Pane_focus.memory_prompt_captures ~keeper m)) ~keeper m.knowledge,
               facts_opt
             with
             | Some (Knowledge_state.Fact_ordinary { fact; _ }), Some facts ->
@@ -755,7 +755,7 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
         | Knowledge_state.Diagram_source_merge_pipeline _
         | Knowledge_state.Diagram_source_merge_metrics _
         | Knowledge_state.Diagram_source_world_graph -> (
-            match Knowledge_memory_store.selected_memory_fact_row ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper m)) ~keeper m.knowledge with
+            match Knowledge_memory_store.selected_memory_fact_row ?captures:(Observed.to_option (Pane_focus.memory_prompt_captures ~keeper m)) ~keeper m.knowledge with
             | Some (Knowledge_state.Fact_ordinary { fact; _ }) ->
                 Some fact.memory_id
             | Some
@@ -908,7 +908,7 @@ let selected_memory_reading ?(force_diff = false) ~keeper_opt (m : Model.t) =
             Some (Knowledge_state.Reading_activity { keeper = kp; event; notes }))
     | Some kp, Knowledge_state.View_facts -> (
         match Knowledge_memory_store.selected_memory_fact_row
-                ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper:kp m)) ~keeper:kp k with
+                ?captures:(Observed.to_option (Pane_focus.memory_prompt_captures ~keeper:kp m)) ~keeper:kp k with
         | None -> None
         | Some (Knowledge_state.Fact_ordinary { revision; fact; turns }) ->
             Some

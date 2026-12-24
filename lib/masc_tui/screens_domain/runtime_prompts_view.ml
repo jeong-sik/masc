@@ -15,7 +15,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
       (Rect.empty, body_rect)
     else
       let left_ratio =
-        Model.effective_split_ratio_for_width ~total_w:body_rect.w
+        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
           ~base:0.46 model
       in
       Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
@@ -23,40 +23,40 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
   in
   let sec_title =
     match rt.pp_section with
-    | Runtime_store.Sec_prompts ->
+    | Runtime_state.Sec_prompts ->
         Say.resolve lang (Say.make ~ko:"프롬프트 레지스트리" ~en:"Prompts Registry")
-    | Runtime_store.Sec_presets ->
+    | Runtime_state.Sec_presets ->
         Say.resolve lang (Say.make ~ko:"프롬프트 프리셋" ~en:"Prompt Presets")
-    | Runtime_store.Sec_params ->
+    | Runtime_state.Sec_params ->
         Say.resolve lang (Say.make ~ko:"런타임 파라미터" ~en:"Runtime Params")
-    | Runtime_store.Sec_async_requests ->
+    | Runtime_state.Sec_async_requests ->
         Say.resolve lang (Say.make ~ko:"비동기 요청 브로커" ~en:"Async Requests")
   in
   let left_hotkey =
     match rt.pp_section with
-    | Runtime_store.Sec_prompts ->
+    | Runtime_state.Sec_prompts ->
         Say.resolve lang
           (Say.make ~ko:"[e] 오버라이드 · [x] 해제"
              ~en:"[e] Override · [x] Clear")
-    | Runtime_store.Sec_presets ->
+    | Runtime_state.Sec_presets ->
         Say.resolve lang
           (Say.make ~ko:"[n] 생성 · [a] 복원 · [x] 삭제"
              ~en:"[n] New · [a] Restore · [x] Del")
-    | Runtime_store.Sec_params ->
+    | Runtime_state.Sec_params ->
         Say.resolve lang
           (Say.make ~ko:"[e] 설정 · [x] 기본값" ~en:"[e] Set · [x] Clear")
-    | Runtime_store.Sec_async_requests ->
+    | Runtime_state.Sec_async_requests ->
         Say.resolve lang (Say.make ~ko:"[j/k] 선택" ~en:"[j/k] Select")
   in
   let left_inner =
     Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ~focused:(Model.pane_focused model 0)
+      (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:left_hotkey sec_title)
   in
   let lc = H.pad_content ~bp left_inner in
   if not (Rect.is_empty lc) then begin
     let focus_status_label () =
-      let hidden = Runtime_store.pp_hidden_default_count rt in
+      let hidden = Runtime_prompts_store.pp_hidden_default_count rt in
       if rt.pp_customized_only then
         if hidden > 0 then
           Some
@@ -72,7 +72,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
     in
     let focus_status_opt =
       match rt.pp_section with
-      | Runtime_store.Sec_prompts -> (
+      | Runtime_state.Sec_prompts -> (
           match rt.prompts_catalog with
           | Observed.Value _ -> focus_status_label ()
           | Observed.Loading _
@@ -80,7 +80,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
           | Observed.Unreported
           | Observed.Failed _ ->
               None)
-      | Runtime_store.Sec_params -> (
+      | Runtime_state.Sec_params -> (
           match rt.runtime_params with
           | Observed.Value _ -> focus_status_label ()
           | Observed.Loading _
@@ -88,7 +88,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
           | Observed.Unreported
           | Observed.Failed _ ->
               None)
-      | Runtime_store.Sec_presets | Runtime_store.Sec_async_requests -> None
+      | Runtime_state.Sec_presets | Runtime_state.Sec_async_requests -> None
     in
     let sec_bar, focus_bar_opt, list_r =
       match focus_status_opt with
@@ -109,32 +109,32 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
         {
           H.label = Say.resolve lang (Say.make ~ko:"프롬프트" ~en:"Prompts");
           active =
-            Runtime_store.equal_prompts_presets_section rt.pp_section
-              Runtime_store.Sec_prompts;
+            Runtime_state.equal_prompts_presets_section rt.pp_section
+              Runtime_state.Sec_prompts;
           tone = Some Theme.Status_active;
           glyph = None;
         };
         {
           H.label = Say.resolve lang (Say.make ~ko:"프리셋" ~en:"Presets");
           active =
-            Runtime_store.equal_prompts_presets_section rt.pp_section
-              Runtime_store.Sec_presets;
+            Runtime_state.equal_prompts_presets_section rt.pp_section
+              Runtime_state.Sec_presets;
           tone = Some Theme.Status_ai;
           glyph = None;
         };
         {
           H.label = Say.resolve lang (Say.make ~ko:"파라미터" ~en:"Params");
           active =
-            Runtime_store.equal_prompts_presets_section rt.pp_section
-              Runtime_store.Sec_params;
+            Runtime_state.equal_prompts_presets_section rt.pp_section
+              Runtime_state.Sec_params;
           tone = Some Theme.Status_ok;
           glyph = None;
         };
         {
           H.label = Say.resolve lang (Say.make ~ko:"비동기" ~en:"Async");
           active =
-            Runtime_store.equal_prompts_presets_section rt.pp_section
-              Runtime_store.Sec_async_requests;
+            Runtime_state.equal_prompts_presets_section rt.pp_section
+              Runtime_state.Sec_async_requests;
           tone = Some Theme.Status_attention;
           glyph = None;
         };
@@ -148,7 +148,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
           (H.put_clipped ~grid ~clip:focus_r ~x:focus_r.x ~y:focus_r.y
              ~max_w:focus_r.w ~style:(Typography.whisper ~bg theme) focus_s)
     | Some _, None | None, (Some _ | None) -> ());
-    let pane0_focused = Model.pane_focused model 0 in
+    let pane0_focused = Pane_focus.pane_focused model 0 in
     let draw_list_rows rows =
       if rows = [] then
         ignore
@@ -194,10 +194,10 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
           (List.drop skip rows)
     in
     match rt.pp_section with
-    | Runtime_store.Sec_prompts -> (
+    | Runtime_state.Sec_prompts -> (
         match rt.prompts_catalog with
         | Observed.Value { data = cat; _ } ->
-            let items = Runtime_store.filtered_prompts rt in
+            let items = Runtime_prompts_store.filtered_prompts rt in
             let prompt_rows =
               List.map
                 (fun (p : Wire_runtime.prompt_item) ->
@@ -228,10 +228,10 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
           | Observed.Unreported
           | Observed.Failed _ ) as obs ->
             H.draw_observed_placeholder ~grid ~rect:list_r ~theme ~lang obs)
-    | Runtime_store.Sec_presets -> (
+    | Runtime_state.Sec_presets -> (
         match rt.presets_listing with
         | Observed.Value { data = listing; _ } ->
-            let items = Runtime_store.filtered_presets rt in
+            let items = Runtime_prompts_store.filtered_presets rt in
             let preset_rows =
               List.map
                 (fun (p : Wire_runtime.preset_manifest) ->
@@ -258,10 +258,10 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
           | Observed.Unreported
           | Observed.Failed _ ) as obs ->
             H.draw_observed_placeholder ~grid ~rect:list_r ~theme ~lang obs)
-    | Runtime_store.Sec_params -> (
+    | Runtime_state.Sec_params -> (
         match rt.runtime_params with
         | Observed.Value _ ->
-            let items = Runtime_store.filtered_runtime_params rt in
+            let items = Runtime_prompts_store.filtered_runtime_params rt in
             draw_list_rows
               (List.map
                  (fun (p : Wire_runtime.runtime_param_item) ->
@@ -280,7 +280,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
           | Observed.Unreported
           | Observed.Failed _ ) as obs ->
             H.draw_observed_placeholder ~grid ~rect:list_r ~theme ~lang obs)
-    | Runtime_store.Sec_async_requests -> (
+    | Runtime_state.Sec_async_requests -> (
         match rt.async_requests with
         | Observed.Value { data = snap; _ } -> (
             match snap.state, snap.requests with
@@ -297,7 +297,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                   [ ("[unavailable]", msg, Some Theme.Status_attention) ]
             | Wire_runtime.Async_ready _, _
             | Wire_runtime.Async_unavailable _, _ :: _ ->
-                let items = Runtime_store.filtered_async_requests rt in
+                let items = Runtime_prompts_store.filtered_async_requests rt in
                 draw_list_rows
                   (List.map
                      (fun (r : Wire_runtime.async_request_row) ->
@@ -313,7 +313,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
   end;
   let right_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
-      (H.card_spec ~focused:(Model.detail_pane_focused ~detail_index:1 model)
+      (H.card_spec ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
          ~hotkey:
            (Say.resolve lang
               (Say.make ~ko:"[Space] 접기/펼치기 · [↑↓] 스크롤"

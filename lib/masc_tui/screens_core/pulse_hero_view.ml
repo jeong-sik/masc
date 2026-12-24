@@ -79,7 +79,7 @@ let format_observed_marker ~lang (obs : _ Observed.t) =
   | Observed.Value _ -> Glyph.to_utf8 Glyph.Missing_absent
 
 let candle_hero_display ~lang ~(theme : Theme.t) ~bg ~(model : Model.t)
-    ~(hero : Model.pulse_hero_metrics) =
+    ~(hero : Pulse_scorecard.pulse_hero_metrics) =
   let spark = Glyph.to_utf8 Glyph.Ai_spark in
   match hero.candle_circulating_milli with
   | Some raw ->
@@ -119,7 +119,7 @@ let verification_outcome_counts (scorecard : Wire_dashboard_shell.daily_scorecar
 
 let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~(groups : Keeper_companies.company_group list)
-    ~(hero : Model.pulse_hero_metrics) ~(sc : Wire_dashboard_shell.daily_scorecard) ~bp =
+    ~(hero : Pulse_scorecard.pulse_hero_metrics) ~(sc : Wire_dashboard_shell.daily_scorecard) ~bp =
   if Rect.is_empty rect then ()
   else
     let lang = model.lang in
@@ -213,7 +213,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
       | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
           whisper_st
     in
-    let spend_bd = Runtime_store.spend_24h_breakdown model.runtime in
+    let spend_bd = Runtime_spend_store.spend_24h_breakdown model.runtime in
     let spend_obs =
       match spend_bd.total_usd with
       | Observed.Value _ as v -> v
@@ -675,7 +675,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
                         | None -> "24h")
                   in
                   match spend_bd.source with
-                  | Runtime_store.Spend_provider_24h -> (
+                  | Runtime_spend_store.Spend_provider_24h -> (
                       match
                         ( Observed.to_option spend_bd.keeper_attributed_usd
                         , spend_bd.system_unattributed_usd )
@@ -686,8 +686,8 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
                             (Format_val.format_value Format_val.Usd kp_usd)
                       | Some _, None | None, (Some _ | None) ->
                           fallback_meta ())
-                  | Runtime_store.Spend_keeper_turns_24h
-                  | Runtime_store.Spend_unreported ->
+                  | Runtime_spend_store.Spend_keeper_turns_24h
+                  | Runtime_spend_store.Spend_unreported ->
                       fallback_meta ()
                 in
                 let rm_w =

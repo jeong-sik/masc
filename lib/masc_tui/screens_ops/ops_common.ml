@@ -8,10 +8,10 @@ let theme_of_model (model : Model.t) = Theme.of_preset model.theme_preset
 let default_caps = Presenter.default_capabilities
 let say (model : Model.t) ~ko ~en = Say.resolve model.lang (Say.make ~ko ~en)
 
-let layout_bp = Model.layout_breakpoint
+let layout_bp = Pane_layout.layout_breakpoint
 
 let pad_x_for ~(model : Model.t) (rect : Rect.t) =
-  Model.card_pad_x model ~width:rect.w
+  Pane_layout.card_pad_x model ~width:rect.w
 
 let put_line ?clip grid ~x ~y ~max_w ~style text =
   if max_w <= 0 then 0
@@ -464,7 +464,7 @@ let keeper_sandbox_label ~model name =
   keeper_sandbox_status ~model ~select:(fun s -> s.label) name
 
 let human_runtime_label ~(model : Model.t) (k : Wire_keepers_roster.keeper_summary) =
-  let runtimes = Runtime_store.runtime_options model.runtime in
+  let runtimes = Runtime_accounts_store.runtime_options model.runtime in
   let raw =
     match k.model_id with
     | Some m when not (String.equal (String.trim m) "") -> m
@@ -472,7 +472,7 @@ let human_runtime_label ~(model : Model.t) (k : Wire_keepers_roster.keeper_summa
   in
   let resolved = Wire_runtime.human_runtime_slot_label ~runtimes raw in
   let label = if String.equal (String.trim resolved) "" then raw else resolved in
-  match Runtime_store.runtime_account_email model.runtime k.runtime_id with
+  match Runtime_accounts_store.runtime_account_email model.runtime k.runtime_id with
   | Some email -> label ^ " · " ^ email
   | None -> label
 

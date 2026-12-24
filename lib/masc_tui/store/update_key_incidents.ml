@@ -78,7 +78,7 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
               let m' = { m with infra } in
               let zoomed =
                 not
-                  (Model.detail_visible
+                  (Pane_layout.detail_visible
                      {
                        m' with
                        nav =
@@ -96,7 +96,7 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
                 (Nav_jump.jump_to_workspace ~pane_index:1 ~zoomed
                    ~return_from:m m' Nav.Infra)
           | Health.Source_runtime _ ->
-              let runtime = Runtime_store.set_tab Nav.Runtime_models m.runtime in
+              let runtime = Runtime_state.set_tab Nav.Runtime_models m.runtime in
               Some
                 (Nav_jump.jump_to_workspace ~pane_index:0 ~zoomed:false
                    ~return_from:m { m with runtime } Nav.Runtime)

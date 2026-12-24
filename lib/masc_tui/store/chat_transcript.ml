@@ -285,7 +285,7 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
         in
         Composer.desired_height ~breakpoint ~max_height:max_h comp_st
   in
-  let has_approval = Option.is_some (Model.fast_approval_strip_item model) in
+  let has_approval = Option.is_some (Fast_approval_strip.fast_approval_strip_item model) in
   let avail_after_top_footer = Int.max 0 (rows - top_h - footer_h) in
   let comp_h = Int.min comp_h_raw (Int.max 0 (avail_after_top_footer - 3)) in
   let approval_h =
@@ -306,9 +306,9 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
       (Rect.make ~x:0 ~y:top_h ~w:cols ~h:body_outer_h)
   in
   let body_outer =
-    let sw = Model.effective_sidebar_width sized_model in
-    if Model.sidebar_docked sized_model && full_body.w >= sw + 20 then
-      let gap = Model.sidebar_gap in
+    let sw = Sidebar_layout.effective_sidebar_width sized_model in
+    if Sidebar_layout.sidebar_docked sized_model && full_body.w >= sw + 20 then
+      let gap = Sidebar_layout.sidebar_gap in
       Rect.make ~x:(full_body.x + sw + gap) ~y:full_body.y
         ~w:(Int.max 0 (full_body.w - sw - gap))
         ~h:full_body.h
@@ -320,7 +320,7 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
     then
       let split_gap = Layout.card_gap_x breakpoint in
       let left_w =
-        Model.keeper_split_left_width ~total_w:body_outer.w ~gap:split_gap
+        Sidebar_layout.keeper_split_left_width ~total_w:body_outer.w ~gap:split_gap
           sized_model
       in
       match
@@ -342,7 +342,7 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
     Option.is_some (Fleet_roster.selected_keeper_summary model.fleet)
   in
   let hero_h =
-    Model.keeper_hero_height ~embedded ~tab:model.fleet.keeper_dive_tab
+    Keeper_banner.keeper_hero_height ~embedded ~tab:model.fleet.keeper_dive_tab
       ~has_keeper ~inner_h:card_inner_h
   in
   let after_hero_h = card_inner_h - hero_h in
@@ -351,7 +351,7 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
   let banner_h =
     match active_name_opt with
     | Some name ->
-        Model.keeper_diagnostic_banner_height ~name ~avail_h:raw_content_h model
+        Keeper_banner.keeper_diagnostic_banner_height ~name ~avail_h:raw_content_h model
     | None -> 0
   in
   (card_inner_w, Int.max 0 (raw_content_h - banner_h))

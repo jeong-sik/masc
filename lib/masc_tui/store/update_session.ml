@@ -111,7 +111,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
   let runtime =
     (* Old observations and read reservations belong to the old identity
        and grants. A reply in the old epoch will no longer settle them. *)
-    let empty = Runtime_store.empty in
+    let empty = Runtime_state.empty in
     let r1 =
       if Rbac.can_admin session then
         {
@@ -293,7 +293,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     }
   in
   if Rbac.can_admin session then next
-  else Model.disarm_keeper_stop next
+  else Armed_actions.disarm_keeper_stop next
 
 let clear_auth_gate_overlay = function
   | Some (Nav.System_gate Nav.Auth_gate) -> None
@@ -492,7 +492,7 @@ let transition_auth_session ~server_starting ~now ~(next_session : Rbac.auth_ses
         epoch = next_epoch;
         auth_session = next_session;
         last_auth_recheck_mono = Some now;
-        runtime = Runtime_store.close_machine_view m.runtime;
+        runtime = Runtime_addons_store.close_machine_view m.runtime;
         account =
           (if changed then Account_store.purge_own_provider_data m.account
            else m.account);

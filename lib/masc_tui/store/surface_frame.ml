@@ -41,8 +41,8 @@ let ui_bp (m : Model.t) =
     ~rows:(max 0 m.viewport.rows)
 
 let ui_body_rect (m : Model.t) =
-  Rect.make ~x:0 ~y:0 ~w:(Model.inner_body_width m)
-    ~h:(Model.inner_body_height m)
+  Rect.make ~x:0 ~y:0 ~w:(Pane_layout.inner_body_width m)
+    ~h:(Pane_layout.inner_body_height m)
 
 let ui_card_inner (r : Rect.t) =
   if r.w >= 2 && r.h >= 2 then

@@ -219,16 +219,16 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
           nav = { base.nav with workspace = Nav.Runtime };
           runtime =
             base.runtime
-            |> Runtime_store.set_tab Nav.Runtime_tools_usage
-            |> Runtime_store.set_tools_subview
-                 Runtime_store.Tools_prompts_presets;
+            |> Runtime_state.set_tab Nav.Runtime_tools_usage
+            |> Runtime_state.set_tools_subview
+                 Runtime_state.Tools_prompts_presets;
         } );
       ( "Runtime/Addons"
       , {
           base with
           nav = { base.nav with workspace = Nav.Runtime };
           runtime =
-            Runtime_store.set_tab Nav.Runtime_addons_browser base.runtime;
+            Runtime_state.set_tab Nav.Runtime_addons_browser base.runtime;
         } );
       ( "Infra/Sandboxes"
       , {
@@ -271,7 +271,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
     ]
   in
   let first_pane_w m =
-    match Model.pane_rects m with r :: _ -> r.w | [] -> 0
+    match Pane_layout.pane_rects m with r :: _ -> r.w | [] -> 0
   in
   List.iter
     (fun (label, m0) ->
@@ -284,7 +284,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
         (m2.nav.split_ratio_delta > m0.nav.split_ratio_delta);
       let w2 = first_pane_w m2 in
       Alcotest.(check bool)
-        (label ^ ": '}' widens pane 0 in Model.pane_rects")
+        (label ^ ": '}' widens pane 0 in Pane_layout.pane_rects")
         true (w2 > w0);
       let m_narrow, _ = step m0 (char_key "{") in
       let m_narrow2, _ = step m_narrow (char_key "{") in
@@ -294,7 +294,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
         (m_narrow2.nav.split_ratio_delta < m0.nav.split_ratio_delta);
       let w_narrow = first_pane_w m_narrow2 in
       Alcotest.(check bool)
-        (label ^ ": '{' narrows pane 0 in Model.pane_rects")
+        (label ^ ": '{' narrows pane 0 in Pane_layout.pane_rects")
         true (w_narrow < w0);
       let m_reset, _ = step m2 (char_key "=") in
       Alcotest.(check (float 1e-6))
@@ -379,7 +379,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
   in
   let rt =
     base.runtime
-    |> Runtime_store.apply_tools_dashboard ~observed_at:t0
+    |> Runtime_tools_store.apply_tools_dashboard ~observed_at:t0
          {
            registered_count = 1;
            distinct_tools_called = 1;
@@ -387,8 +387,8 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
            entries = [ entry ];
            effective_keeper_surface = None;
          }
-    |> Runtime_store.apply_mcp_tools_list ~observed_at:t0 [ schema ]
-    |> Runtime_store.apply_mcp_call_result ~observed_at:t0 mcp_res
+    |> Runtime_mcp_store.apply_mcp_tools_list ~observed_at:t0 [ schema ]
+    |> Runtime_mcp_store.apply_mcp_call_result ~observed_at:t0 mcp_res
   in
   let m0, _ =
     Nav_open.open_inspector { base with runtime = rt }
@@ -467,9 +467,9 @@ let test_workspace_detail_wrap_and_fold () =
   in
   let rt_p =
     base.runtime
-    |> Runtime_store.set_tab Nav.Runtime_tools_usage
-    |> Runtime_store.set_tools_subview Runtime_store.Tools_prompts_presets
-    |> Runtime_store.apply_prompts_catalog ~observed_at:t0
+    |> Runtime_state.set_tab Nav.Runtime_tools_usage
+    |> Runtime_state.set_tools_subview Runtime_state.Tools_prompts_presets
+    |> Runtime_prompts_store.apply_prompts_catalog ~observed_at:t0
          {
            prompts =
              [

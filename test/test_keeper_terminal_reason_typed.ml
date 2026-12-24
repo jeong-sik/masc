@@ -1833,7 +1833,7 @@ streaming = true
              ~finally:(fun () -> ignore (Masc.Keeper_registry.unregister_exact entry))
            @@ fun () ->
            let observation = Masc.Keeper_world_observation.observe
-             ~pending_board_events:(Some []) ~config ~meta in
+             ~pending_board_events:[] ~config ~meta in
            let result = { (run_result ~stop_reason ()) with
              runtime_id = "test_provider.test-model";
              turn_outcome =
@@ -2008,7 +2008,7 @@ streaming = true
                  failwith "the reading found no attempt")
            in
            let observation = Masc.Keeper_world_observation.observe
-             ~pending_board_events:(Some []) ~config ~meta in
+             ~pending_board_events:[] ~config ~meta in
            let usage = { Agent_core.Types.zero_api_usage with input_tokens = 100; output_tokens = 10 } in
            let result = { (run_result ~stop_reason ~usage ()) with
              runtime_id = "test_provider.test-model";
@@ -2077,7 +2077,7 @@ streaming = true
         }
       in
       let observation = Masc.Keeper_world_observation.observe
-        ~pending_board_events:(Some []) ~config ~meta in
+        ~pending_board_events:[] ~config ~meta in
       (* The Owner allocated a turn past [meta]'s snapshot and the turn
          context cell is still empty, as for a turn that fails before tool
          hooks run (#52839). *)
@@ -3668,7 +3668,7 @@ streaming = true
     }
   in
   let world =
-    Masc.Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta
+    Masc.Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
   in
   let log_path = Masc.Keeper_types_support.keeper_decision_log_path config meta.name in
   let append_and_read ~turn_end ~result ?executed_runtime_id () =

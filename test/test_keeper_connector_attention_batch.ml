@@ -370,7 +370,6 @@ let test_scheduled_work_without_delivery_shares_the_ready_batch () =
       Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
         ~ctx
         ~meta_after_triage:meta
-        ~pending_board_events:[]
     in
     check int "ready schedules and general sources share one turn" 9
       (Keeper_heartbeat_source_batch.count intake.source_batch);
@@ -410,7 +409,7 @@ let test_scheduled_batches_preserve_result_delivery () =
     let board = board_attention_stimulus ~label:"board-between-schedules" ~arrived_at:6. in
     List.iter (enqueue_exn ~base_path keeper_name) [first; a1; b1; a2; last; board];
     let intake () = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     let ids batch = Batch.stimuli batch |> List.map (fun (s : Q.stimulus) -> s.post_id) in
     let complete batch = List.iter (fun selection ->
       Keeper_registry_event_queue.terminalize_pending_turn_completed_result
@@ -537,7 +536,7 @@ let test_fork_delivery_protects_one_source () =
       let take ?(active = meta) ?(wake = Keeper_world_observation.Periodic_tick) expected =
         let batch =
           (Keeper_heartbeat_stimulus_intake.intake_for_wake
-             ~wake ~ctx ~meta_after_triage:active ~pending_board_events:[]).source_batch in
+             ~wake ~ctx ~meta_after_triage:active).source_batch in
         check (list string) "the other input stays queued" [expected.Q.post_id]
           (List.map (fun (s:Q.stimulus) -> s.post_id) (Batch.stimuli batch));
         List.iter (fun selection ->
@@ -602,7 +601,7 @@ let test_fork_delivery_protects_one_source () =
           | _ -> fail "expected fresh fork completion") (unavailable :: sources);
       List.iter (fun (expected : Q.stimulus) ->
         let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-            ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+            ~ctx ~meta_after_triage:meta in
         let batch = intake.source_batch in
         check (list string) "one readable source in this turn" [expected.post_id]
           (Batch.stimuli batch |> List.map (fun (s : Q.stimulus) -> s.post_id));
@@ -744,7 +743,7 @@ let test_unrouted_schedule_does_not_take_a_connector_reply_route () =
         ~arrived_at:(if schedule_first then 2. else 1.) ~content:"reply to this message" in
       List.iter (enqueue_exn ~base_path keeper_name) [schedule; connector];
       let intake () = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-        ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+        ~ctx ~meta_after_triage:meta in
       let inspect batch =
         let sources = Batch.stimuli batch in
         let expected = match sources with
@@ -772,7 +771,7 @@ let test_scheduled_continuation_withdrawal_and_reinsertion () =
     let original = scheduled_wake_stimulus ~occurrence:1 ~arrived_at:1. in
     enqueue_exn ~base_path keeper_name original;
     let intake () = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     let captured = (intake ()).source_batch in
     Keeper_heartbeat_loop.For_testing.retain_checkpoint_continuations
       ~base_path ~keeper_name (Batch.selections captured) |> require;
@@ -946,7 +945,7 @@ let test_clock_after_settlement () =
     in
     check (pair bool bool) "a healthy Immediate input still wakes" (true, true) (decisions ());
     let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-        ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+        ~ctx ~meta_after_triage:meta in
     let selection = match Keeper_heartbeat_source_batch.selections intake.source_batch with
       | [entry] when entry.source = valid -> entry
       | _ -> fail "expected the only healthy input" in
@@ -1039,7 +1038,7 @@ let test_checkpoint_releases_a_withdrawn_schedule () =
       let rows = if schedule_first then [schedule; attention] else [attention; schedule] in
       List.iter (enqueue_exn ~base_path keeper_name) rows;
       let intake () = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-        ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+        ~ctx ~meta_after_triage:meta in
       let admitted = (intake ()).source_batch in
       let ids = List.map (fun (source : Q.stimulus) -> source.post_id) in
       check (list string) "the dispatched batch has both inputs in order"
@@ -1133,7 +1132,7 @@ let test_checkpoint_after_schedule_supersession_preserves_live_sources () =
           ; dc_terminal = Q.Delegate_replied "uncompleted result" } } in
     List.iter (enqueue_exn ~base_path keeper_name) [original; result];
     let captured = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     let admitted = Batch.selections captured.source_batch in
     check int "the running turn admitted the old schedule and live result" 2
       (List.length admitted);
@@ -1155,7 +1154,7 @@ let test_checkpoint_after_schedule_supersession_preserves_live_sources () =
       check int "only the exact live admitted source counts the checkpoint"
         expected s.checkpoint_retentions) pending;
     let next = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     check (list string) "next intake retains both obligations without reviving the old schedule"
       [successor.post_id; result.post_id]
       (List.map (fun (s : Q.stimulus) -> s.post_id) (Batch.stimuli next.source_batch)))
@@ -1179,7 +1178,7 @@ let test_unread_connector_sources_survive_other_completed_work ~failure () =
          | `Missing_file -> Sys.rename path backup
          | `Missing_rows -> Fs_compat.save_file path "");
         let intake () = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-          ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+          ~ctx ~meta_after_triage:meta in
         let assert_read_failure intake =
           match intake.Keeper_heartbeat_stimulus_intake.event_queue_intake_error with
           | Some (Keeper_heartbeat_stimulus_intake.Connector_read_failed error)
@@ -1289,7 +1288,7 @@ let test_slack_replies_keep_their_thread () =
     enqueue_exn ~base_path keeper_name general;
     let take expected channel =
       let batch = (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-        ~ctx ~meta_after_triage:meta ~pending_board_events:[]).source_batch in
+        ~ctx ~meta_after_triage:meta).source_batch in
       let stimuli = Batch.stimuli batch in
       check (list string) "only the selected thread enters this turn" expected
         (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
@@ -1367,7 +1366,7 @@ let test_discord_answers_keep_their_channel () =
     enqueue_exn ~base_path keeper_name general;
     let take expected channel =
       let batch = (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-        ~ctx ~meta_after_triage:meta ~pending_board_events:[]).source_batch in
+        ~ctx ~meta_after_triage:meta).source_batch in
       let stimuli = Batch.stimuli batch in
       check (list string) "only the selected channel enters this turn" expected
         (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
@@ -1412,8 +1411,7 @@ let test_reactive_off_takes_a_schedule_before_a_discord_row () =
       let batch =
         (Keeper_heartbeat_stimulus_intake.intake_for_wake
            ~wake:Keeper_world_observation.Attention_wake ~ctx
-           ~meta_after_triage:{meta with activation_mode = Keeper_activation_mode.Autonomous}
-           ~pending_board_events:[]).source_batch in
+           ~meta_after_triage:{meta with activation_mode = Keeper_activation_mode.Autonomous}).source_batch in
       check (list string) "the schedule opens the turn, the Discord row waits"
         [schedule.post_id] (List.map (fun (s : Q.stimulus) -> s.post_id) (Batch.stimuli batch));
       let queued =
@@ -1478,7 +1476,7 @@ let test_unavailable_ask_survives_other_completed_work ~failure () =
         | Ok () -> ()
         | Error error -> fail (Keeper_ask_store.withdraw_failure_to_string error)));
     let intake () = Intake.heartbeat_event_intake ~ctx ~meta_after_triage:meta
-        ~pending_board_events:[] in
+        in
     (* A store read/decode failure is transient: the same log can read on a
        later heartbeat. A missing log or row and an Open/Withdrawn resolution
        are terminal — the append-only Ask store can never gain the answer this
@@ -1668,7 +1666,7 @@ let test_missing_prefix_does_not_starve_readable_connector ~cross_conversation (
       { post_id="independent-work"; urgency=Q.Low; arrived_at=5.; payload=Q.Bootstrap } in
     List.iter (enqueue_exn ~base_path keeper_name) (messages @ [readable; bootstrap; later]);
     let intake () = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     let pending_ids () =
       match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
       | Error detail -> fail detail
@@ -1746,7 +1744,7 @@ let test_failed_connector_batch_skips_shared_store_without_starving_other_work (
     let cursor = match Log.Ring.recent ~limit:1 () with
       | entry :: _ -> entry.Log.Ring.seq | [] -> -1 in
     let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     let warnings = Log.Ring.recent ~since_seq:cursor ~module_filter:"Keeper" ()
       |> List.filter (fun (entry : Log.Ring.entry) -> entry.level = Log.Warn) in
     check int "one shared read failure emits one warning, not one per pending message"
@@ -1793,7 +1791,6 @@ let test_model_issued_hitl_continues_individually () =
       Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
         ~ctx
         ~meta_after_triage:meta
-        ~pending_board_events:[]
     in
     check int "a model-issued operation continues individually" 1 (Keeper_heartbeat_source_batch.count intake.source_batch);
     check
@@ -1838,7 +1835,6 @@ let test_model_issued_hitl_continues_individually () =
       Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
         ~ctx
         ~meta_after_triage:meta
-        ~pending_board_events:[]
     in
     check
       (list string)
@@ -1881,7 +1877,7 @@ let test_discord_approvals_keep_their_sender () =
       approve_host_replay ~base_path ~keeper_name ~channel:(discord_route "100002") "second request" in
     let take expected =
       let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-        ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+        ~ctx ~meta_after_triage:meta in
       check (list string) "one person's approval per turn" expected
         (List.map hitl_id (Keeper_heartbeat_source_batch.stimuli intake.source_batch));
       List.iter (fun selection ->
@@ -1931,7 +1927,7 @@ let test_verifying_slack_does_not_own_the_next_turn () =
   let module Batch = Keeper_heartbeat_source_batch in
   let take ?(waiting = false) label expected =
     let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     check bool (label ^ ": waiting") waiting intake.waiting_for_slack;
     let stimuli = Batch.stimuli intake.source_batch in
     check (list string) label expected (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
@@ -2003,7 +1999,7 @@ let test_verifying_slack_does_not_fence_other_approvals () =
   let second = approve (discord_route "100002") "Discord request" in
   let take ?(waiting = false) label expected =
     let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     check bool (label ^ ": waiting") waiting intake.waiting_for_slack;
     let stimuli = Keeper_heartbeat_source_batch.stimuli intake.source_batch in
     check (list string) label [expected] (List.map hitl_id stimuli);
@@ -2070,7 +2066,7 @@ let test_fresh_hitl_cohort_settles_and_acks_each_input () =
       let second = approve_host_replay ~base_path ~keeper_name ~channel "second request" in
       let first_id, _, _ = first and second_id, _, _ = second in
       let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-        ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+        ~ctx ~meta_after_triage:meta in
       let stimuli = Keeper_heartbeat_source_batch.stimuli intake.source_batch in
       check (list string) "one turn admits both fresh exact inputs in queue order"
         [ first_id; second_id ] (List.map hitl_id stimuli);
@@ -2128,7 +2124,7 @@ let test_incompatible_hitl_fences_the_later_ready_suffix () =
     ignore (approve_host_replay ~base_path ~keeper_name ~channel:routed "incompatible second");
     ignore (approve_host_replay ~base_path ~keeper_name ~channel:no_reply "compatible third");
     let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     check (list string) "a later matching route cannot pass an incompatible ready input"
       [ first ] (Keeper_heartbeat_source_batch.stimuli intake.source_batch |> List.map hitl_id);
     check int "intake alone consumes no exact grant wake" 3
@@ -2141,7 +2137,7 @@ let test_changed_admitted_hitl_vector_is_not_replaced_by_a_peek () =
     let first = approve_host_replay ~base_path ~keeper_name ~channel "first" in
     let second_id, _, _ = approve_host_replay ~base_path ~keeper_name ~channel "second" in
     let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     check int "both fresh inputs were actually admitted" 2
       (Keeper_heartbeat_source_batch.count intake.source_batch);
     consume_host_replay_fixture ~base_path ~keeper_name first;
@@ -2242,7 +2238,6 @@ let test_batch_admits_same_conversation_in_arrival_order_leaves_other_channel_qu
       Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
         ~ctx
         ~meta_after_triage:meta
-        ~pending_board_events:[]
     in
     check int "channel A's 3 pending messages are all admitted in one turn" 3
       (Keeper_heartbeat_source_batch.count intake.source_batch);
@@ -2308,7 +2303,6 @@ let test_batch_retires_permanent_board_poison_between_connector_matches () =
       Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
         ~ctx
         ~meta_after_triage:meta
-        ~pending_board_events:[]
     in
     check int "only the two connector entries are admitted, not the board signal"
       2 (Keeper_heartbeat_source_batch.count intake.source_batch);
@@ -2339,7 +2333,6 @@ let test_batch_retires_permanent_board_poison_between_connector_matches () =
       Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
         ~ctx
         ~meta_after_triage:meta
-        ~pending_board_events:[]
     in
     check int "the next turn admits no source" 0
       (Keeper_heartbeat_source_batch.count next.source_batch);
@@ -2376,7 +2369,6 @@ let test_batch_turn_failure_leaves_every_member_queued () =
       Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
         ~ctx
         ~meta_after_triage:meta
-        ~pending_board_events:[]
     in
     check int "all 3 admitted as one batch" 3 (Keeper_heartbeat_source_batch.count intake.source_batch);
     check int "consumed_selections mirrors the batch" 3
@@ -2486,7 +2478,7 @@ let test_checkpoint_rotates_whole_connector_conversation_after_boundary () =
     and a3 = make "conversation-A" "a3" 3. in
     List.iter (enqueue_exn ~base_path keeper_name) [a1;a2;a3];
     let intake () = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     let module Batch = Keeper_heartbeat_source_batch in
     let original = (intake ()).source_batch in
     let ids selections = List.map (fun (s : Keeper_event_queue_state.pending_selection) ->
@@ -2632,7 +2624,7 @@ let test_checkpoint_preserves_results_and_services_successors () =
         check bool "post-checkpoint ACK policy cannot discard the result" false
           (Keeper_heartbeat_loop.For_testing.checkpoint_source_may_ack selection.source.payload))) retained;
     let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     (match Keeper_heartbeat_source_batch.first intake.source_batch with
      | Some first -> check string "actual next intake services independent successor"
          successor.post_id first.source.post_id
@@ -2697,7 +2689,6 @@ let test_batch_completion_acks_every_member () =
       Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
         ~ctx
         ~meta_after_triage:meta
-        ~pending_board_events:[]
     in
     check int "all 3 admitted as one batch" 3 (Keeper_heartbeat_source_batch.count intake.source_batch);
     check int "consumed_selections mirrors the batch" 3
@@ -2764,7 +2755,7 @@ let test_exact_batch_reaches_dispatch_and_settlement () =
       |> require "pending selections" in
     check int "fixture enqueued three sources" 3 (List.length expected);
     let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      ~ctx ~meta_after_triage:meta in
     check bool "successful intake has no diagnostic authority" true
       (Option.is_none intake.diagnostic_selection);
     let input = Batch.for_turn ~channel:Keeper_world_observation.Scheduled_autonomous intake.source_batch in

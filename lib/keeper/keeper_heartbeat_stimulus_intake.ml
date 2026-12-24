@@ -1079,7 +1079,6 @@ let intake
       ~eligible
       ~ctx
       ~meta_after_triage
-      ~pending_board_events
   =
   (* One turn observes a bounded batch of
      ready sources from this durable snapshot. The queue is a wake/attention
@@ -1612,7 +1611,7 @@ let intake
                 event.Keeper_world_observation.post_id
                 meta_after_triage.name);
            event :: acc))
-      pending_board_events
+      []
       (List.rev queued_observations)
   in
   { pending_board_events
@@ -1624,14 +1623,14 @@ let intake
   }
 ;;
 
-let intake_for_wake ~wake ~ctx ~meta_after_triage ~pending_board_events =
-  intake ~wake ~eligible:(fun _ -> true) ~ctx ~meta_after_triage ~pending_board_events
+let intake_for_wake ~wake ~ctx ~meta_after_triage =
+  intake ~wake ~eligible:(fun _ -> true) ~ctx ~meta_after_triage
 ;;
 
-let heartbeat_event_intake ~ctx ~meta_after_triage ~pending_board_events =
-  intake_for_wake ~wake:Periodic_tick ~ctx ~meta_after_triage ~pending_board_events
+let heartbeat_event_intake ~ctx ~meta_after_triage =
+  intake_for_wake ~wake:Periodic_tick ~ctx ~meta_after_triage
 ;;
 
 let warmup_intake ~ctx ~meta_after_triage =
-  intake ~wake:Attention_wake ~eligible:immediate_patchbay ~ctx ~meta_after_triage ~pending_board_events:[]
+  intake ~wake:Attention_wake ~eligible:immediate_patchbay ~ctx ~meta_after_triage
 ;;

@@ -1248,7 +1248,6 @@ let run_keepalive_unified_turn
       ~(ctx : _ context)
       ~(registry_entry : Keeper_registry.registry_entry)
       ~(meta_after_triage : keeper_meta)
-      ~pending_board_events
       ~(stop : bool Atomic.t)
       ~(proactive_warmup_elapsed : bool)
       ~(shared_context : Agent_core.Context.t)
@@ -1418,7 +1417,7 @@ let run_keepalive_unified_turn
            candidate_id);
       let event_intake =
         if proactive_warmup_elapsed
-        then Stimulus_intake.intake_for_wake ~wake ~ctx ~meta_after_triage ~pending_board_events
+        then Stimulus_intake.intake_for_wake ~wake ~ctx ~meta_after_triage
         else Stimulus_intake.warmup_intake ~ctx ~meta_after_triage
       in
       source_batch := event_intake.source_batch;
@@ -1480,10 +1479,9 @@ let run_keepalive_unified_turn
          record_event_queue_failure
            (Stimulus_intake.event_queue_intake_error_to_string error)
        | Some _ -> ());
-      let pending_board_events = event_intake.pending_board_events in
       let obs =
         Keeper_world_observation.observe
-          ~pending_board_events:(Some pending_board_events)
+          ~pending_board_events:event_intake.pending_board_events
           ~config:ctx.config
           ~meta:meta_after_triage
       in
@@ -2058,15 +2056,8 @@ let run_heartbeat_loop
              ~base_path:ctx.config.base_path
              meta_current.name
          );
-        let pending_board_events, meta_after_triage =
-          if admitted_turn
-          then
-            collect_keepalive_board_events
-              ~ctx
-              ~meta_current
-              ~proactive_warmup_elapsed
-          else [], meta_current
-        in
+        if admitted_turn
+        then collect_keepalive_board_events ~ctx ~meta_current ~proactive_warmup_elapsed;
         let t_board_end = Time_compat.now () in
         let t_turn_start = t_board_end in
         (* Read again when the turn starts: the request can wait while the
@@ -2113,8 +2104,7 @@ let run_heartbeat_loop
                 ~periodic_due
                 ~ctx
                 ~registry_entry
-                ~meta_after_triage
-                ~pending_board_events
+                ~meta_after_triage:meta_current
                 ~stop
                 ~proactive_warmup_elapsed
                 ~shared_context

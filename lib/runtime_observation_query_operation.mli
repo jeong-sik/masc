@@ -9,7 +9,6 @@ type t =
   | Read_backlog_snapshot
   | Read_current_task (** [meta.current_task_id] → backlog record resolve failure. *)
   | Count_running_keeper_fibers
-  | Cursor_stale
   | Board_events (** Cursor-based board scan (collect_board_events). *)
   | Board_stimulus_intake
       (** Reading a Board source selected from the Keeper event queue. *)

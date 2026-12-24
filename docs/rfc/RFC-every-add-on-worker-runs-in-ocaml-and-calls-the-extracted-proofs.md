@@ -171,7 +171,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 - 값의 뜻은 워커의 인자 파서가 안다. 서버는 옵션 이름을 모른다. 옵션마다 설정 키나 스키마를 만들지 않는다.
 - 권한은 늘지 않는다. host_process 는 지금도 `operator_authority = true` 인 선언에서만 뜨고, 그 선언은 이미 `manifest_path` 로 어떤 명령이든 띄울 수 있다.
 - 비밀값은 적지 않는다. 지금처럼 키 파일의 경로를 적는다.
-- 판마다 바뀌는 경로도 적지 않는다. 적어 두면 그 값이 옛 판에 묶인다. music-studio 의 `--companion` 은 판마다 다른 폴더를 가리키므로, 7층에서 워커가 masc 옆의 것을 찾게 한다.
+- 판마다 바뀌는 경로도 적지 않는다. 적어 두면 그 값이 옛 판에 묶인다. music-studio 의 `--companion` 은 판마다 다른 폴더를 가리키므로, 7층에서 워커가 masc 옆의 것을 찾게 한다. 화면과 명령이 패키지에 담기면(§3.2) 찾을 것도 없어진다.
 
 복사본을 옮기는 순서다.
 
@@ -186,6 +186,48 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 15층에서 복사하는 길을 닫는다(§4). 실린 패키지와 `id` 가 같은 패키지를 `manifest_path` 로 적은 선언은 읽을 때 거절하고, 고칠 줄을 알려 준다. DOS·MSX 는 컨테이너 manifest 가 실린 것과 `id` 가 같으므로, 그 층이 둘을 어떻게 할지 먼저 정한다.
 
 `RFC-an-installed-radio-station-follows-the-masc-install` 의 `install-radio.py upgrade` 는 만들지 않는다. 컨트롤러는 여기서 정한 대로 masc 를 따라간다. masc 밖에서 도는 방송국 서비스와 공개 수신기가 안전한 순간에 스스로 갈아타는 부분은 그 RFC 에 남는다. 무엇을 보고 새 판인지 알지는 8층에서 다시 정한다.
+
+### 3.2 Studio 의 화면과 명령도 패키지에 담는다
+
+워커만 실으면 Studio 는 둘로 나뉜 채다. 워커는 masc 와 함께 오는데, 화면과 명령은 `scripts/install-alphatex.sh` 가 따로 까는 폴더에서 온다.
+
+- 로컬 설치는 masc 를 깐 뒤 이 폴더도 새로 깐다(`scripts/install-local-build.sh`). 이쪽만 실패하면 경고를 내고 끝나서, 서버는 새 판이고 Studio 는 옛 판으로 돈다.
+- 서버는 두 판이 다르면 화면에 알린다(#57537). 다른 판으로 도는 것을 막지는 않는다.
+- 릴리스로 설치한 masc 에는 Studio 가 없다. `scripts/install.sh` 는 이 폴더를 깔지 않는다.
+
+그래서 화면과 명령을 `music-studio` 패키지에 담는다.
+
+| 파일 | 부르는 곳 | 크기 |
+|---|---|---|
+| `studio.mjs`, `studio.css` | 브라우저 | 207 KB |
+| `studio-command.mjs`, `studio-action.mjs` 와 둘이 나눠 쓰는 조각 | 서버와 워커가 띄우는 Node | 1.6 MB. 그 가운데 1.2 MB 는 악보 파일을 열 때만 읽는다 |
+
+만들기:
+
+- esbuild 로 묶는다. 묶은 파일은 `node_modules` 를 찾지 않는다. Node 는 지금처럼 `PATH` 에 있어야 한다.
+- 묶은 파일은 커밋하지 않는다. `addons/music-studio/studio/` 에 만들고 `.gitignore` 에 적는다.
+- dune 은 있는 파일을 싣기만 하고 Node 를 부르지 않는다.
+- 그래서 dune 보다 먼저 만든다. 릴리스에서는 대시보드를 만드는 job 이 같이 만들고, 서버를 빌드하는 job 이 빌드 전에 내려받는다. 로컬 설치도 dune 앞에서 만든다.
+- 이 파일 없이 빌드한 masc 에는 Studio 가 없다. 화면이 그렇게 말한다. 따로 깐 폴더를 대신 쓰지 않는다.
+
+쓰기:
+
+- 서버는 깔린 패키지 폴더에서 화면을 주고 명령을 띄운다. 폴더는 `Lane_addon_carried` 가 찾고, 서버 빌드의 파일과 같은지도 이미 거기서 본다.
+- 워커는 자기 패키지 폴더에서 뜬다(`lib/lane_addon/lane_addon_runtime.ml` 의 `~cwd`). 그 안의 `studio-action.mjs` 를 부른다.
+
+지우는 것:
+
+- 두 판을 비교하던 것: `music_companion_expected` 규칙(`lib/server/dune`), 응답의 `companion_revision`, 대시보드의 알림.
+- `scripts/install-music-studio-lane.py`, 그리고 설치 스크립트들이 Studio 선언을 고치던 부분.
+
+그대로 두는 것:
+
+- `masc-alphatex` 는 남는다. 터미널의 악보와 재생, 녹음, VST, Keeper 의 WAV 가 쓴다. Swift 프로그램과 Python 환경을 그 컴퓨터에서 만들므로 패키지에 담지 않는다.
+- 서버의 Studio 전용 경로(`lib/server/server_routes_http_routes_music.ml`)도 남는다. Add-on 이 자기 화면을 가져오는 길이 생겨야 없앨 수 있고, 그 길은 이 RFC 가 정하지 않는다.
+
+먼저 고칠 것이 하나 있다. `tools/alphatex/engine.mjs` 는 악보를 읽는 코드와 그리는 코드를 함께 둔다. 읽기만 해도 그리기에 쓰는 글꼴을 `node_modules` 에서 찾는다. 그래서 그냥 묶으면 Guitar Pro 악보를 못 연다. 읽는 코드를 따로 뺀다.
+
+2026-12-24 에 재 봤다. `studio-command.mjs` 를 부르는 시험 파일 12개(시험 118개)를 묶은 파일로 돌렸다. 그냥 묶으면 넷이 실패했고, 읽는 코드를 빼고 묶으면 모두 통과했다. 명령을 프로세스로 띄우는 시험은 원래 파일로 돌았다. `studio-action.mjs` 는 묶이는 것과 크기만 봤다.
 
 ## 4. 옮기는 순서
 
@@ -274,6 +316,7 @@ candle-appraiser 는 서버가 싣는 컨테이너 패키지다(`lib/lane_addon/
   - 옛 masc 가 새 선언으로 그 설치를 띄우면 상태가 컨테이너 실행기에 묶인다. 그러면 새 masc 가 같은 설치 ID 를 거절한다(`lib/lane_addon/lane_addon_runtime.ml:4045~4054`).
 - 되돌리기는 옛 masc 판을 다시 까는 것이다. `manifest_path` 로 복사한 폴더를 가리키는 설치는 §5 를 따른다.
 - vst-phrase 는 상태 없는 컨테이너, music-studio 는 설치 스크립트로 까는 host_process 다(§3).
+- music-studio 는 둘로 나눠 옮긴다. 워커를 먼저 OCaml 로 바꾼다. 그 뒤 화면과 명령을 패키지에 담는다(§3.2). 둘째가 들어가기 전까지 워커는 따로 깐 폴더의 명령을 부른다.
 - 이 층에서 지우는 것: 컨테이너로 싣던 길(`lib/embedded_carried_addons/dune:83~91` 의 `exact_worker.py`·`protocol.py` 의존), `carried-addon-setup` 의 Docker 이미지 길(`lib/carried_addon_setup.ml:43~113`). 이 층 뒤에는 실린 컨테이너 패키지가 없다.
 
 ### 8층: radio
@@ -401,6 +444,7 @@ container 에서 host_process 로(operator-quiz, candle-appraiser, vst-phrase):
 2026-12-24 에 정했다.
 
 7. masc 가 싣는 Add-on 은 masc 와 함께 새 판이 된다. 설치마다 다른 값은 선언의 `arguments` 가 주고, 패키지를 복사하는 길은 닫는다(§3.1). 「새 설정 통로를 만들지 않는다」던 결정을 바꾼 것이다.
+8. Studio 의 화면과 명령은 서버 본체가 아니라 `music-studio` 패키지에 담는다(§3.2). Studio 도 Add-on 이기 때문이다.
 
 정하지 않은 것이 하나 있다. dos-world 를 지울지, 판단을 묶음으로 옮길지다. 운영 선언이 없고 시험과 안내서가 예제로 쓴다.
 
@@ -415,6 +459,8 @@ Add-on 에 남는 Python 은 radio 의 음성 합성 여섯 파일과 그 시험
 - `local_voice.py` 는 클라이언트 함수 둘(`synthesize_local`, `engine_running`)만 OCaml 로 다시 쓴다.
 - 지우는 11개는 3,763줄이다. 출력 잇기 안내서의 예제 패키지가 시험 안 manifest 로 바뀐다.
 - 워커를 고치려면 masc 판이 나가야 한다. radio·music-studio 도 실린 뒤에는 같다.
+- Studio 의 화면과 명령도 그렇다. masc 는 1.8 MB 커지고, 빌드 앞에 Node 를 쓰는 단계가 하나 는다(§3.2).
+- 터미널과 Studio 는 같은 곡 폴더를 연다. 지금은 한 폴더에서 깔려 판이 같지만, 나누면 터미널만 옛 판일 수 있다. 곡을 저장하는 형식을 바꾸는 PR 은 옛 터미널이 그 곡을 어떻게 여는지 확인한다.
 - 새 masc 에 문제가 있으면 실린 Add-on 이 한꺼번에 영향을 받는다. 하나만 옛 판으로 둘 수 없고, 되돌리려면 이전 masc 를 다시 깐다.
 - 컨테이너에서 나오는 셋은 네트워크·파일시스템·capability 격리와 자원 한도를 잃는다(§5).
 - Docker 검사의 일감이 시험 전용 OCaml 워커로 바뀐다(§4 1층).

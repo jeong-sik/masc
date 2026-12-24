@@ -39,7 +39,8 @@ let settle store original =
 (* A record nothing names, settled beside the named one in the same scope. *)
 let settle_stray store ~scope = settle store (retain store ~scope "stray")
 let run store = match Sweep.run ~store with
-  | Ok report -> report
+  | Ok (Sweep.Swept report) -> report
+  | Ok Sweep.Nothing_archived -> Alcotest.fail "the sweep found nothing archived"
   | Error error -> Alcotest.fail (Sweep.error_to_string error)
 let refused store = match Sweep.run ~store with
   | Error (Sweep.Sweep_refused _) -> ()
@@ -128,6 +129,18 @@ let test_an_owner_scope_has_its_consumer () =
     ; Keeper_media_reading_owner.scope, Consumer.Media_reading
     ]
 
+(* The live record is in a scope that refuses a pass that reads it, so this pass
+   did not read it. *)
+let test_an_empty_archive_reads_no_live_record () = with_store (fun root store ->
+  ignore (retain store ~scope:"an-owner-no-sweep-knows" "original");
+  let empty_day = archive_day root ~scope:any_scope in
+  Fs_compat.mkdir_p (Filename.concat empty_day "records");
+  (match Sweep.run ~store with
+   | Ok Sweep.Nothing_archived -> ()
+   | Ok (Sweep.Swept _) -> Alcotest.fail "an empty archive was swept"
+   | Error error -> Alcotest.fail (Sweep.error_to_string error));
+  Alcotest.(check bool) "the empty archive day is pruned" false (Sys.file_exists empty_day))
+
 let test_unclaimed_scope_refuses () = with_store (fun root store ->
   settle_stray store ~scope:any_scope;
   ignore (retain store ~scope:"an-owner-no-sweep-knows" "original");
@@ -193,6 +206,8 @@ let () = Alcotest.run "settled archive sweep" ["sweep", [
     test_every_consumer_lets_the_pass_run;
   Alcotest.test_case "retired scopes let the sweep run and prune empty dirs" `Quick
     test_retired_scopes_do_not_abort_sweep_and_prune_empty_dirs;
+  Alcotest.test_case "an empty archive reads no live record" `Quick
+    test_an_empty_archive_reads_no_live_record;
   Alcotest.test_case "a scope no owner claims refuses the pass" `Quick test_unclaimed_scope_refuses;
   Alcotest.test_case "an unknown archive directory refuses the pass" `Quick test_unknown_archive_directory_refuses;
 ]; "consumers", [

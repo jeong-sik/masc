@@ -368,7 +368,10 @@ let sweep_pre_keeper_state (judged : Server_runtime_bootstrap.judged) =
      | Error error ->
        Log.Server.warn "[Startup] %s elapsed_s=%.3f"
          (Server_settled_archive_sweep.error_to_string error) (Unix.gettimeofday () -. sweep_started)
-     | Ok report ->
+     | Ok Server_settled_archive_sweep.Nothing_archived ->
+       Log.Server.info "[Startup] settled archive sweep: nothing archived elapsed_s=%.3f"
+         (Unix.gettimeofday () -. sweep_started)
+     | Ok (Server_settled_archive_sweep.Swept report) ->
        Log.Server.info
          "[Startup] settled archive sweep: live_records=%d named_ids=%d kept_records=%d removed_records=%d removed_record_bytes=%Ld removed_bodies=%d removed_body_bytes=%Ld elapsed_s=%.3f"
          report.live_records report.named_ids report.kept_records report.removed_records

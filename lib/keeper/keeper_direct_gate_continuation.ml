@@ -16,6 +16,8 @@ type authority =
 type admission =
   { authority : authority
   ; mutable transmitted : bool
+  ; answered_before : bool
+      (* A run that a server stop cut had an answer of the model already. *)
   ; obligation : Semantic.gate_obligation
   ; runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
   ; resolution : Keeper_event_queue.hitl_resolution
@@ -418,7 +420,7 @@ let resume ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~ses
       Ok (Agent_core checkpoint, runtime_lane) in
   let* () = Owner.resume_direct_gate ~base_path ~keeper_name ~operation_id ~waiting ~resolution:selected
     |> owner |> ended in
-  Ok {authority; transmitted=false; obligation; resolution; runtime_lane}
+  Ok {authority; transmitted=false; answered_before=false; obligation; resolution; runtime_lane}
 
 let load ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir =
   let* state = Owner.direct_gate_state ~base_path:config.Workspace.base_path ~keeper_name:meta.name
@@ -443,8 +445,8 @@ let reload ~config ~keeper_name ~operation_id ~checkpoint =
     let* resolution = decided ~base_path ~keeper_name selected
       |> Result.map_error (fun why ->
         why ^ ". The server stopped while the request was running. Check what it did before you send it again.") in
-    Ok (Some {authority=Agent_core checkpoint; transmitted=true; obligation=selected.obligation;
-              resolution; runtime_lane=None})
+    Ok (Some {authority=Agent_core checkpoint; transmitted=true; answered_before=true;
+              obligation=selected.obligation; resolution; runtime_lane=None})
 
 (* The request has its decision. The intake of a turn reads that from the
    approval's continuation slot, so the slot is settled before the request
@@ -652,8 +654,16 @@ let failed_run_end ~config ~keeper_name ~operation_id ~run_failure admission =
     | Some full -> Ok (Some full)
     | None -> Ok (Some run_failure)
 
-let finish_run ~config ~keeper_name ~operation_id admission run_result =
-  match complete_native ~config ~keeper_name ~operation_id admission, run_result with
+(* The decision is in the history before the model is called. A run that failed
+   with no answer (a 429, a 5xx, a connection that did not open) leaves it
+   unread, so the request keeps the approval: [failed_run_end] ends the request
+   and the Keeper's next turn goes on with the approved call. *)
+let finish_run ~config ~keeper_name ~operation_id ~model_answered admission run_result =
+  let settled = match admission.authority, run_result with
+    | Agent_core _, Error _ when not (model_answered || admission.answered_before) -> Ok ()
+    | (Agent_core _ | Official_client _), (Ok _ | Error _) ->
+      complete_native ~config ~keeper_name ~operation_id admission in
+  match settled, run_result with
   | Ok (), (Ok _ | Error _) -> run_result
   | Error detail, Ok _ -> Error (Agent_core.Error.Internal detail)
   | Error detail, Error _ ->

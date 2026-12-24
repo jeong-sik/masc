@@ -1037,8 +1037,20 @@ let run_keeper_invocation_turn_admitted_inner
                 let run_result = match gate_resume with
                   | None -> run_result
                   | Some admission ->
+                    (* Each answered request of an Agent Core run leaves one
+                       reading, so an answer counts even when a later request
+                       of the same run failed. *)
+                    let model_answered =
+                      List.exists
+                        (fun (attempt : Keeper_turn_spend.attempt) -> attempt.readings <> [])
+                        settlement.Keeper_agent_run.spend
+                      || (match run_result with
+                          | Ok _ -> true
+                          | Error error ->
+                            Keeper_runtime_failure_route.response_observed
+                              (Keeper_unified_turn_failure.failure_route error)) in
                     Keeper_direct_gate_continuation.finish_run ~config:ctx.config
-                      ~keeper_name:meta.name ~operation_id admission run_result in
+                      ~keeper_name:meta.name ~operation_id ~model_answered admission run_result in
                 (* Every exit below except the success path ran under
                    [keeper_turn_id] and spent what its attempts read. It
                    counts the turn and commits that spend before the

@@ -8448,7 +8448,7 @@ tools-support = false
           | Error _ -> () | Ok () -> fail "unsent replay was discharged");
          let rejected_before_send = Error (Agent_core.Error.Internal "fixture output rejected before transmission") in
          check bool "untransmitted failure preserves original error" true
-           (Gate.finish_run ~config ~keeper_name ~operation_id admission rejected_before_send = rejected_before_send);
+           (Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:false admission rejected_before_send = rejected_before_send);
          check bool "untransmitted failure preserves Gate obligation" true
            ((Registry.direct_gate_obligations ~base_path ~keeper_name ~operation_id
              |> require "untransmitted obligations") <> []);
@@ -8513,7 +8513,7 @@ tools-support = false
              | Error e -> fail ("resume refusal lost its typed size: " ^ Agent_core.Error.to_string e)
              | Ok _ -> fail "a resume refused for input size completed" in
            check bool "refused resume keeps its own error" true
-             (Gate.finish_run ~config ~keeper_name ~operation_id admission (Error failure) = Error failure);
+             (Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:false admission (Error failure) = Error failure);
            check bool "refused resume leaves its Gate obligation undischarged" true
              ((Registry.direct_gate_obligations ~base_path ~keeper_name ~operation_id
                |> require "refused obligations") <> []);
@@ -8534,8 +8534,8 @@ tools-support = false
          if native_output_rejected then (
            let rejected = Error (Agent_core.Error.Internal "fixture output rejected after native settlement") in
            check bool "output error survives durable Gate input settlement" true
-             (Gate.finish_run ~config ~keeper_name ~operation_id admission rejected = rejected))
-         else Gate.finish_run ~config ~keeper_name ~operation_id admission (Ok ())
+             (Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:true admission rejected = rejected))
+         else Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:true admission (Ok ())
            |> require "settled native replay evidence";
          check_review "the settled turn closes its unused review without a host replay"
            Masc.Keeper_approval_queue_result.Resolution_consumed;
@@ -8583,7 +8583,21 @@ tools-support = false
         let delivery = Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
           |> require "approval during the run" in
         check bool "the run can still use the approval" true
-          (delivery.state = Masc.Keeper_approval_queue_result.Resolution_unconsumed));
+          (delivery.state = Masc.Keeper_approval_queue_result.Resolution_unconsumed);
+        (* The provider refused the first request, so the model read nothing. *)
+        let unanswered = Error (Agent_core.Error.Internal "fixture run failed before an answer") in
+        check bool "an unanswered run keeps its own error" true
+          (Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:false admission unanswered
+           = unanswered);
+        let kept = Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
+          |> require "approval after an unanswered run" in
+        check bool "an unanswered run leaves the approval unused" true
+          (kept.state = Masc.Keeper_approval_queue_result.Resolution_unconsumed);
+        check bool "an unanswered run leaves the continuation slot open" false
+          (Masc.Keeper_approval_queue.continuation_settled_chat_projection_present
+             ~base_path ~keeper_name ~approval_id);
+        check bool "an unanswered run ends its request, so the next turn takes the decision" true
+          (end_of_a_failed_run () = Some run_failure));
       (* A server stop cuts the run, and the request alone says what the run
          that goes on still owes. *)
       let cut = Gate.reload ~config ~keeper_name ~operation_id ~checkpoint
@@ -8600,8 +8614,13 @@ tools-support = false
       if one_shot then
         Gate.discharge ~config ~keeper_name ~operation_id ~user_message:"Finish the original research"
           ~checkpoint admission |> require "the cut run has its decision already";
-      Gate.finish_run ~config ~keeper_name ~operation_id admission (Ok ())
-        |> require "the ended run settles its approval";
+      (* The model answered before the stop, so a cut run settles its approval
+         even when what is left of it gets no answer. *)
+      let ended =
+        if human_review then Error (Agent_core.Error.Internal "fixture run failed after the stop")
+        else Ok () in
+      check bool "the ended run settles its approval and keeps its result" true
+        (Gate.finish_run ~config ~keeper_name ~operation_id ~model_answered:false admission ended = ended);
       check bool "a request that has its decision may wait for the next one" true
         (end_of_a_failed_run () = None));
       if not native_resume_refused then (

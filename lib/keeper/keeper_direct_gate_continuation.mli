@@ -88,9 +88,14 @@ val session_full_cause : checkpoint:Keeper_semantic_execution.official_client_ch
   Keeper_request_failure.cause option
 
 val finish_run : config:Workspace.config -> keeper_name:string ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> admission ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> model_answered:bool -> admission ->
   ('a, Agent_core.Error.t) result -> ('a, Agent_core.Error.t) result
 (** Settle delivered native Gate input even when output acceptance failed.
+    [model_answered] says whether any model request of this run was answered. An
+    Agent Core run that failed without an answer settles nothing: the model did
+    not read the decision, so the request still owes the approval and
+    {!failed_run_end} ends it. An admission of {!reload} was answered before the
+    stop.
     The original output error is retained; an untransmitted or unsettled input
     does not discharge its obligation. A completed run whose input cannot be
     settled ends with that error. *)

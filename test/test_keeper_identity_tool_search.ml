@@ -231,6 +231,49 @@ let test_surface_digest_preserves_legacy_bytes () =
        (stored_surface_digest [ attached; builtin ]))
 ;;
 
+(* Jobs a pool worker took under [name]. Work run in place is not counted. *)
+let pool_jobs_named name =
+  let open Yojson.Safe.Util in
+  let json = Pool_wait.to_json () in
+  List.fold_left
+    (fun acc lane ->
+       match member lane json with
+       | `Null -> acc
+       | lane_json ->
+         List.fold_left
+           (fun acc entry ->
+              if String.equal name (to_string (member "name" entry))
+              then acc + to_int (member "count" entry)
+              else acc)
+           acc
+           (to_list (member "by_name" lane_json)))
+    0
+    [ "read"; "background" ]
+;;
+
+let test_surface_digest_is_one_pool_job () =
+  let surface = [ digest_golden_attached () ] in
+  let in_place = stored_surface_digest surface in
+  let name = "Keeper_tool_load_receipts.surface_digest" in
+  let on_pool, jobs =
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    let previous_pool = Domain_pool_ref.get () in
+    Fun.protect
+      ~finally:(fun () ->
+        match previous_pool with
+        | None -> Domain_pool_ref.clear_for_tests ()
+        | Some pool -> Domain_pool_ref.set pool)
+    @@ fun () ->
+    Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+    let before = pool_jobs_named name in
+    let digest = stored_surface_digest surface in
+    digest, pool_jobs_named name - before
+  in
+  check string "the pool computes the same scope" in_place on_pool;
+  check int "one bind is one pool job" 1 jobs
+;;
+
 let stored_load_context () =
   let context = Agent_core.Context.create_sync () in
   Agent_core.Context.set_scoped context Agent_core.Context.Session
@@ -1782,6 +1825,8 @@ let () =
     ; ( "successful load continuity"
       , [ test_case "surface digest preserves legacy canonical bytes" `Quick
             test_surface_digest_preserves_legacy_bytes
+        ; test_case "surface digest is one pool job" `Quick
+            test_surface_digest_is_one_pool_job
         ; test_case "stored digest keeps its outstanding load" `Quick
             test_stored_digest_keeps_outstanding_load
         ; test_case "loads stored under the one-turn key are not read" `Quick

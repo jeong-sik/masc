@@ -320,9 +320,13 @@ let create
       ~current_task_id
       ~surface
   =
-  let scope =
-    { trace_id; task_id; surface_sha256 = surface_digest surface; compaction_epoch }
+  (* The surface is every schema the turn holds back, hundreds of kilobytes
+     when services are attached. *)
+  let surface_sha256 =
+    Domain_pool_ref.submit_cpu_or_inline ~name:"Keeper_tool_load_receipts.surface_digest"
+      (fun () -> surface_digest surface)
   in
+  let scope = { trace_id; task_id; surface_sha256; compaction_epoch } in
   let snapshot =
     match restored.snapshot with
     | Some snapshot when equal_scope snapshot.scope scope ->

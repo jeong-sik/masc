@@ -140,6 +140,8 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
       switch (id) {
         case 'connectors': return ROUTE.settingsConnectors
         case 'storage': return ROUTE.sharedStorage
+        case 'repositories': return ROUTE.settingsRepositories
+        case 'prompts': return ROUTE.settingsPrompts
         case 'file': return RUNTIME_TOML_PATH
         default: return `${ROUTE.settings}?section=${id}`
       }

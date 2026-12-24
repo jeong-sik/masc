@@ -16,7 +16,6 @@ import {
   navigate,
   resetRouterForTests,
   resolveRoute,
-  resolveSubtabTargetPath,
 } from './router'
 
 const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
@@ -76,12 +75,9 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       entityTab: 'chat',
       defaultProvenance: 'LIVE SSE',
     })
-    expect(resolveRoute('/runtime/prompts')).toMatchObject({
-      path: '/observability/prompts',
-      workspace: 'observability',
-      subroute: 'prompts',
-      access: 'member',
-    })
+    for (const address of ['/settings/prompts', '/settings?section=prompts', '/runtime/prompts', '/observability/prompts']) {
+      expect(resolveRoute(address)).toMatchObject({ path: '/settings/prompts', workspace: 'settings', subroute: 'prompts', query: {}, access: 'member' })
+    }
     // An attached Lane Add-on has its own address under Lanes -> Add-ons (#56660).
     expect(resolveRoute('/lanes/addons/music-studio')).toMatchObject({
       path: '/lanes/addons/music-studio',
@@ -155,13 +151,11 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       subroute: 'pulse',
       entityId: undefined,
     })
-    expect(resolveRoute('/infra/repos')).toMatchObject({
-      path: '/observability/repos',
-      workspace: 'observability',
-      subroute: 'repos',
-      access: 'member',
-      defaultProvenance: 'SNAPSHOT',
-    })
+    for (const address of ['/settings/repositories', '/settings?section=repositories', '/infra/repos', '/observability/repos', '/repos']) {
+      expect(resolveRoute(address)).toMatchObject({
+        path: '/settings/repositories', workspace: 'settings', subroute: 'repositories', query: {}, access: 'member', defaultProvenance: 'SNAPSHOT',
+      })
+    }
     expect(resolveRoute('/infra/logs')).toMatchObject({
       path: '/observability/logs',
       workspace: 'observability',
@@ -235,10 +229,10 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(isRouteLockedForSession('member', playerSession)).toBe(true)
     expect(isRouteLockedForSession('member', probing)).toBe(false)
 
-    // Unified D1 purge: Knowledge Memory and Runtime Prompts are always offered in command palette
+    // Knowledge Memory and the shared prompts are always offered in the command palette
     const offered = buildPaletteCommands(adminSession).map((c) => c.id)
     expect(offered).toContain('route:knowledge-memory')
-    expect(offered).toContain('route:obs-prompts')
+    expect(offered.filter((id) => id.endsWith('prompts'))).toEqual(['route:settings-prompts'])
   })
 
   it('syncs navigate() into currentRoute and window.location.hash', () => {
@@ -253,20 +247,13 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(isSubtabActive(obsTabs[1]!, 'efficiency')).toBe(true)
     expect(isSubtabActive(obsTabs[1]!, 'job-runs')).toBe(true)
     expect(isSubtabActive(obsTabs[2]!, 'tools')).toBe(true)
-    expect(isSubtabActive(obsTabs[2]!, 'prompts')).toBe(true)
-    expect(isSubtabActive(obsTabs[3]!, 'repos')).toBe(true)
     expect(isSubtabActive(obsTabs[3]!, 'logs')).toBe(true)
 
-    const admin = makeSignedInSession({ accountId: 'u-admin', role: 'admin' })
-    const worker = makeSignedInSession({ accountId: 'u-worker', role: 'worker' })
-    expect(resolveSubtabTargetPath('observability', obsTabs[3]!, admin)).toBe('/observability/sandboxes')
-    expect(resolveSubtabTargetPath('observability', obsTabs[3]!, worker)).toBe('/observability/repos')
-
-    // Direct URL RBAC stays strict even though the Usage and Infra L1 groups are member-accessible.
+    // Direct URL RBAC stays strict even though the Usage L1 group is member-accessible.
     expect(resolveRoute('/observability/job-runs').access).toBe('admin')
     expect(resolveRoute('/observability/sandboxes').access).toBe('admin')
     expect(resolveRoute('/observability/logs').access).toBe('admin')
-    expect(resolveRoute('/observability/repos').access).toBe('member')
+    expect(obsTabs[3]!.access).toBe('admin')
 
     const accountTabs = WORKSPACE_NAV_BY_ID.account.subtabs
     expect(accountTabs.map((t) => t.id)).toEqual(['profile', 'members'])

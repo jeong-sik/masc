@@ -56,7 +56,6 @@ import {
   keeperTabAddress,
   navigate,
   parseKeeperEntityTab,
-  resolveSubtabTargetPath,
   routeAddress,
   type KeeperEntityTab,
 } from '../routes/router'
@@ -554,15 +553,11 @@ export function TopBar(): ReactElement {
       ? []
       : navDef.subtabs
         .map((tab) => {
-          const targetPath = resolveSubtabTargetPath(route.workspace, tab, session)
-          const preloadId = route.workspace === 'observability' && tab.id === 'sandboxes' && targetPath === ROUTE.infraRepos
-            ? 'repos'
-            : tab.id
           return {
             id: tab.id,
-            preloadId,
+            preloadId: tab.id,
             label: tab.labelCopy ? resolveCopy(tab.labelCopy, lang) : tab.label,
-            path: targetPath,
+            path: tab.path,
             active: isSubtabActive(tab, route.subroute),
             access: tab.access,
             locked: isRouteLockedForSession(tab.access, session),

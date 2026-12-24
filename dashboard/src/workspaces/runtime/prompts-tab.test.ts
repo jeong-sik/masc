@@ -8,8 +8,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } 
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
-import { RoutedScreen } from '../../test-support/routed-screen'
-import { RuntimeWorkspace } from './index'
+import { PromptsTab } from './prompts-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -102,8 +101,7 @@ describe('Runtime → Prompts', () => {
     vi.restoreAllMocks()
   })
 
-  const mount = (subroute = 'prompts') =>
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+  const mount = () => render(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
   const lastToast = () => shellToasts.value.at(-1)
   const listKeys = () => Array.from(container.querySelectorAll('[role="listitem"] .mono')).map(n => n.textContent)
   const pick = async (key: string) => {
@@ -228,7 +226,7 @@ describe('Runtime → Prompts', () => {
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>{{goal}}</world>')
   })
 
-  it('tells a refusal that arrives after leaving the Prompts tab, and shows it with the draft on return', async () => {
+  it('tells a refusal that arrives after leaving the screen, and shows it with the draft on return', async () => {
     let release: (r: Response) => void = () => {}
     serve([prompt('keeper.worldview')], () => new Promise<Response>(resolve => { release = resolve }))
     mount()
@@ -238,9 +236,9 @@ describe('Runtime → Prompts', () => {
     await type('<world>{{goal}}</world>')
     click('[data-testid="prompt-save"]')
     await flushUi()
-    mount('tools')
+    render(null, { container })
     await flushUi()
-    expect(container.querySelector('[data-testid="runtime-prompts-tab"]')).toBeNull()
+    expect(container.querySelector('[data-testid="settings-prompts"]')).toBeNull()
     release(jsonResponse({ ok: false, error: 'SERVER-REASON' }, 400))
     await vi.waitFor(() => expect(lastToast()?.message).toContain('SERVER-REASON'))
     expect(lastToast()?.tone).toBe('error')

@@ -1,5 +1,5 @@
 /**
- * Runtime L1 Tab: Prompts
+ * Settings: shared prompts
  *
  * - Lists the prompt catalog (`Query.prompts` via Relay GraphQL). The prompts an operator
  *   writes whole (`primary`) are shown; the pieces the server fills into a
@@ -30,11 +30,10 @@
  */
 
 import { html } from '../../lib/html'
-import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
 
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
   return sharedListNavDelta(event, { homeEnd: 'always', acceptLowercaseJK: false })
@@ -72,7 +71,6 @@ import {
   type PromptOverrideRequest,
   type PromptSource,
 } from './prompts-wire'
-import type { WorkspaceViewProps } from './types'
 import { failureOutcome } from './write-outcome'
 
 export const PROMPT_CATALOG_CACHE_KEY = 'runtime:prompts'
@@ -246,7 +244,8 @@ function needsPromptAttention(entry: PromptEntry, drafts: ReadonlyMap<string, st
 }
 
 
-export function PromptsTab(_props: WorkspaceViewProps) {
+/** `title` is the heading of the settings page; the choice of view sits beside it. */
+export function PromptsTab({ title }: { readonly title: ReactNode }) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canReadPrompts = canAccessMemberWorkspace(session)
@@ -392,7 +391,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
   const master = html`
     <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', height: '100%', minHeight: 0 }}>
       <div className="wka-h">
-        <h2>목록 (${catalog === null ? '—' : `${rows.length} / ${catalog.prompts.length}`})</h2>
+        <h3>목록 (${catalog === null ? '—' : `${rows.length} / ${catalog.prompts.length}`})</h3>
         <${RefreshButton} onRefresh=${() => loadPromptCatalog('manual')} />
       </div>
       <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -507,12 +506,8 @@ export function PromptsTab(_props: WorkspaceViewProps) {
 
   if (!canReadPrompts) {
     return html`
-      <div className="ov ov--split" data-testid="runtime-prompts-tab">
-        <header className="ov-head" style=${{ flexShrink: 0 }}>
-          <div>
-            <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.prompts)}</h1>
-          </div>
-        </header>
+      <div className="ap-tab-body" data-testid="settings-prompts">
+        <header className="set-page-head">${title}</header>
         <div className="wka-card" role="status" data-testid="prompts-mode-notice" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
           워크스페이스 구성원(Admin/Worker)만 공유 프롬프트 및 프리셋(<span className="mono">/api/v1/prompts</span>, <span className="mono">/api/v1/presets</span>)을 조회할 수 있습니다.
         </div>
@@ -521,11 +516,9 @@ export function PromptsTab(_props: WorkspaceViewProps) {
   }
 
   return html`
-    <div ref=${rootRef} className="ov ov--split" data-testid="runtime-prompts-tab">
-      <header className="ov-head" style=${{ flexShrink: 0 }}>
-        <div>
-          <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.prompts)}</h1>
-        </div>
+    <div ref=${rootRef} className="set-panel-fill" data-testid="settings-prompts">
+      <header className="set-page-head">
+        ${title}
         <div className="ap-viewseg" role="group" aria-label="프롬프트 화면 선택">
           ${SECTIONS.map(([id, label]) => html`
             <button key=${id} type="button" data-section=${id} aria-pressed=${section === id} className=${`ap-viewbtn ${section === id ? 'on' : ''}`} onClick=${() => setSection(id)}>

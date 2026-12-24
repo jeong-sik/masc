@@ -2,7 +2,6 @@ import { useEffect } from 'react'
 import { html } from '../../lib/html'
 import { preloadHostStorageObservables } from './host-storage-card'
 import { LogsTab } from './logs-tab'
-import { ReposTab } from './repos-tab'
 import { SandboxesTab } from './sandboxes-tab'
 import {
   normalizeInfraSubroute,
@@ -30,8 +29,6 @@ export function InfraWorkspace(props: WorkspaceViewProps) {
   switch (active) {
     case 'sandboxes':
       return html`<${SandboxesTab} ...${props} />`
-    case 'repos':
-      return html`<${ReposTab} ...${props} />`
     case 'logs':
       return html`<${LogsTab} ...${props} />`
   }

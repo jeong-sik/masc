@@ -26,7 +26,6 @@ import {
 import {
   authSession,
   canAccessAdmin,
-  canAccessMemberWorkspace,
   currentSessionEpoch,
   isEpochCurrent,
   resourceCache,
@@ -34,8 +33,8 @@ import {
 } from '../../core'
 import { NAV_TRUNK_COPY, currentUiLang, resolveCopy, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
-import { ROUTE, RUNTIME_TOML_PATH, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
-import { SETTINGS_CONNECTORS, type ResolvedRoute } from '../../routes/router'
+import { ROUTE, RUNTIME_TOML_PATH, sharedStoragePath } from '../../routes/paths'
+import { SETTINGS_MEMBER_PAGES } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { extractCommandTrigger } from '../../components/primitives/command-search'
@@ -61,11 +60,11 @@ import {
 import type { WorkspaceViewProps } from '../types'
 import { ConnectorsPanel } from './connectors-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
-import type { SettingsPageId } from './settings-catalog'
+import { PARAMS_SECTION, settingsPageOf, type SettingsPageId } from './settings-catalog'
 import { type FieldDraft, forgetStagedEdits, stagedEdits, updateStagedEdits } from './settings-drafts'
 import { revertButtonId, SettingsFieldRow } from './settings-field-row'
 import { isChanged, isDotKeyQuery } from './settings-field-state'
-import { isSettingsPageId, placeSettings, type SettingsSection } from './settings-places'
+import { placeSettings, type SettingsSection } from './settings-places'
 import { useConfigActionFocus } from './use-config-action-focus'
 import { useCopyConfigKey } from './use-copy-config-key'
 import { ChangeCards, changeValueText, fieldChanges } from './settings-change-preview'
@@ -76,6 +75,8 @@ import { SettingsHome } from './settings-summary'
 import type { TypedNumber } from './settings-number-input'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
+import { ReposTab } from '../infra/repos-tab'
+import { PromptsTab } from '../runtime/prompts-tab'
 import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
 import { reloadScopeNotice } from './types'
 
@@ -83,23 +84,19 @@ const TARGET = 'runtime'
 const SCHEMA_CACHE_KEY = `settings:schema:${TARGET}`
 const HOME_ID = 'home'
 const HOME_TITLE = '한눈에 보기'
-/** The section of an address that opens the values which change without a restart. */
-const PARAMS_SECTION = 'params'
+/** Pages that list no setting of runtime.toml, so they wait for none. */
+const PAGES_WITHOUT_FIELDS: ReadonlySet<SettingsPageId | null> = new Set(['storage', 'repositories', 'prompts', 'file'])
 
-/** The page an address opens; null is the home. */
-function pageOfRoute(route: ResolvedRoute): SettingsPageId | null {
-  const named = route.subroute === 'runtime' ? route.query.section : route.subroute
-  if (named === 'toml' || named === PARAMS_SECTION) return 'file'
-  return named !== undefined && isSettingsPageId(named) ? named : null
+function memberPage(id: string) {
+  return SETTINGS_MEMBER_PAGES.find((page) => page.subroute === id)
 }
 
 function addressOfPage(id: string): string {
   switch (id) {
     case HOME_ID: return ROUTE.settings
-    case 'connectors': return settingsConnectorsPath()
     case 'storage': return sharedStoragePath()
     case 'file': return RUNTIME_TOML_PATH
-    default: return `${ROUTE.settings}?section=${encodeURIComponent(id)}`
+    default: return memberPage(id)?.path ?? `${ROUTE.settings}?section=${encodeURIComponent(id)}`
   }
 }
 
@@ -124,11 +121,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const adminLocked = !canAccessAdmin(session)
-  const canInspectConnectors = canAccessMemberWorkspace(session)
 
   const schemaObs = resourceCache.observe<ConfigSchemaData>(SCHEMA_CACHE_KEY).value
   const routeQuery = props.route.query
-  const pageId = pageOfRoute(props.route)
+  const pageId = settingsPageOf(props.route)?.id ?? null
 
   // What is typed belongs to the page it was typed on, so another page starts with an empty box.
   const [search, setSearch] = useState<{ readonly page: SettingsPageId | null; readonly text: string }>({ page: pageId, text: '' })
@@ -211,7 +207,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
   const schemaData = schemaObs.kind === 'value' ? schemaObs.data : null
 
-  const pages = useMemo(() => placeSettings(schemaData?.categories ?? [], uiLang), [schemaData, uiLang])
+  const pages = useMemo(() => {
+    const placed = placeSettings(schemaData?.categories ?? [], uiLang)
+    return adminLocked ? placed.filter((page) => memberPage(page.id) !== undefined) : placed
+  }, [schemaData, uiLang, adminLocked])
   const allFields = useMemo(() => pages.flatMap((page) => page.fields), [pages])
 
   const drafts = useMemo(() => Object.values(staged).map(({ draft }) => draft), [staged])
@@ -249,8 +248,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     ? preview.result : null
 
   const activePage = pages.find((page) => page.id === pageId) ?? null
-  // The folder page and the file page list no single setting, so they wait for none.
-  const readsFields = pageId !== 'storage' && pageId !== 'file'
+  const readsFields = !PAGES_WITHOUT_FIELDS.has(pageId)
 
   const slashTrigger = useMemo(
     () => extractCommandTrigger(searchQuery, searchQuery.length, ['/']),
@@ -490,7 +488,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   openSettingsImportRef.current = openSettingsImport
 
   const slashItems = useMemo<readonly SlashCommandItem[]>(() => {
-    const navItems: SlashCommandItem[] = adminLocked ? [] : [
+    const navItems: SlashCommandItem[] = [
       { id: HOME_ID, title: HOME_TITLE },
       ...pages,
     ].map((page) => ({
@@ -498,7 +496,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       label: `/${page.id}`,
       description: page.title,
       category: 'Pages',
-      keywords: [page.title, ...(page.id === 'connectors' ? SETTINGS_CONNECTORS.keywords : page.id === 'file' ? ['toml', 'runtime.toml', '원문'] : [])],
+      keywords: [page.title, ...(page.id === 'file' ? ['toml', 'runtime.toml', '원문'] : memberPage(page.id)?.keywords ?? [])],
       onSelect: () => openByCommand(page.id, addressOfPage(page.id)),
     }))
     if (!adminLocked) navItems.push({
@@ -578,9 +576,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       changed: page.fields.filter(isChanged).length,
       dividerBefore: page.id === 'file',
     }))
-    if (adminLocked) return canInspectConnectors ? choices.filter((choice) => choice.id === 'connectors') : []
     return [{ id: HOME_ID, label: HOME_TITLE, href: `#${ROUTE.settings}` }, ...choices]
-  }, [adminLocked, canInspectConnectors, pages, staged])
+  }, [pages, staged])
 
   const renderSection = (section: SettingsSection & { readonly key: string }) => {
     const open = isSectionOpen(section)
@@ -661,10 +658,30 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     max: 360,
   })
 
+  const searching = effectiveSearchQuery !== ''
+  const heading = (text: string, shown: boolean) => html`<h2 ref=${shown ? pageHeading : undefined} tabIndex=${-1}>${text}</h2>`
+  const pageTitle = heading(activePage?.title ?? HOME_TITLE, !searching)
+  // These two put their own actions beside the heading and have a search of their own.
+  const ownsHead = pageId === 'repositories' || pageId === 'prompts'
+  const panel = pageId === 'repositories' ? html`<${ReposTab} title=${pageTitle} onInspect=${props.onInspect} />`
+    : pageId === 'prompts' ? html`<${PromptsTab} title=${pageTitle} />`
+      : pageId === 'connectors' ? html`
+        <${ConnectorsPanel}
+          connector=${routeQuery.connector}
+          keeper=${routeQuery.keeper}
+          onNavigate=${props.onNavigate}
+        />`
+        : pageId === 'storage' ? html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`
+          : pageId === 'file' ? html`
+            <div className="set-card-b" data-testid="settings-file-panel">
+              <${RuntimeConfigTab} section=${routeQuery.section === PARAMS_SECTION ? 'params' : 'toml'} />
+            </div>` : null
+
   return html`
     <div
       ref=${shellRef}
       className="set-shell"
+      data-fill=${!searching && pageId === 'prompts' ? 'true' : undefined}
       data-testid="settings-workspace"
       data-resizable="true"
       style=${{ '--set-nav-w': `${navWidth}px` }}
@@ -678,7 +695,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               ref=${searchRef}
               type="search"
               role="combobox"
-              data-shortcut-search="true"
+              data-shortcut-search=${ownsHead && !searching ? undefined : 'true'}
               className="ap-input set-search"
               aria-label="설정 찾기"
               aria-autocomplete="list"
@@ -750,10 +767,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       />
 
       <div className="set-page" data-page=${pageId ?? HOME_ID}>
-        <div className="set-page-head">
-          <h2 ref=${pageHeading} tabIndex=${-1}>
-            ${effectiveSearchQuery ? `「${effectiveSearchQuery}」 ${shownCount}개` : activePage?.title ?? HOME_TITLE}
-          </h2>
+        ${(searching || !ownsHead) && html`<div className="set-page-head">
+          ${searching ? heading(`「${effectiveSearchQuery}」 ${shownCount}개`, true) : pageTitle}
           ${!adminLocked && (effectiveSearchQuery || pageId === null || shownCount > 0) && html`
             <div className="set-page-actions">
               <button
@@ -769,21 +784,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               <${RefreshButton} label="설정 다시 읽기" onRefresh=${() => loadSchema('manual')} />
             </div>
           `}
-        </div>
+        </div>`}
 
-        ${!effectiveSearchQuery && pageId === 'connectors' && html`
-          <${ConnectorsPanel}
-            connector=${routeQuery.connector}
-            keeper=${routeQuery.keeper}
-            onNavigate=${props.onNavigate}
-          />
-        `}
-        ${!effectiveSearchQuery && pageId === 'storage' && html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`}
-        ${!effectiveSearchQuery && pageId === 'file' && html`
-          <div className="set-card-b" data-testid="settings-file-panel">
-            <${RuntimeConfigTab} section=${routeQuery.section === PARAMS_SECTION ? 'params' : 'toml'} />
-          </div>
-        `}
+        ${/* A search hides the panel and keeps it: what was typed in it and what it waits for stay. */
+        panel !== null && html`<div key=${pageId} className="set-panel" hidden=${searching}>${panel}</div>`}
 
         ${!adminLocked && readsFields && schemaObs.kind === 'loading' && html`<${LoadingState}>설정을 읽는 중…<//>`}
         ${!adminLocked && readsFields && schemaObs.kind === 'failed' && html`
@@ -794,7 +798,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           />
         `}
 
-        ${!effectiveSearchQuery && pageId === null && !adminLocked && html`
+        ${!effectiveSearchQuery && pageId === null && html`
           <${SettingsHome} pages=${pages} onOpenPage=${selectPage} onOpenField=${openField} showKeyPath=${keyPathsVisible} />
         `}
 

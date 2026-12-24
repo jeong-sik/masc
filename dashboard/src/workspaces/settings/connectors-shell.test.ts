@@ -9,6 +9,7 @@ import {
 } from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
 import { patchbayTriggersPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
+import { SETTINGS_PAGES } from './settings-catalog'
 import {
   currentRoute,
   evaluateRouteAccess,
@@ -389,7 +390,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(check).not.toHaveBeenCalled()
   })
 
-  it('resolves /settings/connectors and /connectors for members while keeping /settings and /settings/storage admin-only', () => {
+  it('resolves /settings, /settings/connectors and /connectors for members while keeping every other page admin-only', () => {
     expect(settingsConnectorsPath()).toBe('/settings/connectors')
     expect(settingsConnectorsPath({ connector: 'slack', keeper: 'sangsu' })).toBe(
       '/settings/connectors?connector=slack&keeper=sangsu',
@@ -419,8 +420,12 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       access: 'member',
     })
     expect(resolveRoute('#/settings?section=connectors&connector=slack').query).not.toHaveProperty('section')
-    expect(resolveRoute('/settings').access).toBe('admin')
-    expect(resolveRoute('/settings/storage').access).toBe('admin')
+    expect(resolveRoute('/settings').access).toBe('member')
+    expect(SETTINGS_PAGES.filter((page) => resolveRoute(`/settings?section=${page.id}`).access === 'member').map((page) => page.id))
+      .toEqual(['connectors', 'repositories', 'prompts'])
+    expect([...SETTINGS_PAGES.map((page) => page.id), 'toml', 'params', 'unknown'].filter((id) => resolveRoute(`/settings/${id}`).access === 'member'))
+      .toEqual(['connectors', 'repositories', 'prompts'])
+    expect(['toml', 'params', 'unknown'].map((id) => resolveRoute(`/settings?section=${id}`).access)).toEqual(['admin', 'admin', 'admin'])
 
     const worker = makeSignedInSession({ role: 'worker' })
     const admin = makeSignedInSession({ role: 'admin' })
@@ -429,7 +434,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     expect(evaluateRouteAccess(resolveRoute('/settings/connectors').access, worker)).toEqual({ allowed: true })
     expect(evaluateRouteAccess(resolveRoute('/connectors').access, worker)).toEqual({ allowed: true })
-    expect(evaluateRouteAccess(resolveRoute('/settings').access, worker)).toEqual({ allowed: false, reason: 'admin_only' })
+    expect(evaluateRouteAccess(resolveRoute('/settings').access, worker)).toEqual({ allowed: true })
     expect(evaluateRouteAccess(resolveRoute('/settings/storage').access, worker)).toEqual({ allowed: false, reason: 'admin_only' })
     expect(evaluateRouteAccess(resolveRoute('/settings/connectors').access, admin)).toEqual({ allowed: true })
     expect(evaluateRouteAccess(resolveRoute('/settings/connectors').access, player)).toEqual({ allowed: false, reason: 'role_restricted' })
@@ -437,7 +442,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     const workerPalette = buildPaletteCommands(worker)
     expect(workerPalette.find((cmd) => cmd.id === 'route:settings-connectors')?.locked).toBe(false)
-    expect(workerPalette.find((cmd) => cmd.id === 'route:settings')?.locked).toBe(true)
+    expect(workerPalette.find((cmd) => cmd.id === 'route:settings')?.locked).toBe(false)
     expect(workerPalette.find((cmd) => cmd.id === 'route:shared-storage')?.locked).toBe(true)
     expect(buildPaletteCommands(player).find((cmd) => cmd.id === 'route:settings-connectors')?.locked).toBe(true)
   })
@@ -474,7 +479,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(triggerPolicyLabelKo(null)).toBe('미설정')
   })
 
-  it('renders read-only Connectors view for non-admin members with zero config/schema fetches and only connectorsTab in nav', async () => {
+  it('renders read-only Connectors view for non-admin members with zero config/schema fetches and only the pages a member may open in the menu', async () => {
     const requestedUrls: string[] = []
     authSession.value = makeSignedInSession({ role: 'worker' })
     resetRouterForTests('/settings/connectors')
@@ -524,10 +529,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     // The learned-name list is the operator's: a member never asks for it.
     expect(requestedUrls.some(isGateConnectorNamesRead)).toBe(false)
 
-    // Left navigation shows ONLY 외부 연결 (no Storage or admin schema categories)
     const nav = within(view.getByRole('navigation', { name: '설정 메뉴' }))
     expect(nav.getByRole('link', { name: '외부 연결' }).getAttribute('aria-current')).toBe('page')
-    expect(nav.getAllByRole('link')).toHaveLength(1)
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['한눈에 보기', '외부 연결', 'Git 저장소', '공유 프롬프트'])
 
     // A member changes no connection, so nothing here leads to the wizard.
     expect(view.queryByRole('link', { name: /연결 추가|Webhook 추가/ })).toBeNull()

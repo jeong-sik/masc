@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { resolveCopy, setUiLang } from '../lib/copy'
 import { connectorTimelinePath, keeperPath, ROUTE } from './paths'
+import { SETTINGS_PAGES } from '../workspaces/settings/settings-catalog'
 import { ACCOUNT_SUBROUTES, OBSERVABILITY_SUBROUTES, resolveRoute, WORKSPACE_NAV } from './router'
 import { screenName } from './screen-name'
 
@@ -20,6 +21,9 @@ describe('screenName', () => {
     for (const entry of entries) {
       expect([entry.path, nameAt(entry.path)]).toEqual([entry.path, resolveCopy(entry.labelCopy!, lang)])
     }
+    for (const page of SETTINGS_PAGES) {
+      expect([`/settings/${page.id}`, `/settings?section=${page.id}`].map(nameAt)).toEqual([resolveCopy(page.title, lang), resolveCopy(page.title, lang)])
+    }
   })
 
   it.each([
@@ -30,7 +34,7 @@ describe('screenName', () => {
     expect(nameAt(ROUTE.keepers)).toBe('Keepers')
     expect(nameAt(keeperPath('luna', 'chat'))).toBe('luna')
     expect(nameAt(connectorTimelinePath())).toBe(timeline)
-    expect([ROUTE.settings, ROUTE.settingsConnectors, '/settings/storage'].map(nameAt)).toEqual([settings, settings, settings])
+    expect(nameAt(ROUTE.settings)).toBe(settings)
     expect(nameAt(ROUTE.models)).toBe(models)
   })
 })

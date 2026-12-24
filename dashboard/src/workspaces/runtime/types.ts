@@ -46,11 +46,11 @@ export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '..
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
-export type RuntimeSubroute = 'quotas' | 'efficiency' | 'job-runs' | 'tools' | 'prompts' | 'addons'
+export type RuntimeSubroute = 'quotas' | 'efficiency' | 'job-runs' | 'tools' | 'addons'
 
 export function normalizeRuntimeSubroute(raw: string): RuntimeSubroute {
   const cleaned = raw.trim().toLowerCase()
-  if (cleaned === 'efficiency' || cleaned === 'job-runs' || cleaned === 'tools' || cleaned === 'prompts' || cleaned === 'addons') {
+  if (cleaned === 'efficiency' || cleaned === 'job-runs' || cleaned === 'tools' || cleaned === 'addons') {
     return cleaned
   }
   return 'quotas'

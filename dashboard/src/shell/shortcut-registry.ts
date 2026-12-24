@@ -81,8 +81,8 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     keys: [','],
     label: { ko: '설정', en: 'Settings' },
     description: {
-      ko: '설정(/settings)으로 이동합니다 (관리자 전용).',
-      en: 'Open Settings (/settings) for admin sessions.',
+      ko: '설정(/settings)으로 이동합니다.',
+      en: 'Open Settings (/settings).',
     },
     keywords: [',', 'comma', 'settings', 'config', '설정', 'toml'],
   },

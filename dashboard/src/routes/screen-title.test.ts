@@ -9,6 +9,7 @@ import { h } from '../lib/html'
 import { resetShellStateForTests } from '../shell/shell-state'
 import { ACCOUNT_SUBROUTES, navigate, OBSERVABILITY_SUBROUTES, resetRouterForTests, WORKSPACE_NAV } from './router'
 import { ROUTE } from './paths'
+import { SETTINGS_PAGES } from '../workspaces/settings/settings-catalog'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
@@ -53,4 +54,15 @@ describe('screen titles', () => {
       }, { timeout: 15_000 })
     }
   }, 120_000)
+
+  it('puts the name of a settings page on its heading and the browser tab', async () => {
+    const { container } = render(h(App, {}))
+    for (const { id, title } of SETTINGS_PAGES) {
+      act(() => navigate(`${ROUTE.settings}?section=${id}`))
+      await waitFor(() => {
+        const heading = container.querySelector('[data-testid="settings-workspace"] h2')?.textContent?.trim()
+        expect([id, heading, document.title]).toEqual([id, title.en, `${title.en} · MASC`])
+      }, { timeout: 15_000 })
+    }
+  }, 60_000)
 })

@@ -12,8 +12,7 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 import { observerConnected, startObserverStream, stopObserverStream } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { RoutedScreen } from '../../test-support/routed-screen'
-import { InfraWorkspace } from './index'
+import { ReposTab } from './repos-tab'
 import { REPOS_KEY } from './repos-reads'
 import { RepoTable } from './repos-list'
 import type { InfraRepository } from './types'
@@ -136,12 +135,12 @@ function stubServer(first: Route = () => undefined): string[] {
   return seen
 }
 
-describe('workspaces/infra repos tab', () => {
+describe('settings: Git repositories', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
 
   const mount = (onInspect = vi.fn()) => render(
-    html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
+    html`<${ReposTab} title="Git 저장소" onInspect=${onInspect} />`,
     { container },
   )
   const buttonNamed = (name: string) => Array.from(container.querySelectorAll('button'))

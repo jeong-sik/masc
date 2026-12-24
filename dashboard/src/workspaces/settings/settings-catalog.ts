@@ -1,4 +1,5 @@
 import type { BilingualCopy } from '../../lib/copy'
+import type { ResolvedRoute } from '../../routes/router'
 
 /** Values a settings page lists under one heading. */
 export interface SettingsSectionSpec {
@@ -41,6 +42,12 @@ export const SETTINGS_PAGES = [
     sections: [],
   },
   {
+    id: 'repositories',
+    title: { ko: 'Git 저장소', en: 'Git repositories' },
+    about: { ko: 'Keeper가 일하는 Git 저장소입니다.', en: 'The Git repositories Keepers work on.' },
+    sections: [],
+  },
+  {
     id: 'web-search',
     title: { ko: '웹 검색', en: 'Web search' },
     about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
@@ -66,6 +73,12 @@ export const SETTINGS_PAGES = [
       { id: 'fusion', title: { ko: 'Fusion', en: 'Fusion' }, holds: ['fusion', 'fusion.presets'], closed: true },
       { id: 'cycles', title: { ko: '안에서 도는 주기', en: 'Internal cycles' }, holds: ['heartbeat', 'turn', 'autonomous', 'reactive', 'bootstrap.listener_retry_interval_sec'], closed: true },
     ],
+  },
+  {
+    id: 'prompts',
+    title: { ko: '공유 프롬프트', en: 'Shared prompts' },
+    about: { ko: '모든 Keeper와 내부 작업이 함께 받는 글입니다.', en: 'The text every Keeper and internal job receives.' },
+    sections: [],
   },
   {
     id: 'board-memory',
@@ -137,6 +150,16 @@ export const SETTINGS_PAGES = [
 ] as const satisfies readonly SettingsPageSpec[]
 
 export type SettingsPageId = (typeof SETTINGS_PAGES)[number]['id']
+
+/** The section of an address that opens the values which change without a restart. */
+export const PARAMS_SECTION = 'params'
+
+/** The page a settings address opens; undefined is the home. */
+export function settingsPageOf(route: Pick<ResolvedRoute, 'subroute' | 'query'>): (typeof SETTINGS_PAGES)[number] | undefined {
+  const named = route.subroute === 'runtime' ? route.query.section : route.subroute
+  const id = named === 'toml' || named === PARAMS_SECTION ? 'file' : named
+  return SETTINGS_PAGES.find((page) => page.id === id)
+}
 
 /** Values the connection cards set. A card changes when Slack or Discord answers as a live value, which the server
  *  uses ahead of the one in the file. */

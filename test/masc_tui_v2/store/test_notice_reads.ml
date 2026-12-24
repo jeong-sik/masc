@@ -1180,7 +1180,7 @@ let repository_detail : Wire_infra.repository_observation =
   { repo_id = "repo-1"; git_status = None; sync_currency = None }
 
 let empty_repository_pulls : Wire_infra.repository_pulls_snapshot =
-  { reader_state = ""; reader_detail = None; repositories_error = None; entries = [] }
+  { reader_problem = None; repositories_error = None; entries = [] }
 
 let on_repositories_tab (m : Model.t) =
   let m = with_infra_tab Nav.Infra_repos_changes m in

@@ -54,7 +54,7 @@ let type_str m s =
   let keys = List.init n (fun i -> char_key (String.make 1 s.[i])) in
   step_keys m keys
 
-let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds)
+let has_cmd pred cmds = List.exists pred cmds
 
 let matrix_case_count = ref 0
 

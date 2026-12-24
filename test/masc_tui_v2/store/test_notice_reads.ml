@@ -36,7 +36,7 @@ let reads_runtime_resolved cmds =
     (function
       | Cmd.Http_get { req = Cmd.Get_runtime_resolved; _ } -> true
       | _ -> false)
-    (Cmd.flatten cmds)
+    cmds
 
 (* Where the accounts are drawn. *)
 let account_views ?auth_session () = [ on_workspace ?auth_session Nav.Pulse ]
@@ -77,7 +77,7 @@ let reads_runtime_accounts cmds =
     (function
       | Cmd.Http_get { req = Cmd.Get_runtime_accounts; _ } -> true
       | _ -> false)
-    (Cmd.flatten cmds)
+    cmds
 
 (* The operator's account usage is an admin read. A usage, config or standing
    notice re-reads it on the views that draw it, for an admin only; a worker's
@@ -218,14 +218,14 @@ let models_metrics_reads cmds =
        (function
          | Cmd.Http_get { req = Cmd.Get_models_metrics _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds))
+       cmds)
 
 let reads_efficiency cmds =
   List.exists
     (function
       | Cmd.Http_get { req = Cmd.Get_efficiency; _ } -> true
       | _ -> false)
-    (Cmd.flatten cmds)
+    cmds
 
 let no_models_metrics : Wire_model_metrics.models_metrics_snapshot =
   {
@@ -309,7 +309,7 @@ let reads_schedule_page cmds =
     (function
       | Cmd.Http_get { req = Cmd.Get_schedule_page _; _ } -> true
       | _ -> false)
-    (Cmd.flatten cmds)
+    cmds
 
 let test_queue_notice_invalidates_hidden_schedule_page () =
   let m = on_workspace Nav.Knowledge in
@@ -439,7 +439,7 @@ let receive (m : Model.t) reply =
 let runtime_of name (m : Model.t) =
   Option.bind (Fleet_state.find_keeper ~name m.fleet) Wire_keepers_roster.keeper_runtime_id
 
-let roster_requests cmds = Cmd.flatten cmds |> List.filter_map (function
+let roster_requests cmds = cmds |> List.filter_map (function
   | Cmd.Http_get { req = (Cmd.Get_keepers_roster | Cmd.Get_keeper_row _) as req; _ } ->
       Some (Cmd.get_request_path req)
   | _ -> None)
@@ -715,7 +715,7 @@ let test_turns_stay_with_roster_owner () =
   Alcotest.(check int) "the new Observer reads turns from Pulse" 1
     (List.length (List.filter (function
        | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
-       | _ -> false) (Cmd.flatten cmds)));
+       | _ -> false) cmds));
   Alcotest.(check (option string)) "the previous turn is gone at the boundary" None (active next);
   Alcotest.(check (option string)) "the previous control token is gone" None (control next);
   let before_roster, _ = receive (on_workspace Nav.Pulse) (turns t0 "roster-owner" "old-turn") in
@@ -751,7 +751,7 @@ let test_turns_arrive_before_the_first_observer () =
       { handshake = { instance_id = current; replay = Fresh }; identity = None; needs_cold_resync = false } }) in
   let roster ~now m = from_http ~now m (roster_response now
     (roster_body ~owner:current ~total:1 [keeper_record "alpha" "current"])) in
-  let turn_reads cmds = Cmd.flatten cmds |> List.filter (function
+  let turn_reads cmds = cmds |> List.filter (function
     | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true | _ -> false) |> List.length in
   let token (m : Model.t) = Fleet_turns.chat_control_token_for ~keeper:"alpha" m.fleet in
   let probing = on_workspace Nav.Keepers in
@@ -769,7 +769,7 @@ let test_turns_arrive_before_the_first_observer () =
   Alcotest.(check bool) "Keepers bootstrap opens the Observer" true
     (List.exists (function Cmd.Sync_streams { streams; _ } ->
        List.exists (Subscriptions.equal_stream_id Subscriptions.Stream_observer) streams
-       | _ -> false) (Cmd.flatten boot));
+       | _ -> false) boot);
   Alcotest.(check int) "Keepers bootstrap requests turns" 1 (turn_reads boot);
   List.iter (fun (first, second) ->
     let early, _ = from_http ~now:t0 initial (turns_response ~owner:"previous" t0 "old-token") in
@@ -785,7 +785,7 @@ let test_turns_arrive_before_the_first_observer () =
     let current_turns, _ = from_http ~now:t2 settled (turns_response ~owner:current t2 "new-token") in
     Alcotest.(check (option string)) "new control belongs to this Observer" (Some "new-token") (token current_turns);
     let _, notice = notify ~at:t2 current_turns (`Keeper "alpha") in
-    let gets = Cmd.flatten notice |> List.filter_map (function
+    let gets = notice |> List.filter_map (function
       | Cmd.Http_get { req; _ } -> Some (Cmd.get_request_path req) | _ -> None) in
     Alcotest.(check (list string)) "stable named notice has exactly one GET"
       [Cmd.get_request_path (Cmd.Get_keeper_row { keeper = "alpha"; observer_instance_id = current })] gets;
@@ -827,7 +827,7 @@ let test_work_entry_shares_the_current_planning_read () =
   let count cmds =
     List.length (List.filter (function
       | Cmd.Http_get { req = Cmd.Get_planning; _ } -> true
-      | _ -> false) (Cmd.flatten cmds))
+      | _ -> false) cmds)
   in
   let work_key ~now m =
     Update.step ~now m
@@ -876,7 +876,7 @@ let get_count pred cmds =
   List.length
     (List.filter
        (function Cmd.Http_get { req; _ } -> pred req | _ -> false)
-       (Cmd.flatten cmds))
+       cmds)
 
 let is_harness_health = function Cmd.Get_harness_health -> true | _ -> false
 let is_mcp_clients = function Cmd.Get_mcp_clients -> true | _ -> false
@@ -1430,7 +1430,7 @@ let receipt : Wire_verification.verification_rocq =
 let rocq_reads cmds =
   List.filter_map (function
     | Cmd.Http_get {req = Cmd.Get_verification_rocq {generation}; _} -> Some generation
-    | _ -> None) (Cmd.flatten cmds)
+    | _ -> None) cmds
 ;;
 
 let recheck m =
@@ -1645,7 +1645,7 @@ let test_tool_metric_reads_follow_the_visible_scope () =
     { runtime with runtime = Runtime_state.set_tab active_tab runtime.runtime }
   in
   let tool_reads cmds =
-    Cmd.flatten cmds |> List.filter_map (function
+    cmds |> List.filter_map (function
       | Cmd.Http_get { req = Cmd.Get_tool_series query; _ } ->
           Some (Tool_usage.hours query.window, query.tool)
       | _ -> None)
@@ -1695,7 +1695,7 @@ let test_tool_metric_reads_follow_the_visible_scope () =
    read nothing: the TUI follows those through the Keeper's events. *)
 let test_gate_notices_read_by_name () =
   let paths cmds =
-    Cmd.flatten cmds
+    cmds
     |> List.filter_map (function
          | Cmd.Http_get { req; _ } -> Some (Cmd.get_request_path req)
          | _ -> None)
@@ -1740,7 +1740,7 @@ let test_gate_notices_read_by_name () =
           tools_subview = Runtime_state.Tools_quality_gate } }
   in
   let reads_gate_events, reads_gate =
-    let flat = observe `Gate_tool_events gate_events |> snd |> Cmd.flatten in
+    let flat = observe `Gate_tool_events gate_events |> snd in
     ( List.exists (function Cmd.Http_get { req = Cmd.Get_gate_tool_events _; _ } -> true | _ -> false) flat,
       List.exists (function Cmd.Http_get { req = Cmd.Get_gate_pending; _ } -> true | _ -> false) flat )
   in
@@ -1815,7 +1815,7 @@ let test_unknown_topic_reads_the_rail_on_every_screen () =
           (on_workspace ws)
       in
       let paths =
-        Cmd.flatten cmds
+        cmds
         |> List.filter_map (function
              | Cmd.Http_get { req; _ } -> Some (Cmd.get_request_path req)
              | _ -> None)

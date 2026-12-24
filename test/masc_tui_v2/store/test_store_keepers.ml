@@ -20,7 +20,7 @@ let test_keepers_views_request_active_schedules () =
   in
   let requests_active_schedules m =
     List.exists is_active_schedules
-      (Cmd.flatten (View_fetches.fetches_for_current_view ~force:false m))
+      (View_fetches.fetches_for_current_view ~force:false m)
   in
   let keepers = { m0 with nav = { m0.nav with workspace = Nav.Keepers } } in
   Alcotest.(check bool) "Keepers requests active schedules" true
@@ -63,7 +63,7 @@ let test_keepers_views_request_active_schedules () =
          })
   in
   Alcotest.(check bool) "a schedule change refetches them for the work tab" true
-    (List.exists is_active_schedules (Cmd.flatten cmds))
+    (List.exists is_active_schedules cmds)
 
 (* ---------- Keepers roster, Ctrl+T Context tab and keeper-costs reads ---------- *)
 
@@ -71,7 +71,6 @@ let sent_get req cmds =
   List.exists
     (function
       | Cmd.Http_get { req = sent; _ } -> sent = req
-      | Cmd.Batch _
       | Cmd.Http_post _
       | Cmd.Http_put _ | Cmd.Http_delete _
       | Cmd.Http_post_stream _
@@ -95,7 +94,7 @@ let sent_get req cmds =
       | Cmd.Restart_tui
       | Cmd.Quit _ ->
           false)
-    (Cmd.flatten cmds)
+    cmds
 
 (* A Keeper's work tab lists what the Keeper wrote on the Board, so the tab asks
    for the list itself when nothing has read it yet. *)
@@ -453,7 +452,7 @@ let test_shop_receipts_follow_the_buyer () =
     let opened, commands = press model "%" in
     let gets = List.filter_map (function
       | Cmd.Http_get { req = Cmd.Get_shop_receipts { target = asked; generation; _ }; _ } when asked = target -> Some generation
-      | _ -> None) (Cmd.flatten commands) in
+      | _ -> None) commands in
     match gets with [generation] -> opened, generation | _ -> Alcotest.fail "open must request this buyer exactly once"
   in
   let opened, generation = open_book model in
@@ -470,7 +469,7 @@ let test_shop_receipts_follow_the_buyer () =
     (match selected browsed with
      | Some r -> r.seq = 3 && r.amount_milli = 125 && Keeper_portrait_item.id r.item = "lantern"
                  && browsed.work.preview_item = Some item && Work_store.wardrobe_request target browsed.work = None
-                 && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten cmds))
+                 && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
      | None -> false);
   let with_more = reply opened generation (Ok { purchases with next_before_seq = Some 3 }) in
   let at_end, _ = press with_more "<" in
@@ -480,7 +479,7 @@ let test_shop_receipts_follow_the_buyer () =
        | Cmd.Http_get { req = Cmd.Get_shop_receipts { generation; before_seq = Some 3; _ }; _ } ->
            Some generation
        | _ -> None)
-      (Cmd.flatten page_cmds) in
+      page_cmds in
   let older = Result.get_ok (decode target.keeper [row 2 "crown" "5"]) in
   let page_generation = Option.get page_generation in
   let paged = fst (Update.step ~now:t1 fetching_older
@@ -501,28 +500,27 @@ let test_shop_receipts_follow_the_buyer () =
   let asking = List.filter_map (function
     | Cmd.Http_get { req = Cmd.Get_shop_receipts { generation; _ }; _ } -> Some generation
     | _ -> None) in
-  let wallet, wallet_cmds = announce "candle_ledger" browsed in
-  let wallet_reads = Cmd.flatten wallet_cmds in
+  let wallet, wallet_reads = announce "candle_ledger" browsed in
   Alcotest.(check bool) "ledger event still reads wallet and ledger" true
     (List.exists (function Cmd.Http_get { req = Cmd.Get_keeper_items _; _ } -> true | _ -> false) wallet_reads
      && List.exists (function Cmd.Http_get { req = Cmd.Get_candle_ledger _; _ } -> true | _ -> false) wallet_reads);
   let _, receipt_gets = List.fold_left (fun (m, gets) () ->
       let next, cmds = announce "candle_ledger" m in
-      next, List.length (asking (Cmd.flatten cmds)) + gets)
+      next, List.length (asking cmds) + gets)
       (wallet, List.length (asking wallet_reads)) (List.init 99 (fun _ -> ())) in
   Alcotest.(check int) "one hundred ordinary ledger events leave receipts alone" 0 receipt_gets;
   let _, closed_cmds = refresh model in
-  Alcotest.(check int) "closed drawer does not read the projection" 0 (List.length (asking (Cmd.flatten closed_cmds)));
+  Alcotest.(check int) "closed drawer does not read the projection" 0 (List.length (asking closed_cmds));
   let refresh_book model =
     let next, commands = refresh model in
-    match asking (Cmd.flatten commands) with
+    match asking commands with
     | [generation] -> next, generation
     | _ -> Alcotest.fail "Candle change refreshes open receipt book once"
   in
   let refreshing, refresh_generation = refresh_book browsed in
   let _, concurrent = refresh refreshing in
   Alcotest.(check bool) "same-buyer refresh keeps the selected receipt visible without a second read" true
-    (selected refreshing = selected browsed && asking (Cmd.flatten concurrent) = []);
+    (selected refreshing = selected browsed && asking concurrent = []);
   let http_error status = Msg.Http_error { status; body = ""; api_error = None } in
   let failed = reply refreshing refresh_generation (Error (http_error 500)) in
   Alcotest.(check bool) "HTTP 500 keeps the selected receipt and a stale observation" true
@@ -561,23 +559,23 @@ let test_shop_receipts_follow_the_buyer () =
   let fresh_open, open_generation = open_book model in
   let notified, notified_cmds = refresh fresh_open in
   Alcotest.(check int) "the event waits for the read that is out" 0
-    (List.length (asking (Cmd.flatten notified_cmds)));
+    (List.length (asking notified_cmds));
   let settle_with (m : Model.t) generation result =
     Update.step ~now:t1 m
       (Msg.Http_reply { epoch = m.epoch;
         reply = Msg.Reply_shop_receipts { target; generation; before_seq = None; result } }) in
   let rebuilt, after_503 = settle_with notified open_generation (Error rebuilding) in
-  let again = match asking (Cmd.flatten after_503) with
+  let again = match asking after_503 with
     | [generation] -> generation
     | _ -> Alcotest.fail "the older 503 must consume the deferred event with one read" in
   let _, after_second_503 = settle_with rebuilt again (Error rebuilding) in
   Alcotest.(check int) "a second 503 with no newer event asks nothing more" 0
-    (List.length (asking (Cmd.flatten after_second_503)));
+    (List.length (asking after_second_503));
   let denied_open, denied_generation = open_book model in
   let denied_notified, _ = refresh denied_open in
   let _, after_denial = settle_with denied_notified denied_generation (Error (http_error 403)) in
   Alcotest.(check int) "an access denial is not retried by the deferred event" 0
-    (List.length (asking (Cmd.flatten after_denial)));
+    (List.length (asking after_denial));
   let closed, _ = press browsed "%" in
   let reopened, next_generation = open_book closed in
   Alcotest.(check bool) "reopen reads again, late reply cannot resurrect old purchases" true
@@ -591,7 +589,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     wardrobe = Some (target, Observed.known ~observed_at:t0 (Wire_wardrobe.Ready account)) }} in
   let gift_commands m =
     let _, commands = Update.step ~now:t1 m (Msg.Key_event (char_key "*")) in
-    Cmd.flatten commands |> List.filter_map (function
+    commands |> List.filter_map (function
       | Cmd.Open_keeper_gift_windows keeper -> Some keeper
       | _ -> None)
   in
@@ -602,7 +600,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   let preview, commands = step model in
   Alcotest.(check bool) "trial chooses an unowned item" true (preview.work.preview_item = Some item);
   Alcotest.(check bool) "trial sends no transaction" false
-    (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands));
+    (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands);
   Alcotest.(check bool) "observed wallet and equipment survive a trial" true
     (Observed.to_option (Work_store.wardrobe_for target preview.work) = Some (Wire_wardrobe.Ready account));
   let style m = fst (Update.step ~now:t1 m (Msg.Key_event (char_key "S"))) in
@@ -632,10 +630,10 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
      && eclipse.work.portrait_style = gothic.work.portrait_style
      && eclipse.work.wardrobe = gothic.work.wardrobe);
   Alcotest.(check bool) "changing scene sends no transaction" false
-    (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands));
+    (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands);
   Alcotest.(check bool) "styling or trying an item returns to its native portrait" true
     ((style chapel).work.wardrobe_scene = None && (fst (step chapel)).work.wardrobe_scene = None);
-  let manifest = Cmd.flatten commands |> List.find_map (function
+  let manifest = commands |> List.find_map (function
     | Cmd.Http_get {req = Cmd.Get_memory_scene request; _} -> Some request
     | _ -> None) |> Option.get in
   let revision = String.make 64 'a' in
@@ -656,12 +654,12 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   let painting, writes = reply chapel (Msg.Reply_memory_scene (manifest, Ok (Wire_wardrobe.Scene_missing edition))) in
   Alcotest.(check bool) "scene opening captures a fresh moment, generation pins the returned one" true
     (manifest.moment = None && List.exists (function Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} ->
-       held = pinned && rev = revision && held.target = target | _ -> false) (Cmd.flatten writes));
+       held = pinned && rev = revision && held.target = target | _ -> false) writes);
   let pixels = Masc_tui_term.Png_decode.{width = 1; height = 1; rgba = Bytes.of_string "\050\051\052\255"} in
   let fetching, pending = reply painting (Msg.Reply_memory_scene (pinned, Ok (Wire_wardrobe.Scene_ready edition))) in
   Alcotest.(check bool) "only the pinned current image is fetched" true
     (List.exists (function Cmd.Http_get {req = Cmd.Get_memory_scene_image (held, rev); _} ->
-       held = pinned && rev = revision | _ -> false) (Cmd.flatten pending));
+       held = pinned && rev = revision | _ -> false) pending);
   let visible, _ = reply fetching (Msg.Reply_memory_scene_image (pinned, revision, Ok pixels)) in
   let shows m = Option.bind m.Model.work.memory_scene (fun (_, state) -> state.shown) in
   Alcotest.(check bool) "decoded server pixels reach the selected wardrobe" true
@@ -669,14 +667,14 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   let refreshed, reads = Update.step ~now:t1 visible (Msg.Sse_event {epoch = visible.epoch;
     event = Sse_observer_delivery {cursor = None; decoded = Event (Dataset_changed { dataset = `Memory_health; keeper = Some keeper })}}) in
   let read_scene cmds = List.find_map (function Cmd.Http_get {req = Cmd.Get_memory_scene r; _} -> Some r
-      | _ -> None) (Cmd.flatten cmds) in
+      | _ -> None) cmds in
   let expired = {edition with refresh_after_ms = 0} in
   let stale m req = reply m (Msg.Reply_memory_scene (req, Ok (Wire_wardrobe.Scene_missing expired))) in
   let recaptured, recapture_cmd = stale chapel manifest in
   let current = Option.get (read_scene recapture_cmd) in
   let _, repeated_expiry = stale recaptured current in
   let posts cmds = List.exists (function Cmd.Http_post {req = Cmd.Post_memory_scene _; _} -> true
-    | _ -> false) (Cmd.flatten cmds) in
+    | _ -> false) cmds in
   let recheck model msg =
     let model, reads = Update.step ~now:t1 model msg in
     let held = Option.get (read_scene reads) in
@@ -699,7 +697,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   Alcotest.(check bool) "a busy account refused before dispatch can retry the same edition" true
     (not (posts immediate) && List.filter_map (function
        | Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)
-       | _ -> None) (Cmd.flatten resubmitted) = [pinned.moment, revision]);
+       | _ -> None) resubmitted = [pinned.moment, revision]);
   (* #56950: a passive reread after the busy refusal finds the edition
      missing; it shows the refusal again and waits for the explicit retry. *)
   let busy_reread, busy_passive_cmds = recheck refused passive in
@@ -711,11 +709,11 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
          | Some _ | None -> false)
      && List.filter_map (function
           | Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)
-          | _ -> None) (Cmd.flatten busy_retried) = [pinned.moment, revision]);
+          | _ -> None) busy_retried = [pinned.moment, revision]);
   let _, manual = recheck still_retryable retry_key in
   let pinned_posts = List.filter_map (function
     | Cmd.Http_post {req=Cmd.Post_memory_scene (held, rev); _} -> Some (held.moment, rev)
-    | _ -> None) (Cmd.flatten manual) in
+    | _ -> None) manual in
   Alcotest.(check bool) "missing after a competing draw waits through passive reads for one explicit retry" true
     (not (posts poll_cmds) && not (posts passive_cmds) && pinned_posts = [pinned.moment, revision]);
   let uncertain, _ = after (Msg.Transport (Health.Other_io "lost reply")) in
@@ -749,7 +747,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   let again, same_reads = reply refreshed (Msg.Reply_memory_scene (second_request, Ok (Wire_wardrobe.Scene_ready edition))) in
   Alcotest.(check bool) "unchanged revision reuses authorized decoded pixels" true
     (shows again = shows visible &&
-     not (List.exists (function Cmd.Http_get {req = Cmd.Get_memory_scene_image _; _} -> true | _ -> false) (Cmd.flatten same_reads)));
+     not (List.exists (function Cmd.Http_get {req = Cmd.Get_memory_scene_image _; _} -> true | _ -> false) same_reads));
   let next = {edition with revision = String.make 64 'b'; moment_ms = edition.moment_ms + 1000} in
   let transient = Msg.Http_error {status = 503; body = {|{"error":"generator_temporarily_unavailable"}|}; api_error = None} in
   let waiting, immediate = reply painting (Msg.Reply_memory_scene (pinned, Error transient)) in
@@ -760,7 +758,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   Alcotest.(check bool) "a pre-dispatch refusal keeps the next scheduled capture and sends its new revision" true
     (not (posts immediate) && read_scene before_due = None && new_visit.moment = None
      && List.exists (function Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} ->
-          held.moment = Some next.moment_ms && rev = next.revision | _ -> false) (Cmd.flatten retry));
+          held.moment = Some next.moment_ms && rev = next.revision | _ -> false) retry);
   let _, early = Update.step ~now:(Clock.Mono.after_ms t1 999) again (Msg.Tick {wall_unix = 0.}) in
   Alcotest.(check bool) "display ticks do not ask the painter before the next server boundary" true (read_scene early = None);
   let roll, at_boundary = Update.step ~now:(Clock.Mono.after_ms t1 1000) again (Msg.Tick {wall_unix = 0.}) in
@@ -769,7 +767,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   Alcotest.(check bool) "quarter hour captures a fresh moment while the approved painting remains on view" true
     (capture.moment = None && shows rolling = shows visible && List.exists (function
        | Cmd.Http_post {req = Cmd.Post_memory_scene (held, rev); _} -> held.moment = Some next.moment_ms && rev = next.revision
-       | _ -> false) (Cmd.flatten new_draws));
+       | _ -> false) new_draws);
   let focus m now sequence =
     let module Input = Masc_tui_term.Input_decoder in
     match Input.feed_string (Input.create ()) sequence with
@@ -845,7 +843,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
      && chat.drafts.focused && draft.attachments = [attachment] && draft.uploading_count = 1
      && (Drafts.draft_for ~keeper:"beta" chat.drafts).text = "another draft"
      && chat.drafts.pending_txs = [] && chat.work.wardrobe = ready.work.wardrobe
-     && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands)));
+     && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands));
   let repeated, _ = request { ready with drafts = Drafts.set_focus false chat.drafts } in
   Alcotest.(check string) "reopening the request keeps a single copy"
     draft.text (Drafts.current_draft repeated.drafts).text;
@@ -1115,7 +1113,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
            when not (String.equal operator_operation_id "") ->
              true
          | _ -> false)
-       (Cmd.flatten resume_cmds));
+       resume_cmds);
   (* Move to offline keeper beta -> [a] emits Keeper_boot *)
   let m_beta, _ =
     Update.step ~now:t0 m_alpha (Msg.Key_event (key Keymap.Input.Down))
@@ -1133,7 +1131,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten boot_cmds));
+       boot_cmds);
   (* Live keeper gamma is initially selected at index 0 -> [x] opens Keeper_lifecycle_form seeded with pause; destructive shutdown requires confirm *)
   let m_gamma = m_keepers in
   let m_lc_open, _ = Update.step ~now:t0 m_gamma (Msg.Key_event (char_key "x")) in
@@ -1147,7 +1145,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     Update.step ~now:t0 m_lc_sd (Msg.Key_event (key Keymap.Input.Enter))
   in
   Alcotest.(check int) "shutdown without keeper confirmation emits no POST" 0
-    (List.length (Cmd.flatten sd_blocked_cmds));
+    (List.length sd_blocked_cmds);
   let m_lc_sd_ok =
     set_fields [ ("lifecycle_action", "shutdown"); ("confirm_keeper", "gamma") ] m_lc_open
   in
@@ -1166,7 +1164,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten sd_cmds));
+       sd_cmds);
   (* [d] in Keepers Focus Mode opens Keeper_purge_confirm; Reply_keeper_purge Ok unzooms to roster *)
   let m_kdive =
     {
@@ -1201,7 +1199,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
          | Cmd.Http_post { req = Cmd.Post_keeper_purge { keeper = "gamma"; _ }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten purge_cmds));
+       purge_cmds);
   let m_purged, purged_cmds =
     Update.step ~now:t1 m_purge_submitting
       (Msg.Http_reply
@@ -1222,7 +1220,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              Epoch.equal epoch m_purge_submitting.epoch
              && String.equal (Cmd.get_request_path req) Wire_keepers_roster.dashboard_keepers_path
          | _ -> false)
-       (Cmd.flatten purged_cmds));
+       purged_cmds);
   (* 3. Lane-Addon CRUD & Asks on 5 Runtime > Addons & Browser *)
   let m_addons0 =
     {
@@ -1232,7 +1230,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     }
   in
   let addon_fetches =
-    Cmd.flatten (View_fetches.fetches_for_current_view ~force:true m_addons0)
+    View_fetches.fetches_for_current_view ~force:true m_addons0
   in
   Alcotest.(check bool) "Runtime_addons_browser fetches Get_lane_addon_asks" true
     (List.exists
@@ -1339,7 +1337,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten att_cmds));
+       att_cmds);
   (* [e] opens Addon_invoke_action seeded with 'navigate', Right cycles to 'click' *)
   let m_act_open, _ = Update.step ~now:t0 m_addons (Msg.Key_event (char_key "e")) in
   let m_act_cycled, _ =
@@ -1365,7 +1363,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten act_cmds));
+       act_cmds);
   (* Blank addon_action_name preserves closed-schema JSON object without injecting "action" *)
   let m_act_raw =
     set_fields
@@ -1397,7 +1395,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten act_raw_cmds));
+       act_raw_cmds);
   (* [d] opens the exact-instance detach confirmation. *)
   let m_det_open, _ = Update.step ~now:t0 m_addons (Msg.Key_event (char_key "d")) in
   let m_det_ok = set_fields [ ("confirm_addon_detach", "inst-browser-1") ] m_det_open in
@@ -1411,7 +1409,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              { req = Cmd.Post_lane_addon_detach { instance_id = "inst-browser-1" }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten det_cmds));
+       det_cmds);
   (* [c] opens Ask_answer modal for open lane-addon ask -> select choice & Enter -> Post_lane_addon_ask_answer *)
   let m_ask_open, _ = Update.step ~now:t0 m_addons (Msg.Key_event (char_key "c")) in
   (match m_ask_open.ask_modal with
@@ -1441,7 +1439,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              } ->
              true
          | _ -> false)
-       (Cmd.flatten ask_cmds));
+       ask_cmds);
   let demoted_identity : Wire_common.auth_whoami =
     {
       principal = { kind = Human; id = "operator-admin" };
@@ -1503,7 +1501,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
          (function
            | Cmd.Http_get { req = Cmd.Get_lane_addon_asks _; _ } -> true
            | _ -> false)
-         (Cmd.flatten ask_done_cmds))
+         ask_done_cmds)
 
 (* #42667: how long a keeper has been failing, beside its last failure.
    [failing_since] counts only while the roster still calls it unhealthy. *)

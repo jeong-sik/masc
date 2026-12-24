@@ -81,7 +81,7 @@ let suites =
                               { req = Cmd.Post_keeper_turn_interrupt _; _ } ->
                               true
                           | _ -> false)
-                        (Cmd.flatten cmds_n_esc)));
+                        cmds_n_esc));
               let _, cmds_n_cx =
                 step_k narrow_chat (char_key ~ctrl:true "x")
               in
@@ -102,7 +102,7 @@ let suites =
                          } ->
                          true
                      | _ -> false)
-                   (Cmd.flatten cmds_n_cx));
+                   cmds_n_cx);
               (* 3. [o] on Keepers > Identity prioritizes auth URL over chat URL *)
               let kc_with_url =
                 let ks =
@@ -144,7 +144,7 @@ let suites =
                      | Cmd.Open_external_url url ->
                          String.equal (url :> string) "https://github.com/login/device"
                      | _ -> false)
-                   (Cmd.flatten cmds_id_o));
+                   cmds_id_o);
               (* 4. Keeper_config [a] opens Models and [e] opens Settings scoped to alpha *)
               let m_cfg_p1 =
                 {
@@ -302,7 +302,7 @@ let suites =
                          ->
                            true
                        | _ -> false)
-                     (Cmd.flatten cmds_tools));
+                     cmds_tools);
               let m_tr_logs, cmds_logs = step_k m_tr_tools (char_key "}") in
               let ks_logs =
                 Keeper_context_store.get_keeper ~keeper:"alpha"
@@ -319,7 +319,7 @@ let suites =
                            { req = Cmd.Get_keeper_metrics { keeper = "alpha" }; _ } ->
                            true
                        | _ -> false)
-                     (Cmd.flatten cmds_logs));
+                     cmds_logs);
               let m_tr_logs_v, _ = step_k m_tr_logs (char_key "v") in
               let ks_logs_v =
                 Keeper_context_store.get_keeper ~keeper:"alpha"
@@ -351,7 +351,7 @@ let suites =
                            } ->
                            true
                        | _ -> false)
-                     (Cmd.flatten cmds_rt));
+                     cmds_rt);
               let m_tr_back, _ = step_k m_tr_rt (char_key "{") in
               let ks_back =
                 Keeper_context_store.get_keeper ~keeper:"alpha"
@@ -409,7 +409,7 @@ let suites =
                            } ->
                            true
                        | _ -> false)
-                     (Cmd.flatten cmds_rt_jump));
+                     cmds_rt_jump);
               let m_rt_ret, _ = step_k m_rt_jump (key Keymap.Input.Escape) in
               Alcotest.(check bool)
                 "Esc after Infra -> Trace_runtime jump returns to Infra > Activity_logs"
@@ -437,7 +437,7 @@ let suites =
                          { req = Cmd.Post_sandbox_probe (`Keeper "alpha"); _ } ->
                          true
                      | _ -> false)
-                   (Cmd.flatten cmds_probe));
+                   cmds_probe);
               let m_sbox_jump, _ = step_k m_wsb (char_key "o") in
               Alcotest.(check bool)
                 "[o] on Keepers > Work & Sandbox jumps to Infra > Sandboxes" true
@@ -495,7 +495,7 @@ let suites =
                             } ->
                             true
                         | _ -> false)
-                      (Cmd.flatten cmds_e));
+                      cmds_e);
               Alcotest.(check bool)
                 "[e] the keeper schema waits on the read it sent" true
                 (Observed.is_loading m_e.config.schema);
@@ -523,7 +523,7 @@ let suites =
                             } ->
                             true
                         | _ -> false)
-                      (Cmd.flatten cmds_s));
+                      cmds_s);
               Alcotest.(check bool)
                 "[S] the runtime schema waits on the read it sent" true
                 (Observed.is_loading m_s.config.schema);
@@ -902,7 +902,7 @@ let suites =
                         } ->
                         Some (k, execution_id, offset, max_bytes, source_id)
                     | _ -> None)
-                  (Cmd.flatten cmds)
+                  cmds
               in
               let m0 =
                 let base = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:36 () in

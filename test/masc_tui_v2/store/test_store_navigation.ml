@@ -1525,7 +1525,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     (m_wp_a.work.verifications = Observed.unreported
      && not (List.exists (function
           | Cmd.Http_post { req = Cmd.Post_verification_verdict _; _ } -> true
-          | _ -> false) (Cmd.flatten cmds)));
+          | _ -> false) cmds));
 
   (* #18d: Tools_keeper_skills pane 0 preserves scroll_offset when pane 1 skills is empty *)
   let tools_owner = sample_keeper "alpha" in

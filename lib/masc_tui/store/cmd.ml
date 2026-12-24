@@ -648,7 +648,6 @@ type attachment_upload_target =
       (* The file of the Discord reply form that waits for this upload. *)
 
 type t =
-  | Batch of t list
   | Http_get of { epoch : Epoch.t; req : get_request }
   | Http_post of { epoch : Epoch.t; req : post_request }
   | Http_put of { epoch : Epoch.t; req : put_request }
@@ -1454,49 +1453,13 @@ let delete_request_body = function
       Wire_skills.encode_skill_delete_body ~reference_json ~confirmed
   | Delete_ma_setup_account_key _ | Delete_auth_keeper_conversation _ -> `Null
 
-let rec flatten_one acc = function
-  | Batch xs -> List.fold_left flatten_one acc xs
-  | ( Http_get _
-    | Http_post _
-    | Http_put _
-    | Http_delete _
-    | Http_post_stream _
-    | Sync_streams _
-    | Open_keeper_gift_windows _
-    | Set_bearer_token _
-    | Reset_bearer_token_to_default
-    | Update_workspace_guard _
-    | Voice_cmd _
-    | Copy_clipboard _
-    | Render_memory_diagram _
-    | Cancel_memory_diagram
-    | Hang_up_models
-    | Fetch_artifact_and_copy _
-    | Export_artifact _
-    | Upload_attachment_file _
-    | Paste_clipboard_image _
-    | Fetch_inspector_image _
-    | Export_attachment _
-    | Play_media _
-    | Stop_media_playback
-    | Open_memory_postcard _
-    | Open_external_url _
-    | Open_editor_escape_hatch _
-    | Open_terminal_program _
-    | Start_local_server
-    | Restart_tui
-    | Quit _ ) as cmd ->
-      cmd :: acc
-
-let flatten cmds = List.rev (List.fold_left flatten_one [] cmds)
-
 let reads req cmds =
   let path = get_request_path req in
   let reads_it = function
     | Http_get { req; _ } -> String.equal (get_request_path req) path
     | _ -> false
   in
-  List.exists reads_it (flatten cmds)
+  List.exists reads_it cmds
 [@@warning "-4"] (* only a GET reads *)
 
 let standard_timeout_sec = 12.0
@@ -1874,7 +1837,7 @@ let answered_requests cmds =
     | Http_post { req; _ } -> request_answered_by req
     | _ -> None
   in
-  List.filter_map answered (flatten cmds)
+  List.filter_map answered cmds
 [@@warning "-4"] (* only a POST answers *)
 
 let inspector_image_timeout_sec = 20.0

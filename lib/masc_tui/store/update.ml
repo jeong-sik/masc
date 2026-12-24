@@ -10,7 +10,6 @@ let has_explicit_sync_streams cmds =
   List.exists
     (function
       | Cmd.Sync_streams _ -> true
-      | Cmd.Batch _
       | Cmd.Http_get _
       | Cmd.Http_post _
       | Cmd.Http_put _
@@ -41,7 +40,7 @@ let has_explicit_sync_streams cmds =
       | Cmd.Restart_tui
       | Cmd.Quit _ ->
           false)
-    (Cmd.flatten cmds)
+    cmds
 
 let reconcile_streams ~(before : Model.t) ~(after : Model.t) cmds =
   let old_plan = Subscriptions.plan before in
@@ -104,7 +103,7 @@ let reconcile_connector_picker ~(before : Model.t) ~(after : Model.t) cmds =
                     && scope = requested.scope
                 | _ -> false) [@warning "-4"]
             in
-            if List.exists already_requested (Cmd.flatten cmds) then cmds
+            if List.exists already_requested cmds then cmds
             else cmds @ [ Cmd.Http_get { epoch = after.epoch;
                                          req = Cmd.Get_connector_names { connector; scope } } ])
     | Some _ | None -> cmds
@@ -1084,8 +1083,8 @@ let settle_personal_memory ~now ~(before : Model.t) (after : Model.t) =
             Personal_memory_store.withdraw_confirmation after.personal_memory
         }
 
-let reserve_work_reads ~now (m : Model.t) flat_cmds =
-  match flat_cmds with
+let reserve_work_reads ~now (m : Model.t) cmds =
+  match cmds with
   | [] -> m
   | _ :: _ ->
       let reserve (work : Work_store.t) cmd =
@@ -1150,11 +1149,11 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
              | _ -> work)
         | _ -> work) [@warning "-4"]
       in
-      let work = List.fold_left reserve m.work flat_cmds in
+      let work = List.fold_left reserve m.work cmds in
       if work == m.work then m else { m with work }
 
-let reserve_workspace_file_read ~now (m : Model.t) flat_cmds =
-  match flat_cmds with
+let reserve_workspace_file_read ~now (m : Model.t) cmds =
+  match cmds with
   | [] -> m
   | _ :: _ ->
       let code = m.infra.code in
@@ -1169,7 +1168,7 @@ let reserve_workspace_file_read ~now (m : Model.t) flat_cmds =
           | _ -> None)
         [@warning "-4"]
       in
-      match List.find_map sent flat_cmds with
+      match List.find_map sent cmds with
       | Some req ->
           let open_file =
             match Infra_store.open_file_for_current m.infra with
@@ -1183,7 +1182,7 @@ let reserve_workspace_file_read ~now (m : Model.t) flat_cmds =
 
 (* A language server's question can take most of a minute in a cold
    sandbox; reserving its slot shows that it is out. *)
-let reserve_lsp_question_read ~now (m : Model.t) flat_cmds =
+let reserve_lsp_question_read ~now (m : Model.t) cmds =
   let sent =
     (function
       | Cmd.Http_get { epoch; req = Cmd.Get_lsp_question attempt as req }
@@ -1192,7 +1191,7 @@ let reserve_lsp_question_read ~now (m : Model.t) flat_cmds =
       | _ -> None)
     [@warning "-4"]
   in
-  match List.find_map sent flat_cmds with
+  match List.find_map sent cmds with
   | Some req ->
       let code = m.infra.code in
       let lsp_answer =
@@ -1203,8 +1202,8 @@ let reserve_lsp_question_read ~now (m : Model.t) flat_cmds =
 
 (* The File inspector reads the same route into its own slot. Reserving it
    shows loading and keeps the planner from sending the read twice. *)
-let reserve_file_peek_read ~now (m : Model.t) flat_cmds =
-  match flat_cmds with
+let reserve_file_peek_read ~now (m : Model.t) cmds =
+  match cmds with
   | [] -> m
   | _ :: _ ->
       let reserve infra =
@@ -1220,14 +1219,14 @@ let reserve_file_peek_read ~now (m : Model.t) flat_cmds =
           | _ -> infra)
         [@warning "-4"]
       in
-      let infra = List.fold_left reserve m.infra flat_cmds in
+      let infra = List.fold_left reserve m.infra cmds in
       if infra == m.infra then m else { m with infra }
 
 (* The Wiki tab and a Wiki dive draw the page they ask for from its slot.
    While the read is out, a slot with no page shows it loading, not as a
    page the server has not reported. *)
-let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
-  match flat_cmds with
+let reserve_wiki_page_reads ~now (m : Model.t) cmds =
+  match cmds with
   | [] -> m
   | _ :: _ ->
       let reserve (k : Knowledge_state.t) cmd =
@@ -1241,7 +1240,7 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
         | _ -> k)
         [@warning "-4"]
       in
-      let knowledge = List.fold_left reserve m.knowledge flat_cmds in
+      let knowledge = List.fold_left reserve m.knowledge cmds in
       if knowledge == m.knowledge then m else { m with knowledge }
 
 (* The shell, the Keeper roster and turns, the config schema, a chat history and the
@@ -1251,7 +1250,7 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
    slot with none, an absence or a failure waits on that read, and so does one
    still waiting on a read from an earlier epoch, whose reply is dropped. A
    read of this epoch still out stays. *)
-let reserve_first_reads ~now (m : Model.t) flat_cmds =
+let reserve_first_reads ~now (m : Model.t) cmds =
   let module Memory = Knowledge_memory_store in
   let reserve (m : Model.t) cmd =
     (match cmd with
@@ -1327,7 +1326,7 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
          | _ -> m)
      | _ -> m) [@warning "-4"]
   in
-  List.fold_left reserve m flat_cmds
+  List.fold_left reserve m cmds
 
 (* Coalesce refresh intents at the point that owns the turn observation.
    The follow-up starts only after this reducer consumes the current reply. *)
@@ -1350,10 +1349,10 @@ let admit_keeper_turn_reads ~now (m : Model.t) cmds =
   in
   let fleet, admitted, deferred = List.fold_left admit (m.fleet, [], false) cmds in
   let m = if fleet == m.fleet then m else { m with fleet } in
-  (m, if deferred then Some (List.rev admitted) else None)
+  (m, if deferred then List.rev admitted else cmds)
 
-let reserve_account_reads ~now (m : Model.t) flat_cmds =
-  match flat_cmds with
+let reserve_account_reads ~now (m : Model.t) cmds =
+  match cmds with
   | [] -> m
   | _ :: _ ->
       let reserve (acct : Account_store.t) cmd =
@@ -1373,7 +1372,7 @@ let reserve_account_reads ~now (m : Model.t) flat_cmds =
         | _ -> acct)
         [@warning "-4"]
       in
-      let account = List.fold_left reserve m.account flat_cmds in
+      let account = List.fold_left reserve m.account cmds in
       if account == m.account then m else { m with account }
 
 let step_unguarded ~now (m : Model.t) msg =
@@ -1522,27 +1521,19 @@ let step_unguarded ~now (m : Model.t) msg =
     | [] -> []
     | _ -> Rbac_policy.filter_cmds next.auth_session raw_final_cmds
   in
-  let flat_final =
-    match final_cmds with [] -> [] | _ -> Cmd.flatten final_cmds
-  in
-  let next, filtered = admit_keeper_turn_reads ~now next flat_final in
-  let final_cmds, flat_final =
-    match filtered with
-    | None -> (final_cmds, flat_final)
-    | Some admitted -> (admitted, admitted)
-  in
+  let next, final_cmds = admit_keeper_turn_reads ~now next final_cmds in
   let next =
-    match flat_final with
+    match final_cmds with
     | [] -> next
     | _ ->
         next
-        |> (fun s -> reserve_work_reads ~now s flat_final)
-        |> (fun s -> reserve_workspace_file_read ~now s flat_final)
-        |> (fun s -> reserve_lsp_question_read ~now s flat_final)
-        |> (fun s -> reserve_account_reads ~now s flat_final)
-        |> (fun s -> reserve_file_peek_read ~now s flat_final)
-        |> (fun s -> reserve_wiki_page_reads ~now s flat_final)
-        |> (fun s -> reserve_first_reads ~now s flat_final)
+        |> (fun s -> reserve_work_reads ~now s final_cmds)
+        |> (fun s -> reserve_workspace_file_read ~now s final_cmds)
+        |> (fun s -> reserve_lsp_question_read ~now s final_cmds)
+        |> (fun s -> reserve_account_reads ~now s final_cmds)
+        |> (fun s -> reserve_file_peek_read ~now s final_cmds)
+        |> (fun s -> reserve_wiki_page_reads ~now s final_cmds)
+        |> (fun s -> reserve_first_reads ~now s final_cmds)
   in
   (next, final_cmds)
 

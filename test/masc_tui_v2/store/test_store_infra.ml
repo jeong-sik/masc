@@ -100,7 +100,7 @@ let test_sandbox_probe_reopens_named_absence () =
     Update.step ~now m (Msg.Sse_event { epoch = m.epoch; event })
   in
   let named_requests cmds =
-    Cmd.flatten cmds
+    cmds
     |> List.filter_map
          (function
            | Cmd.Http_get { req = Cmd.Get_keeper_sandbox { keeper }; _ } -> Some keeper
@@ -207,7 +207,7 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
     Update.step ~now m (Msg.Sse_event { epoch = m.epoch; event })
   in
   let named_requests cmds =
-    Cmd.flatten cmds
+    cmds
     |> List.filter_map
          (function
            | Cmd.Http_get { epoch; req = Cmd.Get_keeper_sandbox { keeper } } ->
@@ -221,7 +221,7 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
   let pending, reads = observe t1 observed in
   let get_fleet = Cmd.Http_get { epoch = initial.epoch; req = Cmd.Get_sandboxes } in
   Alcotest.(check bool) "current Fleet read is requested" true
-    (List.mem get_fleet (Cmd.flatten reads));
+    (List.mem get_fleet reads);
   Alcotest.(check (list string)) "selected detail is already requested with Fleet"
     [ "alpha" ] (named_requests reads);
   let _, after_fleet = reply ~now:t2 pending settled_fleet in
@@ -267,14 +267,14 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     { m with infra = Infra_store.select_sandbox_by_keeper ~fleet:m.fleet "alpha" m.infra }
   in
   let named_reads commands =
-    Cmd.flatten commands
+    commands
     |> List.filter_map (function
          | Cmd.Http_get { req = Cmd.Get_keeper_sandbox { keeper }; _ } -> Some keeper
          | _ -> None)
   in
   let probes (m : Model.t) =
     let _, commands = Update.step ~now:t2 m (Msg.Key_event (char_key "p")) in
-    Cmd.flatten commands
+    commands
     |> List.filter_map (function
          | Cmd.Http_post { req = Cmd.Post_sandbox_probe target; _ } -> Some target
          | _ -> None)
@@ -299,7 +299,7 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply })
   in
   let roster_reads cmds =
-    Cmd.flatten cmds |> List.filter (function
+    cmds |> List.filter (function
       | Cmd.Http_get { req = Cmd.Get_keepers_roster; _ } -> true | _ -> false)
   in
   let waiting_roster, asks = settle (target base) no_route in
@@ -314,7 +314,7 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   in
   let inventory_reads ~force workspace =
     let m = { waiting_roster with nav = { waiting_roster.nav with workspace } } in
-    Cmd.flatten (View_fetches.fetches_for_current_view ~force m)
+    View_fetches.fetches_for_current_view ~force m
     |> List.filter (function Cmd.Http_get { req = Cmd.Get_sandboxes; _ } -> true | _ -> false)
     |> List.length
   in
@@ -807,7 +807,7 @@ let test_infra_changes_follow_the_selected_repository () =
          })
   in
   Alcotest.(check (list string)) "a refresh sends the docs read"
-    [ "docs" ] (activity_gets (Cmd.flatten cmds_docs_sent));
+    [ "docs" ] (activity_gets cmds_docs_sent);
   Alcotest.(check bool) "once its read is sent, the changes panel waits for docs"
     true (is_waiting m_docs_sent.infra);
   (* A repositories reply can move the cursor without pointing the panel. *)
@@ -827,7 +827,7 @@ let test_infra_changes_follow_the_selected_repository () =
          })
   in
   Alcotest.(check (list string)) "the moved-to repository is read"
-    [ "docs" ] (activity_gets (Cmd.flatten cmds_moved));
+    [ "docs" ] (activity_gets cmds_moved);
   Alcotest.(check (list string))
     "the panel keeps masc's answer while the docs read is out"
     [ "lib/a.ml"; "lib/b.ml" ]
@@ -883,7 +883,7 @@ let test_host_disk_rereads_infra_sandboxes () =
   let reads_sandboxes cmds =
     List.exists
       (function Cmd.Http_get { req = Cmd.Get_sandboxes; _ } -> true | _ -> false)
-      (Cmd.flatten cmds)
+      cmds
   in
   let reads_alpha_sandbox cmds =
     List.exists
@@ -891,7 +891,7 @@ let test_host_disk_rereads_infra_sandboxes () =
         | Cmd.Http_get { req = Cmd.Get_keeper_sandbox { keeper }; _ } ->
             String.equal keeper "alpha"
         | _ -> false)
-      (Cmd.flatten cmds)
+      cmds
   in
   (* The top rail draws the disk on every screen. *)
   List.iter
@@ -951,7 +951,7 @@ let test_the_copy_of_an_event_is_what_its_detail_shows () =
   Alcotest.(check (list string)) "copied" [ String.concat "\n" shown ]
     (List.filter_map
        (function Cmd.Copy_clipboard text -> Some text | _ -> None)
-       (Cmd.flatten cmds));
+       cmds);
   Alcotest.(check bool) "the token is in neither" false
     (List.exists (Text_util.contains_ci ~needle:"secret_tok_999") shown)
 

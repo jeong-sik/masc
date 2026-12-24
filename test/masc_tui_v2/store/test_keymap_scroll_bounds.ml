@@ -609,7 +609,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
            | Cmd.Http_get { req = Cmd.Get_machine_screen subscription; _ } ->
                Wire_machine_stream.equal_subscription subscription original_view.subscription
            | _ -> false)
-         (Cmd.flatten cmds))
+         cmds)
   in
   let screen_reply model result =
     Update.step ~now:t0 model

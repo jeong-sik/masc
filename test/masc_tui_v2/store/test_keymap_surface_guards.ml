@@ -188,7 +188,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let reads_source cmds =
     List.find_map (function
       | Cmd.Http_get { req = Cmd.Get_verification_rocq { generation }; _ } -> Some generation
-      | _ -> None) (Cmd.flatten cmds)
+      | _ -> None) cmds
   in
   let requested cmds =
     match reads_source cmds with Some g -> g | None -> Alcotest.fail "missing Rocq read"
@@ -327,7 +327,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
              expected_next);
         Alcotest.(check bool)
           "Infra_code [s] triggers workspace fetches for cycled scope" true
-          (List.length (Cmd.flatten cmds) > 0);
+          (List.length cmds > 0);
         m_next)
       m_code
       (List.tl expected_code_scopes @ [ Wire_infra.Ws_project ])

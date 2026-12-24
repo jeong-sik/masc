@@ -1686,12 +1686,17 @@ export function mountStudio(host, bridge) {
   const focused = (e) => { byKeyboard = e.target.matches(':focus-visible') }
   host.addEventListener('focusin', focused)
   function keys(e) {
-    // After most clicks nothing holds the focus, and the page itself gets the keys.
-    if (e.defaultPrevented || (e.target !== document.body && !host.contains(e.target))) return
+    // After most clicks nothing here holds the focus. Then something around the Studio gets the keys:
+    // the part of the page that it is in, or the page itself.
+    if (e.defaultPrevented || !(host.contains(e.target) || e.target.contains(host))) return
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
     // Fields that take text keep these keys for it. A slider does not.
     if (!song || inspecting || e.target.matches('textarea, input:not([type=range])')) return
-    if (e.code === 'Space' && !(byKeyboard && e.target.matches('button, select, summary'))) {
+    const alone = !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
+    if (e.code === 'Space' && alone && !(byKeyboard && e.target.matches('button, select, summary'))) {
       e.preventDefault()
+      // A key that is held down comes again and again.
+      if (e.repeat) return
       if (song.kind === 'audio') waveEditor.toggle()
       else play()
     }

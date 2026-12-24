@@ -351,10 +351,8 @@ let run_with_transport
          | exception (Eio.Cancel.Cancelled _ as e) -> raise e
          | exception exn ->
            if Atomic.get connect_gen = gen then begin
+             (* The state machine logs the reason with the wait it picks. *)
              let reason = Printexc.to_string exn in
-             log_effect `Warn
-               (Printf.sprintf "WSS connect failed: %s; scheduling reconnect"
-                  reason);
              Eio.Stream.add input_mailbox
                (Attempt (gen, Discord_gateway_state.Connect_failed { reason }))
            end);

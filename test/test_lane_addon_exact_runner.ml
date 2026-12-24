@@ -592,7 +592,8 @@ let test_admitted_model_and_order_are_bound_to_a_review () =
      List.iter (fun bad ->
        let body = `Assoc (("route_guard", bad) :: List.remove_assoc "route_guard" fields) in
        check bool "malformed guard rejected" true (Result.is_error (Exact.request_of_json body)))
-       [ `Null; route_guard "" ["one"]; route_guard model []; route_guard model ["one";"one"];
+       [ `Null; `Assoc []; `Assoc ["model",`String " "]; `Assoc ["model",`String model;"slots",`Null];
+         route_guard "" ["one"]; route_guard model []; route_guard model ["one";"one"];
          `Assoc ["model",`String model;"slots",`List [`String "one"];"extra",`Null] ]
    | _ -> fail "expected request object");
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
@@ -609,6 +610,38 @@ let test_admitted_model_and_order_are_bound_to_a_review () =
     check bool "a new guard is not the retained answer" true
       (run_request ~base_path ~store ~guard:(route_guard "other" ["one"]) "frozen" = Exact.Final Exact.Request_id_reused);
     check int "only the pinned request ran" 1 (List.length (F.request_bodies server)))
+
+(* A model can be served by other accounts from one call to the next. The
+   guard names the model, so the request and its digest stay the same. *)
+let test_a_guard_without_slots_follows_the_accounts_of_its_model () =
+  let model = "masc-exact-fixture-model-0" in
+  let guard = `Assoc [ "model", `String model ] in
+  let checked = request ~guard "first" in
+  check bool "no slot is written" true
+    (Yojson.Safe.Util.member "route_guard" (Exact.request_to_json checked) = guard);
+  (match Exact.request_of_json (Exact.request_to_json checked) with
+   | Ok again -> check string "stable guard" (Exact.digest checked) (Exact.digest again)
+   | Error detail -> fail detail);
+  with_case (fun ~sw ~net ~clock ~base_path ~store ->
+    let server = F.start_server ~sw ~net ~clock (F.Reply (F.openai_response question)) in
+    let publish ids = publish ~base_path (List.map (fun id -> { F.id; base_url = server.base_url }) ids) in
+    let answering_slot id =
+      match answered_by (run_request ~base_path ~store ~guard id) with
+      | Some (_, slot, _) -> slot
+      | None -> failf "%s must be answered" id
+    in
+    publish [ "account" ];
+    check string "the only account answers" "account" (answering_slot "first");
+    publish [ "renamed" ];
+    check string "its successor answers" "renamed" (answering_slot "second");
+    check string "a retained answer keeps its slot" "account" (answering_slot "first");
+    check int "one call each" 2 (List.length (F.request_bodies server));
+    (* The fixture gives each target of a lane its own model. *)
+    publish [ "renamed"; "another-model" ];
+    (match run_request ~base_path ~store ~guard "third" with
+     | Exact.Final (Exact.Not_allowed _) -> ()
+     | _ -> fail "a lane with another model must be refused");
+    check int "nothing is sent to it" 2 (List.length (F.request_bodies server)))
 
 let test_cli_guard_is_checked_before_the_prompt () =
   with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
@@ -2007,6 +2040,8 @@ let () =
   run "lane add-on exact runner"
     [ ( "runner"
       , [ test_case "a review binds the model and admitted ordered seats" `Quick test_admitted_model_and_order_are_bound_to_a_review
+        ; test_case "a guard without slots follows the accounts of its model" `Quick
+            test_a_guard_without_slots_follows_the_accounts_of_its_model
         ; test_case "the official client sees only its pinned prompt" `Quick test_cli_guard_is_checked_before_the_prompt
         ; test_case "undispatched CLI failures preserve actual order" `Quick test_original_undispatched_cli_visit_order
         ; test_case "actual mixed failure proof survives Store reopen" `Quick test_original_mixed_failure_proof

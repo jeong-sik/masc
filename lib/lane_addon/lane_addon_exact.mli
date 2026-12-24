@@ -47,10 +47,12 @@ type unconfigured_policy =
 
 type route_guard = private
   { model : string
-  ; slots : string list
+  ; slots : string list option
   }
 (** An opt-in restriction on an existing lane. All admitted slots must still
-    have this API model id and be the same ordered, nonempty list. A guard
+    have this API model id. [Some slots] also binds the ordered, nonempty list
+    of them. [None] leaves the accounts of the model to the lane, so the
+    request keeps its digest when they are renamed, added or removed. A guard
     cannot add a slot or authorize a new model. *)
 
 type request = private

@@ -357,7 +357,8 @@ let route_matches guard slots =
         Option.equal String.equal (Some guard.model) (Runtime_execution.model_id runtime.execution)
       | Slots.Cli_slot { runtime = None; _ } -> false
     in
-    List.equal String.equal guard.slots (List.map Slots.id slots) && List.for_all same_model slots
+    let same_slots ids = List.equal String.equal ids (List.map Slots.id slots) in
+    Option.fold ~none:true ~some:same_slots guard.slots && List.for_all same_model slots
 
 let runner_with ~cli_runner ~base_path : Addon.runner =
   fun ~before_dispatch ~after_failed_call ~admission_class ~lane_key ~schema ~size_refused request ->

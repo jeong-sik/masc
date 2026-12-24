@@ -134,7 +134,7 @@ let docker_runners ?capture_dir ~runtime ~timeout_sec ~cwd () =
    and re-boots one that went away; a boot that fails is the stage's failure,
    as a Docker container that will not start is. No pipeline runner, as for an
    OpenSSH endpoint: the shim runs one command per connection. *)
-let microvm_runner ?on_receipt ~runtime ~timeout_sec () =
+let microvm_runner ?capture_dir ?on_receipt ~runtime ~timeout_sec () =
   fun ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~argv ~env ~cwd ->
     match Keeper_sandbox_remote_lane.microvm_endpoint ~timeout_sec runtime with
     | Error err ->
@@ -145,7 +145,7 @@ let microvm_runner ?on_receipt ~runtime ~timeout_sec () =
       Masc_exec.Sandbox_target.Transport_failed
         { failure = Masc_exec.Sandbox_target.Lane_unavailable; output_files = None; reason = err; stdout = ""; stderr = err }
     | Ok endpoint ->
-      Keeper_sandbox_remote.runner ?on_receipt ~timeout_sec endpoint
+      Keeper_sandbox_remote.runner ?capture_dir ?on_receipt ~timeout_sec endpoint
         ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~argv ~env ~cwd
 ;;
 
@@ -194,7 +194,8 @@ let observation_run_for ~base_path ~keeper_name =
    for [private_home = true] too. Without it the request keeps the judge and
    runs as Effect once allowed, in the Effect box, which refuses the
    neighbour by path (RFC effect-mode-stays-inside-the-keeper-root). *)
-let observe_route_for_endpoint ?on_receipt ~run ~timeout_sec ~target_of_runner endpoint =
+let observe_route_for_endpoint ?capture_dir ?on_receipt ~run ~timeout_sec ~target_of_runner
+      endpoint =
   match run, Keeper_sandbox_remote.transport endpoint with
   | ( Keeper_types_profile_sandbox.Guest_local
     , Keeper_sandbox_remote.Openssh { endpoint = declared; _ } )
@@ -231,6 +232,7 @@ let observe_route_for_endpoint ?on_receipt ~run ~timeout_sec ~target_of_runner e
         { target =
             target_of_runner
               (Keeper_sandbox_remote.runner
+                 ?capture_dir
                  ?on_receipt
                  ~mode:(protocol_mode_of_run run)
                  ~timeout_sec
@@ -291,7 +293,7 @@ let guest_target
         ( Masc_exec.Sandbox_target.micro_vm
             ~image
             ~workspace_root
-            ~runner:(microvm_runner ?on_receipt ~runtime ~timeout_sec ())
+            ~runner:(microvm_runner ?capture_dir ?on_receipt ~runtime ~timeout_sec ())
             ()
         , fun () ->
             match observation_run_for ~base_path ~keeper_name:meta.name with
@@ -303,6 +305,7 @@ let guest_target
                | Error err -> No_box err
                | Ok endpoint ->
                  observe_route_for_endpoint
+                   ?capture_dir
                    ?on_receipt
                    ~run:Keeper_types_profile_sandbox.Observe
                    ~timeout_sec
@@ -320,7 +323,7 @@ let guest_target
       }
 ;;
 
-let ssh_target ~endpoint ~base_path ~meta ~timeout_sec ?ssh_bin ?on_receipt
+let ssh_target ~endpoint ~base_path ~meta ~timeout_sec ?ssh_bin ?capture_dir ?on_receipt
     ?(access = Keeper_sandbox_remote.Read_write) () =
     (match
        Keeper_sandbox_ssh.create ?ssh_bin ~base_path ~keeper_name:meta.name
@@ -363,7 +366,7 @@ let ssh_target ~endpoint ~base_path ~meta ~timeout_sec ?ssh_bin ?on_receipt
         | Ok secret_env ->
           let runner =
             Keeper_sandbox_ssh.with_secret_env secret_env
-              (Keeper_sandbox_remote.runner ?on_receipt ~timeout_sec ssh)
+              (Keeper_sandbox_remote.runner ?capture_dir ?on_receipt ~timeout_sec ssh)
           in
           let sandbox_endpoint =
             Keeper_sandbox_ssh.sandbox_endpoint ~base_path
@@ -378,6 +381,7 @@ let ssh_target ~endpoint ~base_path ~meta ~timeout_sec ?ssh_bin ?on_receipt
                   | Error reason -> No_box reason
                   | Ok run ->
                     observe_route_for_endpoint
+                      ?capture_dir
                       ?on_receipt
                       ~run
                       ~timeout_sec

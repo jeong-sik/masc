@@ -28,6 +28,12 @@ let read_exact fd length =
   read 0;
   Bytes.unsafe_to_string bytes
 
+(* Longer than the bounded preview of a stream, which drops its middle. *)
+let long_output () =
+  let row = Printf.sprintf "row-%08d\n" in
+  let kept = Common.max_process_capture_head_bytes + Common.max_process_capture_tail_bytes in
+  String.concat "" (List.init (kept / String.length (row 0) + 1) row)
+
 let stub_main () =
   let request_log = Sys.argv.(2) and response_kind = Sys.argv.(3) in
   let args = Array.to_list (Array.sub Sys.argv 4 (Array.length Sys.argv - 4)) in
@@ -64,13 +70,15 @@ let stub_main () =
     exit 255);
   let shim_refused = List.mem response_kind
       ["shim-refused-missing"; "shim-refused-invalid"; "shim-refused-recorded"; "shim-lost-child"] in
+  let timed_out = String.equal response_kind "timed-out-long" in
   let trailer : Exec_ssh_protocol.trailer =
-    { v = request.v; exit = (if shim_refused then None else Some exit_code); signal = None
-    ; timed_out = false
+    { v = request.v; exit = (if shim_refused || timed_out then None else Some exit_code)
+    ; signal = (if timed_out then Some 15 else None)
+    ; timed_out
     ; shim_error = (if shim_refused then Some "fixture shim refusal" else None)
     ; observed_syscalls = [] } in
   let serialized = match response_kind with
-    | "recorded" ->
+    | "recorded" | "recorded-long" | "timed-out-long" ->
         Exec_ssh_protocol.render_trailer
           ~execution_receipt:{ mode = request.mode; boundary = Sandbox_applied } trailer
     | "missing" -> Exec_ssh_protocol.render_trailer trailer
@@ -92,7 +100,9 @@ let stub_main () =
           ; "exit", `Int exit_code; "signal", `Null; "timed_out", `Bool false
           ; "shim_error", `Null; "execution_receipt", `Null]]) ^ "\x1e"
     | _ -> failwith "unknown response fixture" in
-  Printf.printf "fixture-call-%d\n" ordinal;
+  if List.mem response_kind ["recorded-long"; "timed-out-long"]
+  then print_string (long_output ())
+  else Printf.printf "fixture-call-%d\n" ordinal;
   Printf.eprintf "fixture-stderr-%d\n%s" ordinal serialized;
   exit (if shim_refused then 1 else 0)
 
@@ -201,8 +211,8 @@ let assert_payload ~ordinal ~exit_code (payload, evidence) =
   check string "both streams belong to this call"
     (Printf.sprintf "fixture-call-%d\nfixture-stderr-%d\n" ordinal ordinal)
     (text "output" payload);
-  check string "remote preview does not claim full capture" "capture_only"
-    (text "output_completeness" evidence);
+  check string "the model is told that both streams are whole" "complete"
+    (text "output_completeness" payload);
   check int "ledger sees the bytes compared at Execute's inline boundary"
     (String.length (text "output" payload))
     (integer "compared_output_bytes" evidence);
@@ -211,8 +221,6 @@ let assert_payload ~ordinal ~exit_code (payload, evidence) =
   check bool "the model sees neither measurement" true
     (field "compared_output_bytes" payload = `Null
      && field "handler_stored" payload = `Null);
-  check bool "the model is not told the usual capture marker" true
-    (field "output_completeness" payload = `Null);
   check bool "the model still reads its location observation" true
     (match field "execution_location" payload |> field "scope" with
      | `String _ -> true
@@ -409,8 +417,11 @@ let test_unknown_effect_survives_output_persistence_failure () =
   check (list string) "stream reports the same observation" ["unknown"]
     (List.map (text "outcome") !recorded)
 
+let capture_files ~base_path =
+  Sys.readdir (Keeper_execute_output_files.capture_directory ~base_path) |> Array.to_list
+
 let test_transport_loss_is_unknown_without_replay () =
-  with_workspace ~response_kind:"transport-lost" @@ fun _execute requests run _base_path ->
+  with_workspace ~response_kind:"transport-lost" @@ fun _execute requests run base_path ->
   with_stream_end @@ fun recorded ->
   let result = run ~always_allow:true ["echo"; "first"] in
   check int "one request reached the transport" 1 (List.length (requests ()));
@@ -422,6 +433,8 @@ let test_transport_loss_is_unknown_without_replay () =
   check string "no exit status is invented" "unknown" (field "status" payload |> text "outcome");
   check bool "message warns the remote effect may have happened" true
     (String_util.contains_substring result.raw_output "may have happened");
+  check (list string) "the files of a result nobody publishes are gone" []
+    (capture_files ~base_path);
   check (list string) "stream reports the same observation" ["unknown"]
     (List.map (text "outcome") !recorded)
 
@@ -473,6 +486,30 @@ let stdin_result sha256 = ["stdin_result", `String sha256]
 (* Longer than one page of keeper_artifact_read, which is what the Keeper
    would otherwise page through. *)
 let long_result = String.concat "\n" (List.init 20_000 (Printf.sprintf "row-%d"))
+
+(* A command that names the stored result as its stdin reads what this one
+   printed, so the store holds all of it: in the box as outside it, and up to
+   the time limit when one stopped the command. *)
+let test_a_long_output_is_stored_whole () =
+  let printed = long_output () in
+  List.iter (fun (response_kind, mode, always_allow, stopped) ->
+    with_workspace ~private_home:true ~response_kind @@ fun execute requests _run base_path ->
+    let payload, _evidence = execute ~always_allow ["git"; "status"] in
+    let label detail = Printf.sprintf "%s, %s: %s" response_kind mode detail in
+    check (list string) (label "the command ran once") [mode] (List.map (text "mode") (requests ()));
+    check bool (label "the time limit is named when it stopped the command") stopped
+      (field "timeout" payload <> `Null);
+    check string (label "the model is told that both streams are whole") "complete"
+      (text "output_completeness" payload);
+    check (list (pair string int)) (label "the stored stream is every byte the command printed")
+      [store ~base_path printed, String.length printed]
+      (Tool_output.normalized_artifact_refs_in_json (field "stdout_artifact" payload)
+       |> List.map (fun (reference : Tool_output.artifact_ref) -> reference.sha256, reference.bytes));
+    check (list string) (label "its files are released once the result is stored") []
+      (capture_files ~base_path))
+    [ "recorded-long", "effect", true, false
+    ; "recorded-long", "observe", false, false
+    ; "timed-out-long", "effect", true, true ]
 
 let test_a_stored_result_is_the_commands_stdin () =
   with_workspace ~private_home:true ~response_kind:"recorded" @@ fun _execute requests run base_path ->
@@ -588,6 +625,7 @@ let () =
   else Alcotest.run "keeper_execute_shim_evidence"
     ["actual-owner", [
       test_case "each call keeps its own receipt and nonzero exit" `Quick test_each_owner_call_retains_only_its_own_receipt;
+      test_case "a long output is stored whole" `Quick test_a_long_output_is_stored_whole;
       test_case "a stored result is the command's stdin" `Quick test_a_stored_result_is_the_commands_stdin;
       test_case "a call without its stored result runs nothing" `Quick test_a_call_without_its_stored_result_runs_nothing;
       test_case "an approved call reads the stored result it named" `Quick test_an_approved_call_reads_the_stored_result_it_named;

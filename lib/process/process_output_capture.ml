@@ -367,3 +367,22 @@ let with_capture ?stdout_limit ?stderr_limit ~capture_dir f =
         f (Named capture), capture)
   in
   result, files capture
+
+let remove (files : files) =
+  let remove_source = function
+    | Capture_failed { path = None; _ } -> ()
+    | Complete_file { path; _ } | Redirected_file { path; _ } | Incomplete_file { path; _ }
+    | Capture_failed { path = Some path; _ } ->
+      (try Unix.unlink path with
+       | Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+       | Unix.Unix_error _ as exn ->
+         Log.Misc.warn "[Process_output_capture] %s could not be removed: %s" path (io_message exn))
+  in
+  let remove_both () =
+    blocking (fun () ->
+      remove_source files.stdout;
+      remove_source files.stderr)
+  in
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Cancel.protect remove_both
+  | Eio_guard.Non_eio -> remove_both ()

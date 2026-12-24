@@ -25,6 +25,11 @@ val with_capture :
     Limits must be nonnegative; the default leaves a stream unbounded.
     The caller must eventually publish or remove the returned files. *)
 
+val remove : files -> unit
+(** Remove the files of a capture that nobody will publish, also when the
+    calling fiber is cancelled. A file that cannot be removed is logged and
+    left behind. *)
+
 module Checked_file : sig
   type t
 

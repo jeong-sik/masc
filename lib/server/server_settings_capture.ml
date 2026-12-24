@@ -684,7 +684,7 @@ let schedule_keeper ~config request =
     (match installation with
      | None -> Ok None
      | Some installation_id ->
-       Lane_addon_runtime.installation_keeper_owner ~config ~installation_id)
+       Lane_addon_installation_keeper.installation_keeper_owner ~config ~installation_id)
 ;;
 
 (* Every row that can still run. One caught between [Due] and its next time is

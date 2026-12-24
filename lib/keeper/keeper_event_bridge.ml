@@ -927,7 +927,7 @@ let start_impl ~before_prepare ~interval_s ~sw ~clock ~(config : Workspace.confi
              | Agent_core.Event_bus.TurnCompleted _ | Agent_core.Event_bus.ElicitationCompleted _
              | Agent_core.Event_bus.ToolApprovalCompleted _
              | Agent_core.Event_bus.InferenceTelemetry _ | Agent_core.Event_bus.Custom (_, _) -> None) events |> List.sort_uniq compare_activity in
-           List.iter (fun activity -> Lane_addon_runtime.notify_activity ~config ~activity) activities;
+           List.iter (fun activity -> Lane_addon_instance.notify_activity ~config ~activity) activities;
            prepare_pending_events events
            with
            | Eio.Cancel.Cancelled _ as exn -> raise exn

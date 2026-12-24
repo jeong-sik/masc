@@ -13,8 +13,8 @@ let release_retired ~config ~keeper_name ~by =
       else (match result.structured_content with
         | Some (`Assoc [("released", `Bool _)]) -> Ok ()
         | _ -> Error "invalid worker controller-release result")
-  | Error (Lane_addon_runtime.Unavailable message | Lane_addon_runtime.Outcome_unknown message
-      | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message)) -> Error message
+  | Error (Lane_addon_exports.Unavailable message | Lane_addon_exports.Outcome_unknown message
+      | Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message)) -> Error message
 ;;
 
 type participation_error = Not_a_seat | Participation_unavailable of string
@@ -45,8 +45,8 @@ let commit_seat_participation ~config ~who ~role ~events ~lock participation =
          else (match result.structured_content with
            | Some (`Assoc [("released", `Bool _)]) -> Ok ()
            | _ -> Error (unavailable "invalid worker controller-release result"))
-     | Error (Lane_addon_runtime.Unavailable message | Lane_addon_runtime.Outcome_unknown message
-         | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message
+     | Error (Lane_addon_exports.Unavailable message | Lane_addon_exports.Outcome_unknown message
+         | Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message
            | Activity_disabled message | Activity_unobserved message)) -> Error (unavailable message))
 ;;
 

@@ -39,8 +39,8 @@ let runner ?(installation_id="original-installation") ?(why=Candle_payout_laws.P
     ~scope:"candle-appraisals" ~request_id ~installation_id ~package_id:"candle-appraiser" ~tool:"candle_appraise"
     ~summary:`Null ~request
     |> Result.map_error (function
-      | Lane_addon_tool_request_owner.Store_unavailable detail -> Lane_addon_runtime.Unavailable detail
-      | (Binding_conflict | Invalid_identity _ | Invalid_request _) as error -> Lane_addon_runtime.Host_refusal
+      | Lane_addon_tool_request_owner.Store_unavailable detail -> Lane_addon_exports.Unavailable detail
+      | (Binding_conflict | Invalid_identity _ | Invalid_request _) as error -> Lane_addon_exports.Host_refusal
         (Lane_addon_call_context.Rejected (Lane_addon_tool_request_owner.error_to_string error))) in
   Server_candle_appraiser.For_testing.run ~registry ~base_path ~asked ~retain ~call ~slot_endings why ~identity request
 
@@ -63,7 +63,7 @@ let test_lost_submit_reply_reads_the_retained_original_after_restart () =
     | "submit", None ->
       incr submitted;
       retained := Some (Json.member "request" arguments);
-      Error (Lane_addon_runtime.Outcome_unknown "worker reply was lost after retaining intent")
+      Error (Lane_addon_exports.Outcome_unknown "worker reply was lost after retaining intent")
     | "read", Some _ -> finished id (`Assoc ["grade",`String "medium"])
     | _ -> fail "a retained intent must not be submitted again" in
   (match runner ~registry ~base_path ~call grade with

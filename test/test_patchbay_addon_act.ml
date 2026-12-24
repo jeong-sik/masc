@@ -4,7 +4,6 @@
     worker is replaced, and its action can be held on a barrier. *)
 open Alcotest
 open Masc
-module Runtime = Lane_addon_runtime
 module AC = Patchbay_addon_chain
 
 let () = Mirage_crypto_rng_unix.use_default ()
@@ -115,9 +114,9 @@ let composed : Lane_addon_types.output =
                actor = None; fields = []; evidence = []; related_ids = [] } ];
     coverage = [] }
 
-let backend worker : Runtime.For_testing.backend = {
+let backend worker : Lane_addon_runtime.For_testing.backend = {
   start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
-    let connection : Runtime.For_testing.connection = {browser=None;
+    let connection : Lane_addon_runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
@@ -165,10 +164,10 @@ let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
 
 let live_instance config =
-  List.find_map (fun (instance : Runtime.inventory_instance) ->
+  List.find_map (fun (instance : Lane_addon_inventory.inventory_instance) ->
     match instance.configuration with
     | Some owner when String.equal owner.id "composer" -> Some instance.instance_id
-    | Some _ | None -> None) (Runtime.live_instances ~config)
+    | Some _ | None -> None) (Lane_addon_inventory.live_instances ~config)
 
 (* Whether [instance] committed an observation. The live entry exists before
    the backend starts, and the first commit follows the actual start: an
@@ -305,7 +304,7 @@ let with_chain_env ?(manifest = manifest) ?(declaration = declaration) ?(initial
           Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
             ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
               with_runtime ~root ~env ~sw @@ fun () ->
-              Runtime.For_testing.reset ();
+              Lane_addon_runtime.For_testing.reset ();
               let config = Workspace.default_config root in
               ignore (Workspace.init config ~agent_name:(Some "test"));
               (* The Keeper the completion cables tell. *)
@@ -314,21 +313,21 @@ let with_chain_env ?(manifest = manifest) ?(declaration = declaration) ?(initial
               Patchbay_runtime.register_active_config config;
               Patchbay_runtime.install ();
               let worker = { calls = ref []; barrier = ref None; observations = ref 0; observation_barrier = ref None } in
-              let reconcile () = ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap) in
+              let reconcile () = ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap) in
               let declare ~enabled =
                 write (Filename.concat directory "composer.toml") (declaration ~enabled);
                 reconcile () in
               with_workspace root @@ fun () ->
-              Runtime.For_testing.with_backend (backend worker) (fun () ->
+              Lane_addon_runtime.For_testing.with_backend (backend worker) (fun () ->
                 reconcile ();
                 await clock (fun () -> Option.is_some (live_instance config));
-                let instance = List.find (fun (row:Runtime.inventory_instance) ->
-                    Some row.instance_id = live_instance config) (Runtime.live_instances ~config) in
+                let instance = List.find (fun (row:Lane_addon_inventory.inventory_instance) ->
+                    Some row.instance_id = live_instance config) (Lane_addon_inventory.live_instances ~config) in
                 let applied = Option.get instance.configuration in
                 (* Reconcile is not sufficient when the server's Eio runtime
                    has not been enabled: current-revision ownership deliberately
                    refuses that state before a host credential is selected. *)
-                ignore (Runtime.installation_keeper_owner_at_revision ~config
+                ignore (Lane_addon_installation_keeper.installation_keeper_owner_at_revision ~config
                   ~installation_id:applied.id ~run_id:instance.run_id
                   ~configuration_revision:applied.revision |> unwrap);
                 await clock (fun () -> first_observation config instance.instance_id);
@@ -386,15 +385,15 @@ let test_recovery_settles_a_receipt_a_stopped_server_left_open () =
     (* A server that stops before it hears the worker finish leaves the receipt
        as it was when the action was handed over. *)
     let request_id =
-      Runtime.For_testing.with_action_settled_observer
+      Lane_addon_runtime.For_testing.with_action_settled_observer
         (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
         (fun () ->
           let request_id = fire config (submitted ~task:"task-3" ~revision:"rev-1") in
           let instance_id = Option.get (live_instance config) in
           await clock (fun () ->
-            match Runtime.retained_action ~config ~instance_id ~request_id |> unwrap with
-            | Runtime.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
-            | Runtime.No_action_held | Runtime.No_instance_record -> false);
+            match Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id |> unwrap with
+            | Lane_addon_action_dispatch.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
+            | Lane_addon_action_dispatch.No_action_held | Lane_addon_action_dispatch.No_instance_record -> false);
           request_id) in
     check closed "the receipt is still open" Open (ledger config request_id);
     check delivery "and its completion was never published" [] (told_reader config);
@@ -411,15 +410,15 @@ let test_recovery_settles_a_receipt_a_stopped_server_left_open () =
 let test_a_completion_owed_while_no_patch_is_read_stays_owed () =
   with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
     let request_id =
-      Runtime.For_testing.with_action_settled_observer
+      Lane_addon_runtime.For_testing.with_action_settled_observer
         (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
         (fun () ->
           let request_id = fire config (submitted ~task:"task-7" ~revision:"rev-1") in
           let instance_id = Option.get (live_instance config) in
           await clock (fun () ->
-            match Runtime.retained_action ~config ~instance_id ~request_id |> unwrap with
-            | Runtime.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
-            | Runtime.No_action_held | Runtime.No_instance_record -> false);
+            match Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id |> unwrap with
+            | Lane_addon_action_dispatch.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
+            | Lane_addon_action_dispatch.No_action_held | Lane_addon_action_dispatch.No_instance_record -> false);
           request_id) in
     let patches = Filename.concat config_root "patches" in
     let aside = patches ^ ".aside" in
@@ -534,9 +533,9 @@ let accepted () : (Masc_http_client.response, Masc_http_client.failure) result =
   Ok {status = 202; headers = []; body = {|{"state":"retained"}|}}
 
 let retained config ~instance_id ~request_id =
-  match Runtime.retained_action ~config ~instance_id ~request_id |> unwrap with
-  | Runtime.Action_held receipt -> Some receipt
-  | Runtime.No_action_held | Runtime.No_instance_record -> None
+  match Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id |> unwrap with
+  | Lane_addon_action_dispatch.Action_held receipt -> Some receipt
+  | Lane_addon_action_dispatch.No_action_held | Lane_addon_action_dispatch.No_instance_record -> None
 
 let header name headers =
   List.find_map (fun (key, value) ->
@@ -589,7 +588,7 @@ let test_webhook_confirmed_recovery () =
       let instance_id = Option.get (live_instance config) in
       let envelope = submitted ~task:"task-webhook-confirmation" ~revision:"revision-abc" in
       let request_id =
-        Runtime.For_testing.with_action_settled_observer
+        Lane_addon_runtime.For_testing.with_action_settled_observer
           (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
           (fun () ->
             let request_id = fire config envelope in
@@ -627,10 +626,10 @@ let test_webhook_confirmed_recovery () =
       check int "package action does not also execute on this port" 0 (List.length !(worker.calls));
       let forged = obj ["instance_id",str instance_id;"expected_incarnation",str instance_id;
         "request_id",str request_id;"action",receipt.action] in
-      match Runtime.dispatch ~config ~caller:Patchbay_addon_host.requester
-        ~access:Lane_addon_sources.Operator_configuration ~operation:Runtime.Act forged with
-      | Error (Runtime.Policy_rejected _) -> ()
-      | Ok _ | Error (Runtime.Request_rejected _ | Runtime.Runtime_failed _) ->
+      match Lane_addon_runtime.dispatch ~config ~caller:Patchbay_addon_host.requester
+        ~access:Lane_addon_sources.Operator_configuration ~operation:Lane_addon_operation.Act forged with
+      | Error (Lane_addon_operation.Policy_rejected _) -> ()
+      | Ok _ | Error (Lane_addon_operation.Request_rejected _ | Lane_addon_operation.Runtime_failed _) ->
           fail "generic Act accepted or misclassified a forged native delivery ID"))
 
 let provision_owner_connection accounts ~root ~keeper ~key =
@@ -709,11 +708,11 @@ max_reply_bytes=65536
       let instance_id = Option.get (live_instance config) in
       let other = obj ["instance_id",str instance_id;"expected_incarnation",str instance_id;
         "request_id",str "ordinary-nonpatch-delivery";"action",obj ["action_id",str "other"]] in
-      match Runtime.dispatch ~config ~caller:"fixture" ~access:Lane_addon_sources.Operator_configuration
-              ~operation:Runtime.Act other with
-      | Error (Runtime.Request_rejected _) ->
+      match Lane_addon_runtime.dispatch ~config ~caller:"fixture" ~access:Lane_addon_sources.Operator_configuration
+              ~operation:Lane_addon_operation.Act other with
+      | Error (Lane_addon_operation.Request_rejected _) ->
           check int "unbound export obtained no HTTP authority" 1 (List.length !posts)
-      | Ok _ | Error (Runtime.Policy_rejected _ | Runtime.Runtime_failed _) ->
+      | Ok _ | Error (Lane_addon_operation.Policy_rejected _ | Lane_addon_operation.Runtime_failed _) ->
           fail "an unbound plugin export was treated as a host action"))
 
 let test_webhook_unknown_is_not_replayed () =
@@ -760,7 +759,7 @@ let test_reconcile_adds_and_removes_a_live_webhook_port () =
       let current = Option.get (live_instance config) in
       write (Filename.concat directory "composer.toml") bytes;
       await clock (fun () ->
-        ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+        ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
         match live_instance config with
         | Some next -> not (String.equal next current) && first_observation config next
         | None -> false) in
@@ -827,7 +826,7 @@ let test_a_receipt_whose_instance_records_were_removed_does_not_close_as_never_r
     let masc_dir = Workspace.masc_dir config in
     let older = Option.get (live_instance config) in
     let request_id =
-      Runtime.For_testing.with_action_settled_observer
+      Lane_addon_runtime.For_testing.with_action_settled_observer
         (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
         (fun () ->
           let request_id = fire config (submitted ~task:"task-8" ~revision:"rev-1") in
@@ -855,7 +854,7 @@ let test_a_receipt_whose_instance_records_were_removed_does_not_close_as_never_r
       | Some newer -> not (String.equal newer older) | None -> false);
     let directory = Filename.concat config_root "lane-addons" in
     await clock (fun () ->
-      ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap);
+      ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
       not (recorded config older));
     check bool "the older instance's receipt went with its records" true
       (Option.is_none (retained config ~instance_id:older ~request_id));

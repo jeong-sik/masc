@@ -170,7 +170,7 @@ Section Joined.
     | C.Conflict => p
     end.
 
-  (** [Lane_addon_runtime.retained_action]: the receipt first, and the
+  (** [Lane_addon_action_dispatch.retained_action]: the receipt first, and the
       instance's record only when there is none. *)
   Definition seen (w : world) : C.reading D reason :=
     match lane w with

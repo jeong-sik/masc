@@ -287,11 +287,11 @@ let producer ?keeper_caller ~access bindings s =
         | Types.Detached | Types.Detaching -> Ok rest in
   (* Do not parse hidden producer metadata or count it as an ambiguous owner. *)
   let readable = List.filter (fun value ->
-    Result.is_ok (Lane_addon_runtime.authorize_retained_read ?keeper_caller ~bindings ~access value)) bindings in
+    Result.is_ok (Lane_addon_retained_binding.authorize_retained_read ?keeper_caller ~bindings ~access value)) bindings in
   let* candidates = live (List.filter matches readable) in
   match candidates with
   | [value] ->
-      let* () = Lane_addon_runtime.authorize_retained_read ?keeper_caller ~bindings ~access value in
+      let* () = Lane_addon_retained_binding.authorize_retained_read ?keeper_caller ~bindings ~access value in
       let* instance = get "instance_id" text value in
       let* sequence = get "observation_seq" integer value in
       let* package = field "package" value in

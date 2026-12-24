@@ -8826,7 +8826,7 @@ export = ["lookup"]
   let acting = acting_package ~name:"acting" ~world:"" in
   (* Who may read a declaration follows its package and binding: one whose
      package keeps shared storage reads as the operator's alone
-     ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
+     ([Lane_addon_binding_visibility.declaration_desired_visibility]), and the runtime
      admits it only with operator_authority. [operator_authority] by itself
      hides nothing. *)
   let operator_only =

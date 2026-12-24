@@ -621,14 +621,14 @@ let lane_act_access (actor : Schedule_domain.actor) =
 ;;
 
 let lane_act_dispatch_error = function
-  | Lane_addon_runtime.Scheduled_act_failed detail ->
+  | Lane_addon_action_dispatch.Scheduled_act_failed detail ->
     Schedule_runner.Retryable_dispatch_failure ("lane_act store failure: " ^ detail)
-  | Lane_addon_runtime.Scheduled_act_refused reason ->
-    let label = Lane_addon_runtime.scheduled_act_refusal_label reason in
+  | Lane_addon_action_dispatch.Scheduled_act_refused reason ->
+    let label = Lane_addon_action_dispatch.scheduled_act_refusal_label reason in
     Schedule_runner.Occurrence_dispatch_rejection
       (match reason with
-       | Lane_addon_runtime.Action_refused detail -> Printf.sprintf "lane_act %s: %s" label detail
-       | Lane_addon_runtime.Given_up _ | Lane_addon_runtime.Request_id_reused ->
+       | Lane_addon_action_dispatch.Action_refused detail -> Printf.sprintf "lane_act %s: %s" label detail
+       | Lane_addon_action_dispatch.Given_up _ | Lane_addon_action_dispatch.Request_id_reused ->
          "lane_act " ^ label)
 ;;
 
@@ -642,7 +642,7 @@ let scheduled_lane_act config ~occurrence_id (request : Schedule_domain.schedule
     Printf.sprintf "schedule:%s:%s" request.schedule_id request.scheduled_by.id
   in
   let* answer =
-    Lane_addon_runtime.scheduled_act ~config ~access:(lane_act_access request.scheduled_by)
+    Lane_addon_action_dispatch.scheduled_act ~config ~access:(lane_act_access request.scheduled_by)
       ~requester ~declaration_id:installation_id
       ~request_id:(Schedule_occurrence_id.to_string occurrence_id) ~action
     |> Result.map_error lane_act_dispatch_error
@@ -658,8 +658,8 @@ let lane_act_hold config ~occurrence_id request =
        asks the same question next and reports them. *)
     Cancel_safe.protect ~on_exn:(fun (_ : exn) -> None) (fun () ->
       match scheduled_lane_act config ~occurrence_id request payload with
-      | Error _ | Ok (_, Lane_addon_runtime.Act_started _) -> None
-      | Ok (target, Lane_addon_runtime.Act_waits wait) ->
+      | Error _ | Ok (_, Lane_addon_action_dispatch.Act_started _) -> None
+      | Ok (target, Lane_addon_action_dispatch.Act_waits wait) ->
         let wait =
           match wait with
           | Lane_action_laws.Until_declarations_are_read -> Schedule_runner.Target_unread
@@ -694,9 +694,9 @@ let dispatch_lane_act config (signal : Schedule_runner.wake_signal)
   in
   let* (receipt : Lane_addon_action.receipt) =
     match answer with
-    | Lane_addon_runtime.Act_started receipt -> Ok receipt
+    | Lane_addon_action_dispatch.Act_started receipt -> Ok receipt
     (* The store did not answer [lane_act_hold] and answers now. *)
-    | Lane_addon_runtime.Act_waits _ ->
+    | Lane_addon_action_dispatch.Act_waits _ ->
       Error (Schedule_runner.Retryable_dispatch_failure "lane_act has not started")
   in
   let detail =

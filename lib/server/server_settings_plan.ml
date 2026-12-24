@@ -327,7 +327,7 @@ let live_parameter ~name content =
 let lane_addon context ~name content =
   let* (_ : string) = stem name in
   let base_path = context.config.base_path in
-  let directory = Lane_addon_runtime.configuration_directory context.config in
+  let directory = Lane_addon_declaration_files.configuration_directory context.config in
   (* The loader tells a Keeper only that a path is not in its workspace. An
      import is an Admin's, who has to know which package to install. *)
   let* manifest = Lane_addon_config.source_manifest ~directory content in

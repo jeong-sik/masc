@@ -1,6 +1,5 @@
 open Server_auth
 module Http = Http_server_eio
-module Runtime = Lane_addon_runtime
 
 open Result.Syntax
 let error_json message = Server_refusal.json message
@@ -43,16 +42,16 @@ let decode_slice_query fields =
 let respond request reqd = function
   | Ok json -> respond_json_value_with_cors request reqd json
   | Error error ->
-      let detail = Runtime.error_to_string error in
+      let detail = Lane_addon_operation.error_to_string error in
       let status =
         match error with
-        | Runtime.Policy_rejected _ -> `Forbidden
-        | Runtime.Request_rejected _ | Runtime.Runtime_failed _ -> `Bad_request
+        | Lane_addon_operation.Policy_rejected _ -> `Forbidden
+        | Lane_addon_operation.Request_rejected _ | Lane_addon_operation.Runtime_failed _ -> `Bad_request
       in
       respond_json_value_with_cors ~status request reqd (error_json detail)
 
 let dispatch ?caller ?access ?keeper_caller state operation args =
-  Runtime.dispatch
+  Lane_addon_runtime.dispatch
     ?caller ?access ?keeper_caller
     ~config:(Mcp_server.workspace_config state) ~operation args
 
@@ -95,10 +94,10 @@ let get_inspect = (fun state request reqd ->
     let caller, access = read_context request in
       let result =
         let* args =
-          Result.map_error (fun detail -> Runtime.Request_rejected detail)
+          Result.map_error (fun detail -> Lane_addon_operation.Request_rejected detail)
             (decode_inspect_query (query_fields request))
         in
-        dispatch ?caller ~access state Runtime.Inspect args in
+        dispatch ?caller ~access state Lane_addon_operation.Inspect args in
       respond request reqd result)
 
 (* An engine that does not answer is one wait. After the first control
@@ -227,22 +226,22 @@ let package_preview_payload state fields =
 
 let get_package_catalog = (fun state request reqd ->
     respond request reqd
-      (Result.map_error (fun detail -> Runtime.Request_rejected detail)
+      (Result.map_error (fun detail -> Lane_addon_operation.Request_rejected detail)
          (package_catalog_payload state (query_fields request))))
 
 let get_package_preview = (fun state request reqd ->
     respond request reqd
-      (Result.map_error (fun detail -> Runtime.Request_rejected detail)
+      (Result.map_error (fun detail -> Lane_addon_operation.Request_rejected detail)
          (package_preview_payload state (query_fields request))))
 
 let get_slice = (fun state request reqd ->
     let caller, access = read_context request in
       let result =
         let* args =
-          Result.map_error (fun detail -> Runtime.Request_rejected detail)
+          Result.map_error (fun detail -> Lane_addon_operation.Request_rejected detail)
             (decode_slice_query (query_fields request))
         in
-        dispatch ?caller ~access state Runtime.Slice args in
+        dispatch ?caller ~access state Lane_addon_operation.Slice args in
       respond request reqd result)
 
 let get_action = (fun state request reqd ->
@@ -253,13 +252,13 @@ let get_action = (fun state request reqd ->
           | ["instance_id", instance_id; "request_id", request_id]
               when String.trim instance_id <> "" && String.trim request_id <> "" ->
               Ok (`Assoc ["instance_id", `String instance_id; "request_id", `String request_id])
-          | _ -> Error (Runtime.Request_rejected "action status requires exactly instance_id and request_id") in
+          | _ -> Error (Lane_addon_operation.Request_rejected "action status requires exactly instance_id and request_id") in
         dispatch
           ?caller
           ~access
           ~keeper_caller:(http_keeper_caller ())
           state
-          Runtime.Action_status
+          Lane_addon_operation.Action_status
           args in
       respond request reqd result)
 
@@ -438,9 +437,9 @@ let select_live_frame ~accept_encoding frame =
 
 let live_read ~config source ~since =
   let name = Machine_lane.screen_tool_name source in
-  let* snapshot = Lane_addon_runtime.observation_for_export ~config
+  let* snapshot = Lane_addon_exports.observation_for_export ~config
     ~access:Lane_addon_sources.Unauthenticated ~name
-    |> Result.map_error Lane_addon_runtime.export_refusal_message in
+    |> Result.map_error Lane_addon_exports.export_refusal_message in
   match snapshot with
   | None -> Ok Live_no_worker
   | Some snapshot ->
@@ -469,9 +468,9 @@ let live_read ~config source ~since =
         | _ -> Error "worker observation does not provide one machine screen reference" in
       (* Blob I/O yields: an installation can detach or publish a newer frame
          before these bytes return. Only publish the still-current observation. *)
-      let* current = Lane_addon_runtime.observation_for_export ~config
+      let* current = Lane_addon_exports.observation_for_export ~config
         ~access:Lane_addon_sources.Unauthenticated ~name
-        |> Result.map_error Lane_addon_runtime.export_refusal_message in
+        |> Result.map_error Lane_addon_exports.export_refusal_message in
       (match current with
        | Some current when current.instance_id = snapshot.instance_id
                            && current.observation_seq = snapshot.observation_seq ->
@@ -577,7 +576,7 @@ let get_live = (fun state request reqd ->
         respond_json_value_with_cors ~status request reqd (error_json detail)
     | Ok fields ->
     match decode_live_query fields with
-    | Error detail -> respond request reqd (Error (Runtime.Request_rejected detail))
+    | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok (source, since) ->
         (match live_read ~config:(Mcp_server.workspace_config state) source ~since with
          | Ok (Live_no_screen json | Live_unchanged json) -> Http.Response.json_value_on_cpu ~compress:true ~request
@@ -623,7 +622,7 @@ let get_live_screen = (fun state request reqd ->
         respond_json_value_with_cors ~status request reqd (error_json detail)
     | Ok fields ->
     match decode_live_screen_query fields with
-    | Error detail -> respond request reqd (Error (Runtime.Request_rejected detail))
+    | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok source ->
         (match live_read ~config source ~since:None with
          | Ok (Live_full { picture; max_bytes; _ }) ->
@@ -673,7 +672,7 @@ let get_live_sound = (fun state request reqd ->
     let unavailable detail =
       refuse `Service_unavailable Server_refusal.Code.Machine_observation_unavailable detail in
     match decode_live_sound_query (query_fields request) with
-    | Error detail -> respond request reqd (Error (Runtime.Request_rejected detail))
+    | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok (source, wanted) ->
         (match live_read ~config source ~since:None with
          | Ok (Live_full { mark; fields; evidence; max_bytes; _ })
@@ -717,7 +716,7 @@ let post ~operation state caller request reqd =
     Http.Request.read_body_async reqd (fun body ->
         let result =
           let* args =
-            Result.map_error (fun detail -> Runtime.Request_rejected detail)
+            Result.map_error (fun detail -> Lane_addon_operation.Request_rejected detail)
               (decode_body body)
           in
           dispatch ~caller ~access ~keeper_caller state operation args
@@ -735,14 +734,14 @@ let respond_declaration request reqd = function
 let read_declaration state caller request reqd =
     let args = `Assoc (List.map (fun (key,value) -> key,`String value) (query_fields request)) in
     let access = source_access caller in
-    respond_declaration request reqd (Runtime.read_declaration ~access ~config:(Mcp_server.workspace_config state) args)
+    respond_declaration request reqd (Lane_addon_declaration_files.read_declaration ~access ~config:(Mcp_server.workspace_config state) args)
 
 let save_declaration state caller request reqd =
     Http.Request.read_body_async reqd (fun body ->
       let access = source_access caller in
         let result = match decode_body body with
           | Error message -> Error {Lane_addon_declaration.code=Invalid_request;message;current=None}
-          | Ok args -> Runtime.save_declaration ~access ~config:(Mcp_server.workspace_config state) args in
+          | Ok args -> Lane_addon_declaration_files.save_declaration ~access ~config:(Mcp_server.workspace_config state) args in
         respond_declaration request reqd result)
 
 (* docs/guides/lane-declaration-editor.md: the declaration
@@ -879,16 +878,16 @@ let operator_control state _actor request reqd =
           | Ok {instance_id;expected_incarnation;command} ->
               let access = Lane_addon_sources.Operator_configuration in
               let result = match command with
-                | Describe_operator -> Runtime.operator_schema ~config ~access ~instance_id ~expected_incarnation
+                | Describe_operator -> Lane_addon_tool_call.operator_schema ~config ~access ~instance_id ~expected_incarnation
                     |> Result.map (fun schema -> `Assoc [
                          "schema", Option.value schema ~default:`Null;
                          "operator_observation_effects", `Bool true])
-                | Invoke_operator arguments -> Runtime.call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments in
+                | Invoke_operator arguments -> Lane_addon_tool_call.call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments in
               match result with
               | Ok value -> reply value
-              | Error Runtime.Operator_unavailable -> reply ~status:`Conflict (error_json "original operator control unavailable")
-              | Error Runtime.Operator_rejected -> reply ~status:`Bad_request (error_json "operator request refused")
-              | Error Runtime.Operator_outcome_unknown -> reply ~status:`Conflict (error_json "operator outcome unknown; inspect before another attempt"))
+              | Error Lane_addon_instance.Operator_unavailable -> reply ~status:`Conflict (error_json "original operator control unavailable")
+              | Error Lane_addon_instance.Operator_rejected -> reply ~status:`Bad_request (error_json "operator request refused")
+              | Error Lane_addon_instance.Operator_outcome_unknown -> reply ~status:`Conflict (error_json "operator outcome unknown; inspect before another attempt"))
 
 (* RFC operator-quiz §4.6: an installation's questions, beside the Keeper
    questions in Approvals. Questions and resolutions use the Keeper wire form,
@@ -909,7 +908,7 @@ let installation_ask_json ~declaration_id (ask_id, ((ask : Lane_addon_asks.ask),
     ; "resolution", Keeper_ask_operator_projection.ask_resolution_json resolution ]
 
 let asks_payload ~config ~include_resolved =
-  let* questions = Runtime.installation_questions ~config in
+  let* questions = Lane_addon_host_cycle.installation_questions ~config in
   Ok (`Assoc ["asks", `List (List.concat_map (fun (declaration_id, rows) ->
     rows
     |> List.filter (fun (_, (_, resolution)) ->
@@ -922,7 +921,7 @@ let handle_asks state request reqd =
   | Error (status, detail) -> respond_json_value_with_cors ~status request reqd (error_json detail)
   | Ok fields ->
     match decode_asks_query fields with
-    | Error detail -> respond request reqd (Error (Runtime.Request_rejected detail))
+    | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok include_resolved ->
       match asks_payload ~config ~include_resolved with
       | Ok json -> respond_json_value_with_cors request reqd json
@@ -975,12 +974,12 @@ let ask_answer_recorded_json ~declaration_id ~ask_id ~answer_count =
 let handle_ask_answer ~actor state request reqd =
   Http.Request.read_body_async reqd (fun body ->
     match decode_ask_answer body with
-    | Error detail -> respond request reqd (Error (Runtime.Request_rejected detail))
+    | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok (declaration_id, ask_id, submissions, session_id) ->
       let responder =
         { Keeper_ask.surface = Surface_ref.Dashboard { session_id }
         ; actor_id = Some actor; display_name = None } in
-      match Runtime.answer_installation_question ~config:(Mcp_server.workspace_config state)
+      match Lane_addon_host_cycle.answer_installation_question ~config:(Mcp_server.workspace_config state)
               ~declaration_id ~ask_id ~submissions ~responder with
       | Ok answers ->
         respond_json_value_with_cors request reqd
@@ -990,7 +989,7 @@ let handle_ask_answer ~actor state request reqd =
         respond_json_value_with_cors ~status request reqd json)
 
 let register_delivery ~sw ~clock =
-  Runtime.register_delivery_handler (fun ~config ~caller ~keeper_caller ~keeper_name ~prompt ->
+  Lane_addon_runtime.register_delivery_handler (fun ~config ~caller ~keeper_caller ~keeper_name ~prompt ->
     let keeper_name_str = Keeper_id.Keeper_name.to_string keeper_name in
     match
       Keeper_access.judge_named_keeper
@@ -1028,7 +1027,7 @@ let register_delivery ~sw ~clock =
 
 let register_graphql_image_inspector ~clock =
   Graphql_runtime_tools_usage.install_lane_addon_exported_tools_reader
-    (fun config -> Lane_addon_runtime.exported_tool_names ~config);
+    (fun config -> Lane_addon_exports.exported_tool_names ~config);
   Graphql_lane_addons.install_image_inspector (fun package ->
       match current_server_state () with
       | None ->
@@ -1086,9 +1085,9 @@ let add_routes ~sw ~clock router =
                (Result.map_error
                   (function
                     | Lane_addon_subscription.Policy_rejected detail ->
-                      Runtime.Policy_rejected detail
+                      Lane_addon_operation.Policy_rejected detail
                     | Lane_addon_subscription.Request_rejected detail ->
-                      Runtime.Request_rejected detail)
+                      Lane_addon_operation.Request_rejected detail)
                   result)))
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" read_declaration
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" save_declaration
@@ -1105,10 +1104,10 @@ let add_routes ~sw ~clock router =
   |> Server_route.post (Server_route.Tool_actor { tool_name = "lane_addon_ask_answer_route" }) "/api/v1/lane-addons/ask-answer"
        (fun state actor request reqd ->
          handle_ask_answer ~actor state request reqd)
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_act" }) "/api/v1/lane-addons/actions" (post ~operation:Runtime.Act)
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/attach" (post ~operation:Runtime.Attach)
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_observe" }) "/api/v1/lane-addons/observe" (post ~operation:Runtime.Observe)
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/detach" (post ~operation:Runtime.Detach)
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/restart" (post ~operation:Runtime.Restart)
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "lane_addon_retain_route" }) "/api/v1/lane-addons/retain" (post ~operation:Runtime.Retain)
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_evidence" }) "/api/v1/lane-addons/evidence" (post ~operation:Runtime.Evidence)
+  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_act" }) "/api/v1/lane-addons/actions" (post ~operation:Lane_addon_operation.Act)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/attach" (post ~operation:Lane_addon_operation.Attach)
+  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_observe" }) "/api/v1/lane-addons/observe" (post ~operation:Lane_addon_operation.Observe)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/detach" (post ~operation:Lane_addon_operation.Detach)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/restart" (post ~operation:Lane_addon_operation.Restart)
+  |> Server_route.post (Server_route.Tool_actor { tool_name = "lane_addon_retain_route" }) "/api/v1/lane-addons/retain" (post ~operation:Lane_addon_operation.Retain)
+  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_evidence" }) "/api/v1/lane-addons/evidence" (post ~operation:Lane_addon_operation.Evidence)

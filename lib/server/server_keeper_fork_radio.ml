@@ -70,7 +70,7 @@ let route d : Export.webhook_route =
 ;;
 
 let exports ~config ~keeper d =
-  Lane_addon_runtime.webhook_exports ~config ~access:(Lane_addon_sources.Keeper keeper)
+  Lane_addon_exports.webhook_exports ~config ~access:(Lane_addon_sources.Keeper keeper)
     ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~route:(route d)
 ;;
 
@@ -78,7 +78,7 @@ let panel_tools ?(reject_replaced = false) ~config (host : Access.t) d =
   let keeper = host.meta.name in
   let availability =
     if reject_replaced then
-      Lane_addon_runtime.webhook_availability ~config
+      Lane_addon_exports.webhook_availability ~config
         ~access:(Lane_addon_sources.Keeper keeper)
         ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~route:(route d)
     else
@@ -107,7 +107,7 @@ let call ~config ~keeper ~tools ~recheck ~route ~read export arguments =
     Lane.call_checked_webhook ~route ~recheck ~config ~keeper_name:keeper ~surface:tools
       ~export ~arguments
     |> Result.map_error (function
-      | Lane_addon_runtime.Host_refusal (Unavailable _ | Activity_unobserved _)
+      | Lane_addon_exports.Host_refusal (Unavailable _ | Activity_unobserved _)
       | Unavailable _ -> Unready
       | Host_refusal (Rejected _ | Activity_disabled _) ->
           Refused "the host refused the invitation request"
@@ -315,7 +315,7 @@ let panel ~sw ~(config : Workspace.config) : Keeper_fork_service.panel =
        | None -> ()
        | Some runner ->
          let live = Atomic.make true in
-         let unsubscribe = Lane_addon_runtime.subscribe_owner_events ~config ~package_id
+         let unsubscribe = Lane_addon_instance.subscribe_owner_events ~config ~package_id
              (function
                | Export_inventory_changed | Configuration_observed ->
                  if Atomic.get live then Runner.station_changed runner ~installation:package_id

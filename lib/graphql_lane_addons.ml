@@ -1873,10 +1873,10 @@ let run_inspect (auth : authorized) ~scope =
   let run () =
     let operation, args =
       match scope with
-      | Every_instance -> (Lane_addon_runtime.Inspect, `Assoc [])
-      | Live_instances -> (Lane_addon_runtime.Inspect_live, `Assoc [])
+      | Every_instance -> (Lane_addon_operation.Inspect, `Assoc [])
+      | Live_instances -> (Lane_addon_operation.Inspect_live, `Assoc [])
       | One_instance id ->
-          (Lane_addon_runtime.Inspect, `Assoc [ ("instance_id", `String id) ])
+          (Lane_addon_operation.Inspect, `Assoc [ ("instance_id", `String id) ])
     in
     let caller = caller_actor auth in
     match
@@ -1884,11 +1884,11 @@ let run_inspect (auth : authorized) ~scope =
           Lane_addon_runtime.dispatch ~caller ~access:auth.access
             ~config:auth.request.config ~operation args)
     with
-    | Error (Lane_addon_runtime.Policy_rejected msg) ->
+    | Error (Lane_addon_operation.Policy_rejected msg) ->
         Error (Gql_field_error.Forbidden msg)
-    | Error (Lane_addon_runtime.Request_rejected msg) ->
+    | Error (Lane_addon_operation.Request_rejected msg) ->
         Ok (Error msg)
-    | Error (Lane_addon_runtime.Runtime_failed msg) ->
+    | Error (Lane_addon_operation.Runtime_failed msg) ->
         Ok (Error msg)
     | Ok json -> (
         match decode_inspect_snapshot json with
@@ -2036,7 +2036,7 @@ let run_package_preview ~config ~manifest_path =
    damaged log fails both. *)
 let read_installation_questions (auth : authorized) =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Lane_addon_runtime.installation_questions ~config:auth.request.config)
+      Lane_addon_host_cycle.installation_questions ~config:auth.request.config)
 
 let ask_row_view ~declaration_id ask_id
     ((ask : Lane_addon_asks.ask), resolution) =
@@ -2250,7 +2250,7 @@ let make_bundle ?(receipt_readers = fun _ ->
             let args = `Assoc [ ("source_path", `String source_path) ] in
             match
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Lane_addon_runtime.read_declaration ~access:auth.access
+                  Lane_addon_declaration_files.read_declaration ~access:auth.access
                     ~config:auth.request.config args)
             with
             | Error (err : Lane_addon_declaration.error) ->
@@ -2308,13 +2308,13 @@ let make_bundle ?(receipt_readers = fun _ ->
                     (fun () ->
                       Lane_addon_runtime.dispatch ~caller ~access:auth.access
                         ~config:auth.request.config
-                        ~operation:Lane_addon_runtime.Slice args)
+                        ~operation:Lane_addon_operation.Slice args)
                 with
-                | Error (Lane_addon_runtime.Policy_rejected msg) ->
+                | Error (Lane_addon_operation.Policy_rejected msg) ->
                     Error (Gql_field_error.Forbidden msg)
-                | Error (Lane_addon_runtime.Request_rejected msg) ->
+                | Error (Lane_addon_operation.Request_rejected msg) ->
                     Ok (slice_as_unavailable msg)
-                | Error (Lane_addon_runtime.Runtime_failed msg) ->
+                | Error (Lane_addon_operation.Runtime_failed msg) ->
                     Ok (slice_as_unavailable msg)
                 | Ok json -> (
                     match decode_slice json with
@@ -2352,13 +2352,13 @@ let make_bundle ?(receipt_readers = fun _ ->
                     (fun () ->
                       Lane_addon_runtime.dispatch ~caller ~access:auth.access
                         ~keeper_caller ~config:auth.request.config
-                        ~operation:Lane_addon_runtime.Action_status args)
+                        ~operation:Lane_addon_operation.Action_status args)
                 with
-                | Error (Lane_addon_runtime.Policy_rejected msg) ->
+                | Error (Lane_addon_operation.Policy_rejected msg) ->
                     Error (Gql_field_error.Forbidden msg)
-                | Error (Lane_addon_runtime.Request_rejected msg) ->
+                | Error (Lane_addon_operation.Request_rejected msg) ->
                     Ok (action_as_unavailable msg)
-                | Error (Lane_addon_runtime.Runtime_failed msg) ->
+                | Error (Lane_addon_operation.Runtime_failed msg) ->
                     Ok (action_as_unavailable msg)
                 | Ok json -> (
                     match Lane_addon_action.of_json json with

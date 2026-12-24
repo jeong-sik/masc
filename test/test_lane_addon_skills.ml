@@ -3,7 +3,6 @@
     not claim a model turn, game action, or Docker qualification. *)
 open Alcotest
 open Masc
-module Lane = Lane_addon_runtime
 module Snapshot = Skill_catalog_snapshot
 module Service = Skill_catalog_snapshot_service
 module Catalog = Keeper_skill_catalog
@@ -80,12 +79,12 @@ let worker_tool_definition name =
       | Ok tool -> tool
       | Error message -> fail message
 
-let backend fixture : Lane.For_testing.backend = {
+let backend fixture : Lane_addon_runtime.For_testing.backend = {
   start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~(package : Lane_addon_types.package) ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     incr fixture.starts;
     let stopped = ref false in
     let exported = List.map worker_tool_definition package.exported_tools in
-    let connection : Lane.For_testing.connection = {browser=None;
+    let connection : Lane_addon_runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
@@ -124,11 +123,11 @@ let backend fixture : Lane.For_testing.backend = {
 }
 
 let dispatch fixture operation fields =
-  Lane.dispatch ~config:fixture.config ~operation (`Assoc fields)
-  |> Result.map_error Lane.error_to_string |> unwrap
-let inspect fixture = dispatch fixture Lane.Inspect []
+  Lane_addon_runtime.dispatch ~config:fixture.config ~operation (`Assoc fields)
+  |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
+let inspect fixture = dispatch fixture Lane_addon_operation.Inspect []
 let reconcile fixture =
-  Lane.reconcile_configuration ~config:fixture.config ~directory:fixture.declarations |> unwrap
+  Lane_addon_configuration_pass.reconcile_configuration ~config:fixture.config ~directory:fixture.declarations |> unwrap
 let snapshot fixture =
   match Service.current ~workspace:fixture.workspace with
   | Some snapshot -> snapshot
@@ -192,7 +191,7 @@ let await_observer clock fixture =
   await clock (fun () -> installed fixture |> member "observation_seq" |> Yojson.Safe.Util.to_int |> fun seq -> seq > 0)
 let detach clock fixture =
   let id = installed fixture |> json_string "instance_id" in
-  ignore (dispatch fixture Lane.Detach ["instance_id", `String id]);
+  ignore (dispatch fixture Lane_addon_operation.Detach ["instance_id", `String id]);
   await clock (fun () -> !(fixture.stops) = 1);
   await clock (fun () -> installed fixture |> member "phase" |> json_string "kind" = "detached");
   (* Exercise the maintenance publication after cleanup completes. This
@@ -229,15 +228,15 @@ sources = %s
           Eio.Switch.run (fun sw ->
             Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
               ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-                Lane.For_testing.reset ();
+                Lane_addon_runtime.For_testing.reset ();
                 let workspace = Service.workspace_of_base_path ~base_path:root |> get in
                 Fun.protect ~finally:(fun () -> Service.retire ~workspace) (fun () ->
                   let fixture = { config=Workspace.default_config root; workspace; declarations;
                     declaration; runtime_config; package; stops=ref 0; starts=ref 0;
                     cleanup_available=ref true; observation_available=ref true } in
                   ignore (refresh_base fixture);
-                  Lane.register_skill_export_handler Server_skill_snapshot_runtime.publish_lane_skills;
-                  Lane.For_testing.with_backend (backend fixture)
+                  Lane_addon_exports.register_skill_export_handler Server_skill_snapshot_runtime.publish_lane_skills;
+                  Lane_addon_runtime.For_testing.with_backend (backend fixture)
                     (fun () -> f (Eio.Stdenv.clock env) fixture))))))))
 
 let test_declaration_catalog_and_resources () = with_fixture (fun clock fixture ->
@@ -250,7 +249,7 @@ let test_declaration_catalog_and_resources () = with_fixture (fun clock fixture 
   let entry = skill published "observation-rows" in
   let reference = Snapshot.entry_reference entry in
   check string "stable declaration-owned source identity"
-    (Lane.skill_source_id (Lane.Declaration "msx-installation"))
+    (Lane_addon_exports.skill_source_id (Lane_addon_exports.Declaration "msx-installation"))
     (Skill_source_config.source_id_to_string entry.identity.source_id);
   let source = Snapshot.sources published |> List.find (fun (scan : Snapshot.source_scan) -> scan.source.source.id = entry.identity.source_id) in
   check bool "package source is read-only" true (source.source.source.access = Skill_source_config.Read_only);
@@ -317,7 +316,7 @@ let test_missing_read_policy_remains_an_optional_export_diagnostic () =
     detach clock fixture)
 
 let has_source fixture owner =
-  let id = Lane.skill_source_id owner in
+  let id = Lane_addon_exports.skill_source_id owner in
   Snapshot.sources (snapshot fixture) |> List.exists (fun (scan : Snapshot.source_scan) ->
     Skill_source_config.source_id_to_string scan.source.source.id = id)
 
@@ -331,7 +330,7 @@ let test_disabled_cleanup_withdraws_skill_until_replacement () =
     await_observer clock fixture;
     let id = installed fixture |> json_string "instance_id" in
     let source = read fixture.declaration in
-    let owner = Lane.Declaration "msx-installation" in
+    let owner = Lane_addon_exports.Declaration "msx-installation" in
     let original = skill (snapshot fixture) "observation-rows" in
     let frozen_reader = tool fixture in
     fixture.cleanup_available := false;
@@ -367,7 +366,7 @@ let test_disabled_cleanup_withdraws_skill_until_replacement () =
     check bool "the replacement supersedes the retired incarnation's record" false
       (inspect fixture |> values "instances"
        |> List.exists (fun row -> json_string "instance_id" row = id));
-    ignore (dispatch fixture Lane.Detach ["instance_id", `String replacement_id]);
+    ignore (dispatch fixture Lane_addon_operation.Detach ["instance_id", `String replacement_id]);
     await clock (fun () -> instance fixture replacement_id |> member "phase" |> json_string "kind" = "detached"))
 
 let test_failed_observation_and_manual_sources_remain_exported () =
@@ -376,9 +375,9 @@ let test_failed_observation_and_manual_sources_remain_exported () =
     await_observer clock fixture;
     let id = installed fixture |> json_string "instance_id" in
     let source = read fixture.declaration in
-    let owner = Lane.Declaration "msx-installation" in
+    let owner = Lane_addon_exports.Declaration "msx-installation" in
     fixture.observation_available := false;
-    ignore (dispatch fixture Lane.Observe ["instance_id", `String id]);
+    ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id", `String id]);
     await clock (fun () -> instance fixture id |> member "phase" |> json_string "kind" = "failed");
     ignore (reconcile fixture);
     check bool "ordinary failed observation retains its Skill" true (has_source fixture owner);
@@ -392,16 +391,16 @@ let test_failed_observation_and_manual_sources_remain_exported () =
     check int "incomplete inventory did not stop the worker" 0 !(fixture.stops);
     Unix.rmdir unreadable;
     fixture.observation_available := true;
-    let manual = dispatch fixture Lane.Attach ["manifest_path", `String (Filename.concat fixture.package "lane.toml");
+    let manual = dispatch fixture Lane_addon_operation.Attach ["manifest_path", `String (Filename.concat fixture.package "lane.toml");
       "run_id", `String "manual-world"; "binding", `Assoc ["machine_id", `String "workspace-msx";
         "sources", `List [`Assoc ["source_id", `String "machine"; "kind", `String "msx_capture"]]]]
       |> json_string "instance_id" in
     await clock (fun () -> instance fixture manual |> member "observation_seq" |> Yojson.Safe.Util.to_int |> fun n -> n > 0);
     ignore (reconcile fixture);
     check bool "off removes only the declared source" false (has_source fixture owner);
-    check bool "active manual source remains published" true (has_source fixture (Lane.Instance manual));
+    check bool "active manual source remains published" true (has_source fixture (Lane_addon_exports.Instance manual));
     await clock (fun () -> instance fixture id |> member "phase" |> json_string "kind" = "detached");
-    ignore (dispatch fixture Lane.Detach ["instance_id", `String manual]);
+    ignore (dispatch fixture Lane_addon_operation.Detach ["instance_id", `String manual]);
     await clock (fun () -> instance fixture manual |> member "phase" |> json_string "kind" = "detached"))
 
 let test_machine_package_skills_follow_attachment () =

@@ -7,7 +7,7 @@ val press_default_step_frames : int
 (** Frames a press advances in all when the body names none. *)
 
 val unanswered :
-  Lane_addon_runtime.tool_call_error ->
+  Lane_addon_exports.tool_call_error ->
   [> `Conflict | `Bad_request | `Service_unavailable ] * string
 (** The status and message of a press the worker gave no result for. A worker
     that was not reached and one whose answer was lost are both a 503; only the

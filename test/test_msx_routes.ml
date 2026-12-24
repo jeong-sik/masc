@@ -103,9 +103,9 @@ let test_missing_worker_refuses_without_local_fallback () =
 let test_a_lost_answer_says_to_look_before_retrying () =
   let answer error = Route.unanswered error in
   check bool "a worker that was not reached" true
-    (answer (Masc.Lane_addon_runtime.Unavailable "no worker") = (`Service_unavailable, "no worker"));
+    (answer (Masc.Lane_addon_exports.Unavailable "no worker") = (`Service_unavailable, "no worker"));
   check bool "a worker whose answer was lost" true
-    (answer (Masc.Lane_addon_runtime.Outcome_unknown "transport closed")
+    (answer (Masc.Lane_addon_exports.Outcome_unknown "transport closed")
      = (`Service_unavailable, "transport closed; inspect the current machine before retrying"))
 ;;
 

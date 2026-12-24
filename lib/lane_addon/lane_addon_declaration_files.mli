@@ -1,0 +1,40 @@
+(** Reads, saves and removes the declaration files of a workspace. *)
+
+val configuration_directory : Workspace.config -> string
+
+val read_declaration :
+  ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
+  (Yojson.Safe.t, Lane_addon_declaration.error) result
+
+val save_declaration :
+  ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
+  (Yojson.Safe.t, Lane_addon_declaration.error) result
+
+val save_declaration_receipt :
+  ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
+  (Lane_addon_declaration.receipt, Lane_addon_declaration.error) result
+(** {!save_declaration} before its receipt is turned into JSON. *)
+
+val declaration_writer_key :
+  (packages:string -> workspace:string -> directory:string -> Lane_addon_declaration.write_request -> (Lane_addon_declaration.receipt, Lane_addon_declaration.error) result) Eio.Fiber.key
+
+val check_configuration_removable :
+  packages:string -> access:Lane_addon_sources.access -> workspace:string ->
+  directory:string -> Lane_addon_retained_binding.configuration_owner -> (unit, string) result
+
+type declaration_kept = Instance_already_detached | Applied_by_another_instance
+
+type declaration_outcome =
+  | Not_declared  (* attached by request; no declaration wanted it *)
+  | Declaration_removed of string  (* this Detach deleted the file at this path *)
+  | Declaration_absent  (* declared, but no file declares it any more *)
+  | Declaration_kept of declaration_kept
+
+type declaration_plan = Remove_declaration of Lane_addon_retained_binding.configuration_owner | Leave_declaration of declaration_outcome
+
+val declaration_outcome_json : declaration_outcome -> Yojson.Safe.t
+
+val remove_configuration_file :
+  packages:string -> access:Lane_addon_sources.access -> workspace:string ->
+  directory:string -> Lane_addon_retained_binding.configuration_owner ->
+  (declaration_outcome, string) result

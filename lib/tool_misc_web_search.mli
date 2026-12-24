@@ -245,7 +245,7 @@ val addon_search_runner :
     provider's own typed result data, its name and every per-provider error
     the chain kept. No credential or cache key is exposed. The server
     registers this once via
-    [Lane_addon_runtime.register_web_search_runner]. *)
+    [Lane_addon_host_cycle.register_web_search_runner]. *)
 
 val with_simulated_search_for_test :
   outcomes:(string * simulated_provider_outcome) list ->

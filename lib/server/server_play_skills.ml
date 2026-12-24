@@ -45,7 +45,7 @@ let catalog ~config =
         | Configured { config = { resource_read_max_bytes = None; _ }; _ } ->
           Error Skills_not_in_effect
         | Configured { config = { resource_read_max_bytes = Some max_bytes; _ }; _ } ->
-          let source_id = Lane_addon_runtime.skill_source_id owner in
+          let source_id = Lane_addon_exports.skill_source_id owner in
           let from_machine id = String.equal (Skill_source_config.source_id_to_string id) source_id in
           (match
              List.find_opt

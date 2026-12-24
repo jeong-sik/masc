@@ -519,8 +519,8 @@ let install () =
       observe_approval_moment;
     Keeper_lane_addon_runtime.install_success_observer
       (observe_lane_tool_success observer_id);
-    Lane_addon_runtime.install_action_settled_observer on_addon_action_settled;
-    Lane_addon_runtime.install_observation_committed_observer
+    Lane_addon_action_dispatch.install_action_settled_observer on_addon_action_settled;
+    Lane_addon_instance_record.install_observation_committed_observer
       on_addon_observation_committed
   end
 

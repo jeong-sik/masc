@@ -15,7 +15,7 @@
       official client's turn, of a turn that nobody opened or that another
       Keeper's message opened, and every one the judge model may answer.
     - The Lane asks [admission_of] with the receipt it keeps under the
-      instance and the request id ([Lane_addon_runtime.admit_action]), and
+      instance and the request id ([Lane_addon_action_dispatch.admit_action]), and
       calls the worker once for a receipt it took.
 
     [Session] follows one session of one Keeper, with every other caller of

@@ -261,7 +261,7 @@ let write_lane_addon { config; _ } { name; here; text } =
       [ "mode", `String "save"; "expected_source_revision", `String (Plan.digest judged) ]
   in
   match
-    Lane_addon_runtime.save_declaration_receipt
+    Lane_addon_declaration_files.save_declaration_receipt
       ~access:Lane_addon_sources.Operator_configuration
       ~config
       (`Assoc (("file_name", `String name) :: ("source_text", `String text) :: expected))

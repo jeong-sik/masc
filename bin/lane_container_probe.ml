@@ -7,7 +7,6 @@
     qualifies is the container boundary and the host's sampling and evidence
     path around it. *)
 open Masc
-module R = Lane_addon_runtime
 module T = Lane_addon_types
 module S = Mcp_protocol.Sampling
 module Store = Lane_addon_store
@@ -26,10 +25,10 @@ let list key value = member key value |> Yojson.Safe.Util.to_list
 let write path bytes = Out_channel.with_open_bin path (fun out -> output_string out bytes)
 let json_file path value = write path (Yojson.Safe.pretty_to_string value ^ "\n")
 let dispatch ?caller config operation fields =
-  R.dispatch ?caller ~access:Lane_addon_sources.Operator_configuration
+  Lane_addon_runtime.dispatch ?caller ~access:Lane_addon_sources.Operator_configuration
     ~config ~operation (`Assoc fields)
-  |> Result.map_error R.error_to_string |> require
-let inspect config = dispatch config R.Inspect []
+  |> Result.map_error Lane_addon_operation.error_to_string |> require
+let inspect config = dispatch config Lane_addon_operation.Inspect []
 let phase value = member "phase" value |> T.phase_of_json |> require
 let installation snapshot name = list "instances" snapshot |> List.find_opt (fun value ->
   match member "configuration" value with
@@ -123,7 +122,7 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
         "qualification_control_timeout_s",`Float control_timeout_s;
         "docker_server_version",`String daemon_version];
       ignore (Workspace.init config ~agent_name:(Some "container-probe-operator"));
-      let directory = R.configuration_directory config in
+      let directory = Lane_addon_declaration_files.configuration_directory config in
       Fs_compat.mkdir_p directory;
       let store = Store.of_config config in
       let tracked = ref [] and store_removed = ref false in
@@ -248,7 +247,7 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
             "id=%S\nrun_id=\"container-analysis\"\nmanifest_path=%S\n[binding]\nprompt=%S\ninstructions=%S\nmax_tokens=%d\ntemperature=0.25\nmodel_route=%S\nsources=[{source_id=\"project\",kind=\"snapshot_file\",path=%S}]\n"
             installation_name (manifest_path repo_root) task
             "Qualification probe; preserve the original evidence" limit installation_name source_path);
-          ignore (require (R.reconcile_configuration ~config ~directory));
+          ignore (require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
           let await f = let rec loop () = match f (snapshot ()) with
             | Some value -> value | None -> Eio.Time.sleep env#clock 0.02; loop () in loop () in
           let row = await (fun current ->
@@ -324,9 +323,9 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
           ensure ((Store.read_blob store snapshot_ref |> require) = snapshot_bytes) "shared snapshot evidence lost original source bytes";
           let required_evidence = ("shared_snapshot",snapshot_ref,snapshot_bytes) :: model_refs in
           let selected = ["instance_id",`String worker_id;"row_ids",`List [`String row.id]] in
-          let frozen = dispatch config R.Evidence selected in
+          let frozen = dispatch config Lane_addon_operation.Evidence selected in
           let broadcast_request_id = "container-probe:" ^ row.id in
-          let published = dispatch ~caller:"container-probe-operator" config R.Evidence
+          let published = dispatch ~caller:"container-probe-operator" config Lane_addon_operation.Evidence
             (selected @ ["broadcast",`Bool true;"request_id",`String broadcast_request_id]) in
           let delivery = member "delivery" published in
           ensure (text "destination" delivery="broadcast" && text "status" delivery="committed") "local Broadcast did not commit";
@@ -370,7 +369,7 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
             let _,_,bytes = List.find (fun (uri,_,_) -> uri=reference.uri) retained in
             ensure (bytes=expected) ("published artifact lost required evidence: " ^ label)) required_evidence;
           Sys.remove declaration;
-          ignore (require (R.reconcile_configuration ~config ~directory));
+          ignore (require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
           ignore (await (fun current -> if List.for_all (fun value ->
             match phase value with T.Detached -> true | T.Attached | T.Observing | T.Detaching | T.Failed _ -> false)
             (list "instances" current) then Some () else None));

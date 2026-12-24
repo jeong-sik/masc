@@ -6,13 +6,13 @@ module Runs = Exact_lane_run_registry
 open Result.Syntax
 let tool_name = "candle_appraise"
 let resolve ~config ~reserved =
-  let snapshot = Lane_addon_runtime.tool_export_snapshot ~config
+  let snapshot = Lane_addon_exports.tool_export_snapshot ~config
     ~access:Lane_addon_sources.Operator_configuration ~reserved in
   match List.find_opt (fun (conflict : Lane_addon_tool_export.conflict) ->
     String.equal conflict.name tool_name) snapshot.conflicts with
   | Some conflict -> Error (Lane_addon_tool_export.conflict_to_string conflict)
   | None ->
-    match List.find_opt (fun (export : Lane_addon_runtime.tool_export) ->
+    match List.find_opt (fun (export : Lane_addon_exports.tool_export) ->
       String.equal export.tool.name tool_name) snapshot.exports with
     | Some export -> Ok export
     | None -> Error (match Lane_addon_unready.summary
@@ -67,11 +67,11 @@ let read_reply intent (reply : Mcp_protocol.Mcp_types.tool_result) =
       | Some json -> Ok json in
     state_of_json intent json |> Result.map_error (fun detail -> A.Invalid_response detail)
 let call_error = function
-  | Lane_addon_runtime.Unavailable detail | Lane_addon_runtime.Outcome_unknown detail ->
+  | Lane_addon_exports.Unavailable detail | Lane_addon_exports.Outcome_unknown detail ->
     (* A lost RPC is not a lost judgment. A later pass reads the same intent
        first; only an authoritative [absent] permits its idempotent submission. *)
     A.Transport_unavailable detail
-  | Lane_addon_runtime.Host_refusal refusal ->
+  | Lane_addon_exports.Host_refusal refusal ->
     match refusal with
     | Lane_addon_call_context.Unavailable detail | Activity_unobserved detail -> A.Transport_unavailable detail
     | Rejected detail | Activity_disabled detail -> A.Execution_rejected detail
@@ -282,11 +282,11 @@ let slot_endings ~store intent =
 let run ~config why ~identity request =
   let reserved = Unified_tool_registry.reserved_tool_names () in
   let* export = resolve ~config ~reserved |> Result.map_error (fun detail -> A.Transport_unavailable detail) in
-  let call ~arguments = Lane_addon_runtime.call_exported_tool_with_principal
+  let call ~arguments = Lane_addon_tool_call.call_exported_tool_with_principal
     ~principal:(Some Lane_addon_call_context.Operator) ~config
     ~access:Lane_addon_sources.Operator_configuration ~reserved ~export ~arguments in
   (* Candle reads its originals by ID only, so it keeps no summary of them. *)
-  let retain ~request_id ~request = Lane_addon_runtime.retain_tool_request_owner
+  let retain ~request_id ~request = Lane_addon_tool_call.retain_tool_request_owner
     ~config ~access:Lane_addon_sources.Operator_configuration ~reserved ~export
     ~scope ~request_id ~summary:`Null ~request in
   let store = Lane_addon_store.of_config config in

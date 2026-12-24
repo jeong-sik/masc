@@ -79,12 +79,12 @@ let invoke_response ~config ~who ~name ~args =
     | None -> call_as_actor ()
   in
   let ((status, _) as response) = match result with
-  | Error (Lane_addon_runtime.Unavailable message
-          | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Unavailable message)) ->
+  | Error (Lane_addon_exports.Unavailable message
+          | Lane_addon_exports.Host_refusal (Lane_addon_call_context.Unavailable message)) ->
       `Service_unavailable, result_json ~ok:false ~message `Null
-  | Error (Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Activity_disabled message | Activity_unobserved message)) ->
+  | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected message | Activity_disabled message | Activity_unobserved message)) ->
       `Bad_request, result_json ~ok:false ~message `Null
-  | Error (Lane_addon_runtime.Outcome_unknown message) ->
+  | Error (Lane_addon_exports.Outcome_unknown message) ->
       `Service_unavailable, result_json ~ok:false
         ~message:(message ^ "; inspect the current machine before retrying") `Null
   | Ok result ->
@@ -107,7 +107,7 @@ let invoke_response ~config ~who ~name ~args =
    reached the machine and wakes nothing. *)
 let machine_changed ~config =
   Eio.Cancel.protect (fun () ->
-    Lane_addon_runtime.notify_activity ~config
+    Lane_addon_instance.notify_activity ~config
       ~activity:(Lane_addon_sources.Machine_changed Machine_lane.Dos))
 
 let run_response ~config ~who ~route ~body =

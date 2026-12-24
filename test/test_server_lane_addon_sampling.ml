@@ -454,9 +454,9 @@ max_reply_bytes=4194304
     condition_met = (fun ~runtime:_ _ -> true);
     sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok [])} in
   Lane_addon_runtime.For_testing.with_backend backend (fun () ->
-    let reconcile () = require (Lane_addon_runtime.reconcile_configuration ~config ~directory) in
-    let inspect () = Lane_addon_runtime.dispatch ~config ~operation:Lane_addon_runtime.Inspect (`Assoc [])
-      |> Result.map_error Lane_addon_runtime.error_to_string |> require in
+    let reconcile () = require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory) in
+    let inspect () = Lane_addon_runtime.dispatch ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+      |> Result.map_error Lane_addon_operation.error_to_string |> require in
     let stable_refusal label =
       List.iter (fun _ ->
         check int (label ^ " remains one configuration issue") 1
@@ -467,7 +467,7 @@ max_reply_bytes=4194304
       check int (label ^ " starts no worker") 0 (List.length !starts);
       check int (label ^ " invokes no provider") 0 !invocations in
     declare "model_route=\"main\"\n"; stable_refusal "absent host factory";
-    Lane_addon_runtime.register_sampling_factory factory;
+    Lane_addon_worker_backend.register_sampling_factory factory;
     declare ""; stable_refusal "missing route";
     declare "model_route=\"later\"\n"; stable_refusal "unknown route";
     let unchanged_declaration = In_channel.with_open_bin declaration In_channel.input_all in
@@ -486,8 +486,8 @@ max_reply_bytes=4194304
     check string "runtime update recovers without editing installation TOML" unchanged_declaration
       (In_channel.with_open_bin declaration In_channel.input_all);
     check int "preflight and worker construction invoke no model" 0 !invocations;
-    ignore (Lane_addon_runtime.dispatch ~config ~operation:Lane_addon_runtime.Detach
-      (`Assoc ["instance_id", `String id]) |> Result.map_error Lane_addon_runtime.error_to_string |> require);
+    ignore (Lane_addon_runtime.dispatch ~config ~operation:Lane_addon_operation.Detach
+      (`Assoc ["instance_id", `String id]) |> Result.map_error Lane_addon_operation.error_to_string |> require);
     await (fun () -> member "instances" (inspect ()) |> Yojson.Safe.Util.to_list
       |> List.for_all (fun item -> text "kind" (member "phase" item) = "detached")))
 

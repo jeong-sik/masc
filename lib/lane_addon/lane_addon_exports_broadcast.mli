@@ -7,7 +7,7 @@
     shows the tools a Keeper can call ([Query.dashboardTools]) reads
     them again.
 
-    [Lane_addon_runtime.notify_exports] sends it beside the owner event and the
+    [Lane_addon_instance.notify_exports] sends it beside the owner event and the
     MCP [tools/list_changed] it already sends, so every lifecycle step that
     moves an export (attach, observation, failure, detach, recovery) announces.
     Like [tools/list_changed], only a package that exports tools announces: a
@@ -16,7 +16,7 @@
     [Sse.broadcast_to_sse_observers], a [Cancelled] included, is counted on
     [keeper_sse_broadcast_failures] and logged at WARN. The caller still has steps after the announcement: it
     persists the entry, wakes its waiters or stops it
-    ([Lane_addon_runtime.detach_entry], the operator call's retire). A raise
+    ([Lane_addon_attach.detach_entry], the operator call's retire). A raise
     would skip them. The fiber's cancellation is still seen at its next
     suspension point. *)
 

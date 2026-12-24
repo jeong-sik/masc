@@ -455,17 +455,17 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
    | Error detail ->
      Log.Server.warn "provider usage reports were not read back at start: %s" detail);
   Server_provider_usage_history.install config;
-  Lane_addon_runtime.register_skill_export_handler
+  Lane_addon_exports.register_skill_export_handler
     Server_skill_snapshot_runtime.publish_lane_skills;
   Server_lane_addon_sampling.register ~config ~net;
-  Lane_addon_runtime.register_exact_runner
+  Lane_addon_host_cycle.register_exact_runner
     ~authorize_request:(Server_lane_addon_exact.authorize_request ~base_path:config.base_path)
     (Server_lane_addon_exact.runner ~base_path:config.base_path);
-  Lane_addon_runtime.register_web_search_runner Tool_misc_web_search.addon_search_runner;
-  Lane_addon_runtime.register_github_reader
+  Lane_addon_host_cycle.register_web_search_runner Tool_misc_web_search.addon_search_runner;
+  Lane_addon_host_cycle.register_github_reader
     (Server_repository_pulls.lane_addon_github ~now:Time_compat.now
        ~http_post:Server_repository_pulls.default_http_post ~config);
-  Lane_addon_runtime.register_owed_scheduled_acts Server_schedule_consumers.owed_lane_acts;
+  Lane_addon_instance.register_owed_scheduled_acts Server_schedule_consumers.owed_lane_acts;
   (* The engine owns the BasePath lease and switch. Register before
      recovering webhook deliveries. No journal for an unused workspace.
      A prior journal still needs recovery after its Keepers stop forking. *)
@@ -524,8 +524,8 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     ; "check_runs", start_check_runs
     ; "patch_walk_runs", sweep_patch_walks
     ];
-  Lane_addon_runtime.start_configuration_service ~config ~sw ~clock;
-  Lane_addon_runtime.start_fleet_service ~config ~sw ~clock;
+  Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
+  Lane_addon_fleet_broadcast.start_fleet_service ~config ~sw ~clock;
   (* A receipt left open by the previous server names a request no worker of
      this server holds, so it is settled once here and never sent again. *)
   Eio.Fiber.fork ~sw (fun () -> Patchbay_runtime.recover_addon_acts ~config);
@@ -557,13 +557,13 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
      outbox (stages RFC section 7.3). *)
   let goal_producer = Patchbay_goal_producer.start ~sw ~config in
   Shutdown_hooks.register_lane_addon_shutdown (fun () ->
-    match Lane_addon_runtime.detach_native_for_shutdown ~config with
+    match Lane_addon_configuration_pass.detach_native_for_shutdown ~config with
     | Error message ->
       Log.Server.warn "[Shutdown] LANE: native instances were not detached: %s" message
     | Ok [] -> Log.Server.info "[Shutdown] LANE: no native instance to detach"
     | Ok detached ->
       List.iter
-        (fun (d : Lane_addon_runtime.Shutdown_detach.t) ->
+        (fun (d : Lane_addon_configuration_pass.Shutdown_detach.t) ->
           match d.settlement with
           | Ok () ->
             Log.Server.info "[Shutdown] LANE: %s (%s) detached (%.2fs)"

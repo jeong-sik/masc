@@ -1,0 +1,523 @@
+open Lane_addon_types
+module Host_progress = Lane_host_progress_laws
+module String_set = Set.Make (String)
+open Result.Syntax
+
+exception Host_cycle_stopped
+let exact_runner : (Lane_addon_exact.runner * Lane_addon_exact.execution_authority) option ref = ref None
+let register_exact_runner ~authorize_request runner = exact_runner := Some (runner, authorize_request)
+(* Secret-free web-search port (task-2527 E11): the injected runner wraps the
+   host tool's provider chain; no key, cache key or provider plan crosses
+   this seam — the envelope carries only what the tool already published. *)
+let web_search_runner : (access:Lane_addon_sources.access -> query:string -> limit:int option ->
+  (Lane_addon_search_result.result, string) result) option ref = ref None
+let register_web_search_runner runner = web_search_runner := Some runner
+let github_reader : Lane_addon_records.github ref = ref (fun ~repository_id:_ -> Error "this host has no GitHub reader")
+let register_github_reader reader = github_reader := reader
+
+let authorize_captured_exact_dispatch ~store ~declaration_id ~package_id ~configuration_revision =
+  let not_now detail = Error (Lane_addon_exact.Not_now { detail }) in
+  Eio_context.run_on_owner_domain (fun () ->
+    match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_store.root store) with
+    | None -> not_now "Original Add-on Runtime owner is unavailable"
+    | Some m ->
+    (* Host cycles already belong to their entry. Re-entering action_mutex can
+       deadlock an RPC that is awaiting that cycle. The configuration serializer
+       is sufficient for this local admission; release it before provider I/O. *)
+    Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
+      match m.Lane_addon_instance.configuration_status with
+      | None -> not_now "Original Add-on configuration has not been observed"
+      | Some reading ->
+      let snapshot=Lane_addon_instance.offload (fun () -> Lane_addon_config.load ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory:reading.Lane_addon_instance.directory) in
+      if not snapshot.complete
+      then not_now "Original Exact dispatch requires a complete fresh Add-on configuration"
+      else
+      match List.filter (fun (d : Lane_addon_config.declaration) ->
+          d.id=declaration_id) snapshot.declarations with
+      | [] | _::_::_ -> not_now "Original Exact semantic configuration no longer permits dispatch"
+      | [declaration] ->
+      if not (declaration.enabled && declaration.package.id=package_id)
+      then not_now "Original Exact semantic configuration no longer permits dispatch"
+      else
+      (* The worker attached for the declaration as it reads now. A file that
+         was edited and not yet reconciled has none: the request waits. *)
+      let live=List.filter (fun (e : Lane_addon_instance.entry) ->
+        not e.Lane_addon_instance.stopping && Option.is_some e.Lane_addon_instance.connection
+        && (match e.Lane_addon_instance.configuration with
+          | Some owner -> owner.Lane_addon_retained_binding.id=declaration_id && owner.Lane_addon_retained_binding.source_path=declaration.source_path
+            && owner.Lane_addon_retained_binding.revision=declaration.revision
+          | None -> false)
+        (* Last: it serializes both packages, so it runs only for an entry the
+           identity checks above already selected. *)
+        && same_execution_package declaration.package e.Lane_addon_instance.package) (Lane_addon_instance.entries m) in
+      match live with
+      | [] | _::_::_ -> not_now "Original Exact configured incarnation is unavailable or ambiguous"
+      | [_] ->
+        if declaration.revision=configuration_revision
+        then (Eio.Fiber.check (); Ok ())
+        else Error Lane_addon_exact.Declaration_replaced))
+
+let host_issue_kind = function
+  | Lane_addon_instance.Listing_failed _ -> "listing_failed"
+  | Lane_addon_instance.Listing_refused _ -> "listing_refused"
+  | Lane_addon_instance.Relisted_delivered_request _ -> "relisted_delivered_request"
+  | Lane_addon_instance.Result_delivery_failed _ -> "result_delivery_failed"
+  | Lane_addon_instance.Exact_record_failed _ -> "exact_record_failed"
+  | Lane_addon_instance.Ask_record_failed _ -> "ask_record_failed"
+  | Lane_addon_instance.No_exact_runner -> "no_exact_runner"
+  | Lane_addon_instance.No_web_search_runner -> "no_web_search_runner"
+
+let host_issue_to_json issue =
+  let fields = match issue with
+    | Lane_addon_instance.Listing_failed detail | Lane_addon_instance.Listing_refused detail -> ["detail", `String detail]
+    | Lane_addon_instance.Relisted_delivered_request request_id -> ["request_id", `String request_id]
+    | Lane_addon_instance.Result_delivery_failed {request_id; detail}
+    | Lane_addon_instance.Exact_record_failed {request_id; detail}
+    | Lane_addon_instance.Ask_record_failed {request_id; detail} -> ["request_id", `String request_id; "detail", `String detail]
+    | Lane_addon_instance.No_exact_runner | Lane_addon_instance.No_web_search_runner -> [] in
+  `Assoc (("kind", `String (host_issue_kind issue)) :: fields)
+
+(* A refused listing repeats on every cycle, so a line is written when the kind
+   of issue changes, not once a cycle. The detail can quote what the worker
+   sent, so the line names only the kind; Inspect shows the detail. *)
+let log_host_issue_change (e : Lane_addon_instance.entry) ~previous ~current =
+  let emit level ~outcome text =
+    Log.LaneAddon.emit level
+      ~details:(`Assoc [
+        "event", `String "host_requests";
+        "outcome", `String outcome;
+        "installation_id", Lane_addon_instance.installation_field e.Lane_addon_instance.configuration;
+        "instance_id", `String e.Lane_addon_instance.instance_id;
+        "package_id", `String e.Lane_addon_instance.package.id;
+        "run_id", `String e.Lane_addon_instance.run_id ])
+      (Printf.sprintf "%s instance %s: %s" e.Lane_addon_instance.package.id e.Lane_addon_instance.instance_id text) in
+  match Option.map host_issue_kind previous, Option.map host_issue_kind current with
+  | None, None -> ()
+  | Some before, Some kind when String.equal before kind -> ()
+  | (None | Some _), Some kind ->
+      emit Log.Warn ~outcome:kind ("its requests to MASC are not all handled: " ^ kind)
+  | Some before, None -> emit Log.Info ~outcome:"handled" ("its requests to MASC are handled again after " ^ before)
+
+let host_wait_reason_json = function
+  | Lane_addon_instance.Awaiting_operator -> `Assoc ["reason", `String "awaiting_operator"]
+  | Lane_addon_instance.Source_unavailable detail ->
+      `Assoc ["reason", `String "source_unavailable"; "detail", `String detail]
+  | Lane_addon_instance.Exact_waiting exact -> Lane_addon_exact.not_final_to_json exact.Lane_addon_instance.reason
+
+let host_status_json status =
+  `Assoc ["cycles", `Int status.Lane_addon_instance.cycles;
+    "waiting", `List (List.map (fun (request_id, reason) ->
+      `Assoc ["request_id", `String request_id; "reason", host_wait_reason_json reason]) status.Lane_addon_instance.waiting);
+    "issue", Option.fold ~none:`Null ~some:host_issue_to_json status.Lane_addon_instance.issue]
+
+let record_resolved_host_ask e ask_id =
+  e.Lane_addon_instance.host_cycle_resolved_asks <-
+    Option.map (String_set.add ask_id) e.Lane_addon_instance.host_cycle_resolved_asks;
+  let waiting = List.filter (function
+    | request_id, Lane_addon_instance.Awaiting_operator -> not (String.equal request_id ask_id)
+    | _, (Lane_addon_instance.Source_unavailable _ | Lane_addon_instance.Exact_waiting _) -> true) e.Lane_addon_instance.host_status.Lane_addon_instance.waiting in
+  e.Lane_addon_instance.host_status <- { e.Lane_addon_instance.host_status with Lane_addon_instance.waiting }
+
+(* One cycle (RFC operator-quiz §4.4): list, deliver what is final or try each
+   request once, list again until a listing delivers nothing. *)
+(* What one try of a request gives: a final result body to deliver, or the
+   reason it waits for the next event. *)
+type host_attempt =
+  | Deliver of Yojson.Safe.t
+  | Restore of Yojson.Safe.t
+  | Wait of Lane_addon_instance.host_wait_reason
+
+(* How one request of a listing ended. [run_host_cycle] reads these in the
+   order the walk reached the requests, so the status it writes does not
+   depend on which exact call ended first. *)
+type request_end =
+  | Request_delivered
+  | Request_waiting of { request_id : string; reason : Lane_addon_instance.host_wait_reason }
+  | Request_failed of Lane_addon_instance.host_issue
+
+(* Results of an ended exact attempt that are not an Exact outcome: the
+   instance retired while the call ran, the host could not keep its record,
+   or the attempt raised. *)
+let exact_attempt_stopped = "stopped"
+let exact_attempt_record_failed = "record_failed"
+let exact_attempt_raised = "raised"
+(* What the line shows for an output the package does not declare. A declared
+   name is a-z, 0-9 and _ (Lane_addon_manifest), so this is never one. *)
+let exact_attempt_undeclared_output = "-"
+
+(* Per-cycle pass and page bounds in [run_host_cycle] so an endless chain of
+   newly-emitted requests or an unbounded paged listing yields back to the
+   instance actor loop for [action_queue], [observe], and [host_status]
+   updates. When forward progress (at least one delivery) occurred and more
+   work remains, [wake_host] schedules the next bounded cycle. *)
+let max_host_cycle_passes = 64
+let max_host_cycle_pages = 64
+
+let run_host_cycle m e (port : Lane_addon_instance.host_port) =
+  (* A cycle can read an open ask before the operator answers and settle after
+     that answer. Remember terminal asks until this cycle publishes its view. *)
+  e.Lane_addon_instance.host_cycle_resolved_asks <- Some String_set.empty;
+  Fun.protect ~finally:(fun () -> e.Lane_addon_instance.host_cycle_resolved_asks <- None) @@ fun () ->
+  let delivered = Hashtbl.create 8 and tried = Hashtbl.create 8 in
+  (* Each ended request with the position the walk reached it at, counted
+     across the listings of this cycle. *)
+  let ends = ref [] and reached = ref 0 in
+  let check_live () = if e.Lane_addon_instance.stopping then raise Host_cycle_stopped in
+  let current_owner () : Lane_addon_host_delivery.owner = {
+    holder=(match e.Lane_addon_instance.package.state_storage with
+      | Persistent -> Lane_addon_host_delivery.Installation (Lane_addon_instance.installation_id e)
+      | Ephemeral -> Lane_addon_host_delivery.Instance e.Lane_addon_instance.instance_id);
+    (* Sorted as the declaration's revision is: reordering [binding] keys
+       leaves the declaration as it was. *)
+    authority=Yojson.Safe.sort (`Assoc [
+      "configuration", Option.fold ~none:`Null ~some:Lane_addon_retained_binding.configuration_owner_json e.Lane_addon_instance.configuration;
+      "source_access", Lane_addon_sources.access_to_json e.Lane_addon_instance.source_access; "binding", e.Lane_addon_instance.binding]);
+  } in
+  let owner = current_owner () in
+  let not_allowed reason = Deliver (`Assoc ["status", `String "not_allowed"; "reason", `String reason]) in
+  (* The asker is the installation: a declaration that declares [world.asks]. *)
+  let asker = match e.Lane_addon_instance.package.operator_asks, e.Lane_addon_instance.configuration with
+    | false, _ -> Error "the package manifest does not declare [world.asks] operator = true"
+    | true, None -> Error "a manual Attach has no installation to ask from"
+    | true, Some owner -> Ok owner.Lane_addon_retained_binding.id in
+  let read_answer = function
+    | Lane_addon_records.Page body -> Ok (Deliver body)
+    | Lane_addon_records.Not_allowed reason -> Ok (not_allowed reason)
+    | Lane_addon_records.Unavailable detail ->
+        Ok (Wait (Lane_addon_instance.Source_unavailable detail)) in
+  let produce ~running_at_start = function
+    | Lane_addon_host_request.Exact_output exact ->
+        let attempt = match e.Lane_addon_instance.configuration, !exact_runner with
+          | None, _ ->
+              (* A manual Attach has no declaration id, so it owns no add-on lane. *)
+              Ok (Lane_addon_exact.Not_final (Lane_addon_exact.Lane_unavailable Lane_addon_exact.Lane_unconfigured))
+          | Some _, None -> Error Lane_addon_instance.No_exact_runner
+          | Some owner, Some (runner, authorize_request) ->
+             (* One line per ended attempt (RFC host-cycle-runs-exact-requests-
+                side-by-side 3.6): hourly throughput, time per request and
+                overlap are counted from it. It carries no request body. *)
+             let stopwatch = Monotonic_deadline.start () in
+             (* The output name comes from the worker and can be any text, so
+                the line carries it only when the package declares it. *)
+             let output =
+               match List.find_opt
+                 (fun (declared : Lane_addon_types.exact_output) -> String.equal declared.name exact.output)
+                 e.Lane_addon_instance.package.exact_outputs with
+               | Some declared -> declared.name
+               | None -> exact_attempt_undeclared_output in
+             let ended result =
+               Log.Misc.info
+                 "Lane Add-on exact attempt ended installation=%s output=%s result=%s elapsed_ms=%.0f running_at_start=%d"
+                 owner.Lane_addon_retained_binding.id output result
+                 (Monotonic_deadline.elapsed_ms stopwatch) running_at_start in
+             let result =
+               try Eio.Cancel.sub (fun cancellation ->
+                 Hashtbl.replace e.Lane_addon_instance.cancel_exact exact.request_id (Eio.Cancel.cancel cancellation);
+                 (* The entry leaves the table inside this context: cancelling a
+                    finished context raises. *)
+                 Fun.protect ~finally:(fun () -> Hashtbl.remove e.Lane_addon_instance.cancel_exact exact.request_id) (fun () ->
+                   check_live ();
+                   Lane_addon_exact.run ~store:m.Lane_addon_instance.store ~declaration_id:owner.Lane_addon_retained_binding.id ~package:e.Lane_addon_instance.package
+                     ~runner ~authorize_request exact))
+               with
+               | Eio.Cancel.Cancelled Lane_addon_instance.Worker_detached ->
+                 (* Consume only retirement of this exact call. Worker/root
+                    cancellation must still propagate through this boundary,
+                    and so must the cancellation a sibling call's
+                    [Host_cycle_stopped] brings. The line is written first, so
+                    every retired call has one. *)
+                 ended exact_attempt_stopped;
+                 Eio.Fiber.check ();
+                 raise Host_cycle_stopped
+               | Host_cycle_stopped as stopped ->
+                 (* The instance retired before the call was entered. *)
+                 ended exact_attempt_stopped;
+                 raise stopped
+               | Eio.Cancel.Cancelled _ as cancelled ->
+                 (* The worker or the server is going away. No line is written. *)
+                 raise cancelled
+               | exn ->
+                 let backtrace = Printexc.get_raw_backtrace () in
+                 ended exact_attempt_raised;
+                 Printexc.raise_with_backtrace exn backtrace in
+             ended (match result with
+               | Ok (Lane_addon_exact.Final final) -> Lane_addon_exact.final_status final
+               | Ok (Lane_addon_exact.Not_final reason) -> Lane_addon_exact.not_final_reason reason
+               | Error (_ : string) -> exact_attempt_record_failed);
+             result
+              |> Result.map_error (fun detail ->
+                Lane_addon_instance.Exact_record_failed {request_id = exact.Lane_addon_exact.request_id; detail}) in
+        Result.map (function
+          | Lane_addon_exact.Final final -> Deliver (Lane_addon_exact.final_to_json final)
+          | Lane_addon_exact.Not_final reason ->
+              Wait (Lane_addon_instance.Exact_waiting {Lane_addon_instance.request_id=exact.request_id;output=exact.output;reason})) attempt
+    | Lane_addon_host_request.Read_records {request_id; source_id; start} ->
+        (match Lane_addon_records.grants ~operator_owned:(Lane_addon_operator_authority.operator_owned ~configuration:e.Lane_addon_instance.configuration
+            ~source_access:e.Lane_addon_instance.source_access) e.Lane_addon_instance.binding with
+         | Error reason -> Ok (not_allowed reason)
+         | Ok grants ->
+             let measure result = String.length (Yojson.Safe.to_string
+               (Lane_addon_host_request.result_arguments ~request_id ~result)) in
+             read_answer (Lane_addon_records.read_records ~base_path:m.Lane_addon_instance.base_path ~store:m.Lane_addon_instance.store ~grants
+               ~github:!github_reader ~measure
+               ~max_bytes:(Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package) ~source_id ~start))
+    | Lane_addon_host_request.Ask {request_id; questions; context} ->
+        (match asker with
+         | Error reason -> Ok (not_allowed reason)
+         | Ok declaration_id ->
+             match Lane_addon_asks.ask ~ask_id:request_id ~declaration_id ~title:e.Lane_addon_instance.package.title ~questions
+                 ?context ~asked_at:(Time_compat.now ()) () with
+             | Error reason -> Ok (not_allowed reason)
+             | Ok asked ->
+                 let failed detail = Lane_addon_instance.Ask_record_failed {request_id; detail} in
+                 let* recorded = Lane_addon_instance.offload (fun () -> Lane_addon_asks.record m.Lane_addon_instance.store asked) |> Result.map_error failed in
+                 match recorded with
+                 | Lane_addon_asks.Id_reused -> Ok (Deliver (`Assoc ["status", `String "request_id_reused"]))
+                 | Lane_addon_asks.Recorded | Lane_addon_asks.Already_recorded ->
+                     let* rows = Lane_addon_instance.offload (fun () -> Lane_addon_asks.rows m.Lane_addon_instance.store ~declaration_id)
+                       |> Result.map_error failed in
+                     (* The answer is delivered only once the operator answered or
+                        the package withdrew (RFC operator-quiz §4.4). *)
+                     match List.assoc_opt request_id rows with
+                     | None -> Error (failed "the recorded question has no row")
+                     | Some (_, Keeper_ask.Open) ->
+                         Ok (Wait Lane_addon_instance.Awaiting_operator)
+                     | Some (_, Keeper_ask.Answered_by {answers; responder; answered_at}) ->
+                         Ok (Deliver (`Assoc ["status", `String "answered";
+                           "answers", `List (List.map Keeper_ask.answer_to_json answers);
+                           "responder", Keeper_ask.responder_to_json responder;
+                           "answered_at", `Float answered_at]))
+                     | Some (_, Keeper_ask.Withdrawn_because {reason; withdrawn_at}) ->
+                         Ok (Deliver (`Assoc ["status", `String "withdrawn"; "reason", `String reason;
+                           "withdrawn_at", `Float withdrawn_at])))
+    | Lane_addon_host_request.Withdraw_ask {request_id; ask_id; reason} ->
+        (match asker with
+         | Error reason -> Ok (not_allowed reason)
+         | Ok declaration_id ->
+             let* outcome = Lane_addon_instance.offload (fun () ->
+                 Lane_addon_asks.withdraw m.Lane_addon_instance.store ~declaration_id ~ask_id ~reason ~now:(Time_compat.now ()))
+               |> Result.map_error (fun detail -> Lane_addon_instance.Ask_record_failed {request_id; detail}) in
+             match outcome with
+             | Lane_addon_asks.Withdrawn | Lane_addon_asks.Was_withdrawn ->
+                 record_resolved_host_ask e ask_id;
+                 Ok (Deliver (`Assoc ["status", `String "withdrawn"]))
+             | Lane_addon_asks.Was_answered ->
+                 record_resolved_host_ask e ask_id;
+                 Ok (Deliver (`Assoc ["status", `String "already_answered"]))
+             | Lane_addon_asks.Not_asked -> Ok (not_allowed ("the package asked no question " ^ ask_id)))
+    | Lane_addon_host_request.Read_file {request_id = _; source_id; commit; path} ->
+        (match Lane_addon_records.grants ~operator_owned:(Lane_addon_operator_authority.operator_owned ~configuration:e.Lane_addon_instance.configuration
+            ~source_access:e.Lane_addon_instance.source_access) e.Lane_addon_instance.binding with
+         | Error reason -> Ok (not_allowed reason)
+         | Ok grants ->
+             read_answer (Lane_addon_records.read_file ~base_path:m.Lane_addon_instance.base_path ~store:m.Lane_addon_instance.store ~grants
+               ~source_id ~commit ~path))
+    | Lane_addon_host_request.Storage request ->
+        (match Lane_addon_instance.storage_identity e with
+         | None -> Ok (not_allowed "shared storage requires an operator installation with world.shared_storage")
+         | Some lane ->
+             let request_id = Lane_addon_storage.request_id request in
+             let fits result =
+               let arguments = Lane_addon_host_request.result_arguments ~request_id ~result in
+               Lane_addon_host_delivery.arguments_bytes arguments <= Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package
+             in
+             Ok (Deliver (Lane_addon_storage.perform ~base_path:m.Lane_addon_instance.base_path ~lane ~fits request)))
+    | Lane_addon_host_request.Read_result {request_id; original_request_id; source_id; sha256; offset} ->
+        (match Lane_addon_instance.offload (fun () -> Lane_addon_host_delivery.read ~store:m.Lane_addon_instance.store ~owner ~request_id
+            ~original_request_id ~source_id ~sha256 ~offset ~max_bytes:(Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package)) with
+         | Ok body -> Ok (Deliver body)
+         | Error (Lane_addon_host_delivery.Refused reason) -> Ok (not_allowed reason)
+         | Error (Storage_failed detail) -> Error (Lane_addon_instance.Result_delivery_failed {request_id; detail}))
+    | Lane_addon_host_request.Web_search {request_id = _; query; limit} ->
+        (match e.Lane_addon_instance.package.web_search, !web_search_runner with
+         | false, _ ->
+             Ok (not_allowed "the package manifest does not declare [world] web_search = true")
+         | true, None -> Error Lane_addon_instance.No_web_search_runner
+         | true, Some run ->
+             (match run ~access:e.Lane_addon_instance.source_access ~query ~limit with
+              | Ok envelope ->
+                  Ok (Deliver (Lane_addon_search_result.result_to_json envelope))
+              | Error detail ->
+                  Ok (not_allowed ("host web search failed: " ^ detail)))) in
+  let try_request ~running_at_start request =
+    let request_id = Lane_addon_host_request.request_id request in
+    let* retained = Lane_addon_instance.offload (fun () -> Lane_addon_host_delivery.restore ~store:m.Lane_addon_instance.store ~owner ~request
+        ~max_bytes:(Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package))
+      |> Result.map_error (function
+        | Lane_addon_host_delivery.Refused detail | Storage_failed detail -> Lane_addon_instance.Result_delivery_failed {request_id; detail}) in
+    check_live ();
+    match retained with Some arguments -> Ok (Restore arguments) | None -> produce ~running_at_start request in
+  let deliver_arguments request arguments =
+    let request_id=Lane_addon_host_request.request_id request in
+    let* () = if e.Lane_addon_instance.stopping || (current_owner ()).authority <> owner.authority then
+        Error (Lane_addon_instance.Result_delivery_failed {request_id; detail="installation authority changed before result delivery"})
+      else Ok () in
+    let* answer = port.Lane_addon_instance.deliver ~arguments
+      |> Result.map_error (fun detail -> Lane_addon_instance.Result_delivery_failed {request_id; detail}) in
+    let* accepted=Lane_addon_host_request.accepted_of_json answer
+      |> Result.map_error (fun detail -> Lane_addon_instance.Result_delivery_failed {request_id; detail}) in
+    if accepted && not e.Lane_addon_instance.stopping && (current_owner ()).authority=owner.authority then (match request with
+      | Lane_addon_host_request.Exact_output _ ->
+        (* The worker has committed its result and released the RPC lock.
+           Only signal here. The instance owner remains the sole writer. *)
+        Lane_addon_instance.host_event e Host_progress.Accepted;
+        Lane_addon_instance.publish_owner_event ~root:(Lane_addon_store.root m.Lane_addon_instance.store) ~package_id:e.Lane_addon_instance.package.id
+          (Lane_addon_instance.Exact_result_delivered {installation_id=Lane_addon_instance.installation_id e;instance_id=e.Lane_addon_instance.instance_id;request_id})
+      | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
+      | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ | Storage _ -> ());
+    Ok () in
+  (* The package's [max_reply_bytes] bounds the arguments object sent to the
+     worker. Its JSON-RPC envelope is outside that bound. *)
+  let deliver request result =
+    let request_id = Lane_addon_host_request.request_id request in
+    let* arguments = Lane_addon_instance.offload (fun () -> Lane_addon_host_delivery.arguments ~store:m.Lane_addon_instance.store ~owner ~request
+        ~max_bytes:(Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package) ~result)
+      |> Result.map_error (function
+        | Lane_addon_host_delivery.Refused detail | Storage_failed detail -> Lane_addon_instance.Result_delivery_failed {request_id; detail}) in
+    deliver_arguments request arguments in
+  (* One request from its retained result or its work to its delivery. *)
+  let run_request ~position request ~running_at_start =
+    let request_id = Lane_addon_host_request.request_id request in
+    let settled request_end =
+      (match request_end with
+       | Request_delivered -> Hashtbl.replace delivered request_id ()
+       | Request_waiting _ | Request_failed _ ->
+           (* Tried at most once per cycle, so it cannot keep a cycle running. *)
+           Hashtbl.replace tried request_id ());
+      ends := (position, request_end) :: !ends;
+      Ok () in
+    let attempted =
+      let* attempt = try_request ~running_at_start request in
+      match attempt with
+      | Restore arguments ->
+          Result.map (fun () -> Request_delivered) (deliver_arguments request arguments)
+      | Deliver result ->
+          Result.map (fun () -> Request_delivered) (deliver request result)
+      | Wait reason -> Ok (Request_waiting {request_id; reason}) in
+    match attempted with
+    | Ok request_end -> settled request_end
+    | Error ((Lane_addon_instance.Exact_record_failed _ | Lane_addon_instance.Ask_record_failed _ | Lane_addon_instance.Result_delivery_failed _) as issue) ->
+        (* Preserve the failure without delivering a fabricated terminal or
+           retrying it in this cycle. Other original requests remain independent. *)
+        settled (Request_failed issue)
+    | Error ((Lane_addon_instance.Listing_failed _ | Lane_addon_instance.Listing_refused _ | Lane_addon_instance.Relisted_delivered_request _
+            | Lane_addon_instance.No_exact_runner | Lane_addon_instance.No_web_search_runner) as issue) ->
+        Error issue in
+  let step request =
+    check_live ();
+    let request_id = Lane_addon_host_request.request_id request in
+    let position = !reached in
+    incr reached;
+    if Hashtbl.mem delivered request_id then Lane_addon_host_walk.Halt (Lane_addon_instance.Relisted_delivered_request request_id)
+    else if Hashtbl.mem tried request_id then Lane_addon_host_walk.Skip
+    else match request with
+      | Lane_addon_host_request.Exact_output _ ->
+          Lane_addon_host_walk.Beside (run_request ~position request)
+      | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
+      | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ | Storage _ ->
+          Lane_addon_host_walk.Here (run_request ~position request) in
+  let more_work = ref false in
+  let rec pass ~pass_num =
+    check_live ();
+    (* One listing is what the worker answers in the package's
+       host_request_listing. A Pages worker is read one page at a time, as the
+       walk reaches each. Every page lists ids above the last id of the page
+       before it, so the listing starts no request twice; an empty page ends
+       it. *)
+    let read ~after =
+      check_live ();
+      port.Lane_addon_instance.list_requests ~after |> Result.map_error (fun detail -> Lane_addon_instance.Listing_failed detail) in
+    let refused result = Result.map_error (fun detail -> Lane_addon_instance.Listing_refused detail) result in
+    let pages_read = ref 0 in
+    let rec page ~after =
+      let* answer = read ~after in
+      let* requests = Lane_addon_host_request.page_of_json ~after answer |> refused in
+      Ok (match requests with
+        | [] -> Lane_addon_host_walk.Done
+        | first :: rest ->
+            incr pages_read;
+            let last = List.fold_left (fun _ request -> request) first rest in
+            Lane_addon_host_walk.Page (first, rest, fun () ->
+              if !pages_read >= max_host_cycle_pages then (
+                more_work := true;
+                Ok Lane_addon_host_walk.Done)
+              else page ~after:(Some (Lane_addon_host_request.request_id last)))) in
+    let* listing = match e.Lane_addon_instance.package.host_request_listing with
+      | Lane_addon_types.Pages -> page ~after:None
+      | Lane_addon_types.One_answer ->
+          let* answer = read ~after:None in
+          let* requests = Lane_addon_host_request.listing_of_json answer |> refused in
+          Ok (match requests with
+            | [] -> Lane_addon_host_walk.Done
+            | first :: rest -> Lane_addon_host_walk.Page (first, rest, fun () -> Ok Lane_addon_host_walk.Done)) in
+    let delivered_before = Hashtbl.length delivered in
+    (* The pass keeps the count it started with (RFC 3.2). *)
+    match Lane_addon_host_walk.walk ~max_in_flight:e.Lane_addon_instance.max_exact_in_flight
+        ~propagates:(function Host_cycle_stopped -> true | _ -> false) ~step listing with
+    | Some issue -> Error issue
+    | None ->
+        if !more_work then Ok ()
+        else if Hashtbl.length delivered > delivered_before then
+          if pass_num >= max_host_cycle_passes then (
+            more_work := true;
+            Ok ())
+          else pass ~pass_num:(pass_num + 1)
+        else Ok () in
+  let outcome = try pass ~pass_num:1 with Host_cycle_stopped -> Ok () in
+  let in_order = List.sort (fun (left, _) (right, _) -> Int.compare left right) !ends |> List.map snd in
+  let resolved_asks = Option.value e.Lane_addon_instance.host_cycle_resolved_asks ~default:String_set.empty in
+  let waiting = List.filter_map (function
+    | Request_waiting {request_id; reason} ->
+      (match reason with
+       | Lane_addon_instance.Awaiting_operator when String_set.mem request_id resolved_asks -> None
+       | Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _ | Lane_addon_instance.Exact_waiting _ ->
+         Some (request_id, reason))
+    | Request_delivered | Request_failed _ -> None) in_order in
+  let exact_waiting = List.filter_map (function
+    | _, Lane_addon_instance.Exact_waiting exact -> Some exact
+    | _, (Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _) -> None) waiting in
+  let request_issue = List.find_map (function
+    | Request_failed issue -> Some issue
+    | Request_delivered | Request_waiting _ -> None) in_order in
+  let previous = e.Lane_addon_instance.host_status.Lane_addon_instance.issue in
+  let current = match outcome with Ok () -> request_issue | Error issue -> Some issue in
+  e.Lane_addon_instance.host_status <- { Lane_addon_instance.cycles = e.Lane_addon_instance.host_status.Lane_addon_instance.cycles + 1; waiting; exact_waiting;
+    observed_at = Some (Time_compat.now ()); issue = current };
+  log_host_issue_change e ~previous ~current;
+  if !more_work && Result.is_ok outcome && not e.Lane_addon_instance.stopping then
+    if Hashtbl.length delivered > 0 then Lane_addon_instance.wake_host e
+    else
+      Log.Misc.warn
+        "Lane Add-on instance %s (package %s): host cycle reached %d-page limit with no delivered requests; waiting for next host event"
+        e.Lane_addon_instance.instance_id e.Lane_addon_instance.package.id max_host_cycle_pages
+
+(* RFC operator-quiz §4.6. An answer is a host event (§4.4, event 3); a worker
+   that is down lists the question again when it starts and receives the
+   answer then. *)
+let answer_installation_question ~config ~declaration_id ~ask_id ~submissions ~responder =
+  Eio_context.run_on_owner_domain (fun () ->
+    let m = Lane_addon_instance.manager config in
+    let result = Lane_addon_instance.offload (fun () ->
+      Lane_addon_asks.answer m.Lane_addon_instance.store ~declaration_id ~ask_id ~submissions ~responder ~now:(Time_compat.now ())) in
+    (match result with
+     | Ok _ ->
+         List.iter (fun e -> match e.Lane_addon_instance.configuration with
+           | Some owner when String.equal owner.Lane_addon_retained_binding.id declaration_id && uses_host_requests e.Lane_addon_instance.package ->
+               record_resolved_host_ask e ask_id;
+               Lane_addon_instance.wake_host e
+           | Some _ | None -> ()) (Lane_addon_instance.entries m)
+     | Error _ -> ());
+    result)
+
+let installation_questions ~config =
+  Eio_context.run_on_owner_domain (fun () ->
+    let m = Lane_addon_instance.manager config in
+    Lane_addon_instance.offload (fun () ->
+      let* ids = Lane_addon_asks.declarations m.Lane_addon_instance.store in
+      let rec loop acc = function
+        | [] -> Ok (List.rev acc)
+        | declaration_id :: rest ->
+          let* rows = Lane_addon_asks.rows m.Lane_addon_instance.store ~declaration_id in
+          loop ((declaration_id, rows) :: acc) rest
+      in
+      loop [] ids))

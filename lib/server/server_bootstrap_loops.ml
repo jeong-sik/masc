@@ -586,7 +586,7 @@ let append_workspace_message_to_recipient ~base_path ~sender_authority
   Result.map (fun (_ : Keeper_chat_store.append_once_result) -> ()) appended
 
 let register_lane_fleet_backend () =
-  Lane_addon_runtime.register_fleet_backend {
+  Lane_addon_fleet_broadcast.register_fleet_backend {
     snapshot=(fun ~config ~caller ~access ->
       let registered=Keeper_registry.all ~base_path:config.Workspace.base_path () in
       Lane_addon_broadcast_delivery.sender_snapshot ~caller ~access

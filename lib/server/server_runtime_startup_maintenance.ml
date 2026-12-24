@@ -291,7 +291,7 @@ let startup_sweep_microvm_guests (state : Mcp_server.server_state) =
    thousands of files. *)
 let startup_count_superseded_lanes (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
-  match Lane_addon_runtime.superseded_reading ~config with
+  match Lane_addon_superseded_removal.superseded_reading ~config with
   | Error detail -> Log.Server.warn "[Startup] superseded Lane census: %s" detail
   | Ok { root; eligible; kept } ->
     (match

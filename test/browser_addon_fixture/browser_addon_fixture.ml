@@ -1,5 +1,4 @@
 open Masc
-module R = Lane_addon_runtime
 module B = Browser_lane
 module W = Browser_addon_wire
 type t = {stop:unit -> unit}
@@ -219,7 +218,7 @@ let with_env ~env ~config run =
       Eio_context.with_test_env ~sw ~clock:(Eio.Stdenv.clock env)
         ~mono_clock:(Eio.Stdenv.mono_clock env) ~net:(Eio.Stdenv.net env) (fun () ->
         Eio_context.set_env env;
-        R.For_testing.reset ();
+        Lane_addon_runtime.For_testing.reset ();
         (* A served workspace has its .masc directory before any Lane Add-on
            attaches, and the Lane Add-on store creates only its own root under
            it. Tests that start from a bare temp directory get the same. *)
@@ -243,11 +242,11 @@ agent_space_id = 0
 |};
           require (Runtime.init_default ~config_path:path);
           run ~sw ~root ~settle:(fun () -> settled:=true)))))
-let dispatch ~config operation fields=R.dispatch ~caller:"browser-fixture"
+let dispatch ~config operation fields=Lane_addon_runtime.dispatch ~caller:"browser-fixture"
   ~access:Lane_addon_sources.Operator_configuration ~config ~operation (`Assoc fields)
-  |> Result.map_error R.error_to_string |> require
+  |> Result.map_error Lane_addon_operation.error_to_string |> require
 let phase ~config id =
-  let instances=dispatch ~config R.Inspect ["instance_id",`String id]
+  let instances=dispatch ~config Lane_addon_operation.Inspect ["instance_id",`String id]
     |> Yojson.Safe.Util.member "instances" |> Yojson.Safe.Util.to_list in
   match instances with
   | [instance] -> Yojson.Safe.Util.member "phase" instance
@@ -313,7 +312,7 @@ contributions = ["observe"]
 max_reply_bytes = 2097152
 %s|} name (Printf.sprintf "browser_backend = %S\n" (B.Backend.to_wire backend)) script root
     (if exports then "[world.tools]\nexport = [\"browser_command\"]\ninvocation = \"host_context\"\nhooks = [\"validate_input\", \"validate_output\"]\n" else ""));
-  let id=dispatch ~config R.Attach ["manifest_path",`String manifest;"run_id",`String ("fixture-" ^ name);
+  let id=dispatch ~config Lane_addon_operation.Attach ["manifest_path",`String manifest;"run_id",`String ("fixture-" ^ name);
     "binding",`Assoc ["sources",`List []]] |> Yojson.Safe.Util.member "instance_id"
     |> Yojson.Safe.Util.to_string in
   let respond_file name=
@@ -355,7 +354,7 @@ max_reply_bytes = 2097152
       Eio.Time.sleep (Eio.Stdenv.clock env) 0.001
     done);
   let stop ()=if not !settled then Eio.Cancel.protect (fun () ->
-    ignore (dispatch ~config R.Detach ["instance_id",`String id]);
+    ignore (dispatch ~config Lane_addon_operation.Detach ["instance_id",`String id]);
     (* Detach already awaits settlement. Never-created workers may leave no
        retained record, so another Inspect cannot confirm this cleanup. *)
     running:=false;settled:=true) in
@@ -369,7 +368,7 @@ max_reply_bytes = 2097152
     fail_observation=(fun name -> write (Filename.concat unobservable name) "unobservable");
     lose_reply=(fun name -> write (Filename.concat lost name) "lost");
     declare_space=(fun ~name:space ~profile ->
-      dispatch ~config R.Attach ["manifest_path",`String manifest;"run_id",`String ("fixture-" ^ name);
+      dispatch ~config Lane_addon_operation.Attach ["manifest_path",`String manifest;"run_id",`String ("fixture-" ^ name);
         (* The binding as an operator writes it: space = { name, profile }. *)
         "binding",`Assoc ["sources",`List [];"space",`Assoc ["name",`String space;"profile",`String profile]]]
       |> Yojson.Safe.Util.member "instance_id" |> Yojson.Safe.Util.to_string);
@@ -380,8 +379,8 @@ let serving ~config id = match phase ~config id with
   | Lane_addon_types.Failed detail -> failwith ("scripted browser worker failed before readiness: " ^ detail)
   | Detaching | Detached -> failwith "scripted browser worker stopped before readiness"
   | Attached | Observing ->
-    List.exists (fun (service:R.browser_service) -> service.instance_id=id)
-      (R.browser_services ~config ~access:Lane_addon_sources.Operator_configuration)
+    List.exists (fun (service:Lane_addon_browser_service.browser_service) -> service.instance_id=id)
+      (Lane_addon_browser_service.browser_services ~config ~access:Lane_addon_sources.Operator_configuration)
 (* Starts one scripted worker per entry, each of its own one-source package,
    and runs [run] once every one serves. Every worker that attached is
    detached, each on its own, and the root is removed only when all of them

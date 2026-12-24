@@ -559,15 +559,15 @@ let tree root =
 let with_attached ~config ~clock ~sw ~base_path machine f =
   let run ~detach =
     let name = match machine with Masc.Machine_lane.Msx -> "masc_msx_screen" | Dos -> "masc_dos_screen" in
-    let snapshot () = Masc.Lane_addon_runtime.observation_for_export ~config
+    let snapshot () = Masc.Lane_addon_exports.observation_for_export ~config
       ~access:Sources.Unauthenticated ~name in
     let refresh () =
       let previous = match snapshot () with Ok (Some snapshot) -> snapshot.observation_seq | _ -> 0 in
-      let exports = (Masc.Lane_addon_runtime.tool_export_snapshot ~config ~access:Sources.Unauthenticated ~reserved:[]).exports in
+      let exports = (Masc.Lane_addon_exports.tool_export_snapshot ~config ~access:Sources.Unauthenticated ~reserved:[]).exports in
       let export = List.find (fun (export : Masc.Lane_addon_tool_export.t) -> export.tool.name=name) exports in
       (match Masc.Lane_addon_runtime.dispatch ~config ~access:Sources.Operator_configuration
-        ~operation:Masc.Lane_addon_runtime.Observe (`Assoc ["instance_id",`String export.instance_id]) with
-       | Ok _ -> () | Error error -> fail (Masc.Lane_addon_runtime.error_to_string error));
+        ~operation:Masc.Lane_addon_operation.Observe (`Assoc ["instance_id",`String export.instance_id]) with
+       | Ok _ -> () | Error error -> fail (Masc.Lane_addon_operation.error_to_string error));
       let rec wait () = match snapshot () with
         | Ok (Some snapshot) when snapshot.observation_seq > previous && not snapshot.refreshing -> ()
         | _ -> Eio.Time.sleep clock 0.001; wait () in
@@ -791,7 +791,7 @@ let test_player_watches_live_and_reads_nothing_else () =
                     | Dos -> "dos_capture", "masc_dos_screen" in
                   let live = "/api/v1/lane-addons/live?source_kind=" ^ source_kind in
                   let rec await_observation () =
-                    match Masc.Lane_addon_runtime.observation_for_export ~config
+                    match Masc.Lane_addon_exports.observation_for_export ~config
                       ~access:Sources.Unauthenticated ~name:tool_name with
                     | Ok (Some observation) when not observation.refreshing -> ()
                     | _ -> Eio.Time.sleep clock 0.001; await_observation () in
@@ -845,20 +845,20 @@ let test_seat_reads_the_last_dos_observation () =
                 let seat () = dispatch_get ~sw ~clock ~state ~auth_headers:player
                   ~add_routes:(fun ~sw:_ ~clock:_ router -> Server_routes_http_routes_play_page.add_routes router)
                   "/api/v1/play/seat" in
-                let snapshot () = Masc.Lane_addon_runtime.observation_for_export ~config
+                let snapshot () = Masc.Lane_addon_exports.observation_for_export ~config
                   ~access:Sources.Unauthenticated ~name:"masc_dos_screen" in
                 let rec await_observed previous = match snapshot () with
                   | Ok (Some observation) when observation.observation_seq > previous && not observation.refreshing -> ()
                   | _ -> Eio.Time.sleep clock 0.001; await_observed previous in
                 let refresh () =
                   let previous = match snapshot () with Ok (Some observation) -> observation.observation_seq | _ -> 0 in
-                  let exports = (Masc.Lane_addon_runtime.tool_export_snapshot ~config
+                  let exports = (Masc.Lane_addon_exports.tool_export_snapshot ~config
                       ~access:Sources.Unauthenticated ~reserved:[]).exports in
                   let export = List.find (fun (export : Masc.Lane_addon_tool_export.t) ->
                     export.tool.name = "masc_dos_screen") exports in
                   (match Masc.Lane_addon_runtime.dispatch ~config ~access:Sources.Operator_configuration
-                    ~operation:Masc.Lane_addon_runtime.Observe (`Assoc ["instance_id", `String export.instance_id]) with
-                   | Ok _ -> () | Error error -> fail (Masc.Lane_addon_runtime.error_to_string error));
+                    ~operation:Masc.Lane_addon_operation.Observe (`Assoc ["instance_id", `String export.instance_id]) with
+                   | Ok _ -> () | Error error -> fail (Masc.Lane_addon_operation.error_to_string error));
                   await_observed previous in
                 dos_eject_if_loaded ();
                 check int "a missing DOS worker is unavailable" 503 (status_of_response (seat ()));

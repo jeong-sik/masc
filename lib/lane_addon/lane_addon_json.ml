@@ -34,3 +34,8 @@ let rec canonical = function
         | _ -> Error "invalid JSON integer"
        with Yojson.Json_error message -> Error message)
   | (`Null | `Bool _ | `Int _ | `Float _ | `String _) as value -> Ok value
+
+let text fields key = match List.assoc_opt key fields with
+  | Some (`String value) when String.trim value <> "" -> Ok value
+  | _ -> Error (key ^ " requires a non-blank string")
+let object_ = function `Assoc fields -> Ok fields | _ -> Error "expected an object"

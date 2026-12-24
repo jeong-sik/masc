@@ -59,10 +59,10 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
     match
       Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
         ~access:Lane_addon_sources.Operator_configuration ~config
-        ~operation:Lane_addon_runtime.Inspect (`Assoc [])
+        ~operation:Lane_addon_operation.Inspect (`Assoc [])
     with
     | Error err ->
-        let detail = Lane_addon_runtime.error_to_string err in
+        let detail = Lane_addon_operation.error_to_string err in
         Log.Keeper.info
           "patchbay_runtime: addon refresh inspect skipped cable=%s %s/%s: %s"
           cable_id run_id installation_id detail;
@@ -82,7 +82,7 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
             Log.Keeper.info
               "patchbay_runtime: addon refresh target not live cable=%s %s/%s"
               cable_id run_id installation_id;
-            Lane_addon_runtime.notify_activity ~config
+            Lane_addon_instance.notify_activity ~config
               ~activity:Lane_addon_sources.Tool_completed;
             Patchbay_passage.Not_delivered Patchbay_passage.Addon_not_live
         | Ok ids -> (
@@ -92,12 +92,12 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
                   match
                     Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
                       ~access:Lane_addon_sources.Operator_configuration ~config
-                      ~operation:Lane_addon_runtime.Observe
+                      ~operation:Lane_addon_operation.Observe
                       (`Assoc [ ("instance_id", `String instance_id) ])
                   with
                   | Ok _ -> None
                   | Error err ->
-                      let detail = Lane_addon_runtime.error_to_string err in
+                      let detail = Lane_addon_operation.error_to_string err in
                       Log.Keeper.warn
                         "patchbay_runtime: addon refresh observe failed \
                          cable=%s instance=%s: %s"

@@ -24,7 +24,7 @@ Keeper 는 ego lite 의 Space 하나를 다 같이 쓴다. 그 Space 가 운영�
 1. 설정이 Space 하나를 담는다. `[browser.live.ego]` 의 `space` 가 값 하나이고,
    `lib/browser_lane_ego_setup.ml` 의 `default_space` 상수가 setup 때 그 이름을 써 넣는다. 운영 값이 코드에 있다.
 2. Keeper 는 Space 를 더 열 수 없다. Space 를 하나 더 쓰려면 ego 설치를 하나 더 붙여야 하는데,
-   host 프로세스 설치는 운영자만 붙인다(`Lane_addon_runtime.authorize_execution`).
+   host 프로세스 설치는 운영자만 붙인다(`Lane_addon_operator_authority.authorize_execution`).
 3. 운영자가 만든 Space 는 열지 않는다. ownership 이 `user` 이면 `Browser_ego_peer.open_space` 가 거절한다.
 4. Keeper 는 Space 가 어느 Profile 에 있는지 모른다. 로그인은 Profile 을 따라가는데 연결 정보에는 `space.id` 와 `space.name` 뿐이다.
 

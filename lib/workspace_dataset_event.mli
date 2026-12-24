@@ -138,7 +138,7 @@ type dataset =
       (** What the last reading of the Add-on declarations answers changed:
           the declarations themselves, the files it refused, whether it was
           complete, or what stopped a declaration from being applied. Sent by
-          {!Lane_addon_runtime.reconcile_configuration}. The event names no
+          {!Lane_addon_configuration_pass.reconcile_configuration}. The event names no
           declaration; an installation's own changes come as [Lane_addons]. *)
   | Browser_observation of browser_observation
       (** The selected browser target has a changed observation revision.
@@ -161,7 +161,7 @@ type dataset =
           restoring instructions), a member turning busy or idle, a Goal
           change, or a change in the server's own tools the rack offers.
           The Add-on declaration reconcile
-          ({!Lane_addon_runtime.reconcile_configuration}) sends it when a
+          ({!Lane_addon_configuration_pass.reconcile_configuration}) sends it when a
           package's declarations, the files the load refused, or the load's
           completeness changed. A save through the server wakes the
           reconcile; a hand edit waits for the next maintenance beat. *)

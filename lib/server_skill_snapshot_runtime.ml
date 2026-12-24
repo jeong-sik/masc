@@ -123,11 +123,11 @@ let publish_lane_skills ~config exports =
   let open Result.Syntax in
   let* workspace = workspace config.Workspace.base_path |> Result.map_error error_to_string in
   let sources, invalid = List.fold_left
-    (fun (sources, errors) (export : Lane_addon_runtime.skill_export) ->
+    (fun (sources, errors) (export : Lane_addon_exports.skill_export) ->
       match export.package.skills_directory with
       | None -> sources, errors
       | Some relative ->
-          let id = Lane_addon_runtime.skill_source_id export.owner in
+          let id = Lane_addon_exports.skill_source_id export.owner in
           let source =
             let* id = Skill_source_config.source_id_of_string id in
             let path = Skill_resource_path.append_to ~root:export.package.directory relative in

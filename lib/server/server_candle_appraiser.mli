@@ -37,9 +37,9 @@ module For_testing : sig
   val run : registry:Exact_lane_run_registry.t -> base_path:string
     -> asked:(request_id_at:(int -> string) -> (int, string) result)
     -> retain:(request_id:string -> request:Yojson.Safe.t ->
-      (Lane_addon_tool_request_owner.holder, Lane_addon_runtime.tool_call_error) result)
+      (Lane_addon_tool_request_owner.holder, Lane_addon_exports.tool_call_error) result)
     -> call:(arguments:Yojson.Safe.t ->
-      (Mcp_protocol.Mcp_types.tool_result, Lane_addon_runtime.tool_call_error) result)
+      (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result)
     -> slot_endings:(Candle_appraisal_intent.t -> (Candle_payout_laws.slot list, string) result)
     -> Candle_payout_laws.wake
     -> Candle_appraisal.runner

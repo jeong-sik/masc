@@ -472,7 +472,7 @@ let provision_installation_credential state _actor request reqd =
               ~config ~installation_id ~binding_id ~expected_source_revision ~key
           with
           | Ok () ->
-              Lane_addon_runtime.nudge_configuration ~config;
+              Lane_addon_configuration_pass.nudge_configuration ~config;
               respond_no_store ~status:`OK request reqd
                 (`Assoc [
                   "state", `String "provisioned";

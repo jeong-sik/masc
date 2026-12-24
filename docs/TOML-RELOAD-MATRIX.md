@@ -73,7 +73,7 @@ Operational meaning:
 
 - Resolved through `Config_dir_resolver.resolve_for_base_path` and read by
   [`Lane_addon_config`](../lib/lane_addon/lane_addon_config.mli).
-- [`Lane_addon_runtime.start_configuration_service`](../lib/lane_addon/lane_addon_runtime.mli)
+- [`Lane_addon_configuration_pass.start_configuration_service`](../lib/lane_addon/lane_addon_runtime.mli)
   uses the existing maintenance cadence on an independent Pulse. It does not
   join a Keeper turn or supervisor sweep.
 - Package manifest paths and snapshot-file paths resolve from the installation

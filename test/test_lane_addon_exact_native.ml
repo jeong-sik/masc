@@ -2,7 +2,6 @@
     runner -> retained final -> same worker. Only the provider is loopback. *)
 open Alcotest
 open Masc
-module R = Lane_addon_runtime
 module F = Exact_output_fixture
 let launcher=ref ""
 let ok = function Ok value -> value | Error detail -> fail detail
@@ -49,13 +48,13 @@ let scenario () =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let clock=Eio.Stdenv.clock env and net=Eio.Stdenv.net env in
       Eio_context.with_test_env ~sw ~clock ~net ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-        R.For_testing.reset ();
+        Lane_addon_runtime.For_testing.reset ();
         let answer=`Assoc ["action",`String "inspect"] in
         let server=F.start_server ~sw ~net ~clock (F.Reply (F.openai_response answer)) in
         let lane=Runtime_schema.addon_lane ~declaration_id:"native" ~output:"plan" |> ok in
         ignore (F.publish_registry ~lane_id:(Runtime_schema.exact_lane_key (Runtime_schema.Addon lane))
           ~slot_ids:["loopback"] (F.resolver_snapshot ~source:root [{F.id="loopback";base_url=server.base_url}]));
-        R.register_exact_runner ~authorize_request:(Server_lane_addon_exact.authorize_request ~base_path:root)
+        Lane_addon_host_cycle.register_exact_runner ~authorize_request:(Server_lane_addon_exact.authorize_request ~base_path:root)
           (Server_lane_addon_exact.runner ~base_path:root);
         let config=Workspace.default_config root in
         let script=Filename.concat root "worker.py" and manifest=Filename.concat root "package.toml" in
@@ -77,7 +76,7 @@ schema="plan.json"
         let directory=Filename.concat config_root "lane-addons" in
         let declaration=Filename.concat directory "native.toml" in
         Fs_compat.mkdir_p directory;
-        R.start_configuration_service ~config ~sw ~clock;
+        Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
         let configure selected = write declaration (Printf.sprintf {|id="native"
 operator_authority=true
 run_id="native-world"
@@ -86,9 +85,9 @@ exact_outputs=%s
 [binding]
 sources=[]
 |} manifest (if selected then "[\"plan\"]" else "[]"));
-          ignore (R.reconcile_configuration ~config ~directory |> ok) in
-        let instances ()=R.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
-          ~operation:R.Inspect (`Assoc []) |> Result.map_error R.error_to_string |> ok
+          ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> ok) in
+        let instances ()=Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+          ~operation:Lane_addon_operation.Inspect (`Assoc []) |> Result.map_error Lane_addon_operation.error_to_string |> ok
           |> member "instances" |> Yojson.Safe.Util.to_list in
         let current ()=instances () |> List.find_opt (fun item ->
           member "id" (member "configuration" item)=`String "native" && text "kind" (member "phase" item)<>"detached") in
@@ -124,7 +123,7 @@ sources=[]
         check string "replacement receives the retained successful answer" "answered" (text "status" replayed);
         check bool "replacement receives the original structured output" true (member "output" replayed=answer);
         check int "retained answer reaches replacement without a new call" 1 (F.post_count server);
-        Sys.remove declaration;ignore (R.reconcile_configuration ~config ~directory |> ok);
+        Sys.remove declaration;ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> ok);
         await (fun () -> current ()=None))))))))
 let () =
   if Array.length Sys.argv<>2 then fail "expected native launcher path";

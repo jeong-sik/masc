@@ -218,7 +218,7 @@ let prepare_bound ~config ?terminal (req : Patchbay_addon_driver.request) select
     External_activity_capture.webhook ~base_path:config.Workspace.base_path ~connection:admitted
       ~key:delivery_id ~at:(Time_compat.now ()) ?detail delivery;
     result ~delivery_id admitted outcome in
-  Ok { Lane_addon_runtime.identity = admitted.identity;
+  Ok { Lane_addon_instance.identity = admitted.identity;
        configuration_revision = admitted.configuration_revision; retained_input; perform }
 
 let selected_binding ~config (req : Patchbay_addon_driver.request) =
@@ -228,20 +228,20 @@ let selected_binding ~config (req : Patchbay_addon_driver.request) =
 let executor ~config ?terminal req =
   let* selected = Result.map_error (fun e -> Binding e) (selected_binding ~config req) in
   match selected with
-  | Lane_addon_runtime.Package_at_revision revision ->
-      Ok (Lane_addon_runtime.Package_at_revision revision)
-  | Lane_addon_runtime.Host_webhook selected ->
-      Result.map (fun host -> Lane_addon_runtime.Host_webhook host)
+  | Lane_addon_action_dispatch.Package_at_revision revision ->
+      Ok (Lane_addon_action_dispatch.Package_at_revision revision)
+  | Lane_addon_action_dispatch.Host_webhook selected ->
+      Result.map (fun host -> Lane_addon_action_dispatch.Host_webhook host)
         (prepare_bound ~config ?terminal req selected)
 
 let preflight ~config ~terminal req =
   match selected_binding ~config req with
-  | Ok (Lane_addon_runtime.Host_webhook selected) ->
+  | Ok (Lane_addon_action_dispatch.Host_webhook selected) ->
       Result.map Option.some (prepare_bound ~config ~terminal req selected)
   (* A package Act has no dependency on the webhook configuration. A
      declaration that cannot be read now is read again when the action is
      sent, and refused there. *)
-  | Ok (Lane_addon_runtime.Package_at_revision _) | Error _ -> Ok None
+  | Ok (Lane_addon_action_dispatch.Package_at_revision _) | Error _ -> Ok None
 
 module For_testing = struct
   type nonrec transport = transport = {

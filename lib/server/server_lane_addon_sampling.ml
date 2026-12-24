@@ -239,7 +239,7 @@ let create_handler ~config ~net ~sw ~store ~instance_id ~package ~binding =
     ~invoke:(invoke ~sw ~net ~store) ()
 
 let register ~config ~net =
-  Lane_addon_runtime.register_sampling_factory
+  Lane_addon_worker_backend.register_sampling_factory
     (create_handler ~config ~net)
 
 module For_testing = struct

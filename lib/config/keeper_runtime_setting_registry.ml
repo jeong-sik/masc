@@ -1395,7 +1395,8 @@ let all =
         ; "Goal_criterion_agent"
         ; "Goal_verification_agent"
         ; "Keeper_board_attention_worker"
-        ; "Lane_addon_runtime"
+        ; "Lane_addon_configuration_pass"
+        ; "Lane_addon_fleet_broadcast"
         ; "Server_keeper_build_maintenance"
         ; "Server_keeper_volume_maintenance"
         ; "Server_sandbox_volume_gc_report"
@@ -2211,7 +2212,7 @@ let all =
            ~error:Fun.id
            Env_config_runtime.Lane_addon_control.shipped_command_timeout_sec)
       ~consumers:
-        [ "Lane_addon_runtime container engine control"
+        [ "Lane_addon_worker_backend container engine control"
         ; "Server_routes_http_routes_lane_addons package image inspection"
         ]
       ~category:Lane_addons

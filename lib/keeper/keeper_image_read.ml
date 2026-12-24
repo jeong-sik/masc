@@ -184,7 +184,7 @@ let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
 
 let load_lane_image ~config ~(meta : Keeper_meta_contract.keeper_meta)
     { instance_id; seq; reference } =
-  Lane_addon_runtime.read_retained_image
+  Lane_addon_snapshot.read_retained_image
     ~keeper_caller:(Keeper_access.caller_of_keeper_turn meta.name)
     ~config
     ~access:(Lane_addon_sources.Keeper meta.name)
@@ -193,36 +193,36 @@ let load_lane_image ~config ~(meta : Keeper_meta_contract.keeper_meta)
     ~max_bytes:(Keeper_vision_tool.max_image_bytes ())
     reference
   |> Result.map_error (function
-    | Lane_addon_runtime.Image_instance_unavailable ->
+    | Lane_addon_snapshot.Image_instance_unavailable ->
       ( Tool_result.Workflow_rejection
       , "lane_instance_unavailable"
       , "Lane instance is unavailable to this caller" )
-    | Lane_addon_runtime.Image_observation_uncommitted { committed } ->
+    | Lane_addon_snapshot.Image_observation_uncommitted { committed } ->
       ( Tool_result.Workflow_rejection
       , "lane_observation_not_found"
       , Printf.sprintf
           "This lane instance has committed observations 1 through %d; seq %d is not one of them."
           committed seq )
-    | Lane_addon_runtime.Image_not_in_observation ->
+    | Lane_addon_snapshot.Image_not_in_observation ->
       ( Tool_result.Workflow_rejection
       , "lane_image_not_in_observation"
       , Printf.sprintf
           "No row of observation %d names %s as evidence. Take seq from the id of the row that \
            carries it: <instance_id>/<seq>/<row>."
           seq reference.Lane_addon_types.uri )
-    | Lane_addon_runtime.Image_missing ->
+    | Lane_addon_snapshot.Image_missing ->
       load_error
         (Keeper_blob_lookup_failure.Absent, "lane_image_missing")
         (Printf.sprintf
            "Observation %d names %s, but the Lane store no longer holds its file."
            seq reference.Lane_addon_types.uri)
-    | Lane_addon_runtime.Image_too_large ->
+    | Lane_addon_snapshot.Image_too_large ->
       ( Tool_result.Policy_rejection
       , "image_too_large"
       , Printf.sprintf
           "The lane image exceeds the %d-byte image limit."
           (Keeper_vision_tool.max_image_bytes ()) )
-    | Lane_addon_runtime.Image_unreadable detail ->
+    | Lane_addon_snapshot.Image_unreadable detail ->
       load_error (Keeper_blob_lookup_failure.Unreadable, "lane_image_read_failed") detail)
 
 let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_meta)

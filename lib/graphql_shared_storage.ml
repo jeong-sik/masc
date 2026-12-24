@@ -579,7 +579,7 @@ let make_grant_fields ~authorize =
       ~typ:(Schema.non_null (Schema.list (Schema.non_null addon))) ~args:[]
       ~resolve:(fun info () ->
         let* auth = authorize info.Schema.ctx ~parent:"Query" ~field in
-        Ok (Lane_addon_runtime.storage_installations ~config:auth.config))
+        Ok (Lane_addon_inventory.storage_installations ~config:auth.config))
   in
   let provider =
     Schema.enum "SharedStorageProvider"
@@ -881,7 +881,7 @@ let make_grant_fields ~authorize =
               Error (Gql_field_error.Failed "Select a running installation before assigning access.")
           | (Allow_read | Allow_read_write), Some worker_revision ->
               let lane = Storage.{installation_id; worker_revision} in
-              if List.mem lane (Lane_addon_runtime.storage_installations ~config) then
+              if List.mem lane (Lane_addon_inventory.storage_installations ~config) then
                 let permission = if action = Allow_read then Storage.Read else Storage.Read_write in
                 apply (Allow_lane {lane; permission})
               else Ok Addon_changed

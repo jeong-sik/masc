@@ -149,6 +149,33 @@ let names_offered_for_turn ~base_path ~keeper_name =
   |> List.map (fun (offered : Identity_tools.offered_tool) ->
          offered.Identity_tools.schema.name)
 
+(* A turn reads its catalogs again. What it offers is still the schema the
+   turn before was given, so what was worked out from that one holds. *)
+let test_turns_offer_one_schema_for_one_definition () =
+  let base_path = temp_base () in
+  let schema_offered keeper_name =
+    match (Identity_tools.for_turn ~base_path ~keeper_name).Identity_tools.offered with
+    | [ offered ] -> offered.Identity_tools.schema
+    | offered -> Alcotest.failf "expected one tool, got %d" (List.length offered)
+  in
+  let listed = tool "getJiraIssue" in
+  write_catalog ~base_path ~keeper_name:"acme-daycare" [ listed ];
+  write_catalog ~base_path ~keeper_name:"other-fixture" [ listed ];
+  let first = schema_offered "acme-daycare" in
+  check Alcotest.bool "the next turn offers the same schema" true
+    (first == schema_offered "acme-daycare");
+  check Alcotest.bool "another Keeper of the service does too" true
+    (first == schema_offered "other-fixture");
+  write_catalog ~base_path ~keeper_name:"acme-daycare"
+    [ { listed with Mcp_client.description = "reads one issue" } ];
+  let changed = schema_offered "acme-daycare" in
+  check str "a tool the service changed is offered as it is now" "reads one issue"
+    changed.Agent_core.Types.description;
+  check str "and the other Keeper keeps what its catalog says"
+    listed.Mcp_client.description
+    (schema_offered "other-fixture").Agent_core.Types.description
+;;
+
 let test_no_switch_file_means_everything_on () =
   let base_path = temp_base () in
   (match Switch.disabled_rows ~base_path with
@@ -2546,7 +2573,9 @@ let () =
   Alcotest.run "keeper_identity_tools"
     [ Keeper_catalog_watch_cases.cases catalog_watch_fixture;
       ( "the on/off switch",
-        [ Alcotest.test_case "no switch file means everything on" `Quick
+        [ Alcotest.test_case "turns offer one schema for one definition" `Quick
+            test_turns_offer_one_schema_for_one_definition;
+          Alcotest.test_case "no switch file means everything on" `Quick
             test_no_switch_file_means_everything_on;
           Alcotest.test_case "a thrown switch takes the tools out of the turn"
             `Quick test_a_thrown_switch_takes_the_tools_out_of_the_turn;

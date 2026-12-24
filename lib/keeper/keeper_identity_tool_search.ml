@@ -524,7 +524,7 @@ let make ?(placement_policy = History_carry) ?(carried=[]) ?held_schemas ~keeper
           ~input_schema:declared.Masc_domain.input_schema
           ()
       with
-      | Ok schema -> schema
+      | Ok schema -> Agent_core.Tool.shared_schema schema
       | Error reason ->
         (* The schema above is a literal, so this is a defect in it rather
            than anything an operator configured. Failing here beats offering

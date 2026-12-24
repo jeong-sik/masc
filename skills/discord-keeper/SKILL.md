@@ -5,7 +5,7 @@ description: "Answer on Discord with Keeper choices, buttons, selection menus, f
 
 # Discord 대화에 답하기
 
-일반적인 설명은 턴 마지막 답에 쓴다. 도구를 쓰는 동안 표시된 초안은 최종 답으로 교체된다. 상태만 남기는 턴에서는 파일을 보내지 않는다. 나중에 깨어난 턴은 운영 화면에 답이 남는다. 원래 대화에 게시할 때만 `keeper_surface_post`를 사용한다.
+일반적인 설명은 턴 마지막 답에 쓴다. 도구를 쓰는 동안 표시된 초안은 최종 답으로 교체된다. 승인을 기다리는 턴에서는 파일을 보내지 않는다. 나중에 깨어난 턴은 운영 화면에 답이 남는다. 원래 대화에 게시할 때만 `keeper_surface_post`를 사용한다.
 
 ## 선택 받기
 

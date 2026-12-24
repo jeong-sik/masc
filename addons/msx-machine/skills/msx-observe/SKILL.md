@@ -6,8 +6,8 @@ description: Read the current MSX screen from the attached machine's PNG and pre
 Call the attached Add-on's `masc_msx_screen` once to observe without sending
 input or advancing time. Read the PNG image in that tool result together with
 its structured observation and frame number. Focus on the requested visible
-text or pixels; mark unreadable characters rather than guessing. Bitmap
-`screen_text` is name-table data, not OCR of the image.
+text or pixels; mark unreadable characters rather than guessing. `screen_text`
+is empty in bitmap modes, and in text and tile modes it is name-table data, not OCR.
 
 Describe the captured frame, not an assumed current state: another player may
 advance the shared machine while you interpret it. Preserve the frame number

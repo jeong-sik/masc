@@ -15,8 +15,8 @@ description: "masc 저장소에서 OCaml 5.5 + Eio 코드를 쓰기 전에 보�
 규칙의 원본은 `docs/constitution.xml` 이다. 이 문서와 헌법이 다르면 헌법이 맞다.
 
 이 점검표에는 여러 기능에 두루 통하는 OCaml·Eio 규칙만 둔다. 한 기능의 설계와 경계는
-그 모듈의 `.mli` 에 적는다. 본문이 `Common.max_tool_result_wire_bytes` 를 넘으면
-Skill 카탈로그가 이 Skill 을 통째로 빼서 모든 Keeper 가 읽지 못한다.
+그 모듈의 `.mli` 에 적는다. 본문이 16,384바이트(`Common.max_tool_result_wire_bytes`)를 넘으면
+`keeper_skill` 이 본문 대신 앞뒤 4 KiB 미리보기와 보관 번호를 준다. 그 아래로 둔다.
 
 ## 1. 상태와 오류는 닫힌 합타입
 
@@ -143,7 +143,7 @@ Eio 는 협력형 스케줄러다. 취소와 시간 초과는 fiber 가 멈추�
   시간 초과를 넣기 전에 그 대기가 끝나지 않는 경우가 실제로 무엇인지부터 적는다.
 - 막히는 표준 라이브러리 호출: `Eio_unix.run_in_systhread (fun () -> ...)`
 - 파일: `Eio.Path` (Eio 로 양보한다)
-- 무거운 순수 계산: `Domain_pool_ref.submit_cpu_or_inline (fun () -> ...)`
+- 무거운 순수 계산: `Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> ...)`
 - MASC의 실제 pool 제출은 `Domain_pool.submit_io`·`submit_cpu` 또는
   `Executor_pool_ref.submit_*`를 사용한다. 공통 제출 구현은 caller 취소를 실제
   worker에 전달하고 진입한 작업의 정리를 기다린다. raw `Eio.Executor_pool`의
@@ -186,7 +186,7 @@ Keeper 는 `keeper_skill` 을 같은 `identity` 에 `file = "references/mli-firs
 | `Unix.unsetenv` | 있다 (5.5 부터) | 이 저장소 테스트가 이미 쓴다 |
 | `Sys.unsetenv` | 없다 | `Unix.unsetenv` 를 쓴다 |
 | `Unix.putenv k ""` | 있다 | 지우는 게 아니다. `Sys.getenv_opt k` 는 `Some ""` 을 준다 |
-| `List.take` / `List.drop` | 있다 (5.3 부터) | 음수면 `Invalid_argument` |
+| `List.take` / `List.drop` | 있다 (5.3 부터) | 음수면 `take` 는 `[]`, `drop` 은 원래 리스트 |
 | `String.starts_with ~prefix` | 있다 (4.13 부터) | 분기 판단에 쓰지 않는다(1절) |
 | `Option.get_or` | 없다 | `match` 로 쓴다(1절) |
 | `Lazy.Mutexed` | 있다 (5.5 부터) | 5절 |

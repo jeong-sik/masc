@@ -39,9 +39,10 @@ A historical export cannot establish production freshness or current revenue.
 
 ## Deliver and connect
 
-Provide worker source, manifest, image build recipe, behavior tests and the exact
-source revision. Run image builds through the permitted CI path. Record the image
-identity separately from source tests. An existing runtime image may be reused
+Provide worker source, manifest, behavior tests and the exact source revision. A
+`host_process` package omits `image` and names an installed executable in `command`.
+A container package also needs an image build recipe: build it through the permitted
+CI path and record the image identity separately from source tests. An existing runtime image may be reused
 only with an explicit command, a verified compatible protocol, and the intended
 worker code and dependencies present in the image or explicitly supplied; report that
 identity instead of claiming a new image was built.

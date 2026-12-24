@@ -1,6 +1,6 @@
 ---
 name: frontend-change
-description: Design, implement and verify a web UI change from a live browser page, a selected Browser Lane element or a visual brief. Use for layout, hierarchy, typography and interaction alternatives grounded in the existing product, for source edits and component reuse in the existing repository, and for before/after browser checks of responsive or state regressions.
+description: Design, implement and verify a web UI change from a live browser page, an observed page element or a visual brief. Use for layout, hierarchy, typography and interaction alternatives grounded in the existing product, for source edits and component reuse in the existing repository, and for before/after browser checks of responsive or state regressions.
 ---
 
 # Change a web interface
@@ -16,7 +16,7 @@ Start with the user's product, audience and primary action. Read existing design
 tokens and components before choosing a visual direction. Keep established
 constraints; do not impose a stock palette, typography or card layout.
 
-Use BrowserTabs to retain the observed lane/client/tab identity. BrowserRead
+Use BrowserTabs to retain the observed clientId and tabId. BrowserRead
 mode=scene supplies viewport text, geometry and sourceContext; screenshot supplies
 the painted image. The scene does not establish occlusion or complete CSS layout.
 Use the image when assessing composition, contrast or overlap.
@@ -39,12 +39,12 @@ templates in place of JSX, and Vite; JSX and Next-specific recipes are not
 automatically applicable.
 
 A BrowserRead scene node may carry sourceContext with file, line, column, kind and
-digest. TUI copied context carries the same location under source with precision
-and sha256. These are page-provided hints. Resolve the relative file within the
+digest. Only a page served by the Vite dev server carries it; an installed
+dashboard does not. It is a page-provided hint. Resolve the relative file within the
 user's chosen checkout, including symlinks, and compare the file's SHA-256 before
 editing. A hash mismatch calls for a fresh observation and source inspection.
-HTM precision identifies the tagged template; JSX precision identifies an opening
-element. Neither identifies the CSS rule that wins the cascade by itself.
+`kind: template` identifies the HTM tagged template; `kind: element` identifies a
+JSX opening element. Neither identifies the CSS rule that wins the cascade by itself.
 
 For unmapped pages, inspect the relevant repository through normal code navigation
 and state the association as a candidate until verified. Do not invent a file or

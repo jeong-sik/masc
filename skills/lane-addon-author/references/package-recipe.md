@@ -7,8 +7,8 @@ with the rules the host enforces. Do not add host-side dispatch for your domain.
 The package owns its `observe` implementation, declared output ports and
 optional action schema.
 
-Package files normally include `lane.toml`, worker source, transport code,
-`Dockerfile` and behavior tests. Keep any package Skills under the directory
+Package files normally include `lane.toml`, worker source, transport code and
+behavior tests. A container package also has a `Dockerfile`. Keep any package Skills under the directory
 explicitly named by `[world.skills].directory`; their resources must live under
 the respective Skill directory.
 
@@ -34,6 +34,10 @@ max_reply_bytes = 4194304
 lanes = ["changes"]
 ```
 
+This example is a container package. A package with `runtime = "host_process"` runs an
+installed executable on the host: it omits `image`, and its `[resources]` holds only
+`max_reply_bytes`.
+
 `command` names any executable that follows the wire contract; `python3` is the
 example's choice. `msx-machine` and `dos-machine` run OCaml binaries, and
 `dos-world` runs Node and also declares `act`, which this recipe's wire contract
@@ -44,8 +48,11 @@ budgets. Choose them for the package workload. Prefer an immutable image identit
 for deployment. Use Docker `CMD` when the host supplies the explicit command;
 a duplicated `ENTRYPOINT` can cause a different program invocation.
 
-An installation TOML contains exactly `id`, `run_id`, `manifest_path` and
-`[binding]`. Its sources use typed `snapshot_file`, `browser_document`,
+An installation TOML requires `id`, `run_id`, `[binding]` and exactly one of
+`manifest_path` or `package` (a package this server carries). It may also carry
+`enabled`, `arguments`, `tool_hooks`, `exact_outputs`, `max_exact_in_flight`,
+`operator_authority` (a `host_process` package needs it set to `true`) and `webhooks`.
+Any other key is refused. Its sources use typed `snapshot_file`, `browser_document`,
 `msx_capture`, `dos_capture` or `lane_output` connections. Read current tool/schema documentation
 for required fields; do not infer source kinds from filenames. Relative manifest
 and snapshot paths resolve against the installation TOML directory.
@@ -58,7 +65,8 @@ JSON Schema subset, including the package's `sources` array. Unsupported keyword
 are rejected. The host validates before starting the worker, but the worker still
 validates domain data received from sources.
 
-Presentation contains `description` and `readings`. Each reading has package-local
+Presentation contains `description`, `readings` and optional `actions` (row actions;
+they need `world.actions.tool`). Each reading has package-local
 `lane_id`, a nonempty exact field `path` array, `label`, optional `unit`, and
 `format` (`text`, `number`, `boolean`, `json`). Labels do not grant authority.
 Missing or wrongly typed values must remain unavailable, rather than zero.
@@ -97,7 +105,7 @@ the arguments (`inputSchema`) and structured result (`outputSchema`).
 | anything else | JSON-RPC error `-32601` |
 
 Malformed JSON gets error `-32700` with `id` `null`. A request that is not valid
-JSON-RPC 2.0 or has invalid params gets `-32602`.
+JSON-RPC 2.0 gets `-32600`; invalid params get `-32602`.
 
 For a worker that accepts an empty source list, the host sends this line to
 stdin and the worker writes the next line to stdout. Flush after each reply.
@@ -227,16 +235,14 @@ agree.
 
 ## CI and operator handoff
 
-Use the project's CI to run behavior tests and build/save the exact image. Record
-source SHA, CI URL, image digest and test scope. If CI is blocked by billing or
+Use the project's CI to run behavior tests and, for a container package, build/save
+the exact image. Record source SHA, CI URL, image digest and test scope. If CI is blocked by billing or
 infrastructure, retain that failure and keep image readiness unverified.
 
 Use `masc_lane_declaration_read` and `masc_lane_declaration_save` for revision-aware
-installation. Create must not replace an existing file; save requires the opaque
-revision returned by read. Inspect applied revision and instance phase, then use
+installation. Create must not replace an existing file; save requires
+`expected_source_revision`, the `source_revision` that read returned. Inspect applied revision and instance phase, then use
 `masc_lane_slice` and `masc_lane_evidence` to inspect retained output and sources.
-Do not compute an opaque revision from raw-file SHA unless that exact API contract
-specifies it.
 
 For subscription-capable hosts, discover `masc_lane_updates`; inspect/save the
 workspace subscription configuration, then have the actual subscribed Keeper read

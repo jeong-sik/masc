@@ -17,9 +17,9 @@ alert/confirm/prompt를 여는 클릭은 실제로 대화상자를 연 뒤 오�
 그때는 `BrowserRead mode=dialog`로 현재 대화상자를 확인한다.
 `BrowserAct accept_dialog` 또는 `dismiss_dialog`를 사용하며 prompt 입력은
 `accept_dialog`의 `text`로 전달한다. 처리 후 페이지에서 결과를 확인한다.
-BrowserTabs의 해당 탭 행이 `dialog`(`type`, `message`, prompt면 `defaultValue`)를
-싣고, `accept_dialog`·`dismiss_dialog`는 에이전트가 연 페이지에서 한다.
-사용자가 쓰는 탭의 대화상자는 사용자가 답한다. 연결 전에 이미 열려 있던 대화상자는 목록에 나오지 않는다.
+BrowserTabs의 탭 행은 대화상자를 싣지 않는다(`dialogObservation: unobserved`). `type`, `message`,
+prompt의 `defaultValue`는 `mode=dialog`에만 있다. `accept_dialog`·`dismiss_dialog`는 에이전트가 열었거나
+`adopt_tab`으로 맡은 탭에서 한다. 사용자가 쓰는 탭의 대화상자는 사용자가 답한다.
 ego에서는 클릭·키 입력이 대화상자를 열면 그 영수증에 `dialog`가 바로 온다. fill처럼 페이지 스크립트로 하는 입력이
 대화상자를 열면 부분 효과(`dialog` 포함)로 온다. 대화상자가 열린 동안 그 페이지의 읽기·이동·입력은 효과 없이 거절된다.
 탭 닫기는 된다.
@@ -32,8 +32,8 @@ HTML `<dialog>`와 OS 파일 선택창은 이 JS 대화상자 계약에 포함�
 선택한다. `paths`는 자신의 sandbox에서 실제로 읽을 수 있는 경로다. sandbox 밖의
 경로는 효과 전에 거절되고, 그 거절은 그대로 보고한다.
 
-명시적 ego 브라우저에서 쓴다. ego 연결에서는 그 연결이 연
-agent 페이지에서 native locator/ref로 파일 입력·label·고유 입력이 있는 container를
+명시적 ego 브라우저에서 쓴다. 에이전트가 열었거나 `adopt_tab`으로 맡은
+탭에서 native locator/ref로 파일 입력·label·고유 입력이 있는 container를
 지정한다. 영수증의 `chosen`(이름·크기)은 SDK에 넘긴 staged 파일이며 페이지의
 `input.files`를 다시 관측한 값이 아니다. ego 의 브라우저는 파일을 페이지가 읽을 때 읽으므로, 그 연결이 끝날 때까지
 사본을 들고 있다.
@@ -58,7 +58,7 @@ agent 페이지에서 native locator/ref로 파일 입력·label·고유 입력�
 `tabId`로 호출한다. pending/completed/interrupted 등
 반환된 상태를 따른다. 끝난 파일은 `artifact`로 받는다.
 
-ego 연결은 그 연결이 한 번이라도 다룬 agent 페이지(연 탭 포함)의 다운로드만 본다.
+ego 연결은 그 연결이 다룬 탭(열었거나 `adopt_tab`으로 맡은 탭)과 그 탭이 연 popup의 다운로드만 본다.
 다운로드를 일으키는 클릭·이동은 그 단계 안에서 동작 전에 감시를 건다. 연결이 아직
 다루지 않은 페이지가 스스로 시작한 다운로드는 목록에 없다. 명령이 멈춰 ego 프로세스가 다시 뜨면 목록은 그때부터 다시 시작하고, `watchingSince`가
 그 시각이다. 그 전의 다운로드는 목록에 없을 수 있다.

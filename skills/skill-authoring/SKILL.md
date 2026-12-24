@@ -48,9 +48,10 @@ YAML description that contains `:`, `#`, or a leading backtick.
   account names or a one-off stack size as universal prerequisites. For repository
   operations, point to the repository's current review and merge guide; do not
   freeze its API routes or approval policy from one historical run.
-- Aim for a `SKILL.md` under 500 lines. MASC additionally rejects instruction bodies
-  over `Common.max_tool_result_wire_bytes`, so line count alone does not establish
-  that a body can be read. Put long material in `references/<file>.md`, one
+- Keep every file under 16,384 bytes (`Common.max_tool_result_wire_bytes`), references
+  included. `keeper_skill` returns a longer file as a 4 KiB head-and-tail preview with a
+  stored-result handle, and a reader who does not page through the rest works from the
+  preview. Leave a few hundred bytes free. Put long material in `references/<file>.md`, one
   level below the Skill root, and say in the body when to read it. The Keeper reads
   it with `keeper_skill` and `file = "references/<file>.md"`.
 - Give one default way to do the job, with the exception that leaves it. A menu of
@@ -67,8 +68,8 @@ YAML description that contains `:`, `#`, or a leading backtick.
 
 ## 4. Creating and editing
 
-- Use the Skill editor in the TUI or Dashboard to create a package in a writable
-  source or to load the exact revision for editing.
+- Create a package in a writable source with the Skill editor in the TUI. Load the
+  exact revision for editing in the TUI or the Dashboard.
 - For Keeper authoring, write the proposed `SKILL.md` in the sandbox and export it
   with `keeper_artifact_transfer` (`action = "export"`). Pass the returned `artifact`
   sha256 and the proposed directory name as `package_id` to `keeper_skill_validate`.
@@ -87,6 +88,13 @@ YAML description that contains `:`, `#`, or a leading backtick.
   exact reference gets yours.
   `created_but_unpublished` means the file was written but the catalog was not
   republished. Operators delete published Skills through the editor.
+- To change a Skill already in `project-agents`, a Keeper uses `keeper_skill_update`.
+  Read the whole file with `keeper_skill` and `file = "SKILL.md"` (a plain read leaves
+  out the frontmatter), take the revision from `keeper_capability_search`, and send
+  `package_id`, `name`, `expected_content_revision`, the complete new `source_text` and
+  `evidence`. If someone changed the file first, the refusal returns
+  `current_source_text` and `current_content_revision`; redo the edit on that text.
+  The tool edits no other source and neither creates nor deletes a package.
 - Editor creation never overwrites an existing package. Saving an edit checks that the file
   still holds the revision you loaded, validates and writes the document, and
   republishes the workspace snapshot. `saved_but_unpublished`

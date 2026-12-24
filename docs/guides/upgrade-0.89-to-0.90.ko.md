@@ -124,6 +124,8 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 
 `DashboardShellCounts.tasks`와 `DashboardShellScorecard`의 Task 수도 이제 `null`일 수 있습니다.
 Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으로 읽은 수를 보여 줬습니다 (#62224).
+`GateConnectorImessageConfig.pollIntervalSec`도 `null`일 수 있습니다. 서버가 설정한 확인 주기를 거절했다는
+뜻입니다. 전에는 2초라고 답했습니다 (#62553).
 
 **승인 요청의 입력은 비밀값을 가려서 보냅니다** (#62451). 이름이 그대로라 쿼리는 거절되지 않고
 값만 달라집니다. 승인 요청을 읽는 앱이 있으면 확인합니다.
@@ -137,8 +139,9 @@ Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으�
   Keeper가 한 요청에서는 `null`을 받습니다. **개인 액세스 토큰이나 서비스 자격으로 읽는 앱은 관리자
   권한이 있어도 늘 `null`을 받습니다.** `inputMasked`가 참인데 원문이 `null`이면 이 경우입니다.
 - `GET /api/v1/external-activity/gate`와 `/api/v1/external-activity/mine/gate`는 남지만 `input`과
-  `input_preview`가 가린 입력이 됩니다. 원문은 `original_input`에 있고, 위와 같은 사람에게만 옵니다.
-  `mine/gate`는 요청에 답할 수 없는 사람에게도 이제 가린 입력을 줍니다 (#62598).
+  `input_preview`가 가린 입력이 됩니다. 가린 것이 있는지는 `input_masked`로 봅니다. 가린 것이 없으면
+  `original_input`은 `null`이고 `input`이 원문입니다. 가린 것이 있으면 원문은 `original_input`에 있고,
+  위와 같은 사람에게만 옵니다. `mine/gate`는 요청에 답할 수 없는 사람에게도 이제 가린 입력을 줍니다 (#62598).
 
 Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **Hive에 기록이 없다고 쓰는
 앱이 없는 것은 아닙니다.** 기록을 보내지 않는 앱은 나오지 않으므로, 앱을 만든 사람에게

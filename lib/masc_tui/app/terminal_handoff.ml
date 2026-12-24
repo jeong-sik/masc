@@ -11,6 +11,22 @@ let editor_file_path ~base_path = function
            (Common.safe_filename keeper))
   | Cmd.Edit_runtime_toml | Cmd.Edit_wiki_page _ -> None
 
+(* A link whose target is gone also opens as "no file". Saving would put a new
+   file in place of the link, so a TOML is missing only when nothing is at its
+   path. *)
+let read_local_toml path =
+  match Safe_ops.read_file_opt_result path with
+  | (Ok (Some _) | Error _) as read -> read
+  | Ok None -> (
+      match Unix.lstat path with
+      | (_ : Unix.stats) ->
+          Error
+            (Safe_ops.Read_failed
+               { path; detail = "a link to a missing file, or it changed during the read" })
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+      | exception Unix.Unix_error (error, _, _) ->
+          Error (Safe_ops.Read_failed { path; detail = Unix.error_message error }))
+
 let has_pending_editor t =
   Option.is_some (Atomic.get t.Executor_state.pending_editor)
   || Option.is_some (Atomic.get t.Executor_state.pending_runtime_editor)
@@ -303,7 +319,7 @@ let execute_editor_escape_hatch t target =
         match editor_file_path ~base_path:t.Executor_state.cli.base_path target with
       | None -> ()
       | Some path -> (
-          match Safe_ops.read_file_opt_result path with
+          match read_local_toml path with
           | Error err ->
               (* An empty form here would replace the file on save. *)
               emit_ack

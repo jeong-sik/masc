@@ -9,6 +9,18 @@ type candle_ledger_state =
   | Ledger_missing
   | Ledger_unavailable of string
 
+(** Whether Candles are on, as [candle.toml] answers it. Whether balances decay
+    is {!candle_half_life}. *)
+type candle_configuration =
+  | Configuration_off  (** There is no [candle.toml]. *)
+  | Configuration_disabled of { reason : string }
+      (** The file is there and does not read. *)
+  | Configuration_enabled
+
+type candle_half_life =
+  | Half_life_off  (** Balances do not decay. *)
+  | Half_life_hours of int
+
 type candle_allocation = {
   keeper : string;
   amount_milli : int;
@@ -38,12 +50,12 @@ type candle_event_kind =
       to_keeper : string;
       item : string;
     }
-  | Candle_equipped of { keeper : string; slot : string; choice : string }
-  | Candle_half_life_set of {
-      mode : string;
-      half_life_hours : int option;
-      half_life_sec : float option;
+  | Candle_equipped of {
+      keeper : string;
+      slot : Keeper_portrait_item.slot;
+      choice : string;
     }
+  | Candle_half_life_set of candle_half_life
   | Candle_snapshot of {
       goal_id : string;
       title : string;
@@ -97,10 +109,9 @@ type candle_ledger = {
   ledger_state : candle_ledger_state;
   total_events : int;
   balance_error : string option;
-  policy_configuration : string;
+  policy_configuration : candle_configuration;
   pricing_mode : string;
-  disabled_reason : string option;
-  half_life_sec : float option;
+  half_life : candle_half_life;
   issued_milli : string;
   burned_milli : string;
   circulating_milli : string;

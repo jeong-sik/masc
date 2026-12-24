@@ -8,20 +8,55 @@ open Masc_tui_store
 
 let tr ~lang ~ko ~en = Say.resolve lang (Say.make ~ko ~en)
 
-let human_policy ~lang = function
-  | "enabled" | "decay_enabled" -> tr ~lang ~ko:"반감기 감쇠" ~en:"decay enabled"
-  | "off" | "disabled" | "decay_off" -> tr ~lang ~ko:"감쇠 꺼짐" ~en:"decay off"
-  | "fixed" -> tr ~lang ~ko:"고정" ~en:"fixed"
-  | other -> other
+let configuration_label ~lang = function
+  | Wire_candle.Configuration_enabled -> tr ~lang ~ko:"켜짐" ~en:"on"
+  | Wire_candle.Configuration_off -> tr ~lang ~ko:"꺼짐" ~en:"off"
+  | Wire_candle.Configuration_disabled _ ->
+      tr ~lang ~ko:"설정 오류" ~en:"config error"
 
-let human_slot ~lang slot =
-  match slot with
-  | "head" -> tr ~lang ~ko:"머리" ~en:"head"
-  | "eyes" | "face" -> tr ~lang ~ko:"얼굴" ~en:slot
-  | "neck" -> tr ~lang ~ko:"목" ~en:"neck"
-  | "badge" | "pin" -> tr ~lang ~ko:"배지" ~en:slot
-  | "aura" | "bg" | "background" -> tr ~lang ~ko:"배경" ~en:slot
-  | other -> other
+(* A candle.toml that does not read stops every payout and sale, so its reason
+   takes the card's bottom line. *)
+let footer_line ~lang ~otherwise ledger_opt =
+  match
+    Option.map
+      (fun (l : Wire_candle.candle_ledger) -> l.policy_configuration)
+      ledger_opt
+  with
+  | Some (Wire_candle.Configuration_disabled { reason }) ->
+      tr ~lang
+        ~ko:("Candle이 멈췄습니다 · " ^ reason)
+        ~en:("Candles are stopped · " ^ reason)
+  | Some (Wire_candle.Configuration_off | Wire_candle.Configuration_enabled)
+  | None ->
+      otherwise
+
+let half_life_label ~lang = function
+  | Wire_candle.Half_life_off -> tr ~lang ~ko:"감쇠 없음" ~en:"no decay"
+  | Wire_candle.Half_life_hours hours ->
+      Format_val.format_duration_s (Candle_balances_layout.half_life_sec hours)
+
+(* The server takes the half-life from the ledger, or else from candle.toml.
+   When that file does not read, "no decay" may mean that neither told it. *)
+let ledger_half_life_label ~lang (l : Wire_candle.candle_ledger) =
+  match l.policy_configuration, l.half_life with
+  | Wire_candle.Configuration_disabled _, Wire_candle.Half_life_off ->
+      Glyph.to_utf8 Glyph.Missing_absent
+  | ( ( Wire_candle.Configuration_off | Wire_candle.Configuration_enabled
+      | Wire_candle.Configuration_disabled _ )
+    , (Wire_candle.Half_life_off | Wire_candle.Half_life_hours _) ) ->
+      half_life_label ~lang l.half_life
+
+let human_slot ~lang (slot : Keeper_portrait_item.slot) =
+  let ko =
+    match slot with
+    | Face -> "얼굴"
+    | Neck -> "목"
+    | Head -> "머리"
+    | Hand -> "손"
+    | Base -> "받침"
+    | Back -> "등"
+  in
+  tr ~lang ~ko ~en:(Keeper_portrait_item.slot_id slot)
 
 let candle_event_summary ~lang = function
   | Wire_candle.Candle_paid { goal_id; total_milli; allocations } ->
@@ -65,24 +100,16 @@ let candle_event_summary ~lang = function
           ~ko:(Printf.sprintf "%s → %s (%s)" from_keeper to_keeper item)
           ~en:(Printf.sprintf "%s -> %s (%s)" from_keeper to_keeper item) )
   | Wire_candle.Candle_equipped { keeper; slot; choice } ->
+      let slot = human_slot ~lang slot in
       ( tr ~lang ~ko:"장착" ~en:"equip"
       , Theme.Status_ok
       , tr ~lang
-          ~ko:
-            (Printf.sprintf "%s [%s: %s]" keeper (human_slot ~lang slot) choice)
+          ~ko:(Printf.sprintf "%s [%s: %s]" keeper slot choice)
           ~en:(Printf.sprintf "%s [%s=%s]" keeper slot choice) )
-  | Wire_candle.Candle_half_life_set { mode; half_life_hours; _ } ->
-      let h =
-        match half_life_hours with
-        | Some n ->
-            tr ~lang
-              ~ko:(Printf.sprintf " %d시간" n)
-              ~en:(Printf.sprintf " %dh" n)
-        | None -> ""
-      in
+  | Wire_candle.Candle_half_life_set half_life ->
       ( tr ~lang ~ko:"반감기" ~en:"half-life"
       , Theme.Status_historical
-      , human_policy ~lang mode ^ h )
+      , half_life_label ~lang half_life )
   | Wire_candle.Candle_snapshot { goal_id; title; linked_task_count } ->
       ( tr ~lang ~ko:"스냅샷" ~en:"snapshot"
       , Theme.Status_historical
@@ -148,21 +175,15 @@ let build_decay_curve_samples ~circulating_c ~half_life_sec =
 
 let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~cache ~ledger_opt ~unlinked_n ~unattrib_n ~fenced_n =
-  let circ_str, issued_str, burned_str, hl_label, active_s, policy_s =
+  let circ_str, issued_str, burned_str, hl_label, active_s, configuration_s =
     match ledger_opt with
     | Some (l : Wire_candle.candle_ledger) ->
-        let hl =
-          match l.half_life_sec with
-          | Some s when Float.is_finite s && s > 0.0 ->
-              Format_val.format_duration_s s
-          | Some _ | None -> Glyph.to_utf8 Glyph.Missing_absent
-        in
         ( Ops_common.format_milli_string l.circulating_milli
         , Ops_common.format_milli_string l.issued_milli
         , Ops_common.format_milli_string l.burned_milli
-        , hl
+        , ledger_half_life_label ~lang:model.lang l
         , Int.to_string l.active_keepers
-        , human_policy ~lang:model.lang l.policy_configuration )
+        , configuration_label ~lang:model.lang l.policy_configuration )
     | None ->
         let dash = Glyph.to_utf8 Glyph.Missing_absent in
         (dash, dash, dash, dash, dash, dash)
@@ -193,9 +214,11 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
           };
       footer_hint =
         Some
-          (Ops_common.say model
-             ~ko:"초상화 장신구 전용"
-             ~en:"Portrait accessories only");
+          (footer_line ~lang:model.lang ledger_opt
+             ~otherwise:
+               (Ops_common.say model
+                  ~ko:"초상화 장신구 전용"
+                  ~en:"Portrait accessories only"));
     }
   in
   let inner = Card.draw ~cache grid ~rect ~theme spec in
@@ -283,7 +306,7 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         , hl_label
         , Typography.anchor ~bg theme
         , Printf.sprintf "%s: %s"
-            (Ops_common.say model ~ko:"정책" ~en:"Policy") policy_s
+            (Ops_common.say model ~ko:"Candle" ~en:"Candles") configuration_s
         , Typography.whisper ~bg theme );
       ]
     in
@@ -574,8 +597,10 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           footer_hint =
             (if Rect.is_empty panes.summary then
                Some
-                 (Ops_common.say model ~ko:"초상화 전용 · 백로그 보류 진단"
-                    ~en:"Portrait only · backlog hold diagnostics")
+                   (footer_line ~lang:model.lang ledger_opt
+                      ~otherwise:
+                        (Ops_common.say model ~ko:"초상화 전용 · 백로그 보류 진단"
+                           ~en:"Portrait only · backlog hold diagnostics"))
              else None);
         }
       in

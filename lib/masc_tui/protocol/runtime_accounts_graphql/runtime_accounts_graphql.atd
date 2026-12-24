@@ -9,8 +9,9 @@
    credential lives, the runtimes on it, the usage windows its provider
    reported and its standing. Each sum with a payload is a union, so an
    account with no report says since when, and a window says what it limits
-   by a variant, never by a string. An enum value or a union member this
-   client does not know fails the whole read. *)
+   by a variant, never by a string. The words of a standing are strings here
+   and closed by [Wire_runtime_standing.read]. An enum value or a union member
+   this client does not know fails the whole read. *)
 
 type credential_state = [
   | Configured <json name="CONFIGURED">
@@ -21,39 +22,14 @@ type credential_state = [
   | Unconfigured <json name="UNCONFIGURED">
 ] <ocaml repr="classic">
 
-type standing_state = [
-  | Blocked_account <json name="BLOCKED_ACCOUNT">
-  | Deferred <json name="DEFERRED">
-  | Blocked <json name="BLOCKED">
-  | Verified <json name="VERIFIED">
-  | Unverified <json name="UNVERIFIED">
-] <ocaml repr="classic">
-
-type standing_cause = [
-  | Rate <json name="RATE">
-  | Window <json name="WINDOW">
-  | Payment <json name="PAYMENT">
-  | Credential <json name="CREDENTIAL">
-  | Provider <json name="PROVIDER">
-  | Connection <json name="CONNECTION">
-  | Request <json name="REQUEST">
-  | Key_missing <json name="KEY_MISSING">
-  | Program_missing <json name="PROGRAM_MISSING">
-] <ocaml repr="classic">
-
-type standing_until_by = [
-  | By_provider <json name="PROVIDER">
-  | By_masc <json name="MASC">
-] <ocaml repr="classic">
-
 type standing_until = {
   at : float;
-  by : standing_until_by;
+  by : string;
 }
 
 type standing = {
-  state : standing_state;
-  cause : standing_cause nullable;
+  state : string;
+  cause : string nullable;
   until : standing_until nullable;
 }
 

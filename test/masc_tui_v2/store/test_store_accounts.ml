@@ -9,7 +9,7 @@ open Test_store_fixture
 let standing ?cause ?until state : Wire_runtime_standing.t =
   { Wire_runtime_standing.state; cause;
     until =
-      Option.map (fun at -> (at, Wire_runtime_standing.Until_by_provider)) until }
+      Option.map (fun at -> (at, Wire_runtime_standing.By_provider)) until }
 
 let verified_standing = Some (standing Wire_runtime_standing.Verified)
 
@@ -1480,7 +1480,7 @@ let test_account_standing_wire () =
          [ Some
              { Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
                cause = Some Wire_runtime_standing.Cause_rate;
-               until = Some (1795250600.0, Wire_runtime_standing.Until_by_masc) } ]);
+               until = Some (1795250600.0, Wire_runtime_standing.By_masc) } ]);
   Alcotest.(check bool) "null is an account no runtime uses" true
     (decode [ ("standing", `Null) ] = Ok [ None ]);
   Alcotest.(check bool) "an unknown state is refused" true

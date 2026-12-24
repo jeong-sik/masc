@@ -72,12 +72,6 @@ let explicit_cache_ttl_if_enabled ~(config : Provider_config.t) =
      | Capabilities.Kimi_prompt_cache_options -> None)
 ;;
 
-let bare_model_id model_id =
-  if String.starts_with ~prefix:"models/" model_id
-  then String.sub model_id 7 (String.length model_id - 7)
-  else model_id
-;;
-
 let vertex_target_of_base_url ~base_url =
   let trimmed = Agent_core_strings.trim_trailing_slashes base_url in
   match Vertex_endpoint.parse_base_url trimmed with
@@ -103,17 +97,11 @@ let cached_contents_url ~base_url =
 ;;
 
 let model_resource_name ?base_url model_id =
+  let model = Complete_sampling.gemini_model_resource model_id in
   match Option.bind base_url (fun base_url -> vertex_target_of_base_url ~base_url) with
   | Some (_host, project, region) ->
-    Printf.sprintf
-      "projects/%s/locations/%s/publishers/google/models/%s"
-      project
-      region
-      (bare_model_id model_id)
-  | None ->
-    if String.starts_with ~prefix:"models/" model_id
-    then model_id
-    else "models/" ^ model_id
+    Printf.sprintf "projects/%s/locations/%s/publishers/google/%s" project region model
+  | None -> model
 ;;
 
 let prefix_components (prefix : Backend_gemini.cacheable_prefix) =

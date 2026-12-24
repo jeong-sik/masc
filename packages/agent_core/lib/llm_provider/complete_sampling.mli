@@ -12,6 +12,10 @@ type gemini_target =
   ; model_resource : string
   }
 
+(** The name the Gemini API gives a model, [models/<model_id>]. A [model_id]
+    already written that way comes back unchanged. *)
+val gemini_model_resource : string -> string
+
 (** Canonical model target shared by generation and input measurement. *)
 val gemini_target : config:Provider_config.t -> gemini_target
 

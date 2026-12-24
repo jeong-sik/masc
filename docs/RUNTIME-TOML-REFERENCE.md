@@ -358,7 +358,7 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   `Muse turn usage` shows the three apart. When the host reports no occupancy,
   the input of the turn's last request stands in for it. The file's format is
   the host's own and unpublished: MASC reads the record versions it was
-  checked against (muse 1.4.25) and, for any other, logs
+  checked against (muse 1.4.25 and 1.5.1) and, for any other, logs
   `Muse turn usage unreadable` with the reason and leaves the turn without
   counts instead of writing zeros. The same holds when an observer's journal is
   missing, cannot be read or links observers of its own: the whole turn is
@@ -374,7 +374,10 @@ answer's current window and weekly window become the account's usage rows,
 each at the `usedPercent` the CLI states, 100 or more included. A window at
 100 percent or more rests the account until that window's reset, the way a
 spent `usage-read` window does. A prompt the host refuses over a spent
-subscription rests it too, until the reset the refusal states.
+subscription rests it too, until the reset the refusal states. An answer
+without an allowance (`allowance` null, `reason` `server_sent_no_usage`)
+leaves the rows and the rest as they are: a spent account answered so for a
+day and a half (2026-12-23 and 24).
 
 `mistral_vibe` takes the Keeper's native tool posture as its own tool
 allowlist (vibe-acp 3.1.0 and 3.1.5, measured offline 2026-11-26). The host

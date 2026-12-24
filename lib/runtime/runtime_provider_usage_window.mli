@@ -307,7 +307,11 @@ val decode_muse_usage : Yojson.Safe.t -> (float * report, decode_error) result
     the moment the host took it: [allowance.asOfMs] in epoch seconds, which
     {!record} takes as [observed_at] so a reset is weighed against the host's
     own clock. [schemaVersion] must be 1. A null or absent [allowance] is
-    {!Not_stated} with the answer's [reason]. [allowance.window] is the
+    {!Not_stated} with the answer's [reason], never a report without windows:
+    an account refused as spent until 2026-12-28 answered
+    ["server_sent_no_usage"] at every read of 2026-12-23 and 24 (muse 1.5.1 to
+    1.5.5), so that reason does not say the account has allowance left, and
+    the windows already held stand. [allowance.window] is the
     current window, kept as {!Provider_label} ["window"] because the answer
     states no length, and [allowance.weekly] is {!Seven_day}. Each is
     {!Percent} [usedPercent] (an integer of 0 or more; above 100 is valid

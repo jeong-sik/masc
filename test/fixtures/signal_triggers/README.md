@@ -26,8 +26,8 @@ git show 19b2885f399:addons/signal-triggers/bridge.py > SRC/bridge.py   # also d
 python3 -I gen_signal_goldens.py SRC test/fixtures/signal_triggers
 ```
 
-Python 3.14.4 wrote them. The Python bridge is deleted in layer 6l; the
-files stay as the record of what it sent.
+Python 3.14.4 wrote them. These files are the record
+of what that bridge sent.
 
 ## Codecs
 

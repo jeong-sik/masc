@@ -3,6 +3,7 @@ module Buf_read = Eio.Buf_read
 module Delivery = Signal_bridge_delivery
 module Flow = Signal_flow_laws
 module Mqtt = Signal_triggers.Mqtt
+module Source = Signal_bridge_source
 module Sse = Signal_triggers.Sse
 module Trouble = Signal_bridge_trouble
 module Web = Signal_bridge_web
@@ -61,23 +62,28 @@ let encode_problem = function
 
 let id_bytes = 5
 
-let connect_packet () =
+let connect_packet login =
   match Mqtt.subscriber_client_id (Crypto_rng.generate id_bytes) with
   | None -> invalid_arg "Signal_bridge.Streams: a client id takes five bytes"
   | Some client_id ->
-    Trouble.or_fail (Result.map_error encode_problem (Mqtt.encode_connect ~client_id ~keepalive Mqtt.Anonymous))
+    Trouble.or_fail (Result.map_error encode_problem (Mqtt.encode_connect ~client_id ~keepalive login))
 
 let or_say problem read = Trouble.or_fail (Result.map_error problem read)
 
-let mqtt_connection t (broker : Address.t) subscription ~worked =
+let to_broker t ~sw (broker : Source.broker) ips =
+  let net = Eio.Stdenv.net (Delivery.env t) in
+  let plain = Address.first ips (fun ip -> Eio.Net.connect ~sw net (`Tcp (ip, broker.address.port))) in
+  let plain = (plain :> Web.connection) in
+  if broker.tls then Web.secured (Delivery.web t) ~host:broker.address.host plain else plain
+
+let mqtt_connection t (broker : Source.broker) subscription ~worked =
   let net = Eio.Stdenv.net (Delivery.env t) in
   Eio.Switch.run (fun sw ->
-      let ips = Trouble.or_fail (Address.stands_for ~net broker) in
-      let flow = soon t (fun () ->
-          Address.first ips (fun ip -> Eio.Net.connect ~sw net (`Tcp (ip, broker.port)))) in
+      let ips = Trouble.or_fail (Address.stands_for ~net broker.address) in
+      let flow = soon t (fun () -> to_broker t ~sw broker ips) in
       let reader = Buf_read.of_flow ~max_size:longest_packet flow in
       soon t (fun () ->
-          Eio.Flow.copy_string (connect_packet ()) flow;
+          Eio.Flow.copy_string (connect_packet broker.login) flow;
           or_say connect_problem (Wire.next reader Mqtt.read_connack);
           Eio.Flow.copy_string (Mqtt.encode_subscribe subscription) flow);
       let rec packets () =
@@ -90,7 +96,7 @@ let mqtt_connection t (broker : Address.t) subscription ~worked =
         let packet = or_say length_problem (soon t (fun () -> Wire.next reader Mqtt.read_packet)) in
         (match or_say packet_problem (Mqtt.receive subscription packet) with
          | Mqtt.Publish_received publish ->
-           (match Mqtt.signal ~broker:(Address.to_string broker) subscription publish with
+           (match Mqtt.signal ~broker:(Address.to_string broker.address) subscription publish with
             | Some signal -> Delivery.pass t signal
             | None -> ())
          | Mqtt.Reply_received Mqtt.Suback -> worked := true

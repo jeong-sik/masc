@@ -13,7 +13,7 @@ type prompt_item = {
   file_value : string option;
   override_value : string option;
   file_path : string option;
-  source : string;
+  source : Prompts_graphql_t.prompt_source;
   has_override : bool;
   override_default_moved : bool;
   char_count : int;
@@ -30,6 +30,9 @@ type prompts_catalog = {
   prompts : prompt_item list;
   held_back : prompt_held_back list;
 }
+
+val prompt_source_text : Prompts_graphql_t.prompt_source -> string
+(** The word the prompt detail shows for the source. *)
 
 val encode_prompt_set : key:string -> value:string -> Yojson.Safe.t
 

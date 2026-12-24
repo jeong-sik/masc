@@ -104,6 +104,8 @@ type connector = {
   connector_id <json name="connectorId"> : string;
   display_name <json name="displayName"> : string;
   connection : connection;
+  enabled : bool;
+  config_state <json name="configState"> : config_state;
   error : string nullable;
   bindings : bindings nullable;
   gateway : gateway nullable;

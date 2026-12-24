@@ -57,7 +57,6 @@ let read ?(audit_limit = 10) () : Channel_gate_connector.snapshot * Channel_gate
     | Disabled -> Config_disabled
     | Invalid_configuration reason -> Config_invalid reason in
   let enabled = setting = Env_config_telegram.Enabled in
-  let unavailable_reason = Env_config_telegram.unavailable_reason_of_state setting in
   let credential_source = Env_config_telegram.credential_source () in
   let configured = Option.is_some (Env_config_telegram.bot_token_opt ()) in
   let available = enabled && configured && Result.is_ok binding_read in
@@ -68,9 +67,10 @@ let read ?(audit_limit = 10) () : Channel_gate_connector.snapshot * Channel_gate
     | Not_configured | Starting | Degraded _ -> false
   in
   let poll_error =
-    match unavailable_reason with
-    | Some reason -> reason
-    | None ->
+    match setting with
+    | Env_config_telegram.Disabled -> ""
+    | Env_config_telegram.Invalid_configuration detail -> detail
+    | Env_config_telegram.Enabled ->
       (match current with
        | Degraded detail -> detail
        | Not_configured -> "TELEGRAM_BOT_TOKEN is not configured"

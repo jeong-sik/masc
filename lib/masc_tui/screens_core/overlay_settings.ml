@@ -333,7 +333,12 @@ let form_field_of_schema_field ~(m : Model.t) (f : Wire_config.schema_field) :
       ~validators ~read_only:(not f.writable || f.secret) initial
   in
   let updated = { base with value } in
-  { updated with error = Form.validate_field updated }
+  let error =
+    match Config_store.unread_value_notice m.config f with
+    | Some _ as notice -> notice
+    | None -> Form.validate_field updated
+  in
+  { updated with error }
 
 let inspector_schema_fields (m : Model.t) =
   Config_store.inspector_fields m.config

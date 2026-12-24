@@ -60,6 +60,11 @@ val next_reconnect_attempt : prev_attempt:int -> reached_live:bool -> int
 (** Reset retry attempt counter to [1] after a connection reached healthy live
     state; otherwise increment [prev_attempt]. *)
 
+val is_retryable_http_status : int -> bool
+(** Whether a non-streaming HTTP status on an SSE endpoint is transient
+    ([408], [429], or [5xx]) and should schedule a reconnect rather than
+    stopping the stream with {!Health.Disconnected}. *)
+
 type hub_event =
   | Freshness of {
       stream : Stream_spec.kind;

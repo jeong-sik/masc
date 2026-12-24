@@ -1400,9 +1400,7 @@ export function KeeperPromptView({
       || (effectiveIndexObs.kind === 'value' && effectiveIndexObs.data.entries.length === 0))
 
   const notCapturedMessage =
-    effectiveIndexObs.kind === 'absent' && effectiveIndexObs.reason?.trim().toLowerCase() === 'not found'
-      ? '아직 조립한 턴이 없거나 실행 중인 서버 빌드가 /prompt-captures 경로를 지원하지 않습니다.'
-      : `아직 조립한 턴이 없습니다${effectiveIndexObs.kind === 'absent' && effectiveIndexObs.reason ? `: ${effectiveIndexObs.reason}` : '.'}`
+    `아직 조립한 턴이 없습니다${effectiveIndexObs.kind === 'absent' && effectiveIndexObs.reason ? `: ${effectiveIndexObs.reason}` : '.'}`
 
   const showUnreported =
     timeline.length === 0

@@ -227,7 +227,6 @@ let read_status ~audit_limit =
     | Disabled -> Config_disabled
     | Invalid_configuration reason -> Config_invalid reason in
   let enabled = setting = Env_config_imessage.Enabled in
-  let unavailable_reason = Env_config_imessage.unavailable_reason_of_state setting in
   let startup_error = Atomic.get startup_error in
   let startup_ok = Option.is_none startup_error in
   let poll_state = Atomic.get poll_state_ref in
@@ -264,12 +263,14 @@ let read_status ~audit_limit =
     match startup_error with
     | Some message -> message
     | None ->
-      (match unavailable_reason with
-       | Some reason ->
-         [ binding_error; Some reason ]
+      (match setting with
+       | Env_config_imessage.Disabled ->
+         Option.value binding_error ~default:""
+       | Env_config_imessage.Invalid_configuration detail ->
+         [ binding_error; Some detail ]
          |> List.filter_map Fun.id
          |> String.concat "; "
-       | None ->
+       | Env_config_imessage.Enabled ->
          [ binding_error
          ; (if String.equal chat_db_error "" then None else Some chat_db_error)
          ; (if String.equal reply_mode_error "" then None else Some reply_mode_error)

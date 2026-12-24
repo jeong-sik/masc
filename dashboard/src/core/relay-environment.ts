@@ -295,12 +295,15 @@ function executeGraphqlOperation(
     const controller = new AbortController()
     let active = true
     const startEpoch = currentSessionEpoch()
-    const timeoutMs = timeoutFromCacheConfig(cacheConfig)
+    const isQuery = params.operationKind === 'query'
+    // Relay deduplicates queries by environment and request identifier, so
+    // shared transport deadlines apply only to non-deduplicated mutations.
+    // Query callers enforce per-caller deadlines via `fetchRelayQuery`.
+    const timeoutMs = isQuery ? undefined : timeoutFromCacheConfig(cacheConfig)
     const fetchImpl = fetchImplFromCacheConfig(cacheConfig)
     const noStore = noStoreFromCacheConfig(cacheConfig)
     const operationName = params.name || undefined
 
-    const isQuery = params.operationKind === 'query'
     const options = { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl }
     const send = (document: GraphqlDocument) => {
       if (isQuery) {

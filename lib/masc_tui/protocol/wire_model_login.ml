@@ -19,7 +19,7 @@ type request = Write of Wire_runtime.setup_login_input | Stop
 
 let ( let* ) = Result.bind
 let base_path = "/api/v1/setup/host-accounts/login"
-let start_path = base_path ^ "?auth_hints=1"
+let start_path = base_path
 
 let start_body { into; rows; columns } =
   let into =

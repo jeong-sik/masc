@@ -3375,6 +3375,99 @@ let test_machine_stream_pins_view_scope () =
           ("server", "other") (expected_instance, observed_instance)
     | _ -> Alcotest.fail "expected workspace mismatch receipt")
 
+let test_sse_hub_stops_on_permanent_4xx () =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn env#clock 5. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let listener =
+    Eio.Net.listen ~sw ~backlog:2 env#net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  in
+  let port =
+    match Eio.Net.listening_addr listener with
+    | `Tcp (_, port) -> port
+    | `Unix _ -> Alcotest.fail "expected TCP listener"
+  in
+  let request_count = Atomic.make 0 in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+      let rec accept () =
+        Eio.Net.accept_fork ~sw listener
+          ~on_error:(function End_of_file -> () | exn -> raise exn)
+          (fun flow _ ->
+            let reader = Eio.Buf_read.of_flow flow ~max_size:4096 in
+            ignore (Eio.Buf_read.line reader : string);
+            Eio.Buf_read.lines reader
+            |> Seq.take_while (fun line -> line <> "")
+            |> Seq.iter ignore;
+            let n = Atomic.fetch_and_add request_count 1 + 1 in
+            let status, body =
+              match n with
+              | 1 -> ("404 Not Found", {|{"error":"not_found"}|})
+              | 2 -> ("403 Forbidden", {|{"error":"forbidden"}|})
+              | _ -> Alcotest.fail "permanent 4xx stream must not reconnect"
+            in
+            Eio.Flow.copy_string
+              (Printf.sprintf
+                 "HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+                 status (String.length body) body)
+              flow);
+        accept ()
+      in
+      accept ());
+  let io = Io_domain.start ~sw ~env in
+  let endpoint = Http_client.make_endpoint ~host:"127.0.0.1" ~port () in
+  let hub = Sse_hub.create ~io ~clock:env#clock ~endpoint in
+  let run_and_expect spec expected_status =
+    let stopped, resolve_stopped = Eio.Promise.create () in
+    let reconnecting = Atomic.make false in
+    let on_event = function
+      | Sse_hub.Freshness { freshness = Health.Reconnecting _; _ } ->
+          Atomic.set reconnecting true
+      | Sse_hub.Freshness { freshness = Health.Disconnected { reason; _ }; _ } ->
+          if not (Eio.Promise.is_resolved stopped) then
+            Eio.Promise.resolve resolve_stopped reason
+      | Sse_hub.Freshness
+          {
+            freshness =
+              ( Health.Connecting | Health.Live _ | Health.Stale _
+              | Health.Workspace_mismatch _ );
+            _;
+          }
+      | Sse_hub.Observer_handshake _ | Sse_hub.Observer_delivery _
+      | Sse_hub.Fleet_event _ | Sse_hub.Raw_frame _ ->
+          ()
+    in
+    (match Sse_hub.sync_streams hub ~on_event [ spec ] with
+    | Ok _ -> ()
+    | Error message -> Alcotest.fail message);
+    let reason = Eio.Promise.await stopped in
+    Alcotest.(check bool) "no Reconnecting emitted on permanent 4xx" false
+      (Atomic.get reconnecting);
+    (match reason with
+    | Health.Http_status actual ->
+        Alcotest.(check int) "terminal Disconnected carries HTTP status"
+          expected_status actual
+    | Health.Connect_refused | Health.Timeout | Health.Timeout_detail _
+    | Health.Stream_eof | Health.Protocol_error _ | Health.Other_io _ ->
+        Alcotest.fail "expected Health.Http_status disconnect reason");
+    let diff =
+      match Sse_hub.sync_streams hub ~on_event [ spec ] with
+      | Ok d -> d
+      | Error message -> Alcotest.fail message
+    in
+    Alcotest.(check int) "unchanged sync does not restart rejected stream" 0
+      (List.length diff.to_start);
+    ignore
+      (Sse_hub.sync_streams hub ~on_event:ignore []
+        : (Sse_hub.sync_diff, string) result)
+  in
+  Fun.protect
+    ~finally:(fun () -> Sse_hub.shutdown hub)
+    (fun () ->
+      run_and_expect (Sse_hub.Stream_spec.logs ()) 404;
+      run_and_expect Sse_hub.Stream_spec.model_metrics 403;
+      Alcotest.(check int) "exactly 2 total HTTP attempts (zero retries)" 2
+        (Atomic.get request_count))
+
 let test_queue_drawer_walks_all_http_pages () =
   let alpha = "alpha" and beta = "beta" and stalled = "stalled" in
   let start keeper = "/api/v1/keepers/" ^ keeper ^ "/chat/operations?state=queued" in
@@ -4003,7 +4096,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   (match outputs with
   | [ (_, u1, c1); (_, u2, c2); (_, u3, c3); (t4, u4, c4) ] ->
       Alcotest.(check (option string))
-        "raw output chunk does not race ?auth_hints=1 with half-URL scrape"
+        "raw output chunk does not race structured auth hints with half-URL scrape"
         None u1;
       Alcotest.(check (option string))
         "raw output chunk does not scrape unguarded device code" None c1;
@@ -5981,6 +6074,8 @@ let () =
             `Quick test_sse_disconnect_uses_the_subscription_owner;
           Alcotest.test_case "machine streams pin the view scope through reconnect"
             `Quick test_machine_stream_pins_view_scope;
+          Alcotest.test_case "SSE streams stop with Disconnected on permanent HTTP 4xx"
+            `Quick test_sse_hub_stops_on_permanent_4xx;
           Alcotest.test_case "setup login stream propagates non-terminal error & delivers terminal receipt once"
             `Quick test_setup_login_stream_error_and_single_delivery;
           Alcotest.test_case "setup login EOF closes only the matching input form"

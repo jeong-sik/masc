@@ -1871,6 +1871,19 @@ let string_of_field_value = function
   | Wire_config.Val_secret _ -> ""
   | Wire_config.Val_null -> ""
 
+let unread_value_notice t (f : Wire_config.schema_field) =
+  if
+    f.secret
+    || Wire_config.value_fits_kind ~kind:f.kind f.value
+    || String_map.mem f.full_key t.dirty_fields
+  then None
+  else
+    let written = string_of_field_value f.value in
+    Some
+      (Say.make
+         ~ko:(Printf.sprintf "읽지 못한 값: %s" written)
+         ~en:(Printf.sprintf "Unreadable value: %s" written))
+
 let string_of_staged_op = function
   | Wire_config.Set_scalar { value; _ } -> value
   | Wire_config.Set_int { value; _ } -> Int.to_string value

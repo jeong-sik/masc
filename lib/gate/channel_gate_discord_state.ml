@@ -307,7 +307,6 @@ let read_status ~audit_limit =
     | None, Env_config_discord.Disabled -> Channel_gate_connector.Config_disabled
     | None, Env_config_discord.Enabled -> Channel_gate_connector.Config_enabled
   in
-  let unavailable_reason = Env_config_discord.unavailable_reason () in
   let credential_source = Env_config_discord.credential_source () in
   let token_present = Option.is_some (bot_token_opt ()) in
   let transport_available =
@@ -321,9 +320,10 @@ let read_status ~audit_limit =
      only reports gateway freshness and is not used for control flow. *)
   let updated_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ()) in
   let gateway_error =
-    match unavailable_reason with
-    | Some reason -> reason
-    | None ->
+    match connector_state with
+    | Env_config_discord.Disabled -> ""
+    | Env_config_discord.Invalid_configuration detail -> detail
+    | Env_config_discord.Enabled ->
       (match gateway_state with
        | Disconnected ->
          if token_present then "" else "DISCORD_BOT_TOKEN is unset or empty"

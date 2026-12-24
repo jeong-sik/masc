@@ -437,7 +437,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     expect(server.reads).toEqual([])
   })
 
-  it('shows clear server-build diagnostic instead of ": not found" when both /prompt-captures 404s and turn-records are empty', async () => {
+  it('surfaces the absent reason directly when /prompt-captures returns 404 and turn-records are empty', async () => {
     serve({
       index: () => jsonResponse({ error: 'not found' }, 404),
       turnRecords: () => jsonResponse(emptyTurnRecords()),
@@ -445,8 +445,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     mount()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).not.toBeNull())
     const text = textOf('keeper-prompt-not-captured').trim()
-    expect(text).toBe('아직 조립한 턴이 없거나 실행 중인 서버 빌드가 /prompt-captures 경로를 지원하지 않습니다.')
-    expect(text).not.toContain(': not found')
+    expect(text).toBe('아직 조립한 턴이 없습니다: not found')
   })
 
   it('retains loaded 60-turn captured timeline and nextLimit when expanding to 180 fails with 503, then recovers on retry', async () => {

@@ -1,8 +1,10 @@
+import { fetchQuery } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import rosterQuery, { type KeepersApiRosterQuery } from '../__generated__/KeepersApiRosterQuery.graphql'
 import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
 import {
   fetchRelayQuery,
+  getRelayEnvironment,
   GRAPHQL_GET_URL_LIMIT,
   resetRelayEnvironmentForTest,
 } from './relay-environment'
@@ -96,5 +98,42 @@ describe('callers of a shared Relay request', () => {
     for (const answer of await Promise.all([a, b])) {
       expect(answer).toMatchObject({ ok: false, error: { kind: 'epoch_stale' } })
     }
+  })
+
+  it('ignores cacheConfig.metadata.timeoutMs on queries so a shared execution never aborts later subscribers', async () => {
+    const { release, fetchImpl, aborted } = heldRead()
+    const rawValues: unknown[] = []
+    const rawErrors: unknown[] = []
+    const sub = fetchQuery<KeepersApiRosterQuery>(
+      getRelayEnvironment(),
+      rosterQuery,
+      { name: 'same' },
+      {
+        fetchPolicy: 'network-only',
+        networkCacheConfig: {
+          force: true,
+          metadata: { fetchImpl, timeoutMs: 10 },
+        },
+      },
+    ).subscribe({
+      next: (data) => rawValues.push(data),
+      error: (error: unknown) => rawErrors.push(error),
+    })
+
+    const later = fetchRelayQuery<KeepersApiRosterQuery>(
+      rosterQuery,
+      { name: 'same' },
+      { fetchImpl, timeoutMs: 100 },
+    )
+
+    await vi.advanceTimersByTimeAsync(20)
+    expect(aborted()).toBe(false)
+    expect(rawErrors).toEqual([])
+
+    release()
+    expect(await later).toMatchObject({ ok: true, value: { keepers: null } })
+    expect(rawValues).toEqual([{ keepers: null }])
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    sub.unsubscribe()
   })
 })

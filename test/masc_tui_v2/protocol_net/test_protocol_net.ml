@@ -2777,6 +2777,21 @@ let test_sse_hub_and_http_client () =
     (Sse_hub.next_reconnect_attempt ~prev_attempt:8 ~reached_live:true);
   Alcotest.(check int) "non-live increments attempt" 9
     (Sse_hub.next_reconnect_attempt ~prev_attempt:8 ~reached_live:false);
+  (* Retry policy: transient 408/429/5xx reconnect; permanent 4xx stop *)
+  List.iter
+    (fun status ->
+      Alcotest.(check bool)
+        (Printf.sprintf "permanent HTTP %d is not retryable" status)
+        false
+        (Sse_hub.is_retryable_http_status status))
+    [ 400; 401; 403; 404; 405; 409; 410; 422 ];
+  List.iter
+    (fun status ->
+      Alcotest.(check bool)
+        (Printf.sprintf "transient HTTP %d is retryable" status)
+        true
+        (Sse_hub.is_retryable_http_status status))
+    [ 408; 429; 500; 502; 503; 504 ];
   (* Http_client header name & value CTL/NUL sanitization *)
   let ep =
     Http_client.make_endpoint ~host:"127.0.0.1" ~port:8935
@@ -3624,10 +3639,10 @@ let test_round3_wire_config_unset_sentinels () =
                   "type": "boolean",
                   "secret": false,
                   "writable": true,
-                  "current_value": "unset (provider default)",
+                  "current_value": null,
                   "default_value": "unset (provider default)",
                   "provenance": "default",
-                  "value_state": "inherited",
+                  "value_state": "optional_unset",
                   "reload_scope": "restart_required",
                   "description": "Enable thinking"
                 },
@@ -3640,8 +3655,8 @@ let test_round3_wire_config_unset_sentinels () =
                   "range": { "kind": "float", "min_inclusive": 1.0, "min_exclusive": null, "max_inclusive": 600.0 },
                   "secret": false,
                   "writable": false,
-                  "current_value": "(none)",
-                  "default_value": "(none)",
+                  "current_value": null,
+                  "default_value": null,
                   "provenance": "default",
                   "value_state": "optional_unset",
                   "reload_scope": "restart_required",
@@ -3654,10 +3669,10 @@ let test_round3_wire_config_unset_sentinels () =
                   "type": "integer",
                   "secret": false,
                   "writable": true,
-                  "current_value": "(unset)",
+                  "current_value": null,
                   "default_value": "5",
                   "provenance": "default",
-                  "value_state": "inherited",
+                  "value_state": "optional_unset",
                   "reload_scope": "restart_required",
                   "description": "Batch limit"
                 },
@@ -3668,7 +3683,7 @@ let test_round3_wire_config_unset_sentinels () =
                   "type": "float",
                   "secret": false,
                   "writable": true,
-                  "current_value": "(failsafe 30)",
+                  "current_value": null,
                   "default_value": "(failsafe 30)",
                   "provenance": "default",
                   "value_state": "inherited",
@@ -3682,7 +3697,7 @@ let test_round3_wire_config_unset_sentinels () =
       }|}
   in
   let decoded =
-    expect_ok "R3-P1-1 unset sentinel schema"
+    expect_ok "typed null current_value with display default_value schema"
       (Wire_config.decode_config_schema non_secret_schema)
   in
   let keeper_fields =
@@ -3694,15 +3709,112 @@ let test_round3_wire_config_unset_sentinels () =
     List.find (fun (f : Wire_config.schema_field) -> String.equal f.full_key k)
       keeper_fields
   in
-  Alcotest.(check bool) "turn.enable_thinking unset sentinel -> Val_null" true
+  Alcotest.(check bool) "turn.enable_thinking null -> Val_null" true
     ((find_f "turn.enable_thinking").value = Wire_config.Val_null);
-  Alcotest.(check bool) "MASC_KEEPER_BODY_TIMEOUT_SEC (none) -> Val_null" true
+  Alcotest.(check bool) "turn.enable_thinking display default preserved" true
+    ((find_f "turn.enable_thinking").default_value
+     = Some (Wire_config.Val_string "unset (provider default)"));
+  Alcotest.(check bool) "MASC_KEEPER_BODY_TIMEOUT_SEC null -> Val_null" true
     ((find_f "MASC_KEEPER_BODY_TIMEOUT_SEC").value = Wire_config.Val_null);
-  Alcotest.(check bool) "turn.batch_limit (unset) -> Val_null" true
+  Alcotest.(check bool) "turn.batch_limit null -> Val_null" true
     ((find_f "turn.batch_limit").value = Wire_config.Val_null);
-  Alcotest.(check bool) "non-secret display string preserved as Val_string" true
-    ((find_f "turn.stream_idle_timeout_sec").value
-     = Wire_config.Val_string "(failsafe 30)");
+  Alcotest.(check bool) "turn.stream_idle_timeout_sec display default preserved" true
+    ((find_f "turn.stream_idle_timeout_sec").default_value
+     = Some (Wire_config.Val_string "(failsafe 30)"));
+  (* A written or shipped value its kind cannot read stays in its row as it was
+     written, and the row beside it still opens. *)
+  let sample_and_beside ~label ~field_type ?options ~cur_json ~shipped_json () =
+    let options_field =
+      match options with
+      | Some opts ->
+          Printf.sprintf {|"enum_values": [%s],|}
+            (String.concat "," (List.map (Printf.sprintf "%S") opts))
+      | None -> ""
+    in
+    let schema =
+      expect_ok label
+        (Wire_config.decode_config_schema
+           (parse_json
+              (Printf.sprintf
+                 {|{
+                   "target": "runtime", "file_exists": true, "file_sha256": "abc",
+                   "categories": [{
+                     "id": "keepers_autonomy", "title": "Keepers", "field_count": 2,
+                     "fields": [{
+                       "table": "turn", "key": "sample", "full_key": "turn.sample",
+                       "type": %S, %s "secret": false, "writable": true,
+                       "current_value": %s, "default_value": null,
+                       "shipped_value": %s,
+                       "provenance": "default", "value_state": "optional_unset",
+                       "reload_scope": "restart_required", "description": "sample"
+                     }, {
+                       "table": "turn", "key": "beside", "full_key": "turn.beside",
+                       "type": "string", "secret": false, "writable": true,
+                       "current_value": "ok", "default_value": null,
+                       "provenance": "project", "value_state": "written_unshipped",
+                       "reload_scope": "restart_required", "description": "beside"
+                     }]
+                   }]
+                 }|}
+                 field_type options_field cur_json shipped_json)))
+    in
+    match
+      List.concat_map
+        (fun (section : Wire_config.schema_section) -> section.fields)
+        schema.sections
+    with
+    | [ sample; beside ] ->
+        Alcotest.(check bool) (label ^ ": the row beside it opens") true
+          (beside.Wire_config.value = Wire_config.Val_string "ok");
+        sample
+    | rows -> Alcotest.failf "%s: expected two rows, got %d" label (List.length rows)
+  in
+  let fits (f : Wire_config.schema_field) =
+    Wire_config.value_fits_kind ~kind:f.kind f.value
+  in
+  let listed =
+    sample_and_beside ~label:"listed enum values" ~field_type:"enum"
+      ~options:[ "low"; "high" ] ~cur_json:{|"low"|} ~shipped_json:{|"high"|} ()
+  in
+  Alcotest.(check bool) "a listed enum value is read" true (fits listed);
+  List.iter
+    (fun (label, field_type, options, written, kept) ->
+      let current =
+        sample_and_beside ~label:("current_value " ^ label) ~field_type ?options
+          ~cur_json:written ~shipped_json:"null" ()
+      in
+      Alcotest.(check bool) ("current_value keeps " ^ label) true
+        (current.value = kept);
+      Alcotest.(check bool) ("current_value is not read: " ^ label) false
+        (fits current);
+      let shipped =
+        sample_and_beside ~label:("shipped_value " ^ label) ~field_type ?options
+          ~cur_json:"null" ~shipped_json:written ()
+      in
+      Alcotest.(check bool) ("shipped_value keeps " ^ label) true
+        (shipped.shipped_value = Some kept);
+      Alcotest.(check bool) ("an unwritten value fits: " ^ label) true (fits shipped))
+    [
+      ( "boolean text",
+        "boolean",
+        None,
+        {|"unset (provider default)"|},
+        Wire_config.Val_string "unset (provider default)" );
+      ("integer text", "integer", None, {|"(unset)"|}, Wire_config.Val_string "(unset)");
+      ( "float text",
+        "float",
+        None,
+        {|"(failsafe 30)"|},
+        Wire_config.Val_string "(failsafe 30)" );
+      ( "unlisted enum value",
+        "enum",
+        Some [ "low"; "high" ],
+        {|"bogus"|},
+        Wire_config.Val_string "bogus" );
+      ("list text", "string_list", None, {|"(empty)"|}, Wire_config.Val_string "(empty)");
+      ("boolean number", "boolean", None, "3", Wire_config.Val_structured (`Int 3));
+      ("string number", "string", None, "3", Wire_config.Val_structured (`Int 3));
+    ];
   (* Secret field MUST still reject sentinel-looking raw strings on current_value *)
   List.iter
     (fun raw_cur ->
@@ -7035,8 +7147,9 @@ let test_connector_server_rows_decode () =
     parse_json
       (Printf.sprintf
          {|{"data":{"gateConnectors":[{"connectorId":"discord",
-            "displayName":"Discord","connection":"CONNECTED","error":null,
-            "bindings":%s,"gateway":null}]}}|}
+            "displayName":"Discord","connection":"CONNECTED",
+            "enabled":true,"configState":{"state":"ENABLED","reason":null},
+            "error":null,"bindings":%s,"gateway":null}]}}|}
          bindings)
   in
   let read targets =
@@ -7132,18 +7245,39 @@ let test_connector_server_rows_decode () =
    | Ok (Some (Wire_runtime.Bindings_read _ | Wire_runtime.Bindings_unreadable _)) ->
        Alcotest.fail "null bindings must read as a connector without rows"
    | Error message -> Alcotest.fail message);
-  let slack_gateway config_state =
+  let slack_gateway ?(row_enabled = true) ?row_config_state config_state =
+    let top_config_state =
+      match row_config_state with
+      | Some s -> s
+      | None -> {|{"state":"ENABLED","reason":null}|}
+    in
     parse_json
       (Printf.sprintf
          {|{"data":{"gateConnectors":[{"connectorId":"slack",
-            "displayName":"Slack","connection":"OFFLINE","error":null,
+            "displayName":"Slack","connection":"OFFLINE",
+            "enabled":%b,"configState":%s,"error":null,
             "bindings":null,
             "gateway":{"state":"DISCONNECTED","botTokenPresent":null,
               "configState":%s,
               "triggerPolicy":"mention_or_thread","lastReadyAt":null,
               "directory":null}}]}}|}
-         config_state)
+         row_enabled top_config_state config_state)
   in
+  (match
+     Wire_runtime.decode_connectors
+       (slack_gateway ~row_enabled:false
+          ~row_config_state:{|{"state":"DISABLED","reason":null}|}
+          {|{"state":"DISABLED","reason":null}|})
+   with
+  | Ok [ row ] ->
+      Alcotest.(check bool) "disabled row enabled=false" false row.enabled;
+      Alcotest.(check (option string)) "disabled row error=None" None row.error;
+      (match row.config_state with
+      | Wire_runtime.Config_disabled -> ()
+      | Wire_runtime.Config_enabled | Wire_runtime.Config_invalid _ ->
+          Alcotest.fail "expected row config_state Config_disabled")
+  | Ok ([] | _ :: _ :: _) -> Alcotest.fail "expected one disabled connector row"
+  | Error message -> Alcotest.fail message);
   let decode_config_state json =
     match Wire_runtime.decode_connectors json with
     | Ok [ { Wire_runtime.gateway = Some gw; _ } ] -> Ok gw.Wire_runtime.config_state

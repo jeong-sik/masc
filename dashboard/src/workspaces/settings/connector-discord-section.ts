@@ -43,7 +43,6 @@ import {
   triggerPolicyLabelKo,
   useConnectorAudit,
   useConnectorNameDirectory,
-  visibleConnectorRowError,
   type ConnectorAuditEntry,
   type ConnectorSectionProps,
 } from './connectors-shared'
@@ -506,7 +505,7 @@ export function DiscordConnectorSection({
   const directoryBadge = !discordDisabled && configInvalidReason === null && directory
     ? directoryBadgeOf(directory.guild_count, directory.directory_state)
     : null
-  const visibleRowError = visibleConnectorRowError(row, discordDisabled)
+  const visibleRowError = row.error.trim()
   const extraRowError =
     configInvalidReason !== null && visibleRowError === configInvalidReason ? '' : visibleRowError
   const tokenBusy = tokenSaving || tokenDeleting

@@ -383,15 +383,6 @@ let parse_bool_string s =
   | "false" -> Some false
   | _ -> None
 
-let is_unset_display_string s =
-  match String.lowercase_ascii (String.trim s) with
-  | "" | "(none)" | "none" | "(unset)" | "unset" | "(empty)" | "<none>"
-  | "<unset>" ->
-      true
-  | lower ->
-      String.starts_with ~prefix:"unset " lower
-      || String.starts_with ~prefix:"unset(" lower
-
 let decode_field_value ~kind ~secret ~allow_display_string raw =
   let is_secret = secret || is_secret_kind kind in
   if is_secret then decode_secret_state raw
@@ -402,29 +393,25 @@ let decode_field_value ~kind ~secret ~allow_display_string raw =
     | Field_bool, `String s -> (
         match parse_bool_string s with
         | Some b -> Ok (Val_bool b)
-        | None when is_unset_display_string s -> Ok Val_null
         | None when allow_display_string -> Ok (Val_string s)
-        | None -> Error (Printf.sprintf "invalid boolean display string %S" s))
+        | None -> Error (Printf.sprintf "invalid boolean value %S" s))
     | Field_int _, `Int i -> Ok (Val_int i)
     | Field_int _, `String s -> (
         match int_of_string_opt (String.trim s) with
         | Some i -> Ok (Val_int i)
-        | None when is_unset_display_string s -> Ok Val_null
         | None when allow_display_string -> Ok (Val_string s)
-        | None -> Error (Printf.sprintf "invalid integer display string %S" s))
+        | None -> Error (Printf.sprintf "invalid integer value %S" s))
     | Field_float _, `Float f when Float.is_finite f -> Ok (Val_float f)
     | Field_float _, `Int i -> Ok (Val_float (Float.of_int i))
     | Field_float _, `String s -> (
         match float_of_string_opt (String.trim s) with
         | Some f when Float.is_finite f -> Ok (Val_float f)
         | Some _ | None ->
-            if is_unset_display_string s then Ok Val_null
-            else if allow_display_string then Ok (Val_string s)
-            else Error (Printf.sprintf "invalid float display string %S" s))
+            if allow_display_string then Ok (Val_string s)
+            else Error (Printf.sprintf "invalid float value %S" s))
     | (Field_string | Field_text), `String s -> Ok (Val_string s)
     | Field_enum options, `String s ->
         if List.mem s options then Ok (Val_string s)
-        else if is_unset_display_string s then Ok Val_null
         else if allow_display_string then Ok (Val_string s)
         else Error (Printf.sprintf "enum value %S is not in allowed options" s)
     | Field_string_list, `List items ->
@@ -436,7 +423,6 @@ let decode_field_value ~kind ~secret ~allow_display_string raw =
             items
         in
         Ok (Val_string_list strs)
-    | Field_string_list, `String s when is_unset_display_string s -> Ok Val_null
     | Field_string_list, `String s when allow_display_string ->
         Ok (Val_string s)
     | Field_structured, (`Assoc _ | `List _ | `String _ as v) ->
@@ -446,6 +432,41 @@ let decode_field_value ~kind ~secret ~allow_display_string raw =
        | Field_enum _ | Field_string_list | Field_structured),
       bad ->
         field_type_error "field value" "matching field type" bad
+
+let value_fits_kind ~kind value =
+  match (kind, value) with
+  | Field_secret, _
+  | _, (Val_null | Val_secret _)
+  | Field_bool, Val_bool _
+  | Field_int _, Val_int _
+  | Field_float _, (Val_float _ | Val_int _)
+  | (Field_string | Field_text), Val_string _
+  | Field_string_list, Val_string_list _
+  | Field_structured, Val_structured _ ->
+      true
+  | Field_enum options, Val_string s -> List.mem s options
+  | Field_bool, (Val_int _ | Val_float _ | Val_string _ | Val_string_list _ | Val_structured _)
+  | Field_int _, (Val_bool _ | Val_float _ | Val_string _ | Val_string_list _ | Val_structured _)
+  | Field_float _, (Val_bool _ | Val_string _ | Val_string_list _ | Val_structured _)
+  | (Field_string | Field_text),
+    (Val_bool _ | Val_int _ | Val_float _ | Val_string_list _ | Val_structured _)
+  | Field_enum _, (Val_bool _ | Val_int _ | Val_float _ | Val_string_list _ | Val_structured _)
+  | Field_string_list, (Val_bool _ | Val_int _ | Val_float _ | Val_string _ | Val_structured _)
+  | Field_structured, (Val_bool _ | Val_int _ | Val_float _ | Val_string _ | Val_string_list _) ->
+      false
+
+(* A value some file holds. One the row's kind cannot read stays in its row as
+   it was written, because a person opens this screen to correct it and one bad
+   row must not keep the others from opening. [value_fits_kind] tells it from a
+   value that was read. A secret row still refuses anything but its state. *)
+let decode_written_value ~kind ~secret raw =
+  match decode_field_value ~kind ~secret ~allow_display_string:false raw with
+  | Ok _ as read -> read
+  | Error _ as refused when secret || is_secret_kind kind -> refused
+  | Error _ -> (
+      match raw with
+      | `String s -> Ok (Val_string s)
+      | other -> Ok (Val_structured other))
 
 let is_safe_secret_default_display s =
   match String.lowercase_ascii (String.trim s) with
@@ -509,10 +530,7 @@ let decode_schema_field_with_meta json =
   let* writable = required_bool_field json "writable" in
   let* raw_val = required_member json "current_value" in
   let is_secret = secret || is_secret_kind kind in
-  let* value =
-    decode_field_value ~kind ~secret ~allow_display_string:(not is_secret)
-      raw_val
-  in
+  let* value = decode_written_value ~kind ~secret raw_val in
   let* default_value =
     if not (has_field json "default_value") then Ok None
     else
@@ -524,6 +542,8 @@ let decode_schema_field_with_meta json =
             Error
               "secret redaction violation: raw string value is forbidden for secret field"
       | raw_def ->
+          (* [Config_schema_projection] can emit descriptive text for non-numeric
+             [default_value] rows when the registry default is not directly typed. *)
           let* dv =
             decode_field_value ~kind ~secret ~allow_display_string:true raw_def
           in
@@ -539,10 +559,7 @@ let decode_schema_field_with_meta json =
       match member "shipped_value" json with
       | `Null -> Ok None
       | raw_shipped ->
-          let* sv =
-            decode_field_value ~kind ~secret
-              ~allow_display_string:(not is_secret) raw_shipped
-          in
+          let* sv = decode_written_value ~kind ~secret raw_shipped in
           Ok (Some sv)
   in
   let* reload_scope =

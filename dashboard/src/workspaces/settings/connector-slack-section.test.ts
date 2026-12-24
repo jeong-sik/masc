@@ -769,7 +769,8 @@ describe('SlackConnectorSection', () => {
     const disabledRow: GateConnectorRow = {
       ...base,
       status: 'offline',
-      error: 'Slack connector disabled by [slack] enabled=false',
+      enabled: false,
+      error: '',
       gateway: {
         ...base.gateway!,
         enabled: false,
@@ -889,7 +890,7 @@ describe('SlackConnectorSection', () => {
         <${SlackConnectorSection}
           row=${{
             ...disabledRow,
-            error: 'app folder unreadable; Slack connector disabled by [slack] enabled=false',
+            error: 'app folder unreadable',
           }}
           canAdmin=${true}
           keeperNames=${['alpha']}
@@ -1063,7 +1064,8 @@ describe('SlackConnectorSection', () => {
     const disabledRow: GateConnectorRow = {
       ...base,
       status: 'offline',
-      error: 'Slack connector disabled by [slack] enabled=false',
+      enabled: false,
+      error: '',
       gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' }, gateway_state: 'disconnected' },
     }
     const onMutated = vi.fn()

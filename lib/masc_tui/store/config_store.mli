@@ -200,6 +200,10 @@ val field_label : lang:Say.lang -> Wire_config.schema_field -> string
 (** Localized human-readable leaf label for a property row (never raw dotted
     [full_key]). *)
 
+val unread_value_notice : t -> Wire_config.schema_field -> Say.t option
+(** The value a row's file holds when the row's kind cannot read it, as it was
+    written. [None] once a new value is staged. *)
+
 val visible_fields : t -> Wire_config.schema_field list
 val keeper_visible_fields : ?lang:Say.lang -> t -> Wire_config.schema_field list
 (** All fields flattened across every section of [schema.sections] (never

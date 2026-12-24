@@ -24,7 +24,6 @@ import {
 import { formatIsoTime } from '../runtime/types'
 import {
   useConnectorAudit,
-  visibleConnectorRowError,
   type ConnectorAuditEntry,
   type ConnectorSectionProps,
 } from './connectors-shared'
@@ -490,7 +489,7 @@ export function SimpleConnectorSection({
 
   const audit = useConnectorAudit(row.connector_id, refreshNonce)
   const statusBadge = simpleConnectionSummary(row)
-  const visibleError = invalidReason ?? visibleConnectorRowError(row, disabled)
+  const visibleError = invalidReason ?? row.error.trim()
   const telegramTokenPresent = botTokenPresent(row)
   const telegramCredBadge = telegramCredentialBadgeOf(row)
   const telegramTokenBusy = telegramTokenSaving || telegramTokenDeleting

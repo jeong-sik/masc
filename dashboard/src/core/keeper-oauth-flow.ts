@@ -29,7 +29,7 @@ import { signal } from '@preact/signals-react'
 import { subscribeObserverFrames, subscribeObserverReconnect, type ObserverFrame } from './observer'
 import { resourceCache } from './resource-cache'
 import { apiGet, apiMutate, ssePostHeaders, type ApiError } from './transport'
-import { extractDeviceCode, extractOAuthUrl, stripAnsi } from './setup-login-stream'
+import { parseHttpsUrl, stripAnsi } from './setup-login-stream'
 import type { Result } from '../lib/result'
 import { DEFAULT_ACCOUNT } from '../lib/oauth-account'
 import { isSseResponse, readSse } from '../lib/sse-reader'
@@ -531,8 +531,8 @@ export function startKeeperOAuthPopupFlow(params: {
 }
 
 /**
- * Streams `POST /api/v1/keepers/:k/github-login` SSE device flow, automatically
- * extracting the GitHub device URL & one-time code and opening the verification tab once.
+ * Streams `POST /api/v1/keepers/:k/github-login` SSE device flow, consuming
+ * server-emitted `auth_url` / `device_code` events and opening the verification tab once.
  */
 export function startKeeperGithubDeviceFlow(params: {
   readonly keeper: string
@@ -635,11 +635,7 @@ export function startKeeperGithubDeviceFlow(params: {
           return
         }
 
-        if (evName === 'output' && isRecord(parsed) && typeof parsed.text === 'string') {
-          const clean = stripAnsi(parsed.text)
-          const nextTail = `${state.logTail}${clean}`.slice(-1200)
-          const url = state.authorizeUrl ?? extractOAuthUrl(nextTail)
-          const code = state.deviceCode ?? extractDeviceCode(nextTail)
+        const maybeOpenAuthorizeUrl = (url: string | null): boolean => {
           let popupBlocked = state.popupBlocked
           if (url && !openedUrl && typeof window !== 'undefined' && typeof window.open === 'function') {
             openedUrl = true
@@ -650,14 +646,61 @@ export function startKeeperGithubDeviceFlow(params: {
               popupBlocked = true
             }
           }
+          return popupBlocked
+        }
+
+        if (evName === 'auth_url' && isRecord(parsed)) {
+          const url = state.authorizeUrl ?? parseHttpsUrl(parsed.url)
+          if (url && url !== state.authorizeUrl) {
+            const popupBlocked = maybeOpenAuthorizeUrl(url)
+            emit({
+              phase: 'awaiting_user',
+              authorizeUrl: url,
+              popupBlocked,
+              message: state.deviceCode
+                ? `GitHub 디바이스 코드 ${state.deviceCode}를 인증 페이지에 입력하세요 (완료 시 자동 반영).`
+                : 'GitHub 디바이스 인증을 진행하고 있습니다…',
+            })
+          }
+          return
+        }
+
+        if (evName === 'device_code' && isRecord(parsed)) {
+          const rawCode = typeof parsed.code === 'string' && parsed.code.trim().length > 0
+            ? parsed.code.trim()
+            : typeof parsed.user_code === 'string' && parsed.user_code.trim().length > 0
+              ? parsed.user_code.trim()
+              : null
+          const rawUri = typeof parsed.verification_uri === 'string'
+            ? parsed.verification_uri
+            : typeof parsed.url === 'string'
+              ? parsed.url
+              : null
+          const url = state.authorizeUrl ?? parseHttpsUrl(rawUri)
+          const code = state.deviceCode ?? rawCode
+          const popupBlocked = maybeOpenAuthorizeUrl(url)
+          if (code !== state.deviceCode || url !== state.authorizeUrl || popupBlocked !== state.popupBlocked) {
+            emit({
+              phase: 'awaiting_user',
+              authorizeUrl: url,
+              deviceCode: code,
+              popupBlocked,
+              message: code
+                ? `GitHub 디바이스 코드 ${code}를 인증 페이지에 입력하세요 (완료 시 자동 반영).`
+                : 'GitHub 디바이스 인증을 진행하고 있습니다…',
+            })
+          }
+          return
+        }
+
+        if (evName === 'output' && isRecord(parsed) && typeof parsed.text === 'string') {
+          const clean = stripAnsi(parsed.text)
+          const nextTail = `${state.logTail}${clean}`.slice(-1200)
           emit({
             phase: 'awaiting_user',
-            authorizeUrl: url,
-            deviceCode: code,
-            popupBlocked,
             logTail: nextTail,
-            message: code
-              ? `GitHub 디바이스 코드 ${code}를 인증 페이지에 입력하세요 (완료 시 자동 반영).`
+            message: state.deviceCode
+              ? `GitHub 디바이스 코드 ${state.deviceCode}를 인증 페이지에 입력하세요 (완료 시 자동 반영).`
               : 'GitHub 디바이스 인증을 진행하고 있습니다…',
           })
         }

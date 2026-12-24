@@ -377,7 +377,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
           },
         })
       }
-      if (url === '/api/v1/setup/accounts/login?auth_hints=1' && init?.method === 'POST') {
+      if (url === '/api/v1/setup/accounts/login' && init?.method === 'POST') {
         const signal = init.signal!
         loginSignals.push(signal)
         const stream = new ReadableStream<Uint8Array>({
@@ -568,7 +568,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
         verifyBodies.push(JSON.parse(String(init?.body)))
         return jsonResponse({})
       }
-      if (url === '/api/v1/setup/accounts/login?auth_hints=1' && init?.method === 'POST') {
+      if (url === '/api/v1/setup/accounts/login' && init?.method === 'POST') {
         const receipt = { login_id: 'nomodel-1', integration_id: 'codex', account_ref: 'pa-new' }
         return new Response(
           `event: started\ndata: ${JSON.stringify({ ...receipt, status: 'running' })}\n\n`
@@ -628,7 +628,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
         verifyBodies.push(JSON.parse(String(init.body)))
         return jsonResponse(verifiedBody('pa-codex-01.gpt-5-codex'))
       }
-      if (url === '/api/v1/setup/accounts/login?auth_hints=1' && init?.method === 'POST') {
+      if (url === '/api/v1/setup/accounts/login' && init?.method === 'POST') {
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             loginStream = controller

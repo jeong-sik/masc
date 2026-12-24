@@ -357,7 +357,11 @@ let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
               ~read_only:((not f.writable) || is_sec)
               effective_initial
           in
-          { base with value = current_val })
+          {
+            base with
+            value = current_val;
+            error = Config_store.unread_value_notice cfg f;
+          })
         schema_fields
     else
       (* Until the schema of this Keeper is read there is nothing to fill a

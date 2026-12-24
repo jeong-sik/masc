@@ -15,12 +15,35 @@ let ask_select_choice ~now (m : Model.t) (choice_1based : int) =
             m ask)
   | None -> (m, [])
 
+(* The hub does not retry a stream the server refused with a permanent status,
+   and a proxy can answer one 403 or 404 in passing. Only a new handshake opens
+   such a stream again. A machine screen's stream is left out: its refusal
+   stands until the operator leaves the screen. *)
+let planned_stream_dropped (m : Model.t) =
+  let dropped = function
+    | Health.Disconnected _ -> true
+    | Health.Connecting | Health.Live _ | Health.Reconnecting _ | Health.Stale _
+    | Health.Workspace_mismatch _ ->
+        false
+  in
+  List.exists
+    (function
+      | Subscriptions.Stream_observer -> dropped m.freshness.observer
+      | Subscriptions.Stream_fleet -> dropped m.freshness.fleet
+      | Subscriptions.Stream_model_metrics
+      | Subscriptions.Stream_tool_metrics_series
+      | Subscriptions.Stream_logs _ ->
+          Option.fold ~none:false ~some:dropped m.freshness.view_stream
+      | Subscriptions.Stream_machine _ -> false)
+    (Subscriptions.plan m)
+
 let refresh ~now (m : Model.t) =
   let on_account_overlay =
     Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account)
   in
   let needs_handshake =
     m.freshness.server_offline
+    || planned_stream_dropped m
     || on_account_overlay
     || Option.equal Nav.equal_overlay m.nav.overlay
          (Some (Nav.System_gate Nav.Auth_gate))

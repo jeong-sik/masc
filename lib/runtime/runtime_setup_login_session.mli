@@ -61,6 +61,17 @@ val extract_auth_hints : string -> auth_hint list
     hyperlink targets) and RFC 8628 / provider device user codes from raw
     output after stripping ANSI escapes. *)
 
+(** Incremental line-buffered auth-hint extractor for piped login streams.
+    Reassembles split chunks across reads and deduplicates emitted URLs and
+    device codes per login session. *)
+module Pipe_hints : sig
+  type t
+
+  val create : on_auth_hint:(auth_hint -> unit) -> t
+  val feed : t -> pipe -> string -> unit
+  val flush : t -> unit
+end
+
 type terminal_size
 
 val terminal_size : rows:int -> columns:int -> terminal_size option

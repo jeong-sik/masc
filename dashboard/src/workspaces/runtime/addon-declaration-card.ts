@@ -155,7 +155,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [webhookInventory, setWebhookInventory] = useState<WebhookDeclarationInventory | null>(null)
-  const [webhookInventoryState, setWebhookInventoryState] = useState<'idle' | 'loading' | 'ready' | 'legacy' | 'error'>('idle')
+  const [webhookInventoryState, setWebhookInventoryState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [webhookInventoryComplete, setWebhookInventoryComplete] = useState(true)
   const [webhookInventoryError, setWebhookInventoryError] = useState<string | null>(null)
   const [webhookReloadSeq, setWebhookReloadSeq] = useState(0)
@@ -426,13 +426,8 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
       setWebhookInventory(null)
       setWebhookInventoryComplete(true)
-      if (res.error.status === 404) {
-        setWebhookInventoryState('legacy')
-        setWebhookInventoryError(null)
-      } else {
-        setWebhookInventoryState('error')
-        setWebhookInventoryError(res.error.message)
-      }
+      setWebhookInventoryState('error')
+      setWebhookInventoryError(res.error.message)
     })
     return () => { ctrl.abort() }
   }, [showWebhooks, effectiveInstallationId, seenRevision, props.lateSaves, webhookReloadSeq])
@@ -507,7 +502,6 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           fileName=${seen.document.fileName}
           installationId=${effectiveInstallationId}
           runId=${runNow}
-          ports=${ports ?? null}
           inventory=${webhookInventory}
           inventoryState=${webhookInventoryState}
           inventoryComplete=${webhookInventoryComplete}

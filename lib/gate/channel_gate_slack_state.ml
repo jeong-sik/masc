@@ -102,8 +102,9 @@ let open_connected (k : Slack_apps.keeper_app_snapshot) =
 (* One atomic snapshot of the app table, so the startup error and every
    Keeper app come from the same moment (RFC a-keeper-has-its-own-slack-app
    §3.9). A recorded startup error is why no gateway runs, so it stands alone
-   in [error]; otherwise a switched-off or invalid [slack] section comes
-   first, then each Keeper app's problem. *)
+   in [error]; otherwise an invalid [slack] section comes first, then each
+   Keeper app's problem. A switched-off [slack] section is reported via
+   [enabled = false] and [config_state = Config_disabled], not in [error]. *)
 let snapshot () : Channel_gate_connector.snapshot =
   let apps = Slack_apps.snapshot () in
   let connector_state = Env_config_slack.connector_state () in
@@ -127,11 +128,15 @@ let snapshot () : Channel_gate_connector.snapshot =
     enabled && Option.is_none apps.startup_error
     && not (List.is_empty workspace_ids)
   in
+  let config_error =
+    match connector_state with
+    | Env_config_slack.Enabled | Env_config_slack.Disabled -> None
+    | Env_config_slack.Invalid_configuration detail -> Some detail
+  in
   let error =
     match apps.startup_error with
     | Some message -> message
-    | None ->
-      String.concat "; " (Option.to_list (Env_config_slack.unavailable_reason ()) @ apps.problems)
+    | None -> String.concat "; " (Option.to_list config_error @ apps.problems)
   in
   { available
   ; connected

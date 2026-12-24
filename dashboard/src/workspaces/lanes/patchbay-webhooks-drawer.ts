@@ -185,7 +185,6 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     onSelectInstallation(id)
   }
   const [logsRefreshSeq, setLogsRefreshSeq] = useState(0)
-  const [doc, setDoc] = useState<DeclarationDocument | null>(null)
   const [docBusy, setDocBusy] = useState(false)
   const [docError, setDocError] = useState<string | null>(null)
   const [editError, setEditError] = useState<string | null>(null)
@@ -286,10 +285,8 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     }
     setDocBusy(false)
     if (res.ok) {
-      setDoc(res.value)
       setDocError(null)
     } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
-      setDoc(null)
       setDocError(res.error.message)
     }
   }, [])
@@ -306,7 +303,6 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     if (!open || drawerTab === 'wizard' || drawerTab === 'logs' || pickedSourcePath === null) {
       docAbortRef.current?.abort()
       setDocBusy(false)
-      setDoc(null)
       setDocError(null)
       return
     }
@@ -340,7 +336,6 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       onRefreshAll()
       return false
     }
-    setDoc(current)
     setDocError(null)
     const edited = await requestEditedText(current.sourceText, change)
     if (!stillActive()) return false
@@ -362,7 +357,6 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       }
       return false
     }
-    setDoc(saved.value.document)
     setDocError(null)
     setEditError(null)
     pushShellToast('트리거 선언을 저장했습니다. Patchbay 잭을 동기화합니다.', 'success')
@@ -765,7 +759,6 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             fileName=${picked.fileName}
             installationId=${picked.installationId}
             runId=${picked.runId}
-            ports=${doc?.webhookPorts ?? null}
             inventory=${picked}
             inventoryState=${props.error !== null ? 'error' : 'ready'}
             inventoryError=${props.error}

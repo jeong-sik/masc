@@ -3048,9 +3048,27 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
                            Printf.sprintf "%s (+%d)" label (List.length rest))
                     , Int.to_string (1 + List.length rest) )
               in
+              let detail =
+                let disabled_label =
+                  Say.resolve lang (Say.make ~ko:"꺼짐" ~en:"disabled")
+                in
+                match c.config_state, c.error with
+                | Wire_runtime.Config_disabled, None -> Some disabled_label
+                | Wire_runtime.Config_disabled, Some e ->
+                    Some (Printf.sprintf "%s · %s" disabled_label e)
+                | Wire_runtime.Config_invalid reason, None -> Some reason
+                | Wire_runtime.Config_invalid reason, Some e
+                  when String.equal reason e ->
+                    Some reason
+                | Wire_runtime.Config_invalid reason, Some e ->
+                    Some (Printf.sprintf "%s · %s" reason e)
+                | Wire_runtime.Config_enabled, Some e -> Some e
+                | Wire_runtime.Config_enabled, None ->
+                    if c.enabled then None else Some disabled_label
+              in
               let name_s =
-                match c.error with
-                | Some e -> Printf.sprintf "%s (%s)" c.display_name e
+                match detail with
+                | Some d -> Printf.sprintf "%s (%s)" c.display_name d
                 | None -> c.display_name
               in
               {
@@ -4281,9 +4299,10 @@ let render_machine_stream ~(model : Model.t) ~(view : Runtime_store.machine_view
   let lang = model.lang in
   let status, tone =
     match model.freshness.view_stream, view.publication with
-    | Some (Health.Disconnected { reason; _ }), _ when reason = Health.Http_status 409 ->
-        (Say.make ~ko:"스트림을 다시 열어 주세요" ~en:"Reopen the stream", Theme.Status_attention)
-    | Some (Health.Reconnecting _ | Health.Disconnected _ | Health.Workspace_mismatch _), _ ->
+    | Some (Health.Disconnected _), _ ->
+        (* Nothing opens this stream again while the screen stays open. *)
+        (Say.make ~ko:"나갔다 다시 들어오세요" ~en:"Leave and come back", Theme.Status_attention)
+    | Some (Health.Reconnecting _ | Health.Workspace_mismatch _), _ ->
         (Say.make ~ko:"연결 끊김" ~en:"Disconnected", Theme.Status_attention)
     | Some (Health.Stale _), _ ->
         (Say.make ~ko:"연결 지연" ~en:"Connection stalled", Theme.Status_attention)

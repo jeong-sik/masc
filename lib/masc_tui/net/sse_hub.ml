@@ -145,6 +145,9 @@ let reconnect_delay_s ~attempt ~jitter_unit =
 let next_reconnect_attempt ~prev_attempt ~reached_live =
   if reached_live then 1 else prev_attempt + 1
 
+let is_retryable_http_status status =
+  status = 408 || status = 429 || status >= 500
+
 type handshake_outcome =
   | Handshake_ok of Wire_observer.handshake_result
   | Handshake_retry_without_cursor of {
@@ -485,12 +488,19 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
               | Http_client.Http_error _
               | Http_client.Decode_error _ )
           | Ok _ ->
-              (match spec.kind with
-              | Stream_spec.Machine _ when resp.status = 409 -> refuse_machine_scope ()
-              | Stream_spec.Observer
-              | Stream_spec.Fleet | Stream_spec.Model_metrics
-              | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ | Stream_spec.Machine _ ->
-                  schedule_reconnect (Health.Http_status resp.status)))
+              if is_retryable_http_status resp.status then
+                schedule_reconnect (Health.Http_status resp.status)
+              else
+                (* Stop on permanent 4xx (matching [refuse_machine_scope] and
+                   204): keep the entry in [t.active] so repeated [sync_streams]
+                   with unchanged [desired] does not re-spawn the rejected
+                   stream in a loop. *)
+                emit_freshness
+                  (Health.Disconnected
+                     {
+                       since_ns = Clock.Mono.now ();
+                       reason = Health.Http_status resp.status;
+                     }))
       | `Result (Ok (Masc_http_client.Pool.Streamed _)) ->
           schedule_reconnect Health.Stream_eof
       | `Result (Error failure) ->

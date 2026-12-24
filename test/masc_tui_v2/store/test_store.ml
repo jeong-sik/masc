@@ -6092,6 +6092,8 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           connector_id = Printf.sprintf "conn-%d" i;
           display_name = Printf.sprintf "Conn %d" i;
           connection = Wire_runtime.Connector_connected;
+          enabled = true;
+          config_state = Wire_runtime.Config_enabled;
           error = None;
           configured_bindings = Some (Wire_runtime.Bindings_read []);
           gateway = None;
@@ -22409,8 +22411,8 @@ let test_oauth_auto_open_input_and_event_reads () =
   Alcotest.(check (option string)) "extract_device_code rejects colon label"
     None
     (Wire_runtime.extract_device_code "Enter AUTH-CODE: pending");
-  Alcotest.(check string) "setup login start path opts into auth_hints=1"
-    "/api/v1/setup/accounts/login?auth_hints=1"
+  Alcotest.(check string) "setup login start path uses unconditional hint stream"
+    "/api/v1/setup/accounts/login"
     (Cmd.post_request_path
        (Cmd.Post_setup_login_start
           {
@@ -22977,6 +22979,38 @@ let test_preset_denial_refresh () =
   Alcotest.(check bool) "a new denial suppresses subsequent passive reads" true
     (denied_again.runtime.presets_auth_denied &&
      not (List.mem get (View_fetches.fetches_for_current_view denied_again)))
+
+(* The hub leaves a stream alone once the server refuses it, so the refresh key
+   is what opens it again. *)
+let test_refresh_reopens_a_refused_stream () =
+  let now = Clock.Mono.zero in
+  let live = Health.Live { last_event_ns = now; revision = 1 } in
+  let refused =
+    Health.Disconnected { since_ns = now; reason = Health.Http_status 404 }
+  in
+  let press ~observer ~fleet =
+    let base = Model.initial ~auth_session:Rbac.admin_session () in
+    let m = { base with freshness = { base.freshness with observer; fleet } } in
+    Alcotest.(check int) "observer and fleet are planned" 2
+      (List.length (Subscriptions.plan m));
+    let next, cmds = Update.step ~now m (Msg.Key_event (char_key "r")) in
+    (m, next, cmds)
+  in
+  List.iter
+    (fun (label, observer, fleet) ->
+      let m, next, cmds = press ~observer ~fleet in
+      Alcotest.(check bool) (label ^ ": a new epoch starts") false
+        (Epoch.equal m.epoch next.epoch);
+      Alcotest.(check bool) (label ^ ": the server is asked again") true
+        (has_get_health cmds);
+      Alcotest.(check bool) (label ^ ": the hub lets go of the old streams") true
+        (has_sync_streams cmds && Subscriptions.plan next = []))
+    [ ("observer refused", refused, live); ("fleet refused", live, refused) ];
+  let m, next, cmds = press ~observer:live ~fleet:live in
+  Alcotest.(check bool) "live streams stay as they are" true
+    (Epoch.equal m.epoch next.epoch
+     && (not (has_get_health cmds))
+     && not (has_sync_streams cmds))
 
 let test_layer1_input_esc_focus_traps () =
   (* #1: Failed Reply_turn_interrupt must not trap Esc in Keepers Focus Mode forever,
@@ -29283,7 +29317,9 @@ let () =
             test_studio_effects_reach_model_toast ] );
       ( "runtime_editor_authority",
         [ Alcotest.test_case "exact skill mutation reference" `Quick test_skill_mutation_reference;
-          Alcotest.test_case "preset access recheck" `Quick test_preset_denial_refresh ] );
+          Alcotest.test_case "preset access recheck" `Quick test_preset_denial_refresh;
+          Alcotest.test_case "refresh reopens a refused stream" `Quick
+            test_refresh_reopens_a_refused_stream ] );
       ( "timeout_diagnostics"
       , [
           Alcotest.test_case "Timeout_detail KO/EN formatting, retryable & Update/Update_http parity"

@@ -92,24 +92,6 @@ export function triggerPolicyLabelKo(raw: string | null | undefined): string {
   }
 }
 
-// WORKAROUND: the server joins a connector's problems into one `error` string
-// with "; ", and a switched-off connector's part is the sentence
-// `<Name> connector disabled by [<connector_id>] enabled=false`. The settings
-// sections already show the connector is off, so this drops that part by its
-// text and keeps the rest. Root fix: GraphQL and the TUI read the row
-// `enabled` (today the sentence is the TUI's only sign), then the server stops
-// writing the sentence into `error` and this function goes.
-export function visibleConnectorRowError(row: GateConnectorRow, disabled: boolean): string {
-  const trimmed = row.error.trim()
-  if (!trimmed || !disabled) return trimmed
-  const disabledSentence = `[${row.connector_id}] enabled=false`
-  return trimmed
-    .split(';')
-    .map((part) => part.trim())
-    .filter((part) => part !== '' && !part.includes(disabledSentence))
-    .join('; ')
-}
-
 export interface ConnectorAuditEntry {
   readonly timestamp: string
   readonly action: string

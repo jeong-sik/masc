@@ -380,7 +380,6 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
         fileName="webhook.toml"
         installationId="webhook"
         runId="default"
-        ports=${[{ id: 'incoming', direction: 'inbound', port: 'received' }]}
         inventory=${sampleInventory({ operatorAuthority: false, bindings: [sampleBinding({ credentialStatus: 'operator_authority_required' })] })}
         inventoryState="ready"
         inventoryError=${null}
@@ -417,7 +416,6 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
         fileName="webhook.toml"
         installationId="webhook"
         runId="default"
-        ports=${[{ id: 'incoming', direction: 'inbound', port: 'received' }]}
         inventory=${sampleInventory()}
         inventoryState="ready"
         inventoryError=${null}
@@ -650,7 +648,6 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       fileName: 'webhook.toml',
       installationId: 'webhook',
       runId: 'default',
-      ports: null,
       inventoryState: 'ready' as const,
       inventoryComplete: false,
       inventoryError: null,
@@ -706,7 +703,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
   it('preserves a draft for the current revision but never reuses keys or confirmation for a replacement binding', () => {
     const edit = vi.fn()
     const panel = (revision: string) => html`<${AddonWebhooksPanel}
-      fileName="webhook.toml" installationId="webhook" runId="default" ports=${null}
+      fileName="webhook.toml" installationId="webhook" runId="default"
       inventory=${sampleInventory({ sourceRevision: revision })} inventoryState="ready"
       inventoryError=${null} lockedReason=${null} onEditDeclaration=${edit}
       onRefreshInventory=${vi.fn()} onCredentialProvisioned=${vi.fn()} />`
@@ -921,7 +918,6 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
         fileName="webhook.toml"
         installationId="webhook"
         runId="default"
-        ports=${[{ id: 'incoming', direction: 'inbound', port: 'received' }]}
         inventory=${sampleInventory({
           bindings: [
             sampleBinding({ id: 'vercel-events', protocol: 'vercel_v1', port: 'vercel_event', timestampToleranceSeconds: null }),
@@ -960,7 +956,6 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
         fileName="webhook.toml"
         installationId="webhook"
         runId="default"
-        ports=${[{ id: 'incoming', direction: 'inbound', port: 'received' }]}
         inventory=${sampleInventory({
           bindings: [sampleBinding({ id: 'gh-in', protocol: 'github_v1', port: 'github_event', timestampToleranceSeconds: null })],
         })}
@@ -1096,7 +1091,6 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
         fileName="signal-triggers.toml"
         installationId="signal-hub"
         runId="default"
-        ports=${[{ id: 'udp-in', direction: 'inbound', port: 'udp' }]}
         inventory=${sampleInventory({
           installationId: 'signal-hub',
           packageId: 'signal-triggers',
@@ -1199,5 +1193,14 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       '  whsec_QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVoxMjM0NTY=\n',
     )
     expect(paddedStdCurl).toContain("SECRET_B64='QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVoxMjM0NTY='")
+  })
+
+  it('surfaces HTTP 404 from Keeper webhooks endpoint as an error instead of a legacy state', async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'keeper not found' }, 404)) as typeof fetch
+    const view = render(html`<${KeeperWebhooksCard} keeperName="ghost" canManage=${true} />`)
+    await vi.waitFor(() => {
+      expect(view.getByRole('alert').textContent).toContain('웹훅 연결 조회 실패')
+    })
+    expect(view.queryByTestId('keeper-webhooks-legacy')).toBeNull()
   })
 })

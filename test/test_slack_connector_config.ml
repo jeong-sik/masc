@@ -88,9 +88,14 @@ let test_disabled_blocks_outbound () =
          false
          (Yojson.Safe.Util.to_bool (field "available"));
        check
+         bool
+         "disabled status emits enabled=false"
+         false
+         (Yojson.Safe.Util.to_bool (field "enabled"));
+       check
          string
-         "status explains the disable policy"
-         "Slack connector disabled by [slack] enabled=false"
+         "disabled status leaves error empty"
+         ""
          (Yojson.Safe.Util.to_string (field "error")))
 ;;
 

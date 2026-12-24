@@ -308,6 +308,9 @@ let test_modern_http_error_status () =
   check bool "invalid modern params require HTTP 400" true
     (Transport_headers.modern_response_http_error_status ~request ~body_str:body (response (-32602))
      = Some `Bad_request);
+  check bool "a missing client capability requires HTTP 400" true
+    (Transport_headers.modern_response_http_error_status ~request ~body_str:body (response (-32021))
+     = Some `Bad_request);
   let legacy = Httpun.Request.create `POST "/mcp" in
   check bool "legacy status is unchanged" true
     (Transport_headers.modern_response_http_error_status ~request:legacy ~body_str:"{}" (response (-32601))

@@ -381,7 +381,7 @@ let private_recipient_context () =
 let conflicting_names () =
   let module Export = Lane_addon_tool_export in
   let export instance_id name =
-    Export.create ~owner:(Export.create_owner ~instance_id)
+    Export.create ~owner:(Export.create_owner ~installation_id:instance_id ~instance_id)
       ~tool:(Mcp_protocol.Mcp_types.make_tool ~name ()) in
   let exports =
     [ export "radio" "play"; export "studio" "stop"; export "radio" "host_read"

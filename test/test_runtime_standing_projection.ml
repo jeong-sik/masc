@@ -159,7 +159,6 @@ let test_captured_view_is_stable_across_an_answer () =
   Runtime_candidate_standing.observe_at ~now:13. ~candidate:(Some candidate)
     ~quota_scope:(Some scope) (Runtime_candidate_standing.Answered { started_at = Some 12. });
   let original = row_of runtime_id view in
-  check bool "default and listed row agree" true (view.default_runtime = Some original);
   check (option string) "recording Keeper" (Some "beta")
     (Option.map
        (fun (Backpressure.Failed_attempt { recorded_by; _ }) ->

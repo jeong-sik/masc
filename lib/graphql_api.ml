@@ -10265,12 +10265,12 @@ let keeper_metrics_typ =
 (* ------------------------------------------------------------------------- *)
 (* Runtime resolved                                                          *)
 (*                                                                           *)
-(* The Runtime screen and REST both render [Runtime_resolved_view.load].    *)
+(* The Usage and Pulse screens and the TUI read [Runtime_resolved_view.load]. *)
 (* ------------------------------------------------------------------------- *)
 
 (* How an exact lane calls a runtime its [slots] names. The api format
-   decides it, not [transport]: an endpoint or a command says how the
-   process is reached, not which exact path answers. *)
+   decides it: an endpoint or a command says how the process is reached, not
+   which exact path answers. *)
 let exact_slot_kind_name = function
   | Runtime_resolved_view.Exact_http -> "HTTP"
   | Runtime_resolved_view.Exact_cli -> "CLI"

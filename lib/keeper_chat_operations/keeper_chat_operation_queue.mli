@@ -61,9 +61,10 @@ val move_queued_priority_cohort_to_front :
     whose provider-throttle [not_before] lies after [now] is likewise not
     claimable; the scheduled wake re-offers it once the backoff passes. *)
 val has_claimable_queued : ?may_start:(Operation.t -> bool) -> Keeper_chat_operation_store.t -> now:float -> (bool, Keeper_chat_operation_store.error) result
-(** Validate all semantic records before testing queue readiness. The blocked
-    identities are indexed only for this observation; queue selection retains
-    sequence order and evaluates retry deadlines at [now]. *)
+(** Validate every unsettled semantic record before testing queue readiness.
+    Settled records hold nothing back and are validated when the store opens.
+    The blocked identities are indexed only for this observation; queue
+    selection retains sequence order and evaluates retry deadlines at [now]. *)
 
 val next_runtime_retry_wake : Keeper_chat_operation_store.t -> now:float -> (float option, Keeper_chat_operation_store.error) result
 (** Earliest future [not_before] among cooling deferred runtime retries, so the

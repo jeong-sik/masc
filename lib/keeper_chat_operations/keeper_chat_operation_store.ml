@@ -464,9 +464,18 @@ let read_semantic_rows db ~operation ~where ~keep =
 ;;
 
 let semantic_rows db ~active_only =
-  (* The denormalized phase is not authority before validation: a damaged
-     index must not hide an outstanding operation. *)
-  read_semantic_rows db ~operation:"read semantic executions" ~where:""
+  (* Settled rows are never deleted, so a read of the open ones leaves them
+     out in SQL instead of decoding them all. SQL asks the record: the
+     denormalized phase is not authority before validation, and a damaged
+     index must not hide an outstanding operation. A record that is not JSON
+     still reaches the decoder, which names it. *)
+  let where =
+    if active_only
+    then
+      " WHERE CASE WHEN json_valid(record_json) THEN json_extract(record_json, '$.phase.kind') END IS NOT 'settled'"
+    else ""
+  in
+  read_semantic_rows db ~operation:"read semantic executions" ~where
     ~keep:(fun execution -> not (active_only && Semantic.is_terminal execution))
 ;;
 
@@ -503,14 +512,8 @@ let input_checkpoint_rows db =
       in read [])
 
 (* The executions that own checkpoint references, for a commit's release:
-   the nonterminal ones, as the startup sweep's inspection selects. Settled
-   rows are never deleted, so this does not decode them all: SQL skips a row
-   whose stored record is settled. It reads the record itself, not the
-   denormalized phase column, and the decoded phase stays the authority. *)
-let owning_semantic_rows db =
-  read_semantic_rows db ~operation:"read semantic executions owning checkpoints"
-    ~where:" WHERE json_extract(record_json, '$.phase.kind') IS NOT 'settled'"
-    ~keep:(fun execution -> not (Semantic.is_terminal execution))
+   the nonterminal ones, as the startup sweep's inspection selects. *)
+let owning_semantic_rows db = semantic_rows db ~active_only:true
 ;;
 
 (* [update_semantic] records the references one write stopped naming. *)

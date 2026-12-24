@@ -571,6 +571,29 @@ let test_corrupt_terminal_index_cannot_hide_outstanding_execution () =
     assert_execution_error (Keeper_chat_execution_record.semantic_prepare ~input:fixture_input store ~id:(scope_id 92) ~sources:[source 91] ~now:30.);
     check string "incoherent record is retained without a replacement" before (raw_file path))
 
+(* Nothing but decoding tells that this settled record is unreadable, so a
+   command that succeeds beside it did not decode it. *)
+let test_only_the_audit_decodes_settled_records () =
+  with_path (fun path ->
+    with_open path (fun store ->
+      with_db path (fun db -> sql db
+        {|INSERT INTO semantic_executions VALUES ('unreadable', 0, 'settled', '{"phase":{"kind":"settled"}}')|});
+      submit store ~now:1. "ordinary" fixture_input;
+      ignore (Keeper_chat_operation_queue.submit ~priority:(fun _ _ -> Ok None) store ~now:2.
+        ~operation_id:(operation_id "urgent") ~source:(`Assoc ["kind", `String "direct"])
+        ~input:fixture_input |> store_ok);
+      check bool "queued input is ready" true (Keeper_chat_operation_queue.has_claimable_queued store ~now:3. |> store_ok);
+      check bool "no retry is cooling" true
+        (Option.is_none (Keeper_chat_operation_queue.next_runtime_retry_wake store ~now:3. |> store_ok));
+      match Keeper_chat_operation_queue.claim_next ~batch:(fun _ _ -> Ok None) store ~now:4. |> store_ok with
+      | Some claimed ->
+        check string "the prioritized request runs first" "urgent"
+          (Chat.Operation_id.to_string claimed.operation_id)
+      | None -> fail "queued input was not claimable");
+    match Keeper_chat_operation_inspection.inspect_outstanding ~path with
+    | Error (Keeper_chat_operation_store.Integrity_error _) -> ()
+    | Ok _ | Error _ -> fail "the audit passed over an unreadable settled record")
+
 let direct_id value =
   Chat.Operation_id.of_string value |> string_ok |> Scope.direct_operation
 
@@ -945,7 +968,8 @@ let () =
         test_case "readonly inventory includes every unsettled phase" `Quick test_readonly_inventory_includes_every_unsettled_phase;
         test_case "corrupt owned frame refuses unsafe inspection" `Quick test_corrupt_semantic_frame_refuses_unsafe_inspection;
         test_case "a Gate record that names a session scope is refused" `Quick test_gate_record_with_a_session_scope_is_refused;
-        test_case "terminal index cannot conceal pending evidence" `Quick test_corrupt_terminal_index_cannot_hide_outstanding_execution ];
+        test_case "terminal index cannot conceal pending evidence" `Quick test_corrupt_terminal_index_cannot_hide_outstanding_execution;
+        test_case "commands pass over a settled record that the audit refuses" `Quick test_only_the_audit_decodes_settled_records ];
       "schema", [
         test_case "prior generation is refused without changing rows" `Quick test_prior_generation_is_preserved;
         test_case "missing input authority is never recreated" `Quick test_missing_input_owner_table_is_not_reinitialized;

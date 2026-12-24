@@ -160,17 +160,17 @@ export interface GroupSeats {
  *  still picks any of them. */
 export function groupSeats(
   group: PatchbayGroup,
-  liveGroups: readonly PatchbayGroup[],
+  groupByKeeper: ReadonlyMap<string, PatchbayGroup>,
   keeperNames: readonly string[],
   canJoinGroup: (name: string) => boolean,
   qualificationOf: (required: readonly string[], name: string) => MemberQualification,
 ): GroupSeats {
   const joins = keeperNames
-    .filter((name) => !group.members.some((m) => m.name === name))
+    .filter((name) => groupByKeeper.get(name)?.id !== group.id)
     .map((name) => ({ name, qualification: qualificationOf(group.requiredIdentities, name) }))
     .sort((a, b) => qualificationRank(a.qualification) - qualificationRank(b.qualification))
     .map(({ name, qualification }): SeatMove => {
-      const from = liveGroups.find((g) => g.members.some((m) => m.name === name))
+      const from = groupByKeeper.get(name)
       const blocked = canJoinGroup(name) ? null : KEEPER_WITHOUT_PROFILE_NOTE
       const note = qualificationNote(qualification)
       const seated = from !== undefined

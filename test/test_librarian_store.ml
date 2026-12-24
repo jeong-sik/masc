@@ -722,7 +722,12 @@ let question_id =
 (* Past a unit whose line starts at 40, with the next read at 120. The store
    does not read the turn log again, so these need not be its lines. *)
 let reach : Read_result.reach =
-  { line = 40; within = Whole; covered = { mark with chat_bytes = 64 }; turn_log_offset = 120 }
+  { line = 40
+  ; within = Whole
+  ; covered = { mark with chat_bytes = 64 }
+  ; turn_log_offset = 120
+  ; conversation = Goes_on
+  }
 ;;
 
 let question : Read_result.question =
@@ -873,6 +878,7 @@ let test_a_skip_moves_reading_only () =
     ; within = Item { store = Chat; at = 64 }
     ; covered = { mark with chat_bytes = 64 }
     ; turn_log_offset = 200
+    ; conversation = Goes_on
     }
   in
   let hole : Log.hole =
@@ -900,9 +906,56 @@ let test_a_skip_moves_reading_only () =
   | Error (_ : Store.stop) -> fail "the skip was not committed"
 ;;
 
+(* §5.6: the working state is about one conversation. A read or a skip that
+   passes a history clear keeps none of the one the clear ended. *)
+let test_a_clear_ends_the_working_state () =
+  let old = "the cleared conversation" and own = "the conversation after it" in
+  let past conversation : Read_result.reach =
+    { reach with line = 120; turn_log_offset = 240; conversation }
+  in
+  let reading () =
+    let store = booted (started_place ()) in
+    fst (read_committed store ~at:202.0 (answer_plan store ~at:202.0 ~working_state:(Set old) []))
+  in
+  let read label conversation ~says expected =
+    let store = reading () in
+    let reach = past conversation in
+    let question =
+      { question with reach; shown = Range { memory = []; units = [ "u1", reach.line ] } }
+    in
+    match
+      Store.commit_read store ~at:203.0 ~question ~slot:fast
+        (answer_plan store ~at:203.0 ~working_state:says [])
+    with
+    | Committed { store = (_ : Store.t); line } ->
+      check (option string) label expected line.working_state
+    | Recovery_required _ | Stopped (_ : Store.stop) | Not_a_snapshot (_ : Envelope.refusal) ->
+      fail (label ^ ": the answer was not committed")
+  in
+  read "no clear, unchanged" Goes_on ~says:Keep (Some old);
+  read "no clear, rewritten" Goes_on ~says:(Set own) (Some own);
+  read "after a clear, nothing to carry" Starts_over ~says:Keep None;
+  read "after a clear, written" Starts_over ~says:(Set own) (Some own);
+  read "up to a clear, unchanged" Ended ~says:Keep None;
+  read "up to a clear, rewritten from it" Ended ~says:(Set own) None;
+  List.iter
+    (fun (label, conversation, expected) ->
+       match
+         Store.commit_skip (reading ()) ~at:203.0 ~hole:(Content_missing []) (past conversation)
+       with
+       | Ok { store = (_ : Store.t); line } ->
+         check (option string) label expected line.working_state
+       | Error (_ : Store.stop) -> fail (label ^ ": the skip was not committed"))
+    [ "a skip", Masc.Librarian_delivery_laws.Goes_on, Some old
+    ; "a skip past a clear", Starts_over, None
+    ; "a skip up to a clear", Ended, None
+    ]
+;;
+
 (* §12.4: a restart names the file the operator saw and reads it from its
-   first line, as a first boot does. Memory, the snapshot and the working
-   state stay. *)
+   first line, as a first boot does. Memory and the snapshot stay. The
+   working state goes: the old file may have held a history clear that
+   reading had not met. *)
 let test_a_restart_reads_the_new_file_from_its_first_line () =
   let place = started_place () in
   let store, (_ : Log.commit) = committed (booted place) ~at:201.0 (remember port) in
@@ -934,8 +987,7 @@ let test_a_restart_reads_the_new_file_from_its_first_line () =
     check int "from its first line" 0 line.turn_log_offset;
     check string "before its first unit" "before the first" (position_text line.covers_through);
     check int "covered where the file starts" 512 line.covered.chat_bytes;
-    check (option string) "the working state is kept" (Some "checking the port")
-      line.working_state;
+    check (option string) "no working state of the last reading" None line.working_state;
     check string "leaves the snapshot" (hex line.basis) (hex line.after);
     check string "the file is as it was" snapshot (file_bytes (snapshot_path place));
     check (list string) "Memory" [ port ] (claims (Store.memory store))
@@ -2521,6 +2573,8 @@ let () =
       , [ test_case "an answer moves reading" `Quick test_an_answer_moves_reading
         ; test_case "an answer that changes no fact" `Quick test_an_answer_that_changes_no_fact
         ; test_case "a skip moves reading only" `Quick test_a_skip_moves_reading_only
+        ; test_case "a history clear ends the working state" `Quick
+            test_a_clear_ends_the_working_state
         ; test_case "a restart reads the new file from its first line" `Quick
             test_a_restart_reads_the_new_file_from_its_first_line
         ] )

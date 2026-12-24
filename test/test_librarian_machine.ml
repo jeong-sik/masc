@@ -412,13 +412,13 @@ let question_id =
    and Memory as it is, its facts named m1, m2 and on. *)
 let question place (value : Machine.t) : Read_result.question =
   let store = open_store value in
-  let span =
+  let span, passed =
     match
       Unread.read ~turns_path:(turns_path place) ~until:(First_with_items 1) (Store.tail store)
     with
     | Ok { spans; stop = (_ : Unread.stop); bytes = (_ : int) } ->
       (match List.rev spans with
-       | last :: _ -> last
+       | last :: earlier -> last, List.rev earlier
        | [] -> fail "nothing is unread")
     | Error (_ : Unread.read_error) -> fail "the turn log of the fixture was not read"
   in
@@ -434,7 +434,7 @@ let question place (value : Machine.t) : Read_result.question =
   ; shown_memory = None
   ; personal_sources = []
   ; basis = Log.snapshot_after (Store.tail store)
-  ; reach = Unread.reach span Whole
+  ; reach = Unread.reach ~passed span Whole
   ; trace = "trace-1"
   ; missing = []
   ; offered = { units = 1; head_items = 1 }
@@ -533,9 +533,91 @@ let test_first_item_before_gap () =
       ~state:"asking #2, holding: " ~fiber:"cancel, then start #2"
   in
   match units All (Store.tail (open_store after)) with
-  | Error (No_head (Unknown (line, _, _, _))) ->
+  | Error (No_head { stop = Unknown (line, _, _, _); conversation = Goes_on }) ->
     check int "empty unit may precede this exact gap" gap line
   | _ -> fail "the uncovered gap cannot be passed without a record"
+;;
+
+(* §5.6: a question shows one conversation. Reading stops at a history clear
+   once a unit with items came before it, and a clear with nothing before it
+   is passed on the way to the units it starts. *)
+let test_a_question_stops_at_a_clear () =
+  let module Q = Masc.Librarian_question_units in
+  let place = started_place () in
+  let turns_path = turns_path place in
+  let clear chat =
+    let (_ : int) =
+      append place ~at_end:(length place)
+        (Turn_log.Reset
+           { at = 103.0
+           ; cause = Announced Cleared
+           ; before = mark chat
+           ; after = mark chat
+           ; closed_before = []
+           })
+    in
+    ()
+  in
+  let conversation_text : Masc.Librarian_delivery_laws.conversation -> string = function
+    | Goes_on -> "goes on"
+    | Starts_over -> "starts over"
+    | Ended -> "ended"
+  in
+  (* Which units of the range hold items, and what became of the
+     conversation. *)
+  let range label tail ~expected =
+    match Q.units ~turns_path ~width:All tail with
+    | Error (_ : Q.units_error) -> fail (label ^ ": the range was not read")
+    | Ok { before; head; after } ->
+      let units = before @ (head :: after) in
+      let last = List.nth units (List.length units - 1) in
+      let passed = List.filteri (fun index _ -> index < List.length units - 1) units in
+      let reach = Unread.reach ~passed last Whole in
+      check (pair (list bool) string) label expected
+        (List.map Unread.has_items units, conversation_text reach.conversation);
+      reach
+  in
+  let snapshot = Digest.digest_of_bytes "s" in
+  let after (reach : Read_result.reach) =
+    Log.Committed
+      { seq = 2
+      ; at = 105.0
+      ; basis = snapshot
+      ; after = snapshot
+      ; revision = 0
+      ; cause = Adopt { by = "operator"; observed = snapshot }
+      ; effects = Effects.empty
+      ; turn_log
+      ; turn_log_offset = reach.turn_log_offset
+      ; covers_through = Through { line = reach.line; within = reach.within }
+      ; covered = reach.covered
+      ; working_state = None
+      }
+  in
+  close_turn place ~from:0 ~until:32;
+  clear 32;
+  close_turn place ~from:32 ~until:64;
+  close_turn place ~from:64 ~until:96;
+  let start =
+    Log.Started
+      { at = 50.0; turn_log; snapshot; revision = 0; turn_log_offset = 0; covered = mark 0 }
+  in
+  let first_turn =
+    match Q.units ~turns_path ~width:Masc.Librarian_width.head_item start with
+    | Ok { before = []; head; after = [] } -> Unread.reach ~passed:[] head Whole
+    | Ok (_ : Q.range) | Error (_ : Q.units_error) -> fail "the first turn was not the head"
+  in
+  let ended =
+    range "the turn before the clear, and the clear" start ~expected:([ true; false ], "ended")
+  in
+  let (_ : Read_result.reach) =
+    range "the turns after it" (after ended) ~expected:([ true; true ], "goes on")
+  in
+  let (_ : Read_result.reach) =
+    range "the same, once the turn before the clear was read" (after first_turn)
+      ~expected:([ false; true; true ], "starts over")
+  in
+  ()
 ;;
 
 let test_idle_turn_closed () =
@@ -803,7 +885,7 @@ let test_empty_results_across_cuts () =
     write_file path header;
     (match Masc.Librarian_question_units.units ~turns_path:path ~width:All
              (Store.tail (open_store state)) with
-     | Error (No_head Exhausted) -> ()
+     | Error (No_head { stop = Exhausted; conversation = Goes_on }) -> ()
      | _ -> fail "the worker did not see an empty log");
     close_turn place ~from:0 ~until:size;
     Machine.decide place state ~at:(300.0 +. float_of_int n) (ended state n Nothing_to_ask)
@@ -955,11 +1037,15 @@ let test_a_backlog_is_read_in_parts () =
         | Error (_ : Masc.Librarian_question_units.units_error) ->
           fail "the unread turns of the fixture were not read"
       in
-      let last = List.fold_left (fun _ span -> span) range.head range.after in
+      let last, passed =
+        match List.rev range.after with
+        | last :: earlier -> last, range.before @ (range.head :: List.rev earlier)
+        | [] -> range.head, range.before
+      in
       let units = 1 + List.length range.after in
       let question =
         { (question place value) with
-          reach = Unread.reach last Whole
+          reach = Unread.reach ~passed last Whole
         ; offered = { units; head_items = 1 }
         }
       in
@@ -2725,7 +2811,12 @@ let test_restart_cut_inside_a_unit () =
   let asked = question place asking in
   let line = asked.reach.line in
   let reach : Read_result.reach =
-    { line; within = Item { store = Chat; at = 0 }; covered = mark 0; turn_log_offset = line }
+    { line
+    ; within = Item { store = Chat; at = 0 }
+    ; covered = mark 0
+    ; turn_log_offset = line
+    ; conversation = Goes_on
+    }
   in
   let reading =
     step "only the first item" place asking
@@ -3669,6 +3760,7 @@ let () =
     ; ( "table"
       , [ test_case "the first item precedes a fault across scan windows" `Quick
             test_first_item_before_gap
+        ; test_case "a question stops at a history clear" `Quick test_a_question_stops_at_a_clear
         ; test_case "idle, a closed turn" `Quick test_idle_turn_closed
         ; test_case "idle, the pulse" `Quick test_idle_pulse
         ; test_case "idle, a same-length replacement" `Quick test_idle_pulse_after_equal_length_replacement

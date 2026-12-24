@@ -1816,7 +1816,8 @@ accompany a new reading position at the maximum revision. A content commitment
 cannot rewind. Whole rows end past the row, and partial commits stay on
 it. For the same row and store the item coordinate must increase. The
 content reader orders different stores. A room change may replace the
-working text while keeping the cursor, and a skip keeps that text.
+working text while keeping the cursor, and a skip keeps that text unless
+it passes a history clear or a line that nobody can read.
 A gap records its after-mark, a rejected row its byte offset, and a
 restart records the former identity or position.
 
@@ -1825,6 +1826,18 @@ read. The file and its parent must both sync. Binding or sync failure
 blocks publication and keeps the collector at the start. This assumes
 the operating system honors successful fsyncs. A failed attempt can
 leave visible bytes that a later successful recovery will confirm.
+
+The working text is about one conversation, and a history clear ends it.
+A question stops right after the clear (`a_question_stops_at_the_clear`),
+so no question holds two conversations. Whatever answers, skips and
+restarts come, the text on a line holds nothing of a conversation that
+was cleared before the place reading reached (`no_cleared_work_is_handed_on`).
+A restart begins another reading, of whatever log the file holds by then,
+and takes no text over: the clear may have been lost with the old lines
+(`work_kept_over_a_restart_is_of_the_last_reading`). Otherwise only
+cleared text is dropped, and without a clear nothing changes. The
+earlier rule kept the text across the clear and handed it to the next
+request (`kept_work_outlives_its_clear`).
 
 An ambiguous append succeeds only if its recovery read finds the
 same decoded candidate at the prior end and a later complete boundary.

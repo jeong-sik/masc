@@ -95,7 +95,8 @@ type made =
 type shows =
   | With_memory of Keeper_memory_os_current_types.t
   (** Memory as the snapshot [from] names holds it, and the working state of
-      [from]. *)
+      [from], unless the range passes a history clear first
+      ({!Librarian_delivery_laws.shown_work}). *)
   | Item_alone (** Nothing: the units are one item ([Read_item_alone]). *)
 
 (** [units] is every unit read, those without items included. [missing]

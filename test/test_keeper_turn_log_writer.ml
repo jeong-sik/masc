@@ -286,20 +286,28 @@ let test_named () =
 ;;
 
 (* A path about to drop a head the log does not read: the last mark, then
-   no closed message on the trace the path leaves. *)
+   no closed message on the trace the path leaves. A history clear says after
+   that line that the conversation ended. *)
 let test_drop () =
   let emptied trace (mark : Log.mark) = { mark with trace; closed_messages = 0 } in
-  let drop ~tail ~now ~after =
-    line_text (Writer.drop ~at:1.0 ~new_log_id:log_id ~tail ~now ~after)
+  let drop ?(ends_conversation = false) ~tail ~now ~after () =
+    Writer.drop ~at:1.0 ~new_log_id:log_id ~tail ~now ~after ~ends_conversation
+    |> List.map line_text
+    |> String.concat " | "
   in
   check string "the log had not started: its first line at the emptied mark"
-    "started at a:0/chat 4" (drop ~tail:Nothing_written ~now:(mark ~chat_bytes:4 0) ~after:(emptied "a"));
+    "started at a:0/chat 4"
+    (drop ~tail:Nothing_written ~now:(mark ~chat_bytes:4 0) ~after:(emptied "a") ());
   check string "from the last mark, the other stores where it left them"
     "reset unannounced a:9/chat 7 -> a:0/chat 7 []"
-    (drop ~tail:(written (mark ~chat_bytes:7 9)) ~now:(mark ~chat_bytes:30 0) ~after:(emptied "a"));
+    (drop ~tail:(written (mark ~chat_bytes:7 9)) ~now:(mark ~chat_bytes:30 0) ~after:(emptied "a") ());
   check string "written even when the last mark counts nothing"
     "reset unannounced a:0/chat 0 -> b:0/chat 0 []"
-    (drop ~tail:(written ~open_turn:(open_at 40 (mark 0)) (mark 0)) ~now:(mark 0) ~after:(emptied "b"))
+    (drop ~tail:(written ~open_turn:(open_at 40 (mark 0)) (mark 0)) ~now:(mark 0) ~after:(emptied "b") ());
+  check string "a history clear: the conversation ends where the line leaves the log"
+    "reset unannounced a:9/chat 7 -> a:0/chat 7 [] | reset cleared a:0/chat 7 -> a:0/chat 7 []"
+    (drop ~ends_conversation:true ~tail:(written (mark ~chat_bytes:7 9)) ~now:(mark ~chat_bytes:30 0)
+       ~after:(emptied "a") ())
 ;;
 
 let test_ranges () =
@@ -818,11 +826,12 @@ let take state step =
       state)
   | Dropped { changed } ->
     let now = { (mark_of state) with closed_messages = 0 } in
-    let line =
+    let lines =
       Writer.drop ~at:(float_of_int state.clock) ~new_log_id:log_id ~tail:state.tail ~now
         ~after:(fun mark -> { mark with trace = state.head.trace; closed_messages = 0 })
+        ~ends_conversation:false
     in
-    let state = append ~dropping:true state ~now [ line ] in
+    let state = append ~dropping:true state ~now lines in
     if changed
     then (
       let generation = state.head.generation + 1 in

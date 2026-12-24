@@ -246,6 +246,26 @@ let writer_record (config : Workspace.config) (meta : Keeper_meta_contract.keepe
   Keeper_session_record.place ~base_path:config.base_path ~keeper_name:meta.name
 ;;
 
+(* How often the turn log says that the history was cleared. *)
+let clears_in_turn_log (config : Workspace.config) (meta : Keeper_meta_contract.keeper_meta) =
+  Keeper_turn_log_store.path_for_keepers_dir
+    ~keepers_dir:(Workspace.keepers_runtime_dir config) ~keeper_id:meta.name
+  |> Fs_compat.load_file
+  |> String.split_on_char '\n'
+  |> List.filter (fun row ->
+    (not (String.equal row ""))
+    &&
+    match Keeper_turn_log_codec.of_json (Yojson.Safe.from_string row) with
+    | Ok (Keeper_turn_log.Reset { cause = Keeper_turn_log.Announced Keeper_turn_log.Cleared; _ }) -> true
+    | Ok
+        ( Keeper_turn_log.Reset
+            { cause = Keeper_turn_log.(Announced Recovered | Unannounced); _ }
+        | Keeper_turn_log.Log_started _ | Keeper_turn_log.Opened _ | Keeper_turn_log.Closed _ ) ->
+      false
+    | Error error -> fail (Keeper_memory_os_types.wire_error_to_string error))
+  |> List.length
+;;
+
 let is_absent path =
   match Unix.lstat path with
   | _ -> false
@@ -520,7 +540,7 @@ let test_clear_reports_a_delete_that_did_not_happen () =
   check string "the checkpoint stays" malformed (Fs_compat.load_file path)
 ;;
 
-let test_absent_checkpoint_is_a_noop () =
+let test_an_absent_checkpoint_is_still_a_clear () =
   with_keeper ~paused:false ~install_owner:true
   @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session ~restart:_ ->
   let path = checkpoint_path config meta in
@@ -533,6 +553,8 @@ let test_absent_checkpoint_is_a_noop () =
   check int "no messages were cleared" 0
     (Yojson.Safe.Util.member "cleared_message_count" data |> Yojson.Safe.Util.to_int);
   check bool "absence does not create a checkpoint" false (Sys.file_exists path);
+  check int "the turn log says all the same that the history was cleared" 1
+    (clears_in_turn_log config meta);
   check_official_session_cleared official_session
 ;;
 
@@ -909,7 +931,8 @@ let test_clear_announces_the_head_it_empties () =
     (turn_log_text config meta)
 ;;
 
-(* A head no turn can decode is dropped without the log reading it. *)
+(* A head no turn can decode is dropped without the log reading it. What it
+   held is not known, and the conversation ended all the same. *)
 let test_clear_drops_an_undecodable_head_unread () =
   with_keeper ~paused:false ~install_owner:true
   @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session ~restart:_ ->
@@ -921,19 +944,9 @@ let test_clear_drops_an_undecodable_head_unread () =
   check bool (Tool_result.message result) true (Tool_result.is_success result);
   check bool "the canonical checkpoint is gone" true (is_absent path);
   check_official_session_cleared official_session;
-  check string "the drop line" "started at 0\nreset unannounced 0 to 0, naming 0"
+  check string "the gap, then the clear"
+    "started at 0\nreset unannounced 0 to 0, naming 0\nreset cleared 0 to 0, naming 0"
     (turn_log_text config meta)
-;;
-
-(* No head: nothing for the log to name, so no line, not even a first one. *)
-let test_clear_with_no_head_writes_no_line () =
-  with_keeper ~paused:false ~install_owner:true
-  @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session ~restart:_ ->
-  Unix.unlink (checkpoint_path config meta);
-  let result = clear () in
-  check bool (Tool_result.message result) true (Tool_result.is_success result);
-  check_official_session_cleared official_session;
-  check string "no line" "no log" (turn_log_text config meta)
 ;;
 
 (* The line goes before anything the clear changes: a log that takes no line
@@ -956,7 +969,6 @@ let () =
   run "keeper clear admission"
     [ "turn log", [ test_case "a decoded head is announced with its open messages" `Quick test_clear_announces_the_head_it_empties
                   ; test_case "an undecodable head is dropped unread" `Quick test_clear_drops_an_undecodable_head_unread
-                  ; test_case "no head writes no line" `Quick test_clear_with_no_head_writes_no_line
                   ; test_case "a line that fails changes nothing" `Quick test_a_clear_whose_line_fails_changes_nothing ]
     ; "owner", [ test_case "same-turn nonhistory ambiguity refuses before effects" `Quick test_clear_refuses_same_turn_nonhistory_regression
                ; test_case "inconsistent derived message count refuses before effects" `Quick test_clear_refuses_inconsistent_derived_count
@@ -980,8 +992,8 @@ let () =
                    test_clear_refuses_a_path_that_is_not_a_regular_file
                ; test_case "a failed delete is a failed clear" `Quick
                    test_clear_reports_a_delete_that_did_not_happen
-               ; test_case "absent checkpoint clears only the official session" `Quick
-                   test_absent_checkpoint_is_a_noop
+               ; test_case "a clear without a checkpoint still ends the conversation" `Quick
+                   test_an_absent_checkpoint_is_still_a_clear
                ; test_case "a damaged writer record is not called started" `Quick
                    test_a_damaged_writer_record_is_not_called_started
                ; test_case "superseded checkpoint clears like an absent one" `Quick

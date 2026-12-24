@@ -677,9 +677,8 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
             let emptied (mark : Keeper_turn_log.mark) = { mark with trace = trace_id; closed_messages = 0 } in
             let line plan : Keeper_turn_log_reset.line =
               match Keeper_history_clear.head_change plan with
-              | Empties_head -> Announce { cause = Cleared; after = emptied }
-              | Removes_undecodable_head -> Drop { after = emptied }
-              | No_head -> No_line in
+              | Empties_history -> Announce { cause = Cleared; after = emptied }
+              | Removes_undecodable_head -> Drop { after = emptied; ends_conversation = true } in
             let place : Keeper_turn_log_recorder.place =
               { keepers_dir = Workspace.keepers_runtime_dir config; base_path = config.base_path
               ; keeper_name = name; session_dir = session.session_dir; session_id = trace_id } in

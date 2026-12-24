@@ -591,6 +591,333 @@ Theorem item_only_once saved line after :
   progression saved line after (Partial false) = false.
 Proof. unfold progression. now rewrite !andb_false_r. Qed.
 
+(** The working state is one text. Each answer writes it from what its
+    question showed, and it goes to the next question and into the Keeper's
+    requests. A history clear ends the conversation that text is about. The
+    turn log holds the clear as a line of its own, so the reader meets it in
+    order. *)
+Inductive conversation :=
+| Goes_on
+    (* The range passes no clear. *)
+| Starts_over
+    (* A clear came before anything the range shows. *)
+| Ended.
+    (* The range ends with a clear. *)
+
+Definition update {Text} (previous replacement : option Text) :=
+  match replacement with None => previous | Some _ => replacement end.
+
+Definition shown_work {Text} (range : conversation) (previous : option Text) :=
+  match range with
+  | Starts_over => None
+  | Goes_on | Ended => previous
+  end.
+
+Definition left_work {Text} (range : conversation) (previous own : option Text) :=
+  match range with
+  | Goes_on => update previous own
+  | Starts_over => own
+  | Ended => None
+  end.
+
+Section Conversations.
+Context {A : Type}.
+
+(** [holds]: the unit has something to read. [clears]: a history clear closed
+    the unit, and what it holds is of the conversation the clear ended. A
+    unit read partway has not reached its clear. *)
+Variables holds clears : A -> bool.
+
+Definition ends_range (read_some cleared : bool) := read_some && cleared.
+
+(** What one question reads of the unread units: it stops right after a
+    clear once there was something to read on the way to it. *)
+Fixpoint in_one_question (read_some : bool) (rows : list A) : list A :=
+  match rows with
+  | [] => []
+  | x :: rest =>
+    let read_some := read_some || holds x in
+    if ends_range read_some (clears x) then [x]
+    else x :: in_one_question read_some rest
+  end.
+
+Fixpoint follow (read_some : bool) (so_far : conversation) (rows : list A) :=
+  match rows with
+  | [] => so_far
+  | x :: rest =>
+    let read_some := read_some || holds x in
+    if clears x
+    then if read_some then Ended else follow read_some Starts_over rest
+    else follow read_some so_far rest
+  end.
+
+Definition conversation_of (rows : list A) := follow false Goes_on rows.
+
+(** A conversation is named by how many clears came before it. [after_rows]
+    is the one the next unit is in, [texts] the ones the units hold text
+    of. *)
+Fixpoint after_rows (n : nat) (rows : list A) :=
+  match rows with
+  | [] => n
+  | x :: rest => after_rows (if clears x then S n else n) rest
+  end.
+
+Fixpoint texts (n : nat) (rows : list A) : list nat :=
+  match rows with
+  | [] => []
+  | x :: rest =>
+    (if holds x then [n] else []) ++ texts (if clears x then S n else n) rest
+  end.
+
+(** An operator's restart begins another reading: the file as it is by then,
+    from its first line. That can be another log, or a restored copy without
+    the lines that came later. Nobody can say whether the last reading still
+    had a clear ahead of it, so a conversation is named by its reading too. *)
+Definition named (reading n : nat) (rows : list A) : list (nat * nat) :=
+  map (pair reading) (texts n rows).
+
+Definition goes_on_in (reading n : nat) (t : nat * nat) :=
+  fst t = reading /\ n <= snd t.
+
+Definition held {T} (work : option (list T)) :=
+  match work with None => [] | Some text => text end.
+
+Lemma follow_no_clear rows n read_some so_far :
+  follow read_some so_far rows = Goes_on ->
+  so_far = Goes_on /\ after_rows n rows = n /\ Forall (fun t => n <= t) (texts n rows).
+Proof.
+  revert n read_some so_far.
+  induction rows as [|x rows IH]; intros n read_some so_far F; cbn in *; [auto|].
+  destruct (clears x).
+  - destruct (read_some || holds x); [discriminate|].
+    apply (IH (S n)) in F. destruct F as [F _]. discriminate.
+  - destruct (IH n _ _ F) as [E [N T]]. split; [exact E|]. split; [exact N|].
+    destruct (holds x); cbn; auto.
+Qed.
+
+Lemma follow_something_read rows n so_far :
+  follow true so_far rows <> Ended ->
+  after_rows n rows = n /\ Forall (fun t => n <= t) (texts n rows).
+Proof.
+  revert n. induction rows as [|x rows IH]; intros n F; cbn in *; [auto|].
+  destruct (clears x); [congruence|].
+  destruct (IH n F) as [N T]. split; [exact N|]. destruct (holds x); cbn; auto.
+Qed.
+
+Lemma follow_starts_over rows n read_some so_far :
+  follow read_some so_far rows = Starts_over ->
+  Forall (fun t => after_rows n rows <= t) (texts n rows).
+Proof.
+  revert n read_some so_far.
+  induction rows as [|x rows IH]; intros n read_some so_far F; cbn in *; [constructor|].
+  destruct (holds x) eqn:H.
+  - rewrite orb_true_r in F. destruct (clears x); [discriminate|].
+    destruct (follow_something_read rows n so_far) as [N T]; [congruence|].
+    rewrite N. cbn. auto.
+  - rewrite orb_false_r in F. cbn.
+    destruct (clears x); [destruct read_some; [discriminate|]|]; eapply IH; exact F.
+Qed.
+
+Lemma named_from reading n m rows :
+  Forall (fun t => m <= t) (texts n rows) ->
+  Forall (goes_on_in reading m) (named reading n rows).
+Proof.
+  unfold named. rewrite Forall_map. apply Forall_impl. unfold goes_on_in. auto.
+Qed.
+
+(** The work an answer leaves holds no text of a conversation cleared before
+    the place reading reached, when it was written from what the question
+    showed and the work before it held none either. *)
+Theorem the_work_is_of_what_follows_the_clear rows reading n work own :
+  Forall (goes_on_in reading n) (held work) ->
+  incl (held own)
+    (held (shown_work (conversation_of rows) work) ++ named reading n rows) ->
+  Forall (goes_on_in reading (after_rows n rows))
+    (held (left_work (conversation_of rows) work own)).
+Proof.
+  unfold conversation_of. intros Old Own.
+  destruct (follow false Goes_on rows) eqn:F; cbn [left_work shown_work held app] in *.
+  - destruct (follow_no_clear rows n _ _ F) as [_ [N T]]. rewrite N.
+    destruct own as [text|]; cbn [update held] in *; [|exact Old].
+    apply (named_from reading) in T. rewrite Forall_forall in *.
+    intros t I. apply Own, in_app_iff in I. destruct I; auto.
+  - pose proof (named_from reading _ _ (follow_starts_over rows n _ _ F)) as T.
+    rewrite Forall_forall in *. intros t I. apply T, Own, I.
+  - constructor.
+Qed.
+
+Inductive writing :=
+| Reads (rows : list A) (own : option (list (nat * nat)))
+| Makes_room (own : option (list (nat * nat)))
+| Reads_again. (* An operator's restart. *)
+
+(** Where reading stands, and the work on the last line. *)
+Record progress := Progress {
+  reading : nat;
+  clears_passed : nat;
+  work_left : option (list (nat * nat))
+}.
+
+Definition at_first := Progress 0 0 None.
+
+Definition wrote (s : progress) (w : writing) :=
+  match w with
+  | Reads rows own =>
+    Progress (reading s) (after_rows (clears_passed s) rows)
+      (left_work (conversation_of rows) (work_left s) own)
+  | Makes_room own =>
+    Progress (reading s) (clears_passed s) (update (work_left s) own)
+  | Reads_again => Progress (S (reading s)) 0 None
+  end.
+
+Definition from_its_question (s : progress) (w : writing) :=
+  match w with
+  | Reads rows own =>
+    incl (held own)
+      (held (shown_work (conversation_of rows) (work_left s))
+       ++ named (reading s) (clears_passed s) rows)
+  | Makes_room own => incl (held own) (held (work_left s))
+  | Reads_again => True
+  end.
+
+Fixpoint all_from_their_questions s ws :=
+  match ws with
+  | [] => True
+  | w :: rest => from_its_question s w /\ all_from_their_questions (wrote s w) rest
+  end.
+
+Definition holds_what_goes_on (s : progress) :=
+  Forall (goes_on_in (reading s) (clears_passed s)) (held (work_left s)).
+
+(** Whatever answers, skips and restarts come, on whatever logs. *)
+Theorem no_cleared_work_is_handed_on ws s :
+  holds_what_goes_on s ->
+  all_from_their_questions s ws ->
+  holds_what_goes_on (fold_left wrote ws s).
+Proof.
+  unfold holds_what_goes_on.
+  revert s. induction ws as [|w ws IH]; intros [r n work] Old Q; cbn in *; [exact Old|].
+  destruct Q as [Q Rest]. apply IH; [|exact Rest].
+  destruct w as [rows own|own|]; cbn in *.
+  - now apply the_work_is_of_what_follows_the_clear.
+  - destruct own as [text|]; cbn in *; [|exact Old].
+    rewrite Forall_forall in *. auto.
+  - constructor.
+Qed.
+
+(** What a question leaves for the next one starts right after the clear. *)
+Theorem a_question_stops_at_the_clear rows read_some :
+  exists rest, rows = in_one_question read_some rows ++ rest /\
+    (rest = [] \/ exists before x,
+      in_one_question read_some rows = before ++ [x] /\ clears x = true).
+Proof.
+  revert read_some. induction rows as [|x rows IH]; intro read_some; cbn.
+  - exists []. auto.
+  - unfold ends_range. destruct ((read_some || holds x) && clears x) eqn:E.
+    + exists rows. split; [reflexivity|]. right. exists [], x.
+      apply andb_true_iff in E. tauto.
+    + destruct (IH (read_some || holds x)) as [rest [R K]]. exists rest.
+      split; [cbn; now rewrite <- R|]. destruct K as [->|[before [y [W C]]]]; [auto|].
+      right. exists (x :: before), y. rewrite W. auto.
+Qed.
+
+Lemma an_ended_question_ends_with_its_clear rows read_some so_far :
+  so_far <> Ended ->
+  follow read_some so_far (in_one_question read_some rows) = Ended ->
+  exists before x, in_one_question read_some rows = before ++ [x] /\ clears x = true.
+Proof.
+  revert read_some so_far.
+  induction rows as [|x rows IH]; intros read_some so_far S F; cbn in *; [congruence|].
+  unfold ends_range in *. destruct ((read_some || holds x) && clears x) eqn:E.
+  - exists [], x. apply andb_true_iff in E. tauto.
+  - cbn in F. assert (N : exists sf, sf <> Ended /\
+      follow (read_some || holds x) sf (in_one_question (read_some || holds x) rows) = Ended).
+    { destruct (clears x).
+      - rewrite andb_true_r in E. rewrite E in F |- *. exists Starts_over. split; [discriminate|exact F].
+      - exists so_far. auto. }
+    destruct N as [sf [Sf N]]. destruct (IH _ _ Sf N) as [before [y [W C]]].
+    exists (x :: before), y. rewrite W. auto.
+Qed.
+
+Lemma texts_before rows n :
+  Forall (fun t => t <= after_rows n rows) (texts n rows).
+Proof.
+  revert n. induction rows as [|x rows IH]; intro n; cbn; [constructor|].
+  assert (G : forall m rs, m <= after_rows m rs).
+  { intros m rs. revert m. induction rs as [|y rs IHr]; intro m; cbn; [lia|].
+    specialize (IHr (if clears y then S m else m)). destruct (clears y); lia. }
+  apply Forall_app. split; [|apply IH].
+  destruct (holds x); constructor; [|constructor].
+  specialize (G (if clears x then S n else n) rows). destruct (clears x); lia.
+Qed.
+
+Lemma after_app before n x :
+  after_rows n (before ++ [x]) = if clears x then S (after_rows n before) else after_rows n before.
+Proof.
+  revert n. induction before as [|y before IH]; intro n; cbn; [now destruct (clears x)|apply IH].
+Qed.
+
+Lemma texts_app before n x :
+  texts n (before ++ [x]) = texts n before ++ (if holds x then [after_rows n before] else []).
+Proof.
+  revert n. induction before as [|y before IH]; intro n; cbn.
+  - now rewrite app_nil_r.
+  - now rewrite IH, app_assoc.
+Qed.
+
+(** Dropping the work loses nothing of the conversation that goes on: a
+    question that ends with a clear showed only what came before it. *)
+Theorem only_cleared_text_is_dropped rows n :
+  conversation_of (in_one_question false rows) = Ended ->
+  Forall (fun t => t < after_rows n (in_one_question false rows))
+    (texts n (in_one_question false rows)).
+Proof.
+  unfold conversation_of. intro F. assert (S : Goes_on <> Ended) by discriminate.
+  destruct (an_ended_question_ends_with_its_clear rows _ S F) as [before [x [W C]]].
+  rewrite W, after_app, texts_app, C. apply Forall_app. split.
+  - eapply Forall_impl; [|apply texts_before]. cbn. lia.
+  - destruct (holds x); auto.
+Qed.
+
+Theorem without_a_clear_nothing_changes rows (previous own : option (list nat)) :
+  Forall (fun x => clears x = false) rows ->
+  in_one_question false rows = rows /\ conversation_of rows = Goes_on /\
+  shown_work (conversation_of rows) previous = previous /\
+  left_work (conversation_of rows) previous own = update previous own.
+Proof.
+  intro N. assert (Q : forall r sf, in_one_question r rows = rows /\ follow r sf rows = sf).
+  { induction N as [|x rows C N IH]; intros r sf; cbn; [auto|].
+    unfold ends_range. rewrite C, andb_false_r.
+    destruct (IH (r || holds x) sf) as [E F]. now rewrite E, F. }
+  destruct (Q false Goes_on) as [E F]. unfold conversation_of. rewrite F. auto.
+Qed.
+End Conversations.
+
+(** Keeping the work across a clear, as a skip or an answer of [null] did,
+    hands the next request text of the conversation the operator cleared. *)
+Theorem kept_work_outlives_its_clear :
+  let holds := fun b : bool => negb b in let clears := fun b : bool => b in
+  let work := Some [0] in
+  conversation_of holds clears [true] = Starts_over /\
+  after_rows clears 0 [true] = 1 /\
+  ~ Forall (fun t => after_rows clears 0 [true] <= t) (held (update work None)) /\
+  left_work (conversation_of holds clears [true]) work None = None.
+Proof.
+  repeat split. cbn. intro F. inversion F. lia.
+Qed.
+
+(** Keeping it across a restart, as the earlier rule did, hands on what the
+    last reading made, though the log may have lost the clear that ended it. *)
+Theorem work_kept_over_a_restart_is_of_the_last_reading :
+  let before := Progress 0 0 (Some [(0, 0)]) in
+  holds_what_goes_on before /\
+  ~ holds_what_goes_on (Progress 1 0 (work_left before)).
+Proof.
+  split.
+  - repeat constructor.
+  - intro F. inversion F as [|t rest [R _] _]. discriminate R.
+Qed.
+
 Section Journal.
 Context {File Mark Within Text : Type}.
 
@@ -605,22 +932,19 @@ Record position := Cursor {
 Inductive movement :=
 | Keep (work : option Text)
 | Move (line : nat) (within : Within) (next : nat) (mark : Mark)
-       (ending : boundary) (work : option Text)
+       (ending : boundary) (range : conversation) (work : option Text)
 | Restart (file : File) (first : Mark).
-
-Definition update (previous replacement : option Text) :=
-  match replacement with None => previous | Some _ => replacement end.
 
 Definition move (c : position) action :=
   match action with
   | Keep work =>
     Some (Cursor (identity c) (offset c) (through c) (covered c) (update (working c) work))
-  | Move line w next mark ending work =>
+  | Move line w next mark ending range work =>
     if progression (offset c) line next ending then
-      Some (Cursor (identity c) next (Some (line,w)) mark (update (working c) work))
+      Some (Cursor (identity c) next (Some (line,w)) mark
+              (left_work range (working c) work))
     else None
-  | Restart file first =>
-    Some (Cursor file 0 None first (working c))
+  | Restart file first => Some (Cursor file 0 None first None)
   end.
 
 Theorem ordinary_commit c work next :
@@ -633,23 +957,34 @@ Theorem untouched c : move c (Keep None) = Some c.
 Proof. now destruct c. Qed.
 
 Theorem on_restart c file first :
-  move c (Restart file first) = Some (Cursor file 0 None first (working c)).
+  move c (Restart file first) = Some (Cursor file 0 None first None).
 Proof. reflexivity. Qed.
 
-Theorem read_exact c row w n mark ending work after :
-  move c (Move row w n mark ending work) = Some after <->
+Theorem read_exact c row w n mark ending range work after :
+  move c (Move row w n mark ending range work) = Some after <->
   progression (offset c) row n ending = true /\
-  after = Cursor (identity c) n (Some (row,w)) mark (update (working c) work).
+  after = Cursor (identity c) n (Some (row,w)) mark (left_work range (working c) work).
 Proof.
   cbn. destruct (progression (offset c) row n ending); intuition congruence.
 Qed.
 
 Theorem skip_preserves_work c row w n mark ending after :
-  move c (Move row w n mark ending None) = Some after ->
+  move c (Move row w n mark ending Goes_on None) = Some after ->
   identity after = identity c /\ through after = Some (row,w) /\
   covered after = mark /\ working after = working c /\ offset c <= offset after.
 Proof.
   rewrite read_exact. intros [P ->]. cbn. repeat split. now pose proof (no_backwards _ _ _ _ P).
+Qed.
+
+(** A skip shows no question, so it can only keep the work or, past a clear,
+    drop it. *)
+Theorem skip_past_a_clear_drops_the_work c row w n mark ending range after :
+  range <> Goes_on ->
+  move c (Move row w n mark ending range None) = Some after ->
+  working after = None.
+Proof.
+  intros R M. apply read_exact in M. destruct M as [_ ->]. cbn.
+  destruct range; [contradiction|reflexivity|reflexivity].
 Qed.
 
 Theorem restart_required c action after :
@@ -657,7 +992,7 @@ Theorem restart_required c action after :
   identity after <> identity c \/ offset after < offset c ->
   exists file first, action = Restart file first.
 Proof.
-  destruct action as [work|row w n m e work|file first]; intros H E.
+  destruct action as [work|row w n m e range work|file first]; intros H E.
   - apply ordinary_commit in H. destruct H as [A [B _]]. intuition lia.
   - apply read_exact in H. destruct H as [P ->]. cbn in E.
     apply no_backwards in P. intuition lia.

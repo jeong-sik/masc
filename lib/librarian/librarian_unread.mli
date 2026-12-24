@@ -125,7 +125,9 @@ type unreadable =
 (** Where reading stopped. *)
 type stop =
   | Log_end (** Every complete line was read. *)
-  | Limit_reached (** The units [until] asks for were read. *)
+  | Limit_reached
+  (** The units [until] asks for were read, or a history clear ended the
+      conversation they are of. *)
   | Unannounced_reset of
       { line : int
       ; past_line : int
@@ -177,6 +179,9 @@ type until =
   (** Stop after the unit that makes this many units with items. The units
       with no item before it are read with them. The count is checked after
       a unit with items, so at least one is read. *)
+(** Both stop right after a history clear once a unit with items was read, so
+    no reading holds two conversations. A clear before the first of them is
+    passed on the way to it. *)
 
 (** Exclusive end of the declared checkpoint interval. The collector
     validates legacy cursors with exactly the same arithmetic as the
@@ -187,12 +192,17 @@ val checked_past : first:int -> Keeper_turn_log.slice list -> int option
     a store whose range is not empty. Its content is not read. *)
 val has_items : span -> bool
 
-(** Where reading stands once the unit is read through [within]. [Whole]:
+(** Whether a history clear stands among the units: before the first that
+    holds items, or at their end. *)
+val conversation_of : span list -> Librarian_delivery_laws.conversation
+
+(** Where reading stands once the unit is read through [within]. [passed] is
+    the units the same question read before it, oldest first. [Whole]:
     through its line, [covered] at [next], and the next read starting just
     past the line. [Item _]: [covered] at [from], and the next read starting
     at the line again, since the unit is not finished. Its [Bound_item]
     records the partition used to order the two segments. *)
-val reach : span -> Librarian_log.within -> Librarian_read_result.reach
+val reach : passed:span list -> span -> Librarian_log.within -> Librarian_read_result.reach
 
 (** §9.2 "there is something unread": a unit with items was read, or reading
     stopped at a line it cannot go past, or the read failed. A failed read is

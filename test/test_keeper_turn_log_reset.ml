@@ -230,7 +230,7 @@ let result_text changed_text = function
 ;;
 
 let cleared _ = Reset.Announce { cause = Cleared; after = keep 0 }
-let dropped _ = Reset.Drop { after = keep 0 }
+let dropped _ = Reset.Drop { after = keep 0; ends_conversation = false }
 
 let reset ?(line = cleared) place ~prepare ~change =
   Reset.run ~at:200.0 ~new_log_id:log_id place ~prepare ~line ~change
@@ -489,8 +489,8 @@ let test_clear_keeps_system_occurrences ~newer =
   let prepare () = Clear.prepare ~authority ~session_dir:place.session_dir ~preserve_system:true in
   let line plan =
     match Clear.head_change plan with
-    | Empties_head -> cleared plan
-    | Removes_undecodable_head | No_head -> fail "expected a readable checkpoint"
+    | Empties_history -> cleared plan
+    | Removes_undecodable_head -> fail "expected a readable checkpoint"
   in
   (match reset ~line place ~prepare ~change:Clear.execute with
    | Error error -> fail (Reset.refusal_to_string Clear.error_to_string error)

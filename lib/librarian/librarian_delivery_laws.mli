@@ -87,6 +87,26 @@ type boundary =
 
 val progression : int -> int -> int -> boundary -> bool
 
+type conversation =
+| Goes_on
+| Starts_over
+| Ended
+
+val update : 'a1 option -> 'a1 option -> 'a1 option
+
+val shown_work : conversation -> 'a1 option -> 'a1 option
+
+val left_work : conversation -> 'a1 option -> 'a1 option -> 'a1 option
+
+val ends_range : bool -> bool -> bool
+
+val follow :
+  ('a1 -> bool) -> ('a1 -> bool) -> bool -> conversation -> 'a1 list ->
+  conversation
+
+val conversation_of :
+  ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> conversation
+
 type ('file, 'mark, 'within, 'text) position = { identity : 'file;
                                                  offset : int;
                                                  through : (int * 'within)
@@ -96,10 +116,8 @@ type ('file, 'mark, 'within, 'text) position = { identity : 'file;
 
 type ('file, 'mark, 'within, 'text) movement =
 | Keep of 'text option
-| Move of int * 'within * int * 'mark * boundary * 'text option
+| Move of int * 'within * int * 'mark * boundary * conversation * 'text option
 | Restart of 'file * 'mark
-
-val update : 'a1 option -> 'a1 option -> 'a1 option
 
 val move :
   ('a1, 'a2, 'a3, 'a4) position -> ('a1, 'a2, 'a3, 'a4) movement -> ('a1,

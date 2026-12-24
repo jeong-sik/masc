@@ -92,7 +92,12 @@ let from_commit ?(working_state = Some "PR release blockers under review") () : 
 ;;
 
 let reach : Read_result.reach =
-  { line = 420; within = Log.Whole; covered = mark 4; turn_log_offset = 512 }
+  { line = 420
+  ; within = Log.Whole
+  ; covered = mark 4
+  ; turn_log_offset = 512
+  ; conversation = Goes_on
+  }
 ;;
 
 let authored : Types.origin = { kind = Types.Authored; trace_id = "trace-l6g" }

@@ -239,8 +239,8 @@ type skipped =
 
 (** Passes [hole] with no answer, in steps 2 to 4 of §8.2: the line moves
     reading to [reach] as {!commit_read} does, has no effects, keeps the
-    working state, and leaves the snapshot: [after] is [basis]. A file
-    loss belongs to {!commit_restart}. A gap must name [reach.covered]
+    working state unless [reach] ends its conversation, and leaves the
+    snapshot: [after] is [basis]. A file loss belongs to {!commit_restart}. A gap must name [reach.covered]
     and a rejected row its exact line. Both pass a whole row. An [Error]
     gives no acknowledgement. Recover before retrying. *)
 val commit_skip
@@ -252,9 +252,9 @@ val commit_skip
 
 (** An operator's [Restart_reading] (§12.4): a [Skip] of [hole] whose line
     names [start]'s turn log and reads it from its first line, as a first
-    boot does. Like {!commit_skip}, it keeps the working state and leaves
-    the snapshot. Only a replacement from the previous file to [start],
-    or the loss of the current offset in that file, can restart it.
+    boot does. It holds no working state and leaves the snapshot. Only a
+    replacement from the previous file to [start], or the loss of the current
+    offset in that file, can restart it.
     An [Error] gives no acknowledgement. Recover before retrying. *)
 val commit_restart
   :  t

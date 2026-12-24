@@ -820,7 +820,15 @@ let test_partition_change include_internal () =
    | _ -> fail "a changed layout cannot consume the pending checkpoint message");
   (* The hole can precede the first item read. That stable, unsplit
      layout remains resumable in its own order. *)
-  let taken = tail { line = turn; within = Whole; covered = start; turn_log_offset = line } in
+  let taken =
+    tail
+      { line = turn
+      ; within = Whole
+      ; covered = start
+      ; turn_log_offset = line
+      ; conversation = Goes_on
+      }
+  in
   let first, reach = head taken in
   check bool "after an intentional pass the checkpoint comes first" true (first = Agent_core);
   let second, next = head (tail reach) in
@@ -848,7 +856,13 @@ let test_partition_change include_internal () =
   ignore (add line
     (Closed { turn; at = 3.; outcome = Completed; after; unattributed = []; own }) : int);
   let old =
-    tail { line; within = Item { store = Agent_core; at = 0 }; covered = start; turn_log_offset = line }
+    tail
+      { line
+      ; within = Item { store = Agent_core; at = 0 }
+      ; covered = start
+      ; turn_log_offset = line
+      ; conversation = Goes_on
+      }
   in
   match Q.units ~turns_path ~width:W.head_item old with
   | Error (Turn_log_fault (Position_lost { offset; _ })) -> check int "hidden history" line offset

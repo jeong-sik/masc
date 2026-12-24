@@ -23,6 +23,7 @@ Extraction "librarian_delivery_laws.ml"
   recover
   still_lost
   seal_position
+  ends_range conversation_of shown_work
   number_after move allows_pass allows_restart
   item_advanced
   resolve

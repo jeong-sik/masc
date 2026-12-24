@@ -428,7 +428,7 @@ let refused_without_a_size config (input : Masc.Librarian_ask.input)
         { id = question_id
         ; shown = Range { memory = []; units = [ "u1", span.line ] }
         ; basis = Masc.Librarian_log.snapshot_after tail
-        ; reach = Masc.Librarian_unread.reach span Whole
+        ; reach = Masc.Librarian_unread.reach ~passed:[] span Whole
         ; trace = span.through.trace
         ; missing = []
         ; offered = { units = 1; head_items = 1 }

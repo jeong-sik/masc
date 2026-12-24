@@ -65,7 +65,12 @@ let from : Log.line =
 ;;
 
 let reach : Read_result.reach =
-  { line = 300; within = Log.Whole; covered = mark 3; turn_log_offset = 360 }
+  { line = 300
+  ; within = Log.Whole
+  ; covered = mark 3
+  ; turn_log_offset = 360
+  ; conversation = Goes_on
+  }
 ;;
 
 let authored : Types.origin = { kind = Types.Authored; trace_id = "trace-1" }
@@ -539,6 +544,25 @@ let a_turn_whose_save_failed_is_shown () =
     [ Turn_log.Save_failed; Stale_save ]
 ;;
 
+(* §5.6: past a history clear the units are of another conversation than the
+   working state the tail holds, so the question shows none of it. *)
+let a_cleared_conversation_is_not_shown () =
+  let working_state_line conversation =
+    match
+      Question.make ~lane ~from ~shows:(With_memory (memory (facts ())))
+        ~reach:{ reach with conversation } ~trace:"trace-1"
+        ~offered:{ units = 1; head_items = 3 } (units ())
+    with
+    | Made { text; question = (_ : Read_result.question); schema = (_ : Yojson.Safe.t) } ->
+      List.find (String.starts_with ~prefix:"working_state:") (String.split_on_char '\n' text)
+    | Nothing_readable _ -> fail "the units hold items"
+  in
+  let held = {|working_state: "triage the release blockers"|} in
+  check string "the same conversation" held (working_state_line Goes_on);
+  check string "after a clear" "working_state: null" (working_state_line Starts_over);
+  check string "up to a clear" held (working_state_line Ended)
+;;
+
 (* §7.4: the item alone shows neither Memory nor the working state, so its
    id is the same under every Memory version. *)
 let the_item_alone_shows_no_memory () =
@@ -672,6 +696,8 @@ let () =
         ; test_case "the same inputs give the same bytes" `Quick same_inputs_same_bytes
         ; test_case "an external person's observation keeps its scope" `Quick
             external_person_observation_keeps_its_scope
+        ; test_case "a cleared conversation's working state is not shown" `Quick
+            a_cleared_conversation_is_not_shown
         ; test_case "the item alone shows no Memory" `Quick the_item_alone_shows_no_memory
         ; test_case "the room question reads no unit" `Quick the_room_question_reads_no_unit
         ; test_case

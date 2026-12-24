@@ -554,9 +554,10 @@ val adopt
     the file of the same length. A changed length calls for a retry.
 
     The line names the file and reads it from its first line, as a first
-    boot does. It keeps the working state and leaves the snapshot. The
-    narrowing and the size facts are emptied, an ask that is out is
-    cancelled, and the next ask follows.
+    boot does. It leaves the snapshot. It holds no working state: the file
+    may have lost a history clear that reading had not met, and the answers
+    write that state again as they read. The narrowing and the size facts are
+    emptied, an ask that is out is cancelled, and the next ask follows.
 
     In [Idle], [Asking], [Resting] and [Refused_at_bottom]. Any other answer
     of the reader is [Not_done Not_replaced]; a file that cannot be read now

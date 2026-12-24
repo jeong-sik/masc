@@ -13,7 +13,7 @@ type action = Payload of { source : Keeper_checkpoint_ref.t option; bytes : stri
                           kept_message_count : int; allow_turn_reset : bool }
             | No_payload of canonical
 type plan = { authority : authority; session_dir : string; action : action }
-type head_change = Empties_head | Removes_undecodable_head | No_head
+type head_change = Empties_history | Removes_undecodable_head
 type history =
   | Emptied of { cleared_message_count : int; kept_message_count : int; checkpoint_found : bool }
   | Removed of { checkpoint_path : string; undecodable : Store.checkpoint_load_error }
@@ -181,15 +181,16 @@ let prepare ~(authority:authority) ~session_dir ~preserve_system =
 (* What the planned change does to the head. *)
 let head_change (plan : plan) =
   match plan.action with
-  (* The reset starts at zero. Turn_continues can reuse a matching
-     prefix of closed bundles and leaves the rest of the selection open. *)
-  | Payload { source = Some (_ : Keeper_checkpoint_ref.t); _ } -> Empties_head
   (* An undecodable head is removed, and the retained input put in or not. *)
   | Payload { source = None; remove_undecodable = true; _ } | No_payload Undecodable ->
     Removes_undecodable_head
+  (* The reset starts at zero. Turn_continues can reuse a matching
+     prefix of closed bundles and leaves the rest of the selection open. *)
+  | Payload { source = Some (_ : Keeper_checkpoint_ref.t); _ }
   (* No head: the retained input goes in, or nothing changes. *)
   | Payload { source = None; remove_undecodable = false; _ }
-  | No_payload (Absent | Superseded | Present (_ : Store.exact_checkpoint_snapshot)) -> No_head
+  | No_payload (Absent | Superseded | Present (_ : Store.exact_checkpoint_snapshot)) ->
+    Empties_history
 
 let remove_undecodable ~session_dir ~session_id =
   match Store.remove_undecodable_canonical ~session_dir ~session_id with

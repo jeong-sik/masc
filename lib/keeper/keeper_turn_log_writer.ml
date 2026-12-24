@@ -160,11 +160,23 @@ let named ~(tail : Store.tail) ~trace ~closed_messages =
     Ok (Named_below count)
 ;;
 
-let drop ~at ~new_log_id ~(tail : Store.tail) ~(now : Log.mark) ~after =
-  match tail with
-  | Nothing_written -> Log.Log_started { id = new_log_id; at; mark = after now }
-  | Written { point; open_turn = (_ : Store.open_turn option); rows_end = (_ : int); last = (_ : Log.line) }
-    -> Log.Reset { at; cause = Unannounced; before = point; after = after point; closed_before = [] }
+let drop ~at ~new_log_id ~(tail : Store.tail) ~(now : Log.mark) ~after ~ends_conversation =
+  let left, dropped =
+    match tail with
+    | Nothing_written ->
+      let mark = after now in
+      mark, Log.Log_started { id = new_log_id; at; mark }
+    | Written { point; open_turn = (_ : Store.open_turn option); rows_end = (_ : int); last = (_ : Log.line) }
+      ->
+      let left = after point in
+      left, Log.Reset { at; cause = Unannounced; before = point; after = left; closed_before = [] }
+  in
+  if ends_conversation
+  then
+    [ dropped
+    ; Log.Reset { at; cause = Announced Cleared; before = left; after = left; closed_before = [] }
+    ]
+  else [ dropped ]
 ;;
 
 let start ~at ~new_log_id ~(tail : Store.tail) ~now =

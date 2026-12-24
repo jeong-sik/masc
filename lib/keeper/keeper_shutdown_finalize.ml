@@ -645,7 +645,7 @@ let remove_session_dir ~config operation =
       Keeper_turn_log_reset.run ~at:(Time_compat.now ())
         ~new_log_id:(Keeper_turn_log.Log_id.fresh ()) place
         ~prepare:(fun () : (unit, no_check) result -> Ok ())
-        ~line:(fun () -> Keeper_turn_log_reset.Drop { after })
+        ~line:(fun () -> Keeper_turn_log_reset.Drop { after; ends_conversation = false })
         ~change:remove
     with
     | Ok result -> result

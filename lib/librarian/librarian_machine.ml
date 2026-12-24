@@ -1359,7 +1359,7 @@ let skip_from place ~stores store ~by ~target =
   let taken now = equal_skip_target target now in
   match Librarian_question_units.units ~turns_path:(turns_path place) ~width tail with
   | Error (Turn_log_unread { detail = (_ : string) }) -> Error Turn_log_unread
-  | Error (No_head (_ : Librarian_question_units.no_head) | Turn_log_fault (_ : Librarian_unit.input_fault))
+  | Error (No_head _ | Turn_log_fault (_ : Librarian_unit.input_fault))
     ->
     (* Nothing is unread, the writer passes the head itself, or another act
        passes what reading stops on. *)
@@ -1369,11 +1369,16 @@ let skip_from place ~stores store ~by ~target =
      | Error (Content_unread { detail = (_ : string) }) -> Error Content_unread
      | Error (Content_unreadable { span }) ->
        let now = Unreadable_unit { turn_log; line = span.line } in
+       let passed =
+         List.filter
+           (fun (unit_ : Librarian_unread.span) -> unit_.line < span.line)
+           range.before
+       in
        if taken now
        then
          Ok
            ( Librarian_log.Operator_skipped { by; missing = [] }
-           , Librarian_unread.reach span Whole
+           , Librarian_unread.reach ~passed span Whole
            , Librarian_width.Whole_units 1 )
        else Error (Not_the_head { now = Some now })
      | Ok { units; reach; offered; trace = (_ : string) } ->

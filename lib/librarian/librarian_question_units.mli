@@ -17,7 +17,11 @@ type no_head =
   (Keeper_turn_log.mark, Agent_core.Checkpoint_objects.digest) Librarian_delivery_laws.stop
 
 type units_error =
-  | No_head of no_head
+  | No_head of
+      { stop : no_head
+      ; conversation : Librarian_delivery_laws.conversation
+      (** Of the units before [stop]: a history clear can be one of them. *)
+      }
   (** No unit before where reading stopped holds an item. *)
   | Turn_log_fault of Librarian_unit.input_fault
   | Turn_log_unread of { detail : string }

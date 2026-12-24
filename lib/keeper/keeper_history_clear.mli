@@ -41,16 +41,20 @@ val prepare : authority:authority -> session_dir:string -> preserve_system:bool 
     comparison accepts only an absent or valid derived session message_count;
     other context and working-context changes remain ambiguous and refused.
     The cleared payload records its new message_count before publication. *)
-(** What the planned change does to the head. *)
+(** What the planned change does to the saved history. *)
 type head_change =
-  | Empties_head
-  (** The head decodes. A matching prefix of previously closed bundles
-      can stay closed. The remaining kept messages are open. The reset
-      starts at zero so the next units read both parts. *)
+  | Empties_history
+  (** The head decodes, or there is none. A matching prefix of previously
+      closed bundles can stay closed. The remaining kept messages are open.
+      The reset starts at zero so the next units read both parts. Without a
+      head the retained input goes in or nothing does, and the turn log says
+      all the same that the conversation was cleared: earlier turns stay in
+      it, and their readers stop at that line. *)
   | Removes_undecodable_head
   (** The head does not decode. It is removed, and the retained input is put
-      in with its kept messages open, or nothing is. *)
-  | No_head (** There is no head: the retained input goes in, or nothing changes. *)
+      in with its kept messages open, or nothing is. The turn log says that
+      what the head held is not known, and then that the conversation was
+      cleared. *)
 val head_change : plan -> head_change
 val execute : plan -> (receipt, error) result
 (** Run only after confirmed official-session clearing. Retention and exact

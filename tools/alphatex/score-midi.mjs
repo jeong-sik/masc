@@ -5,7 +5,7 @@
 // share a channel here only while one bend is right for all of them, and a
 // score that needs more channels goes on to the next port.
 import * as alphaTab from '@coderline/alphatab'
-import { readScore } from './engine.mjs'
+import { readScore } from './score-reader.mjs'
 import { meterBytes, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
 
 const legatoSlide = alphaTab.model.SlideOutType.Legato

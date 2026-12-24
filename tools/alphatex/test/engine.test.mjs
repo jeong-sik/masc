@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { readScore, renderScore } from '../engine.mjs'
+import { renderScore } from '../engine.mjs'
+import { readScore } from '../score-reader.mjs'
 import { errorDetail } from '../diagnostics.mjs'
 
 const bass = String.raw`\title "반음 연결 연습"

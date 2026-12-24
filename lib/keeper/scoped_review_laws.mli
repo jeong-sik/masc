@@ -69,5 +69,5 @@ type ('receipt, 'problem) verdict =
 | Unavailable of 'problem
 
 val attempt :
-  (unit -> standing) -> (unit -> ('a1, 'a2) spending) -> (unit -> standing) ->
-  ('a1, 'a2) verdict
+  (unit -> standing) -> (unit -> ('a1, 'a2) spending) -> (unit -> standing)
+  -> ('a1, 'a2) verdict

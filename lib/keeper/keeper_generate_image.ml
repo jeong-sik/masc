@@ -359,10 +359,10 @@ let classify_official_failure (failure : Fusion_official_client.failure)
   | Fusion_official_client.Setup_failure _
   | Fusion_official_client.Claude_admission_failure _
   | Fusion_official_client.Codex_failure
-      (Runtime_codex_app_server.Subscription_required _ | Account_read_failed _) ->
+      (Runtime_codex_error.Subscription_required _ | Account_read_failed _) ->
     Pre_dispatch_failover
   | Fusion_official_client.Codex_failure
-      (Runtime_codex_app_server.Turn_failed
+      (Runtime_codex_error.Turn_failed
         { codex_error_info =
             Some (Usage_limit_exceeded | Session_budget_exceeded | Rate_limit_exceeded | Unauthorized)
         ; tool_effect_attempted = false; response_emitted = false; _ }) ->

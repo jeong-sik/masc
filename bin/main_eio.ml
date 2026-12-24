@@ -662,7 +662,7 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
   let shutdown_watchdog : Masc.Shutdown.watchdog option Atomic.t = Atomic.make None in
   let request_shutdown signal =
     Masc.Shutdown.mark_shutting_down ();
-    Runtime_codex_app_server.mark_shutting_down ();
+    Runtime_codex_process.mark_shutting_down ();
     if Option.is_none (Atomic.get pending_shutdown_signal) then
       Atomic.set pending_shutdown_signal (Some signal)
   in

@@ -3138,7 +3138,7 @@ let test_acp_failure_advances_timeout_standing_and_exception_handling () =
   assert (can_advance (F.Acp_failure (Acp.Spawn_refused (Process_eio.Executable_not_found "kimi"))));
   let invalid_config_failures =
     [ F.Acp_failure (Acp.Invalid_config "image_input_unsupported")
-    ; F.Codex_failure (Runtime_codex_app_server.Invalid_config "native posture refused")
+    ; F.Codex_failure (Runtime_codex_error.Invalid_config "native posture refused")
     ; F.Claude_admission_failure (Runtime_claude_code.Invalid_config "native posture refused")
     ; F.Claude_failure (Runtime_claude_code.Invalid_config "native posture refused")
     ]

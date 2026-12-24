@@ -7,7 +7,7 @@ let read_timeout_s = 20.0
 
 let codex_config (exec : Runtime_execution.codex_app_server) =
   let bound = Float.min read_timeout_s exec.timeout_s in
-  { (Runtime_codex_app_server.default_config ()) with
+  { (Runtime_codex_config.default_config ()) with
     cli_path = exec.cli_path
   ; model = exec.model
   ; admission_timeout_s = bound
@@ -89,13 +89,13 @@ let readable_scopes () =
    the caller's ([read_codex_after_spent_usage_refusal]). *)
 let read_codex_report ~mgr ~clock ~cwd ~scope ~account codex =
   match
-    Runtime_codex_app_server.read_rate_limits ~mgr ~clock ~cwd ~account (codex_config codex)
+    Runtime_codex_account_probe.read_rate_limits ~mgr ~clock ~cwd ~account (codex_config codex)
   with
   | Ok report ->
     let observed_at = Time_compat.now () in
     Runtime_provider_usage_window.record ~scope ~observed_at report;
     Ok (observed_at, report)
-  | Error error -> Error (Runtime_codex_app_server.error_to_string error)
+  | Error error -> Error (Runtime_codex_error.error_to_string error)
 ;;
 
 (* The start read is a call of the operator, who reads

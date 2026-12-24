@@ -180,7 +180,7 @@ let test_codex_default_posture () =
   in
   let cli, argv_path, cwd_path, frames_path = codex_stand_in ~scratch in
   let config =
-    { (Runtime_codex_app_server.default_config ()) with
+    { (Runtime_codex_config.default_config ()) with
       cli_path = cli
     ; admission_timeout_s = 30.0
     }
@@ -192,7 +192,7 @@ let test_codex_default_posture () =
   (match
      Eio_main.run (fun env ->
        Runtime_codex_app_server.run_turn
-         ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+         ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
          ~mgr:(Eio.Stdenv.process_mgr env)
          ~clock:(Eio.Stdenv.clock env)
          ~cwd:Eio.Path.(Eio.Stdenv.fs env / keeper_cwd)
@@ -202,7 +202,7 @@ let test_codex_default_posture () =
          ~images:[])
    with
    | Ok _ -> ()
-   | Error error -> fail (Runtime_codex_app_server.error_to_string error));
+   | Error error -> fail (Runtime_codex_error.error_to_string error));
   check string "the spawned app-server starts in the Codex cwd" (Unix.realpath keeper_cwd)
     (Unix.realpath (String.trim (read_file cwd_path)));
   let thread_start =

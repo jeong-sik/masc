@@ -238,29 +238,29 @@ let record_error ~keeper_id (failure : Conversation.error) =
 (* A spent subscription reaches Codex as a refused turn that names
    usageLimitExceeded or sessionBudgetExceeded, so it is read before the
    kind of the failure. *)
-let codex_failure (failure : Runtime_codex_app_server.error) : Conversation.failure =
-  if Runtime_codex_app_server.refused_for_spent_usage failure
+let codex_failure (failure : Runtime_codex_error.error) : Conversation.failure =
+  if Runtime_codex_error.refused_for_spent_usage failure
   then Conversation.No_quota
   else (
     match failure with
-    | Runtime_codex_app_server.Subscription_required _ -> Conversation.Not_signed_in
-    | Runtime_codex_app_server.Timeout _ -> Conversation.Silent
-    | Runtime_codex_app_server.Spawn_refused _ -> Conversation.Not_started
-    | Runtime_codex_app_server.Invalid_config _
-    | Runtime_codex_app_server.Thread_not_isolated ->
+    | Runtime_codex_error.Subscription_required _ -> Conversation.Not_signed_in
+    | Runtime_codex_error.Timeout _ -> Conversation.Silent
+    | Runtime_codex_error.Spawn_refused _ -> Conversation.Not_started
+    | Runtime_codex_error.Invalid_config _
+    | Runtime_codex_error.Thread_not_isolated ->
       Conversation.Configuration_refused
-    | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-    | Runtime_codex_app_server.Turn_input_write_failed _
-    | Runtime_codex_app_server.Protocol_error _
-    | Runtime_codex_app_server.Rpc_error _
-    | Runtime_codex_app_server.Account_read_failed _
-    | Runtime_codex_app_server.Unsupported_server_request _
-    | Runtime_codex_app_server.Context_window_exceeded _
-    | Runtime_codex_app_server.Turn_failed _
-    | Runtime_codex_app_server.Stopped_by_host _
-    | Runtime_codex_app_server.Turn_interrupted
-    | Runtime_codex_app_server.Runtime_shutting_down
-    | Runtime_codex_app_server.Process_exited _ -> Conversation.No_answer)
+    | Runtime_codex_error.Reasoning_effort_admission_failed _
+    | Runtime_codex_error.Turn_input_write_failed _
+    | Runtime_codex_error.Protocol_error _
+    | Runtime_codex_error.Rpc_error _
+    | Runtime_codex_error.Account_read_failed _
+    | Runtime_codex_error.Unsupported_server_request _
+    | Runtime_codex_error.Context_window_exceeded _
+    | Runtime_codex_error.Turn_failed _
+    | Runtime_codex_error.Stopped_by_host _
+    | Runtime_codex_error.Turn_interrupted
+    | Runtime_codex_error.Runtime_shutting_down
+    | Runtime_codex_error.Process_exited _ -> Conversation.No_answer)
 ;;
 
 let client_mgr clock =
@@ -470,7 +470,7 @@ let call_codex
   =
   in_private_dir ~env (fun ~mgr ~clock ~cwd ->
     let config =
-      { (Runtime_codex_app_server.default_config ()) with
+      { (Runtime_codex_config.default_config ()) with
         cli_path = execution.cli_path
       ; model = execution.model
       ; context_window = Some (Runtime_instance.max_context_of_runtime runtime)
@@ -479,7 +479,7 @@ let call_codex
     in
     let* () = native_error config.native in
     Runtime_codex_app_server.run_turn
-      ~thread:Runtime_codex_app_server.Ephemeral
+      ~thread:Runtime_codex_config.Ephemeral
       ?reasoning_effort:runtime.Runtime_instance.model.reasoning_effort
       ~mgr
       ~clock
@@ -488,10 +488,10 @@ let call_codex
       config
       ~prompt:message
       ~images:[]
-    |> Result.map (fun (turn : Runtime_codex_app_server.turn_result) ->
+    |> Result.map (fun (turn : Runtime_codex_turn.turn_result) ->
       { model = turn.model; text = turn.text; recording = None })
     |> Result.map_error (fun failure ->
-      logged ~keeper_id (Runtime_codex_app_server.error_to_string failure);
+      logged ~keeper_id (Runtime_codex_error.error_to_string failure);
       E.of_failure (codex_failure failure) ~silent_after_s:config.admission_timeout_s
         ~in_conversation:false))
 ;;

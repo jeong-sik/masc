@@ -12084,7 +12084,7 @@ let candidate_access_errors =
          { provider = "claude_code"; detail = "access denied" })
   ; "Codex subscription",
     Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error ~runtime_id:"first"
-      (Runtime_codex_app_server.Subscription_required "login required")
+      (Runtime_codex_error.Subscription_required "login required")
   ]
 ;;
 
@@ -12170,7 +12170,7 @@ let test_exhausted_access_errors_rotate_and_deterministic_requests_remain_termin
        the next declared candidate (attempt_rejected_should_try_next). *)
     :: (access_error_from_http 400, ["first"; "last"])
     :: (Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error ~runtime_id:"first"
-          (Runtime_codex_app_server.Invalid_config "bad path"), ["first"])
+          (Runtime_codex_error.Invalid_config "bad path"), ["first"])
     :: List.map (fun (_, error) -> error, ["first"; "last"])
          candidate_access_errors
   in

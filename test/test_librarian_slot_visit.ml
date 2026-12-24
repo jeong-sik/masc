@@ -14,8 +14,7 @@ module Http_error = Llm_provider.Http_error
 module Stop = Llm_provider.Types
 module Oneshot = Masc.Keeper_lane_cli_oneshot
 module Client = Masc.Fusion_official_client
-module Codex = Runtime_codex_app_server
-module Info = Runtime_codex_app_server.Codex_error_info
+module Info = Runtime_codex_error.Codex_error_info
 module Claude = Runtime_claude_code
 module Acp = Runtime_acp_client
 module Retry = Llm_provider.Retry
@@ -182,7 +181,7 @@ let codex = below client "Codex_failure" ~file:codex_file ~type_:"error" (fun e 
 
 let codex_info =
   below codex "Turn_failed" ~case:"codex_error_info = Some info" ~file:codex_file
-    ~type_:"Codex_error_info.t" (fun info -> Codex.Turn_failed { detail = ""; codex_error_info = Some info; tool_effect_attempted = false; response_emitted = false })
+    ~type_:"Codex_error_info.t" (fun info -> Runtime_codex_error.Turn_failed { detail = ""; codex_error_info = Some info; tool_effect_attempted = false; response_emitted = false })
 
 let claude = below client "Claude_failure" ~file:claude_file ~type_:"error" (fun e -> Client.Claude_failure e)
 
@@ -215,7 +214,7 @@ let muse_over_window =
     ~message:"model failed after 4 attempts: The conversation no longer fits the model's context window"
     ~data:None
 
-let host_stop = Codex.Terminal_tool_boundary { tool_name = ""; outcome = Terminal_completed }
+let host_stop = Runtime_codex_turn.Terminal_tool_boundary { tool_name = ""; outcome = Terminal_completed }
 
 let claude_overflow ~tool_effect_attempted ~response_emitted =
   Claude.Context_window_exceeded { message = ""; tool_effect_attempted; response_emitted }
@@ -362,28 +361,28 @@ let samples =
   ; at cli "Held" (Oneshot.Held { runtime_id = ""; until = 0. })
   ; at client "Missing_reply" Client.Missing_reply
   ; at client "Setup_failure" (Client.Setup_failure "")
-  ; at codex "Invalid_config" (Codex.Invalid_config "")
-  ; at codex "Spawn_refused" (Codex.Spawn_refused Process_eio.Empty_argv)
+  ; at codex "Invalid_config" (Runtime_codex_error.Invalid_config "")
+  ; at codex "Spawn_refused" (Runtime_codex_error.Spawn_refused Process_eio.Empty_argv)
   ; at codex "Reasoning_effort_admission_failed"
-      (Codex.Reasoning_effort_admission_failed { model = ""; detail = "" })
-  ; at codex "Thread_not_isolated" Codex.Thread_not_isolated
-  ; at codex "Turn_input_write_failed" (Codex.Turn_input_write_failed "")
-  ; at codex "Protocol_error" (Codex.Protocol_error { stage = ""; detail = "" })
-  ; at codex "Rpc_error" (Codex.Rpc_error { method_ = ""; code = None; message = ""; data = None })
-  ; at codex "Account_read_failed" (Codex.Account_read_failed { code = None; message = ""; data = None })
-  ; at codex "Subscription_required" (Codex.Subscription_required "")
-  ; at codex "Unsupported_server_request" (Codex.Unsupported_server_request "")
+      (Runtime_codex_error.Reasoning_effort_admission_failed { model = ""; detail = "" })
+  ; at codex "Thread_not_isolated" Runtime_codex_error.Thread_not_isolated
+  ; at codex "Turn_input_write_failed" (Runtime_codex_error.Turn_input_write_failed "")
+  ; at codex "Protocol_error" (Runtime_codex_error.Protocol_error { stage = ""; detail = "" })
+  ; at codex "Rpc_error" (Runtime_codex_error.Rpc_error { method_ = ""; code = None; message = ""; data = None })
+  ; at codex "Account_read_failed" (Runtime_codex_error.Account_read_failed { code = None; message = ""; data = None })
+  ; at codex "Subscription_required" (Runtime_codex_error.Subscription_required "")
+  ; at codex "Unsupported_server_request" (Runtime_codex_error.Unsupported_server_request "")
   ; at codex "Context_window_exceeded" ~case:"tool_effect_attempted = false"
-      (Codex.Context_window_exceeded { message = ""; tool_effect_attempted = false; response_emitted = false })
+      (Runtime_codex_error.Context_window_exceeded { message = ""; tool_effect_attempted = false; response_emitted = false })
   ; at codex "Context_window_exceeded" ~case:"tool_effect_attempted = true"
-      (Codex.Context_window_exceeded { message = ""; tool_effect_attempted = true; response_emitted = false })
+      (Runtime_codex_error.Context_window_exceeded { message = ""; tool_effect_attempted = true; response_emitted = false })
   ; at codex "Turn_failed" ~case:"codex_error_info = None"
-      (Codex.Turn_failed { detail = ""; codex_error_info = None; tool_effect_attempted = false; response_emitted = false })
-  ; at codex "Stopped_by_host" (Codex.Stopped_by_host host_stop)
-  ; at codex "Turn_interrupted" Codex.Turn_interrupted
-  ; at codex "Runtime_shutting_down" Codex.Runtime_shutting_down
-  ; at codex "Process_exited" (Codex.Process_exited { detail = ""; turn_accepted = false })
-  ; at codex "Timeout" (Codex.Timeout (Runtime_timeout_payload.of_codex ~seconds:0. ~turn_accepted:false))
+      (Runtime_codex_error.Turn_failed { detail = ""; codex_error_info = None; tool_effect_attempted = false; response_emitted = false })
+  ; at codex "Stopped_by_host" (Runtime_codex_error.Stopped_by_host host_stop)
+  ; at codex "Turn_interrupted" Runtime_codex_error.Turn_interrupted
+  ; at codex "Runtime_shutting_down" Runtime_codex_error.Runtime_shutting_down
+  ; at codex "Process_exited" (Runtime_codex_error.Process_exited { detail = ""; turn_accepted = false })
+  ; at codex "Timeout" (Runtime_codex_error.Timeout (Runtime_timeout_payload.of_codex ~seconds:0. ~turn_accepted:false))
   ; at codex_info "Session_budget_exceeded" Info.Session_budget_exceeded
   ; at codex_info "Usage_limit_exceeded" Info.Usage_limit_exceeded
   ; at codex_info "Rate_limit_exceeded" Info.Rate_limit_exceeded

@@ -43,7 +43,7 @@ module For_testing : sig
       the host keeps it. *)
 
   val claude_usage : Runtime_claude_code.turn_usage -> Fusion_types.usage
-  val codex_usage : Runtime_codex_app_server.turn_usage -> Fusion_types.usage
+  val codex_usage : Runtime_codex_turn.turn_usage -> Fusion_types.usage
   (** Account for vendor cache conventions and refuse replaced thread estimates. *)
 
   val missing_handle_detail : env_present:bool -> clock_present:bool -> string option
@@ -190,7 +190,7 @@ type failure =
   | Setup_failure of string
       (** A setup cause without runtime attribution. The renderer adds the
           runtime ID supplied by the caller exactly once. *)
-  | Codex_failure of Runtime_codex_app_server.error
+  | Codex_failure of Runtime_codex_error.error
   | Claude_failure of Runtime_claude_code.error
   | Claude_admission_failure of Runtime_claude_code.error
   | Acp_failure of Runtime_acp_client.error

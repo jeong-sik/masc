@@ -129,7 +129,7 @@ let check_cancelled_after_input ~client failure =
   match client, failure with
   | Claude, Masc.Fusion_official_client.Claude_failure (Runtime_claude_code.Timeout _) -> ()
   | Codex, Masc.Fusion_official_client.Codex_failure
-      (Runtime_codex_app_server.Timeout
+      (Runtime_codex_error.Timeout
          { Runtime_timeout_payload.turn_accepted = Some true; _ }) -> ()
   | (Claude | Codex), _ ->
     fail ("the deadline must cancel the call after the input: "

@@ -504,7 +504,7 @@ let failure_of_agent_core_error ?(on_a_key = false) error =
   | Route.Wait_for_stated_release _ -> Rate_limited detail
 ;;
 
-let failure_of_codex_turn detail (info : Runtime_codex_app_server.Codex_error_info.t option) =
+let failure_of_codex_turn detail (info : Runtime_codex_error.Codex_error_info.t option) =
   match info with
   | Some Rate_limit_exceeded -> Rate_limited detail
   (* The plan's usage window: five hours or a week, not a short wait. *)
@@ -1022,7 +1022,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
            are what this check answers for. The only host-declared tool is
            the private challenge above. *)
         let config =
-          { (Runtime_codex_app_server.default_config ()) with
+          { (Runtime_codex_config.default_config ()) with
             cli_path = execution.cli_path
           ; isolated_home = Some isolated_home
           ; model = execution.model
@@ -1036,7 +1036,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
         (match
            Runtime_codex_app_server.run_turn
              ~dynamic_tools:[ tool ]
-             ~thread:Runtime_codex_app_server.Ephemeral
+             ~thread:Runtime_codex_config.Ephemeral
              ?reasoning_effort
              ~mgr
              ~clock
@@ -1047,41 +1047,41 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
              ~images:[]
          with
          | Ok result -> Ok { model = Some result.model; text = result.text }
-         | Error (Runtime_codex_app_server.Subscription_required _ as error) ->
+         | Error (Runtime_codex_error.Subscription_required _ as error) ->
            Error
              (Unavailable
                 (Client_not_authenticated
-                   (Runtime_codex_app_server.error_to_string error)))
-         | Error (Runtime_codex_app_server.Spawn_refused _ as error) ->
+                   (Runtime_codex_error.error_to_string error)))
+         | Error (Runtime_codex_error.Spawn_refused _ as error) ->
            Error
              (Unavailable
-                (Client_not_started (Runtime_codex_app_server.error_to_string error)))
-         | Error (Runtime_codex_app_server.Invalid_config _ as error) ->
+                (Client_not_started (Runtime_codex_error.error_to_string error)))
+         | Error (Runtime_codex_error.Invalid_config _ as error) ->
            Error
              (Unavailable
                 (Invalid_configuration
-                   (Runtime_codex_app_server.error_to_string error)))
-         | Error (Runtime_codex_app_server.Timeout _) -> Error Timed_out
-         | Error (Runtime_codex_app_server.Turn_failed { codex_error_info; _ } as error) ->
+                   (Runtime_codex_error.error_to_string error)))
+         | Error (Runtime_codex_error.Timeout _) -> Error Timed_out
+         | Error (Runtime_codex_error.Turn_failed { codex_error_info; _ } as error) ->
            Error
              (failure_of_codex_turn
-                (Runtime_codex_app_server.error_to_string error)
+                (Runtime_codex_error.error_to_string error)
                 codex_error_info)
          | Error
-             (( Runtime_codex_app_server.Reasoning_effort_admission_failed _
-              | Runtime_codex_app_server.Thread_not_isolated
-              | Runtime_codex_app_server.Account_read_failed _
-              | Runtime_codex_app_server.Turn_input_write_failed _
-              | Runtime_codex_app_server.Protocol_error _
-              | Runtime_codex_app_server.Rpc_error _
-              | Runtime_codex_app_server.Unsupported_server_request _
-              | Runtime_codex_app_server.Context_window_exceeded _
-              | Runtime_codex_app_server.Stopped_by_host _
-              | Runtime_codex_app_server.Turn_interrupted
-              | Runtime_codex_app_server.Runtime_shutting_down
-              | Runtime_codex_app_server.Process_exited _ ) as error) ->
+             (( Runtime_codex_error.Reasoning_effort_admission_failed _
+              | Runtime_codex_error.Thread_not_isolated
+              | Runtime_codex_error.Account_read_failed _
+              | Runtime_codex_error.Turn_input_write_failed _
+              | Runtime_codex_error.Protocol_error _
+              | Runtime_codex_error.Rpc_error _
+              | Runtime_codex_error.Unsupported_server_request _
+              | Runtime_codex_error.Context_window_exceeded _
+              | Runtime_codex_error.Stopped_by_host _
+              | Runtime_codex_error.Turn_interrupted
+              | Runtime_codex_error.Runtime_shutting_down
+              | Runtime_codex_error.Process_exited _ ) as error) ->
            Error
-             (Provider_rejected (Runtime_codex_app_server.error_to_string error)))))
+             (Provider_rejected (Runtime_codex_error.error_to_string error)))))
   in
   measure
     ~runtime_id:runtime.id

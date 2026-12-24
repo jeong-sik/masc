@@ -271,7 +271,7 @@ let test_printed_arguments_hide_more_and_never_less () =
   check bool "what the log rule hides stays hidden" true (hides front "run1");
   List.iter
     (fun text -> check string "written as before" (log text) (shown text))
-    [ "{ \"command\" : \"ls -la\" }"; {|{"note":"--password is a flag"}|}; {|{"command":"tool --password fa|}; "" ];
+    [ "{ \"command\" : \"ls -la\" }"; {|{"note":"--password is a flag"}|}; {|{"command":"ls -l|}; "" ];
   (* The lines of a private key in more than one string. *)
   let line word = "-----" ^ word ^ " PRIVATE KEY-----" in
   let first, last = line "BEGIN", line "END" in
@@ -290,6 +290,30 @@ let test_printed_arguments_hide_more_and_never_less () =
     ; "names and numbers", [ password; first, `Int 424242; "fakebody", `String last; "next", `String "run2" ]
     ; "two keys", [ password; "lines", strings [ first; last ^ first; "fakebody"; last ^ " run2" ] ]
     ];
+  List.iter
+    (fun (cut, expected) -> check string "a call cut off in the middle" expected (shown cut))
+    [ {|{"command":"tool --password fa|}, {|{"command":"tool --password [REDACTED]|}
+    ; {|{"command":"DB_PASSWORD=fake1 run1 --retr|}, {|{"command":"DB_PASSWORD=[REDACTED] run1 --retr|}
+    ; {|{"command":"tool --password|}, {|{"command":"tool --password|}
+    ; {|{"command":"cd a\ntool --password fake1\nrun1\|}, {|{"command":"cd a\ntool --password [REDACTED]\nrun1|}
+    ; {|{"argv":["tool","--password","fake1","ru|}, {|{"argv":["tool","--password","[REDACTED]","ru|}
+    ; {|{"command":"tool --password fake1","timeout_sec":1|}, {|{"command":"tool --password [REDACTED]","timeout_sec":|}
+    ; {|{"command":"tool --password fake1","time|}, {|{"command":"tool --password [REDACTED]","time|}
+    ; "not JSON --password fake1", "not JSON --password fake1"
+    ];
+  let key_lines = Yojson.Safe.to_string (`Assoc [ password; "lines", strings [ first; "fakebody"; last ] ]) in
+  let whole =
+    {|{"nested":{"command":"cd \"a\"\ntool --password fake1 \u00e9 && DB_PASSWORD=fake2 run1"},"argv":["t","--password","fake3"],"n":[1.5,-2e3,true,null]}|}
+  in
+  List.iter
+    (fun whole ->
+       for length = 0 to String.length whole do
+         let cut = String.sub whole 0 length in
+         List.iter
+           (fun value -> check bool (value ^ " in " ^ cut) true (hides cut value))
+           [ "fake1"; "fake2"; "fake3"; "fakebody" ]
+       done)
+    [ whole; key_lines ];
   let once = shown front in
   check string "a second pass changes nothing" once (shown once)
 

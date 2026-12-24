@@ -935,18 +935,70 @@ let mask_strings ~redact_text json =
   snd (on_json false json)
 ;;
 
+(* JSON that was cut off, as [(json, added)]: [added] is what closes it. Of the
+   cut text an escape or a number that is not written to its end is dropped. *)
+let close_cut_json text =
+  let length = String.length text in
+  let rec scan i in_string closers =
+    if i >= length then length, in_string, closers
+    else if in_string
+    then (
+      match text.[i] with
+      | '"' -> scan (i + 1) false closers
+      | '\\' ->
+        let past = if i + 1 < length && text.[i + 1] = 'u' then i + 6 else i + 2 in
+        if past > length then i, true, closers else scan past true closers
+      | _ -> scan (i + 1) true closers)
+    else (
+      match text.[i], closers with
+      | '"', _ -> scan (i + 1) true closers
+      | '{', _ -> scan (i + 1) false ("}" :: closers)
+      | '[', _ -> scan (i + 1) false ("]" :: closers)
+      | ('}' | ']'), _ :: rest -> scan (i + 1) false rest
+      | _ -> scan (i + 1) false closers)
+  in
+  let kept, in_string, closers = scan 0 false [] in
+  let rec before_literal i =
+    if i = 0
+    then 0
+    else (
+      match text.[i - 1] with
+      | 'a' .. 'z' | '0' .. '9' | '-' | '+' | '.' | 'E' -> before_literal (i - 1)
+      | _ -> i)
+  in
+  let kept = String.sub text 0 (if in_string then kept else before_literal kept) in
+  let ends = if in_string then [ "\""; "\":null" ] else [ ""; "null"; ":null"; "\"\":null" ] in
+  List.find_map
+    (fun first ->
+       let added = first ^ String.concat "" closers in
+       match Yojson.Safe.from_string (kept ^ added) with
+       | json -> Some (json, added)
+       | exception Yojson.Json_error _ -> None)
+    ends
+;;
+
 (* [redact_text] masks a header to the end of its line, and printed arguments are
    one line: the text it leaves may be no JSON, with a secret in front of the
    header still in it. So each string is masked before the arguments are printed.
    It then runs on the whole text as well, so that what it hid before stays
    hidden. *)
 let redact_printed_arguments ~redact_text text =
-  match Yojson.Safe.from_string text with
-  | exception Yojson.Json_error _ -> redact_text text
-  | json ->
+  let parsed =
+    match Yojson.Safe.from_string text with
+    | json -> Some (json, "")
+    | exception Yojson.Json_error _ -> close_cut_json text
+  in
+  match parsed with
+  | None -> redact_text text
+  | Some (json, added) ->
     let strings_masked = mask_strings ~redact_text json in
     let masked = redact_json strings_masked in
     if Yojson.Safe.equal strings_masked masked
     then redact_text text
-    else redact_text (Yojson.Safe.to_string masked)
+    else (
+      let printed = Yojson.Safe.to_string masked in
+      redact_text
+        (if String.ends_with ~suffix:added printed
+         then String.sub printed 0 (String.length printed - String.length added)
+         else printed))
 ;;

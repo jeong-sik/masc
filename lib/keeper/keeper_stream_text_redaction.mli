@@ -9,7 +9,7 @@
     instead, and forwards the provider's events with those deltas replaced by
     their redacted output.
 
-    Each [(block index, channel)] owns its redactor in
+    Each [(block index, channel)] of Text and Thinking owns its redactor in
     {!Keeper_secret_redaction.Token_incremental} mode. Safe prefixes that
     cannot start or extend an exact secret, structural pattern, or incomplete
     UTF-8 codepoint release immediately on every delta; potential secret
@@ -38,9 +38,11 @@
 
     A whole-value [TextSnapshot] or [InputJsonSnapshot] replaces its channel's
     unpublished delta tail and is redacted with {!Keeper_secret_redaction.redact_text}.
-    In an [InputJsonSnapshot] the secrets a command is given are masked as well
-    ({!Command_secret_mask.redact_printed_arguments}). Arguments that arrive as
-    [InputJsonDelta] do not get this mask: no part of them is whole.
+    In the arguments of a call the secrets a command is given are masked as well
+    ({!Command_secret_mask.redact_printed_arguments}). That needs them whole, so
+    [InputJsonDelta] parts are held and go out as one [InputJsonDelta] in front of
+    the block's stop, or at a release of all channels. A reader sees that the call
+    started, and its arguments when the model has written them.
     It does not release superseded fragments or touch another channel. This
     module does not coalesce whole snapshot events or perform snapshot-to-delta
     reconciliation. A thinking signature, a redacted

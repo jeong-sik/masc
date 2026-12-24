@@ -835,11 +835,11 @@ let account_login ~now (m : Model.t) =
                 (Say.make
                    ~ko:
                      (Printf.sprintf
-                        "%s 로그인은 대시보드 Keeper 설정의 OAuth 연결에서 합니다"
+                        "%s 로그인은 대시보드 Keeper 설정의 「서비스 로그인」에서 합니다"
                         (Wire_keeper_oauth.account_scoped ~provider ~account))
                    ~en:
                      (Printf.sprintf
-                        "Log in %s from the OAuth card of the Keeper's settings in the dashboard"
+                        "Log in %s from the service logins (서비스 로그인) of the Keeper's settings in the dashboard"
                         (Wire_keeper_oauth.account_scoped ~provider ~account)))
                 m
             , [] )

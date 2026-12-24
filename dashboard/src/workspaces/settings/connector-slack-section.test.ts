@@ -663,6 +663,7 @@ describe('SlackConnectorSection', () => {
     expect(view.getByTestId('keeper-slack-bot-form-error')).toBeTruthy()
     expect(posts).toEqual([])
     fireEvent.change(picker, { target: { value: 'new one' } })
+    expect(view.queryByTestId('keeper-slack-bot-form-error')).toBeNull()
     fireEvent.click(save)
     // The answer is for this Keeper, so another cannot be picked under it.
     expect(picker.disabled).toBe(true)
@@ -695,6 +696,8 @@ describe('SlackConnectorSection', () => {
     view.rerender(section(withFirstBot))
     expect(view.getByTestId('slack-dedicated-app-row')).toBeTruthy()
     expect(view.getByTestId('keeper-slack-bot-form-error').textContent).toBe(reason)
+    // A press must not trade the reason for a Keeper that is not there to pick.
+    expect(view.container.querySelector<HTMLButtonElement>('[data-action="save"]')!.disabled).toBe(keeperNames.length === 1)
     // Now it has something to close to.
     fireEvent.click(view.container.querySelector('[data-action="close-form"]')!)
     expect(view.queryByTestId('slack-add-bot')).toBeNull()

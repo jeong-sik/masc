@@ -10,8 +10,8 @@ export const PROMPT_USED_FROM = '저장하면 다음 턴부터 씁니다. Claude
 // card of its own, where a press is saved at once, and the server also sends
 // workspace categories that hold nothing for a Keeper.
 const CATEGORY_ORDER = ['keepers_autonomy', 'sandbox_infra', 'runtime_providers']
-/** Two categories of the server hold a single choice of a Keeper each, which belongs with the others of its kind: the
- *  approval of its voice beside the approval of its tools, and the statistics a turn carries with its context. */
+/** Two small categories of the server are drawn at the end of the group they belong to: the approval of a Keeper's
+ *  voice with its tools, and the statistics and the meter a turn carries with its context. */
 const JOINED: Readonly<Record<string, string>> = { economy_connectors: 'sandbox_infra', observability_ops: 'runtime_providers' }
 export const INSTRUCTIONS_FIELD = 'keeper.instructions'
 

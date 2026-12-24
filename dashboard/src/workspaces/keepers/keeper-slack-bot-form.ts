@@ -30,6 +30,8 @@ const COPY_LABEL: Readonly<Record<CopyState, string>> = {
 export interface KeeperSlackBotFormProps {
   /** Whose bot it is. Empty while no Keeper is picked, and then nothing can be saved. */
   readonly keeperName: string
+  /** No Keeper is left to pick: the form stays only to say why its save was refused. */
+  readonly noKeeperLeft?: boolean
   /** Where the Keeper is picked, drawn over the fields. It cannot change while a save is on its way. */
   readonly keeperPicker?: (isSaving: boolean) => ReactElement
   /** The Keeper has an app already, so a save replaces its tokens. */
@@ -41,12 +43,14 @@ export interface KeeperSlackBotFormProps {
   readonly onClose: (() => void) | null
 }
 
-export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSaveStarted, onSaved, onClose }: KeeperSlackBotFormProps): ReactElement {
+export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPicker, replacing, onSaveStarted, onSaved, onClose }: KeeperSlackBotFormProps): ReactElement {
   const idPrefix = useId()
   const [appToken, setAppToken] = useState('')
   const [botToken, setBotToken] = useState('')
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [pressedWithoutKeeper, setPressedWithoutKeeper] = useState(false)
+  const error = refusal ?? (pressedWithoutKeeper && keeperName === '' ? '봇을 붙일 Keeper를 고르세요.' : null)
   const [copyState, setCopyState] = useState<CopyState>('idle')
   const mountedRef = useRef(true)
   const savingRef = useRef(false)
@@ -79,23 +83,24 @@ export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSave
     event.preventDefault()
     if (savingRef.current) return
     if (keeperName === '') {
-      setError('봇을 붙일 Keeper를 고르세요.')
+      setRefusal(null)
+      setPressedWithoutKeeper(true)
       return
     }
     const app = appToken.trim()
     const bot = botToken.trim()
     if (!isValidSlackToken(app, 'xapp-')) {
-      setError('앱 연결 토큰은 공백·제어문자 없이 xapp- 뒤에 실제 값이 있어야 합니다.')
+      setRefusal('앱 연결 토큰은 공백·제어문자 없이 xapp- 뒤에 실제 값이 있어야 합니다.')
       return
     }
     if (!isValidSlackToken(bot, 'xoxb-')) {
-      setError('봇 토큰은 공백·제어문자 없이 xoxb- 뒤에 실제 값이 있어야 합니다.')
+      setRefusal('봇 토큰은 공백·제어문자 없이 xoxb- 뒤에 실제 값이 있어야 합니다.')
       return
     }
     const startEpoch = currentSessionEpoch()
     savingRef.current = true
     setSaving(true)
-    setError(null)
+    setRefusal(null)
     onSaveStarted?.()
     try {
       const res = await apiMutate<unknown>('POST', SLACK_APPS_PATH, {
@@ -114,7 +119,7 @@ export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSave
         return
       }
       if (!mountedRef.current) return
-      setError(slackTokenCheckMessage(res.error.body) ?? `전용 봇 저장 실패: ${res.error.message}`)
+      setRefusal(slackTokenCheckMessage(res.error.body) ?? `전용 봇 저장 실패: ${res.error.message}`)
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch)) {
         savingRef.current = false
@@ -146,13 +151,13 @@ export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSave
           <label htmlFor=${`${idPrefix}-xapp`}>앱 연결 토큰 (<code>xapp-...</code>)</label>
           <input id=${`${idPrefix}-xapp`} type="password" autoComplete="off" className="ap-input mono"
             data-testid="keeper-slack-app-token" placeholder="xapp-1-..." value=${appToken} disabled=${saving}
-            onChange=${(event: { currentTarget: HTMLInputElement }) => setAppToken(event.currentTarget.value)} />
+            onChange=${(event: { currentTarget: HTMLInputElement }) => { setRefusal(null); setAppToken(event.currentTarget.value) }} />
         </div>
         <div className="ap-field">
           <label htmlFor=${`${idPrefix}-xoxb`}>봇 토큰 (<code>xoxb-...</code>)</label>
           <input id=${`${idPrefix}-xoxb`} type="password" autoComplete="off" className="ap-input mono"
             data-testid="keeper-slack-bot-token" placeholder="xoxb-..." value=${botToken} disabled=${saving}
-            onChange=${(event: { currentTarget: HTMLInputElement }) => setBotToken(event.currentTarget.value)} />
+            onChange=${(event: { currentTarget: HTMLInputElement }) => { setRefusal(null); setBotToken(event.currentTarget.value) }} />
         </div>
       </div>
       <p className="ap-service-note">토큰은 서버에만 저장하고 다시 보여 주지 않습니다.</p>
@@ -162,7 +167,7 @@ export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSave
         </div>
       `}
       <div className="ap-acct-actions">
-        <button type="submit" className="btn-primary" data-action="save" disabled=${saving}>
+        <button type="submit" className="btn-primary" data-action="save" disabled=${saving || noKeeperLeft}>
           ${saving ? '연결 중…' : replacing ? '토큰 교체' : '등록하고 바로 연결'}
         </button>
         ${onClose !== null && html`

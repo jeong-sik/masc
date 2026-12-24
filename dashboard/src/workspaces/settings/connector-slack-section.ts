@@ -192,6 +192,7 @@ export function SlackConnectorSection({
             <${KeeperSlackBotForm}
               key=${epoch}
               keeperName=${botKeeper}
+              noKeeperLeft=${keepersWithoutBot.length === 0}
               keeperPicker=${(isSaving: boolean) => html`
                 <div className="conn-row-actions">
                   <label className="conn-desc" htmlFor="slack-add-bot-keeper">봇을 붙일 Keeper</label>

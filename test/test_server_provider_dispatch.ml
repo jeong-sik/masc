@@ -34,8 +34,7 @@ let storage_failure = function
 (* Each child opens its own SQLite connection after the start signal and exits
    while any accepted provider call is still outstanding. No model is needed. *)
 let child root authority call_id name request commitment =
-  let hex value = match S.Digest.consistent_of_hex_opt value with
-    | Some value -> value | None -> fail "invalid child digest" in
+  let hex value = parsed (S.Digest.of_hex value) in
   let authority = parsed (S.id_of_string authority) in
   let binding : S.binding = { call_id = parsed (S.id_of_string call_id); account = account name;
                               request_sha256 = hex request; key_sha256 = hex commitment } in
@@ -236,7 +235,7 @@ let workers f =
   let capacity _ = Some 1 in
   ok (S.set_delegation ~root:coordinator ~authority ~capacity ~account ~service:service_id ~permitted:true);
   let read json name = Yojson.Safe.Util.(json |> member name |> to_string) in
-  let hex s = Option.get (S.Digest.consistent_of_hex_opt s) in
+  let hex s = parsed (S.Digest.of_hex s) in
   let json (r:S.receipt) =
     let phase = match r.state with S.Outstanding -> ["state",`String "outstanding"]
       | Confirmed d -> ["state",`String "confirmed"; "terminal_sha256",`String (S.Digest.to_hex d)] in

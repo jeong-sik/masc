@@ -74,7 +74,7 @@ function options(field: Field, policy: Policy, rule: Rule, change: (rule: Rule) 
 export function approvalProblems(policy: Policy | undefined): readonly string[] {
   if (!policy) return []
   if (!policy.readable) {
-    return ['승인 규칙을 모두 읽지 못했습니다. 다른 사람이 쓴 글이 있는 세션은 외부 작업 전에 승인을 요청합니다.']
+    return ['승인 규칙을 모두 읽지 못했습니다. 다른 사람이 쓴 글이 있는 세션은 외부 작업 전에 승인을 요청합니다. 같은 대화에 올리는 글은 이때 묻지 않습니다.']
   }
   return policy.problems
 }
@@ -134,7 +134,7 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, onCha
       <details>
         <summary>도구 실행 승인 · ${rules.length}개 ${!enabled && ' · 패치 꺼짐'}</summary>
         <div className="pb-approval-body">
-          <p>켜진 패치 중 하나라도 해당하면 한 번 묻습니다. 내부에서 읽는 작업과 턴의 마지막 답은 이 규칙에 포함되지 않습니다.</p>
+          <p>켜진 패치 중 하나라도 해당하면 한 번 묻습니다. 내부에서 읽는 작업은 묻지 않습니다. 턴의 마지막 답도 묻지 않고 나갑니다. 「같은 대화에 게시」는 도구로 올리는 글, 이모지 반응, 질문 카드를 묻습니다.</p>
           ${rules.map((rule, index) => editable
             ? form(rule, index)
             : html`<p key=${index}>${approvalSummary(rule)}</p>`)}

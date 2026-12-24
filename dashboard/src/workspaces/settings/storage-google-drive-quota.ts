@@ -83,7 +83,7 @@ export function validateSecondaryAccountName(raw: string):
   | { readonly ok: false; readonly message: string } {
   const value = raw.trim().toLowerCase()
   if (value.length === 0) {
-    return { ok: false, message: '계정 별칭을 입력하세요 (예: yhhjsjmk, kidsnote).' }
+    return { ok: false, message: '계정 별칭을 입력하세요 (예: personal, office).' }
   }
   if (value === DEFAULT_ACCOUNT) {
     return { ok: false, message: 'default는 기본 계정 이름입니다. 다른 별칭을 입력하세요.' }

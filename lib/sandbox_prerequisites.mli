@@ -78,6 +78,12 @@ type action_kind =
     stays exhaustive instead of falling through a renamed string [id]
     to "ready". *)
 
+val apple_source : string
+(** The page this catalog gives as the source of Apple Container. *)
+
+val docker_mac_source : string
+(** The page this catalog gives as the source of Docker Desktop for Mac. *)
+
 type action = private { id : string; kind : action_kind; label : string; detail : string;
   source_url : string; requires_admin : bool; action_effect : action_effect;
   writes : string option

@@ -149,13 +149,13 @@ let to_json actions =
       | Standard _ -> None
       | Verified_apple_install -> Some ("Install Apple Container (verify the signed package)",
         "Download Apple's signed package, check its digest and publisher, then open the administrator installation step. Service and guest checks follow separately.",
-        "https://github.com/apple/container/releases/latest", true, "verified_package_install")
+        Prerequisites.apple_source, true, "verified_package_install")
       | Verified_docker_install -> Some ("Install Docker Desktop (verify the official installer)",
         "Download Docker's official installer, verify its checksum and publisher, then install with administrator access. Docker presents its own license and startup steps when you open it.",
-        "https://docs.docker.com/desktop/setup/install/mac-install/", true, "verified_package_install")
+        Prerequisites.docker_mac_source, true, "verified_package_install")
       | Verified_docker_launch -> Some ("Open Docker Desktop and complete its startup steps",
         "Verify the installed Docker app and open it. Complete Docker's license or account prompts, then refresh setup to check engine access.",
-        "https://docs.docker.com/desktop/setup/install/mac-install/", false, "vendor_startup") in
+        Prerequisites.docker_mac_source, false, "vendor_startup") in
     Option.map (fun (label, detail, source_url, requires_admin, kind) -> `Assoc [
       "id", `String (id action); "label", `String label; "detail", `String detail;
       "source_url", `String source_url; "requires_admin", `Bool requires_admin;

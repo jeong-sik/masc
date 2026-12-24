@@ -50,7 +50,7 @@ from models import (
     identity,
     read_private_file,
 )
-from spot_mix import (elevenlabs_spot_profile, handover_expression, infer_spot_kind, mix_spot_sync,
+from spot_mix import (elevenlabs_spot_voice_settings, handover_expression, infer_spot_kind, mix_spot_sync,
                       normalize_spot_mood, station_chime_expression)
 
 LOG = logging.getLogger("radio.voice")
@@ -717,9 +717,8 @@ class VoiceSynthesizer:
         suffix = "/stream" if flash else ""
         url = f"{ELEVENLABS_BASE}/{vid}{suffix}?output_format=mp3_44100_128"
         if spot_kind:
-            profile = elevenlabs_spot_profile(spot_kind)
-            model_id = profile["model_id"]
-            voice_settings = profile["voice_settings"]
+            model_id = self.elevenlabs_model
+            voice_settings = elevenlabs_spot_voice_settings(spot_kind)
         else:
             model_id = dialogue or self.elevenlabs_model
             voice_settings = {

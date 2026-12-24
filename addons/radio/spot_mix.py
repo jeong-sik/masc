@@ -51,37 +51,28 @@ def normalize_spot_mood(mood: str | None, kind: str = "ad") -> str:
     return "soul"
 
 
-def elevenlabs_spot_profile(kind: str) -> dict:
-    """Return expressive ElevenLabs model + voice_settings tuned for commercial/promo spots."""
+def elevenlabs_spot_voice_settings(kind: str) -> dict[str, float | bool]:
+    """Return expressive ElevenLabs voice_settings tuned for commercial/promo spots."""
     resolved = infer_spot_kind(None, kind)
     if resolved == "ad":
         return {
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {
-                "stability": 0.22,
-                "similarity_boost": 0.78,
-                "style": 0.90,
-                "use_speaker_boost": True,
-            },
+            "stability": 0.22,
+            "similarity_boost": 0.78,
+            "style": 0.90,
+            "use_speaker_boost": True,
         }
     if resolved == "promo":
         return {
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {
-                "stability": 0.30,
-                "similarity_boost": 0.80,
-                "style": 0.72,
-                "use_speaker_boost": True,
-            },
+            "stability": 0.30,
+            "similarity_boost": 0.80,
+            "style": 0.72,
+            "use_speaker_boost": True,
         }
     return {
-        "model_id": "eleven_multilingual_v2",
-        "voice_settings": {
-            "stability": 0.40,
-            "similarity_boost": 0.78,
-            "style": 0.45,
-            "use_speaker_boost": True,
-        },
+        "stability": 0.40,
+        "similarity_boost": 0.78,
+        "style": 0.45,
+        "use_speaker_boost": True,
     }
 
 

@@ -685,7 +685,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
       status: 'ok',
       keeper: 'sangsu',
       account: 'default',
-      email: 'yousleepwhen@gmail.com',
+      email: 'default@example.com',
       display_name: 'You Sleep When',
       usage_bytes: '177533083345',
       limit_bytes: '32985348833280',
@@ -724,7 +724,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     expect(meter.textContent).toContain('165.3 GiB 사용 중')
     expect(meter.textContent).toContain('30.0 TiB 전체')
     expect(meter.textContent).toContain('사용률 0.5%')
-    expect(meter.textContent).toContain('yousleepwhen@gmail.com')
+    expect(meter.textContent).toContain('default@example.com')
     expect(meter.textContent).toContain('드라이브 113.2 GiB')
 
     // Manual refresh sends refresh=1 and reflects unlimited plan payload cleanly.
@@ -861,7 +861,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
       status: 'ok',
       keeper: 'composer',
       account: 'default',
-      email: 'yousleepwhen@gmail.com',
+      email: 'default@example.com',
       usage_bytes: '177533083345',
       limit_bytes: '32985348833280',
       unlimited: false,
@@ -875,15 +875,15 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     expect(sel.value).toBe('composer')
     previewView.unmount()
 
-    // Multi-account mode: default + kidsnote both attached with separate quota bars, plus adding yhhjsjmk app.
+    // Multi-account mode: default + office both attached with separate quota bars, plus adding personal app.
     server.googleDriveAttached = true
-    server.googleDriveOtherAccounts = ['kidsnote']
-    server.googleFiledApps = [{ account: 'kidsnote', app_state: { kind: 'on_file' } }]
-    server.googleDriveQuotaByAccount.kidsnote = {
+    server.googleDriveOtherAccounts = ['office']
+    server.googleFiledApps = [{ account: 'office', app_state: { kind: 'on_file' } }]
+    server.googleDriveQuotaByAccount.office = {
       status: 'ok',
       keeper: 'sangsu',
-      account: 'kidsnote',
-      email: 'vincent.dev@kidsnote.com',
+      account: 'office',
+      email: 'office@example.com',
       usage_bytes: '10737418240',
       limit_bytes: '107374182400',
       unlimited: false,
@@ -899,7 +899,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
         app_state: { kind: 'on_file' },
         apps: [
           { account: 'default', app_state: { kind: 'on_file' } },
-          { account: 'kidsnote', app_state: { kind: 'on_file' } },
+          { account: 'office', app_state: { kind: 'on_file' } },
         ],
         accounts: [{ account: 'default', tool_count: 30, discovered_at: 1 }],
       },
@@ -907,49 +907,49 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
 
     const multiView = render(html`<${SharedStoragePanel} />`)
     const defaultMeter = await multiView.findByTestId('google-drive-quota-meter')
-    const kidsnoteMeter = await multiView.findByTestId('google-drive-quota-meter-kidsnote')
-    expect(defaultMeter.textContent).toContain('yousleepwhen@gmail.com')
+    const officeMeter = await multiView.findByTestId('google-drive-quota-meter-office')
+    expect(defaultMeter.textContent).toContain('default@example.com')
     expect(defaultMeter.textContent).toContain('30.0 TiB 전체')
-    expect(kidsnoteMeter.textContent).toContain('vincent.dev@kidsnote.com')
-    expect(kidsnoteMeter.textContent).toContain('100.0 GiB 전체')
+    expect(officeMeter.textContent).toContain('office@example.com')
+    expect(officeMeter.textContent).toContain('100.0 GiB 전체')
 
-    // Switch Google Workspace suite tab to kidsnote -> Gmail shows 1-click connect for kidsnote.
+    // Switch Google Workspace suite tab to office -> Gmail shows 1-click connect for office.
     const suite = multiView.getByTestId('google-workspace-suite')
-    fireEvent.click(within(suite).getByRole('tab', { name: 'kidsnote' }))
-    expect(within(suite).getByRole('button', { name: 'Gmail (kidsnote) OAuth로 바로 연결' })).toBeTruthy()
+    fireEvent.click(within(suite).getByRole('tab', { name: 'office' }))
+    expect(within(suite).getByRole('button', { name: 'Gmail (office) OAuth로 바로 연결' })).toBeTruthy()
 
-    // Open "+ 다른 Google 계정 추가", reject invalid alias, then file yhhjsjmk Personal OAuth app.
+    // Open "+ 다른 Google 계정 추가", reject invalid alias, then file an OAuth app for the personal account.
     fireEvent.click(multiView.getByRole('button', { name: 'Google Drive 다른 계정 추가' }))
     const aliasInput = multiView.getByLabelText('Google 계정 별칭')
     fireEvent.input(aliasInput, { target: { value: 'default' } })
     expect(multiView.getByText(/default는 기본 계정 이름입니다/)).toBeTruthy()
 
-    fireEvent.input(aliasInput, { target: { value: 'yhhjsjmk' } })
-    const appForm = await multiView.findByRole('form', { name: 'yhhjsjmk Google OAuth 앱 설정' })
+    fireEvent.input(aliasInput, { target: { value: 'personal' } })
+    const appForm = await multiView.findByRole('form', { name: 'personal Google OAuth 앱 설정' })
     selectGoogleApp(within(appForm).getByLabelText('Google OAuth JSON 불러오기'), {
-      web: { client_id: 'cid-yhh', client_secret: 'sec-yhh', redirect_uris: [CALLBACK_URL] },
+      web: { client_id: 'cid-personal', client_secret: 'sec-personal', redirect_uris: [CALLBACK_URL] },
     })
-    await waitFor(() => expect(within(appForm).getByLabelText<HTMLInputElement>('yhhjsjmk Client Secret').value).toBe('sec-yhh'))
+    await waitFor(() => expect(within(appForm).getByLabelText<HTMLInputElement>('personal Client Secret').value).toBe('sec-personal'))
     expect(server.clientPosts).toEqual([])
     fireEvent.submit(appForm)
     await waitFor(() => expect(server.clientPosts).toEqual([{
-      provider: 'googledrive', account: 'yhhjsjmk', client_id: 'cid-yhh', client_secret: 'sec-yhh',
+      provider: 'googledrive', account: 'personal', client_id: 'cid-personal', client_secret: 'sec-personal',
     }]))
-    expect(await multiView.findByRole('button', { name: 'yhhjsjmk 계정 OAuth로 바로 연결' })).toBeTruthy()
+    expect(await multiView.findByRole('button', { name: 'personal 계정 OAuth로 바로 연결' })).toBeTruthy()
     // Suite tab switches to the newly filed secondary account after snapshot reload.
     await waitFor(() => {
-      const tab = within(multiView.getByTestId('google-workspace-suite')).getByRole('tab', { name: 'yhhjsjmk' })
+      const tab = within(multiView.getByTestId('google-workspace-suite')).getByRole('tab', { name: 'personal' })
       expect(tab.getAttribute('aria-selected')).toBe('true')
     })
 
     // Disconnect secondary Google Drive account with explicit account parameter.
-    fireEvent.click(within(kidsnoteMeter).getByRole('button', { name: 'kidsnote Google Drive 해제' }))
-    const disconnectRegion = await multiView.findByRole('region', { name: 'kidsnote Google Drive 해제 확인' })
+    fireEvent.click(within(officeMeter).getByRole('button', { name: 'office Google Drive 해제' }))
+    const disconnectRegion = await multiView.findByRole('region', { name: 'office Google Drive 해제 확인' })
     fireEvent.click(within(disconnectRegion).getByRole('button', { name: '해제 확인' }))
     await waitFor(() => {
-      expect(server.disconnectPosts.some(p => p.provider === 'googledrive' && p.account === 'kidsnote')).toBe(true)
+      expect(server.disconnectPosts.some(p => p.provider === 'googledrive' && p.account === 'office')).toBe(true)
     })
-    await waitFor(() => expect(multiView.queryByTestId('google-drive-quota-meter-kidsnote')).toBeNull())
+    await waitFor(() => expect(multiView.queryByTestId('google-drive-quota-meter-office')).toBeNull())
   })
 
   it('fails closed on apps_problem, unreadable secondary catalogs, clears secrets, supports secondary-only Drive switch, and unsticks aborted quota refresh', async () => {
@@ -957,14 +957,14 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     server.googleAppOnFile = true
     server.googleDriveAttached = false
     server.googleDriveEnabled = true
-    server.googleDriveOtherAccounts = ['kidsnote', 'broken']
+    server.googleDriveOtherAccounts = ['office', 'broken']
     server.googleDriveOtherAccountProblems = { broken: 'catalog corrupt' }
     server.googleDriveAlsoOn = ['composer', 'retired-keeper']
-    server.googleDriveQuotaByAccount.kidsnote = {
+    server.googleDriveQuotaByAccount.office = {
       status: 'ok',
       keeper: 'sangsu',
-      account: 'kidsnote',
-      email: 'vincent.dev@kidsnote.com',
+      account: 'office',
+      email: 'office@example.com',
       usage_bytes: '1073741824',
       limit_bytes: '10737418240',
       unlimited: false,
@@ -980,7 +980,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
         app_state: { kind: 'problem', problem: 'default app corrupt' },
         apps: [
           { account: 'default', app_state: { kind: 'problem', problem: 'default app corrupt' } },
-          { account: 'kidsnote', app_state: { kind: 'on_file' } },
+          { account: 'office', app_state: { kind: 'on_file' } },
           { account: 'broken', app_state: { kind: 'on_file' } },
         ],
         accounts: [
@@ -992,8 +992,8 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
 
     const view = render(html`<${SharedStoragePanel} />`)
     // Secondary-only Drive with 1 healthy + 1 broken account never inflates the connected count or renders green.
-    const driveCard = await view.findByTestId('google-drive-quota-meter-kidsnote')
-    expect(driveCard.textContent).toContain('vincent.dev@kidsnote.com')
+    const driveCard = await view.findByTestId('google-drive-quota-meter-office')
+    expect(driveCard.textContent).toContain('office@example.com')
     expect(view.getByText('계정 1개 연결 · 1개 확인 필요')).toBeTruthy()
     expect(view.getByRole('button', { name: 'Google Drive 일시 중지' })).toBeTruthy()
     expect(view.getByText(/\[broken\] 계정 카탈로그를 읽을 수 없습니다: catalog corrupt/)).toBeTruthy()
@@ -1003,11 +1003,11 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     expect(view.queryByRole('button', { name: 'retired-keeper' })).toBeNull()
     expect(view.getByText('retired-keeper')).toBeTruthy()
 
-    // Per-account suite status: default shows app error, kidsnote is healthy/connectable, broken shows 설정 확인 (never green).
+    // Per-account suite status: default shows app error, office is healthy/connectable, broken shows 설정 확인 (never green).
     const suite = view.getByTestId('google-workspace-suite')
     expect(within(suite).getByText('앱 오류')).toBeTruthy()
-    fireEvent.click(within(suite).getByRole('tab', { name: 'kidsnote' }))
-    expect(within(suite).getByRole('button', { name: 'Gmail (kidsnote) OAuth로 바로 연결' })).toBeTruthy()
+    fireEvent.click(within(suite).getByRole('tab', { name: 'office' }))
+    expect(within(suite).getByRole('button', { name: 'Gmail (office) OAuth로 바로 연결' })).toBeTruthy()
     expect(within(suite).queryByText('앱 오류')).toBeNull()
     fireEvent.click(within(suite).getByRole('tab', { name: 'broken' }))
     expect(within(suite).getByText('설정 확인')).toBeTruthy()
@@ -1034,13 +1034,13 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
         })
       }
     }
-    const refreshBtn = within(driveCard).getByRole('button', { name: 'kidsnote Google Drive 용량 새로고침' })
+    const refreshBtn = within(driveCard).getByRole('button', { name: 'office Google Drive 용량 새로고침' })
     fireEvent.click(refreshBtn)
     await waitFor(() => expect((refreshBtn as HTMLButtonElement).disabled).toBe(true))
     act(() => { keeperIdentityChanges.value += 1 })
     releaseRefresh?.()
     await waitFor(() => {
-      const updated = within(view.getByTestId('google-drive-quota-meter-kidsnote')).getByRole('button', { name: 'kidsnote Google Drive 용량 새로고침' })
+      const updated = within(view.getByTestId('google-drive-quota-meter-office')).getByRole('button', { name: 'office Google Drive 용량 새로고침' })
       expect((updated as HTMLButtonElement).disabled).toBe(false)
     })
     view.unmount()
@@ -1054,7 +1054,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     brokenOnlyView.unmount()
 
     // apps_problem blocks secondary app overwrite form fail-closed.
-    server.googleDriveOtherAccounts = ['kidsnote', 'broken']
+    server.googleDriveOtherAccounts = ['office', 'broken']
     server.googleAppsProblem = 'apps dir unreadable'
     const appsProbView = render(html`<${SharedStoragePanel} />`)
     fireEvent.click(await appsProbView.findByRole('button', { name: 'Google Drive 다른 계정 추가' }))

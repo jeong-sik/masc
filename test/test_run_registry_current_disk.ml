@@ -453,6 +453,44 @@ let test_live_compaction_drops_evicted_and_preserves_running_and_retained () =
      | Run_registry_core.Nothing_to_compact -> ()
      | _ -> fail "second live compaction should be a no-op"))
 
+let test_live_compaction_decodes_on_the_pool () =
+  let decoded_on = Atomic.make [] in
+  let rec note domain =
+    let seen = Atomic.get decoded_on in
+    if not (Atomic.compare_and_set decoded_on seen (domain :: seen)) then note domain
+  in
+  let module B = Run_registry_core.Make (struct
+      include Payload
+      let completed_retention = `Latest 1
+      let registration_of_yojson value =
+        note (Domain.self ());
+        Payload.registration_of_yojson value
+    end) in
+  with_path (fun _ path ->
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    Domain_pool_ref.set
+      (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+    Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+    let registry = B.replay path in
+    List.iter (fun (id, started_at) ->
+      B.register registry ~id ~started_at ~registration:(`String id);
+      match B.complete registry ~id ~completion:`Null with
+      | `Completed -> ()
+      | `Unknown | `Persistence_failed _ -> fail "fixture completion was not persisted")
+      ["evicted", 1.; "kept", 2.];
+    Atomic.set decoded_on [];
+    (match B.compact_retained_log registry with
+     | Run_registry_core.Compacted -> ()
+     | _ -> fail "expected live compaction to rewrite the evicted run");
+    let decoded_on = Atomic.get decoded_on in
+    check int "both registrations were decoded" 2 (List.length decoded_on);
+    check bool "no row was decoded on the caller's domain" false
+      (List.mem (Domain.self ()) decoded_on);
+    check string "the retained run stays verbatim"
+      (register_row_at "kept" 2. (`String "kept") ^ complete_row "kept" `Null)
+      (load path))
+
 let test_live_compaction_preserves_retired_pairs () = with_path (fun _ path ->
   let retired_rows =
     register_row_at "retired-1" 1. (retired_reg "librarian_memory")
@@ -531,6 +569,8 @@ let test_live_compaction_refuses_unsafe_states () =
 let () = run "strict current registry disk observation" ["current history",[
   test_case "live compaction drops evicted and preserves running and retained rows" `Quick
     test_live_compaction_drops_evicted_and_preserves_running_and_retained;
+  test_case "live compaction decodes the log on the pool" `Quick
+    test_live_compaction_decodes_on_the_pool;
   test_case "live compaction preserves retired pairs" `Quick
     test_live_compaction_preserves_retired_pairs;
   test_case "live compaction refuses volatile, unbounded, incomplete, torn, and malformed logs" `Quick

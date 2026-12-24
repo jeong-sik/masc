@@ -182,17 +182,6 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
   let base_path = config.Workspace.base_path and keeper = meta.Keeper_meta_contract.name in
   let uid = meta.keeper_id in
   let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-  let host_exchange_failure_code = function
-    | Keeper_host_exchange.Storage_error Keeper_storage.Denied -> "not_allowed"
-    | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
-                    | Change_unconfirmed | Registration_changed | Keeper_changed | Folder_unavailable)
-    | Unavailable | Unsupported_file -> "unavailable"
-    | Invalid_name -> "invalid_name"
-    | Too_large -> "too_large"
-    | Different_file -> "different_file"
-    | Publication_incomplete -> "publication_incomplete"
-    | Publication_uncertain -> "publication_uncertain"
-  in
   let audit_shared ~storage ~directory ~direction ?name ?sandbox_path ?bytes ?sha256 ?write_status ~outcome () =
     let fields =
       [ "storage", `String storage
@@ -283,7 +272,7 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
               ~sandbox_path:path ?bytes ?sha256 ~outcome ()
       in
       let on_error reason =
-        log_to (Audit_log.Failure (host_exchange_failure_code reason))
+        log_to (Audit_log.Failure (Keeper_host_exchange.error_code reason))
       in
       with_host ~on_error folder Read_write (fun room ->
       match read_sandbox path with
@@ -313,7 +302,7 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
               ~sandbox_path:path ?bytes ?sha256 ?write_status ~outcome ()
       in
       let on_error reason =
-        log_from (Audit_log.Failure (host_exchange_failure_code reason))
+        log_from (Audit_log.Failure (Keeper_host_exchange.error_code reason))
       in
       with_host ~on_error folder Read (fun room ->
       let* content = Keeper_host_exchange.receive room ~name ~max_bytes:ceiling in

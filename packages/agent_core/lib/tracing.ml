@@ -48,18 +48,18 @@ module Null_tracer : TRACER with type span = unit = struct
   let with_span _attrs f = f ()
 end
 
+let span_kind_to_string = function
+  | Agent_run -> "agent_run"
+  | Api_call -> "api_call"
+  | Tool_exec -> "tool_exec"
+  | Hook_invoke -> "hook_invoke"
+;;
+
 module Fmt_tracer : TRACER = struct
   type span =
     { attrs : span_attrs
     ; start_time : float
     }
-
-  let span_kind_to_string = function
-    | Agent_run -> "agent_run"
-    | Api_call -> "api_call"
-    | Tool_exec -> "tool_exec"
-    | Hook_invoke -> "hook_invoke"
-  ;;
 
   let start_span attrs =
     let start_time = Unix.gettimeofday () in

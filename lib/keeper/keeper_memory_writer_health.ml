@@ -70,12 +70,6 @@ type section =
       ; keepers : (string * row) list
       }
 
-let failed_token : Librarian_read_result.failed -> string = function
-  | Raised -> "raised"
-  | Flow_stopped -> "flow_stopped"
-  | Read_failed -> "read_failed"
-;;
-
 (* The same reading the writer's next ask makes (§9.2): the first unit with
    an item past the store's tail. A turn log that does not read is counted
    as unread, as the next ask counts it. *)
@@ -174,7 +168,7 @@ let read_json (machine : Machine.t) : Last.read -> Yojson.Safe.t = function
       ; "slots", slots_json slots
       ]
   | Input_fault fault -> `Assoc [ "ended", `String "input_fault"; "fault", input_fault_json fault ]
-  | Ask_failed failed -> `Assoc [ "ended", `String "ask_failed"; "failed", `String (failed_token failed) ]
+  | Ask_failed failed -> `Assoc [ "ended", `String "ask_failed"; "failed", `String (Librarian_read_result.failed_to_string failed) ]
 ;;
 
 let room_json (machine : Machine.t) : Last.room -> Yojson.Safe.t = function

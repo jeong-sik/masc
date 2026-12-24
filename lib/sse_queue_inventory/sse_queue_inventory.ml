@@ -1,5 +1,11 @@
 type kind = Observer | Agent_stream | Presence
 
+let kind_to_string = function
+  | Observer -> "observer"
+  | Agent_stream -> "agent_stream"
+  | Presence -> "presence"
+;;
+
 type entry = {
   session_id : string;
   client_id : int;

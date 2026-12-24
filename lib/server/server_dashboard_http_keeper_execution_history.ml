@@ -17,11 +17,6 @@ let route path =
 
 let permission = Masc_domain.CanAdmin
 let optional string = function None -> `Null | Some value -> `String (string value)
-let block_kind = function
-  | P.Text_block -> "text" | Thinking_block -> "thinking"
-  | Reasoning_details_block -> "reasoning_details" | Redacted_thinking_block -> "redacted_thinking"
-  | Image_block -> "image" | Document_block -> "document" | Audio_block -> "audio"
-
 let map_display_field key project = function
   | `Assoc fields -> `Assoc (List.map (fun (name, value) ->
       name, if String.equal name key then project value else value) fields)
@@ -45,7 +40,7 @@ let node_kind ~redact_text ~redact_json = function
   | Provider_attempt {ordinal; target} -> `Assoc ["kind", `String "provider_attempt"; "ordinal", `Int ordinal;
       "target", binding_target_json ~redact_json target]
   | Output_block {ordinal; block_kind=kind} -> `Assoc ["kind", `String "output_block";
-      "ordinal", `Int ordinal; "block_kind", `String (block_kind kind)]
+      "ordinal", `Int ordinal; "block_kind", `String (P.output_block_kind_to_string kind)]
   | Tool_invocation {provider_tool_use_id; tool_name; schedule; completion} ->
     `Assoc ["kind", `String "tool_invocation"; "tool_name", `String (redact_text tool_name);
       "provider_tool_use_id", optional Fun.id provider_tool_use_id;

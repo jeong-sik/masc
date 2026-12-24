@@ -46,7 +46,7 @@ type transition_result = Keeper_event_queue_persistence.transition_result =
   | Transition_already_applied of transition_receipt
   | Transition_committed_followup_failed of
       { receipt : transition_receipt
-      ; stage : [ `Checkpoint | `Wal_compaction | `Projection ]
+      ; stage : Keeper_event_queue_persistence.followup_stage
       ; detail : string
       }
 
@@ -61,7 +61,7 @@ type source_ack_result =
   | Already_acked of transition_receipt
   | Ack_committed_followup_failed of
       { receipt : transition_receipt
-      ; stage : [ `Checkpoint | `Wal_compaction | `Projection ]
+      ; stage : Keeper_event_queue_persistence.followup_stage
       ; detail : string
       }
 

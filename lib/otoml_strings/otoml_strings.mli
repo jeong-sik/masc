@@ -2,6 +2,10 @@
     does. The keeper loader and the line editor both pass text through it
     before Otoml, so the two read an escape as the same key or value. *)
 
+val value_kind : Otoml.t -> string
+(** What a TOML value is, in words: ["integer"], ["inline table"],
+    ["array of tables"]. For the sentence that refuses a value of another kind. *)
+
 val normalize : string -> string * bool
 (** [normalize text] is [(normalized, single_line_break)]. Inside basic
     strings, each hex character after a four-digit [\u] escape becomes an

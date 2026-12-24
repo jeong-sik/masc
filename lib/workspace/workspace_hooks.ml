@@ -97,16 +97,6 @@ let hebbian_on_task_cancelled_fn
      agent_name:string -> active_agents:string list -> unit) Atomic.t
   = Atomic.make (fun _config ~agent_name:_ ~active_agents:_ -> ())
 
-(** Closed enum for the agent session hook. Replaces the previous
-    [event_kind:string] surface (#8605 family): the variant lets the
-    compiler enforce exhaustive dispatch on every consumer, and the
-    string<->variant mapping is centralised in the helpers below so the
-    JSON wire format is owned by this module. *)
-type agent_lifecycle_event =
-  | Session_bound
-  | Session_rebound
-  | Session_ended
-
 type task_terminal_delivery =
   | Task_terminal_delivered
   | Task_terminal_delivery_degraded of { kind : string; detail : string }
@@ -116,18 +106,13 @@ type task_terminal_actor =
   | Task_terminal_operator of string
   | Task_terminal_system of string
 
-let agent_lifecycle_event_to_string = function
-  | Session_bound -> "session_bound"
-  | Session_rebound -> "session_rebound"
-  | Session_ended -> "session_ended"
-
 (** Shared observability hook for agent session binding events.
     Upper layers can mirror state transitions to audit, telemetry, and logs
     without introducing circular dependencies into workspace sub-modules. *)
 let observe_agent_lifecycle_fn
   : (Workspace_utils_backend_setup.config ->
      agent_id:string ->
-     event:agent_lifecycle_event ->
+     event:Agent_session_event.t ->
      details:Yojson.Safe.t ->
      unit) Atomic.t
   = Atomic.make

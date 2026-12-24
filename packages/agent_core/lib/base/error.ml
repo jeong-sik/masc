@@ -84,6 +84,12 @@ type credential_carrier =
       (** The catalog states the endpoint takes an API key and the runtime row
           declares no credential block for it. *)
 
+let credential_carrier_to_string = function
+  | InlineCredential -> "inline"
+  | FileCredential -> "file"
+  | UndeclaredCredential -> "undeclared"
+;;
+
 (** Configuration errors. *)
 type config_error =
   | MissingEnvVar of { var_name : string }

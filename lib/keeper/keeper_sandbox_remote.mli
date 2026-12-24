@@ -362,6 +362,8 @@ type acceptance_evidence =
   | Acceptance_not_read
   | Acceptance_read
 
+val acceptance_name : acceptance_evidence -> string
+
 type receipt_unavailable =
   | Request_not_sent
   | Request_withheld_at_deadline
@@ -372,6 +374,9 @@ type receipt_unavailable =
   | Peer_receipt_missing
   | Invalid_receipt of string
   | Shim_refused_without_receipt
+
+val receipt_unavailable_name : receipt_unavailable -> string
+(** The reason alone, without the evidence or the detail it carries. *)
 
 type execution_observation =
   | Execution_observed of Exec_ssh_protocol.execution_receipt * Exec_ssh_protocol.trailer

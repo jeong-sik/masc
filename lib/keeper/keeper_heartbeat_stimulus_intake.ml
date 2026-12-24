@@ -12,12 +12,6 @@
 open Keeper_meta_contract
 open Keeper_types_profile
 
-let stimulus_urgency_to_string = function
-  | Keeper_event_queue.Immediate -> "immediate"
-  | Keeper_event_queue.Normal -> "normal"
-  | Keeper_event_queue.Low -> "low"
-;;
-
 let pending_board_event_of_stimulus ~base_path ~meta_after_triage stim =
   Keeper_world_observation.pending_board_event_of_stimulus ~base_path ~meta:meta_after_triage stim
 ;;
@@ -462,7 +456,7 @@ let observe_single_heartbeat_stimulus
       "turn entry: observed stimulus stimulus_id=%s post_id=%s urgency=%s class=%s (keeper=%s)"
       (Keeper_reaction_ledger.stimulus_id_of_event_queue stim)
       stim.post_id
-      (stimulus_urgency_to_string stim.urgency)
+      (Keeper_event_queue.urgency_to_string stim.urgency)
       class_str
       meta_after_triage.name;
     intake_result

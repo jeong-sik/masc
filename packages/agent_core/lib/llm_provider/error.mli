@@ -58,7 +58,7 @@ type provider_error =
       ; detail : string
       }
   | CapacityExhausted of
-      { scope : capacity_scope
+      { scope : Http_client.provider_failure_scope
       ; affected : string list
       ; retry_after : float option
       ; detail : string
@@ -110,20 +110,12 @@ type provider_error =
       ; detail : string
       }
 
-and capacity_scope =
-  | CapacityModel
-  | CapacityAccount
-  | CapacityRegion
-  | CapacityProvider
-  | CapacityUnknown
-
 val provider_terminal_reason : Http_client.provider_terminal_kind -> string
 (** Display and wire label of a provider terminal kind: ["session_conflict"],
     or the provider's own subtype for [Other]. *)
 
 val to_string : provider_error -> string
 val is_retryable : provider_error -> bool
-val capacity_scope_to_string : capacity_scope -> string
 val of_retry_api_error : ?provider:string -> Retry.api_error -> provider_error
 val of_http_error : ?provider:string -> Http_client.http_error -> provider_error
 

@@ -33,19 +33,14 @@ let encode value =
       ["status",`String "observed";
        "frame",`String (Wire.render_trailer ~execution_receipt:receipt trailer)]
     | Remote.Execution_unavailable reason ->
-      let reason,detail = match reason with
-        | Remote.Request_not_sent -> "request_not_sent",[]
-        | Remote.Request_withheld_at_deadline -> "request_withheld_at_deadline",[]
+      let detail = match reason with
         | Remote.Transport_unavailable acceptance ->
-          let acceptance = match acceptance with
-            | Remote.Acceptance_not_asked -> "not_asked"
-            | Remote.Acceptance_not_read -> "not_read"
-            | Remote.Acceptance_read -> "read" in
-          "transport_unavailable",["acceptance",`String acceptance]
-        | Remote.Peer_receipt_missing -> "peer_receipt_missing",[]
-        | Remote.Invalid_receipt detail -> "invalid_receipt",["detail",`String detail]
-        | Remote.Shim_refused_without_receipt -> "shim_refused_without_receipt",[] in
-      ["status",`String "unavailable";"reason",`String reason] @ detail in
+          ["acceptance",`String (Remote.acceptance_name acceptance)]
+        | Remote.Invalid_receipt detail -> ["detail",`String detail]
+        | Remote.Request_not_sent | Remote.Request_withheld_at_deadline
+        | Remote.Peer_receipt_missing | Remote.Shim_refused_without_receipt -> [] in
+      ["status",`String "unavailable";
+       "reason",`String (Remote.receipt_unavailable_name reason)] @ detail in
   `Assoc (("schema",`String schema)::body)
 
 let decode json =

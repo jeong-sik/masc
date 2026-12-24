@@ -167,7 +167,7 @@ let provider_error_code = function
   | Llm_provider.Error.CapacityExhausted { scope; _ } ->
     Printf.sprintf
       "provider_error_provider_capacity:%s"
-      (Llm_provider.Error.capacity_scope_to_string scope)
+      (Llm_provider.Http_client.provider_failure_scope_to_string scope)
   | Llm_provider.Error.AuthError _ -> "provider_error_auth"
   | Llm_provider.Error.AuthorizationError _ -> "provider_error_authorization"
   | Llm_provider.Error.ServerError { code; _ } -> Printf.sprintf "provider_error_server:%d" code

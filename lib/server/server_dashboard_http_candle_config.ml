@@ -42,13 +42,6 @@ let equipment_to_json eq =
        Keeper_portrait_item.slots)
 ;;
 
-let unattributed_reason_label = function
-  | Candle_event.No_candidates -> "no_candidates"
-  | Candle_event.All_unrelated _ -> "all_unrelated"
-  | Candle_event.No_related_keepers _ -> "no_related_keepers"
-  | Candle_event.Window_released -> "window_released"
-;;
-
 let diagnostic_hint_for_unattributed ~linked_task_count = function
   | Candle_event.No_candidates ->
     if linked_task_count = 0
@@ -306,7 +299,7 @@ let candle_ledger_json ?(now = Time_compat.now ()) ?(limit = 100) ?keeper ~base_
                 [ "goal_id", `String u.goal_id
                 ; "title", Json_util.string_opt_to_json title
                 ; "kind", `String "unattributed"
-                ; "reason", `String (unattributed_reason_label u.reason)
+                ; "reason", `String (Candle_event.unattributed_reason_text u.reason)
                 ; "observation", `String observation
                 ; "linked_task_count", `Int linked_cnt
                 ; "candidate_task_count", `Int cand_tasks
@@ -373,7 +366,7 @@ let candle_ledger_json ?(now = Time_compat.now ()) ?(limit = 100) ?keeper ~base_
                  | None -> "unattributed"
                in
                [ "goal_id", `String u.goal_id
-               ; "reason", `String (unattributed_reason_label u.reason)
+               ; "reason", `String (Candle_event.unattributed_reason_text u.reason)
                ; "observation", `String obs
                ; ( "diagnostic_hint"
                  , `String

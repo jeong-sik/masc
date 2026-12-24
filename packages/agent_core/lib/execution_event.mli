@@ -35,6 +35,8 @@ type output_block_kind =
   | Audio_block
 [@@deriving show]
 
+val output_block_kind_to_string : output_block_kind -> string
+
 (** Exhaustive structural projection of the canonical provider content type.
     A new [Llm_provider.Types.content_block] variant must be classified here
     before the execution journal can compile. Tool calls and their results are

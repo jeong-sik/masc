@@ -197,12 +197,6 @@ let next_round ~run_started_at ~shown selections =
   { listed; later = List.length later }
 ;;
 
-let urgency_text = function
-  | Keeper_event_queue.Immediate -> "immediate"
-  | Keeper_event_queue.Normal -> "normal"
-  | Keeper_event_queue.Low -> "low"
-;;
-
 (* The other completion rows name what finished and how it ended
    (keeper_delegate_completed, keeper_composition_completed).
    A retained result's row holds only the SHA-256 of its receipt, so the line
@@ -240,7 +234,7 @@ let render ~now ?(receipt = fun _ -> None) { listed; later } =
         (fun (row : row) ->
            Printf.sprintf
              "- %s [%s], %s ago: %s"
-             (urgency_text row.urgency)
+             (Keeper_event_queue.urgency_to_string row.urgency)
              (inbound_queue_mode_to_string row.mode)
              (Keeper_age_text.of_seconds (now -. row.arrived_at))
              (line_text ~receipt row))

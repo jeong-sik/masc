@@ -28,6 +28,8 @@
   ; tree. embedded_config is generated data with no masc dependencies, so
   ; the leaf constraint above still holds.
   otoml
+  ; A param declares its type in the vocabulary the model contract has.
+  llm_provider
   masc.embedded_config
   ; Tool_help_registry renders its shared fallback prose from
   ; config/prompts/tool_help.md slots.

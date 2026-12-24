@@ -54,6 +54,8 @@ type execution =
     composition after success. Terminal concurrent execution is not
     representable. *)
 
+val execution_to_string : execution -> string
+
 (** Closed execution-semantics classification of one tool call: whether the
     call is itself a multi-call execution unit. [Atomic_tool] runs
     one capability per call. [Composition_tool] runs one fixed, validated

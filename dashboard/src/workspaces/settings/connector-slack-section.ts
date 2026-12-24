@@ -9,7 +9,7 @@
 import {
   configInvalidReason as slackConfigInvalidReason, everySlackAppListed, isConnectorDisabled as isSlackDisabled, slackConnectionSummary,
 } from './connector-status'
-import { useMemo, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
@@ -41,6 +41,15 @@ export function SlackConnectorSection({
   const [formOpen, setFormOpen] = useState(false)
   const [addedKeeper, setAddedKeeper] = useState<string | null>(null)
   const [pickedKeeper, setPickedKeeper] = useState<string | null>(null)
+  const openButton = useRef<HTMLButtonElement>(null)
+  const picker = useRef<HTMLSelectElement>(null)
+  const addedNotice = useRef<HTMLDivElement>(null)
+  // The pressed button leaves with what it did, so the focus goes to what took its place.
+  const nextFocus = useRef<{ readonly current: HTMLElement | null } | null>(null)
+  useEffect(() => {
+    nextFocus.current?.current?.focus()
+    nextFocus.current = null
+  }, [formOpen, addedKeeper])
 
   const slackDisabled = isSlackDisabled(row)
   const configInvalidReason = slackConfigInvalidReason(row)
@@ -78,8 +87,12 @@ export function SlackConnectorSection({
           </div>
           <div className="conn-row-actions">
             ${canAddBot && !firstBot && !formOpen && html`
-              <button type="button" className="btn-primary btn-sm" data-testid="slack-add-bot-open"
-                onClick=${() => { setFormOpen(true); setAddedKeeper(null) }}>봇 붙이기</button>
+              <button ref=${openButton} type="button" className="btn-primary btn-sm" data-testid="slack-add-bot-open"
+                onClick=${() => {
+                  nextFocus.current = picker
+                  setFormOpen(true)
+                  setAddedKeeper(null)
+                }}>봇 붙이기</button>
             `}
             ${!(everyAppListed && firstBot) && power.offButton}
           </div>
@@ -157,38 +170,46 @@ export function SlackConnectorSection({
             `}
 
         ${addedKeeper !== null && html`
-          <div role="status" className="conn-row-actions" data-testid="slack-bot-added">
-            <span>${addedKeeper} 봇을 연결했습니다. 주인을 등록하면 답하기 시작합니다.</span>
-            <a className="btn-primary btn-sm" href=${`#${keeperSlackBotPath(addedKeeper)}`}>주인 등록하기 →</a>
+          <div ref=${addedNotice} tabIndex=${-1} role="status" className="conn-row-actions" data-testid="slack-bot-added">
+            <span>${addedKeeper} 봇의 연결을 시작했습니다. 주인을 등록하면 답하기 시작합니다.</span>
+            <a className="btn-primary btn-sm" href=${`#${keeperSlackBotPath(addedKeeper)}`}>Keeper 설정에서 이어 하기 →</a>
           </div>
         `}
 
         ${canAddBot && (firstBot || formOpen) && html`
           <div className="conn-form" data-testid="slack-add-bot">
-            <div className="conn-row-actions">
-              <label className="conn-desc" htmlFor="slack-add-bot-keeper">봇을 붙일 Keeper</label>
-              <select
-                id="slack-add-bot-keeper"
-                className="ap-select"
-                value=${botKeeper}
-                onChange=${(event: SyntheticEvent) => setPickedKeeper((event.currentTarget as HTMLSelectElement).value)}
-              >
-                <option value="">Keeper 선택…</option>
-                ${keepersWithoutBot.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
-              </select>
-              <span className="conn-muted">Slack 앱은 Keeper마다 하나씩 만듭니다.</span>
-            </div>
             <${KeeperSlackBotForm}
               key=${epoch}
               keeperName=${botKeeper}
+              keeperPicker=${(isSaving: boolean) => html`
+                <div className="conn-row-actions">
+                  <label className="conn-desc" htmlFor="slack-add-bot-keeper">봇을 붙일 Keeper</label>
+                  <select
+                    id="slack-add-bot-keeper"
+                    ref=${picker}
+                    className="ap-select"
+                    disabled=${isSaving}
+                    value=${botKeeper}
+                    onChange=${(event: SyntheticEvent) => setPickedKeeper((event.currentTarget as HTMLSelectElement).value)}
+                  >
+                    <option value="">Keeper 선택…</option>
+                    ${keepersWithoutBot.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
+                  </select>
+                  <span className="conn-muted">Slack 앱은 Keeper마다 하나씩 만듭니다.</span>
+                </div>
+              `}
               replacing=${false}
               onSaved=${() => {
+                nextFocus.current = addedNotice
                 setAddedKeeper(botKeeper)
                 setPickedKeeper(null)
                 setFormOpen(false)
                 onMutated()
               }}
-              onClose=${firstBot ? null : () => setFormOpen(false)}
+              onClose=${firstBot ? null : () => {
+                nextFocus.current = openButton
+                setFormOpen(false)
+              }}
             />
           </div>
         `}

@@ -30,6 +30,8 @@ const COPY_LABEL: Readonly<Record<CopyState, string>> = {
 export interface KeeperSlackBotFormProps {
   /** Whose bot it is. Empty while no Keeper is picked, and then nothing can be saved. */
   readonly keeperName: string
+  /** Where the Keeper is picked, drawn over the fields. It cannot change while a save is on its way. */
+  readonly keeperPicker?: (isSaving: boolean) => ReactElement
   /** The Keeper has an app already, so a save replaces its tokens. */
   readonly replacing: boolean
   readonly onSaved: () => void
@@ -37,7 +39,7 @@ export interface KeeperSlackBotFormProps {
   readonly onClose: (() => void) | null
 }
 
-export function KeeperSlackBotForm({ keeperName, replacing, onSaved, onClose }: KeeperSlackBotFormProps): ReactElement {
+export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSaved, onClose }: KeeperSlackBotFormProps): ReactElement {
   const idPrefix = useId()
   const [appToken, setAppToken] = useState('')
   const [botToken, setBotToken] = useState('')
@@ -119,6 +121,7 @@ export function KeeperSlackBotForm({ keeperName, replacing, onSaved, onClose }: 
   return html`
     <form className="kp-slack-bot-form" data-testid="keeper-slack-bot-form"
       onSubmit=${(event: SyntheticEvent) => { void save(event) }}>
+      ${keeperPicker?.(saving)}
       <ol className="kp-slack-bot-steps">
         <li>
           <button type="button" className="btn-ghost btn-sm" data-action="copy-manifest" onClick=${copyManifest}>

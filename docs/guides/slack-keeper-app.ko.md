@@ -19,7 +19,7 @@ Slack 앱 하나가 Keeper 하나가 된다. 앱에 DM 을 보내거나 채널�
 
 ## 1. Keeper 의 Slack 앱 만들기
 
-1. 대시보드 설정 → 외부 연결(`#/settings/connectors`) → Slack 에서 「앱 설정 템플릿 복사」를 누른다.
+1. 대시보드 설정 → 외부 연결(`#/settings/connectors`) → Slack 에서 「앱 설정 템플릿 복사」를 누른다. 이미 봇이 있으면 「봇 붙이기」를 먼저 누른다.
 2. <https://api.slack.com/apps> 에서 Create New App → From a manifest 를 고른다.
 3. 워크스페이스를 고르고, 복사한 매니페스트를 붙여 넣는다.
 4. 이름을 바꾸려면 `display_information.name` 과 `features.bot_user.display_name` 을 고친다.

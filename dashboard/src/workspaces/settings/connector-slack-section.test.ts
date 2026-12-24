@@ -652,6 +652,7 @@ describe('SlackConnectorSection', () => {
 
     fireEvent.click(view.getByTestId('slack-add-bot-open'))
     const picker = view.getByLabelText('봇을 붙일 Keeper') as HTMLSelectElement
+    expect(document.activeElement).toBe(picker)
     // Only a Keeper without a bot can be given one.
     expect(Array.from(picker.options).map((o) => o.value)).toEqual(['', 'new one'])
     fireEvent.change(view.getByTestId('keeper-slack-app-token'), { target: { value: 'xapp-1-a' } })
@@ -661,8 +662,11 @@ describe('SlackConnectorSection', () => {
     fireEvent.change(picker, { target: { value: 'new one' } })
     expect(save.disabled).toBe(false)
     fireEvent.click(save)
+    // The answer is for this Keeper, so another cannot be picked under it.
+    expect(picker.disabled).toBe(true)
 
     const added = await view.findByTestId('slack-bot-added')
+    expect(document.activeElement).toBe(added)
     expect(posts).toEqual([[expect.stringContaining('/api/v1/gate/connector/slack/apps'),
       { keeper_name: 'new one', app_token: 'xapp-1-a', bot_token: 'xoxb-1-b' }]])
     expect(onMutated).toHaveBeenCalled()

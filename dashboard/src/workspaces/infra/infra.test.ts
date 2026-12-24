@@ -1,6 +1,6 @@
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { renderInShell } from '../../test-support/relay-shell'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -945,6 +945,22 @@ describe('workspaces/infra', () => {
       expect(shellToasts.value.some((t) => t.tone === 'success' && t.message === 'masc 동기화 완료. 작업 트리가 이미 원격과 같습니다.')).toBe(true)
     })
     expect(notices()).toEqual(beforeSync)
+  })
+
+  it('keeps the open form and what is typed in it when a refresh fails', async () => {
+    let fails = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (isReposGql(String(input))) return fails ? jsonResponse({ error: 'server restarting' }, 503) : gqlReposResponse([])
+      return isPullsGql(String(input)) ? gqlPullsResponse() : jsonResponse({})
+    }) as typeof fetch
+    const view = render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
+    const nameBox = () => container.querySelector<HTMLInputElement>('.rp-form input')
+    await vi.waitFor(() => expect(nameBox()).not.toBeNull())
+    fireEvent.input(nameBox()!, { target: { value: 'draft-name' } })
+    fails = true
+    fireEvent.click(view.getByRole('button', { name: /새로고침/ }))
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    expect(nameBox()?.value).toBe('draft-name')
   })
 
   it('reports repository access failure instead of an empty registration list', async () => {

@@ -286,8 +286,11 @@ export function ReposTab({ title, onInspect }: ReposTabProps) {
     }
   }
 
-  // The first repository is what the page is for, so its form stands open.
-  const none = reposObs.kind === 'value' && repos.length === 0
+  // The first repository is what the page is for, so its form stands open. A read that fails later leaves it, with
+  // what is typed in it, until a read lists a repository.
+  const [none, setNone] = useState(false)
+  const listsNone = reposObs.kind === 'value' ? repos.length === 0 : none
+  if (listsNone !== none) setNone(listsNone)
   const readKeys = [
     REPOS_KEY,
     PULLS_KEY,
@@ -326,7 +329,7 @@ export function ReposTab({ title, onInspect }: ReposTabProps) {
         </div>
       </header>
 
-      ${none && html`<div className="rp-empty">등록된 저장소가 없습니다.</div>`}
+      ${reposObs.kind === 'value' && none && html`<div className="rp-empty">등록된 저장소가 없습니다.</div>`}
       ${admin && (none || showAddForm) && html`<${RepoAddForm} onAdded=${(name: string) => void handleAdded(name)} />`}
 
       ${reposObs.kind === 'loading' && html`<${WaitLine} what="저장소 목록" />`}

@@ -453,7 +453,6 @@ describe('The places a shared folder can be connected in, and disconnecting one'
     expect(folder.getByText('경로 확인 필요')).toBeTruthy()
     expect(folder.getByRole('button', { name: 'external 연결 해제' })).toBeTruthy()
     expect(quick.queryByRole('button', { name: /하위 폴더 연결$/ })).toBeNull()
-    expect(quick.queryByRole('button', { name: /하위 폴더 연결$/ })).toBeNull()
     expect(quick.getByText('경로 확인 필요 · external')).toBeTruthy()
     expect(view.queryByText(/external 공유 폴더를 연결했습니다/)).toBeNull()
     expect((await view.findByRole('alert')).textContent).toContain('경로')

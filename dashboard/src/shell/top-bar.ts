@@ -160,7 +160,7 @@ function provenanceMeta(prov: ViewProvenance, connected: boolean): {
     case 'SNAPSHOT':
       // With the stream up, this is a screen that is read once: it has its own refresh button.
       return connected
-        ? { glyph: '○', tone: 'snapshot', label: '새로고침할 때 갱신', quiet: true }
+        ? { glyph: '○', tone: 'snapshot', label: '마지막으로 읽은 내용', quiet: true }
         : { glyph: '○', tone: 'snapshot', label: '실시간 연결 안 됨', quiet: false }
     case 'STREAM_GAP':
       return { glyph: '⚠', tone: 'gap', label: '실시간 연결 끊김', quiet: false }

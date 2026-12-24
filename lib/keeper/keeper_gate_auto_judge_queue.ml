@@ -258,33 +258,18 @@ let auto_judge_entry_has_start_reservation
   | ((Keeper_approval_queue_rules_types.Summary_not_requested | (Keeper_approval_queue_rules_types.Summary_available _ | Keeper_approval_queue_rules_types.Summary_failed _)), _, _) -> false
 ;;
 
-let mode_lets_judge_review = function
-  | Ok (Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Always_allow) -> true
-  | Ok Keeper_gate_mode.Manual | Error (_ : string) -> false
-;;
-
 let judge_reviews_outside_text ~base_path =
-  mode_lets_judge_review (Keeper_gate_mode.read ~base_path)
+  Keeper_gate_mode.read ~base_path
+  |> Result.to_option
+  |> Scoped_review_laws.mode_lets_judge_review
 ;;
 
 let judge_takes ~base_path =
-  let in_auto_judge = function
-    | Ok Keeper_gate_mode.Auto_judge -> true
-    | Ok (Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow) | Error (_ : string) -> false
-  in
-  let mode = Keeper_gate_mode.read ~base_path in
-  let workspace = in_auto_judge mode in
-  let external_service =
-    workspace && in_auto_judge (Keeper_gate_mode.read_external ~base_path)
-  in
+  let workspace = Result.to_option (Keeper_gate_mode.read ~base_path) in
+  let external_service = Result.to_option (Keeper_gate_mode.read_external ~base_path) in
   fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
-    match Keeper_gate_types.scoped_review entry.tool_name with
-    | Some Keeper_gate_types.Person_only -> false
-    | Some Keeper_gate_types.Judge_first -> mode_lets_judge_review mode
-    | None ->
-      (match Keeper_gate_types.lane_of_operation entry.tool_name with
-       | Keeper_gate_types.Workspace_lane -> workspace
-       | Keeper_gate_types.External_service_lane -> external_service)
+    Scoped_review_laws.judge_takes workspace external_service
+      (Keeper_gate_types.review_operation entry.tool_name)
 ;;
 
 (* Sequence order is kept, but selection ranges over the entries Auto Judge can

@@ -128,7 +128,7 @@ val decide :
   request ->
   decision
 
-type review_authority = Eligible | Ineligible | Unverified
+type review_authority = Scoped_review_laws.standing = Eligible | Ineligible | Unverified
 
 type review_refusal =
   | Wrong_operation

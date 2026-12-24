@@ -383,13 +383,19 @@ let allow_consumed request approval_id grant_audit_receipt =
   allow request source [ grant_audit_receipt; gate_audit_receipt ]
 ;;
 
-type review_authority = Eligible | Ineligible | Unverified
+type review_authority = Scoped_review_laws.standing = Eligible | Ineligible | Unverified
 
 type review_refusal =
   | Wrong_operation
   | Approval_not_applicable
   | Authority_changed
   | Authority_unverified
+
+let review_refusal = function
+  | Scoped_review_laws.Not_applicable -> Approval_not_applicable
+  | Scoped_review_laws.Changed -> Authority_changed
+  | Scoped_review_laws.Not_verified -> Authority_unverified
+;;
 
 (* When a Keeper asks for itself, route the decision to that Keeper.
    An explicit unroutable origin must never acquire a new destination. *)
@@ -496,30 +502,30 @@ let decide_review ?cycle_grant ~authorize (request : request) =
           | Error error -> review_grant_unavailable error
           | Ok None -> Error Approval_not_applicable
           | Ok (Some review) ->
-            let current () =
-              authorize ~answer:review.answer ~approved:review.reviewed_entry
-            in
-            match current () with
-            | Unverified -> Error Authority_unverified
-            | Ineligible -> Error Authority_changed
-            | Eligible ->
-              (* The queue serializes the durable consume across concurrent
-                 retries and different wakes. Never hold a lock over [current]. *)
+            let look () = authorize ~answer:review.answer ~approved:review.reviewed_entry in
+            (* The queue serializes the durable consume across concurrent
+               retries and different wakes. Never hold a lock over [look]. *)
+            let spend () =
               match Grants.consume_review review with
-              | Error error -> review_grant_unavailable error
-              | Ok (Consumption_already_committed | Consumption_not_matching) ->
-                Error Approval_not_applicable
+              | Error error -> Scoped_review_laws.Could_not_spend error
+              | Ok Consumption_already_committed -> Scoped_review_laws.Spent_before
+              | Ok Consumption_not_matching -> Scoped_review_laws.Not_this_one
               | Ok (Consumption_committed receipt) ->
                 Atomic.set grant.state Cycle_grant_consumed;
-                let decision = allow_consumed request approval_id receipt in
-                match current () with
-                | Eligible -> Ok decision
-                | Ineligible -> Error Authority_changed
-                | Unverified -> Error Authority_unverified
+                Scoped_review_laws.Spent_now (allow_consumed request approval_id receipt)
+            in
+            match Scoped_review_laws.attempt look spend look with
+            | Scoped_review_laws.Runs decision -> Ok decision
+            | Scoped_review_laws.Refused why -> Error (review_refusal why)
+            | Scoped_review_laws.Unavailable error -> review_grant_unavailable error
+;;
+
+let modes_decide (request : request) =
+  Scoped_review_laws.modes_decide (review_operation request.operation)
 ;;
 
 let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode ?cycle_grant ?shell_ir ?observe ~keeper_always_allow request =
-  if is_scoped_review request.operation then Unavailable Human_review_required
+  if not (modes_decide request) then Unavailable Human_review_required
   else
   match canonical_base_path request.base_path with
   | Error reason ->
@@ -574,7 +580,7 @@ type standing =
   | Would_be_unavailable of unavailable_reason
 
 let standing ~keeper_always_allow request =
-  if is_scoped_review request.operation then Would_be_unavailable Human_review_required
+  if not (modes_decide request) then Would_be_unavailable Human_review_required
   else
   match canonical_base_path request.base_path with
   | Error reason ->

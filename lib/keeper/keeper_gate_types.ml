@@ -33,7 +33,7 @@ let connector_post_gate_operation = "connector_post"
 
 (* These opaque operations survive persistence in the pending row's tool_name.
    Their caller supplies the complete input and checks its meaning at use. *)
-type scoped_review =
+type scoped_review = Scoped_review_laws.review =
   | Person_only
   | Judge_first
 
@@ -117,7 +117,7 @@ let maker_of_operation operation : replayable Approved_effect_laws.maker =
   | None -> Keeper_makes
 ;;
 
-type lane =
+type lane = Scoped_review_laws.lane =
   | Workspace_lane
   | External_service_lane
 
@@ -136,6 +136,12 @@ let lane_of_operation operation =
       | Replay_media_read
       | Replay_code_query )
   | None -> Workspace_lane
+;;
+
+let review_operation operation : Scoped_review_laws.operation =
+  match scoped_review operation with
+  | Some asked -> Scoped_review_laws.Scoped asked
+  | None -> Scoped_review_laws.Plain (lane_of_operation operation)
 ;;
 
 type boxed_execution =

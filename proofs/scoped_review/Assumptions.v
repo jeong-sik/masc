@@ -1,0 +1,31 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascScopedReview Require Import ScopedReviewLaws.
+From MascScopedReview Require Composition.
+
+Print Assumptions the_modes_never_answer_a_rule.
+Print Assumptions a_standing_rule_never_answers_a_rule.
+Print Assumptions a_decision_for_later_calls_answers_nothing.
+Print Assumptions the_judge_leaves_a_persons_question.
+Print Assumptions a_judges_answer_was_asked_of_the_judge.
+Print Assumptions a_persons_answer_names_the_person.
+Print Assumptions manual_keeps_the_judge_out.
+Print Assumptions what_the_judge_takes_it_may_answer.
+Print Assumptions a_person_may_answer_every_question.
+Print Assumptions an_answer_is_good_for_the_question_it_was_given_to.
+Print Assumptions an_unchecked_approval_is_not_spent.
+Print Assumptions only_the_checked_answer_is_spent.
+Print Assumptions a_call_runs_exactly_on_two_good_looks.
+Print Assumptions a_bad_first_look_spends_nothing.
+Print Assumptions one_approval_runs_one_call.
+Print Assumptions a_stopped_call_runs_only_on_an_answer.
+Print Assumptions a_persons_question_runs_only_on_a_persons_answer.
+Print Assumptions bug_always_allow_answers_the_rule.
+Print Assumptions bug_the_judge_answers_a_persons_question.
+Print Assumptions bug_one_look_misses_what_came_meanwhile.
+Print Assumptions Composition.a_closed_turn_asks_a_person.
+Print Assumptions Composition.a_covered_call_runs_only_on_an_answer.
+Print Assumptions Composition.a_closed_turn_runs_only_on_a_persons_answer.
+Print Assumptions Composition.a_judges_yes_does_not_outlive_its_turn.
+Print Assumptions Composition.the_judge_runs_it_only_where_it_may_answer.

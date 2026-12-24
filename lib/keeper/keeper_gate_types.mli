@@ -42,7 +42,7 @@ val network_read_gate_operation : string
 val connector_post_gate_operation : string
 
 (** Who may answer an outside-text review. *)
-type scoped_review =
+type scoped_review = Scoped_review_laws.review =
   | Person_only (** Only a person answers. *)
   | Judge_first
       (** The Auto Judge answers, and a person answers what it leaves. *)
@@ -93,7 +93,7 @@ val maker_of_operation : string -> replayable Approved_effect_laws.maker
     the approval, for every other one. A {!scoped_review} is of the second
     kind. *)
 
-type lane =
+type lane = Scoped_review_laws.lane =
   | Workspace_lane
   | External_service_lane
 
@@ -104,6 +104,10 @@ val lane_of_operation : string -> lane
     {!Keeper_gate_mode.read}. A pending row keeps its operation as
     [tool_name], so this also names the lane of a row. Every {!replayable}
     operation is named, so a new one needs a lane before it compiles. *)
+
+val review_operation : string -> Scoped_review_laws.operation
+(** The operation as {!Scoped_review_laws} reads it: a rule's question, or an
+    ordinary call with the lane that decides it. *)
 
 type boxed_execution =
   { run : Keeper_types_profile_sandbox.observation_run

@@ -20,7 +20,7 @@
     [Keeper_approval_queue] includes this module. *)
 open Keeper_approval_queue_result
 
-type review_answer =
+type review_answer = string Scoped_review_laws.answer =
   | Answered_by_person of string
   | Answered_by_judge
 

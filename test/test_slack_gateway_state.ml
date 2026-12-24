@@ -394,8 +394,11 @@ let test_wss_closed_in_awaiting_hello_reconnects () =
   let (t, _) = S.step t ~now_mono:0.0 S.Connect_requested in
   check string "state -> reconnect_pending" "reconnect_pending"
     (state_of t (S.Wss_closed { reason = "tls handshake" }));
-  let effects = effects_of t (S.Wss_closed { reason = "tls handshake" }) in
-  check bool "schedules backoff" true (List.mem "schedule_backoff" effects)
+  let closes_and_waits = [ "close_wss"; "schedule_backoff"; "log" ] in
+  check (list string) "closes socket and schedules backoff" closes_and_waits
+    (effects_of t (S.Wss_closed { reason = "tls handshake" }));
+  check (list string) "a connection Slack ended is closed here too" closes_and_waits
+    (effects_of (full_connect ()) (S.Wss_closed { reason = "eof" }))
 
 let test_hello_timeout_in_awaiting_hello_closes_and_reconnects () =
   let idle = S.create ~config:(cfg ()) in

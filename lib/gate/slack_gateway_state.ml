@@ -383,8 +383,7 @@ let step t ~now_mono input =
       (t, Schedule_backoff { delay_sec = delay } :: log `Warn ("apps.connections.open failed: " ^ detail))
     | false ->
       (* RFC a-keeper-has-its-own-slack-app §3.3: a wrong or revoked
-         app-level token is not retried forever. [Close_wss] closes a socket
-         a reconnect left behind. *)
+         app-level token is not retried forever. *)
       let reason = Slack_app.Rejected error in
       ( { t with state = Failed reason }
       , Close_wss :: log `Error ("slack app closed: " ^ Slack_app.close_reason_to_string reason) ))
@@ -466,12 +465,18 @@ let step t ~now_mono input =
     (t, ack_effect env)
   | (Disconnected | Awaiting_hello | Connected | Reconnect_pending _), Envelope_parse_error msg ->
     (t, log `Warn ("envelope parse error: " ^ msg))
+  (* [Close_wss] also when Slack ended the connection: our end of the socket is
+     still open, and an ACK could be written to it during the wait. *)
   | Connected, Wss_closed { reason } ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason in
-    (t, [ Schedule_backoff { delay_sec = delay } ] @ log `Info ("wss closed: " ^ reason))
+    ( t
+    , [ Close_wss; Schedule_backoff { delay_sec = delay } ]
+      @ log `Info ("wss closed: " ^ reason) )
   | Awaiting_hello, Wss_closed { reason } ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason in
-    (t, [ Schedule_backoff { delay_sec = delay } ] @ log `Warn ("wss closed before hello: " ^ reason))
+    ( t
+    , [ Close_wss; Schedule_backoff { delay_sec = delay } ]
+      @ log `Warn ("wss closed before hello: " ^ reason) )
   | Awaiting_hello, Hello_timeout ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason:"hello timeout" in
     ( t

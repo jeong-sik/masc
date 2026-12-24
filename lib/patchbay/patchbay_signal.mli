@@ -149,6 +149,12 @@ type trigger_fact =
       (** The answer of a Keeper's turn is about to leave for a channel
           conversation (§3.5). Its source, id and subject are as
           [Connector_message]'s, and it is not routed either. *)
+  | Owner_mentioned of { channel_id : string }
+      (** Someone's post in the channel called the person the Keeper's app is
+          registered to (RFC a-cable-brings-the-posts-that-call-the-owner
+          D1). Its source is the Keeper, and its id and subject are the
+          recorded post's. The host follows the cable for it and routes no
+          event. *)
 
 val schedule_tick_of_fact : trigger_fact -> (string * string) option
 (** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)
@@ -184,6 +190,9 @@ val gate_never_opens : gate_condition -> bool
 type cable_filter =
   | Filter_any
   | Filter_writers of Outside_text_laws.standing list
+  | Filter_channels of string Connector_laws.channel_choice
+      (** The channels an [out.owner_mention] cable takes posts from, by the
+          connector's channel id. No other cable takes this filter. *)
   | Filter_verdict of verdict
   | Filter_tool_name of string
   | Filter_goal_id of string
@@ -244,8 +253,8 @@ val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
     [Out_goal_criterion_reviewed]. *)
 
 val out_port_matches_fact : Patchbay_first_class.out_port -> trigger_fact -> bool
-(** [Out_all] matches every fact but [Connector_message] and [Connector_answer], which
-    leave their Keeper on the connector path alone. Any other port matches the facts whose
+(** [Out_all] matches every fact but [Connector_message], [Connector_answer]
+    and [Owner_mentioned], which the host follows itself. Any other port matches the facts whose
     {!out_ports_of_fact} name it. [Out_switch_branch _] matches none:
     [Patchbay_engine] forwards a switch branch itself. *)
 
@@ -313,6 +322,10 @@ type validation_error =
       filter_tool : string;
     }
   | Incompatible_writer_filter of { cable_id : string }
+  | Owner_mention_channels_missing of { cable_id : string }
+      (** A cable from [out.owner_mention] without a channel filter, or with a
+          wake other than [now]. *)
+  | Channels_on_another_jack of { cable_id : string }
       (** A cable from [out.connector_message] or [out.connector_answer], or into
           [in.connector_turn] or [in.connector_reply], with a filter other than
           [any] or a set of channel writers, or a writer filter on another jack. *)

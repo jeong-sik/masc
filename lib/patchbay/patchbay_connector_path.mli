@@ -45,6 +45,21 @@ val choose :
     A turn that needs a cable stops if none matches. Other writers keep their
     ordinary routes when a patch does not select them. *)
 
+type owner_mention = {
+  patch : Patchbay_toml.patch_doc;  (** The enabled patch that holds it. *)
+  cable : Patchbay_signal.cable;
+  channels : string Connector_laws.channel_choice;
+}
+
+val read_owner_mention :
+  config_root:string -> keeper_name:string -> channel_id:string ->
+  (owner_mention option, unit) result
+(** The first cable out of [keeper:<keeper_name>.out.owner_mention] that takes
+    posts of [channel_id] (RFC
+    a-cable-brings-the-posts-that-call-the-owner D2). [Ok None] is a known
+    absence. [Error ()] if the scan cannot rule out a refused cable for this
+    Keeper and channel. *)
+
 val answer_reviewer :
   Patchbay_toml.patch_doc ->
   Patchbay_signal.cable ->
@@ -60,6 +75,13 @@ val message_event :
 (** What the passage record calls one connector message. Its id and its subject
     are the operation the message is in the Keeper's chat queue. It names
     the writer's category. Identity and text stay in the queue. *)
+
+val owner_mention_event :
+  keeper_name:string -> channel_id:string -> event_id:string ->
+  Patchbay_signal.trigger_envelope
+(** What the record calls one post that called the owner. Its id and its
+    subject are the recorded post's. It names the channel and neither the
+    writer nor the text. *)
 
 val answer_event :
   writer:Outside_text_laws.standing ->

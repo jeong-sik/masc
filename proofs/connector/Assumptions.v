@@ -125,3 +125,6 @@ Print Assumptions bound_location_waits.
 Print Assumptions unanswered_exact.
 Print Assumptions unanswered_after_settlement.
 Print Assumptions unresolved_never_reports_failure.
+Print Assumptions no_cable_drops_owner_calls.
+Print Assumptions channel_chosen_exact.
+Print Assumptions owner_call_exact.

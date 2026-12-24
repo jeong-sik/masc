@@ -286,6 +286,9 @@ type out_port =
   | Out_all
   | Out_turn_closed
   | Out_connector_message
+  (* A post in a channel that calls the Keeper's registered owner (RFC
+     a-cable-brings-the-posts-that-call-the-owner D1). *)
+  | Out_owner_mention
   (* The answer a Keeper's turn gives a originating conversation. The review walk
      its cable names lives here, so no other cable has a place to name one
      (RFC connector-requests-and-human-approval §3.6, §3.10). *)
@@ -338,6 +341,7 @@ let out_port_to_string = function
   | Out_all -> "all"
   | Out_turn_closed -> "turn_closed"
   | Out_connector_message -> "connector_message"
+  | Out_owner_mention -> "owner_mention"
   | Out_connector_answer _ -> "connector_answer"
   | Out_approval_requested -> "approval_requested"
   | Out_approval_approved -> "approval_approved"
@@ -479,7 +483,7 @@ let produced_ref_kinds = function
      a pointer could name. The host follows their cables itself, once for
      each message and answer, and no cable delivers them (RFC
      connector-requests-and-human-approval §3.1). *)
-  | Out_connector_message | Out_connector_answer _ -> []
+  | Out_connector_message | Out_owner_mention | Out_connector_answer _ -> []
   (* Every end points at its run in the record of check runs. A deliberation
      reads the run there. *)
   | Out_check_passed | Out_check_failed | Out_check_stopped
@@ -555,6 +559,11 @@ let requires_operator_authority_in_port port =
   match port_authority port with
   | Operator_patch -> true
   | Vouching_patch | Any_patch -> false
+
+(* A colleague's post wakes the Keeper, and an observed post wakes an
+   operator's Keeper only (RFC a-cable-brings-the-posts-that-call-the-owner
+   D3). *)
+let requires_operator_authority_out_port port = equal_out_port port Out_owner_mention
 
 let required_refs_of_in_port = function
   | In_group_route_owner -> Req_all_of [ Task_ref ]
@@ -640,6 +649,7 @@ let parse_out_port_for_owner owner port_raw =
         | "all" -> Ok Out_all
         | "turn_closed" -> Ok Out_turn_closed
         | "connector_message" -> Ok Out_connector_message
+        | "owner_mention" -> Ok Out_owner_mention
         (* A cable's [review] line names the reviewer; the address names
            none ({!with_connector_review}). *)
         | "connector_answer" -> Ok (Out_connector_answer { review = None })
@@ -981,6 +991,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_all
         | Out_turn_closed
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_approval_requested
         | Out_approval_approved
@@ -1073,6 +1084,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_walk_answered
         | Out_walk_blocked
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "group does not expose out.%s" port_s))
@@ -1119,6 +1131,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_walk_answered
         | Out_walk_blocked
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_walk_failed
         | Out_check_passed
@@ -1169,6 +1182,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_walk_answered
         | Out_walk_blocked
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_walk_failed
         | Out_check_passed
@@ -1218,6 +1232,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_walk_answered
         | Out_walk_blocked
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_walk_failed
         | Out_check_passed
@@ -1266,6 +1281,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_walk_answered
         | Out_walk_blocked
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_walk_failed
         | Out_check_passed
@@ -1316,6 +1332,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_walk_answered
         | Out_walk_blocked
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_walk_failed
         | Out_check_passed
@@ -1364,6 +1381,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_walk_answered
         | Out_walk_blocked
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_walk_failed
         | Out_check_passed
@@ -1431,6 +1449,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_walk_answered
         | Out_walk_blocked
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_walk_failed
         | Out_check_passed
@@ -1477,6 +1496,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_walk_answered
         | Out_walk_blocked
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_walk_failed
         | Out_check_passed
@@ -1529,6 +1549,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
             | Out_walk_answered
             | Out_walk_blocked
             | Out_connector_message
+            | Out_owner_mention
             | Out_connector_answer _
             | Out_walk_failed
             | Out_check_passed
@@ -1582,6 +1603,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_walk_answered
                 | Out_walk_blocked
                 | Out_connector_message
+                | Out_owner_mention
                 | Out_connector_answer _
                 | Out_walk_failed
                 | Out_check_passed
@@ -1643,6 +1665,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_walk_answered
                 | Out_walk_blocked
                 | Out_connector_message
+                | Out_owner_mention
                 | Out_connector_answer _
                 | Out_walk_failed
                 | Out_check_passed
@@ -1659,6 +1682,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_all
         | Out_turn_closed
         | Out_connector_message
+        | Out_owner_mention
         | Out_connector_answer _
         | Out_approval_requested
         | Out_approval_approved
@@ -1889,7 +1913,8 @@ let allows_steer (source : out_jack) (destination : in_jack) =
   | Out_tool_failed | Out_utility_fire | Out_switch_branch _
   | Out_walk_answered | Out_walk_blocked | Out_walk_failed
   | Out_check_passed | Out_check_failed | Out_check_stopped
-  | Out_check_invalid | Out_connector_message | Out_connector_answer _ -> false
+  | Out_check_invalid | Out_connector_message | Out_owner_mention
+  | Out_connector_answer _ -> false
 
 type connector_source =
   | Connector_message_source
@@ -1911,7 +1936,7 @@ let connector_source_of_port = function
   | Out_tool_called | Out_tool_succeeded | Out_tool_failed | Out_utility_fire
   | Out_switch_branch _ | Out_walk_answered | Out_walk_blocked
   | Out_walk_failed | Out_check_passed | Out_check_failed | Out_check_stopped
-  | Out_check_invalid ->
+  | Out_check_invalid | Out_owner_mention ->
       None
 
 let port_as_written port =
@@ -1951,6 +1976,14 @@ let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
     Error (Incompatible_module_port
       { module_addr = module_addr_to_string from_jack.owner;
         detail = "connect a schedule output directly to its Keeper's inbox" })
+  else if equal_out_port from_jack.port Out_owner_mention then
+    (* The answer leaves through the app that received the post. *)
+    if is_keeper_inbox to_jack && equal_module_addr from_jack.owner to_jack.target
+    then Ok ()
+    else
+      Error (Incompatible_module_port
+        { module_addr = module_addr_to_string from_jack.owner;
+          detail = "connect out.owner_mention to the inbox of the same Keeper" })
   else if
     (* No event of the engine runs down a connector path's cable, so no payload
        reaches its end. The host follows the cable itself, and the connector path

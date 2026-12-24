@@ -192,6 +192,19 @@ let root_pairs content =
   | Error _ ->
       None
 
+(* Whether the jack a cable writes under [key] is one only an operator wires. *)
+let names_operator_port fields key parse needs_operator =
+  match List.assoc_opt key fields with
+  | Some (Otoml.TomlString raw) -> (
+      match parse raw with Ok jack -> needs_operator jack | Error _ -> false)
+  | Some
+      ( Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+      | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+      | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ )
+  | None ->
+      false
+
 let toml_declares_operator_parts toml =
   match root_pairs toml with
   | None -> false
@@ -202,22 +215,15 @@ let toml_declares_operator_parts toml =
       | Some (Otoml.TomlArray items | Otoml.TomlTableArray items) ->
           List.exists
             (function
-              | Otoml.TomlTable fields | Otoml.TomlInlineTable fields -> (
-                  match List.assoc_opt "to" fields with
-                  | Some (Otoml.TomlString raw) -> (
-                      match Patchbay_first_class.parse_in_jack raw with
-                      | Ok jack ->
-                          Patchbay_first_class.requires_operator_authority_in_port jack.port
-                      | Error _ -> false)
-                  | Some
-                      ( Otoml.TomlInteger _ | Otoml.TomlFloat _
-                      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
-                      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-                      | Otoml.TomlLocalTime _ | Otoml.TomlArray _
-                      | Otoml.TomlTable _ | Otoml.TomlInlineTable _
-                      | Otoml.TomlTableArray _ )
-                  | None ->
-                      false)
+              | Otoml.TomlTable fields | Otoml.TomlInlineTable fields ->
+                  names_operator_port fields "to" Patchbay_first_class.parse_in_jack
+                    (fun jack ->
+                      Patchbay_first_class.requires_operator_authority_in_port
+                        jack.Patchbay_first_class.port)
+                  || names_operator_port fields "from"
+                       Patchbay_first_class.parse_out_jack (fun jack ->
+                         Patchbay_first_class.requires_operator_authority_out_port
+                           jack.Patchbay_first_class.port)
               | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
               | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
               | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _

@@ -1,3 +1,5 @@
+type delivered = Enqueued | Already_present
+
 let deliver ~base_path ~keeper_name ~event_id ~channel =
   let stimulus =
     { Keeper_event_queue.post_id = event_id
@@ -20,19 +22,7 @@ let deliver ~base_path ~keeper_name ~event_id ~channel =
       detail;
     Error detail
   in
-  match
-    Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
-      ~base_path
-      keeper_name
-      stimulus
-  with
-  | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
-    delivery_failed
-      (Keeper_registry_event_queue.shutdown_reserved_detail operation_id)
-  | Keeper_registry_event_queue.Stimulus_storage_error detail ->
-    delivery_failed detail
-  | Keeper_registry_event_queue.Stimulus_enqueued
-  | Keeper_registry_event_queue.Stimulus_already_present ->
+  let queued delivered =
     (match
        Keeper_registry.wakeup_running
          ~intent:Keeper_registry.Reactive_signal
@@ -60,5 +50,19 @@ let deliver ~base_path ~keeper_name ~event_id ~channel =
          keeper_name
          event_id
          (Keeper_lifecycle_admission.autonomous_denial_to_wire denial));
-    Ok ()
+    Ok delivered
+  in
+  match
+    Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
+      ~base_path
+      keeper_name
+      stimulus
+  with
+  | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
+    delivery_failed
+      (Keeper_registry_event_queue.shutdown_reserved_detail operation_id)
+  | Keeper_registry_event_queue.Stimulus_storage_error detail ->
+    delivery_failed detail
+  | Keeper_registry_event_queue.Stimulus_enqueued -> queued Enqueued
+  | Keeper_registry_event_queue.Stimulus_already_present -> queued Already_present
 ;;

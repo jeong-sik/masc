@@ -4077,6 +4077,7 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Walk_ended (Walk_failed Patch_walk_laws.Walk_error);
       Connector_message Guest;
       Connector_answer Guest;
+      Owner_mentioned { channel_id = "C0123456789" };
     ]
   @
   let named step rest = Failure_progress_laws.Items (step, rest) in
@@ -4123,8 +4124,9 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Check_ended _ -> 21
   | Patchbay_signal.Connector_message _ -> 22
   | Patchbay_signal.Connector_answer _ -> 23
+  | Patchbay_signal.Owner_mentioned _ -> 24
 
-let fact_constructor_count = 24
+let fact_constructor_count = 25
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))
@@ -4819,6 +4821,60 @@ let test_saving_holds_the_guest_path_to_its_laws () =
   refused "ordinary cables have no channel writer"
     (cable "other" "keeper:imp.out.all" "keeper:pat.in.inbox"
      ^ "when = \"writer:guest\"\n")
+
+(* A cable from out.owner_mention brings a Keeper the channel posts that call
+   its app's owner (RFC a-cable-brings-the-posts-that-call-the-owner D1, D2). *)
+let test_an_owner_mention_cable_names_its_channels () =
+  let head = "[patch]\nname = \"calls\"\n" in
+  let operator = "operator_authority = true\n" in
+  let cable ?(from = "keeper:desk.out.owner_mention") ?(to_ = "keeper:desk.in.inbox")
+      ?(wake = "now") lines =
+    Printf.sprintf "[[cables]]\nid = \"called\"\nfrom = %S\nto = %S\nwake = %S\n%s"
+      from to_ wake lines
+  in
+  let channels raw = Printf.sprintf "when = %S\n" raw in
+  let chosen = channels "channel:C0123456789,G0987" in
+  let doc = must_parse_patch ~id:"calls" (head ^ operator ^ cable chosen) in
+  Alcotest.(check bool) "the channels survive a save" true
+    (must_parse_patch ~id:"calls" (Patchbay_toml.to_toml_string doc) = doc);
+  (match doc.cables with
+   | [ { filter = Filter_channels (Connector_laws.These_channels ids); _ } ] ->
+       Alcotest.(check (list string)) "as written" [ "C0123456789"; "G0987" ] ids
+   | _ -> Alcotest.fail "lost the channels");
+  (match (must_parse_patch ~id:"calls" (head ^ operator ^ cable (channels "channel:any"))).cables with
+   | [ { filter = Filter_channels Connector_laws.Every_channel; _ } ] -> ()
+   | _ -> Alcotest.fail "channel:any is every channel");
+  let refused label text =
+    Alcotest.(check bool) label true
+      (Result.is_error (Patchbay_toml.parse_toml ~id:"calls" (head ^ text)))
+  in
+  refused "no channels" (operator ^ cable "");
+  List.iter (fun raw -> refused raw (operator ^ cable (channels raw)))
+    [ "any"; "writer:stranger"; "channel:"; "channel:C1,"; "channel:C1,C1"; "channel:D0123";
+      "channel:general"; "channel:any,C1" ];
+  refused "a wake the host would not keep" (operator ^ cable ~wake:"at_tick" chosen);
+  refused "another Keeper's inbox" (operator ^ cable ~to_:"keeper:imp.in.inbox" chosen);
+  refused "a group" (operator ^ cable ~to_:"group:builders.in.broadcast" chosen);
+  refused "channels on another jack"
+    (operator ^ cable ~from:"keeper:desk.out.turn_closed" chosen);
+  refused "a patch without operator authority" (cable chosen);
+  let save ~operator_keepers =
+    with_temp_dir (fun config_root ->
+        Patchbay_toml.save_atomic ~receiver ~config_root
+          ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
+          ~existing:None
+          ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
+          ~is_operator_keeper:(fun name -> List.mem name operator_keepers)
+          doc)
+  in
+  Alcotest.(check bool) "an operator's Keeper" true
+    (save ~operator_keepers:[ "desk" ] = Ok ());
+  match save ~operator_keepers:[] with
+  | Error (Patchbay_toml.Save_rejected detail) ->
+      Alcotest.(check string) "a person's Keeper"
+        "keeper:desk is not an operator's Keeper, and out.owner_mention wakes no other" detail
+  | Error other -> Alcotest.fail (save_error_text other)
+  | Ok () -> Alcotest.fail "a person's Keeper took the cable"
 
 (* A cable from out.connector_answer says who reviews the answer, by a walk id or
    "" for no one, and no other cable does. The patch writes back what it read. *)
@@ -5573,6 +5629,8 @@ let () =
             test_scanning_runs_the_walk_laws;
           Alcotest.test_case "saving runs the walk laws" `Quick
             test_saving_runs_the_walk_laws;
+          Alcotest.test_case "an owner-mention cable names its channels" `Quick
+            test_an_owner_mention_cable_names_its_channels;
           Alcotest.test_case "saving holds the guest path to its laws" `Quick
             test_saving_holds_the_guest_path_to_its_laws;
           Alcotest.test_case "a guest answer cable names its reviewer" `Quick

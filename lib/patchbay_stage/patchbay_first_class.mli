@@ -80,6 +80,12 @@ type out_port =
           follows its cable to {!In_connector_turn} once for each message; no
           event is routed for it (RFC
           connector-requests-and-human-approval §3.1). *)
+  | Out_owner_mention
+      (** A post in a channel that calls the person this Keeper's app is
+          registered to. The Keeper observes it: its writer gets no turn. The
+          host follows the cable to the same Keeper's {!In_keeper_inbox} for
+          each post, and the cable's filter names the channels (RFC
+          a-cable-brings-the-posts-that-call-the-owner). *)
   | Out_connector_answer of { review : slug option }
       (** The answer this Keeper's turn gives a originating conversation. The host
           follows its cable to {!In_connector_reply}, through the [review] walk
@@ -214,6 +220,9 @@ val port_authority : in_port -> port_authority
 
 val requires_operator_authority_in_port : in_port -> bool
 (** The port takes an {!Operator_patch} and no other. *)
+
+val requires_operator_authority_out_port : out_port -> bool
+(** [out.owner_mention]: a cable from it is an operator's to declare. *)
 
 val required_refs_of_in_port : in_port -> ref_requirement
 

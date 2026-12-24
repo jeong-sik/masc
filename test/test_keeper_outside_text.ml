@@ -318,7 +318,8 @@ let owner_observation ?(thread_ts = None) (installation : F.t) =
 
 (* A row that names an answer in the same conversation holds the post there
    and leaves a post elsewhere to the rows that name that one. Rows that could
-   not be read hold what leaves the conversation and no answer in it. *)
+   not be read hold what leaves the conversation, and an answer nobody asked
+   for once someone else's words are in it. *)
 let test_an_answer_here_asks () =
   let thread = "1712345678.000100" in
   let post ?(at = channel_id) () =
@@ -333,26 +334,35 @@ let test_an_answer_here_asks () =
       match Outside.check turn ~identity_tool_index ~tool_name:"keeper_surface_post" ~input with
       | Outside.Run -> "runs"
       | Ask review -> Outside.because review
-      | Reject detail -> fail detail
+      | Reject detail -> detail
+    in
+    let break_a_patch () =
+      let config_root =
+        (Config_dir_resolver.resolve_for_base_path ~base_path:installation.base_path).config_root.path
+      in
+      let path = Patchbay_toml.patch_file_path ~config_root ~id:"broken" in
+      Out_channel.with_open_text path
+        (fun out -> output_string out "[[outside_text]]\nkeeper = 1\n");
+      fun () -> Sys.remove path
     in
     check string "nobody else wrote here" "runs" (call (post ()));
+    let mend = break_a_patch () in
+    check string "and no rule could name them" "runs" (call (post ()));
+    mend ();
     ok (Record.enter place [L.Web_domain "docs.example.org"]);
-    check_posts ~installation ~call
+    check_posts ~break_a_patch ~call
   in
-  answered ~ask:{|"answers_here"|} (fun ~(installation : F.t) ~call ->
+  answered ~ask:{|"answers_here"|} (fun ~break_a_patch ~call ->
     check bool "the answer waits" true
       (String_util.contains_substring (call (post ())) "requires approval for answers_here");
     check string "a post elsewhere is another row's" "runs" (call (post ~at:"C0OTHER" ()));
-    let config_root =
-      (Config_dir_resolver.resolve_for_base_path ~base_path:installation.base_path).config_root.path
-    in
-    Out_channel.with_open_text (Patchbay_toml.patch_file_path ~config_root ~id:"broken")
-      (fun out -> output_string out "[[outside_text]]\nkeeper = 1\n");
-    check string "unread rows hold no answer here" "runs" (call (post ()));
+    ignore (break_a_patch () : unit -> unit);
+    check bool "unread rows stop the answer" true
+      (String_util.contains_substring (call (post ())) "approval rules cannot be read");
     check bool "and hold a post elsewhere" true
       (String_util.contains_substring (call (post ~at:"C0OTHER" ()))
          "requires approval for posts_elsewhere"));
-  answered ~ask:{|"posts_elsewhere"|} (fun ~installation:_ ~call ->
+  answered ~ask:{|"posts_elsewhere"|} (fun ~break_a_patch:_ ~call ->
     check string "a row that does not name it" "runs" (call (post ()));
     check bool "still holds a post elsewhere" true
       (String_util.contains_substring (call (post ~at:"C0OTHER" ()))

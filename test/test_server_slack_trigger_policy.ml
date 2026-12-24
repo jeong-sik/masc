@@ -276,19 +276,20 @@ let test_startup_error_is_operator_visible () =
 ;;
 
 let slack_message ?(user_id = "U123") ?sender_team_id ?(user_name = Some "operator") ?(conversation = None) ?(files = [])
-    ?(text = "wake the keeper") ?(blocks = Slack_block_text.none) ~ts () =
+    ?(text = "wake the keeper") ?(blocks = Slack_block_text.none) ?(channel_id = "C123") ?thread_ts
+    ?(mentions_bot = true) ?(mentioned_user_ids = []) ?bot_id ~ts () =
   Slack_gateway_state.Message_create
-    { channel_id = "C123"
-    ; thread_ts = None
+    { channel_id
+    ; thread_ts
     ; user_id
     ; user_name
     ; text
     ; blocks
     ; ts
     ; parent_user_id = None
-    ; mentioned_user_ids = []
-    ; mentions_bot = true
-    ; bot_id = None
+    ; mentioned_user_ids
+    ; mentions_bot
+    ; bot_id
     ; files; conversation; team_id = None; sender_team_id; context_entities = []
     }
 ;;
@@ -2661,8 +2662,10 @@ let test_an_older_ambient_receipt_needs_both_commits () =
   refused "T123";
   let channel = Keeper_continuation_channel.slack ~team_id ~channel_id ~thread_ts:None
       ~user_id ~sender_team_id:None |> expect_value in
-  Server_connector_attention_delivery.deliver ~base_path:base ~keeper_name ~event_id ~channel
-  |> expect_value;
+  (match Server_connector_attention_delivery.deliver ~base_path:base ~keeper_name ~event_id ~channel
+         |> expect_value with
+   | Server_connector_attention_delivery.Enqueued -> ()
+   | Already_present -> fail "the first delivery found its event in the queue");
   refused "T456";
   expect_ingress (retry "T123");
   check int "one original chat row" 1 (List.length (Chat.load_all ~base_dir:base ~keeper_name));
@@ -2744,6 +2747,184 @@ let guest_registration ~keeper ~user_id ~sender_team_id ~channel_id =
           ~place:(Channel { team_id = Some "T123"; channel_id }) with
   | Guest _, Some registration -> registration
   | _ -> fail "expected a verified invitation"
+
+(* ---- a post that calls the owner ----
+   RFC a-cable-brings-the-posts-that-call-the-owner. [UCOLLEAGUE] is nobody
+   the Keeper answers, and calls [U0OPERATOR], whom luna's app is
+   registered to. *)
+
+let calls_patch base =
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:base in
+  Patchbay_toml.patch_file_path ~config_root ~id:"calls"
+
+let wire_owner_calls base ?(enabled = true) ?(gate = "") channels =
+  let path = calls_patch base in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  write_file path
+    (Printf.sprintf
+       {|[patch]
+name = "Calls"
+operator_authority = true
+enabled = %b
+[[cables]]
+id = "owner-called"
+from = "keeper:luna.out.owner_mention"
+to = "keeper:luna.in.inbox"
+wake = "now"
+when = %S
+%s
+|}
+       enabled ("channel:" ^ channels) gate)
+
+let call_of_the_owner ?(user_id = "UCOLLEAGUE") ?channel_id ?thread_ts ?(mentions_bot = false)
+    ?(mentioned_user_ids = [ "U0OPERATOR" ]) ?bot_id ?(conversation = Some Gw.Public_channel) ts =
+  slack_message ~user_id ~sender_team_id:"T123" ~user_name:(Some "Colleague") ~conversation
+    ~text:"<@U0OPERATOR> when does it ship?" ?channel_id ?thread_ts ~mentions_bot
+    ~mentioned_user_ids ?bot_id ~ts ()
+
+let observed base = Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna"
+
+let owner_call_passages base =
+  let ({ newest; total = _ } : Patchbay_passage_store.cable_lines) =
+    Patchbay_passage_store.cable_lines
+      ~masc_root:(Workspace.masc_dir (Workspace.default_config base))
+      ~now:(Unix.gettimeofday ()) ~patch_id:"calls" ~cable_id:"owner-called" ~limit:10
+    |> expect_value
+  in
+  List.rev_map
+    (fun (line : Patchbay_passage.t) ->
+       Patchbay_signal.trigger_fact_to_string line.envelope.fact ^ " "
+       ^ (match line.outcome with
+          | Patchbay_passage.Delivered { row_id = Some _ } -> "delivered"
+          | Already_held _ -> "already held"
+          | Not_delivered reason -> Patchbay_passage.not_delivered_to_string reason
+          | _ -> "another outcome"))
+    newest
+
+let ignored label = function
+  | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()
+  | Ok _ -> fail (label ^ ": taken")
+  | Error (Gw.Retryable_refusal detail) -> fail (label ^ ": " ^ detail)
+
+let test_a_call_of_the_owner_follows_its_cable () =
+  with_control_owner @@ fun env sw base ->
+  let ambient = ambient_admit env sw base ~team_id:"T123" in
+  let root = "1710000500.000001" in
+  ignored "no cable" (ambient (call_of_the_owner root));
+  wire_owner_calls base ~enabled:false "C123";
+  ignored "a patch that is off" (ambient (call_of_the_owner root));
+  wire_owner_calls base "C999";
+  ignored "another channel's cable" (ambient (call_of_the_owner root));
+  wire_owner_calls base ~gate:{|gate = "false"|} "C123";
+  ignored "a cable whose gate is shut" (ambient (call_of_the_owner root));
+  check (list string) "the record says why" [ "owner_mentioned gate_shut" ]
+    (owner_call_passages base);
+  wire_owner_calls base "C123";
+  ignored "a post that calls nobody" (ambient (call_of_the_owner ~mentioned_user_ids:[] root));
+  ignored "a post that calls someone else"
+    (ambient (call_of_the_owner ~mentioned_user_ids:[ "UOTHER" ] root));
+  ignored "a post that calls the Keeper too" (ambient (call_of_the_owner ~mentions_bot:true root));
+  ignored "a group DM"
+    (ambient (call_of_the_owner ~conversation:(Some Gw.Group_direct_message) root));
+  (match ambient (call_of_the_owner ~bot_id:"BOTHER" root) with
+   | Ok (Gw.Intentionally_ignored _) -> ()
+   | Ok Gw.Durable_accepted | Error _ -> fail "a bot's post was not left alone");
+  check int "nothing of them is kept" 0 (List.length (observed base));
+  check int "and nobody is woken" 0 (List.length (pending_queue base));
+  let post = call_of_the_owner root in
+  expect_ingress (ambient post);
+  expect_ingress (ambient post);
+  let reply = "1710000501.000001" in
+  expect_ingress (ambient (call_of_the_owner ~thread_ts:root reply));
+  check int "a post sent twice is one observation" 2 (List.length (observed base));
+  (match Keeper_chat_store.load_all ~base_dir:base ~keeper_name:"luna" with
+   | [ first; _ ] ->
+     check (option string) "the transcript names who wrote it" (Some "UCOLLEAGUE")
+       (Option.bind first.speaker (fun (speaker : Keeper_chat_store.speaker) -> speaker.speaker_id))
+   | rows -> failf "expected two transcript lines, got %d" (List.length rows));
+  let owner_registration = control_registration "luna" in
+  let answers =
+    List.map
+      (fun (stimulus : Keeper_event_queue.stimulus) ->
+         match stimulus.payload with
+         | Keeper_event_queue.Connector_attention
+             { channel =
+                 Keeper_continuation_channel.Slack
+                   { channel_id; thread_ts; user_id; sender_team_id; registration; _ }
+             ; _
+             } ->
+           check (option string) "it answers under the owner's registration"
+             (Some owner_registration) registration;
+           check (option string) "an observation has no sender" None sender_team_id;
+           String.concat " " [ channel_id; Option.value thread_ts ~default:"no thread"; user_id ]
+         | _ -> "another wake")
+      (pending_queue base)
+  in
+  check (list string) "one wake each, answered in the thread"
+    [ "C123 " ^ root ^ " U0OPERATOR"; "C123 " ^ root ^ " U0OPERATOR" ]
+    answers;
+  check (list string) "one line for each delivery"
+    [ "owner_mentioned gate_shut"; "owner_mentioned delivered"; "owner_mentioned already held"
+    ; "owner_mentioned delivered"
+    ]
+    (owner_call_passages base);
+  (* The owner's own post keeps its own road, whatever the cable says. *)
+  expect_ingress (ambient (call_of_the_owner ~user_id:"U0OPERATOR" "1710000502.000001"));
+  check int "the owner's post leaves no line on the cable" 4
+    (List.length (owner_call_passages base))
+
+let test_a_call_of_the_owner_waits_for_readable_patches () =
+  with_control_owner @@ fun env sw base ->
+  let ambient = ambient_admit env sw base ~team_id:"T123" in
+  wire_owner_calls base "any";
+  write_file (Filename.concat (Filename.dirname (calls_patch base)) "broken.toml") "[[cables]\n";
+  (match ambient (call_of_the_owner "1710000510.000001") with
+   | Error (Gw.Retryable_refusal _) -> ()
+   | Ok _ -> fail "a post was acknowledged although its cable is unknown");
+  ignored "a post that calls nobody needs no patch"
+    (ambient (call_of_the_owner ~mentioned_user_ids:[] "1710000510.000002"));
+  check int "nothing is kept" 0 (List.length (observed base))
+
+(* The turn reads the cable again: the post waited in the queue. *)
+let test_a_waiting_call_of_the_owner_checks_its_cable_again () =
+  with_control_owner @@ fun env sw base ->
+  let ambient = ambient_admit env sw base ~team_id:"T123" in
+  wire_owner_calls base "C123";
+  expect_ingress (ambient (call_of_the_owner "1710000520.000001"));
+  let stimulus =
+    match pending_queue base with
+    | [ stimulus ] -> stimulus
+    | _ -> fail "expected one wake"
+  in
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "luna" ]) with
+    | Ok meta -> meta
+    | Error detail -> fail detail
+  in
+  let module Intake = Keeper_heartbeat_stimulus_intake in
+  let read () =
+    Intake.pending_board_events_of_stimulus_result ~config:(Workspace.default_config base)
+      ~meta_after_triage:meta stimulus
+  in
+  (match read () with
+   | Intake.Stimulus_observed
+       [ { event_kind = Keeper_world_observation.External_attention { writer; _ }; _ } ] ->
+     check bool "the turn's record names the account that wrote it" true
+       (writer = Outside_text_laws.Slack_account (Some "T123", "UCOLLEAGUE"))
+   | _ -> fail "the post was not read");
+  let withdrawn label =
+    match read () with
+    | Intake.Stimulus_owner_mention_withdrawn _ -> ()
+    | _ -> fail (label ^ ": the post still opens a turn")
+  in
+  wire_owner_calls base "C999";
+  withdrawn "the channel was taken out";
+  wire_owner_calls base ~enabled:false "C123";
+  withdrawn "the patch is off";
+  write_file (calls_patch base) "[[cables]\n";
+  match read () with
+  | Intake.Stimulus_owner_mention_cable_unread _ -> ()
+  | _ -> fail "an unread cable must keep the post waiting"
 
 let test_the_stop_button_stops_only_its_threads_work () =
   with_control_owner @@ fun env sw base ->
@@ -4230,6 +4411,12 @@ let () =
         ; test_case "policy change beyond tail window keeps original ambient admission" `Quick test_policy_changed_retry_preserves_original_ambient
         ; test_case "policy change keeps original durable operation" `Quick test_policy_changed_retry_preserves_original_operation
         ; test_case "unknown original route refuses ACK" `Quick test_unknown_original_route_refuses_ack
+        ; test_case "a post that calls the owner follows its cable" `Quick
+            test_a_call_of_the_owner_follows_its_cable
+        ; test_case "a post that calls the owner waits for readable patches" `Quick
+            test_a_call_of_the_owner_waits_for_readable_patches
+        ; test_case "a waiting post that calls the owner reads its cable again" `Quick
+            test_a_waiting_call_of_the_owner_checks_its_cable_again
         ; test_case "one app assignment and one first URL per save" `Quick
             test_checked_slack_app_has_one_first_url
         ; test_case "a checked file blocks duplicate saves before hello and after failure" `Quick

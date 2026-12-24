@@ -12,7 +12,9 @@
     ambient lane admit no guest. A writer
     turned away on the turn path is told why in an ephemeral only they see;
     on the other paths nothing is told, as nothing there is ever answered.
-    Either way nothing of the event is kept and the envelope is ACKed. A
+    Either way nothing of the event is kept and the envelope is ACKed, except
+    a channel post that calls the owner and that a cable brings to the Keeper:
+    the gateway reads the cable after this verdict. A
     zone that cannot be trusted refuses the envelope, so that Slack sends it
     again. *)
 

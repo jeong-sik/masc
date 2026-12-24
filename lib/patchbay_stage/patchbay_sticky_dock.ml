@@ -504,6 +504,7 @@ let candidate_out_options ~(place : cable_place) (ctx : patch_context)
         if offers_connector_path ~place ctx addr then
           [
             opt FC.Out_connector_message "손님 메시지 (connector_message)";
+            opt FC.Out_owner_mention "주인을 부른 채널 글 (owner_mention)";
             opt (FC.Out_connector_answer { review = None }) "손님 답 (connector_answer)";
           ]
         else [])

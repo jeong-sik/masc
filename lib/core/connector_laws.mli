@@ -382,3 +382,25 @@ val session_activity :
   session_status option
 
 val session_stop : session_status option -> session_status -> session_status
+
+type 'c channel_choice =
+| Every_channel
+| These_channels of 'c list
+
+type ('c, 'a) channel_post = { post_channel : 'c; post_in_channel : bool;
+                               post_by_person : bool; post_writer : 'a;
+                               post_calls : 'a list; post_calls_keeper : 
+                               bool }
+
+type owner_call =
+| Owner_call_dropped
+| Owner_call_observed
+
+val channel_chosen : ('a1 -> 'a1 -> bool) -> 'a1 channel_choice -> 'a1 -> bool
+
+val calls_owner :
+  ('a2 -> 'a2 -> bool) -> 'a2 -> ('a1, 'a2) channel_post -> bool
+
+val owner_call_for :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 channel_choice option
+  -> 'a2 -> ('a1, 'a2) channel_post -> owner_call

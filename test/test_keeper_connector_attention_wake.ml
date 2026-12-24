@@ -335,6 +335,45 @@ let test_external_attention_projects_to_prompt_event () =
    | WO.Work_event _ ->
      fail "connector attention must retain its typed counterpart projection")
 
+(* The turn's session record names who wrote each post it observes, by the
+   account the gateway saved with it (RFC
+   a-cable-brings-the-posts-that-call-the-owner D4). *)
+let test_an_observed_post_names_its_writer () =
+  let meta = make_meta "conn-keeper" in
+  let kinds item =
+    let event = WO.pending_board_event_of_external_attention ~meta item in
+    Masc.Keeper_unified_prompt.autonomous_user_message_writers
+      { quiet_obs with pending_board_events = [ event ] }
+    |> List.map (fun identity ->
+      Yojson.Safe.to_string (Masc.Outside_text_writer.identity_to_json identity))
+  in
+  let named identity =
+    [ Yojson.Safe.to_string (Masc.Outside_text_writer.identity_to_json identity) ]
+  in
+  let slack =
+    A.Slack
+      { team_id = Some "T123"; channel_id = "C123"; channel_name = None; thread_ts = None }
+  in
+  let slack_item admission =
+    { (external_attention_item ()) with
+      A.conversation = { conversation_id = "slack:C123"; surface = slack }
+    ; external_message =
+        Some { surface = slack; message_id = "1710000000.000001"; reply_to_message_id = None }
+    ; metadata = [ Masc.Slack_message_admission.key, admission ]
+    }
+  in
+  check (list string) "a Slack post"
+    (named
+       (Masc.Outside_text_writer.slack_writer ~team_id:(Some "T456") ~user_id:(Some "user-1")
+          ~bot_id:None))
+    (kinds (slack_item {|{"app_team_id":"T123","sender_team_id":"T456"}|}));
+  let unknown =
+    named (Masc.Outside_text_writer.slack_writer ~team_id:None ~user_id:None ~bot_id:None)
+  in
+  check (list string) "a post whose saved facts cannot be read" unknown
+    (kinds (slack_item "not json"));
+  check (list string) "a post of another connector" unknown (kinds (external_attention_item ()))
+
 let () =
   init_runtime_default_for_tests ();
   run "connector_attention_wake"
@@ -353,5 +392,7 @@ let () =
     ; ( "projection",
         [ test_case "external attention becomes prompt event" `Quick
             test_external_attention_projects_to_prompt_event
+        ; test_case "an observed post names its writer" `Quick
+            test_an_observed_post_names_its_writer
         ] )
     ]

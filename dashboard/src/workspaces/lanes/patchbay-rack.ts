@@ -130,6 +130,7 @@ import {
   templateDraftId,
   parseFilterExpr,
   cableDelivery,
+  bringsOwnerMentions,
   carriesConnector,
   parseInJack,
   parseOutJack,
@@ -190,6 +191,7 @@ import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-rel
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
 import { refusedReasonLabel } from './patchbay-refused-reason'
 import { ConnectorFilter } from './patchbay-connector-filter'
+import { OwnerMentionChannels } from './patchbay-owner-mention'
 import { shutGuestPathWords } from './patchbay-shut-guest-path'
 import { isReviewer, onlyReviews, WALK_CARD_TEXT, WalkCard } from './patchbay-walk-card'
 import { WalkCreateForm, WalkForm, type WalkChange } from './patchbay-walk-form'
@@ -248,6 +250,7 @@ import {
   formatSlugTitle,
   GROUP_DEFAULT_OUT_PORTS,
   CONNECTOR_OUT_PORTS,
+  OPERATOR_OUT_PORTS,
   hasGroupInput,
   hasNewPatchInput,
   hideGroupForm,
@@ -4271,6 +4274,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         ...KEEPER_DEFAULT_OUT_PORTS,
         ...(startsChecks.has(k.name) ? CHECK_OUT_PORTS : []),
         ...(canWireChannels ? CONNECTOR_OUT_PORTS : []),
+        ...(canWireChannels && props.isAdmin ? OPERATOR_OUT_PORTS : []),
       ]
       for (const port of mergeUnique(offeredOut, wiredOutPortsFor(key, cables))) {
         allOut.push({ ...outPort(key, port, shortPortLabel(port), 'orange'), owner: k.name })
@@ -4593,6 +4597,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       const target = parseInJack(selectedCable.toJack)?.target
       const internalSeat = target?.kind === 'utility' && isFusionSeat(utilById.get(target.id))
       const connector = carriesConnector(selectedCable)
+      const ownerMentions = bringsOwnerMentions(selectedCable)
       const wakesKeeper = cableDelivery(selectedCable)?.kind === 'keeper'
       // An undeclared reviewer stays visible until the operator chooses another or none.
       const answersChannel = parseOutJack(selectedCable.fromJack)?.port.kind === 'connector_answer'
@@ -4651,7 +4656,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
               onChange=${(whenFilter: string) => updateSelectedCable({ whenFilter })}
             />
           `}
-          ${!internalSeat && !connector && html`<label className="pb-field">
+          ${ownerMentions && html`
+            <${OwnerMentionChannels}
+              value=${selectedCable.whenFilter}
+              disabled=${shapeLocked}
+              onChange=${(whenFilter: string) => updateSelectedCable({ whenFilter })}
+            />
+          `}
+          ${!internalSeat && !connector && !ownerMentions && html`<label className="pb-field">
             <span>필터 조건</span>
             <select
               className="pb-dsl-select"
@@ -4719,7 +4731,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               { idPrefix: 'pb-cable-gate', optional: true, disabled: shapeLocked, compact: true },
             )}
           </div>`}
-          ${wakesKeeper && html`<button
+          ${wakesKeeper && !ownerMentions && html`<button
             type="button"
             className="pb-btn pb-btn--sm"
             data-testid="pb-cable-excl"

@@ -89,6 +89,7 @@ type out_port_kind =
   | Out_check_stopped
   | Out_check_invalid
   | Out_connector_message
+  | Out_owner_mention
   | Out_connector_answer
 [@@deriving enumerate]
 

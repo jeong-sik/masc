@@ -2,17 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { inJack, moduleAddrKey, outJack, parseModuleAddr } from './patchbay-address'
 import {
   buildFlowSummaryChips,
+  bringsOwnerMentions,
   cableDelivery,
   canConnectJacks,
   carriesConnector,
   createEmptyPatch,
   humanFilterLabel,
+  newCable,
   parseInJack,
   parseOutJack,
   patchRequiresOperatorAuthority,
   portLabelOn,
   renderPatchToml,
   shortJackLabel,
+  wakeOptionsFor,
   type PatchbayCable,
 } from './patchbay-model'
 import { traceCablePulse } from './patchbay-signal-flow'
@@ -230,5 +233,51 @@ describe('a connector cable', () => {
     expect(hops('guest-out')).toEqual(['guest-out'])
     expect(hops('guest-in')).toEqual(['guest-in', 'guest-out', 'after-turn', 'woken'])
     expect(hops('woken')).toEqual(['woken', 'after-turn'])
+  })
+})
+
+// Someone else's channel post that calls the owner of the Keeper's app. It wakes the Keeper through its inbox.
+describe('an owner-mention cable', () => {
+  const ownerMention = outJack(keeper, 'owner_mention')
+  const inbox = inJack(keeper, 'inbox')
+
+  it('leaves a Keeper only, and enters the same Keeper\'s inbox', () => {
+    expect(parseOutJack(ownerMention)?.port).toEqual({ kind: 'owner_mention' })
+    expect(parseOutJack(outJack('group:builders', 'owner_mention'))).toBeNull()
+    expect(canConnectJacks(ownerMention, inbox)).toEqual({ ok: true })
+    for (const to of [inJack('keeper:other', 'inbox'), connectorTurn, run, inJack('group:builders', 'broadcast')]) {
+      expect(canConnectJacks(ownerMention, to).ok, to).toBe(false)
+    }
+  })
+
+  it('takes an operator\'s patch, a person\'s own Keeper or not', () => {
+    expect(canConnectJacks(ownerMention, inbox, [], [], { isAdmin: false, owned: true }))
+      .toEqual({ ok: false, reason: 'operator_authority_required' })
+    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, owned: true, cables: [cable('c-1', ownerMention, inbox)] }))
+      .toBe(true)
+  })
+
+  it('starts with every channel, wakes at once and writes its channels down', () => {
+    const plugged = newCable([], ownerMention, inbox)
+    expect(plugged.whenFilter).toBe('channel:any')
+    expect(bringsOwnerMentions(plugged)).toBe(true)
+    expect(carriesConnector(plugged)).toBe(false)
+    expect(wakeOptionsFor(plugged).map((option) => option.mode)).toEqual(['NOW'])
+    const chosen = { ...plugged, whenFilter: 'channel:C0123456789,G0987' }
+    expect(renderPatchToml({ ...createEmptyPatch('calls'), cables: [chosen] })).toContain('when = "channel:C0123456789,G0987"')
+    expect(newCable([], outJack(keeper, 'turn_closed'), inbox).whenFilter).toBe('any')
+  })
+
+  it('names the channels and leaves what it cannot read as written', () => {
+    expect(humanFilterLabel('channel:any')).toBe('모든 채널')
+    expect(humanFilterLabel('channel:C0123456789,G0987')).toBe('채널 C0123456789, G0987')
+    for (const raw of ['channel:', 'channel:C1,', 'channel:C1,C1', 'channel:D0123', 'channel:general']) {
+      expect(humanFilterLabel(raw)).toBe(raw)
+    }
+  })
+
+  it('is not lit by a turn of its Keeper: only a channel post calls the owner', () => {
+    const cables = [cable('call', ownerMention, inbox), cable('woken', outJack('keeper:b-1', 'turn_closed'), inbox)]
+    expect(traceCablePulse('woken', cables, []).hops.map((hop) => hop.cableId)).toEqual(['woken'])
   })
 })

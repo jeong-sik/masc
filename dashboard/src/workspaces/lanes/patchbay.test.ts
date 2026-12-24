@@ -1193,6 +1193,27 @@ describe('PatchbayRack DOM integration', () => {
     expect(reply).not.toContain('gate =')
   })
 
+  it('picks the channels whose posts call the owner, and offers the jack to an operator only', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const calls = connectorCable('calls', 'keeper:imp.out.owner_mention', 'keeper:imp.in.inbox')
+    const rack = await mountConnectorPatch({ walks: [], cables: [{ ...calls, whenFilter: 'channel:any' }] }, { saved })
+    await startEditing(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-cable-calls').querySelector('.pb-cable-hit')!) })
+    const strip = within(rack.getByTestId('patchbay-cable-strip'))
+    expect(strip.queryByLabelText('필터 조건')).toBeNull()
+    expect(strip.queryByTestId('pb-cable-writers')).toBeNull()
+    expect(strip.queryByTestId('pb-cable-excl')).toBeNull()
+    expect(strip.queryByTestId('pb-wake-AT_TICK')).toBeNull()
+    expect(strip.getByRole('button', { name: '모든 채널' }).getAttribute('aria-pressed')).toBe('true')
+    await act(async () => { fireEvent.change(strip.getByLabelText('채널 ID'), { target: { value: 'c0123456789, G0987' } }) })
+    expect(strip.getByLabelText<HTMLInputElement>('채널 ID').value).toBe('C0123456789,G0987')
+    expect(strip.getByRole('button', { name: '모든 채널' }).getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(saved[0]!.toml).toContain('operator_authority = true')
+    expect(saved[0]!.toml).toContain('from = "keeper:imp.out.owner_mention"')
+    expect(saved[0]!.toml).toContain('when = "channel:C0123456789,G0987"')
+  })
+
   it('keeps unrecognized writer filters intact while editing a gate', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const rack = await mountConnectorPatch({

@@ -9,28 +9,11 @@
     key includes the workspace base path, so two workspaces in one process
     never share an answer. *)
 
-(** How the gateway first admitted a recorded Slack message. *)
-type admission_route =
-  | Triggered_route
-  | Ambient_route
-
-val admission_route : Keeper_external_attention.item -> (admission_route, string) result
-(** Read from the row's single [route] metadata entry. Any other shape is an
-    [Error]. *)
-
 type thread = {
   registration : string option;
   channel_id : string;
   root_ts : string;  (** The thread's first message: [thread_ts], or the message's own [ts] when it starts the thread. *)
 }
-
-val admission_key : string
-val admission_fields :
-  (string * string) list ->
-  (((string * Yojson.Safe.t) list * string option) option, string) result
-(** Decode the single private admission record. The registration is absent
-    on legacy rows and in the test operator environment. Never use an
-    unregistered row to establish a registered app's thread. *)
 
 val joined : base_dir:string -> keeper_name:string -> thread -> (bool, string) result
 (** [Error] when the Keeper's attention log cannot be read in full. Nothing is

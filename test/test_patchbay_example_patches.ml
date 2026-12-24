@@ -95,6 +95,7 @@ let addons_the_patch_expects (doc : Toml.patch_doc) :
                  | Patchbay_jack_rings.Addon_output output_id -> Some output_id
                  | Patchbay_jack_rings.Observer
                  | Patchbay_jack_rings.Connector_path
+                 | Patchbay_jack_rings.Owner_mention
                  | Patchbay_jack_rings.Utility_output
                  | Patchbay_jack_rings.Addon_action _
                  | Patchbay_jack_rings.Addon_any ->

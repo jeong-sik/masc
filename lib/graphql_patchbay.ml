@@ -1281,7 +1281,8 @@ let installed_addons_of_config ~access (config : Workspace_utils.config) =
 
 let collect_filter_goal_ids acc = function
   | Patchbay_signal.Filter_any
-  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_verdict _
+  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_channels _
+  | Patchbay_signal.Filter_verdict _
   | Patchbay_signal.Filter_tool_name _
   | Patchbay_signal.Filter_has_ref _ ->
       acc

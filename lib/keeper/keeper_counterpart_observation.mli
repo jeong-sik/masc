@@ -19,6 +19,9 @@ type t = {
           matched against the registry where the line was produced; its id is
           [user_id]. [Agent_session] is a tool caller that is not a Keeper's
           own turn; its unverified name is [user_id]. *)
+  writer : Outside_text_writer.identity;
+      (** The account the session record names for these words
+          ({!Slack_message_admission.writer}). *)
   content : string;
 }
 

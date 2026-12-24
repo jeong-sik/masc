@@ -769,6 +769,7 @@ let at_witness : FC.out_port -> FC.out_port = function
     | FC.Out_switch_branch _ | FC.Out_walk_answered | FC.Out_walk_blocked
     | FC.Out_walk_failed | FC.Out_check_passed | FC.Out_check_failed
     | FC.Out_check_stopped | FC.Out_check_invalid | FC.Out_connector_message
+    | FC.Out_owner_mention
     | FC.Out_connector_answer _ ) as
     port ->
       port
@@ -787,9 +788,10 @@ let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
   &&
   match jack.port with
   (* A utility passes on what reaches it. The host follows a connector path's
-     cables itself, for each connector message and answer: no event of a producer
-     rings them. *)
+     cables itself, for each connector message and answer, and the cable of a
+     post that calls the owner: no event of a producer rings them. *)
   | FC.Out_utility_fire | FC.Out_switch_branch _ | FC.Out_connector_message
+  | FC.Out_owner_mention
   | FC.Out_connector_answer _ ->
       true
   | FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested

@@ -161,6 +161,65 @@ let test_webhook_row_says_each_fact_once () =
     [ {|{"source":"PATCHBAY_ADDON","severity":"WARN","title":"github-pr (webhook_rejected/rejected)","detailCode":"signature_invalid","routeHref":"#/lanes/addons/github-pr"}|} ]
     (List.map Yojson.Safe.to_string nodes)
 
+let test_only_an_approved_settlement_is_info () =
+  with_workspace @@ fun ~base_path ~config ->
+  let keeper = "asks-first" in
+  let authz_state =
+    Masc_test_rbac_fixture.with_fixture ~operator_keepers:[ keeper ] (fun fx ->
+        (Authz_zone.snapshot fx.zone).state)
+  in
+  let principal =
+    match Keeper_connection_subject.subject_in ~state:authz_state keeper with
+    | Some principal -> principal
+    | None -> Alcotest.fail "the registered Keeper has no owner"
+  in
+  let word = Keeper_chat_events.approval_settlement_to_string in
+  let expected =
+    Keeper_chat_events.
+      [ (Answered_approve, "INFO")
+      ; (Remembered_approve, "INFO")
+      ; (Answered_deny, "WARN")
+      ; (Remembered_deny, "WARN")
+      ; (Remembered_withheld, "WARN")
+      ; (Timed_out, "WARN")
+      ; (Displaced, "WARN")
+      ; (Cancelled, "WARN")
+      ; (Failed, "WARN")
+      ]
+  in
+  List.iter
+    (fun (settlement, _) ->
+      External_activity.observe_settlement ~base_path
+        ~owner:(External_activity.Keeper { name = keeper; principal })
+        ~approval_id:(word settlement) ~tool:"github_get_pr_info" ~asked_at:1.
+        ~at:2. settlement)
+    expected;
+  let res =
+    exec_ok ~config ~reads_keeper:(fun _ -> true) ~authz_state
+      (Printf.sprintf
+         {|
+      {
+        mergedActivityConnection(keeper: %S, sources: [HITL]) {
+          edges { node { severity detailCode } }
+        }
+      }
+      |}
+         keeper)
+  in
+  let open Yojson.Safe.Util in
+  let severities =
+    res |> member "data" |> member "mergedActivityConnection" |> member "edges"
+    |> to_list
+    |> List.map (fun edge ->
+           let node = member "node" edge in
+           ( node |> member "detailCode" |> to_string
+           , node |> member "severity" |> to_string ))
+  in
+  Alcotest.(check (list (pair string string)))
+    "a call that was not approved stands out"
+    (List.sort compare (List.map (fun (s, level) -> (word s, level)) expected))
+    (List.sort compare severities)
+
 let test_empty_workspace_creates_no_store_and_reports_authz () =
   with_workspace @@ fun ~base_path ~config ->
   let activity_db =
@@ -262,6 +321,8 @@ let () =
             test_page_anchor_and_zero
         ; Alcotest.test_case "a webhook row says each fact once" `Quick
             test_webhook_row_says_each_fact_once
+        ; Alcotest.test_case "only an approved settlement is info" `Quick
+            test_only_an_approved_settlement_is_info
         ; Alcotest.test_case "empty workspace and authz boundaries" `Quick
             test_empty_workspace_creates_no_store_and_reports_authz
         ; Alcotest.test_case "authoritative tool boundary classification"

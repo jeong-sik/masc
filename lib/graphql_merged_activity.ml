@@ -168,15 +168,17 @@ let webhook_receipt_readers (auth : authorized) =
 (* ------------------------------------------------------------------------- *)
 
 let severity_of_activity_state = function
-  | "rejected" | "not_sent" -> Mal_warn
-  | "unconfirmed" -> Mal_warn
   | "received" | "confirmed" -> Mal_info
-  | _ -> Mal_info
+  | _ -> Mal_warn
 
-let severity_of_settlement = function
-  | "approved" -> Mal_info
-  | "rejected" | "denied" | "cancelled" | "expired" -> Mal_warn
-  | _ -> Mal_info
+let severity_of_settlement outcome =
+  let open Keeper_chat_events in
+  match approval_settlement_of_string outcome with
+  | Some (Answered_approve | Remembered_approve) -> Mal_info
+  | Some
+      ( Answered_deny | Remembered_deny | Remembered_withheld | Timed_out
+      | Displaced | Cancelled | Failed )
+  | None -> Mal_warn
 
 let severity_of_fork_result = function
   | Some ("failed" | "uncertain") -> Mal_warn

@@ -253,3 +253,44 @@ awk '/^[[:space:]]*\[/ { search = /^[[:space:]]*\[web_search\]/ }
 
 서버를 켜는 셸이나 서비스 파일에 환경 변수 `MASC_WEB_SEARCH_PROVIDER`나 `MASC_WEB_SEARCH_FALLBACKS`를
 적었다면 그것도 `provider_order`로 옮기고 지웁니다. 0.91.0은 두 변수를 읽지 않고, 알리지도 않습니다.
+
+## 「다시 시작하지 않고 바꾸는 값」에 저장한 설정
+
+0.90.0은 몇몇 설정을 `runtime.toml`과 `.masc/runtime_params.json` 두 곳에 두고, 뒤쪽 값을 썼습니다.
+0.91.0은 아래 설정을 `runtime.toml`에서만 읽습니다 (#62713). **`runtime_params.json`에 저장한 값이
+있으면 0.91.0을 처음 켜기 전에 옮겨 적습니다.** 옮기지 않은 값은 쓰이지 않고, 서버가 켜질 때 로그에
+이름과 값만 남습니다.
+
+```sh
+BASE=/path/to/workspace
+cp "$BASE/.masc/runtime_params.json" ~/runtime_params-0.90.0.json
+jq . "$BASE/.masc/runtime_params.json"
+```
+
+파일이 없거나 비어 있으면 이 절은 끝입니다. 복사본은 지우지 않습니다. 0.91.0이 이 파일을 다시 쓰면
+옛 이름이 빠지므로, 0.90.0으로 돌아갈 때 필요합니다.
+
+- **`schedule.terminal_retention_days`를 7보다 길게 저장했으면 꼭 먼저 옮깁니다.** 옮기지 않고 켜면
+  7일이 지난 끝난 스케줄과 깨움 기록이 바로 지워지고, 되돌릴 수 없습니다.
+- `keeper.keepalive_interval_sec`를 옮기지 않으면 Keeper가 스스로 깨는 간격이 `runtime.toml`의
+  값으로 돌아갑니다. 배포본의 값은 300초입니다.
+- 환경 변수 `MASC_KEEPER_HEARTBEAT_INTERVAL_SEC`가 있으면 이제 환경 변수가 이깁니다. 0.90.0에서는
+  저장한 값이 이겼습니다.
+
+왼쪽 이름의 값을 오른쪽 표와 키에 적습니다.
+
+| `runtime_params.json` | `runtime.toml` |
+|---|---|
+| `keeper.keepalive_interval_sec` | `[heartbeat]` `interval_sec` |
+| `keeper.turn_tick_sec` | `[heartbeat]` `turn_tick_sec`, 따옴표로 묶습니다 |
+| `keeper.snapshot_sec` | `[heartbeat]` `snapshot_sec` |
+| `keeper.work_as_hb_enabled` | `[heartbeat]` `work_as_heartbeat` |
+| `keeper.stage_timing_ring_size` | `[heartbeat]` `stage_timing_ring_size` |
+| `keeper.supervisor_sweep_sec` | `[supervisor]` `sweep_sec` |
+| `schedule.terminal_retention_days` | `[maintenance]` `terminal_schedule_retention_days` |
+| `keeper.turn.temperature` | `[turn]` `temperature` |
+| `keeper.turn.enable_thinking` | `[turn]` `enable_thinking` |
+| `keeper.turn.batch_limit` | `[turn]` `batch_limit` |
+| `dashboard.agent_stuck_threshold_sec` | `[dashboard]` `agent_stuck_threshold_sec` |
+
+0.90.0에서 내보낸 설정 파일에 이 값들이 들어 있으면 그 줄은 거절됩니다. 들여온 뒤 위 표대로 적습니다.

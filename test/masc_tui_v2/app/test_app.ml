@@ -2509,7 +2509,7 @@ let test_remote_editor_escape_hatch_blocked () =
       (* A link to itself fails to open for every user, root included. *)
       Fs_compat.mkdir_p (Filename.dirname keeper_path);
       Unix.symlink keeper_path keeper_path;
-      let unreadable =
+      let open_local_keeper_toml () =
         Eio_main.run @@ fun env ->
         Eio.Switch.run @@ fun sw ->
         let clock = Eio.Stdenv.clock env in
@@ -2528,9 +2528,23 @@ let test_remote_editor_escape_hatch_blocked () =
         Cmd_executor.shutdown exec;
         io_refusals items
       in
+      let unreadable = open_local_keeper_toml () in
       Alcotest.(check int) "an unreadable Keeper TOML is reported" 1
         (List.length unreadable);
-      Alcotest.(check int) "and no empty editor opens over it" 0 !pause_calls);
+      Alcotest.(check int) "and no empty editor opens over it" 0 !pause_calls;
+      Alcotest.(check bool) "and the path is left as it was" true
+        ((Unix.lstat keeper_path).Unix.st_kind = Unix.S_LNK);
+      (* No file at all is not a failed read: the editor starts empty and
+         saving creates the file. The command line ends with the form's path. *)
+      Unix.unlink keeper_path;
+      let editor = Option.value (Sys.getenv_opt "EDITOR") ~default:"" in
+      Unix.putenv "EDITOR" "printf 'written in the editor' >";
+      Fun.protect
+        ~finally:(fun () -> Unix.putenv "EDITOR" editor)
+        (fun () -> ignore (open_local_keeper_toml ()));
+      Alcotest.(check int) "a missing Keeper TOML opens the editor" 1 !pause_calls;
+      Alcotest.(check string) "and saving creates the file" "written in the editor"
+        (In_channel.with_open_bin keeper_path In_channel.input_all));
 
   (* 3. Settings Target_keeper_create + Open_external refuses cleanly with a
      toast instead of falling back to Edit_runtime_toml. *)

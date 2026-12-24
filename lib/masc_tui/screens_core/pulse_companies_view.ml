@@ -106,37 +106,19 @@ let company_infra_tag ~sandbox_sets (g : Keeper_companies.company_group) =
         else if !s > 0 then Render_util.int_s !s ^ "ssh"
         else ""
 
-let build_done_tasks_by_assignee (model : Model.t) =
-  let tbl : (string, int) Hashtbl.t = Hashtbl.create 32 in
-  List.iter
-    (fun (t : Wire_tasks.task) ->
-      match t.status with
-      | Wire_tasks.Done { assignee; _ } ->
-          let prev = match Hashtbl.find_opt tbl assignee with Some n -> n | None -> 0 in
-          Hashtbl.replace tbl assignee (prev + 1)
-      | Wire_tasks.Todo
-      | Wire_tasks.Claimed _
-      | Wire_tasks.InProgress _
-      | Wire_tasks.AwaitingVerification _
-      | Wire_tasks.Cancelled _ ->
-          ())
-    (Work_store.tasks model.work);
-  tbl
-
-let company_spend_or_turns ~done_by_assignee (g : Keeper_companies.company_group) =
+let company_spend_or_turns ~done_24h (g : Keeper_companies.company_group) =
   if g.cost_24h_usd > 0.005 then
     Format_val.format_value Format_val.Usd g.cost_24h_usd
   else if g.turns_24h > 0 then
     Format_val.format_value Format_val.Count (float_of_int g.turns_24h) ^ "t"
   else
-    let tbl = Lazy.force done_by_assignee in
     let done_tasks =
-      List.fold_left
-        (fun acc (k : Wire_keepers_roster.keeper_summary) ->
-          match Hashtbl.find_opt tbl k.name with
-          | Some n -> acc + n
-          | None -> acc)
-        0 g.keepers
+      match Lazy.force done_24h with
+      | None -> 0
+      | Some done_by ->
+          List.fold_left
+            (fun acc (k : Wire_keepers_roster.keeper_summary) -> acc + done_by k.name)
+            0 g.keepers
     in
     if done_tasks > 0 then "+" ^ Render_util.int_s done_tasks ^ "t"
     else
@@ -458,7 +440,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       (Int.min (total_groups - 1) model.fleet.selected_index)
             in
             let sandbox_sets = lazy (build_sandbox_sets model) in
-            let done_by_assignee = lazy (build_done_tasks_by_assignee model) in
+            let done_24h = lazy (Fleet_roster.tasks_done_24h_by model.fleet) in
             let viewport_rows = Int.max 0 (table_h - hdr_rows) in
             let start_group, _ =
               Table.compute_viewport ~total_rows:total_groups ~viewport_rows
@@ -607,7 +589,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                        (Grapheme.truncate_to_width ~max_width:infra_w tag));
                 x := !x + infra_w + 1
               end;
-              let out_txt = company_spend_or_turns ~done_by_assignee g in
+              let out_txt = company_spend_or_turns ~done_24h g in
               let fit_out =
                 Grapheme.truncate_to_width ~max_width:out_w out_txt
               in

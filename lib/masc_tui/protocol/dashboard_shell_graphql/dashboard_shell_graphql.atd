@@ -10,8 +10,14 @@ type dashboard_shell_status = {
   version : string nullable;
 }
 
+type dashboard_shell_assignee_tasks = {
+  assignee_name <json name="assigneeName"> : string;
+  done_24h <json name="done24h"> : int;
+}
+
 type dashboard_shell_scorecard = {
   tasks_done_24h <json name="tasksDone24h"> : int nullable;
+  tasks_done_24h_by_assignee <json name="tasksDone24hByAssignee"> : dashboard_shell_assignee_tasks list nullable;
   tasks_done_total <json name="tasksDoneTotal"> : int nullable;
   tasks_in_progress <json name="tasksInProgress"> : int nullable;
   tasks_claimed <json name="tasksClaimed"> : int nullable;

@@ -5,10 +5,10 @@
 let operation_name = "TuiDashboardShellQuery"
 
 let query =
-  "query TuiDashboardShellQuery {\n  dashboardShell {\n    generatedAt\n    status {\n      project\n      version\n    }\n    scorecard24h {\n      tasksDone24h\n      tasksDoneTotal\n      tasksInProgress\n      tasksClaimed\n      tasksAwaitingVerification\n      tasksTodo\n      tasksCancelled\n      verificationsPassed24h\n      verificationsRejected24h\n      boardPosts24h\n      turns24h\n      cost24hUsd\n    }\n    groups {\n      group\n      keeperCount\n      keepers\n    }\n  }\n}\n"
+  "query TuiDashboardShellQuery {\n  dashboardShell {\n    generatedAt\n    status {\n      project\n      version\n    }\n    scorecard24h {\n      tasksDone24h\n      tasksDone24hByAssignee {\n        assigneeName\n        done24h\n      }\n      tasksDoneTotal\n      tasksInProgress\n      tasksClaimed\n      tasksAwaitingVerification\n      tasksTodo\n      tasksCancelled\n      verificationsPassed24h\n      verificationsRejected24h\n      boardPosts24h\n      turns24h\n      cost24hUsd\n    }\n    groups {\n      group\n      keeperCount\n      keepers\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiDashboardShellQuery{dashboardShell{generatedAt status{project version}scorecard24h{tasksDone24h tasksDoneTotal tasksInProgress tasksClaimed tasksAwaitingVerification tasksTodo tasksCancelled verificationsPassed24h verificationsRejected24h boardPosts24h turns24h cost24hUsd}groups{group keeperCount keepers}}}"
+  "query TuiDashboardShellQuery{dashboardShell{generatedAt status{project version}scorecard24h{tasksDone24h tasksDone24hByAssignee{assigneeName done24h}tasksDoneTotal tasksInProgress tasksClaimed tasksAwaitingVerification tasksTodo tasksCancelled verificationsPassed24h verificationsRejected24h boardPosts24h turns24h cost24hUsd}groups{group keeperCount keepers}}}"
 
 let get_path =
-  "/graphql?query=query%20TuiDashboardShellQuery%7BdashboardShell%7BgeneratedAt%20status%7Bproject%20version%7Dscorecard24h%7BtasksDone24h%20tasksDoneTotal%20tasksInProgress%20tasksClaimed%20tasksAwaitingVerification%20tasksTodo%20tasksCancelled%20verificationsPassed24h%20verificationsRejected24h%20boardPosts24h%20turns24h%20cost24hUsd%7Dgroups%7Bgroup%20keeperCount%20keepers%7D%7D%7D"
+  "/graphql?query=query%20TuiDashboardShellQuery%7BdashboardShell%7BgeneratedAt%20status%7Bproject%20version%7Dscorecard24h%7BtasksDone24h%20tasksDone24hByAssignee%7BassigneeName%20done24h%7DtasksDoneTotal%20tasksInProgress%20tasksClaimed%20tasksAwaitingVerification%20tasksTodo%20tasksCancelled%20verificationsPassed24h%20verificationsRejected24h%20boardPosts24h%20turns24h%20cost24hUsd%7Dgroups%7Bgroup%20keeperCount%20keepers%7D%7D%7D"

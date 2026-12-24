@@ -355,6 +355,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
           turns_24h = Observed.unreported;
           cost_24h_usd = Observed.unreported;
         };
+      tasks_done_24h_by_assignee = None;
       groups = [];
     }
   in
@@ -878,7 +879,8 @@ let test_pulse_verdicts_need_both_counts () =
     let fleet =
       Fleet_roster.apply_shell ~observed_at:t0
         { generated_at_unix = None; project = None; version = None;
-          scorecard_24h = scorecard; groups = [] }
+          scorecard_24h = scorecard; tasks_done_24h_by_assignee = None;
+          groups = [] }
         m0.fleet
     in
     let hero = Pulse_scorecard.pulse_hero_metrics { m0 with fleet } in

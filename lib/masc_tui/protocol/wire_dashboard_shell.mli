@@ -31,6 +31,7 @@ type dashboard_shell = {
   project : string option;
   version : string option;
   scorecard_24h : daily_scorecard;
+  tasks_done_24h_by_assignee : (string * int) list option;
   groups : shell_group list;
 }
 

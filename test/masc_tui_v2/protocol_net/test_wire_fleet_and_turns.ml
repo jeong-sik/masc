@@ -14,6 +14,9 @@ let test_wire_fleet () =
             "status": { "project": "masc-mcp", "version": "0.78.0" },
             "scorecard24h": {
               "tasksDone24h": 14,
+              "tasksDone24hByAssignee": [
+                { "assigneeName": "review-alpha", "done24h": 14 }
+              ],
               "tasksDoneTotal": 120,
               "tasksInProgress": 3,
               "tasksClaimed": 1,

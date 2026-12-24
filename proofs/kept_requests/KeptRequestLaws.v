@@ -34,13 +34,15 @@ Inductive caller := The_operator | Somebody_else.
 (** A call about one id. Sizes are bytes of a reply: [alone] of the page that
     lists only this request, [told] of the answer that carries the judgment.
     [limit] is the most that one reply holds. [too_large] is the judgment of a
-    request that no page can carry. *)
+    request that no page can carry. The worker makes the last call itself when it
+    starts, for each request that waits: a new version may hold less in a reply. *)
 Inductive call (request judgment : Type) :=
   | Judge_this (who : caller) (sent : request) (alone limit : nat) (too_large : judgment) (told : nat)
   | What_came_of_it
-  | Here_is_the_judgment (its : judgment) (told limit : nat).
+  | Here_is_the_judgment (its : judgment) (told limit : nat)
+  | Does_it_still_fit (alone limit : nat) (too_large : judgment) (told : nat).
 Arguments Judge_this {request judgment}. Arguments What_came_of_it {request judgment}.
-Arguments Here_is_the_judgment {request judgment}.
+Arguments Here_is_the_judgment {request judgment}. Arguments Does_it_still_fit {request judgment}.
 
 Inductive refusal :=
   | Only_the_operator_asks
@@ -95,6 +97,14 @@ Definition first_step (seen : sight request mark judgment) (asked : call request
       | Some (Waiting sent) =>
         if told <=? limit then Write (Judged (mark_of sent) its) else Refuse Too_large_to_tell
       | Some (Judged _ before) => if same_judgment before its then Say now else Refuse Another_judgment
+      end
+    | Does_it_still_fit alone limit too_large told =>
+      match now with
+      | Some (Waiting sent) =>
+        if alone <=? limit then Say now
+        else if told <=? limit then Write (Judged (mark_of sent) too_large)
+        else Refuse Too_large_to_tell
+      | None | Some (Judged _ _) => Say now
       end
     end
   end.
@@ -170,24 +180,23 @@ Definition still_to_list {size : Type} (after : option name) (waiting : list (na
   | Some last => filter (fun one => before last (fst one)) waiting
   end.
 
+(** The requests that a page of their own can carry. [empty]: the bytes of a page
+    without a request. *)
+Definition what_fits (limit empty : nat) (waiting : list (name * nat)) : list (name * nat) :=
+  filter (fun one => empty + snd one <=? limit) waiting.
+
 (** [used]: the bytes of the page so far. A comma stands between two requests. *)
-Fixpoint fill (limit used : nat) (is_first : bool) (waiting : list (name * nat)) : option (list name) :=
+Fixpoint fill (limit used : nat) (is_first : bool) (waiting : list (name * nat)) : list name :=
   match waiting with
-  | [] => Some []
+  | [] => []
   | (one, size) :: rest =>
     let total := used + size + (if is_first then 0 else 1) in
-    if total <=? limit then
-      match fill limit total false rest with
-      | Some others => Some (one :: others)
-      | None => None
-      end
-    else if is_first then None else Some []
+    if total <=? limit then one :: fill limit total false rest else []
   end.
 
-(** One page. [None]: the next request fits no page, so nothing after it can be
-    listed either. [empty]: the bytes of a page without a request. *)
-Definition page (limit empty : nat) (after : option name) (waiting : list (name * nat)) : option (list name) :=
-  fill limit empty true (still_to_list after waiting).
+(** One page. *)
+Definition page (limit empty : nat) (after : option name) (waiting : list (name * nat)) : list name :=
+  fill limit empty true (still_to_list after (what_fits limit empty waiting)).
 
 Fixpoint last_of (these : list name) : option name :=
   match these with
@@ -200,13 +209,10 @@ Fixpoint pages (turns limit empty : nat) (after : option name) (waiting : list (
   match turns with
   | 0 => None
   | S more =>
-    match page limit empty after waiting with
-    | None => None
-    | Some these =>
-      match last_of these with
-      | None => Some []
-      | Some last => option_map (cons these) (pages more limit empty (Some last) waiting)
-      end
+    let these := page limit empty after waiting in
+    match last_of these with
+    | None => Some []
+    | Some last => option_map (cons these) (pages more limit empty (Some last) waiting)
     end
   end.
 
@@ -253,7 +259,7 @@ Lemma a_write_leads_on :
   forall now asked next, next_step (Sees now) asked = Write next -> leads_to now (Some next).
 Proof.
   intros now asked next H. cbn [first_step] in H.
-  destruct asked as [who sent alone limit too_large told| |its told limit].
+  destruct asked as [who sent alone limit too_large told| |its told limit|alone limit too_large told].
   - destruct who; [|discriminate H]. destruct now as [[before|before its]|].
     + destruct (same_mark (mark_of before) (mark_of sent)); discriminate H.
     + destruct (same_mark before (mark_of sent)); discriminate H.
@@ -264,13 +270,16 @@ Proof.
     + destruct (told <=? limit); [injection H as <-; constructor | discriminate H].
     + destruct (same_judgment before its); discriminate H.
     + discriminate H.
+  - destruct now as [[sent|its_mark before]|]; [|discriminate H|discriminate H].
+    destruct (alone <=? limit); [discriminate H|].
+    destruct (told <=? limit); [injection H as <-; constructor | discriminate H].
 Qed.
 
 Lemma what_is_said_is_known :
   forall seen asked what, next_step seen asked = Say what -> seen = Sees what.
 Proof.
   intros seen asked what H. destruct seen as [now|]; [|discriminate H]. cbn [first_step] in H.
-  destruct asked as [who sent alone limit too_large told| |its told limit].
+  destruct asked as [who sent alone limit too_large told| |its told limit|alone limit too_large told].
   - destruct who; [|discriminate H]. destruct now as [[before|before its]|].
     + destruct (same_mark (mark_of before) (mark_of sent)); [injection H as <-; reflexivity | discriminate H].
     + destruct (same_mark before (mark_of sent)); [injection H as <-; reflexivity | discriminate H].
@@ -280,6 +289,10 @@ Proof.
     + destruct (told <=? limit); discriminate H.
     + destruct (same_judgment before its); [injection H as <-; reflexivity | discriminate H].
     + discriminate H.
+  - destruct now as [[sent|its_mark before]|];
+      [|injection H as <-; reflexivity|injection H as <-; reflexivity].
+    destruct (alone <=? limit); [injection H as <-; reflexivity|].
+    destruct (told <=? limit); discriminate H.
 Qed.
 
 Lemma unsure_writes_nothing : forall asked next, next_step Unsure asked <> Write next.
@@ -367,11 +380,13 @@ Definition was_asked (events : list (event request judgment)) (sent : request) :
     In (Called (Judge_this The_operator sent alone limit too_large told) how landed) events.
 
 (** The host brought this judgment, or it is the one of a request that no page
-    can carry, and none could. *)
+    can carry, and none could: when it was sent, or at a later start. *)
 Definition was_given (events : list (event request judgment)) (its : judgment) : Prop :=
   (exists told limit how landed, In (Called (Here_is_the_judgment its told limit) how landed) events)
   \/ (exists sent alone limit told how landed,
-        In (Called (Judge_this The_operator sent alone limit its told) how landed) events /\ limit < alone).
+        In (Called (Judge_this The_operator sent alone limit its told) how landed) events /\ limit < alone)
+  \/ (exists alone limit told how landed,
+        In (Called (Does_it_still_fit alone limit its told) how landed) events /\ limit < alone).
 
 Definition is_accounted_for (events : list (event request judgment)) (what : state) : Prop :=
   match what with
@@ -390,11 +405,13 @@ Proof.
   intros events more what H. destruct what as [[sent|its_mark its]|]; cbn [is_accounted_for] in *.
   - exact (A _ _ _ H).
   - destruct H as ((sent & M & H1) & H2).
-    split; [exists sent; split; [exact M | exact (A _ _ _ H1)]|]. destruct H2 as [G | G].
+    split; [exists sent; split; [exact M | exact (A _ _ _ H1)]|]. destruct H2 as [G | [G | G]].
     + left. destruct G as (told & limit & how & landed & G). exists told, limit, how, landed.
       apply in_app_iff. left. exact G.
-    + right. destruct G as (other & alone & limit & told & how & landed & G & L).
+    + right. left. destruct G as (other & alone & limit & told & how & landed & G & L).
       exists other, alone, limit, told, how, landed. split; [apply in_app_iff; left; exact G | exact L].
+    + right. right. destruct G as (alone & limit & told & how & landed & G & L).
+      exists alone, limit, told, how, landed. split; [apply in_app_iff; left; exact G | exact L].
   - exact I.
 Qed.
 
@@ -407,7 +424,7 @@ Proof.
   assert (Last : In (Called asked how landed) (events ++ [Called asked how landed]))
     by (apply in_app_iff; right; left; reflexivity).
   apply (more_events_account_for_more _ [Called asked how landed]) in K. cbn [first_step] in F.
-  destruct asked as [who sent alone limit too_large told| |its told limit].
+  destruct asked as [who sent alone limit too_large told| |its told limit|alone limit too_large told].
   - destruct who; [|discriminate F]. destruct now as [[before|before its]|].
     + destruct (same_mark (mark_of before) (mark_of sent)); discriminate F.
     + destruct (same_mark before (mark_of sent)); discriminate F.
@@ -417,13 +434,18 @@ Proof.
       * injection F as <-. exact Asked.
       * destruct (told <=? limit); [|discriminate F]. injection F as <-. cbn [is_accounted_for]. split.
         -- exists sent. split; [reflexivity | exact Asked].
-        -- right. exists sent, alone, limit, told, how, landed. split; [exact Last | apply Nat.leb_gt; exact A].
+        -- right. left. exists sent, alone, limit, told, how, landed. split; [exact Last | apply Nat.leb_gt; exact A].
   - discriminate F.
   - destruct now as [[sent|its_mark before]|].
     + destruct (told <=? limit); [|discriminate F]. injection F as <-. cbn [is_accounted_for] in *.
       split; [exists sent; split; [reflexivity | exact K]|]. left. exists told, limit, how, landed. exact Last.
     + destruct (same_judgment before its); discriminate F.
     + discriminate F.
+  - destruct now as [[sent|its_mark before]|]; [|discriminate F|discriminate F].
+    destruct (alone <=? limit) eqn:A; [discriminate F|].
+    destruct (told <=? limit); [|discriminate F]. injection F as <-. cbn [is_accounted_for] in *.
+    split; [exists sent; split; [reflexivity | exact K]|].
+    right. right. exists alone, limit, told, how, landed. split; [exact Last | apply Nat.leb_gt; exact A].
 Qed.
 
 Lemma the_disk_is_accounted_for :
@@ -525,10 +547,27 @@ Theorem a_request_that_waits_can_be_listed :
       asked = Judge_this The_operator sent alone limit too_large told /\ alone <= limit.
 Proof.
   intros asked sent H. cbn [first_step] in H.
-  destruct asked as [who its alone limit too_large told| |its told limit]; [|discriminate H|discriminate H].
+  destruct asked as [who its alone limit too_large told| |its told limit|alone limit too_large told];
+    [|discriminate H|discriminate H|discriminate H].
   destruct who; [|discriminate H]. destruct (alone <=? limit) eqn:A.
   - injection H as <-. exists alone, limit, too_large, told. split; [reflexivity | apply Nat.leb_le; exact A].
   - destruct (told <=? limit); discriminate H.
+Qed.
+
+(** It waits only while that stays so. A request that no page can carry any more
+    is told so, as one that was too large when it was sent. *)
+Theorem a_request_waits_only_while_it_fits :
+  forall sent alone limit too_large told,
+    (alone <= limit ->
+     next_step (Sees (Some (Waiting sent))) (Does_it_still_fit alone limit too_large told)
+       = Say (Some (Waiting sent)))
+    /\ (limit < alone -> told <= limit ->
+        next_step (Sees (Some (Waiting sent))) (Does_it_still_fit alone limit too_large told)
+          = Write (Judged (mark_of sent) too_large)).
+Proof.
+  intros sent alone limit too_large told. cbn [first_step]. split.
+  - intros A. rewrite (proj2 (Nat.leb_le _ _) A). reflexivity.
+  - intros A T. rewrite (proj2 (Nat.leb_gt _ _) A), (proj2 (Nat.leb_le _ _) T). reflexivity.
 Qed.
 
 End What_holds.
@@ -545,41 +584,43 @@ Abbreviation waiting_list := (list (name * nat)).
 Definition in_order (waiting : waiting_list) : Prop :=
   StronglySorted (fun a b => before (fst a) (fst b) = true) waiting.
 
-(** Each request alone fits a page: it was measured when it was taken. *)
-Definition each_fits (limit empty : nat) (waiting : waiting_list) : Prop :=
-  forall one size, In (one, size) waiting -> empty + size <= limit.
-
-Lemma a_page_is_the_beginning :
-  forall limit (waiting : waiting_list) used is_first these,
-    fill limit used is_first waiting = Some these ->
-    exists read rest, waiting = read ++ rest /\ map fst read = these.
+Lemma what_fits_stays_in_order :
+  forall limit empty (waiting : waiting_list), in_order waiting -> in_order (what_fits limit empty waiting).
 Proof.
-  intros limit waiting. induction waiting as [|(one, size) others IH]; intros used is_first these H; cbn [fill] in H.
-  - injection H as <-. exists [], []. split; reflexivity.
-  - destruct (used + size + (if is_first then 0 else 1) <=? limit).
-    + destruct (fill limit _ false others) as [more|] eqn:F; [|discriminate H]. injection H as <-.
-      destruct (IH _ _ _ F) as (read & rest & E & M). exists ((one, size) :: read), rest.
-      split; [rewrite E; reflexivity | cbn [map fst]; rewrite M; reflexivity].
-    + destruct is_first; [discriminate H|]. injection H as <-. exists [], ((one, size) :: others). split; reflexivity.
+  intros limit empty waiting. unfold in_order, what_fits.
+  induction waiting as [|one others IH]; intros S; cbn [filter]; [constructor|].
+  apply StronglySorted_inv in S. destruct S as (S & F).
+  destruct (empty + snd one <=? limit); [|exact (IH S)].
+  constructor; [exact (IH S)|]. rewrite Forall_forall in F. apply Forall_forall.
+  intros other J. apply filter_In in J. exact (F other (proj1 J)).
 Qed.
 
-Lemma later_requests_wait_for_the_next_page :
-  forall limit (waiting : waiting_list) used, exists these, fill limit used false waiting = Some these.
+Lemma what_fits_is_no_longer :
+  forall limit empty (waiting : waiting_list), length (what_fits limit empty waiting) <= length waiting.
 Proof.
-  intros limit waiting. induction waiting as [|(one, size) others IH]; intros used; cbn [fill].
-  - exists []. reflexivity.
-  - destruct (used + size + 1 <=? limit); [|exists []; reflexivity].
-    destruct (IH (used + size + 1)) as (these & E). rewrite E. exists (one :: these). reflexivity.
+  intros limit empty waiting. unfold what_fits. induction waiting as [|one others IH]; cbn [filter length]; [lia|].
+  destruct (empty + snd one <=? limit); cbn [length]; lia.
+Qed.
+
+Lemma a_page_is_the_beginning :
+  forall limit (waiting : waiting_list) used is_first,
+    exists read rest, waiting = read ++ rest /\ map fst read = fill limit used is_first waiting.
+Proof.
+  intros limit waiting. induction waiting as [|(one, size) others IH]; intros used is_first; cbn [fill].
+  - exists [], []. split; reflexivity.
+  - destruct (used + size + (if is_first then 0 else 1) <=? limit).
+    + destruct (IH (used + size + (if is_first then 0 else 1)) false) as (read & rest & E & M).
+      exists ((one, size) :: read), rest.
+      split; [rewrite E; reflexivity | cbn [map fst]; f_equal; exact M].
+    + exists [], ((one, size) :: others). split; reflexivity.
 Qed.
 
 Lemma a_page_is_not_empty :
   forall limit empty (one : name) size others,
-    empty + size <= limit -> exists more, fill limit empty true ((one, size) :: others) = Some (one :: more).
+    empty + size <= limit -> exists more, fill limit empty true ((one, size) :: others) = one :: more.
 Proof.
   intros limit empty one size others H. cbn [fill]. rewrite Nat.add_0_r.
-  rewrite (proj2 (Nat.leb_le _ _) H).
-  destruct (later_requests_wait_for_the_next_page limit others (empty + size)) as (these & E). rewrite E.
-  exists these. reflexivity.
+  rewrite (proj2 (Nat.leb_le _ _) H). exists (fill limit (empty + size) false others). reflexivity.
 Qed.
 
 Lemma last_is_in : forall these (one : name), last_of these = Some one ->
@@ -619,70 +660,78 @@ Proof.
 Qed.
 
 Lemma pages_go_on :
-  forall turns limit empty after waiting sooner rest,
-    in_order waiting -> each_fits limit empty waiting -> waiting = sooner ++ rest ->
-    still_to_list before after waiting = rest -> length rest < turns ->
+  forall turns limit empty after (waiting sooner rest : waiting_list),
+    in_order (what_fits limit empty waiting) -> what_fits limit empty waiting = sooner ++ rest ->
+    still_to_list before after (what_fits limit empty waiting) = rest -> length rest < turns ->
     exists read, pages before turns limit empty after waiting = Some read /\ concat read = map fst rest.
 Proof.
-  induction turns as [|turns IH]; intros limit empty after waiting sooner rest Rising A E N L; [lia|].
+  induction turns as [|turns IH]; intros limit empty after waiting sooner rest Rising E N L; [lia|].
   cbn [pages]. unfold page. rewrite N. destruct rest as [|(one, size) others].
   - exists []. split; reflexivity.
   - assert (Fits : empty + size <= limit).
-    { apply (A one). rewrite E. apply in_app_iff. right. left. reflexivity. }
-    destruct (a_page_is_not_empty limit empty one size others Fits) as (more & F). rewrite F. cbv beta iota.
-    destruct (a_page_is_the_beginning _ _ _ _ _ F) as (read & left_ & Split & Names).
+    { assert (K : In (one, size) (what_fits limit empty waiting))
+        by (rewrite E; apply in_app_iff; right; left; reflexivity).
+      unfold what_fits in K. apply filter_In in K. destruct K as (_ & K). cbn [snd] in K.
+      apply Nat.leb_le. exact K. }
+    destruct (a_page_is_not_empty limit empty one size others Fits) as (more & F).
+    destruct (a_page_is_the_beginning limit ((one, size) :: others) empty true) as (read & left_ & Split & Names).
+    rewrite F in Names. rewrite F. cbv beta iota.
     destruct (last_of (one :: more)) as [last|] eqn:Last;
       [|cbn [last_of] in Last; destruct (last_of more); discriminate Last].
-    assert (Whole : waiting = (sooner ++ read) ++ left_) by (rewrite <- app_assoc, <- Split; exact E).
+    assert (Whole : what_fits limit empty waiting = (sooner ++ read) ++ left_)
+      by (rewrite <- app_assoc, <- Split; exact E).
     assert (Last' : last_of (map fst (sooner ++ read)) = Some last).
     { rewrite map_app, Names. clear - Last. induction (map fst sooner) as [|head tail IHt]; [exact Last|].
       cbn [app last_of]. rewrite IHt. reflexivity. }
-    assert (Next : still_to_list before (Some last) waiting = left_).
+    assert (Next : still_to_list before (Some last) (what_fits limit empty waiting) = left_).
     { cbn [still_to_list]. rewrite Whole. apply what_comes_after_the_last; [rewrite <- Whole; exact Rising | exact Last']. }
     assert (Shorter : length left_ < turns).
     { assert (Sum : length ((one, size) :: others) = length read + length left_) by (rewrite Split; apply length_app).
       assert (Some_read : length read = length (one :: more)) by (rewrite <- Names; symmetry; apply length_map).
       cbn [length] in Sum, Some_read, L. lia. }
-    destruct (IH limit empty (Some last) waiting (sooner ++ read) left_ Rising A Whole Next Shorter) as (rest_of & P & C).
+    destruct (IH limit empty (Some last) waiting (sooner ++ read) left_ Rising Whole Next Shorter) as (rest_of & P & C).
     rewrite P. exists ((one :: more) :: rest_of). split; [reflexivity|]. cbn [concat].
     rewrite C, Split, map_app, Names. reflexivity.
 Qed.
 
-(** Reading page after page shows every waiting request once, in order, and it
-    ends. No request hides another, however large or many they are. *)
+(** Reading page after page shows, once and in order, every waiting request that
+    a page of its own can carry, and it ends. No request hides another, however
+    large or many they are. *)
 Theorem every_waiting_request_is_listed_once :
   forall limit empty waiting,
-    in_order waiting -> each_fits limit empty waiting ->
+    in_order waiting ->
     exists read, pages before (S (length waiting)) limit empty None waiting = Some read
-      /\ concat read = map fst waiting.
+      /\ concat read = map fst (what_fits limit empty waiting).
 Proof.
-  intros limit empty waiting Rising A.
-  exact (pages_go_on (S (length waiting)) limit empty None waiting [] waiting Rising A eq_refl eq_refl
-           (Nat.lt_succ_diag_r _)).
+  intros limit empty waiting Rising.
+  assert (Enough : length (what_fits limit empty waiting) < S (length waiting))
+    by (apply Nat.lt_succ_r; apply what_fits_is_no_longer).
+  exact (pages_go_on (S (length waiting)) limit empty None waiting [] (what_fits limit empty waiting)
+           (what_fits_stays_in_order limit empty waiting Rising) eq_refl eq_refl Enough).
 Qed.
 
 (** What a page holds stays within the limit. *)
 Theorem a_page_fits_its_reply :
-  forall limit empty after waiting these,
-    empty <= limit -> page before limit empty after waiting = Some these ->
-    exists read rest, still_to_list before after waiting = read ++ rest /\ map fst read = these
+  forall limit empty after waiting,
+    empty <= limit ->
+    exists read rest, still_to_list before after (what_fits limit empty waiting) = read ++ rest
+      /\ map fst read = page before limit empty after waiting
       /\ empty + list_sum (map snd read) + pred (length read) <= limit.
 Proof.
-  intros limit empty after waiting these B. unfold page. generalize (still_to_list before after waiting) as items.
-  assert (G : forall (items : waiting_list) used is_first those, used <= limit -> fill limit used is_first items = Some those ->
-    exists read rest, items = read ++ rest /\ map fst read = those
+  intros limit empty after waiting B. unfold page.
+  generalize (still_to_list before after (what_fits limit empty waiting)) as items.
+  assert (G : forall (items : waiting_list) used is_first, used <= limit ->
+    exists read rest, items = read ++ rest /\ map fst read = fill limit used is_first items
       /\ used + list_sum (map snd read) + (if is_first then pred (length read) else length read) <= limit).
-  { induction items as [|(one, size) others IH]; intros used is_first those U H; cbn [fill] in H.
-    - injection H as <-. exists [], []. repeat split. destruct is_first; cbn; lia.
+  { induction items as [|(one, size) others IH]; intros used is_first U; cbn [fill].
+    - exists [], []. repeat split. destruct is_first; cbn; lia.
     - destruct (used + size + (if is_first then 0 else 1) <=? limit) eqn:T.
-      + apply Nat.leb_le in T. destruct (fill limit _ false others) as [more|] eqn:F; [|discriminate H].
-        injection H as <-. destruct (IH _ _ _ T F) as (read & rest & E & M & Z). cbv beta iota in Z.
+      + apply Nat.leb_le in T. destruct (IH _ false T) as (read & rest & E & M & Z). cbv beta iota in Z.
         exists ((one, size) :: read), rest. split; [rewrite E; reflexivity|]. split; [cbn [map fst]; f_equal; exact M|].
         change (list_sum (map snd ((one, size) :: read))) with (size + list_sum (map snd read)).
         cbn [length]. destruct is_first; cbv iota in *; lia.
-      + destruct is_first; [discriminate H|]. injection H as <-. exists [], ((one, size) :: others).
-        repeat split. cbn. lia. }
-  intros items H. exact (G items empty true these B H).
+      + exists [], ((one, size) :: others). repeat split. destruct is_first; cbn; lia. }
+  intros items. exact (G items empty true B).
 Qed.
 
 End What_the_pages_show.

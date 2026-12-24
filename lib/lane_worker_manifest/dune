@@ -1,0 +1,8 @@
+(include_subdirs no)
+
+;; What a Lane worker reads from the lane.toml it carries.
+
+(library
+ (name lane_worker_manifest)
+ (public_name masc.lane_worker_manifest)
+ (libraries otoml))

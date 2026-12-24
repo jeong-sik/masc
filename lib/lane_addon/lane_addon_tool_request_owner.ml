@@ -40,8 +40,16 @@ let validate_identity fields =
   match List.find_opt (fun (_, value) -> String.trim value = "") fields with
   | None -> Ok ()
   | Some (field, _) -> Error (Invalid_identity field)
-let digest request = Lane_addon_store.digest (Yojson.Safe.to_string request)
-let request_digest request = Result.map digest (Lane_addon_action.canonical request)
+(* A request in canonical form with the bytes of its body and the digest that
+   names them. Writing and hashing a body costs CPU in proportion to its size,
+   and one that carries images is megabytes, so a fiber hands it to the CPU
+   pool, as [request_of_body] does for the way back. *)
+let named_body request =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let+ request = Lane_addon_action.canonical request in
+    let bytes = Yojson.Safe.to_string request in
+    request, bytes, Lane_addon_store.digest bytes)
+let request_digest request = Result.map (fun (_, _, digest) -> digest) (named_body request)
 (* The record names its request by digest; the body is stored once beside it,
    so progress rewrites only this record. The summary is the consumer's own
    index of the request, fixed at retain like the request. *)
@@ -382,10 +390,8 @@ let discover_all ~store =
   Ok (List.rev records)
 let prepare_successor ~store ~scope ~request_id ~request =
   let* () = validate_identity ["scope",scope;"request_id",request_id] in
-  let* request = Lane_addon_action.canonical request
+  let* _, bytes, request_digest = named_body request
     |> Result.map_error (fun detail -> Invalid_request detail) in
-  let bytes = Yojson.Safe.to_string request in
-  let request_digest = Lane_addon_store.digest bytes in
   let* () = Lane_addon_store.save_tool_request_body store ~scope ~request_digest bytes |> unavailable in
   Ok {Lane_addon_request_progress.request_id;request_digest}
 let load_successor_request ~store ~scope (successor : Lane_addon_request_progress.successor) =
@@ -404,13 +410,12 @@ let with_record_write_lock ~store ~scope ~request_id f =
 let retain ~store ~scope ~request_id ~installation_id ~package_id ~tool ~summary ~request =
   let* () = validate_identity ["scope", scope; "request_id", request_id;
     "installation_id", installation_id; "package_id", package_id; "tool", tool] in
-  let* request = Lane_addon_action.canonical request
+  let* request, bytes, request_digest = named_body request
     |> Result.map_error (fun detail -> Invalid_request detail) in
   let* summary = Lane_addon_action.canonical summary
     |> Result.map_error (fun detail -> Invalid_request detail) in
-  let bytes = Yojson.Safe.to_string request in
   let expected = {scope; request_id; installation_id; package_id; tool;
-    request_digest = Lane_addon_store.digest bytes; summary; request; progress=Lane_addon_request_progress.captured} in
+    request_digest; summary; request; progress=Lane_addon_request_progress.captured} in
   with_record_write_lock ~store ~scope ~request_id (fun () ->
     let* previous = load ~store ~scope ~request_id in
     match previous with

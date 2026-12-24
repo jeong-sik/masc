@@ -751,7 +751,51 @@ let test_a_review_starts_again_at_a_missing_record () =
   | Progress.Judged _ -> ()
   | _ -> failwith "the attempt that stayed must keep its judgment"
 
+(* The jobs whose name ends in [name] that pool workers have run. *)
+let jobs_on_the_pool name =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:name (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* An original is written out and hashed when it is prepared, when it is
+   retained and when it is read back. A worker does each, and it names the
+   original as a caller in place does. *)
+let test_an_original_is_hashed_on_the_pool () =
+  with_workspace @@ fun base_path ->
+  let store = tmp_store base_path in
+  let verification_id = "vrf-pool" in
+  let prepare () = make_original ~verification_id ~attempt:0 in
+  let in_place = prepare () in
+  let digest original = fixture_get (V.digest original) in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let seals () = jobs_on_the_pool "Verifier_review_original.seal" in
+  let written () = jobs_on_the_pool "named_body", jobs_on_the_pool "save_tool_request_body" in
+  let before = seals () in
+  let original = prepare () in
+  assert (seals () = before + 1);
+  assert (String.equal (digest original) (digest in_place));
+  let named, saved = written () in
+  (match O.retain ~store ~verification_id ~attempt:0 ~installation_id:"i" ~package_id:"p" original with
+   | Ok () -> ()
+   | Error err -> failwith ("retain failed: " ^ string_of_retain_error err));
+  assert (written () = (named + 1, saved + 1));
+  let before = seals () in
+  let loaded = loaded_or_fail (O.load ~store ~verification_id ~attempt:0) in
+  assert (seals () = before + 1);
+  assert (Yojson.Safe.equal (V.to_json loaded) (V.to_json in_place));
+  (* Bytes under another original's name are refused from the pool too. *)
+  assert (Result.is_error
+    (Store.save_tool_request_body store ~scope:O.scope ~request_digest:(digest in_place) "{}"))
+
 let () =
+  test_an_original_is_hashed_on_the_pool ();
   test_before_dispatch_refusal_opens_the_next_attempt_with_current_lookup ();
   test_unreadable_before_dispatch_refusal_opens_nothing ();
   test_before_dispatch_refusal_from_another_original_opens_nothing ();

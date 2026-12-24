@@ -37,7 +37,7 @@ let find_ask_post cmds =
         ->
           Some (keeper, ask_id, answers)
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let test_part1_ask_modal_and_honest_surfaces () =
   let base = populated_model () in

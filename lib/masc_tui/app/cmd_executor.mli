@@ -38,7 +38,7 @@ val execute : Executor_state.t -> Cmd.t -> unit
     with CAS and works on both local and remote servers. *)
 
 val execute_all : Executor_state.t -> Cmd.t list -> unit
-(** Flatten and dispatch a command list in order. *)
+(** Dispatch a command list in order. *)
 
 val shutdown : Executor_state.t -> unit
 (** Shut down {!Sse_hub} and {!Voice_runner}. The local

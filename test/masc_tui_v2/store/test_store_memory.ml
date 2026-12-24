@@ -10,7 +10,6 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     List.filter_map
       (function
         | Cmd.Http_get { req; _ } -> Some (Cmd.get_request_path req)
-        | Cmd.Batch _
         | Cmd.Http_post _
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
@@ -30,7 +29,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
         | Cmd.Restart_tui
         | Cmd.Quit _ ->
             None)
-      (Cmd.flatten cmds)
+      cmds
   in
   let has_path p paths = List.exists (String.equal p) paths in
   (* 1. Fix 3 -> 기억 dead set_memory_diff_keeper bug: selecting writer in pane 0 scopes + fetches all 5 endpoints *)
@@ -1086,7 +1085,7 @@ let test_a_refused_keeper_health_stays_on_its_pane () =
             { req = Cmd.Get_keeper_memory_health { keeper = Some "alpha" }; _ } ->
             true
         | _ -> false)
-      (Cmd.flatten (View_fetches.fetches_for_current_view ?force m))
+      (View_fetches.fetches_for_current_view ?force m)
   in
   let answered error =
     Update.step ~now:t0 pane
@@ -1112,7 +1111,7 @@ let test_a_refused_keeper_health_stays_on_its_pane () =
   | Observed.Loading _ | Observed.Value _ | Observed.Absent
   | Observed.Unreported ->
       Alcotest.fail "the pane lost the refusal");
-  Alcotest.(check int) "no request follows" 0 (List.length (Cmd.flatten cmds));
+  Alcotest.(check int) "no request follows" 0 (List.length cmds);
   Alcotest.(check int) "no incident" (incidents pane) (incidents refused);
   Alcotest.(check bool) "no toast" true (Option.is_none refused.toast);
   Alcotest.(check bool) "it is not asked again by itself" false
@@ -1237,7 +1236,7 @@ let suites =
                   (fun (_, req) -> Cmd.Http_get { epoch; req })
                   (admin_reads @ memory_reads)
               in
-              let batch = [ Cmd.Batch (reads @ [ Cmd.Http_post { epoch; req = artifact_check } ]) ] in
+              let batch = reads @ [ Cmd.Http_post { epoch; req = artifact_check } ] in
               let check_verdict label expected actual =
                 Alcotest.(check bool) label true
                   (Rbac.equal_access_verdict expected actual)
@@ -1249,7 +1248,7 @@ let suites =
               in
               let check_batch actor session expected =
                 Alcotest.(check int) (actor ^ " permitted commands") expected
-                  (List.length (Cmd.flatten (Rbac_policy.filter_cmds session batch)))
+                  (List.length (Rbac_policy.filter_cmds session batch))
               in
               let cases =
                 [

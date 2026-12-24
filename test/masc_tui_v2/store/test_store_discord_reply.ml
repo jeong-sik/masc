@@ -61,7 +61,7 @@ let discord_requests cmds =
       | Cmd.Http_post { req = Cmd.Post_discord_reply { request; workspace }; _ } ->
           Some (request, workspace)
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let discord_posted cmds =
   match discord_requests cmds with
@@ -146,7 +146,7 @@ let discord_uploads cmds =
           { target = Cmd.Upload_for_discord_reply { upload_id }; path; _ } ->
           Some (upload_id, path)
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let discord_clipboard_uploads cmds =
   List.filter_map
@@ -155,7 +155,7 @@ let discord_clipboard_uploads cmds =
           { target = Cmd.Upload_for_discord_reply { upload_id }; _ } ->
           Some upload_id
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 (* Pastes the path on the form and returns the upload the paste started. *)
 let discord_attach m path =
@@ -594,7 +594,7 @@ let test_discord_reply_source_and_receipt () =
   Alcotest.(check bool) "a reply form cannot send in a different workspace" false
     (List.exists
         (function Cmd.Http_post { req = Cmd.Post_discord_reply _; _ } -> true | _ -> false)
-        (Cmd.flatten (snd (enter other_workspace))));
+        (snd (enter other_workspace)));
   let sending, cmds = enter form in
   let request, workspace = posted cmds in
   let target, operation_id = identity request in

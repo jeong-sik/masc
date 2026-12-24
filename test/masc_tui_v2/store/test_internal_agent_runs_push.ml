@@ -211,7 +211,7 @@ let find_task_review_by_model_job () =
       let runtime = { listed with Runtime_state.filter_query = Say.resolve lang job } in
       let _, cmds = Nav_enter.dive_selected { m with runtime } in
       check_bool "opens the task on a lane shared with goal reviews" true
-        (asks is_run_detail (Cmd.flatten cmds)))
+        (asks is_run_detail cmds))
     [ Say.Lang_ko; Say.Lang_en ]
 
 let with_run_detail () =

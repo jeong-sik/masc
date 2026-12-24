@@ -1079,9 +1079,8 @@ let the_preview_follows_a_login () =
       "the page of a sign-in link"
       200
       (send (fresh_browser ()) router ~meth:"GET" ~path:Login_routes.local_link_page_path).status;
-    (* The link names its dashboard page in the query (RFC
-       setup-ends-at-the-patchbay-without-a-default-keeper 2.5). No query is
-       the home page. A value no page has, or two values, get the 400 page:
+    (* The link names its dashboard page in the query. No query is the home
+       page. A value no page has, or two values, get the 400 page:
        no sign-in script, so a link cannot send a signed-in browser to an
        address it names. *)
     List.iter

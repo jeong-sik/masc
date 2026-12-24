@@ -132,7 +132,7 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     Result.map (fun offers -> `Int offers) (Database.transaction db (fun db -> Standby.expire db ?channel ~now ()))
   | `List [ `String "call off"; `String channel; `String reason; `Float at ] ->
     Result.map (fun offers -> `Int offers)
-      (Database.transaction db (fun db -> Standby.call_off db ~channel ~reason ~at))
+      (Database.transaction db (fun db -> Standby.call_off db ~channel ~reason ~at ()))
   | `List [ `String "offer number"; `Int before ] ->
     Result.map (or_null offer) (Result.bind (nth_offer db before) (Standby.find db))
   | `List [ `String "awaited"; channel; relief; now ] ->

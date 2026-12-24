@@ -143,6 +143,7 @@ let expire db ?channel ~now () =
   let* there = awaited (Database.reading db) ?channel () in
   all db (List.filter (fun kept -> Laws.lapsed (Instant.parts now) (law kept)) there) Timed_out ~at:now
 
-let call_off db ~channel ~reason ~at =
+let call_off db ~channel ?primary ~reason ~at () =
   let* there = awaited (Database.reading db) ~channel () in
-  all db there (Called_off reason) ~at
+  let theirs kept = Option.fold ~none:true ~some:(String.equal kept.primary) primary in
+  all db (List.filter theirs there) (Called_off reason) ~at

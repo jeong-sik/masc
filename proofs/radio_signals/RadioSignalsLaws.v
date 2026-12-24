@@ -1,0 +1,552 @@
+(** The signals that a radio station sends to its presenters.
+
+    Each has one record from the moment that the station wants it sent. This
+    says which one goes next, what a failed attempt or a late receipt changes,
+    which record can wait again after it was stopped, and when a private line
+    may be left for the cue that everybody hears. *)
+
+From Stdlib Require Import Bool Arith Lia.
+
+Inductive kind :=
+| Studio_cue
+| Script_review
+| Script_changes
+| Script_queued
+| Break_due
+| Break_reminder
+| Shift_prepare
+| Shift_start
+| Shift_closing
+| Shift_invite
+| Standby_offer
+| Panel_ask
+| Panel_reply
+| Newsroom_brief
+| Listener_request
+| Human_request
+| Human_reply
+| External_agent_request.
+
+(** Why a presenter is called. *)
+Inductive reason :=
+| Idle
+| Station_fill
+| Prepare_script
+| Pre_break
+| Pre_break_reminder
+| Panel_timeout
+| Panel_unavailable
+| Music_research
+| Day_plan
+| Reserve_needed
+| Another_reason.
+
+Record call := {
+  cl_kind : kind;
+  cl_reason : reason;
+  cl_in_voice : bool;   (* made while somebody speaks on the air *)
+  cl_story : bool;      (* tells of a story that may go before it is sent *)
+  cl_early : bool;      (* about a question that is not on the air yet *)
+  cl_shared : bool      (* on the cue that every presenter hears *)
+}.
+
+Inductive stop :=
+| Superseded
+| Primary_returned
+| Out_of_attempts
+| Closed.
+
+Inductive state :=
+| Waiting
+| Stopped (why : stop)
+| Delivered.
+
+Record signal := {
+  sg_call : call;
+  sg_state : state;
+  sg_attempts : nat;
+  sg_live_from : option nat;  (* its attempts when the question went on air *)
+  sg_unsent : bool            (* nobody can have received it *)
+}.
+
+Definition waits (s : signal) : bool :=
+  match sg_state s with
+  | Waiting => true
+  | Stopped _ | Delivered => false
+  end.
+
+(** ---- Kinds ---- *)
+
+Definition highest : nat := 10.
+Definition timely : nat := 9.
+
+Definition priority (k : kind) : nat :=
+  match k with
+  | Script_review | Script_changes | Script_queued | Panel_ask | Panel_reply
+  | Standby_offer | Human_request | Human_reply => highest
+  | Shift_start | Shift_closing | Break_reminder => timely
+  | Shift_prepare => 8
+  | Newsroom_brief => 7
+  | Shift_invite => 6
+  | Listener_request | External_agent_request => 5
+  | Studio_cue | Break_due => 1
+  end.
+
+(** A call that means something only at its time. *)
+Definition live_call (k : kind) : bool :=
+  match k with
+  | Break_due | Break_reminder | Standby_offer | Shift_prepare | Shift_start
+  | Shift_closing | Panel_ask | Panel_reply => true
+  | Studio_cue | Script_review | Script_changes | Script_queued | Shift_invite
+  | Newsroom_brief | Listener_request | Human_request | Human_reply
+  | External_agent_request => false
+  end.
+
+(** What waits while the station does not play. *)
+Definition live_only (k : kind) : bool :=
+  match k with
+  | Script_review | Listener_request | Newsroom_brief => true
+  | Studio_cue | Script_changes | Script_queued | Break_due | Break_reminder
+  | Shift_prepare | Shift_start | Shift_closing | Shift_invite | Standby_offer
+  | Panel_ask | Panel_reply | Human_request | Human_reply
+  | External_agent_request => live_call k
+  end.
+
+(** A preparation that is on its way yields the line to such a call. *)
+Definition urgent (k : kind) : bool := priority Shift_prepare <? priority k.
+
+Theorem a_live_call_waits_with_the_station :
+  forall k, live_call k = true -> live_only k = true.
+Proof. intros k H. destruct k; cbn in *; congruence. Qed.
+
+Theorem a_live_call_goes_before_a_preparation :
+  forall k,
+    live_call k = true -> k <> Break_due -> k <> Shift_prepare ->
+    urgent k = true.
+Proof.
+  intros k H Hb Hp. destruct k; cbn in H; try discriminate H;
+    first [reflexivity | exfalso; apply Hb; reflexivity
+          | exfalso; apply Hp; reflexivity].
+Qed.
+
+(** ---- A request for a signal ---- *)
+
+(** These calls go on after a script review, on the record they had. *)
+Definition resumable (c : call) : bool :=
+  match cl_reason c with
+  | Station_fill => true
+  | Prepare_script =>
+      match cl_kind c with
+      | Break_due => cl_in_voice c
+      | _ => false
+      end
+  | _ => false
+  end.
+
+(** [again] is for a call that may be made anew after another took its place. *)
+Definition restorable (again : bool) (c : call) (why : stop) : bool :=
+  match cl_kind c with
+  | Break_due | Break_reminder =>
+      match why with
+      | Primary_returned => true
+      | Superseded | Out_of_attempts | Closed => false
+      end
+  | _ =>
+      match why with
+      | Superseded => again
+      | Primary_returned | Out_of_attempts | Closed => false
+      end
+  end.
+
+Inductive request :=
+| Leaves
+| Adds
+| Restores (later : bool).  (* not before the time that it had *)
+
+Definition requested (again : bool) (known : option signal) : request :=
+  match known with
+  | None => Adds
+  | Some s =>
+      match sg_state s with
+      | Stopped why =>
+          if restorable again (sg_call s) why
+          then Restores (resumable (sg_call s))
+          else Leaves
+      | Waiting | Delivered => Leaves
+      end
+  end.
+
+Definition private_ask (c : call) : bool :=
+  match cl_kind c with
+  | Panel_ask => negb (cl_shared c)
+  | _ => false
+  end.
+
+Definition story_cue (c : call) : bool :=
+  match cl_kind c with
+  | Break_due => cl_story c
+  | _ => false
+  end.
+
+Definition added (c : call) : signal :=
+  {| sg_call := c; sg_state := Waiting; sg_attempts := 0;
+     sg_live_from :=
+       if private_ask c && negb (cl_early c) then Some 0 else None;
+     sg_unsent := private_ask c || story_cue c |}.
+
+(** Whether it goes over a presenter's return line, if there is one. *)
+Definition on_the_return (c : call) : bool :=
+  match cl_kind c with
+  | Shift_prepare | Shift_start | Shift_closing | Panel_ask | Panel_reply
+  | Break_reminder => true
+  | Break_due =>
+      match cl_reason c with
+      | Prepare_script | Pre_break | Panel_timeout | Panel_unavailable => true
+      | _ => false
+      end
+  | _ => false
+  end.
+
+(** Whether the station has to ask for it, because it never came to it or lost
+    its place. *)
+Definition needed (known : option signal) : bool :=
+  match known with
+  | None => true
+  | Some s =>
+      match sg_state s with
+      | Stopped Superseded => true
+      | Stopped _ | Waiting | Delivered => false
+      end
+  end.
+
+(** A presenter who speaks has answered these. *)
+Definition answered_by_speaking (c : call) : bool :=
+  match cl_kind c with
+  | Standby_offer => true
+  | Break_due | Break_reminder =>
+      match cl_reason c with
+      | Idle | Station_fill | Prepare_script | Pre_break | Pre_break_reminder =>
+          true
+      | _ => false
+      end
+  | _ => false
+  end.
+
+(** ---- What goes next ---- *)
+
+(** [on_air]: the station plays. [early]: questions may be sent before they are
+    on the air. [queued]: the one that this asks is not on the air yet. *)
+Definition due (on_air early queued : bool) (s : signal) : bool :=
+  waits s
+  && (on_air || negb (live_only (cl_kind (sg_call s))))
+  && match cl_kind (sg_call s) with
+     | Panel_ask => (early && cl_early (sg_call s)) || negb queued
+     | _ => true
+     end.
+
+(** [seen] is what the sender read before; another may have sent it since. *)
+Definition may_send (seen s : signal) : bool :=
+  waits s
+  && (negb (sg_unsent seen)
+      || (sg_unsent s && (sg_attempts s =? sg_attempts seen))).
+
+Theorem a_silent_station_sends_no_live_call :
+  forall early queued s,
+    due false early queued s = true -> live_call (cl_kind (sg_call s)) = false.
+Proof.
+  intros early queued s H. unfold due in H.
+  apply andb_true_iff in H. destruct H as [H _].
+  apply andb_true_iff in H. destruct H as [_ H]. cbn [orb] in H.
+  apply negb_true_iff in H.
+  destruct (live_call (cl_kind (sg_call s))) eqn:E; [| reflexivity].
+  rewrite (a_live_call_waits_with_the_station _ E) in H. discriminate H.
+Qed.
+
+Theorem a_question_is_not_sent_before_its_time :
+  forall on_air s,
+    cl_kind (sg_call s) = Panel_ask -> due on_air false true s = false.
+Proof.
+  intros on_air s H. unfold due. rewrite H. cbn [andb orb negb].
+  apply andb_false_r.
+Qed.
+
+(** ---- What came of an attempt ---- *)
+
+(** Whether the outcome of an attempt still counts. A stopped call can have been
+    on its way. [definitive]: it was delivered or refused, not only lost. *)
+Definition settles (definitive : bool) (s : signal) : bool :=
+  match sg_state s with
+  | Waiting => true
+  | Delivered => false
+  | Stopped Primary_returned =>
+      match cl_kind (sg_call s) with
+      | Break_due | Break_reminder => resumable (sg_call s)
+      | _ => false
+      end
+  | Stopped Superseded =>
+      definitive
+      && match cl_kind (sg_call s) with
+         | Shift_prepare => true
+         | Newsroom_brief =>
+             match cl_reason (sg_call s) with
+             | Music_research | Day_plan | Reserve_needed => true
+             | _ => false
+             end
+         | _ => false
+         end
+  | Stopped Out_of_attempts | Stopped Closed => false
+  end.
+
+Definition most_failures : nat := 20.
+
+(** The failures with this one, without those before the question was on air. *)
+Definition failures (s : signal) : nat :=
+  S (sg_attempts s)
+  - match sg_live_from s with
+    | Some before => before
+    | None => 0
+    end.
+
+Fixpoint doubled (times : nat) : nat :=
+  match times with
+  | 0 => 1
+  | S less => 2 * doubled less
+  end.
+
+Definition longest_doubling : nat := 8.
+
+Inductive after_failure :=
+| Gives_up
+| Again (seconds : nat).
+
+(** [reconnected]: MASC came back while the attempt was on its way. *)
+Definition failed (reconnected : bool) (s : signal) : after_failure :=
+  if most_failures <=? failures s then Gives_up
+  else if reconnected && live_call (cl_kind (sg_call s)) then Again 0
+  else if failures s <=? longest_doubling then Again (doubled (failures s))
+  else Again (doubled longest_doubling).
+
+(** [before]: the attempts before one that did not reach MASC. Only then can
+    the signal still be changed, and an earlier attempt can have arrived. *)
+Definition still_unsent (before : option nat) (s : signal) : bool :=
+  sg_unsent s
+  || match before with
+     | Some attempts => attempts =? sg_attempts s
+     | None => false
+     end.
+
+(** Whether a call that failed before is made at once when MASC is back. *)
+Definition retries_now (s : signal) : bool :=
+  waits s && (0 <? sg_attempts s) && live_call (cl_kind (sg_call s)).
+
+Theorem a_receipt_settles_what_a_loss_settles :
+  forall s, settles false s = true -> settles true s = true.
+Proof.
+  intros s H. unfold settles in *.
+  destruct (sg_state s) as [| why |]; [reflexivity | | discriminate H].
+  destruct why; try discriminate H; exact H.
+Qed.
+
+Lemma doubling_grows :
+  forall less more, less <= more -> doubled less <= doubled more.
+Proof.
+  intros less more H. induction H as [| bigger _ IH]; [apply le_n |].
+  cbn [doubled]. lia.
+Qed.
+
+Theorem a_signal_is_not_tried_for_ever :
+  forall reconnected s seconds,
+    failed reconnected s = Again seconds ->
+    failures s < 20 /\ seconds <= 256.
+Proof.
+  intros reconnected s seconds H. unfold failed in H.
+  destruct (most_failures <=? failures s) eqn:Em; [discriminate H |].
+  apply Nat.leb_gt in Em. unfold most_failures in Em.
+  split; [exact Em |].
+  destruct (reconnected && live_call (cl_kind (sg_call s)));
+    [injection H as H; subst seconds; apply Nat.le_0_l |].
+  destruct (failures s <=? longest_doubling) eqn:El.
+  - injection H as H. subst seconds. apply Nat.leb_le in El.
+    change 256 with (doubled longest_doubling).
+    apply doubling_grows. exact El.
+  - injection H as H. subst seconds.
+    change 256 with (doubled longest_doubling). apply le_n.
+Qed.
+
+(** ---- An invitation to a panel ---- *)
+
+Inductive opening :=
+| Not_early       (* it was not made before its question went on the air *)
+| Stays
+| Goes_live.
+
+(** Its question goes on the air. *)
+Definition opened (s : signal) : opening :=
+  if cl_early (sg_call s)
+  then
+    match sg_live_from s with
+    | Some _ => Stays
+    | None =>
+        match sg_state s with
+        | Waiting | Stopped Superseded | Stopped Out_of_attempts => Goes_live
+        | Stopped _ | Delivered => Stays
+        end
+    end
+  else Not_early.
+
+Definition live (s : signal) : signal :=
+  {| sg_call := sg_call s; sg_state := Waiting; sg_attempts := sg_attempts s;
+     sg_live_from := Some (sg_attempts s); sg_unsent := sg_unsent s |}.
+
+(** A private question that is on the air and that nobody can have. *)
+Definition never_left (s : signal) : bool :=
+  waits s && sg_unsent s
+  && match cl_kind (sg_call s) with
+     | Panel_ask => true
+     | _ => false
+     end
+  && match sg_live_from s with
+     | Some _ => true
+     | None => false
+     end.
+
+(** [cue], [own] and [back]: that the station has the shared cue, the guest's
+    own line and the return line that this was given, if any. *)
+Definition moves_to_the_cue (cue own : bool) (back : option bool) (s : signal)
+  : bool :=
+  never_left s && cue && negb own
+  && match back with
+     | Some there => negb there
+     | None => true
+     end.
+
+(** Whether it is worth another look before its time. *)
+Definition wakes (cue own : bool) (back : option bool) (s : signal) : bool :=
+  (never_left s && (sg_attempts s =? 0)
+   && match back with
+      | Some there => there
+      | None => own
+      end)
+  || moves_to_the_cue cue own back s.
+
+(** Whether a cue for a prepared answer came or can still come in time. *)
+Definition cued (in_time : bool) (s : signal) : bool :=
+  cl_early (sg_call s)
+  && match sg_state s with
+     | Delivered => true
+     | Waiting => in_time
+     | Stopped _ => false
+     end.
+
+Theorem a_question_on_the_air_has_all_its_attempts :
+  forall s, failures (live s) = 1.
+Proof.
+  intros s. unfold failures, live. cbn [sg_attempts sg_live_from]. lia.
+Qed.
+
+Theorem a_sent_question_keeps_its_line :
+  forall cue own back s,
+    sg_unsent s = false ->
+    moves_to_the_cue cue own back s = false /\ wakes cue own back s = false.
+Proof.
+  intros cue own back s H.
+  assert (never_left s = false) as Hn.
+  { unfold never_left. rewrite H, andb_false_r. reflexivity. }
+  unfold wakes, moves_to_the_cue. rewrite Hn. split; reflexivity.
+Qed.
+
+(** ---- A receipt for another event ---- *)
+
+Inductive watch :=
+| Unconfirmed   (* the right receipt is still wanted *)
+| Paused        (* the call may wait again *)
+| Forgotten.
+
+(** [holds]: the question still wants an answer, or the answer still stands. *)
+Definition stands (holds : bool) (k : kind) : bool :=
+  match k with
+  | Panel_ask | Panel_reply => holds
+  | _ => true
+  end.
+
+Definition paused (s : signal) (why : stop) : bool :=
+  match cl_kind (sg_call s) with
+  | Break_due | Break_reminder =>
+      match why with
+      | Primary_returned => true
+      | _ => false
+      end
+  | Shift_prepare | Newsroom_brief =>
+      match why with
+      | Superseded => true
+      | _ => false
+      end
+  | Panel_ask =>
+      match opened s with
+      | Goes_live => true
+      | Not_early | Stays => false
+      end
+  | _ => false
+  end.
+
+Definition watched (holds : bool) (s : signal) : watch :=
+  if stands holds (cl_kind (sg_call s))
+  then
+    match sg_state s with
+    | Waiting => Unconfirmed
+    | Stopped why => if paused s why then Paused else Forgotten
+    | Delivered => Forgotten
+    end
+  else Forgotten.
+
+Theorem an_unconfirmed_signal_takes_its_receipt :
+  forall holds s, watched holds s = Unconfirmed -> settles true s = true.
+Proof.
+  intros holds s H. unfold watched in H.
+  destruct (stands holds (cl_kind (sg_call s))); [| discriminate H].
+  unfold settles. destruct (sg_state s) as [| why |];
+    [reflexivity | | discriminate H].
+  destruct (paused s why); discriminate H.
+Qed.
+
+(** ---- For good ---- *)
+
+Theorem a_delivered_signal_is_final :
+  forall s,
+    sg_state s = Delivered ->
+    (forall again, requested again (Some s) = Leaves)
+    /\ (forall definitive, settles definitive s = false)
+    /\ (forall on_air early queued, due on_air early queued s = false)
+    /\ (forall seen, may_send seen s = false)
+    /\ opened s <> Goes_live
+    /\ needed (Some s) = false.
+Proof.
+  intros s H.
+  assert (waits s = false) as Hw by (unfold waits; rewrite H; reflexivity).
+  split; [intros again; unfold requested; rewrite H; reflexivity |].
+  split; [intros definitive; unfold settles; rewrite H; reflexivity |].
+  split; [intros on_air early queued; unfold due; rewrite Hw; reflexivity |].
+  split; [intros seen; unfold may_send; rewrite Hw; reflexivity |].
+  split; [| unfold needed; rewrite H; reflexivity].
+  unfold opened. rewrite H.
+  destruct (cl_early (sg_call s)); [destruct (sg_live_from s) |];
+    discriminate.
+Qed.
+
+Theorem a_signal_has_one_record :
+  forall again s, requested again (Some s) <> Adds.
+Proof.
+  intros again s. unfold requested. destruct (sg_state s) as [| why |];
+    [discriminate | | discriminate].
+  destruct (restorable again (sg_call s) why); discriminate.
+Qed.
+
+Theorem what_gave_up_is_not_asked_again :
+  forall again s,
+    sg_state s = Stopped Out_of_attempts \/ sg_state s = Stopped Closed ->
+    requested again (Some s) = Leaves.
+Proof.
+  intros again s H. unfold requested, restorable.
+  destruct H as [H | H]; rewrite H; destruct (cl_kind (sg_call s));
+    reflexivity.
+Qed.

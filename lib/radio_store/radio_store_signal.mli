@@ -1,0 +1,71 @@
+(** The record of one signal that the station sends to a presenter. *)
+
+module Laws = Radio_signals_laws
+
+type payload = (string * Yojson.Safe.t) list
+
+type kept = {
+  id : string;
+  binding : string;  (** The output that it was made for. *)
+  back : string option;  (** The return line that it goes over instead. *)
+  payload : payload;
+  created_at : float;
+  next_attempt_at : float;
+  delivered_at : float option;
+  receipt : string option;
+  stopped : string option;  (** Why it is not sent any more. *)
+  signal : Laws.signal;
+}
+
+val cue : string
+(** The output that every presenter hears. *)
+
+val kind_to_string : Laws.kind -> string
+val kind_of_string : string -> Laws.kind option
+
+(** {1 Why a signal stopped} *)
+
+val superseded : string
+val primary_returned : string
+val out_of_attempts : string
+
+(** {1 Its name and what it says} *)
+
+val digest : Yojson.Safe.t list -> (string, string) result
+
+val id : binding:string -> Laws.kind -> key:string -> (string, string) result
+(** Two requests with the same output, kind and key are for one signal. *)
+
+val text_in : payload -> string -> string option
+
+val says : payload -> string -> bool
+(** Whether the payload has the word with [true]. *)
+
+val written : payload -> (string, string) result
+
+val call : binding:string -> Laws.kind -> payload -> Laws.call
+(** What the laws have to know of it. *)
+
+val line : kept -> string
+(** The output that it goes over. *)
+
+(** {1 Rows} *)
+
+val flag : bool -> Addon_database.value
+
+val waiting : string
+(** The condition of a signal that is neither delivered nor stopped. *)
+
+val found : Radio_store_database.t -> string -> Addon_database.value list -> (kept list, string) result
+(** Those for which the condition holds. *)
+
+val rows_with :
+  Radio_store_database.t -> string -> string -> Addon_database.value list -> ((kept * bool) list, string) result
+(** [rows_with db extra condition values]: each with what the SQL expression
+    [extra] says of it. Its values come first. *)
+
+val find : Radio_store_database.t -> string -> (kept option, string) result
+
+val save : Radio_store_database.writing -> kept -> (unit, string) result
+(** Writes everything but what the signal says and where it goes. Of its state
+    it writes [delivered_at] and [stopped]. *)

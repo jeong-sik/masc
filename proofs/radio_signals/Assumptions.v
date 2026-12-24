@@ -1,0 +1,14 @@
+From MascRadioSignals Require Import RadioSignalsLaws.
+
+Print Assumptions a_live_call_waits_with_the_station.
+Print Assumptions a_live_call_goes_before_a_preparation.
+Print Assumptions a_silent_station_sends_no_live_call.
+Print Assumptions a_question_is_not_sent_before_its_time.
+Print Assumptions a_receipt_settles_what_a_loss_settles.
+Print Assumptions a_signal_is_not_tried_for_ever.
+Print Assumptions a_question_on_the_air_has_all_its_attempts.
+Print Assumptions a_sent_question_keeps_its_line.
+Print Assumptions an_unconfirmed_signal_takes_its_receipt.
+Print Assumptions a_delivered_signal_is_final.
+Print Assumptions a_signal_has_one_record.
+Print Assumptions what_gave_up_is_not_asked_again.

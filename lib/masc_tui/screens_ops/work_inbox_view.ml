@@ -24,15 +24,6 @@ let decision_kind_label = function
   | Work_store.Decision_verification_rejected ->
       (Glyph.Live_failing, Theme.Status_critical, Say.make ~ko:"검증 반려" ~en:"Verify Rejected")
 
-let parse_json_or_wrap ~key raw =
-  let trimmed = String.trim raw in
-  if String.equal trimmed "" then `Assoc [ (key, `String "(empty)") ]
-  else
-    match Yojson.Safe.from_string trimmed with
-    | json -> Ops_common.scrub_json_secrets json
-    | exception Yojson.Json_error _ ->
-        `Assoc [ (key, `String (Ops_common.scrub_secrets_in_text raw)) ]
-
 let inbox_queue_status (model : Model.t) =
   let say = Ops_common.say model in
   let label = function
@@ -1183,10 +1174,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                       Rect.make ~x:content.x ~y:!y ~w:content.w
                         ~h:(Int.max 0 (bot - !y - 1))
                     in
-                    let json = parse_json_or_wrap ~key:"args" ta.args_preview in
-                    let lines =
-                      Json_tree.flatten ~max_depth:3 ~redact_secrets:true json
-                    in
+                    let lines = Detail_text.approval_lines ~key:"args" ta.args_preview in
                     ignore
                       (Json_tree.draw grid ~rect:jt_rect ~theme
                          ~scroll:model.work.detail_scroll_offset lines)
@@ -1234,10 +1222,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                     Rect.make ~x:content.x ~y:!y ~w:content.w
                       ~h:(Int.max 0 (bot - !y - 1))
                   in
-                  let lines =
-                    Json_tree.flatten ~max_depth:3 ~redact_secrets:true
-                      (parse_json_or_wrap ~key:"input" raw_in)
-                  in
+                  let lines = Detail_text.approval_lines ~key:"input" raw_in in
                   ignore
                     (Json_tree.draw grid ~rect:jt_rect ~theme
                        ~scroll:model.work.detail_scroll_offset lines);

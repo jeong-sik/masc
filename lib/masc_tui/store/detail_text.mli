@@ -35,7 +35,17 @@ val split_dive_with_json_store :
     content: both when [show_raw_json] and the rect is at least 88 wide, only
     the right one when it is narrower, only the left one without raw JSON. *)
 
-val parse_json_or_wrap_store : key:string -> string -> Yojson.Safe.t
+val approval_lines :
+  key:string -> string -> Masc_tui_ui.Json_tree.line list
+(** The rows of the input of a held call, for the screen that draws them and the
+    one that measures their scroll. A text that is no JSON, as a preview the
+    server cut, is one row under [key].
+
+    The masks are the server's own for an approval ({!Secret_key_name.mask_json},
+    {!Approval_text_mask}, {!Command_secret_mask}), so a command shows with only
+    its secrets masked. The masks of other screens ({!Chat_secrets}, the default of
+    {!Masc_tui_ui.Json_tree.flatten}) hide what runs: the whole of
+    [password_command], and what follows a [Cookie:] header. *)
 
 val extract_embedded_json_store : string -> (string * [> `Assoc of (string * Yojson.Safe.t) list | `List of Yojson.Safe.t list ]) option
 

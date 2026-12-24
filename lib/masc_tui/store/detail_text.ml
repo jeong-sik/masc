@@ -6,12 +6,24 @@ let markdown_max_scroll ~theme ~width ~height ?embeds text =
     let lines = Masc_tui_ui.Markdown.render_lines ~width ~theme ?embeds text in
     max 0 (List.length lines - height)
 
-let parse_json_or_wrap_store ~key raw =
+let approval_lines ~key raw =
   let trimmed = String.trim raw in
-  if String.equal trimmed "" then `Assoc []
-  else
-    try Yojson.Safe.from_string trimmed
-    with Yojson.Json_error _ -> `Assoc [ (key, `String raw) ]
+  let json =
+    if String.equal trimmed "" then `Assoc [ (key, `String "(empty)") ]
+    else
+      match Yojson.Safe.from_string trimmed with
+      | json -> json
+      | exception Yojson.Json_error _ -> `Assoc [ (key, `String raw) ]
+  in
+  Secret_key_name.mask_json json
+  |> Approval_text_mask.redact_json ~redact_text:Secret_patterns.redact_text
+  |> Command_secret_mask.redact_json
+  |> Masc_tui_ui.Json_tree.flatten ~max_depth:3 ~redact_secrets:false
+  |> List.map (fun (line : Masc_tui_ui.Json_tree.line) ->
+         match line.value with
+         | String_val "[REDACTED]" -> { line with value = Redacted_secret }
+         | String_val _ | Object_node _ | Array_node _ | Redacted_secret
+         | Int_val _ | Float_val _ | Bool_val _ | Null_val -> line)
 
 let strip_trailing_colon_store s =
   let t = String.trim s in

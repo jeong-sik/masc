@@ -1063,7 +1063,7 @@ let settled_retry_exhausted_failure ~attempts owner failure =
     ; cause = Coherence_failure
     ; detail =
         Printf.sprintf
-          "event queue state kept changing during read-only validation keeper=%s after %d attempts: %s"
+          "event queue state kept changing during read-only validation keeper=%s after %d attempts; try again once the other process stops writing: %s"
           (keeper_name_of_owner owner)
           attempts
           (state_failure_to_string failure)

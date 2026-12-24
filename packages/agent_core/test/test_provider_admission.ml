@@ -305,9 +305,9 @@ let test_exact_aliases_queue_once_on_their_shared_account () =
 (* Regression for the symmetric N..N+6 dual-scheduler livelock: when a legacy
    physical holder and a rotated-key account holder release in the same Eio
    wakeup batch while three grouped callers contend on the same account and
-   physical endpoint, strict [endpoint < primary] acquisition order ensures all
-   three callers make progress without spinning or emitting duplicate wait
-   grants. *)
+   physical endpoint, a caller that found the endpoint busy keeps it once
+   granted and never returns to the account-first order, so all three callers
+   make progress without spinning or emitting duplicate wait grants. *)
 let test_dual_scheduler_livelock_with_admission () =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
@@ -351,7 +351,7 @@ let test_dual_scheduler_livelock_with_admission () =
     in
     Eio.Switch.on_release sw (fun () -> Provider_admission.release_seat rotated_seat);
     Eio.Fiber.fork ~sw run_caller;
-    await_queued ~clock ~config:legacy 3;
+    await_queued ~clock ~config:current 1;
     Provider_admission.release_seat legacy_seat;
     Provider_admission.release_seat rotated_seat;
     match Eio.Time.with_timeout clock 5.0 (fun () -> Ok (Eio.Promise.await all_done)) with
@@ -432,6 +432,133 @@ let test_dual_scheduler_livelock_take_first_seat () =
   | Some snap ->
     check (pair int int) "account scheduler drained" (0, 0) (snap.active, snap.queue_length)
   | None -> fail "expected account scheduler"
+;;
+
+(* Waits until [count] requests are queued on [current]'s account and on its
+   physical endpoint together, wherever each of them stands. *)
+let await_queued_in_pool ~clock ~current ~legacy count =
+  let queued config =
+    match Provider_admission.snapshot_for ~config with
+    | Some (snapshot : Slot_scheduler.snapshot) -> snapshot.queue_length
+    | None -> 0
+  in
+  let deadline = Eio.Time.now clock +. 10.0 in
+  let rec loop () =
+    if queued current + queued legacy < count
+    then
+      if Eio.Time.now clock > deadline
+      then failf "%d requests never queued" count
+      else (
+        Eio.Time.sleep clock 0.001;
+        loop ())
+  in
+  loop ()
+;;
+
+(* Another key holds the whole account while [max] ordinary requests and then
+   a chat arrive on this key. The chat must run first: an ordinary request may
+   not hold this key's endpoint while it waits for the account, which would
+   keep the chat out of the account's queue. *)
+let test_priority_runs_first_across_keys_of_one_account () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  List.iter
+    (fun max ->
+      let legacy =
+        make_config
+          ~base_url:(Printf.sprintf "https://priority-across-keys-%d.test" max)
+          ~max_concurrent_requests:max
+          ()
+      in
+      let current =
+        { legacy with
+          admission_account = Some (account (Printf.sprintf "priority-across-keys-%d" max))
+        }
+      in
+      let rotated = { current with api_key = Secret.of_string "rotated-key" } in
+      let held =
+        List.init max (fun _ ->
+          snd
+            (Provider_admission.take_first_seat
+               ((), Provider_admission.Endpoint_seats rotated)
+               []))
+      in
+      let release_held () = List.iter Provider_admission.release_seat held in
+      let started = ref [] in
+      let endpoint_free = ref false in
+      let run name admission_class () =
+        Provider_admission.with_admission ~config:{ current with admission_class } (fun () ->
+          started := name :: !started;
+          Eio.Fiber.yield ())
+      in
+      let ordinary = List.init max (fun i -> Printf.sprintf "standard-%d" (i + 1)) in
+      (Eio.Switch.run @@ fun sw ->
+       Eio.Switch.on_release sw release_held;
+       List.iteri
+         (fun i name ->
+           Eio.Fiber.fork ~sw (run name Admission_class.Standard);
+           await_queued_in_pool ~clock ~current ~legacy (i + 1))
+         ordinary;
+       Eio.Fiber.fork ~sw (run "chat" Admission_class.Priority);
+       await_queued_in_pool ~clock ~current ~legacy (max + 1);
+       (match
+          Provider_admission.try_first_seat [ (), Provider_admission.Endpoint_seats legacy ]
+        with
+        | Some ((), seat) ->
+          endpoint_free := true;
+          Provider_admission.release_seat seat
+        | None -> ());
+       release_held ());
+      check
+        (list string)
+        (Printf.sprintf "max=%d: the chat starts first" max)
+        ("chat" :: ordinary)
+        (List.rev !started);
+      check
+        bool
+        (Printf.sprintf "max=%d: waiting for the account leaves the endpoint free" max)
+        true
+        !endpoint_free)
+    [ 1; 2; 4 ]
+;;
+
+(* [with_admission] and [take_first_seat] wait in the same account queue, so a
+   [Priority] seat passes a [Background] request that arrived before it. *)
+let test_priority_seat_passes_a_waiting_background_request () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let legacy =
+    make_config ~base_url:"https://priority-seat.test" ~max_concurrent_requests:1 ()
+  in
+  let current = { legacy with admission_account = Some (account "priority-seat-account") } in
+  let _, held =
+    Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats current) []
+  in
+  let started = ref [] in
+  (Eio.Switch.run @@ fun sw ->
+   Eio.Switch.on_release sw (fun () -> Provider_admission.release_seat held);
+   Eio.Fiber.fork ~sw (fun () ->
+     Provider_admission.with_admission
+       ~config:{ current with admission_class = Admission_class.Background }
+       (fun () -> started := "background" :: !started));
+   await_queued_in_pool ~clock ~current ~legacy 1;
+   Eio.Fiber.fork ~sw (fun () ->
+     let (), seat =
+       Provider_admission.take_first_seat
+         ( ()
+         , Provider_admission.Endpoint_seats
+             { current with admission_class = Admission_class.Priority } )
+         []
+     in
+     started := "priority" :: !started;
+     Provider_admission.release_seat seat);
+   await_queued_in_pool ~clock ~current ~legacy 2;
+   Provider_admission.release_seat held);
+  check
+    (list string)
+    "the priority seat is granted first"
+    [ "priority"; "background" ]
+    (List.rev !started)
 ;;
 
 let test_account_catalog_conflicts () =
@@ -1529,6 +1656,10 @@ let () =
             test_legacy_holder_preserves_the_physical_ceiling
         ; test_case "several Exact aliases occupy one account queue position" `Quick
             test_exact_aliases_queue_once_on_their_shared_account
+        ; test_case "a chat runs first across the keys of one account" `Quick
+            test_priority_runs_first_across_keys_of_one_account
+        ; test_case "a priority seat passes a waiting background request" `Quick
+            test_priority_seat_passes_a_waiting_background_request
         ; test_case "dual-scheduler with_admission does not livelock across simultaneous releases"
             `Quick
             test_dual_scheduler_livelock_with_admission

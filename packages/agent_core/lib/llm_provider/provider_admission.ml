@@ -196,9 +196,9 @@ let install_wait_observer observe =
 
 (* The observer is read once, as the request is admitted: with none
    installed the scheduler is handed no callback and nothing is timed.
-   Dual-scheduler admission may queue on the physical endpoint and then on the
-   shared account; one tracker spans both steps so a single request reports at
-   most one [wait] with its full queued duration. *)
+   Dual-scheduler admission may queue on the shared account, then on the
+   physical endpoint and the account again; one tracker spans every step so a
+   single request reports at most one [wait] with its full queued duration. *)
 let make_wait_tracker ?clock (config : Provider_config.t) =
   match Atomic.get wait_observer with
   | None -> None, ignore, ignore
@@ -271,22 +271,36 @@ let pool_for (config : Provider_config.t) ~max =
   choose ()
 ;;
 
-(* Acquire dual-scheduler permits in strict total order [endpoint < primary].
-   Waiting on [endpoint] first holds neither permit — so a legacy physical
-   holder never ties up the shared account for rotated endpoints — while
-   eliminating [primary -> endpoint] blocking edges so the wait-for graph is
-   acyclic and cannot flip-flop into a livelock. *)
+(* Queue on the account first: that is where every key sharing it meets, so
+   its queue decides [Priority > Standard > Background] among them. A request
+   holding an endpoint while it waits there would hide later requests for the
+   same endpoint from that queue.
+
+   Only when an older or ungrouped binding still occupies the endpoint does
+   the request give the account permit back, so other keys can use it, and
+   wait again in the order [endpoint, account]. It moves there once and never
+   back. A holder of the account permit only tries the endpoint and never
+   waits for it, so the two orders cannot deadlock. *)
 let run_with_pool pool ~acquire ~on_granted f =
+  let run () =
+    on_granted ();
+    f ()
+  in
   match pool.endpoint with
-  | None ->
-    acquire pool.primary (fun () ->
-      on_granted ();
-      f ())
+  | None -> acquire pool.primary run
   | Some endpoint ->
-    acquire endpoint (fun () ->
-      acquire pool.primary (fun () ->
-        on_granted ();
-        f ()))
+    (* Local to this call, so one raised by a nested admission inside [f]
+       cannot be taken for this one. *)
+    let exception Endpoint_busy in
+    (match
+       acquire pool.primary (fun () ->
+         if Slot_scheduler.try_acquire endpoint
+         then Fun.protect ~finally:(fun () -> Slot_scheduler.release endpoint) run
+         else raise_notrace Endpoint_busy)
+     with
+     | result -> result
+     | exception Endpoint_busy ->
+       acquire endpoint (fun () -> acquire pool.primary run))
 ;;
 
 let with_admission ~(config : Provider_config.t) f =

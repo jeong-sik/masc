@@ -462,11 +462,15 @@ let retire_link t ((keeper, provider_id, account) as key) =
   set_link t key {link with latest_start=t.admitted; epoch=ref (); catalog_revision=ref ()};
   set_credential t (Held_by keeper, provider_id, account) (fresh_credential ())
 
+type 'a shared_login =
+  | Left_alone
+  | Replaced_if of ('a -> bool)
+
 type 'a change = {
   taken_off : string list;
   joining : string list;
   write : unit -> 'a;
-  replaced_shared_login : 'a -> bool;
+  shared_login : 'a shared_login;
 }
 
 let make_change ?(kept = fun (_ : entry) -> false) t ~provider_id ~account change =
@@ -499,10 +503,20 @@ let make_change ?(kept = fun (_ : entry) -> false) t ~provider_id ~account chang
     notify_all t (change.taken_off @ came @ (if replaced then shown else [])) in
   cut change.taken_off;
   match change.write () with
-  | written -> settle ~replaced:(change.replaced_shared_login written); written
+  | written ->
+      settle
+        ~replaced:
+          (match change.shared_login with
+           | Left_alone -> false
+           | Replaced_if replaced -> replaced written);
+      written
   | exception exn ->
       let backtrace = Printexc.get_raw_backtrace () in
-      settle ~replaced:true;
+      settle
+        ~replaced:
+          (match change.shared_login with
+           | Left_alone -> false
+           | Replaced_if _ -> true);
       Printexc.raise_with_backtrace exn backtrace
 
 let change t ~provider_id ~account ~decide =
@@ -519,7 +533,7 @@ let retire_scope t ~keeper ~provider_id ~account ~local_delete =
          { taken_off = [ keeper ]
          ; joining = []
          ; write = local_delete
-         ; replaced_shared_login = (fun (_ : (_, _) result) -> false)
+         ; shared_login = Left_alone
          }))
 
 let retire_keeper t ~keeper ~local_delete =

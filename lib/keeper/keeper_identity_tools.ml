@@ -326,7 +326,7 @@ let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account ~revo
           { Keeper_oauth_pending.taken_off = [ keeper_name ]
           ; joining = []
           ; write = take_off ~left_a_shared_login:shared
-          ; replaced_shared_login = (fun (_ : (_, _) result) -> false)
+          ; shared_login = Keeper_oauth_pending.Left_alone
           })
   |> Result.join
 ;;

@@ -180,6 +180,15 @@ val install_change_observer : (base_path:string -> keeper:string -> unit) -> uni
 
 (** {1 Changing where Keepers get their tokens} *)
 
+type 'a shared_login =
+  | Left_alone
+      (** This change does not write it. A renewal of it that is on its way is
+          still stored, whatever happens to the change. *)
+  | Replaced_if of ('a -> bool)
+      (** Whether the shared login is another one now, or gone. Calls that hold
+          the old one do not take the new one up: it may be another user. A
+          [write] that raises is taken to have replaced it. *)
+
 type 'a change = {
   taken_off : string list;
       (** Keepers that lose the login they have here. Their pending starts, open
@@ -191,9 +200,7 @@ type 'a change = {
           goes on with what it has, also when a renewal of that is on its way:
           to drop the answer would end a login that nobody replaced. *)
   write : unit -> 'a;
-  replaced_shared_login : 'a -> bool;
-      (** Whether the shared login is another one now, or gone. Calls that hold
-          the old one do not take the new one up: it may be another user. *)
+  shared_login : 'a shared_login;
 }
 
 val change :
@@ -204,8 +211,7 @@ val change :
 (** Decide and write under one lock, so nothing decided on has changed by the
     time it is written. An [Error] of [decide] leaves everything as it was.
     [renewing keeper] is the renewal of that Keeper's own credential that is not
-    answered yet; wait for it outside this function. A [write] that raises is
-    taken to have replaced the shared login.
+    answered yet; wait for it outside this function.
 
     [decide] and [write], like every publication and deletion callback, must be
     short local I/O and must not call back into this table or the network. This

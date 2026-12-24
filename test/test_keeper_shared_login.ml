@@ -446,7 +446,7 @@ let test_a_replaced_login_is_not_taken_up () =
                 (fun () ->
                   Shared.save ~base_path ~provider_id ~account
                     { login with Shared.access_token = "another-user" })
-            ; replaced_shared_login = Result.is_ok
+            ; shared_login = Pending.Replaced_if Result.is_ok
             })
       |> Result.join |> ok);
   List.iter
@@ -457,6 +457,34 @@ let test_a_replaced_login_is_not_taken_up () =
     [ "alpha", alpha; "beta", beta ];
   check (list string) "both Keepers' screens are told" [ "alpha"; "beta" ]
     (List.sort String.compare !heard)
+;;
+
+(* An exception in the middle says nothing about a login that was not to be
+   written: its renewal may be on its way. *)
+let test_a_change_that_raises_leaves_a_login_it_does_not_write () =
+  with_base_path
+  @@ fun base_path ->
+  share_with ~base_path [ "alpha"; "beta" ];
+  let raising shared_login =
+    match
+      Pending.change (Pending.for_base_path base_path) ~provider_id ~account
+        ~decide:(fun ~renewing:_ ->
+          Ok
+            { Pending.taken_off = [ "alpha" ]
+            ; joining = []
+            ; write = (fun () -> raise Exit)
+            ; shared_login
+            })
+    with
+    | exception Exit -> ()
+    | Ok () | Error () -> Alcotest.fail "the exception was swallowed"
+  in
+  let beta = capture ~base_path "beta" in
+  raising Pending.Left_alone;
+  check bool "beta goes on with it" true (Pending.attachment_current beta);
+  raising (Pending.Replaced_if (fun () -> false));
+  check bool "one that was to be written may be another one now" false
+    (Pending.login_goes_on beta)
 ;;
 
 let test_a_refused_change_changes_nothing () =
@@ -889,6 +917,8 @@ let () =
       , [ test_case "taking one Keeper off leaves the login" `Quick
             test_taking_one_keeper_off_leaves_the_login
         ; test_case "a replaced login is not taken up" `Quick test_a_replaced_login_is_not_taken_up
+        ; test_case "a change that raises leaves a login it does not write" `Quick
+            test_a_change_that_raises_leaves_a_login_it_does_not_write
         ; test_case "a refused change changes nothing" `Quick test_a_refused_change_changes_nothing
         ] )
     ; ( "sharing"

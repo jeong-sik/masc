@@ -1605,7 +1605,7 @@ let test_a_shared_login_does_not_cancel_itself () =
     Keeper_oauth_pending.publish_login table ~state ~decide:(fun () ->
       Ok
         (Keeper_oauth_pending.A_shared_login
-           { taken_off = []; joining; write; replaced_shared_login = Result.is_ok }))
+           { taken_off = []; joining; write; shared_login = Replaced_if Result.is_ok }))
   in
   check Alcotest.bool "a login that was not written is not published" true
     (publish (fun () -> Error "disk full") = Keeper_oauth_pending.Publication_failed "disk full");

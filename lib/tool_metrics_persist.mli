@@ -8,7 +8,9 @@
 
 val enqueue : base_path:string -> ?caller:string -> Tool_result.result -> unit
 (** Persist one completed tool invocation. This call writes directly to
-    SQLite before returning; there is no process-local write queue. Storage
+    SQLite before returning; there is no process-local write queue. In an Eio
+    fiber the write is made on a system thread and finishes even when the
+    caller is cancelled. Storage
     failures are logged and counted, but do not raise into tool dispatch.
     WAL with [synchronous=NORMAL] preserves committed rows across process
     crashes; host power-loss durability is outside this contract.

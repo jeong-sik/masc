@@ -197,7 +197,8 @@ let rec hear player font m =
 
 let step player font =
   match below 40 with
-  | 0 -> [ asked {|"stop"|} (Sounder.stop player) ]
+  | 0 when one_in 2 -> [ asked {|"stop"|} (Sounder.stop player) ]
+  | 0 -> [ asked {|"release"|} (Sounder.release player) ]
   | 1 | 2 | 3 | 4 | 5 | 6 ->
       let frames = among [ 0; 64; 128; below 5000; below 400000 ] in
       [ asked (Printf.sprintf {|"pass",%d|} frames) (Sounder.pass player frames) ]

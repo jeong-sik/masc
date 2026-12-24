@@ -181,6 +181,9 @@ let hear_silently state port status first second =
 
 let take_up t moment = told t (Notes.take_up moment t.state)
 
+(* All keys are let go, and nothing else changes: the end of a song. *)
+let release t = take_up t (Notes.without_notes t.state)
+
 (* The instruments that a song asks for, whatever a font has. No note is kept:
    which instrument the next one asks for does not depend on them. *)
 let uses seen state port status first second =

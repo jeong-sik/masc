@@ -91,6 +91,7 @@ let player rate =
           ("hear", method4 hear);
           ("pass", method1 pass);
           ("stop", method0 (fun () -> numbers (Sounder.stop t)));
+          ("release", method0 (fun () -> numbers (Sounder.release t)));
           ("moment", method0 (fun () -> moment t Sounder.Notes.silence));
         |]
 

@@ -2,6 +2,9 @@
 //! outside the samples or end the program.
 use masc_sound::orders::{Trouble, SETTINGS};
 use masc_sound::sound::Sound;
+use masc_sound::{
+    samples_new, samples_next, sound_add, sound_follow, sound_words, Player, MOST_FRAMES,
+};
 
 const RATE: f32 = 44100.;
 const SAMPLES: usize = 400;
@@ -112,6 +115,52 @@ fn wrong_orders_stop_the_sound_and_say_why() {
         // It does not come back with an order that it could follow.
         assert_eq!(sound.follow(&line(0)), Err(trouble), "{words:?}");
     }
+}
+
+/// Tells a page's player orders, as the page does.
+fn tell(player: &mut Player, words: &[i32]) -> u32 {
+    let room = sound_words(player, words.len());
+    unsafe { std::slice::from_raw_parts_mut(room, words.len()) }.copy_from_slice(words);
+    sound_follow(player)
+}
+
+#[test]
+fn a_font_comes_in_parts_and_what_the_page_leaves_out_is_silent() {
+    let mut player = Player::new(RATE);
+    // Of the first font nothing is written, and of the second one half.
+    samples_new(&mut player, SAMPLES);
+    samples_next(&mut player, SAMPLES);
+    assert_eq!(sound_add(&mut player), 0);
+    samples_new(&mut player, SAMPLES);
+    let half = samples_next(&mut player, SAMPLES / 2);
+    unsafe { std::slice::from_raw_parts_mut(half, SAMPLES / 2) }.fill(8000);
+    assert_eq!(sound_add(&mut player), 1);
+    let all = learn_from(0, 0, 400, 400, &[]);
+    assert_eq!(
+        tell(&mut player, &[all, line(0), begin(7, 0, 0)].concat()),
+        0
+    );
+    assert!(player.render(1000).iter().all(|&x| x == 0.));
+    let half = learn_from(1, 1, 200, 200, &[]);
+    assert_eq!(tell(&mut player, &[half, begin(8, 0, 1)].concat()), 0);
+    assert!(player.render(1000).iter().any(|&x| x != 0.));
+    // The font is as long as what came of it, and no longer.
+    let longer = learn_from(1, 2, 201, 200, &[]);
+    assert_eq!(tell(&mut player, &longer), Trouble::Outside as u32);
+}
+
+#[test]
+fn as_many_frames_come_as_were_asked_for() {
+    let mut player = Player::new(RATE);
+    for frames in [0, 1, 64, MOST_FRAMES] {
+        assert_eq!(player.render(frames).len(), 2 * frames);
+    }
+}
+
+#[test]
+#[should_panic(expected = "too many frames at once")]
+fn more_frames_than_there_is_room_for_are_refused() {
+    Player::new(RATE).render(MOST_FRAMES + 1);
 }
 
 /// Numbers from 0 up to `n`, the same ones each time (xorshift).

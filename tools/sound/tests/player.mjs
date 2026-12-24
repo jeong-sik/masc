@@ -33,11 +33,12 @@ export class Player {
   prepare(bytes, messages) {
     const font = this.rules.read(bytes)
     if (font.refused) throw new Error(font.refused)
-    const samples = this.wasm.samples_new(font.soundSize)
+    this.wasm.samples_new(this.sound, font.soundSize)
+    const samples = this.wasm.samples_next(this.sound, font.soundSize)
     new Uint8Array(this.wasm.memory.buffer, samples, 2 * font.soundSize).set(
       bytes.subarray(font.soundAt, font.soundAt + 2 * font.soundSize),
     )
-    const sound = this.wasm.sound_add(this.sound, samples, font.soundSize)
+    const sound = this.wasm.sound_add(this.sound)
     const uses = musicRules.uses()
     for (const message of messages) uses.hear(...message)
     for (const [bank, program] of uses.list()) {

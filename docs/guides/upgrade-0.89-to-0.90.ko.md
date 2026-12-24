@@ -190,6 +190,15 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | `presets`, `presets/show`, `prompts`, `skills` | `presets`, `preset`, `prompts`, `skills` |
 | `candle/ledger`, `tui/preferences`, `verification/requests` | `candleLedger`, `tuiPreferences`, `verificationRequests` |
 
+**다음 값은 GraphQL에 없습니다.** 없어진 주소에만 있었습니다. 쓰는 도구가 있으면 그 부분을 뺍니다.
+
+| 읽던 주소 | GraphQL에 없는 값 |
+|---|---|
+| `operator`의 Keeper마다 있던 칸 | `recent_activity`, `latest_tool_names`, `recent_tool_names`, `last_proactive_reason`, `last_proactive_preview`. MCP 도구 `masc_operator_snapshot`에는 전에도 없었습니다. `latest_tool_names`는 MCP 도구 `masc_keeper_status`에 있습니다 (#62490) |
+| `dashboard/standalone-lanes`, `lanes`, `async-requests` | 내부 작업에서 빠진 후보와 그 까닭, 후보마다 마지막으로 성공하고 실패한 때, Board 주목 판정이 준비됐는지, 서버가 시작할 때 되살린 비동기 요청의 보고 (#62486) |
+| `runtime/resolved`, `runtime/accounts` | 서비스가 준 그대로의 한도 값, 모델마다 선언한 이미지 입출력과 이미지 출력 규약, 선언한 API 동시 실행 수 (#62488) |
+| `dashboard/scheduled-automation` | 요약의 `live_supported_non_terminal_evidence`와, 줄마다 있던 큐·긴급도·다이제스트 칸 (#62489) |
+
 **`asyncRequests`의 `status`는 지금 바꾸지 않습니다.** 0.89.0에서는 안의 칸까지 적어야 하고
 0.90.0에서는 적으면 거절되어, 한 쿼리가 두 버전에서 함께 돌지 않습니다. 올릴 때까지는 `status`와
 `completedAt`을 빼고 묻습니다 (#62579).
@@ -229,6 +238,7 @@ grep -rnE \
   -e '/api/v1/external-activity/(mine/)?gate([^a-zA-Z/_-]|$)' \
   -e '(asyncRequests|AsyncRequest(Status|InFlight|Done|Cancelling|Cancelled|Lost|PersistenceFailed)?)([^a-zA-Z/_-]|$)' \
   -e '(cacheStats|DashboardCache|projection_diagnostics|changesSinceStart|changes_since_start)' \
+  -e '(ignored_legacy_keys|recent_activity|latest_tool_names|recent_tool_names|last_proactive_(reason|preview))' \
   "$WATCHERS"
 ```
 
@@ -252,6 +262,8 @@ grep -rnE \
   빠집니다 (#62222).
 - `/api/v1/dashboard/keeper-memory-health`의 응답에서는 `changes_since_start`가 빠집니다. 늘
   0이던 칸입니다.
+- `ignored_legacy_keys`는 아래에서, `recent_activity`처럼 `operator`의 Keeper 칸이던 이름은 위 표에서 봅니다.
+  `masc_keeper_status`의 답에서 읽던 `latest_tool_names`는 그대로 남습니다.
 - `dashboardShell`, `dashboardTools`, `setupInventory`는 이름은 남고 안의 칸이 줄었습니다. 위
   표의 칸을 묻는지 봅니다.
 - `runtimeResolved`도 이름은 남고 안의 칸이 줄었습니다. 위 표의 칸을 묻는지 봅니다.
@@ -279,6 +291,9 @@ grep -rnE \
   | `masc runtime-resume`, `runtime/setup/resume` | 모델 화면의 **다시 읽기**나 `masc setup` |
   | `masc runtime-probe`, `runtime/official-client/probe` | 없습니다 |
 
+- **`runtime.toml`을 저장한 답의 `commit`에서 `ignored_legacy_keys`가 없어집니다** (#62300).
+  `POST /api/v1/runtime/config/raw`와 프롬프트 프리셋 복원의 답입니다. 무시한 옛 키의 이름이 들어 있던
+  칸입니다. 0.90.0은 그 키를 무시하지 않고 저장을 거절하므로, 저장이 됐는지로 봅니다.
 - 남아 있지만 달라진 주소도 있습니다 (#62416).
   - `/api/v1/runtime/config/raw`의 응답에서 `account_groups`, `account_emails`,
     `model_bindings`가 빠집니다. GraphQL `modelSettings`로 읽습니다.
@@ -1078,7 +1093,7 @@ if [ -e "$F.new" ]; then
   { [ "$F" -ef "$F.before-orders" ] || ln "$F" "$F.before-orders"; } &&
   mv -f "$F.new" "$F"
 elif [ -e "$F.before-orders" ]; then
-  echo '사본은 이미 제자리에 있습니다. 검사만 합니다.'
+  echo '새 사본(.new)이 없습니다. 이미 제자리에 놓은 것으로 보고 검사만 합니다.'
 else
   echo '사본이 없습니다. [옮기기-1]부터 실행하세요.' >&2
   false
@@ -1088,6 +1103,8 @@ fi &&
 
 - `accepted`가 나오면 됐습니다. 그 전에 끊겼으면 이 블록을 **다시 실행합니다.** 남은 것부터 이어서
   하고 검사까지 합니다.
+- 사본을 놓은 적이 없는데 「이미 제자리에 놓은 것으로 보고」가 나오면, 전에 남긴 `.before-orders`가 있는
+  것입니다. 그 파일을 다른 이름으로 옮기고 [옮기기-1]이나 [새로-1]부터 합니다.
 - `refused`가 나오면 이제 `runtime.toml`을 바로 고치고 이 블록을 다시 실행합니다. `accepted`가
   나올 때까지 되풀이합니다.
 - `ln`이 `File exists`로 끝나면 아무것도 바뀌지 않은 것입니다. 사본을 이미 제자리에 놓은 뒤에
@@ -1660,9 +1677,10 @@ curl -fsS -H "Cookie: __Host-masc_session=$(cat "$M/auth/local-operator.session"
 꼭 해야 합니다. 까닭은 서로 다릅니다.
 
 - 옛 대시보드 탭은 없어진 주소와 값을 읽습니다. 새로 고치기 전까지 Shell, 도구 목록, 활동 기록,
-  프롬프트 프리셋, 모델 읽기가 거절됩니다 (#62204, #62215, #62222, #62224, #62225, #62529).
-- 옛 TUI는 Shell과 도구 목록 읽기가 거절됩니다 (#62224, #62225). TUI를 다른 컴퓨터에서 쓴다면
-  그곳에도 0.90.0을 설치합니다.
+  프롬프트 프리셋, 모델과 계정, 비용 화면의 캐시 읽기가 거절됩니다 (#62204, #62215, #62222, #62224,
+  #62225, #62416, #62506, #62529).
+- 옛 TUI는 Shell, 도구 목록, 비동기 요청, 모델과 계정 읽기가 거절됩니다 (#62224, #62225, #62416,
+  #62530, #62579). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 0.90.0을 설치합니다.
 
 프롬프트 프리셋만 보면 TUI를 함께 올리는 것은 필수가 아니라 권장입니다. 0.90.0의 TUI는 프리셋을
 복원하기 전에 기본 순서로 돌아갈 내부 작업을 보여 줍니다 (#62204).
@@ -1701,7 +1719,8 @@ Studio에서 소리가 나지 않습니다 (#62395). **Lanes → Add-ons**에서
 지웠습니다. 거기에 저장해 둔 글은 전에도 동작을 바꾸지 않았고, 서버는 그대로 시작합니다.
 다만 지울 때까지 시작할 때마다 로그에 남습니다 (#62312).
 
-대시보드의 **공유 프롬프트** 화면에서 지웁니다. 서버가 쓰지 않는 글로 표시됩니다.
+대시보드의 **공유 프롬프트** 화면에서 지웁니다. 서버가 쓰지 않는 글로 표시됩니다. 프리셋은 지운 뒤에
+저장합니다. 이 글이 든 프리셋은 지금 설정과 같다고 나오지 않습니다.
 
 ### 5-4. 설정을 다른 서버로 옮기기
 
@@ -1827,8 +1846,21 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
   주소는 이어지지 않습니다. `runtime.toml` 원문은 **설정 → 설정 파일**에서 고칩니다
   (#62206). 서버가 도는 동안 편집기로 직접 고쳤으면 모델 화면의 **다시 읽기**를 누르거나
   `masc setup`을 실행해야 적용됩니다 (#62416). TUI에서는 `Ctrl+L`이 여는 모델 화면이
-  Quotas & Credits와 Failover Lanes 탭, `/lane` 명령, 계정 창(`@`)의 Keeper용 계정을
-  대신합니다 (#62246, #62249).
+  Quotas & Credits와 Failover Lanes 탭, `/lane` 명령, 설정의 Providers & Models와 Routing & Failover,
+  계정 창(`@`)의 Keeper용 계정을 대신합니다 (#62246, #62249).
+- **모델 화면에서 고치면 바로 저장됩니다.** 전처럼 바뀔 곳을 먼저 보여 주지 않습니다. 잘못 고쳤으면
+  **되돌리기**를 누릅니다. 설정 파일 원문을 고칠 때는 전처럼 저장하기 전에 바뀔 곳을 보여 줍니다 (#62206).
+- 모델을 고치던 화면에서 다음은 없어졌습니다 (#62206).
+  - 계정마다 진행 중이거나 기다리는 요청의 수와, 계정의 플랜. 대시보드 어디에도 나오지 않습니다.
+  - 모델마다 마지막으로 점검한 결과를 모은 표. 대신 계정의 **불러 보기**로 그때 물어봅니다.
+  - 설정 화면에 있던 계정, 모델, 레인, 내부 작업의 키. 모델 화면에 없는 것은 원문에서 고칩니다. HTTP 계정의
+    `exact-body-timeout-s`가 그렇습니다.
+  - 설정 하나를 바로 열던 `?key=` 주소와, Model Routing에서 Patchbay를 열던 `mode=fusion` 북마크.
+  - 관리자가 아닌 사람이 Keeper의 다음 모델을 보던 것. 모델 화면에는 계정의 이메일이 나와서 관리자만
+    엽니다.
+- TUI에서 다음도 없어졌습니다. Pulse의 슬롯 수와, 없어진 탭에서 `r`로 모델마다 연결해 보던 것입니다. 내부
+  작업이 돈 기록은 **Runtime → 내부 작업 기록**에 있고, 모델 화면에 없는 설정은 `Ctrl+E`로 `runtime.toml`을 열어
+  고칩니다 (#62246). 파일 목록의 변경 표시 칸도 없어졌습니다. 늘 비어 있던 칸입니다 (#62493).
 - **검수자 명단을 두는 플러그인도 새 버전이어야 합니다.** 명단에는 이제 모델만 적고 계정은
   적지 않습니다(`masc.lane.review-panel.v2`). 옛 형식으로 답하는 플러그인은 「모델 배정」이
   열리지 않습니다. 새 버전을 깐 뒤 **Lanes → Add-ons**에서 플러그인의 「모델 배정」을 엽니다. 저장된
@@ -1847,7 +1879,7 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
 - 비용 화면에서 Exact-Output 통과율과 Keeper별 도구 호출·실패 수가 없어졌습니다. 도구
   오류는 Tools의 「호출」에서 봅니다 (#62218). 응답 캐시 칸도 없어졌습니다 (#62506).
 - TUI의 설정에서 시작 화면, Candle 모양, 도움말 힌트가 없어졌습니다. 골라도 바뀌는 것이 없던
-  설정입니다 (#62502).
+  설정입니다. `runtime.toml`의 `[tui]`에 남은 그 키는 두어도 되고 지워도 됩니다 (#62502).
 - `.masc/dated-jsonl-count-cache.json`과 `.masc/msx/checkpoint-operations.sqlite3`은 쓰지 않습니다.
   0.89.0으로 되돌아갈 일이 없어지면 지워도 됩니다 (#62487, #62500).
 - 다시 시작한 뒤 Board, 설정, 기억 상태를 처음 열 때는 전보다 늦을 수 있습니다. 서버가
@@ -1865,8 +1897,8 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
 기록을 0.89.0이 모두 읽는지는 확인하지 않았으므로 바이너리만 바꾸지 않습니다.
 
 **읽지 못하는 것이 하나 알려져 있습니다.** 케이블로 일정을 받는 Keeper가 있으면 되돌리기 전에 그
-이름을 적어 둡니다. 0.90.0에서 일정이나 그 다음 회차를 취소해 케이블이 넣은 글이 Keeper의 큐에서
-빠지면, 큐의 기록에 그 일이 적힙니다. 그것이 마지막 기록인 동안 0.89.0은 그 큐를 읽지 못합니다
+이름을 적어 둡니다. 0.90.0에서 일정이나 그 다음 회차를 취소하거나, 읽지 않은 앞 회차의 글을 다음 회차가
+대신하면, 케이블이 넣은 글이 Keeper의 큐에서 빠지고 큐의 기록에 그 일이 적힙니다. 그것이 마지막 기록인 동안 0.89.0은 그 큐를 읽지 못합니다
 (#62423). 아래 순서대로 백업을 풀면 큐도 백업한 때로 돌아갑니다. 0.89.0을 켠 뒤 적어 둔 Keeper가
 답하는지 봅니다.
 

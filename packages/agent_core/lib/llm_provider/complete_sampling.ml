@@ -32,7 +32,7 @@ let gemini_count_tokens_url target = gemini_model_url target "countTokens"
     Stream: [base_url/models/model_id:streamGenerateContent?alt=sse]
 
     The API key is never included in the URL.  Callers must add it to the
-    [x-goog-api-key] header via {!Provider_config.auth_headers_for_config}. *)
+    [x-goog-api-key] header via {!Provider_config.resolve_auth_headers}. *)
 let gemini_url ~(config : Provider_config.t) ~stream =
   let method_name = if stream then "streamGenerateContent" else "generateContent" in
   let base = gemini_model_url (gemini_target ~config) method_name in

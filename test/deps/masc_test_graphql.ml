@@ -12,7 +12,6 @@ let not_given name = Printf.sprintf "this test gave the request no %s" name
    attachment is readable and the authorization state is empty. *)
 let sources
       ?(keeper_costs = fun ~window_minutes:(_ : int) -> Error (not_given "keeper_costs"))
-      ?(runtime_probe = fun ~force:(_ : bool) -> failwith (not_given "runtime_probe"))
       ?(tool_series =
         fun ~since_hours:(_ : float) ~width:(_ : Tool_metrics_series.width)
           ?utc_offset_min:(_ : int option) ?tool_name:(_ : string option) () ->
@@ -31,7 +30,6 @@ let sources
   : Graphql_request_context.sources
   =
   { keeper_costs
-  ; runtime_probe
   ; tool_series
   ; models_metrics
   ; reads_keeper
@@ -43,7 +41,7 @@ let sources
   }
 ;;
 
-let handle_query_http ~config ~caller ?keeper_costs ?runtime_probe ?tool_series
+let handle_query_http ~config ~caller ?keeper_costs ?tool_series
       ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
       ?reads_attachment ?authz_state ?observer_instance_id ?usage_client
       ?document_id ?(allow_mutations = true) ?variables_json ?operation_name ~query ()
@@ -52,7 +50,7 @@ let handle_query_http ~config ~caller ?keeper_costs ?runtime_probe ?tool_series
     ~config
     ~caller
     ~sources:
-      (sources ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+      (sources ?keeper_costs ?tool_series ?models_metrics ?reads_keeper
          ?keeper_turn_census ?board_reader ?reads_attachment ?authz_state
          ?observer_instance_id ())
     ?usage_client
@@ -64,7 +62,7 @@ let handle_query_http ~config ~caller ?keeper_costs ?runtime_probe ?tool_series
     ()
 ;;
 
-let handle_request_http ~config ~caller ?keeper_costs ?runtime_probe ?tool_series
+let handle_request_http ~config ~caller ?keeper_costs ?tool_series
       ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
       ?reads_attachment ?authz_state ?observer_instance_id ?usage_client
       ~find_document body
@@ -73,7 +71,7 @@ let handle_request_http ~config ~caller ?keeper_costs ?runtime_probe ?tool_serie
     ~config
     ~caller
     ~sources:
-      (sources ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+      (sources ?keeper_costs ?tool_series ?models_metrics ?reads_keeper
          ?keeper_turn_census ?board_reader ?reads_attachment ?authz_state
          ?observer_instance_id ())
     ?usage_client
@@ -91,23 +89,23 @@ let response_of_http (r : Graphql_api.http_response) =
   { status = r.http_status; body }
 ;;
 
-let handle_query ~config ~caller ?keeper_costs ?runtime_probe ?tool_series
+let handle_query ~config ~caller ?keeper_costs ?tool_series
       ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
       ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations
       ?variables_json ?operation_name ~query ()
   =
-  handle_query_http ~config ~caller ?keeper_costs ?runtime_probe ?tool_series
+  handle_query_http ~config ~caller ?keeper_costs ?tool_series
     ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader ?reads_attachment
     ?authz_state ?observer_instance_id ?allow_mutations ?variables_json
     ?operation_name ~query ()
   |> response_of_http
 ;;
 
-let handle_request ~config ~caller ?keeper_costs ?runtime_probe ?tool_series
+let handle_request ~config ~caller ?keeper_costs ?tool_series
       ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
       ?reads_attachment ?authz_state ?observer_instance_id ~find_document body
   =
-  handle_request_http ~config ~caller ?keeper_costs ?runtime_probe ?tool_series
+  handle_request_http ~config ~caller ?keeper_costs ?tool_series
     ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader ?reads_attachment
     ?authz_state ?observer_instance_id ~find_document body
   |> response_of_http

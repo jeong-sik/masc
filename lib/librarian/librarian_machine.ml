@@ -85,19 +85,19 @@ type t =
   }
 
 let is_public_board_post (post_id : Board_types.Post_id.t) =
-  if String.equal (Board_dispatch.backend_name ()) "uninitialized"
-  then false
-  else (
-    match
-      Board_dispatch.read_post
-        ~reader:Masc_board_handlers.Board_access.Anonymous
-        ~post_id:(Board_types.Post_id.to_string post_id)
-    with
-    | Ok post ->
-      (match post.visibility with
-       | Board_types.Public -> true
-       | Board_types.Unlisted | Board_types.Internal | Board_types.Direct -> false)
-    | Error _ -> false)
+  match Board_dispatch.started () with
+  | None -> false
+  | Some (_ : Board_dispatch.board_backend) ->
+    (match
+       Board_dispatch.read_post
+         ~reader:Masc_board_handlers.Board_access.Anonymous
+         ~post_id:(Board_types.Post_id.to_string post_id)
+     with
+     | Ok post ->
+       (match post.visibility with
+        | Board_types.Public -> true
+        | Board_types.Unlisted | Board_types.Internal | Board_types.Direct -> false)
+     | Error _ -> false)
 ;;
 
 let secret_redaction_of_place (place : place) =

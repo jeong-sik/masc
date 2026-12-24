@@ -1356,10 +1356,10 @@ let get_all_karma ~reader () =
 let get_agent_karma ~reader ~agent_name =
   match List.assoc_opt agent_name (get_all_karma ~reader ()) with None -> 0 | Some karma -> karma
 
-let backend_name () =
+let started () =
   match Atomic.get backend_state with
-  | Active (_, _, _) -> "jsonl"
-  | Uninitialized -> "uninitialized"
+  | Active (_, _, _) -> Some (backend ())
+  | Uninitialized -> None
 
 (** {1 SubBoard operations} *)
 

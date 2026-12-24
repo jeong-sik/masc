@@ -1485,8 +1485,8 @@ let test_server_startup_refuses_retained_board_workspace () =
              fail (Board_workspace_binding.rejection_to_string rejection));
           check bool "startup failure preserves original store" true
             (retained == Masc.Board.global ());
-          check string "startup failure installs no Board backend" "uninitialized"
-            (Masc.Board_dispatch.backend_name ());
+          check bool "startup failure installs no Board backend" true
+            (Option.is_none (Masc.Board_dispatch.started ()));
           check bool "startup failure starts no Board flusher" false
             (Masc.Board_dispatch.flusher_started_for_test ());
           let target = Masc.Board.create_store ~base_path:(requested.base_path) () in

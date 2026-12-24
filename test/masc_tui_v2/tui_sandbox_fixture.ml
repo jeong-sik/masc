@@ -10,7 +10,8 @@ let idle =
           workflow_rejection = 0; operator_cancelled = 0; unclassified = 0 } }
 
 let no_cleanup : Sandboxes_graphql_t.keeper_cleanup =
-  { cleanup_pass = None; cleanup_results = [] }
+  { cleanup_pass = Some { cleanup_still_running = []; cleanup_unreadable = [] };
+    cleanup_results = [] }
 
 let fleet names : Wire_infra.sandboxes_snapshot =
   let metrics_24h = idle in

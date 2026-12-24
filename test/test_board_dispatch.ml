@@ -117,8 +117,8 @@ let seed_post_without_kind () =
 (** {1 Backend Selection} *)
 
 let test_default_backend () =
-  Alcotest.(check string) "default is jsonl"
-    "jsonl" (Board_dispatch.backend_name ())
+  Alcotest.(check bool) "the Board has started" true
+    (Option.is_some (Board_dispatch.started ()))
 
 let test_backend_returns_jsonl () =
   let (_ : Board.store) = Board_dispatch.backend () in
@@ -3277,8 +3277,8 @@ let test_initialization_preserves_captured_workspace_and_lookup () =
                     | Error (Board_dispatch.Workspace_mismatch _
                         | Board_dispatch.Workspace_binding_refused _) | Ok () ->
                       Alcotest.fail "absent BasePath must be refused before initialization");
-                   Alcotest.(check string) "missing root installs no backend" "uninitialized"
-                     (Board_dispatch.backend_name ());
+                   Alcotest.(check bool) "missing root installs no backend" true
+                     (Option.is_none (Board_dispatch.started ()));
                    Alcotest.(check bool) "missing root starts no flusher" false
                      (Board_dispatch.flusher_started_for_test ());
                    Alcotest.(check bool) "missing root refusal creates nothing" false
@@ -3324,8 +3324,8 @@ let test_initialization_preserves_captured_workspace_and_lookup () =
             check_mismatch "early global A refuses init B"
               (Board_dispatch.init_jsonl ~base_path:base_b
                 ~recipient_lookup:rejected_lookup ());
-            Alcotest.(check string) "failed init has no active backend" "uninitialized"
-              (Board_dispatch.backend_name ());
+            Alcotest.(check bool) "failed init has no active backend" true
+              (Option.is_none (Board_dispatch.started ()));
             Alcotest.(check bool) "failed init has no flusher" false
               (Board_dispatch.flusher_started_for_test ());
             Alcotest.(check bool) "failed init retains actual store" true

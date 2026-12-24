@@ -125,14 +125,23 @@ let observed_refusal scope =
   | None -> fail "no refusal to probe"
 ;;
 
-let load_runtime ?(toml = runtime_toml) path =
+(* The server comes up past an account it cannot use. A strict load refuses it. *)
+let boot ~config_path =
+  match Runtime.init_default_degraded_report ~config_path with
+  | Ok Runtime.Initialized -> Ok ()
+  | Ok (Initialized_degraded degradation) ->
+    Error (Runtime.startup_degradation_to_string degradation)
+  | Error error -> Error (Runtime.strict_init_error_to_string error)
+;;
+
+let load_runtime ?(toml = runtime_toml) ?(init = Runtime.init_default) path =
   Out_channel.with_open_bin path (fun oc -> output_string oc toml);
-  match Runtime.init_default ~config_path:path with
+  match init ~config_path:path with
   | Ok () -> ()
   | Error detail -> failf "runtime.toml did not load: %s" detail
 ;;
 
-let with_runtime ?toml f =
+let with_runtime ?toml ?init f =
   let saved = Runtime.For_testing.snapshot () in
   let base_path = Unix.realpath (Filename.temp_dir "runtime-alerts-" "") in
   Fun.protect
@@ -141,7 +150,7 @@ let with_runtime ?toml f =
       Runtime_quota_window.reset_for_testing ();
       Fs_compat.remove_tree base_path)
     (fun () ->
-      load_runtime ?toml (Filename.concat base_path "runtime.toml");
+      load_runtime ?toml ?init (Filename.concat base_path "runtime.toml");
       f ~config:(Workspace.default_config base_path))
 ;;
 
@@ -434,7 +443,7 @@ max-context = 1000000
       (at "claude") (at "claude") (at "claude") (at "no-such-key") (at "codex")
       (at "codex-home")
   in
-  with_runtime ~toml @@ fun ~config:_ ->
+  with_runtime ~toml ~init:boot @@ fun ~config:_ ->
   Runtime_credential_refusal.note_refused
     ~scope:(scope_of "refused.claude-opus-5-6-high")
     ~at:1. Credential_rejected;

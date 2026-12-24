@@ -920,9 +920,8 @@ exit 1
       let captured = read_file capture in
       check bool "server started after transient port conflict" true
         (String_util.contains_substring captured "FAKE_EXE_MARKER=local");
-      check bool "preflight waited before build" true
-        (String_util.contains_substring stderr
-           "HTTP Port 9954 in use, waiting before build/init"))
+      check bool "port was taken when the script first looked" true
+        (Sys.file_exists lsof_seen))
 
 let () =
   run "start_masc_script"

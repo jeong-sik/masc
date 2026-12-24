@@ -548,35 +548,44 @@ fi
 
 raise_open_file_limit
 
-# Fast preflight: fail before build/init if requested port is already occupied.
-check_port_in_use() {
-    local check_port="$1"
-    local name="$2"
-    local max_wait="${MASC_PORT_PREFLIGHT_WAIT_MAX_SEC:-2}"
-    local waited=0
-    while [ -n "$check_port" ] && lsof -iTCP:"$check_port" -sTCP:LISTEN -t >/dev/null 2>&1 && [ "${MASC_ALLOW_PORT_REUSE:-0}" != "1" ]; do
-        if [ "$waited" -lt "$max_wait" ]; then
-            echo "⏳ $name Port $check_port in use, waiting before build/init... (${waited}s/${max_wait}s)" >&2
-            sleep 1
-            waited=$((waited + 1))
-            continue
+# Wait for port to become available.
+# Default behavior is fail-fast on conflict to prevent duplicate server startup.
+# To preserve legacy behavior, set MASC_ALLOW_PORT_REUSE=1.
+wait_for_port() {
+    local port="$1" max_wait="$2" waited=0
+    while lsof -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; do
+        # Not -ge: with a wait that is no whole number either comparison fails,
+        # and the loop has to end then.
+        if ! [ "$waited" -lt "$max_wait" ]; then
+            local listener_pid listener_cmd
+            listener_pid="$(lsof -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -n 1)"
+            listener_cmd=""
+            if [ -n "$listener_pid" ]; then
+                listener_cmd="$(ps -p "$listener_pid" -o command= 2>/dev/null || true)"
+            fi
+            if [ "${MASC_ALLOW_PORT_REUSE:-0}" = "1" ]; then
+                echo "⚠️ Port $port still in use after ${max_wait}s, but MASC_ALLOW_PORT_REUSE=1 so continuing." >&2
+                if [ -n "$listener_pid" ]; then
+                    echo "   Existing listener: pid=$listener_pid ${listener_cmd}" >&2
+                fi
+                return 0
+            fi
+            echo "❌ Port $port still in use after ${max_wait}s; refusing duplicate startup." >&2
+            if [ -n "$listener_pid" ]; then
+                echo "   Existing listener: pid=$listener_pid ${listener_cmd}" >&2
+            fi
+            echo "   Stop the existing server, choose another --port, or set MASC_ALLOW_PORT_REUSE=1." >&2
+            return 1
         fi
-        local listener_pid="$(lsof -iTCP:"$check_port" -sTCP:LISTEN -t 2>/dev/null | head -n 1)"
-        local listener_cmd=""
-        if [ -n "$listener_pid" ]; then
-            listener_cmd="$(ps -p "$listener_pid" -o command= 2>/dev/null || true)"
-        fi
-        echo "❌ $name Port $check_port already in use; refusing startup before build/init." >&2
-        if [ -n "$listener_pid" ]; then
-            echo "   Existing listener: pid=$listener_pid ${listener_cmd}" >&2
-        fi
-        echo "   Stop the existing server, choose another --port, or set MASC_ALLOW_PORT_REUSE=1." >&2
-        exit 1
+        echo "⏳ Port $port in use, waiting... (${waited}s/${max_wait}s)" >&2
+        sleep 1
+        waited=$((waited + 1))
     done
 }
 
-if [ "$HTTP_MODE" = "true" ]; then
-    check_port_in_use "$PORT" "HTTP"
+# A taken port is refused before the build, which can take minutes.
+if [ "$HTTP_MODE" = "true" ] && [ -n "$PORT" ] && [ "${MASC_ALLOW_PORT_REUSE:-0}" != "1" ]; then
+    wait_for_port "$PORT" "${MASC_PORT_PREFLIGHT_WAIT_MAX_SEC:-2}"
 fi
 
 # Dashboard SPA build (Vite) — routed through the shared helper script.
@@ -671,60 +680,14 @@ fi
 RESOLVED_BASE_PATH="$(resolve_base_path "$BASE_PATH")"
 ask_config_bootstrap "$RESOLVED_BASE_PATH/.masc/config"
 bootstrap_base_path_config "$RESOLVED_BASE_PATH"
-# Wait for port to become available.
-# Default behavior is fail-fast on conflict to prevent duplicate server startup.
-# To preserve legacy behavior, set MASC_ALLOW_PORT_REUSE=1.
-wait_for_port() {
-    local port="$1" max_wait=10 waited=0
-    while lsof -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; do
-        if [ "$waited" -ge "$max_wait" ]; then
-            local listener_pid listener_cmd
-            listener_pid="$(lsof -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -n 1)"
-            listener_cmd=""
-            if [ -n "$listener_pid" ]; then
-                listener_cmd="$(ps -p "$listener_pid" -o command= 2>/dev/null || true)"
-            fi
-            if [ "${MASC_ALLOW_PORT_REUSE:-0}" = "1" ]; then
-                echo "⚠️ Port $port still in use after ${max_wait}s, but MASC_ALLOW_PORT_REUSE=1 so continuing." >&2
-                if [ -n "$listener_pid" ]; then
-                    echo "   Existing listener: pid=$listener_pid ${listener_cmd}" >&2
-                fi
-                return 0
-            fi
-            echo "❌ Port $port still in use after ${max_wait}s; refusing duplicate startup." >&2
-            if [ -n "$listener_pid" ]; then
-                echo "   Existing listener: pid=$listener_pid ${listener_cmd}" >&2
-            fi
-            echo "   Stop the existing server, choose another --port, or set MASC_ALLOW_PORT_REUSE=1." >&2
-            return 1
-        fi
-        echo "⏳ Port $port in use, waiting... (${waited}s/${max_wait}s)" >&2
-        sleep 1
-        waited=$((waited + 1))
-    done
-}
 if [ "$HTTP_MODE" = "true" ] && [ -n "$PORT" ]; then
-    if ! wait_for_port "$PORT"; then
-        exit 1
-    fi
+    wait_for_port "$PORT" 10
 fi
 
 if [ "$HTTP_MODE" = "true" ]; then
     SELECTED_EXE="$MASC_EIO_EXE"
 else
     SELECTED_EXE="$MASC_STDIO_EIO_EXE"
-fi
-
-# Port guard: abort if another process already holds the port (unless MASC_ALLOW_PORT_REUSE=1).
-if [ "$HTTP_MODE" = "true" ] && [ -n "$PORT" ] && [ "${MASC_ALLOW_PORT_REUSE:-0}" != "1" ]; then
-    existing_pid=$(lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null | head -1)
-    if [ -n "$existing_pid" ]; then
-        existing_cmd=$(ps -p "$existing_pid" -o comm= 2>/dev/null || echo "unknown")
-        echo "Error: port $PORT already in use by PID $existing_pid ($existing_cmd)." >&2
-        echo "  Kill it first:  kill $existing_pid" >&2
-        echo "  Or use another port:  MASC_HTTP_PORT=8936 $0" >&2
-        exit 1
-    fi
 fi
 
 launch_from_base_path() {

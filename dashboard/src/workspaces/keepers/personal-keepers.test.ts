@@ -924,6 +924,10 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(view.container.textContent).toContain('Secret Alice reply')
     })
+    // The stream's first connection resyncs the list once, 450 ms later.
+    await waitFor(() => {
+      expect(keeperListCalls).toBe(2)
+    }, { timeout: 2000 })
     const listCallsBeforePreview = keeperListCalls
 
     // Push keeper_turn_preview_changed over /api/v1/auth/events -> updates live preview banner WITHOUT reloading roster

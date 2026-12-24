@@ -2679,7 +2679,8 @@ let test_wave2_tools_artifacts_board_renders () =
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
         |> Knowledge_documents_store.select_artifact_by_id ~id_or_sha:sel_art.id
         |> Knowledge_documents_store.apply_artifact_detail ~observed_at:now_mono html_detail
-        |> Knowledge_documents_store.apply_artifact_checks ~observed_at:now_mono [ chk ]
+        |> Knowledge_documents_store.apply_artifact_checks ~observed_at:now_mono
+             { checks = [ chk ]; unreadable = [] }
         |> Knowledge_documents_store.set_artifact_search "Val2";
     }
   in

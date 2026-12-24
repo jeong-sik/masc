@@ -294,44 +294,42 @@ let toggle_artifact_view_mode t =
   in
   { t with artifact_view_mode; Knowledge_state.detail_scroll_offset = 0 }
 
-let apply_artifact_checks ~observed_at checks t =
+let apply_artifact_checks ~observed_at listing t =
   {
     t with
     Knowledge_state.artifact_checks =
-      Observed.settle (Observed.answer ~observed_at checks) t.Knowledge_state.artifact_checks;
+      Observed.settle (Observed.answer ~observed_at listing) t.Knowledge_state.artifact_checks;
   }
+
+let is_check_of ~id ~revision (c : Wire_artifacts.artifact_check) =
+  String.equal c.id id && Int.equal c.revision revision
 
 let apply_artifact_check_update ~observed_at
     (chk : Wire_artifacts.artifact_check) t =
-  let prev =
-    match Observed.to_option t.Knowledge_state.artifact_checks with Some xs -> xs | None -> []
-  in
-  let without =
-    List.filter
-      (fun (c : Wire_artifacts.artifact_check) ->
-        not (String.equal c.id chk.id && Int.equal c.revision chk.revision))
-      prev
-  in
-  {
-    t with
-    Knowledge_state.artifact_checks =
-      Observed.settle (Observed.answer ~observed_at (chk :: without)) t.Knowledge_state.artifact_checks;
-  }
-
-let artifact_check_for ~id ?revision t =
   match Observed.to_option t.Knowledge_state.artifact_checks with
-  | None -> None
-  | Some xs -> (
-      match revision with
-      | Some rev ->
-          List.find_opt
-            (fun (c : Wire_artifacts.artifact_check) ->
-              String.equal c.id id && Int.equal c.revision rev)
-            xs
-      | None ->
-          List.find_opt
-            (fun (c : Wire_artifacts.artifact_check) -> String.equal c.id id)
-            xs)
+  | None -> t
+  | Some listing ->
+      let others =
+        List.filter
+          (fun c -> not (is_check_of ~id:chk.id ~revision:chk.revision c))
+          listing.checks
+      in
+      apply_artifact_checks ~observed_at { listing with checks = chk :: others } t
+
+type artifact_check_reading =
+  | Check_known of Wire_artifacts.artifact_check option
+  | Check_unreadable of { file : string; error : string }
+  | Check_not_read
+
+let artifact_check_for ~id ~revision t =
+  match Observed.to_option t.Knowledge_state.artifact_checks with
+  | None -> Check_not_read
+  | Some listing -> (
+      match
+        (List.find_opt (is_check_of ~id ~revision) listing.checks, listing.unreadable)
+      with
+      | None, (file, error) :: _ -> Check_unreadable { file; error }
+      | ((Some _ | None) as check), _ -> Check_known check)
 
 let set_pending_artifact_revision pending_artifact_revision t =
   { t with Knowledge_state.pending_artifact_revision }

@@ -276,27 +276,36 @@ let test_menu_reachability () =
   (* 5c. Artifact checks keyed by (id, revision) *)
   let k_chks =
     Knowledge_documents_store.apply_artifact_checks ~observed_at:t0
-      [
-        {
-          id = "artifact-00112233445566778899aabbccddeeff";
-          revision = 2;
-          body_sha256 = "aaaa";
-          checked = true;
-          change_id = "check-00112233445566778899aabbccddeeff";
-          changed_by = "op";
-          changed_at = "2026-11-23T05:00:00Z";
-        };
-      ]
+      {
+        checks =
+          [
+            {
+              id = "artifact-00112233445566778899aabbccddeeff";
+              revision = 2;
+              body_sha256 = "aaaa";
+              checked = true;
+              change_id = "check-00112233445566778899aabbccddeeff";
+              changed_by = "op";
+              changed_at = "2026-11-23T05:00:00Z";
+            };
+          ];
+        unreadable = [];
+      }
       base.knowledge
   in
-  Alcotest.(check bool) "artifact check matches revision 2" true
-    (Option.is_some
-       (Knowledge_documents_store.artifact_check_for
-          ~id:"artifact-00112233445566778899aabbccddeeff" ~revision:2 k_chks));
-  Alcotest.(check bool) "artifact check does NOT match revision 1" true
-    (Option.is_none
-       (Knowledge_documents_store.artifact_check_for
-          ~id:"artifact-00112233445566778899aabbccddeeff" ~revision:1 k_chks));
+  let has_check revision =
+    match
+      Knowledge_documents_store.artifact_check_for
+        ~id:"artifact-00112233445566778899aabbccddeeff" ~revision k_chks
+    with
+    | Knowledge_documents_store.Check_known check -> Option.is_some check
+    | Knowledge_documents_store.Check_unreadable _
+    | Knowledge_documents_store.Check_not_read ->
+        Alcotest.fail "the listing was read in full"
+  in
+  Alcotest.(check bool) "artifact check matches revision 2" true (has_check 2);
+  Alcotest.(check bool) "artifact check does NOT match revision 1" false
+    (has_check 1);
 
   (* 5d. 404 absence caching prevents re-fetch loops on Keeper Context *)
   let kc0 =

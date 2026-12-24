@@ -522,6 +522,14 @@ let decode_schema_field_with_meta json =
   in
   let* env = optional_nonblank_string json "env" in
   let* description = optional_nonblank_string json "description" in
+  let* problem = optional_nonblank_string json "problem" in
+  (* What keeps the setting from working is the first thing its help says. *)
+  let description =
+    match problem, description with
+    | None, _ -> description
+    | Some _, None -> problem
+    | Some problem, Some description -> Some (problem ^ ". " ^ description)
+  in
   let* kind = decode_field_kind json in
   let* secret = required_bool_field json "secret" in
   let* writable = required_bool_field json "writable" in

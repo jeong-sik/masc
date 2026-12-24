@@ -35,6 +35,9 @@ const CHOICES: Readonly<Record<string, Readonly<Record<string, BilingualCopy>>>>
     admins: { ko: '관리자만', en: 'Administrators only' },
     everyone: { ko: '읽기 권한이 있는 모두', en: 'Everyone who may read' },
   },
+  'transport.https_port': {
+    0: { ko: '꺼짐', en: 'Off' },
+  },
   'skills.available-list': {
     names: { ko: '이름만', en: 'Names' },
     'names-and-descriptions': { ko: '이름과 설명', en: 'Names and descriptions' },

@@ -70,11 +70,6 @@ export function PromptDetail({ prompt: { entry, name, about, usedFrom }, canEdit
         ${entry.operator_surface === 'fragment' && html`<${Chip} tone="neutral" title="서버가 더 큰 글에 끼워 넣습니다">조각</${Chip}>`}
         ${entry.template_variables.map(variable => html`<${Chip} key=${variable} tone="info" title="서버가 채우는 자리">{{${variable}}}</${Chip}>`)}
       </div>
-      <div className="mono pr-key">
-        ${name !== undefined && html`<div>${entry.key}</div>`}
-        ${entry.file_path !== null && html`<div>${entry.file_path}</div>`}
-        <div>지금 쓰는 글 ${entry.char_count.toLocaleString()} bytes</div>
-      </div>
       ${entry.override_default_moved && html`
         <div role="status" className="wka-card" style=${{ borderColor: 'var(--warn-border)', background: 'var(--warn-soft)', color: 'var(--warn-fg)', fontSize: 'var(--fs-12)' }}>
           고친 뒤에 기본 글이나 서버가 채우는 자리가 바뀌었습니다. 지금은 고친 글을 씁니다. 「기본 글과 비교」에서 확인하세요.
@@ -109,7 +104,7 @@ export function PromptDetail({ prompt: { entry, name, about, usedFrom }, canEdit
           onInput=${(e: SyntheticEvent) => onDraft(entry.key, (e.currentTarget as HTMLTextAreaElement).value)}
         />
         ${note !== null && html`<div role="alert" className="ap-error" data-testid="prompt-refusal">${note}</div>`}
-        ${usedFrom !== undefined && html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>${usedFrom}</div>`}
+        <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>${usedFrom}${entry.source !== 'override' && ' 고친 뒤에도 기본 글로 되돌릴 수 있습니다.'}</div>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           <button type="button" className="btn-primary" data-testid="prompt-save" disabled=${busy || !dirty} onClick=${() => void onSend({ action: 'set', key: entry.key, value: text })}>
             저장
@@ -124,6 +119,11 @@ export function PromptDetail({ prompt: { entry, name, about, usedFrom }, canEdit
           `}
         </div>
       `}
+      <div className="mono pr-key">
+        ${name !== undefined && html`<div>${entry.key}</div>`}
+        ${entry.file_path !== null && html`<div>${entry.file_path}</div>`}
+        <div>지금 쓰는 글 ${entry.char_count.toLocaleString()} bytes</div>
+      </div>
     </div>
   `
 }

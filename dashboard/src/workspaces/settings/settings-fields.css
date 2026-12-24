@@ -120,6 +120,20 @@
   overflow-wrap: anywhere;
 }
 
+.set-section-note {
+  padding: 0 var(--sp-4) var(--sp-3);
+}
+
+.set-field-desc code {
+  white-space: nowrap;
+}
+
+.set-field-problem {
+  margin: var(--sp-1) 0 0;
+  color: var(--warn-fg);
+  font-size: var(--fs-12);
+}
+
 /* The whole line opens and closes the section. */
 .set-section-head:has(.set-section-toggle) {
   padding: 0;
@@ -465,7 +479,7 @@
 }
 
 .set-change-after {
-  color: var(--ok-fg);
+  color: var(--fg-1);
   font-weight: 600;
   overflow-wrap: anywhere;
 }

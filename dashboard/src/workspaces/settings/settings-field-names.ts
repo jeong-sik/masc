@@ -1,7 +1,8 @@
 import type { ConfigFieldSpec } from '../../api/config-schema'
 
-/** A setting's Korean name, and what its value decides when the name does not already say it. */
-type FieldName = readonly [name: string, decides?: string]
+/** A setting's Korean name, what its value decides when the name does not already say it, and why it does nothing
+ *  when the server says so. */
+type FieldName = readonly [name: string, decides?: string, problem?: string]
 
 /** Korean names of the settings by key. The server names a field after its key, in English; a key without a line
  *  here keeps that name. A name stands alone, because the home and a search list it away from its section. The unit
@@ -36,7 +37,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'one_password.read_timeout_sec': ['1Password 시크릿 하나를 읽는 시간'],
 
   // 웹 검색
-  'web_search.provider_order': ['검색 서비스 순서', '맨 위부터 쓰고, 실패하면 다음 서비스로 넘어갑니다. 여기 없는 서비스는 쓰지 않습니다. 비워 두면 키나 주소가 있는 서비스를 쓰지만, Z.ai와 Brave LLM Context는 넣어야만 씁니다.'],
+  'web_search.provider_order': ['검색 서비스 순서', '맨 위부터 찾고, 실패하면 다음 서비스로 넘어갑니다. 목록에 없는 서비스는 쓰지 않습니다.'],
   BRAVE_SEARCH_API_KEY: ['Brave Search 키', 'Brave와 Brave LLM Context가 같이 씁니다.'],
   TAVILY_API_KEY: ['Tavily 키'],
   EXA_API_KEY: ['Exa 키'],
@@ -53,7 +54,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'web_search.searxng_image': ['SearXNG 컨테이너 이미지', 'SearXNG를 직접 띄울 때 쓰는 이미지입니다.'],
 
   // Keeper · 자율 실행
-  'autonomous.enabled': ['스스로 일하기', '끄면 모든 Keeper가 저절로 시작하지 않고, 부르지 않은 턴도 돌지 않습니다.'],
+  'autonomous.enabled': ['스스로 일하기', '끄면 서버를 켤 때 Keeper가 함께 켜지지 않고, 스스로 깨어나지도 않습니다.'],
   'reactive.enabled': ['이벤트가 오면 바로 시작하기', '끄면 게시판 글이나 멘션, 이벤트가 와도 턴을 바로 시작하지 않습니다. 스스로 일하는 Keeper는 다음에 깨어날 때 읽습니다. 채팅과 메신저에는 계속 답합니다.'],
   'heartbeat.interval_sec': ['스스로 깨어나는 간격', '할 일이 없어도 이 간격으로 깨어 둘러봅니다. 할 일이 오면 기다리지 않습니다.'],
   'autonomous.wake_prompt': ['깨어날 때 받는 글', '스스로 깨어난 턴에서 Keeper가 받는 글입니다. Keeper 설정에 따로 적은 글이 있으면 그것을 씁니다.'],
@@ -97,14 +98,14 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'memory_os.facts_max_bytes': ['기억을 정리하기 시작하는 크기', '넘으면 일부를 보관소로 옮깁니다.'],
   'memory_os.digest_max_bytes': ['턴마다 보내는 기억의 크기', '넘는 기억은 Keeper가 기억 검색으로 찾습니다.'],
   'memory_os.read_max_turns': ['기억을 뽑을 때 한 번에 읽는 턴 수', '남은 턴은 바로 이어서 읽습니다.'],
-  'typesafeai.enabled': ['TypeSafe AI 쓰기', '주어진 답 가운데 하나를 고르고 얼마나 확실한지 알려 주는 외부 서비스입니다. 아래 서버 가운데 하나라도 키가 있어야 씁니다.'],
+  'typesafeai.enabled': ['TypeSafe AI 쓰기', '물으면 보기 가운데 하나를 고르고 얼마나 확실한지 알려 주는 외부 서비스입니다. 끄면 게시판에서도 쓰지 않습니다.', '켜져 있지만 아직 쓰지 못합니다. 아래 서버에 키가 하나도 없습니다.'],
   'typesafeai.destinations': ['TypeSafe AI 서버', '적은 차례대로 묻습니다. 키는 서버마다 정한 환경변수에 넣습니다. 처음 들어 있는 서버의 키는 `TYPESAFEAI_API_KEY`에 넣습니다.'],
-  'typesafeai.board_attention': ['새 글을 볼 Keeper 고르기', '새 게시글과 댓글의 내용, Keeper의 관심사를 TypeSafe AI로 보내 서로 관련 있는지 묻습니다.'],
-  'typesafeai.board_attention_confidence_floor': ['답을 그대로 따르는 확신', '0부터 1까지입니다. 확신이 이보다 낮으면 모델이 다시 판단합니다.'],
-  'typesafeai.context_review': ['정리한 요청이 원래 뜻과 같은지 묻기', '받은 요청과 정리한 글을 TypeSafe AI로 보냅니다.'],
-  'typesafeai.skill_applicability': ['Skill이 지금 일에 맞는지 묻기', 'Skill과 지금 하는 일의 내용을 TypeSafe AI로 보냅니다.'],
-  'typesafeai.workspace_memory_selection_enabled': ['지금 일에 맞는 공유 기억 고르기', '지금 하는 일과 공유 기억의 내용을 TypeSafe AI로 보냅니다.'],
-  'typesafeai.excluded_keepers': ['TypeSafe AI에 묻지 않을 Keeper', '한 줄에 이름 하나를 적습니다. 이 Keeper의 일로는 묻지 않습니다. 이 Keeper가 쓴 게시글은 다른 Keeper에게 보일지 물을 때 보냅니다.'],
+  'typesafeai.board_attention': ['새 글을 볼 Keeper를 TypeSafe AI로 고르기', '새 게시글과 댓글의 내용, Keeper의 관심사를 보내 서로 관련 있는지 묻습니다. 끄면 모델이 고릅니다.', '지금은 모델이 고릅니다. 아래 「TypeSafe AI」가 꺼져 있거나 키가 없습니다.'],
+  'typesafeai.board_attention_confidence_floor': ['TypeSafe AI 답을 그대로 쓰는 최소 확신', '0부터 1까지입니다. 이보다 자신 없는 답은 모델이 다시 판단합니다. 올릴수록 모델을 더 자주 부릅니다.'],
+  'typesafeai.context_review': ['정리한 요청이 원래 뜻과 같은지 묻기', '받은 요청과 정리한 글을 TypeSafe AI로 보냅니다.', '지금은 묻지 않습니다. TypeSafe AI가 꺼져 있거나 키가 없습니다.'],
+  'typesafeai.skill_applicability': ['Skill이 지금 일에 맞는지 묻기', 'Skill과 지금 하는 일의 내용을 TypeSafe AI로 보냅니다.', '지금은 묻지 않습니다. TypeSafe AI가 꺼져 있거나 키가 없습니다.'],
+  'typesafeai.workspace_memory_selection_enabled': ['지금 일에 맞는 공유 기억 고르기', '지금 하는 일과 공유 기억의 내용을 TypeSafe AI로 보냅니다.', '지금은 고르지 않습니다. TypeSafe AI가 꺼져 있거나 키가 없습니다.'],
+  'typesafeai.excluded_keepers': ['TypeSafe AI로 보내지 않을 Keeper', '한 줄에 이름 하나를 적습니다. 이 Keeper의 일과 기억은 보내지 않습니다. 게시판에 쓴 글은 다른 Keeper에게 보일지 물을 때 나갑니다.'],
   'board.flush_interval_sec': ['게시판을 파일에 쓰는 간격'],
   'board.flusher_inbox_capacity': ['게시판 저장을 기다리는 줄의 길이'],
 
@@ -115,7 +116,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'peer_artifact.max_bytes': ['다른 Keeper에게 건네는 파일 하나의 최대 크기'],
   'vision.max_image_bytes': ['읽을 이미지 하나의 최대 크기'],
   'vision.max_dimension': ['읽을 이미지의 긴 쪽 길이', '이보다 길면 줄여서 모델에 보냅니다.'],
-  'vision.max_output_tokens': ['이미지를 읽고 답하는 길이', '생각과 답을 합친 토큰 수입니다.'],
+  'vision.max_output_tokens': ['이미지를 읽고 답하는 최대 길이', '생각과 답을 합친 토큰 수입니다.'],
   'vision.candidate_backoff_base_sec': ['이미지를 읽을 다음 모델로 넘어가기 전 첫 대기'],
   'vision.candidate_backoff_max_sec': ['이미지를 읽을 다음 모델로 넘어가기 전 가장 긴 대기'],
   'voice_bridge.http_request_timeout_sec': ['음성 요청 하나를 기다리는 시간'],
@@ -126,7 +127,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'sandbox.microvm_cpus': ['microVM CPU 수'],
   'sandbox.microvm_work_volume_size': ['microVM 작업 공간의 크기', 'Keeper 하나가 쓸 수 있는 최대 크기입니다.'],
   'sandbox.microvm_build_volume_size': ['microVM 빌드 공간의 크기', 'Keeper 하나가 쓸 수 있는 최대 크기입니다.'],
-  'sandbox.microvm_dns': ['microVM DNS 서버', 'IP 주소를 적습니다. 비우면 이 컴퓨터의 첫 DNS 서버를 씁니다.'],
+  'sandbox.microvm_dns': ['microVM DNS 서버', 'IP 주소를 적습니다. 비우면 이 컴퓨터의 첫 DNS 서버를 씁니다.', '이 컴퓨터의 DNS 서버는 microVM에서 쓸 수 없습니다. microVM에서 일하는 Keeper가 있으면 주소를 적으세요.'],
   'sandbox.microvm_remove_timeout_sec': ['microVM을 지울 때 기다리는 시간'],
   'sandbox.memory': ['컨테이너 메모리'],
   'sandbox.tmpfs_size': ['컨테이너 /tmp의 크기'],
@@ -160,7 +161,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
 
   // 서버 · 네트워크
   'transport.http_base_url': ['사람이 여는 주소', '브라우저로 이 워크스페이스를 여는 주소입니다. 비우면 서버가 듣는 주소를 씁니다.'],
-  'transport.host': ['서버가 듣는 주소', 'IP 주소를 적습니다. `127.0.0.1`이면 이 컴퓨터에서만, `0.0.0.0`이면 다른 컴퓨터에서도 들어옵니다. 켤 때 준 `--host`나 `MASC_HOST`가 있으면 그것을 씁니다.'],
+  'transport.host': ['서버가 듣는 주소', 'IP 주소를 적습니다. `127.0.0.1`이면 이 컴퓨터에서만, `0.0.0.0`이면 다른 컴퓨터에서도 들어옵니다. 켤 때 준 `--host`나 `MASC_HOST`가 있으면 그것을 씁니다. 포트는 켤 때 `--port`로 정합니다.'],
   'transport.https_port': ['HTTPS 포트', '0이면 HTTPS를 끕니다.'],
   'transport.tls_cert_file': ['HTTPS 인증서 파일', 'PEM 파일의 경로입니다. 비우면 서버가 만든 인증서를 씁니다.'],
   'transport.tls_key_file': ['HTTPS 개인 키 파일', '인증서 파일을 적으면 함께 적습니다.'],
@@ -251,5 +252,7 @@ function nameOf(field: ConfigFieldSpec): FieldName | undefined {
 /** The field with its Korean name and description, or as the server named it when it has none here. */
 export function namedInKorean(field: ConfigFieldSpec): ConfigFieldSpec {
   const named = nameOf(field)
-  return named === undefined ? field : { ...field, label: named[0], description: named[1] ?? '' }
+  if (named === undefined) return field
+  const [label, description = '', problem = field.problem] = named
+  return { ...field, label, description, problem: field.problem === undefined ? undefined : problem }
 }

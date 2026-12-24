@@ -156,6 +156,10 @@ type field_spec =
   ; secret : bool
   ; writable : bool
   ; description : string
+  ; problem : string option
+      (** Why the setting does nothing as it stands, though the file holds no
+          wrong value: what it falls back to cannot be used on this host, or
+          the key it needs is not there. *)
   ; meta : entity_meta option
   }
 

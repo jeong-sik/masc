@@ -297,18 +297,21 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
         `}
         ${foldedFields.length > 0 && html`
           <div className="kp-config-defaults-section" data-testid="keeper-config-defaults-disclosure">
-            <button
-              type="button"
-              className="kp-config-defaults-toggle"
-              aria-expanded=${defaultsOpen ? 'true' : 'false'}
-              data-testid="keeper-config-defaults-toggle"
-              onClick=${() => setDefaultsOpenByCat((prev) => ({ ...prev, [active.id]: !defaultsOpen }))}
-            >
-              <${Plus} size=${14} aria-hidden="true" />
-              <span>${defaultsOpen
-                ? `기본값 그대로인 설정 ${foldedFields.length}개 접기`
-                : `기본값 그대로인 설정 ${foldedFields.length}개 펼치기`}</span>
-            </button>
+            <div className="kp-config-defaults-head">
+              <button
+                type="button"
+                className="kp-config-defaults-toggle"
+                aria-expanded=${defaultsOpen ? 'true' : 'false'}
+                data-testid="keeper-config-defaults-toggle"
+                onClick=${() => setDefaultsOpenByCat((prev) => ({ ...prev, [active.id]: !defaultsOpen }))}
+              >
+                <${Plus} size=${14} aria-hidden="true" />
+                <span>${defaultsOpen
+                  ? `기본값 그대로인 설정 ${foldedFields.length}개 접기`
+                  : `기본값 그대로인 설정 ${foldedFields.length}개 펼치기`}</span>
+              </button>
+              ${!defaultsOpen && html`<span className="kp-config-defaults-names">${foldedFields.map((field) => keeperFieldCopy(field).label).join(', ')}</span>`}
+            </div>
             ${defaultsOpen && foldedFields.map(renderFieldRow)}
           </div>
         `}

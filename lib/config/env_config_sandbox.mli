@@ -136,18 +136,27 @@ module Runtime : sig
       the key takes a server restart. *)
 
   val microvm_dns_effective_from :
-    configured:string -> host:string option -> (string, string) result
+    configured:string -> host:string option -> (Ipaddr.t option, string) result
   (** What the settings surface shows for the setting. [Error] only for a
       [configured] value that is set and is not a usable address: that is the
       operator's input, and the surface reports it as a configuration error.
-      An unset value shows the host's resolver, or [unusable: ...] when the
-      host's cannot be used by a guest. It is not [Error] then: the surface
-      is read for every setting before runtime.toml is applied, and a host
-      whose resolver a guest cannot use must still let the file that names
-      the fix load. The guest's boot refuses instead, through {!microvm_dns}. *)
+      An unset value shows the host's resolver, or [None] when a guest cannot
+      use the host's; {!microvm_dns_host_problem_from} says why. It is not
+      [Error] then: the surface is read for every setting before runtime.toml
+      is applied, and a host whose resolver a guest cannot use must still let
+      the file that names the fix load. The guest's boot refuses instead,
+      through {!microvm_dns}. *)
 
-  val microvm_dns_effective : unit -> (string, string) result
+  val microvm_dns_effective : unit -> (Ipaddr.t option, string) result
   (** {!microvm_dns_effective_from} over the process setting and the host's
+      resolv.conf. *)
+
+  val microvm_dns_host_problem_from : configured:string -> host:string option -> string option
+  (** Why a guest cannot copy the host's resolver while the setting is unset.
+      [None] when it can, and when the setting holds a value of its own. *)
+
+  val microvm_dns_host_problem : unit -> string option
+  (** {!microvm_dns_host_problem_from} over the process setting and the host's
       resolv.conf. *)
 
   val microvm_memory_toml_key : string

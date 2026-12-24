@@ -358,6 +358,7 @@ type field_spec =
   ; secret : bool
   ; writable : bool
   ; description : string
+  ; problem : string option
   ; meta : entity_meta option
   }
 
@@ -443,6 +444,49 @@ let effective_value_to_field_value (row : Registry.setting) (raw_eff : string) :
 
 let registry_default_value (row : Registry.setting) : (field_value, string) result =
   typed_display row (Registry.default_display row)
+;;
+
+type typesafeai_switch =
+  | Lane_switch
+  | Question_switch (** One question asked of the lane that [Lane_switch] turns on. *)
+
+let typesafeai_switch_of_key = function
+  | "typesafeai.enabled" -> Some Lane_switch
+  | "typesafeai.board_attention"
+  | "typesafeai.context_review"
+  | "typesafeai.skill_applicability"
+  | "typesafeai.workspace_memory_selection_enabled" -> Some Question_switch
+  | _ -> None
+;;
+
+(* Why a switch that is on asks nobody: no destination holds a key, which is
+   how a build ships, or the lane under a question is off. *)
+let typesafeai_problem switch =
+  match
+    Typesafeai_config.lane_destinations ~account_request:Runtime_account_access.Operator_call, switch
+  with
+  | Error No_armed_destination, (Lane_switch | Question_switch) ->
+    let first, rest = Typesafeai_config.configured_destinations () in
+    let variables =
+      List.map
+        (fun (destination : Runtime_schema.typesafeai_destination) -> destination.api_key_env)
+        (first :: rest)
+      |> List.sort_uniq String.compare
+    in
+    Some
+      (Printf.sprintf "no destination holds a key, so nothing is asked; start the server with %s"
+         (String.concat " or " variables))
+  | Error Lane_disabled, Question_switch ->
+    Some "typesafeai.enabled is off, so nothing is asked"
+  | Error Lane_disabled, Lane_switch
+  (* A server that keeps its host's accounts to itself has no switch to point
+     at: no value on this page changes it. *)
+  | ( ( Ok _
+      | Error
+          ( Access_unpublished | Host_account_not_shared | Board_attention_disabled
+          | Context_review_disabled | Skill_applicability_disabled
+          | Workspace_memory_selection_disabled | Keeper_excluded ) )
+    , (Lane_switch | Question_switch) ) -> None
 ;;
 
 (* Exhaustive mapping over every top-level table of [runtime.toml]. *)
@@ -860,7 +904,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          in
          Hashtbl.replace by_cat cat (spec :: prev)
        in
-       let make_runtime_field ?env ~table ~key ~full_key ~kind ~current_value
+       let make_runtime_field ?env ?problem ~table ~key ~full_key ~kind ~current_value
            ~default_value ~provenance ~reload_scope ~secret ~writable ~description () =
          let meta = classify_entity_metadata ~provider_display_names ~table ~key in
          let shipped = Hashtbl.find_opt shipped_values full_key in
@@ -878,6 +922,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ; secret
          ; writable
          ; description
+         ; problem
          ; meta = Some meta
          }
        in
@@ -1119,6 +1164,14 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                    (if Registry.reads_process_env row
                     then Some { name = row.env_name; precedence = Env_over_file }
                     else None)
+                 ?problem:
+                   (* A value the file holds is judged when the server reads
+                      it, and blank text there reads as none. *)
+                   (match current_value with
+                    | Val_string text when not (String.equal (String.trim text) "") -> None
+                    | Val_string _ | Val_null -> row.unset_problem ()
+                    | Val_bool _ | Val_int _ | Val_float _ | Val_string_list _
+                    | Val_structured _ | Val_secret _ -> None)
                  ~table ~key ~full_key ~kind ~current_value
                  ~default_value:
                    (* Typed like the current value, so a screen can mark a
@@ -1269,7 +1322,12 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               let reload_scope = classify_runtime_key_reload_scope full_key in
               push
                 cat
-                (make_runtime_field ~table ~key ~full_key ~kind
+                (make_runtime_field
+                   ?problem:
+                     (if equal_toml_value toml_v (Keeper_toml_loader.Toml_bool true)
+                      then Option.bind (typesafeai_switch_of_key full_key) typesafeai_problem
+                      else None)
+                   ~table ~key ~full_key ~kind
                    ~current_value:(toml_value_to_field_value ~secret:sec toml_v)
                    ~default_value:Val_null ~provenance:Prov_project ~reload_scope ~secret:sec
                    ~writable:(kind_is_writable kind)
@@ -1421,6 +1479,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_
         ; secret = false
         ; writable
         ; description
+        ; problem = None
         ; meta = None
         } )
   in
@@ -1451,6 +1510,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_
       ; writable = true
       ; description =
           "The order this Keeper's turns follow, stored in runtime.toml [runtime.assignments]"
+      ; problem = None
       ; meta = None
       } )
   in
@@ -1734,6 +1794,7 @@ let group_schema ~base_path ~id =
             ; secret = false
             ; writable
             ; description
+            ; problem = None
             ; meta = None
             }
           in
@@ -1857,6 +1918,7 @@ let field_spec_to_json (f : field_spec) =
        ; "secret", `Bool f.secret
        ; "writable", `Bool f.writable
        ; "description", `String f.description
+       ; "problem", Json_util.string_opt_to_json f.problem
        ]
      @ Config_field_kind.wire_members f.kind
      @ entity_members)

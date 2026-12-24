@@ -125,7 +125,6 @@ export function KeeperCleanupSection(props: { readonly cleanup: KeeperCleanup })
             ${pass != null && html`<${Ago} atSec=${pass.startedAt} />`}
           </span>
         </span>
-        <span aria-hidden="true">${open ? '▾' : '▸'}</span>
       </button>
       ${open && html`
         <div className="ap-disclosure-body" data-testid="sandbox-cleanup-body">

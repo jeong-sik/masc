@@ -741,9 +741,13 @@ describe('workspaces/settings', () => {
     await preview()
     await vi.waitFor(() => expect(patchBodies).toHaveLength(2))
     expect(patchBodies[1]?.changes).toEqual([expect.objectContaining({ op: 'remove', full_key: 'web_search.provider_order' })])
-    // The emptied list still takes a service, so the only one can be swapped.
-    fireEvent.change(row().querySelector('select')!, { target: { value: 'zai' } })
-    expect(services()).toEqual(['zai'])
+    // An empty list searches with what has a key or an address, here SearXNG.
+    const cannotSearch = () => row().querySelector('[data-testid="search-order-none"]') !== null
+    expect(cannotSearch()).toBe(false)
+    // The emptied list still takes a service, so the only one can be swapped. Exa lacks its address.
+    fireEvent.change(row().querySelector('select')!, { target: { value: 'exa' } })
+    expect(services()).toEqual(['exa'])
+    expect(cannotSearch()).toBe(true)
   })
 
   it('reads a size the file holds as text in the unit picked, and keeps no size out of the patch', async () => {
@@ -813,7 +817,7 @@ describe('workspaces/settings', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-section^="records/"] button')).not.toBeNull(), { timeout: 3000 })
     for (const heading of container.querySelectorAll<HTMLButtonElement>('.set-section h3 button[aria-expanded="false"]')) fireEvent.click(heading)
     const row = (key: string) => container.querySelector(`[data-field-key="${key}"]`)!
-    expect(row('otel.token').querySelector('.set-field-readonly')?.textContent).toBe('비어 있음환경변수 OTEL_TOKEN에 넣습니다.')
+    expect(row('otel.token').querySelector('.set-field-readonly')?.querySelector('code')?.textContent).toBe('OTEL_TOKEN')
     expect(row('otel.parts').querySelector<HTMLAnchorElement>('.set-field-readonly a')?.textContent).toBe('「설정 파일」에서 고치기')
     expect(container.querySelectorAll('.set-row input, .set-row textarea')).toHaveLength(0)
     expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()

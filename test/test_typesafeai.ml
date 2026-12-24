@@ -450,6 +450,28 @@ let test_config_reads_the_published_policy () =
     Alcotest.(check bool) "the table's destinations" true (C.configured_destinations () = named))
 ;;
 
+(* What the settings page says beside a switch of the lane, for a workspace
+   whose file turns it on. *)
+let switch_problem key =
+  (Masc_test_deps.settings_field
+     ~runtime_toml:(Printf.sprintf "[typesafeai]\n%s = true\n" key)
+     ("typesafeai." ^ key)).problem
+;;
+
+(* The lane's own switch and one for each question asked of it. *)
+let switches =
+  [ "enabled"
+  ; "board_attention"
+  ; "context_review"
+  ; "skill_applicability"
+  ; "workspace_memory_selection_enabled"
+  ]
+;;
+
+let switches_with_a_problem () =
+  List.filter (fun key -> Option.is_some (switch_problem key)) switches
+;;
+
 (* A destination is asked only when the variable it names holds a key. The
    armed ones keep the table's order, so a first destination without a key
    leaves the second to be asked first. *)
@@ -494,9 +516,13 @@ let test_only_destinations_with_a_key_are_armed () =
       with_second (Some "k-openrouter") (fun () ->
         Alcotest.(check (list string)) "the second alone is armed"
           [ "https://fixture.invalid/openrouter|~typesafe/jev-latest|k-openrouter" ]
-          (armed ()));
+          (armed ());
+        Alcotest.(check (list string)) "a lane with one key has nothing to report" []
+          (switches_with_a_problem ()));
       with_second None (fun () ->
         Alcotest.(check (list string)) "no key anywhere" [ "no_armed_destination" ] (armed ());
+        Alcotest.(check (list string)) "every switch that is on without a key says why nothing is asked"
+          switches (switches_with_a_problem ());
         Alcotest.(check int) "a lane that is simply off singles nothing out" 0
           (List.length (C.unarmed_destinations ())))))
 ;;
@@ -541,7 +567,9 @@ let test_each_gate_has_its_own_switch () =
         (true, true) (gates ()));
     with_policy (policy ~enabled:false ~context_review:true ()) (fun () ->
       Alcotest.(check (pair bool bool)) "the lane off turns both gates off"
-        (false, false) (gates ())));
+        (false, false) (gates ());
+      Alcotest.(check (list string)) "every question that is on says the lane under it is off"
+        (List.tl switches) (switches_with_a_problem ())));
   with_key None (fun () ->
     with_policy (policy ~context_review:true ()) (fun () ->
       Alcotest.(check (pair bool bool)) "without a key neither gate is on"

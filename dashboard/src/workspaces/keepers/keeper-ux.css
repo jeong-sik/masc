@@ -89,7 +89,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  align-self: flex-start;
+  flex: none;
   padding: var(--sp-1) var(--sp-2);
   border: 1px dashed var(--line-2);
   border-radius: var(--radius-sm);
@@ -98,6 +98,20 @@
   font-size: var(--fs-12);
   font-weight: 500;
   cursor: pointer;
+}
+
+.kp-config-defaults-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.kp-config-defaults-names {
+  overflow: hidden;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .kp-config-defaults-toggle:hover {

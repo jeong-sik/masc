@@ -1129,7 +1129,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
 (* The roster lists two keepers that have no row in the fleet table: one
    whose meta did not read, sent with only its name and the read error, and
    one declared in config that has never started, sent with only its name and
-   the checks it still needs. Each gets a line under the table instead, up to
+   what stands before its first start. Each gets a line under the table instead, up to
    a third of the card; unreadable ones come first. *)
 let rowless_lines_max = 3
 
@@ -1146,13 +1146,12 @@ let split_rowless_area ~(model : Model.t) (rect : Rect.t) =
   let h = Int.min (Int.min n rowless_lines_max) (rect.h / 3) in
   if h <= 0 then (rect, Rect.empty) else Rect.split_v rect ~top_h:(rect.h - h)
 
+(* The server lists both checks for every Keeper that never started, so they
+   tell one from another no more than the line's first words do. *)
 let preparation_requirement_say = function
-  | Wire_keepers_roster.Runtime_check_required ->
-      Say.make ~ko:"모델 연결 확인" ~en:"check model connection"
-  | Wire_keepers_roster.Sandbox_check_required ->
-      Say.make ~ko:"샌드박스 확인" ~en:"check sandbox"
+  | Wire_keepers_roster.Runtime_check_required | Wire_keepers_roster.Sandbox_check_required -> None
   | Wire_keepers_roster.Declaration_invalid ->
-      Say.make ~ko:"선언 수정 필요" ~en:"fix declaration"
+      Some (Say.make ~ko:"선언 수정 필요" ~en:"fix declaration")
 
 let rowless_line ~(theme : Theme.t) ~bg ~lang = function
   | Unreadable_line (u : Wire_keepers_roster.unreadable_keeper) ->
@@ -1167,7 +1166,7 @@ let rowless_line ~(theme : Theme.t) ~bg ~lang = function
       in
       let words =
         Say.make ~ko:"시작 안 함" ~en:"not started"
-        :: List.map preparation_requirement_say d.requirements
+        :: List.filter_map preparation_requirement_say d.requirements
       in
       ( style,
         Printf.sprintf "%s %s: %s" (Glyph.to_utf8 Glyph.Live_idle) d.name

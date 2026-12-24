@@ -9,6 +9,8 @@ export interface SettingsSectionSpec {
   readonly holds: readonly string[]
   /** Starts closed: a person rarely has a reason to change these. */
   readonly closed?: true
+  /** What a person does somewhere else before these values matter. */
+  readonly note?: BilingualCopy
 }
 
 export interface SettingsPageSpec {
@@ -53,7 +55,10 @@ export const SETTINGS_PAGES = [
     about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
     sections: [
       { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['web_search.provider_order'] },
-      { id: 'keys', title: { ko: '키와 주소', en: 'Keys and address' }, holds: ['web_search.searxng_url', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
+      { id: 'keys', title: { ko: '키와 주소', en: 'Keys and address' }, note: {
+        ko: '키는 화면에 적지 않습니다. 서버를 켜는 셸에 환경변수로 넣고 `masc restart`로 다시 시작합니다.',
+        en: 'Keys are not typed here. Set them as environment variables in the shell that runs `masc restart`.',
+      }, holds: ['web_search.searxng_url', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
       { id: 'time', title: { ko: '시간', en: 'Time' }, holds: ['web_search.timeout_sec', 'web_search.cache_ttl_sec'] },
       { id: 'addresses', title: { ko: '서비스 주소', en: 'Service addresses' }, holds: ['web_search'], closed: true },
     ],
@@ -63,7 +68,7 @@ export const SETTINGS_PAGES = [
     title: { ko: 'Keeper · 자율 실행', en: 'Keepers & Autonomy' },
     about: { ko: 'Keeper가 스스로 일을 시작하는 때와 한 턴의 크기를 정합니다.', en: 'Choose when Keepers start work by themselves and how large a turn is.' },
     sections: [
-      { id: 'start', title: { ko: '스스로 시작하기', en: 'Starting by itself' }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
+      { id: 'start', title: { ko: '일을 시작하는 때', en: 'When a Keeper starts work' }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
       { id: 'stalled', title: { ko: '멈춘 턴', en: 'Stalled turns' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
       { id: 'turn', title: { ko: '한 턴의 크기', en: 'Size of a turn' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'wiki_contents.enabled'] },
       { id: 'answers', title: { ko: '모델의 답', en: 'Model answers' }, holds: ['turn.enable_thinking', 'turn.temperature', 'turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec'] },
@@ -83,11 +88,12 @@ export const SETTINGS_PAGES = [
   {
     id: 'board-memory',
     title: { ko: '게시판 · 기억', en: 'Board & Memory' },
-    about: { ko: 'Keeper 기억의 크기와 새 글을 어느 Keeper에게 보일지 정합니다.', en: 'Choose how large Keeper memory is and which Keepers see a new post.' },
+    about: { ko: '새 글을 어느 Keeper에게 보일지와 Keeper 기억의 크기를 정합니다.', en: 'Choose which Keepers see a new post and how large Keeper memory is.' },
     sections: [
+      { id: 'board', title: { ko: '게시판', en: 'Board' }, holds: ['typesafeai.board_attention', 'typesafeai.board_attention_confidence_floor'] },
       { id: 'memory', title: { ko: 'Keeper 기억', en: 'Keeper memory' }, holds: ['memory_os.recall', 'memory_os.digest_max_bytes', 'memory_os.librarian', 'memory_os.read_max_turns', 'memory_os.facts_max_bytes', 'memory_os'] },
-      { id: 'typesafeai', title: { ko: 'TypeSafe AI에 맡기는 판단', en: 'What TypeSafe AI decides' }, holds: ['typesafeai'] },
-      { id: 'board', title: { ko: '게시판 저장', en: 'Saving the board' }, holds: ['board'], closed: true },
+      { id: 'typesafeai', title: { ko: 'TypeSafe AI (판단을 맡기는 외부 서비스)', en: 'TypeSafe AI (an outside service that decides)' }, holds: ['typesafeai.enabled', 'typesafeai.destinations', 'typesafeai.excluded_keepers', 'typesafeai'] },
+      { id: 'board-store', title: { ko: '게시판 저장', en: 'Writing the Board' }, holds: ['board'], closed: true },
       { id: 'candle', title: { ko: 'Candle', en: 'Candle' }, holds: ['candle'], closed: true },
     ],
   },
@@ -98,8 +104,9 @@ export const SETTINGS_PAGES = [
     sections: [
       { id: 'attachments', title: { ko: '받는 첨부 파일', en: 'Received attachments' }, holds: ['attachments'] },
       { id: 'made', title: { ko: 'Keeper가 만들거나 건네는 파일', en: 'Files a Keeper makes or hands over' }, holds: ['generated_media', 'peer_artifact'] },
-      { id: 'vision', title: { ko: '이미지 읽기', en: 'Reading images' }, holds: ['vision.max_image_bytes', 'vision.max_dimension', 'vision.max_output_tokens', 'vision', 'media_readers'] },
+      { id: 'vision', title: { ko: '이미지 읽기', en: 'Reading images' }, holds: ['vision.max_image_bytes', 'vision.max_dimension', 'vision.max_output_tokens', 'media_readers'] },
       { id: 'voice', title: { ko: '음성', en: 'Voice' }, holds: ['voice_bridge', 'voice'] },
+      { id: 'vision-retry', title: { ko: '이미지를 읽지 못했을 때', en: 'When an image cannot be read' }, holds: ['vision'], closed: true },
     ],
   },
   {
@@ -107,7 +114,10 @@ export const SETTINGS_PAGES = [
     title: { ko: '샌드박스', en: 'Sandbox' },
     about: { ko: 'Keeper가 일하는 실행 환경의 크기와 격리를 정합니다.', en: 'Set the size and isolation of the environment a Keeper works in.' },
     sections: [
-      { id: 'microvm', title: { ko: 'microVM에서 일하는 Keeper', en: 'Keepers in a microVM' }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_remove_timeout_sec'] },
+      { id: 'microvm', title: { ko: 'microVM에서 일하는 Keeper', en: 'Keepers in a microVM' }, note: {
+        ko: 'microVM과 Docker 가운데 어디서 일할지는 Keeper마다 그 Keeper 설정의 「샌드박스 · 도구」에서 고릅니다.',
+        en: 'The settings of each Keeper choose between a microVM and Docker.',
+      }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_remove_timeout_sec'] },
       { id: 'container', title: { ko: 'Docker 컨테이너에서 일하는 Keeper', en: 'Keepers in a Docker container' }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
       { id: 'isolation', title: { ko: '격리와 시작 전 확인', en: 'Isolation and checks before start' }, holds: ['sandbox.preflight_enabled', 'sandbox.require_rootless', 'sandbox.require_userns', 'sandbox.seccomp_profile'] },
       { id: 'ssh', title: { ko: 'SSH 서버', en: 'SSH servers' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'exec.ssh.pools', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
@@ -120,11 +130,11 @@ export const SETTINGS_PAGES = [
     title: { ko: '서버 · 네트워크', en: 'Server & Network' },
     about: { ko: '서버 주소와 인증서, 받아들이는 요청의 양을 정합니다.', en: 'Set the server address, its certificate and how many requests it takes.' },
     sections: [
-      { id: 'address', title: { ko: '주소', en: 'Address' }, holds: ['transport.http_base_url', 'transport.host', 'transport.https_port', 'transport.tls_cert_file', 'transport.tls_key_file', 'transport.dev_mutation_origins'] },
+      { id: 'address', title: { ko: '주소', en: 'Address' }, holds: ['transport.http_base_url', 'transport.host', 'transport.https_port', 'transport.tls_cert_file', 'transport.tls_key_file'] },
       { id: 'limits', title: { ko: '받아들이는 요청의 양', en: 'Requests it takes' }, holds: ['transport.rate_limit_per_sec', 'transport.rate_burst', 'transport.agent_rate_limit_per_sec', 'transport.agent_rate_burst', 'transport.max_body_bytes', 'transport.channel_gate_max_content_bytes'] },
       { id: 'shutdown', title: { ko: '켜고 끄기', en: 'Start and stop' }, holds: ['bootstrap', 'shutdown'] },
       { id: 'sessions', title: { ko: 'MCP 세션', en: 'MCP sessions' }, holds: ['session', 'transport.list_page_size'], closed: true },
-      { id: 'dashboard', title: { ko: '대시보드 응답', en: 'Dashboard responses' }, holds: ['dashboard', 'operator', 'tui'], closed: true },
+      { id: 'dashboard', title: { ko: '대시보드', en: 'Dashboard' }, holds: ['dashboard', 'operator', 'tui', 'transport.dev_mutation_origins'], closed: true },
       { id: 'connections', title: { ko: '연결과 버퍼', en: 'Connections and buffers' }, holds: ['transport', 'host_pressure', 'supervisor'], closed: true },
     ],
   },

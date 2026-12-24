@@ -318,7 +318,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
           <div>
             <h2 className="ap-card-title">${resolveCopy(NAV_L2_SEGMENT_COPY.providers)} (${accounts.length})</h2>
             <p className="ap-card-sub">
-              ${resolveCopy({ ko: '내 개인 Keeper가 답할 때만 쓰는 구독과 API 키입니다.', en: 'Subscriptions and API keys that only your personal Keepers answer with.' })}
+              ${resolveCopy({ ko: '나만 쓰는 개인 Keeper가 답할 때 쓰는 구독과 API 키입니다.', en: 'Subscriptions and API keys that only your personal Keepers answer with.' })}
             </p>
           </div>
           <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>

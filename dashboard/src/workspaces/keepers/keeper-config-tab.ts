@@ -565,7 +565,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             <fieldset className="kp-pill-row" disabled=${activity === 'apply' || activity === 'preview'}>
               ${editedCount > 0 && html`<span className="kp-pill" data-tone="brass">저장하지 않은 변경 ${editedCount}개</span>`}
               <button type="button" className="btn-ghost btn-compact" data-testid="keeper-config-show-keys" aria-pressed=${showKeys ? 'true' : 'false'}
-                title="각 설정의 키를 함께 보여 줍니다." onClick=${() => setShowKeys((on) => !on)}>파일 속 이름 보기</button>
+                title="각 설정이 이 Keeper의 설정 파일에 적히는 이름을 함께 보여 줍니다." onClick=${() => setShowKeys((on) => !on)}>설정 파일의 키 이름 보기</button>
               <${KeeperSchemaRefresh}
                 hasEdits=${editedCount > 0 || allFields.some(field => hasHiddenListEdit(field, drafts[field.full_key]))}
                 reading=${reading}

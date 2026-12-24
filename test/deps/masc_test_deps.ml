@@ -294,6 +294,27 @@ let with_saved_value name value f =
     | None -> Config_boot_overrides.clear name)
 ;;
 
+(** The setting [full_key] as the settings page reads it, from a new workspace
+    whose runtime.toml is [runtime_toml]. *)
+let settings_field ~runtime_toml full_key : Masc.Config_schema_projection.field_spec =
+  let base_path = Filename.temp_dir "masc-test-settings-" "" in
+  let path = Filename.concat base_path ".masc/config/runtime.toml" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_text path (fun file -> Out_channel.output_string file runtime_toml);
+  match Masc.Config_schema_projection.(read ~base_path ~target:Target_runtime ()) with
+  | Error _ -> Alcotest.failf "the settings of a workspace were not read for %s" full_key
+  | Ok schema ->
+    (match
+       List.concat_map
+         (fun (category : Masc.Config_schema_projection.category_spec) -> category.fields)
+         schema.categories
+       |> List.find_opt (fun (field : Masc.Config_schema_projection.field_spec) ->
+         String.equal field.full_key full_key)
+     with
+     | Some field -> field
+     | None -> Alcotest.failf "the settings do not list %s" full_key)
+;;
+
 (** The [typesafeai] table of the runtime.toml this build carries, which a
     runtime.toml without the table reads. A test that needs a whole policy
     starts from it and changes what it is about. *)

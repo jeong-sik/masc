@@ -154,7 +154,8 @@ let test_the_refusal_of_the_host_resolver_names_the_toml_key () =
    may fail for a value the operator set and for nothing else. *)
 let shown ~configured ~host =
   match Dns.microvm_dns_effective_from ~configured ~host with
-  | Ok text -> text
+  | Ok (Some address) -> Ipaddr.to_string address
+  | Ok None -> "unset"
   | Error _ -> "error"
 ;;
 
@@ -166,13 +167,20 @@ let test_the_settings_surface_fails_only_for_a_value_the_operator_set () =
   check string "named and unusable" "error"
     (shown ~configured:"fe80::1%en0" ~host:(Some "168.126.63.1"));
   (* The cases that stopped the server on the reporter's Mac: nothing named,
-     and a host resolver a guest cannot use, or none. *)
+     and a host resolver a guest cannot use, or none. The reason is told beside
+     the value, never as the value. *)
   List.iter
     (fun host ->
-       let text = shown ~configured:"" ~host in
-       check bool "unset is shown, not raised" true
-         (text <> "error" && String_util.contains_substring text "unusable: "))
-    [ scoped_host; Some "127.0.0.53"; None ]
+       check string "unset is shown, not raised" "unset" (shown ~configured:"" ~host);
+       check bool "with the reason" true
+         (Option.is_some (Dns.microvm_dns_host_problem_from ~configured:"" ~host)))
+    [ scoped_host; Some "127.0.0.53"; None ];
+  check bool "no reason beside a resolver a guest can use" true
+    (Option.is_none
+       (Dns.microvm_dns_host_problem_from ~configured:"" ~host:(Some "168.126.63.1")));
+  check bool "no reason beside a value of the operator's" true
+    (Option.is_none
+       (Dns.microvm_dns_host_problem_from ~configured:"168.126.63.1" ~host:scoped_host))
 ;;
 
 (* ── runtime.toml ───────────────────────────────────────────────────── *)
@@ -219,6 +227,19 @@ let test_the_registry_row_reads_through_the_surface () =
   with_file_dns "fe80::1%en0" (fun () ->
     check bool "an unusable value is a configuration error" true
       (dns_row_error () <> `Null))
+;;
+
+(* The settings page empties a text setting by writing blank text, and the
+   reader takes that as none. Both spellings meet the same host resolver, which
+   a guest can use on some hosts and not on others. *)
+let test_a_blank_nameserver_has_the_reason_an_absent_one_has () =
+  let problem runtime_toml =
+    (Masc_test_deps.settings_field ~runtime_toml "sandbox.microvm_dns").problem
+  in
+  with_file_dns "" (fun () ->
+    let reason = Dns.microvm_dns_host_problem () in
+    check (option string) "absent" reason (problem "");
+    check (option string) "blank" reason (problem "[sandbox]\nmicrovm_dns = \"\"\n"))
 ;;
 
 (* ── the boot ───────────────────────────────────────────────────────── *)
@@ -290,6 +311,8 @@ let () =
             test_runtime_toml_sandbox_table_seeds_the_nameserver
         ; test_case "the registry row reads through the surface" `Quick
             test_the_registry_row_reads_through_the_surface
+        ; test_case "blank text has the reason of none" `Quick
+            test_a_blank_nameserver_has_the_reason_an_absent_one_has
         ] )
     ; ( "boot"
       , [ test_case "only a boot that spells --dns reads the setting" `Quick

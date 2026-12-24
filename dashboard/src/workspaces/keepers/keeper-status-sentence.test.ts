@@ -66,6 +66,14 @@ describe('the Keeper status sentence', () => {
     expect(read({ phase: 'stopped' }).next).toBeNull()
   })
 
+  it('sends a Keeper that never started to its start button unless its declaration does not read', () => {
+    const start = read({ phase: 'stopped' }, { restartButton: 'boot' }).next
+    // The server lists both checks for every such Keeper, whatever their state.
+    const checks = ['runtime_check_required', 'sandbox_check_required'] as const
+    expect(read({ declaration: { requirements: checks } }, { restartButton: 'boot' }).next).toBe(start)
+    expect(read({ declaration: { requirements: ['declaration_invalid', ...checks] } }, { restartButton: 'boot' }).next).not.toBe(start)
+  })
+
   it('says it does not know when a reading is missing or outside the words the server writes', () => {
     expect(read({ phase: 'idle' })).toEqual({ tone: 'unknown', says: '지금 상태를 읽지 못했습니다.', next: null })
     expect(read({ health: 'degraded' }).tone).toBe('unknown')

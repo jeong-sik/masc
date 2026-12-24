@@ -340,7 +340,7 @@ describe('KeeperSlackBotSection', () => {
 
     answerConnector(slackRow([]))
     const none = render(html`<${KeeperSlackCards} keeperName="mina" canManagePeople=${false} />`)
-    expect(await none.findByText(/등록된 전용 봇이 없습니다/)).toBeTruthy()
+    expect(await none.findByTestId('keeper-slack-bot-none')).toBeTruthy()
     expect(none.queryByText(words)).toBeNull()
   })
 })

@@ -85,17 +85,18 @@ let redact_json_strings = Secret_patterns.redact_json_strings
 let redact_json_value =
   Secret_patterns.redact_json_with ~on_string:(map_marker_preview redact_patterns)
 
-let preview_of_json ?(max_len = default_max_len) (json : Yojson.Safe.t) =
-  Yojson.Safe.to_string (redact_json_value json) |> redact_preview ~max_len
+(* A key block is found by its first line, which the mask over the value of
+   [KEY=] would cover, so the shapes of secrets go first. *)
+let redact_input_json input = redact_json_value input |> Command_secret_mask.redact_json
 
 let redact_tool_input ~tool_name:_ (input : Yojson.Safe.t) : string option =
-  Some (preview_of_json input)
+  Some (Yojson.Safe.to_string (redact_input_json input) |> redact_preview)
 
 let redact_tool_output ~tool_name:_ (output : string) : string option =
   Some (redact_preview output)
 
 let redacted_tool_input_json ~tool_name:_ input =
-  Some (input |> redact_json_value |> preview_json_strings)
+  Some (input |> redact_input_json |> preview_json_strings)
 
 let redacted_tool_output_json ~tool_name:_ output =
   let redacted =

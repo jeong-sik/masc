@@ -372,3 +372,27 @@ and redact_arguments arguments =
   in
   List.rev reversed
 ;;
+
+let rec map_strings on_string = function
+  | `String text -> `String (on_string text)
+  | `Assoc fields ->
+    `Assoc (List.map (fun (key, value) -> key, map_strings on_string value) fields)
+  | `List items -> `List (List.map (map_strings on_string) items)
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as json -> json
+;;
+
+(* [redact_text] masks a header to the end of its line, and printed arguments are
+   one line: the text it leaves may be no JSON, with a secret in front of the
+   header still in it. So each string is masked before the arguments are printed.
+   It then runs on the whole text as well, so that what it hid before stays
+   hidden. *)
+let redact_printed_arguments ~redact_text text =
+  match Yojson.Safe.from_string text with
+  | exception Yojson.Json_error _ -> redact_text text
+  | json ->
+    let strings_masked = map_strings redact_text json in
+    let masked = redact_json strings_masked in
+    if Yojson.Safe.equal strings_masked masked
+    then redact_text text
+    else redact_text (Yojson.Safe.to_string masked)
+;;

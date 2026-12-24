@@ -254,6 +254,29 @@ let test_public_protocol_error_keeps_kind_without_diagnostic () =
     (E.redact_content ~redact_text:Fun.id original = original)
 ;;
 
+let test_whole_arguments_hide_the_secrets_of_a_command () =
+  let occurrence : E.tool_stream_occurrence =
+    { stream_scope = 0; provider_message_id = None; block_index = 0 } in
+  let text = Yojson.Safe.to_string (`Assoc [ "command", `String "tool --password fakepw99 && DB_PASSWORD=fakepw88 deploy" ]) in
+  let start =
+    E.Tool_call_start { occurrence; tool_call_id = Some "call-1"; tool_call_name = "Execute" } in
+  let original =
+    E.Tool_call_args_snapshot { occurrence; tool_call_id = Some "call-1"; snapshot = text } in
+  let hides label text =
+    List.iter
+      (fun value -> check bool (label ^ " hides " ^ value) false (Astring.String.is_infix ~affix:value text))
+      [ "fakepw99"; "fakepw88" ];
+    check bool (label ^ " keeps the command") true (Astring.String.is_infix ~affix:"deploy" text)
+  in
+  hides "journal"
+    (Yojson.Safe.to_string (L.keeper_chat_event_to_json (E.public_content ~redact_text:Fun.id original)));
+  let project state event = Projection.project ~seq:0 ~timestamp:11. ~redact_text:Fun.id state event in
+  let state, _ = project Projection.initial (E.Run_started { run_id = "run-1"; thread_id = "keeper:one" }) in
+  let state, _ = project state start in
+  let _, frames = project state original in
+  hides "wire" (String.concat "" (List.map (fun (_, frame) -> Ag_ui.event_to_sse frame) frames))
+;;
+
 let test_public_protocol_error_uses_kind_specific_safe_messages () =
   let check_kind kind ~expected_distinct_from_default =
     let error : E.stream_protocol_error =
@@ -381,6 +404,7 @@ let () =
       test_case "approval masks a value that holds the scheme" `Quick test_approval_masks_a_value_that_holds_the_scheme;
       test_case "legacy empty error preserves a safe terminal fact" `Quick test_legacy_empty_error_has_safe_public_terminal;
       test_case "protocol error retains typed kind and safe message" `Quick test_public_protocol_error_keeps_kind_without_diagnostic;
+      test_case "whole arguments hide the secrets of a command" `Quick test_whole_arguments_hide_the_secrets_of_a_command;
       test_case "timeout and incomplete protocol errors use kind-specific safe messages" `Quick test_public_protocol_error_uses_kind_specific_safe_messages;
       test_case "autonomous failure log keeps captured exact secrets private" `Quick test_autonomous_failure_redacts_log_with_captured_snapshot;
       test_case "autonomous cancellation has no failed-turn diagnostic" `Quick test_autonomous_cancel_has_no_failure_diagnostic]]

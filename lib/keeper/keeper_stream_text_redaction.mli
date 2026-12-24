@@ -38,6 +38,9 @@
 
     A whole-value [TextSnapshot] or [InputJsonSnapshot] replaces its channel's
     unpublished delta tail and is redacted with {!Keeper_secret_redaction.redact_text}.
+    In an [InputJsonSnapshot] the secrets a command is given are masked as well
+    ({!Command_secret_mask.redact_printed_arguments}). Arguments that arrive as
+    [InputJsonDelta] do not get this mask: no part of them is whole.
     It does not release superseded fragments or touch another channel. This
     module does not coalesce whole snapshot events or perform snapshot-to-delta
     reconciliation. A thinking signature, a redacted

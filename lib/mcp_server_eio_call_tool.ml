@@ -57,6 +57,11 @@ let activity_tool_called_payload ~tool_name ~success ~duration_ms ~source
   let activity_string_field key =
     match Safe_ops.json_string_opt key arguments with
     | Some value ->
+        let value =
+          if Command_secret_mask.names_command key
+          then Observability_redact.redact_text value |> Command_secret_mask.redact_command
+          else value
+        in
         let preview = activity_preview_string value in
         if String.trim preview <> "" then Some (key, `String preview) else None
     | None -> None

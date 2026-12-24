@@ -53,3 +53,10 @@ val redact_json : Yojson.Safe.t -> Yojson.Safe.t
     depth. In a list, the argument after a secret flag is its
     value, and is masked under the same conditions. All other text is left as it
     is. *)
+
+val redact_printed_arguments : redact_text:(string -> string) -> string -> string
+(** The whole arguments of a call, printed as JSON, for a reader of the chat:
+    [redact_text] as before, and {!redact_json}. It hides all that [redact_text]
+    alone hides. Arguments in which a command is given no secret, and a text that
+    is no JSON, get [redact_text] alone. A part of the arguments is such a text:
+    the value of [--password] can be in the next part. *)

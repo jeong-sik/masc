@@ -321,7 +321,8 @@ let public_protocol_error_message_of_kind = function
   | Sse_unsupported_response ->
       public_protocol_error_message
 
-let map_content ~public_errors ~redact_text ~redact_approval_args ~redact_approval_text = function
+let map_content ~public_errors ~redact_text ~redact_whole_args ~redact_approval_args
+      ~redact_approval_text = function
   | Text_delta delta -> Text_delta {delta with text = redact_text delta.text}
   | Event_error event ->
       let message =
@@ -344,7 +345,7 @@ let map_content ~public_errors ~redact_text ~redact_approval_args ~redact_approv
         event_type = if public_errors then None else Option.map redact_text event.event_type}
   | Tool_call_args event -> Tool_call_args {event with delta=redact_text event.delta}
   | Tool_call_args_snapshot event ->
-      Tool_call_args_snapshot {event with snapshot=redact_text event.snapshot}
+      Tool_call_args_snapshot {event with snapshot=redact_whole_args event.snapshot}
   | Native_tool_end (tool, completion) ->
       Native_tool_end (tool, Runtime_native_tools.redact_completion redact_text completion)
   | Native_tool_progress (tool, progress) ->
@@ -373,6 +374,7 @@ let map_content ~public_errors ~redact_text ~redact_approval_args ~redact_approv
 
 let mask_content ~public_errors ~redact_text =
   map_content ~public_errors ~redact_text
+    ~redact_whole_args:(Command_secret_mask.redact_printed_arguments ~redact_text)
     ~redact_approval_args:(Approval_text_mask.redact_arguments ~redact_text)
     ~redact_approval_text:(Approval_text_mask.redact ~redact_text)
 ;;
@@ -382,7 +384,7 @@ let public_content ~redact_text event = mask_content ~public_errors:true ~redact
 
 let mask_approval_values redaction =
   let mask = Keeper_secret_redaction.redact_values redaction in
-  map_content ~public_errors:false ~redact_text:Fun.id
+  map_content ~public_errors:false ~redact_text:Fun.id ~redact_whole_args:Fun.id
     ~redact_approval_args:mask ~redact_approval_text:mask
 ;;
 

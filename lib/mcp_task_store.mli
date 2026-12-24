@@ -20,7 +20,11 @@
 
     No wall-clock death: nothing in this module moves a task to a terminal
     status because time passed. The wire [ttlMs] is [null] (unlimited) and
-    there is no reaper. Only {!transition} changes a status.
+    there is no reaper. {!transition} records what the work did, and {!poll}
+    ends a task that nobody is working on any more. Which is the case is read
+    from a lock file next to the record, [<taskId>.lock], that the working
+    process holds: the system frees it when that process dies, however long
+    the work takes.
 
     Cancellation is a request. {!request_cancel} does not stop the work and
     does not change the status: it leaves a [statusMessage] that says so, and
@@ -84,17 +88,37 @@ val default_poll_interval_ms : int
 (** Suggested client poll interval, [1000]. *)
 
 val create :
+  sw:Eio.Switch.t ->
   base_path:string ->
   owner:owner ->
   tool_name:string ->
   now:string ->
   (record, error) result
-(** Mint a fresh id and persist a [Working] record. [Ok] only after the
-    strict atomic write returned; on [Error] no id was handed out. *)
+(** Mint a fresh id, take the task's work lock, and persist a [Working]
+    record. [Ok] only after the strict atomic write returned; on [Error] no id
+    was handed out.
+
+    The lock is held until [sw] releases, or until the process dies. {!poll}
+    reads it as "somebody is still working", so [sw] must cover the work and
+    the {!transition} that records its result, and nothing longer. *)
 
 val get : base_path:string -> owner:owner -> string -> (record, error) result
 (** Read one task from disk. Every call reads the file, so a second server
     process or a restarted one sees the same record. *)
+
+val poll :
+  base_path:string -> owner:owner -> now:string -> string -> (record, error) result
+(** {!get} that also ends an abandoned task. When the record says [Working]
+    and no process holds the task's work lock, the record is read once more
+    and, if it still says [Working], becomes {!interrupted}.
+
+    A lock that could not be checked, or a [Failed] that could not be written,
+    leaves the task as it is and answers [Storage_failed]. *)
+
+val interrupted : status
+(** What a task ends with when nobody is left to record its result. The work
+    may have changed something, so the message does not say that it was
+    undone. *)
 
 val transition :
   base_path:string ->
@@ -105,7 +129,8 @@ val transition :
   (record, error) result
 (** Move a non-terminal task to [status] and persist it. Leaving a terminal
     status is refused with [Already_terminal], including when a different
-    process already settled the task. The
+    process already settled the task. A terminal [status] also removes the
+    task's lock file, after the record was written. The
     executor that owns the work calls this; it takes no [owner] because the
     work, not the polling client, reports progress. *)
 

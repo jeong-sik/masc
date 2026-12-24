@@ -3,8 +3,8 @@
     Pinned here: the id is on disk before {!Mcp_task_store.create} returns,
     a fresh read by id (what a reconnected client or restarted server does)
     sees the same record, terminal statuses never move, a cancel request
-    neither ends a task nor hides its real result, and no status changes
-    because time passed. *)
+    neither ends a task nor hides its real result, no status changes because
+    time passed, and a task whose worker is gone ends as failed. *)
 
 module S = Masc.Mcp_task_store
 
@@ -47,7 +47,8 @@ let read_disk_status ~base_path task_id =
 
 let test_create_is_on_disk_before_it_returns () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   check bool_ "record file exists when create returns" true
     (Sys.file_exists (record_file ~base_path r.task_id));
   check string_ "persisted status" "working" (read_disk_status ~base_path r.task_id);
@@ -57,7 +58,8 @@ let test_create_is_on_disk_before_it_returns () =
 
 let test_a_fresh_read_by_id_sees_the_same_record () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let _ =
     ok_or_fail
       (S.transition ~base_path ~task_id:r.task_id ~status_message:"round 2 of 3"
@@ -80,8 +82,9 @@ let test_a_fresh_read_by_id_sees_the_same_record () =
 
 let test_a_finished_task_carries_its_outcome () =
   with_base @@ fun base_path ->
+  Eio.Switch.run @@ fun sw ->
   let finish ?status_message status =
-    let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+    let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
     ignore
       (ok_or_fail (S.transition ~base_path ~task_id:r.task_id ?status_message ~now:t1 status));
     let expected_name = S.status_wire_name status in
@@ -105,7 +108,8 @@ let test_a_finished_task_carries_its_outcome () =
 
 let test_a_terminal_status_never_moves () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let _ =
     ok_or_fail
       (S.transition ~base_path ~task_id:r.task_id ~now:t1 (S.Completed `Null))
@@ -123,7 +127,8 @@ let test_a_terminal_status_never_moves () =
 
 let test_a_cancel_request_keeps_the_real_result () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let asked = ok_or_fail (S.request_cancel ~base_path ~owner ~task_id:r.task_id ~now:t1) in
   check string_ "the work goes on" "working" (S.status_wire_name asked.status);
   check bool_ "and the task says why" true (Option.is_some asked.status_message);
@@ -138,7 +143,8 @@ let test_a_cancel_request_keeps_the_real_result () =
 
 let test_another_caller_sees_not_found () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   check string_ "get" "not_found" (error_name (S.get ~base_path ~owner:stranger r.task_id));
   check string_ "cancel" "not_found"
     (error_name (S.request_cancel ~base_path ~owner:stranger ~task_id:r.task_id ~now:t1));
@@ -163,7 +169,8 @@ let test_ids_are_checked_before_any_path_is_built () =
 
 let test_unreadable_records_are_errors_not_defaults () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let path = record_file ~base_path r.task_id in
   let rewrite name value =
     let json =
@@ -228,7 +235,8 @@ let result_fields json =
 
 let test_get_answers_from_disk () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let json = call ~base_path M.Get (task_param r.task_id) in
   check yojson "result is the task"
     (`Assoc (("resultType", `String "complete") :: S.task_fields r))
@@ -239,7 +247,8 @@ let empty_acknowledgement = `Assoc [ "resultType", `String "complete" ]
 
 let test_update_and_cancel_only_acknowledge () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
   let acknowledges label method_ =
     check yojson label empty_acknowledgement
       (`Assoc (result_fields (call ~base_path method_ (task_param r.task_id))))
@@ -263,7 +272,8 @@ let test_update_and_cancel_only_acknowledge () =
 
 let test_the_extension_must_be_declared_on_the_request () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
   let params meta = Some (`Assoc (("taskId", `String r.task_id) :: meta)) in
   let capabilities value =
     [ "_meta", `Assoc [ Mcp_transport_protocol.client_capabilities_meta_key, value ] ]
@@ -297,7 +307,8 @@ let test_the_extension_must_be_declared_on_the_request () =
 
 let test_bad_requests_are_invalid_params () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let never_issued = task_param ("mcptask-" ^ String.make 32 'b') in
   List.iter
     (fun (label, json) ->
@@ -383,7 +394,10 @@ let test_start_answers_before_the_call_finishes () =
   Eio.Promise.await settled;
   check Alcotest.int "ran once" 1 !calls;
   check Alcotest.bool "job resources released before settlement" true !released;
-  check string_ "completed when the call returned" "completed" (read_disk_status ~base_path task_id)
+  check string_ "completed when the call returned" "completed" (read_disk_status ~base_path task_id);
+  check bool_ "a finished task leaves no lock file" false
+    (Sys.file_exists
+       (Filename.chop_suffix (record_file ~base_path task_id) ".json" ^ ".lock"))
 
 let test_a_raising_call_is_recorded_as_failed () =
   with_base @@ fun base_path ->
@@ -449,6 +463,120 @@ let test_shutdown_before_worker_starts_is_recorded () =
     check string_ "shutdown is terminal" "failed" (read_disk_status ~base_path task_id)
   | None -> Alcotest.fail "expected a persisted task"
 
+(* --- the work lock --------------------------------------------------------- *)
+
+let lock_file ~base_path task_id =
+  Filename.chop_suffix (record_file ~base_path task_id) ".json" ^ ".lock"
+
+let permissions path = (Unix.stat path).Unix.st_perm land 0o777
+let poll ~base_path task_id = S.poll ~base_path ~owner ~now:t2 task_id
+
+let check_abandoned ~base_path task_id =
+  let r = ok_or_fail (poll ~base_path task_id) in
+  check yojson "the poll answers that the result is lost"
+    (`Assoc
+        [ "code", `Int (-32603)
+        ; "message", `String "The server could not record a result. The work may have run."
+        ])
+    (member "error" (task_json r));
+  check string_ "and records it" "failed" (read_disk_status ~base_path task_id);
+  check bool_ "the lock file is gone" false (Sys.file_exists (lock_file ~base_path task_id))
+
+let test_a_working_task_nobody_holds_becomes_failed () =
+  with_base @@ fun base_path ->
+  let task_id =
+    Eio.Switch.run @@ fun sw ->
+    let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+    check Alcotest.int "record is private" 0o600
+      (permissions (record_file ~base_path r.task_id));
+    check Alcotest.int "lock file is private" 0o600
+      (permissions (lock_file ~base_path r.task_id));
+    check string_ "held: still working" "working"
+      (S.status_wire_name (ok_or_fail (poll ~base_path r.task_id)).status);
+    check string_ "a stranger's poll learns nothing" "not_found"
+      (error_name (S.poll ~base_path ~owner:stranger ~now:t2 r.task_id));
+    r.task_id
+  in
+  check string_ "nothing changed before a poll" "working" (read_disk_status ~base_path task_id);
+  check_abandoned ~base_path task_id
+
+let test_a_missing_lock_file_reads_as_released () =
+  with_base @@ fun base_path ->
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+  Unix.unlink (lock_file ~base_path r.task_id);
+  check_abandoned ~base_path r.task_id
+
+let test_a_failed_check_changes_nothing () =
+  with_base @@ fun base_path ->
+  let task_id =
+    Eio.Switch.run @@ fun sw ->
+    (ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_verify" ~now:t0)).task_id
+  in
+  let unanswered label =
+    check (Alcotest.option Alcotest.int) label (Some (-32603))
+      (error_code (call ~base_path M.Get (task_param task_id)));
+    check string_ (label ^ ": still working") "working" (read_disk_status ~base_path task_id)
+  in
+  let lock_path = lock_file ~base_path task_id in
+  Unix.chmod lock_path 0o644;
+  unanswered "the lock cannot be opened";
+  Unix.chmod lock_path 0o600;
+  let records_lock = Filename.concat (Filename.dirname lock_path) ".records.lock" in
+  Unix.unlink records_lock;
+  Unix.mkdir records_lock 0o700;
+  unanswered "failed cannot be written";
+  Unix.rmdir records_lock;
+  check_abandoned ~base_path task_id
+
+let test_an_outcome_that_was_not_written_becomes_failed () =
+  with_base @@ fun base_path ->
+  Eio.Switch.run @@ fun sw ->
+  let records_lock =
+    Filename.concat (Filename.dirname (record_file ~base_path "x")) ".records.lock"
+  in
+  let settled, set_settled = Eio.Promise.create () in
+  let response =
+    R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
+      ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0) ~id:(`Int 9)
+      (fun _task_sw ->
+        (* Writing the outcome needs this lock, and a directory cannot be one. *)
+        Unix.unlink records_lock;
+        Unix.mkdir records_lock 0o700;
+        `Assoc [ "result", `Assoc [] ])
+  in
+  let task_id = started_task_id response in
+  Eio.Promise.await settled;
+  Unix.rmdir records_lock;
+  check string_ "the outcome is missing" "working" (read_disk_status ~base_path task_id);
+  check_abandoned ~base_path task_id
+
+let worker_fixture ~base_path =
+  Eio.Switch.run @@ fun sw ->
+  let r = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+  print_endline r.task_id;
+  Eio.Fiber.await_cancel ()
+
+let test_another_process_works_until_it_dies env () =
+  with_base @@ fun base_path ->
+  let manager = Eio.Stdenv.process_mgr env in
+  Eio.Switch.run @@ fun sw ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. @@ fun () ->
+  let input, output = Eio.Process.pipe ~sw manager in
+  let exe = Unix.realpath Sys.executable_name in
+  let worker =
+    Eio.Process.spawn ~sw manager ~stdout:output [ exe; "--worker-fixture"; base_path ]
+  in
+  Eio.Flow.close output;
+  let task_id = Eio.Buf_read.line (Eio.Buf_read.of_flow ~max_size:256 input) in
+  check string_ "working while the other process lives" "working"
+    (S.status_wire_name (ok_or_fail (poll ~base_path task_id)).status);
+  Eio.Process.signal worker Sys.sigkill;
+  (match Eio.Process.await worker with
+   | `Signaled _ -> ()
+   | `Exited code -> Alcotest.failf "worker exited with %d before it was killed" code);
+  check_abandoned ~base_path task_id
+
 let completion_fixture ~base_path ~task_id =
   let lock_observed = Atomic.make false in
   Atomic.set File_lock_eio.on_lock_attempt_fn
@@ -461,13 +589,13 @@ let completion_fixture ~base_path ~task_id =
 
 let test_two_writers_share_a_process_lock env () =
   with_base @@ fun base_path ->
-  let record = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
+  Eio.Switch.run @@ fun sw ->
+  let record = ok_or_fail (S.create ~sw ~base_path ~owner ~tool_name:"masc_verify" ~now:t0) in
   let task_id = record.task_id in
   let path = record_file ~base_path task_id in
   let lock_path = Filename.concat (Filename.dirname path) ".records.lock" in
   let manager = Eio.Stdenv.process_mgr env in
   let clock = Eio.Stdenv.clock env in
-  Eio.Switch.run @@ fun sw ->
   Eio.Time.with_timeout_exn clock 10. @@ fun () ->
   let input, output = Eio.Process.pipe ~sw manager in
   let lines = Eio.Buf_read.of_flow ~max_size:256 input in
@@ -533,6 +661,18 @@ let run_suite env =
         ; Alcotest.test_case "two writers serialize across processes" `Quick
             (test_two_writers_share_a_process_lock env)
         ] )
+    ; ( "work lock"
+      , [ Alcotest.test_case "a working task nobody holds becomes failed" `Quick
+            test_a_working_task_nobody_holds_becomes_failed
+        ; Alcotest.test_case "a missing lock file reads as released" `Quick
+            test_a_missing_lock_file_reads_as_released
+        ; Alcotest.test_case "a failed check changes nothing" `Quick
+            test_a_failed_check_changes_nothing
+        ; Alcotest.test_case "an outcome that was not written becomes failed" `Quick
+            test_an_outcome_that_was_not_written_becomes_failed
+        ; Alcotest.test_case "another process works until it dies" `Quick
+            (test_another_process_works_until_it_dies env)
+        ] )
     ; ( "access"
       , [ Alcotest.test_case "another caller sees not found" `Quick
             test_another_caller_sees_not_found
@@ -571,4 +711,5 @@ let () =
   match Array.to_list Sys.argv with
   | [_; "--completion-fixture"; base_path; task_id] ->
     completion_fixture ~base_path ~task_id
+  | [_; "--worker-fixture"; base_path] -> worker_fixture ~base_path
   | _ -> run_suite env

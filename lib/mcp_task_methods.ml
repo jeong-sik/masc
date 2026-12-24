@@ -49,7 +49,7 @@ let acknowledged ~id = Protocol.make_response ~id (`Assoc [])
 let answer ~base_path ~owner ~now ~id method_ task_id =
   match method_ with
   | Get ->
-    (match S.get ~base_path ~owner task_id with
+    (match S.poll ~base_path ~owner ~now:(now ()) task_id with
      | Ok record -> Protocol.make_response ~id (`Assoc (S.task_fields record))
      | Error e -> store_error ~id e)
   | Update ->

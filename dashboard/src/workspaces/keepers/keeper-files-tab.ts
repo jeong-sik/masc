@@ -333,14 +333,14 @@ function KeeperSharedFolders(props: {
   const folders = inventory.kind === 'value' ? inventory.data.sharedStorage.flatMap(folder => {
     const grant = folder.grants.find(g => g.keeperName === keeperName)
     if (!grant) return []
-    const unverifiedLabel = folder.backend === 'S3' ? '자격 증명 확인 필요' : '경로 확인 필요'
+    const unverifiedLabel = folder.backend === 'S3' ? '키 확인 필요' : '경로 확인 필요'
     const warning = identityWarning(grant) ?? (folder.directoryVerified ? null : unverifiedLabel)
     return [{ folder, grant, warning }]
   }) : []
   return html`
     <section className="kp-shared-folders" aria-label="할당된 공유 폴더">
       <div className="kp-shared-head">
-        <a href=${`#${sharedStoragePath(keeperName)}`}>공유 폴더 · Storage</a>
+        <a href=${`#${sharedStoragePath(keeperName)}`}>공유 폴더</a>
       </div>
       ${notice && html`<div role="status" className="kp-shared-status">${notice}</div>`}
       ${folders.length > 0

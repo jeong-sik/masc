@@ -1,7 +1,7 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
-import { Database, Plus } from 'lucide-react'
+import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { isValidStorageName } from './storage-folder-places'
 import type { S3RegistrationInput } from './storage-grants'
 
 type ProviderChoice = 'CLOUDFLARE_R2' | 'AWS_S3' | 'S3_COMPATIBLE'
@@ -12,18 +12,12 @@ const PROVIDER_OPTIONS: ReadonlyArray<{ readonly id: ProviderChoice; readonly la
   { id: 'S3_COMPATIBLE', label: 'S3 호환 (HTTPS)' },
 ]
 
-const VALID_STORAGE_NAME_RE = /^[a-z0-9._-]+$/
-
 function sanitizeStorageName(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, '-')
     .replace(/^[._-]+|[._-]+$/g, '')
-}
-
-function isValidStorageName(name: string): boolean {
-  return name.length > 0 && name !== '.' && name !== '..' && VALID_STORAGE_NAME_RE.test(name)
 }
 
 function buildEndpoint(
@@ -43,14 +37,18 @@ function buildEndpoint(
   return customEndpoint.trim()
 }
 
-export function StorageS3Connect({
+/** The row that takes a bucket's address and keys. */
+export function S3BucketPlace({
   busy,
   blocked,
   onConnect,
+  result,
 }: {
   readonly busy: boolean
   readonly blocked: boolean
   readonly onConnect: (input: S3RegistrationInput) => Promise<boolean>
+  /** What the last press in this row came to. */
+  readonly result: ReactNode
 }) {
   const epoch = sessionEpoch.value
   const [open, setOpen] = useState(false)
@@ -169,11 +167,11 @@ export function StorageS3Connect({
       return
     }
     if (trimmedPrefix && (trimmedPrefix.startsWith('/') || trimmedPrefix.endsWith('/'))) {
-      setLocalError('접두사 경로는 앞뒤 슬래시(/) 없이 입력하세요.')
+      setLocalError('버킷 안 경로는 앞뒤 슬래시(/) 없이 입력하세요.')
       return
     }
     if (!isValidStorageName(effectiveName)) {
-      setLocalError('공유 저장소 이름은 영문 소문자, 숫자, 점(.), 밑줄(_), 하이픈(-)만 사용할 수 있습니다.')
+      setLocalError('이름은 영문 소문자, 숫자, 점(.), 밑줄(_), 하이픈(-)만 사용할 수 있습니다.')
       return
     }
     if (!accessKeyId.trim() || !secretAccessKey.trim()) {
@@ -198,14 +196,9 @@ export function StorageS3Connect({
   }
 
   return html`
-    <section className="storage-quick" aria-label="S3 · Cloudflare R2 버킷 연결">
+    <li className="storage-place">
       <div className="storage-row">
-        <div>
-          <h3><${Database} size=${16} aria-hidden="true" /> S3 · Cloudflare R2 오브젝트 스토리지</h3>
-          <p className="storage-note">
-            AWS SigV4로 원격 버킷을 공용 저장소로 등록합니다. 자격 증명은 서버 전용 <code>0600</code> 파일에만 저장되며 Keeper 컨테이너에는 노출되지 않습니다.
-          </p>
-        </div>
+        <div className="storage-place-name"><strong>S3 · Cloudflare R2 버킷</strong></div>
         <button
           type="button"
           className="btn-ghost"
@@ -217,14 +210,11 @@ export function StorageS3Connect({
               setLocalError(null)
               setOpen(true)
             }
-          }}>
-          <${Plus} size=${14} aria-hidden="true" />
-          ${open ? '닫기' : '버킷 연결 추가'}
-        </button>
+          }}>버킷 추가</button>
       </div>
       ${open && html`
-        <form className="storage-editor" noValidate onSubmit=${submit} aria-label="S3 버킷 연결 설정">
-          <div className="storage-s3-tabs" role="group" aria-label="오브젝트 스토리지 제공자">
+        <form className="storage-editor" noValidate onSubmit=${submit} aria-label="버킷 정보">
+          <div className="storage-s3-tabs" role="group" aria-label="버킷이 있는 곳">
             ${PROVIDER_OPTIONS.map(option => html`
               <button
                 key=${option.id}
@@ -270,7 +260,7 @@ export function StorageS3Connect({
             `}
             ${provider !== 'CLOUDFLARE_R2' && html`
               <label className="storage-field">
-                <span>리전 (Region)</span>
+                <span>리전</span>
                 <input
                   type="text"
                   className="ap-input"
@@ -297,11 +287,11 @@ export function StorageS3Connect({
               />
             </label>
             <label className="storage-field">
-              <span>접두사 경로 (선택)</span>
+              <span>버킷 안 경로 (선택)</span>
               <input
                 type="text"
                 className="ap-input"
-                aria-label="접두사 경로 (선택)"
+                aria-label="버킷 안 경로 (선택)"
                 placeholder="예: masc/team"
                 autoComplete="off"
                 disabled=${blocked}
@@ -310,11 +300,11 @@ export function StorageS3Connect({
               />
             </label>
             <label className="storage-field">
-              <span>공유 저장소 이름</span>
+              <span>이름</span>
               <input
                 type="text"
                 className="ap-input"
-                aria-label="공유 저장소 이름"
+                aria-label="이름"
                 placeholder="예: r2-studio"
                 autoComplete="off"
                 disabled=${blocked}
@@ -329,7 +319,6 @@ export function StorageS3Connect({
                 type="text"
                 className="ap-input"
                 aria-label="Access Key ID"
-                placeholder="액세스 키 ID"
                 autoComplete="off"
                 disabled=${blocked}
                 value=${accessKeyId}
@@ -342,7 +331,7 @@ export function StorageS3Connect({
                 type="password"
                 className="ap-input"
                 aria-label="Secret Access Key"
-                placeholder="시크릿 액세스 키 (저장 후 다시 표시되지 않음)"
+                placeholder="저장하면 다시 보이지 않습니다"
                 autoComplete="new-password"
                 disabled=${blocked}
                 value=${secretAccessKey}
@@ -372,11 +361,12 @@ export function StorageS3Connect({
           <div className="storage-actions">
             <button type="button" className="btn-ghost" disabled=${busy} onClick=${resetForm}>취소</button>
             <button type="submit" className="btn-primary" disabled=${blocked}>
-              ${busy ? '연결 확인 중…' : '연결 테스트 및 등록'}
+              ${busy ? '연결 확인 중…' : '연결 확인하고 추가'}
             </button>
           </div>
         </form>
       `}
-    </section>
+      ${result}
+    </li>
   `
 }

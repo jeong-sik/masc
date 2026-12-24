@@ -276,9 +276,9 @@ reaches this server.
 
 **2. Google Workspace personal setup**
 
-1. Open **앱 설정** on any Google service or **Google Drive OAuth 앱 설정** under
-   Settings → Shared folders. Choose the account alias first. Changing accounts
-   clears the app fields.
+1. Open the Keeper's **설정 → 외부 연결 · 시크릿** and select **앱 설정** on any
+   Google service. Choose the account alias first. Changing accounts clears the
+   app fields.
 2. Open [Google personal setup](https://developers.google.com/workspace/guides/configure-mcp-servers)
    from the form. Choose **Web application**, copy the exact Callback URL into
    **Authorized redirect URIs** and check **Use this client for an AI-powered agent**.

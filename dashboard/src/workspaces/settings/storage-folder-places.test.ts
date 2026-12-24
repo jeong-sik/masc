@@ -80,7 +80,7 @@ function setupHost(initialFolders: SharedFolder[] = [], initialPresets: StorageP
   return state
 }
 
-describe('One-touch shared storage presets and removal', () => {
+describe('The places a shared folder can be connected in, and disconnecting one', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     authSession.value = makeSignedInSession()
@@ -115,13 +115,13 @@ describe('One-touch shared storage presets and removal', () => {
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    const quick = within(await view.findByRole('region', { name: '원터치 폴더 연결' }))
+    const quick = within(await view.findByRole('region', { name: '폴더 연결' }))
     expect(quick.getByText('iCloud Drive')).toBeTruthy()
     expect(quick.getByText('team@example.com')).toBeTruthy()
     expect(quick.getByText('로컬 공용 폴더')).toBeTruthy()
 
-    expect(quick.getByRole('button', { name: 'Google Drive (team@example.com) 바로 연결' })).toBeTruthy()
-    fireEvent.click(quick.getByRole('button', { name: 'iCloud Drive 바로 연결' }))
+    expect(quick.getByRole('button', { name: 'Google Drive (team@example.com) 연결' })).toBeTruthy()
+    fireEvent.click(quick.getByRole('button', { name: 'iCloud Drive 연결' }))
     await view.findByText(/icloud 공유 폴더를 연결했습니다/)
     expect(server.writes).toEqual([{
       op: 'register',
@@ -136,16 +136,16 @@ describe('One-touch shared storage presets and removal', () => {
     const server = setupHost([], [icloudPreset, localPreset])
     server.registerReply = () => reply({ registerSharedStoragePreset: 'ALREADY_REGISTERED' })
     const view = render(html`<${SharedStoragePanel} />`)
-    fireEvent.click(await view.findByRole('button', { name: /이름·하위 폴더 직접 지정/ }))
-    const form = within(view.getByRole('form', { name: '직접 폴더 연결' }))
-    fireEvent.change(form.getByRole('combobox', { name: '연결 위치' }), { target: { value: 'local' } })
-    fireEvent.input(form.getByRole('textbox', { name: '공유 폴더 이름' }), { target: { value: 'studio' } })
+    fireEvent.click(await view.findByRole('button', { name: '로컬 공용 폴더 이름 정해서 연결' }))
+    const form = within(view.getByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' }))
+    expect((form.getByRole('textbox', { name: '이름' }) as HTMLInputElement).value).toBe('shared')
+    fireEvent.input(form.getByRole('textbox', { name: '이름' }), { target: { value: 'studio' } })
     fireEvent.input(form.getByRole('textbox', { name: '하위 폴더 (선택)' }), { target: { value: '작업실' } })
     expect(form.getByText(`${localPreset.targetPath}/작업실`)).toBeTruthy()
 
     fireEvent.click(form.getByRole('button', { name: '폴더 연결' }))
     await view.findByText(/studio 이름은 이미 등록되어 있습니다/)
-    expect(view.getByRole('form', { name: '직접 폴더 연결' })).toBeTruthy()
+    expect(view.getByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' })).toBeTruthy()
 
     server.registerReply = () => {
       server.folders = [{
@@ -162,7 +162,7 @@ describe('One-touch shared storage presets and removal', () => {
     }
     fireEvent.click(form.getByRole('button', { name: '폴더 연결' }))
     await view.findByText(/studio 공유 폴더를 연결했습니다/)
-    await waitFor(() => expect(view.queryByRole('form', { name: '직접 폴더 연결' })).toBeNull())
+    await waitFor(() => expect(view.queryByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' })).toBeNull())
     expect(server.writes[1]).toEqual({
       op: 'register',
       variables: { presetId: 'local', name: 'studio', subfolder: '작업실' },
@@ -182,7 +182,7 @@ describe('One-touch shared storage presets and removal', () => {
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    fireEvent.click(await view.findByRole('button', { name: /Google Drive .* 바로 연결/ }))
+    fireEvent.click(await view.findByRole('button', { name: 'Google Drive (team@example.com) 연결' }))
     await waitFor(() => expect(server.writes).toHaveLength(1))
     expect(server.writes[0]?.variables.name).toBe('gdrive')
     await view.findByText(/gdrive 공유 폴더를 연결했습니다/)
@@ -199,15 +199,15 @@ describe('One-touch shared storage presets and removal', () => {
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    fireEvent.click(await view.findByRole('button', { name: /이름·하위 폴더 직접 지정/ }))
-    const form = within(view.getByRole('form', { name: '직접 폴더 연결' }))
-    fireEvent.input(form.getByRole('textbox', { name: '공유 폴더 이름' }), { target: { value: 'studio' } })
+    fireEvent.click(await view.findByRole('button', { name: '로컬 공용 폴더 이름 정해서 연결' }))
+    const form = within(view.getByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' }))
+    fireEvent.input(form.getByRole('textbox', { name: '이름' }), { target: { value: 'studio' } })
     fireEvent.input(form.getByRole('textbox', { name: '하위 폴더 (선택)' }), { target: { value: 'renders' } })
     fireEvent.click(form.getByRole('button', { name: '폴더 연결' }))
     await view.findByRole('article', { name: 'studio' })
     expect(view.queryByText(/studio 공유 폴더를 연결했습니다/)).toBeNull()
     expect((await view.findByRole('alert')).textContent).toMatch(/목록이 달라졌습니다/)
-    expect(view.getByRole('form', { name: '직접 폴더 연결' })).toBeTruthy()
+    expect(view.getByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' })).toBeTruthy()
     expect(server.writes).toHaveLength(1)
   })
 
@@ -255,12 +255,12 @@ describe('One-touch shared storage presets and removal', () => {
     const server = setupHost([], [localPreset])
     server.registerReply = () => reply({ registerSharedStoragePreset: outcome })
     const view = render(html`<${SharedStoragePanel} />`)
-    fireEvent.click(await view.findByRole('button', { name: '로컬 공용 폴더 바로 연결' }))
+    fireEvent.click(await view.findByRole('button', { name: '로컬 공용 폴더 연결' }))
     expect((await view.findByRole('alert')).textContent).toMatch(pattern)
     expect(server.writes).toHaveLength(1)
   })
 
-  it('hides quick-connect and disconnect controls for read-only, worker, keeper-filtered, and addon views', async () => {
+  it('shows no places and no disconnect for read-only, worker, keeper-filtered, and addon views', async () => {
     const folder: SharedFolder = {
       backend: 'LOCAL',
       s3: null,
@@ -275,20 +275,20 @@ describe('One-touch shared storage presets and removal', () => {
 
     const keeperView = render(html`<${SharedStoragePanel} keeper="composer" />`)
     await keeperView.findByText(localPreset.targetPath)
-    expect(keeperView.queryByRole('region', { name: '원터치 폴더 연결' })).toBeNull()
+    expect(keeperView.queryByRole('region', { name: '폴더 연결' })).toBeNull()
     expect(keeperView.queryByRole('button', { name: 'shared 연결 해제' })).toBeNull()
     keeperView.unmount()
 
     const addonView = render(html`<${SharedStoragePanel} addon=${{ installationId: 'review', workerRevision: 'w1' }} />`)
     await addonView.findByText(localPreset.targetPath)
-    expect(addonView.queryByRole('region', { name: '원터치 폴더 연결' })).toBeNull()
+    expect(addonView.queryByRole('region', { name: '폴더 연결' })).toBeNull()
     expect(addonView.queryByRole('button', { name: 'shared 연결 해제' })).toBeNull()
     addonView.unmount()
 
     authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
     const roView = render(html`<${SharedStoragePanel} />`)
     await roView.findByText(localPreset.targetPath)
-    expect(roView.queryByRole('region', { name: '원터치 폴더 연결' })).toBeNull()
+    expect(roView.queryByRole('region', { name: '폴더 연결' })).toBeNull()
     expect(roView.queryByRole('button', { name: 'shared 연결 해제' })).toBeNull()
     expect(await registerPresetFolder({ presetId: 'local', name: 'shared', expectedPath: localPreset.targetPath })).toBeNull()
     expect(await removeSharedFolder({ storage: 'shared', expectedRevision: 'rev-1' })).toBeNull()
@@ -300,33 +300,81 @@ describe('One-touch shared storage presets and removal', () => {
     expect(server.writes).toHaveLength(0)
   })
 
-  it('refuses silent preset fallback on refresh, enforces 64-byte UTF-8 subfolder limit, and keeps cancel usable while stale', async () => {
+  it('takes a subfolder of at most 64 UTF-8 bytes, keeps cancel usable while stale, and closes the form with its place', async () => {
     const server = setupHost([], [icloudPreset, localPreset])
+    const served = globalThis.fetch
     const view = render(html`<${SharedStoragePanel} />`)
-    fireEvent.click(await view.findByRole('button', { name: /이름·하위 폴더 직접 지정/ }))
-    const form = within(view.getByRole('form', { name: '직접 폴더 연결' }))
-    fireEvent.input(form.getByRole('textbox', { name: '공유 폴더 이름' }), { target: { value: 'studio' } })
+    fireEvent.click(await view.findByRole('button', { name: 'iCloud Drive 이름 정해서 연결' }))
+    const form = within(view.getByRole('form', { name: 'iCloud Drive 이름과 하위 폴더' }))
+    fireEvent.input(form.getByRole('textbox', { name: '이름' }), { target: { value: 'studio' } })
     // 22 Korean syllables = 66 UTF-8 bytes (> 64 byte server limit, < 64 UTF-16 units)
     fireEvent.input(form.getByRole('textbox', { name: '하위 폴더 (선택)' }), { target: { value: '가'.repeat(22) } })
     expect(form.getByRole('button', { name: '폴더 연결' }).hasAttribute('disabled')).toBe(true)
     fireEvent.input(form.getByRole('textbox', { name: '하위 폴더 (선택)' }), { target: { value: '작업실' } })
     expect(form.getByRole('button', { name: '폴더 연결' }).hasAttribute('disabled')).toBe(false)
 
-    // Remove iCloud from server presets and refresh — form must NOT silently fall back to localPreset.
-    server.presets = [localPreset]
-    await loadSharedStorage('manual')
-    await view.findByText(/선택한 연결 위치가 더 이상 서버에 없습니다/)
-    expect(form.getByRole('button', { name: '폴더 연결' }).hasAttribute('disabled')).toBe(true)
-
-    // Even if a subsequent refresh fails (stale inventory), Cancel remains enabled.
+    // After a failed refresh nothing can be sent, but the form can still be closed.
     vi.stubGlobal('fetch', async () => reply(null, 503))
     await loadSharedStorage('manual')
     await view.findByText(/마지막 조회.*갱신 실패/)
-    const cancel = form.getByRole('button', { name: '취소' })
-    expect(cancel.hasAttribute('disabled')).toBe(false)
-    fireEvent.click(cancel)
-    expect(view.queryByRole('form', { name: '직접 폴더 연결' })).toBeNull()
+    expect(form.getByRole('button', { name: '폴더 연결' }).hasAttribute('disabled')).toBe(true)
+    expect(form.getByRole('button', { name: '취소' }).hasAttribute('disabled')).toBe(false)
+
+    // The form belongs to its row, so it cannot end up connecting another place.
+    vi.stubGlobal('fetch', served)
+    server.presets = [localPreset]
+    await loadSharedStorage('manual')
+    await waitFor(() => expect(view.queryByRole('form')).toBeNull())
+    expect(view.queryByText('iCloud Drive')).toBeNull()
     expect(server.writes).toHaveLength(0)
+  })
+
+  it('says what came of a press even when its place is gone from the list', async () => {
+    const server = setupHost([], [icloudPreset, gdrivePreset])
+    server.registerReply = () => {
+      server.presets = [icloudPreset]
+      return reply({ registerSharedStoragePreset: 'PRESET_UNAVAILABLE' })
+    }
+    const view = render(html`<${SharedStoragePanel} />`)
+    fireEvent.click(await view.findByRole('button', { name: 'Google Drive (team@example.com) 연결' }))
+    const places = within(view.getByRole('region', { name: '폴더 연결' }))
+    expect((await places.findByRole('alert')).textContent?.trim()).not.toBe('')
+    expect(places.queryByText('team@example.com')).toBeNull()
+  })
+
+  it('names the desktop apps the server has not found, once its list is in', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    const waiting = render(html`<${SharedStoragePanel} />`)
+    expect(within(await waiting.findByRole('region', { name: '폴더 연결' })).queryByText(/데스크톱 앱/)).toBeNull()
+    waiting.unmount()
+    resourceCache.clearAll()
+
+    setupHost([], [icloudPreset, gdrivePreset])
+    const view = render(html`<${SharedStoragePanel} />`)
+    const places = within(await view.findByRole('region', { name: '폴더 연결' }))
+    expect(await places.findByText('Dropbox · OneDrive')).toBeTruthy()
+    expect(places.getByText(/데스크톱 앱/).textContent).not.toContain('Linux')
+  })
+
+  it('leaves one way to connect while a name is being typed, and asks a connected place for a subfolder', async () => {
+    const server = setupHost([], [icloudPreset, { ...localPreset, directoryExists: true, registeredName: 'shared', defaultNameTaken: true }])
+    server.folders = [{
+      backend: 'LOCAL', s3: null, name: 'shared', path: localPreset.targetPath, revision: 'rev-1',
+      directoryVerified: true, grants: [], laneGrants: [], volume: null,
+    }]
+    const view = render(html`<${SharedStoragePanel} />`)
+    fireEvent.click(await view.findByRole('button', { name: 'iCloud Drive 이름 정해서 연결' }))
+    expect(view.queryByRole('button', { name: 'iCloud Drive 연결' })).toBeNull()
+
+    fireEvent.click(view.getByRole('button', { name: '로컬 공용 폴더 하위 폴더 연결' }))
+    const form = within(view.getByRole('form', { name: '로컬 공용 폴더 이름과 하위 폴더' }))
+    fireEvent.input(form.getByRole('textbox', { name: '이름' }), { target: { value: 'studio' } })
+    const connect = form.getByRole('button', { name: '폴더 연결' })
+    expect(connect.hasAttribute('disabled')).toBe(true)
+    fireEvent.input(form.getByRole('textbox', { name: '하위 폴더' }), { target: { value: '.git' } })
+    expect(form.getByText(/쓸 수 없습니다/)).toBeTruthy()
+    fireEvent.input(form.getByRole('textbox', { name: '하위 폴더' }), { target: { value: 'renders' } })
+    expect(connect.hasAttribute('disabled')).toBe(false)
   })
 
   it('connects a writable external drive preset and renders Linux XDG fallback labels distinctly', async () => {
@@ -369,11 +417,11 @@ describe('One-touch shared storage presets and removal', () => {
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    const quick = within(await view.findByRole('region', { name: '원터치 폴더 연결' }))
+    const quick = within(await view.findByRole('region', { name: '폴더 연결' }))
     expect(quick.getByText('외장 드라이브')).toBeTruthy()
     expect(quick.getByText('Studio SSD')).toBeTruthy()
     expect(quick.getByText('XDG')).toBeTruthy()
-    fireEvent.click(quick.getByRole('button', { name: '외장 드라이브 (Studio SSD) 바로 연결' }))
+    fireEvent.click(quick.getByRole('button', { name: '외장 드라이브 (Studio SSD) 연결' }))
     await view.findByText(/external 공유 폴더를 연결했습니다/)
     expect(server.writes).toEqual([{
       op: 'register',
@@ -399,12 +447,12 @@ describe('One-touch shared storage presets and removal', () => {
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
     const view = render(html`<${SharedStoragePanel} />`)
-    const quick = within(await view.findByRole('region', { name: '원터치 폴더 연결' }))
-    fireEvent.click(quick.getByRole('button', { name: '외장 드라이브 (Studio SSD) 바로 연결' }))
+    const quick = within(await view.findByRole('region', { name: '폴더 연결' }))
+    fireEvent.click(quick.getByRole('button', { name: '외장 드라이브 (Studio SSD) 연결' }))
     const folder = within(await view.findByRole('article', { name: 'external' }))
     expect(folder.getByText('경로 확인 필요')).toBeTruthy()
     expect(folder.getByRole('button', { name: 'external 연결 해제' })).toBeTruthy()
-    expect(quick.queryByRole('button', { name: '하위 폴더 추가' })).toBeNull()
+    expect(quick.queryByRole('button', { name: /하위 폴더 연결$/ })).toBeNull()
     expect(quick.queryByText('연결됨 · external')).toBeNull()
     expect(quick.getByText('경로 확인 필요 · external')).toBeTruthy()
     expect(view.queryByText(/external 공유 폴더를 연결했습니다/)).toBeNull()
@@ -416,7 +464,7 @@ describe('One-touch shared storage presets and removal', () => {
     fireEvent.click(view.getByRole('button', { name: '새로고침' }))
     expect(await quick.findByText('연결됨 · external')).toBeTruthy()
     expect(view.queryByRole('alert')).toBeNull()
-    expect(quick.getByRole('button', { name: '하위 폴더 추가' })).toBeTruthy()
+    expect(quick.getByRole('button', { name: /하위 폴더 연결$/ })).toBeTruthy()
     expect(server.writes).toHaveLength(1)
   })
 })

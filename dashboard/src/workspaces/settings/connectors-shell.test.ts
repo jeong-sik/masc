@@ -1551,6 +1551,5 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(summary.textContent).toContain('Gmail')
     expect(summary.textContent).toContain('일시 중지 1')
     expect(summary.textContent).toContain('GitHub')
-    expect(within(summary).getByRole('link', { name: '클라우드 용량 보기' }).getAttribute('href')).toContain('/settings/storage')
   })
 })

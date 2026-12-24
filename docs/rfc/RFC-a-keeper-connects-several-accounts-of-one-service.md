@@ -136,7 +136,6 @@ catalog 와 client 는 파일 이름 대신 하위 폴더로 나눈다. 서비�
 - `attached-tools` JSON 은 서비스마다 `accounts`(카탈로그가 있는 계정, `default` 먼저)를 싣는다. 그 줄의 도구와 상태는 `default` 계정 것이다. GraphQL 연결 목록은 층 4 에서 싣는다.
 - catalog 를 세는 두 함수: `keepers_with` 는 계정 폴더까지 보므로 `work` 로만 연결한 Keeper 도 「다른 Keeper 에도 연결됨」(`also_on`)에 나온다. `attached_provider_ids` 는 `default` 계정만 센다. 그래서 GraphQL `connections_of`(`lib/graphql_keeper_identity_connections.ml`)는 층 4 전까지 `work` 로만 연결한 서비스를 보이지 않는다. 계정 목록은 `attached_accounts` 가 준다.
 - 원격 webhook 등록은 Linear 토큰을 `LINEAR_ACCESS_TOKEN` 이름으로 읽는다(`lib/server/server_webhook_remote_register.ml:101`). 계속 `default` 계정 토큰을 쓴다. 다른 계정으로 등록하는 길은 이 RFC 에 넣지 않는다.
-- 저장소 클라우드 연결 화면도 서비스만으로 로그인을 연다(`dashboard/src/workspaces/settings/storage-cloud-oauth.ts:347`). 층 4 에서 `account` 를 보낸다.
 - `credential_source` 가 `github_cli` 인 서비스(GitHub)는 토큰을 masc 가 쓰지 않고 `gh` 로그인에서 읽는다(`keeper_identity_tools.ml:358`). 이 서비스는 계정을 하나만 받는다. `default` 가 아닌 계정으로 로그인을 열면 거절한다.
 
 ### 3.2 도구는 서비스마다 한 벌, 계정은 인자로 고른다
@@ -230,7 +229,7 @@ Keeper 마다 앱을 따로 두면 같은 Google 계정에 앱을 Keeper 수만�
 - 앱 저장 경로 `POST /api/v1/keepers/oauth/client`(`lib/server/server_keeper_oauth_http.ml:263` `handle_set_client`)는 본문의 `account` 를 `account_in_body`(`server_keeper_oauth.ml:206`)로 읽는다. 빠지면 `default` 다. 형식이 틀리면 400 이다.
 - 지금 이 경로는 모르는 키를 무시한다. 그래서 이 층이 없는 서버에 화면이 `account:"work"` 를 보내면 `default` 앱을 덮는다. 이 층이 화면 층보다 먼저 병합돼야 하는 이유다(§4).
 - 서비스 목록 `/api/v1/keepers/oauth/providers`(`server_keeper_oauth.ml:246`)는 앱처럼 설치 전체의 것이다. 서비스 줄에 `apps: [{account, app_state}]` 를 더한다. 앱 파일이 있는 계정과 `default` 를 싣는다. 줄의 `app_state` 는 지금처럼 `default` 의 것이다.
-- 이 목록을 읽는 곳: `dashboard/src/workspaces/settings/storage-cloud-oauth.ts:116,146`, `lib/masc_tui/protocol/wire_keeper_context.ml:1532`. 층 3 은 `apps` 를 더하기만 하므로 이들은 그대로 돈다.
+- 이 목록을 읽는 곳: `lib/masc_tui/protocol/wire_keeper_context.ml:1532`. 층 3 은 `apps` 를 더하기만 하므로 그대로 돈다.
 - 지금 앱을 지우는 경로는 없다(`set_client` 는 빈 id 를 거절한다, `server_keeper_oauth.ml:262`). 이 RFC 도 만들지 않는다. 앱을 바꾸려면 그 계정 이름으로 다시 저장한다.
 - `credential_source = "github_cli"` 인 서비스는 앱을 쓰지 않으므로 바뀌지 않는다.
 

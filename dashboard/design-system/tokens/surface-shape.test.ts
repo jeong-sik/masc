@@ -162,10 +162,10 @@ const PENDING_CARDS: ReadonlySet<string> = new Set([
   'kp-schedule-card', 'kpt-card', 'kpt-diff-card', 'ln-spot-card', 'masc-card', 'masc-embed-card',
   'media-hotspot-card', 'mg-diff-card', 'pb-keeper-card', 'pb-sig-card', 'pb-stage-card',
   'pb-strip-card', 'pb-walk-card', 'pb-wiz-card', 'pulse-card', 'qo-card', 'rich-code-card',
-  'set-change-card', 'storage-preset-card', 'up-preview-card',
+  'set-change-card', 'up-preview-card',
   'wk-ask-choice-card', 'wka-card',
 ])
-const PENDING_CARDS_COUNT = 38
+const PENDING_CARDS_COUNT = 37
 
 /** Input-field classes (and their wrappers) that still draw their own shape. */
 const PENDING_FIELDS: ReadonlySet<string> = new Set([

@@ -103,21 +103,19 @@ describe('Shared folder inventory', () => {
     expect(unavailable.getByText('경로 확인 필요')).toBeTruthy()
   })
 
-  it('shows the folders there are before the ways to connect one, and explains paths only beside a folder', async () => {
+  it('shows the folders there are before the ways to connect one', async () => {
     let folders = [studio]
     serve(() => response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: folders } }))
     const view = settings()
     const folder = await view.findByRole('article', { name: studio.name })
-    const connect = view.getByRole('heading', { name: '폴더 연결하기' })
-    const bucket = view.getByRole('button', { name: /버킷 연결 추가/ })
+    const connect = view.getByRole('heading', { name: '폴더 연결' })
+    const bucket = view.getByRole('button', { name: '버킷 추가' })
     expect(folder.compareDocumentPosition(connect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(connect.compareDocumentPosition(bucket) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(view.getByText(/경로 상태는 서버의 로컬 폴더를/)).toBeTruthy()
 
     folders = []
     fireEvent.click(view.getByRole('button', { name: /새로고침/ }))
-    expect(await view.findByText('아직 등록된 공유 폴더가 없습니다.')).toBeTruthy()
-    expect(view.queryByText(/경로 상태는 서버의 로컬 폴더를/)).toBeNull()
+    expect(await view.findByText('아직 연결한 폴더가 없습니다.')).toBeTruthy()
   })
 
   it('meters a verified folder\'s disk, says why it cannot read one and leaves a bucket unmetered', async () => {
@@ -161,8 +159,7 @@ describe('Shared folder inventory', () => {
     await files.findByText(/studio/)
     expect(files.queryByText(/reference/)).toBeNull()
     expect(files.container.textContent).not.toContain(studio.path)
-    const link = files.getByRole('link', { name: /Storage/ }).getAttribute('href')
-    expect(link).toBe('#' + sharedStoragePath('audio-author'))
+    expect(files.container.querySelector(`a[href="#${sharedStoragePath('audio-author')}"]`)).not.toBeNull()
     files.unmount()
     const filtered = settings('audio-author')
     await filtered.findByRole('article', { name: studio.name })
@@ -217,10 +214,10 @@ describe('Shared folder inventory', () => {
     await loadSharedStorage('manual')
     await waitFor(() => expect(view.queryByText(studio.path)).toBeNull())
     expect(view.getByRole('alert').textContent).toContain('Cannot read declarations')
-    expect(view.queryByText(/아직 등록된/)).toBeNull()
+    expect(view.queryByText(/아직 연결한/)).toBeNull()
     answer = () => response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: [] } })
     await loadSharedStorage('manual')
-    await view.findByText(/아직 등록된/)
+    await view.findByText(/아직 연결한/)
     expect(view.queryByRole('alert')).toBeNull()
   })
 
@@ -244,7 +241,7 @@ describe('Shared folder inventory', () => {
     await waitFor(() => expect(reads).toHaveLength(3))
     answer = () => response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: [] } })
     await reconnect()
-    await view.findByText(/아직 등록된/)
+    await view.findByText(/아직 연결한/)
     resolveOld(response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: [studio] } }))
     await old
     expect(view.queryByRole('article')).toBeNull()

@@ -691,6 +691,23 @@ describe('Keeper connections', () => {
     expect(view.queryByRole('button', { name: 'Slack 계정 추가' })).toBeNull()
   })
 
+  it('logs in to a service under a readied account before any account of it is held', async () => {
+    const popup = { closed: false, close: vi.fn(), location: { href: '' } }
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { view, writes } = setupAccounts(() => [
+      { ...slack, apps: [{ account: 'work', app_state: { kind: 'on_file' } }] },
+      { ...slack, provider: 'linear', provider_label: 'Linear' },
+    ])
+    fireEvent.click(await view.findByRole('button', { name: /미연결 서비스/ }))
+    expect(view.queryByRole('button', { name: 'Linear 계정 추가' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Slack 계정 추가' }))
+    const form = within(view.getByRole('form', { name: 'Slack 계정 추가' }))
+    fireEvent.input(form.getByRole('textbox', { name: '계정 이름' }), { target: { value: 'work' } })
+    fireEvent.click(form.getByRole('button', { name: '로그인' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toMatchObject({ path: '/api/v1/keepers/alpha/oauth-login', body: { provider: 'slack', account: 'work' } })
+  })
+
   it('lists a service held only under another account as connected, not as one to connect', async () => {
     const { view } = setupAccounts(() => [{ ...slack, accounts: [{ account: 'work', tool_count: 2, discovered_at: 1 }] }])
     expect(await view.findByRole('list', { name: 'Slack 계정' })).toBeTruthy()

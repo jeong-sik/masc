@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Database, FolderClosed } from 'lucide-react'
 import {
   authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch,
 } from '../../core/auth'
+import { KEEPER_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -16,22 +17,22 @@ import {
   registerPresetFolder, registerS3Bucket, removeSharedFolder, saveGrant, testS3Bucket,
   type GrantEdit, type PresetRegistrationInput, type Receipt, type S3RegistrationInput,
 } from './storage-grants'
-import { StorageCloudOAuth } from './storage-cloud-oauth'
-import { driveFolderState } from './storage-google-drive-routes'
-import { StorageQuickConnect } from './storage-quick-connect'
-import { StorageS3Connect } from './storage-s3-connect'
+import { FolderPlaces } from './storage-folder-places'
+import { S3BucketPlace } from './storage-s3-connect'
 import { VolumeMeter } from './storage-volume-meter'
 import './shared-storage.css'
 
+const FOLDER_LIST = 'folders'
+const S3_PLACE = 's3'
+
 const example = 'masc storage set studio "/path/to/synced/Studio" --unassigned'
 
-function RegistrationGuide({ expanded }: { readonly expanded: boolean }) {
+function CommandGuide({ expanded }: { readonly expanded: boolean }) {
   const [copyResult, setCopyResult] = useState<string | null>(null)
   return html`
     <details className="storage-guide" open=${expanded}>
-      <summary>고급: 임의 경로·CLI로 폴더 등록·해제하기</summary>
-      <p>서버에서 Dropbox, Google Drive, iCloud Drive 또는 일반 로컬 폴더의 전용 하위 폴더를 고르세요.
-        새 이름과 실제 경로를 넣은 뒤 MASC 서버 계정으로 해당 워크스페이스에서 실행하세요.</p>
+      <summary>명령으로 다른 경로 연결</summary>
+      <p>이름과 경로를 바꿔 MASC 서버가 도는 컴퓨터에서 실행하고 새로고침하세요.</p>
       <div className="storage-example">
         <code>${example}</code>
         <button type="button" className="btn-ghost" onClick=${async () => {
@@ -39,13 +40,8 @@ function RegistrationGuide({ expanded }: { readonly expanded: boolean }) {
         }}>예시 복사</button>
       </div>
       <span role="status">${copyResult}</span>
-      <p>새로고침 후 <strong>Keeper 할당</strong> 또는 <strong>Add-on 할당</strong>에서 권한을 선택하세요.
-        이미 등록한 이름에 <code>--unassigned</code>를 사용하면 기존 권한을 모두 회수합니다.</p>
-      <p>Lane Add-on은 패키지의 <code>[world]</code>에 <code>shared_storage = true</code>를 선언하고
-        설치 파일에 <code>operator_authority = true</code>를 설정한 뒤 실행하세요.</p>
-      <p><code>masc storage list</code>로 등록을 확인하세요.</p>
-      <p><code>masc storage remove studio</code>로 등록을 해제해도 원본 파일은 유지됩니다.
-        변경 후 이 화면을 새로고침하세요.</p>
+      <p>이미 있는 이름에 <code>--unassigned</code>를 쓰면 그 폴더의 권한이 모두 사라집니다.
+        연결을 끊는 명령은 <code>masc storage remove studio</code>이고, 원본 파일은 그대로 남습니다.</p>
     </details>
   `
 }
@@ -115,9 +111,7 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
           ${s3Info && html`<span className="storage-permission">${s3ProviderLabel(s3Info.provider)}</span>`}
         </h3>
         <span className="storage-actions">
-          ${folder.directoryVerified
-            ? html`<span className="storage-verified">${isS3 ? '자격 증명 확인됨' : '경로 확인됨'}</span>`
-            : html`<span className="storage-warning">${isS3 ? '자격 증명 확인 필요' : '경로 확인 필요'}</span>`}
+          ${!folder.directoryVerified && html`<span className="storage-warning">${isS3 ? '키 확인 필요' : '경로 확인 필요'}</span>`}
           ${isS3 && controls.allowRemove && !controls.target && !controls.removing && html`
             <button type="button" className="btn-ghost" disabled=${controls.blocked}
               aria-label=${`${folder.name} 연결 확인`}
@@ -142,8 +136,8 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
       ${!folder.directoryVerified && html`
         <p className="storage-warning">
           ${isS3
-            ? '저장된 0600 자격 증명 파일을 확인할 수 없습니다. 연결 해제 후 다시 등록하세요.'
-            : '경로와 소유권을 확인하세요. 폴더를 교체하거나 다시 마운트했다면 재등록이 필요합니다.'}
+            ? '저장한 키를 읽을 수 없습니다. 연결을 해제하고 다시 추가하세요.'
+            : '경로와 소유권을 확인하세요. 폴더를 바꿨거나 다시 마운트했다면 연결을 해제하고 다시 연결하세요.'}
         </p>
       `}
       ${!fixed && html`
@@ -190,8 +184,8 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
         <div className="storage-editor" role="region" aria-label=${`${folder.name} 연결 해제 확인`}>
           <p>
             ${isS3
-              ? html`<strong>${folder.name}</strong> 버킷의 MASC 등록과 서버 자격 증명(<code>0600</code>)을 삭제합니다. 연결된 Keeper와 Add-on 접근 권한도 함께 해제되며, 원격 버킷과 오브젝트는 그대로 유지됩니다.`
-              : html`<strong>${folder.name}</strong> 폴더의 MASC 등록을 해제합니다. 연결된 Keeper와 Add-on 접근 권한도 함께 해제되며, 호스트 폴더와 원본 파일은 그대로 유지됩니다.`}
+              ? html`<strong>${folder.name}</strong> 버킷 연결과 저장한 키를 지웁니다. Keeper와 Add-on도 더는 쓸 수 없습니다. 버킷과 그 안의 파일은 그대로 남습니다.`
+              : html`<strong>${folder.name}</strong> 폴더 연결을 해제합니다. Keeper와 Add-on도 더는 쓸 수 없습니다. 폴더와 그 안의 파일은 그대로 남습니다.`}
           </p>
           <div className="storage-actions">
             <button type="button" className="btn-ghost" disabled=${controls.busy}
@@ -223,7 +217,6 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     ? observed.filter(folder => folder.grants.some(g => g.keeperName === keeper))
     : observed
   const verifiedNames = new Set(folders?.filter(folder => folder.directoryVerified).map(folder => folder.name))
-  const googleDriveFolder = driveFolderState(inventory.kind === 'value', presets, verifiedNames)
   const failed = inventory.kind === 'failed' || inventory.kind === 'absent'
   const allowed = canManageWorkspaceContent(authSession.value)
   const epoch = sessionEpoch.value
@@ -231,9 +224,9 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   const [removingTarget, setRemovingTarget] = useState<{ name: string; revision: string } | null>(null)
   const [connectingId, setConnectingId] = useState<string | null>(null)
   const [testingS3Name, setTestingS3Name] = useState<string | null>(null)
-  // A result shows beside what was pressed: the folder list, or the ways to connect a folder below it.
-  const [receipt, setReceipt] = useState<(Receipt & { readonly at: 'folders' | 'connect' }) | null>(null)
-  const showReceipt = (at: 'folders' | 'connect', result: Receipt | null) => setReceipt(result && { ...result, at })
+  // A result shows beside what was pressed: the folder list, or the row of the place it was pressed in.
+  const [receipt, setReceipt] = useState<(Receipt & { readonly at: string }) | null>(null)
+  const showReceipt = (at: string, result: Receipt | null) => setReceipt(result && { ...result, at })
   const [saving, setSaving] = useState(false)
   const pending = useRef(false)
   useEffect(() => {
@@ -265,7 +258,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     try {
       const updated = await saveGrant(edit)
       if (!isEpochCurrent(startEpoch)) return
-      showReceipt('folders', updated)
+      showReceipt(FOLDER_LIST, updated)
       setSelection(null)
       setRemovingTarget(null)
     } finally {
@@ -286,7 +279,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     try {
       const updated = await registerPresetFolder(input)
       if (!isEpochCurrent(startEpoch)) return false
-      showReceipt('connect', updated)
+      showReceipt(input.presetId, updated)
       return updated?.saved === true
     } finally {
       if (isEpochCurrent(startEpoch)) {
@@ -306,7 +299,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     try {
       const updated = await registerS3Bucket(input)
       if (!isEpochCurrent(startEpoch)) return false
-      showReceipt('connect', updated)
+      showReceipt(S3_PLACE, updated)
       return updated?.saved === true
     } finally {
       if (isEpochCurrent(startEpoch)) {
@@ -324,7 +317,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     try {
       const updated = await testS3Bucket(storage)
       if (!isEpochCurrent(startEpoch)) return
-      showReceipt('folders', updated)
+      showReceipt(FOLDER_LIST, updated)
     } finally {
       if (isEpochCurrent(startEpoch)) {
         pending.current = false
@@ -344,7 +337,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
         expectedRevision: folder.revision,
       })
       if (!isEpochCurrent(startEpoch)) return
-      showReceipt('folders', updated)
+      showReceipt(FOLDER_LIST, updated)
       setRemovingTarget(null)
     } finally {
       if (isEpochCurrent(startEpoch)) {
@@ -378,15 +371,16 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     testingS3: testingS3Name === folder.name,
     save,
   })
-  const receiptAt = (at: 'folders' | 'connect') => receipt?.at === at && html`
+  const receiptAt = (at: string): ReactNode => receipt?.at === at && html`
     <p role=${receipt.saved ? 'status' : 'alert'} className=${receipt.saved ? 'storage-verified' : 'storage-warning'}>
       ${receipt.text}
     </p>
   `
-  return html`
-    <section className="set-card-b set-inspector storage-panel" aria-label="공유 폴더와 권한">
+  const heading = addon ? '공유 폴더' : '연결된 폴더'
+  const folderCard = html`
+    <section className="set-card-b set-inspector storage-panel" aria-label=${heading}>
       <div className="storage-row">
-        <h2>${addon ? '공유 폴더' : '등록된 폴더'}${folders && html`<span className="tnum">${folders.length}</span>`}</h2>
+        <h2>${heading}${folders && html`<span className="tnum">${folders.length}</span>`}</h2>
         <${RefreshButton}
           reading=${inventory.kind === 'loading'}
           onRefresh=${() => {
@@ -402,7 +396,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
       ${addon && html`
         <div className="storage-row">
           <span>${addon.installationId}의 폴더 연결과 권한</span>
-          <a href=${`#${sharedStoragePath()}`}>Storage에서 관리</a>
+          <a href=${`#${sharedStoragePath()}`}>설정에서 관리</a>
         </div>
         ${observed && !addons.length && html`
           <p className="storage-warning">현재 설정으로 실행 중인 워커가 없습니다. 설치를 확인한 뒤 새로고침하세요.</p>
@@ -410,7 +404,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
       `}
       ${keeper && html`
         <div className="storage-row">
-          <span>${keeper} 이름으로 등록된 폴더</span>
+          <span>${keeper}에게 할당한 폴더</span>
           <a href=${`#${sharedStoragePath()}`}>전체 폴더 보기</a>
         </div>
       `}
@@ -420,37 +414,47 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
           ${inventory.kind === 'failed' && html`<span> ${inventory.error.message}</span>`}
         </p>
       `}
-      ${receiptAt('folders')}
+      ${receiptAt(FOLDER_LIST)}
       ${folders?.length === 0 && html`
-        <p className="storage-empty">${keeper ? '이 이름으로 등록된 공유 폴더가 없습니다.' : '아직 등록된 공유 폴더가 없습니다.'}</p>
+        <p className="storage-empty">${keeper ? '할당한 폴더가 없습니다.' : '아직 연결한 폴더가 없습니다.'}</p>
       `}
       ${folders?.map(folder => html`
         <${FolderCard} key=${folder.name} folder=${folder} controls=${controlsFor(folder)} />
       `)}
-      ${(folders?.length ?? 0) > 0 && html`
-        <p className="storage-note">경로 상태는 서버의 로컬 폴더를 기준으로 합니다. 용량은 그 폴더가 놓인 파일 시스템이 서버에 알려 준 값입니다. 클라우드 동기화 상태와 요금제 용량은 각 앱에서 확인하세요.</p>
-      `}
-      ${!addon && !keeper && allowed && html`
-        <h2>폴더 연결하기</h2>
-        ${receiptAt('connect')}
-        ${presets.length > 0 && html`
-          <${StorageQuickConnect}
+    </section>
+  `
+  if (addon || keeper || !allowed) return folderCard
+  return html`
+    <div className="set-inspector">
+      ${folderCard}
+      <section className="set-card-b set-inspector storage-panel" aria-label="폴더 연결">
+        <h2>폴더 연결</h2>
+        ${/* The place a press was made in can be gone from the list by the time its answer is in. */
+          receipt !== null && receipt.at !== FOLDER_LIST && receipt.at !== S3_PLACE
+            && !presets.some(preset => preset.presetId === receipt.at) && receiptAt(receipt.at)}
+        <ul className="storage-places">
+          <${FolderPlaces}
             presets=${presets}
+            listed=${inventory.kind === 'value'}
             verifiedNames=${verifiedNames}
             busy=${saving}
             blocked=${blocked}
             connectingId=${connectingId}
             onConnect=${connectPreset}
+            resultOf=${receiptAt}
           />
-        `}
-        <${StorageS3Connect}
-          busy=${saving}
-          blocked=${blocked}
-          onConnect=${connectS3}
-        />
-      `}
-      ${!addon && html`<${RegistrationGuide} expanded=${observed?.length === 0 && presets.length === 0} />`}
-      ${!addon && !keeper && allowed && html`<${StorageCloudOAuth} googleDriveFolder=${googleDriveFolder} />`}
-    </section>
+          <${S3BucketPlace}
+            busy=${saving}
+            blocked=${blocked}
+            onConnect=${connectS3}
+            result=${receiptAt(S3_PLACE)}
+          />
+        </ul>
+        <${CommandGuide} expanded=${observed?.length === 0 && presets.length === 0} />
+        <p className="storage-note">
+          Keeper 한 명만 쓸 Google Drive · Dropbox · Box 계정은 <a href=${`#${ROUTE.keepers}`}>Keeper 목록</a>에서 그 Keeper를 고른 뒤 「${resolveCopy(KEEPER_SEGMENT_COPY.connections)}」에서 연결하세요.
+        </p>
+      </section>
+    </div>
   `
 }

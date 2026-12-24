@@ -667,9 +667,12 @@ Select the actual folder. Symbolic links are refused. If a replacement or remoun
 changes its device or inode, inspect the folder before running `set` again.
 The list shows the registered names and IDs, including any retired Keepers.
 
-Use the server CLI to register a folder, change its path or remove it.
-Then refresh **Settings → Shared folders** (`#/settings/storage`) in the Dashboard.
-Admins with write access can manage Keeper and Lane Add-on grants individually.
+Admins with write access can also connect and disconnect folders in
+**Settings → Shared folders** (`#/settings/storage`) in the Dashboard. **폴더 연결**
+has one row for each cloud app folder, external drive and local folder the server
+found, and one for an S3 or Cloudflare R2 bucket. Register any other path with the
+commands above and refresh the screen. The same screen manages Keeper and Lane
+Add-on grants one by one.
 
 1. Select **Keeper 할당** on the folder. Choose a Keeper that has started at
    least once and whose operator profile permits `keeper_artifact_transfer`.
@@ -683,8 +686,8 @@ Admins with write access can manage Keeper and Lane Add-on grants individually.
 If the ID changed, revoke the old grant before assigning its replacement.
 If the Dashboard cannot verify the ID, check the Keeper before granting access.
 If another operator edited the registration, check the latest permissions
-and select the change again. A verified path means the server recognizes the
-registered local folder. Check cloud sync progress in the sync app.
+and select the change again. **경로 확인 필요** means the folder is no longer the
+one that was registered, or cannot be read. Check cloud sync progress in the sync app.
 A verified folder also shows the free space and usage of the disk that holds
 it, with the same thresholds as the host storage card. The card says so when
 that disk also holds the workspace `.masc`, because files added there leave
@@ -709,7 +712,7 @@ capacity.
    overwrite, delete or automatic execution when files change.
 4. Grants are bound to the installation ID and worker configuration revision.
    Revoke and reassign after a configuration change. You can revoke in
-   **Storage** after uninstalling. Revocation takes effect on the next request.
+   **Settings → Shared folders** after uninstalling. Revocation takes effect on the next request.
    Running `masc storage set` again on an existing name replaces all Keeper
    and Lane grants for it. Use the Dashboard for individual changes.
 

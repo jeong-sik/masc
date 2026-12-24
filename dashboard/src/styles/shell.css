@@ -1208,9 +1208,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .wk-chip,
   button.ln-flow-station,
   .kst-seg-btn,
-  .storage-keeper-chip:not(.storage-keeper-chip-static),
-  .storage-account-tab,
-  .storage-gws-link,
   .storage-grant > a,
   .kp-config-info > a,
   .qo-keeper-line-note,
@@ -1282,17 +1279,13 @@ body:has(.ap-shell[data-mobile="true"]) :where(
 
 /* A link on a line of its own centres its text in the taller box; a short
    action label also across its 44px width. A grant name stays on the left edge. */
-body:has(.ap-shell[data-mobile="true"]) :where(.storage-gws-link, .storage-grant > a, .kp-config-info > a, .work-material-preview > a) {
+body:has(.ap-shell[data-mobile="true"]) :where(.storage-grant > a, .kp-config-info > a, .work-material-preview > a) {
   display: inline-flex;
   align-items: center;
 }
 
-body:has(.ap-shell[data-mobile="true"]) :where(.storage-gws-link) {
-  justify-content: center;
-}
-
 /* Too narrow for a thumb when the label is short. */
-body:has(.ap-shell[data-mobile="true"]) :where(.wc-pagination > button, .rp-repo-btn, .kst-seg-btn, .storage-grant > a, .storage-gws-link, .pm-trigger, .wk-chips > .wk-chip, .kn-actions > button, .kn-reactions button, .work-material-actions > button, .work-material-tabs > button, .rp-textbtn) {
+body:has(.ap-shell[data-mobile="true"]) :where(.wc-pagination > button, .rp-repo-btn, .kst-seg-btn, .storage-grant > a, .pm-trigger, .wk-chips > .wk-chip, .kn-actions > button, .kn-reactions button, .work-material-actions > button, .work-material-tabs > button, .rp-textbtn) {
   min-width: var(--mobile-touch-target-min);
 }
 

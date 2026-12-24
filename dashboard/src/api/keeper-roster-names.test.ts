@@ -6,7 +6,7 @@ import pulseDataKeepersArtifact from '../__generated__/PulseDataKeepersQuery.gra
 import { buildGraphqlGetPath, GRAPHQL_GET_URL_LIMIT, resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { mapRelayKeeperRosterPage, mapRelayKeeperTurnsSnapshot } from '../workspaces/keepers/keepers-api'
 import { mapRelayPulseKeepers } from '../workspaces/pulse/pulse-data'
-import { fetchKeeperRosterNamesGql } from './keeper-roster-names'
+import { fetchKeeperRosterRowsGql, mapRelayKeeperRosterNames } from './keeper-roster-names'
 
 describe('Keepers & KeeperTurns Relay GraphQL contract', () => {
   afterEach(() => {
@@ -47,7 +47,8 @@ describe('Keepers & KeeperTurns Relay GraphQL contract', () => {
         },
       },
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
-    expect(await fetchKeeperRosterNamesGql()).toEqual({ ok: true, value: ['sangsu', 'luna'] })
+    const page = await fetchKeeperRosterRowsGql()
+    expect(page.ok && mapRelayKeeperRosterNames(page.value.keepers)).toEqual({ ok: true, value: ['sangsu', 'luna'] })
   })
 
   it('maps PREFILL open response channel to channel=none with prefill progress and fails closed on unknown unions/enums', () => {

@@ -127,7 +127,7 @@ it('keeps grants off a fallback selection and lets an operator revoke a stopped 
   })
   const view = render(html`<${RoutedScreen} screen=${AddonsTab} subroute="addons" entityId="gone" onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
   await screen.findByTestId('addon-address-missing')
-  const panel = () => screen.queryByRole('region', { name: '공유 폴더와 권한' })
+  const panel = () => screen.queryByRole('region', { name: '공유 폴더' })
   expect(panel()).toBeNull()
   expect(reads).toBe(0)
   fireEvent.click(view.container.querySelector('button[data-module-id="mix"]')!)

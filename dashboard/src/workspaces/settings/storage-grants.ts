@@ -383,11 +383,11 @@ export async function registerS3Bucket(input: S3RegistrationInput): Promise<Rece
   const withDetail = (base: string) => (reply.detail ? `${base} (${reply.detail})` : base)
   switch (reply.outcome) {
     case 'ALREADY_REGISTERED':
-      return failed(`${input.name} 이름은 이미 등록되어 있습니다. 다른 저장소 이름을 지정하세요.`)
+      return failed(`${input.name} 이름은 이미 있습니다. 다른 이름을 넣으세요.`)
     case 'INVALID_NAME':
-      return failed('저장소 이름은 영문 소문자, 숫자, 점(.), 밑줄(_), 하이픈(-)만 사용할 수 있습니다.')
+      return failed('이름은 영문 소문자, 숫자, 점(.), 밑줄(_), 하이픈(-)만 사용할 수 있습니다.')
     case 'INVALID_CONFIG':
-      return failed(withDetail('엔드포인트, 버킷, 리전, 접두사 또는 액세스 키 형식이 올바르지 않습니다.'))
+      return failed(withDetail('엔드포인트, 버킷, 리전, 버킷 안 경로 또는 키 형식이 올바르지 않습니다.'))
     case 'ENDPOINT_REFUSED':
       return failed(withDetail('보안 정책에 따라 해당 엔드포인트 주소로는 연결할 수 없습니다.'))
     case 'AUTH_FAILED':
@@ -463,17 +463,17 @@ export async function testS3Bucket(storage: string): Promise<Receipt | null> {
   const withDetail = (base: string) => (reply.detail ? `${base} (${reply.detail})` : base)
   switch (reply.outcome) {
     case 'REACHABLE':
-      return { saved: true, text: `${storage} 버킷 연결과 SigV4 인증이 정상 확인되었습니다.` }
+      return { saved: true, text: `${storage} 버킷 연결을 확인했습니다.` }
     case 'NOT_FOUND':
       return failed(`${storage} 등록을 찾을 수 없습니다. 목록을 새로고침하세요.`)
     case 'NOT_S3':
       return failed(`${storage} 항목은 S3/R2 버킷이 아닙니다.`)
     case 'CREDENTIALS_UNAVAILABLE':
-      return failed(`${storage} 자격 증명 파일(0600)을 읽을 수 없습니다. 연결 해제 후 다시 등록하세요.`)
+      return failed(`${storage}에 저장한 키를 읽을 수 없습니다. 연결을 해제하고 다시 추가하세요.`)
     case 'ENDPOINT_REFUSED':
       return failed(withDetail(`${storage} 엔드포인트 주소가 보안 정책에 의해 거부되었습니다.`))
     case 'AUTH_FAILED':
-      return failed(`${storage} SigV4 인증에 실패했습니다. 키가 만료되었거나 권한이 바뀌었는지 확인하세요.`)
+      return failed(`${storage} 버킷이 저장한 키를 받지 않았습니다. 키가 만료됐거나 권한이 바뀌었는지 확인하세요.`)
     case 'BUCKET_NOT_FOUND':
       return failed(`${storage} 버킷을 원격에서 찾을 수 없습니다.`)
     case 'CONNECTION_FAILED':

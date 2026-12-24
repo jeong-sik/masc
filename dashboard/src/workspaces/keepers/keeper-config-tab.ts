@@ -23,7 +23,7 @@ import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFo
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { authSession, canAccessAdmin, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, canAccessAdmin, canAccessMemberWorkspace, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   disconnectKeeperOAuth,
   refreshKeeperIdentityTools,
@@ -60,7 +60,8 @@ import { KeeperSchedulesCard } from './keeper-schedules-card'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 import { SlackGuestsCard } from './slack-guests-card'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
-import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf } from './keeper-identity-accounts'
+import { GoogleDriveQuotaLines } from './google-drive-quota'
+import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf, readiedAccountsOf } from './keeper-identity-accounts'
 import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy } from './keeper-shared-logins'
 import {
   fetchKeeperOAuthAttachedToolsApi,
@@ -341,6 +342,14 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
   const sharedBy = (prov: KeeperAttachedProvider) => (account: string): number | null =>
     sharedLoginUsedBy(prov, keeperName, account)?.keepers.length ?? null
+
+  /** What the button of the account form offers, or null where the service has no use for that form. */
+  const accountFormWord = (prov: KeeperAttachedProvider): string | null => {
+    if (!prov.several_accounts) return null
+    if (heldUnderAnyAccount(prov)) return '계정 추가'
+    if (prov.login_kept_here) return '여러 Keeper로 로그인'
+    return readiedAccountsOf(heldAccountsOf(prov), prov.apps).length > 0 ? '계정 추가' : null
+  }
 
   const offerSharing = (prov: KeeperAttachedProvider, account: string): (() => void) | null =>
     canShareOwnLogin(prov, account) ? () => setSharingOwn({ provider: prov.provider, account }) : null
@@ -924,42 +933,27 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                 해제
                               </button>
                             `}
-                            ${prov.several_accounts && html`
-                              <button
-                                type="button"
-                                className="btn-ghost"
-                                aria-label=${`${prov.provider_label} 계정 추가`}
-                                aria-expanded=${addingAccountFor === prov.provider}
-                                aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
-                                onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-                                  addAccountOpener.current = event.currentTarget
-                                  setAddingAccountFor(addingAccountFor === prov.provider ? null : prov.provider)
-                                }}
-                              >
-                                계정 추가
-                              </button>
-                            `}
                           `
                         : html`
                             <${OAuthConnectButton} providerLabel=${prov.provider_label} showKeeperLabel=${!!prov.mcp_url}
                               names=${prov.registration_client_names ?? []} apps=${prov.apps}
                               onLogin=${(name?: string) => startLogin(prov, undefined, name)} />
-                            ${prov.login_kept_here && prov.several_accounts && html`
-                              <button
-                                type="button"
-                                className="btn-ghost"
-                                aria-label=${`${prov.provider_label} 여러 Keeper로 로그인`}
-                                aria-expanded=${addingAccountFor === prov.provider}
-                                aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
-                                onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-                                  addAccountOpener.current = event.currentTarget
-                                  setAddingAccountFor(addingAccountFor === prov.provider ? null : prov.provider)
-                                }}
-                              >
-                                여러 Keeper로 로그인
-                              </button>
-                            `}
                           `}
+                      ${accountFormWord(prov) !== null && html`
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          aria-label=${`${prov.provider_label} ${accountFormWord(prov)}`}
+                          aria-expanded=${addingAccountFor === prov.provider}
+                          aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
+                          onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+                            addAccountOpener.current = event.currentTarget
+                            setAddingAccountFor(addingAccountFor === prov.provider ? null : prov.provider)
+                          }}
+                        >
+                          ${accountFormWord(prov)}
+                        </button>
+                      `}
                     </div>
                   ` : undefined}
                   renderDetail=${(prov: KeeperAttachedProvider) => html`
@@ -1006,6 +1000,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                           return next
                         })}
                       />
+                    `}
+                    ${canMutateOAuth && canManageWorkspaceContent(session) && prov.provider === 'googledrive' && html`
+                      <${GoogleDriveQuotaLines} keeper=${keeperName} accounts=${prov.accounts} />
                     `}
                     ${canMutateOAuth && addingAccountFor === prov.provider && html`
                       <${AddIdentityAccount}

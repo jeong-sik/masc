@@ -315,13 +315,6 @@ export function providerLabel(provider: StoragePreset['provider']): string {
   }
 }
 
-export function isCloudProvider(provider: StoragePreset['provider']): boolean {
-  return provider === 'ICLOUD'
-    || provider === 'DROPBOX'
-    || provider === 'GOOGLE_DRIVE'
-    || provider === 'ONEDRIVE'
-}
-
 export function s3ProviderLabel(provider: SharedFolderS3Provider): string {
   switch (provider) {
     case 'CLOUDFLARE_R2': return 'Cloudflare R2'

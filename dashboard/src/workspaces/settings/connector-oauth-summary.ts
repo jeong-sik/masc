@@ -14,7 +14,7 @@ import { keeperIdentityChanges } from '../../core/keeper-oauth-flow'
 import { fetchRelaySnapshot } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { GOOGLE_WORKSPACE_SERVICES } from '../../lib/google-workspace'
-import { connectorTimelinePath, keeperToolsPath, sharedStoragePath } from '../../routes/paths'
+import { connectorTimelinePath, keeperToolsPath } from '../../routes/paths'
 import {
   decodeKeeperIdentityConnections,
   keeperIdentityConnectionsQuery,
@@ -223,9 +223,6 @@ export function ConnectorOAuthSummary({
           `}
         </div>
         <div className="conn-oauth-head-links">
-          ${canManage && html`
-            <a className="conn-oauth-link" href=${'#' + sharedStoragePath()}>Google Drive 용량·스토리지 ↗</a>
-          `}
           ${canAdmin && html`
             <a className="conn-oauth-link" href=${'#' + connectorTimelinePath()}>커넥터 타임라인 ↗</a>
           `}
@@ -313,11 +310,6 @@ export function ConnectorOAuthSummary({
                     <a className="conn-oauth-link"
                       href=${'#' + connectorTimelinePath({ kind: 'service', service: svc.providerId, keeper: filter || undefined })}>
                       활동 보기
-                    </a>
-                  `}
-                  ${svc.providerId === 'googledrive' && canManage && html`
-                    <a className="conn-oauth-link" href=${'#' + sharedStoragePath()}>
-                      클라우드 용량 보기
                     </a>
                   `}
                 </div>

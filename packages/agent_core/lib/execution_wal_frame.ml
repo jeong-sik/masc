@@ -111,8 +111,6 @@ let feed_payload_digest context payload =
   feed_string_cooperatively context payload
 ;;
 
-let finish_payload_digest context = Sha256.(to_hex (get context))
-
 type header =
   { kind : kind
   ; payload_offset : int64
@@ -182,6 +180,6 @@ let verify (header : header) payload =
 
 let single_payload_digest payload =
   if String.length payload <= Sys.io_buffer_size
-  then Sha256.(to_hex (digest_string (length_prefix payload ^ payload)))
-  else finish_payload_digest (feed_payload_digest Sha256.empty payload)
+  then Sha256.digest_string (length_prefix payload ^ payload)
+  else Sha256.get (feed_payload_digest Sha256.empty payload)
 ;;

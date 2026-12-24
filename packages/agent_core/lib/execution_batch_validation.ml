@@ -4,7 +4,7 @@ type header =
   { batch_id : string
   ; expected_next_seq : int
   ; count : int
-  ; events_sha256 : string
+  ; events_sha256 : Agent_core_sha256.t
   }
 
 type footer =
@@ -12,7 +12,7 @@ type footer =
   ; first_seq : int
   ; last_seq : int
   ; count : int
-  ; events_sha256 : string
+  ; events_sha256 : Agent_core_sha256.t
   }
 
 type failure =
@@ -91,8 +91,8 @@ let finish (progress : in_progress) ~offset ~digest (footer : footer) =
     || footer.count <> header.count
   then Error { offset; detail = "batch commit range mismatch" }
   else if
-    (not (String.equal header.events_sha256 digest))
-    || not (String.equal footer.events_sha256 digest)
+    (not (Agent_core_sha256.equal header.events_sha256 digest))
+    || not (Agent_core_sha256.equal footer.events_sha256 digest)
   then Error { offset; detail = "batch event digest mismatch" }
   else Ok (Validated expected_last)
 

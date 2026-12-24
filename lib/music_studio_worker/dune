@@ -16,6 +16,7 @@
   digestif
   eio
   eio.unix
+  masc.addon_database
   masc.addon_worker
   masc.json_field
   masc.lane_addon_call_context

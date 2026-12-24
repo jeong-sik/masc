@@ -1,4 +1,5 @@
 module Errors = Addon_records_errors
+module Disk = Addon_records_disk
 module Json = Addon_records_json
 module Field = Addon_records_field
 module Pin = Addon_records_pin

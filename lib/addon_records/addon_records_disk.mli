@@ -42,3 +42,11 @@ val write_all : Unix.file_descr -> string -> unit
 (** Writes every byte, one [write] call after another, retrying a call a
     signal interrupted. Each call writes at most 64 KiB. Raises
     [Unix.Unix_error]; a call that writes nothing raises [EIO]. *)
+
+val replace :
+  fsync:(Unix.file_descr -> unit) -> temporary:string -> string -> string ->
+  (unit, [> Addon_records_errors.io_error ]) result
+(** [replace ~fsync ~temporary path text]: the file at [path] holds [text], or
+    what it held before. The text is written to [temporary], a file in the same
+    folder, synced and renamed, and then the folder is synced. After an error
+    either of the two can be there after a crash. *)

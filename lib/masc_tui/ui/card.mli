@@ -2,7 +2,7 @@
     hotkey-in-border, focus accent highlight, breathing {!content_rect} padding,
     anti-nested-box structural primitives ({!draw_hairline}, {!draw_v_hairline},
     {!draw_left_rail}, {!draw_section_band}), and an explicit bounded 64-entry
-    [Prepared_box] border geometry LRU cache (zero global mutable state). *)
+    border geometry LRU cache (zero global mutable state). *)
 
 module Glyph = Masc_tui_core.Glyph
 module Rect = Masc_tui_core.Rect

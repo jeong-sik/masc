@@ -1531,17 +1531,24 @@ let unstage_patch ~full_key t =
 
 let op_restoring (f : Wire_config.schema_field) =
   let { Wire_config.table; key; _ } = f in
-  match f.value with
-  | Wire_config.Val_string value ->
-      Some (Wire_config.Set_scalar { table; key; value })
-  | Wire_config.Val_bool value -> Some (Wire_config.Set_bool { table; key; value })
-  | Wire_config.Val_int value -> Some (Wire_config.Set_int { table; key; value })
-  | Wire_config.Val_float value ->
-      Some (Wire_config.Set_float { table; key; value })
-  | Wire_config.Val_string_list values ->
-      Some (Wire_config.Set_string_array { table; key; values })
-  | Wire_config.Val_null -> Some (Wire_config.Remove_key { table; key })
-  | Wire_config.Val_structured _ | Wire_config.Val_secret _ -> None
+  match f.value_state with
+  | Wire_config.Optional_unset | Wire_config.Inherited ->
+      Some (Wire_config.Remove_key { table; key })
+  | Wire_config.Written_as_shipped | Wire_config.Written_unlike_shipped
+  | Wire_config.Written_unshipped -> (
+      match f.value with
+      | Wire_config.Val_string value ->
+          Some (Wire_config.Set_scalar { table; key; value })
+      | Wire_config.Val_bool value ->
+          Some (Wire_config.Set_bool { table; key; value })
+      | Wire_config.Val_int value ->
+          Some (Wire_config.Set_int { table; key; value })
+      | Wire_config.Val_float value ->
+          Some (Wire_config.Set_float { table; key; value })
+      | Wire_config.Val_string_list values ->
+          Some (Wire_config.Set_string_array { table; key; values })
+      | Wire_config.Val_null -> Some (Wire_config.Remove_key { table; key })
+      | Wire_config.Val_structured _ | Wire_config.Val_secret _ -> None)
 
 (* A field put back to the value last read from the file normally needs no
    edit. While a save that changes this field is out, the file is about to hold

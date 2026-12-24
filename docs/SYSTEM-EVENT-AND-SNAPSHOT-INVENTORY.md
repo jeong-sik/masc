@@ -20,7 +20,7 @@ This document is the operator-facing SSOT for:
 - SSE is freshness transport, not the authoritative read model.
 - `keeper_composite_changed` is signal-only. Consumers re-fetch `/api/v1/keepers/:name/composite`.
 - `GET /api/v1/operator/digest` and `GET /api/v1/dashboard/transport-health` are computed when asked. Nothing pushes them.
-- Agent Core events are replayable because `Keeper_event_bridge` persists them under `.masc/agent-core-events/`.
+- `Keeper_event_bridge` appends the Agent Core events it observes to `.masc/agent-core-events/` for a person to read. No code reads the rows back. An observer that reconnects gets the events it missed from a buffer in the server's memory (`lib/sse.ml`), which keeps the newest 1000 events, Agent Core and others together, for about five minutes. Past either limit, or after a server restart, the observer reads the snapshot again ([Resumability](spec/09-server-transport.md#54-resumability)).
 - Keeper context occupancy and last-turn provider usage are separate observations.
   There is currently no owner-boundary context measurement, so
   operator/execution snapshots expose typed `not_observed`. They neither
@@ -279,4 +279,4 @@ Meaning:
 - Composite producer: `lib/keeper/keeper_registry.ml`
 - Heartbeat snapshot writer: `lib/keeper/keeper_keepalive.ml`
 - MASC domain event publisher: `lib/keeper/keeper_event_publisher.ml`
-- Agent Core bridge + durable replay: `lib/keeper/keeper_event_bridge.ml`
+- Agent Core bridge and its event store: `lib/keeper/keeper_event_bridge.ml`

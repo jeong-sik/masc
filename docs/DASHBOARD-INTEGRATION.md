@@ -105,7 +105,7 @@ status: reference
 
 ## SSE Expectations
 - SSE is the freshness transport; canonical hydration comes from GraphQL and REST read models.
-- The dashboard observer session tracks live `agent_core:*` tail events together with durable replay.
+- The dashboard observer session receives live `agent_core:*` events. When it reconnects, it gets the events it missed from a buffer in the server's memory (`lib/sse.ml`), which keeps the newest 1000 events, Agent Core and others together, for about five minutes. Past either limit, or after a server restart, it reads the snapshot again ([Resumability](spec/09-server-transport.md#54-resumability)).
 - Minimum event classes handled directly by the dashboard:
   - `broadcast`
   - `task_*`

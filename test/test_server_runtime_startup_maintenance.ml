@@ -179,8 +179,6 @@ let test_prune_shared_jsonl_stores_production_geometry () =
      no-op on this layout the whole time it sat on the dated list. *)
   let message_old = p [ "messages"; "000000001_bravo_wmsg-old_broadcast.json" ] in
   let message_fresh = p [ "messages"; "000000002_bravo_wmsg-new_broadcast.json" ] in
-  (* tool_usage: dated layout, was on no list (own retention env is opt-in). *)
-  let tool_usage_old = p [ "tool_usage"; "2020-01"; "01.jsonl" ] in
   (* Pruned on append by their own handle until the pass took them over:
      provider usage history at 16 days, wire capture at its own setting
      (3 days by default). *)
@@ -211,7 +209,6 @@ let test_prune_shared_jsonl_stores_production_geometry () =
     ; decision_fresh
     ; message_old
     ; message_fresh
-    ; tool_usage_old
     ; reaction_old
     ; reaction_fresh
     ; provider_usage_old
@@ -223,7 +220,7 @@ let test_prune_shared_jsonl_stores_production_geometry () =
     (fun f -> Unix.utimes f old_ts old_ts)
     [ logs_old; raw_old; manifest_old; message_old ];
   let n = SM.prune_shared_jsonl_stores ~days:30 ~masc_root in
-  Alcotest.(check int) "fifteen stale files pruned" 15 n;
+  Alcotest.(check int) "fourteen stale files pruned" 14 n;
   Alcotest.(check bool)
     "stale provider usage day removed" false (Sys.file_exists provider_usage_old);
   Alcotest.(check bool)
@@ -233,7 +230,6 @@ let test_prune_shared_jsonl_stores_production_geometry () =
   Alcotest.(check bool) "kept verdicts day stays" true (Sys.file_exists verdicts_old);
   Alcotest.(check bool) "stale message removed" false (Sys.file_exists message_old);
   Alcotest.(check bool) "fresh message kept" true (Sys.file_exists message_fresh);
-  Alcotest.(check bool) "stale tool_usage day removed" false (Sys.file_exists tool_usage_old);
   Alcotest.(check bool)
     "stale reaction-ledger day removed" false (Sys.file_exists reaction_old);
   Alcotest.(check bool)

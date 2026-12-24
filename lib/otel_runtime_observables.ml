@@ -6,7 +6,7 @@ let watched_stores ~masc_root =
   let module Root = Dated_jsonl.Store.Root in
   let dated =
     List.map Root.relative_path
-      [ Root.Tool_calls; Agent_core_events; Telemetry; Tool_usage; Transition_audit ]
+      [ Root.Tool_calls; Agent_core_events; Telemetry; Transition_audit ]
   in
   List.map
     (fun relative -> Filename.basename relative, Filename.concat masc_root relative)

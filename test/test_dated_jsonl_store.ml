@@ -30,7 +30,6 @@ let expected_dir = function
   | Store.Root Events -> "/ws/.masc/events"
   | Store.Root Activity_events -> "/ws/.masc/activity-events"
   | Store.Root Tool_calls -> "/ws/.masc/tool_calls"
-  | Store.Root Tool_usage -> "/ws/.masc/tool_usage"
   | Store.Root Agent_core_events -> "/ws/.masc/agent-core-events"
   | Store.Root Costs -> "/ws/.masc/costs"
   | Store.Root Provider_usage_history -> "/ws/.masc/provider_usage_history"
@@ -153,7 +152,6 @@ let expected_rule = function
   | Store.Root Events -> Window
   | Store.Root Activity_events -> Window
   | Store.Root Tool_calls -> Window
-  | Store.Root Tool_usage -> Window
   | Store.Root Agent_core_events -> Window
   | Store.Root Costs -> Window
   | Store.Root Provider_usage_history -> Days 16

@@ -129,7 +129,7 @@ let pruned_store ~masc_root location =
     | Store.Root
         Store.Root.(
           ( Transition_audit | Audit_approvals | Tool_events | Verdicts | Audit | Telemetry | Events
-          | Activity_events | Tool_calls | Tool_usage | Agent_core_events | Costs | Provider_usage_history
+          | Activity_events | Tool_calls | Agent_core_events | Costs | Provider_usage_history
           | Wire_capture | Schedule_signals | Telemetry_coverage_gaps ))
     | Store.Reaction_ledger | Store.Decision_audit -> ()
     (* [Store.keeper_store] names every location [Store.keeper] made, so a

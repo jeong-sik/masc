@@ -1015,32 +1015,6 @@ let test_keeper_paths_use_masc_root () =
       Alcotest.(check bool) "keeper dir under <base>/.masc" true
         (String.starts_with ~prefix:(Filename.concat dir Common.masc_dirname) keeper_dir))
 
-let test_tool_usage_log_uses_masc_root () =
-  with_temp_dir "startup-tool-usage-root" (fun dir ->
-      Tool_usage_log.init ~base_path:dir ();
-      Tool_usage_log.log_call
-        ~on_io_failure:(fun ~site:_ _ -> ())
-        ~tool_name:"keeper_tasks_list"
-        ~disposition:(Tool_result.Completed ())
-        ~caller:(Some "oracle");
-      let expected_dir =
-        Filename.concat (Filename.concat dir Common.masc_dirname) "tool_usage"
-      in
-      Alcotest.(check bool) "tool_usage dir under <base>/.masc" true
-        (Sys.file_exists expected_dir && Sys.is_directory expected_dir);
-      match Tool_usage_log.read_recent ~n:10 () with
-      | [ row ] ->
-        Alcotest.(check string)
-          "tool_usage row preserves disposition"
-          "completed"
-          Yojson.Safe.Util.(row |> member "disposition" |> to_string);
-        Alcotest.(check bool)
-          "tool_usage row has no legacy success bool"
-          true
-          Yojson.Safe.Util.(row |> member "success" = `Null)
-      | rows ->
-        Alcotest.failf "expected one tool_usage row, got %d" (List.length rows))
-
 let test_keeper_tool_call_log_uses_masc_root () =
   with_temp_dir "startup-tool-call-root" (fun dir ->
       Keeper_tool_call_log.reset_for_testing ();
@@ -5735,8 +5709,6 @@ let () =
             `Quick test_restore_persisted_sessions_uses_flat_agents_dir;
           Alcotest.test_case "keeper paths use the masc root" `Quick
             test_keeper_paths_use_masc_root;
-          Alcotest.test_case "tool usage log uses the masc root" `Quick
-            test_tool_usage_log_uses_masc_root;
           Alcotest.test_case "keeper tool call log uses the masc root" `Quick
             test_keeper_tool_call_log_uses_masc_root;
           Alcotest.test_case "workspace init bootstraps keeper runtime dirs" `Quick

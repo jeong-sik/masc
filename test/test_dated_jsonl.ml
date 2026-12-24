@@ -218,215 +218,6 @@ let test_filter_map_recent_does_not_swallow_callback_failure () =
         (Dated_jsonl.filter_map_recent store 10 ~f:(fun _ ->
            raise (Yojson.Json_error "decoder rejected the row"))))
 
-(* ── recent views ─────────────────────────────────────── *)
-
-let view_of_i n = Dated_jsonl.recent_view n ~f:(fun j -> Some (json_i j))
-
-let day_path dir month day = Filename.concat (Filename.concat dir month) (day ^ ".jsonl")
-
-let test_count_and_recent_view_follow_external_changes () =
-  let location = temp_store "dated_jsonl_joint_summary" in
-  let dir = Dated_jsonl.Store.dir location in
-  let store = Dated_jsonl.open_store location in
-  let projected = ref 0 in
-  let view = Dated_jsonl.recent_view 2 ~f:(fun j -> incr projected; Some (json_i j)) in
-  let check_read label expected_count expected_values =
-    let count, values = Dated_jsonl.count_and_read_recent_view view store in
-    check int (label ^ " count") expected_count count;
-    check (list int) (label ^ " recent") expected_values values
-  in
-  check_read "empty" 0 [];
-  write_dated_file dir "2026-01" "31" [ {|{"i":1}|}; {|{"i":2}|} ];
-  write_dated_file dir "2026-02" "01" [ {|{"i":3}|} ];
-  check_read "all history counted, recent window bounded" 3 [ 2; 3 ];
-  let already_projected = !projected in
-  check_read "warm view" 3 [ 2; 3 ];
-  check int "warm count preserves cached recent projection" already_projected !projected;
-  (* An external writer may still append to an old day; no directory-mtime
-     or current-day-only shortcut may hide that change. *)
-  write_dated_file dir "2026-01" "31" [ {|{"i":4}|} ];
-  check_read "append to older file" 4 [ 4; 3 ];
-  Sys.remove (day_path dir "2026-01" "31");
-  check_read "retention removes old rows" 1 [ 3 ];
-  write_dated_file dir "2026-03" "01" [ {|{"i":5}|} ];
-  check_read "new month" 2 [ 3; 5 ];
-  let newest = day_path dir "2026-03" "01" in
-  Fs_compat.save_file (newest ^ ".replacement") "{\"i\":6}\n";
-  Unix.rename (newest ^ ".replacement") newest;
-  check_read "same-size replacement refreshes recent values" 2 [ 3; 6 ]
-;;
-
-let test_count_and_recent_view_preserve_listing_failure_fallback () =
-  let location = temp_store "dated_jsonl_joint_listing_failure" in
-  let dir = Dated_jsonl.Store.dir location in
-  write_dated_file dir "2026-01" "01" [ {|{"i":1}|}; "not-json"; {|{"i":2}|} ];
-  (* This is an invalid layout name for the strict shared listing. The
-     existing permissive readers still define the fallback result. *)
-  Fs_compat.mkdir_p (Filename.concat dir "2026-99");
-  let store = Dated_jsonl.open_store location in
-  let expected_count = Dated_jsonl.count_entries store in
-  let expected_values = Dated_jsonl.filter_map_recent store 2 ~f:(fun j -> Some (json_i j)) in
-  let projected = ref 0 in
-  let view = Dated_jsonl.recent_view 2 ~f:(fun j -> incr projected; Some (json_i j)) in
-  let read () = Dated_jsonl.count_and_read_recent_view view store in
-  check (pair int (list int)) "fallback matches both existing readers"
-    (expected_count, expected_values) (read ());
-  let first_projection = !projected in
-  ignore (read ());
-  check bool "a failed listing keeps no recent answer" true (!projected > first_projection)
-;;
-
-let test_count_and_recent_view_keep_hidden_jsonl_counts_across_fallback () =
-  let location = temp_store "dated_jsonl_joint_hidden_count" in
-  let dir = Dated_jsonl.Store.dir location in
-  write_dated_file dir "2026-01" "01" [ {|{"i":1}|} ];
-  Fs_compat.save_file (day_path dir "2026-01" ".saved") "{\"i\":99}\n";
-  let store = Dated_jsonl.open_store location in
-  let view = view_of_i 2 in
-  let read () = Dated_jsonl.count_and_read_recent_view view store in
-  let expected_count = Dated_jsonl.count_entries store in
-  check int "existing count includes the hidden JSONL" 2 expected_count;
-  check (pair int (list int)) "successful listing keeps count and recent selections"
-    (expected_count, [ 1 ]) (read ());
-  let invalid_month = Filename.concat dir "2026-99" in
-  Fs_compat.mkdir_p invalid_month;
-  let count, recent = read () in
-  check int "listing fallback keeps the unchanged hidden file in the count" expected_count count;
-  check (list int) "fallback preserves the existing permissive recent reader"
-    (Dated_jsonl.filter_map_recent store 2 ~f:(fun json -> Some (json_i json))) recent;
-  Unix.rmdir invalid_month;
-  check (pair int (list int)) "successful listing again keeps the same count"
-    (expected_count, [ 1 ]) (read ())
-;;
-
-let test_recent_view_reads_like_filter_map_recent () =
-  let location = temp_store "dated_jsonl_view_reads" in
-  let dir = Dated_jsonl.Store.dir location in
-  write_dated_file dir "2026-01" "31" [ {|{"i":1}|}; {|{"i":2}|} ];
-  write_dated_file dir "2026-02" "01" [ {|{"i":3}|}; "not-json"; {|{"i":4}|} ];
-  let store = Dated_jsonl.open_store location in
-  check (list int) "newest three parsed rows across months" [ 2; 3; 4 ]
-    (Dated_jsonl.read_recent_view (view_of_i 3) store)
-
-let test_recent_view_keeps_the_answer_while_files_hold () =
-  (* The projection runs once for every row read, so a kept answer shows as a
-     second call that projects nothing. *)
-  let location = temp_store "dated_jsonl_view_kept" in
-  let dir = Dated_jsonl.Store.dir location in
-  write_dated_file dir "2026-01" "01" [ {|{"i":1}|}; {|{"i":2}|} ];
-  let store = Dated_jsonl.open_store location in
-  let projected = ref 0 in
-  let view =
-    Dated_jsonl.recent_view 2 ~f:(fun j ->
-      incr projected;
-      Some (json_i j))
-  in
-  check (list int) "first read" [ 1; 2 ] (Dated_jsonl.read_recent_view view store);
-  let after_first_read = !projected in
-  check (list int) "kept answer" [ 1; 2 ] (Dated_jsonl.read_recent_view view store);
-  check int "no row read again" after_first_read !projected
-
-let test_recent_view_reads_an_appended_row () =
-  let location = temp_store "dated_jsonl_view_append" in
-  let dir = Dated_jsonl.Store.dir location in
-  write_dated_file dir "2026-01" "01" [ {|{"i":1}|}; {|{"i":2}|} ];
-  let store = Dated_jsonl.open_store location in
-  let view = view_of_i 2 in
-  check (list int) "first read" [ 1; 2 ] (Dated_jsonl.read_recent_view view store);
-  write_dated_file dir "2026-01" "01" [ {|{"i":3}|} ];
-  check (list int) "appended row" [ 2; 3 ] (Dated_jsonl.read_recent_view view store)
-
-let test_recent_view_reads_a_new_day_file () =
-  let location = temp_store "dated_jsonl_view_new_day" in
-  let dir = Dated_jsonl.Store.dir location in
-  write_dated_file dir "2026-01" "31" [ {|{"i":1}|}; {|{"i":2}|} ];
-  let store = Dated_jsonl.open_store location in
-  let view = view_of_i 2 in
-  check (list int) "first read" [ 1; 2 ] (Dated_jsonl.read_recent_view view store);
-  write_dated_file dir "2026-02" "01" [ {|{"i":3}|} ];
-  check (list int) "new month's file" [ 2; 3 ] (Dated_jsonl.read_recent_view view store)
-
-let test_recent_view_drops_a_removed_day_file () =
-  let location = temp_store "dated_jsonl_view_removed" in
-  let dir = Dated_jsonl.Store.dir location in
-  write_dated_file dir "2026-01" "01" [ {|{"i":1}|} ];
-  write_dated_file dir "2026-01" "02" [ {|{"i":2}|} ];
-  let store = Dated_jsonl.open_store location in
-  let view = view_of_i 2 in
-  check (list int) "first read" [ 1; 2 ] (Dated_jsonl.read_recent_view view store);
-  Sys.remove (day_path dir "2026-01" "01");
-  check (list int) "removed file's row is gone" [ 2 ]
-    (Dated_jsonl.read_recent_view view store)
-
-let test_recent_view_reads_the_first_file_of_an_empty_store () =
-  (* An empty store's read opens no file, so only the day-file list can tell
-     the next call that a file arrived. *)
-  let location = temp_store "dated_jsonl_view_empty" in
-  let dir = Dated_jsonl.Store.dir location in
-  let store = Dated_jsonl.open_store location in
-  let view = view_of_i 2 in
-  check (list int) "empty store" [] (Dated_jsonl.read_recent_view view store);
-  write_dated_file dir "2026-01" "01" [ {|{"i":1}|} ];
-  check (list int) "first file" [ 1 ] (Dated_jsonl.read_recent_view view store)
-
-let test_recent_view_keeps_nothing_when_a_listed_month_is_gone_by_its_read () =
-  (* The older month leaves after the newest row is read and comes back after
-     the call, the way a month that a failed listing reads as empty would.
-     The projection moves it, once, to put the change at that moment. That
-     call's answer must not be kept, so the next call reads both months. *)
-  let location = temp_store "dated_jsonl_view_month_gone" in
-  let dir = Dated_jsonl.Store.dir location in
-  write_dated_file dir "2026-01" "31" [ {|{"i":1}|} ];
-  write_dated_file dir "2026-02" "01" [ {|{"i":2}|} ];
-  let store = Dated_jsonl.open_store location in
-  let older = Filename.concat dir "2026-01" in
-  let aside = Filename.concat dir ".older-month-aside" in
-  let moved = ref false in
-  let view =
-    Dated_jsonl.recent_view 2 ~f:(fun j ->
-      if not !moved then begin
-        moved := true;
-        Sys.rename older aside
-      end;
-      Some (json_i j))
-  in
-  check (list int) "the older month was gone by its read" [ 2 ]
-    (Dated_jsonl.read_recent_view view store);
-  Sys.rename aside older;
-  check (list int) "the next read sees both months" [ 1; 2 ]
-    (Dated_jsonl.read_recent_view view store)
-
-let test_recent_view_reads_a_file_replaced_with_the_same_size () =
-  (* A day file replaced whole by a rename is another file at the same size;
-     the size alone would keep the old answer. *)
-  let location = temp_store "dated_jsonl_view_replaced" in
-  let dir = Dated_jsonl.Store.dir location in
-  write_dated_file dir "2026-01" "01" [ {|{"i":1}|} ];
-  let store = Dated_jsonl.open_store location in
-  let view = view_of_i 1 in
-  check (list int) "first read" [ 1 ] (Dated_jsonl.read_recent_view view store);
-  let path = day_path dir "2026-01" "01" in
-  let replacement = Filename.concat dir ".replacement" in
-  Out_channel.with_open_bin replacement (fun oc -> output_string oc "{\"i\":7}\n");
-  check int "same size" (Unix.stat path).Unix.st_size (Unix.stat replacement).Unix.st_size;
-  Sys.rename replacement path;
-  check (list int) "the replacement's row" [ 7 ] (Dated_jsonl.read_recent_view view store)
-
-let test_recent_view_keeps_one_answer_per_store () =
-  let location_a = temp_store "dated_jsonl_view_store_a" in
-  let location_b = temp_store "dated_jsonl_view_store_b" in
-  let dir_a = Dated_jsonl.Store.dir location_a in
-  write_dated_file dir_a "2026-01" "01" [ {|{"i":1}|} ];
-  write_dated_file (Dated_jsonl.Store.dir location_b) "2026-01" "01" [ {|{"i":2}|} ];
-  let store_a = Dated_jsonl.open_store location_a in
-  let store_b = Dated_jsonl.open_store location_b in
-  let view = view_of_i 1 in
-  check (list int) "store a" [ 1 ] (Dated_jsonl.read_recent_view view store_a);
-  check (list int) "store b" [ 2 ] (Dated_jsonl.read_recent_view view store_b);
-  write_dated_file dir_a "2026-01" "01" [ {|{"i":3}|} ];
-  check (list int) "store a after its append" [ 3 ] (Dated_jsonl.read_recent_view view store_a);
-  check (list int) "store b as it was" [ 2 ] (Dated_jsonl.read_recent_view view store_b)
-
 let test_collect_matching_counts_selected_rows () =
   let location = temp_store "dated_jsonl_collect_matching" in
   let dir = Dated_jsonl.Store.dir location in
@@ -779,35 +570,6 @@ let test_strict_reads_pass_over_the_ledgers_read_index () =
        (Dated_jsonl.find_latest_entry_result store (function
           | Dated_jsonl.Parsed json -> Some (json_i json)
           | Dated_jsonl.Malformed_json _ -> None)))
-;;
-
-(* The telemetry summary counts a store's rows and reads its newest ones
-   through one view, and keeps the answer while the day files hold. A listing
-   that failed sent it to the readers that keep nothing, so the ledger's rows
-   were read and projected again on every summary. *)
-let test_the_ledgers_summary_keeps_its_answer_beside_the_read_index () =
-  let location = temp_tool_call_ledger "dated_jsonl_side_files_summary" in
-  let base_dir = Dated_jsonl.Store.dir location in
-  write_dated_file base_dir "2026-02" "01" [ {|{"i":1}|}; {|{"i":2}|}; {|{"i":3}|} ];
-  List.iter
-    (fun name -> Fs_compat.save_file (Filename.concat base_dir name) "not dated")
-    read_index_names;
-  let store = Dated_jsonl.open_store location in
-  let projected = ref 0 in
-  let view = Dated_jsonl.recent_view 2 ~f:(fun j -> incr projected; Some (json_i j)) in
-  let read () = Dated_jsonl.count_and_read_recent_view view store in
-  check
-    (pair int (list int))
-    "the summary is the one the readers that keep nothing give"
-    ( Dated_jsonl.count_entries store
-    , Dated_jsonl.filter_map_recent store 2 ~f:(fun j -> Some (json_i j)) )
-    (read ());
-  check (pair int (list int)) "the rows are counted and the newest two read" (3, [ 2; 3 ]) (read ());
-  let first_projection = !projected in
-  ignore (read () : int * int list);
-  check int "the second summary projects no row again" first_projection !projected;
-  write_dated_file base_dir "2026-02" "01" [ {|{"i":4}|} ];
-  check (pair int (list int)) "an appended row is seen" (4, [ 3; 4 ]) (read ())
 ;;
 
 (* A store answers for its own side files. The ledger's read index is not a
@@ -1427,7 +1189,7 @@ let test_read_range_malformed () =
   let result = Dated_jsonl.read_range store ~since:"bad" ~until:"dates" in
   check int "malformed dates return empty" 0 (List.length result)
 
-let test_read_range_recent () =
+let test_filter_map_range_recent () =
   let location = temp_store "dated_jsonl_range_recent" in
   let dir = Dated_jsonl.Store.dir location in
   write_dated_file dir "2026-01" "01" [ {|{"i":1}|}; {|{"i":2}|}; {|{"i":3}|} ];
@@ -1440,25 +1202,25 @@ let test_read_range_recent () =
     (list int)
     "newest 2 in window"
     [ 8; 9 ]
-    (ints (Dated_jsonl.read_range_recent store ~since:"2026-01-02" ~until:"2026-02-01" 2));
+    (ints (Dated_jsonl.filter_map_range_recent store ~since:"2026-01-02" ~until:"2026-02-01" 2 ~f:Option.some));
   (* newest 5, spanning two in-range day-files, oldest-first within result *)
   check
     (list int)
     "newest 5 across range"
     [ 5; 6; 7; 8; 9 ]
-    (ints (Dated_jsonl.read_range_recent store ~since:"2026-01-01" ~until:"2026-02-01" 5));
+    (ints (Dated_jsonl.filter_map_range_recent store ~since:"2026-01-01" ~until:"2026-02-01" 5 ~f:Option.some));
   (* a day outside the window is excluded; n larger than available returns all *)
   check
     (list int)
     "single in-range day returns its entries"
     [ 4; 5; 6 ]
-    (ints (Dated_jsonl.read_range_recent store ~since:"2026-01-02" ~until:"2026-01-02" 100));
+    (ints (Dated_jsonl.filter_map_range_recent store ~since:"2026-01-02" ~until:"2026-01-02" 100 ~f:Option.some));
   check
     int
     "n=0 returns empty"
     0
     (List.length
-       (Dated_jsonl.read_range_recent store ~since:"2026-01-01" ~until:"2026-02-01" 0))
+       (Dated_jsonl.filter_map_range_recent store ~since:"2026-01-01" ~until:"2026-02-01" 0 ~f:Option.some))
 ;;
 
 let test_iter_all_chronological_skips_malformed () =
@@ -2378,8 +2140,6 @@ let () =
             test_read_recent_result_skips_dot_entries;
           test_case "strict reads pass over the ledger's read index" `Quick
             test_strict_reads_pass_over_the_ledgers_read_index;
-          test_case "the ledger's summary keeps its answer beside the read index" `Quick
-            test_the_ledgers_summary_keeps_its_answer_beside_the_read_index;
           test_case "a side file name fails the read of another store" `Quick
             test_a_side_file_name_fails_the_read_of_another_store;
           test_case "the ledger still fails on what it did not declare" `Quick
@@ -2427,32 +2187,8 @@ let () =
           test_case "callback failure is not swallowed" `Quick
             test_filter_map_recent_does_not_swallow_callback_failure;
         ] );
-      ( "recent_view",
+      ( "strict_dir_cache",
         [
-          test_case "joint count and recent view follow external changes" `Quick
-            test_count_and_recent_view_follow_external_changes;
-          test_case "joint count and recent preserve listing failure fallback" `Quick
-            test_count_and_recent_view_preserve_listing_failure_fallback;
-          test_case "joint count keeps hidden JSONL across fallback" `Quick
-            test_count_and_recent_view_keep_hidden_jsonl_counts_across_fallback;
-          test_case "reads like filter_map_recent" `Quick
-            test_recent_view_reads_like_filter_map_recent;
-          test_case "keeps the answer while files hold" `Quick
-            test_recent_view_keeps_the_answer_while_files_hold;
-          test_case "reads an appended row" `Quick
-            test_recent_view_reads_an_appended_row;
-          test_case "reads a new day file" `Quick
-            test_recent_view_reads_a_new_day_file;
-          test_case "drops a removed day file" `Quick
-            test_recent_view_drops_a_removed_day_file;
-          test_case "reads the first file of an empty store" `Quick
-            test_recent_view_reads_the_first_file_of_an_empty_store;
-          test_case "keeps nothing when a listed month is gone by its read" `Quick
-            test_recent_view_keeps_nothing_when_a_listed_month_is_gone_by_its_read;
-          test_case "reads a file replaced with the same size" `Quick
-            test_recent_view_reads_a_file_replaced_with_the_same_size;
-          test_case "keeps one answer per store" `Quick
-            test_recent_view_keeps_one_answer_per_store;
           test_case "strict dir cache hits, invalidates on mutation, and rejects symlinks" `Quick
             test_strict_dir_cache_hit_invalidation_and_symlink_rejection;
         ] );
@@ -2487,7 +2223,8 @@ let () =
           test_case "range_day_file_paths matches iter_range" `Quick
             test_range_day_file_paths_matches_iter_range;
           test_case "malformed dates safe" `Quick test_read_range_malformed;
-          test_case "range_recent returns newest n in window" `Quick test_read_range_recent;
+          test_case "a bounded range returns the newest n in its window" `Quick
+            test_filter_map_range_recent;
           test_case "iter_all chronological" `Quick
             test_iter_all_chronological_skips_malformed;
           test_case "strict entry iteration continues after malformed" `Quick

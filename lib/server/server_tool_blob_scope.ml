@@ -33,7 +33,6 @@ let dated_store root =
   | Audit
   | Telemetry
   | Events
-  | Tool_usage
   | Agent_core_events
   | Costs
   | Provider_usage_history
@@ -251,6 +250,8 @@ let workspace =
       (* Nothing writes this cache any more; a workspace from before still
          holds the file. *)
     ; no_reference "trajectory-summary-cache.json"
+      (* Nor these copies of the tool-call rows. *)
+    ; no_reference "tool_usage"
     ; no_reference Server_mcp_transport_http_session.sessions_filename
     ; no_reference Host_fd_pressure_poller.state_filename
     ; no_reference Builtin_skill_package.skills_dirname

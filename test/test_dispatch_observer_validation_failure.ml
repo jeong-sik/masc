@@ -4,8 +4,8 @@ open Alcotest
 
     Before the fix, [Keeper_tools_agent_core_handler] fired the dispatch
     observers with [Dispatch_outcome.Handler_error] on an AGENT_CORE
-    input-validation failure.  All three dispatch observers
-    (Tool_metrics / Tool_usage_log / Otel_dispatch_hook) match only
+    input-validation failure.  The dispatch observers
+    (Tool_metrics / Otel_dispatch_hook) match only
     [Handled, Some _] and drop everything else via [_ -> ()], so the
     failure never reached the unified observer view.
 

@@ -9,7 +9,6 @@ module Root = struct
     | Events
     | Activity_events
     | Tool_calls
-    | Tool_usage
     | Agent_core_events
     | Costs
     | Provider_usage_history
@@ -31,7 +30,6 @@ module Root = struct
     | Events -> [ "events" ]
     | Activity_events -> [ "activity-events" ]
     | Tool_calls -> [ "tool_calls" ]
-    | Tool_usage -> [ "tool_usage" ]
     | Agent_core_events -> [ "agent-core-events" ]
     | Costs -> [ "costs" ]
     | Provider_usage_history -> [ "provider_usage_history" ]
@@ -150,7 +148,6 @@ let root_retention = function
   | Root.Events
   | Root.Activity_events
   | Root.Tool_calls
-  | Root.Tool_usage
   | Root.Agent_core_events
   | Root.Costs -> Operator_window
   (* Human labels cannot be made again, and the verdict statistics read
@@ -207,7 +204,6 @@ let root_facts = function
   | Root.Telemetry
   | Root.Events
   | Root.Activity_events
-  | Root.Tool_usage
   | Root.Agent_core_events
   | Root.Provider_usage_history
   | Root.Wire_capture
@@ -262,7 +258,6 @@ let root_side_file store name =
   | Root.Telemetry
   | Root.Events
   | Root.Activity_events
-  | Root.Tool_usage
   | Root.Agent_core_events
   | Root.Costs
   | Root.Provider_usage_history

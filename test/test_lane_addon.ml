@@ -2954,10 +2954,10 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     test_request_refusals_preserve_runtime_failure_distinction;
   test_case "hung and failed observers preserve primary progress" `Quick test_hang_error_coalescing_and_primary_progress;
   test_case "startup and cleanup failures stay local" `Quick test_start_and_cleanup_failures_remain_optional;
-  test_case "a failed installation is read as unready with its failure" `Quick
-    test_a_failed_installation_is_read_as_unready;
   test_case "tools are coming until the first configuration pass ends" `Quick
     test_tools_are_coming_until_the_first_pass_ends;
+  test_case "a failed installation is read as unready with its failure" `Quick
+    test_a_failed_installation_is_read_as_unready;
   test_case "a failure is explained only to the operator" `Quick test_a_failure_is_explained_only_to_the_operator;
   test_case "a document source reads only its named browser that covers its output" `Quick
     test_a_document_source_reads_only_its_named_browser_that_covers_its_output;

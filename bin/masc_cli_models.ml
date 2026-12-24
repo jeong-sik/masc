@@ -128,7 +128,7 @@ let default_order ~path (config : Schema.config) =
      | None ->
        stopped
          (Printf.sprintf "has %S as [runtime].default, which is not an order" name)
-         [ Runtime_models_edit.Order_absent name ])
+         [ Runtime_models_edit.Order_absent { order = name; named_by = [ Default_runtime ] } ])
 ;;
 
 let steps_of (order : Schema.order) =

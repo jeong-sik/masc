@@ -58,6 +58,13 @@ val table_fields :
   path:string -> what:string -> Otoml.t -> ((string * Otoml.t) list, parse_error list) result
 (** The fields of a table, written as a section or inline. *)
 
+val fields_or :
+  otherwise:string
+  -> path:string
+  -> Otoml.t
+  -> ((string * Otoml.t) list, parse_error list) result
+(** {!table_fields} with [otherwise] for what is no table. *)
+
 val only_keys :
   path:string -> string list -> (string * Otoml.t) list -> (unit, parse_error list) result
 (** Refuse every field but the ones listed. *)
@@ -95,5 +102,5 @@ val validate_runtime_id_component :
 
 val unread_names : Otoml.t -> parse_error list
 (** What stands at the top of the file and nothing reads: the tables in one
-    refusal that says where an account and a model are written, and the keys in
-    another. *)
+    refusal that says to remove them, and where an account or a model in them
+    goes, and the keys in another. *)

@@ -806,15 +806,15 @@ let test_what_cannot_stand_is_refused () =
   refused
     "an order nobody made"
     [ Set_default "gone" ]
-    [ Order_absent "gone" ];
+    [ Order_absent { order = "gone"; named_by = [ Default_runtime ] } ];
   refused
     "an order that has another name by then"
     [ Rename_order { order = "main"; name = "daily" }; assign [ "keeper-c" ] (Some "main") ]
-    [ Order_absent "main" ];
+    [ Order_absent { order = "main"; named_by = [ Keeper_assignment "keeper-c" ] } ];
   refused
     "a default that is one runtime"
     [ Set_default "own.small" ]
-    [ Order_absent "own.small" ];
+    [ Order_absent { order = "own.small"; named_by = [ Default_runtime ] } ];
   refused "a name that is taken" [ Rename_order { order = "main"; name = "spare" } ] [ Order_exists "spare" ];
   refused
     "an order in use"

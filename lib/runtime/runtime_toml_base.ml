@@ -132,13 +132,15 @@ let no_errors = function
   | errors -> Error errors
 ;;
 
-let table_fields ~path ~what = function
+let fields_or ~otherwise ~path = function
   | Otoml.TomlTable fields | Otoml.TomlInlineTable fields -> Ok fields
   | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
   | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
   | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ->
-    Error (error path (what ^ " must be a table"))
+    Error (error path otherwise)
 ;;
+
+let table_fields ~path ~what = fields_or ~otherwise:(what ^ " must be a table") ~path
 
 let only_keys ~path expected fields = no_errors (unknown_table_keys ~path ~expected fields)
 
@@ -239,9 +241,10 @@ let unread_names toml =
     | unread -> error (String.concat ", " (List.map fst unread)) message
   in
   refused
-    "MASC reads no such table. An account is written at [providers.<account>], a model that \
-     answers is a step of [runtime.orders.<order>], and a model its service does not describe is \
-     written at [runtime.services.<service>.models.<model>]"
+    "MASC reads no such table, so remove it. If it holds an account or a model, write that where \
+     MASC reads it: an account at [providers.<account>], a model that answers as a step of \
+     [runtime.orders.<order>], and a model its service does not describe at \
+     [runtime.services.<service>.models.<model>]"
     tables
   @ refused "MASC reads no such key. A setting is written in a table" keys
 ;;

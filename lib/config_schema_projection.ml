@@ -661,7 +661,7 @@ let human_leaf_label_en ~table ~key : string =
     "Max Context"
   | _, ("max-output-tokens" | "max_output_tokens") -> "Max Output Tokens"
   | _, "temperature" -> "Temperature"
-  | "runtime", "default" -> "Default Runtime"
+  | "runtime", "default" -> "Default Order"
   | _, ("candidates" | "order" | "members") -> "Failover Order"
   | _, "host" -> "Host"
   | _, "port" -> "Port"

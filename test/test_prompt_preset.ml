@@ -994,7 +994,8 @@ let test_a_refused_restore_changes_nothing () =
     [ ( "an order the file does not have"
       , (fun (saved : Preset.snapshot) ->
           { saved with assignments = ("newkeeper", "gone") :: saved.assignments })
-      , Runtime_models_edit.Order_absent "gone" )
+      , Runtime_models_edit.Order_absent
+          { order = "gone"; named_by = [ Keeper_assignment "newkeeper" ] } )
     ; ( "a job no account answers"
       , (fun saved ->
           { saved with lanes = [ job (Builtin Librarian) ~steps:[ step "codex" "gpt-6.2-sol" ] ] })

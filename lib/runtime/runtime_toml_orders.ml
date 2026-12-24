@@ -190,8 +190,15 @@ let carried_values ~path (service : Runtime_service.t) model fields =
     (valued binding_value_keys)
 ;;
 
+let not_a_step =
+  Printf.sprintf
+    {|a step must be a table: { %s = "…", %s = "…" }|}
+    service_key
+    model_key
+;;
+
 let parse_step ~providers ~path place value =
-  let* fields = table_fields ~path ~what:"a step" value in
+  let* fields = fields_or ~otherwise:not_a_step ~path value in
   let* () = only_keys ~path (step_keys @ request_keys) fields in
   let text key message = required_non_empty_string value ~path ~key ~message in
   let* service = text service_key "a step names the service that answers it" in

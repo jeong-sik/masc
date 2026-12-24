@@ -108,7 +108,10 @@ type connection =
 
 type refusal =
   | Already_connected of string
-  | Order_absent of string
+  | Order_absent of
+      { order : string
+      ; named_by : Runtime_config_text.route_reference list
+      }
   | Order_exists of string
   | Order_in_use of
       { order : string
@@ -232,7 +235,7 @@ let without_silent_table text segments =
 let find_order state id = List.find_opt (fun (order : order) -> String.equal order.id id) state.orders
 
 let existing_order state id =
-  Option.to_result ~none:[ Order_absent id ] (find_order state id)
+  Option.to_result ~none:[ Order_absent { order = id; named_by = [] } ] (find_order state id)
 ;;
 
 let is_order state name = Option.is_some (find_order state name)
@@ -280,7 +283,8 @@ let route_config name (config : Schema.config) : Text.route_reference -> Schema.
 let set_routes routes name state =
   let* () =
     match name with
-    | Some id when not (is_order state id) -> Error [ Order_absent id ]
+    | Some id when not (is_order state id) ->
+      Error [ Order_absent { order = id; named_by = routes } ]
     | Some _ | None -> Ok ()
   in
   let value = Option.map (fun id -> Editor.String id) name in

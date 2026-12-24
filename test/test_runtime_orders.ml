@@ -691,7 +691,7 @@ let test_refusals_name_the_table () =
     ; "a key no job has", librarian ^ ".note", "note", listing ~head:"note = 1\n" librarian [ own ]
     ; ( "a seat that names a runtime"
       , "runtime.media.vision_reader"
-      , "a step must be a table"
+      , {|a step must be a table: { service = "…", model = "…" }|}
       , "[runtime.media]\nvision_reader = \"own.big-model-1\"\n" )
     ]
 ;;

@@ -419,8 +419,8 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (lines_of_errors (List.map error_of_order_refusal refusals))
   | Default_runtime_absent ->
     Printf.sprintf
-      "%s: [runtime].default is required (no default runtime configured; \
-       silent fallback removed)"
+      "%s: [runtime].default is required. It names the order of \
+       [runtime.orders] that answers a Keeper with none of its own"
       config_path
   | Order_not_declared { named; orders } ->
     let at (site, name) = site ^ ": " ^ is_no_order name in

@@ -47,7 +47,7 @@ let as_the_screen_reads_it : Edit.refusal -> Answer.refusal =
   in
   function
   | Already_connected account -> Already_connected { account }
-  | Order_absent order -> Order_absent { order }
+  | Order_absent { order; named_by = _ } -> Order_absent { order }
   | Order_exists order -> Order_exists { order }
   | Order_in_use { order; references } ->
       let keeper : Text.route_reference -> string option = function
@@ -120,7 +120,7 @@ let refusals : Edit.refusal list =
   in
   [
     Already_connected "own";
-    Order_absent "main";
+    Order_absent { order = "main"; named_by = [] };
     Order_exists "main";
     Order_in_use
       {

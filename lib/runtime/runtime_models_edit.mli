@@ -143,7 +143,11 @@ type connection =
 type refusal =
   | Already_connected of string
     (** The account of the file that gets in the same way. *)
-  | Order_absent of string
+  | Order_absent of
+      { order : string
+      ; named_by : Runtime_config_text.route_reference list
+        (** What this request was to route by it. *)
+      }
   | Order_exists of string
     (** The name is taken. *)
   | Order_in_use of

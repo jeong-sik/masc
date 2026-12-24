@@ -80,6 +80,7 @@ let sample_shell () : Wire_dashboard_shell.dashboard_shell =
         turns_24h = Observed.unreported;
         cost_24h_usd = Observed.unreported;
       };
+    tasks_done_24h_by_assignee = None;
     groups = [];
   }
 

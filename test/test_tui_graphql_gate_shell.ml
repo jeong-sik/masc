@@ -226,6 +226,54 @@ let test_live_dashboard_shell_roundtrip () =
     (Observed.to_option shell.scorecard_24h.turns_24h);
   Alcotest.(check int) "no groups" 0 (List.length shell.groups)
 
+let test_live_dashboard_shell_counts_every_finished_task () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  ignore
+    (Masc_test_deps.add_task config ~title:"Shell live task" ~priority:1
+       ~description:"copied below");
+  let backlog =
+    ok_or_fail "read the backlog" (Workspace_backlog.read_backlog_r config)
+  in
+  let task =
+    match backlog.tasks with
+    | [ task ] -> task
+    | tasks -> Alcotest.failf "expected one Task, got %d" (List.length tasks)
+  in
+  let now = Unix.gettimeofday () in
+  let finished index (assignee, hours_ago) =
+    { task with
+      Masc_domain.id = Printf.sprintf "task-%03d" (index + 1)
+    ; task_status =
+        Masc_domain.Done
+          { assignee
+          ; completed_at =
+              Masc_domain.iso8601_of_unix_seconds (now -. (hours_ago *. 3600.))
+          ; notes = None
+          }
+    }
+  in
+  (* More than the finished Tasks the Task list carries. *)
+  let by_alpha = Masc.Task_visibility.recent_terminal_limit + 5 in
+  Workspace.write_backlog config
+    { backlog with
+      tasks =
+        List.mapi finished
+          (List.init by_alpha (fun _ -> ("alpha", 1.))
+           @ [ ("beta", 2.); ("beta", 3.); ("beta", 48.) ])
+    };
+  let shell =
+    ok_or_fail "decode the Shell"
+      (Wire_dashboard_shell.decode_dashboard_shell ~observed_at
+         (exec_get_path ~config Wire_dashboard_shell.dashboard_shell_path))
+  in
+  Alcotest.(check (option (list (pair string int))))
+    "every Task of the last day counts for the name that finished it"
+    (Some [ ("alpha", by_alpha); ("beta", 2) ])
+    shell.tasks_done_24h_by_assignee;
+  Alcotest.(check (option int)) "and they add up to the day's total"
+    (Some (by_alpha + 2))
+    (Observed.to_option shell.scorecard_24h.tasks_done_24h)
+
 let mk_choice ~id ~label ?description () =
   match Keeper_ask.choice ~choice_id:id ~label ?description () with
   | Ok c -> c
@@ -617,6 +665,8 @@ let () =
     ; ( "live_roundtrip"
       , [ Alcotest.test_case "Query.dashboardShell" `Quick
             test_live_dashboard_shell_roundtrip
+        ; Alcotest.test_case "every Task finished in the last day is counted"
+            `Quick test_live_dashboard_shell_counts_every_finished_task
         ; Alcotest.test_case "Query.keeperAsks" `Quick
             test_live_keeper_asks_roundtrip
         ; Alcotest.test_case "Query.scheduledAutomation page & detail" `Quick

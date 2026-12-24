@@ -397,6 +397,15 @@ let filtered_keepers t =
         matched
   | Nav.Fleet_personal -> matched
 
+let tasks_done_24h_by t =
+  Option.bind
+    (Observed.to_option t.Fleet_state.shell)
+    (fun (shell : Wire_dashboard_shell.dashboard_shell) -> shell.tasks_done_24h_by_assignee)
+  |> Option.map (fun rows ->
+         let counts = Fleet_state.String_map.of_list rows in
+         fun name ->
+           Option.value ~default:0 (Fleet_state.String_map.find_opt name counts))
+
 let sandbox_profile_of ~keeper t =
   Fleet_state.String_map.find_opt keeper t.Fleet_state.sandbox_profiles
 

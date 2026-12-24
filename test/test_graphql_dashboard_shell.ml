@@ -103,6 +103,10 @@ let shell_query =
       }
       scorecard24h {
         tasksDone24h
+        tasksDone24hByAssignee {
+          assigneeName
+          done24h
+        }
         tasksDoneTotal
         tasksInProgress
         tasksClaimed
@@ -263,7 +267,12 @@ let test_an_unreadable_backlog_hides_only_the_tasks () =
   List.iter
     (fun name ->
       Alcotest.(check bool) (name ^ " is null") true (card |> member name = `Null))
-    [ "tasksDone24h"; "tasksTodo"; "unansweredRejections"; "oldestUnansweredRejectionAt" ];
+    [ "tasksDone24h"
+    ; "tasksDone24hByAssignee"
+    ; "tasksTodo"
+    ; "unansweredRejections"
+    ; "oldestUnansweredRejectionAt"
+    ];
   Alcotest.(check int) "the Keepers do not need the backlog" 1
     (counts |> member "configuredKeepers" |> to_int);
   Alcotest.(check int) "nor do the verdicts" 0

@@ -15,6 +15,12 @@ type t = Manual | On_demand | Autonomous
 val default : t
 val restore_owner : t -> bool
 val spontaneous : t -> bool
+
+val effective : declared:t option -> stored:t option -> t
+(** The mode a Keeper is in: what its TOML declares, else what its meta holds,
+    else {!default}. The meta file does not hold the mode, so a meta just read
+    from disk holds {!default}. *)
+
 val to_string : t -> string
 val of_string : string -> t option
 

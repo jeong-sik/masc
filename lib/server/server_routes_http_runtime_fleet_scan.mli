@@ -5,11 +5,6 @@ type paused_keeper_scan = {
   read_errors : (string * string) list;
 }
 val sorted_unique_strings : String.t list -> String.t list
-val effective_autoboot_enabled :
-  ?profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
-  Workspace.config ->
-  string ->
-  Keeper_meta_contract.keeper_meta -> bool
 type pause_kind = Keeper_activation_readiness.pause_kind =
   | Active
   | Operator_paused

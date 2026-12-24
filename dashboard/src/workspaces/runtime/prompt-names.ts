@@ -1,0 +1,158 @@
+/**
+ * What the shared prompts are called in Korean, grouped by what they are for.
+ *
+ * The server names a prompt by its key. A prompt this list leaves out, and every
+ * prompt on the English screen, keeps the key and the server's description, and
+ * stands under the server's category.
+ */
+
+import { currentUiLang, resolveCopy, type BilingualCopy, type UiLang } from '../../lib/copy'
+import type { PromptEntry } from './prompts-wire'
+
+interface PromptGroupSpec {
+  readonly title: BilingualCopy
+  /** Key, name, and what the text decides. */
+  readonly prompts: readonly (readonly [key: string, name: string, about: string])[]
+}
+
+const GROUPS: readonly PromptGroupSpec[] = [
+  {
+    title: { ko: '모든 Keeper가 받는 글', en: 'Every Keeper' },
+    prompts: [
+      ['keeper.worldview', '이 세계의 가치관', '무엇을 잘한 일로 치는지 적습니다. 처음에는 비어 있습니다.'],
+      ['keeper', 'Keeper 공통 지침', '도구를 쓰는 방법과 일을 이어 가는 방법을 적습니다.'],
+      ['keeper.identity', 'Keeper의 이름', '자기가 누구인지 알려 줍니다.'],
+      ['keeper.workspace', '작업공간 안내', '작업 폴더와 경로를 쓰는 방법을 알려 줍니다.'],
+    ],
+  },
+  {
+    title: { ko: '때에 따라 받는 글', en: 'Some turns' },
+    prompts: [
+      ['keeper.codex.native_read', 'Codex로 일할 때', '내장 도구를 읽기만 하게 둔 Keeper가 파일은 MASC의 Write와 Edit로 고치게 합니다.'],
+      ['keeper.antigravity.native_none', 'Antigravity로 일할 때', '내장 도구를 끈 Keeper가 MASC 도구를 쓰게 합니다.'],
+      ['keeper.official_client.resume', '끊긴 일을 이어 할 때', '이미 끝낸 것은 되풀이하지 않고 남은 일만 하게 합니다.'],
+      ['keeper.fork', '일을 잠시 나누어 맡을 때', '나누어 맡은 한 가지만 하고 결과를 돌려주게 합니다.'],
+      ['keeper.fork.channel', '바쁠 때 온 메신저 글', '다른 일을 하는 동안 온 글에 바로 답할지, 나중으로 넘길지 정합니다.'],
+      ['keeper.fork.panel', '방송 패널로 받은 질문', '라디오에서 온 질문에 답할지 정하고 답을 씁니다.'],
+      ['keeper.paste_delivery.correction_inlined', '붙여넣은 글을 파일로 두지 못했을 때', '파일이 없다고 알리고 본문을 그대로 붙입니다.'],
+      ['keeper.paste_delivery.correction_unreadable', '붙여넣은 글을 잃었을 때', '다시 붙여 달라고 부탁하게 합니다.'],
+    ],
+  },
+  {
+    title: { ko: '기억', en: 'Memory' },
+    prompts: [
+      ['librarian.ask', '턴에서 기억 뽑기', 'Librarian이 대화에서 무엇을 기억으로 남길지 정합니다. 고치면 서버를 다시 켠 뒤부터 씁니다.'],
+      ['librarian.working_context', '밀린 입력 묶기', 'Librarian이 아직 처리하지 않은 입력을 상황별로 묶습니다.'],
+      ['keeper.memory.selection', '지금 일에 맞는 기억 고르기', 'Keeper의 기억과 공유 기억에서 지금 일에 쓸 것을 고르는 기준입니다.'],
+      ['keeper.memory.selection.candidate', '기억 하나씩 묻기', '고를 기억을 하나씩 물을 때 붙는 줄입니다.'],
+      ['workspace_memory_curator', '공유 기억 정리', '여러 Keeper의 기억에서 같은 것과 어긋나는 것을 가려냅니다.'],
+      ['workspace_memory_briefing', '공유 기억 요약', '여러 Keeper가 함께 읽을 요약을 씁니다.'],
+    ],
+  },
+  {
+    title: { ko: '판정', en: 'Judgements' },
+    prompts: [
+      ['judge.effect', '승인 요청 판정', 'Keeper가 밖에 하려는 일을 허락할지, 막을지, 사람에게 물을지 정합니다.'],
+      ['judge.board', '새 글을 볼 Keeper 판정', '게시판에 올라온 글이 그 Keeper에게 관련 있는지 정합니다.'],
+      ['verification', 'Task 완료 확인', 'Task가 정말 끝났는지 증거와 견줍니다.'],
+      ['goal_criterion_review.criterion', 'Goal 성공 조건 심사', '성공 조건이 구체적이고 이룰 수 있는지 봅니다.'],
+      ['goal_verification.proof', 'Goal 달성 확인', '잰 값이 목표에 닿았는지 봅니다.'],
+    ],
+  },
+  {
+    title: { ko: '이미지', en: 'Images' },
+    prompts: [
+      ['keeper.vision.extraction_query', '받은 이미지를 글로 옮기기', '첨부 이미지를 처음 받았을 때 무엇을 옮겨 적을지 정합니다.'],
+      ['keeper.vision.request_header', '이미지를 읽어 달라는 말의 첫 줄', '이미지를 글로 옮길 때와 이미지에 대해 물을 때 맨 앞에 붙습니다.'],
+      ['keeper.vision.output', '이미지 답의 모양', '이미지를 읽은 답을 어떤 모양으로 돌려줄지 정합니다.'],
+      ['keeper.postcard.memory', '기억 엽서', '기억 한 장면을 엽서 그림으로 그리는 방법입니다.'],
+      ['keeper.postcard.visit', '방문 그림', 'Keeper가 찾아간 장면을 그리는 방법입니다.'],
+      ['keeper.postcard.subject', '그림 속 Keeper의 모습', '엽서와 방문 그림에 그릴 Keeper의 생김새입니다.'],
+    ],
+  },
+  {
+    title: { ko: 'Fusion', en: 'Fusion' },
+    prompts: [
+      ['fusion.judge', '답을 모으는 심판', '여러 모델의 답을 하나로 모읍니다.'],
+      ['fusion.judge.meta', '심판들의 답을 모으는 심판', '심판이 여럿일 때 심판들의 답을 다시 하나로 모읍니다.'],
+      ['fusion.judge.output', '심판의 기준과 답의 모양', '무엇을 근거로 고를지, 어떤 모양으로 답할지 정합니다.'],
+    ],
+  },
+  {
+    title: { ko: 'Candle', en: 'Candle' },
+    prompts: [
+      ['candle_appraiser_grade', 'Goal의 등급 매기기', 'Goal이 얼마나 큰 일인지 정합니다.'],
+      ['candle_appraiser_relation', 'Goal에 도움이 된 Task 고르기', 'Task 하나가 Goal에 보탬이 되는지 봅니다.'],
+      ['candle_appraiser_weights', 'Keeper마다 몫 나누기', '함께 일한 Keeper들의 몫을 나눕니다.'],
+    ],
+  },
+  {
+    title: { ko: '밖에서 접속하는 에이전트', en: 'Agents that connect from outside' },
+    prompts: [
+      ['mcp.full', 'MCP로 접속한 에이전트', 'MASC의 MCP에 붙은 에이전트가 처음 받는 안내입니다.'],
+      ['mcp.managed_agent', '관리형 에이전트', 'managed-agent 주소로 붙은 에이전트가 처음 받는 안내입니다.'],
+      ['mcp.operator_remote', '원격 운영자', '운영자 도구만 여는 주소로 붙었을 때 받는 안내입니다.'],
+      ['mcp.seat', '초대받은 참가자', '함께 쓰는 DOS 기계에 초대받은 에이전트가 받는 안내입니다.'],
+      ['play.agent_guide', 'DOS 기계 초대 링크 설명서', '초대 링크를 받은 에이전트가 읽는 설명서입니다.'],
+    ],
+  },
+  {
+    title: { ko: '연결 점검', en: 'Connection checks' },
+    prompts: [
+      ['runtime_verification.challenge', '모델 연결 점검', '모델이 도구를 부르고 답을 돌려주는지 볼 때 보냅니다.'],
+    ],
+  },
+]
+
+/** The keys this list names. */
+export const NAMED_PROMPT_KEYS: readonly string[] = GROUPS.flatMap((group) => group.prompts.map(([key]) => key))
+
+const PLACES: ReadonlyMap<string, { readonly group: PromptGroupSpec; readonly name: string; readonly about: string }> = new Map(
+  GROUPS.flatMap((group) => group.prompts.map(([key, name, about]) => [key, { group, name, about }] as const)),
+)
+
+const ORDER: ReadonlyMap<string, number> = new Map(NAMED_PROMPT_KEYS.map((key, index) => [key, index]))
+
+const PIECES: BilingualCopy = { ko: '조각', en: 'Pieces' }
+
+function placeInList(entry: PromptEntry): number {
+  return ORDER.get(entry.key) ?? (entry.operator_surface === 'primary' ? ORDER.size : ORDER.size + 1)
+}
+
+function groupTitle(entry: PromptEntry, lang: UiLang): string {
+  const place = PLACES.get(entry.key)
+  if (place) return resolveCopy(place.group.title, lang)
+  return entry.operator_surface === 'primary' ? entry.category : `${resolveCopy(PIECES, lang)} · ${entry.category}`
+}
+
+export interface NamedPrompt {
+  readonly entry: PromptEntry
+  /** Undefined where the key is the only name. */
+  readonly name: string | undefined
+  readonly about: string
+}
+
+export interface PromptGroup {
+  readonly title: string
+  readonly prompts: readonly NamedPrompt[]
+}
+
+/** The name of a prompt, or its key where it has none. */
+export function promptName(key: string, lang: UiLang = currentUiLang()): string {
+  return (lang === 'ko' ? PLACES.get(key)?.name : undefined) ?? key
+}
+
+export function namedPrompt(entry: PromptEntry, lang: UiLang): NamedPrompt {
+  const place = lang === 'ko' ? PLACES.get(entry.key) : undefined
+  return { entry, name: place?.name, about: place?.about ?? entry.description }
+}
+
+/** The prompts under the group of each, in the order of this list. What it leaves out follows, by the server's category. */
+export function groupPrompts(entries: readonly PromptEntry[], lang: UiLang): readonly PromptGroup[] {
+  const groups = new Map<string, NamedPrompt[]>()
+  for (const entry of [...entries].sort((a, b) => placeInList(a) - placeInList(b))) {
+    const title = groupTitle(entry, lang)
+    groups.set(title, [...(groups.get(title) ?? []), namedPrompt(entry, lang)])
+  }
+  return [...groups].map(([title, prompts]) => ({ title, prompts }))
+}

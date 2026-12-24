@@ -1,0 +1,122 @@
+/* A pane already has an edge, so what fills it draws none. */
+.pr-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--card-pad);
+}
+
+.pr-pane--list {
+  height: 100%;
+  min-height: 0;
+}
+
+.pr-pane h3 {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pr-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.pr-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.pr-group + .pr-group {
+  margin-top: var(--sp-4);
+}
+
+.pr-group > h4 {
+  margin: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line-1);
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.pr-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-0) var(--sp-2);
+  width: 100%;
+  padding: var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  text-align: start;
+  cursor: pointer;
+}
+
+.pr-row:hover {
+  background: var(--bg-2);
+}
+
+.pr-row[aria-current="true"] {
+  background: var(--selection-bg);
+  font-weight: 600;
+}
+
+.pr-row[data-kbd-cursor="true"]:not([aria-current="true"]) {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.pr-row-about {
+  flex-basis: 100%;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.pr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.pr-chips:empty {
+  display: none;
+}
+
+.pr-key {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.pr-text {
+  margin: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+textarea.pr-text {
+  width: 100%;
+  min-height: 24rem;
+  resize: vertical;
+}

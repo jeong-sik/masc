@@ -213,7 +213,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
   return html`
     <section className="flex min-w-0 flex-col gap-2 px-4 py-4 sm:px-6" aria-labelledby="runtime-config-title">
       <h2 className="text-base font-semibold" id="runtime-config-title">runtime.toml 원문 편집</h2>
-      <p className="ap-muted">서버 설정 전체를 글로 고칩니다. 계정과 모델, 순서는 모델 화면에서 고치세요.</p>
+      <p className="ap-muted">서버 설정 전체를 글로 고칩니다. 저장한 값은 대부분 서버를 다시 시작하면 적용됩니다. 계정과 모델, 순서는 모델 화면에서 고치세요.</p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
           최신 원문 읽기

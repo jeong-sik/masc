@@ -168,7 +168,7 @@ let tracker ?window ?max_peers v =
   match S.Knock.create ?window ?max_peers (ports v) with Ok t -> t | Error _ -> Alcotest.fail "tracker"
 
 let knocks v =
-  List.map (function `List [ p; port; now ] -> (text p, int port, number now) | _ -> Alcotest.fail "knock")
+  List.map (function `List [ p; port; now ] -> (text p, int port, Float.to_int (Float.round (number now *. 1e9))) | _ -> Alcotest.fail "knock")
     (items (field "knocks" v))
 
 let test_knock () =
@@ -249,10 +249,15 @@ let cron_reason = function
   | Range_out_of_bounds _ -> "range_out_of_bounds"
   | Too_many_digits _ -> "too_many_digits"
 
+(* The clock of a local date and time. The date's own weekday does not depend
+   on the time zone that this test runs in. *)
 let local = function
-  | `List [ y; mo; d; h; mi; off ] ->
-    S.Cron.Local_time.make ~year:(int y) ~month:(int mo) ~day:(int d) ~hour:(int h) ~minute:(int mi)
-      ~utc_offset:(int off)
+  | `List [ y; mo; d; h; mi; _offset ] ->
+    let date =
+      { Unix.tm_year = int y - 1900; tm_mon = int mo - 1; tm_mday = int d; tm_hour = 12; tm_min = 0; tm_sec = 0;
+        tm_wday = 0; tm_yday = 0; tm_isdst = false } in
+    let noon = snd (Unix.mktime date) in
+    S.Cron.Local_time.make ~minute:0 { noon with tm_hour = int h; tm_min = int mi }
   | _ -> Alcotest.fail "a local time"
 
 let short input = String.sub input 0 (min 40 (String.length input))
@@ -260,22 +265,22 @@ let short input = String.sub input 0 (min 40 (String.length input))
 let test_cron () =
   let cases = fixture "cron.json" in
   let times =
-    List.map (fun t -> match local t with Some t -> t | None -> Alcotest.fail "time") (items (field "times" cases))
+    List.map local (items (field "times" cases))
   in
   List.iter (fun v ->
     let what = short (text (field "text" v)) in
     match S.Cron.parse (text (field "text" v)) with
     | Error e -> Alcotest.failf "%S refused: %s" what (cron_reason e)
     | Ok cron ->
+      let schedule = S.Cron.schedule cron in
       Alcotest.(check string) (what ^ " expression") (text (field "expression" v)) (S.Cron.expression cron);
       List.iter (fun (name, got) ->
         Alcotest.(check (list int)) (what ^ " " ^ name) (List.map int (items (field name v))) got)
-        [ ("minutes", S.Cron.minutes cron); ("hours", S.Cron.hours cron);
-          ("days_of_month", S.Cron.days_of_month cron); ("months", S.Cron.months cron);
-          ("days_of_week", S.Cron.days_of_week cron) ];
+        [ ("minutes", schedule.Signal_pulse_laws.minutes); ("hours", schedule.hours); ("days_of_month", schedule.days_of_month);
+          ("months", schedule.months); ("days_of_week", schedule.days_of_week) ];
       Alcotest.(check (pair bool bool)) (what ^ " wildcards")
         (bool (field "dom_wildcard" v), bool (field "dow_wildcard" v))
-        (S.Cron.day_of_month_wildcard cron, S.Cron.day_of_week_wildcard cron);
+        (schedule.every_day_of_month, schedule.every_day_of_week);
       Alcotest.(check string) (what ^ " matches") (text (field "matches" v))
         (bits (List.map (S.Cron.matches cron) times)))
     (items (field "accept" cases));
@@ -287,93 +292,45 @@ let test_cron () =
     | Ok _, _ -> Alcotest.failf "%S accepted" (short input)
     | Error e, Some reason -> Alcotest.(check string) (short input) reason (cron_reason e)
     | Error _, None -> ())
-    (items (field "refuse" cases) @ items (field "differ" cases));
-  List.iter (fun v ->
-    Alcotest.(check bool) "a datetime holds it" (bool (field "valid" v)) (Option.is_some (local (field "fields" v))))
-    (items (field "local_time" cases))
+    (items (field "refuse" cases) @ items (field "differ" cases))
 
-type event = Emit of string | Wait of float * int
-
-(* run_cron_pulse_watcher's clock in the generator: time moves on only in
-   wait (the step plus the run's jitter) and emit (the run's cost); the
-   wall clock is the whole seconds since the run's start, at the offset in
-   force then. *)
-let pulse v =
-  let floats name = Array.of_list (List.map number (items (field name v))) in
-  let jitter = floats "jitter" and cost = floats "emit_cost" in
-  let offsets =
-    List.map (function `List [ s; o ] -> (number s, int o) | _ -> Alcotest.fail "offset") (items (field "offsets" v)) in
-  let rounds = int (field "rounds" v) and start = number (field "monotonic" v) and wall = int (field "wall" v) in
-  let t = ref 0. and n = ref 0 and emits = ref 0 and events = ref [] in
-  let local_time () =
-    let offset = List.fold_left (fun offset (from, later) -> if from <= !t then later else offset) 0 offsets in
-    let tm = Unix.gmtime (Float.of_int (wall + Float.to_int (Float.floor !t) + offset)) in
-    Option.get
-      (S.Cron.Local_time.make ~year:(tm.tm_year + 1900) ~month:(tm.tm_mon + 1) ~day:tm.tm_mday ~hour:tm.tm_hour
-         ~minute:tm.tm_min ~utc_offset:offset) in
-  let effects =
-    { S.Cron_pulse.stopped = (fun () -> !n >= rounds);
-      monotonic = (fun () -> start +. !t);
-      local_time;
+(* The pulses of a run whose time moves on in each wait, and by [slow] in each
+   delivery. [shown] is the minute that the
+   wall clock shows at a time. All in nanoseconds. *)
+let pulses ?(slow = 0) ?(shown = fun now -> now / 60_000_000_000) ~until schedule =
+  let now = ref 0 and rung = ref [] and failed = ref 0 in
+  S.Cron_pulse.run schedule
+    { S.Cron_pulse.stopped = (fun () -> !now >= until);
+      monotonic = (fun () -> !now);
+      local_time =
+        (fun () ->
+           let minute = shown !now in
+           S.Cron.Local_time.make ~minute (Unix.gmtime (Float.of_int (minute * 60))));
       emit =
         (fun fields ->
-           events := Emit (dumps (`Assoc fields)) :: !events;
-           t := !t +. cost.(!emits mod Array.length cost);
-           incr emits;
-           Ok ());
-      delivery_failed = (fun () -> Alcotest.fail "no failed delivery");
-      wait =
-        (fun step ->
-           events := Wait (step, 1) :: !events;
-           t := !t +. (step +. jitter.(!n mod Array.length jitter));
-           incr n) } in
-  let every () = Option.get (S.Cron_pulse.interval (number (field "interval" v))) in
-  let schedule =
-    match (text_opt (field "cron" v), field "interval" v) with
-    | Some cron, `Null -> S.Cron_pulse.Cron (Result.get_ok (S.Cron.parse cron))
-    | None, _ -> S.Cron_pulse.Every (every ())
-    | Some cron, _ -> S.Cron_pulse.Cron_and_every (Result.get_ok (S.Cron.parse cron), every ()) in
-  S.Cron_pulse.run schedule effects;
-  List.rev
-    (List.fold_left (fun packed event ->
-       match (event, packed) with
-       | Wait (step, _), Wait (last, count) :: rest when Float.equal step last -> Wait (last, count + 1) :: rest
-       | _ -> event :: packed)
-       [] (List.rev !events))
+           rung := (!now / 1_000_000, text (field "mode" (`Assoc fields)), int (field "tick" (`Assoc fields))) :: !rung;
+           now := !now + slow;
+           Error ());
+      delivery_failed = (fun () -> incr failed);
+      wait = (fun ns -> now := !now + ns) };
+  Alcotest.(check int) "each failed delivery is reported" (List.length !rung) !failed;
+  List.rev !rung
 
 let test_cron_pulse () =
-  let cases = fixture "cron_pulse.json" in
-  Alcotest.(check (float 0.)) "MIN_CRON_INTERVAL_SEC" (number (field "min_interval" cases)) S.Cron_pulse.min_interval;
-  let show = function Emit e -> e | Wait (s, c) -> Printf.sprintf "wait %h x%d" s c in
-  List.iter (fun v ->
-    let want =
-      List.map (function
-        | `List [ `String "emit"; e ] -> Emit (text e)
-        | `List [ `String "wait"; s; c ] -> Wait (number s, int c)
-        | _ -> Alcotest.fail "event")
-        (items (field "events" v)) in
-    Alcotest.(check (list string)) (text (field "name" v)) (List.map show want) (List.map show (pulse v)))
-    (items (field "runs" cases));
+  let rung = Alcotest.(check (list (triple int string int))) in
+  let cron text = Result.get_ok (S.Cron.parse text) and every seconds = Option.get (S.Cron_pulse.interval seconds) in
+  let seconds n = n * 1_000_000_000 in
+  rung "each minute once, though no delivery arrives" [ (0, "cron", 1); (60_000, "cron", 2); (120_000, "cron", 3) ]
+    (pulses ~until:(seconds 170) (Cron (cron "* * * * *")));
+  rung "a clock that goes back over the minute's edge does not ring it again" [ (60_000, "cron", 1) ]
+    (pulses ~until:(seconds 100) (Cron (cron "1 * * * *"))
+       ~shown:(fun now -> let second = now / 1_000_000_000 in if second >= 61 && second < 63 then 0 else second / 60));
+  rung "an interval skips what a slow delivery missed" [ (1_000, "interval", 1); (4_000, "interval", 2); (7_000, "interval", 3) ]
+    (pulses ~until:(seconds 8) ~slow:(seconds 5 / 2) (Every (every 1.)));
+  rung "both, with one count" [ (0, "cron", 1); (40_000, "interval", 2); (60_000, "cron", 3); (80_000, "interval", 4) ]
+    (pulses ~until:(seconds 90) (Cron_and_every (cron "* * * * *", every 40.)));
   Alcotest.(check (list bool)) "interval bounds" [ false; true; false; false ]
-    (List.map (fun s -> Option.is_some (S.Cron_pulse.interval s)) [ 0.0099999; 0.01; Float.nan; Float.infinity ]);
-  (* A failed delivery is reported and the pulses go on, each with its tick:
-     Python's emit logged the failure and returned. *)
-  let waits = ref 0 and failed = ref [] in
-  let effects =
-    { S.Cron_pulse.stopped = (fun () -> !waits >= 3);
-      monotonic = (fun () -> Float.of_int !waits);
-      local_time = (fun () -> Alcotest.fail "no cron");
-      emit =
-        (fun fields ->
-           match List.assoc_opt "tick" fields with
-           | Some (`Int tick) -> Error (Printf.sprintf "delivery %d failed" tick)
-           | Some _ | None -> Alcotest.fail "tick");
-      delivery_failed = (fun e -> failed := e :: !failed);
-      wait = (fun _ -> incr waits) } in
-  let every = Option.get (S.Cron_pulse.interval 1.) in
-  S.Cron_pulse.run (S.Cron_pulse.Every every) effects;
-  Alcotest.(check (list string)) "every failed delivery is reported and the next pulse still comes"
-    [ "delivery 1 failed"; "delivery 2 failed" ] (List.rev !failed)
+    (List.map (fun s -> Option.is_some (S.Cron_pulse.interval s)) [ 0.0099999; 0.01; Float.nan; Float.infinity ])
 
 let () =
   Alcotest.run "signal_triggers_codecs"

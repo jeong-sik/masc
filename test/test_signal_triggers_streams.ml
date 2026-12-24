@@ -418,7 +418,7 @@ let test_mqtt_topics () =
     (items (field "filters" cases));
   List.iter (fun v ->
     let filter = text (field "filter" v) and topic = text (field "topic" v) in
-    Alcotest.(check bool) (Printf.sprintf "%S %S" filter topic) (bool (field "matches" v)) (S.Mqtt_topic.matches (filter_exn filter) topic))
+    Alcotest.(check bool) (Printf.sprintf "%S %S" filter topic) (bool (field "matches" v)) (S.Mqtt_topic.wanted [ filter_exn filter ] topic))
     (items (field "matches" cases));
   let long = String.make 65535 'x' in
   Alcotest.(check (list string)) "filter bytes"

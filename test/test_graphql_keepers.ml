@@ -880,12 +880,29 @@ let test_keeper_queries_execute_on_the_pool () =
 let test_other_roots_execute_on_the_pool () =
   with_workspace_env @@ fun ~env ~base_path ~config ->
   seed_persisted_keeper ~base_path ~config "alpha";
+  let claim = "The primary port is 8935" in
+  let world_scope = "workspace" in
+  let fact_id =
+    match World_memory_types.scope_of_string world_scope with
+    | Ok scope -> World_memory_types.fact_id_of_claim ~scope ~claim
+    | Error detail -> Alcotest.fail detail
+  in
+  (match
+     World_memory_store.upsert_fact ~base_path ~now:100. ~actor:"alpha" ~fact_id ~claim
+       ~category:Keeper_memory_os_types.Fact ~facets:[ "ops" ] ~scope:world_scope
+       ~provenance:
+         (World_memory_types.Proposed_by { keeper_id = "alpha"; source_fact_ids = [] })
+       ~lifecycle:World_memory_types.Canonical
+   with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (World_memory_store.error_to_string error));
   with_pending_confirm_read_result (Ok []) @@ fun () ->
   Fun.protect ~finally:Lane_addon_runtime.For_testing.reset @@ fun () ->
   let roots =
     [ "patchbay { patches { id revision authority { __typename editable } } templates { templateId } }"
     ; "laneAddons { __typename ... on LaneAddonsSnapshot { instances { instanceId } rows { rowId } } }"
     ; "scheduledAutomation { __typename ... on ScheduledAutomationPage { requestCount runnerStatus } }"
+    ; "worldMemory { state indexCount claims { claimId claim facets proposals { keeperId } } writers { errorCount } }"
     ]
   in
   let answers () =

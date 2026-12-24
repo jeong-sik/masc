@@ -1086,6 +1086,10 @@ let make_fields (type ctx)
                      (Skill_catalog_view.read
                         ~base_path:auth.config.base_path)))
 
+    (* Executes on a pool domain ([Graphql_execution.create]'s [pool_fields]):
+       the root reads the store and the writers' logs there, and every field
+       below it takes its value from what the root read. A field added below it
+       that reaches state of the main domain breaks that. *)
     let world_memory_field =
       Schema.io_field "worldMemory"
         ~typ:(Schema.non_null world_memory_typ)

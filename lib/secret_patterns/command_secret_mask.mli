@@ -93,9 +93,12 @@ val redact_json : Yojson.Safe.t -> Yojson.Safe.t
     is. *)
 
 val redact_printed_arguments : redact_text:(string -> string) -> string -> string
-(** The whole arguments of a call, printed as JSON, for a reader of the chat:
-    [redact_text] on the whole text, and in what it leaves [redact_text] on each
-    string and {!redact_json}. So it hides all that [redact_text] alone hides.
+(** The whole arguments of a call, printed as JSON, for a reader of the chat. A
+    private key is masked in each string it goes through, the JSON is printed on one
+    line, and [redact_text] reads the whole of that. In what it leaves come
+    [redact_text] on each string and {!redact_json}. So it hides all that
+    [redact_text] alone hides. Behind the name of a header all goes up to the line
+    end, so of arguments on more than one line the later fields go too.
     Where these find nothing more, and in a text that is no JSON, that is all it
     does. Arguments that a stream cut off are read as far as they go, and stay cut
     off: a quote that is still open there counts as closed, for nothing of such a

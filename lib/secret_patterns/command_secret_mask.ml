@@ -1041,36 +1041,45 @@ let close_cut_json text =
     ends
 ;;
 
+let mask_private_keys = Re.replace_string Secret_patterns.pem_private_key_re ~by:mask
+
 (* What [redact_text] hides comes first, and the secrets of a command are masked in
    what it leaves. The other way round, a mask can take the name of a header, and
    with it all that [redact_text] hides behind that name: printed arguments are one
    line, and it goes on to the end of the line. What is left is then cut off like a
-   call that was. Where a mask took a quote of the JSON, the arguments are read as
-   they were. *)
+   call that was. *)
 let redact_printed_arguments ~redact_text text =
   let parse text =
     match Yojson.Safe.from_string text with
     | json -> Some (json, "")
     | exception Yojson.Json_error _ -> close_cut_json text
   in
-  let hidden = redact_text text in
-  let parsed =
-    match parse hidden with
-    | Some _ as parsed -> parsed
-    | None -> parse text
+  let print json ~added =
+    let printed = Yojson.Safe.to_string json in
+    if String.ends_with ~suffix:added printed
+    then String.sub printed 0 (String.length printed - String.length added)
+    else printed
   in
-  match parsed with
-  | None -> hidden
+  let hidden = redact_text text in
+  let one_line =
+    match parse text with
+    | None -> hidden
+    | Some (json, added) ->
+      (* A private key from one string to the next takes the brackets between them, and
+         a header the end of one of several lines, so [hidden] can be no JSON. With the
+         keys masked in each string and all on one line, [redact_text] leaves JSON. The
+         masks do not start from the text itself: a mask that takes a header name would
+         bring back what [redact_text] hides behind it. *)
+      mask_strings ~redact_text:mask_private_keys json |> print ~added |> redact_text
+  in
+  match parse one_line with
+  | None -> one_line
   | Some (json, added) ->
     (* A quote that closes the JSON says that a text of it is cut off. *)
     let cut = String.starts_with ~prefix:"\"" added in
     let masked = mask_strings ~redact_text json |> mask_tree ~cut in
-    if Yojson.Safe.equal json masked
+    let hides_all (json, _) = Yojson.Safe.equal json masked in
+    if Option.fold ~none:false ~some:hides_all (parse hidden)
     then hidden
-    else (
-      let printed = Yojson.Safe.to_string masked in
-      redact_text
-        (if String.ends_with ~suffix:added printed
-         then String.sub printed 0 (String.length printed - String.length added)
-         else printed))
+    else redact_text (print masked ~added)
 ;;

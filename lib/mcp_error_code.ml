@@ -12,6 +12,7 @@ type t =
   | Session_evicted
   | Insufficient_scope
   | Header_mismatch
+  | Missing_required_client_capability
   | Unsupported_protocol_version
   | Quiet of { reason : string ; recovered : bool }
 
@@ -36,6 +37,7 @@ let to_wire_code = function
      "you are not authorized" the same value on the wire. Clients pin on -32022
      to tell a modern server from a legacy one. *)
   | Header_mismatch -> -32020
+  | Missing_required_client_capability -> -32021
   | Unsupported_protocol_version -> -32022
   | Quiet _ -> -32099
 
@@ -53,6 +55,7 @@ let of_wire_code = function
   | -32006 -> Some Session_evicted
   | -32007 -> Some Insufficient_scope
   | -32020 -> Some Header_mismatch
+  | -32021 -> Some Missing_required_client_capability
   | -32022 -> Some Unsupported_protocol_version
   | _ -> None
 
@@ -71,6 +74,7 @@ let to_wire_message_default = function
   | Insufficient_scope -> "Insufficient scope"
   (* Verbatim from the MCP 2026-07-28 example response. *)
   | Header_mismatch -> "Header mismatch"
+  | Missing_required_client_capability -> "Missing required client capability"
   | Unsupported_protocol_version -> "Unsupported protocol version"
   | Quiet { reason ; _ } -> reason
 
@@ -99,6 +103,7 @@ let allows_null_request_id : t -> bool = function
      requires carrying it. A request whose body did not parse is reported as
      [Invalid_request] instead, which is the arm above that does allow null. *)
   | Header_mismatch -> false
+  | Missing_required_client_capability -> false
   | Unsupported_protocol_version -> true
   | Quiet _ -> false
 ;;
@@ -143,6 +148,7 @@ let to_http_status : t -> Httpun.Status.t = function
   (* 4xx is what MCP 2026-07-28 Backward Compatibility has clients inspect;
      the body, not the status, is what marks the server as modern. *)
   | Header_mismatch -> `Bad_request
+  | Missing_required_client_capability -> `Bad_request
   | Unsupported_protocol_version -> `Bad_request
   | Quiet _ -> `OK
 
@@ -161,6 +167,7 @@ let all =
     Session_evicted;
     Insufficient_scope;
     Header_mismatch;
+    Missing_required_client_capability;
     Unsupported_protocol_version;
     Quiet { reason = "<exemplar>"; recovered = false };
   ]
@@ -227,6 +234,8 @@ let pp fmt = function
   | Session_evicted -> Format.pp_print_string fmt "Session_evicted"
   | Insufficient_scope -> Format.pp_print_string fmt "Insufficient_scope"
   | Header_mismatch -> Format.pp_print_string fmt "Header_mismatch"
+  | Missing_required_client_capability ->
+      Format.pp_print_string fmt "Missing_required_client_capability"
   | Unsupported_protocol_version ->
       Format.pp_print_string fmt "Unsupported_protocol_version"
   | Quiet { reason ; recovered } ->

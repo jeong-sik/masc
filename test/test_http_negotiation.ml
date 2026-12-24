@@ -552,6 +552,45 @@ let test_mcp_name_header_encoding () =
       | Ok () | Error _ -> failf "invalid or mismatched header %S was accepted" header)
     [ "=?base64?%%%?="; "=?base64?/w==?="; "=?base64?b3RoZXI=?=" ]
 
+let test_task_methods_mirror_the_task_id () =
+  let task_id = "mcptask-0123456789abcdef0123456789abcdef" in
+  let body method_ params =
+    match Yojson.Safe.from_string (stateless_body ~method_ ()) with
+    | `Assoc fields ->
+      let params =
+        match List.assoc_opt "params" fields with
+        | Some (`Assoc base) -> `Assoc (params @ base)
+        | _ -> fail "fixture body has no params object"
+      in
+      Yojson.Safe.to_string (`Assoc (("params", params) :: List.remove_assoc "params" fields))
+    | _ -> fail "fixture body is not an object"
+  in
+  let validate method_ name params =
+    let headers =
+      [ ("mcp-protocol-version", "2026-07-28"); ("mcp-method", method_) ]
+      @ Option.fold ~none:[] ~some:(fun value -> [ ("mcp-name", value) ]) name
+    in
+    Transport_headers.validate_2026_request_headers
+      (Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `POST "/mcp")
+      (body method_ params)
+  in
+  let named = [ ("taskId", `String task_id) ] in
+  List.iter
+    (fun method_ ->
+      (match validate method_ (Some task_id) named with
+       | Ok () -> ()
+       | Error _ -> failf "%s: a matching Mcp-Name was rejected" method_);
+      (match validate method_ None [] with
+       | Ok () -> ()
+       | Error _ -> failf "%s: a body without taskId is the handler's to answer" method_);
+      List.iter
+        (fun name ->
+          match validate method_ name named with
+          | Error (Transport_headers.Mirrored_header_mismatch _) -> ()
+          | Ok () | Error _ -> failf "%s: a missing or different Mcp-Name was accepted" method_)
+        [ None; Some "mcptask-another" ])
+    [ "tasks/get"; "tasks/update"; "tasks/cancel" ]
+
 let test_mcp_header_value_round_trip () =
   let module Protocol = Mcp_transport_protocol in
   List.iter
@@ -792,6 +831,8 @@ let () =
           test_modern_envelope_rejected_before_streaming;
         test_case "modern parse errors and session selection" `Quick
           test_stateless_parse_errors_and_session_selection;
+        test_case "task methods mirror taskId in Mcp-Name" `Quick
+          test_task_methods_mirror_the_task_id;
         test_case "encoded Mcp-Name is decoded and checked" `Quick
           test_mcp_name_header_encoding;
         test_case "MCP header values round trip" `Quick

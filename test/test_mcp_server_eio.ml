@@ -3775,18 +3775,32 @@ let test_handle_request_routes_task_methods_to_the_store () =
     | Ok task -> task
     | Error e -> Alcotest.fail (Masc.Mcp_task_store.error_to_string e)
   in
-  let get = rpc "tasks/get" (`Assoc [ ("taskId", `String task.task_id) ]) in
+  let params =
+    `Assoc
+      [ ("taskId", `String task.task_id);
+        ( "_meta",
+          `Assoc
+            [ ( Mcp_transport_protocol.client_capabilities_meta_key,
+                `Assoc
+                  [ ("extensions", `Assoc [ (Masc.Mcp_task_methods.extension_id, `Assoc []) ]) ] ) ] ) ]
+  in
+  let get = rpc "tasks/get" params in
   Alcotest.(check string) "tasks/get reads the stored task" "working"
     Yojson.Safe.Util.(get |> member "result" |> member "status" |> to_string);
-  let listed = rpc "tasks/list" (`Assoc []) in
-  Alcotest.(check int) "tasks/list" 1
-    (List.length Yojson.Safe.Util.(listed |> member "result" |> member "tasks" |> to_list));
-  let cancelled = rpc "tasks/cancel" (`Assoc [ ("taskId", `String task.task_id) ]) in
-  Alcotest.(check string) "tasks/cancel" "cancelled"
-    Yojson.Safe.Util.(cancelled |> member "result" |> member "status" |> to_string);
-  let unknown = rpc "tasks/purge" (`Assoc []) in
-  Alcotest.(check int) "other tasks/ names stay unknown" (-32601)
-    Yojson.Safe.Util.(unknown |> member "error" |> member "code" |> to_int);
+  List.iter
+    (fun meth ->
+      Alcotest.(check string) (meth ^ " acknowledges") "complete"
+        Yojson.Safe.Util.(rpc meth params |> member "result" |> member "resultType" |> to_string))
+    [ "tasks/update"; "tasks/cancel" ];
+  let error_code response =
+    Yojson.Safe.Util.(response |> member "error" |> member "code" |> to_int)
+  in
+  Alcotest.(check int) "the extension was not declared" (-32021)
+    (error_code (rpc "tasks/get" (`Assoc [ ("taskId", `String task.task_id) ])));
+  List.iter
+    (fun meth ->
+      Alcotest.(check int) (meth ^ " is unknown") (-32601) (error_code (rpc meth params)))
+    [ "tasks/result"; "tasks/list"; "tasks/purge" ];
   cleanup_dir base_path
 
 let test_handle_request_routes_skill_methods_to_the_catalog () =

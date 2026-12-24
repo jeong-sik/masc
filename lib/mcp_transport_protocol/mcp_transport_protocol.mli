@@ -295,6 +295,10 @@ val request_supports_form_elicitation : Yojson.Safe.t option -> bool
 (** A declared [elicitation.form] object or the protocol's empty shorthand
     supports the form mode. URL-only or malformed declarations do not. *)
 
+val request_declares_extension : string -> Yojson.Safe.t option -> bool
+(** Whether the request's own client capabilities carry [extensions.<name>]
+    as an object. A declaration on an earlier request does not count. *)
+
 module Method : sig
   (** The closed vocabulary of JSON-RPC method names this server admits,
       dispatches or gates on, decoded once from the wire string. A name
@@ -322,8 +326,7 @@ module Method : sig
     | Logging_set_level
     | Tasks_cancel
     | Tasks_get
-    | Tasks_list
-    | Tasks_result
+    | Tasks_update
     | Skills_get
     | Skills_list
     | Unknown of string

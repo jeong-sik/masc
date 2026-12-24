@@ -717,23 +717,33 @@ let request_has_continuation_fields = function
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
   | None -> false
 
-let request_supports_form_elicitation = function
+let request_client_capabilities = function
   | Some (`Assoc fields) -> (
       match List.assoc_opt "_meta" fields with
       | Some (`Assoc meta) -> (
           match List.assoc_opt client_capabilities_meta_key meta with
-          | Some (`Assoc capabilities) ->
-            (match List.assoc_opt "elicitation" capabilities with
-             | Some (`Assoc []) -> true
-             | Some (`Assoc modes) ->
-               (match List.assoc_opt "form" modes with
-                | Some (`Assoc _) -> true
-                | Some _ | None -> false)
-             | Some _ | None -> false)
-          | Some _ | None -> false)
-      | Some _ | None -> false)
+          | Some (`Assoc capabilities) -> capabilities
+          | Some _ | None -> [])
+      | Some _ | None -> [])
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
-  | None -> false
+  | None -> []
+
+let request_supports_form_elicitation params =
+  match List.assoc_opt "elicitation" (request_client_capabilities params) with
+  | Some (`Assoc []) -> true
+  | Some (`Assoc modes) ->
+    (match List.assoc_opt "form" modes with
+     | Some (`Assoc _) -> true
+     | Some _ | None -> false)
+  | Some _ | None -> false
+
+let request_declares_extension extension params =
+  match List.assoc_opt "extensions" (request_client_capabilities params) with
+  | Some (`Assoc extensions) ->
+    (match List.assoc_opt extension extensions with
+     | Some (`Assoc _) -> true
+     | Some _ | None -> false)
+  | Some _ | None -> false
 
 module Method = struct
   type t =
@@ -754,8 +764,7 @@ module Method = struct
     | Logging_set_level
     | Tasks_cancel
     | Tasks_get
-    | Tasks_list
-    | Tasks_result
+    | Tasks_update
     | Skills_get
     | Skills_list
     | Unknown of string
@@ -778,8 +787,7 @@ module Method = struct
     | "logging/setLevel" -> Logging_set_level
     | "tasks/cancel" -> Tasks_cancel
     | "tasks/get" -> Tasks_get
-    | "tasks/list" -> Tasks_list
-    | "tasks/result" -> Tasks_result
+    | "tasks/update" -> Tasks_update
     | "skills/get" -> Skills_get
     | "skills/list" -> Skills_list
     | name -> Unknown name
@@ -803,8 +811,7 @@ module Method = struct
     | Logging_set_level -> "logging/setLevel"
     | Tasks_cancel -> "tasks/cancel"
     | Tasks_get -> "tasks/get"
-    | Tasks_list -> "tasks/list"
-    | Tasks_result -> "tasks/result"
+    | Tasks_update -> "tasks/update"
     | Skills_get -> "skills/get"
     | Skills_list -> "skills/list"
     | Unknown name -> name
@@ -828,8 +835,7 @@ module Method = struct
     | Prompts_list
     | Tasks_cancel
     | Tasks_get
-    | Tasks_list
-    | Tasks_result
+    | Tasks_update
     | Skills_get
     | Skills_list
     | Unknown _ -> false
@@ -857,15 +863,14 @@ module Method = struct
     | Logging_set_level
     | Tasks_cancel
     | Tasks_get
-    | Tasks_list
-    | Tasks_result
+    | Tasks_update
     | Skills_get
     | Skills_list
     | Unknown _ -> Not_continuation
   ;;
 
   let is_async_request = function
-    | Tools_call | Resources_read | Prompts_get | Tasks_result -> true
+    | Tools_call | Resources_read | Prompts_get -> true
     | Initialize
     | Notifications_cancelled
     | Notifications_initialized
@@ -880,7 +885,7 @@ module Method = struct
     | Logging_set_level
     | Tasks_cancel
     | Tasks_get
-    | Tasks_list
+    | Tasks_update
     | Skills_get
     | Skills_list
     | Unknown _ -> false
@@ -904,8 +909,7 @@ module Method = struct
     | Logging_set_level
     | Tasks_cancel
     | Tasks_get
-    | Tasks_list
-    | Tasks_result
+    | Tasks_update
     | Skills_get
     | Skills_list
     | Unknown _ -> false
@@ -928,8 +932,7 @@ module Method = struct
     | Logging_set_level
     | Tasks_cancel
     | Tasks_get
-    | Tasks_list
-    | Tasks_result
+    | Tasks_update
     | Skills_get
     | Skills_list
     | Unknown _ -> false

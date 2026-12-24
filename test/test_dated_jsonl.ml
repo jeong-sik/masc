@@ -378,7 +378,7 @@ let test_read_recent_result_missing_store_is_empty () =
 ;;
 
 (* The store's directory removed with plain [unlink] and [rmdir], and no
-   [prepare_for_directory_removal] before it: the next append makes the month
+   [close] before it: the next append makes the month
    directory again (#53279). *)
 let test_append_after_the_directory_was_removed () =
   Eio_main.run @@ fun env ->
@@ -999,22 +999,6 @@ let test_read_recent_lines () =
       (try ignore (Yojson.Safe.from_string line); true
        with Yojson.Json_error _ -> false)
   ) lines
-
-let test_count_entries () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let location = temp_store "dated_jsonl_count" in
-  let dir = Dated_jsonl.Store.dir location in
-  let store = Dated_jsonl.open_store location in
-  for i = 1 to 3 do
-    Dated_jsonl.append store (make_json i)
-  done;
-  let old_month = Filename.concat dir "2020-01" in
-  Fs_compat.mkdir_p old_month;
-  Fs_compat.append_lines (Filename.concat old_month "15.jsonl")
-    "{\"i\":4}\n\n{\"i\":5}\n";
-  check int "counts non-empty rows across dated files" 5
-    (Dated_jsonl.count_entries store)
 
 (* ── fold_range_appended reads only what was appended ──── *)
 
@@ -2205,7 +2189,6 @@ let () =
       ( "read_recent_lines",
         [
           test_case "returns raw strings" `Quick test_read_recent_lines;
-          test_case "counts non-empty rows across files" `Quick test_count_entries;
         ] );
       ( "read_range",
         [

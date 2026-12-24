@@ -247,27 +247,6 @@ let read_slice ~path ~from ~len =
    streaming memory O(1). *)
 let streaming_jsonl_chunk_bytes = 1_048_576
 
-(* Fold over newline-terminated lines appended after byte offset [from].
-   Append-only JSONL stores never rewrite earlier bytes, so a (offset,
-   accumulator) pair is a pure function of the file prefix — callers cache
-   it and re-scan only the delta instead of the whole file. Bytes after the
-   last '\n' (a partially flushed line) are excluded from both the fold and
-   the returned boundary, so the next call re-reads them once the writer
-   completes the line. A [from] beyond EOF (file truncated/rotated) falls
-   back to a full scan from byte 0; callers detect shrinkage the same way
-   via the returned boundary. Blank lines advance the boundary but are not
-   folded. Each bounded chunk open/read/close is serialized under the
-   per-path append mutex and released before calling [f]. *)
-type 'a appended_read =
-  | Append_missing
-  | Append_changed
-  | Append_read of
-      { stats : Unix.stats
-      ; from : int
-      ; boundary : int
-      ; value : 'a
-      }
-
 let jsonl_append_only_successor previous current =
   previous.Unix.st_dev = current.Unix.st_dev
   && previous.Unix.st_ino = current.Unix.st_ino
@@ -285,14 +264,27 @@ let jsonl_appended_since path ~prior current =
       && jsonl_append_only_successor prior (lstat_between_appends path))
 ;;
 
-let fold_appended_lines_from_chunks ~verify ~read_chunk ~from ~init ~f =
+(* Fold over newline-terminated lines appended after byte offset [from].
+   Append-only JSONL stores never rewrite earlier bytes, so a (offset,
+   accumulator) pair is a pure function of the file prefix — callers cache
+   it and re-scan only the delta instead of the whole file. Bytes after the
+   last '\n' (a partially flushed line) are excluded from both the fold and
+   the returned boundary, so the next call re-reads them once the writer
+   completes the line. A [from] beyond EOF (file truncated/rotated) falls
+   back to a full scan from byte 0; callers detect shrinkage the same way
+   via the returned boundary. Blank lines advance the boundary but are not
+   folded. Each bounded chunk open/read/close is serialized under the
+   per-path append mutex and released before calling [f]. *)
+let fold_appended_lines ~path ~from ~init ~f =
+  let key_ref = ref None in
+  let read_chunk =
+    read_chunk_under_append_mutex ~label:"fs-compat-fold-appended"
+      ~path ~key_ref:(Some key_ref) ~max_len:streaming_jsonl_chunk_bytes
+  in
   let line_buf = Buffer.create 256 in
   let acc = ref init in
   let boundary = ref 0 in
   let pos = ref 0 in
-  let parsed stats from =
-    Append_read { stats; from; boundary = !boundary; value = !acc }
-  in
   let scan_chunk data n =
     let rec scan seg_start =
       if seg_start >= n then ()
@@ -316,79 +308,21 @@ let fold_appended_lines_from_chunks ~verify ~read_chunk ~from ~init ~f =
     in
     scan 0
   in
-  let rec loop previous started_at =
-    let first = Option.is_none previous in
-    let req_from = if first then from else !pos in
-    match read_chunk ~from:req_from ~clamp_beyond_eof:(not first) with
-    | Slice_missing ->
-      (match previous with
-       | None -> Append_missing
-       | Some _ when verify -> Append_changed
-       | Some stats -> parsed stats started_at)
+  let rec loop ~first =
+    match read_chunk ~from:(if first then from else !pos) ~clamp_beyond_eof:(not first) with
+    | Slice_missing -> ()
     | Slice_present { stats; actual_from; data } ->
-      let file_size = stats.Unix.st_size in
+      if first then (
+        boundary := actual_from;
+        pos := actual_from);
       let n = String.length data in
-      if verify
-         && (n < Int.min streaming_jsonl_chunk_bytes (file_size - actual_from)
-             || Option.exists
-                  (fun prior ->
-                     actual_from <> req_from || not (jsonl_append_only_successor prior stats))
-                  previous)
-      then Append_changed
-      else (
-        let started_at =
-          if first then (
-            boundary := actual_from;
-            pos := actual_from;
-            actual_from)
-          else started_at
-        in
-        if n > 0 then (
-          scan_chunk data n;
-          pos := !pos + n;
-          if !pos < file_size then loop (Some stats) started_at
-          else parsed stats started_at)
-        else parsed stats started_at)
+      if n > 0 then (
+        scan_chunk data n;
+        pos := !pos + n;
+        if !pos < stats.Unix.st_size then loop ~first:false)
   in
-  loop None 0
-;;
-
-let fold_appended_lines_impl ~verify ~path ~from ~init ~f =
-  let key_ref = ref None in
-  let read_chunk =
-    read_chunk_under_append_mutex ~label:"fs-compat-fold-appended"
-      ~path ~key_ref:(Some key_ref) ~max_len:streaming_jsonl_chunk_bytes
-  in
-  fold_appended_lines_from_chunks ~verify ~read_chunk ~from ~init ~f
-;;
-
-let fold_appended_lines ~path ~from ~init ~f =
-  match fold_appended_lines_impl ~verify:false ~path ~from ~init ~f with
-  | Append_read { value; boundary; stats = _; from = _ } -> value, boundary
-  | Append_missing | Append_changed -> init, 0
-;;
-
-let fold_appended_lines_observed ~path ~from ~init ~f =
-  fold_appended_lines_impl ~verify:true ~path ~from ~init ~f
-;;
-
-let count_complete_lines_snapshot path =
-  let read () =
-    with_append_path_mutex path (fun () ->
-      let count =
-        with_open_slice_channel ~path ~open_path:path (fun stats ic ->
-          let read_chunk = read_channel_slice stats ic ~max_len:streaming_jsonl_chunk_bytes in
-          match
-            fold_appended_lines_from_chunks ~verify:false ~read_chunk ~from:0 ~init:0
-              ~f:(fun count _line -> count + 1)
-          with
-          | Append_read { value; boundary; stats = _; from = _ } -> value, boundary
-          | Append_missing | Append_changed -> 0, 0)
-      in
-      Option.value count ~default:(0, 0))
-  in
-  with_fs_or_fallback ~path ~fallback:read (fun _fs ->
-    on_systhread ~label:(labelled "fs-compat-count-jsonl-snapshot" path) read)
+  loop ~first:true;
+  !acc, !boundary
 ;;
 
 (** Stream JSONL line-by-line, folding [f] over parsed values.

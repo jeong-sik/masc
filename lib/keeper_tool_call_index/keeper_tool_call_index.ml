@@ -81,7 +81,7 @@ module String_map = Map.Make (String)
 type continuity =
   { generation : string
   ; boundary : int
-  ; prefix_digest : string
+  ; prefix_digest : Agent_core_sha256.t
   ; device : int
   ; inode : int
   }
@@ -89,7 +89,7 @@ type continuity =
 (* Where a line of a proved prefix starts, and the chain's link before it. *)
 type line_start =
   { at : int
-  ; link : string
+  ; link : Agent_core_sha256.t
   }
 
 (* What this process last proved of a day file: while it reads as [stamp],
@@ -710,14 +710,14 @@ let same_observed_file (left : Unix.stats) (right : Unix.stats) =
   left.st_dev = right.st_dev && left.st_ino = right.st_ino
   && left.st_kind = right.st_kind && left.st_size = right.st_size
   && left.st_mtime = right.st_mtime && left.st_ctime = right.st_ctime
-let empty_digest = Agent_core_sha256.hex ""
+let empty_digest = Agent_core_sha256.digest_string ""
 let file_start = { at = 0; link = empty_digest }
 
 (* The witness is a chain over complete lines: a line's link is SHA-256 of the
    previous link's hex, the line, and its newline. The hash takes the three
    pieces in turn, so no line is copied to form the input. *)
 let extend_digest digest line =
-  Agent_core_sha256.(to_hex (get (feed_string (feed_string (feed_string empty digest) line) "\n")))
+  Agent_core_sha256.(get (feed_string (feed_string (feed_string empty (to_hex digest)) line) "\n"))
 
 let load_continuity_with_stamp ~record_path path =
   try
@@ -735,10 +735,10 @@ let load_continuity_with_stamp ~record_path path =
        | Some (`String ledger_path), Some (`String generation), Some (`Int boundary), Some (`String prefix_digest),
          Some (`Int device), Some (`Int inode)
          when String.equal ledger_path path && boundary >= 0 && Option.is_some (Uuidm.of_string generation) ->
-         (match Agent_core_sha256.consistent_of_hex_opt prefix_digest with
-          | Some digest when String.equal prefix_digest (Agent_core_sha256.to_hex digest) ->
+         (match Agent_core_sha256.of_hex prefix_digest with
+          | Ok prefix_digest ->
             Ok (Some ({ generation; boundary; prefix_digest; device; inode }, stamp))
-          | Some _ | None -> Error "invalid continuity digest")
+          | Error _ -> Error "invalid continuity digest")
        | _ -> Error "invalid tool-call ledger continuity record")
     | _ -> Error "tool-call ledger continuity is not an object"
   with
@@ -751,7 +751,7 @@ let save_continuity path (held : continuity) =
   let json = `Assoc
     [ "ledger_path", `String path
     ; "generation", `String held.generation; "boundary", `Int held.boundary
-    ; "prefix_digest", `String held.prefix_digest
+    ; "prefix_digest", `String (Agent_core_sha256.to_hex held.prefix_digest)
     ; "device", `Int held.device; "inode", `Int held.inode ] in
   let record_path = continuity_path path in
   Fs_compat.mkdir_p (continuity_dir (ledger_dir_of_day_path path));
@@ -778,7 +778,7 @@ let observation_json path (held : continuity) (stats : Unix.stats) =
   `Assoc
     [ "ledger_path", `String path
     ; "generation", `String held.generation; "boundary", `Int held.boundary
-    ; "prefix_digest", `String held.prefix_digest
+    ; "prefix_digest", `String (Agent_core_sha256.to_hex held.prefix_digest)
     ; "device", `Int stats.st_dev; "inode", `Int stats.st_ino; "size", `Int stats.st_size
     ; "mtime", `String (Printf.sprintf "%h" stats.st_mtime)
     ; "ctime", `String (Printf.sprintf "%h" stats.st_ctime) ]
@@ -834,14 +834,14 @@ let digest_prefix channel ~from ~until digest =
     if offset = until then Some digest
     else if offset > until then None
     else
-      in_line ~link:(Agent_core_sha256.feed_string Agent_core_sha256.empty digest)
+      in_line ~link:Agent_core_sha256.(feed_string empty (to_hex digest))
         ~fed:false ~buffer_start ~filled ~next
   and in_line ~link ~fed ~buffer_start ~filled ~next =
     if next < filled then
       match newline_from ~filled next with
       | Some ending ->
         let link = Agent_core_sha256.feed_bytes link ~off:next ~len:(ending + 1 - next) buffer in
-        at_line_start ~digest:Agent_core_sha256.(to_hex (get link))
+        at_line_start ~digest:(Agent_core_sha256.get link)
           ~offset:(buffer_start + ending + 1) ~buffer_start ~filled ~next:(ending + 1)
       | None ->
         let link = Agent_core_sha256.feed_bytes link ~off:next ~len:(filled - next) buffer in
@@ -849,7 +849,7 @@ let digest_prefix channel ~from ~until digest =
     else
       match input channel buffer 0 prefix_read_bytes with
       | 0 when fed ->
-        let ended = Agent_core_sha256.(to_hex (get (feed_string link "\n"))) in
+        let ended = Agent_core_sha256.(get (feed_string link "\n")) in
         if buffer_start + filled = until then Some ended else None
       | 0 -> None
       | read -> in_line ~link ~fed ~buffer_start:(buffer_start + filled) ~filled:read ~next:0
@@ -882,7 +882,7 @@ let still_reads ~before path ~start ~until digest =
     with_ledger_file ~before path (fun channel ->
       digest_prefix channel ~from:start.at ~until start.link)
   with
-  | Read found -> Read (Option.equal String.equal found (Some digest))
+  | Read found -> Read (Option.equal Agent_core_sha256.equal found (Some digest))
   | Left_its_path -> Left_its_path
   | Two_identities -> Two_identities
 
@@ -1094,7 +1094,7 @@ let advance_file
       in
       let prefix_digest = !scan_digest in
       let* () =
-        if !captured_prefix = Some held.prefix_digest then Ok ()
+        if Option.equal Agent_core_sha256.equal !captured_prefix (Some held.prefix_digest) then Ok ()
         else Error ("ledger prefix changed while rebuilding: " ^ path) in
       let* after = regular_now () in
       (* Appenders are not blocked by this scan; size growth alone is never
@@ -1175,11 +1175,7 @@ let retire_missing_continuities ~ledger_dir ~expected_names =
     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> [] in
   let managed_name name =
     match Filename.extension name with
-    | ".json" ->
-      let stem = Filename.remove_extension name in
-      (match Agent_core_sha256.consistent_of_hex_opt stem with
-       | Some digest -> String.equal stem (Agent_core_sha256.to_hex digest)
-       | None -> false)
+    | ".json" -> Result.is_ok (Agent_core_sha256.of_hex (Filename.remove_extension name))
     | _ -> false in
   List.iter (fun name ->
     (* Live ledger files are validated in [advance_file] (including continuity

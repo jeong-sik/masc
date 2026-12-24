@@ -28,6 +28,7 @@
   httpun
   masc
   masc.config
+  masc.fusion_core
   masc.keeper_runtime
   masc.runtime
   masc.server

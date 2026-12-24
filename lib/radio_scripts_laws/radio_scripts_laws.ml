@@ -13,15 +13,19 @@ module Nat =
 
 (** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
 
-let rec forallb f = function
-| [] -> true
-| a :: l0 -> (&&) (f a) (forallb f l0)
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
 
 (** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
 
-let rec find f = function
-| [] -> None
-| x :: tl -> if f x then Some x else find f tl
+let find f =
+  let rec find0 = function
+  | [] -> None
+  | x :: tl -> if f x then Some x else find0 tl
+  in find0
 
 type state =
 | In_review

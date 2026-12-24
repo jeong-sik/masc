@@ -674,6 +674,30 @@ describe('SlackConnectorSection', () => {
     expect(view.queryByTestId('slack-add-bot')).toBeNull()
   })
 
+  it.each([[['sangsu', 'luna']], [['sangsu']]])('keeps the reason of a refused first save when the bot is listed after it, for Keepers %j', async (keeperNames) => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'supervisor stopped' }, 503)) as typeof fetch
+    const listed = sampleSlackRow()
+    const apps = listed.gateway!.slackApps!
+    const withFirstBot = { ...listed, gateway: { ...listed.gateway!, slackApps: { ...apps, apps: apps.apps.filter((app) => app.keeper_name === 'sangsu') } } }
+    expect(withFirstBot.gateway.slackApps.apps).toHaveLength(1)
+    const section = (row: GateConnectorRow) => html`
+      <${SlackConnectorSection} row=${row} canAdmin=${true} keeperNames=${keeperNames} refreshNonce=${0} onMutated=${vi.fn()} />
+    `
+    const view = render(section(withoutBots(listed)))
+    fireEvent.change(view.getByLabelText('봇을 붙일 Keeper'), { target: { value: 'sangsu' } })
+    fireEvent.change(view.getByTestId('keeper-slack-app-token'), { target: { value: 'xapp-1-a' } })
+    fireEvent.change(view.getByTestId('keeper-slack-bot-token'), { target: { value: 'xoxb-' + '1-b' } })
+    fireEvent.click(view.container.querySelector('[data-action="save"]')!)
+    const reason = (await view.findByTestId('keeper-slack-bot-form-error')).textContent
+
+    view.rerender(section(withFirstBot))
+    expect(view.getByTestId('slack-dedicated-app-row')).toBeTruthy()
+    expect(view.getByTestId('keeper-slack-bot-form-error').textContent).toBe(reason)
+    // Now it has something to close to.
+    fireEvent.click(view.container.querySelector('[data-action="close-form"]')!)
+    expect(view.queryByTestId('slack-add-bot')).toBeNull()
+  })
+
   it('keeps the form open while no Keeper has a bot, for an Admin and only when the server listed the bots', () => {
     const none = withoutBots(sampleSlackRow())
     const section = (row: GateConnectorRow, canAdmin = true) => html`

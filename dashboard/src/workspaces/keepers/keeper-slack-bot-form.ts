@@ -34,12 +34,14 @@ export interface KeeperSlackBotFormProps {
   readonly keeperPicker?: (isSaving: boolean) => ReactElement
   /** The Keeper has an app already, so a save replaces its tokens. */
   readonly replacing: boolean
+  /** A save is on its way. One that is refused can still have written the app. */
+  readonly onSaveStarted?: () => void
   readonly onSaved: () => void
   /** `null` where the form stands open and has nothing to close to. */
   readonly onClose: (() => void) | null
 }
 
-export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSaved, onClose }: KeeperSlackBotFormProps): ReactElement {
+export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSaveStarted, onSaved, onClose }: KeeperSlackBotFormProps): ReactElement {
   const idPrefix = useId()
   const [appToken, setAppToken] = useState('')
   const [botToken, setBotToken] = useState('')
@@ -90,6 +92,7 @@ export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSave
     savingRef.current = true
     setSaving(true)
     setError(null)
+    onSaveStarted?.()
     try {
       const res = await apiMutate<unknown>('POST', SLACK_APPS_PATH, {
         keeper_name: keeperName,

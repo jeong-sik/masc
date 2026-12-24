@@ -63,6 +63,9 @@ export function SlackConnectorSection({
   // The first bot is what the page is for, so its form stands open. After that a button opens it.
   const canAddBot = canAdmin && everyAppListed && keepersWithoutBot.length > 0
   const firstBot = keeperApps.length === 0
+  // A form that was opened stays while the bots are listed, also when no Keeper is left to pick:
+  // a save the server refused can have written the app, and the form says why it was refused.
+  const showForm = canAdmin && everyAppListed && (formOpen || (firstBot && canAddBot))
 
   const connectionStatus = slackConnectionSummary(row, keeperApps)
   let dedicatedCountBadge: string | null = null
@@ -176,7 +179,7 @@ export function SlackConnectorSection({
           </div>
         `}
 
-        ${canAddBot && (firstBot || formOpen) && html`
+        ${showForm && html`
           <div className="conn-form" data-testid="slack-add-bot">
             <${KeeperSlackBotForm}
               key=${epoch}
@@ -199,6 +202,7 @@ export function SlackConnectorSection({
                 </div>
               `}
               replacing=${false}
+              onSaveStarted=${() => setFormOpen(true)}
               onSaved=${() => {
                 nextFocus.current = addedNotice
                 setAddedKeeper(botKeeper)

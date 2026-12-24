@@ -1,5 +1,3 @@
-[@@@warning "-32-69"]
-
 module Mcp_eio = Masc.Mcp_server_eio
 module Server_startup_state = Masc.Server_startup_state
 module Shutdown_hooks = Masc.Shutdown_hooks

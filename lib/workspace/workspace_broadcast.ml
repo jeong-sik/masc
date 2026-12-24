@@ -430,7 +430,7 @@ let validate_current_message_schema config =
         }
       ]
   | Ok names ->
-    let rejections =
+    let read_all () =
       names
       |> List.filter (fun name -> Filename.check_suffix name ".json")
       |> List.filter_map (fun name ->
@@ -446,6 +446,14 @@ let validate_current_message_schema config =
                 Some {source_name = name; kind = Message_row_malformed_json; detail}
             | Error (Incompatible detail) ->
                 Some {source_name = name; kind = Message_row_incompatible; detail})
+    in
+    let rejections =
+      match config.backend with
+      (* One system-thread job for the pass, not a trip there and back for
+         every message the workspace keeps. *)
+      | FileSystem _ ->
+        Fs_compat.Systhread_host.run ~label:"workspace-message-schema" read_all
+      | Memory _ -> read_all ()
     in
     if rejections = [] then Ok () else Error rejections
 

@@ -16,12 +16,9 @@ import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { PatchbayRack } from './patchbay-rack'
 import { PULSE_HOP_DURATION_MS } from './patchbay-signal-flow'
 import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
-import {
-  filterWizardTriggers,
-  WIZARD_TRIGGER_CHOICES,
-  PatchbayTriggerWizard,
-  type WizardWireOutcome,
-} from './patchbay-trigger-wizard'
+import { filterWizardTriggers, WIZARD_TRIGGER_CHOICES } from './patchbay-trigger-choices'
+import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
+import type { WizardWireOutcome } from './patchbay-wizard-wire'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

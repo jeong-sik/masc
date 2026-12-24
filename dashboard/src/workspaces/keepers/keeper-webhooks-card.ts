@@ -13,6 +13,7 @@ import { Webhook } from 'lucide-react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { addonSettingsPath, connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
+import { copyWithToast } from '../../shell/copy-with-toast'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   fetchKeeperWebhooks,
@@ -34,19 +35,6 @@ export interface KeeperWebhooksCardProps {
   readonly keeperName: string
   readonly canManage: boolean
   readonly canOpenWizard?: boolean
-}
-
-async function copyText(label: string, text: string): Promise<void> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      pushShellToast(`${label} 복사됨`, 'success')
-      return
-    }
-  } catch {
-    // Fall through to manual copy notice.
-  }
-  pushShellToast('클립보드에 복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'info')
 }
 
 function keyTarget(keeper: string, conn: KeeperWebhookConnection) {
@@ -298,7 +286,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                       <div className="rack-wh-meta-line">
                         <span className="rack-wh-meta-k">수신 URL</span>
                         <code className="mono rack-wh-code">POST ${fullUrl}</code>
-                        <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyText('수신 URL', fullUrl)}>복사</button>
+                        <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyWithToast('수신 URL', fullUrl)}>복사</button>
                       </div>
                     `}
                     ${conn.destination !== null && html`
@@ -391,7 +379,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                           }}
                         >${prompt.action}</button>`}
                         ${keyInput !== '' && html`
-                          <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyText('서명 키', keyInput)}>
+                          <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyWithToast('서명 키', keyInput)}>
                             키 복사
                           </button>
                         `}

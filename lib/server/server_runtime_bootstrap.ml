@@ -862,6 +862,7 @@ exception Owner_initialization_failed of owner_initialization_error
 type initialized_owner_state =
   { state : Mcp_server.server_state
   ; path_diagnostics : Server_base_path_diagnostics.t
+  ; failed_operations : Keeper_failed_operation_retry.t
   ; prepared_keeper_persistence : Server_bootstrap_loops.prepared_keeper_persistence
   ; domain_pool : Domain_pool.t
   ; access : Runtime_account_access.published
@@ -872,6 +873,7 @@ type initialized_owner_state =
 type activated_owner_state =
   { state : Mcp_server.server_state
   ; path_diagnostics : Server_base_path_diagnostics.t
+  ; failed_operations : Keeper_failed_operation_retry.t
   ; domain_pool : Domain_pool.t
   }
 
@@ -1206,7 +1208,7 @@ let initialize_owner_state_blocking
      a-persons-keeper-runs-on-the-engine, S1). *)
   let fresh_root = Server_bootstrap_maintenance.Refilled in
   Startup_progress.enter Startup_progress.Creating_server_state;
-  let state, t1, prepared_keeper_persistence =
+  let state, t1, failed_operations, prepared_keeper_persistence =
     match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root
       (fun ~runtime_config_path:locked_runtime_config_path ->
   (* Keep constructor configuration reads, runtime publication and owner
@@ -1307,6 +1309,10 @@ let initialize_owner_state_blocking
   Log.Keeper.info
     "keeper_owner: installed %d single-owner actor(s) before persistence recovery"
     keeper_owner_count;
+  let failed_operations =
+    Keeper_failed_operation_retry.of_installed_owners
+      ~base_path:(Mcp_server.workspace_config state).base_path
+  in
   let prepared_keeper_persistence =
     match
       Server_bootstrap_loops.prepare_keeper_persistence
@@ -1321,7 +1327,7 @@ let initialize_owner_state_blocking
         (Owner_initialization_failed
            (Keeper_persistence_preparation_failed error))
   in
-  (state, t1, prepared_keeper_persistence)) with
+  (state, t1, failed_operations, prepared_keeper_persistence)) with
     | Ok initialized -> initialized
     | Error detail ->
       raise (Owner_initialization_failed (Runtime_config_read_failed detail))
@@ -1414,7 +1420,7 @@ let initialize_owner_state_blocking
     budget.Domain_budget.execution_codec
     budget.Domain_budget.fixed (Domain_budget.total budget) budget.Domain_budget.limit
     (Domain.recommended_domain_count ());
-  { state; path_diagnostics; prepared_keeper_persistence; domain_pool; access }
+  { state; path_diagnostics; failed_operations; prepared_keeper_persistence; domain_pool; access }
 
 (* Copies and deletions are two events, so they get two lines with two
    sample budgets. One line held both and cut the shared sample at ten: a
@@ -1804,6 +1810,7 @@ let start_post_ready_owner_lanes
       ~net
       ~env
       ~access
+      ~failed_operations
       (state : Mcp_server.server_state)
   =
   (* Keep the transport-neutral post-readiness order in one place. Both HTTP
@@ -1867,7 +1874,11 @@ let start_post_ready_owner_lanes
            detail)
   in
   start_maintenance ~sw ~task:Jsonl_retention
-    ~run:(fun () -> startup_prune_jsonl state);
+    ~run:(fun () ->
+      (* Before retention: it removes old chat journals, and those say which
+         calls of a failed operation ran. *)
+      Keeper_failed_operation_retry.run failed_operations;
+      startup_prune_jsonl state);
   start_maintenance ~sw ~task:Microvm_guest_sweep
     ~run:(fun () -> startup_sweep_microvm_guests state);
   start_maintenance ~sw ~task:Superseded_lane_census
@@ -2055,6 +2066,7 @@ let activate_owner_state
   boot_stage "keeper_persistence.end";
   { state
   ; path_diagnostics = initialized.path_diagnostics
+  ; failed_operations = initialized.failed_operations
   ; domain_pool = initialized.domain_pool
   }
 ;;
@@ -2204,7 +2216,7 @@ let warm_task_history config =
     Log.Server.warn "task history indexes were not built: %s" (Printexc.to_string exn)
 ;;
 
-let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~boot_stage
+let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~failed_operations ~boot_stage
     ~ready_notification ~startup_banner state =
   let failures =
     Server_auxiliary_startup.run_all Server_auxiliary_startup.global
@@ -2246,7 +2258,9 @@ let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~boot_stage
             ])
       ; owner_lanes = (fun () ->
           boot_stage "post_ready_lanes.begin";
-          ignore (start_post_ready_owner_lanes ~sw ~clock ~net ~env ~access state : string * string);
+          ignore
+            (start_post_ready_owner_lanes ~sw ~clock ~net ~env ~access ~failed_operations state
+             : string * string);
           boot_stage "post_ready_lanes.end")
       ; discord_gateway = (fun () ->
           boot_stage "discord_gateway.begin";
@@ -2329,6 +2343,7 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine 
         ~net
         ~env
         ~access
+        ~failed_operations:activated.failed_operations
         ~boot_stage
         ~ready_notification:(fun () -> ())
         ~startup_banner:(fun () -> ())

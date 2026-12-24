@@ -40,20 +40,55 @@ val persist :
 val persist_all :
   base_path:string -> keeper_name:string -> Keeper_chat_operation.t list ->
   (Keeper_chat_operation.t * (journaled option outcome, error) result) list
-(** {!persist} again, at a start of the server, for the operations that ever
-    failed, with one read of the Keeper's transcript for all of them
-    ({!Keeper_chat_store.append_settled_failures_once}) instead of one read per
-    operation. Each operation gets one answer: those that are not Failed or
-    whose identity is invalid first, then the Failed ones in order. A
+(** What a stop left half done, finished at a start of the server before the
+    Keeper's owner is returned. The operations are the ones that ever failed.
+    The end of an operation goes into its journal last, after the transcript
+    and the wake were attempted, so a Failed operation without it was cut
+    short. When there is one, the Keeper that asked for it is told, every
+    Failed operation gets the rows it lacks with one read of the Keeper's
+    transcript for all of them
+    ({!Keeper_chat_store.append_settled_failures_once}), and the missing ends
+    are written. When every journal has its end, nothing more is read or
+    written, and a transcript or a wake that had answered with an error waits
+    for {!retry_all}.
+
+    Those that are not Failed or whose identity is invalid are answered first,
+    then, unless every journal has its end, the Failed ones in order. A
     transcript that cannot be read or written fails every Failed operation's
-    transcript projection; each journal is still attempted.
+    transcript projection; each missing end is still attempted.
 
     The journals of a batch name the same calls, and the first member in the
     list gets their rows. That has to be the execution, where the journal audit
     looks for them: {!Keeper_chat_operation_store.list_failed} and
     {!Keeper_chat_operation_store.batch_operations} give it first.
 
-    The journal answer is [None] for a request that failed before the retention
-    window ([maintenance.jsonl_retention_days]) and has no journal. Retention
+    The journal answer is [None] for a journal that needs nothing: it has its
+    end, or the request failed before the retention window
+    ([maintenance.jsonl_retention_days]) and has no journal. Retention
     removed that journal, and nothing is written in its place: a new file with
     one error line would read as a request whose tool rows are lost. *)
+
+type retry =
+  | Retried of (Keeper_chat_operation.t * error) list
+      (** What is still missing, and why. *)
+  | Keeper_gone
+      (** The Keeper that had these failures is not there any more. None of
+          its files was written. *)
+  | Shutdown_reserved of Keeper_shutdown_types.Operation_id.t
+      (** The Keeper is being stopped or removed. None of its files was
+          written. *)
+
+val retry_all :
+  base_path:string -> keeper_name:string -> still_installed:(unit -> bool) ->
+  Keeper_chat_operation.t list -> retry
+(** Every projection of the operations that ever failed, for a server that is
+    already ready: each wake again, then the transcript rows and the ends that
+    are missing. Between two wakes another fiber can take the queue of the
+    Keeper that asked, and a cancellation is raised there. Needs an Eio fiber.
+
+    The files are written inside the Keeper's intake fence, and only while
+    [still_installed ()] says that the Keeper is the one that had these
+    failures. Removing a Keeper deletes its files and leaves its owner, with
+    this list, in the registry. Without the question the retry would write the
+    files again for a Keeper that is gone, or put old failures into the
+    conversation of a new Keeper with the same name. *)

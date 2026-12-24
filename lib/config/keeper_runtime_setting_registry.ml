@@ -1453,6 +1453,7 @@ let all =
         ; "Server_runtime_startup_maintenance.startup_sweep_orphan_hygiene"
         ; "Tool_metrics_persist.hydrate"
         ; "Keeper_chat_failure_projection.persist_all"
+        ; "Keeper_chat_failure_projection.retry_all"
         ]
       ~category:Maintenance
       "Days of dated JSONL day files kept under .masc"

@@ -3275,8 +3275,8 @@ let test_sandbox_d5_progressive_disclosure () =
         (Sandbox_inspection.summary_layout ~wide to_check)
           .show_storage_card)
     [ true; false ];
-  let infra = Infra_store.apply_sandboxes ~observed_at:now_mono to_check Infra_store.empty in
-  let cleanup_rows keeper =
+  let cleanup_rows ?(snapshot = to_check) keeper =
+    let infra = Infra_store.apply_sandboxes ~observed_at:now_mono snapshot Infra_store.empty in
     (Sandbox_inspection.layout ~zoomed:false ~height:40 ~infra
        (Wire_infra.Sandbox_microvm { guest with keeper }))
       .rows
@@ -3289,6 +3289,12 @@ let test_sandbox_d5_progressive_disclosure () =
      && cleanup_rows "beta" = Sandbox_inspection.[ Finished stopped ]
      && cleanup_rows "gone" = Sandbox_inspection.[ Declaration_unread "toml" ]
      && cleanup_rows "delta" = []);
+  let before_the_first_pass =
+    { empty_snap with cleanup = { cleanup_pass = None; cleanup_results = [] } }
+  in
+  Alcotest.(check bool) "a cleanup that has not run is not one that found nothing" true
+    (cleanup_rows ~snapshot:before_the_first_pass "delta"
+     = Sandbox_inspection.[ Not_run_yet ]);
   let catalog_unavail_snap : Wire_infra.sandboxes_snapshot =
     {
       empty_snap with

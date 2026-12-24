@@ -187,18 +187,15 @@ let verdicts_24h shell =
         (Dated_jsonl.read_error_to_string error);
       None
 
+(* Counted from the posts in memory. [None] while the Board has not started, or
+   while it holds another workspace's posts. *)
 let board_posts_24h shell =
-  if not (String.equal (Board_dispatch.backend_name ()) "jsonl") then None
-  else
-    try
-      let store = Board_dispatch.backend () in
-      Board_dispatch.check_store_workspace ~base_path:shell.config.base_path store
-      |> Result.to_option
-      |> Option.map (fun () ->
-           Board.count_posts_in_window store ~since:(day_start shell)
-             ~until:(window_end shell))
-    with
-    | Sys_error _ | Unix.Unix_error _ | Failure _ | Invalid_argument _ -> None
+  Option.bind (Board_dispatch.started ()) (fun store ->
+    Board_dispatch.check_store_workspace ~base_path:shell.config.base_path store
+    |> Result.to_option
+    |> Option.map (fun () ->
+         Board.count_posts_in_window store ~since:(day_start shell)
+           ~until:(window_end shell)))
 
 let read_scorecard shell =
   let backlog = Eio.Lazy.force shell.backlog in

@@ -222,8 +222,9 @@ val flusher_started_for_test : unit -> bool
 (** [true] iff the active backend has marked its flusher daemon as started.
     Read-only; test-only. *)
 
-val backend_name : unit -> string
-(** ["jsonl"] when initialised, ["uninitialized"] otherwise. *)
+val started : unit -> board_backend option
+(** {!backend}, for a read that must not start the Board: [None] while nothing
+    has started it. *)
 
 (** {1 Posts} *)
 

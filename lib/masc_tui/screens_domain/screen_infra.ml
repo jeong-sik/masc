@@ -80,6 +80,11 @@ let keeper_company_of ~(model : Model.t) keeper =
 
 (* One cleanup result in the inspector: what it did, and when. *)
 let cleanup_text ~lang ~now_unix = function
+  | Inspection.Not_run_yet ->
+      ( Say.resolve lang
+          (Say.make ~ko:"서버가 켜진 뒤 정리한 적 없음"
+             ~en:"not run since the server started")
+      , Theme.Status_historical )
   | Inspection.Declaration_unread reason ->
       ( Say.resolve lang
           (Say.make ~ko:"선언을 읽지 못함" ~en:"declaration unread")

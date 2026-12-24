@@ -1049,7 +1049,15 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
     Yojson.Safe.Util.(lane |> member "configuration_state" |> to_string)
 ;;
 
-let test_readiness_names_the_cli_slot_that_cannot_judge () =
+(* The declared slots that cannot judge, of a lane where another one can. *)
+let rejections_beside_a_judge () =
+  match Runtime.verifier_exact_lane_resolution () with
+  | Error detail -> Alcotest.failf "the lane does not resolve: %s" detail
+  | Ok { Runtime.admitted_slots = []; _ } -> Alcotest.fail "the lane has no judge"
+  | Ok { Runtime.admitted_slots = _ :: _; slot_rejections } -> slot_rejections
+;;
+
+let test_the_cli_slot_that_cannot_judge_is_named () =
   with_mixed_verifier_clients
   @@ fun () ->
   publish_verifier_lane
@@ -1058,13 +1066,10 @@ let test_readiness_names_the_cli_slot_that_cannot_judge () =
   Alcotest.(check bool) "retained CLI kind cannot admit an HTTP runtime" true
     (Result.is_error (Runtime.verifier_exact_slot_admission
       ~candidate_kind:Types_core.Cli_slot ~runtime_id:judging_catalog_slot));
-  match Runtime.verifier_exact_lane_readiness () with
-  | Error detail ->
-    Alcotest.failf "readiness refused a lane that still has a judge: %s" detail
-  | Ok [] -> Alcotest.fail "readiness hid the cli slot the lane cannot judge through"
-  | Ok [ rejection ] ->
+  match rejections_beside_a_judge () with
+  | [ rejection ] ->
     Alcotest.(check string)
-      "readiness names the slot"
+      "the slot is named"
       client_without_tools
       rejection.Runtime.slot_id;
     Alcotest.(check int)
@@ -1077,7 +1082,7 @@ let test_readiness_names_the_cli_slot_that_cannot_judge () =
       (String_util.contains_substring
          rejection.Runtime.detail
          "tools-support")
-  | Ok rejections ->
+  | rejections ->
     Alcotest.failf "expected one rejection, got %d" (List.length rejections)
 ;;
 
@@ -1095,9 +1100,6 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
        "the refusal names the slot that cannot judge"
        true
        (String_util.contains_substring detail client_without_tools));
-  (match Runtime.verifier_exact_lane_readiness () with
-   | Ok _ -> Alcotest.fail "readiness accepted a lane with no judge"
-   | Error _ -> ());
   let lane = verifier_lane_projection () in
   Alcotest.(check (list string))
     "no cli slot survives"
@@ -1135,18 +1137,17 @@ let test_positions_count_catalog_slots_the_registry_rejected () =
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot; "verifier-missing" ]
     ~official_clients:[ client_without_tools; judging_client ];
-  (match Runtime.verifier_exact_lane_readiness () with
-   | Error detail -> Alcotest.failf "readiness refused a lane that still has a judge: %s" detail
-   | Ok [ rejection ] ->
+  (match rejections_beside_a_judge () with
+   | [ rejection ] ->
      Alcotest.(check string)
-       "readiness names the slot"
+       "the slot is named"
        client_without_tools
        rejection.Runtime.slot_id;
      Alcotest.(check int)
        "the rejected catalog slot still holds its position"
        3
        rejection.Runtime.position
-   | Ok rejections ->
+   | rejections ->
      Alcotest.failf "expected one rejection, got %d" (List.length rejections));
   let lane = verifier_lane_projection () in
   Alcotest.(check (list string))
@@ -1158,8 +1159,8 @@ let test_positions_count_catalog_slots_the_registry_rejected () =
 (* 2026-09-02: an operator wrote an id the frozen catalog knew but the runtime
    table did not. Judgement dispatches a catalog slot by runtime id, so every
    review walked that slot, was refused at dispatch, and posted to the Board —
-   113 times. Readiness and dispatch both knew; the lane walker did not, so it
-   kept handing the id out (#37382). *)
+   113 times. Dispatch knew; the lane walker did not, so it kept handing the id
+   out (#37382). *)
 let test_catalog_slot_without_a_runtime_is_dropped () =
   with_mixed_verifier_clients
   @@ fun () ->
@@ -1173,22 +1174,18 @@ let test_catalog_slot_without_a_runtime_is_dropped () =
        "the slot that names no runtime is not handed out"
        [ judging_catalog_slot ]
        slots);
-  match Runtime.verifier_exact_lane_readiness () with
-  | Error detail -> Alcotest.failf "readiness refused a lane that still has a judge: %s" detail
-  | Ok [ rejection ] ->
+  match rejections_beside_a_judge () with
+  | [ rejection ] ->
     Alcotest.(check string)
-      "readiness names the slot"
+      "the slot is named"
       target_only_catalog_slot
       rejection.Runtime.slot_id;
     Alcotest.(check int) "it holds its declared position" 1 rejection.Runtime.position
-  | Ok rejections ->
+  | rejections ->
     Alcotest.failf "expected one rejection, got %d" (List.length rejections)
 ;;
 
-(* The split this issue is about: the lane walker and readiness used to apply
-   different predicates to a catalog slot, so the authority started on a lane
-   that refused every review. Both must now refuse the same lane. *)
-let test_lane_walker_and_readiness_refuse_the_same_lane () =
+let test_a_lane_of_only_a_slot_without_a_runtime_is_refused () =
   with_mixed_verifier_clients
   @@ fun () ->
   publish_verifier_lane ~slot_ids:[ target_only_catalog_slot ] ~official_clients:[];
@@ -1201,10 +1198,7 @@ let test_lane_walker_and_readiness_refuse_the_same_lane () =
      Alcotest.(check bool)
        "the refusal names the slot"
        true
-       (String_util.contains_substring detail target_only_catalog_slot));
-  match Runtime.verifier_exact_lane_readiness () with
-  | Error _ -> ()
-  | Ok _ -> Alcotest.fail "readiness accepted a lane the walker refused"
+       (String_util.contains_substring detail target_only_catalog_slot))
 ;;
 
 let () =
@@ -1294,9 +1288,9 @@ let () =
             `Quick
             test_rejected_cli_slot_leaves_the_lane_usable
         ; Alcotest.test_case
-            "readiness names the cli slot that cannot judge"
+            "the cli slot that cannot judge is named"
             `Quick
-            test_readiness_names_the_cli_slot_that_cannot_judge
+            test_the_cli_slot_that_cannot_judge_is_named
         ; Alcotest.test_case
             "a lane with no judge refuses before dispatch"
             `Quick
@@ -1306,9 +1300,9 @@ let () =
             `Quick
             test_catalog_slot_without_a_runtime_is_dropped
         ; Alcotest.test_case
-            "the lane walker and readiness refuse the same lane"
+            "a lane of only a slot without a runtime is refused"
             `Quick
-            test_lane_walker_and_readiness_refuse_the_same_lane
+            test_a_lane_of_only_a_slot_without_a_runtime_is_refused
         ; Alcotest.test_case
             "positions count catalog slots the registry rejected"
             `Quick

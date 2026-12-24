@@ -162,7 +162,7 @@ let with_jobs ?(text = settings_with_jobs) f =
   with_settings ~text
   @@ fun ~config ~config_path ->
   Fun.protect
-    ~finally:(fun () -> ignore (Runtime.unpublish_exact_output_registry () : (unit, _) result))
+    ~finally:(fun () -> ignore (Runtime_exact_output_registry.unpublish () : (unit, _) result))
   @@ fun () ->
   Server_runtime_bootstrap.publish_exact_output_registry ();
   f config

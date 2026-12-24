@@ -546,20 +546,10 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
      (match Runtime.verifier_exact_lane_slots () with
       | Ok slots -> Alcotest.(check (list string))
           "completion authority retains configured official clients" cli (List.map fst slots)
-      | Error detail -> Alcotest.fail detail);
-     (* Carrying the id and being able to judge with it are different answers,
-        and the server reports exact_output_authority_available from the
-        readiness one. with_configured_verifier_cli materializes this official
-        client, so here readiness has to accept it... *)
-     (match Runtime.verifier_exact_lane_readiness () with
-      | Ok [] -> ()
-      | Ok (_ :: _) ->
-        Alcotest.fail "readiness rejected a cli slot the runtime table admits"
-      | Error detail ->
-        Alcotest.failf "readiness refused a configured official client: %s" detail));
-  (* ...and not a slot that names nothing in the runtime table: it is no
-     official client, so publication reads it as a catalog target, finds
-     none, and drops it; the lane has nothing left to judge with. *)
+      | Error detail -> Alcotest.fail detail));
+  (* A slot that names nothing in the runtime table is no official client, so
+     publication reads it as a catalog target, finds none, and drops it; the
+     lane has nothing left to judge with. *)
   let unmaterialized = "official.unmaterialized" in
   (match Registry.publish
       ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; steps = Own []; slot_ids = [ unmaterialized ]; max_output_tokens = None; thinking = None } ]
@@ -571,8 +561,8 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
        [ unmaterialized ]
        (List.map (fun (slot : Registry.rejected_slot) -> slot.slot_id)
           (Registry.rejected_slots registry));
-     Alcotest.(check bool) "readiness refuses a lane with nothing to judge with" true
-       (Result.is_error (Runtime.verifier_exact_lane_readiness ())));
+     Alcotest.(check bool) "a lane with nothing to judge with is refused" true
+       (Result.is_error (Runtime.verifier_exact_lane_slots ())));
   (match Registry.publish
       ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = Own []; slot_ids = []; max_output_tokens = None; thinking = None } ] snapshot with
    | Error (Registry.Empty_lane _) -> ()

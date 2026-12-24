@@ -362,7 +362,7 @@ val runtimes_of_config : config -> (t list, load_failure) result
 val init_default : config_path:string -> (unit, string) result
 (** Parse + routing validation + populate the singletons. Does NOT apply
     the AGENT_CORE capability-catalog gate (use {!init_default_strict} for fail-closed
-    callers or {!init_default_degraded_report} for server boot). Safe for tests
+    callers or {!init_default_degraded_observation} for server boot). Safe for tests
     with arbitrary-model runtime fixtures. *)
 
 val exact_output_targets
@@ -487,12 +487,6 @@ val publish_exact_output_registry :
     slots); that validation happens
     before the global publication changes. *)
 
-val unpublish_exact_output_registry :
-  unit -> (unit, Runtime_exact_output_registry.publication_error) result
-(** Withdraw the published exact-output registry and clear
-    {!exact_output_registry_stale}, since no kept registry serves any more.
-    Refuses, changing nothing, while a replacement reservation is active. *)
-
 val init_default_strict : config_path:string -> (unit, string) result
 (** Fail-closed startup entry point: {!init_default} plus the capability check
     on the materialized runtime list. Rejects ([Error]) a binding whose model
@@ -504,19 +498,22 @@ val init_default_strict_report :
 (** Typed form of {!init_default_strict}. Useful when callers need missing
     catalog models without string-matching the fatal error message. *)
 
-val init_default_degraded_report :
-  config_path:string -> (init_default_outcome, strict_init_error) result
+val init_default_degraded_observation :
+  config_observation -> (init_default_outcome, strict_init_error) result
 (** Server bootstrap entry point. Applies the strict AGENT_CORE catalog gate, but when
     catalog-membership rows fail it can remove uncatalogued runtimes from the
     active set and continue in an operator-visible degraded mode. Explicit
     Keeper assignments retain their IDs and resolve to [Unavailable]. Parse
     errors, all-missing runtime sets, and missing default/lane/media routes
-    remain fatal; no configured route is replaced by an implicit fallback. *)
+    remain fatal; no configured route is replaced by an implicit fallback.
 
-val init_default_degraded_observation :
-  config_observation -> (init_default_outcome, strict_init_error) result
-(** Initialize from one immutable source observation so Runtime and sibling
-    consumers can use the same exact bytes without a second filesystem read. *)
+    It reads one immutable source observation, so Runtime and sibling consumers
+    use the same exact bytes without a second filesystem read. *)
+
+val init_default_degraded_report :
+  config_path:string -> (init_default_outcome, strict_init_error) result
+(** {!init_default_degraded_observation} of a file it reads itself. Tests start
+    with it. *)
 
 module For_testing : sig
   type snapshot
@@ -780,15 +777,6 @@ val verifier_exact_lane_slots : unit -> ((string * Types_core.verifier_slot_kind
     rejected); there is no fallback to another route. New acquisitions remain
     fenced during publication. The acquired kind survives later activity or
     declaration changes; it does not freeze the runtime execution binding. *)
-
-val verifier_exact_lane_readiness : unit -> (verifier_slot_rejection list, string) result
-(** Whether the [verifier_exact] lane has a slot that can be dispatched now,
-    for a caller that reports authority readiness rather than walking the lane.
-    [Ok] carries the declared slots the lane cannot judge through, so a short
-    lane says why it is short; [Error] names every rejection. This answers from
-    the same admission as {!verifier_exact_lane_slots}: the two used to
-    apply different predicates to catalog slots, and that disagreement let the
-    authority start on a lane that refused every review (#37382). *)
 
 val verifier_exact_slot_admission : candidate_kind:Types_core.verifier_slot_kind -> runtime_id:string -> (unit, string) result
 (** Validate one configured direct slot. A declared CLI slot retains its

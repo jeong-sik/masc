@@ -168,7 +168,7 @@ let with_route use =
   Config_dir_resolver.reset ();
   Fun.protect
     ~finally:(fun () ->
-      ignore (Runtime.unpublish_exact_output_registry () : (unit, _) result);
+      ignore (Runtime_exact_output_registry.unpublish () : (unit, _) result);
       Runtime.For_testing.restore runtime;
       Eio_context.restore_state context;
       Server_auth.For_testing.restore_server_state server;

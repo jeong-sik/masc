@@ -18,6 +18,7 @@ open Result.Syntax
 (* runtime.toml tables this module reads or edits, spelled once (#39539). *)
 let runtime_table = Runtime_toml_namespace.(key Runtime)
 let fusion_table = Runtime_toml_namespace.(key Fusion)
+let skills_table = Runtime_toml_namespace.(key Skills)
 let assignments_table = Runtime_toml_namespace.(path Runtime) "assignments"
 let lanes_table = Runtime_toml_namespace.(path Runtime) "lanes"
 
@@ -804,7 +805,7 @@ let materialize_config
   (* The AGENT_CORE catalog membership gate is intentionally not called here:
      [load_list] stays a routing-validity parser for tests and config probes.
      Startup callers choose fail-closed [init_default_strict] or server-visible
-     degraded boot [init_default_degraded_report]. *)
+     degraded boot [init_default_degraded_observation]. *)
   let loaded : materialized_config =
     { runtimes
     ; default_runtime = rt
@@ -1532,14 +1533,6 @@ let publish_exact_output_registry ?runtime_observations ?required_lane_ids ?excu
     Error (Runtime_exact_output_registry.publication_error_to_string error)
 ;;
 
-(* Withdrawing the registry also ends any stale state: nothing kept is
-   serving any more. Setup resume withdraws through here when it cannot
-   publish. *)
-let unpublish_exact_output_registry () =
-  Runtime_exact_output_registry.unpublish ()
-  |> Result.map (fun () -> Atomic.set exact_output_registry_stale_ref None)
-;;
-
 (* Fail-closed startup entry point: [load_list] (routing validation)
    PLUS the AGENT_CORE capability-catalog gate. Strict callers use this so an operator
    runtime.toml whose model is absent from the catalog is rejected before boot —
@@ -1942,27 +1935,6 @@ let verifier_exact_lane_slots () =
            "verifier_exact has no slot that can judge: %s"
            (String.concat "; " (List.map verifier_slot_rejection_to_string lane.slot_rejections)))
     | _ :: _ -> Ok lane.admitted_slots)
-;;
-
-(* [Ok] carries the declared slots this lane cannot judge through, so a caller
-   that reports readiness can also say why the lane is short of the
-   declaration. An empty list means the whole declaration is usable.
-
-   Readiness and {!verifier_exact_lane_slots} now answer from one
-   admission. They used to disagree — readiness applied a second, stricter
-   predicate to catalog slots — and that disagreement is what let the
-   completion authority start on a lane that refused every review. *)
-let verifier_exact_lane_readiness () =
-  Result.bind (verifier_exact_lane_resolution ()) (fun lane ->
-    match lane.admitted_slots with
-    | [] ->
-      Error
-        (Printf.sprintf
-           "verifier_exact has no dispatchable slot: %s"
-           (String.concat
-              "; "
-              (List.map verifier_slot_rejection_to_string lane.slot_rejections)))
-    | _ :: _ -> Ok lane.slot_rejections)
 ;;
 
 let media_overrides () = (runtime_state ()).media
@@ -2700,22 +2672,46 @@ let runtime_config_write_outcome
 
 (* The runtime half of the save precondition: TOML parse, config
    materialization, and dispatch-cap validation, with no write and no
-   [set_loaded]. [validate_save_text] adds the [fusion] half. *)
+   [set_loaded]. [validate_save_text] adds the [skills] and [fusion] halves. *)
 let parse_and_validate_config_text ~config_path ?(called = config_path) ?order_names content =
-  let* () =
-    match Skill_source_config.validate_text content with
-    | Ok () -> Ok ()
-    | Error diagnostics ->
-      Error (Skill_source_config.rejection_message ~config_path:called diagnostics)
-  in
   let* parsed = materialize_runtime_config_text ~config_path ~called ?order_names content in
   prepare_degraded_loaded ~config_path ~called parsed
 ;;
 
-(* The [fusion] table as the grammar reads it, printed. Two files whose
-   [fusion] tables print the same hold the same [fusion]. *)
-let fusion_table_text toml =
-  Option.map (fun table -> Otoml.Printer.to_string table) (Otoml.find_opt toml Fun.id [ fusion_table ])
+(* Whether [toml] has the top-level table [name] as the file on disk has it.
+   Two files whose tables print the same hold the same table. A file on disk
+   that cannot be read or parsed counts as having none. *)
+let has_table_of_disk ~config_path name toml =
+  let printed toml =
+    Option.map (fun table -> Otoml.Printer.to_string table) (Otoml.find_opt toml Fun.id [ name ])
+  in
+  let on_disk =
+    match load_file_result config_path with
+    | Error _ -> None
+    | Ok text ->
+      (match Otoml.Parser.from_string_result text with
+       | Ok previous -> printed previous
+       | Error _ -> None)
+  in
+  Option.equal String.equal on_disk (printed toml)
+;;
+
+(* A save must not change [skills] into a table no Skill loads from. One that
+   leaves it as the file on disk has it is not judged on it, so a table that is
+   already broken does not block a credential save or the end of setup. The
+   server says at boot that it is broken. *)
+let validate_skill_change ~config_path ~called content =
+  match Skill_source_config.validate_text content with
+  | Ok () -> Ok ()
+  | Error diagnostics ->
+    let is_left_alone =
+      match Otoml.Parser.from_string_result content with
+      | Ok toml -> has_table_of_disk ~config_path skills_table toml
+      | Error _ -> false
+    in
+    if is_left_alone
+    then Ok ()
+    else Error (Skill_source_config.rejection_message ~config_path:called diagnostics)
 ;;
 
 (* A save must not change [fusion] into a table Fusion cannot load: one bad
@@ -2730,15 +2726,7 @@ let validate_fusion_change ~config_path content =
       (fun detail -> "runtime config parse failed: " ^ detail)
       (Otoml.Parser.from_string_result content)
   in
-  let on_disk =
-    match load_file_result config_path with
-    | Error _ -> None
-    | Ok text ->
-      (match Otoml.Parser.from_string_result text with
-       | Ok previous -> fusion_table_text previous
-       | Error _ -> None)
-  in
-  if Option.equal String.equal on_disk (fusion_table_text toml)
+  if has_table_of_disk ~config_path fusion_table toml
   then Ok ()
   else (
     match Fusion_config.of_toml toml with
@@ -3015,6 +3003,7 @@ let validate_table_redefinition_change ~config_path ~called content =
 
 let validate_save_text ~config_path ?(called = config_path) ?order_names ?(key_files = Are_here) content =
   let* () = Keeper_runtime_config.validate_turn_timeouts content in
+  let* () = validate_skill_change ~config_path ~called content in
   let* validated = parse_and_validate_config_text ~config_path ~called ?order_names content in
   let* () = validate_table_redefinition_change ~config_path ~called content in
   let* () =

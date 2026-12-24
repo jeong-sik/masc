@@ -561,7 +561,7 @@ let test_verifier_lane_blocked_when_observed_exhausted () =
   Fun.protect
     ~finally:(fun () ->
       Completion_authority_agent.clear_verifier_lane_blocked ();
-      ignore (Runtime.unpublish_exact_output_registry ());
+      ignore (Runtime_exact_output_registry.unpublish ());
       Runtime.For_testing.restore saved;
       Fs_compat.remove_tree base_path)
     (fun () ->

@@ -107,7 +107,7 @@ let with_fixture f =
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
-    Runtime.unpublish_exact_output_registry () |> require_ok "unpublish fixture registry";
+    Runtime_exact_output_registry.unpublish () |> require_ok "unpublish fixture registry";
     Runtime.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     Llm_provider.Catalog_snapshot.publish previous_catalog;

@@ -5,6 +5,11 @@
     A value that is here is never replaced: the one it would replace could not
     be brought back. *)
 
+val operators : config:Workspace.config -> string -> (unit, string) result
+(** Whether a Keeper of this name is the operators' to change, by the
+    authorization records and by its declaration. An [Error] is why not. It does
+    not say that the Keeper exists. *)
+
 type left_out =
   { name : string
   ; reason : string

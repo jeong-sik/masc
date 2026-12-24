@@ -179,6 +179,16 @@ let read_env_entry path =
   | Sys_error msg -> Error msg
 ;;
 
+(* Whether nothing is at [path] any more. *)
+let removed path =
+  match Unix.lstat path with
+  | (_ : Unix.stats) -> false
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+  | exception Unix.Unix_error _ -> false
+;;
+
+(* A pool worker can run this while the server's fiber removes a secret, so a
+   file removed after the folder was listed is no entry. *)
 let load_env_entries env_root =
   if not (path_exists env_root)
   then Ok []
@@ -198,13 +208,14 @@ let load_env_entries env_root =
           then Error (Printf.sprintf "invalid keeper secret env name: %s" name)
           else
             let path = Filename.concat env_root name in
+            let refuse reason = if removed path then loop acc rest else Error reason in
             (match reject_symlink ~kind:Env_source path with
-             | Error _ as err -> err
+             | Error reason -> refuse reason
              | Ok st ->
                (match st.Unix.st_kind with
                 | Unix.S_REG ->
                   (match read_env_entry path with
-                   | Error _ as err -> err
+                   | Error reason -> refuse reason
                    | Ok value -> loop ((name, value) :: acc) rest)
                 | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> Error
                     (Printf.sprintf
@@ -1116,8 +1127,11 @@ let env_entries ?only ~base_path ~keeper_name () =
 
 let env_entries_for_keeper ~base_path ~keeper_name = env_entries ~base_path ~keeper_name ()
 
+(* Every file of both scopes is stated and read before [names] are kept, and a
+   Keeper's commands and its connected tools ask again and again. *)
 let env_entries_named ~base_path ~keeper_name ~names =
-  env_entries ~only:names ~base_path ~keeper_name ()
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    env_entries ~only:names ~base_path ~keeper_name ())
 ;;
 
 (* The Keeper named base has no scope of its own: its directory is the shared

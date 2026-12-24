@@ -274,19 +274,22 @@ let decode_records records =
     let scope = match ask_scope_of_string (string "scope") with
       | Some scope -> scope
       | None -> bad "invalid late approval scope" in
-    let names = ["schema";"op";"base_path";"keeper";"tool";"scope";"fingerprint";"at"] @
-      (match op with
-       | Note_timed_out ->
-         ["tool_call_id"; "approval_id"]
-         @ (match scope with
-            | Plain | Outside_text -> []
-            | Slack | Outside_text_slack -> ["slack_owner_fingerprint"])
-       | Remember_late ->
-         ["tool_call_id";"approval_id";"decision";"actor"]
-         @ (if List.mem_assoc "reviewer" fields then ["reviewer"] else [])
-       | Consume | Deliver | Ack_uncertain -> ["consume_id"]) in
-    if List.sort String.compare (List.map fst fields) <> List.sort String.compare names then
-      bad "missing, duplicate or unknown journal fields";
+    let required, optional = match op with
+      | Note_timed_out ->
+        ( ["tool_call_id"; "approval_id"]
+          @ (match scope with
+             | Plain | Outside_text -> []
+             | Slack | Outside_text_slack -> ["slack_owner_fingerprint"])
+        , [] )
+      | Remember_late -> ["tool_call_id";"approval_id";"decision";"actor"], ["reviewer"]
+      | Consume | Deliver | Ack_uncertain -> ["consume_id"], [] in
+    (match
+       Json_decode_fields.object_members ~context:"late approval journal row"
+         ~required:(["schema";"op";"base_path";"keeper";"tool";"scope";"fingerprint";"at"] @ required)
+         ~optional fields
+     with
+     | Ok () -> ()
+     | Error detail -> bad detail);
     if string "schema" <> journal_schema then bad "unknown journal schema";
     let base_path, keeper, tool, fingerprint =
       string "base_path", string "keeper", string "tool", string "fingerprint" in

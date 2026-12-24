@@ -38,10 +38,12 @@ let shared_folder fields =
 ;;
 
 let decode fields =
-  let only keys =
-    if List.for_all (fun (key, _) -> String.equal key "action" || List.mem key keys) fields
-    then Ok ()
-    else Error "Unexpected field for this artifact transfer action"
+  let only ?optional required =
+    Json_decode_fields.object_members
+      ~context:"artifact transfer"
+      ~required:("action" :: required)
+      ?optional
+      fields
   in
   let path () =
     match List.assoc_opt "path" fields with
@@ -55,11 +57,12 @@ let decode fields =
     | _ -> Error "name must be a single file name"
   in
   let transfer folder direction =
-    let keys = match folder with
-      | Exchange.Private -> ["path"; "name"]
-      | Shared _ -> ["path"; "name"; "storage"; "directory"]
+    let required, optional = match folder with
+      | Exchange.Private -> ["path"], ["name"]
+      | Shared _ -> ["path"; "storage"], ["name"; "directory"]
     in
-    let* () = only (match direction with `Send -> keys | `Receive -> "sha256" :: keys) in
+    let* () =
+      only required ~optional:(match direction with `Send -> optional | `Receive -> "sha256" :: optional) in
     let* path = path () in
     let* name = name path in
     match direction with
@@ -75,8 +78,8 @@ let decode fields =
   | Some (`String "storage_list") ->
       let* () = only [] in Ok Storage_list
   | Some (`String "storage_files") ->
-      let* () = only ["storage"; "directory"] in
-      let* folder = shared_folder fields in Ok (Host_list folder)
+      let* folder = shared_folder fields in
+      let* () = only ["storage"] ~optional:["directory"] in Ok (Host_list folder)
   | Some (`String "from_storage") ->
       let* folder = shared_folder fields in transfer folder `Receive
   | Some (`String "to_storage") ->
@@ -89,24 +92,19 @@ let decode fields =
       let* () = only ["path"] in
       let* path = path () in Ok (Export {path})
   | Some (`String "attach") ->
-      let* () = only ["path"; "name"] in
+      let* () = only ["path"] ~optional:["name"] in
       let* path = path () in
       let* name = name path in
       Ok (Attach {path; name})
   | Some (`String "materialize") ->
       let* () = only ["path"; "artifact"] in
       let* path = path () in
-      let* json = List.assoc_opt "artifact" fields |> Option.to_result ~none:"Materialize requires an artifact" in
-      let* artifact = Keeper_peer_artifact_ref.of_json json in
+      let* artifact = Keeper_peer_artifact_ref.of_json (List.assoc "artifact" fields) in
       Ok (Materialize {path; artifact})
   | _ -> Error "unknown artifact transfer action"
 ;;
 
 let of_json = function
-  | `Assoc fields ->
-      let keys = List.map fst fields in
-      if List.length keys <> List.length (List.sort_uniq String.compare keys)
-      then Error "Duplicate artifact transfer field"
-      else decode fields
+  | `Assoc fields -> decode fields
   | _ -> Error "Artifact request must be an object"
 ;;

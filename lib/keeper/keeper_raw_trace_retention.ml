@@ -122,7 +122,9 @@ let regular_trace_files dir =
          else None))
 ;;
 
+(* Decodes the last [history_limit] turn records after every turn. *)
 let prune ~config ~keeper_name () =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let dir = Keeper_types_support.keeper_raw_trace_dir config keeper_name in
   match protected_references ~config ~keeper_name ~dir with
   | Error _ as error -> error

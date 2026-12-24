@@ -209,7 +209,11 @@ let retained_path ~state_dir ~client_kind ~runtime_id =
     (retained_filename ~client_kind ~runtime_id)
 ;;
 
+(* Sorts, prints and hashes the schema of every tool a turn declares: 344 KB at
+   the median of 76 turns and 998 KB at the most (2026-12-24). Each
+   official-client turn asks for it on the main domain. *)
 let tool_surface_sha256 ?account_home ?account_revision ?native_cwd ~native_posture tools =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
   let tool_json (tool : Agent_core.Tool.t) =
     let input_schema =
       match tool.schema.input_schema with

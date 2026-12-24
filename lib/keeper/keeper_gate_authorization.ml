@@ -88,7 +88,7 @@ let spend_host_approval ~base_path ~id =
     (match maker_of_operation tool_name with
      | Keeper_makes -> Ok ()
      | Host_makes (_ : replayable) ->
-       let+ (_ : Keeper_approval_queue_result.grant_consumption) =
+       let* consumption =
          Keeper_approval_queue.consume_approved_resolution
            ~base_path
            ~id
@@ -96,7 +96,12 @@ let spend_host_approval ~base_path ~id =
            ~tool_name
            ~input
        in
-       ())
+       (match consumption with
+        | Keeper_approval_queue_result.Consumption_committed
+            (_ : Keeper_approval.Audit.receipt)
+        | Keeper_approval_queue_result.Consumption_already_committed -> Ok ()
+        | Keeper_approval_queue_result.Consumption_not_matching ->
+          Error (Keeper_approval_queue_result.Grant_request_mismatch id)))
 ;;
 
 let take_matching_cycle_grant grant request =

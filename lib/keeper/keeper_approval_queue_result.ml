@@ -70,6 +70,7 @@ type grant_error =
   | Grant_still_pending of string
   | Grant_resolution_not_approved of string
   | Grant_resolution_missing of string
+  | Grant_request_mismatch of string
   | Grant_replay_not_consumed of string
   | Grant_replay_outcome_conflict of string
 
@@ -317,6 +318,8 @@ let grant_error_to_string = function
     Printf.sprintf "approval %s was not approved" approval_id
   | Grant_resolution_missing approval_id ->
     Printf.sprintf "approval %s has no durable resolution journal" approval_id
+  | Grant_request_mismatch approval_id ->
+    Printf.sprintf "approval %s is for another call" approval_id
   | Grant_replay_not_consumed approval_id ->
     Printf.sprintf
       "approval %s cannot record a replay outcome before its grant is consumed"
@@ -335,6 +338,7 @@ let resolution_absence_of_grant_error = function
     Some (Resolution_workspace_mismatch { stored_base_path })
   | Grant_store_unavailable _
   | Grant_replay_projection_unavailable _
+  | Grant_request_mismatch _
   | Grant_replay_not_consumed _
   | Grant_replay_outcome_conflict _ -> None
 ;;

@@ -82,6 +82,7 @@ type grant_error =
   | Grant_still_pending of string
   | Grant_resolution_not_approved of string
   | Grant_resolution_missing of string
+  | Grant_request_mismatch of string
   | Grant_replay_not_consumed of string
   | Grant_replay_outcome_conflict of string
 

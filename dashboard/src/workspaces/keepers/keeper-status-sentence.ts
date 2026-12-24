@@ -12,7 +12,9 @@
 import { EFFECT_REVIEW, EFFECT_REVIEW_STEP, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
 import type { KeeperDeclaration, KeeperPreparationRequirement, KeeperRosterItem } from './types'
+import { resolveCopy } from '../../lib/copy'
 import { isPersonKeeper } from './keeper-access'
+import { KEEPER_ACTION } from './keeper-action-words'
 import { parseKeeperHealth, type KeeperHealth } from './keeper-health'
 
 export const DEBUG_FOLD_LABEL = '디버깅용 세부 정보'
@@ -107,8 +109,8 @@ export function formatDueAt(iso: string): string {
 
 function restartStep(button: KeeperRestartButton): string | null {
   switch (button) {
-    case 'boot': return 'Boot를 눌러 다시 켜 주세요.'
-    case 'resume': return 'Resume을 눌러 다시 일하게 해 주세요.'
+    case 'boot': return `「${resolveCopy(KEEPER_ACTION.start)}」를 눌러 주세요.`
+    case 'resume': return `「${resolveCopy(KEEPER_ACTION.resume)}」를 눌러 주세요.`
     case 'none': return null
   }
 }
@@ -116,7 +118,7 @@ function restartStep(button: KeeperRestartButton): string | null {
 // A Keeper that has never run is switched on, not back on.
 function firstBootStep(button: KeeperRestartButton): string | null {
   switch (button) {
-    case 'boot': return 'Boot를 눌러 켜 주세요.'
+    case 'boot': return `「${resolveCopy(KEEPER_ACTION.start)}」를 눌러 주세요.`
     case 'resume':
     case 'none':
       return restartStep(button)

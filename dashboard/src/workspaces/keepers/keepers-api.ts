@@ -18,7 +18,6 @@ import type {
   KeepersApiTurnsQuery$data,
 } from '../../__generated__/KeepersApiTurnsQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import type { KeeperActivationMode } from '../../lib/keeper-activation-mode'
 import { compareKeeperGroupNames, keeperGroupName } from '../../lib/keeper-group'
 import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
 import { decodeProviderApps, registrationClientNames } from '../../lib/oauth-provider-apps'
@@ -1215,7 +1214,7 @@ export function mapRelayKeeperRosterPage(
           health: asStr(row.health) ?? 'unknown',
           paused: row.paused === true,
           keepalive_running: row.keepaliveRunning === true,
-          activation_mode: asStr(row.activationMode) ?? 'manual',
+          activation_mode: asStr(row.activationMode),
           runtime_id: asStr(row.runtimeId),
           sandbox_profile: asStr(row.meta.sandboxProfile),
           group: keeperGroupName(row.group),
@@ -1280,7 +1279,7 @@ export function mapRelayKeeperRosterPage(
           health: 'unknown',
           paused: false,
           keepalive_running: row.keepaliveRunning === true,
-          activation_mode: 'manual',
+          activation_mode: null,
           runtime_id: null,
           sandbox_profile: null,
           group: keeperGroupName(row.group),
@@ -1329,7 +1328,7 @@ export function mapRelayKeeperRosterPage(
           health: issue ? 'failing' : 'unknown',
           paused: false,
           keepalive_running: row.keepaliveRunning === true,
-          activation_mode: asStr(row.persistedActivationMode) ?? 'manual',
+          activation_mode: asStr(row.persistedActivationMode),
           runtime_id: null,
           sandbox_profile: row.persistedMeta ? asStr(row.persistedMeta.sandboxProfile) : null,
           group: keeperGroupName(row.group),
@@ -1493,7 +1492,7 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
       health: asStr(raw.health) ?? (issue ? 'failing' : 'unknown'),
       paused: raw.paused === true,
       keepalive_running: raw.keepalive_running === true,
-      activation_mode: asStr(raw.activation_mode) ?? 'manual',
+      activation_mode: asStr(raw.activation_mode),
       runtime_id: asStr(raw.runtime_id),
       sandbox_profile: meta ? asStr(meta.sandbox_profile) : null,
       group: raw.group === null || typeof raw.group === 'string' ? keeperGroupName(raw.group) : undefined,
@@ -1981,29 +1980,6 @@ export function resumeKeeperAction(name: string) {
   return apiMutate<Record<string, unknown>>('POST', `/api/v1/keepers/${encodeURIComponent(name)}/directive`, {
     action: 'resume',
     operator_operation_id: `dashboard-resume-${randomUuid()}`,
-  })
-}
-
-export async function updateKeeperActivationModeAction(
-  name: string,
-  activationMode: KeeperActivationMode,
-) {
-  const configPath = `/api/v1/keepers/${encodeURIComponent(name)}/config`
-  const config = await apiGet<Record<string, unknown>>(configPath)
-  if (!config.ok) return config
-  const expectedRevision = config.value['config_revision']
-  if (expectedRevision === undefined) {
-    return err({
-      kind: 'decode',
-      status: null,
-      code: null,
-      message: 'Keeper 설정 개정 정보를 읽지 못했습니다.',
-      retryable: false,
-    })
-  }
-  return apiMutate<Record<string, unknown>>('POST', configPath, {
-    activation_mode: activationMode,
-    expected_config_revision: expectedRevision,
   })
 }
 

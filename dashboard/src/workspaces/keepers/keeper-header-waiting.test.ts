@@ -87,7 +87,7 @@ describe('the Keeper header on a phone on its side', () => {
       const view = render(html`<${KeeperHeader} keeper=${{ ...keeper([]), active_turn }} activeTab="chat" compact=${true}
         onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`)
       fireEvent.click(bar.querySelector<HTMLButtonElement>('[data-interrupt="true"]')!)
-      await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('Interrupt Turn 실패'))
+      await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('「하던 일 멈추기」 요청이 실패했습니다'))
       expect(bar.querySelector('[role="alert"]')).toBeNull()
     } finally {
       act(() => { viewportWidth.value = size.width; viewportHeight.value = size.height; screenShortSide.value = size.short; keeperBarSlot.value = null })

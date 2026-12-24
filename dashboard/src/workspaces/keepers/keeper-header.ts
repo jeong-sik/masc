@@ -25,12 +25,11 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
+import type { ApiError } from '../../core/transport'
+import type { Result } from '../../lib/result'
 import { useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { keeperPortraitUrl, kSigil } from '../../components/keeper-badge'
-import {
-  KEEPER_ACTIVATION_MODES,
-  type KeeperActivationMode,
-} from '../../lib/keeper-activation-mode'
+import { configChoiceWord } from '../../lib/config-choice-words'
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import {
@@ -55,10 +54,10 @@ import {
   resumeKeeperAction,
   shutdownKeeperAction,
   TOOL_APPROVAL_MODES_KEY,
-  updateKeeperActivationModeAction,
 } from './keepers-api'
+import { KEEPER_ACTION } from './keeper-action-words'
 import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
-import { keeperToolsPath } from '../../routes/paths'
+import { keeperPath, keeperToolsPath } from '../../routes/paths'
 import type { KeeperEntityTab, ResolvedRoute } from '../../routes/router'
 import { isMobileViewport, isPhoneOnItsSide, keeperBarSlot, pushShellToast } from '../../shell/shell-state'
 import { formatTurnLaneLabel } from './chat-blocks'
@@ -84,8 +83,8 @@ import {
   keeperStatusSentence,
   type KeeperRestartButton,
 } from './keeper-status-sentence'
-import { keeperHealthLabel } from './keeper-health'
-import { COMMON_COPY } from '../../lib/copy'
+import { keeperHealthLabel, keeperHealthTone, NOT_STARTED_LABEL } from './keeper-health'
+import { COMMON_COPY, resolveCopy, type BilingualCopy } from '../../lib/copy'
 
 export interface KeeperHeaderProps {
   readonly keeper: KeeperRosterItem
@@ -165,6 +164,14 @@ const PURGE_ARTIFACTS: readonly string[] = [
   '격리 작업 디렉터리 및 토큰',
 ]
 
+/** What the server took and did not do: it answers 200 also when no turn was stopped or a resume is half done. */
+function undoneText(answer: Readonly<Record<string, unknown>>): string | null {
+  if (answer.signalled !== false && answer.ok !== false) return null
+  if (answer.reason === 'no_in_flight_turn') return say('지금 도는 턴이 없습니다.', 'No turn is running.')
+  const why = answer.error ?? answer.detail
+  return typeof why === 'string' ? why : say('끝내지 못했습니다.', 'It was not done.')
+}
+
 const APPROVAL_RESTORE_WARNING = '승인 모드 복구 오류'
 
 /** How many slots the header gives the marks of the Keeper's attached services. */
@@ -172,16 +179,6 @@ const HEADER_IDENTITY_SLOTS = 8
 
 /** How many of the Add-ons the Keeper subscribes to the header draws before it counts the rest. */
 const HEADER_ADDON_SLOTS = 8
-
-const ACTIVATION_MODE_LABELS: Readonly<Record<KeeperActivationMode, string>> = {
-  manual: '수동',
-  on_demand: '호출 시',
-  autonomous: '자율',
-}
-
-function isKeeperActivationMode(value: string): value is KeeperActivationMode {
-  return (KEEPER_ACTIVATION_MODES as readonly string[]).includes(value)
-}
 
 const UNBOOTED_PHASES = new Set(['offline', 'stopped', 'crashed'])
 const UNBOOTED_STATUSES = new Set(['unbooted', 'offline', 'stopped', 'crashed', 'dead'])
@@ -301,7 +298,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   // is red here.
   const retrying = keeper.attention.state === 'retrying'
   const showHealth = !idleHealth || keeper.active_turn === null || failing || retrying || resting || keeper.paused
-  const healthLabel = failing ? '막힘' : retrying ? KEEPER_RETRYING_LABEL : keeperHealthLabel(keeper.health)
+  const healthLabel = failing ? '막힘' : retrying ? KEEPER_RETRYING_LABEL : keeper.declaration ? NOT_STARTED_LABEL : keeperHealthLabel(keeper.health)
   // The turn in the Chat progress line's words. The server's own sentence stays behind the pill.
   const turnPreview = keeper.active_turn?.preview ?? null
   const callingNow = turnPreview?.runtime_id ?? null
@@ -338,28 +335,28 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     ...(canInterruptTurn && booted && keeper.active_turn === null
       ? [{
           id: 'interrupt',
-          label: 'Interrupt Turn',
-          description: '유휴 상태에서도 턴 중단 신호 전송',
+          label: resolveCopy(KEEPER_ACTION.interrupt),
+          description: say('지금 도는 턴이 보이지 않아도 멈추라고 보냅니다', 'Sends the stop even when no turn shows'),
           disabled: busyAction !== null,
-          onSelect: () => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat'),
+          onSelect: () => void runLifecycle(KEEPER_ACTION.interrupt, () => interruptKeeperTurnAction(keeper.name), 'chat'),
         }]
       : []),
     ...(canEmergencyShutdown && operatorOwned
       ? [{
           id: 'shutdown',
-          label: 'Emergency Shutdown',
-          description: 'Keeper 런타임 즉시 종료 (POST /shutdown)',
+          label: resolveCopy(KEEPER_ACTION.shutdown),
+          description: say('하던 일이 있어도 끄고, 다시 켤 때까지 꺼 둡니다', 'Turns the Keeper off even in the middle of a turn, until it is started again'),
           danger: true,
           separatorBefore: canInterruptTurn && booted && keeper.active_turn === null,
           disabled: busyAction !== null,
-          onSelect: () => void runLifecycle('Emergency Shutdown', () => shutdownKeeperAction(keeper.name), 'shutdown'),
+          onSelect: () => void runLifecycle(KEEPER_ACTION.shutdown, () => shutdownKeeperAction(keeper.name), 'shutdown'),
         }]
       : []),
     ...(canAdminLifecycle
       ? [{
           id: 'delete',
-          label: 'Delete',
-          description: 'Keeper 및 모든 아티팩트 영구 삭제',
+          label: resolveCopy(KEEPER_ACTION.delete),
+          description: say('설정, 기억, 대화까지 모두 지웁니다', 'Removes its settings, memory and conversation'),
           danger: true,
           separatorBefore: !canEmergencyShutdown && canInterruptTurn && booted && keeper.active_turn === null,
           disabled: busyAction !== null,
@@ -372,8 +369,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   ]
 
   const runLifecycle = async (
-    label: string,
-    fn: () => Promise<{ ok: boolean; error?: { message: string } }>,
+    action: BilingualCopy,
+    fn: () => Promise<Result<Record<string, unknown>, ApiError>>,
     tier: 'chat' | 'shutdown' | 'admin' = 'admin',
   ) => {
     const cur = authSession.peek()
@@ -384,6 +381,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     } else if (!canAdminOperatorKeeper(keeper.ownership, cur)) {
       return
     }
+    const label = resolveCopy(action)
     const targetKeeper = keeper.name
     const startEpoch = currentSessionEpoch()
     setBusyAction(label)
@@ -392,11 +390,12 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
     setBusyAction(null)
     if (!res.ok) {
-      setStatusMessage({ tone: 'bad', text: `${label} 실패: ${res.error?.message ?? '오류'}` })
+      setStatusMessage({ tone: 'bad', text: say(`「${label}」 요청이 실패했습니다: ${res.error.message}`, `${label} failed: ${res.error.message}`) })
       return
     }
-    setStatusMessage(null)
-    pushShellToast(`${label} 요청이 처리되었습니다.`, 'success')
+    const undone = undoneText(res.value)
+    setStatusMessage(undone === null ? null : { tone: 'bad', text: `「${label}」: ${undone}` })
+    if (undone === null) pushShellToast(say(`「${label}」 요청을 서버가 받았습니다.`, `The server took the request: ${label}.`), 'success')
     props.onLifecycleMutated()
   }
 
@@ -541,7 +540,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 </span>
               `}
               ${showHealth && html`
-                <span className="kp-pill" data-tone=${failing ? 'bad' : resting || keeper.paused ? 'warn' : retrying ? 'info' : 'ok'}>
+                <span className="kp-pill" data-tone=${failing ? 'bad' : resting || keeper.paused ? 'warn' : retrying ? 'info' : keeper.declaration?.requirements.includes('declaration_invalid') ? 'bad' : keeperHealthTone(keeper.health)}>
                   ${failing ? `⚠ ${healthLabel}` : resting ? '⏸ 휴식 중' : keeper.paused ? COMMON_COPY.paused.ko : healthLabel}
                 </span>
               `}
@@ -598,6 +597,13 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     <span className="kp-meta-val">${goesBy}</span>
                   </div>
                 `}
+                ${keeper.activation_mode !== null && html`<div className="kp-meta-row" data-testid="keeper-activation-mode">
+                  <span className="kp-meta-key">${say('일하는 방식', 'How it works')}</span>
+                  <span className="kp-meta-val">
+                    ${configChoiceWord('keeper.activation_mode', keeper.activation_mode)}
+                    ${canAdminLifecycle && html` · <a className="kp-models-link" href=${`#${keeperPath(keeper.name, 'config')}`}>${say('설정에서 고치기', 'Change it in Settings')}</a>`}
+                  </span>
+                </div>`}
                 ${canAdminLifecycle && html`
                   <div className="kp-models"><${ModelParts}><${KeeperReason} name=${keeper.name} /><//></div>
                 `}
@@ -724,42 +730,15 @@ export function KeeperHeader(props: KeeperHeaderProps) {
 
         ${canAdminLifecycle
           ? html`
-              <div className="kp-lifecycle-bar" role="group" aria-label="Keeper 수명주기 제어">
-                <label className="kp-activation-mode">
-                  <span>활성화</span>
-                  <select
-                    data-testid="keeper-activation-mode-select"
-                    aria-label="Keeper 활성화 모드"
-                    value=${keeper.activation_mode}
-                    disabled=${busyAction !== null}
-                    onChange=${(event: SyntheticEvent<HTMLSelectElement>) => {
-                      const next = event.currentTarget.value
-                      if (next === keeper.activation_mode || !isKeeperActivationMode(next)) return
-                      void runLifecycle('활성화 모드', () =>
-                        updateKeeperActivationModeAction(keeper.name, next),
-                      )
-                    }}
-                  >
-                    ${[
-                      ...KEEPER_ACTIVATION_MODES,
-                      ...(isKeeperActivationMode(keeper.activation_mode)
-                        ? []
-                        : [keeper.activation_mode]),
-                    ].map((mode) => html`
-                      <option key=${mode} value=${mode}>
-                        ${isKeeperActivationMode(mode) ? ACTIVATION_MODE_LABELS[mode] : mode}
-                      </option>
-                    `)}
-                  </select>
-                </label>
+              <div className="kp-lifecycle-bar" role="group" aria-label="Keeper 켜고 끄기">
                 ${!booted && html`
                   <button
                     type="button"
                     className="btn-primary"
                     disabled=${busyAction !== null}
-                    onClick=${() => void runLifecycle('Boot', () => bootKeeperAction(keeper.name))}
+                    onClick=${() => void runLifecycle(KEEPER_ACTION.start, () => bootKeeperAction(keeper.name))}
                   >
-                    Boot
+                    ${resolveCopy(KEEPER_ACTION.start)}
                   </button>
                 `}
                 ${booted && (isPaused
@@ -768,9 +747,9 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                         type="button"
                         className="btn-primary"
                         disabled=${busyAction !== null}
-                        onClick=${() => void runLifecycle('Resume', () => resumeKeeperAction(keeper.name))}
+                        onClick=${() => void runLifecycle(KEEPER_ACTION.resume, () => resumeKeeperAction(keeper.name))}
                       >
-                        Resume
+                        ${resolveCopy(KEEPER_ACTION.resume)}
                       </button>
                     `
                   : html`
@@ -778,9 +757,9 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                         type="button"
                         className="btn-ghost"
                         disabled=${busyAction !== null}
-                        onClick=${() => void runLifecycle('Pause', () => pauseKeeperAction(keeper.name))}
+                        onClick=${() => void runLifecycle(KEEPER_ACTION.pause, () => pauseKeeperAction(keeper.name))}
                       >
-                        Pause
+                        ${resolveCopy(KEEPER_ACTION.pause)}
                       </button>
                     `)}
                 ${keeper.active_turn !== null && html`
@@ -789,9 +768,9 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     className="btn-ghost"
                     disabled=${busyAction !== null}
                     data-interrupt="true"
-                    onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
+                    onClick=${() => void runLifecycle(KEEPER_ACTION.interrupt, () => interruptKeeperTurnAction(keeper.name), 'chat')}
                   >
-                    Interrupt Turn
+                    ${resolveCopy(KEEPER_ACTION.interrupt)}
                   </button>
                 `}
                 <${PopoverMenu}
@@ -807,16 +786,16 @@ export function KeeperHeader(props: KeeperHeaderProps) {
             `
           : personOwned
             ? html`
-                <div className="kp-lifecycle-bar" role="group" aria-label="개인 Keeper 긴급 제어">
+                <div className="kp-lifecycle-bar" role="group" aria-label="개인 Keeper 멈추고 끄기">
                   ${canInterruptTurn && keeper.active_turn !== null && html`
                     <button
                       type="button"
                       className="btn-ghost"
                       disabled=${busyAction !== null}
                       data-interrupt="true"
-                      onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
+                      onClick=${() => void runLifecycle(KEEPER_ACTION.interrupt, () => interruptKeeperTurnAction(keeper.name), 'chat')}
                     >
-                      Interrupt Turn
+                      ${resolveCopy(KEEPER_ACTION.interrupt)}
                     </button>
                   `}
                   ${canEmergencyShutdown && html`
@@ -825,25 +804,25 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       className="kp-btn-danger"
                       data-testid="keeper-emergency-shutdown-btn"
                       disabled=${busyAction !== null}
-                      onClick=${() => void runLifecycle('Emergency Shutdown', () => shutdownKeeperAction(keeper.name), 'shutdown')}
+                      onClick=${() => void runLifecycle(KEEPER_ACTION.shutdown, () => shutdownKeeperAction(keeper.name), 'shutdown')}
                     >
-                      Emergency Shutdown
+                      ${resolveCopy(KEEPER_ACTION.shutdown)}
                     </button>
                   `}
                   <span className="kp-pill" data-testid="keeper-person-privacy-pill">개인 소유 Keeper</span>
                 </div>
               `
             : html`
-                <div className="kp-lifecycle-bar" role="group" aria-label="Keeper 수명주기 제어">
+                <div className="kp-lifecycle-bar" role="group" aria-label="Keeper 켜고 끄기">
                   ${canInterruptTurn && keeper.active_turn !== null && html`
                     <button
                       type="button"
                       className="btn-ghost"
                       disabled=${busyAction !== null}
                       data-interrupt="true"
-                      onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
+                      onClick=${() => void runLifecycle(KEEPER_ACTION.interrupt, () => interruptKeeperTurnAction(keeper.name), 'chat')}
                     >
-                      Interrupt Turn
+                      ${resolveCopy(KEEPER_ACTION.interrupt)}
                     </button>
                   `}
                   ${canInterruptTurn && overflowActionItems.length > 0 && html`
@@ -857,7 +836,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       items=${overflowActionItems}
                     />
                   `}
-                  <span className="kp-pill" data-testid="keeper-lifecycle-admin-locked">수명주기 제어: 관리자 전용</span>
+                  <span className="kp-pill" data-testid="keeper-lifecycle-admin-locked">켜고 끄기는 관리자만 할 수 있습니다</span>
                 </div>
               `}
       </div>

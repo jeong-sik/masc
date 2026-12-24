@@ -1,3 +1,4 @@
+import { configChoiceWord } from '../../lib/config-choice-words'
 import { html } from '../../lib/html'
 import {
   useEffect,
@@ -103,7 +104,7 @@ function renderSandboxEditor(
           onChange=${(e: SyntheticEvent) => update((e.currentTarget as HTMLSelectElement).value)}
         >
           <option value="" disabled=${unsetLabel === undefined}>${unsetLabel ?? CHOOSE_ONE}</option>
-          ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
+          ${kind.values.map((v) => html`<option key=${v} value=${v}>${configChoiceWord(field.full_key, v)}</option>`)}
         </select>
       `
     case 'string':

@@ -10,6 +10,7 @@ import {
   isScheduledAutomationPageRead,
 } from '../../test-support/gate-graphql'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
+import { keeperFieldCopy } from './keeper-config-copy'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
@@ -90,12 +91,12 @@ describe('KeeperConfigTab multi-line instructions', () => {
     }))
 
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    const editor = await waitFor(() => view.getByLabelText('keeper.instructions'))
+    const editor = await waitFor(() => view.getByLabelText('개별 지시문'))
     expect(editor.tagName).toBe('TEXTAREA')
     expect((editor as HTMLTextAreaElement).value).toBe(STORED)
 
     fireEvent.input(editor, { target: { value: EDITED } })
-    fireEvent.click(view.getByRole('button', { name: '변경 미리보기' }))
+    fireEvent.click(view.getByRole('button', { name: '바뀌는 것 보기' }))
 
     await waitFor(() => expect(patchBodies).toHaveLength(1))
     expect(patchBodies[0]!.changes).toEqual([
@@ -124,12 +125,18 @@ describe('KeeperConfigTab multi-line instructions', () => {
     }))
 
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    const editor = await view.findByRole('textbox', { name: /keeper\.instructions/ })
+    const editor = await view.findByRole('textbox', { name: '개별 지시문' })
     expect(view.getAllByRole('textbox')).toEqual([editor])
     expect(view.getAllByRole('region')[0]!.contains(editor)).toBe(true)
     expect(view.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['기본', '컨텍스트'])
+    expect(view.queryByText('keeper.instructions')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '키 보기' }))
+    expect(view.getByText('keeper.instructions')).toBeTruthy()
   })
 })
+
+/** The words on the label of a field. */
+const nameOf = (field: { readonly full_key: string }) => keeperFieldCopy({ description: '', ...field }).label
 
 interface PatchBody {
   readonly dry_run?: boolean
@@ -232,11 +239,11 @@ function renderAlpha() {
   return {
     view,
     diff: () => view.container.querySelector('.kp-diff')?.textContent ?? null,
-    contextInput: () => waitFor(() => view.getByLabelText('keeper.max_context_override')),
+    contextInput: () => waitFor(() => view.getByLabelText('컨텍스트 크기 (토큰)')),
     pickActivation: (value: string) =>
-      fireEvent.change(view.getByLabelText('keeper.activation_mode'), { target: { value } }),
-    preview: () => fireEvent.click(view.getByRole('button', { name: '변경 미리보기' })),
-    apply: () => fireEvent.click(view.getByRole('button', { name: '설정 적용' })),
+      fireEvent.change(view.getByLabelText('일하는 방식'), { target: { value } }),
+    preview: () => fireEvent.click(view.getByRole('button', { name: '바뀌는 것 보기' })),
+    apply: () => fireEvent.click(view.getByRole('button', { name: '저장' })),
   }
 }
 
@@ -326,12 +333,12 @@ describe('Keeper connections', () => {
       fireEvent.click(button)
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     }
-    await retry('스키마 새로고침')
-    const editor = view.getByLabelText('keeper.max_context_override') as HTMLInputElement
+    await retry('설정 다시 읽기')
+    const editor = view.getByLabelText('컨텍스트 크기 (토큰)') as HTMLInputElement
     fireEvent.input(editor, { target: { value: '8192' } })
     await retry('예약 새로고침')
     expect(hits.slice(2)).toEqual(['schema', 'scheduled-automation'])
-    expect(view.getByLabelText('keeper.max_context_override')).toBe(editor)
+    expect(view.getByLabelText('컨텍스트 크기 (토큰)')).toBe(editor)
     expect(editor.value).toBe('8192')
 
     openKeeperSettings('alpha', 'connections')
@@ -342,7 +349,7 @@ describe('Keeper connections', () => {
     expect(view.queryByRole('button', { name: '연결 다시 읽기' })).toBeNull()
 
     openKeeperSettings('alpha')
-    expect((view.getByLabelText('keeper.max_context_override') as HTMLInputElement).value).toBe('8192')
+    expect((view.getByLabelText('컨텍스트 크기 (토큰)') as HTMLInputElement).value).toBe('8192')
     expect(writes).toEqual([])
   })
 
@@ -710,7 +717,7 @@ describe('KeeperConfigTab categories', () => {
       ],
     }) })
     const { view, preview } = renderAlpha()
-    const voiceSelect = await view.findByLabelText(voice.full_key)
+    const voiceSelect = await view.findByLabelText(nameOf(voice))
     const tabs = view.getAllByRole('tab')
     expect(tabs).toHaveLength(2)
     const [first, last] = tabs
@@ -728,9 +735,9 @@ describe('KeeperConfigTab categories', () => {
     expect(document.activeElement).toBe(last)
     fireEvent.click(last!)
     expect(view.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(last!.id)
-    fireEvent.change(view.getByLabelText(stats.full_key), { target: { value: 'false' } })
+    fireEvent.change(view.getByLabelText(nameOf(stats)), { target: { value: 'false' } })
     fireEvent.click(first!)
-    expect((view.getByLabelText(voice.full_key) as HTMLSelectElement).value).toBe('true')
+    expect((view.getByLabelText(nameOf(voice)) as HTMLSelectElement).value).toBe('true')
     preview()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
       { op: 'set_bool', table: 'keeper', key: voice.key, full_key: voice.full_key, value: true },
@@ -749,14 +756,14 @@ describe('KeeperConfigTab categories', () => {
     const form = within(view.getByRole('region', { name: '지시문 · 동작' }))
     const input = await contextInput() as HTMLInputElement
     expect(input.labels?.[0]?.control).toBe(input)
-    expect(view.getByRole('textbox', { name: /컨텍스트 크기.*keeper.max_context_override/ })).toBe(input)
+    expect(view.getByRole('textbox', { name: '컨텍스트 크기 (토큰)' })).toBe(input)
     fireEvent.input(input, { target: { value: '123x' } })
     expect(input.getAttribute('aria-invalid')).toBe('true')
     const description = input.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!)
     expect(description.some((node) => form.getByRole('alert').contains(node))).toBe(true)
     expect(description.some((node) => node.closest('.kp-config-info'))).toBe(true)
     fireEvent.click(view.getByRole('tab', { name: /voice/ }))
-    expect(view.queryByLabelText(size.full_key)).toBeNull()
+    expect(view.queryByLabelText(nameOf(size))).toBeNull()
     apply()
     expect(api.patchBodies).toHaveLength(0)
     fireEvent.click(view.getByRole('button', { name: /컨텍스트 크기.*수정/ }))
@@ -774,14 +781,14 @@ describe('KeeperConfigTab categories', () => {
     let categories = [category('routing_failover', []), category('extra', [future])]
     const api = stubConfigApi({ readSchema: () => envelope({ ...CONTEXT_AND_ACTIVATION_SCHEMA, categories }) })
     const { view } = renderAlpha()
-    await view.findByLabelText(future.full_key)
-    const reload = view.getByRole('button', { name: '스키마 새로고침' })
+    await view.findByLabelText(nameOf(future))
+    const reload = view.getByRole('button', { name: '설정 다시 읽기' })
     const kept = { ...keeperField('name', 'string', 'alpha'), writable: false }
     categories = [category('routing_failover', [kept]), category('extra', [])]
     fireEvent.click(reload)
     await waitFor(() => expect(view.getByRole('tabpanel').textContent).toContain('alpha'))
-    expect(view.queryByLabelText(future.full_key)).toBeNull()
-    expect(view.queryByRole('button', { name: '설정 적용' })).toBeNull()
+    expect(view.queryByLabelText(nameOf(future))).toBeNull()
+    expect(view.queryByRole('button', { name: '저장' })).toBeNull()
     categories = [category('extra', [])]
     fireEvent.click(reload)
     await waitFor(() => expect(view.queryByRole('tablist')).toBeNull())
@@ -798,13 +805,13 @@ describe('KeeperConfigTab categories', () => {
     }) })
     const { view, preview } = renderAlpha()
     const toggle = await view.findByTestId('keeper-config-defaults-toggle')
-    expect(view.queryByLabelText(profile.full_key)).toBeNull()
+    expect(view.queryByLabelText(nameOf(profile))).toBeNull()
     fireEvent.click(toggle)
     for (const field of [profile, network, native]) {
-      const selector = await view.findByLabelText(field.full_key) as HTMLSelectElement
+      const selector = await view.findByLabelText(nameOf(field)) as HTMLSelectElement
       expect(selector.value).toBe('')
     }
-    fireEvent.change(view.getByLabelText(profile.full_key), { target: { value: 'docker' } })
+    fireEvent.change(view.getByLabelText(nameOf(profile)), { target: { value: 'docker' } })
     preview()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
       { op: 'set_string', table: 'keeper', key: profile.key, full_key: profile.full_key, value: 'docker' },
@@ -821,12 +828,12 @@ describe('KeeperConfigTab categories', () => {
       categories: [category('config', [skills, tools, backend, context])],
     }) })
     const { view, preview } = renderAlpha()
-    expect(await view.findByLabelText(tools.full_key)).toBeTruthy()
-    expect(view.queryByLabelText(skills.full_key)).toBeNull()
-    fireEvent.click(view.getByRole('checkbox', { name: /keeper.skills.names/ }))
-    fireEvent.click(view.getByRole('checkbox', { name: /keeper.tools.attached_allow/ }))
-    fireEvent.change(view.getByLabelText(backend.full_key), { target: { value: '' } })
-    fireEvent.input(view.getByLabelText(context.full_key), { target: { value: '' } })
+    expect(await view.findByLabelText(nameOf(tools))).toBeTruthy()
+    expect(view.queryByRole('textbox', { name: nameOf(skills) })).toBeNull()
+    fireEvent.click(view.getByRole('checkbox', { name: '스킬 목록으로 제한' }))
+    fireEvent.click(view.getByRole('checkbox', { name: '허용할 연동 도구 목록으로 제한' }))
+    fireEvent.change(view.getByLabelText(nameOf(backend)), { target: { value: '' } })
+    fireEvent.input(view.getByLabelText(nameOf(context)), { target: { value: '' } })
     preview()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
       { op: 'set_string_array', table: skills.table, key: skills.key, full_key: skills.full_key, value: [] },
@@ -841,14 +848,14 @@ describe('KeeperConfigTab categories', () => {
       : envelope(CONTEXT_AND_ACTIVATION_SCHEMA) })
     const { view, contextInput } = renderAlpha()
     const input = await contextInput() as HTMLInputElement
-    const refresh = view.getByRole('button', { name: '스키마 새로고침' })
+    const refresh = view.getByRole('button', { name: '설정 다시 읽기' })
     fireEvent.input(input, { target: { value: '8192' } })
     fireEvent.click(refresh)
     const dialog = view.getByRole('dialog')
     const cancel = within(dialog).getByRole('button', { name: '계속 편집' })
     expect(document.activeElement).toBe(cancel)
     expect(refresh.getAttribute('aria-busy')).toBe('false')
-    fireEvent.click(within(dialog).getByRole('button', { name: '버리고 새로고침' }), { detail: 2 })
+    fireEvent.click(within(dialog).getByRole('button', { name: '버리고 다시 읽기' }), { detail: 2 })
     expect(reads).toBe(1)
     expect(view.getByRole('dialog')).toBe(dialog)
     fireEvent.keyDown(cancel, { key: 'Escape' })
@@ -859,7 +866,7 @@ describe('KeeperConfigTab categories', () => {
 
     const confirm = () => {
       fireEvent.click(refresh)
-      fireEvent.click(within(view.getByRole('dialog')).getByRole('button', { name: '버리고 새로고침' }))
+      fireEvent.click(within(view.getByRole('dialog')).getByRole('button', { name: '버리고 다시 읽기' }))
     }
     confirm()
     await view.findByText(/offline/)
@@ -880,12 +887,12 @@ describe('KeeperConfigTab categories', () => {
     const { view } = renderAlpha()
     const limit = await view.findByRole('checkbox')
     fireEvent.click(limit)
-    fireEvent.input(view.getByLabelText(skills.full_key), { target: { value: 'review' } })
+    fireEvent.input(view.getByLabelText(nameOf(skills)), { target: { value: 'review' } })
     fireEvent.click(limit)
-    fireEvent.click(view.getByRole('button', { name: '스키마 새로고침' }))
+    fireEvent.click(view.getByRole('button', { name: '설정 다시 읽기' }))
     fireEvent.click(within(view.getByRole('dialog')).getByRole('button', { name: '계속 편집' }))
     fireEvent.click(limit)
-    expect((view.getByLabelText(skills.full_key) as HTMLInputElement).value).toBe('review')
+    expect((view.getByLabelText(nameOf(skills)) as HTMLInputElement).value).toBe('review')
   })
 
   it('locks edits from apply through readback and retires the submitted revision if that read fails', async () => {
@@ -899,22 +906,22 @@ describe('KeeperConfigTab categories', () => {
     const { view, contextInput, apply } = renderAlpha()
     const input = await contextInput()
     fireEvent.input(input, { target: { value: '8192' } })
-    view.getByRole('button', { name: '설정 적용' }).focus()
+    view.getByRole('button', { name: '저장' }).focus()
     apply()
     await waitFor(() => expect(api.patchBodies).toHaveLength(1))
     expect(input.matches(':disabled')).toBe(true)
-    expect(view.getByRole('button', { name: '스키마 새로고침' }).matches(':disabled')).toBe(true)
+    expect(view.getByRole('button', { name: '설정 다시 읽기' }).matches(':disabled')).toBe(true)
     api.releasePatchReplies()
     await waitFor(() => expect(reads).toBe(2))
     expect(input.matches(':disabled')).toBe(true)
     answer(json({ error: { code: 'store_unavailable', message: 'offline' } }, 503))
     await waitFor(() => expect(view.container.querySelector('[data-revision]')).toBeNull())
-    expect(view.getByText('적용 완료')).toBeTruthy()
+    expect(view.getByText('저장했습니다')).toBeTruthy()
     expect(document.activeElement).toBe(within(view.getByRole('region', { name: '지시문 · 동작' })).getByRole('alert'))
-    expect(view.queryByRole('button', { name: '설정 적용' })).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: '스키마 새로고침' }))
+    expect(view.queryByRole('button', { name: '저장' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '설정 다시 읽기' }))
     expect((await contextInput()).matches(':disabled')).toBe(false)
-    expect(view.getByText('적용 완료')).toBeTruthy()
+    expect(view.getByText('저장했습니다')).toBeTruthy()
     expect(api.patchBodies).toHaveLength(1)
   })
 
@@ -927,11 +934,11 @@ describe('KeeperConfigTab categories', () => {
     }) })
     const { view, preview } = renderAlpha()
     const limit = () => fireEvent.click(view.getByRole('checkbox'))
-    fireEvent.input(await view.findByLabelText(tools.full_key), { target: { value: 'a' } })
+    fireEvent.input(await view.findByLabelText(nameOf(tools)), { target: { value: 'a' } })
     limit()
     fireEvent.click(view.getByRole('tab', { name: /skills/ }))
     limit()
-    fireEvent.input(view.getByLabelText(skills.full_key), { target: { value: 'review, net' } })
+    fireEvent.input(view.getByLabelText(nameOf(skills)), { target: { value: 'review, net' } })
     limit()
     fireEvent.click(view.getByRole('tab', { name: /tools/ }))
     limit()
@@ -953,13 +960,13 @@ describe('KeeperConfigTab categories', () => {
       categories: [category('sandbox_infra', [profile, image, endpoint])],
     }) })
     const { view, apply } = renderAlpha()
-    fireEvent.input(await view.findByLabelText(image.full_key), { target: { value: '' } })
+    fireEvent.input(await view.findByLabelText(nameOf(image)), { target: { value: '' } })
     apply()
     expect(api.patchBodies).toHaveLength(0)
-    fireEvent.change(view.getByLabelText(profile.full_key), { target: { value: 'remote_ssh' } })
+    fireEvent.change(view.getByLabelText(nameOf(profile)), { target: { value: 'remote_ssh' } })
     apply()
     expect(api.patchBodies).toHaveLength(0)
-    fireEvent.input(view.getByLabelText(endpoint.full_key), { target: { value: 'work' } })
+    fireEvent.input(view.getByLabelText(nameOf(endpoint)), { target: { value: 'work' } })
     apply()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
       { op: 'set_string', table: profile.table, key: profile.key, full_key: profile.full_key, value: 'remote_ssh' },
@@ -994,7 +1001,7 @@ describe('KeeperConfigTab Diff preview', () => {
 
     tab.pickActivation('manual')
     expect(tab.diff()).toBeNull()
-    expect(tab.view.queryByText('변경 내용')).toBeNull()
+    expect(tab.view.queryByText('저장하면 바뀌는 것')).toBeNull()
 
     tab.preview()
     await waitFor(() => expect(tab.diff()).toContain('+keeper.activation_mode = manual'))
@@ -1013,7 +1020,7 @@ describe('KeeperConfigTab Diff preview', () => {
     input.focus()
     fireEvent.input(input, { target: { value: '8192' } })
     api.releasePatchReplies()
-    await waitFor(() => expect(tab.view.getByRole('button', { name: '설정 적용' }).matches(':disabled')).toBe(false))
+    await waitFor(() => expect(tab.view.getByRole('button', { name: '저장' }).matches(':disabled')).toBe(false))
     expect(tab.view.queryByText('rejected preview')).toBeNull()
     expect(document.activeElement).toBe(input)
   })
@@ -1024,7 +1031,7 @@ describe('KeeperConfigTab Diff preview', () => {
     const input = await tab.contextInput()
     fireEvent.input(input, { target: { value: '4096' } })
     tab.preview()
-    const error = await tab.view.findByText(patchStatus === 409 ? /conflict_cas/ : 'rejected preview')
+    const error = await tab.view.findByText(patchStatus === 409 ? /그 사이 설정 파일이 바뀌었습니다/ : 'rejected preview')
     fireEvent.input(input, { target: { value: '8192' } })
     expect(error.isConnected).toBe(true)
   })
@@ -1034,7 +1041,7 @@ describe('KeeperConfigTab Diff preview', () => {
     const tab = renderAlpha()
     const input = await tab.contextInput()
     fireEvent.input(input, { target: { value: '32768' } })
-    const preview = tab.view.getByRole('button', { name: '변경 미리보기' })
+    const preview = tab.view.getByRole('button', { name: '바뀌는 것 보기' })
     for (const moved of [false, true]) {
       preview.focus()
       tab.preview()
@@ -1042,7 +1049,7 @@ describe('KeeperConfigTab Diff preview', () => {
       if (moved) input.focus()
       api.releasePatchReplies()
       await waitFor(() => expect(preview.matches(':disabled')).toBe(false))
-      const receipt = tab.view.getByText('변경 내용').closest('[role="status"]')
+      const receipt = tab.view.getByText('저장하면 바뀌는 것').closest('[role="status"]')
       expect(document.activeElement).toBe(moved ? input : receipt)
     }
   })
@@ -1059,7 +1066,7 @@ describe('KeeperConfigTab Diff preview', () => {
     api.releasePatchReplies()
     // The buttons re-enable in the same render that stores the late reply.
     await waitFor(() =>
-      expect((tab.view.getByRole('button', { name: '변경 미리보기' }) as HTMLButtonElement).disabled).toBe(false))
+      expect((tab.view.getByRole('button', { name: '바뀌는 것 보기' }) as HTMLButtonElement).disabled).toBe(false))
     expect(tab.diff()).toBeNull()
   })
 
@@ -1069,10 +1076,10 @@ describe('KeeperConfigTab Diff preview', () => {
 
     fireEvent.input(await tab.contextInput(), { target: { value: '400000' } })
     tab.apply()
-    await waitFor(() => expect(tab.view.getByText('적용 완료')).toBeTruthy())
+    await waitFor(() => expect(tab.view.getByText('저장했습니다')).toBeTruthy())
 
     tab.pickActivation('manual')
-    expect(tab.view.getByText('적용 완료')).toBeTruthy()
+    expect(tab.view.getByText('저장했습니다')).toBeTruthy()
     expect(tab.diff()).toContain('+keeper.max_context_override = 400000')
   })
 })
@@ -1149,13 +1156,13 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     }))
 
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    expect(await view.findByLabelText(customField.full_key)).toBeTruthy()
-    expect(view.getByLabelText(envField.full_key)).toBeTruthy()
+    expect(await view.findByLabelText(nameOf(customField))).toBeTruthy()
+    expect(view.getByLabelText(nameOf(envField))).toBeTruthy()
 
     // Untouched defaults and optional_unset stay folded.
-    expect(view.queryByLabelText(inheritedField.full_key)).toBeNull()
-    expect(view.queryByLabelText(asShippedField.full_key)).toBeNull()
-    expect(view.queryByLabelText(optionalField.full_key)).toBeNull()
+    expect(view.queryByLabelText(nameOf(inheritedField))).toBeNull()
+    expect(view.queryByLabelText(nameOf(asShippedField))).toBeNull()
+    expect(view.queryByLabelText(nameOf(optionalField))).toBeNull()
 
     // Category tabs show customized counts only when > 0.
     const tabs = view.getAllByRole('tab')
@@ -1170,13 +1177,13 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     const toggle = view.getByTestId('keeper-config-defaults-toggle')
     expect(toggle.textContent).toContain('기본값 그대로인 설정 3개 펼치기')
     fireEvent.click(toggle)
-    expect(view.getByLabelText(inheritedField.full_key)).toBeTruthy()
-    expect(view.getByLabelText(asShippedField.full_key)).toBeTruthy()
-    expect(view.getByLabelText(optionalField.full_key)).toBeTruthy()
+    expect(view.getByLabelText(nameOf(inheritedField))).toBeTruthy()
+    expect(view.getByLabelText(nameOf(asShippedField))).toBeTruthy()
+    expect(view.getByLabelText(nameOf(optionalField))).toBeTruthy()
 
     // All-default category omits zero badge and shows quiet note when collapsed.
     fireEvent.click(tabs[1]!)
-    expect(view.queryByLabelText(untouchedCatField.full_key)).toBeNull()
+    expect(view.queryByLabelText(nameOf(untouchedCatField))).toBeNull()
     expect(view.getByText('이 카테고리에는 기본값과 다른 개별 설정이 없습니다.')).toBeTruthy()
   })
 

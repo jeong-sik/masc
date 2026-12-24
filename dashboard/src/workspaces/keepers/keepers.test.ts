@@ -3441,17 +3441,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     mem.unmount()
 
     const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    await waitFor(() => expect(cfg.getByLabelText('keeper.activation_mode')).toBeTruthy())
+    await waitFor(() => expect(cfg.getByLabelText('일하는 방식')).toBeTruthy())
 
-    const select = cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement
+    const select = cfg.getByLabelText('일하는 방식') as HTMLSelectElement
     fireEvent.change(select, { target: { value: 'autonomous' } })
 
-    fireEvent.click(cfg.getByRole('button', { name: '변경 미리보기' }))
+    fireEvent.click(cfg.getByRole('button', { name: '바뀌는 것 보기' }))
     await waitFor(() => {
       expect(cfg.container.textContent).toContain('+activation_mode = "autonomous"')
     })
 
-    fireEvent.click(cfg.getByRole('button', { name: '설정 적용' }))
+    fireEvent.click(cfg.getByRole('button', { name: '저장' }))
     await waitFor(() => {
       expect(cfg.container.querySelector('[data-cas-conflict="true"]')).toBeTruthy()
     })
@@ -4076,11 +4076,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // P2-4: OAuth switch preserves unsaved TOML drafts & authorize_url renders clickable https link
     const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    await waitFor(() => expect(cfg.getByLabelText('keeper.activation_mode')).toBeTruthy())
-    const select = cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement
+    await waitFor(() => expect(cfg.getByLabelText('일하는 방식')).toBeTruthy())
+    const select = cfg.getByLabelText('일하는 방식') as HTMLSelectElement
     select.value = 'autonomous'
     fireEvent(select, new Event('change', { bubbles: true }))
-    expect(cfg.container.textContent).toContain('변경 1건')
+    expect(cfg.container.textContent).toContain('저장하지 않은 변경 1개')
 
     openKeeperSettings('code-reviewer-sister', 'connections')
     fireEvent.click(await cfg.findByRole('button', { name: 'GitHub 끄기' }))
@@ -4112,8 +4112,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     // Draft change must still be preserved when switching back to runtime config!
     openKeeperSettings('code-reviewer-sister')
-    expect(cfg.container.textContent).toContain('변경 1건')
-    expect((cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement).value).toBe('autonomous')
+    expect(cfg.container.textContent).toContain('저장하지 않은 변경 1개')
+    expect((cfg.getByLabelText('일하는 방식') as HTMLSelectElement).value).toBe('autonomous')
   })
 
   it('recovers cut-reply stream via /chat/events journal and renders Work & Sandbox tab', async () => {
@@ -4492,8 +4492,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // 6. Header -> Admin CAN trigger Emergency Shutdown on Person Keeper, CANNOT Boot/Pause/Delete
     const hdr = render(html`<${KeeperHeader} keeper=${otherPersonKeeper} activeTab="work-sandbox" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`)
     expect(hdr.getByTestId('keeper-ownership-badge').textContent).toContain('Person Keeper')
-    expect(hdr.queryByRole('button', { name: 'Pause' })).toBeNull()
-    expect(hdr.queryByRole('button', { name: 'Delete' })).toBeNull()
+    expect(hdr.queryByRole('button', { name: '잠시 멈추기' })).toBeNull()
+    expect(hdr.queryByRole('button', { name: '삭제' })).toBeNull()
     fireEvent.click(hdr.getByTestId('keeper-emergency-shutdown-btn'))
     await waitFor(() => {
       expect(paths).toContain('/api/v1/keepers/alice-personal/shutdown')
@@ -4929,19 +4929,19 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(seen(null)).toEqual({ pill: null, ring: 'absent' })
   })
 
-  it('hides Boot on already-booted or paused Keepers and shows Boot only when offline/unbooted/stopped', () => {
+  it('offers to start a Keeper only when it is off', () => {
     const runningKeeper = makeRosterKeeper({ keepalive_running: true, status: 'running', phase: 'running', paused: false })
     expect(isKeeperBooted(runningKeeper)).toBe(true)
     const r1 = render(
       html`<${KeeperHeader} keeper=${runningKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(r1.queryByRole('button', { name: 'Boot' })).toBeNull()
-    expect(r1.queryByRole('button', { name: 'Pause' })).not.toBeNull()
+    expect(r1.queryByRole('button', { name: '켜기' })).toBeNull()
+    expect(r1.queryByRole('button', { name: '잠시 멈추기' })).not.toBeNull()
     // Idle booted keeper tucks Interrupt Turn and Delete into the ⋯ overflow menu
-    expect(r1.queryByRole('button', { name: 'Interrupt Turn' })).toBeNull()
+    expect(r1.queryByRole('button', { name: '하던 일 멈추기' })).toBeNull()
     fireEvent.click(r1.getByTestId('keeper-actions-menu'))
-    expect(r1.getByTestId('keeper-actions-popover').textContent).toContain('Interrupt Turn')
-    expect(r1.getByTestId('keeper-actions-popover').textContent).toContain('Delete')
+    expect(r1.getByTestId('keeper-actions-popover').textContent).toContain('하던 일 멈추기')
+    expect(r1.getByTestId('keeper-actions-popover').textContent).toContain('삭제')
     r1.unmount()
 
     // Active turn keeps Interrupt Turn inline for immediate emergency stop
@@ -4955,7 +4955,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const rActive = render(
       html`<${KeeperHeader} keeper=${activeTurnKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(rActive.queryByRole('button', { name: 'Interrupt Turn' })).not.toBeNull()
+    expect(rActive.queryByRole('button', { name: '하던 일 멈추기' })).not.toBeNull()
     rActive.unmount()
 
     const pausedKeeper = makeRosterKeeper({ keepalive_running: false, status: 'paused', phase: 'paused', paused: true })
@@ -4963,9 +4963,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const r2 = render(
       html`<${KeeperHeader} keeper=${pausedKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(r2.queryByRole('button', { name: 'Boot' })).toBeNull()
-    expect(r2.queryByRole('button', { name: 'Resume' })).not.toBeNull()
-    expect(r2.queryByRole('button', { name: 'Pause' })).toBeNull()
+    expect(r2.queryByRole('button', { name: '켜기' })).toBeNull()
+    expect(r2.queryByRole('button', { name: '이어서 하기' })).not.toBeNull()
+    expect(r2.queryByRole('button', { name: '잠시 멈추기' })).toBeNull()
     r2.unmount()
 
     const unbootedKeeper = makeRosterKeeper({ keepalive_running: false, status: 'unbooted', phase: 'offline', paused: false })
@@ -4973,71 +4973,73 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const r3 = render(
       html`<${KeeperHeader} keeper=${unbootedKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(r3.queryByRole('button', { name: 'Boot' })).not.toBeNull()
-    expect(r3.queryByRole('button', { name: 'Pause' })).toBeNull()
-    expect(r3.queryByRole('button', { name: 'Interrupt Turn' })).toBeNull()
+    expect(r3.queryByRole('button', { name: '켜기' })).not.toBeNull()
+    expect(r3.queryByRole('button', { name: '잠시 멈추기' })).toBeNull()
+    expect(r3.queryByRole('button', { name: '하던 일 멈추기' })).toBeNull()
     fireEvent.click(r3.getByTestId('keeper-actions-menu'))
-    expect(r3.getByTestId('keeper-actions-popover').textContent).not.toContain('Interrupt Turn')
-    expect(r3.getByTestId('keeper-actions-popover').textContent).toContain('Delete')
+    expect(r3.getByTestId('keeper-actions-popover').textContent).not.toContain('하던 일 멈추기')
+    expect(r3.getByTestId('keeper-actions-popover').textContent).toContain('삭제')
     r3.unmount()
 
     expect(isKeeperBooted(makeRosterKeeper({ keepalive_running: false, status: 'crashed', phase: 'crashed', paused: false }))).toBe(false)
     expect(isKeeperBooted(makeRosterKeeper({ keepalive_running: false, status: 'stopped', phase: 'stopped', paused: false }))).toBe(false)
   })
 
-  it('changes activation mode from the header with the current config revision', async () => {
-    const keeper = makeRosterKeeper({
-      activation_mode: 'manual',
-      keepalive_running: false,
-      status: 'unbooted',
-      phase: 'offline',
-      paused: false,
-    })
-    const revision = { manifest: { state: 'sha256', value: 'a'.repeat(64) } }
-    const configPath = `/api/v1/keepers/${keeper.name}/config`
-    const requests: Array<{
-      readonly method: string
-      readonly path: string
-      readonly body: unknown
-    }> = []
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://localhost')
-      const method = init?.method ?? 'GET'
-      requests.push({
-        method,
-        path: url.pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
-      })
-      if (url.pathname === configPath && method === 'GET') {
-        return Response.json({
-          name: keeper.name,
-          activation_mode: 'manual',
-          config_revision: revision,
-        })
-      }
-      if (url.pathname === configPath && method === 'POST') {
-        return Response.json({
-          name: keeper.name,
-          activation_mode: 'on_demand',
-          runtime_sync: 'lane_restarted',
-        })
-      }
-      return Response.json({})
-    }))
-    const onLifecycleMutated = vi.fn()
+  it('says so when the server took a stop and stopped nothing', async () => {
+    const answers = [
+      { signalled: false, reason: 'no_in_flight_turn' },
+      { signalled: false, reason: 'cancel_failed', detail: '멈춤 신호를 보내지 못했습니다' },
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      Response.json(String(input).includes('/turn/interrupt') ? answers.shift() : {})))
     const r = render(
-      html`<${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${onLifecycleMutated} onDeleted=${vi.fn()} />`,
+      html`<${KeeperHeader} keeper=${makeRosterKeeper({ active_turn: { lane: 'chat_operation', started_at_unix: 10, preview: null } })} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    const select = r.getByTestId('keeper-activation-mode-select') as HTMLSelectElement
-    expect(select.value).toBe('manual')
-    fireEvent.change(select, { target: { value: 'on_demand' } })
-    await waitFor(() => expect(onLifecycleMutated).toHaveBeenCalled())
-    const post = requests.find((req) => req.method === 'POST' && req.path === configPath)
-    expect(post?.body).toEqual({
-      activation_mode: 'on_demand',
-      expected_config_revision: revision,
-    })
+    const stop = r.getByRole('button', { name: '하던 일 멈추기' })
+    fireEvent.click(stop)
+    await waitFor(() => expect(r.getByRole('alert').textContent).toContain('지금 도는 턴이 없습니다'))
+    fireEvent.click(stop)
+    await waitFor(() => expect(r.getByRole('alert').textContent).toContain('멈춤 신호를 보내지 못했습니다'))
+    expect(shellToasts.value.some((toast) => toast.message.includes('서버가 받았습니다'))).toBe(false)
     r.unmount()
+  })
+
+  it('shows green only for a Keeper known to be well', () => {
+    const chip = (overrides: Partial<KeeperRosterItem>) => {
+      const r = render(
+        html`<${KeeperHeader} keeper=${makeRosterKeeper(overrides)} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
+      )
+      const pill = r.container.querySelector('.kp-pill-row .kp-pill')!
+      const read = [pill.textContent?.trim(), pill.getAttribute('data-tone')]
+      r.unmount()
+      return read
+    }
+    expect(chip({ health: 'healthy' })).toEqual(['정상', 'ok'])
+    expect(chip({ health: 'offline' })).toEqual(['오프라인', 'default'])
+    expect(chip({ health: 'unknown' })).toEqual(['알 수 없음', 'default'])
+    expect(chip({ health: 'unknown', declaration: { requirements: ['runtime_check_required'] } })).toEqual(['시작 안 함', 'default'])
+  })
+
+  it('says how the Keeper works in its status and leaves the change to its settings', async () => {
+    const keeper = makeRosterKeeper({ activation_mode: 'on_demand' })
+    const r = render(
+      html`<${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
+    )
+    expect(r.getByRole('group', { name: 'Keeper 켜고 끄기' }).querySelector('select')).toBeNull()
+    fireEvent.click(r.getByRole('button', { name: /상태/ }))
+    const row = await r.findByTestId('keeper-activation-mode')
+    expect(row.textContent).toContain('부르면 답하기')
+    expect(row.querySelector('a')?.getAttribute('href')).toBe(`#/keepers/${keeper.name}/config`)
+    r.unmount()
+
+    // The roster row of a Keeper that never started does not carry the mode, so nothing is said.
+    const unread = render(
+      html`<${KeeperHeader} keeper=${makeRosterKeeper({ activation_mode: null })} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
+    )
+    fireEvent.click(unread.getByRole('button', { name: /상태/ }))
+    await unread.findByTestId('keeper-status-says')
+    expect(unread.queryByTestId('keeper-activation-mode')).toBeNull()
+    unread.unmount()
   })
 
   it('reads a Keeper declared but never started apart from a runtime row and refuses a requirement it does not know', () => {
@@ -5519,19 +5521,19 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
 
       // Manual schema reload MUST stay on Autonomy (must NOT snap back to sandbox_infra)
-      fireEvent.click(cfg.getByRole('button', { name: '스키마 새로고침' }))
+      fireEvent.click(cfg.getByRole('button', { name: '설정 다시 읽기' }))
       await waitFor(() => expect(cfg.container.querySelector('[data-revision]')?.getAttribute('data-revision')).toBe('sha-2'))
       expect(schemaCalls).toBe(2)
       expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')
 
       // Saving a CAS patch on Autonomy MUST also stay on Autonomy
-      const select = cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement
+      const select = cfg.getByLabelText('일하는 방식') as HTMLSelectElement
       select.value = 'autonomous'
       fireEvent(select, new Event('change', { bubbles: true }))
       await waitFor(() => {
-        expect((cfg.getByRole('button', { name: '설정 적용' }) as HTMLButtonElement).disabled).toBe(false)
+        expect((cfg.getByRole('button', { name: '저장' }) as HTMLButtonElement).disabled).toBe(false)
       })
-      fireEvent.click(cfg.getByRole('button', { name: '설정 적용' }))
+      fireEvent.click(cfg.getByRole('button', { name: '저장' }))
       await waitFor(() => expect(cfg.container.querySelector('[data-revision]')?.getAttribute('data-revision')).toBe('sha-3'))
       expect(schemaCalls).toBe(3)
       expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')
@@ -6851,8 +6853,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const hdrView = render(
       html`<${KeeperHeader} keeper=${makeRosterKeeper()} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(hdrView.queryByRole('button', { name: 'Pause' })).toBeNull()
-    expect(hdrView.queryByRole('button', { name: 'Delete' })).toBeNull()
+    expect(hdrView.queryByRole('button', { name: '잠시 멈추기' })).toBeNull()
+    expect(hdrView.queryByRole('button', { name: '삭제' })).toBeNull()
     hdrView.unmount()
 
     const workView = await act(async () => render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`))
@@ -6986,9 +6988,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const workerHdr = render(
       html`<${KeeperHeader} keeper=${activeTurnKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(workerHdr.queryByRole('button', { name: 'Pause' })).toBeNull()
-    expect(workerHdr.queryByRole('button', { name: 'Delete' })).toBeNull()
-    const interruptBtn = workerHdr.getByRole('button', { name: 'Interrupt Turn' })
+    expect(workerHdr.queryByRole('button', { name: '잠시 멈추기' })).toBeNull()
+    expect(workerHdr.queryByRole('button', { name: '삭제' })).toBeNull()
+    const interruptBtn = workerHdr.getByRole('button', { name: '하던 일 멈추기' })
     fireEvent.click(interruptBtn)
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/keepers/turn/interrupt'))).toBe(true)
@@ -7000,8 +7002,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperHeader} keeper=${makeRosterKeeper()} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
     fireEvent.click(idleHdr.getByTestId('keeper-actions-menu'))
-    expect(idleHdr.getByTestId('keeper-actions-popover').textContent).toContain('Interrupt Turn')
-    expect(idleHdr.getByTestId('keeper-actions-popover').textContent).not.toContain('Delete')
+    expect(idleHdr.getByTestId('keeper-actions-popover').textContent).toContain('하던 일 멈추기')
+    expect(idleHdr.getByTestId('keeper-actions-popover').textContent).not.toContain('삭제')
     idleHdr.unmount()
 
     // Player cannot see Interrupt Turn
@@ -7009,7 +7011,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const playerHdr = render(
       html`<${KeeperHeader} keeper=${activeTurnKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(playerHdr.queryByRole('button', { name: 'Interrupt Turn' })).toBeNull()
+    expect(playerHdr.queryByRole('button', { name: '하던 일 멈추기' })).toBeNull()
     playerHdr.unmount()
   })
 

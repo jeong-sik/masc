@@ -24,16 +24,16 @@ export function KeeperSchemaRefresh({ hasEdits, reading, onRefresh }: {
     void onRefresh()
   }
   return html`
-    <${RefreshButton} label="스키마 새로고침" reading=${reading} onRefresh=${onRefresh}
+    <${RefreshButton} label="설정 다시 읽기" reading=${reading} onRefresh=${onRefresh}
       openConfirmation=${ask ? () => setConfirming(true) : undefined} />
     ${ask && confirming && createPortal(html`
       <${DialogOverlay} labelledBy=${heading} describedBy=${description} initialFocusRef=${cancel}
         onClose=${close} overlayClass="kp-modal-backdrop" panelClass="kp-modal kp-config-reload">
-        <h2 id=${heading}>설정을 다시 불러올까요?</h2>
-        <p id=${description}>저장하지 않은 TOML 변경이 사라집니다.</p>
+        <h2 id=${heading}>설정을 다시 읽을까요?</h2>
+        <p id=${description}>저장하지 않은 변경이 사라집니다.</p>
         <div className="kp-lifecycle-bar">
           <button type="button" className="kp-btn-danger"
-            onKeyDown=${preventRepeatedEnter} onClick=${discard}>버리고 새로고침</button>
+            onKeyDown=${preventRepeatedEnter} onClick=${discard}>버리고 다시 읽기</button>
           <button type="button" className="btn-primary" ref=${cancel}
             onKeyDown=${preventRepeatedEnter} onClick=${close}>계속 편집</button>
         </div>

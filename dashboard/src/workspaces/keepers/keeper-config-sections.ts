@@ -9,6 +9,7 @@ import {
 } from '../../api/config-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
+import { configChoiceWord } from '../../lib/config-choice-words'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
@@ -19,14 +20,17 @@ import './keeper-config-sections.css'
 
 const TEXT_FIELD_ROWS = 8
 
-// A source is worth a line only when the person acts on it: a value set for
-// this Keeper alone, or one an environment variable decides. The rest hold
-// what every Keeper gets, and the field already shows that value.
+/** What a person opens this page for, above the fold also while it is as it came. */
+const ALWAYS_SHOWN: ReadonlySet<string> = new Set([INSTRUCTIONS_FIELD, 'keeper.activation_mode'])
+
+// A source is worth a line only when the person acts on it, as when an
+// environment variable decides the value. What this Keeper changed stands above
+// the fold and the rest below it, which says where those values are from.
 function fieldSourceNote(source: ConfigProvenance): string | null {
   switch (source) {
     case 'unknown': return '출처 미확인'
-    case 'keeper': return 'Keeper 개별 설정'
     case 'env_override': return '환경 변수가 우선 적용됩니다.'
+    case 'keeper':
     case 'default':
     case 'global':
     case 'project':
@@ -99,8 +103,8 @@ function renderFieldEditor(
           ${(optional || value === null) && html`
             <option value="" disabled=${!optional}>${unsetLabel(field)}</option>
           `}
-          ${value !== null && !kind.values.includes(value) && html`<option disabled value=${value}>${value}</option>`}
-          ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
+          ${value !== null && !kind.values.includes(value) && html`<option disabled value=${value}>${configChoiceWord(field.full_key, value)}</option>`}
+          ${kind.values.map((v) => html`<option key=${v} value=${v}>${configChoiceWord(field.full_key, v)}</option>`)}
         </select>
       `
     case 'text':
@@ -137,7 +141,7 @@ function renderFieldEditor(
             <input
               type="checkbox"
               id=${`${control.id}-limit`}
-              aria-label=${`${keeperFieldCopy(field).label} ${limitLabel} (${field.full_key})`}
+              aria-label=${`${keeperFieldCopy(field).label} ${limitLabel}`}
               aria-describedby=${control['aria-describedby']}
               checked=${limited}
               onChange=${(event: SyntheticEvent<HTMLInputElement>) =>
@@ -173,12 +177,13 @@ interface KeeperConfigSectionsProps {
   readonly activeId: string
   readonly onSelect: (id: string) => void
   readonly disabled: boolean
+  readonly showKeys: boolean
   readonly drafts: Readonly<Record<string, KeeperFieldDraft>>
   readonly problems: readonly KeeperFieldProblem[]
   readonly onEdit: (key: string, value: KeeperFieldDraft) => void
 }
 
-export function KeeperConfigSections({ categories, activeId, onSelect, drafts, problems, onEdit, disabled }: KeeperConfigSectionsProps) {
+export function KeeperConfigSections({ categories, activeId, onSelect, drafts, problems, onEdit, disabled, showKeys }: KeeperConfigSectionsProps) {
   const id = useId()
   const active = categories.find((category) => category.id === activeId) ?? categories[0]
   const tabs = useManualTabs(active?.id ?? '')
@@ -210,7 +215,7 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
     const draft = drafts[key]
     const copy = keeperFieldCopy(field)
     const target = `${id}-${key}`
-    const showKey = copy.label !== key
+    const showKey = showKeys && copy.label !== key
     const unrestricted = usesAllowList(field) && keeperValue(field, draft) === null
     const invalid = problems.some((problem) => problem.field === field)
     const control: ControlAttributes = {
@@ -225,7 +230,7 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
     const sourceNote = field.writable ? fieldSourceNote(field.provenance) : null
     const reloadNotice = field.writable ? fieldReloadNotice(field.reload_scope) : null
     return html`
-      <div key=${key} className="kp-field-row" data-field-kind=${field.kind.type}>
+      <div key=${key} className="kp-field-row" data-field-key=${key} data-field-kind=${field.kind.type}>
         <div className="kp-config-info">
           <div className="kp-config-label">
             ${field.writable
@@ -259,7 +264,7 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
   const foldedFields: ConfigFieldSpec[] = []
   for (const field of active.fields) {
     const promoted = isKeeperFieldCustomized(field, defaultsOpen ? undefined : drafts[field.full_key])
-    if (promoted || field.full_key === INSTRUCTIONS_FIELD) openFields.push(field)
+    if (promoted || ALWAYS_SHOWN.has(field.full_key)) openFields.push(field)
     else foldedFields.push(field)
   }
 

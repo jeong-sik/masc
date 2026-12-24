@@ -1,4 +1,5 @@
 import { ArrowRight, Clock, RotateCw, Zap } from 'lucide-react'
+import { configChoiceWord } from '../../lib/config-choice-words'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import type {
@@ -45,7 +46,7 @@ export function changeValueText(field: ConfigField, value: unknown): string {
   }
   if (Array.isArray(value)) return value.length === 0 ? EMPTY_TEXT : value.join(', ')
   if (typeof value === 'object') return JSON.stringify(value)
-  return String(value)
+  return configChoiceWord(field.full_key, String(value))
 }
 
 export interface FieldChange {

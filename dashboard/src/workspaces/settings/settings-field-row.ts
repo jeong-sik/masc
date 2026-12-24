@@ -2,6 +2,7 @@ import { Check, Copy } from 'lucide-react'
 import { useState, type SyntheticEvent } from 'react'
 import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { configChoiceWord } from '../../lib/config-choice-words'
 import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { RUNTIME_TOML_PATH } from '../../routes/paths'
@@ -148,7 +149,7 @@ export function SettingsFieldRow({
         return html`
           <select className="ap-select" ...${control} disabled=${disabled} value=${display}
             onChange=${(e: SyntheticEvent) => onChange(field, (e.target as HTMLSelectElement).value)}>
-            ${kind.values.map((opt) => html`<option key=${opt} value=${opt}>${opt}</option>`)}
+            ${kind.values.map((opt) => html`<option key=${opt} value=${opt}>${configChoiceWord(field.full_key, opt)}</option>`)}
           </select>
         `
       case 'string_list':

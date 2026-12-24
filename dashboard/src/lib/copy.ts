@@ -193,7 +193,6 @@ export const COMMON_COPY = Object.freeze({
   recoverable: { ko: '복구 가능', en: 'Recoverable' },
   fatal: { ko: '치명적', en: 'Fatal' },
   errorOccurred: { ko: '오류가 발생했습니다.', en: 'An error occurred.' },
-  previewDiff: { ko: '변경 미리보기', en: 'Preview Diff' },
   applyPatch: { ko: '패치 적용', en: 'Apply Patch' },
   readOnly: { ko: '읽기 전용', en: 'Read-only' },
   paused: { ko: '일시정지', en: 'Paused' },

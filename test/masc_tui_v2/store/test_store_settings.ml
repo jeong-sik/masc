@@ -1472,7 +1472,7 @@ let suites =
       ; Alcotest.test_case
             "Runtime Prompts & Params focus sort, fallback, search, and Alt+M toggle"
             `Quick (fun () ->
-              let mk_prompt ?(source = "default") ?(has_override = false)
+              let mk_prompt ?(source = Prompts_graphql_t.FILE) ?(has_override = false)
                   ?(override_default_moved = false) key : Wire_prompts.prompt_item
                   =
                 {
@@ -1502,13 +1502,13 @@ let suites =
                   prompts =
                     [
                       mk_prompt "def.a";
-                      mk_prompt ~source:"override" ~has_override:true "ovr.a";
+                      mk_prompt ~source:Prompts_graphql_t.OVERRIDE ~has_override:true "ovr.a";
                       mk_prompt "def.b";
-                      mk_prompt ~source:"override" ~has_override:true
+                      mk_prompt ~source:Prompts_graphql_t.OVERRIDE ~has_override:true
                         ~override_default_moved:true "drift.a";
-                      mk_prompt ~source:"missing" "miss.a";
-                      mk_prompt ~source:"missing" ~has_override:true "miss.b";
-                      mk_prompt ~source:"override" ~has_override:true "ovr.b";
+                      mk_prompt ~source:Prompts_graphql_t.MISSING "miss.a";
+                      mk_prompt ~source:Prompts_graphql_t.MISSING ~has_override:true "miss.b";
+                      mk_prompt ~source:Prompts_graphql_t.OVERRIDE ~has_override:true "ovr.b";
                     ];
                   held_back = [];
                 }

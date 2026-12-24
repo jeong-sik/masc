@@ -13,7 +13,7 @@ type prompt_item = {
   file_value : string option;
   override_value : string option;
   file_path : string option;
-  source : string;
+  source : Prompts_graphql_t.prompt_source;
   has_override : bool;
   override_default_moved : bool;
   char_count : int;
@@ -69,7 +69,7 @@ let decode_prompt_item (row : Prompts_graphql_t.prompt_item) :
           (match row.file_path with
           | Some path when not (String.equal (String.trim path) "") -> Some path
           | Some _ | None -> None);
-        source = prompt_source_text row.source;
+        source = row.source;
         has_override = row.has_override;
         override_default_moved = row.override_default_moved;
         char_count = row.char_count;

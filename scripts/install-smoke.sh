@@ -163,19 +163,12 @@ if [ -n "$(ls -A "$roster")" ]; then
   echo "install-smoke: a fresh workspace must declare no Keeper, found: $(ls -A "$roster" | tr '\n' ' ')" >&2
   exit 1
 fi
+# Built-in skill packages come from the verified binary, not a source checkout.
 for f in SKILL.md references/connection.md references/advanced.md references/verification.md; do
   [ -f "$base/.masc/skills/browser-lanes/$f" ] || {
     echo "install-smoke: missing builtin browser Skill file $f" >&2; exit 1; }
 done
 echo "install-smoke: installer seeded config and builtin Skills, and no Keeper"
-
-# Built-in skill packages come from the verified binary, not a source checkout.
-for file in SKILL.md references/advanced.md references/connection.md references/verification.md; do
-  [ -f "$base/.masc/skills/browser-lanes/$file" ] || {
-    echo "install-smoke: browser-lanes package missing $file" >&2; exit 1;
-  }
-done
-echo "install-smoke: installer seeded the complete browser-lanes Skill package"
 
 [ -f "$base/.masc/skills/evidence-review/SKILL.md" ] || {
   echo "install-smoke: evidence-review Skill missing" >&2; exit 1;

@@ -501,20 +501,10 @@ let keeper_chat_event_of_json json =
            })
     | "agent_core_stream_connected" -> Ok Agent_core_stream_connected
     | "provider_retry_observed" ->
-      let fields = json |> to_assoc in
-      let* () =
-        if List.exists (fun (key,_) -> not (List.mem key ["type";"attempt";"retry"])) fields
-        then Error "unexpected provider retry event field" else Ok () in
-      let required key = match List.filter_map
-          (fun (name,value) -> if name=key then Some value else None) fields with
-        | [value] -> Ok value
-        | [] -> Error ("missing provider retry event field: " ^ key)
-        | _ :: _ :: _ -> Error ("duplicate provider retry event field: " ^ key) in
-      let* _ = required "type" in
-      let* attempt_json = required "attempt" in
-      let* retry_json = required "retry" in
-      let* attempt = Runtime_native_tasks.attempt_of_json attempt_json in
-      let* retry = Runtime_claude_api_retry.of_json retry_json
+      let* fields = Json_decode_fields.object_fields
+          ~context:"provider retry event" ~required:["type";"attempt";"retry"] json in
+      let* attempt = Runtime_native_tasks.attempt_of_json (List.assoc "attempt" fields) in
+      let* retry = Runtime_claude_api_retry.of_json (List.assoc "retry" fields)
         |> Result.map_error Runtime_claude_api_retry.error_to_string in
       Ok (Provider_retry_observed {attempt; retry})
     | "agent_core_runtime_attempt_started" ->

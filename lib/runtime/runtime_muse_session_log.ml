@@ -69,7 +69,12 @@ type error =
 let max_slice_bytes = 256 * 1024 * 1024
 let journal_file_name = "session.jsonl"
 
-(* The versions the record kinds below were read at in muse acp 1.4.25. A
+(* The versions the record kinds below were read at in muse acp 1.4.25. Signed-in
+   turns of muse 1.5.1 read the same (2026-12-22 and 23). Of muse 1.5.5 only
+   the echo provider was tried (2026-12-24): the run records [started],
+   [model_completed], [terminal] and [memory_reminder_child_session_linked]
+   carry these versions, but its [usage] has no [cache_read_tokens] or
+   [cache_write_tokens], so that provider's own turns are unreadable here. A
    record at another version may count tokens differently, so it is refused. *)
 let envelope_schema_version = 1
 let run_payload_schema_version = 1

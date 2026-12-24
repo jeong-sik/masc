@@ -27,7 +27,7 @@ let still_asked (save : Models_save.t) t =
       match save.progress with
       | Settling { action = saved; _ } when Models_save.afresh saved = action ->
           Some (action, { origin with chosen_in = None })
-      | Quiet | Sending _ | Rereading _ | Settling _ | Stopped _ -> None
+      | Quiet | Sending _ | Rereading _ | Settling _ | Stopped _ | Unanswered _ -> None
   in
   List.filter_map kept t
 

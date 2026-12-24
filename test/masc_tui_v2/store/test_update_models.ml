@@ -106,10 +106,8 @@ let test_a_new_connection () =
   let m, _, _ = change (opened ()) in
   let m, _ = step (Msg.Server_start_result (Ok ())) m in
   match m.runtime.models.save.progress with
-  | Stopped { why = Unknown _; _ } -> ()
-  | Stopped
-      { why = Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _; _ }
-  | Quiet | Sending _ | Rereading _ | Settling _ ->
+  | Unanswered _ -> ()
+  | Quiet | Sending _ | Rereading _ | Settling _ | Stopped _ ->
       Alcotest.fail "an answer that cannot come any more is not waited for"
 
 let test_something_comes_back () =

@@ -279,7 +279,7 @@ let connected (save : Models_save.t) =
       Some { account; since = Connected { suggested; places; put; saved_as } }
   | Settling { action = Connect _; joined = None; _ }
   | Settling { action = Change _ | Take_back | Read_file; _ }
-  | Quiet | Sending _ | Rereading _ | Stopped _ ->
+  | Quiet | Sending _ | Rereading _ | Stopped _ | Unanswered _ ->
       None
 
 (* It is asked for an answer as soon as it is on the screen, unless the person

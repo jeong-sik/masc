@@ -84,7 +84,7 @@ let swapped settings =
 let why (store : Models_store.t) =
   match store.save.progress with
   | Stopped { why; _ } -> Some why
-  | Quiet | Sending _ | Rereading _ | Settling _ -> None
+  | Quiet | Sending _ | Rereading _ | Settling _ | Unanswered _ -> None
 
 (* The step that was first, at the end of the order. *)
 let first_at_the_end settings =
@@ -659,7 +659,7 @@ let test_a_copy_goes_without_a_model_that_cannot_do_the_job () =
   Alcotest.(check bool) "and a person reads why" true
     (match store.save.progress with
      | Stopped { why = Refused _; _ } -> true
-     | Stopped _ | Quiet | Sending _ | Rereading _ | Settling _ -> false)
+     | Stopped _ | Quiet | Sending _ | Rereading _ | Settling _ | Unanswered _ -> false)
 
 let test_an_unknown_window_is_asked_for () =
   let settings = Fixture.settings in
@@ -753,10 +753,10 @@ let test_no_answer_is_looked_up () =
   let store, sent =
     Models_store.answered (Error { reason; may_be_saved = true }) store
   in
-  let is_known store =
-    match why store with
-    | Some (Unknown { since; _ }) -> Some since
-    | Some (Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _) | None -> None
+  let is_known (store : Models_store.t) =
+    match store.save.progress with
+    | Unanswered { since; _ } -> Some since
+    | Quiet | Sending _ | Rereading _ | Settling _ | Stopped _ -> None
   in
   Alcotest.check requests "the settings are read before anything is said of it" read_them
     sent;

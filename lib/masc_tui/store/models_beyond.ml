@@ -244,5 +244,5 @@ let has_narrowed (edit : Models_edit.t) ~before settings =
   |> List.filter (fun it -> not (is_as_written edit it.order))
   |> in_words Models_drop.Did ~is_here
 
-let narrowed_by_an_account ~before settings =
+let says_narrowed ~before settings =
   in_words Models_drop.Did ~is_here:(fun _ -> false) (narrowed_since before settings)

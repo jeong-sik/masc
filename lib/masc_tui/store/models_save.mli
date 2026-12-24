@@ -20,9 +20,9 @@
     - What is taken back is what was asked for last. Asking for that again before
       it is done does nothing more, and once it is done makes the save again. When
       the save itself did not happen, taking it back is dropped.
-    - An order that reads less with a change, or with an account, is said with
-      it once the settings that save left are read. When somebody saved after it
-      nothing is said: it could be their doing. *)
+    - An order that reads less with a change, with an account or with what is taken
+      back is said with it once the settings that save left are read. When somebody
+      saved after it nothing is said: it could be their doing. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
@@ -82,11 +82,6 @@ type why =
       (** Nothing is saved before the server has read the file. *)
   | Obstacle of Models_edit.obstacle
   | Not_saved of Say.t option  (** With what went wrong. *)
-  | Unknown of {
-      reason : Say.t;
-      sent : sent;
-      since : since;
-    }  (** No answer came. The change may have been saved. *)
 
 type progress =
   | Quiet
@@ -100,6 +95,11 @@ type progress =
       joined : joined option;  (** The account a [Connect] made. *)
     }  (** Saved. The settings that have it are being read. *)
   | Stopped of { action : action; why : why }
+  | Unanswered of {
+      sent : sent;
+      reason : Say.t;
+      since : since;
+    }  (** No answer came. What was sent may have been saved. *)
 
 type undo = {
   changes : Wire_models_write.undo;

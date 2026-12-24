@@ -67,6 +67,7 @@ import {
   type WorldMemoryEdge,
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
+import { BoardPostMemories } from './board-post-memories'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import {
@@ -111,7 +112,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 
-type MemorySection = 'claims' | 'conflicts' | 'diff' | 'writers'
+type MemorySection = 'claims' | 'posts' | 'conflicts' | 'diff' | 'writers'
 type RecoveryActKind = 'resume' | 'adopt' | 'restart_reading' | 'skip_item' | 'skip_line'
 
 interface WorldMemoryRelationLookup {
@@ -1657,6 +1658,9 @@ export function MemoryTab(props: WorkspaceViewProps) {
             <button type="button" ...${sectionTabs.tab('claims')} className="btn-ghost btn-sm" onClick=${() => setSection('claims')}>
               Claims <span className="kn-count">${world.claims.length}</span>
             </button>
+            <button type="button" ...${sectionTabs.tab('posts')} className="btn-ghost btn-sm" onClick=${() => setSection('posts')}>
+              같은 Board 글
+            </button>
             <button type="button" ...${sectionTabs.tab('conflicts')} className="btn-ghost btn-sm" onClick=${() => setSection('conflicts')}>
               Active Conflicts <span className="kn-count">${world.activeConflicts.length}</span>
             </button>
@@ -1705,6 +1709,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
             emptyLabel=${claimQuery.trim() !== '' ? '조건에 맞는 기억이 없습니다.' : '기록된 기억이 없습니다.'}
           />
         `}
+
+        ${world && visibleSection === 'posts' && html`<${BoardPostMemories} />`}
 
         ${world && visibleSection === 'conflicts' && html`
           <div className="kn-stack-2" role="region" aria-label="Side-by-Side Active Conflicts Inspector">

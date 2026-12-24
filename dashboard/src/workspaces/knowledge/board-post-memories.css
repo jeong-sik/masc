@@ -1,0 +1,58 @@
+.bpm-post {
+  display: block;
+}
+
+.bpm-post > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+}
+
+.bpm-post > summary::before {
+  content: '▸';
+  color: var(--fg-3);
+}
+
+.bpm-post[open] > summary::before {
+  content: '▾';
+}
+
+.bpm-title {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bpm-keepers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.bpm-link {
+  display: inline-block;
+  margin-top: var(--sp-2);
+  color: var(--info-fg);
+  font-size: var(--fs-12);
+}
+
+.bpm-keeper {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-13);
+}
+
+.bpm-keeper ul {
+  display: grid;
+  gap: var(--sp-1);
+  margin: var(--sp-1) 0 0;
+  padding-left: var(--sp-4);
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+
+.bpm-keeper time {
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+}

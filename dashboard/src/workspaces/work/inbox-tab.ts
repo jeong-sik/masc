@@ -204,6 +204,16 @@ function gateModeLabel(mode: GateMode): string {
   }
 }
 
+/** When the server files a held call for a person only. It decides once, as the
+ *  call is filed, and the row does not say which case it was. */
+const PERSON_ONLY_CASES: readonly string[] = [
+  '손님이 시킨 일일 때',
+  '대화에 글쓴이를 확인하지 못한 글이 있을 때',
+  'Slack 에서 받은 일이 승인을 요구할 때',
+  `요청이 올라올 때 승인 방식이 「${gateModeLabel('manual')}」였거나, 승인 방식을 읽지 못했을 때`,
+  'Patchbay 의 승인 규칙을 읽지 못했을 때',
+]
+
 function isBlockedDisposition(
   disposition: GatePendingItem['disposition'],
 ): disposition is KeeperBlockedSummaryAttemptDisposition {
@@ -1901,7 +1911,10 @@ export function InboxTab(props: WorkspaceViewProps) {
             </div>
             ${personAnswersDespiteMode(selectedEntry.item, gate?.gateMode ?? null) && html`
               <div className="wk-notice wk-notice--info" data-testid="inbox-gate-person-only">
-                자동 승인을 켜 두어도 이 요청은 사람이 답합니다. 손님이 시킨 일이거나, 대화에 글쓴이를 확인하지 못한 글이 있거나, Slack 에서 받은 일이 승인을 요구할 때 그렇습니다.
+                자동 승인을 켜 두어도 이 요청은 사람이 답합니다. 다음 가운데 하나일 때 그렇습니다.
+                <ul className="wk-notice-cases">
+                  ${PERSON_ONLY_CASES.map((text) => html`<li key=${text}>${text}</li>`)}
+                </ul>
               </div>
             `}
             <details className="ap-disclosure">

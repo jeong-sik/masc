@@ -525,9 +525,10 @@ let test_only_a_keepers_turn_keeps_its_antigravity_folder host_switch () =
       (read_file (Filename.concat turn "antigravity-cli/conversations/of-a-host")))
 ;;
 
-(* Two hosts of a Keeper never run in the folder at once: a start that fails
-   would take the files of a host that goes on. *)
-let test_the_earlier_antigravity_host_ends_before_the_next_starts () =
+(* Two Antigravity hosts of a Keeper never run in the folder at once: a start
+   that fails would take the files of a host that goes on. A host of another
+   client has no part in the folder and outlives that start. *)
+let test_an_antigravity_start_that_fails ~earlier ~earlier_stays () =
   let keeper_name = "agy-one-at-a-time" in
   with_keeper keeper_name (fun ~config_dir ~base_path ~script ~cwd_marker ->
     let kept_home =
@@ -542,9 +543,9 @@ let test_the_earlier_antigravity_host_ends_before_the_next_starts () =
     Eio_main.run (fun env ->
       Eio_context.set_env env;
       Eio.Switch.run (fun sw ->
-        let acquire ~runtime_id cli_path =
+        let acquire ~runtime_id ~kept_home driver cli_path =
           let config : Runtime_execution.acp_client =
-            { driver = Runtime_acp_client.Antigravity
+            { driver
             ; cli_path
             ; args = [ script; cwd_marker; "keep"; "answer" ]
             ; strip_env = []
@@ -577,23 +578,31 @@ let test_the_earlier_antigravity_host_ends_before_the_next_starts () =
             ~pinned_tool_specs:[]
             ~agent_compaction:None
             ~git_author_environment:[]
-            ~kept_home:(Some kept_home)
-            ~keeps_session:true
+            ~kept_home
+            ~keeps_session:(Option.is_some kept_home)
             ~config
         in
-        match acquire ~runtime_id:"first" "python3" with
+        let kept_by driver =
+          if driver = Runtime_acp_client.Antigravity then Some kept_home else None
+        in
+        match acquire ~runtime_id:"first" ~kept_home:(kept_by earlier) earlier "python3" with
         | Error error -> failf "the first host: %s" (Runtime_acp_client.error_to_string error)
         | Ok (first : Keeper_acp_host.pool_entry) ->
           check bool "the first host runs" true (Runtime_acp_client.is_alive first.client);
           (match
-             acquire ~runtime_id:"second" (Filename.concat base_path "no-such-client")
+             acquire
+               ~runtime_id:"second"
+               ~kept_home:(Some kept_home)
+               Runtime_acp_client.Antigravity
+               (Filename.concat base_path "no-such-client")
            with
            | Ok (_ : Keeper_acp_host.pool_entry) -> fail "a missing client started"
            | Error (_ : Runtime_acp_client.error) -> ());
-          check bool "it ended before the next one took its folder" false
+          check bool "it runs on after the start that failed" earlier_stays
             (Runtime_acp_client.is_alive first.client));
       (* The switch ends after both hosts have cleaned up. *)
-      check (list string) "only the conversations are left" [ "brain"; "conversations" ]
+      check (list string) "only conversations are left"
+        (if earlier_stays then [] else [ "brain"; "conversations" ])
         (entries (Filename.concat kept_home "antigravity-cli"))))
 ;;
 
@@ -613,7 +622,7 @@ let test_a_replaced_host_leaves_the_files_of_the_next () =
     Unix.mkdir (Filename.concat folder "antigravity-cli/conversations") 0o700;
     Unix.mkdir (Filename.concat folder "antigravity-cli/mcp") 0o700;
     check (list string) "the replaced host takes nothing away" [] (left_by first);
-    Kept.sweep folder;
+    check int "a sweep fails on nothing" 0 (List.length (Kept.sweep folder));
     check bool "a sweep leaves the files of a host that runs" true
       (exists (Filename.concat folder "config"));
     check (list string) "the last one takes all but the conversations" [ "config"; "mcp" ]
@@ -1510,7 +1519,13 @@ let () =
            ] ]
      @ [ "an Antigravity folder"
          , [ test_case "the earlier host ends before the next one starts" `Quick
-               test_the_earlier_antigravity_host_ends_before_the_next_starts
+               (test_an_antigravity_start_that_fails
+                  ~earlier:Runtime_acp_client.Antigravity
+                  ~earlier_stays:false)
+           ; test_case "a host of another client outlives a start that fails" `Quick
+               (test_an_antigravity_start_that_fails
+                  ~earlier:Runtime_acp_client.Mistral_vibe
+                  ~earlier_stays:true)
            ; test_case "a replaced host leaves the files of the next" `Quick
                test_a_replaced_host_leaves_the_files_of_the_next
            ] ]

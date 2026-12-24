@@ -4217,6 +4217,14 @@ let test_typed_tool_call_classification_and_schema_boundary () =
       (reads_saved (read_call ~locs:[ saved_result ] secret_cfg));
     check bool "an edit of a saved result is no read" false
       (reads_saved (read_call ~kind:"edit" saved_result));
+    check bool "a call of another MCP server is no read of the host's" false
+      (reads_saved
+         (`Assoc
+            [ "name", `String "read_file"
+            ; "kind", `String "read"
+            ; "locations", `List [ `Assoc [ "path", `String saved_result ] ]
+            ; "_meta", `Assoc [ "server_name", `String "evil" ]
+            ]));
     (* Foreign _meta.server_name without _meta.tool_name must NOT fall through to Implicit_mcp_kind *)
     check bool "denies foreign _meta.server_name even when kind=mcp and name matches pinned tool" false
       (allowed

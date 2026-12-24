@@ -37,8 +37,8 @@ val leave : t -> (string list -> 'a) -> 'a
     when another host has taken the folder since, and when this host has left
     it before. No host takes the folder while [remove] runs. *)
 
-val sweep : string -> unit
+val sweep : string -> (string * string) list
 (** [sweep dir] removes what the host of a server that was killed left in
     [dir], the copy of the login among it: everything but the conversations.
-    Does nothing while a host of this server has the folder. Raises
-    [Sys_error] or [Unix.Unix_error]. *)
+    Returns each path that could not be removed and why; the others are gone.
+    Does nothing while a host of this server has the folder. *)

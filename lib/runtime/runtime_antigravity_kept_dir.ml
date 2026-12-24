@@ -38,10 +38,12 @@ let take dir =
   { dir; host }
 ;;
 
+(* None for a link: what it leads to is not this folder's. *)
 let entries dir =
-  if Sys.file_exists dir
-  then Sys.readdir dir |> Array.to_list |> List.map (Filename.concat dir)
-  else []
+  match (Unix.lstat dir).Unix.st_kind = Unix.S_DIR with
+  | true -> Sys.readdir dir |> Array.to_list |> List.map (Filename.concat dir)
+  | false -> []
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> []
 ;;
 
 let all_but_conversations dir =
@@ -55,8 +57,11 @@ let all_but_conversations dir =
     beside @ inside
   with
   | paths -> paths
-  | exception Sys_error detail ->
-    Log.Runtime_agent.warn "the Antigravity folder %s cannot be listed: %s" dir detail;
+  | exception ((Sys_error _ | Unix.Unix_error _) as exn) ->
+    Log.Runtime_agent.warn
+      "the Antigravity folder %s cannot be listed: %s"
+      dir
+      (Printexc.to_string exn);
     written_by_masc dir
 ;;
 
@@ -71,7 +76,14 @@ let leave t remove =
 ;;
 
 let sweep dir =
+  let left path =
+    match Fs_compat.remove_tree path with
+    | () -> None
+    | exception ((Sys_error _ | Unix.Unix_error _) as exn) ->
+      Some (path, Printexc.to_string exn)
+  in
   Eio.Mutex.use_ro lock (fun () ->
-    if not (Hashtbl.mem last_host dir)
-    then List.iter Fs_compat.remove_tree (all_but_conversations dir))
+    if Hashtbl.mem last_host dir
+    then []
+    else List.filter_map left (all_but_conversations dir))
 ;;

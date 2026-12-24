@@ -256,6 +256,9 @@ let antigravity_dirs_made ~config_dir ~canonical_base =
           Sys.readdir parent
           |> Array.to_list
           |> List.map (Filename.concat parent)
-          |> List.filter (fun dir -> (Unix.lstat dir).Unix.st_kind = Unix.S_DIR)
+          |> List.filter (fun dir ->
+            match Unix.lstat dir with
+            | stat -> stat.Unix.st_kind = Unix.S_DIR
+            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false)
           |> Result.ok))
 ;;

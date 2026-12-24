@@ -1348,10 +1348,9 @@ let sweep_antigravity_folders ~config_dir ~base_path =
   | Ok folders ->
     List.iter
       (fun folder ->
-         match Runtime_antigravity_kept_dir.sweep folder with
-         | () -> ()
-         | exception Sys_error detail -> warn folder detail
-         | exception Unix.Unix_error (error, _, _) -> warn folder (Unix.error_message error))
+         List.iter
+           (fun (path, detail) -> warn path detail)
+           (Runtime_antigravity_kept_dir.sweep folder))
       folders
 ;;
 

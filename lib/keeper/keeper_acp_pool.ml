@@ -46,14 +46,19 @@ let evict_if_same t ~key ~target ~close =
   in
   if removed then close target
 
-let evict_keeper t ~keeper_name ~close =
+let evict_keeper_if t ~keeper_name ~matches ~close =
   let removed =
     Mutex.protect t.mutex (fun () ->
-      let previous = Hashtbl.find_opt t.by_keeper keeper_name in
-      Hashtbl.remove t.by_keeper keeper_name;
-      previous)
+      match Hashtbl.find_opt t.by_keeper keeper_name with
+      | Some (_, entry) when matches entry ->
+        Hashtbl.remove t.by_keeper keeper_name;
+        Some entry
+      | Some _ | None -> None)
   in
-  Option.iter (fun (_, entry) -> close entry) removed
+  Option.iter close removed
+
+let evict_keeper t ~keeper_name ~close =
+  evict_keeper_if t ~keeper_name ~matches:(fun _ -> true) ~close
 
 let close_each close entries =
   let first_failure =

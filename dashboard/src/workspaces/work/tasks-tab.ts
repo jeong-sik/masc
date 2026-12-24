@@ -431,6 +431,9 @@ export function TasksTab(props: TasksTabProps) {
   // question belongs to the Task it was asked about and goes with it.
   const [deleteAskedFor, setDeleteAskedFor] = useState<string | null>(null)
   const deleteButtonRef = useRef<HTMLButtonElement>(null)
+  // The Task whose deletion has not answered yet, as the detail showed it. The
+  // list drops it before the answer, and the detail keeps showing this one.
+  const [deletingTask, setDeletingTask] = useState<TaskItem | null>(null)
   const [feedback, setFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
   // What the last deletion could not finish, until its cleanup ends.
   const [leftBehind, setLeftBehind] = useState<{ readonly taskId: string; readonly reasons: readonly string[] } | null>(null)
@@ -459,6 +462,7 @@ export function TasksTab(props: TasksTabProps) {
 
   useEffect(() => {
     setBusyAction(null)
+    setDeletingTask(null)
     setFeedback(null)
     setLeftBehind(null)
   }, [epoch])
@@ -509,14 +513,19 @@ export function TasksTab(props: TasksTabProps) {
   useEffect(() => {
     setSelectedTaskId((prev) => {
       // The task a link names stays selected when the list does not hold it:
-      // the detail says so, and no other task is selected in its place.
-      if (prev && (!tasksCurrent || prev === props.entityId || tasks.some((t) => t.id === prev))) return prev
+      // the detail says so, and no other task is selected in its place. A task
+      // being deleted leaves the list before its deletion answers, and stays
+      // selected until then.
+      if (prev && (!tasksCurrent || prev === props.entityId || prev === deletingTask?.id
+        || tasks.some((t) => t.id === prev))) return prev
       return filteredTasks[0]?.id ?? null
     })
-  }, [tasks, filteredTasks, tasksCurrent, props.entityId, epoch])
+  }, [tasks, filteredTasks, tasksCurrent, props.entityId, deletingTask, epoch])
   const listedTask = useMemo(
-    () => tasks.find((t) => t.id === selectedTaskId) ?? (selectedTaskId === null ? filteredTasks[0] ?? null : null),
-    [tasks, filteredTasks, selectedTaskId],
+    () => tasks.find((t) => t.id === selectedTaskId)
+      ?? (selectedTaskId === null ? filteredTasks[0] ?? null
+        : deletingTask?.id === selectedTaskId ? deletingTask : null),
+    [tasks, filteredTasks, selectedTaskId, deletingTask],
   )
   // The task a link names, once both sources of the list were read without it.
   // The list leaves out finished rows past its window and the archive pass
@@ -816,10 +825,12 @@ export function TasksTab(props: TasksTabProps) {
   const handleDeleteTask = async (taskId: string, failure: string) => {
     if (!canManageWorkspaceContent(authSession.peek())) return
     setBusyAction('delete')
+    setDeletingTask(selectedTask)
     setFeedback(null)
     const res = await deleteTask(taskId)
     if (!isEpochCurrent(epoch)) return
     setBusyAction(null)
+    setDeletingTask(null)
     if (!res.ok) {
       setFeedback({ kind: 'err', message: `${failure}: ${res.error.message}` })
       return
@@ -835,8 +846,7 @@ export function TasksTab(props: TasksTabProps) {
       // The list no longer holds the task, so its link is where the cleanup
       // that is left can be seen and asked for again. A reader who has opened
       // something else since stays there.
-      const stillHere = selectedTaskKeyRef.current === null || selectedTaskKeyRef.current === taskId
-      if (mountedRef.current && stillHere && props.entityId !== taskId) {
+      if (mountedRef.current && selectedTaskKeyRef.current === taskId && props.entityId !== taskId) {
         props.onNavigate(entityPath(ROUTE.workTasks, taskId))
       }
     }

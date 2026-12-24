@@ -5125,6 +5125,46 @@ describe('workspaces/work', () => {
     expect(detailButtonNames()).not.toContain('뒤처리 다시 하기')
   })
 
+  // The deletion commits before its cleanup runs, so the list can be read
+  // without the task while the deletion has not answered.
+  it('Tasks keeps showing a task until its deletion answers, then opens it when cleanup was left', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const kept = gqlTask({ id: 'task-2', title: 'Second task', status: 'todo', assignee: null, priority: 2, goalId: null })
+    let listed = [gqlTask({ id: 'task-1', title: 'First task', status: 'todo', assignee: null, priority: 1, goalId: null }), kept]
+    const read = taskLinkFetch(() => taskInspectionUnavailable(), (url) => (isTasksGql(url) ? gqlTasks(listed) : undefined))
+    let answerDeletion: (response: Response) => void = () => {}
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => (String(input).startsWith('/api/v1/dashboard/tasks/delete')
+      ? new Promise<Response>((resolve) => { answerDeletion = resolve })
+      : read(input))) as typeof fetch
+    const onNavigate = vi.fn()
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await flushUi(6)
+    await pickTasksFilter('all')
+    const press = (within: string, name: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(`${within} button`)].find((button) => button.textContent?.includes(name))!.click()
+    press('.md-master', 'First task')
+    await flushUi(4)
+    press('.md-detail', 'Delete Task')
+    await flushUi(2)
+    press('.md-detail', '삭제 확인')
+    await flushUi(2)
+
+    listed = [kept]
+    resourceCache.invalidateTopic('tasks')
+    await loadTaskSources('sse')
+    await flushUi(8)
+    expect(container.querySelector('.md-detail h2')!.textContent).toBe('First task')
+
+    answerDeletion(jsonResponse({
+      ok: false, task_id: 'task-1', task_deleted: true, status: 'cleanup_failed', errors: ['goal links unreadable'],
+    }))
+    await flushUi(8)
+    expect(onNavigate).toHaveBeenCalledWith('/work/tasks/task-1')
+  })
+
   // The transport marks a rate limit, a body cut short and an expired session
   // as not retryable, and each can answer differently the next time.
   it.each([

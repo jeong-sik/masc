@@ -74,7 +74,11 @@ let settle_task_deletion_locked config backlog (receipt : task_deletion_receipt)
           | Error message -> [message] | Ok receipt -> receipt_errors receipt in
     match first_errors @ domain_errors @ acknowledgement_errors with
     | [] -> Ok (match task with Some _ -> Task_deleted | None -> Task_already_absent)
-    | errors -> Ok (Task_delete_cleanup_failed errors))
+    | errors ->
+      List.iter
+        (fun error -> Log.Workspace.warn "the deletion of Task %s left cleanup behind: %s" task_id error)
+        errors;
+      Ok (Task_delete_cleanup_failed errors))
 ;;
 
 let delete_task_r config ~task_id =

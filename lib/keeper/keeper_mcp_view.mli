@@ -44,7 +44,13 @@ val observed_text : recorded:string -> t option -> string
 (** Apply an invocation mask if supplied, leaving unrelated inputs unchanged. *)
 
 val structured_prefix : string
+val resource_reference_prefix : string -> string
+(** The start of the line that describes a resource block, naming where the
+    block came from. An attached service's answer is [MCP]'s. *)
+
 val reference_prefix : string
+(** {!resource_reference_prefix} for [MCP]: what the view reads the resource
+    line of an attached service's answer by. *)
 val has_declaration : t -> bool
 val mime : string
 (** The retention-only copy for an approved replay that has no execution row. *)

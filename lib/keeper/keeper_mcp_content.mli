@@ -62,9 +62,18 @@ val restates_structured : structured:Yojson.Safe.t -> string -> bool
     parse, that holds a comment, or that nests deeper than [structured]; a
     text that nests deeper is not parsed. Does not raise. *)
 
-val project : Mcp_client.tool_result -> (projection, string) result
+val mcp_source : string
+(** Where a resource block of an attached service's answer comes from, as
+    the model reads beside the block and in the text fallback. *)
+
+val project : ?source:string -> Mcp_client.tool_result -> (projection, string) result
 (** Media uses canonical padded base64. Embedded resources must contain
     exactly one of text/blob. Recognized image, audio or PDF types use native
     blocks; other blobs, including absent MIME and empty files, use
     [Binary_resource]. Resource links remain text references
-    and are never fetched. The original result is not mutated. *)
+    and are never fetched. The original result is not mutated.
+
+    [source] names where a resource block comes from, in the line that
+    describes the resource and in the summary of bytes and of media kept as
+    artifacts. It is {!mcp_source} unless a producer that carries bytes under
+    this shape names itself. *)

@@ -289,14 +289,15 @@ let read ~at entries =
 (* Three values leave the declaration for a header line or a command line. Each
    is checked here, where the operator sees the file, and not at the first call. *)
 
-(* An HTTP field name is a token (RFC 9110): ASCII letters, digits and this
-   punctuation. No space, colon or control character has a place in it. *)
-let header_name_punctuation = "!#$%&'*+-.^_`|~"
+(* A token (RFC 9110) is ASCII letters, digits and this punctuation. An HTTP
+   field name is a token, and so are the type and the subtype of a media
+   type. No space, colon or control character has a place in one. *)
+let token_punctuation = "!#$%&'*+-.^_`|~"
 
 let is_header_name value =
   String.length value >= 1
   && String.for_all
-       (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) header_name_punctuation)
+       (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) token_punctuation)
        value
 
 (* The name of an entry of the Keeper's secrets, which also becomes

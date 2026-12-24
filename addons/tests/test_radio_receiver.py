@@ -307,6 +307,26 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await (await self.get("/on-air?ch=cinema")).json())["state"], "off_schedule")
         self.assertEqual((await self.get(film["audio_url"])).status, 404)
 
+    async def test_a_slow_station_is_still_the_station(self):
+        await self.get("/on-air")
+        slow = asyncio.create_task(self.get("/on-air?delay=before"))
+        await asyncio.wait_for(self.pending.wait(), 5)
+        # A busy host has held this answer for longer than two seconds.
+        await asyncio.sleep(2.2)
+        self.release.set()
+        answer = await slow
+        self.assertEqual(answer.headers["X-Radio-Receiver"], "origin")
+        self.assertEqual((await answer.json())["playing"]["id"], "spoken")
+
+    async def test_a_station_that_never_answers_gives_way_to_a_break(self):
+        await self.get("/station")
+        await self.get("/on-air")
+        with patch("public_receiver.SNAPSHOT_SECONDS", 0.2):
+            answer = await self.get("/on-air?delay=before")
+        self.release.set()
+        self.assertEqual(answer.headers["X-Radio-Receiver"], "continuity")
+        self.assertTrue((await answer.json())["continuity"])
+
     async def test_no_air_after_an_observed_stop(self):
         self.mode = "off"
         await self.get("/station")

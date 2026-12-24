@@ -98,6 +98,7 @@
   let ytApiPromise = null;
   let ytInitPromise = null;
   let cancelYouTubeInit = null;
+  let renewYouTubeInit = null;
   let ytPlayer = null;
   let ytLoadSeq = null;
   let ytLoadKey = null;
@@ -111,6 +112,8 @@
   // until the first note of a song that began while they were tuned in.
   let songLag = null;
   let songOnYouTube = false;
+  let ytLoading = false;
+  let mkStarting = null;
   let ytLastSeek = null;
   let ytBufferWatch = null;
   let ytBufferPause = null;
@@ -1646,7 +1649,10 @@
       clearYouTubeBufferWatch();
     }
     ytPlaying = isPlaying;
-    if (waiting && p === ytPlayer && ytLoadSeq === seq) listening?.render(listening.slot(lastSyncOnAir));
+    if (ytLoading !== waiting) {
+      ytLoading = waiting;
+      listening?.render(listening.slot(lastSyncOnAir));
+    }
     if (ytLastSeek) {
       if (waiting) {
         // Some players acknowledge a seek before buffering it.
@@ -1672,12 +1678,16 @@
   // YouTube error and blocked events carry no load ID. Give consecutive
   // songs distinct iframe owners so late events cannot fail the next song.
   function retireYouTubeFrame() {
-    if (!ytPlayer || ytLoadSeq === null) return;
+    if (ytPlayer && ytLoadSeq !== null) discardYouTubeFrame();
+  }
+
+  function discardYouTubeFrame() {
+    cancelYouTubeInit?.();
     const old = ytPlayer;
     ytPlayer = null;
     ytLoadSeq = null;
     ytInitPromise = null;
-    resetYouTubeMount(old);
+    if (old) resetYouTubeMount(old);
   }
 
   // Set up the next song's frame while someone is speaking, so the song
@@ -1690,7 +1700,11 @@
 
   function ensureYouTubePlayer(targetWin = stageWin()) {
     if (ytPlayer) return Promise.resolve(ytPlayer);
-    if (ytInitPromise) return ytInitPromise;
+    if (ytInitPromise) {
+      // The song gets its own time for a frame prepared before it.
+      renewYouTubeInit?.();
+      return ytInitPromise;
+    }
     const pending = loadYouTubeAPI().then((YT) => new Promise((resolve, reject) => {
       if (pending !== ytInitPromise) return reject(new Error("YouTube initialization retired"));
       const doc = targetWin?.document || stageDoc();
@@ -1713,11 +1727,16 @@
         if (settled) return;
         settled = true;
         window.clearTimeout(initTimer);
-        cancelYouTubeInit = null;
+        cancelYouTubeInit = renewYouTubeInit = null;
         resetYouTubeMount(p);
         reject(new Error(message));
       }
-      const initTimer = window.setTimeout(() => fail("YouTube player ready timed out"), 10000);
+      let initTimer;
+      renewYouTubeInit = () => {
+        window.clearTimeout(initTimer);
+        initTimer = window.setTimeout(() => fail("YouTube player ready timed out"), 10000);
+      };
+      renewYouTubeInit();
       cancelYouTubeInit = () => fail("YouTube initialization retired");
       const PlayerCtor = targetWin?.YT?.Player || YT.Player;
 
@@ -1737,7 +1756,7 @@
             if (settled) return;
             settled = true;
             window.clearTimeout(initTimer);
-            cancelYouTubeInit = null;
+            cancelYouTubeInit = renewYouTubeInit = null;
             ytPlayer = p;
             // The replacement is itself the song's one playback retry.
             if (!ytRetry?.replace) ytRetry = null;
@@ -1760,7 +1779,7 @@
     })).catch((err) => {
       if (ytInitPromise === pending) {
         ytInitPromise = null;
-        cancelYouTubeInit = null;
+        cancelYouTubeInit = renewYouTubeInit = null;
       }
       throw err;
     });
@@ -2123,7 +2142,14 @@
       && playbackClock(item).position() > 1;
   }
 
+  function appleSettled() {
+    if (mkStarting === null) return;
+    mkStarting = null;
+    listening?.render(listening.slot(lastSyncOnAir));
+  }
+
   function mountAppleEmbedIframe(songId) {
+    appleSettled();
     if (!embedStage || musicSilent()) return;
     embedStage.textContent = "";
     const iframe = document.createElement("iframe");
@@ -2176,6 +2202,7 @@
     let mkAttemptFailed = false;
     if (isAppleMusicReady() && !appleUnavailable(songId)) {
       mkOwner = mySeq;
+      mkStarting = mySeq;
       listening?.render(listening.slot(lastSyncOnAir));
       const superseded = () => {
         if (current() && mkOwner === mySeq) {
@@ -2239,7 +2266,7 @@
         pausedInterval = null;
         mkPlaying = true;
         mkFailedSeq = null;
-        listening?.render(listening.slot(lastSyncOnAir));
+        appleSettled();
         return;
       } catch (_) {
         if (superseded()) return;
@@ -3683,7 +3710,10 @@
   }
 
   function remountYouTubeForWindow(targetWin) {
-    if (!tuned || activeSource !== "youtube" || !ytVideoId || !ytClock) return;
+    // A frame prepared for the next song cannot follow the stage to another
+    // window either: moving it reloads it.
+    if (activeSource !== "youtube") return discardYouTubeFrame();
+    if (!tuned || !ytVideoId || !ytClock) return;
     const offset = Math.max(0, Math.floor(ytClock.position()));
     if (ytPlayer) {
       const old = ytPlayer;
@@ -3975,6 +4005,7 @@
     const loadKey = JSON.stringify([activeChannelId, activeSegId, videoId]);
     if (ytLoadKey !== loadKey) retireYouTubeFrame();
     ytPlaying = false;
+    ytLoading = true;
     ytClock = clock;
     ytJoining = true;
     ytLastSeek = null;
@@ -4353,8 +4384,10 @@
       if (ytWaitingForView) return "offscreen";
       return ytPlaying ? "playing" : gestureSeq === seq ? "retry" : "waiting";
     },
-    appleStarting() {
-      return activeSource === "apple_music" && mkOwner === seq && !mkPlaying;
+    // Paused and finished players wait too, but nothing is on its way.
+    songLoading() {
+      return activeSource === "apple_music" ? mkStarting === seq
+        : window.RadioPlayer.youtubePlayback() === "waiting" && ytLoading;
     },
     soloistEnded(id) {
       return tuned && activeSource === "spotify" && endedSoloistId !== null && endedSoloistId === id;
@@ -5097,6 +5130,8 @@
       activeSegId = seg.id;
       activeKind = seg.kind;
       if (songLag?.id !== seg.id) songLag = { id: seg.id, seconds: 0, opening: witnessed && !restoring };
+      // Another player continues the song. It does not play the opening again.
+      else if (playing || paused) songLag.opening = false;
       activeStageYtId = stageYtKey;
       activeDeckKey = desiredDeckKey;
       activeFallbackMeta = null;

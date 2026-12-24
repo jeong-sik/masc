@@ -818,6 +818,8 @@ class VoiceSynthesizer:
         try:
             proc = run_fed(cmd, words.encode("utf-8"), timeout=30)
             if proc.returncode != 0 or not proc.stdout or len(proc.stdout) > MAX_MP3_BYTES:
+                LOG.warning("MASC runtime TTS exited %d with %d bytes: %s",
+                            proc.returncode, len(proc.stdout), _stderr_tail(proc.stderr))
                 self._runtime_cooldown_until = time.time() + 60.0
                 return False
             if self.dialogue_model is not None and not spot_kind:

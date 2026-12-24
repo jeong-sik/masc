@@ -629,8 +629,8 @@
     }
     const route = seg?.id === segmentId ? selected : null;
     const youtube = route?.provider === "youtube" ? window.RadioPlayer?.youtubePlayback?.() : null;
-    const loading = youtube === "waiting"
-      || (route?.provider === "apple_music" && window.RadioPlayer?.appleStarting?.() === true);
+    const loading = (youtube === "waiting" || route?.provider === "apple_music")
+      && window.RadioPlayer?.songLoading?.() === true;
     updateHear(youtube === "retry");
     status.hidden = !route;
     if (!route) return;
@@ -681,6 +681,8 @@
         : "Bring the YouTube player into view to join the song at its live position.";
     } else if (loading) {
       note = language ? "곡을 불러오고 있어요." : "Loading the song.";
+    } else if (youtube === "waiting") {
+      note = language ? "YouTube에서 재생을 준비하고 있어요." : "Waiting for YouTube playback.";
     } else if (youtube === "retry") {
       note = language ? "YouTube 재생이 멈췄어요. 다시 시도하거나 재생기를 바꿔 보세요. 다음 멘트는 자동으로 이어집니다."
         : "YouTube playback stopped. Retry or choose a different player. Speech will resume automatically.";

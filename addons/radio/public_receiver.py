@@ -25,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
+from host_priority import hold_clock_priority
 from receiver_breaks import Continuity, Reserve
 from receiver_version import (FORWARDS, SITE_HEADER, loaded_code, offered_page, report_headers,
                               site_digest)
@@ -42,6 +43,12 @@ HOP_HEADERS = {
 }
 DISCONNECT = (ClientError, TimeoutError, OSError)
 BODY_READ_TIMEOUT = 5.0
+# A busy station answers late and is still on the air. The page waits longer
+# than this for a snapshot and keeps its audio meanwhile, so only a refused
+# connection or this much silence may put a station break in its place.
+SNAPSHOT_SECONDS = 8.0
+# Every release holds its own copy of the page, so the page need not wait.
+SITE_SECONDS = 2.0
 STREAM_WRITE_TIMEOUT = 15.0
 # Taking a published page must not hold up the next schedule poll.
 FOLLOW_SECONDS = 5.0
@@ -376,7 +383,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
             return site_response(asset)
         seq = next(observations)
         requested_at = clock() if snapshot and req.path == "/station" else None
-        timeout = ClientTimeout(total=2 if snapshot or asset else None, sock_connect=1, sock_read=45)
+        limit = SNAPSHOT_SECONDS if snapshot else SITE_SECONDS if asset else None
+        timeout = ClientTimeout(total=limit, sock_connect=1, sock_read=45)
         response = None
         try:
             async with (snapshots if snapshot else relays).request(
@@ -459,6 +467,11 @@ def main(argv=None):
     app = build_receiver(
         origin=args.origin, port=args.public_port, data=args.data_dir, ffmpeg=args.ffmpeg, serve_site=args.serve_site,
     )
+
+    async def on_time(_app):
+        hold_clock_priority()
+
+    app.on_startup.append(on_time)
     web.run_app(app, host="127.0.0.1", port=args.listen_port, access_log=None, handler_cancellation=True)
 
 

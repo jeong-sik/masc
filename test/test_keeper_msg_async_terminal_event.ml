@@ -88,7 +88,7 @@ let test_identified_worker_receives_accepted_request_id () =
       Eio.Switch.run (fun sw ->
         let observed, resolve_observed = Eio.Promise.create () in
         let accepted =
-          Keeper_msg_async.submit_with_request_id
+          Keeper_msg_async.submit
             ~background_sw:sw
             ~base_path
             ~caller
@@ -103,108 +103,6 @@ let test_identified_worker_receives_accepted_request_id () =
           "worker identity is the accepted request id"
           accepted
           (Eio.Promise.await observed))))
-;;
-
-let test_operator_cancel_running_worker_invokes_on_worker_aborted () =
-  with_temp_base (fun base_path ->
-    Eio_main.run (fun env ->
-      Eio.Switch.run (fun sw ->
-        let clock = Eio.Stdenv.clock env in
-        let aborted = ref [] in
-        let f_was_called = ref false in
-        let worker_started, worker_started_resolver = Eio.Promise.create () in
-        let never, _never_resolver = Eio.Promise.create () in
-        let request_id =
-          Keeper_msg_async.submit
-            ~on_worker_aborted:(fun reason ->
-              aborted := reason :: !aborted;
-              Ok ())
-            ~background_sw:sw
-            ~base_path
-            ~caller
-            ~keeper_name:"terminal-event-operator-cancel"
-            ~f:(fun _request_sw ->
-              f_was_called := true;
-              Eio.Promise.resolve worker_started_resolver ();
-              Eio.Promise.await never;
-              Keeper_types_profile.tool_result_ok "unreachable")
-            ()
-          |> accepted_request_id
-        in
-        Eio.Promise.await worker_started;
-        let cancelled = Keeper_msg_async.cancel ~base_path ~caller request_id in
-        check bool "cancel accepted the running request" true
-          (match cancelled with
-           | Keeper_msg_async.Cancellation_requested
-               Keeper_msg_async.Durably_committed -> true
-           | _ -> false);
-        let fired =
-          wait_until ~clock ~max_iterations:300 ~interval_sec:0.01 (fun () ->
-            not (List.is_empty !aborted))
-        in
-        check bool "on_worker_aborted fired for an operator cancel" true fired;
-        Eio.Time.sleep clock 0.05;
-        (match !aborted with
-         | [ Keeper_msg_async.Worker_cancelled { cancelled_by; _ } ] ->
-           check bool "cancel source is typed operator request" true
-             (cancelled_by = Keeper_msg_async.Operator_request)
-         | [] -> fail "on_worker_aborted was never invoked"
-         | reasons ->
-           fail
-             (Printf.sprintf "on_worker_aborted fired %d times, expected 1"
-             (List.length reasons)));
-        check bool "f was running before cancellation" true !f_was_called)))
-;;
-
-let test_abort_callback_failure_does_not_fail_server_switch () =
-  with_temp_base (fun base_path ->
-    Eio_main.run (fun env ->
-      Eio.Switch.run (fun sw ->
-        let clock = Eio.Stdenv.clock env in
-        let worker_started, worker_started_resolver = Eio.Promise.create () in
-        let never, _never_resolver = Eio.Promise.create () in
-        let request_id =
-          Keeper_msg_async.submit
-            ~on_worker_aborted:(fun _reason ->
-              failwith "synthetic abort notification failure")
-            ~background_sw:sw
-            ~base_path
-            ~caller
-            ~keeper_name:"terminal-event-callback-failure"
-            ~f:(fun _request_sw ->
-              Eio.Promise.resolve worker_started_resolver ();
-              Eio.Promise.await never;
-              Keeper_types_profile.tool_result_ok "unreachable")
-            ()
-          |> accepted_request_id
-        in
-        Eio.Promise.await worker_started;
-        check bool
-          "operator cancellation remains accepted"
-          true
-          (match Keeper_msg_async.cancel ~base_path ~caller request_id with
-           | Keeper_msg_async.Cancellation_requested
-               Keeper_msg_async.Durably_committed -> true
-           | _ -> false);
-        let reached_persistence_failure =
-          wait_until ~clock ~max_iterations:300 ~interval_sec:0.01 (fun () ->
-            match Keeper_msg_async.poll ~base_path ~caller request_id with
-            | Keeper_msg_async.Found
-                { status = Keeper_msg_async.Persistence_failed _; _ } -> true
-            | _ -> false)
-        in
-        check bool
-          "callback failure becomes durable persistence failure"
-          true
-          reached_persistence_failure;
-        let released =
-          wait_until ~clock ~max_iterations:300 ~interval_sec:0.01 (fun () ->
-            Keeper_msg_async.For_testing.active_switch_count () = 0)
-        in
-        check bool
-          "callback failure releases the request switch"
-          true
-          released)))
 ;;
 
 let test_normal_completion_never_invokes_on_worker_aborted () =
@@ -222,13 +120,13 @@ let test_normal_completion_never_invokes_on_worker_aborted () =
             ~base_path
             ~caller
             ~keeper_name:"terminal-event-normal-completion"
-            ~f:(fun _request_sw -> Keeper_types_profile.tool_result_ok "ok")
+            ~f:(fun ~request_id:_ _request_sw -> Keeper_types_profile.tool_result_ok "ok")
             ()
           |> accepted_request_id
         in
         let reached_done =
           wait_until ~clock ~max_iterations:300 ~interval_sec:0.01 (fun () ->
-            match Keeper_msg_async.poll ~base_path ~caller request_id with
+            match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
             | Keeper_msg_async.Found { status = Keeper_msg_async.Done _; _ } -> true
             | _ -> false)
         in
@@ -251,7 +149,7 @@ let test_acceptance_failure_prevents_worker_start () =
             ~base_path
             ~caller
             ~keeper_name:"terminal-event-acceptance-failure"
-            ~f:(fun _request_sw ->
+            ~f:(fun ~request_id:_ _request_sw ->
               worker_called := true;
               Keeper_types_profile.tool_result_ok "unreachable")
             ()
@@ -261,7 +159,7 @@ let test_acceptance_failure_prevents_worker_start () =
                { request_id; reason }) ->
           check string "typed acceptance failure" "chat user append failed" reason;
           check bool "worker never starts" false !worker_called;
-          (match Keeper_msg_async.poll ~base_path ~caller request_id with
+          (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
            | Keeper_msg_async.Found
                { status = Keeper_msg_async.Persistence_failed
                    {attempted_status=Keeper_msg_async.Acceptance_callback;_}; _ } -> ()
@@ -298,7 +196,7 @@ let test_closed_background_switch_rejects_worker_acceptance () =
                     ~base_path
                     ~caller
                     ~keeper_name:"terminal-event-closed-background-switch"
-                    ~f:(fun _request_sw ->
+                    ~f:(fun ~request_id:_ _request_sw ->
                       fail "worker ran on a closed background switch")
                     ())))
        with
@@ -310,7 +208,7 @@ let test_closed_background_switch_rejects_worker_acceptance () =
              (Keeper_msg_async.Background_fork_failed
                 { request_id; reason = _ })) ->
         check int "never-started worker emits no abort callback" 0 (List.length !aborted);
-        (match Keeper_msg_async.poll ~base_path ~caller request_id with
+        (match Keeper_msg_async.load_canonical_request ~base_path ~caller request_id with
          | Keeper_msg_async.Found { status = Keeper_msg_async.Lost _; _ } -> ()
          | Keeper_msg_async.Found { status; _ } ->
            failf
@@ -378,11 +276,7 @@ let () =
             test_identified_worker_receives_accepted_request_id
         ] )
     ; ( "on_worker_aborted"
-      , [ test_case "operator cancel running worker invokes on_worker_aborted" `Quick
-            test_operator_cancel_running_worker_invokes_on_worker_aborted
-        ; test_case "abort callback failure stays inside the request lane" `Quick
-            test_abort_callback_failure_does_not_fail_server_switch
-        ; test_case "normal completion never invokes on_worker_aborted" `Quick
+      , [ test_case "normal completion never invokes on_worker_aborted" `Quick
             test_normal_completion_never_invokes_on_worker_aborted
         ; test_case
             "acceptance failure prevents worker start"

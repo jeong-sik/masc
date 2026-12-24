@@ -7314,19 +7314,6 @@ let async_request_in_flight_typ =
           ~resolve:(fun _ (phase : async_request_phase) -> phase)
       ]
 
-let async_request_cancelling_typ =
-  Schema.obj "AsyncRequestCancelling"
-    ~fields:
-      [ Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ ((reason, _) : string * string) -> reason)
-      ; Schema.field "cancelledBy"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ ((_, cancelled_by) : string * string) -> cancelled_by)
-      ]
-
 let async_request_lost_typ =
   Schema.obj "AsyncRequestLost"
     ~fields:
@@ -7392,9 +7379,6 @@ let async_request_status_typ :
 let async_status_as_in_flight =
   Schema.add_type async_request_status_typ async_request_in_flight_typ
 
-let async_status_as_cancelling =
-  Schema.add_type async_request_status_typ async_request_cancelling_typ
-
 let async_status_as_lost =
   Schema.add_type async_request_status_typ async_request_lost_typ
 
@@ -7411,8 +7395,6 @@ let wrap_async_request_status (status : Keeper_msg_async.request_status) =
   match status with
   | Queued -> async_status_as_in_flight Arp_queued
   | Running -> async_status_as_in_flight Arp_running
-  | Cancelling { reason; cancelled_by } ->
-      async_status_as_cancelling (reason, cancelled_by)
   | Lost { reason } -> async_status_as_lost reason
   | Cancelled { reason; cancelled_by } ->
       async_status_as_cancelled (reason, cancelled_by)

@@ -67,13 +67,9 @@ let restart_cause =
   "The server restarted before this run was recorded as finished. " ^ effect_unknown
 ;;
 
-let cancelled_cause = function
-  | Keeper_msg_async.Operator_request ->
-    "An operator cancelled the run before its exit status was recorded. "
-    ^ effect_unknown
-  | Keeper_msg_async.Runtime_cancellation ->
-    "The server runtime cancelled the run before its exit status was recorded. "
-    ^ effect_unknown
+let cancelled_cause =
+  "The server runtime cancelled the run before its exit status was recorded. "
+  ^ effect_unknown
 ;;
 
 let raised_cause ~detail =
@@ -306,13 +302,13 @@ let worker ~config ~meta ~request ~run ~request_id request_sw =
    it cut off, whether the command was running or had not started. The request
    id is the one [on_accepted] stored. *)
 let abort_receipt ~base_path ~keeper_name ~request ~accepted
-  (Keeper_msg_async.Worker_cancelled { cancelled_by; reason = _ })
+  (Keeper_msg_async.Worker_cancelled { reason = _ })
   =
   match Atomic.get accepted with
   | None -> Error "the request id of the background run was not recorded at acceptance"
   | Some request_id ->
     deliver ~base_path ~keeper_name ~request_id ~request
-      (Unfinished { cause = cancelled_cause cancelled_by })
+      (Unfinished { cause = cancelled_cause })
 ;;
 
 let refusal ~class_ ?(effect_disposition = Tool_result.Proven_pre_effect) fields message =
@@ -357,7 +353,7 @@ let defer ?continuation_channel ~made_in ~config ~meta ~args run =
       in
       let accepted = Atomic.make None in
       (match
-         Keeper_msg_async.submit_with_request_id
+         Keeper_msg_async.submit
            ~request_context:(request_context request)
            ~on_accepted:(fun request_id ->
              Atomic.set accepted (Some request_id);

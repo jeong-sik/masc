@@ -57,11 +57,6 @@ type AsyncRequestCancelled {
   cancelledBy: String!
 }
 
-type AsyncRequestCancelling {
-  reason: String!
-  cancelledBy: String!
-}
-
 type AsyncRequestDone {
   ok: Boolean!
   body: String!
@@ -85,7 +80,7 @@ enum AsyncRequestPhase {
   RUNNING
 }
 
-union AsyncRequestStatus = AsyncRequestCancelled | AsyncRequestCancelling | AsyncRequestDone | AsyncRequestInFlight | AsyncRequestLost | AsyncRequestPersistenceFailed
+union AsyncRequestStatus = AsyncRequestCancelled | AsyncRequestDone | AsyncRequestInFlight | AsyncRequestLost | AsyncRequestPersistenceFailed
 
 union AsyncRequestsObservation = AsyncRequestsReady | AsyncRequestsUnavailable
 

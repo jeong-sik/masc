@@ -1,42 +1,13 @@
 (** The reads of requests in [Keeper_msg_async].
 
-    [poll] answers for one request id: the pending entry of this process wins,
-    otherwise the record on disk is read. [owner_rejection] rejects a caller
-    other than the one that submitted the request.
-    [load_canonical_request] reads the record under the locks of the request.
-    [load_canonical_durable_queued] returns a proof for a queued record in the
-    active directory that no pending entry contradicts. A refusal says why in
-    a [canonical_queued_error].
-    [list_for_keeper] lists the unsettled pending entries of one caller,
-    newest first, for all Keepers or for one. [worker_ownership_resolver]
-    tells which disk records this process holds.
+    [load_canonical_request] reads the record of one request under the locks
+    of the request and refuses a caller other than the one that submitted it.
+    [worker_ownership_resolver] tells which disk records this process runs a
+    worker for.
     [Keeper_msg_async] includes this module. *)
 open Keeper_msg_async_types
-open Keeper_msg_async_state
-
-val owner_rejection :
-  caller:string ->
-  entry ->
-  access_rejection option
-
-val poll : base_path:string -> caller:string -> string -> load_result
 
 val load_canonical_request : base_path:string -> caller:string -> string -> load_result
-
-val load_canonical_durable_queued :
-  base_path:string ->
-  caller:string ->
-  string ->
-  (durable_queued_proof, canonical_queued_error) result
-
-val list_for_keeper :
-  base_path:string ->
-  caller:string ->
-  ?keeper_name:string ->
-  unit ->
-  (entry list,
-   access_rejection)
-  result
 
 type worker_ownership =
   | Runtime_owned
@@ -45,6 +16,5 @@ type worker_ownership =
 val worker_ownership_resolver :
   base_path:string -> entry list -> entry -> worker_ownership
 (** [worker_ownership_resolver ~base_path entries] reads the pending entries
-    of every lane that submitted one of [entries] once, and answers for each
-    entry whether this process holds it. A lane whose pending entries cannot
-    be listed owns nothing. *)
+    of this process once, and answers for each of [entries] whether its worker
+    runs here. *)

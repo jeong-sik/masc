@@ -7,7 +7,6 @@ val is_terminal_status : request_status -> bool
 val access_rejection_to_json : access_rejection -> Yojson.Safe.t
 val submit_error_to_json : submit_error -> Yojson.Safe.t
 val submit_outcome_to_json : submit_outcome -> Yojson.Safe.t
-val cancel_result_to_json : request_id:string -> cancel_result -> Yojson.Safe.t
 val entry_record_to_json : entry -> Yojson.Safe.t
 val same_entry_record : entry -> entry -> bool
 val normalize_request_context : (string * Yojson.Safe.t) list option -> ((string * Yojson.Safe.t) list option, string) result

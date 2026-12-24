@@ -62,7 +62,7 @@ let with_workspace f =
 
 let submit ~sw ~base_path ?request_context f =
   match
-    Keeper_msg_async.submit_with_request_id
+    Keeper_msg_async.submit
       ?request_context
       ~background_sw:sw
       ~base_path

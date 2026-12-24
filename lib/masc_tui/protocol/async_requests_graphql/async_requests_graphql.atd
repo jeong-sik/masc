@@ -19,11 +19,6 @@ type async_request_in_flight = {
   phase : async_request_phase;
 }
 
-type async_request_cancelling = {
-  reason : string;
-  cancelled_by <json name="cancelledBy"> : string;
-}
-
 type async_request_lost = {
   reason : string;
 }
@@ -45,7 +40,6 @@ type async_request_done = {
 
 type async_request_status = [
   | AsyncRequestInFlight <json name="AsyncRequestInFlight"> of async_request_in_flight
-  | AsyncRequestCancelling <json name="AsyncRequestCancelling"> of async_request_cancelling
   | AsyncRequestLost <json name="AsyncRequestLost"> of async_request_lost
   | AsyncRequestCancelled <json name="AsyncRequestCancelled"> of async_request_cancelled
   | AsyncRequestPersistenceFailed <json name="AsyncRequestPersistenceFailed"> of async_request_persistence_failed

@@ -1,61 +1,10 @@
-open Keeper_types_profile
 open Keeper_msg_async_types
-
-type worker_outcome =
-  | Worker_finished of tool_result
-  | Worker_interrupted of {reason : string}
-
-let worker_finished result = Worker_finished result
-let worker_interrupted ~reason = Worker_interrupted {reason}
-
-type durable_queued_proof = { queued_entry : entry }
-
-type canonical_queued_error =
-  | Canonical_queued_absent
-  | Canonical_queued_unreadable of string
-  | Canonical_queued_access_rejected of access_rejection
-  | Canonical_queued_runtime_nonqueued of request_status
-  | Canonical_queued_publication_ambiguous of request_status
-  | Canonical_queued_runtime_conflict
-  | Canonical_queued_not_queued of request_status
-  | Canonical_queued_noncanonical_location of request_status
-
-let worker_cancel_source_to_string = function
-  | Operator_request -> "operator"
-  | Runtime_cancellation -> "runtime"
-;;
 
 let same_entry_record = Keeper_msg_async_record.same_entry_record
 let status_to_string = Keeper_msg_async_record.status_to_string
 let access_rejection_to_json = Keeper_msg_async_record.access_rejection_to_json
 let submit_error_to_json = Keeper_msg_async_record.submit_error_to_json
 let submit_outcome_to_json = Keeper_msg_async_record.submit_outcome_to_json
-let cancel_result_to_json = Keeper_msg_async_record.cancel_result_to_json
-
-let durable_queued_entry proof = proof.queued_entry
-
-let canonical_queued_error_to_string = function
-  | Canonical_queued_absent -> "canonical queued request record is absent"
-  | Canonical_queued_unreadable reason ->
-    "canonical queued request record is unreadable: " ^ reason
-  | Canonical_queued_access_rejected rejection ->
-    "canonical queued request access rejected: "
-    ^ Yojson.Safe.to_string (access_rejection_to_json rejection)
-  | Canonical_queued_runtime_nonqueued status ->
-    Printf.sprintf "canonical queued proof rejected process-local status=%s"
-      (status_to_string status)
-  | Canonical_queued_publication_ambiguous status ->
-    Printf.sprintf "canonical queued proof rejected process-local terminal publication status=%s"
-      (status_to_string status)
-  | Canonical_queued_runtime_conflict ->
-    "process-local queued request differs from the canonical durable record"
-  | Canonical_queued_not_queued status ->
-    Printf.sprintf "canonical request record is not queued status=%s"
-      (status_to_string status)
-  | Canonical_queued_noncanonical_location status ->
-    Printf.sprintf "queued request record is outside the canonical active partition status=%s"
-      (status_to_string status)
-;;
 
 module Request_key = struct
   type t =
@@ -136,7 +85,6 @@ type lane_gate =
 let mu = Eio.Mutex.create ()
 let pending : entry Request_table.t = Request_table.create 16
 let transition_locks : Eio.Mutex.t Request_table.t = Request_table.create 16
-let active_switches : Eio.Switch.t Request_table.t = Request_table.create 16
 let store_transition_locks : store_transition_lock Store_transition_table.t =
   Store_transition_table.create 16
 let reserved_request_ids : unit Store_transition_table.t =

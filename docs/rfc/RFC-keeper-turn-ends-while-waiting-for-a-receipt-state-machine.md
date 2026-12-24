@@ -112,7 +112,7 @@ implementation_prs: []
 
 - **[사실]** 재시작 때 `Running` 행은 continuation 이 없으면 `Failed` 예요(`keeper_chat_operation_store.ml:3456-3459`). continuation(체크포인트, runtime retry, gate 상태)이 있으면 `Queued` 로 돌아가 재개해요(같은 파일 `requeue_continuation_with_db`). `Queued` 행은 막힌 것도 그대로 남아요.
 - **[사실]** 실행 기록 쪽에서는 `Running` 이던 기록이 재시작에서 `Recovering` 의 origin `Interrupted_execution` 으로 가는 길이 있어요(`keeper_semantic_execution.ml` `recovery_origin`). 영수증 소유는 `Settle` 이 비우고, origin 이 `Interrupted_execution` 인 `Require_reconciliation` 도 비워요. 다른 origin 의 `Require_reconciliation` 은 비우지 않아요.
-- **[사실]** 작업 취소는 요청을 건드리지 않아요. 요청을 취소하는 길은 Keeper 가 부르는 도구 하나뿐이에요. `rg 'Keeper_msg_async\.cancel' lib` 의 호출처가 `keeper_tool_composition_surface_request_control.ml:126` 하나예요. `Cancel_queued_operation` 의 처리(`keeper_owner.ml:2740-2748`)는 저장소만 써요.
+- **[사실]** 작업 취소는 요청을 건드리지 않아요. 백그라운드 요청을 취소하는 길은 없어요. `Cancel_queued_operation` 의 처리(`keeper_owner.ml:2740-2748`)는 저장소만 써요.
 
 ## 3. 상태 기계
 

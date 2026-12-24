@@ -5250,7 +5250,6 @@ let async_request_status_label :
     Async_requests_graphql_t.async_request_status -> string = function
   | Async_requests_graphql_t.AsyncRequestInFlight { phase = QUEUED } -> "queued"
   | AsyncRequestInFlight { phase = RUNNING } -> "running"
-  | AsyncRequestCancelling _ -> "cancelling"
   | AsyncRequestLost _ -> "lost"
   | AsyncRequestCancelled _ -> "cancelled"
   | AsyncRequestPersistenceFailed _ -> "persistence_failed"
@@ -5263,7 +5262,7 @@ let async_request_ok : Async_requests_graphql_t.async_request_status -> bool opt
   function
   | AsyncRequestInFlight _ -> None
   | AsyncRequestDone { ok; _ } -> Some ok
-  | AsyncRequestCancelling _ | AsyncRequestLost _ | AsyncRequestCancelled _
+  | AsyncRequestLost _ | AsyncRequestCancelled _
   | AsyncRequestPersistenceFailed _ ->
       Some false
 
@@ -5282,7 +5281,6 @@ let async_request_result_preview :
     Async_requests_graphql_t.async_request_status ->
     (string option, string) result = function
   | AsyncRequestInFlight _ -> Ok None
-  | AsyncRequestCancelling { reason; cancelled_by }
   | AsyncRequestCancelled { reason; cancelled_by } ->
       Ok (nonblank_preview (Printf.sprintf "%s (by %s)" reason cancelled_by))
   | AsyncRequestLost { reason } | AsyncRequestPersistenceFailed { reason } ->

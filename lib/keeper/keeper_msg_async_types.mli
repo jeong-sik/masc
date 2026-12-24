@@ -8,10 +8,6 @@ type persistence_target =
 type request_status =
   | Queued
   | Running
-  | Cancelling of
-      { reason : string
-      ; cancelled_by : string
-      }
   | Lost of { reason : string }
   | Cancelled of
       { reason : string
@@ -151,34 +147,7 @@ type submit_outcome =
   ; acceptance : submission_acceptance
   }
 
-type persistence_durability =
-  | Durably_committed
-  | Published_unconfirmed of { reason : string }
-
-type cancel_result =
-  | Cancellation_requested of persistence_durability
-  | Cancel_not_found
-  | Cancel_unreadable of string
-  | Cancel_rejected of access_rejection
-  | Cancel_worker_ownership_unknown of request_status
-  | Cancel_already_terminal of request_status
-  | Cancel_persistence_failed of { reason : string }
-  | Cancel_worker_signal_failed of
-      { durability : persistence_durability
-      ; reason : string
-      }
-  | Cancel_state_invariant_failed of { reason : string }
-
 (* [Worker_cancelled], not [Cancelled]: [request_status] above already binds
-   an unqualified [Cancelled] constructor with the same field names in this
-   module. A same-named constructor here would shadow it for every
-   unqualified use below and risk silently constructing the wrong type. *)
-type worker_cancel_source =
-  | Operator_request
-  | Runtime_cancellation
-
-type worker_abort_reason =
-  | Worker_cancelled of
-      { cancelled_by : worker_cancel_source
-      ; reason : string
-      }
+   an unqualified [Cancelled] constructor in this module, and a second one
+   would shadow it for every unqualified use below. *)
+type worker_abort_reason = Worker_cancelled of { reason : string }

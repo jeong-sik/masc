@@ -65,7 +65,7 @@ let test_reads_disk_only_entry () =
         ~base_path
         ~caller
         ~keeper_name:"inventory-keeper"
-        ~f:(fun _request_sw ->
+        ~f:(fun ~request_id:_ _request_sw ->
           Eio.Promise.resolve resolve_started ();
           Eio.Promise.await release;
           Masc.Keeper_types_profile.tool_result_ok "done")
@@ -103,7 +103,7 @@ let test_reads_disk_only_entry () =
 
 let await_done ~clock ~base_path request_id =
   let rec sample () =
-    match Async.poll ~base_path ~caller request_id with
+    match Async.load_canonical_request ~base_path ~caller request_id with
     | Async.Found { status = Async.Done _; _ } -> ()
     | Async.Found _ | Async.Absent | Async.Unreadable _ | Async.Rejected _ ->
       Eio.Time.sleep clock 0.01;
@@ -124,7 +124,7 @@ let test_reports_terminal_residue () =
         ~base_path
         ~caller
         ~keeper_name:"terminal-keeper"
-        ~f:(fun _request_sw ->
+        ~f:(fun ~request_id:_ _request_sw ->
           Masc.Keeper_types_profile.tool_result_ok "done")
         ()
       |> accepted_request_id
@@ -167,7 +167,7 @@ let completed_request ~clock ~base_path ~sw ~request_context =
       ~base_path
       ~caller
       ~keeper_name:"context-keeper"
-      ~f:(fun _request_sw -> Masc.Keeper_types_profile.tool_result_ok "done")
+      ~f:(fun ~request_id:_ _request_sw -> Masc.Keeper_types_profile.tool_result_ok "done")
       ()
     |> accepted_request_id
   in
@@ -219,7 +219,7 @@ let test_conflicting_partition_request_context_is_unreadable () =
     in
     Fs_compat.mkdir_p (Filename.dirname active_path);
     Yojson.Safe.to_file active_path same_context_in_another_object_order;
-    (match Async.poll ~base_path ~caller request_id with
+    (match Async.load_canonical_request ~base_path ~caller request_id with
      | Async.Found { status = Async.Done _; _ } -> ()
      | _ -> fail "request context object order changed immutable identity");
     let conflicting =
@@ -231,7 +231,7 @@ let test_conflicting_partition_request_context_is_unreadable () =
               ])
     in
     Yojson.Safe.to_file active_path conflicting;
-    match Async.poll ~base_path ~caller request_id with
+    match Async.load_canonical_request ~base_path ~caller request_id with
     | Async.Unreadable reason ->
       check
         string
@@ -260,7 +260,7 @@ let test_duplicate_request_context_is_rejected_at_submit_and_decode () =
          ~base_path
          ~caller
          ~keeper_name:"context-keeper"
-         ~f:(fun _request_sw ->
+         ~f:(fun ~request_id:_ _request_sw ->
            worker_ran := true;
            Masc.Keeper_types_profile.tool_result_ok "unexpected")
          ()
@@ -292,7 +292,7 @@ let test_duplicate_request_context_is_rejected_at_submit_and_decode () =
     Yojson.Safe.from_file terminal_path
     |> rewrite_request_context duplicate_context
     |> Yojson.Safe.to_file terminal_path;
-    match Async.poll ~base_path ~caller request_id with
+    match Async.load_canonical_request ~base_path ~caller request_id with
     | Async.Unreadable _ -> ()
     | Async.Found _ -> fail "persisted duplicate request context was decoded"
     | Async.Absent -> fail "persisted duplicate request context disappeared"
@@ -318,7 +318,7 @@ let test_non_json_numbers_are_rejected_at_submit_and_decode () =
              ~base_path
              ~caller
              ~keeper_name:"context-keeper"
-             ~f:(fun _request_sw ->
+             ~f:(fun ~request_id:_ _request_sw ->
                incr worker_runs;
                Masc.Keeper_types_profile.tool_result_ok "unexpected")
              ()
@@ -345,7 +345,7 @@ let test_non_json_numbers_are_rejected_at_submit_and_decode () =
     Yojson.Safe.from_file terminal_path
     |> rewrite_request_context (`Assoc [ "invalid_number", `Intlit "not-a-number" ])
     |> Yojson.Safe.to_file terminal_path;
-    match Async.poll ~base_path ~caller request_id with
+    match Async.load_canonical_request ~base_path ~caller request_id with
     | Async.Unreadable _ -> ()
     | Async.Found _ -> fail "persisted non-JSON request context number was decoded"
     | Async.Absent -> fail "persisted non-JSON request context number disappeared"

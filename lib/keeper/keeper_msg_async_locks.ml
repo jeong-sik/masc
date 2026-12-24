@@ -14,7 +14,6 @@ type request_ops =
       -> (unit, Keeper_fs.durable_remove_error) result
   ; generate_request_id : unit -> string
   ; before_integrity_projection : unit -> unit
-  ; signal_cancel : Eio.Switch.t -> exn -> unit
   }
 
 let production_request_ops =
@@ -31,7 +30,6 @@ let production_request_ops =
   ; generate_request_id =
       (fun () -> Random_id.prefixed ~prefix:"kmsg-" ~bytes:16)
   ; before_integrity_projection = (fun () -> ())
-  ; signal_cancel = Eio.Switch.fail
   }
 
 let with_store_transition_lock ~base_path ~request_id f =
@@ -349,9 +347,6 @@ let with_keeper_persistence_lock ?wait_budget ~base_path ~keeper_name f =
     f
 ;;
 
-exception CancelledByOperator
-exception Worker_preempted of string
-exception Worker_already_settled of entry
 let server_background_switch () =
   match Eio_context.get_root_switch_opt () with
   | Some sw -> Ok sw

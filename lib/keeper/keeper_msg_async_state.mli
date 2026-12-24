@@ -1,42 +1,12 @@
-(** The worker outcome, the canonical queued error and the process-local
-    tables of [Keeper_msg_async].
+(** The process-local tables of [Keeper_msg_async].
 
-    [worker_outcome] is what a background worker reports: it finished or it
-    was interrupted.
-    [durable_queued_proof] holds a queued entry read from its durable record,
-    and [canonical_queued_error] says why no such record can be used;
-    [canonical_queued_error_to_string] renders it. The functions taken over
-    from [Keeper_msg_async_record] keep their names here.
-    [Request_key], [Store_transition_key] and [Keeper_lane_key] are the keys of
-    the tables that follow: the pending entries, the active switches, the
-    reserved request ids and the lock registries. [mu] is the one mutex that
-    the code of [Keeper_msg_async] takes around changes to these tables.
+    The functions taken over from [Keeper_msg_async_record] keep their names
+    here. [Request_key], [Store_transition_key] and [Keeper_lane_key] are the
+    keys of the tables that follow: the pending entries, the reserved request
+    ids and the lock registries. [mu] is the one mutex that the code of
+    [Keeper_msg_async] takes around changes to these tables.
     [Keeper_msg_async] includes this module. *)
-open Keeper_types_profile
 open Keeper_msg_async_types
-
-type worker_outcome =
-  | Worker_finished of tool_result
-  | Worker_interrupted of {reason : string}
-
-val worker_finished : tool_result -> worker_outcome
-
-val worker_interrupted : reason:string -> worker_outcome
-
-type durable_queued_proof = { queued_entry : entry }
-
-type canonical_queued_error =
-  | Canonical_queued_absent
-  | Canonical_queued_unreadable of string
-  | Canonical_queued_access_rejected of access_rejection
-  | Canonical_queued_runtime_nonqueued of request_status
-  | Canonical_queued_publication_ambiguous of request_status
-  | Canonical_queued_runtime_conflict
-  | Canonical_queued_not_queued of request_status
-  | Canonical_queued_noncanonical_location of request_status
-
-val worker_cancel_source_to_string :
-  worker_cancel_source -> string
 
 val same_entry_record : entry -> entry -> bool
 
@@ -47,12 +17,6 @@ val access_rejection_to_json : access_rejection -> Yojson.Safe.t
 val submit_error_to_json : submit_error -> Yojson.Safe.t
 
 val submit_outcome_to_json : submit_outcome -> Yojson.Safe.t
-
-val cancel_result_to_json : request_id:string -> cancel_result -> Yojson.Safe.t
-
-val durable_queued_entry : durable_queued_proof -> entry
-
-val canonical_queued_error_to_string : canonical_queued_error -> string
 
 module Request_key :
   sig
@@ -115,8 +79,6 @@ val mu : Eio.Mutex.t
 val pending : entry Request_table.t
 
 val transition_locks : Eio.Mutex.t Request_table.t
-
-val active_switches : Eio.Switch.t Request_table.t
 
 val store_transition_locks : store_transition_lock Store_transition_table.t
 

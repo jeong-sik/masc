@@ -6,7 +6,6 @@ open Keeper_msg_async_locks
 open Keeper_msg_async_store
 
 let status_after_worker_absence ~reason = function
-  | Cancelling {reason;cancelled_by} -> Cancelled {reason;cancelled_by}
   | Queued | Running -> Lost {reason}
   | (Lost _ | Cancelled _ | Persistence_failed _ | Done _) as terminal -> terminal
 
@@ -229,7 +228,7 @@ let recover_record_path ~base_path ~request_id path report =
             | Cancelled _ | Done _ | Persistence_failed _ ->
               { report with finalized = report.finalized + 1 }
             | Lost _ -> { report with lost = report.lost + 1 }
-            | Queued | Running | Cancelling _ ->
+            | Queued | Running ->
               { (record_error ~store:Active_store ~path ~request_id
                    ~keeper_name:entry.keeper_name
                    (Recovery_persistence_failed "worker absence did not settle the request") report) with

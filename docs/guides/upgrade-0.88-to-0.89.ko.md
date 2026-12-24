@@ -548,6 +548,7 @@ Keeper마다 두 숫자가 같아야 합니다. 디스크 여유가 모자라면
 ```sh
 # [백업-2]
 LINKED="${BACKUP%.tar}-linked.txt"
+: "${R:?[백업-1]부터 실행하세요}" "${BACKUP:?[백업-1]부터 실행하세요}" &&
 python3 - "$R" > "$LINKED" <<'PY'
 import os, sys
 

@@ -33,7 +33,7 @@ const enriched = enrichQuotaScopes({
 const resolved: OverviewRead<RuntimeResolvedPayload> = {
   kind: 'ready',
   data: {
-    config_path: null, default_route: null, spare_lane: null, default_runtime: null, runtimes, lanes: [],
+    default_route: null, spare_lane: null, default_runtime: null, runtimes, lanes: [],
     exact_lanes: { state: 'read', lanes: [] }, assignments: [],
   },
 }

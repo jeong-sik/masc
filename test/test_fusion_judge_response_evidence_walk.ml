@@ -119,5 +119,5 @@ let scenario () = with_workspace (fun work ->
     (String_util.contains_substring detail(field "evidence_id"row|>Yojson.Safe.Util.to_string));
    check bool "seat failure never exposes response bytes"false(String.contains detail '~')
   |Panel_attempt_failed _
-  |Judge_attempt_failed(Timeout|Provider_error _|Empty_response _|Empty_result|Build_error _|Panels_unavailable _|Unknown_route _|Route_unavailable _)->fail "actual parser failure was reclassified")route.failed_attempts records)
+  |Judge_attempt_failed(Timeout|Provider_error _|Empty_response _|Empty_result|Build_error _|Panels_unavailable _|Unknown_route _)->fail "actual parser failure was reclassified")route.failed_attempts records)
 let ()=run "actual Fusion judge evidence"["controlled official candidate walk",[test_case "two failures survive third success" `Quick scenario]]

@@ -248,9 +248,9 @@ let test_person_side_table () =
         Fun.protect
           ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
           (fun () ->
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
-             | Error msg -> Alcotest.failf "init_default_strict failed: %s" msg);
+             | Error msg -> Alcotest.failf "init_default failed: %s" msg);
             (* Note: person_runtime_root does NOT exist beforehand; lookup must create it. *)
             let person_root = Layout.person_runtime_root ~base_path ~namespace in
             Alcotest.(check bool)
@@ -294,7 +294,7 @@ let test_person_side_table () =
             (* A personal account home is created on first use and can
                yield across publication. Neither version has a cached row. *)
             let first_route = Runtime.Routing.capture () in
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "initial concurrent reload failed: %s" msg);
             let delayed =
@@ -338,7 +338,7 @@ let test_person_side_table () =
                  "lane has person runtime"
                  [ runtime_id_str ]
                  (Runtime_lane.ordered_candidates lane)
-             | `Unavailable _ | `Missing ->
+             | `Missing ->
                Alcotest.fail "resolve_assignment failed for person runtime");
             (match Runtime.resolve_assignment "main" with
              | `Lane lane ->
@@ -346,7 +346,7 @@ let test_person_side_table () =
                  "an operator's order resolves as a host assignment"
                  [ "operator_cli.first" ]
                  (Runtime_lane.ordered_candidates lane)
-             | `Unavailable _ | `Missing ->
+             | `Missing ->
                Alcotest.fail "an operator's order must resolve as a host assignment");
             (* Entrypoint 4 + candidate_backpressure preservation across reload. *)
             Runtime_candidate_backpressure.note_rate_limit
@@ -361,7 +361,7 @@ let test_person_side_table () =
                  snap_unassigned
                  (Runtime.keeper_dispatch_snapshot ~keeper_name:"kp-ghost"));
             write_runtime_toml toml_path ~operator_home ~operator_effort:"high" ~max_context:1000000;
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "reload with another operator step failed: %s" msg);
             let rt2 =
@@ -396,7 +396,7 @@ let test_person_side_table () =
             (* The workspace's cap holds for a person too, and another window
                issues a fresh candidate_backpressure cell. *)
             write_runtime_toml toml_path ~operator_home ~operator_effort:"high" ~max_context:500000;
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "modified reload failed: %s" msg);
             let rt3 =
@@ -427,7 +427,7 @@ let test_person_side_table () =
             let old_runtime = Option.get (old_lookup runtime_id_str) in
             Alcotest.(check bool) "previous turn keeps its materialized binding" true
               (old_runtime == rt2);
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "same binding reload failed: %s" msg);
             let rt4 = Option.get (Runtime.get_runtime_by_id runtime_id_str) in
@@ -454,7 +454,7 @@ let test_person_side_table () =
               true
               (match Runtime.resolve_assignment_for_keeper ~keeper_name:"kp-alice" (Runtime.get_default_route ()) with
                | `Missing -> true
-               | `Lane _ | `Unavailable _ -> false);
+               | `Lane _ -> false);
             let op_name = get (Engine_name.of_string "op-side-table") in
             (match Authz_keeper.register_operator zone ~author:Authz_records.Author.Local_operator op_name with
              | Ok () -> ()
@@ -468,7 +468,7 @@ let test_person_side_table () =
               true
               (match Runtime.resolve_assignment_for_keeper ~keeper_name:"op-side-table" runtime_id_str with
                | `Missing -> true
-               | `Lane _ | `Unavailable _ -> false);
+               | `Lane _ -> false);
             (* RFC operator-keeper-runtime-over-mcp D2: the MCP tool refuses a
                person's runtime to an operator Keeper and does not offer it. *)
             let before_assign = In_channel.with_open_bin toml_path In_channel.input_all in
@@ -673,7 +673,7 @@ tools-support = false
                get it. *)
             write_runtime_toml toml_path ~operator_home ~operator_effort:"low" ~efforts:[ "low" ]
               ~max_context:500000;
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "reload without the person's effort failed: %s" msg);
             Alcotest.(check bool)
@@ -695,7 +695,7 @@ tools-support = false
                   true
                   (match resolved with
                    | `Missing -> true
-                   | `Lane _ | `Unavailable _ -> false))
+                   | `Lane _ -> false))
               [ "and resolves to nothing", Runtime.resolve_assignment runtime_id_str
               ; ( "for her Keeper too"
                 , Runtime.resolve_assignment_for_keeper ~keeper_name:"kp-alice" runtime_id_str )
@@ -705,7 +705,7 @@ tools-support = false
               []
               (ordered_ids ~keeper_name:"kp-alice" runtime_id_str);
             write_runtime_toml toml_path ~operator_home ~operator_effort:"high" ~max_context:500000;
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "reload with the person's effort back failed: %s" msg);
             Alcotest.(check bool)
@@ -739,7 +739,7 @@ tools-support = false
               (Option.is_none (old_lookup runtime_id_str));
             (match Runtime.resolve_assignment runtime_id_str with
              | `Missing -> ()
-             | `Lane _ | `Unavailable _ ->
+             | `Lane _ ->
                Alcotest.fail "uncertain zone resolve_assignment must fail closed")))
   )
 ;;

@@ -88,7 +88,6 @@ function propsFor(
     resolved: {
       kind: 'ready',
       data: {
-        config_path: null,
         default_route: null,
         spare_lane: null,
         default_runtime: null,

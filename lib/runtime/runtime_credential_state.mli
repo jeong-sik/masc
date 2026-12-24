@@ -22,11 +22,6 @@ val best : t list -> t
 val key_missing : t -> bool
 (** No key, or no credential declared at all (RFC quotas D4, order 1). *)
 
-val is_operator_ready : t -> bool
-(** Whether an operator lane can call a runtime with this credential state
-    without a person's per-turn credential: {!Configured}, {!Not_required}, or
-    {!Client_managed}. *)
-
 val home_unread : Runtime_instance.t -> bool
 (** MASC cannot use the [config.toml] in the client home of the runtime. *)
 

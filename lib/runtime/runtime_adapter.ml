@@ -590,8 +590,8 @@ let warn_for_dropped_model_capabilities ~(model_name : string) (caps : Runtime_s
     document admission. Document admission also reaches the serializer, rather
     than being a second decision made only by the Keeper. Vision input
     overrides live on {!Runtime_instance.effective_media_capabilities}. With no
-    declaration and no catalog answer the normal startup gate still rejects the
-    binding. *)
+    declaration and no catalog answer a save refuses the step that asks for the
+    model, and a boot goes past it. *)
 let declared_capabilities_override_of_model_spec
       ~(wire : Llm_provider.Provider_kind.t)
       ~(catalog_answer : Llm_provider.Capabilities.catalog_answer)

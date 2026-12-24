@@ -2668,36 +2668,6 @@ let runtime_resolved_toml =
    [runtime.services.codex.models.sol]\n\
    max-context = 400000\n"
 
-let test_runtime_without_a_body_deadline () =
-  with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
-  let config_path = Filename.concat base_path "runtime.toml" in
-  write_raw config_path
-    (runtime_resolved_toml
-     ^ {|
-[providers.rr_http]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:9/v1"
-[runtime.orders.http]
-steps = [{ service = "rr_http", model = "reader" }]
-[runtime.services.rr_http.models.reader]
-max-context = 32000
-tools-support = true
-|});
-  ok_or_fail "load fixture" (Runtime.init_default ~config_path);
-  let open Yojson.Safe.Util in
-  let missing =
-    exec_ok ~config {|{ runtimeResolved { runtimes { runtimeId exactBodyDeadlineMissing } } }|}
-    |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
-    |> List.filter_map (fun row ->
-      if row |> member "exactBodyDeadlineMissing" |> to_bool
-      then Some (row |> member "runtimeId" |> to_string)
-      else None)
-  in
-  Alcotest.(check (list string)) "only the HTTP slot lacks a body deadline"
-    [ "rr_http.reader" ] missing
-
 let test_runtime_resolved_review_model_catalog () =
   with_workspace @@ fun ~base_path ~config ->
   let saved = Runtime.For_testing.snapshot () in
@@ -2768,12 +2738,9 @@ max-context = 1048576
           runtimeResolved {
             runtimes {
               runtimeId
-              credentialReady
               reviewModel {
                 modelIdentity
                 displayLabel
-                effectiveEffort
-                isAntigravity
                 status
               }
             }
@@ -2788,34 +2755,31 @@ max-context = 1048576
   in
   let runtimes = resolved |> member "runtimes" |> to_list in
   let row id = List.find (fun r -> member "runtimeId" r |> to_string = id) runtimes in
-  let check_rm id ~ready ~identity ~label ~effort ~agy ~status =
+  let check_rm id ~identity ~label ~status =
     let r = row id in
-    Alcotest.(check bool) (id ^ " credentialReady") ready (r |> member "credentialReady" |> to_bool);
     let rm = member "reviewModel" r in
     Alcotest.(check string) (id ^ " modelIdentity") identity (rm |> member "modelIdentity" |> to_string);
     Alcotest.(check string) (id ^ " displayLabel") label (rm |> member "displayLabel" |> to_string);
-    Alcotest.(check (option string)) (id ^ " effectiveEffort") effort (rm |> member "effectiveEffort" |> to_string_option);
-    Alcotest.(check bool) (id ^ " isAntigravity") agy (rm |> member "isAntigravity" |> to_bool);
     Alcotest.(check string) (id ^ " status") status (rm |> member "status" |> to_string)
   in
-  check_rm "agy_rev.gemini-4-neon-high" ~ready:true ~identity:"gemini-4-neon"
-    ~label:"gemini-4-neon high" ~effort:(Some "high") ~agy:true ~status:"ELIGIBLE";
-  check_rm "agy_rev.gemini-4-hydrogen-xhigh" ~ready:true ~identity:"gemini-4-hydrogen"
-    ~label:"gemini-4-hydrogen xhigh" ~effort:(Some "xhigh") ~agy:true ~status:"ELIGIBLE";
-  check_rm "agy_rev.gemini-4-argon-high" ~ready:true ~identity:"gemini-4-argon"
-    ~label:"gemini-4-argon high" ~effort:(Some "high") ~agy:true ~status:"ELIGIBLE";
-  check_rm "agy_rev.gemini-4-carbon-xhigh" ~ready:true ~identity:"gemini-4-carbon"
-    ~label:"gemini-4-carbon xhigh" ~effort:(Some "xhigh") ~agy:true ~status:"EFFORT_INVALID";
-  check_rm "agy_rev.gemini-4-other" ~ready:true ~identity:"gemini-4-other"
-    ~label:"gemini-4-other" ~effort:None ~agy:true ~status:"MODEL_UNSUPPORTED";
-  check_rm "agy_rev.default" ~ready:true ~identity:"default"
-    ~label:"default" ~effort:None ~agy:true ~status:"MODEL_UNSPECIFIED";
-  check_rm "agy_low.gemini-4-neon-low" ~ready:true ~identity:"gemini-4-neon"
-    ~label:"gemini-4-neon low" ~effort:(Some "low") ~agy:true ~status:"ELIGIBLE";
-  check_rm "agy_low.gemini-4-carbon-high-low" ~ready:true ~identity:"gemini-4-carbon"
-    ~label:"gemini-4-carbon high" ~effort:(Some "high") ~agy:true ~status:"EFFORT_INVALID";
-  check_rm "http_missing.claude-opus-5-6" ~ready:false ~identity:"claude-opus-5-6"
-    ~label:"claude-opus-5-6" ~effort:None ~agy:false ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-neon-high" ~identity:"gemini-4-neon"
+    ~label:"gemini-4-neon high" ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-hydrogen-xhigh" ~identity:"gemini-4-hydrogen"
+    ~label:"gemini-4-hydrogen xhigh" ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-argon-high" ~identity:"gemini-4-argon"
+    ~label:"gemini-4-argon high" ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-carbon-xhigh" ~identity:"gemini-4-carbon"
+    ~label:"gemini-4-carbon xhigh" ~status:"EFFORT_INVALID";
+  check_rm "agy_rev.gemini-4-other" ~identity:"gemini-4-other"
+    ~label:"gemini-4-other" ~status:"MODEL_UNSUPPORTED";
+  check_rm "agy_rev.default" ~identity:"default"
+    ~label:"default" ~status:"MODEL_UNSPECIFIED";
+  check_rm "agy_low.gemini-4-neon-low" ~identity:"gemini-4-neon"
+    ~label:"gemini-4-neon low" ~status:"ELIGIBLE";
+  check_rm "agy_low.gemini-4-carbon-high-low" ~identity:"gemini-4-carbon"
+    ~label:"gemini-4-carbon high" ~status:"EFFORT_INVALID";
+  check_rm "http_missing.claude-opus-5-6" ~identity:"claude-opus-5-6"
+    ~label:"claude-opus-5-6" ~status:"ELIGIBLE";
   let catalog = member "reviewModelCatalog" resolved in
   let family_ids =
     catalog |> member "families" |> to_list
@@ -2874,7 +2838,6 @@ let test_runtime_resolved_query () =
         {|{
             runtimeResolved {
               generatedAt
-              configPath
               defaultRoute
               defaultRuntime { runtimeId }
               runtimes {
@@ -2885,15 +2848,11 @@ let test_runtime_resolved_query () =
                 declaredReasoningEffort
                 transport
                 exactSlotKind
-                exactBodyDeadlineMissing
                 isLocal
                 credentialState
-                credentialReady
                 reviewModel {
                   modelIdentity
                   displayLabel
-                  effectiveEffort
-                  isAntigravity
                   status
                 }
                 supportsImageInput
@@ -2930,13 +2889,6 @@ let test_runtime_resolved_query () =
                   __typename
                   ... on RuntimeAssignmentLane { laneId }
                   ... on RuntimeAssignmentMissing { missing }
-                  ... on RuntimeAssignmentUnavailable {
-                    runtimeId
-                    message
-                    providerId
-                    providerLabel
-                    modelId
-                  }
                 }
               }
             }
@@ -2972,14 +2924,9 @@ let test_runtime_resolved_query () =
             (row |> member "transport" |> to_string);
           Alcotest.(check string) (r.runtime_id ^ " exactSlotKind: an official client is a CLI slot") "CLI"
             (row |> member "exactSlotKind" |> to_string);
-          Alcotest.(check bool) (r.runtime_id ^ " CLI slots need no HTTP deadline")
-            false (row |> member "exactBodyDeadlineMissing" |> to_bool);
           Alcotest.(check string) (r.runtime_id ^ " credentialState")
             (credential_state_name r.credential_state)
             (row |> member "credentialState" |> to_string);
-          Alcotest.(check bool) (r.runtime_id ^ " credentialReady")
-            r.credential_ready
-            (row |> member "credentialReady" |> to_bool);
           Alcotest.(check string) (r.runtime_id ^ " reviewModel.modelIdentity")
             r.review_model.model_identity
             (row |> member "reviewModel" |> member "modelIdentity" |> to_string);
@@ -13878,9 +13825,7 @@ let () =
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
             `Quick test_runtime_resolved_query
-        ; test_case "only an HTTP slot can lack a body deadline"
-            `Quick test_runtime_without_a_body_deadline
-        ; test_case "review model identity, labels, effort eligibility and readiness come from server catalog SSOT"
+        ; test_case "review model identity, labels and effort eligibility come from server catalog SSOT"
             `Quick test_runtime_resolved_review_model_catalog
         ] )
     ; ( "worldMemory"

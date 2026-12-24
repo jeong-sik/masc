@@ -391,9 +391,7 @@ type walk_order =
 (** Why a fresh walk would not dispatch the assignment at all, as
     [run_named] refuses it. *)
 type assignment_refusal =
-  | Assignment_missing  (** The id names no configured lane or runtime. *)
-  | Catalog_unavailable of Runtime.missing_catalog_model
-      (** The configured identity has no capability catalog entry. *)
+  | Assignment_missing  (** No order has the name, and no runtime the id. *)
 
 val assignment_refusal_to_string : assignment_refusal -> string
 

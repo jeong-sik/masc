@@ -97,7 +97,7 @@ let assignment_rows (view : View.t) =
           | Default -> "default")
        , match resolved with
          | Assignment_lane id -> id
-         | Assignment_unavailable _ | Assignment_missing -> failf "%s has no lane" keeper ))
+         | Assignment_missing -> failf "%s has no lane" keeper ))
     view.assignments
 ;;
 

@@ -326,8 +326,8 @@ let test_claude_without_the_key_of_its_file () =
     (claude_then_codex ~claude ~codex:(Filename.concat root "valid-codex")
      ^ "[providers.claude.credentials]\ntype = \"file\"\npath = \"/nowhere/no-such-key\"\n");
   (match Runtime.init_default_degraded_report ~config_path with
-   | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
-   | Error error -> fail (Runtime.strict_init_error_to_string error));
+   | Ok () -> ()
+   | Error error -> fail error);
   (match run () with
    | V.Vo_ok reading ->
      check string "the next account reads it" "fallback.vision-request-model" reading.runtime_id

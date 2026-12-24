@@ -191,10 +191,10 @@ let test_a_spent_account_leaves_the_other_open () =
 let start ~path label text =
   Fs_compat.save_file path text;
   match Runtime.init_default_degraded_report ~config_path:path with
-  | Ok (Runtime.Initialized | Initialized_degraded _) ->
+  | Ok () ->
     Server_runtime_bootstrap.publish_exact_output_registry ()
   | Error error ->
-    failf "%s kept the server down: %s" label (Runtime.strict_init_error_to_string error)
+    failf "%s kept the server down: %s" label error
 ;;
 
 let save ~path text = Runtime.validate_config_text ~runtime_config_path:path text

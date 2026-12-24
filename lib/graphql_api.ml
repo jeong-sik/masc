@@ -10590,14 +10590,6 @@ let runtime_review_model_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (rm : Runtime_resolved_view.review_model) -> rm.display_label)
-      ; Schema.field "effectiveEffort"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (rm : Runtime_resolved_view.review_model) -> rm.effective_effort)
-      ; Schema.field "isAntigravity"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (rm : Runtime_resolved_view.review_model) -> rm.is_antigravity)
       ; Schema.field "status"
           ~typ:(Schema.non_null runtime_review_model_status_typ)
           ~args:Arg.[]
@@ -10667,10 +10659,6 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null exact_slot_kind_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.exact_slot_kind)
-      ; Schema.field "exactBodyDeadlineMissing"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.exact_body_deadline_missing)
       ; Schema.field "isLocal"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
@@ -10679,10 +10667,6 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null runtime_credential_state_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.credential_state)
-      ; Schema.field "credentialReady"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.credential_ready)
       ; Schema.field "reviewModel"
           ~typ:(Schema.non_null runtime_review_model_typ)
           ~args:Arg.[]
@@ -10860,34 +10844,6 @@ let runtime_assignment_lane_typ =
           ~resolve:(fun _ (lane_id : string) -> lane_id)
       ]
 
-let runtime_assignment_unavailable_typ =
-  Schema.obj "RuntimeAssignmentUnavailable"
-    ~fields:
-      [ Schema.field "runtimeId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime.missing_catalog_model) -> m.runtime_id)
-      ; Schema.field "message"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime.missing_catalog_model) ->
-            "Capability catalog entry unavailable: "
-            ^ Runtime.missing_catalog_model_to_string m)
-      ; Schema.field "providerId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime.missing_catalog_model) -> m.provider_id)
-      ; Schema.field "providerLabel"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime.missing_catalog_model) ->
-            m.provider_label)
-      ; Schema.field "modelId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime.missing_catalog_model) -> m.model_id)
-      ]
-
 let runtime_assignment_missing_typ =
   Schema.obj "RuntimeAssignmentMissing"
     ~fields:
@@ -10904,18 +10860,12 @@ let runtime_assignment_resolution_typ :
 let assignment_as_lane =
   Schema.add_type runtime_assignment_resolution_typ runtime_assignment_lane_typ
 
-let assignment_as_unavailable =
-  Schema.add_type runtime_assignment_resolution_typ
-    runtime_assignment_unavailable_typ
-
 let assignment_as_missing =
   Schema.add_type runtime_assignment_resolution_typ
     runtime_assignment_missing_typ
 
 let wrap_assignment_resolution = function
   | Runtime_resolved_view.Assignment_lane lane_id -> assignment_as_lane lane_id
-  | Runtime_resolved_view.Assignment_unavailable missing ->
-      assignment_as_unavailable missing
   | Runtime_resolved_view.Assignment_missing -> assignment_as_missing ()
 
 let runtime_keeper_assignment_typ =
@@ -10949,10 +10899,6 @@ let runtime_resolved_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_generated_at)
-      ; Schema.field "configPath"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.config_path)
       ; Schema.field "defaultRoute"
           ~typ:Schema.string
           ~args:Arg.[]

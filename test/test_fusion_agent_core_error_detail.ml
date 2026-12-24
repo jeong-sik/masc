@@ -166,8 +166,6 @@ let test_panel_failure_yojson_round_trips_current_shapes () =
     (Fusion_types.Invalid_structured_response "not an object");
   check_round_trip "invalid timeout" (Fusion_types.Invalid_timeout_s 0.5);
   check_round_trip "unknown route" (Fusion_types.Unknown_route "fusion-judge");
-  check_round_trip "route unavailable"
-    (Fusion_types.Route_unavailable "ollama_cloud.x (ollama_cloud/x)");
   Alcotest.(check bool)
     "detail empty response serializes as tagged payload, not legacy string"
     true

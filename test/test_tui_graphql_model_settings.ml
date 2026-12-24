@@ -103,11 +103,9 @@ let with_server use =
       Fs_compat.mkdir_p (Filename.dirname path);
       Out_channel.with_open_bin path (fun out -> output_string out file);
       match Runtime.init_default_degraded_report ~config_path:path with
-      | Ok Runtime.Initialized -> use config
-      | Ok (Runtime.Initialized_degraded _) ->
-          fail "the server left out a model of the settings"
+      | Ok () -> use config
       | Error error ->
-          failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error))
+          failf "the server did not come up: %s" error)
 
 let read config ~query decode =
   let answer =

@@ -192,9 +192,9 @@ let with_route use =
        let write text = Out_channel.with_open_bin config (fun out -> output_string out text) in
        write file;
        (match Runtime.init_default_degraded_report ~config_path:config with
-        | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+        | Ok () -> ()
         | Error error ->
-          failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error));
+          failf "the server did not come up: %s" error);
        Server_runtime_bootstrap.publish_exact_output_registry ();
        let router =
          Server_routes_http_routes_dashboard.add_routes

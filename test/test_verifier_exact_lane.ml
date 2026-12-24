@@ -811,95 +811,6 @@ let test_lane_resolution_preserves_frozen_order_and_drops_rejected_slots () =
       slots
 ;;
 
-(* verifier_exact, 2026-09-02: an operator put the keeper-turn runtime id
-   ollama_cloud.ollama-cloud-deepseek-v4-flash-0731 in the lane, and the boot
-   report said the catalog had moved on. The diagnosis has to say which of
-   the two registries the id belongs to. *)
-let test_rejected_slot_diagnosis_names_a_runtime_id () =
-  let slot : Runtime_exact_output_registry.rejected_slot =
-    { lane_id = "verifier_exact"
-    ; position = 2
-    ; slot_id = "ollama_cloud.ollama-cloud-deepseek-v4-flash-0731"
-    }
-  in
-  let as_runtime id =
-    if String.equal id slot.slot_id then Some ("ollama_cloud", "deepseek-v4-flash:0731") else None
-  in
-  let classify ~declared_target_rejected ~configured_runtime =
-    Runtime_exact_output_registry.For_testing.classify_rejected_slot
-      slot
-      ~declared_target_rejected
-      ~configured_runtime
-  in
-  (match classify ~declared_target_rejected:(fun _ -> false) ~configured_runtime:as_runtime with
-   | Runtime_exact_output_registry.Configured_runtime_only { provider_id; api_name } ->
-     Alcotest.(check string) "provider" "ollama_cloud" provider_id;
-     Alcotest.(check string) "api-name" "deepseek-v4-flash:0731" api_name
-   | Runtime_exact_output_registry.Declared_target_binding_rejected
-   | Runtime_exact_output_registry.Unknown_to_both_registries ->
-     Alcotest.fail "a slot that is a configured runtime id must be diagnosed as one");
-  (* A declared target whose binding was rejected wins over the runtime
-     lookup even when the same string is also a runtime id. *)
-  (match classify ~declared_target_rejected:(fun _ -> true) ~configured_runtime:as_runtime with
-   | Runtime_exact_output_registry.Declared_target_binding_rejected -> ()
-   | Runtime_exact_output_registry.Configured_runtime_only _
-   | Runtime_exact_output_registry.Unknown_to_both_registries ->
-     Alcotest.fail "a declared target with a rejected binding must be named as such");
-  (match classify ~declared_target_rejected:(fun _ -> false) ~configured_runtime:(fun _ -> None) with
-   | Runtime_exact_output_registry.Unknown_to_both_registries -> ()
-   | Runtime_exact_output_registry.Configured_runtime_only _
-   | Runtime_exact_output_registry.Declared_target_binding_rejected ->
-     Alcotest.fail "an id no registry knows is unknown to both");
-  (* Through a published registry: the fixture snapshot rejects no binding,
-     so the verdict comes from the runtime lookup alone. *)
-  let snapshot = load_verifier_snapshot () in
-  (match
-     Runtime.publish_exact_output_registry ~cli_runtime_ids:[ "official.verifier" ]
-       ~lanes:
-         [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
-           ; enabled = true
-           ; steps = Own []
-           ; slot_ids = [ "http.verifier-a"; "verifier-missing" ]
-           ; max_output_tokens = Some 4_096
-           }
-         ]
-       snapshot
-   with
-   | Ok _ -> ()
-   | Error detail -> Alcotest.failf "lane publication failed: %s" detail);
-  match Runtime_exact_output_registry.current () with
-  | Error error ->
-    Alcotest.failf
-      "registry should be published: %s"
-      (Runtime_exact_output_registry.publication_error_to_string error)
-  | Ok registry ->
-    (match Runtime_exact_output_registry.rejected_slots registry with
-     | [ rejected ] ->
-       Alcotest.(check string) "rejected slot" "verifier-missing" rejected.slot_id;
-       (match
-          Runtime_exact_output_registry.diagnose_rejected_slot
-            (Runtime_exact_output_registry.resolver_snapshot registry)
-            rejected
-            ~configured_runtime:(fun _ -> None)
-        with
-        | Runtime_exact_output_registry.Unknown_to_both_registries -> ()
-        | Runtime_exact_output_registry.Configured_runtime_only _
-        | Runtime_exact_output_registry.Declared_target_binding_rejected ->
-          Alcotest.fail "a slot no registry knows is unknown to both");
-       (match
-          Runtime_exact_output_registry.diagnose_rejected_slot
-            (Runtime_exact_output_registry.resolver_snapshot registry)
-            rejected
-            ~configured_runtime:(fun _ -> Some ("ollama_cloud", "deepseek-v4-flash:0731"))
-        with
-        | Runtime_exact_output_registry.Configured_runtime_only _ -> ()
-        | Runtime_exact_output_registry.Unknown_to_both_registries
-        | Runtime_exact_output_registry.Declared_target_binding_rejected ->
-          Alcotest.fail "a runtime id with no same-id target is Configured_runtime_only")
-     | slots ->
-       Alcotest.failf "expected one rejected slot, got %d" (List.length slots))
-;;
-
 (* ------------------------------------------------------------ *)
 (* A cli slot that cannot judge (#37179)                        *)
 (* ------------------------------------------------------------ *)
@@ -1215,10 +1126,6 @@ let () =
             "resolution preserves frozen order and drops rejected slots"
             `Quick
             test_lane_resolution_preserves_frozen_order_and_drops_rejected_slots
-        ; Alcotest.test_case
-            "rejected slot diagnosis names a runtime id"
-            `Quick
-            test_rejected_slot_diagnosis_names_a_runtime_id
         ] )
     ; ( "cli slots that cannot judge"
       , [ Alcotest.test_case

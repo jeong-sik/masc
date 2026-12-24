@@ -993,7 +993,7 @@ let test_the_json_carries_the_walk_and_each_place () =
       { forecast with walk = Error Keeper_turn_driver.Assignment_missing; candidates = [] }
   in
   Alcotest.(check string) "a refused walk says why"
-    "the assignment names no configured lane or runtime"
+    "the assignment names neither an order nor a person's runtime"
     (refused |> member "walk" |> member "refusal" |> to_string)
 
 let () =

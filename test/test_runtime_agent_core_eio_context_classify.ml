@@ -47,7 +47,9 @@ let test_other_config_field_excluded () =
   assert (
     not
       (R.is_eio_context_error
-         (R.runtime_catalog_error_to_core_error "Eio switch not available")))
+         (Agent_core.Error.Config
+            (Agent_core.Error.InvalidConfig
+               { field = "runtime_id"; detail = "Eio switch not available" }))))
 
 (* Non-Config error families are never eio-context, even when their message
    contains the phrase. *)

@@ -1891,7 +1891,7 @@ let test_runtimes_on_one_account_that_disagree_are_refused () =
        close_out oc;
        match Runtime.init_default_degraded_report ~config_path:path with
        | Ok _ -> fail "a load with two allowances on one account should be refused"
-       | Error error -> names_both "the load" (Runtime.strict_init_error_to_string error))
+       | Error error -> names_both "the load" error)
 ;;
 
 let render_parse_errors errs =
@@ -2272,7 +2272,7 @@ let test_runtime_capability_gate_uses_provider_qualified_catalog () =
     (fun () ->
        with_model_catalog_content catalog @@ fun () ->
        with_temp_runtime_toml runtime_toml (fun path ->
-         match Runtime.init_default_strict ~config_path:path with
+         match Runtime.init_default ~config_path:path with
          | Error msg ->
            failf
              "provider-qualified catalog row should satisfy strict runtime \
@@ -2931,61 +2931,6 @@ let test_a_save_adding_a_gap_names_only_the_added_one () =
     check bool "the gap already on disk is not" false
       (String_util.contains_substring detail "[runtime.exact_output_lanes.librarian_exact]");
     check string "nothing is written" gap_on_disk written
-;;
-
-(* F5: catalog degradation and gaps together. terminal_reason keeps naming
-   the catalog, and the reasons the health rollup reads name both. *)
-let test_catalog_and_gap_degradation_name_both_reasons () =
-  let degradation : Runtime.startup_degradation =
-    { report =
-        { config_path = "runtime.toml"
-        ; missing_models =
-            [ { runtime_id = "local.missing"
-              ; provider_id = "local"
-              ; provider_label = "local"
-              ; model_id = "missing"
-              }
-            ]
-        }
-    ; configured_default_runtime_id = "local.sample"
-    ; disabled_runtime_ids = [ "local.missing" ]
-    ; unavailable_assignments = []
-    }
-  in
-  let exact_slots : Runtime_config_error.exact_slot_degradation =
-    { gaps = [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; slot_id = "local.sample"; provider_id = "local" } ]
-    ; emptied_lane_ids = [ "librarian_exact" ]
-    }
-  in
-  let json =
-    Runtime.startup_degradation_to_yojson
-      ~exact_slots
-      ~exact_registry_stale:None
-      ~passed_over:[]
-      ~accounts:[]
-      (Some degradation)
-  in
-  let open Yojson.Safe.Util in
-  check string "terminal_reason keeps the catalog" "missing_agent_core_catalog_models"
-    (json |> member "terminal_reason" |> to_string);
-  check (list string) "the reasons name both causes"
-    [ "missing_agent_core_catalog_models"; "exact_slot_body_deadline_absent" ]
-    (json |> member "operator_action_reasons" |> to_list |> List.map to_string);
-  check (list string) "the emptied lane is listed" [ "librarian_exact" ]
-    (json |> member "exact_lanes_emptied_by_body_deadline_gaps" |> to_list
-     |> List.map to_string);
-  let rollup =
-    Server_health_rollup.operator_summary
-      ~sections:[ "runtime_startup_degradation", json ]
-      ~keeper_config_schema_status:"ok"
-      ~keeper_config_schema_blocking:false
-      ~keeper_config_schema_terminal_reason:""
-      ~keeper_config_operator_action_required:false
-  in
-  check bool "the health rollup names the gaps" true
-    (List.mem
-       "runtime_startup_degradation:exact_slot_body_deadline_absent"
-       rollup.Server_health_rollup.operator_action_reasons)
 ;;
 
 (* The other half of masc#28403: the binding namespace is now the set of
@@ -3978,7 +3923,7 @@ tools-support = false
         let first =
           match assignment with
           | `Lane lane -> List.hd (Runtime_lane.ordered_candidates lane)
-          | `Missing | `Unavailable _ -> fail "initial route did not resolve"
+          | `Missing -> fail "initial route did not resolve"
         in
         check string "the budget starts from the captured lane" "local.a" first;
         check bool "concurrent reload cannot substitute a different binding" true
@@ -3989,7 +3934,7 @@ tools-support = false
         check_published before;
         let candidates snapshot = match snapshot.Runtime.rs_resolve_assignment "primary" with
           | `Lane lane -> Runtime_lane.ordered_candidates lane
-          | `Missing | `Unavailable _ -> fail "declared primary lane did not resolve" in
+          | `Missing -> fail "declared primary lane did not resolve" in
         check (list string) "captured resolver retains the old lane order"
           ["local.a"; "local.b"] (candidates before);
         check (list string) "new resolver follows the reloaded lane order"
@@ -5261,8 +5206,6 @@ let () =
             test_an_existing_gap_does_not_block_an_unrelated_save;
           test_case "a save adding a gap names only the added one" `Quick
             test_a_save_adding_a_gap_names_only_the_added_one;
-          test_case "catalog and gap degradation name both reasons" `Quick
-            test_catalog_and_gap_degradation_name_both_reasons;
           test_case "non-provider top-level namespaces are not bindings" `Quick
             test_non_provider_namespaces_are_not_bindings;
           test_case "of_binding reports an undeclared provider" `Quick

@@ -34,11 +34,6 @@ type review_model =
   ; display_label : string
         (** Server-projected display label for this runtime's model and
             effective effort. *)
-  ; effective_effort : string option
-        (** The effort in the catalog effort suffix of the model ID, else the
-            one that the step states. *)
-  ; is_antigravity : bool
-        (** Whether this runtime uses the Antigravity ACP driver. *)
   ; status : review_model_status
   }
 
@@ -65,13 +60,9 @@ type runtime =
   ; exact_slot_kind : exact_slot_kind
   ; is_local : bool
   ; credential_state : Runtime_credential_state.t
-  ; credential_ready : bool
-        (** Whether an operator lane can call this runtime without a person's
-            per-turn credential ({!Runtime_credential_state.is_operator_ready}). *)
   ; review_model : review_model
   ; supports_image_input : bool
   ; supports_image_output : bool
-  ; exact_body_deadline_missing : bool
   ; standing : Runtime_standing.standing
   ; last_answered : Runtime_candidate_backpressure.answered option
   ; admission : Runtime_admission.t option
@@ -110,7 +101,6 @@ type exact_lanes =
 
 type assignment_resolution =
   | Assignment_lane of string
-  | Assignment_unavailable of Runtime.missing_catalog_model
   | Assignment_missing
 
 type assignment =
@@ -120,8 +110,7 @@ type assignment =
   }
 
 type 'registry projection =
-  { config_path : string option
-  ; default_route : string option
+  { default_route : string option
   ; spare_lane : string option
       (** [\[runtime\].spare]: the lane an operator Keeper's walk goes on
           into after its own candidates. *)

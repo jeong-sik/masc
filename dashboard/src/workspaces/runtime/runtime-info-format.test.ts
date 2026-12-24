@@ -164,7 +164,6 @@ describe('runtime info clarity surfaces', () => {
         resolved=${{
           kind: 'ready',
           data: {
-            config_path: null,
             default_route: 'primary',
             spare_lane: null,
             default_runtime: rt,

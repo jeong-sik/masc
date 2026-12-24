@@ -177,7 +177,7 @@ let test_an_order_starts_the_server () =
            (own_server
             ^ "[runtime]\ndefault = \"main\"\n[runtime.assignments]\nkeeper-a = \"main\"\n"
             ^ order [ own ]));
-       match Runtime.init_default_strict ~config_path:path with
+       match Runtime.init_default ~config_path:path with
        | Error detail -> failf "the order was refused at startup: %s" detail
        | Ok () ->
          (match Runtime.resolve_assignment "main" with
@@ -187,7 +187,7 @@ let test_an_order_starts_the_server () =
               "a Keeper given the order walks it"
               [ "own.big-model-1" ]
               (Runtime_lane.ordered_candidates lane)
-          | `Unavailable _ | `Missing -> fail "the order answers no Keeper"))
+          | `Missing -> fail "the order answers no Keeper"))
 ;;
 
 let test_the_order_states_the_window () =

@@ -138,7 +138,7 @@ tools-support = true
   let preferred = List.nth roster 1 in
   let assigned = match Runtime.resolve_assignment_for_keeper ~keeper_name "writing" with
     | `Lane lane -> lane
-    | `Missing | `Unavailable _ -> fail "missing test lane"
+    | `Missing -> fail "missing test lane"
   in
   let changed = Choice.apply ~keeper_name preferred assigned |> require in
   let walk = Runtime.lane_walk ~keeper_name ~spill:Operator_keeper_spill changed in

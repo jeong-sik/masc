@@ -36,7 +36,7 @@ let choices ~keeper_name transaction =
   |> List.filter (fun order ->
     match Runtime.resolve_assignment_for_keeper ~keeper_name order with
     | `Lane (_ : Runtime_lane.t) -> true
-    | `Unavailable _ | `Missing -> false)
+    | `Missing -> false)
   |> List.sort String.compare
 ;;
 

@@ -647,7 +647,8 @@ let test_cursor_advances_only_on_a_terminal_outcome () =
 
 let test_poll_interval_is_bounded () =
   check bool "unset takes the default" true
-    (Gw.resolved_poll_interval_sec () = Ok Gw.default_poll_interval_sec);
+    (Env_config_imessage.poll_interval_sec ()
+     = Ok Env_config_imessage.Poll_interval.default);
   let with_interval value f =
     let previous = Sys.getenv_opt "MASC_IMESSAGE_POLL_INTERVAL_SEC" in
     Unix.putenv "MASC_IMESSAGE_POLL_INTERVAL_SEC" value;
@@ -659,13 +660,20 @@ let test_poll_interval_is_bounded () =
   in
   with_interval "5" (fun () ->
     check bool "a valid value is taken" true
-      (Gw.resolved_poll_interval_sec () = Ok 5.));
+      (Env_config_imessage.poll_interval_sec () = Ok 5.));
   (* Refused rather than replaced by the default: a cadence the operator did
      not choose is worse than a startup that says why it stopped. *)
   List.iter
     (fun (label, value) ->
       with_interval value (fun () ->
-        check bool label true (Result.is_error (Gw.resolved_poll_interval_sec ()))))
+        check bool label true
+          (Result.is_error (Env_config_imessage.poll_interval_sec ()));
+        check bool (label ^ ": the status names no interval") true
+          (Yojson.Safe.Util.(
+             Channel_gate_imessage_state.status_json ()
+             |> member "imessage_config"
+             |> member "poll_interval_sec")
+           = `Null)))
     [ "not a number", "soon"; "below the floor", "0.01"; "absurdly slow", "86400" ]
 ;;
 

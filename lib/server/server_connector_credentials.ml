@@ -310,35 +310,16 @@ let resolve_optional_trimmed_string toml ~table ~field =
     Error (Printf.sprintf "%s.%s must be a string" table field)
 ;;
 
-let min_imessage_poll_interval_sec = 0.5
-let max_imessage_poll_interval_sec = 300.0
-
 let resolve_optional_imessage_poll_interval toml ~table =
+  let within seconds =
+    match Env_config_imessage.Poll_interval.of_seconds seconds with
+    | Ok seconds -> Ok (Some seconds)
+    | Error detail -> Error (Printf.sprintf "%s.poll_interval_sec %s" table detail)
+  in
   match Otoml.find_opt toml Fun.id [ table; "poll_interval_sec" ] with
   | None -> Ok None
-  | Some (Otoml.TomlFloat seconds) when Float.is_finite seconds ->
-    if seconds < min_imessage_poll_interval_sec || seconds > max_imessage_poll_interval_sec
-    then
-      Error
-        (Printf.sprintf
-           "%s.poll_interval_sec must be between %g and %g seconds, got %g"
-           table
-           min_imessage_poll_interval_sec
-           max_imessage_poll_interval_sec
-           seconds)
-    else Ok (Some (Printf.sprintf "%g" seconds))
-  | Some (Otoml.TomlInteger n) ->
-    let seconds = float_of_int n in
-    if seconds < min_imessage_poll_interval_sec || seconds > max_imessage_poll_interval_sec
-    then
-      Error
-        (Printf.sprintf
-           "%s.poll_interval_sec must be between %g and %g seconds, got %g"
-           table
-           min_imessage_poll_interval_sec
-           max_imessage_poll_interval_sec
-           seconds)
-    else Ok (Some (Printf.sprintf "%g" seconds))
+  | Some (Otoml.TomlFloat seconds) when Float.is_finite seconds -> within seconds
+  | Some (Otoml.TomlInteger n) -> within (float_of_int n)
   | Some
       ( Otoml.TomlFloat _ | Otoml.TomlString _ | Otoml.TomlBoolean _
       | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _

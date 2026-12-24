@@ -20,9 +20,21 @@ type connector_state =
   | Disabled
   | Invalid_configuration of string
 
+(** How often the gateway reads chat.db, in seconds. *)
+module Poll_interval : sig
+  val default : float
+  val min : float
+  val max : float
+
+  val of_seconds : float -> (float, string) result
+  (** [Ok] from {!min} to {!max}. The error says what the value must be, for a
+      caller to put the name of the setting before it. *)
+end
+
 type runtime_config = {
   reply_mode : string option;
-  poll_interval_sec : string option;
+  poll_interval_sec : float option;
+      (** Held by {!Poll_interval.of_seconds}. *)
   chat_db_path : string option;
   self_chat_guid : string option;
   cursor_path : string option;
@@ -73,9 +85,10 @@ val self_chat_guid_opt : unit -> string option
 (** [imessage.self_chat_guid] / [MASC_IMESSAGE_SELF_CHAT_GUID] — explicit
     note-to-self chat handle. Absent ⇒ resolved from chat.db. *)
 
-val poll_interval_sec_opt : unit -> string option
-(** [imessage.poll_interval_sec] / [MASC_IMESSAGE_POLL_INTERVAL_SEC] — raw
-    value, parsed by the gateway. *)
+val poll_interval_sec : unit -> (float, string) result
+(** [imessage.poll_interval_sec] / [MASC_IMESSAGE_POLL_INTERVAL_SEC], or
+    {!Poll_interval.default} when neither is set. An environment value that is
+    not a number or out of range is an error, not the default. *)
 
 val cursor_path_opt : unit -> string option
 (** [imessage.cursor_path] / [MASC_IMESSAGE_CURSOR_PATH] — where the last

@@ -9,34 +9,6 @@
 module State = Channel_gate_imessage_state
 module Db = Imessage_chat_db
 
-let default_poll_interval_sec = 2.
-let min_poll_interval_sec = 0.5
-
-(* Bounded above as well: a cadence measured in hours is a configuration
-   mistake that would look like a dead connector. *)
-let max_poll_interval_sec = 300.
-
-let resolved_poll_interval_sec () =
-  match Env_config_imessage.poll_interval_sec_opt () with
-  | None -> Ok default_poll_interval_sec
-  | Some raw ->
-    (match float_of_string_opt (String.trim raw) with
-     | None ->
-       Error
-         (Printf.sprintf
-            "MASC_IMESSAGE_POLL_INTERVAL_SEC is not a number: %S" raw)
-     | Some seconds
-       when (not (Float.is_finite seconds))
-            || seconds < min_poll_interval_sec
-            || seconds > max_poll_interval_sec ->
-       Error
-         (Printf.sprintf
-            "MASC_IMESSAGE_POLL_INTERVAL_SEC must be between %g and %g seconds, \
-             got %g"
-            min_poll_interval_sec max_poll_interval_sec seconds)
-     | Some seconds -> Ok seconds)
-;;
-
 (* ---- Durable cursor ---- *)
 
 let cursor_path () =
@@ -429,7 +401,7 @@ let start_for_host_if_enabled (host : host_runtime) =
     Log.Server.info "iMessage connector disabled by [imessage] enabled=false";
     Ok ()
   | Env_config_imessage.Enabled ->
-    (match State.configured_reply_mode (), resolved_poll_interval_sec () with
+    (match State.configured_reply_mode (), Env_config_imessage.poll_interval_sec () with
      | Error detail, (Ok _ | Error _) | Ok _, Error detail ->
        State.record_startup_error detail;
        State.record_not_started ();

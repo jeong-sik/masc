@@ -117,18 +117,20 @@ function auditActionLabelKo(action: string): string {
 }
 
 function normalizedImessageConfig(raw: ImessageConfig | undefined): ImessageConfig {
-  const poll = raw && Number.isFinite(raw.poll_interval_sec)
-    ? raw.poll_interval_sec
-    : IMESSAGE_DEFAULT_POLL_SEC
   const selfChatGuid = raw?.self_chat_guid ?? ''
   return {
     reply_mode: raw?.reply_mode ?? '',
-    poll_interval_sec: poll,
+    poll_interval_sec: raw?.poll_interval_sec ?? null,
     chat_db_path: raw?.chat_db_path ?? '',
     self_chat_guid: selfChatGuid,
     self_chat_guid_configured: raw?.self_chat_guid_configured ?? selfChatGuid.trim() !== '',
     cursor_path: raw?.cursor_path ?? '',
   }
+}
+
+// The server sends no interval while the setting is refused.
+function pollIntervalDraft(cfg: ImessageConfig): string {
+  return cfg.poll_interval_sec === null ? '' : String(cfg.poll_interval_sec)
 }
 
 function replyModeLabelKo(value: string): string {
@@ -330,7 +332,7 @@ export function SimpleConnectorSection({
   // iMessage config form state (`imessageSelfChatGuid` is write-only so masked/env PII never round-trips)
   const [imessageReplyMode, setImessageReplyMode] = useState(serverImessageConfig.reply_mode)
   const [imessagePollInterval, setImessagePollInterval] = useState(
-    String(serverImessageConfig.poll_interval_sec),
+    pollIntervalDraft(serverImessageConfig),
   )
   const [imessageChatDbPath, setImessageChatDbPath] = useState(serverImessageConfig.chat_db_path)
   const [imessageSelfChatGuid, setImessageSelfChatGuid] = useState('')
@@ -373,7 +375,9 @@ export function SimpleConnectorSection({
       draft === String(previous[key]) ? String(cfg[key]) : draft
     setImessageReplyMode(sync('reply_mode'))
     setImessagePollInterval(draft =>
-      Number(draft) === previous.poll_interval_sec ? String(cfg.poll_interval_sec) : draft,
+      draft === pollIntervalDraft(previous) || Number(draft) === previous.poll_interval_sec
+        ? pollIntervalDraft(cfg)
+        : draft,
     )
     setImessageChatDbPath(sync('chat_db_path'))
     setImessageCursorPath(sync('cursor_path'))
@@ -403,7 +407,7 @@ export function SimpleConnectorSection({
     setTelegramTokenDeleting(false)
     setTelegramTokenFeedback(null)
     setImessageReplyMode(cfg.reply_mode)
-    setImessagePollInterval(String(cfg.poll_interval_sec))
+    setImessagePollInterval(pollIntervalDraft(cfg))
     setImessageChatDbPath(cfg.chat_db_path)
     setImessageSelfChatGuid('')
     setClearImessageSelfChatGuid(false)
@@ -449,7 +453,7 @@ export function SimpleConnectorSection({
       setKeeperName(preselectedKeeper?.trim() ?? '')
       setCustomKeeper(false)
       setImessageReplyMode(cfg.reply_mode)
-      setImessagePollInterval(String(cfg.poll_interval_sec))
+      setImessagePollInterval(pollIntervalDraft(cfg))
       setImessageChatDbPath(cfg.chat_db_path)
       setImessageSelfChatGuid('')
       setClearImessageSelfChatGuid(false)
@@ -650,7 +654,7 @@ export function SimpleConnectorSection({
     const trimmedReplyMode = imessageReplyMode.trim()
     const trimmedPoll = imessagePollInterval.trim()
     const parsedPoll = Number(trimmedPoll)
-    const pollChanged = trimmedPoll !== String(serverImessageConfig.poll_interval_sec)
+    const pollChanged = trimmedPoll !== pollIntervalDraft(serverImessageConfig)
     if (
       trimmedPoll === ''
       || !Number.isFinite(parsedPoll)
@@ -1219,7 +1223,9 @@ export function SimpleConnectorSection({
                   </div>
                   <div className="conn-kv-item">
                     <span className="conn-muted">새 메시지 확인 주기</span>
-                    <strong className="mono">${serverImessageConfig.poll_interval_sec}초</strong>
+                    <strong className="mono">
+                      ${serverImessageConfig.poll_interval_sec === null ? '설정값 오류' : `${serverImessageConfig.poll_interval_sec}초`}
+                    </strong>
                   </div>
                   ${serverImessageConfig.chat_db_path !== '' && html`
                     <div className="conn-kv-item">

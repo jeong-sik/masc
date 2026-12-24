@@ -116,7 +116,7 @@ module String_opt_knob = struct
       ( "MASC_IMESSAGE_POLL_INTERVAL_SEC"
       , "(none)"
       , "channel"
-      , "iMessage poll interval in seconds; parsed by the gateway" )
+      , "iMessage poll interval in seconds" )
     | Imessage_cursor_path ->
       ( "MASC_IMESSAGE_CURSOR_PATH"
       , "(derived)"

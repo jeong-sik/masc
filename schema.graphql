@@ -1631,7 +1631,7 @@ enum GateConnectorGatewayState {
 
 type GateConnectorImessageConfig {
   replyMode: String!
-  pollIntervalSec: Float!
+  pollIntervalSec: Float
   chatDbPath: String!
   selfChatGuid: String!
   selfChatGuidConfigured: Boolean!

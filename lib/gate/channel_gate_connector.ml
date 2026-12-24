@@ -136,7 +136,7 @@ type imessage_reply_mode =
 
 type imessage_config = {
   reply_mode : string;
-  poll_interval_sec : float;
+  poll_interval_sec : float option;
   chat_db_path : string;
   self_chat_guid : string;
   self_chat_guid_configured : bool;
@@ -375,7 +375,7 @@ let imessage_reply_mode_label = function
 let imessage_config_json (cfg : imessage_config) =
   `Assoc
     [ "reply_mode", `String cfg.reply_mode
-    ; "poll_interval_sec", `Float cfg.poll_interval_sec
+    ; "poll_interval_sec", Json_util.float_opt_to_json cfg.poll_interval_sec
     ; "chat_db_path", `String cfg.chat_db_path
     ; "self_chat_guid", `String cfg.self_chat_guid
     ; "self_chat_guid_configured", `Bool cfg.self_chat_guid_configured

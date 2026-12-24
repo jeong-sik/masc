@@ -22,6 +22,7 @@ let project_compact_runtime_trust runtime_trust =
     ; "latest_next_action", member "latest_next_action"
     ; "latest_causal_event", member "latest_causal_event"
     ; "recent_tool_calls_unavailable", member "recent_tool_calls_unavailable"
+    ; "approval_audit_unavailable", member "approval_audit_unavailable"
     ; "turn_issue", member "turn_issue"
     ]
 ;;

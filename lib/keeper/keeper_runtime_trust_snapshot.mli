@@ -33,9 +33,9 @@ val fleet_sources :
 val summary_observation :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
   Dashboard_projection_read.observation
-(** One actual uncached summary read. Pending approval and tool index failures
-    remain typed [Partial] beside the readable trust fields; other read
-    exceptions propagate. *)
+(** One actual uncached summary read. Pending approval, approval audit and tool
+    index failures remain typed [Partial] beside the readable trust fields;
+    other read exceptions propagate. *)
 
 val fleet_readers :
   keeper_names:string list ->

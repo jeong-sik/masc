@@ -410,17 +410,10 @@ let latest_causal_event_summary ~observed_at_unix ~meta ~turn
        ~tool_calls:(Option.to_list latest_tool_call)
   |> fun events -> latest_causal_event_of ~blocker_event (`List events)
 
-let approval_audit_rows_or_fail = function
-  | Ok rows -> rows
-  | Error error ->
-    failwith
-      ("approval audit unavailable: "
-       ^ Keeper_approval.Audit.read_error_to_string error)
-;;
-
 type 'entries raw_observations =
   { reading : Keeper_status_bridge.runtime_reading
   ; latest_approval_audit : Yojson.Safe.t option
+  ; approval_audit_unavailable : string option
   ; pending_approval_projection : 'entries pending_approval_projection
   ; approvals : Keeper_status_bridge.approval_queue_attention
   ; attention : Keeper_attention_reason.t option
@@ -443,9 +436,10 @@ type raw_snapshot =
 
 let collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit
     ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let recent_approval_audit_rows =
-    read_approval_audit meta.name
-    |> approval_audit_rows_or_fail
+  let recent_approval_audit_rows, approval_audit_unavailable =
+    match read_approval_audit meta.name with
+    | Ok rows -> rows, None
+    | Error error -> [], Some (Keeper_approval.Audit.read_error_to_string error)
   in
   let latest_approval_audit =
     match recent_approval_audit_rows with
@@ -463,6 +457,7 @@ let collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit
   let observed_at_unix = Time_compat.now () in
   ( { reading
     ; latest_approval_audit
+    ; approval_audit_unavailable
     ; pending_approval_projection
     ; approvals
     ; attention
@@ -510,6 +505,7 @@ let project_turn ~meta (raw : _ raw_observations) =
     trust_model_json_fields model
     @ [ "approval_queue_state", raw.pending_approval_projection.state
       ; "approval", approval
+      ; "approval_audit_unavailable", Json_encode.string_opt raw.approval_audit_unavailable
       ; "execution", execution_summary_json ~meta ~turn:raw.reading.turn ~receipt_row:raw.reading.receipt.row
       ; "turn_issue", Json_encode.string_opt (Option.map Turn.issue_to_wire raw.reading.turn.issue)
       ; "latest_terminal_reason", Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json terminal
@@ -627,10 +623,12 @@ let summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~
   let pending = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
+  let audit = match raw.approval_audit_unavailable with
+    | None -> Dashboard_projection_read.Complete
+    | Some detail -> Partial ("approval audit unavailable: " ^ detail) in
   let completeness =
-    Dashboard_projection_read.combine_completeness
-      (Keeper_status_bridge.read_completeness raw.reading)
-      (Dashboard_projection_read.combine_completeness calls pending)
+    List.fold_left Dashboard_projection_read.combine_completeness
+      (Keeper_status_bridge.read_completeness raw.reading) [ calls; pending; audit ]
   in
   { Dashboard_projection_read.json =
       (summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw

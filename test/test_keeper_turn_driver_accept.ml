@@ -462,7 +462,7 @@ let test_terminal_tool_completion_bypasses_empty_response_rejection () =
          Masc.Keeper_surface_post.To_dashboard)
   in
   (match
-     Masc.Keeper_turn_driver.For_testing.apply_official_client_accept
+     Masc.Keeper_official_client_candidate.apply_accept
        ~runtime_id:"runtime.official-client"
        ~accept:reject
        ~terminal_effect_state:completed_state
@@ -480,7 +480,7 @@ let test_terminal_tool_completion_bypasses_empty_response_rejection () =
 
 let test_open_terminal_state_keeps_truncation_rejection () =
   match
-    Masc.Keeper_turn_driver.For_testing.apply_official_client_accept
+    Masc.Keeper_official_client_candidate.apply_accept
       ~runtime_id:"runtime.official-client"
       ~accept:Keeper_tooling.Response.accepts_response
       ~terminal_effect_state:(fun () ->
@@ -1676,7 +1676,7 @@ let test_official_failure_observation_reaches_receipt () =
        { provider = "acp"; error_type = Some "turn_failed";
          detail = "successful result response has no deliverable content" }) in
   let observe prompt_sent_at =
-    Masc.Keeper_turn_driver.For_testing.official_client_observation
+    Masc.Keeper_official_client_candidate.observation
       ~keeper_name:"test-keeper" ~runtime_id:"antigravity.test"
       ~prompt_sent_at ~execution_result:(Error error) (Error error) in
   Alcotest.(check bool) "pre-admission error invents no invocation" true
@@ -1707,7 +1707,7 @@ let test_official_success_observation_is_preserved () =
   let observed = Runtime_observation.runtime_observation_of_capture
       ~selected_model:None ~attempt_details_source:"official_client_fixture" ~capture () in
   let result = { (run_result ()) with Runtime_agent.runtime_observation = Some observed } in
-  let actual = Masc.Keeper_turn_driver.For_testing.official_client_observation
+  let actual = Masc.Keeper_official_client_candidate.observation
     ~keeper_name:"test-keeper" ~runtime_id:"official.test"
     ~prompt_sent_at:(Some 10.0) ~execution_result:(Ok result) (Ok result) in
   Alcotest.(check bool) "successful provider observation stays authoritative" true
@@ -1728,7 +1728,7 @@ let test_host_rejection_keeps_execution_identity_and_outcome () =
   let rejected = Keeper_turn_driver.For_testing.apply_accept
     ~runtime_id:"official.test" ~accept:(fun _ -> false) result in
   Alcotest.(check bool) "host refused the deliverable" true (Result.is_error rejected);
-  let observed = Keeper_turn_driver.For_testing.official_client_observation
+  let observed = Keeper_official_client_candidate.observation
     ~keeper_name:"test-keeper" ~turn_id:73 ~runtime_id:"official.test"
     ~prompt_sent_at:(Some 10.0) ~execution_result:(Ok result) rejected
     |> Option.get in
@@ -1774,7 +1774,7 @@ let test_lost_capture_failure_does_not_log_another_execution () =
   (* The official adapter may fail its completion hook or session commit
      after constructing the host-stop result and return only that error. *)
   let error = Agent_core.Error.Internal "session commit rejected" in
-  let observed = Keeper_turn_driver.For_testing.official_client_observation
+  let observed = Keeper_official_client_candidate.observation
     ~keeper_name:"test-keeper" ~turn_id:73 ~runtime_id:"official.test"
     ~prompt_sent_at:(Some 10.) ~execution_result:(Error error) (Error error)
     |> Option.get in

@@ -50,52 +50,6 @@ let run_result_answered (run_result : Runtime_agent.run_result) =
   | Runtime_agent.InputRequired _ -> false
 ;;
 
-(* A native-client HTTP failure may come with execution from its own
-   terminal. Otherwise a complete prompt handoff permits reporting the gap,
-   while a pre-transmission refusal has no execution observation. *)
-let official_client_observation ~keeper_name ?turn_id ~runtime_id
-    ~prompt_sent_at ?failed_execution ~execution_result result =
-  let accept observation =
-    let acceptance = match result with
-      | Ok _ -> Runtime_observation.Accepted
-      | Error error -> Runtime_observation.Rejected (Agent_core.Error.to_string error) in
-    Runtime_observation.record_host_acceptance ~keeper_name ?turn_id observation acceptance
-  in
-  match execution_result with
-  | Ok (execution : Runtime_agent.run_result) ->
-    Option.map accept execution.runtime_observation
-  | Error error ->
-    (match failed_execution with
-     | Some observation -> Some (accept observation)
-     | None ->
-       Option.map (fun _ -> Runtime_observation.observe_uncaptured_failure
-         ~runtime_id ~keeper_name ?turn_id ~error:(Agent_core.Error.to_string error) ())
-         prompt_sent_at)
-;;
-
-let apply_official_client_accept ~runtime_id ~accept ~terminal_effect_state
-    (run_result : Runtime_agent.run_result) =
-  match run_result.stop_reason, terminal_effect_state () with
-  | ( Runtime_agent.Completed _
-    , Keeper_tools_agent_core.Terminal_effect_completed _ ) ->
-    Ok run_result
-  | (Runtime_agent.Completed _, (Keeper_tools_agent_core.Terminal_effect_open | (Keeper_tools_agent_core.Deferred_tool_result | (Keeper_tools_agent_core.External_effect_deferred | Keeper_tools_agent_core.Terminal_effect_failed _))))
-  | ((Runtime_agent_context.Yielded_to_durable_stimulus _ | Runtime_agent_context.Rolled_over _ | Runtime_agent_context.InputRequired _), _) -> Keeper_turn_driver_try_provider.apply_accept
-      ~runtime_id
-      ~accept
-      run_result
-;;
-
-let settle_accepted_official_client_results ~pending_result_receipts result =
-  Result.bind result (fun (accepted : Runtime_agent.run_result) ->
-    let settled = match pending_result_receipts with
-      | None -> Ok ()
-      | Some consumption -> Keeper_client_tool_outbox.settle_consumption consumption
-          ~stop_reason:accepted.stop_reason
-          |> Result.map_error Keeper_official_client_host.internal_error in
-    Result.map (fun () -> accepted) settled)
-;;
-
 (* An official-client Gate or checkpoint continuation resumes the vendor
    session of one runtime. Check the resolved execution again at the adapter
    boundary even after selecting its retained id from the lane (#38402). The
@@ -299,16 +253,6 @@ let read_provider_progress ~base_path ~keeper_name () =
       keeper_name
       (Printexc.to_string exn);
     None
-;;
-
-(* The speaker the turn's input message carries, kept with the canonical row
-   a runtime that writes its own history records. A message without a
-   readable speaker records none rather than a guessed one. *)
-let canonical_input_speaker goal_metadata =
-  match Keeper_input_speaker.classify goal_metadata with
-  | Keeper_input_speaker.Present speaker -> Some speaker
-  | Keeper_input_speaker.Absent | Keeper_input_speaker.Invalid _
-  | Keeper_input_speaker.Duplicate -> None
 ;;
 
 let run_named
@@ -598,11 +542,6 @@ let run_named
 	      Keeper_request_start.record ~config ~keeper_name
 	        (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
 	           Keeper_request_start.of_request ~config ~keeper_name ~trace_id ~sends_from))
-	  in
-	  (* Codex and Claude Code cut every start from the history. *)
-	  let record_history_start front ~transmitted_bytes ~place =
-	    record_official_client_start front ~transmitted_bytes
-	      ~sends_from:(Keeper_request_start.From_message place)
 	  in
 	  (* Audit F8: removed dead routing knobs from the signature so callers cannot
 	     pass values that would be silently ignored. *)
@@ -941,6 +880,64 @@ let run_named
       ?source_reader:(Option.map
         (fun (readers : Keeper_media_reading.source_readers) -> readers.read) media_readers)
       ~input_source media_projector in
+  let official_turn =
+    { Keeper_official_client_candidate.keeper_name
+    ; base_path
+    ; walk_owner
+    ; input_source
+    ; keeper_turn_ref
+    ; keeper_turn_id =
+        Option.bind runtime_manifest_context (fun context ->
+          context.Keeper_runtime_manifest.manifest_keeper_turn_id)
+    ; goal
+    ; goal_metadata
+    ; system_prompt
+    ; history_front
+    ; model_input_projection
+    ; composed_context = official_client_composed_context
+    ; continuation_channel
+    ; client_continuation = official_client_continuation
+    ; task_reference = official_task_reference
+    ; fork_history
+    ; required_native_posture
+    ; pre_tool_rejects
+    ; media_store
+    ; outbox_viewer
+    ; read_retained_media
+    ; context_injector
+    ; context
+    ; event_bus
+    ; raw_trace
+    ; transforms_provider_config = Option.is_some provider_config_transform
+    ; accept
+    ; terminal_effect_state
+    ; carried_front_seed = official_client_carried_front_seed
+    ; librarian_front = official_client_continuity
+    ; turn_start = (fun () -> Eio.Lazy.force official_client_turn_boundary)
+    ; record_start = record_official_client_start
+    ; emit_runtime_manifest
+    ; consume_deferred_lane =
+        (fun () -> Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed)
+    ; on_checkpoint_prepared
+    ; on_request_execution_ready
+    ; on_request_attribution
+    ; on_runtime_observation
+    ; on_window = on_model_input_window_observation
+    ; on_response = on_response_observed_model_input
+    ; on_refused = on_refused_model_input
+    ; on_memory_capacity_refusal
+    ; on_tool_boundary = on_official_client_tool_boundary
+    ; on_tool_execution
+    ; on_result_handoff = on_official_client_result_handoff
+    ; on_native_action = on_official_client_native_action
+    ; on_native_tool_progress
+    ; on_native_tool_completion
+    ; on_usage_report = on_official_client_usage_report
+    ; on_provider_retry
+    ; on_child_content_observation
+    ; on_native_task_observation
+    }
+  in
   let current_has_remaining_candidates = ref false in
   let current_has_callable_fallback = ref false in
   (* Each walk attempt's last Keeper composition, by walk attempt index: the
@@ -1206,23 +1203,6 @@ let run_named
           Keeper_review_admission_error.core_error
             (Verifier_runtime_unsuitable { detail }))
       in
-      let official_owner_bound = ref false in
-      let bind_official_owner () =
-        if !official_owner_bound
-        then Ok ()
-        else
-          match runtime.Runtime_instance.execution, on_request_execution_ready with
-          | Runtime_execution.Agent_core _, _
-          | (Codex_app_server _ | Claude_code _ | Acp _), None ->
-            official_owner_bound := true;
-            Ok ()
-          | (Codex_app_server _ | Claude_code _ | Acp _), Some ready ->
-            ready ~runtime_id:attempt_runtime_id ~execution:Types_core.Official_session
-            |> Result.map (fun () -> official_owner_bound := true)
-            |> Result.map_error (fun detail ->
-              Keeper_review_admission_error.core_error
-                (Review_execution_owner_unavailable { detail }))
-      in
       let admission =
         Result.bind verifier_ready (fun () ->
         Result.bind source_reader_ready (fun () ->
@@ -1300,143 +1280,13 @@ let run_named
              })
         on_runtime_attempt;
       let error_runtime_id = attempt_runtime_id in
-      let official_prompt_sent_at = ref None in
-      let keeper_turn_id =
-        Option.bind runtime_manifest_context (fun context ->
-          context.Keeper_runtime_manifest.manifest_keeper_turn_id)
-      in
-      let observe_official_result (attempt : Keeper_official_client_attempt.outcome) result =
-        let observation = official_client_observation
-          ~keeper_name
-          ?turn_id:keeper_turn_id
-          ~runtime_id:attempt_runtime_id
-          ~prompt_sent_at:!official_prompt_sent_at ?failed_execution:attempt.failed_execution
-          ~execution_result:attempt.result result in
-        Option.iter (fun observe -> Option.iter observe observation) on_runtime_observation;
-        Result.map (fun (run_result : Runtime_agent.run_result) ->
-          { run_result with runtime_observation = observation }) result
-      in
-      let official_model_input_observation hooks =
-        let attempted = ref None in
-        let transmitted_observation = ref None in
-        let on_observation =
-          match
-            on_model_input_window_observation,
-            on_response_observed_model_input,
-            on_refused_model_input
-          with
-          | None, None, None -> None
-          | _ ->
-            Some
-              (fun observation ->
-                 attempted := Some observation;
-                 Option.iter
-                   (fun observe ->
-                      observe
-                        ~measurement:Turn_record.Durable_shape
-                        observation)
-                   on_model_input_window_observation)
-        in
-        let on_transmitted_model_input transmitted =
-          official_prompt_sent_at := Some (Time_compat.now ());
-          match transmitted with
-          | Keeper_official_client_host.Whole_input_transmitted _ ->
-            transmitted_observation := !attempted
-          | Keeper_official_client_host.Held_by_client_session ->
-            transmitted_observation := None
-        in
-        (* A typed refusal answers the seed this attempt handed over. A
-           resumed session sent none, so its refusal names no range
-           (RFC-librarian-lifecycle §4.10). *)
-        let record_refused_model_input refusal =
-          let refused = !transmitted_observation in
-          transmitted_observation := None;
-          match on_refused_model_input, refused with
-          | ( Some observe
-            , Some (window : Runtime_model_input_tail_window.window_observation) ) ->
-            observe
-              { Turn_record.runtime_profile = attempt_runtime_id
-              ; window =
-                  { Turn_record.transmitted_atoms = window.transmitted_atoms
-                  ; measurement = Turn_record.Durable_shape
-                  ; model_input_front = window.model_input_front
-                  }
-              ; refusal
-              }
-          | Some _, None ->
-            Log.Keeper.info
-              ~keeper_name
-              "model input refusal names no range runtime=%s: the request carried no \
-               observed seed"
-              attempt_runtime_id
-          | None, (Some _ | None) -> ()
-        in
-        let hooks =
-          match on_response_observed_model_input with
-          | None -> hooks
-          | Some observe ->
-            let response_observation_hook =
-              { Agent_core.Hooks.empty with
-                after_turn =
-                  Some
-                    (function
-                      | Agent_core.Hooks.AfterTurn _ ->
-                        let observed = !transmitted_observation in
-                        transmitted_observation := None;
-                        Option.iter
-                          (fun
-                            (window :
-                              Runtime_model_input_tail_window.window_observation) ->
-                             observe
-                               { Turn_record.runtime_profile =
-                                   attempt_runtime_id
-                               ; window =
-                                   { Turn_record.transmitted_atoms =
-                                       window.transmitted_atoms
-                                   ; measurement = Turn_record.Durable_shape
-                                   ; model_input_front = window.model_input_front
-                                   }
-                               })
-                          observed;
-                        Agent_core.Hooks.Continue
-                      (* A restored turn sent no request, so it has no
-                         transmitted model input to observe. *)
-                      | Agent_core.Hooks.AfterRestoredTurn _
-                      | Agent_core.Hooks.BeforeTurn _
-                      | Agent_core.Hooks.BeforeTurnParams _
-                      | Agent_core.Hooks.PreToolUse _
-                      | Agent_core.Hooks.PostToolUse _
-                      | Agent_core.Hooks.PostToolUseFailure _
-                      | Agent_core.Hooks.OnStop _
-                      | Agent_core.Hooks.OnError _
-                      | Agent_core.Hooks.OnToolError _ ->
-                        Agent_core.Hooks.Continue)
-              }
-            in
-            Some
-              (match hooks with
-               | None -> response_observation_hook
-               | Some hooks ->
-                 Agent_core.Hooks.compose
-                   ~outer:response_observation_hook
-                   ~inner:hooks)
-        in
-        ( (fun () ->
-            attempted := None;
-            transmitted_observation := None;
-            official_prompt_sent_at := None)
-        , on_observation
-        , on_transmitted_model_input
-        , record_refused_model_input
-        , hooks )
-      in
       let inference_policy =
         attempt_inference_policy
           ~runtime_id:attempt_runtime_id
           ~fallback_enable_thinking:enable_thinking
           ()
       in
-      let official_input () =
+      let run_official run =
         let input = admit_input () in
         let argument_source =
           Keeper_official_client_host.create_argument_source
@@ -1448,548 +1298,44 @@ let run_named
           "model input references runtime=%s context_owner=official_client argument_source_available=%b"
           attempt_runtime_id
           (Option.is_some argument_source);
-        input.attempt_goal_blocks, input.attempt_initial_messages,
-        input.attempt_agent_core_checkpoint, argument_source
+        let finished : Keeper_official_client_candidate.finished =
+          run official_turn
+            { Keeper_official_client_candidate.runtime
+            ; routing_run_id
+            ; lane_attempt_index = idx
+            ; has_remaining_candidates = !current_has_remaining_candidates
+            ; accepts_image_input
+            ; tools
+            ; loading_plan
+            ; hooks
+            ; goal_blocks = input.attempt_goal_blocks
+            ; initial_messages = input.attempt_initial_messages
+            ; argument_source
+            ; holds_agent_core_checkpoint = Option.is_some input.attempt_agent_core_checkpoint
+            ; on_event = attempt_on_event
+            ; effect_cell
+            }
+        in
+        provider_returned_at := Some finished.returned_at;
+        quota_reset_at := finished.quota_reset_at;
+        ( selected_runtime_result ?official_client_settlement:finished.settled_session runtime
+            ~lane_attempt_index:idx finished.result
+        , None
+        , finished.effect_disposition
+        , finished.dispatch )
       in
-      let guidance_entry = ref false in
       let on_guidance_prepared () =
-        let open Result.Syntax in
-        let* () = match on_checkpoint_prepared with None -> Ok () | Some enter -> enter () in
-        guidance_entry := true;
-        Ok () in
-      let guidance_result result =
-        if !guidance_entry then Result.map_error Keeper_internal_error.without_guidance_preparation_authority result
-        else result in
+        match on_checkpoint_prepared with
+        | None -> Ok ()
+        | Some admit -> admit ()
+      in
       match runtime.Runtime_instance.execution with
       | Runtime_execution.Codex_app_server config ->
-        let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
-          official_input ()
-        in
-        let ( reset_model_input_observation
-            , on_model_input_window_observation
-            , record_transmitted_model_input
-            , record_refused_model_input
-            , hooks ) =
-          official_model_input_observation hooks
-        in
-        let run_codex ~initial_messages () =
-          Keeper_turn_account.with_call_slot
-            ~has_remaining_candidates:!current_has_remaining_candidates
-            ~runtime
-            ~on_busy:(fun error ->
-              { Keeper_codex_runtime.outcome =
-                  Keeper_official_client_attempt.refused_before_dispatch error
-              ; successful_tool_completion =
-                  Keeper_codex_runtime.No_successful_tool_completion
-              })
-            (fun () ->
-          match
-            Keeper_turn_account.authorize
-              (Keeper_walk_owner.account_request walk_owner ~runtime_id:attempt_runtime_id) config.account_home
-          with
-          | Error error ->
-            { Keeper_codex_runtime.outcome = Keeper_official_client_attempt.refused_before_dispatch error
-            ; successful_tool_completion = Keeper_codex_runtime.No_successful_tool_completion
-            }
-          | Ok account ->
-          reset_model_input_observation ();
-          let on_transmitted_model_input transmitted =
-            record_transmitted_model_input transmitted;
-            Option.iter
-              (fun observe ->
-                 observe ~runtime_id:attempt_runtime_id ~tools ~transmitted)
-              on_request_attribution
-          in
-          Keeper_codex_runtime.run ?continuation_channel ~on_guidance_prepared ~on_official_execution_ready:bind_official_owner ~input_source ~media_store ?on_native_tool_completion ?on_native_tool_progress
-            ?argument_source:official_argument_source
-            ?on_memory_capacity_refusal
-            ?on_tool_execution
-            ~context_window:(Some (Runtime_instance.max_context_of_runtime runtime))
-            ~configured_reasoning_effort:runtime.model.reasoning_effort
-            ?composed_context:official_client_composed_context
-            ~accepts_image_input
-            ?required_native_posture
-            ~runtime_id:attempt_runtime_id
-            ~keeper_name
-            ?keeper_turn_id
-            ~carried_front_seed:official_client_carried_front_seed
-            ~librarian_front:(official_client_continuity ())
-            ~on_carried_front:record_history_start
-            ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~history_front
-            ~pre_tool_rejects
-            ~base_path
-            ~outbox_viewer ~read_retained_media
-            ~goal
-            ~goal_blocks
-            ~system_prompt
-            ~tools
-            ~loading_plan
-            ~initial_messages
-            ~model_input_projection
-            ~on_transmitted_model_input
-            (* Codex assembles the wire itself, so the shape masc can report
-               is the list it handed over. Same reading the Agent Core path
-               publishes; without it the turn record has no window. *)
-            ?on_model_input_window_observation:
-              on_model_input_window_observation
-            ~hooks
-            ~context_injector
-            ~context
-            ~terminal_effect_state
-            ?official_client_continuation
-            ?official_task_reference
-            ?on_official_client_tool_boundary
-            ~on_official_client_result_handoff:
-              (fun ~invocation ~content ->
-                 Option.iter
-                   (fun observe ->
-                      observe ~runtime_id:attempt_runtime_id ~invocation ~content)
-                   on_official_client_result_handoff)
-            ~on_native_action:
-              (fun ~official_turn ~identity ~tool_name ->
-                 Option.iter
-                   (fun observe -> observe ~runtime_id:attempt_runtime_id ~official_turn ~identity ~tool_name)
-                   on_official_client_native_action)
-            ?on_usage_report:on_official_client_usage_report
-            ~event_bus
-            ~raw_trace
-            ~on_event:attempt_on_event
-            ~effect_cell
-            ~account
-            ~config
-            ())
-        in
-        let codex_attempt =
-          match provider_config_transform, agent_core_checkpoint with
-          | Some _, _ ->
-            { Keeper_codex_runtime.outcome =
-                Keeper_official_client_attempt.refused_before_dispatch
-                  (Agent_core.Error.Config
-                     (Agent_core.Error.InvalidConfig
-                        { field = "provider_config_transform"
-                        ; detail =
-                            "provider config transforms cannot target a \
-                             codex-app-server runtime"
-                        }))
-            ; successful_tool_completion =
-                Keeper_codex_runtime.No_successful_tool_completion
-            }
-          | None, checkpoint ->
-            (* The official-client session store is the start-or-resume
-               authority ([Keeper_codex_runtime] reads the durable
-               [previous_settlement]); the AGENT_CORE checkpoint payload is never
-               replayed on this lane, but the representable canonical history
-               is preserved instead of being erased with it (masc#27812). *)
-            (match checkpoint with
-             | Some _ ->
-               Log.Keeper.info ~keeper_name
-                 "%s: official-client runtime %s resolves start-or-resume from \
-                  its durable session store; the AGENT_CORE checkpoint payload is not \
-                  replayed"
-                 keeper_name attempt_runtime_id;
-               emit_runtime_manifest
-                 ~status:"checkpoint_not_replayed"
-                 ~decision:
-                   (`Assoc
-                     [ ( "routing_action"
-                       , `String "official_client_checkpoint_not_replayed" )
-                     ; ( "routing_reason"
-                       , `String "official_client_session_store_owns_resume" )
-                     ])
-                 Keeper_runtime_manifest.Runtime_routed
-             | None -> ());
-            run_codex ~initial_messages ()
-        in
-        provider_returned_at := Some
-          (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday codex_attempt.outcome);
-        Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
-        let codex_result =
-          Result.bind codex_attempt.outcome.result (fun run_result ->
-            match codex_attempt.successful_tool_completion with
-            | Keeper_codex_runtime.Successful_tool_completion ->
-              (match
-                 run_result.Runtime_agent.stop_reason,
-                 run_result.response.content
-               with
-               | Runtime_agent.Completed _, [ Llm_provider.Types.Text text ]
-                 when String.trim text = "" ->
-                 Ok run_result
-               | ( Runtime_agent.Completed _
-                 | Runtime_agent.Yielded_to_durable_stimulus _
-                 | Runtime_agent.Rolled_over _
-                 | Runtime_agent.InputRequired _ ),
-                 ([]
-                 | Llm_provider.Types.Text _ :: _
-                 | ( Llm_provider.Types.Thinking _
-                   | Llm_provider.Types.ReasoningDetails _
-                   | Llm_provider.Types.RedactedThinking _
-                   | Llm_provider.Types.ToolUse _
-                   | Llm_provider.Types.ToolResult _
-                   | Llm_provider.Types.ToolReference _
-                   | Llm_provider.Types.Image _
-                   | Llm_provider.Types.Document _
-                   | Llm_provider.Types.Audio _ )
-                   :: _) ->
-                 apply_official_client_accept
-                   ~runtime_id:attempt_runtime_id
-                   ~accept
-                   ~terminal_effect_state
-                   run_result)
-            | Keeper_codex_runtime.No_successful_tool_completion ->
-              apply_official_client_accept
-                ~runtime_id:attempt_runtime_id
-                ~accept
-                ~terminal_effect_state
-                run_result)
-        in
-        let codex_result = settle_accepted_official_client_results
-          ~pending_result_receipts:codex_attempt.outcome.pending_result_receipts codex_result in
-        let codex_result = observe_official_result
-          codex_attempt.outcome codex_result in
-        let codex_result = guidance_result codex_result in
-        (match codex_result with
-         | Error error when Keeper_context_overflow.is_size_refusal error ->
-           record_refused_model_input Turn_record.Model_error_not_retryable
-         | Ok _ | Error _ -> ());
-        ( selected_runtime_result ?official_client_settlement:codex_attempt.outcome.settled_session runtime ~lane_attempt_index:idx codex_result
-        , None
-        , codex_attempt.outcome.effect_disposition
-        , Keeper_official_client_attempt.dispatch_evidence codex_attempt.outcome ~finalized:codex_result )
+        run_official (Keeper_official_client_candidate.run_codex config)
       | Runtime_execution.Acp config ->
-        let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
-          official_input ()
-        in
-        let pending_history = ref None in
-        let ( reset_model_input_observation
-            , on_model_input_window_observation
-            , record_transmitted_model_input
-            , record_refused_model_input
-            , hooks ) =
-          official_model_input_observation hooks
-        in
-        let run_acp () =
-          let request = Keeper_walk_owner.account_request walk_owner ~runtime_id:attempt_runtime_id in
-          let admission =
-            let* host =
-              Keeper_turn_account.authorize_host request (Runtime_account_access.Acp_client config.driver)
-            in
-            let* () =
-              Runtime_acp_admission.check_quota ~now:(Time_compat.now ()) runtime
-            in
-            Ok host
-          in
-          match
-            ( admission
-            , Keeper_turn_input_limit.input_limit_of_runtime (Some runtime) )
-          with
-          | Error error, (Some _ | None) ->
-            Keeper_official_client_attempt.refused_before_dispatch error
-          | Ok _, None ->
-            (* Load rejects an ACP runtime without max-context
-               (Runtime_config_validation.validate_runtime_max_context). *)
-            Keeper_official_client_attempt.refused_before_dispatch
-              (Keeper_official_client_host.config_error
-                 ~field:Runtime_number_key.(name Max_context)
-                 (Printf.sprintf "ACP runtime %s has no declared max-context" runtime.id))
-          | Ok host, Some input_limit ->
-            reset_model_input_observation ();
-            let tools = if runtime.model.tools_support then tools else [] in
-            let on_transmitted_model_input transmitted =
-              record_transmitted_model_input transmitted;
-              Option.iter
-                (fun observe ->
-                   observe ~runtime_id:attempt_runtime_id ~tools ~transmitted)
-                on_request_attribution
-            in
-            Keeper_acp_runtime.run ?continuation_channel ~on_guidance_prepared ~on_official_execution_ready:bind_official_owner ~input_limit ~input_source ~media_store
-              ~keeper_turn_ref
-              ~input_speaker:(canonical_input_speaker goal_metadata)
-              ~on_history_ready:(fun update -> pending_history := Some update)
-              ?on_native_tool_completion
-              ~host
-              ~configured_reasoning_effort:runtime.model.reasoning_effort
-              ?argument_source:official_argument_source
-              ?on_memory_capacity_refusal
-              ?fork_history
-              ?on_tool_execution
-              ?composed_context:official_client_composed_context
-              ~accepts_image_input
-              ?required_native_posture
-              ~runtime_id:attempt_runtime_id
-              ~keeper_name
-              ?keeper_turn_id
-              ~carried_front_seed:official_client_carried_front_seed
-              ~librarian_front:(official_client_continuity ())
-              ~on_carried_front:record_official_client_start
-              ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~history_front
-              ?on_model_input_window_observation
-              ~pre_tool_rejects
-              ~base_path
-              ~outbox_viewer ~read_retained_media
-              ~goal
-              ~goal_blocks
-              ~system_prompt
-              ~tools
-              ~loading_plan
-              ~initial_messages
-              ~model_input_projection
-              ~on_transmitted_model_input
-              ~hooks
-              ~context_injector
-              ~context
-              ~terminal_effect_state
-              ?official_client_continuation
-              ?official_task_reference
-              ?on_official_client_tool_boundary
-              ~on_official_client_result_handoff:
-                (fun ~invocation ~content ->
-                   Option.iter
-                     (fun observe ->
-                        observe ~runtime_id:attempt_runtime_id ~invocation ~content)
-                     on_official_client_result_handoff)
-              ~on_native_action:
-                (fun ~official_turn ~identity ~tool_name ->
-                   Option.iter
-                     (fun observe -> observe ~runtime_id:attempt_runtime_id ~official_turn ~identity ~tool_name)
-                     on_official_client_native_action)
-              ?on_usage_report:on_official_client_usage_report
-              ~event_bus
-              ~raw_trace
-              ~on_event:attempt_on_event
-              ~effect_cell
-              ~config
-              ()
-        in
-        let acp_attempt =
-          match provider_config_transform, agent_core_checkpoint with
-          | Some _, _ ->
-            Keeper_official_client_attempt.refused_before_dispatch
-              (Agent_core.Error.Config
-                 (Agent_core.Error.InvalidConfig
-                    { field = "provider_config_transform"
-                    ; detail = "provider config transforms cannot target an ACP runtime"
-                    }))
-          | None, Some _ ->
-            Log.Keeper.info ~keeper_name
-              "%s: official-client runtime %s resolves start-or-resume from \
-               its durable session store; the Agent Core checkpoint payload is not \
-               replayed"
-              keeper_name
-              attempt_runtime_id;
-            emit_runtime_manifest
-              ~status:"checkpoint_not_replayed"
-              ~decision:
-                (`Assoc
-                  [ ( "routing_action"
-                    , `String "official_client_checkpoint_not_replayed" )
-                  ; ( "routing_reason"
-                    , `String "official_client_session_store_owns_resume" )
-                  ])
-              Keeper_runtime_manifest.Runtime_routed;
-            run_acp ()
-          | None, None -> run_acp ()
-        in
-        provider_returned_at := Some
-          (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday acp_attempt);
-        quota_reset_at := acp_attempt.quota_reset_at;
-        Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
-        let acp_result =
-          Result.bind acp_attempt.result (fun run_result ->
-            apply_official_client_accept
-              ~runtime_id:attempt_runtime_id
-              ~accept
-              ~terminal_effect_state
-              run_result)
-        in
-        let acp_result = settle_accepted_official_client_results
-          ~pending_result_receipts:acp_attempt.pending_result_receipts acp_result in
-        let acp_result = observe_official_result
-          acp_attempt acp_result in
-        let acp_result = guidance_result acp_result in
-        Keeper_acp_runtime.publish_accepted_history ~update:!pending_history acp_result;
-        (match acp_result with
-         | Error error when Keeper_context_overflow.is_size_refusal error ->
-           record_refused_model_input Turn_record.Model_error_not_retryable
-         | Ok _ | Error _ -> ());
-        ( selected_runtime_result ?official_client_settlement:acp_attempt.settled_session runtime ~lane_attempt_index:idx acp_result
-        , None
-        , acp_attempt.effect_disposition
-        , Keeper_official_client_attempt.dispatch_evidence acp_attempt ~finalized:acp_result )
+        run_official (Keeper_official_client_candidate.run_acp config)
       | Runtime_execution.Claude_code config ->
-        let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
-          official_input ()
-        in
-        let ( reset_model_input_observation
-            , on_model_input_window_observation
-            , record_transmitted_model_input
-            , record_refused_model_input
-            , hooks ) =
-          official_model_input_observation hooks
-        in
-        let run_claude ~initial_messages () =
-          Keeper_turn_account.with_call_slot
-            ~has_remaining_candidates:!current_has_remaining_candidates
-            ~runtime
-            ~on_busy:Keeper_official_client_attempt.refused_before_dispatch
-            (fun () ->
-          (* Runtime load refuses a declaration the client cannot take
-             ([Runtime_config_validation.validate_runtime_max_context]), so an
-             [Error] here is a runtime that skipped that load. *)
-          match
-            Runtime_claude_command.autocompact_window
-              (Runtime_instance.max_context_of_runtime runtime)
-          with
-          | Error detail ->
-            Keeper_official_client_attempt.refused_before_dispatch
-              (Keeper_official_client_host.internal_error detail)
-          | Ok autocompact_window ->
-          match
-            Keeper_turn_account.authorize
-              (Keeper_walk_owner.account_request walk_owner ~runtime_id:attempt_runtime_id) config.account_home
-          with
-          | Error error -> Keeper_official_client_attempt.refused_before_dispatch error
-          | Ok account ->
-          reset_model_input_observation ();
-          let tools = if runtime.model.tools_support then tools else [] in
-          let on_transmitted_model_input transmitted =
-            record_transmitted_model_input transmitted;
-            Option.iter
-              (fun observe ->
-                 observe ~runtime_id:attempt_runtime_id ~tools ~transmitted)
-              on_request_attribution
-          in
-          let native_attempt : Runtime_native_tasks.attempt =
-            { routing_run_id; runtime_id = attempt_runtime_id; lane_attempt_index = idx } in
-          Keeper_claude_code_runtime.run ?continuation_channel ~on_guidance_prepared ~on_official_execution_ready:bind_official_owner ~input_source ~media_store ?on_native_tool_progress ?on_native_tool_completion
-            ~autocompact_window:(Some autocompact_window)
-            ~configured_reasoning_effort:runtime.model.reasoning_effort
-            ?argument_source:official_argument_source
-            ?on_provider_retry:(Option.map
-              (fun observe retry -> observe ~attempt:native_attempt retry)
-              on_provider_retry)
-            ?on_memory_capacity_refusal
-            ?on_child_content_observation:(Option.map
-              (fun observe observation -> observe ~attempt:native_attempt observation)
-              on_child_content_observation)
-            ?on_native_task_observation:(Option.map
-              (fun observe bound -> observe ~attempt:native_attempt bound)
-              on_native_task_observation)
-            ?on_tool_execution
-            ?composed_context:official_client_composed_context
-            ~accepts_image_input
-            ?required_native_posture
-            ~runtime_id:attempt_runtime_id
-            ~keeper_name
-            ?keeper_turn_id
-            ~carried_front_seed:official_client_carried_front_seed
-            ~librarian_front:(official_client_continuity ())
-            ~on_carried_front:record_history_start
-            ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~history_front
-            ~pre_tool_rejects
-            ~base_path
-            ~outbox_viewer ~read_retained_media
-            ~goal
-            ~goal_blocks
-            ~system_prompt
-            ~tools
-            ~loading_plan
-            ~initial_messages
-            ~model_input_projection
-            ~on_transmitted_model_input
-            (* [Durable_shape] because that is what was measured: the official
-               client assembles the wire itself, so masc can only report the
-               list it handed over. The Agent Core path reports [Wire_shape]
-               when its own serializer produced the bytes and falls back to
-               this same shape when it could not. *)
-            ?on_model_input_window_observation:
-              on_model_input_window_observation
-            ~hooks
-            ~context_injector
-            ~context
-            ~terminal_effect_state
-            ?official_client_continuation
-            ?official_task_reference
-            ?on_official_client_tool_boundary
-            ~on_official_client_result_handoff:
-              (fun ~invocation ~content ->
-                 Option.iter
-                   (fun observe ->
-                      observe ~runtime_id:attempt_runtime_id ~invocation ~content)
-                   on_official_client_result_handoff)
-            ~on_native_action:
-              (fun ~official_turn ~identity ~tool_name ->
-                 Option.iter
-                   (fun observe -> observe ~runtime_id:attempt_runtime_id ~official_turn ~identity ~tool_name)
-                   on_official_client_native_action)
-            ?on_usage_report:on_official_client_usage_report
-            ~event_bus
-            ~raw_trace
-            ~on_event:attempt_on_event
-            ~effect_cell
-            ~account
-            ~config
-            ())
-        in
-        let claude_attempt =
-          match provider_config_transform, agent_core_checkpoint with
-          | Some _, _ ->
-            Keeper_official_client_attempt.refused_before_dispatch
-              (Agent_core.Error.Config
-                 (Agent_core.Error.InvalidConfig
-                    { field = "provider_config_transform"
-                    ; detail =
-                        "provider config transforms cannot target a claude-code runtime"
-                    }))
-          | None, Some _ ->
-            (* The durable official-client session store owns start-or-resume
-               (Keeper_claude_code_runtime reads [previous_settlement]), so a
-               present Agent Core checkpoint only means its payload is not
-               replayed — it does not make the turn a fresh session. Same
-               vocabulary as the codex-app-server arm (#27938, masc#27812). *)
-            Log.Keeper.info ~keeper_name
-              "%s: official-client runtime %s resolves start-or-resume from \
-               its durable session store; the Agent Core checkpoint payload is not \
-               replayed"
-              keeper_name
-              attempt_runtime_id;
-            emit_runtime_manifest
-              ~status:"checkpoint_not_replayed"
-              ~decision:
-                (`Assoc
-                  [ ( "routing_action"
-                    , `String "official_client_checkpoint_not_replayed" )
-                  ; ( "routing_reason"
-                    , `String "official_client_session_store_owns_resume" )
-                  ])
-              Keeper_runtime_manifest.Runtime_routed;
-            run_claude ~initial_messages ()
-          | None, None -> run_claude ~initial_messages ()
-        in
-        provider_returned_at := Some
-          (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday claude_attempt);
-        quota_reset_at := claude_attempt.quota_reset_at;
-        Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
-        let claude_result =
-          Result.bind claude_attempt.result (fun run_result ->
-            apply_official_client_accept
-              ~runtime_id:attempt_runtime_id
-              ~accept
-              ~terminal_effect_state
-              run_result)
-        in
-        let claude_result = settle_accepted_official_client_results
-          ~pending_result_receipts:claude_attempt.pending_result_receipts claude_result in
-        let claude_result = observe_official_result
-          claude_attempt claude_result in
-        let claude_result = guidance_result claude_result in
-        (match claude_result with
-         | Error error when Keeper_context_overflow.is_size_refusal error ->
-           record_refused_model_input Turn_record.Model_error_not_retryable
-         | Ok _ | Error _ -> ());
-        ( selected_runtime_result ?official_client_settlement:claude_attempt.settled_session runtime ~lane_attempt_index:idx claude_result
-        , None
-        , claude_attempt.effect_disposition
-        , Keeper_official_client_attempt.dispatch_evidence claude_attempt ~finalized:claude_result )
+        run_official (Keeper_official_client_candidate.run_claude_code config)
       | Runtime_execution.Agent_core sealed ->
        Keeper_turn_account.with_call_slot
          ~has_remaining_candidates:!current_has_remaining_candidates
@@ -2530,8 +1876,6 @@ module For_testing = struct
 
   let selected_runtime_result = selected_runtime_result
   let provider_attempt_dispatch = provider_attempt_dispatch
-  let official_client_observation = official_client_observation
-  let apply_official_client_accept = apply_official_client_accept
 
 	  let attempt_inference_policy = attempt_inference_policy
   let attempt_runtime_candidates ~run_attempt =

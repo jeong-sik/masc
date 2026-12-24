@@ -30,7 +30,7 @@ type checkpoint_cas_error =
    | Candidate_unencodable of Agent_core.Error.t
    | Candidate_content_mismatch of
        { reference : Keeper_checkpoint_ref.t
-       ; content : string
+       ; content : Agent_core_sha256.t
        }
    | Candidate_not_after_base of Agent_core.Checkpoint_objects.after_base_refusal
        (** A tail's retained head: the canonical no longer holds the

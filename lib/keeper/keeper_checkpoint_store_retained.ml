@@ -228,7 +228,7 @@ let retained_head_of_bytes ~(reference : Keeper_checkpoint_ref.t) bytes =
      | Ok trace_id ->
        (match
           Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:head.header.turn_count
-            ~sha256:(content :> string)
+            ~sha256:(Agent_core_sha256.to_hex content)
         with
         | Error error -> Error (Source_unavailable (Ref_identity_invalid (Ref_create_failed error)))
         | Ok actual when not (Keeper_checkpoint_ref.equal reference actual) -> Error (Source_changed actual)
@@ -277,7 +277,10 @@ let find_exact_snapshot_for_retention ~session_dir ~reference =
                (match head_of_bytes_off_scheduler bytes with
                 | Error (_ : Objects.load_error) -> find rest
                 | Ok head
-                  when not (String.equal (Objects.head_content_digest head :> string) reference.sha256) ->
+                  when not
+                         (String.equal
+                            (Agent_core_sha256.to_hex (Objects.head_content_digest head))
+                            reference.sha256) ->
                   find rest
                 | Ok _ ->
                   (match exact_snapshot_of_head_bytes ~session_dir ~expected_session_id:reference.trace_id bytes with
@@ -317,10 +320,11 @@ let retain_planned_with ~write_checkpoint_bytes ~session_dir ~(reference : Keepe
              messages are written as objects of their own. *)
           match plan session_dir with
           | Error cause -> not_installed cause
-          | Ok (plan : Objects.plan) when not (String.equal (plan.content :> string) reference.sha256) ->
+          | Ok (plan : Objects.plan)
+            when not (String.equal (Agent_core_sha256.to_hex plan.content) reference.sha256) ->
               not_installed
                 (Candidate_content_mismatch
-                   { reference; content = (plan.content :> string) })
+                   { reference; content = plan.content })
           | Ok plan ->
           match Keeper_checkpoint_object_store.write ~session_dir plan.objects with
           | Error error -> not_installed (Objects_not_installed error)

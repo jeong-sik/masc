@@ -17,14 +17,14 @@ let exact_snapshot_messages snapshot = snapshot.checkpoint.messages
 
 (* A reference names the checkpoint's content digest, which a
    value and every head written for it share. *)
-let checkpoint_ref_of_content (content : Objects.digest) (checkpoint : Agent_core.Checkpoint.t) =
+let checkpoint_ref_of_content content (checkpoint : Agent_core.Checkpoint.t) =
   match Keeper_id.Trace_id.of_string checkpoint.Agent_core.Checkpoint.session_id with
   | Error reason -> Error (Session_id_invalid reason)
   | Ok trace_id ->
     Keeper_checkpoint_ref.of_persisted
       ~trace_id
       ~turn_count:checkpoint.turn_count
-      ~sha256:(content :> string)
+      ~sha256:(Agent_core_sha256.to_hex content)
     |> Result.map_error (fun error -> Ref_create_failed error)
 
 let exact_snapshot_of_checkpoint ~expected_session_id ~content checkpoint =

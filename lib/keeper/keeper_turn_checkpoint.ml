@@ -13,7 +13,7 @@ type input_owner =
 type persisted =
   { stage : Agent_core.Agent.checkpoint_stage
   ; stored : Agent_core.Checkpoint.t
-  ; content_digest : Agent_core.Checkpoint_objects.digest
+  ; content_digest : Agent_core_sha256.t
   ; head_digest : Agent_core.Checkpoint_objects.digest
   }
 
@@ -64,7 +64,7 @@ let persisted_is_canonical t { content_digest; head_digest; _ } =
       ~session_id:(Keeper_id.Trace_id.to_string t.trace_id)
   with
   | Error _ -> false
-  | Ok current -> String.equal (current :> string) (content_digest :> string)
+  | Ok current -> Agent_core_sha256.equal current content_digest
 
 let saved_tool_boundary_is_current t ~turn =
   match t.last_persisted with

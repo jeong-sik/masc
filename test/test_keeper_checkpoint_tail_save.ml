@@ -186,9 +186,10 @@ let check_names_the_stored_content ~session_dir label outcome =
         with
         | Ok fresh ->
           check string (label ^ ": a fresh digest of the whole history")
-            (Store.exact_snapshot_reference fresh).sha256 (content_digest :> string)
+            (Store.exact_snapshot_reference fresh).sha256 (Agent_core_sha256.to_hex content_digest)
         | Error error -> failf "%s: %s" label (Store.checkpoint_ref_load_error_to_string error));
-       check string (label ^ ": the stored head's") (head :> string) (content_digest :> string)
+       check string (label ^ ": the stored head's") (Agent_core_sha256.to_hex head)
+         (Agent_core_sha256.to_hex content_digest)
      | Error error, _ | _, Error error ->
        failf "%s: %s" label (Store.checkpoint_ref_load_error_to_string error))
   | Ok (Store.Stale_noop _) | Error _ -> failf "%s: the save did not save" label
@@ -703,8 +704,8 @@ let test_model_retry_checks_canonical_tool_boundary () =
           write changed;
           let _, head = read_head session_dir in
           check string "the unchecked content digest still matches"
-            (Objects.head_content_digest open_head :> string)
-            (Objects.head_content_digest head :> string);
+            (Agent_core_sha256.to_hex (Objects.head_content_digest open_head))
+            (Agent_core_sha256.to_hex (Objects.head_content_digest head));
           check bool "a substituted bundle refuses retry" false (allowed ~turn:1));
         save_other ~session_dir ~turn_count:2 (round @ turn_messages "another writer");
         check bool "head advanced" false (allowed ~turn:1)))

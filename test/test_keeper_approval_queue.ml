@@ -3871,6 +3871,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
       cleanup_dir base_path)
     (fun () ->
        ignore (install_exn ~base_path);
+       ensure_keeper_exists ~base_path ~keeper_name;
        let approval_id =
          match
            AQ.submit_pending

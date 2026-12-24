@@ -125,6 +125,46 @@ module Effect_cell = struct
   let quiet cell = note cell Runtime_walk_laws.Nothing_ran
   let text_shown cell = note cell Runtime_walk_laws.Text_shown
   let read cell = Runtime_walk_laws.effect_of (Atomic.get cell)
+
+  let watch_text cell forward (event : Agent_core.Types.sse_event) =
+    (match event with
+     | Agent_core.Types.ContentBlockDelta
+         { delta = Agent_core.Types.TextDelta text | Agent_core.Types.TextSnapshot text; _ } ->
+       if not (String.equal text "") then text_shown cell
+     | Agent_core.Types.ContentBlockDelta
+         { delta =
+             ( Agent_core.Types.ThinkingDelta _
+             | Agent_core.Types.ThinkingSnapshot _
+             | Agent_core.Types.ThinkingSignatureDelta _
+             | Agent_core.Types.RedactedThinkingSnapshot _
+             | Agent_core.Types.ReasoningDetailsDelta _
+             | Agent_core.Types.InputJsonDelta _
+             | Agent_core.Types.InputJsonSnapshot _
+             | Agent_core.Types.MediaDelta _ )
+         ; _
+         }
+     | Agent_core.Types.MessageStart _
+     | Agent_core.Types.ContentBlockStart _
+     | Agent_core.Types.ContentBlockStop _
+     | Agent_core.Types.MessageDelta _
+     | Agent_core.Types.MessageStop
+     | Agent_core.Types.InlineContentReplay _
+     | Agent_core.Types.ResponsesOutputItems _
+     | Agent_core.Types.PromptProgress _
+     | Agent_core.Types.Ping
+     | Agent_core.Types.Connected
+     | Agent_core.Types.SSEError _
+     | Agent_core.Types.NDJSONError _
+     | Agent_core.Types.SSEParseFailed _
+     | Agent_core.Types.SSEUndeclaredReasoningMember _
+     | Agent_core.Types.NDJSONParseFailed _
+     | Agent_core.Types.SSEUnknownEventType _
+     | Agent_core.Types.SSEUnsupportedPart _
+     | Agent_core.Types.SSEUnsupportedResponse _
+     | Agent_core.Types.Timeout _
+     | Agent_core.Types.StreamIncomplete _ -> ());
+    forward event
+  ;;
 end
 
 let may_start_smaller ~input_source ~official_client_continuation effect_cell =

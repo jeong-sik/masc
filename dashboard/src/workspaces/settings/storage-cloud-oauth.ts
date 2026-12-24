@@ -1068,7 +1068,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                           <label className="storage-field">
                             <span>Google 계정 별칭</span>
                             <input type="text" className="ap-input" aria-label="Google 계정 별칭"
-                              placeholder="예: yhhjsjmk, forsyphilis, kidsnote"
+                              placeholder="예: personal, office"
                               disabled=${busy}
                               value=${newAccountAlias}
                               onInput=${(e: ChangeEvent<HTMLInputElement>) => {

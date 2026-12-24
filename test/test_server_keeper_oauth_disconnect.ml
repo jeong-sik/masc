@@ -1431,7 +1431,7 @@ let test_google_drive_quota_route_and_cache () =
     seen_token := access_token;
     Ok
       ( 200
-      , {|{"storageQuota":{"limit":"32985348833280","usage":"177533083345","usageInDrive":"121591883199","usageInDriveTrash":"0"},"user":{"displayName":"You Sleep When","emailAddress":"yousleepwhen@gmail.com"}}|}
+      , {|{"storageQuota":{"limit":"32985348833280","usage":"177533083345","usageInDrive":"121591883199","usageInDriveTrash":"0"},"user":{"displayName":"You Sleep When","emailAddress":"default@example.com"}}|}
       )
   in
   let transports =
@@ -1456,7 +1456,7 @@ let test_google_drive_quota_route_and_cache () =
   check bool "usage preserved as exact decimal string" true
     (member first "usage_bytes" = Some (`String "177533083345"));
   check bool "email surfaced" true
-    (member first "email" = Some (`String "yousleepwhen@gmail.com"));
+    (member first "email" = Some (`String "default@example.com"));
   check bool "finite plan is not unlimited" true
     (member first "unlimited" = Some (`Bool false));
   let contains_token json =

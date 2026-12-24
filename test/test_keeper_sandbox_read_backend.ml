@@ -1648,14 +1648,10 @@ let test_read_and_grep_report_the_endpoint_profile ~fs ~net () =
       (Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
          ~turn_sandbox_factory:None ~config ~meta
          ~args:(`Assoc [ "path", `String "read-target.txt" ]));
-    match
-      Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-        ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"."
-        ~args:(`Assoc [ "path", `String "."; "pattern", `String "remote" ])
-    with
-    | None -> Alcotest.fail "Grep was not dispatched"
-    | Some result ->
-      check "Grep" "matches" (`List [ `String "remote-file-content" ]) root result
+    check "Grep" "matches" (`List [ `String "remote-file-content" ]) root
+      (Masc.Keeper_workspace_read_ops.try_handle_with_outcome
+         ~turn_sandbox_factory:None ~config ~meta ~raw_path:"."
+         ~args:(`Assoc [ "path", `String "."; "pattern", `String "remote" ]))
   in
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
   let base, config, meta = remote_reader_at ~base:(agent_temp_dir ()) ~allowed_paths:(fun _ -> []) in
@@ -1765,12 +1761,8 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
       Masc.Keeper_workspace_ops.handle_tool_search_files_with_authority
         ~read_authority ~turn_sandbox_factory:None ~config ~meta ~args
     | None ->
-      (match
-         Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-           ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"." ~args
-       with
-       | None -> Alcotest.fail "Grep was not dispatched"
-       | Some result -> result)
+      Masc.Keeper_workspace_read_ops.try_handle_with_outcome
+        ~turn_sandbox_factory:None ~config ~meta ~raw_path:"." ~args
   in
   let named name = [ "endpoint", `String name ] in
   let path_of tool (result : Masc.Keeper_tool_execution.t) =
@@ -2147,19 +2139,17 @@ let test_grep_of_a_missing_endpoint_path_is_a_path_error () =
        that is there goes on to the pattern probe, where rg accepts the pattern. *)
     let steps = [ 2, "rg: missing: No such file or directory (os error 2)\n"; test_exit, ""; 1, "" ] in
     with_fake_ssh (fake_ssh_scripted_script ~frame_path ~steps) @@ fun () ->
-    match
+    let execution =
       Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-        ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:path
+        ~turn_sandbox_factory:None ~config ~meta ~raw_path:path
         ~args:(`Assoc [ "path", `String path; "pattern", `String "needle" ])
-    with
-    | None -> Alcotest.fail "Grep was not dispatched"
-    | Some execution ->
-      let searched =
-        match List.rev (argv_of frame_path 0) with
-        | last :: _ -> last
-        | [] -> Alcotest.fail "rg was dispatched with no arguments"
-      in
-      execution, searched, argv_of frame_path 1
+    in
+    let searched =
+      match List.rev (argv_of frame_path 0) with
+      | last :: _ -> last
+      | [] -> Alcotest.fail "rg was dispatched with no arguments"
+    in
+    execution, searched, argv_of frame_path 1
   in
   (* POSIX: [test -e] exits 1 when the path does not exist. *)
   let missing, searched, probe = grep ~path:"/app/missing.txt" ~test_exit:1 in
@@ -2213,15 +2203,13 @@ let test_grep_of_a_pattern_rg_cannot_compile_is_the_callers () =
     let frame_path = Filename.concat base (Printf.sprintf "pattern-frame-%d" !searches) in
     with_fake_ssh (fake_ssh_scripted_script ~frame_path ~steps) @@ fun () ->
     let type_field = if file_type = "" then [] else [ "type", `String file_type ] in
-    match
+    let execution =
       Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-        ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"/app/src"
+        ~turn_sandbox_factory:None ~config ~meta ~raw_path:"/app/src"
         ~args:(`Assoc ([ "path", `String "/app/src"; "pattern", `String pattern ] @ type_field))
-    with
-    | None -> Alcotest.fail "Grep was not dispatched"
-    | Some execution ->
-      let dispatched = int_of_string (String.trim (read_file (frame_path ^ ".count"))) in
-      execution, List.init dispatched (argv_of frame_path)
+    in
+    let dispatched = int_of_string (String.trim (read_file (frame_path ^ ".count"))) in
+    execution, List.init dispatched (argv_of frame_path)
   in
   let is_class class_ (execution : Masc.Keeper_tool_execution.t) =
     execution.disposition = Tool_result.Failed class_
@@ -3029,11 +3017,9 @@ exec "$@"
   let meta = { meta with sandbox_image = Some "base" } in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
   ensure_dir (Keeper_sandbox.host_root_abs_of_meta ~config meta);
-  match Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-      ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"."
-      ~args:(`Assoc ["path", `String "."; "pattern", `String "needle"]) with
-  | Some execution -> f execution
-  | None -> Alcotest.fail "Grep was not dispatched"
+  f (Masc.Keeper_workspace_read_ops.try_handle_with_outcome
+      ~turn_sandbox_factory:None ~config ~meta ~raw_path:"."
+      ~args:(`Assoc ["path", `String "."; "pattern", `String "needle"]))
 
 let test_unconfirmed_search_is_runtime_failure () =
   with_image_entrypoint_search ~transport_failure:true ~program_exit:1 (fun execution ->

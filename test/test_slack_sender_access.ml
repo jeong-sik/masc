@@ -1190,7 +1190,7 @@ let slack_read_modes_share_the_verification_deadline () =
       ; "default history", [] ])
 ;;
 
-let a_channel_observation_only_authorizes_the_owner_s_operator_post () =
+let a_channel_observation_authorizes_the_operator_s_own_post_and_read () =
   with_installation (fun t ->
     let environment = Runtime_account_access.Multi_account_zone t.zone in
     let keeper = operator_keeper in
@@ -1199,10 +1199,23 @@ let a_channel_observation_only_authorizes_the_owner_s_operator_post () =
     in
     let route = room_route t keeper "U0ADMIN1" in
     check bool "observed owner message" true (post ~keeper route);
-    check bool "an observation is not a request to read" true
-      (A.with_verified_read ~keeper ~clock:None route
-         (fun ~token:_ ~authorize:_ -> fail "an observation must not start a read")
-       = Error A.Read_withdrawn);
+    let read ?(meanwhile = ignore) route =
+      A.with_verified_read ~keeper ~clock:None route (fun ~token:_ ~authorize ->
+        check bool "each request is allowed" true (authorize ());
+        meanwhile ();
+        "the thread")
+    in
+    let refused route =
+      A.with_verified_read ~keeper ~clock:None route
+        (fun ~token:_ ~authorize:_ -> fail "a refused turn must not start a read")
+    in
+    check bool "the turn reads what it was called into" true (read route = Ok "the thread");
+    check bool "another Slack account reads nothing" true
+      (refused (room_route t keeper "U0STRANGER") = Error A.Read_withdrawn);
+    check bool "an unknown DM sender reads nothing" true
+      (refused (dm_route ~sender_team_id:None t keeper "U0ADMIN1") = Error A.Read_withdrawn);
+    check bool "unreadable accounts are not a refusal" true
+      (F.with_unreadable_zone (fun () -> refused route) = Error A.Read_unavailable);
     check bool "not a direct answer" false
       (A.may_post_reply environment ~keeper ~app_workspace:(Some team) route);
     check bool "not an approval" false
@@ -1222,7 +1235,9 @@ let a_channel_observation_only_authorizes_the_owner_s_operator_post () =
        ~team_id:(Some team) ~channel_id:"C0ROOM" ~thread_ts:None ~user_id:"U0ADMIN1")));
     check bool "the channel still takes posts" true
       (Result.is_ok (Keeper_chat_writer.takes_posts ~keeper_name:keeper (Some route)));
-    unlink_admin t;
+    check bool "an unlink during the read withholds what was read" true
+      (read ~meanwhile:(fun () -> unlink_admin t) route = Error A.Read_withdrawn);
+    check bool "no read after owner unlink" true (refused route = Error A.Read_withdrawn);
     check bool "no post after owner unlink" false (post ~keeper route))
 ;;
 
@@ -2099,8 +2114,8 @@ let () =
         ; test_case "a queued turn cannot cross registrations" `Quick a_queued_operation_cannot_cross_registrations
         ; test_case "private approval prompt" `Quick approvals_are_private_to_the_live_owner
         ; test_case "another Slack account" `Quick operator_slack_turn_rechecks_owner
-        ; test_case "operator post after a channel observation" `Quick
-            a_channel_observation_only_authorizes_the_owner_s_operator_post
+        ; test_case "operator post and read after a channel observation" `Quick
+            a_channel_observation_authorizes_the_operator_s_own_post_and_read
         ; test_case "a wake with a Slack route" `Quick
             a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn
         ; test_case "queued work cannot follow a renewed invitation" `Quick

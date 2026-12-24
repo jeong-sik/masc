@@ -550,13 +550,17 @@ let registered_owner environment ~keeper ~app_workspace =
       else None)
 ;;
 
-let may_post_observation environment ~keeper route =
+(* [Error] when the accounts cannot be read now, which refuses nobody. *)
+let observation_standing environment ~keeper route =
   match environment with
   | Runtime_account_access.Multi_account_zone zone ->
-    (match Authz_zone.read zone with
-     | Ok trusted -> observation_current trusted ~keeper route
-     | Error _ -> false)
-  | No_keeper_access | Test_operator_access -> false
+    Authz_zone.read zone
+    |> Result.map (fun trusted -> observation_current trusted ~keeper route)
+  | No_keeper_access | Test_operator_access -> Ok false
+;;
+
+let may_post_observation environment ~keeper route =
+  Result.value ~default:false (observation_standing environment ~keeper route)
 ;;
 
 let may_act_from_turn environment ~keeper ~app_workspace route =
@@ -568,6 +572,19 @@ let may_act_from_turn environment ~keeper ~app_workspace route =
     may_post_reply environment ~keeper ~app_workspace route
 ;;
 
+(* An observed channel message names no requester whose access could end, so a
+   turn it opened reads on the condition [may_act_from_turn] posts on. *)
+let check_turn_read environment ~keeper ~app_workspace route =
+  match (route : Keeper_continuation_channel.t), app_workspace with
+  | Slack { sender_team_id = None; team_id = Some received; _ }, Some workspace ->
+    (match observation_standing environment ~keeper route with
+     | Ok current when current && String.equal received workspace -> Ok ()
+     | Ok (_ : bool) -> Error Read_withdrawn
+     | Error (_ : Authz_zone.uncertain) -> Error Read_unavailable)
+  | Slack _, (Some _ | None)
+  | (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _ ->
+    check_read environment ~keeper ~app_workspace route
+;;
 
 let authorize check ~keeper ~token route () =
   Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace ->
@@ -604,7 +621,7 @@ let with_verified_read ~keeper ~clock route read =
     if Option.exists (fun original -> not (String.equal token original)) expected then
       Error Read_withdrawn
     else
-      let* () = check_read (Runtime_account_access.keeper_access_environment ())
+      let* () = check_turn_read (Runtime_account_access.keeper_access_environment ())
         ~keeper ~app_workspace:(Some bot.Slack_app.team_id) route in
       Ok token
   in

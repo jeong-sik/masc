@@ -283,8 +283,9 @@ val registered_owner
     their account may not act now, or when the app or the account is of another
     workspace than [app_workspace]. *)
 
-(** An autonomous observation can authorize a gated operator action, never
-    an ordinary reply, approval, question or reader on somebody's behalf. *)
+(** An autonomous observation can authorize a gated operator action and the
+    Operator Keeper's own reads ({!with_verified_read}), never an ordinary
+    reply, approval or question on somebody's behalf. *)
 val may_post_observation
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string
@@ -355,6 +356,8 @@ val with_verified_read
   -> (token:string -> authorize:(unit -> bool) -> 'a)
   -> ('a, read_refusal) result
 (** Check the Slack turn's original registration before calling the reader
-    once, on each transport check and before returning its result. Only a
-    verifying app can wait. All checks share one Slack request deadline.
-    With no clock a pending verification is unavailable immediately. *)
+    once, on each transport check and before returning its result. A turn that
+    an observed channel message opened has no requester, and reads while
+    {!may_act_from_turn} would let it post. Only a verifying app can wait. All
+    checks share one Slack request deadline. With no clock a pending
+    verification is unavailable immediately. *)

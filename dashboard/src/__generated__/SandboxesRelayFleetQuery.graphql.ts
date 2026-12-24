@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<44f4f49fd4550c4bb2b41c90fca8e3aa>>
- * @relayHash 93a7c7aa85e1d8e025d51df82e88fb8b
+ * @generated SignedSource<<bd7947a158a5121035ccc7eca5332665>>
+ * @relayHash badda644340e6d9aee739a793f35f65f
  * @lightSyntaxTransform
  */
 
@@ -8,15 +8,48 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 25d0f5e6691b74a1f548dbf48e096781b6a1263873d01d754a8a01fb02e2a077
+// @relayRequestID 65b81f4fa3aeafa0b5c12c4e1ee03d0fd008776e391f350b13de2f50a1c38421
 
 import { ConcreteRequest } from 'relay-runtime';
+export type KeeperCleanupOutcome = "DEFERRED" | "FAILED" | "NOT_RUNNING" | "RECLAIMED" | "%future added value";
+export type KeeperCleanupStep = "GUEST_BUILDS" | "REMOTE_WORKSPACE" | "%future added value";
 export type SandboxGuestPresence = "ABSENT" | "PRESENT" | "PROBE_PENDING" | "RUNNING" | "STOPPED" | "UNAVAILABLE" | "%future added value";
 export type SandboxNetworkMode = "INHERIT" | "NONE" | "POLICY" | "%future added value";
 export type SandboxProbeKind = "ERROR" | "FRESH" | "STALE" | "WARMING" | "%future added value";
 export type SandboxSshBindingState = "CATALOG_UNAVAILABLE" | "ENDPOINT_UNKNOWN" | "UNBOUND" | "%future added value";
 export type SandboxesRelayFleetQuery$variables = Record<PropertyKey, never>;
 export type SandboxesRelayFleetQuery$data = {
+  readonly keeperCleanup: {
+    readonly pass: {
+      readonly owners: number;
+      readonly scheduled: number;
+      readonly startedAt: number;
+      readonly steps: ReadonlyArray<{
+        readonly enabled: boolean;
+        readonly selected: number;
+        readonly step: KeeperCleanupStep;
+      }>;
+      readonly stillRunning: ReadonlyArray<string>;
+      readonly unreadable: ReadonlyArray<{
+        readonly keeper: string;
+        readonly reason: string;
+      }>;
+    } | null | undefined;
+    readonly results: ReadonlyArray<{
+      readonly availableBytes: string | null | undefined;
+      readonly finishedAt: number;
+      readonly freedBytes: string | null | undefined;
+      readonly keeper: string;
+      readonly kept: number | null | undefined;
+      readonly needsLook: boolean;
+      readonly notRemoved: number | null | undefined;
+      readonly outcome: KeeperCleanupOutcome;
+      readonly reason: string | null | undefined;
+      readonly reclaimedAt: number | null | undefined;
+      readonly removed: number | null | undefined;
+      readonly step: KeeperCleanupStep;
+    }>;
+  };
   readonly sandboxes: {
     readonly __typename: "SandboxFleetPending";
     readonly pending: boolean;
@@ -266,7 +299,21 @@ v6 = [
     "storageKey": null
   }
 ],
-v7 = [
+v7 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "reason",
+  "storageKey": null
+},
+v8 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "step",
+  "storageKey": null
+},
+v9 = [
   {
     "alias": null,
     "args": null,
@@ -647,19 +694,179 @@ v7 = [
                 "name": "scope",
                 "storageKey": null
               },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "reason",
-                "storageKey": null
-              }
+              (v7/*:: as any*/)
             ],
             "storageKey": null
           }
         ],
         "type": "SandboxFleetSnapshot",
         "abstractKey": null
+      }
+    ],
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "concreteType": "KeeperCleanup",
+    "kind": "LinkedField",
+    "name": "keeperCleanup",
+    "plural": false,
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "KeeperCleanupPass",
+        "kind": "LinkedField",
+        "name": "pass",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "startedAt",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "owners",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "scheduled",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "stillRunning",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "KeeperCleanupUnreadable",
+            "kind": "LinkedField",
+            "name": "unreadable",
+            "plural": true,
+            "selections": [
+              (v4/*:: as any*/),
+              (v7/*:: as any*/)
+            ],
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "KeeperCleanupStepPass",
+            "kind": "LinkedField",
+            "name": "steps",
+            "plural": true,
+            "selections": [
+              (v8/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "enabled",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "selected",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "KeeperCleanupResult",
+        "kind": "LinkedField",
+        "name": "results",
+        "plural": true,
+        "selections": [
+          (v4/*:: as any*/),
+          (v8/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "outcome",
+            "storageKey": null
+          },
+          (v7/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "needsLook",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "removed",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "notRemoved",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "kept",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "freedBytes",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "availableBytes",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "finishedAt",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "reclaimedAt",
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
       }
     ],
     "storageKey": null
@@ -671,7 +878,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "SandboxesRelayFleetQuery",
-    "selections": (v7/*:: as any*/),
+    "selections": (v9/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -680,19 +887,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "SandboxesRelayFleetQuery",
-    "selections": (v7/*:: as any*/)
+    "selections": (v9/*:: as any*/)
   },
   "params": {
-    "cacheID": "93a7c7aa85e1d8e025d51df82e88fb8b",
-    "id": "25d0f5e6691b74a1f548dbf48e096781b6a1263873d01d754a8a01fb02e2a077",
+    "cacheID": "badda644340e6d9aee739a793f35f65f",
+    "id": "65b81f4fa3aeafa0b5c12c4e1ee03d0fd008776e391f350b13de2f50a1c38421",
     "metadata": {},
     "name": "SandboxesRelayFleetQuery",
     "operationKind": "query",
-    "text": "query SandboxesRelayFleetQuery {\n  sandboxes {\n    __typename\n    ... on SandboxFleetPending {\n      pending\n    }\n    ... on SandboxFleetUnavailable {\n      message\n    }\n    ... on SandboxFleetSnapshot {\n      probeState {\n        kind\n        measuredAtUnix\n        error\n      }\n      summary {\n        sshKeepers\n      }\n      shimParity {\n        __typename\n        ... on SandboxShimMatched {\n          buildIdentity\n        }\n        ... on SandboxShimMismatch {\n          shimIdentity\n          serverIdentity\n        }\n        ... on SandboxShimUndeclared {\n          undeclared\n        }\n        ... on SandboxShimUnavailable {\n          detail\n        }\n      }\n      microvmGuests {\n        keeper\n        guestName\n        presence\n        backend\n        networkMode\n        guestSize {\n          cpus\n          memoryMib\n        }\n        agentSocket {\n          __typename\n          ... on SandboxSocketPresent {\n            pathBasename\n          }\n          ... on SandboxSocketAbsent {\n            pathBasename\n          }\n          ... on SandboxSocketNonSocket {\n            fileKind\n          }\n          ... on SandboxSocketUnreadable {\n            unreadable\n          }\n        }\n        shimParity {\n          __typename\n          ... on SandboxShimMatched {\n            buildIdentity\n          }\n          ... on SandboxShimMismatch {\n            shimIdentity\n            serverIdentity\n          }\n          ... on SandboxShimUndeclared {\n            undeclared\n          }\n          ... on SandboxShimUnavailable {\n            detail\n          }\n        }\n      }\n      sshPools {\n        poolName\n        host\n        port\n        unixUser\n        remoteRoot\n        note\n        maxSessions\n        activeSessions\n        reachability {\n          __typename\n          ... on SandboxSshProbePending {\n            pending\n          }\n          ... on SandboxSshReachable {\n            rttMs\n          }\n          ... on SandboxSshUnreachable {\n            detail\n          }\n        }\n        keeperSessions {\n          keeper\n        }\n      }\n      sshUnboundKeepers {\n        keeper\n        bindingState\n        remoteEndpoint\n      }\n      dockerKeepers {\n        keeper\n        networkMode\n      }\n      volumeGcReportJson\n      hostStorageJson\n      unobservedReasons {\n        scope\n        reason\n      }\n    }\n  }\n}\n"
+    "text": "query SandboxesRelayFleetQuery {\n  sandboxes {\n    __typename\n    ... on SandboxFleetPending {\n      pending\n    }\n    ... on SandboxFleetUnavailable {\n      message\n    }\n    ... on SandboxFleetSnapshot {\n      probeState {\n        kind\n        measuredAtUnix\n        error\n      }\n      summary {\n        sshKeepers\n      }\n      shimParity {\n        __typename\n        ... on SandboxShimMatched {\n          buildIdentity\n        }\n        ... on SandboxShimMismatch {\n          shimIdentity\n          serverIdentity\n        }\n        ... on SandboxShimUndeclared {\n          undeclared\n        }\n        ... on SandboxShimUnavailable {\n          detail\n        }\n      }\n      microvmGuests {\n        keeper\n        guestName\n        presence\n        backend\n        networkMode\n        guestSize {\n          cpus\n          memoryMib\n        }\n        agentSocket {\n          __typename\n          ... on SandboxSocketPresent {\n            pathBasename\n          }\n          ... on SandboxSocketAbsent {\n            pathBasename\n          }\n          ... on SandboxSocketNonSocket {\n            fileKind\n          }\n          ... on SandboxSocketUnreadable {\n            unreadable\n          }\n        }\n        shimParity {\n          __typename\n          ... on SandboxShimMatched {\n            buildIdentity\n          }\n          ... on SandboxShimMismatch {\n            shimIdentity\n            serverIdentity\n          }\n          ... on SandboxShimUndeclared {\n            undeclared\n          }\n          ... on SandboxShimUnavailable {\n            detail\n          }\n        }\n      }\n      sshPools {\n        poolName\n        host\n        port\n        unixUser\n        remoteRoot\n        note\n        maxSessions\n        activeSessions\n        reachability {\n          __typename\n          ... on SandboxSshProbePending {\n            pending\n          }\n          ... on SandboxSshReachable {\n            rttMs\n          }\n          ... on SandboxSshUnreachable {\n            detail\n          }\n        }\n        keeperSessions {\n          keeper\n        }\n      }\n      sshUnboundKeepers {\n        keeper\n        bindingState\n        remoteEndpoint\n      }\n      dockerKeepers {\n        keeper\n        networkMode\n      }\n      volumeGcReportJson\n      hostStorageJson\n      unobservedReasons {\n        scope\n        reason\n      }\n    }\n  }\n  keeperCleanup {\n    pass {\n      startedAt\n      owners\n      scheduled\n      stillRunning\n      unreadable {\n        keeper\n        reason\n      }\n      steps {\n        step\n        enabled\n        selected\n      }\n    }\n    results {\n      keeper\n      step\n      outcome\n      reason\n      needsLook\n      removed\n      notRemoved\n      kept\n      freedBytes\n      availableBytes\n      finishedAt\n      reclaimedAt\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "a79f6bcdd2579f674e190e8ad78585e9";
+(node as any).hash = "b29672f32c5cf31607d7b777d60b8d04";
 
 export default node;

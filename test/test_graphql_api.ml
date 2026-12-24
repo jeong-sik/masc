@@ -805,6 +805,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("worldMemory", "{ worldMemory { state } }")
     ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
     ; ("sandboxes", "{ sandboxes { __typename } }")
+    ; ("keeperCleanup", "{ keeperCleanup { results { keeper } } }")
     ; ("keeperSandbox", "{ keeperSandbox(keeper: \"alpha\") { __typename } }")
     ; ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
     ; ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
@@ -994,7 +995,7 @@ let test_permission_set_narrowing_denies_reads () =
              && field = field_name
              && perm = Graphql_api.Holds Masc_domain.CanAdmin)
            Graphql_api.field_permissions))
-    [ "dashboardLogs"; "gateConnectorNames" ];
+    [ "dashboardLogs"; "gateConnectorNames"; "keeperCleanup" ];
   Alcotest.(check bool)
     "field_permissions declares Query.sandboxes with CanAdmin"
     true
@@ -4879,6 +4880,7 @@ let test_player_is_refused_workspace_reads () =
     ; ("worldMemory", "{ worldMemory { state } }")
     ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
     ; ("sandboxes", "{ sandboxes { __typename } }")
+    ; ("keeperCleanup", "{ keeperCleanup { results { keeper } } }")
     ; ("keeperSandbox", "{ keeperSandbox(keeper: \"alpha\") { __typename } }")
     ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")

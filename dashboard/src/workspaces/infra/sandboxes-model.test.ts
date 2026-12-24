@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   decodeSandboxFleetResult,
+  type KeeperCleanup,
   type SandboxFleet,
   type SandboxFleetRelayResult,
 } from './sandboxes-model'
@@ -19,6 +20,8 @@ import {
 } from './sandboxes-words'
 
 type FleetSnapshot = Extract<SandboxFleetRelayResult, { readonly __typename: 'SandboxFleetSnapshot' }>
+
+const NO_CLEANUP: KeeperCleanup = { pass: null, results: [] }
 
 const BASE_SNAPSHOT: FleetSnapshot = {
   __typename: 'SandboxFleetSnapshot',
@@ -65,7 +68,7 @@ function makePool(overrides: Partial<FleetSnapshot['sshPools'][number]> = {}): F
 }
 
 function fleetOf(overrides: Partial<FleetSnapshot>): SandboxFleet {
-  const outcome = decodeSandboxFleetResult({ ...BASE_SNAPSHOT, ...overrides })
+  const outcome = decodeSandboxFleetResult({ ...BASE_SNAPSHOT, ...overrides }, NO_CLEANUP)
   if (outcome.kind !== 'ok' || 'observation' in outcome.data) {
     throw new Error(`expected a measured fleet, got ${outcome.kind}`)
   }
@@ -138,17 +141,17 @@ describe('decodeSandboxFleetResult', () => {
   })
 
   it('fails closed on invalid volumeGcReportJson / hostStorageJson or %other result union', () => {
-    expect(decodeSandboxFleetResult({ ...BASE_SNAPSHOT, volumeGcReportJson: '{bad' }).kind).toBe('decode_error')
-    expect(decodeSandboxFleetResult({ ...BASE_SNAPSHOT, hostStorageJson: '[]' }).kind).toBe('decode_error')
-    expect(decodeSandboxFleetResult({ __typename: '%other' }).kind).toBe('decode_error')
+    expect(decodeSandboxFleetResult({ ...BASE_SNAPSHOT, volumeGcReportJson: '{bad' }, NO_CLEANUP).kind).toBe('decode_error')
+    expect(decodeSandboxFleetResult({ ...BASE_SNAPSHOT, hostStorageJson: '[]' }, NO_CLEANUP).kind).toBe('decode_error')
+    expect(decodeSandboxFleetResult({ __typename: '%other' }, NO_CLEANUP).kind).toBe('decode_error')
   })
 
   it('reads pending and unavailable answers', () => {
-    expect(decodeSandboxFleetResult({ __typename: 'SandboxFleetPending', pending: true })).toEqual({
+    expect(decodeSandboxFleetResult({ __typename: 'SandboxFleetPending', pending: true }, NO_CLEANUP)).toEqual({
       kind: 'ok',
       data: { observation: 'pending' },
     })
-    expect(decodeSandboxFleetResult({ __typename: 'SandboxFleetUnavailable', message: 'probe down' })).toEqual({
+    expect(decodeSandboxFleetResult({ __typename: 'SandboxFleetUnavailable', message: 'probe down' }, NO_CLEANUP)).toEqual({
       kind: 'unavailable',
       message: 'probe down',
     })

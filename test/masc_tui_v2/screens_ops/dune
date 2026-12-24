@@ -4,6 +4,7 @@
  (name test_screens_ops)
  (modules test_screens_ops)
  (libraries
+  tui_sandbox_fixture
   masc.sse_wire
   masc_tui_core
   masc_tui_term

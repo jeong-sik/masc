@@ -26,7 +26,7 @@ let rec release running keeper_name =
    Both cancellation paths release the pure reservation: a refused fork, or
    an entered child whose callback must finish teardown before it leaves.
    [false] means an earlier attempt for this Keeper is still running. *)
-let schedule ~sw ~running ~keeper_name run =
+let schedule ~sw ~running ~keeper_name ~ended run =
   Eio.Switch.check sw;
   if reserve running keeper_name then (
     try
@@ -34,7 +34,8 @@ let schedule ~sw ~running ~keeper_name run =
       Eio.Fiber.fork ~sw (fun () ->
         Fun.protect
           ~finally:(fun () -> release running keeper_name)
-          (fun () -> Eio.Fiber.yield (); run ()));
+          (fun () -> Eio.Fiber.yield (); run ());
+        ended ());
       true
     with exn ->
       release running keeper_name;
@@ -50,19 +51,11 @@ let step_count_label = function
   | Keeper_cleanup_step.Guest_builds -> "builds"
   | Keeper_cleanup_step.Remote_workspace -> "workspaces"
 
-(* The latest result of every Keeper and step, and the latest pass. The loop
-   and the fibers it forks for each Keeper all write it, so every write is a
-   compare-and-set over the whole immutable value; the dashboard tools
-   envelope reads it. A restart starts empty, and the first pass fills it
-   again. *)
-let status : Keeper_cleanup_status.t Atomic.t = Atomic.make Keeper_cleanup_status.empty
-
-let rec update_status change =
-  let current = Atomic.get status in
-  if not (Atomic.compare_and_set status current (change current)) then update_status change
-
-let current () = Atomic.get status
-let envelope_json () = Keeper_cleanup_status_json.to_json (current ())
+(* The notice that reads the sandbox screens again. *)
+let publish ~(config : Workspace.config) change =
+  Keeper_cleanup_status.Published.change change;
+  Dashboard_observation_commit.written ~base_path:config.base_path ~scope:`Workspace
+    `Host_disk
 
 (* Every attempt that ran its payload leaves an info line, zero removals
    included: the passes at 00:08Z and 03:25Z on 2026-11-09 left none, and
@@ -97,10 +90,19 @@ let attempt_steps ~config ~keeper_name steps () =
     (fun step ->
       let attempt = Keeper_cleanup_attempt.run ~config ~keeper_name step in
       log_attempt ~keeper_name attempt;
-      update_status
+      publish ~config
         (Keeper_cleanup_status.record_attempt ~keeper:keeper_name
            ~finished_at:(Time_compat.now ()) attempt))
     steps
+
+(* A pass that found this attempt still running named the Keeper. The name
+   leaves when the attempt ends, not at the next pass. *)
+let attempt_ended ~config ~keeper_name () =
+  let named (pass : Keeper_cleanup_status.pass) =
+    List.exists (String.equal keeper_name) pass.still_running
+  in
+  if Option.fold ~none:false ~some:named (Keeper_cleanup_status.Published.current ()).pass
+  then publish ~config (Keeper_cleanup_status.attempt_ended ~keeper:keeper_name)
 
 (* One line per pass says how many Keepers each step reached, so a step that
    never ran is told apart from one that found nothing. *)
@@ -120,7 +122,7 @@ let log_pass (pass : Keeper_cleanup_status.pass) =
           pass.steps))
     pass.scheduled (List.length pass.still_running)
 
-let sweep ~sw ~running ~(config : Workspace.config) ~enabled ~interval_sec () =
+let sweep ~sw ~running ~(config : Workspace.config) ~enabled () =
   let started_at = Time_compat.now () in
   match Keeper_owner_registry.all_projections ~base_path:config.base_path with
   | Error error ->
@@ -137,15 +139,18 @@ let sweep ~sw ~running ~(config : Workspace.config) ~enabled ~interval_sec () =
           , match Keeper_cleanup_attempt.select ~config ~enabled ~keeper_name with
             | Error exclusion -> Keeper_cleanup_status.Excluded exclusion
             | Ok steps ->
-              if schedule ~sw ~running ~keeper_name (attempt_steps ~config ~keeper_name steps)
+              if schedule ~sw ~running ~keeper_name
+                   ~ended:(attempt_ended ~config ~keeper_name)
+                   (attempt_steps ~config ~keeper_name steps)
               then Keeper_cleanup_status.Scheduled steps
               else Keeper_cleanup_status.Still_running steps )
     in
     let pass, record =
-      Keeper_cleanup_status.conclude_pass ~started_at ~interval_sec ~enabled
+      Keeper_cleanup_status.conclude_pass ~started_at ~enabled
         (List.map owner projections)
     in
-    update_status record;
+    publish ~config
+      (record ~is_running:(fun keeper -> Keeper_set.mem keeper (Atomic.get running)));
     log_pass pass
 
 (* When passes run. [pass] returns the interval to wait before the next one.
@@ -192,5 +197,5 @@ let start ~sw ~clock ~config =
               (fun (candidate, on) -> on && Keeper_cleanup_step.equal candidate step)
               switches
           in
-          sweep ~sw ~running ~config ~enabled ~interval_sec ();
+          sweep ~sw ~running ~config ~enabled ();
           interval_sec))

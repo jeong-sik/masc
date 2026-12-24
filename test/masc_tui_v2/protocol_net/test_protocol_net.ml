@@ -2182,6 +2182,24 @@ let test_wire_infra () =
               }
             },
             "unobservedReasons": [{ "scope": "remote_ssh_sessions", "reason": "ssh_active_sessions_unreported" }]
+          },
+          "keeperCleanup": {
+            "pass": {
+              "stillRunning": ["slow"],
+              "unreadable": [{ "keeper": "broken", "reason": "toml: line 3" }]
+            },
+            "results": [
+              {
+                "keeper": "drifter", "step": "REMOTE_WORKSPACE", "outcome": "FAILED",
+                "reason": "ssh: timeout", "needsLook": true, "removed": null, "notRemoved": null,
+                "finishedAt": 10.5
+              },
+              {
+                "keeper": "dock-1", "step": "GUEST_BUILDS", "outcome": "RECLAIMED",
+                "reason": null, "needsLook": false, "removed": 2, "notRemoved": 0,
+                "finishedAt": 11.0
+              }
+            ]
           }
         }
       }|}
@@ -2209,6 +2227,17 @@ let test_wire_infra () =
     (Wire_infra.tool_metrics_need_notice idle);
   Alcotest.(check bool) "a read failure needs attention" true
     (Wire_infra.tool_metrics_need_notice (Tools_unobserved Read_failed));
+  (match sb.cleanup with
+   | { cleanup_pass =
+         Some
+           { cleanup_still_running = [ "slow" ]
+           ; cleanup_unreadable = [ { cu_keeper = "broken"; cu_reason = "toml: line 3" } ] }
+     ; cleanup_results =
+         [ { cr_keeper = "drifter"; cr_step = Cs_remote_workspace; cr_outcome = Co_failed
+           ; cr_reason = Some "ssh: timeout"; cr_needs_look = true; cr_removed = None; _ }
+         ; { cr_keeper = "dock-1"; cr_step = Cs_guest_builds; cr_outcome = Co_reclaimed
+           ; cr_reason = None; cr_needs_look = false; cr_removed = Some 2; _ } ] } -> ()
+   | _ -> Alcotest.fail "the storage cleanup was not read with the fleet");
   let guest = List.hd sb.microvm_guests in
   Alcotest.(check bool) "network_mode policy" true (guest.network_mode = Wire_infra.Net_policy);
   Alcotest.(check bool) "nullable cpus -> Absent" true
@@ -2225,7 +2254,7 @@ let test_wire_infra () =
      expect_ok "sandboxes pending"
        (Wire_infra.decode_sandboxes_fleet_read ~observed_at:t0
           (parse_json
-             {|{"data":{"sandboxes":{"__typename":"SandboxFleetPending","pending":true}}}|}))
+             {|{"data":{"sandboxes":{"__typename":"SandboxFleetPending","pending":true},"keeperCleanup":{"pass":null,"results":[]}}}|}))
    with
   | Wire_infra.Sandboxes_fleet_pending -> ()
   | Wire_infra.Sandboxes_fleet_ready _ | Wire_infra.Sandboxes_fleet_unavailable _ ->
@@ -2234,7 +2263,7 @@ let test_wire_infra () =
      expect_ok "sandboxes unavailable"
        (Wire_infra.decode_sandboxes_fleet_read ~observed_at:t0
           (parse_json
-             {|{"data":{"sandboxes":{"__typename":"SandboxFleetUnavailable","message":"probe failed"}}}|}))
+             {|{"data":{"sandboxes":{"__typename":"SandboxFleetUnavailable","message":"probe failed"},"keeperCleanup":{"pass":null,"results":[]}}}|}))
    with
   | Wire_infra.Sandboxes_fleet_unavailable { message = "probe failed" } -> ()
   | Wire_infra.Sandboxes_fleet_pending | Wire_infra.Sandboxes_fleet_ready _

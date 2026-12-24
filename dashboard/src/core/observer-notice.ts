@@ -99,7 +99,8 @@ export const TOPIC_READS: ReadsByName = {
   chat_operation: [],
   discord_reply: [],
   connector_inputs: [],
-  // The disk observer measured a change; `hostDisk` measures the disk again on each read.
+  // The disk changed, or a volume report, a cleanup pass or a cleanup step ended. `hostDisk` measures
+  // the disk again on each read.
   host_disk: ['host_disk'],
   provider_accounts: ['provider_accounts'],
   // Something the Shell counts changed: the running Keepers, a turn, the Tasks, the agents, the Keeper

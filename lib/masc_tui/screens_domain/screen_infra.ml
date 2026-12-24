@@ -78,6 +78,52 @@ let keeper_company_of ~(model : Model.t) keeper =
       Option.value ~default:"ungrouped"
         (Wire_fleet.classify_company_single ~group:None keeper)
 
+(* One cleanup result in the inspector: what it did, and when. *)
+let cleanup_text ~lang ~now_unix = function
+  | Inspection.Declaration_unread reason ->
+      ( Say.resolve lang
+          (Say.make ~ko:"선언을 읽지 못함" ~en:"declaration unread")
+        ^ " · " ^ reason
+      , Theme.Status_attention )
+  | Inspection.Still_running ->
+      ( Say.resolve lang
+          (Say.make ~ko:"앞선 정리가 아직 안 끝남"
+             ~en:"the earlier cleanup has not returned")
+      , Theme.Status_attention )
+  | Inspection.Finished result ->
+      let step =
+        match result.cr_step with
+        | Cs_guest_builds -> Say.make ~ko:"빌드 결과" ~en:"build output"
+        | Cs_remote_workspace -> Say.make ~ko:"원격 작업 폴더" ~en:"remote workspace"
+      in
+      let outcome =
+        match result.cr_outcome with
+        | Co_reclaimed ->
+            let count n ko en =
+              match n with
+              | None -> []
+              | Some n -> [ Printf.sprintf "%s %d" (Say.resolve lang (Say.make ~ko ~en)) n ]
+            in
+            count result.cr_removed "지움" "removed"
+            @ (match result.cr_not_removed with
+               | None | Some 0 -> []
+               | Some _ as left -> count left "못 지움" "not removed")
+            |> String.concat " · "
+        | Co_deferred ->
+            Say.resolve lang (Say.make ~ko:"바빠서 미룸" ~en:"deferred, busy")
+        | Co_not_running ->
+            Say.resolve lang (Say.make ~ko:"게스트가 꺼져 있음" ~en:"guest not running")
+        | Co_failed ->
+            Say.resolve lang (Say.make ~ko:"실패" ~en:"failed")
+            ^ Option.fold ~none:"" ~some:(fun reason -> " · " ^ reason) result.cr_reason
+      in
+      ( String.concat " · "
+          [ H.format_age ~now_unix result.cr_finished_at
+          ; Say.resolve lang step
+          ; outcome ]
+      , if result.cr_needs_look then Theme.Status_attention
+        else Theme.Status_historical )
+
 let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout) ~grid ~(inner : Rect.t)
     ~(theme : Theme.t) ~bp ~lang ~(model : Model.t) (entry : Infra_store.sandbox_entry)
     =
@@ -292,6 +338,13 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
       | Network mode ->
           put_row (Say.resolve lang (Say.make ~ko:"네트워크" ~en:"Network"))
             (Inspection.network_mode mode)
+      | Cleanup cleanup ->
+          let text, tone =
+            cleanup_text ~lang ~now_unix:model.freshness.last_wall_unix cleanup
+          in
+          put_row ~value_style:(H.status_style ~theme tone)
+            (Say.resolve lang (Say.make ~ko:"정리" ~en:"Cleanup"))
+            (H.sanitize_single_line text)
       | Metrics_unavailable why ->
           put_row ~value_style:(H.status_style ~theme Theme.Status_attention)
             (Say.resolve lang (Say.make ~ko:"관측 불가" ~en:"Unavailable"))
@@ -562,7 +615,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
             (Json_tree.draw grid ~rect:(H.pad_content ~bp inner) ~theme ~scroll
                lines)
         else
-          let layout = Inspection.layout ~zoomed ~height:inner.h entry in
+          let layout = Inspection.layout ~zoomed ~height:inner.h ~infra:inf entry in
           let body_rect =
             match layout.chart with
             | None -> inner
@@ -662,91 +715,13 @@ let disk_gauge_summary ~lang ~bar_w (hs : Wire_infra.host_storage_summary) =
   in
   (text, tone)
 
-type sandbox_summary_layout = {
-  show_microvm_card : bool;
-  show_ssh_card : bool;
-  show_storage_card : bool;
-  storage_first : bool;
-  quiet_empty_groups : Say.t list;
-  top_height : int;
-}
-
-(* Storage is always attached by the server. Keep fleet observation
-   problems independent of whether any disk or GC details are present. *)
-let compact_notices (snap : Wire_infra.sandboxes_snapshot) =
-  let scopes = match snap.unobserved_reasons with
-    | [] -> []
-    | reasons -> [`Scopes (List.length reasons)]
-  in
-  if Wire_infra.tool_metrics_need_notice snap.fleet_metrics_24h then
-    `Tools snap.fleet_metrics_24h :: scopes
-  else scopes
-
-let sandbox_summary_layout ~wide ~catalog_unavailable
-    (snap : Wire_infra.sandboxes_snapshot) =
-  let has_microvm = snap.microvm_declared > 0 || snap.microvm_guests <> [] in
-  let has_ssh =
-    catalog_unavailable || snap.ssh_pools <> [] || snap.ssh_keepers_count > 0
-    || snap.ssh_unbound_keepers_count > 0
-  in
-  let has_storage_alert =
-    match Wire_infra.host_storage_of_snapshot snap with
-    | Some hs -> Wire_infra.host_storage_is_alert hs
-    | None -> false
-  in
-  let has_disk = Option.is_some snap.host_storage || Option.is_some snap.volume_gc_report in
-  let notices = compact_notices snap in
-  let has_storage = has_disk || snap.docker_keepers_count > 0 || notices <> []
-  in
-  let quiet_empty_groups =
-    (if has_microvm then []
-     else [ Say.make ~ko:"microVM 0" ~en:"microVM 0" ])
-    @ (if has_ssh then []
-       else [ Say.make ~ko:"SSH 풀 0" ~en:"SSH pools 0" ])
-    @ (if snap.ssh_unbound_keepers_count = 0 && not catalog_unavailable then
-         [ Say.make ~ko:"미연결 0" ~en:"unbound 0" ]
-       else [])
-    @
-    if snap.docker_keepers_count = 0 then
-      [ Say.make ~ko:"Docker 0" ~en:"Docker 0" ]
-    else []
-  in
-  let active_cards =
-    (if has_microvm then 1 else 0)
-    + (if has_ssh then 1 else 0)
-    + if has_storage then 1 else 0
-  in
-  let quiet_h = if quiet_empty_groups = [] then 0 else 1 in
-  let top_height =
-    if active_cards = 0 then 1
-    else if wide then
-      let cards_h =
-        if
-          (has_ssh && List.length snap.ssh_pools >= 2)
-          || (has_storage && snap.unobserved_reasons <> [])
-        then 6
-        else 5
-      in
-      cards_h + quiet_h
-    else
-      let has_ssh_or_docker = has_ssh || snap.docker_keepers_count > 0 in
-      let compact_lines =
-        (if has_microvm then 1 else 0)
-        + (if has_ssh_or_docker then 1 else 0)
-        + (if has_disk then 1 else 0)
-        + List.length notices
-        + quiet_h
-      in
-      2 + Int.max 1 compact_lines
-  in
-  {
-    show_microvm_card = has_microvm;
-    show_ssh_card = has_ssh;
-    show_storage_card = has_storage;
-    storage_first = has_storage_alert;
-    quiet_empty_groups;
-    top_height;
-  }
+let cleanup_notice ~lang keepers =
+  Printf.sprintf "%s %s %d · %s"
+    (Glyph.to_utf8 Glyph.Warning_triangle)
+    (Say.resolve lang
+       (Say.make ~ko:"저장 공간 정리 확인" ~en:"Storage cleanup to check"))
+    (List.length keepers)
+    (String.concat ", " keepers)
 
 type sandbox_col_kind =
   | Sbox_core
@@ -916,21 +891,16 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
   let snap_layout_opt =
     match obs with
     | Observed.Value { data = snap; _ } ->
-        let catalog_unavailable =
-          List.exists
-            (fun (reason : Wire_infra.unobserved_reason) ->
-              String.equal reason.scope "remote_ssh_endpoints")
-            snap.unobserved_reasons
-        in
-        Some (snap, catalog_unavailable, sandbox_summary_layout ~wide ~catalog_unavailable snap)
+        Some
+          ( snap
+          , Inspection.ssh_catalog_unavailable snap
+          , Inspection.summary_layout ~wide snap )
     | Observed.Loading _ | Observed.Absent | Observed.Unreported
     | Observed.Failed _ ->
         None
   in
   let top_h =
-    match snap_layout_opt with
-    | Some (_, _, layout) -> layout.top_height
-    | None -> if wide then 6 else 4
+    Inspection.summary_height ~wide inf
   in
   let top_rect, body_rect =
     if zoomed then (Rect.empty, rect)
@@ -1304,6 +1274,16 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                     ~style:(H.status_style ~theme tone) (String.concat " · " (total :: classes)));
                incr y
              end;
+             (match Inspection.cleanup_to_check snap.cleanup with
+              | [] -> ()
+              | keepers ->
+                  if !y < bot then begin
+                    ignore
+                      (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
+                         ~style:(H.status_style ~theme Theme.Status_attention)
+                         (cleanup_notice ~lang keepers));
+                    incr y
+                  end);
              if snap.unobserved_reasons <> [] && !y < bot then
                ignore
                  (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
@@ -1467,13 +1447,16 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                    | `Tools metrics ->
                      let text, tone = Inspection.summary ~lang metrics in
                      text, H.status_style ~theme tone
+                   | `Cleanup keepers ->
+                     cleanup_notice ~lang keepers,
+                     H.status_style ~theme Theme.Status_attention
                    | `Scopes count ->
                      Printf.sprintf "Unobserved: %d scopes" count, H.whisper_style ~theme ()
                  in
                  ignore (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w ~style txt);
                  incr y
                end)
-               (compact_notices snap)
+               (Inspection.compact_notices snap)
            in
            let draw_compact_quiet () =
              if layout.quiet_empty_groups <> [] && !y < bot then begin

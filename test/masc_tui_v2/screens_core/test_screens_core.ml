@@ -762,7 +762,7 @@ let populated_model ~cols ~rows ~lang =
       ssh_unbound_keepers = [];
       docker_keepers = [];
       fleet_metrics_24h = fleet_metrics;
-      volume_gc_report = None;
+      volume_gc_report = None; cleanup = Tui_sandbox_fixture.no_cleanup;
       host_storage = None;
       unobserved_reasons = [];
     }

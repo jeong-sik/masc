@@ -4,6 +4,11 @@ open Wire_infra
 
 type section = Resources | Metrics | Events
 
+type cleanup =
+  | Declaration_unread of string
+  | Still_running
+  | Finished of Sandboxes_graphql_t.keeper_cleanup_result
+
 type row =
   | Heading of section
   | Spacer
@@ -21,6 +26,7 @@ type row =
   | Binding of string
   | Endpoint of string
   | Network of Wire_infra.sandbox_network_mode
+  | Cleanup of cleanup
   | Calls of Wire_infra.tool_measurement
   | Latency of Wire_infra.tool_measurement
   | Failures of Wire_infra.tool_measurement
@@ -92,7 +98,162 @@ let summary ~lang = function
       in
       "24h · " ^ scope ^ calls_label ~lang m, tone
 
-let layout ~zoomed ~height entry =
+let cleanup_of ~keeper (cleanup : Sandboxes_graphql_t.keeper_cleanup) =
+  let passed_over =
+    match cleanup.cleanup_pass with
+    | None -> []
+    | Some pass ->
+        List.filter_map
+          (fun (unread : Sandboxes_graphql_t.keeper_cleanup_unreadable) ->
+            if String.equal unread.cu_keeper keeper then
+              Some (Declaration_unread unread.cu_reason)
+            else None)
+          pass.cleanup_unreadable
+        @ if List.exists (String.equal keeper) pass.cleanup_still_running then
+            [ Still_running ]
+          else []
+  in
+  passed_over
+  @ List.filter_map
+      (fun (result : Sandboxes_graphql_t.keeper_cleanup_result) ->
+        if String.equal result.cr_keeper keeper then Some (Finished result)
+        else None)
+      cleanup.cleanup_results
+
+let cleanup_to_check (cleanup : Sandboxes_graphql_t.keeper_cleanup) =
+  let passed_over =
+    match cleanup.cleanup_pass with
+    | None -> []
+    | Some pass ->
+        List.map
+          (fun (unread : Sandboxes_graphql_t.keeper_cleanup_unreadable) ->
+            unread.cu_keeper)
+          pass.cleanup_unreadable
+        @ pass.cleanup_still_running
+  in
+  passed_over
+  @ List.filter_map
+      (fun (result : Sandboxes_graphql_t.keeper_cleanup_result) ->
+        if result.cr_needs_look then Some result.cr_keeper else None)
+      cleanup.cleanup_results
+  |> List.sort_uniq String.compare
+
+type summary_layout = {
+  show_microvm_card : bool;
+  show_ssh_card : bool;
+  show_storage_card : bool;
+  storage_first : bool;
+  quiet_empty_groups : Say.t list;
+  top_height : int;
+}
+
+(* Storage is always attached by the server. Keep fleet observation
+   problems independent of whether any disk or GC details are present. *)
+let compact_notices (snap : Wire_infra.sandboxes_snapshot) =
+  let scopes = match snap.unobserved_reasons with
+    | [] -> []
+    | reasons -> [`Scopes (List.length reasons)]
+  in
+  let cleanup = match cleanup_to_check snap.cleanup with
+    | [] -> []
+    | keepers -> [`Cleanup keepers]
+  in
+  let tools =
+    if Wire_infra.tool_metrics_need_notice snap.fleet_metrics_24h then
+      [`Tools snap.fleet_metrics_24h]
+    else []
+  in
+  tools @ cleanup @ scopes
+
+let ssh_catalog_unavailable (snap : Wire_infra.sandboxes_snapshot) =
+  List.exists
+    (fun (reason : Wire_infra.unobserved_reason) ->
+      String.equal reason.scope "remote_ssh_endpoints")
+    snap.unobserved_reasons
+
+let summary_layout ~wide (snap : Wire_infra.sandboxes_snapshot) =
+  let catalog_unavailable = ssh_catalog_unavailable snap in
+  let has_microvm = snap.microvm_declared > 0 || snap.microvm_guests <> [] in
+  let has_ssh =
+    catalog_unavailable || snap.ssh_pools <> [] || snap.ssh_keepers_count > 0
+    || snap.ssh_unbound_keepers_count > 0
+  in
+  let has_storage_alert =
+    match Wire_infra.host_storage_of_snapshot snap with
+    | Some hs -> Wire_infra.host_storage_is_alert hs
+    | None -> false
+  in
+  let has_disk = Option.is_some snap.host_storage || Option.is_some snap.volume_gc_report in
+  let notices = compact_notices snap in
+  let has_storage = has_disk || snap.docker_keepers_count > 0 || notices <> []
+  in
+  let quiet_empty_groups =
+    (if has_microvm then []
+     else [ Say.make ~ko:"microVM 0" ~en:"microVM 0" ])
+    @ (if has_ssh then []
+       else [ Say.make ~ko:"SSH 풀 0" ~en:"SSH pools 0" ])
+    @ (if snap.ssh_unbound_keepers_count = 0 && not catalog_unavailable then
+         [ Say.make ~ko:"미연결 0" ~en:"unbound 0" ]
+       else [])
+    @
+    if snap.docker_keepers_count = 0 then
+      [ Say.make ~ko:"Docker 0" ~en:"Docker 0" ]
+    else []
+  in
+  let active_cards =
+    (if has_microvm then 1 else 0)
+    + (if has_ssh then 1 else 0)
+    + if has_storage then 1 else 0
+  in
+  let quiet_h = if quiet_empty_groups = [] then 0 else 1 in
+  let top_height =
+    if active_cards = 0 then 1
+    else if wide then
+      let cards_h =
+        let storage_notices =
+          List.length
+            (List.filter
+               (function `Cleanup _ | `Scopes _ -> true | `Tools _ -> false)
+               notices)
+        in
+        let second_pool =
+          if has_ssh && List.length snap.ssh_pools >= 2 then 1 else 0
+        in
+        5 + Int.max second_pool storage_notices
+      in
+      cards_h + quiet_h
+    else
+      let has_ssh_or_docker = has_ssh || snap.docker_keepers_count > 0 in
+      let compact_lines =
+        (if has_microvm then 1 else 0)
+        + (if has_ssh_or_docker then 1 else 0)
+        + (if has_disk then 1 else 0)
+        + List.length notices
+        + quiet_h
+      in
+      2 + Int.max 1 compact_lines
+  in
+  {
+    show_microvm_card = has_microvm;
+    show_ssh_card = has_ssh;
+    show_storage_card = has_storage;
+    storage_first = has_storage_alert;
+    quiet_empty_groups;
+    top_height;
+  }
+
+let summary_height ~wide infra =
+  match Infra_store.sandbox_snapshot infra with
+  | Some snap -> (summary_layout ~wide snap).top_height
+  | None -> if wide then 6 else 4
+
+let layout ~zoomed ~height ~infra entry =
+  let cleanup =
+    match Infra_store.sandbox_snapshot infra with
+    | None -> []
+    | Some snapshot ->
+        cleanup_of ~keeper:(sandbox_keeper entry) snapshot.cleanup
+  in
   let metric_rows, breakdown =
     match metrics entry with
     | Tools_unobserved why -> [Metrics_unavailable why], None
@@ -108,7 +269,8 @@ let layout ~zoomed ~height entry =
         scope @ (Calls m :: latency) @ failures, chart
   in
   let sections =
-    [ Heading Resources :: resources entry
+    [ (Heading Resources :: resources entry)
+      @ List.map (fun cleanup -> Cleanup cleanup) cleanup
     ; Heading Metrics :: metric_rows
     ; [ Heading Events ] ]
   in

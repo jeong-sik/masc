@@ -61,7 +61,6 @@ type unreadable =
 
 type pass =
   { started_at : float
-  ; interval_sec : float
   ; owners : int
   ; without_meta : int
   ; unreadable : unreadable list
@@ -91,7 +90,7 @@ let chosen_steps = function
 
 (* Every count comes from the one list of Owners, so an Owner the pass looked
    at is in exactly one of them. *)
-let conclude_pass ~started_at ~interval_sec ~enabled owners =
+let conclude_pass ~started_at ~enabled owners =
   let selected = List.concat_map chosen_steps owners in
   let steps =
     List.map
@@ -123,7 +122,6 @@ let conclude_pass ~started_at ~interval_sec ~enabled owners =
       (fun owner pass -> count pass owner)
       owners
       { started_at
-      ; interval_sec
       ; owners = List.length owners
       ; without_meta = 0
       ; unreadable = []
@@ -137,7 +135,11 @@ let conclude_pass ~started_at ~interval_sec ~enabled owners =
   let chosen (row : row) =
     List.exists (fun (keeper, chosen) -> same_row ~keeper ~step:chosen row) selected
   in
-  pass, fun t -> { pass = Some pass; rows = List.filter chosen t.rows }
+  ( pass
+  , fun ~is_running t ->
+      { pass = Some { pass with still_running = List.filter is_running pass.still_running }
+      ; rows = List.filter chosen t.rows
+      } )
 ;;
 
 let record_attempt ~keeper ~finished_at attempt t =
@@ -152,20 +154,31 @@ let record_attempt ~keeper ~finished_at attempt t =
   { t with rows = ({ keeper; attempt; finished_at; reclaimed_at } : row) :: others }
 ;;
 
-type concern =
-  | Attempt_failed of string
-  | Entries_left of int
+let attempt_ended ~keeper t =
+  let still_waiting name = not (String.equal name keeper) in
+  let left (pass : pass) =
+    { pass with still_running = List.filter still_waiting pass.still_running }
+  in
+  { t with pass = Option.map left t.pass }
+;;
 
-let left_behind failed = if failed > 0 then Some (Entries_left failed) else None
-
-let concern = function
-  | Guest_builds (Failed reason) | Remote_workspace (Failed reason) ->
-    Some (Attempt_failed reason)
-  | Guest_builds (Reclaimed ({ failed; cleaned = _ } : builds)) -> left_behind failed
+let needs_look = function
+  | Guest_builds (Failed (_ : string)) | Remote_workspace (Failed (_ : string)) -> true
+  | Guest_builds (Reclaimed ({ failed; cleaned = _ } : builds)) -> failed > 0
   | Remote_workspace
       (Reclaimed
         ({ failed; removed = _; skipped = _; freed_kib = _; available_kib = _ } : workspace))
-    -> left_behind failed
+    -> failed > 0
   | Guest_builds (Deferred _ | Not_running) | Remote_workspace (Deferred _ | Not_running) ->
-    None
+    false
 ;;
+
+module Published = struct
+  let status = Atomic.make empty
+  let current () = Atomic.get status
+
+  let rec change f =
+    let before = Atomic.get status in
+    if not (Atomic.compare_and_set status before (f before)) then change f
+  ;;
+end

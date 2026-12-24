@@ -138,6 +138,7 @@
  (name test_keymap_matrix)
  (modules test_keymap_matrix)
  (libraries
+  tui_sandbox_fixture
   tui_tools_fixture
   masc.masc_types
   masc_tui_core

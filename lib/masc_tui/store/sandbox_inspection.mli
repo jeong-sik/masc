@@ -4,6 +4,12 @@ open Masc_tui_protocol
 
 type section = Resources | Metrics | Events
 
+(** What the last storage cleanup pass has to say about one Keeper. *)
+type cleanup =
+  | Declaration_unread of string  (** The pass chose no step. The text says why. *)
+  | Still_running  (** Its earlier attempt had not returned when the pass began. *)
+  | Finished of Sandboxes_graphql_t.keeper_cleanup_result
+
 type row =
   | Heading of section
   | Spacer
@@ -21,6 +27,7 @@ type row =
   | Binding of string
   | Endpoint of string
   | Network of Wire_infra.sandbox_network_mode
+  | Cleanup of cleanup
   | Calls of Wire_infra.tool_measurement
   | Latency of Wire_infra.tool_measurement
   | Failures of Wire_infra.tool_measurement
@@ -34,7 +41,48 @@ type layout = {
   event_capacity : int;
 }
 
-val layout : zoomed:bool -> height:int -> Wire_infra.keeper_sandbox_detail -> layout
+val layout :
+  zoomed:bool ->
+  height:int ->
+  infra:Infra_store.t ->
+  Wire_infra.keeper_sandbox_detail ->
+  layout
+(** The rows of one sandbox. [infra] holds the cleanup results read with the
+    fleet. *)
+
+val cleanup_to_check : Sandboxes_graphql_t.keeper_cleanup -> string list
+(** The Keepers whose cleanup asks for a look: a step that failed or left
+    something behind, a declaration it could not read, an attempt that has not
+    returned. Each once, by name. *)
+
+type summary_layout = {
+  show_microvm_card : bool;
+  show_ssh_card : bool;
+  show_storage_card : bool;
+  storage_first : bool;
+  quiet_empty_groups : Masc_tui_core.Say.t list;
+  top_height : int;
+}
+
+val ssh_catalog_unavailable : Wire_infra.sandboxes_snapshot -> bool
+
+val compact_notices :
+  Wire_infra.sandboxes_snapshot ->
+  [ `Tools of Wire_infra.tool_metrics_24h
+  | `Cleanup of string list
+  | `Scopes of int ]
+  list
+(** What the summary has to say beside its counts. *)
+
+val summary_layout :
+  wide:bool -> Wire_infra.sandboxes_snapshot -> summary_layout
+(** The summary above the list. Empty groups collapse into one quiet line, and
+    a storage alert leads on the left. *)
+
+val summary_height : wide:bool -> Infra_store.t -> int
+(** The lines the summary takes. The screen, the pane rectangles and the
+    scroll bound all split the body by it. *)
+
 val metrics : Wire_infra.keeper_sandbox_detail -> Wire_infra.tool_metrics_24h
 val absence_label : Wire_infra.tool_absence -> Masc_tui_core.Say.t
 val coverage_note : Masc_tui_core.Say.t

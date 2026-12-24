@@ -16,12 +16,6 @@ type t =
 
 val equal : t -> t -> bool
 
-val to_string : t -> string
-(** The step's wire name. *)
-
-val of_string : string -> t option
-(** The step with that wire name. [None] for any other text. *)
-
 (** How a step shares the Keeper with its turns. *)
 type admission =
   | Idle_owner

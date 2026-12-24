@@ -183,6 +183,18 @@
   font-size: var(--fs-11);
 }
 
+/* ── Storage cleanup: a Keeper's result in a line, its reason under it ── */
+.sbx-cleanup-list {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  font-size: var(--fs-12);
+  list-style: none;
+}
+
+.sbx-cleanup-row { overflow-wrap: anywhere; }
+
 .sbx-pool-name {
   display: flex;
   flex-direction: column;

@@ -215,6 +215,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "publishedArtifacts", Holds Masc_domain.CanReadState)
   ; ("Query", "publishedArtifact", Holds Masc_domain.CanReadState)
   ; ("Query", "sandboxes", Holds Masc_domain.CanAdmin)
+  ; ("Query", "keeperCleanup", Holds Masc_domain.CanAdmin)
   ; ("Query", "keeperSandbox", Holds Masc_domain.CanReadState)
   ; ("Query", "keepers", Holds Masc_domain.CanBroadcast)
   ; ("Query", "keeperTurns", Holds Masc_domain.CanReadState)
@@ -15315,6 +15316,10 @@ let host_disk_field =
     | Error msg -> Error msg
     | Ok live -> Ok live.workspace_config)
 
+let keeper_cleanup_field =
+  Graphql_keeper_cleanup.make_field ~authorize:(fun ctx ->
+    authorize_entry ctx ~parent:"Query" ~field:"keeperCleanup" |> Result.map ignore)
+
 let shared_storage_field =
   Graphql_shared_storage.make_field ~read:(fun ctx ->
     match authorize_entry ctx ~parent:"Query" ~field:"sharedStorage" with
@@ -17317,6 +17322,7 @@ let execution =
       ; keeper_addon_subscriptions_field
       ; dashboard_shell_field
       ; host_disk_field
+      ; keeper_cleanup_field
       ; shared_storage_field
       ]
     @ storage_candidate_fields

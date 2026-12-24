@@ -956,7 +956,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           };
         ];
       fleet_metrics_24h = healthy_metrics;
-      volume_gc_report = None;
+      volume_gc_report = None; cleanup = Tui_sandbox_fixture.no_cleanup;
       host_storage = None;
       unobserved_reasons = [];
     }

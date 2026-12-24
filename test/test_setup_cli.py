@@ -888,7 +888,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                     held['holder'].withdraw()
                                 else:
                                     held['holder'].leave()
-                            self.send({'ready': False}, status=503)
+                            self.send({'ready': False}, status=503, retry_after='1')
                             return
                     if self.path == '/api/v1/runtime/config/raw':
                         if self.signed_in():
@@ -1001,9 +1001,11 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                        'warnings': ['fixture job has no model']})
                     else:
                         self.send({'error': 'unexpected setup request'}, status=404)
-                def send(self, body, status=200):
+                def send(self, body, status=200, retry_after=None):
                     data = json.dumps(body).encode()
                     self.send_response(status)
+                    if retry_after is not None:
+                        self.send_header('Retry-After', retry_after)
                     self.send_header('Content-Type', 'application/json')
                     self.send_header('Content-Length', str(len(data)))
                     self.end_headers()
@@ -1059,8 +1061,9 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                     else ['--sandbox-profile','docker'])
                     patchbay = None
                     if own_server:
-                        # A real boot: bounded by the 60 s setup gives its
-                        # server, and the steps after it.
+                        # A real boot: setup waits for its server as long as
+                        # it boots, so the time limit of this call bounds it
+                        # and the steps after it.
                         setup_port = self.unused_port()
 
                         def observed_status():
@@ -1145,8 +1148,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertEqual(len(opened.read_text().splitlines()), 1)
             elif while_waiting == 'leaves':
                 # The server setup found left before it was ready. Setup says
-                # so at once; it does not wait out its minute for a process
-                # that is gone.
+                # so at once; it does not wait on for a process that is gone.
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(posted, [])
                 self.assertFalse((base / '.masc/auth/local-operator.session').exists())

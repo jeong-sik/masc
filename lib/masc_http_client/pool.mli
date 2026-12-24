@@ -39,7 +39,8 @@ type t
     cold requests can still connect. Socket cleanup belongs to each client
     scope independently of this cooldown. Zero disables backoff.
     Expired failures are removed by lookup and the idle eviction fiber;
-    successful creation and shutdown also clear failure state. *)
+    successful creation, {!forget_connect_failure} and shutdown also clear
+    failure state. *)
 type config = {
   max_idle_per_host : int;
   max_total_idle    : int;
@@ -81,6 +82,10 @@ val create :
     Shutdown joins those fibers before returning. Eviction does not: it
     signals and returns, because a walk that joins cannot be interrupted
     part way through without stranding the clients it has not reached yet. *)
+
+val forget_connect_failure : t -> url:string -> unit
+(** The next request to [url]'s origin connects, however its last connect
+    ended: for a caller that starts what answers there. *)
 
 (* ── Request API ───────────────────────────────────────────────── *)
 

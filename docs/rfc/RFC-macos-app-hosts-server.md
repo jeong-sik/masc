@@ -59,7 +59,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 ### 1.3 띄우기, 준비, 상태
 
 - **[사실]** `masc setup` 은 이 순서로 간다. 모델 확인(`bin/masc_cli_setup.ml:417`), sandbox 확인(`:418-431`), 서버 띄우기나 다시 쓰기(`:432`, `prepare_server` 는 `:233-375`), sandbox 선택 저장(`:440`), imp 시작(`:444`). 새로 설치한 workspace 에는 모델도 sandbox 도 없다(`config/keepers-default/imp.toml:4-10`). 그래서 새 workspace 의 `masc setup --no-tui` 는 서버를 띄우기 전에 멈춘다.
-- **[사실]** `masc setup` 은 자기가 띄운 서버를, 뒤 단계가 실패하면 멈춘다(`bin/masc_cli_setup.ml:386-392`). 끝까지 가면 서버를 남긴다(`:463-466`). 준비 확인은 0.2초마다 `/health/ready` 를 묻고 60초에서 멈춘다(`:321-327`).
+- **[사실]** `masc setup` 은 자기가 띄운 서버를, 뒤 단계가 실패하면 멈춘다(`bin/masc_cli_setup.ml:386-392`). 끝까지 가면 서버를 남긴다(`:463-466`). 준비 확인은 0.2초마다 `/health/ready` 를 묻고, 서버가 준비되거나 끝날 때까지 기다린다. 다시 띄워야만 준비되는 서버거나, 이미 돌던 서버가 60초 동안 한 번도 답하지 않으면 그렇게 말하고 멈춘다.
 - **[사실]** `masc restart` 는 lease 주인이 없고 port 가 비어 있으면 서버를 새로 띄운다(`bin/masc_cli_restart.ml:157-161`, `:384-388`). 모델이나 sandbox 는 묻지 않는다. 띄우는 실행 파일은 `restart` 를 부른 실행 파일 자신이다(`:410-412`). 준비 확인에 기한이 없다(RFC-server-exit-status-is-recorded-by-its-parent §1.1).
 - **[사실]** 측정: `masc init --config-only` 만 한 workspace 에서, 모델과 셸 환경 변수 없이 `masc restart` 가 exit 0 으로 끝났다. 21.1초 뒤 ready 였고 `/health/ready` 는 200 이었다. `setup-server` 답은 `free` 에서 `same_workspace`(`server_version` 포함)로 바뀌었다.
 - **[사실]** 두 명령 모두 서버에 자기 환경을 그대로 넘긴다(`bin/masc_cli_setup.ml:263-266`, `bin/masc_cli_restart.ml:424`). 모델 자격 증명이 환경 변수 방식이면, 없을 때 "Set this variable in the shell that starts MASC" 로 끝난다(`bin/main_eio.ml:3569-3571`). 자격 증명은 환경 변수(`Env`)나 파일(`File`)로 적는다(`lib/runtime/runtime_schema.mli:38-39`).

@@ -164,6 +164,23 @@ let test_backoff_expires_and_retries () =
   Alcotest.(check bool) "after cooldown the probe runs again"
     true (is_tcp_refusal (request_error retry))
 
+let test_forgotten_failure_connects_at_once () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let config =
+    { Masc_http_client.Pool.default_config with
+      connect_failure_cooldown_seconds = 30.0 }
+  in
+  let pool = Masc_http_client.Pool.create ~sw ~env ~config () in
+  let url = Printf.sprintf "http://127.0.0.1:%d/" (closed_port ()) in
+  let request () =
+    request_error (Masc_http_client.Pool.request pool ~method_:`GET ~url ())
+  in
+  ignore (request () : Masc_http_client.Pool.request_error);
+  Masc_http_client.Pool.forget_connect_failure pool ~url;
+  Alcotest.(check bool) "the next request tries TCP inside the cooldown"
+    true (is_tcp_refusal (request ()))
+
 let test_probe_success_still_creates_client () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -696,6 +713,8 @@ let () =
             `Quick test_backoff_fast_fails_without_socket;
           Alcotest.test_case "backoff expires and retries" `Quick
             test_backoff_expires_and_retries;
+          Alcotest.test_case "a forgotten failure connects at once" `Quick
+            test_forgotten_failure_connects_at_once;
           Alcotest.test_case "probe success still creates client" `Quick
             test_probe_success_still_creates_client;
           Alcotest.test_case "failure state cleanup" `Quick

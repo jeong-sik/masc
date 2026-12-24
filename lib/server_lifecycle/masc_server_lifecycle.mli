@@ -39,22 +39,20 @@ val server_argv :
     given, then the base path, host and port. No shell interpolation. *)
 
 type 'exit health_outcome =
-  | Ready  (** [/health] answered ok within the budget. *)
+  | Ready  (** [/health] answered ok. *)
   | Server_exited of 'exit
       (** the child died before answering; carries what [child_exit] said. *)
-  | Timed_out of int  (** attempts exhausted; carries the attempts made. *)
 
 val wait_healthy :
   health_ok:(unit -> bool) ->
   child_exit:(unit -> 'exit option) ->
-  attempts:int ->
   sleep:(unit -> unit) ->
   'exit health_outcome
-(** Poll [health_ok] up to [attempts] times, sleeping between tries via
-    [sleep]. Returns [Ready] as soon as [health_ok] holds, [Server_exited]
-    the moment [child_exit] answers, and [Timed_out] once the attempts
-    run out. Pure over the injected effects, so tests drive it with fakes.
-    [attempts <= 0] yields [Timed_out 0] without calling [sleep]. *)
+(** Poll [health_ok], sleeping between tries via [sleep]. Returns [Ready] as
+    soon as [health_ok] holds and [Server_exited] the moment [child_exit]
+    answers. Nothing else ends the wait: a large workspace takes long to boot,
+    and the server ends a boot that stopped making progress itself. Pure over
+    the injected effects, so tests drive it with fakes. *)
 
 type owned_server
 (** A background server started by this process. *)

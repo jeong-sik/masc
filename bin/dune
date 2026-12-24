@@ -36,7 +36,6 @@
   masc.keeper_fork
   masc.keeper_registry
   masc
-  masc.watched_work
   masc.masc_goal
   masc.goal_measure
   masc.keeper_types_profile_sandbox

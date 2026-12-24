@@ -273,7 +273,8 @@ val health_version : string -> string option
     [start_engine] returned is resolved, and after it whenever the zone
     cannot be trusted: an engine that fails before it is ready ends the
     process, so [masc restart] takes the server for ready only once its
-    engine is.
+    engine is. Only the 503 of a boot carries [Retry-After]. [masc setup]
+    stops waiting at one without it, because only a restart ends that.
 
     An [Error] comes before a connection is accepted and before the port is
     recorded, and the refusals come in the order of the constructors of

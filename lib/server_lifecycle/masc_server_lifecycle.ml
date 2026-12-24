@@ -32,21 +32,15 @@ let server_argv ~masc_bin ~flags ~base_path ~host ~port =
 type 'exit health_outcome =
   | Ready
   | Server_exited of 'exit
-  | Timed_out of int
 
-let wait_healthy ~health_ok ~child_exit ~attempts ~sleep =
-  let rec loop n =
-    if health_ok () then Ready
-    else
-      match child_exit () with
-      | Some exit -> Server_exited exit
-      | None ->
-        if n >= attempts then Timed_out n
-        else (
-          sleep ();
-          loop (n + 1))
-  in
-  if attempts <= 0 then Timed_out 0 else loop 1
+let rec wait_healthy ~health_ok ~child_exit ~sleep =
+  if health_ok () then Ready
+  else
+    match child_exit () with
+    | Some exit -> Server_exited exit
+    | None ->
+      sleep ();
+      wait_healthy ~health_ok ~child_exit ~sleep
 
 (* Where the child's stdout and stderr go. The server writes its own logs
    under .masc/logs once it is running, but a server that refuses to start

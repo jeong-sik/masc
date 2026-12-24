@@ -58,7 +58,6 @@ let test_server_argv () =
 let outcome_str = function
   | L.Ready -> "Ready"
   | L.Server_exited code -> Printf.sprintf "Server_exited %d" code
-  | L.Timed_out n -> Printf.sprintf "Timed_out %d" n
 
 let outcome_testable =
   Alcotest.testable
@@ -71,62 +70,39 @@ let test_wait_ready_immediately () =
     L.wait_healthy
       ~health_ok:(fun () -> true)
       ~child_exit:(fun () -> None)
-      ~attempts:5
       ~sleep:(fun () -> incr slept)
   in
   Alcotest.check outcome_testable "ready without sleeping" L.Ready o;
   Alcotest.(check int) "never slept" 0 !slept
 
-let test_wait_ready_on_third () =
-  let n = ref 0 in
-  let slept = ref 0 in
-  let o =
-    L.wait_healthy
-      ~health_ok:(fun () ->
-        incr n;
-        !n >= 3)
-      ~child_exit:(fun () -> None)
-      ~attempts:10
-      ~sleep:(fun () -> incr slept)
-  in
-  Alcotest.check outcome_testable "ready on third poll" L.Ready o;
-  Alcotest.(check int) "slept between the three polls" 2 !slept
+(* 14 seconds of boot at the TUI's four polls a second, and an hour of it:
+   how long the boot takes does not end the wait. *)
+let test_wait_outlasts_a_long_boot () =
+  List.iter
+    (fun polls ->
+      let n = ref 0 in
+      let slept = ref 0 in
+      let o =
+        L.wait_healthy
+          ~health_ok:(fun () ->
+            incr n;
+            !n >= polls)
+          ~child_exit:(fun () -> None)
+          ~sleep:(fun () -> incr slept)
+      in
+      Alcotest.check outcome_testable "ready once the boot is over" L.Ready o;
+      Alcotest.(check int) "slept between the polls" (polls - 1) !slept)
+    [ 3; 56; 14_400 ]
 
 let test_wait_server_exited () =
   let o =
     L.wait_healthy
       ~health_ok:(fun () -> false)
       ~child_exit:(fun () -> Some 1)
-      ~attempts:5
       ~sleep:(fun () -> ())
   in
   Alcotest.check outcome_testable "child death stops the wait and says how"
     (L.Server_exited 1) o
-
-let test_wait_times_out () =
-  let slept = ref 0 in
-  let o =
-    L.wait_healthy
-      ~health_ok:(fun () -> false)
-      ~child_exit:(fun () -> None)
-      ~attempts:3
-      ~sleep:(fun () -> incr slept)
-  in
-  Alcotest.check outcome_testable "exhausts attempts" (L.Timed_out 3) o;
-  Alcotest.(check int) "slept between attempts only" 2 !slept
-
-let test_wait_zero_attempts () =
-  let slept = ref 0 in
-  let o =
-    L.wait_healthy
-      ~health_ok:(fun () -> false)
-      ~child_exit:(fun () -> None)
-      ~attempts:0
-      ~sleep:(fun () -> incr slept)
-  in
-  Alcotest.check outcome_testable "no attempts times out at zero" (L.Timed_out 0)
-    o;
-  Alcotest.(check int) "never slept" 0 !slept
 
 let test_start_stop_reaped () =
   let dir = Filename.temp_file "tui-lifecycle" "" in
@@ -348,10 +324,8 @@ let () =
       ( "wait_healthy",
         [
           Alcotest.test_case "ready immediately" `Quick test_wait_ready_immediately;
-          Alcotest.test_case "ready on third" `Quick test_wait_ready_on_third;
+          Alcotest.test_case "outlasts a long boot" `Quick test_wait_outlasts_a_long_boot;
           Alcotest.test_case "server exited" `Quick test_wait_server_exited;
-          Alcotest.test_case "times out" `Quick test_wait_times_out;
-          Alcotest.test_case "zero attempts" `Quick test_wait_zero_attempts;
         ] );
       ( "start_due",
         [

@@ -167,6 +167,11 @@ let request ?clock ?timeout_sec ?max_body_bytes ?resolved_addresses ?path_encodi
     ?resolved_addresses ?path_encoding ~method_ ~url ~headers ?body ()
   |> Result.map_error (fun error -> Request_failed error)
 
+let forget_connect_failure ~url =
+  match Domain.DLS.get pool_key with
+  | Some pool -> Pool.forget_connect_failure pool ~url
+  | None -> ()
+
 let request_stream ~retention ~clock ~idle_timeout_sec ?header_timeout_seconds
     ~method_ ~url ~headers ?body ?on_response ~on_chunk () =
   let headers = ensure_default_headers headers in

@@ -60,6 +60,11 @@ let execute_start_local_server t =
                     Http_client.with_credential (Executor_state.current_endpoint t)
                       Http_client.No_credential
                   in
+                  (* The pool turns a host away for seconds after one refused
+                     connect, and this one refuses until the server listens. *)
+                  Io_domain.run t.Executor_state.io (fun () ->
+                      Masc_http_client.forget_connect_failure
+                        ~url:(Http_client.build_url ep ~path:Wire_common.health_path));
                   match
                     Http_client.get_raw ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~timeout_sec:1.0
                       ep ~path:Wire_common.health_path
@@ -72,10 +77,7 @@ let execute_start_local_server t =
                       Masc_server_lifecycle.exit_report owned)
                 in
                 let sleep () = Eio.Time.sleep t.Executor_state.clock 0.25 in
-                match
-                  Masc_server_lifecycle.wait_healthy ~health_ok ~child_exit
-                    ~attempts:40 ~sleep
-                with
+                match Masc_server_lifecycle.wait_healthy ~health_ok ~child_exit ~sleep with
                 | Masc_server_lifecycle.Ready ->
                     Ui_bus.publish_stream_receipt t.Executor_state.bus (Msg.Server_start_result (Ok ()))
                 | Masc_server_lifecycle.Server_exited report ->
@@ -85,18 +87,6 @@ let execute_start_local_server t =
                         (Masc_server_lifecycle.describe_last_line
                            report.last_line)
                         (Masc_server_lifecycle.describe_output report.output)
-                    in
-                    Ui_bus.publish_stream_receipt t.Executor_state.bus
-                      (Msg.Server_start_result (Error detail))
-                | Masc_server_lifecycle.Timed_out attempts ->
-                    (match Atomic.exchange t.Executor_state.owned_server None with
-                    | Some srv -> stop_owned_server_async srv
-                    | None -> stop_owned_server_async owned);
-                    let detail =
-                      Printf.sprintf "server not healthy after %d probes (%s)"
-                        attempts
-                        (Masc_server_lifecycle.describe_output
-                           (Masc_server_lifecycle.startup_output owned))
                     in
                     Ui_bus.publish_stream_receipt t.Executor_state.bus
                       (Msg.Server_start_result (Error detail)))))

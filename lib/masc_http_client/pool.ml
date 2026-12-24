@@ -603,6 +603,11 @@ let record_connect_failure t key failure ~now =
       Retry_in t.config.connect_failure_cooldown_seconds
     end else Retry_unblocked)
 
+let forget_connect_failure t ~url =
+  let key = Host_key.of_uri (Uri.of_string url) in
+  with_mu t (fun () ->
+    t.connect_failures <- Host_map.remove key t.connect_failures)
+
 let connect_failure_to_string = function
   | No_addresses -> "DNS resolution failed: no stream addresses"
   | Dns_failure exn -> "DNS resolution failed: " ^ exn_message exn

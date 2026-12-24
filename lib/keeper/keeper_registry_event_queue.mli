@@ -111,6 +111,14 @@ val ack_pending_result :
   selection:Keeper_event_queue_state.pending_selection ->
   (unit, string) result
 
+val ack_all_pending_result :
+  base_path:string ->
+  string ->
+  selections:Keeper_event_queue_state.pending_selection list ->
+  (unit, string) result
+(** {!Keeper_event_queue_persistence.ack_all_pending_result}, publishing the
+    commit like {!ack_pending_result}. *)
+
 val ack_pending_unless_result :
   base_path:string ->
   string ->

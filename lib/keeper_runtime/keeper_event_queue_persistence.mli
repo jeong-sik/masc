@@ -205,6 +205,16 @@ val ack_pending_result :
 (** A bare ACK can remove a transient hint. Scheduled wakes must
     instead record their terminal transition before leaving the queue. *)
 
+val ack_all_pending_result :
+  ?after_commit:(Keeper_event_queue.t -> unit) ->
+  base_path:string ->
+  keeper_name:string ->
+  selections:Keeper_event_queue_state.pending_selection list ->
+  unit ->
+  (unit, string) result
+(** {!ack_pending_result} for each of [selections] in one commit. When one of
+    them cannot leave, none does. *)
+
 type 'kept guarded_ack =
   | Ack_committed
   | Ack_withheld of 'kept

@@ -448,8 +448,8 @@ let test_turn_entry_reads_the_outbox_once () =
     notify config;
     let selection = only_selection config in
     let reconcile reader =
-      get (Keeper_heartbeat_stimulus_intake.reconcile_spent_selection_with
-             ~tool_result_outbox:reader ~config ~keeper_name selection) in
+      fst (get (Keeper_heartbeat_stimulus_intake.reconcile_spent_selection_with
+             ~tool_result_outbox:reader ~config ~keeper_name ~behind:[] selection)) in
     let shared = Keeper_heartbeat_stimulus_intake.tool_result_outbox_reader ~config ~keeper_name in
     (match reconcile shared with
      | Keeper_heartbeat_stimulus_intake.Selection_actionable -> ()
@@ -855,6 +855,40 @@ let test_broken_carrier_holds_the_batch () =
     check int "explicit consumption remains possible after repair" 1
       (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config))))
 
+(* A turn that read many results leaves one row for each. The next turn entry
+   takes them out of the queue together, and the row of a result that nobody
+   read reaches the turn. *)
+let test_spent_results_leave_in_one_commit () =
+  with_workspace (fun config meta env ->
+    let base_path = config.Workspace.base_path in
+    let revision () =
+      match Keeper_event_queue_persistence.observe_state_result ~base_path ~keeper_name with
+      | Ok state -> Keeper_event_queue_state.revision state
+      | Error _ -> fail "failed to observe the queue"
+    in
+    let read_by_a_turn = List.init 5 (Printf.sprintf "read-%d") in
+    List.iter (fun id -> retain config (receipt id)) read_by_a_turn;
+    let read = snapshot config in
+    retain config (receipt "unread");
+    notify config;
+    check int "one row for each result" 6 (List.length (pending config));
+    get (Keeper_client_tool_outbox.acknowledge read);
+    let unread = Keeper_client_tool_outbox.receipt_ids (snapshot config) in
+    let spent =
+      List.filter (fun row -> not (List.mem (receipt_id row) unread)) (pending config) in
+    let before = revision () in
+    let intake, lines = with_log (fun () -> read_intake config meta env) in
+    check bool "intake reports no error" true (Option.is_none intake.event_queue_intake_error);
+    let sorted = List.sort String.compare in
+    check (list string) "the log names every row that left"
+      (sorted (List.map (retired_line ~reason:"no_unowned_result") spent)) (sorted lines);
+    let results selections =
+      List.filter_map Keeper_client_tool_outbox_wake.selected_result selections in
+    check (list string) "only the unread result reaches the turn" unread
+      (results (Keeper_heartbeat_source_batch.selections intake.source_batch));
+    check (list string) "and only its row stays queued" unread (results (pending config));
+    check int64 "the spent rows left in one commit" (Int64.succ before) (revision ()))
+
 let test_new_registration_recovers_the_same_unread_result () =
   with_workspace (fun config meta _ ->
     let module Wake = Keeper_client_tool_outbox_wake in
@@ -1012,6 +1046,8 @@ let () =
         test_observed_effect_holds_only_selected_wakes;
       test_case "provider failure retries result delivery until exact ACK" `Quick test_failed_turn_can_be_notified_again;
       test_case "turn entry reads the outbox once for all rows" `Quick test_turn_entry_reads_the_outbox_once;
+      test_case "spent results leave the queue in one commit" `Quick
+        test_spent_results_leave_in_one_commit;
       test_case "paused owner is preserved" `Quick test_paused_owner_keeps_its_result;
       test_case "unreadable result remains pending until owner repair" `Quick test_unreadable_result_is_not_consumed;
       test_case "a shutdown hold waits and the first pass after its release notifies" `Quick

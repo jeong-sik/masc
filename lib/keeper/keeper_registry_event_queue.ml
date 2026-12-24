@@ -781,6 +781,15 @@ let ack_pending_result ~base_path name ~selection =
     ()
 ;;
 
+let ack_all_pending_result ~base_path name ~selections =
+  Keeper_event_queue_persistence.ack_all_pending_result
+    ~base_path
+    ~keeper_name:name
+    ~selections
+    ~after_commit:(publish_pending ~base_path name)
+    ()
+;;
+
 let ack_pending_unless_result ~base_path name ~selection ~withhold =
   Keeper_event_queue_persistence.ack_pending_unless_result
     ~base_path

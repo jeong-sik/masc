@@ -31,42 +31,37 @@ let raise_and_print_own () =
 let print_own_argv = [ Sys.executable_name; print_own_flag ]
 let niced_argv = [ "/usr/bin/nice"; "-n"; "10"; Sys.executable_name; raise_flag ]
 
-(* What this program says of its own first thread when [run] executes it with
-   that output and waits for it to end. *)
-let of_a_child run =
+let place_of_line line =
+  Scanf.sscanf line "%d %d" (fun priority policy -> Some (priority, policy))
+;;
+
+(* What this program says of its own first thread when it is executed from a
+   forked child. *)
+let of_a_forked_child argv =
   let path = Filename.temp_file "own_priority" ".txt" in
   Fun.protect ~finally:(fun () -> Sys.remove path) @@ fun () ->
   let output = Unix.openfile path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0 in
-  let status = Fun.protect ~finally:(fun () -> Unix.close output) (fun () -> run output) in
+  let status =
+    Fun.protect ~finally:(fun () -> Unix.close output) @@ fun () ->
+    match Unix.fork () with
+    | 0 ->
+      (try
+         Unix.dup2 output Unix.stdout;
+         Unix.execv (List.hd argv) (Array.of_list argv)
+       with
+       | Unix.Unix_error _ -> Unix._exit 127)
+    | pid -> snd (Unix.waitpid [] pid)
+  in
   match status, In_channel.with_open_bin path In_channel.input_line with
-  | Unix.WEXITED 0, Some line ->
-    Scanf.sscanf line "%d %d" (fun priority policy -> Some (priority, policy))
+  | Unix.WEXITED 0, Some line -> place_of_line line
   | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _ -> fail "the child did not answer"
 ;;
 
-let forked argv output =
-  match Unix.fork () with
-  | 0 ->
-    (try
-       Unix.dup2 output Unix.stdout;
-       Unix.execv (List.hd argv) (Array.of_list argv)
-     with
-     | Unix.Unix_error _ -> Unix._exit 127)
-  | pid -> snd (Unix.waitpid [] pid)
-;;
-
 (* As the server starts the programs it runs. *)
-let spawned output =
+let of_a_spawned_child () =
   Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  match
-    Posix_spawn_detached.spawn ~sw ~argv:print_own_argv ~env:(Unix.environment ()) ~output
-  with
-  | Error error -> fail error
-  | Ok child ->
-    (match Eio.Promise.await child.Posix_spawn_detached.exited with
-     | Some status -> status
-     | None -> fail "something else waited for the child")
+  Eio.Process.parse_out Posix_spawn_process_mgr.mgr Eio.Buf_read.line print_own_argv
+  |> place_of_line
 ;;
 
 let of_a_thread () =
@@ -116,12 +111,12 @@ let test_every_later_thread_is_raised () =
     check place "a system thread" raised (of_a_thread ());
     (* Before the first domain, after which OCaml refuses to fork. *)
     check place "a program run from a forked child is an ordinary one" ordinary
-      (of_a_child (forked print_own_argv));
+      (of_a_forked_child print_own_argv);
     check place "a program started with nice keeps its priority" ordinary
-      (of_a_child (forked niced_argv));
+      (of_a_forked_child niced_argv);
     check (pair place place) "a domain and a system thread of it" (raised, raised)
       (Domain.join (Domain.spawn (fun () -> own_priority (), of_a_thread ())));
-    check place "so is a program the server starts" ordinary (of_a_child spawned);
+    check place "so is a program the server starts" ordinary (of_a_spawned_child ());
     check bool "asked again it answers the same" true (Priority.raise_all () = Priority.Raised);
     check place "and a later thread still starts" raised (of_a_thread ())
 ;;

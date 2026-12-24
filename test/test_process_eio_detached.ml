@@ -1,22 +1,9 @@
-(* Integration tests for [Process_eio.spawn_detached] and
-   [tree_kill]. These spawn real child processes so they stay under
-   [`Quick] time budget by using tiny payloads. *)
+(* Integration tests for the detached starters and [tree_kill]. These spawn
+   real child processes so they stay under [`Quick] time budget by using tiny
+   payloads. *)
 
 open Alcotest
 module P = Process_eio
-
-let read_all_fd fd =
-  let buf = Buffer.create 256 in
-  let chunk = Bytes.create 4096 in
-  let rec loop () =
-    match Unix.read fd chunk 0 (Bytes.length chunk) with
-    | 0 -> ()
-    | n -> Buffer.add_subbytes buf chunk 0 n; loop ()
-    | exception Unix.Unix_error ((Unix.EINTR | Unix.EAGAIN), _, _) -> loop ()
-    | exception Unix.Unix_error (_, _, _) -> ()
-  in
-  loop ();
-  Buffer.contents buf
 
 let waitpid_nohang pid =
   match Unix.waitpid [ Unix.WNOHANG ] pid with
@@ -41,35 +28,12 @@ let wait_until ~timeout_s f =
 
 let env_of_current () = Unix.environment ()
 
-let test_echo_roundtrip () =
-  match
-    P.spawn_detached
-      ~argv:[ "/bin/echo"; "legendary-bash" ]
-      ~env:(env_of_current ())
-      ~cwd:""
-  with
-  | Error e -> failf "spawn_detached failed: %s" e
-  | Ok h ->
-      (* Wait for the child to exit before reading — echo is tiny. *)
-      let exited =
-        wait_until ~timeout_s:2.0 (fun () ->
-          match waitpid_nohang h.pid with Some _ -> true | None -> false)
-      in
-      check bool "child exited" true exited;
-      let stdout = read_all_fd h.stdout_fd in
-      let stderr = read_all_fd h.stderr_fd in
-      Unix.close h.stdout_fd;
-      Unix.close h.stderr_fd;
-      check string "stdout captured" "legendary-bash\n" stdout;
-      check string "stderr empty" "" stderr
-
-let assert_group_and_cleanup ~pid ~pgid ~close =
+let assert_group_and_cleanup ~pid ~pgid =
   Fun.protect
     ~finally:(fun () ->
       (* Kill the owned PID as a fallback even if the group assertion fails. *)
       (try Unix.kill pid Sys.sigkill with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
-      ignore (Unix.waitpid [] pid);
-      close ())
+      ignore (Unix.waitpid [] pid))
     (fun () ->
       check int "pgid equals pid" pid pgid;
       (* This OS query must succeed immediately when spawn returns. Polling
@@ -77,39 +41,21 @@ let assert_group_and_cleanup ~pid ~pgid ~close =
       Unix.kill (-pgid) 0;
       Unix.kill (-pgid) Sys.sigterm)
 
-let test_pgid_equals_pid () =
-  match P.spawn_detached ~argv:[ "/bin/sleep"; "30" ]
-    ~env:(env_of_current ()) ~cwd:"" with
-  | Error error -> failf "spawn failed: %s" error
-  | Ok handle ->
-    assert_group_and_cleanup ~pid:handle.pid ~pgid:handle.pgid
-      ~close:(fun () -> Unix.close handle.stdout_fd; Unix.close handle.stderr_fd)
-
 let test_devnull_pgid_exists_immediately () =
   match P.spawn_detached_devnull ~argv:[ "/bin/sleep"; "30" ]
     ~env:(env_of_current ()) ~cwd:"" with
   | Error error -> failf "devnull spawn failed: %s" error
   | Ok handle ->
     assert_group_and_cleanup ~pid:handle.devnull_pid ~pgid:handle.devnull_pgid
-      ~close:(fun () -> ())
 
 let test_setup_eof_rejects_without_leaking_fds () =
-  (* An ordinary file cannot be chdir'd into. The piped child finishes setsid
-     but fails before readiness, and the quiet one is never started; the
-     parent must report Error and close all its pipe/devnull descriptors.
-     Unlike an arbitrary nonexistent path, this fixture cannot accidentally
-     become a valid directory. *)
+  (* An ordinary file cannot be chdir'd into. The child is never started; the
+     parent must report Error and close all its descriptors. Unlike an
+     arbitrary nonexistent path, this fixture cannot accidentally become a
+     valid directory. *)
   let cwd = Filename.temp_file "detached-invalid-cwd" ".file" in
   Fun.protect ~finally:(fun () -> Sys.remove cwd) (fun () ->
     let descriptors_before = Array.length (Sys.readdir "/dev/fd") in
-    (match P.spawn_detached ~argv:[ "/bin/true" ] ~env:(env_of_current ()) ~cwd with
-     | Error _ -> ()
-     | Ok handle ->
-       Unix.close handle.stdout_fd; Unix.close handle.stderr_fd;
-       ignore (Unix.waitpid [] handle.pid);
-       fail "pipe spawn published a handle after pre-ready setup failure");
-    check int "pipe setup EOF closes every parent descriptor" descriptors_before
-      (Array.length (Sys.readdir "/dev/fd"));
     (match P.spawn_detached_devnull ~argv:[ "/bin/true" ] ~env:(env_of_current ()) ~cwd with
      | Error _ -> ()
      | Ok handle ->
@@ -120,71 +66,73 @@ let test_setup_eof_rejects_without_leaking_fds () =
 
 let test_tree_kill_sigterm () =
   match
-    P.spawn_detached ~argv:[ "/bin/sleep"; "30" ]
+    P.spawn_detached_devnull ~argv:[ "/bin/sleep"; "30" ]
       ~env:(env_of_current ()) ~cwd:""
   with
   | Error e -> failf "spawn failed: %s" e
   | Ok h ->
       let alive =
         wait_until ~timeout_s:1.0 (fun () ->
-          P.is_pgid_alive ~pgid:h.pgid)
+          P.is_pgid_alive ~pgid:h.devnull_pgid)
       in
       check bool "pgroup reaches alive state" true alive;
-      P.tree_kill ~pgid:h.pgid ~signal:Sys.sigterm ~grace_sec:2.0;
+      P.tree_kill ~pgid:h.devnull_pgid ~signal:Sys.sigterm ~grace_sec:2.0;
       let status = ref None in
       let exited =
         wait_until ~timeout_s:3.0 (fun () ->
-          match waitpid_nohang h.pid with
+          match waitpid_nohang h.devnull_pid with
           | Some s -> status := Some s; true
           | None -> false)
       in
       check bool "child exited after tree_kill" true exited;
-      let dead = not (P.is_pgid_alive ~pgid:h.pgid) in
-      check bool "pgroup dead after tree_kill" true dead;
-      Unix.close h.stdout_fd; Unix.close h.stderr_fd
+      let dead = not (P.is_pgid_alive ~pgid:h.devnull_pgid) in
+      check bool "pgroup dead after tree_kill" true dead
 
 let check_tree_kill_escalates_to_sigkill ~terminate =
   (* Publish readiness after installing SIG_IGN, then retain it across exec.
      There is one reapable PID, not an orphaned shell child whose zombie can
      keep kill(-pgid, 0) true after successful SIGKILL delivery. *)
   let script = "trap '' TERM; printf R; exec sleep 30" in
-  match
-    P.spawn_detached
-      ~argv:[ "/bin/sh"; "-c"; script ]
-      ~env:(env_of_current ()) ~cwd:""
-  with
+  let ready_r, ready_w = Unix.pipe ~cloexec:true () in
+  Fun.protect ~finally:(fun () -> Unix.close ready_r) @@ fun () ->
+  let spawned =
+    Fun.protect
+      ~finally:(fun () -> Unix.close ready_w)
+      (fun () ->
+        Process_eio_detached.spawn_detached_writing_to
+          ~argv:[ "/bin/sh"; "-c"; script ]
+          ~env:(env_of_current ()) ~cwd:"" ~output:ready_w)
+  in
+  match spawned with
   | Error e -> failf "spawn failed: %s" e
   | Ok h ->
       let reaped = ref false in
       let rec reap flags =
-        try Unix.waitpid flags h.pid
+        try Unix.waitpid flags h.devnull_pid
         with Unix.Unix_error (Unix.EINTR, _, _) -> reap flags
       in
       Fun.protect
         ~finally:(fun () ->
-          Fun.protect
-            ~finally:(fun () -> Unix.close h.stdout_fd; Unix.close h.stderr_fd)
-            (fun () ->
-              if not !reaped then begin
-                (try Unix.kill h.pid Sys.sigkill
-                 with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
-                ignore (reap [])
-              end))
+          if not !reaped then begin
+            (try Unix.kill h.devnull_pid Sys.sigkill
+             with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
+            ignore (reap [])
+          end)
         (fun () ->
           let ready = wait_until ~timeout_s:1.0 (fun () ->
-            match Unix.select [h.stdout_fd] [] [] 0.0 with
+            match Unix.select [ready_r] [] [] 0.0 with
             | [], _, _ -> false
             | _ -> true
             | exception Unix.Unix_error (Unix.EINTR, _, _) -> false) in
           check bool "TERM handler readiness published" true ready;
           let marker = Bytes.create 1 in
           let rec read_marker () =
-            try Unix.read h.stdout_fd marker 0 1
+            try Unix.read ready_r marker 0 1
             with Unix.Unix_error (Unix.EINTR, _, _) -> read_marker ()
           in
           check int "readiness byte received" 1 (read_marker ());
           check string "TERM handler installed" "R" (Bytes.to_string marker);
-          terminate h.pgid;
+          terminate h.devnull_pgid;
           let status = ref None in
           let exited = wait_until ~timeout_s:2.0 (fun () ->
             match reap [Unix.WNOHANG] with
@@ -250,16 +198,6 @@ let test_held_open_stdin_drains_both_outputs () =
    single-process SIGTERM and SIGKILL cases above cover the
    primitive layer. *)
 
-let test_empty_argv_rejected () =
-  match P.spawn_detached ~argv:[] ~env:(env_of_current ()) ~cwd:"" with
-  | Error msg ->
-      check bool "error mentions empty" true
-        (let lower = String.lowercase_ascii msg in
-         let re = Str.regexp_string "empty" in
-         (try let _ = Str.search_forward re lower 0 in true
-          with Not_found -> false))
-  | Ok _ -> fail "empty argv must not spawn"
-
 let test_devnull_spawn_exits_without_pipe_handles () =
   match
     P.spawn_detached_devnull
@@ -294,10 +232,10 @@ let test_devnull_empty_argv_rejected () =
 let test_missing_binary_reports_error () =
   (* We can't easily distinguish "fork failed" vs "child exec failed"
      here because exec errors manifest as exit 127 inside the child.
-     This test just verifies spawn_detached returns a handle — the
+     This test just verifies the starter returns a handle — the
      exec failure surfaces later via waitpid. *)
   match
-    P.spawn_detached
+    P.spawn_detached_devnull
       ~argv:[ "/no/such/tool/for/test_legendary_bash" ]
       ~env:(env_of_current ()) ~cwd:""
   with
@@ -305,21 +243,17 @@ let test_missing_binary_reports_error () =
   | Ok h ->
       let exited =
         wait_until ~timeout_s:1.0 (fun () ->
-          match waitpid_nohang h.pid with Some _ -> true | None -> false)
+          match waitpid_nohang h.devnull_pid with Some _ -> true | None -> false)
       in
-      check bool "child exited" true exited;
-      Unix.close h.stdout_fd; Unix.close h.stderr_fd
+      check bool "child exited" true exited
 
 let () =
   run "process_eio_detached"
     [
       ( "spawn_detached",
         [
-          test_case "echo roundtrip" `Quick test_echo_roundtrip;
-          test_case "pgid exists immediately" `Quick test_pgid_equals_pid;
           test_case "devnull pgid exists immediately" `Quick test_devnull_pgid_exists_immediately;
           test_case "setup EOF rejects and closes descriptors" `Quick test_setup_eof_rejects_without_leaking_fds;
-          test_case "empty argv rejected" `Quick test_empty_argv_rejected;
           test_case "devnull spawn exits" `Quick
             test_devnull_spawn_exits_without_pipe_handles;
           test_case "devnull empty argv rejected" `Quick

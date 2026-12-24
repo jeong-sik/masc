@@ -82,21 +82,6 @@ let foreground_swapped ~stdout_path ~stderr_path =
   let null = open_null () in
   run_foreground ~stdin:null ~stdout:on_two ~stderr:on_one "printf OUT; printf ERR >&2"
 
-let posix_spawn_detached_closed_stdin output_path =
-  Unix.close Unix.stdin;
-  let output = open_on Unix.stdin output_path in
-  Eio_main.run (fun _env ->
-    Eio.Switch.run (fun sw ->
-      match
-        Posix_spawn_detached.spawn ~sw ~argv:(shell "printf RGB") ~env:(Unix.environment ())
-          ~output
-      with
-      | Error _ -> raise (Refused Spawn_refused)
-      | Ok child ->
-        (match Eio.Promise.await child.Posix_spawn_detached.exited with
-         | Some status -> require_exit_zero status
-         | None -> raise (Refused Child_failed))))
-
 let own_session_closed_stdin output_path =
   Unix.close Unix.stdin;
   let output = open_on Unix.stdin output_path in
@@ -107,47 +92,12 @@ let own_session_closed_stdin output_path =
   | Error _ -> raise (Refused Spawn_refused)
   | Ok handle -> require_exit_zero (wait handle.Process_eio_detached.devnull_pid)
 
-let read_all fd =
-  let buffer = Buffer.create 16 in
-  let chunk = Bytes.create 256 in
-  let rec loop () =
-    match Unix.read fd chunk 0 (Bytes.length chunk) with
-    | 0 -> Buffer.contents buffer
-    | count -> Buffer.add_subbytes buffer chunk 0 count; loop ()
-    | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
-  in
-  loop ()
-
-(* With all three closed, the capture pipes themselves take 0, 1 and 2. *)
-let forked_pipes_closed_standard report_path =
-  let report = open_out_bin report_path in
-  Unix.close Unix.stdin;
-  Unix.close Unix.stdout;
-  Unix.close Unix.stderr;
-  match
-    Process_eio_detached.spawn_detached ~argv:(shell "printf OUT; printf ERR >&2")
-      ~env:(Unix.environment ()) ~cwd:""
-  with
-  | Error _ -> raise (Refused Spawn_refused)
-  | Ok handle ->
-    let out = read_all handle.Process_eio_detached.stdout_fd in
-    let err = read_all handle.Process_eio_detached.stderr_fd in
-    let exited =
-      match wait handle.Process_eio_detached.pid with
-      | Unix.WEXITED code -> code
-      | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> -1
-    in
-    Printf.fprintf report "stdout=%s stderr=%s exit=%d" out err exited;
-    close_out report
-
 let fixture mode paths =
   match mode, paths with
   | "foreground-closed-stdin", [ output ] -> foreground_closed_stdin output
   | "foreground-swapped", [ stdout_path; stderr_path ] ->
     foreground_swapped ~stdout_path ~stderr_path
-  | "posix-spawn-detached-closed-stdin", [ output ] -> posix_spawn_detached_closed_stdin output
   | "own-session-closed-stdin", [ output ] -> own_session_closed_stdin output
-  | "forked-pipes-closed-standard", [ report ] -> forked_pipes_closed_standard report
   | _, _ -> raise (Refused Unknown_mode)
 
 let run_fixture mode paths =
@@ -187,12 +137,6 @@ let test_foreground_swapped () =
     check int "fixture exit" 0 (fixture_exit "foreground-swapped" paths);
     check (list string) "stdout file, stderr file" [ "OUT"; "ERR" ] (List.map read_file paths))
 
-let test_forked_pipes_closed_standard () =
-  with_temp_files 1 (fun paths ->
-    check int "fixture exit" 0 (fixture_exit "forked-pipes-closed-standard" paths);
-    check string "both pipes carried their own stream" "stdout=OUT stderr=ERR exit=0"
-      (read_file (List.hd paths)))
-
 let () =
   match Array.to_list Sys.argv with
   | _ :: flag :: mode :: paths when String.equal flag fixture_flag -> run_fixture mode paths
@@ -202,13 +146,7 @@ let () =
         , [ test_case "foreground: output file on a closed fd 0" `Quick
               (single_output "foreground-closed-stdin")
           ; test_case "foreground: stdout and stderr swapped" `Quick test_foreground_swapped
-          ; test_case "detached: output file on a closed fd 0" `Quick
-              (single_output "posix-spawn-detached-closed-stdin")
           ; test_case "own session: output file on a closed fd 0" `Quick
               (single_output "own-session-closed-stdin")
-          ] )
-      ; ( "fork"
-        , [ test_case "pipes: all three standard descriptors closed" `Quick
-              test_forked_pipes_closed_standard
           ] )
       ]

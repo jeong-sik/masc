@@ -4,19 +4,6 @@
 
     @since God file decomposition *)
 
-type detached_handle = {
-  pid : int;
-      (** Child process PID (also the process-group leader). *)
-  pgid : int;
-      (** Process group ID; always equal to [pid] for tree-kill. *)
-  stdout_fd : Unix.file_descr;
-      (** Read end of child's stdout pipe. Caller owns and must close. *)
-  stderr_fd : Unix.file_descr;
-      (** Read end of child's stderr pipe. Caller owns and must close. *)
-  started_at : float;
-      (** [Unix.gettimeofday ()] at spawn time. *)
-}
-
 type detached_devnull_handle = {
   devnull_pid : int;
       (** Child process PID (also the process-group leader). *)
@@ -26,43 +13,30 @@ type detached_devnull_handle = {
       (** [Unix.gettimeofday ()] at spawn time. *)
 }
 
-val spawn_detached :
+val spawn_detached_devnull :
   argv:string list ->
   env:string array ->
   cwd:string ->
-  (detached_handle, string) result
-(** Fork a child and wait for its session, working directory, and descriptor
-    setup before returning a handle containing PID, PGID, and the caller-owned read ends of
-    stdout/stderr. The child runs until it exits or is signaled — it
-    does NOT die with the current Eio switch.
+  (detached_devnull_handle, string) result
+(** Start a child with stdin, stdout and stderr on [/dev/null], in a session of
+    its own and in [cwd] ([""] keeps the caller's), and return its PID and
+    PGID. The child runs until it exits or is signaled — it does NOT die with
+    the current Eio switch.
 
-    Tree-kill: [Unix.kill (-handle.pgid) signal] reaches every
+    Tree-kill: [Unix.kill (-handle.devnull_pgid) signal] reaches every
     descendant (grandchildren included). Use {!tree_kill} for the
     SIGTERM → grace → SIGKILL sequence.
 
     Bypasses the [proc_mgr] so the child is not tracked by Eio;
     callers are responsible for [Unix.waitpid] reaping.
 
-    Setup failure returns [Error] after reaping the child. Exec failure after
-    readiness remains a child exit status of 127. Readiness does not promise
-    that the executable has started or that the application is healthy.
+    Started with posix_spawn(2), so a process that runs several domains can
+    call it, where fork(2) is refused. A directory that cannot be opened and an
+    executable that cannot be started are an [Error], and then there is no
+    child. [Ok] does not promise that the application is healthy.
 
     The argv-only API is intentional: no shell interpolation,
     matching the rest of this module. *)
-
-val spawn_detached_devnull :
-  argv:string list ->
-  env:string array ->
-  cwd:string ->
-  (detached_devnull_handle, string) result
-(** Like {!spawn_detached}, but redirects stdin/stdout/stderr to [/dev/null]
-    and returns no pipe FDs. Use this for fire-and-forget process starts where
-    retaining stdout/stderr pipes would either leak descriptors or backpressure
-    the child.
-
-    Started with posix_spawn(2), so a process that runs several domains can
-    call it, where {!spawn_detached} is refused its fork(2). An executable
-    that cannot be started is an [Error]. *)
 
 val spawn_detached_writing_to :
   argv:string list ->

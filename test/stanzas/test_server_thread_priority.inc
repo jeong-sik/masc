@@ -9,6 +9,7 @@
  (libraries
   alcotest
   eio
+  eio.unix
   eio_main
   masc.masc_process
   masc.server_thread_priority

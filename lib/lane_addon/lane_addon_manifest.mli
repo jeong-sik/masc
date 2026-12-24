@@ -1,12 +1,6 @@
 type error = Invalid_manifest of string | Io_failure of string
 val error_to_string : error -> string
 
-type execution_kind = Container_runtime of Lane_addon_types.runtime | Host_runtime
-
-val execution_kind : Otoml.t -> (execution_kind, string) result
-(** What a manifest's [runtime] key names. A manifest without the key runs
-    in a Docker container. *)
-
 type observation = private {
   manifest_path : string;
   files : Lane_addon_package_files.t list;

@@ -5,47 +5,13 @@ module Carried = Lane_addon_carried
 
 let write path bytes = Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
 let read path = In_channel.with_open_bin path In_channel.input_all
-let state_variable = "MASC_TEST_DOCKER_STATE"
-
-(* A Docker stand-in. [build] records the label it was given, under the
-   tag, and the names of the files in its context; [image inspect] answers
-   that label as Docker prints labels, or fails as for an absent image. Every
-   call is logged. *)
-let fake_docker = Printf.sprintf {|#!/bin/sh
-state="$%s"
-printf '%%s\n' "$1" >> "$state/calls"
-key() { printf '%%s' "$1" | tr '/:' '__'; }
-case "$1" in
-  image)
-    file="$state/$(key "$5")"
-    [ -f "$file" ] || exit 1
-    pair="$(cat "$file")"
-    printf '{"%%s":"%%s"}\n' "${pair%%%%=*}" "${pair#*=}"
-    ;;
-  build)
-    file="$state/$(key "$6")"
-    printf '%%s' "$4" > "$file"
-    ls "$7" > "$file.context"
-    ;;
-  *) exit 2 ;;
-esac
-|} state_variable
-
-let state_key image = String.map (function '/' | ':' -> '_' | c -> c) image
 
 let with_workspace f =
   let root = Filename.temp_dir "carried-addon-setup-" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
-    let state = Filename.concat root "docker-state" in
-    Unix.mkdir state 0o700;
-    let docker = Filename.concat root "docker" in
-    write docker fake_docker;
-    Unix.chmod docker 0o755;
-    Unix.putenv state_variable state;
-    f ~base_path:root ~docker ~state)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f ~base_path:root)
 
-let reports ?(host_packages = Setup.Skip_host_packages) ~base_path ~docker () =
-  match Setup.run ~base_path ~docker ~scope:Setup.Every_carried ~host_packages with
+let reports ?(host_packages = Setup.Skip_host_packages) ~base_path () =
+  match Setup.run ~base_path ~scope:Setup.Every_carried ~host_packages with
   | Ok outcome -> outcome.Setup.reports
   | Error error -> fail (Setup.error_message error)
 
@@ -56,60 +22,37 @@ let installed (report : Setup.report) =
   | Ok installed -> installed
   | Error _ -> fail (Setup.report_line report)
 
-let builds state =
-  read (Filename.concat state "calls") |> String.split_on_char '\n'
-  |> List.filter (String.equal "build") |> List.length
-
-let installs_every_package_once () = with_workspace (fun ~base_path ~docker ~state ->
+let installs_every_package_once () = with_workspace (fun ~base_path ->
   let host_packages = Setup.Write_host_packages in
-  let first = reports ~host_packages ~base_path ~docker () in
+  let first = reports ~host_packages ~base_path () in
   check (list string) "one report per carried package, in order"
     (List.map Carried.name Carried.all) (List.map (fun (r : Setup.report) -> Carried.name r.package) first);
   let packages = Config_dir_resolver.packages_dir ~base_path in
-  let with_image = List.filter (fun id -> Carried.image id <> None) Carried.all in
   List.iter (fun (report : Setup.report) ->
       let name = Carried.name report.package in
       let done_ = installed report in
       check bool (name ^ " folder is written") true (done_.folder = Carried.Written);
       check bool (name ^ " is the folder a declaration reads") true
-        (Carried.installed_manifest ~packages report.package = Ok done_.manifest_path);
-      match done_.image, Carried.image report.package with
-      | Some { image; image_outcome }, Some inputs ->
-          check bool (name ^ " image is built") true (image_outcome = Setup.Built);
-          let recorded = Filename.concat state (state_key image) in
-          check string (name ^ " image is labelled with its inputs")
-            (Carried.image_label ^ "=" ^ inputs.Carried.image_digest) (read recorded);
-          check (list string) (name ^ " context holds exactly the image inputs")
-            (List.map (fun (file : Carried.file) -> file.path) inputs.Carried.inputs)
-            (read (recorded ^ ".context") |> String.split_on_char '\n' |> List.filter (( <> ) ""))
-      | None, None ->
-          check bool (name ^ " runs on the host") true (Carried.runs_on_host report.package = Ok true)
-      | Some _, None | None, Some _ -> failf "%s: the image disagrees with its inputs" name)
+        (Carried.installed_manifest ~packages report.package = Ok done_.manifest_path))
     first;
-  check int "every package with an image was built once" (List.length with_image) (builds state);
   List.iter (fun (report : Setup.report) ->
-      let name = Carried.name report.package in
-      let done_ = installed report in
-      check bool (name ^ " folder is already installed") true (done_.folder = Carried.Already_installed);
-      check bool (name ^ " image is already built, if it has one") true
-        (match done_.image with
-         | Some { image_outcome; image = _ } -> image_outcome = Setup.Already_built
-         | None -> true))
-    (reports ~host_packages ~base_path ~docker ());
-  check int "a second run builds nothing" (List.length with_image) (builds state))
+      check bool (Carried.name report.package ^ " folder is already installed") true
+        ((installed report).folder = Carried.Already_installed))
+    (reports ~host_packages ~base_path ()))
 
-(* RFC server-carries-its-machine-addon-packages 3.4: a package that runs on
-   the host is written only when the install says its worker is beside masc. *)
-let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_path ~docker ~state ->
+(* The packages masc-addon-worker runs, which every install writes. *)
+let every_install =
+  ["candle-appraiser"; "webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"]
+
+(* RFC server-carries-its-machine-addon-packages 3.4: a package is written
+   without a request only when its worker comes with every masc. *)
+let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_path ->
   let packages = Config_dir_resolver.packages_dir ~base_path in
   check (list string) "DOS and MSX wait for the request" ["dos-machine-host"; "msx-machine-host"]
     (List.map Carried.name on_request);
-  let with_masc = List.filter (fun id ->
-      Carried.runs_on_host id = Ok true && not (Carried.needs_host_packages id)) Carried.all in
-  check (list string) "masc-addon-worker runs these on the host"
-    ["webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"]
-    (List.map Carried.name with_masc);
-  (match Setup.run ~base_path ~docker ~scope:Setup.Every_carried ~host_packages:Setup.Skip_host_packages with
+  let with_masc = List.filter (fun id -> not (Carried.needs_host_packages id)) Carried.all in
+  check (list string) "masc-addon-worker runs the others" every_install (List.map Carried.name with_masc);
+  (match Setup.run ~base_path ~scope:Setup.Every_carried ~host_packages:Setup.Skip_host_packages with
    | Error error -> fail (Setup.error_message error)
    | Ok outcome ->
        check (list string) "without the request they are left out" (List.map Carried.name on_request)
@@ -128,8 +71,7 @@ let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_pat
          | Error (Carried.Not_installed _) -> true
          | Ok _ | Error (Carried.Differs _ | Carried.Unverified _ | Carried.Carried_package_invalid _) -> false))
     on_request;
-  let builds_before = builds state in
-  let written = reports ~host_packages:Setup.Write_host_packages ~base_path ~docker () in
+  let written = reports ~host_packages:Setup.Write_host_packages ~base_path () in
   List.iter (fun id ->
       let name = Carried.name id in
       match List.find_opt (fun (r : Setup.report) -> r.package = id) written with
@@ -137,51 +79,32 @@ let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_pat
       | Some report ->
           let done_ = installed report in
           check bool (name ^ " folder is written when asked") true (done_.folder = Carried.Written);
-          check bool (name ^ " has no image") true (done_.image = None);
           check bool (name ^ " is the folder a declaration reads") true
             (Carried.installed_manifest ~packages id = Ok done_.manifest_path))
-    on_request;
-  check int "a host package builds no image" builds_before (builds state))
+    on_request)
 
-let a_changed_folder_is_left_as_it_is () = with_workspace (fun ~base_path ~docker ~state:_ ->
-  ignore (reports ~base_path ~docker ());
+let a_changed_folder_is_left_as_it_is () = with_workspace (fun ~base_path ->
+  ignore (reports ~base_path ());
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let folder = match Carried.folder ~packages Carried.Candle_appraiser with
     | Ok folder -> folder | Error message -> fail message in
-  let server = Filename.concat folder "server.py" in
-  let changed = "# another worker\n" in
-  write server changed;
+  let schema = Filename.concat folder "schemas/grade.json" in
+  let changed = "{}\n" in
+  write schema changed;
   List.iter (fun (report : Setup.report) ->
       match report.package, report.result with
       | Carried.Candle_appraiser, Error (Setup.Folder (Carried.Folder_differs { detail; _ })) ->
-          check string "the difference is named" "server.py has other bytes" detail
+          check string "the difference is named" "schemas/grade.json has other bytes" detail
       | Carried.Candle_appraiser, (Ok _ | Error _) -> fail (Setup.report_line report)
       (* A changed folder stops only its own package. *)
       | ( Carried.Dos_machine_host | Carried.Msx_machine_host | Carried.Webhook | Carried.Camera
         | Carried.Operator_quiz | Carried.Signal_triggers | Carried.Trpg_table ), _ ->
           ignore (installed report))
-    (reports ~host_packages:Setup.Write_host_packages ~base_path ~docker ());
-  check string "the folder is not rewritten" changed (read server))
-
-let without_docker_the_folders_are_still_written () = with_workspace (fun ~base_path ~docker:_ ~state:_ ->
-  let packages = Config_dir_resolver.packages_dir ~base_path in
-  List.iter (fun (report : Setup.report) ->
-      let name = Carried.name report.package in
-      (match report.result, Carried.image report.package with
-       | Error (Setup.Image_not_built _), Some _ -> ()
-       (* A host package has no image, so Docker does not matter to it. *)
-       | Ok { image = None; _ }, None -> ()
-       | (Ok _ | Error (Setup.Image_not_built _ | Setup.Folder _ | Setup.Manifest_unloadable _)), (Some _ | None) ->
-           fail (Setup.report_line report));
-      check bool (name ^ " folder is written") true
-        (Result.is_ok (Carried.installed_manifest ~packages report.package)))
-    (reports ~base_path ~docker:(Filename.concat base_path "no-docker-here") ()))
-
-(* The packages masc-addon-worker runs, which every install writes. *)
-let every_install = ["webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"]
+    (reports ~host_packages:Setup.Write_host_packages ~base_path ());
+  check string "the folder is not rewritten" changed (read schema))
 
 let declared_installs_what_the_declarations_name () =
-  with_workspace (fun ~base_path ~docker ~state:_ ->
+  with_workspace (fun ~base_path ->
   let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
   let directory = Lane_addon_config.directory ~config_root in
   Fs_compat.mkdir_p directory;
@@ -191,14 +114,14 @@ let declared_installs_what_the_declarations_name () =
   let declare file keys =
     write (Filename.concat directory file)
       (Printf.sprintf "id = %S\nrun_id = \"memory\"\n%s[binding]\nsources = []\n" file keys) in
-  declare "appraiser.toml" "package = \"candle-appraiser\"\n";
+  declare "dos.toml" "package = \"dos-machine-host\"\n";
   declare "placed.toml" "manifest_path = \"../elsewhere/lane.toml\"\n";
   declare "broken.toml" "package = 1\n";
-  match Setup.run ~base_path ~docker ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
+  match Setup.run ~base_path ~scope:Setup.Declared ~host_packages:Setup.Write_host_packages with
   | Error error -> fail (Setup.error_message error)
   | Ok { Setup.reports; unread; not_requested = _; pruned = _ } ->
-      check (list string) "the container package a declaration names, and the five every install writes"
-        (Carried.name Carried.Candle_appraiser :: every_install)
+      check (list string) "a package a declaration names, and those every install writes"
+        ["candle-appraiser"; "dos-machine-host"; "webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"]
         (List.map (fun (report : Setup.report) -> Carried.name report.package) reports);
       List.iter (fun report -> ignore (installed report)) reports;
       check (list string) "a declaration whose package choice does not read is named"
@@ -207,12 +130,12 @@ let declared_installs_what_the_declarations_name () =
 
 (* A release install runs --declared before any module exists. The
    Dashboard's first webhook or signal module names a carried package, so its
-   folder is written already; the container and DOS/MSX packages are not. *)
+   folder is written already; the DOS and MSX packages are not. *)
 let declared_writes_the_worker_packages_with_no_declaration () =
-  with_workspace (fun ~base_path ~docker ~state ->
+  with_workspace (fun ~base_path ->
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let written () =
-    match Setup.run ~base_path ~docker ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
+    match Setup.run ~base_path ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
     | Error error -> fail (Setup.error_message error)
     | Ok { Setup.reports; unread; not_requested; pruned = _ } ->
         check int "nothing is unread" 0 (List.length unread);
@@ -220,7 +143,7 @@ let declared_writes_the_worker_packages_with_no_declaration () =
         List.iter (fun report -> ignore (installed report)) reports;
         List.map (fun (report : Setup.report) -> Carried.name report.package) reports in
   (* No config root at all. *)
-  check (list string) "the five are written without a config root" every_install (written ());
+  check (list string) "they are written without a config root" every_install (written ());
   (* A config root whose declarations folder is empty. *)
   Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
   Fs_compat.mkdir_p
@@ -230,17 +153,22 @@ let declared_writes_the_worker_packages_with_no_declaration () =
   List.iter (fun id ->
       check bool (Carried.name id ^ " is found where a declaration looks") true
         (Result.is_ok (Carried.installed_manifest ~packages id)))
-    (List.filter (fun id -> List.mem (Carried.name id) every_install) Carried.all);
-  check bool "no image is built" false (Sys.file_exists (Filename.concat state "calls")))
+    (List.filter (fun id -> List.mem (Carried.name id) every_install) Carried.all))
 
 let a_relative_base_path_is_refused () =
-  match Setup.run ~base_path:"relative/workspace" ~docker:"docker" ~scope:Setup.Every_carried
+  match Setup.run ~base_path:"relative/workspace" ~scope:Setup.Every_carried
           ~host_packages:Setup.Skip_host_packages with
   | Error (Setup.Base_path_not_absolute _) -> ()
   | Error (Setup.Setup_unavailable _) | Ok _ -> fail "a relative base path was used"
 
-let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state ->
+(* The operator's program does not see the environment of the caller. *)
+let private_variable = "MASC_TEST_PRIVATE"
+
+let operator_registration () = with_workspace (fun ~base_path ->
   let home = Unix.realpath base_path in
+  let state = Filename.concat home "another workspace" in
+  Unix.mkdir state 0o700;
+  Unix.putenv private_variable "set";
   let local = Filename.concat home ".local" in
   let bin = Filename.concat local "bin" in
   List.iter (fun path -> Unix.mkdir path 0o700) [local; bin];
@@ -257,8 +185,9 @@ let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state -
   in
   let ok = function Ok () -> () | Error message -> fail message in
   let refused = function Error _ -> () | Ok () -> fail "untrusted registration accepted" in
-  write command
-    "#!/bin/sh\nset -eu\ntest \"$1\" = --base-path\ntest -z \"${MASC_TEST_DOCKER_STATE:-}\"\nprintf %s \"$2\" > \"$2/registered\"\n";
+  write command (Printf.sprintf
+    "#!/bin/sh\nset -eu\ntest \"$1\" = --base-path\ntest -z \"${%s:-}\"\nprintf %%s \"$2\" > \"$2/registered\"\n"
+    private_variable);
   Unix.chmod command 0o700;
   ok (run executable wanted);
   check bool "without registration" false (Sys.file_exists receipt);
@@ -330,7 +259,7 @@ let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state -
   refused (run executable wanted))
 
 let nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask () =
-  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+  with_workspace (fun ~base_path ->
   let prev_umask = Unix.umask 0o077 in
   Fun.protect
     ~finally:(fun () -> ignore (Unix.umask prev_umask : int))
@@ -359,109 +288,70 @@ let nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask () =
          in
          check_tree folder))
 
-(* Executed by the stand-in builder in a different process. The second
-   writer makes exactly one nonblocking attempt while installation is live. *)
-let () =
-  match Sys.argv with
-  | [| _; "--check-package-writer"; lock_path |] ->
-      (match File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()) with
-       | Lock_held_elsewhere -> exit 0
-       | Lock_attempted _ -> exit 1)
-  | _ -> ()
-
-let excludes_another_installer ~linked () =
-  with_workspace (fun ~base_path ~docker ~state ->
+let waits_for_another_installer ~linked () =
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let shared_root =
       if linked then (
         let physical = Filename.concat base_path "other-installation" in
         let target = Config_dir_resolver.packages_dir ~base_path:physical in
-        Fs_compat.mkdir_p target;
         Fs_compat.mkdir_p (Filename.dirname packages);
         Unix.symlink target packages;
         target)
       else packages in
-    let lock_path = File_lock_eio.lock_file_path shared_root in
     let retained = Filename.concat shared_root "camera-0.2-abcdefabcdef" in
-    if linked then Fs_compat.mkdir_p retained;
-    let builder = Filename.concat base_path "builder" in
-    let blocked = Filename.concat state "competing-writer-blocked" in
-    let command = String.concat " " (List.map Filename.quote
-        [Unix.realpath Sys.executable_name; "--check-package-writer"; lock_path]) in
-    write builder (Printf.sprintf
-      "#!/bin/sh\nif [ \"$1\" = build ]; then %s && touch %s; fi\nexec %s \"$@\"\n"
-      command (Filename.quote blocked) (Filename.quote docker));
-    Unix.chmod builder 0o755;
-    let installed = reports ~base_path ~docker:builder () in
-    check bool "a successful install could exercise the builder" true
-      (List.for_all (fun (report : Setup.report) -> Result.is_ok report.result) installed);
-    check bool "the other process cannot own the package root concurrently" true
-      (Sys.file_exists blocked);
-    if linked then check bool "the referring workspace cannot retire a shared package" true
-        (Sys.file_exists retained);
-    match File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()) with
-    | Lock_attempted (Body_completed {release_error = None; _}) -> ()
-    | _ -> fail "the package root must be available after cleanup")
+    Fs_compat.mkdir_p retained;
+    let shared_root = Unix.realpath shared_root in
+    let writing = match File_lock_eio.with_durable_lock_observed
+        ~lock_path:(File_lock_eio.lock_file_path shared_root) (fun () ->
+          let writing = Domain.spawn (fun () -> reports ~base_path ()) in
+          Unix.sleepf 0.2;
+          check (list string) "nothing is written while another installer holds the root"
+            [Filename.basename retained] (Array.to_list (Sys.readdir shared_root));
+          writing) with
+      | Body_completed { value; release_error = None } -> value
+      | Body_completed { release_error = Some _; _ } | Lock_not_acquired _ -> fail "the package root was not held" in
+    check bool "the packages are written afterwards" true
+      (List.for_all (fun (report : Setup.report) -> Result.is_ok report.result) (Domain.join writing));
+    check bool "only the workspace that owns the root retires a package" linked (Sys.file_exists retained))
 ;;
 
-let rejects_a_replaced_installation_root ~linked () =
-  with_workspace (fun ~base_path ~docker ~state:_ ->
-    let packages = Config_dir_resolver.packages_dir ~base_path in
-    let first = Filename.concat base_path "original" in
-    let next = Filename.concat base_path "next" in
-    Fs_compat.mkdir_p (Filename.dirname packages);
-    if linked then (
-      Fs_compat.mkdir_p first;
-      Fs_compat.mkdir_p next;
-      Unix.symlink first packages)
-    else Fs_compat.mkdir_p packages;
-    let builder = Filename.concat base_path "builder" in
-    let quote = Filename.quote in
-    let change =
-      if linked then Printf.sprintf "unlink %s && ln -s %s %s"
-          (quote packages) (quote next) (quote packages)
-      else Printf.sprintf "mv %s %s && mkdir %s"
-          (quote packages) (quote first) (quote packages) in
-    let mark = Filename.concat base_path "changed" in
-    write builder (Printf.sprintf
-      "#!/bin/sh
-if [ \"$1\" = build ] && [ ! -f %s ]; then %s && touch %s || exit 1; fi
-exec %s \"$@\"
-"
-      (quote mark) change (quote mark) (quote docker));
-    Unix.chmod builder 0o755;
-    let outcome = Setup.run ~base_path ~docker:builder ~scope:Setup.Every_carried
-        ~host_packages:Setup.Skip_host_packages in
-    check bool "builder changed the installation root" true (Sys.file_exists mark);
-    check bool "the installation did not complete for this workspace" true
-      (match outcome with Error (Setup_unavailable _) -> true | _ -> false);
-    check int "no releases admitted into the replacement root" 0 (Array.length (Sys.readdir packages)))
+let a_replaced_root_is_not_current () =
+  with_workspace (fun ~base_path ->
+    let packages = Filename.concat (Unix.realpath base_path) "packages" in
+    Unix.mkdir packages 0o755;
+    Lane_addon_package_files.with_root packages (fun ~current ->
+      check bool "the held root" true (current ());
+      Unix.rename packages (packages ^ ".old");
+      check bool "it is gone" false (current ());
+      Unix.mkdir packages 0o755;
+      check bool "another folder has its name" false (current ())))
 ;;
 
 let refuses_a_dangling_package_root () =
-  with_workspace (fun ~base_path ~docker ~state:_ ->
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let missing = Filename.concat base_path "unmounted" in
     Fs_compat.mkdir_p (Filename.dirname packages);
     Unix.symlink missing packages;
-    let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+    let result = Setup.run ~base_path ~scope:Setup.Declared
         ~host_packages:Setup.Skip_host_packages in
     check bool "no writer can be established for the link" true (Result.is_error result);
     check bool "the target is not synthesized" false (Sys.file_exists missing))
 ;;
 
 let refuses_setup_without_the_writer () =
-  with_workspace (fun ~base_path ~docker ~state:_ ->
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     Fs_compat.mkdir_p (File_lock_eio.lock_file_path packages);
-    let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+    let result = Setup.run ~base_path ~scope:Setup.Declared
         ~host_packages:Setup.Skip_host_packages in
     check bool "setup refused" true (Result.is_error result);
     check bool "no unlocked publication" false (Sys.file_exists packages))
 ;;
 
 let retired_tree_replacement ~nested () =
-  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let name = "camera-previous-222222222222" in
     let parent = Filename.concat packages name in
@@ -482,7 +372,7 @@ let retired_tree_replacement ~nested () =
 ;;
 
 let retained_package_after_capture ~reoccupied () =
-  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let name = "camera-previous-222222222222" in
     let parent = Filename.concat packages name in
@@ -522,7 +412,7 @@ let retained_package_after_capture ~reoccupied () =
 ;;
 
 let refuse_a_substituted_capture () =
-  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let name = "camera-previous-222222222222" in
     let original = Filename.concat packages name in
@@ -550,7 +440,7 @@ let refuse_a_substituted_capture () =
 ;;
 
 let preserve_a_replacement_after_capture () =
-  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let name = "camera-previous-222222222222" in
     let folder = Filename.concat packages name in
@@ -568,7 +458,7 @@ let preserve_a_replacement_after_capture () =
 ;;
 
 let retained_tree_keeps_permissions () =
-  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let name = "camera-previous-222222222222" in
     let parent = Filename.concat packages name in
@@ -586,7 +476,7 @@ let retained_tree_keeps_permissions () =
 ;;
 
 let referenced_link ~moved () =
-  with_workspace (fun ~base_path ~docker ~state:_ ->
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
     let declarations = Lane_addon_config.directory ~config_root in
@@ -610,23 +500,25 @@ let referenced_link ~moved () =
       Unix.symlink target alias;
       check bool "the same declaration now traverses this package" true (protected candidate))
     else (
-      let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+      let result = Setup.run ~base_path ~scope:Setup.Declared
           ~host_packages:Setup.Skip_host_packages |> Result.get_ok in
       check (list string) "a nested target protects all package ancestors" [] result.pruned;
       check bool "linked manifest still resolves" true (Sys.file_exists manifest)))
 ;;
 
 let retains_unreplaced_families () =
-  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let old name = Filename.concat packages (name ^ "-0.2-abcdefabcdef") in
     let skipped = old (Carried.name Carried.Dos_machine_host) in
     let failed = old (Carried.name Carried.Candle_appraiser) in
     let replaced = old (Carried.name Carried.Operator_quiz) in
     List.iter Fs_compat.mkdir_p [skipped; failed; replaced];
-    let outcome = Setup.run ~base_path ~docker:(Filename.concat base_path "missing-docker")
+    (* Its new folder is there already, with nothing in it. *)
+    Fs_compat.mkdir_p (Carried.folder ~packages Carried.Candle_appraiser |> Result.get_ok);
+    let outcome = Setup.run ~base_path
       ~scope:Setup.Every_carried ~host_packages:Setup.Skip_host_packages |> Result.get_ok in
-    check bool "the replacement image failed" true
+    check bool "the replacement failed" true
       (List.exists (fun (report : Setup.report) ->
           report.package = Carried.Candle_appraiser && Result.is_error report.result) outcome.reports);
     check (list string) "only successful replacements supersede a family"
@@ -636,7 +528,7 @@ let retains_unreplaced_families () =
 ;;
 
 let retains_package_when_protection_is_uncertain condition () =
-  with_workspace (fun ~base_path ~docker ~state:_ ->
+  with_workspace (fun ~base_path ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
     let declarations = Lane_addon_config.directory ~config_root in
@@ -664,14 +556,14 @@ let retains_package_when_protection_is_uncertain condition () =
      | `Directory ->
          binding [attached; "package", `Assoc ["directory", `String base_path; "directory", `String old]]
      | `Relative -> binding [attached; package (Filename.basename old)]);
-    let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+    let result = Setup.run ~base_path ~scope:Setup.Declared
         ~host_packages:Setup.Skip_host_packages |> Result.get_ok in
     check (list string) "no destructive action without complete evidence" [] result.pruned;
     check bool "the previous installation remains available" true (Sys.file_exists old))
 ;;
 
 let prunes_superseded_carried_folders_and_fails_closed () =
-  with_workspace (fun ~base_path ~docker ~state:_ ->
+  with_workspace (fun ~base_path ->
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
   let decl_dir = Lane_addon_config.directory ~config_root in
@@ -729,7 +621,7 @@ let prunes_superseded_carried_folders_and_fails_closed () =
         [ old_quiz; old_quiz_schemas ])
     (fun () ->
        let run_declared () =
-         match Setup.run ~base_path ~docker ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
+         match Setup.run ~base_path ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
          | Ok outcome -> outcome
          | Error error -> fail (Setup.error_message error)
        in
@@ -777,8 +669,6 @@ let () =
           test_case "host packages are written only when asked" `Quick
             host_packages_are_written_only_when_asked;
           test_case "a changed folder is left as it is" `Quick a_changed_folder_is_left_as_it_is;
-          test_case "without docker the folders are still written" `Quick
-            without_docker_the_folders_are_still_written;
           test_case "declared installs what the declarations name" `Quick
             declared_installs_what_the_declarations_name;
           test_case "declared writes the worker packages with no declaration" `Quick
@@ -796,15 +686,12 @@ let () =
             (retained_package_after_capture ~reoccupied:true);
           test_case "a substituted capture cannot become an installed package" `Quick
             refuse_a_substituted_capture;
-          test_case "stop on a retargeted package link" `Quick
-            (rejects_a_replaced_installation_root ~linked:true);
-          test_case "stop on a replaced package root" `Quick
-            (rejects_a_replaced_installation_root ~linked:false);
+          test_case "a replaced package root is not the one held" `Quick a_replaced_root_is_not_current;
           test_case "isolate the released name during retirement" `Quick preserve_a_replacement_after_capture;
-          test_case "exclude a second process during setup" `Quick
-            (excludes_another_installer ~linked:false);
+          test_case "setup waits for another installer" `Quick
+            (waits_for_another_installer ~linked:false);
           test_case "a package root alias shares its physical writer" `Quick
-            (excludes_another_installer ~linked:true);
+            (waits_for_another_installer ~linked:true);
           test_case "a dangling package root cannot acquire a writer" `Quick refuses_a_dangling_package_root;
           test_case "an inaccessible writer prevents installation" `Quick refuses_setup_without_the_writer;
           test_case "protect a package through a trailing separator link" `Quick (referenced_link ~moved:false);

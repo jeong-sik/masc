@@ -1,15 +1,9 @@
 (** [masc carried-addon-setup]: install the Lane Add-on packages this masc
-    carries (RFC server-carries-its-exact-worker-packages 3.3 and
-    server-carries-its-machine-addon-packages 3.5).
+    carries (RFC server-carries-its-machine-addon-packages 3.5).
 
     For each package in {!Lane_addon_carried.all} it writes
     {!Lane_addon_carried.folder} below [<base>/.masc/packages] when that
-    folder does not exist
-    ({!Lane_addon_carried.install}). For a package that runs in a container
-    it then builds the Docker image the manifest names from the package's
-    {!Lane_addon_carried.image}, with its digest as the
-    {!Lane_addon_carried.image_label} label. An image that already holds that
-    label is not built again. A package that runs on the host has no image.
+    folder does not exist ({!Lane_addon_carried.install}).
 
     It writes no declaration and starts nothing. A declaration uses a package
     with [package = "<name>"]. A package that fails does not stop the others. *)
@@ -19,38 +13,28 @@ type scope =
   | Declared
       (** The packages the workspace's Lane declarations name with
           [package] ({!Lane_addon_config.declared_carried}), and the packages
-          [masc-addon-worker] runs (webhook, camera, operator-quiz,
-          signal-triggers, trpg-table), which every install writes so that a
-          module made in the Dashboard finds its folder. A workspace without a
-          config root declares none and still gets those five. *)
+          [masc-addon-worker] runs (candle-appraiser, webhook, camera,
+          operator-quiz, signal-triggers, trpg-table), which every install
+          writes so that a module made in the Dashboard finds its folder. A
+          workspace without a config root declares none and still gets those
+          six. *)
 
 type host_packages =
   | Write_host_packages
-      (** Write the packages that run on the host too. Only an install that
-          put their workers beside this masc passes it. *)
+      (** Write the DOS and MSX packages too. Only an install that put their
+          workers beside this masc passes it. *)
   | Skip_host_packages
       (** Leave out those that {!Lane_addon_carried.needs_host_packages}, so a
           new package never meets an older worker. *)
 
-type image_outcome =
-  | Built
-  | Already_built  (** The image already held the label of these inputs. *)
-
-type image = {
-  image : string;  (** The image the manifest names. *)
-  image_outcome : image_outcome;
-}
-
 type installed = {
   manifest_path : string;
   folder : Lane_addon_carried.folder_outcome;
-  image : image option;  (** [None] for a package that runs on the host. *)
 }
 
 type failure =
   | Folder of Lane_addon_carried.install_error
   | Manifest_unloadable of { path : string; reason : string }
-  | Image_not_built of { image : string; reason : string }
 
 type report = { package : Lane_addon_carried.id; result : (installed, failure) result }
 
@@ -75,16 +59,14 @@ type error =
   | Setup_unavailable of string
 
 val run :
-  base_path:string -> docker:string -> scope:scope -> host_packages:host_packages ->
+  base_path:string -> scope:scope -> host_packages:host_packages ->
   (outcome, error) result
-(** [docker] is the Docker command. A name without [/] is looked up on
-    [PATH]. Setup holds the package root writer from declaration selection
-    through retirement, including image builds. If it cannot acquire the
-    writer, no packages are published or removed. Resolve the physical
-    package root for the writer. A linked package root is installable, but
-    the referring workspace cannot authorize pruning through that link.
-    A changed root interrupts setup, including after an image build.
-    Releases already published at the original location may remain. *)
+(** Setup holds the package root writer from declaration selection through
+    retirement. If it cannot acquire the writer, no packages are published or
+    removed. Resolve the physical package root for the writer. A linked
+    package root is installable, but the referring workspace cannot authorize
+    pruning through that link. A changed root interrupts setup. Releases
+    already published at the original location may remain. *)
 
 val error_message : error -> string
 

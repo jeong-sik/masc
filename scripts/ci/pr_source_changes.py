@@ -86,15 +86,16 @@ CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_sourc
 # other workflow runs them (#60629), so a change to any of these, or to the
 # workflow or this script, runs them in `changes`.
 # test_radio_recording_decider.py and test_radio_canonical_recordings.py ask
-# masc-radio-recording, and test_radio_station_in_ocaml.py asks
-# masc-addon-worker how it reads a station's settings. `type-check` builds both,
-# so the sources that answer count too.
+# masc-radio-recording. Each test_radio_*_in_ocaml.py asks masc-addon-worker how
+# it reads a station's settings or radio-store-driver how it keeps a station's
+# records. `type-check` builds all three, so the sources that answer count too.
 RADIO_PACKAGE = "addons/radio/"
 RADIO_TESTS = ("addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py",
-               "addons/tests/test_radio_recording_decider.py", "addons/tests/test_radio_canonical_recordings.py",
-               "addons/tests/test_radio_station_in_ocaml.py")
+               "addons/tests/test_radio_recording_decider.py", "addons/tests/test_radio_canonical_recordings.py")
+RADIO_IN_OCAML = re.compile(r"addons/tests/test_radio_\w+_in_ocaml\.py")
 RADIO_PROGRAMS = ("lib/radio_recording/", "lib/radio_recording_laws/", "lib/radio_recording_wire/",
                   "bin/masc_radio_recording.ml", "lib/radio_station/", "lib/radio_schedule_laws/", "lib/iana_zone/",
+                  "lib/radio_store/", "lib/addon_database/", "lib/addon_records/", "lib/otoml_strings/",
                   "bin/masc_addon_worker.ml")
 RADIO_TEST_FIXTURES = (
     "addons/tests/radio_player.test.cjs",
@@ -170,6 +171,7 @@ def is_radio_web_input(path: str) -> bool:
         path.startswith(RADIO_PACKAGE)
         or path.startswith(RADIO_PROGRAMS)
         or path in RADIO_TESTS
+        or RADIO_IN_OCAML.fullmatch(path) is not None
         or path in RADIO_TEST_FIXTURES
         or path in RADIO_READ
         or path in CHECK_DEFINITIONS

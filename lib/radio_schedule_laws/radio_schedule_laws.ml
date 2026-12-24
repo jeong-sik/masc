@@ -3,6 +3,14 @@ module Nat =
  struct
  end
 
+(** val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list **)
+
+let map f =
+  let rec map0 = function
+  | [] -> []
+  | a :: l0 -> (f a) :: (map0 l0)
+  in map0
+
 (** val seq : int -> int -> int list **)
 
 let rec seq start len =
@@ -148,6 +156,33 @@ let panel_during c everyone on =
                    | [] -> everyone
                    | _ :: _ -> []))
   else []
+
+(** val popped_up :
+    bool -> string option -> 'a1 show option -> 'a1 channel **)
+
+let popped_up enabled host = function
+| Some s -> { ch_enabled = enabled; ch_default = None; ch_shows = (s :: []) }
+| None -> { ch_enabled = enabled; ch_default = host; ch_shows = [] }
+
+(** val hosted : string option -> 'a1 show -> 'a1 show **)
+
+let hosted default s =
+  if s.sh_reads
+  then s
+  else (match s.sh_host with
+        | Some _ -> s
+        | None ->
+          { sh_start = s.sh_start; sh_end = s.sh_end; sh_reads = s.sh_reads;
+            sh_host = default; sh_panel = s.sh_panel; sh_about = s.sh_about })
+
+(** val retimed : 'a1 show list -> 'a1 channel -> 'a1 channel **)
+
+let retimed timetable c =
+  match timetable with
+  | [] -> c
+  | _ :: _ ->
+    { ch_enabled = c.ch_enabled; ch_default = c.ch_default; ch_shows =
+      (map (hosted c.ch_default) timetable) }
 
 (** val minutes_apart : int -> int -> int -> bool **)
 

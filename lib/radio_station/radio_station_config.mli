@@ -61,6 +61,7 @@ type channel = {
   frequency : string;
   description : string;
   brief_editor : string option;
+  pop_up : bool;  (** Opened while the station was on the air ({!Radio_station_lineup}). *)
   air : programme Radio_schedule_laws.channel;  (** Its programmes, the earliest first. *)
 }
 
@@ -154,6 +155,15 @@ module Default : sig
   val local_tts_timeout_seconds : int
   val speech_retry_seconds : int
 end
+
+val programmes :
+  default_host:string option -> string -> Otoml.t list -> (programme Radio_schedule_laws.show list, string) result
+(** A channel's programmes from their tables, the earliest first. The text is
+    what an error calls the channel. *)
+
+val with_channels : t -> channel list -> (t, string) result
+(** The station with these channels. Refused when two have the same id, or
+    somebody would present two of them in the same hour. *)
 
 val of_toml : string -> (t, string) result
 (** The settings in the text of a [station.toml]. The first thing wrong is

@@ -1,0 +1,26 @@
+(** The channels and timetables that were added while the station was on the
+    air. Reading them checks them as {!Radio_station.Lineup} does, whoever
+    wrote them. *)
+
+val pop_ups : Radio_store_database.t -> (Radio_station.Lineup.pop_up list, string) result
+(** The one opened or changed longest ago comes first. *)
+
+val open_pop_up :
+  Radio_store_database.writing -> Radio_station.Lineup.pop_up -> at:float -> (unit, string) result
+(** One with the same id is replaced. *)
+
+val close_pop_up : Radio_store_database.writing -> string -> (bool, string) result
+(** Removes the channel with this id and its timetable. [false]: it was not open. *)
+
+val timetables : Radio_store_database.t -> ((string * Radio_station.Lineup.timetable) list, string) result
+(** By channel id. *)
+
+val set_timetable :
+  Radio_store_database.writing -> string -> Radio_station.Lineup.timetable -> at:float -> (unit, string) result
+(** Takes the place of the timetable that the channel with this id has. *)
+
+val clear_timetable : Radio_store_database.writing -> string -> (int, string) result
+(** How many programmes it had. *)
+
+val on_air : Radio_store_database.t -> Radio_station.Config.t -> (Radio_station.Config.t, string) result
+(** The station of a settings file with all of these. *)

@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Questions and changes to a SQLite file of an add-on worker, as values and
+;; results. Which file, its journal and who writes it are the worker's.
+
+(library
+ (name addon_database)
+ (public_name masc.addon_database)
+ (flags (:standard -open Masc_sqlite3))
+ (libraries masc.sqlite_file unix))

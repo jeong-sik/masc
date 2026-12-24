@@ -5,13 +5,19 @@ module Schedule = Radio_station_schedule
 
 type request = { files : string list; instants : int list }
 
+(* The years 1 to 9999, which are all that a calendar here can show. *)
+let first_instant = -62_135_596_800
+let last_instant = 253_402_300_799
+
 let request_of_args arguments =
+  let not_an_instant = Error "--at takes whole seconds since the epoch, in the years 1 to 9999" in
   let rec read request = function
     | "--at" :: value :: rest ->
       (match int_of_string_opt value with
-       | Some instant -> read { request with instants = instant :: request.instants } rest
-       | None -> Error "--at takes whole seconds since the epoch")
-    | [ "--at" ] -> Error "--at takes whole seconds since the epoch"
+       | Some instant when first_instant <= instant && instant <= last_instant ->
+         read { request with instants = instant :: request.instants } rest
+       | Some _ | None -> not_an_instant)
+    | [ "--at" ] -> not_an_instant
     | option :: _ when String.starts_with ~prefix:"--" option -> Error (option ^ " is not an option")
     | file :: rest -> read { request with files = file :: request.files } rest
     | [] when List.is_empty request.files -> Error "name the station.toml to read"
@@ -41,14 +47,14 @@ let channel (station : Config.t) instant (channel : Config.channel) =
 let instant station at =
   `Assoc [ "at", `Int at; "channels", `List (List.map (channel station at) station.Config.channels) ]
 
+let meaning station instants =
+  Result.map (fun revision ->
+    [ "revision", `String revision; "settings", Document.to_json station;
+      "instants", `List (List.map (instant station) instants) ])
+    (Document.revision station)
+
 let file instants path =
-  let ( let* ) = Result.bind in
-  let read =
-    let* station = Config.load path in
-    let* revision = Document.revision station in
-    Ok [ "revision", `String revision; "settings", Document.to_json station;
-         "instants", `List (List.map (instant station) instants) ] in
-  match read with
+  match Result.bind (Config.load path) (fun station -> meaning station instants) with
   | Ok fields -> `Assoc (("file", `String path) :: fields), true
   | Error reason -> `Assoc [ "file", `String path; "refused", `String reason ], false
 

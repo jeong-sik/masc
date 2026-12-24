@@ -1,0 +1,11 @@
+(test
+ (name test_radio_store)
+ (modules test_radio_store)
+ (libraries alcotest otoml sqlite3 unix masc.addon_database masc.radio_schedule_laws masc.radio_station
+  masc.radio_store))
+
+;; addons/tests/test_radio_store_in_ocaml.py runs this beside the Python station.
+(executable
+ (name radio_store_driver)
+ (modules radio_store_driver)
+ (libraries otoml yojson masc.addon_records masc.radio_station masc.radio_store masc.result_list))

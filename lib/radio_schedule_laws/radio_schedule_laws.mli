@@ -3,6 +3,8 @@ module Nat :
  sig
  end
 
+val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
+
 val seq : int -> int -> int list
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
@@ -40,6 +42,12 @@ val double_booked : 'a1 channel list -> (int * string) option
 
 val panel_during :
   'a1 channel -> string list -> 'a1 show option -> string list
+
+val popped_up : bool -> string option -> 'a1 show option -> 'a1 channel
+
+val hosted : string option -> 'a1 show -> 'a1 show
+
+val retimed : 'a1 show list -> 'a1 channel -> 'a1 channel
 
 val minutes_apart : int -> int -> int -> bool
 

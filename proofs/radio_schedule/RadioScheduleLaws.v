@@ -1,11 +1,12 @@
 (** Who is on the air at an hour of a radio station's day.
 
     A channel has programmes, each from one whole hour to another. This says
-    which programme covers an hour, who presents it, who may join it, and which
-    schedules a station may load. Hours are the station's local hours. Turning
-    an instant into an hour is the caller's. *)
+    which programme covers an hour, who presents it, who may join it, which
+    schedules a station may load, and what a channel or a timetable added on the
+    air changes. Hours are the station's local hours. Turning an instant into an
+    hour is the caller's. *)
 
-From Stdlib Require Import String List Bool Arith Lia.
+From Stdlib Require Import String List Bool Arith Permutation Lia.
 Import ListNotations.
 
 (** ---- The programmes of one channel ---- *)
@@ -86,14 +87,50 @@ Proof.
   - pose proof (find_none (covers h) shows E s Hin) as Hn. congruence.
 Qed.
 
-(** The order in which the settings list the programmes changes nothing. *)
+Lemma all_in_any_order :
+  forall (keep : show -> bool) one other,
+    Permutation one other -> forallb keep one = forallb keep other.
+Proof.
+  intros keep one other Hp.
+  induction Hp as [| s l r _ IH | a b l | l m r _ IH1 _ IH2].
+  - reflexivity.
+  - cbn [forallb]. rewrite IH. reflexivity.
+  - cbn [forallb]. destruct (keep a), (keep b); reflexivity.
+  - congruence.
+Qed.
+
+Lemma any_order_keeps_the_rule :
+  forall one other,
+    Permutation one other -> schedule_ok one = schedule_ok other.
+Proof.
+  intros one other Hp.
+  induction Hp as [| s l r Hp IH | a b l | l m r _ IH1 _ IH2].
+  - reflexivity.
+  - cbn [schedule_ok].
+    rewrite IH, (all_in_any_order (apart s) l r Hp). reflexivity.
+  - cbn [schedule_ok forallb].
+    assert (apart b a = apart a b) as Hs
+      by (unfold apart; apply orb_comm).
+    rewrite Hs.
+    destruct (within_day a), (within_day b), (apart a b),
+      (forallb (apart a) l), (forallb (apart b) l), (schedule_ok l);
+      reflexivity.
+  - congruence.
+Qed.
+
+(** The order in which the settings list the programmes changes nothing: a
+    schedule that was checked in one order answers alike in any other. *)
 Theorem the_listed_order_does_not_matter :
   forall one other h,
-    schedule_ok one = true -> schedule_ok other = true ->
-    (forall s, In s one <-> In s other) ->
+    schedule_ok one = true -> Permutation one other ->
     show_at h one = show_at h other.
 Proof.
-  intros one other h H1 H2 Hsame.
+  intros one other h H1 Hp.
+  assert (schedule_ok other = true) as H2.
+  { rewrite <- (any_order_keeps_the_rule one other Hp). exact H1. }
+  assert (forall s, In s one <-> In s other) as Hsame.
+  { intros s. split; intros Hin; eapply Permutation_in;
+      [exact Hp | exact Hin | apply Permutation_sym; exact Hp | exact Hin]. }
   destruct (show_at h one) as [s |] eqn:E1.
   - unfold show_at in E1. apply find_some in E1. destruct E1 as [Hin Hc].
     symmetry. apply the_covering_show_is_found;
@@ -323,6 +360,132 @@ Theorem a_closed_channel_has_no_panel :
   forall c everyone on, ch_enabled c = false -> panel_during c everyone on = [].
 Proof.
   intros c everyone on H. unfold panel_during. rewrite H. reflexivity.
+Qed.
+
+(** ---- What is added on the air ---- *)
+
+(** A channel opened on the air has one programme at most. With one, it has a
+    presenter only during that programme. *)
+Definition popped_up (enabled : bool) (host : option string) (programme : option show)
+  : channel :=
+  match programme with
+  | Some s => {| ch_enabled := enabled; ch_default := None; ch_shows := [s] |}
+  | None => {| ch_enabled := enabled; ch_default := host; ch_shows := [] |}
+  end.
+
+Theorem a_popped_up_channel_has_no_host_outside_its_programme :
+  forall enabled host s h,
+    covers h s = false -> host_at h (popped_up enabled host (Some s)) = None.
+Proof.
+  intros enabled host s h H. unfold host_at.
+  assert (show_at h (ch_shows (popped_up enabled host (Some s))) = None) as Hn.
+  { unfold popped_up, show_at. cbn [ch_shows find]. rewrite H. reflexivity. }
+  rewrite Hn. destruct enabled; reflexivity.
+Qed.
+
+(** The channel's own presenter has a programme that names nobody. *)
+Definition hosted (default : option string) (s : show) : show :=
+  if sh_reads s then s
+  else match sh_host s with
+       | Some _ => s
+       | None =>
+           {| sh_start := sh_start s; sh_end := sh_end s; sh_reads := sh_reads s;
+              sh_host := default; sh_panel := sh_panel s; sh_about := sh_about s |}
+       end.
+
+(** A timetable takes the place of all the channel's programmes. An empty one
+    leaves them. *)
+Definition retimed (timetable : list show) (c : channel) : channel :=
+  match timetable with
+  | [] => c
+  | _ :: _ =>
+      {| ch_enabled := ch_enabled c; ch_default := ch_default c;
+         ch_shows := map (hosted (ch_default c)) timetable |}
+  end.
+
+Lemma naming_a_host_moves_no_hour :
+  forall default s,
+    sh_start (hosted default s) = sh_start s /\ sh_end (hosted default s) = sh_end s.
+Proof.
+  intros default s. unfold hosted.
+  destruct (sh_reads s); [split; reflexivity |].
+  destruct (sh_host s); split; reflexivity.
+Qed.
+
+Lemma the_hosted_programme_of_an_hour :
+  forall default shows h,
+    show_at h (map (hosted default) shows)
+    = option_map (hosted default) (show_at h shows).
+Proof.
+  intros default shows h. unfold show_at.
+  induction shows as [| s rest IH]; [reflexivity |].
+  cbn [map find].
+  assert (covers h (hosted default s) = covers h s) as Hc.
+  { unfold covers. destruct (naming_a_host_moves_no_hour default s) as [Hs He].
+    rewrite Hs, He. reflexivity. }
+  rewrite Hc. destruct (covers h s); [reflexivity | exact IH].
+Qed.
+
+Lemma naming_a_host_changes_no_presenter :
+  forall c on,
+    host_during c (Some (hosted (ch_default c) on)) = host_during c (Some on).
+Proof.
+  intros c on. unfold host_during, hosted.
+  destruct (ch_enabled c); [| reflexivity].
+  destruct (sh_reads on) eqn:Hr; cbv beta iota.
+  - rewrite Hr. reflexivity.
+  - destruct (sh_host on) as [p |] eqn:Hh; cbv beta iota.
+    + rewrite Hr, Hh. reflexivity.
+    + cbn [sh_reads sh_host]. destruct (ch_default c); reflexivity.
+Qed.
+
+(** The timetable and the channel's own presenter say who has an hour. The
+    programmes it had before say nothing. *)
+Theorem a_timetable_decides_every_hour :
+  forall timetable c h,
+    timetable <> [] ->
+    host_at h (retimed timetable c) = host_during c (show_at h timetable).
+Proof.
+  intros timetable c h Hsome.
+  destruct timetable as [| s rest]; [exfalso; exact (Hsome eq_refl) |].
+  unfold host_at.
+  change (ch_shows (retimed (s :: rest) c))
+    with (map (hosted (ch_default c)) (s :: rest)).
+  rewrite the_hosted_programme_of_an_hour.
+  destruct (show_at h (s :: rest)) as [on |]; [| reflexivity].
+  exact (naming_a_host_changes_no_presenter c on).
+Qed.
+
+Lemma naming_a_host_breaks_no_rule :
+  forall default shows,
+    schedule_ok (map (hosted default) shows) = schedule_ok shows.
+Proof.
+  intros default shows.
+  induction shows as [| s rest IH]; [reflexivity |].
+  cbn [map schedule_ok]. rewrite IH.
+  destruct (naming_a_host_moves_no_hour default s) as [Hs He].
+  assert (within_day (hosted default s) = within_day s) as Hw.
+  { unfold within_day. rewrite Hs, He. reflexivity. }
+  assert (forallb (apart (hosted default s)) (map (hosted default) rest)
+          = forallb (apart s) rest) as Ha.
+  { clear IH. induction rest as [| t later IH]; [reflexivity |].
+    cbn [map forallb]. rewrite IH.
+    destruct (naming_a_host_moves_no_hour default t) as [Ts Te].
+    assert (apart (hosted default s) (hosted default t) = apart s t) as Hp.
+    { unfold apart. rewrite Hs, He, Ts, Te. reflexivity. }
+    rewrite Hp. reflexivity. }
+  rewrite Hw, Ha. reflexivity.
+Qed.
+
+Theorem a_timetable_keeps_the_schedule_right :
+  forall timetable c,
+    schedule_ok timetable = true -> schedule_ok (ch_shows c) = true ->
+    schedule_ok (ch_shows (retimed timetable c)) = true.
+Proof.
+  intros timetable c Ht Hc. destruct timetable as [| s rest]; [exact Hc |].
+  change (ch_shows (retimed (s :: rest) c))
+    with (map (hosted (ch_default c)) (s :: rest)).
+  rewrite naming_a_host_breaks_no_rule. exact Ht.
 Qed.
 
 End Programmes.

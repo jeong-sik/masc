@@ -29,7 +29,7 @@ let channel (channel : Config.channel) =
   `Assoc
     ([ "id", text channel.id; "name", text channel.name; "frequency", text channel.frequency;
        "description", text channel.description; "default_host", optional channel.air.ch_default;
-       "enabled", flag channel.air.ch_enabled; "dynamic", flag false;
+       "enabled", flag channel.air.ch_enabled; "dynamic", flag channel.pop_up;
        "shows", `List (List.map programme channel.air.ch_shows) ]
      @ unless None optional "brief_editor" channel.brief_editor)
 

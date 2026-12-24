@@ -1989,10 +1989,9 @@ export function deleteKeeperAction(name: string) {
   })
 }
 
-export function clearKeeperHistoryAction(name: string, reason: string, preserveSystemPrompt = true) {
+export function clearKeeperHistoryAction(name: string, reason: string) {
   return apiMutate<Record<string, unknown>>('POST', `/api/v1/keepers/${encodeURIComponent(name)}/clear`, {
     reason,
-    preserve_system_prompt: preserveSystemPrompt,
   })
 }
 

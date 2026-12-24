@@ -31,6 +31,10 @@ val retain :
     wake for the receipt carries it, so the turn the receipt wakes knows where
     the work was asked for. *)
 
+val holds_nothing : base_path:string -> keeper_name:string -> (bool, string) result
+(** Whether no receipt waits for a turn of this Keeper. It reads the names in
+    the outbox and no receipt. *)
+
 (** Whose receipts a read may carry. A background-run request whose receipt an
     unsettled chat execution waits for is owned by that execution
     ({!Keeper_semantic_execution.receipt_obligation}), and no other run may

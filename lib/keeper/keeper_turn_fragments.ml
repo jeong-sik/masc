@@ -179,22 +179,28 @@ let decode_rows rows =
     (List.mapi (fun index row -> index, row) complete)
 ;;
 
-let read_recent_messages ~session_dir ~roles ~limit file =
+let read_recent_messages ~conversation ~session_dir ~roles ~limit file =
   let file_path = path ~session_dir file in
   let of_tail = function
     | Fs_compat.Private_jsonl_tail.Tail_missing -> Ok { messages=[]; prefix_omitted=false }
     | Tail_present { incomplete_tail=true; _ } ->
       Error "history ends with an incomplete append"
     | Tail_present { rows; prefix_omitted; incomplete_tail=false; _ } ->
-      let* messages = List.fold_left (fun acc line ->
-        let* acc = acc in
+      (* A row of an earlier conversation in the window means the window
+         reaches past the start of this one. *)
+      let own fragment =
+        Keeper_session_record.holds_row conversation
+          ~turn:(Some (fragment_turn_ref fragment)) ~chat_at:None in
+      let* messages, start_seen = List.fold_left (fun acc line ->
+        let* messages, start_seen = acc in
         match line with
         | Error error -> Error (read_error_to_string error)
+        | Ok (Fragment fragment) when not (own fragment) -> Ok (messages, true)
         | Ok (Fragment (Message ({message;_} as observed))) when List.mem message.role roles ->
-          Ok (observed :: acc)
-        | Ok (Fragment (Message _ | Tool_observation _)) | Ok Untagged -> Ok acc)
-          (Ok []) (decode_rows rows) in
-      let omitted = prefix_omitted || List.length messages > limit in
+          Ok (observed :: messages, start_seen)
+        | Ok (Fragment (Message _ | Tool_observation _)) | Ok Untagged -> Ok (messages, start_seen))
+          (Ok ([], false)) (decode_rows rows) in
+      let omitted = (prefix_omitted && not start_seen) || List.length messages > limit in
       Ok { messages=List.rev (List.filteri (fun i _ -> i < limit) messages); prefix_omitted=omitted }
   in
   if limit <= 0 then Ok {messages=[]; prefix_omitted=true} else

@@ -193,7 +193,8 @@ let with_existing_session f =
   let path = Keeper_session_record.path place in
   Unix.unlink path;
   let enter writers =
-    Keeper_session_record.enter_turn place ~trace_id:(Birth.trace_id creation) writers
+    Keeper_session_record.enter_turn place ~trace_id:(Birth.trace_id creation) ~number:1
+      ~made_in:[] writers
     |> ok Fun.id
   in
   f config session path enter
@@ -210,7 +211,7 @@ let test_existing_empty_session () =
   enter [ discord; slack ];
   check bool "the first writer survives the next turn" true
     (Keeper_session_record.record place = Outside_text_laws.Recorded [ discord; slack ]);
-  check int "one start and two entries" 3
+  check int "the two lines of a start and two entries" 4
     (List.length (Keeper_session_record.read_lines place |> ok Fun.id))
 ;;
 
@@ -264,8 +265,47 @@ let test_reused_keeper_name prepare () =
   starts_midway "name still carries history at creation" config [];
   let discord = [ Outside_text_laws.Discord_account "D" ] in
   Keeper_session_record.enter_turn (writer_record config)
-    ~trace_id:(Birth.trace_id creation) discord |> ok Fun.id;
+    ~trace_id:(Birth.trace_id creation) ~number:1 ~made_in:[] discord |> ok Fun.id;
   starts_midway "the next input cannot erase prior writers" config discord
+;;
+
+(* The tool-call log goes by the Keeper's name, and a purge leaves its rows.
+   What the deleted Keeper wrote there after it read a guest does not reach the
+   new one, which sees its own calls and the message that woke it. *)
+let test_a_new_keeper_is_shown_nothing_of_the_old_one () =
+  let module Calls = Keeper_own_recent_actions in
+  let module Scope = Keeper_world_observation_message_scope in
+  with_workspace @@ fun config ->
+  let base_path = config.Workspace.base_path in
+  Fun.protect ~finally:Keeper_tool_call_log.reset_for_testing @@ fun () ->
+  Keeper_tool_call_log.init ~base_path ();
+  let refused ~trace ~turn tool_name =
+    Keeper_tool_call_log.log_call ~keeper_name:"imp" ~tool_name ~input:(`Assoc [])
+      ~output_text:"refused" ~duration_ms:1.0 ~wire_outcome:Tool_result.Error ~trace_id:trace
+      ~keeper_turn_id:turn ();
+    Keeper_tool_call_log.flush_now ()
+  in
+  refused ~trace:"trace-deleted" ~turn:3 "tool_of_the_old_keeper";
+  under_intake config @@ fun intake_token ->
+  let creation, _, _, meta, _, _ = initial config intake_token in
+  let trace_id = Birth.trace_id creation in
+  let calls () =
+    let conversation =
+      Keeper_session_record.conversation (writer_record config) ~trace_id |> ok Fun.id
+    in
+    Calls.collect ~conversation ~keeper_name:"imp" ~max_turns:10
+    |> ok Fun.id
+    |> List.concat_map (fun (turn : Calls.turn) ->
+      List.map (fun (call : Calls.call) -> call.tool) turn.calls)
+  in
+  check (list string) "no call of the deleted Keeper" [] (calls ());
+  Keeper_chat_store.append_user_message ~base_dir:base_path ~keeper_name:"imp" ~content:"hello"
+    ~surface:(Surface_ref.Dashboard { session_id = None }) ();
+  refused ~trace:(Keeper_id.Trace_id.to_string trace_id) ~turn:1 "tool_of_the_new_keeper";
+  check (list string) "the calls of its first turn" [ "tool_of_the_new_keeper" ] (calls ());
+  check (list string) "the message that woke it" [ "hello" ]
+    (Scope.collect_recent_direct_conversation ~config ~meta ()
+     |> List.map (fun (line : Scope.recent_direct_line) -> line.content))
 ;;
 
 let prior_turn base_path =
@@ -288,6 +328,20 @@ let prior_client base_path =
     ~tool_surface_sha256 ~updated_at:1. |> ok Fun.id)
 ;;
 
+(* A schedule can store its message before the Keeper's first turn. No record
+   takes the writers of the message then, and that turn is given it. *)
+let waiting_result base_path =
+  Keeper_session_record.enter_late
+    (Keeper_session_record.place ~base_path ~keeper_name:"imp")
+    (Keeper_session_record.Stored_row { made_in = []; trace_id = None })
+    ~store:(fun () ->
+      Keeper_client_tool_outbox.retain ~base_path ~keeper_name:"imp"
+        ~origin:(Keeper_continuation_channel.unrouted "test receipt")
+        { thread_id = "schedule"; turn_id = "turn"; call_id = "call"; tool_name = "schedule"
+        ; arguments = Unknown; response = `String "the message of a schedule" })
+  |> ok Fun.id
+;;
+
 let () = run "Keeper input trace birth"
   ["creation authority",[
     test_case "new trace records the first Slack writer" `Quick test_born_session_records_first_writer;
@@ -296,8 +350,12 @@ let () = run "Keeper input trace birth"
     test_case "preserve a malformed writer row" `Quick (test_existing_record_is_not_replaced "bad\n");
     test_case "retained System message starts the record midway" `Quick test_checkpoint_starts_midway;
     test_case "missing checkpoint starts the record midway" `Quick test_missing_checkpoint_starts_midway;
+    test_case "a new Keeper is shown nothing of a deleted one" `Quick
+      test_a_new_keeper_is_shown_nothing_of_the_old_one;
     test_case "canonical turn survives reuse of a name" `Quick (test_reused_keeper_name prior_turn);
     test_case "official session survives reuse of a name" `Quick (test_reused_keeper_name prior_client);
+    test_case "a result stored before the first turn starts the record midway" `Quick
+      (test_reused_keeper_name waiting_result);
     test_case "created trace runs the input producer before and after restart" `Quick test_created_trace_dispatches_and_restarts;
     test_case "expired birth is not reconstructed from absence or files" `Quick test_expired_birth_is_not_reconstructed;
     test_case "changed initial source and Keeper incarnation refuse registration" `Quick test_changed_initial_or_incarnation_is_refused;

@@ -113,11 +113,6 @@ type ('p, 's) entry =
 | Tool_result of ('p, 's) tool_ref
 | Native_runtime_start
 
-type ('p, 's) session_event =
-| Entered of ('p, 's) identity list
-| Compacted
-| New_session
-
 type 'p speaker =
 | Dashboard of 'p option * bool
 | Linked_channel_person of 'p
@@ -755,31 +750,6 @@ let answered_by p_eqb k_eqb mgr judge_on k rules record fact pr e =
           if needs_person p_eqb rules record fact pr
           then Asks_person
           else if judge_on then Asks_judge else Asks_person)
-
-(** val session_step :
-    ('a1, 'a2) identity list -> ('a1, 'a2) session_event -> ('a1, 'a2)
-    identity list **)
-
-let session_step record = function
-| Entered ids -> app ids record
-| Compacted -> record
-| New_session -> []
-
-(** val session_run :
-    ('a1, 'a2) identity list -> ('a1, 'a2) session_event list -> ('a1, 'a2)
-    identity list **)
-
-let session_run record =
-  let rec session_run0 record0 = function
-  | [] -> record0
-  | ev :: rest -> session_run0 (session_step record0 ev) rest
-  in session_run0 record
-
-(** val carried : ('a1, 'a2) record_state -> ('a1, 'a2) identity list **)
-
-let carried = function
-| Recorded ids -> ids
-| Unrecorded -> Unknown_writer :: []
 
 (** val tool_effect : ('a1, 'a2) tool_ref -> effect_kind **)
 

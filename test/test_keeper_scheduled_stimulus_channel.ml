@@ -81,6 +81,7 @@ let test_scheduled_stimulus_with_mention_stays_reactive () =
     { quiet_obs with
       pending_messages =
         [ { Scope.message_id = "msg-1"
+          ; writer = Outside_text_laws.Unknown_writer; sent_by = None
           ; speaker = "vincent"
           ; content = "@sched-keeper ping"
           ; kind = Scope.Mention; skipped_before = 0

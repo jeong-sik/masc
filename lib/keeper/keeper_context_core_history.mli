@@ -20,6 +20,10 @@ val key_outcome : string
 val kind_message : string
 val kind_tool_observation : string
 
+val row_turn_ref : Yojson.Safe.t -> Ids.Turn_ref.t option
+(** The turn a decoded line names, [None] when it names none or one that does
+    not read. *)
+
 (** {1 Paths} *)
 
 val main_history_path : session_dir:string -> string

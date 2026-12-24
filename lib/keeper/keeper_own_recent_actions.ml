@@ -361,7 +361,13 @@ let digest_failures ?(limit = 8) (turns : turn list) : failure_digest list =
   |> List.map snd
 ;;
 
-let collect ~keeper_name ~max_turns =
+let turn_ref_of_row json =
+  match (provenance_of_row json).trace_id, turn_id_field json with
+  | Some trace_id, Some absolute_turn -> Some (Ids.Turn_ref.make ~trace_id ~absolute_turn)
+  | None, (Some (_ : int) | None) | Some (_ : string), None -> None
+;;
+
+let collect ~conversation ~keeper_name ~max_turns =
   if max_turns <= 0
   then Ok []
   else begin
@@ -370,16 +376,24 @@ let collect ~keeper_name ~max_turns =
     let n = (max_turns + 1) * typical_calls_per_turn in
     (* The read stays outside the pool job: it waits for the index's one
        reader at a time, and a wait inside a job would keep a pool worker. *)
-    Result.map
-      (fun rows ->
-         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-           (* Short of the window means the store held nothing older, so nothing
-              was cut. *)
-           turns_of_rows
-             ~keeper_name ~max_turns
-             ~window_saturated:(List.length rows >= n)
-             rows))
-      (Keeper_tool_call_log.read_recent ~keeper_name ~n ())
+    match Keeper_tool_call_log.read_recent ~keeper_name ~n () with
+    | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error detail
+    | Ok rows ->
+      Ok
+        (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+           let own, earlier =
+             List.partition
+               (fun row ->
+                  Keeper_session_record.holds_row conversation ~turn:(turn_ref_of_row row)
+                    ~chat_at:None)
+               rows
+           in
+           (* Short of the window means the store held nothing older, and a row
+              of an earlier conversation means the window reaches past the
+              start of this one: nothing was cut. *)
+           turns_of_rows ~keeper_name ~max_turns
+             ~window_saturated:(List.length rows >= n && List.is_empty earlier)
+             own))
   end
 ;;
 

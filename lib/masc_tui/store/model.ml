@@ -3560,9 +3560,9 @@ let inline_modal_for kind =
           {
             key = "preserve_system_prompt";
             label =
-              Say.make ~ko:"시스템 프롬프트 유지 (true/false)"
-                ~en:"Preserve system prompt (true/false)";
-            value = "true";
+              Say.make ~ko:"System 메시지 남기기 (true/false)"
+                ~en:"Keep System messages (true/false)";
+            value = "false";
             required = true;
             secret = false;
           };

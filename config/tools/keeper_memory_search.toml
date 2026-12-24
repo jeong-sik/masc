@@ -8,8 +8,9 @@ facts that left for another one (how: merged, revised or superseded): into is \
 the claim now holding it, and into_current=false means that claim is not \
 current either. dropped finds removed claims that nothing replaced, with the \
 removal and its reason; check that reason and the original evidence before \
-using one or writing it again. history reads raw messages. all reads every \
-scope. Search never restores memory.
+using one or writing it again. history reads the raw messages of the running \
+conversation, which starts at the last history clear. all reads every scope. \
+Search never restores memory.
 
 Matching: whole-query matches come first in store order, then claims holding \
 any whitespace-separated term, by BM25. Terms match inside words, except that \

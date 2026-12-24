@@ -1578,8 +1578,16 @@ let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Rep
       let* () = check_expected_instance expected_instance_id current in
       if Schedule_domain.modify_allowed current.status
       then (
-        let request = { request with
-          requested_by = current.requested_by; scheduled_by = current.scheduled_by } in
+        let request =
+          { request with
+            requested_by = current.requested_by
+          ; scheduled_by = current.scheduled_by
+          ; written_in =
+              (match request.written_in with
+               | Some _ as rewritten -> rewritten
+               | None -> current.written_in)
+          }
+        in
         let request = match timing_update with
           | Replace_timing -> request
           | Keep_recurrence -> { request with recurrence = current.recurrence }

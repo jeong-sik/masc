@@ -611,6 +611,7 @@ let handle_in_process ctx descriptor args =
          ~meta:ctx.meta
          ~result_projection:(result_projection_for ctx descriptor)
          ?continuation_channel:ctx.continuation_channel
+         ?turn_ref:ctx.turn_ref
          ~name
          ~args
          ())
@@ -753,7 +754,7 @@ let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
        && Keeper_tool_execute_typed_input.requests_background args
     then
       Some (Keeper_execute_background.defer ?continuation_channel:ctx.continuation_channel
-              ~config:ctx.config ~meta:ctx.meta ~args)
+              ~made_in:ctx.turn_ref ~config:ctx.config ~meta:ctx.meta ~args)
     else None
   in
   let sandbox =

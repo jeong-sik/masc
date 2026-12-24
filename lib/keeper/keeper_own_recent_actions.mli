@@ -87,16 +87,19 @@ val turns_of_rows
     incomplete. [max_turns <= 0] returns the empty list. Pure. *)
 
 val collect
-  :  keeper_name:string
+  :  conversation:Keeper_session_record.conversation
+  -> keeper_name:string
   -> max_turns:int
-  -> (turn list, Keeper_tool_call_log.index_error) result
-(** Reads the durable tool-call log and applies {!turns_of_rows}. Every turn
+  -> (turn list, string) result
+(** Reads the durable tool-call log and applies {!turns_of_rows} to the rows
+    of the running conversation ({!Keeper_session_record.holds_row}): the log
+    keeps the calls of the ones before it. Every turn
     returned is whole: a saturated tail read begins mid-turn, so its oldest
     group is discarded rather than rendered with calls silently missing. A
     short read window therefore costs turns, never parts of one. A log the
-    index cannot read is the [Error]: it is not "no turns", and the prompt
-    states it so the keeper knows its own history is missing. [max_turns <= 0]
-    is [Ok []] without a read. *)
+    index cannot read is the [Error], with the reason: it is not "no turns",
+    and the prompt states it so the keeper knows its own history is missing.
+    [max_turns <= 0] is [Ok []] without a read. *)
 
 type failure_digest =
   { failure_tool : string

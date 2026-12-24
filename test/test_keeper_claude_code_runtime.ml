@@ -578,9 +578,15 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
                        invalid_arg "event_capture requires event_bus"))))))
 ;;
 
+let takes_nothing_up ~config:(_ : Workspace.config) ~meta:(_ : Keeper_meta_contract.keeper_meta) =
+  [], Keeper_hitl_resolution_batch.empty
+;;
+
 (* One registered autonomous Keeper on the fixture CLI, inside the real Owner
-   child: [f] receives [run], which runs one unified cycle on a meta. *)
-let with_unified_autonomous_cycle ?(last_turn_id = 0) ~base_path ~cli_path f =
+   child: [f] receives [run], which runs one unified cycle on a meta.
+   [takes_up] gives the waiting rows and settled approvals of each cycle. *)
+let with_unified_autonomous_cycle ?(last_turn_id = 0) ?(takes_up = takes_nothing_up)
+      ~base_path ~cli_path f =
   let keeper_name = "claude-fixture" in
   let meta =
     match
@@ -679,9 +685,10 @@ let with_unified_autonomous_cycle ?(last_turn_id = 0) ~base_path ~cli_path f =
                       false
                       (Sys.file_exists checkpoint_path);
                     let run meta =
+                      let waiting, hitl_resolutions = takes_up ~config ~meta in
                       let observation =
                         Keeper_world_observation.observe
-                          ~pending_board_events:(Some [])
+                          ~pending_board_events:(Some waiting)
                           ~config
                           ~meta
                       in
@@ -709,7 +716,7 @@ let with_unified_autonomous_cycle ?(last_turn_id = 0) ~base_path ~cli_path f =
                               ~publication_recovery_provider:
                                 Keeper_publication_recovery_availability.non_runtime_provider
                               ~observation ~turn_input ~turn_decision
-                              ~hitl_resolutions:Keeper_hitl_resolution_batch.empty
+                              ~hitl_resolutions
                               ~shared_context:!shared_context ()) with
                       | Ok (`Ran result) -> result
                       | Ok (`Busy reason) -> fail (Keeper_owner.autonomous_block_to_string reason)
@@ -3464,11 +3471,13 @@ let rate_limit_event ~status resets_at =
 
 (* One autonomous cycle whose CLI answers [frames] after the MCP handshake.
    [seed] runs first, with the Keeper registered, so a test can leave a
-   streak or a failure cause the cycle has to keep. [check_cycle] reads the
+   streak or a failure cause the cycle has to keep. [takes_up] is as in
+   {!with_unified_autonomous_cycle}. [check_cycle] reads the
    cycle's result; the Keeper's registry entry is still there, so it can read
    the turn-failure streak and the failure cause. *)
 let run_refused_autonomous_cycle
       ?(seed = fun ~base_path:_ ~keeper_name:_ -> ())
+      ?takes_up
       frames
       check_cycle
   =
@@ -3490,7 +3499,7 @@ let run_refused_autonomous_cycle
                ]
                @ frames)
               (fun cli_path ->
-                 with_unified_autonomous_cycle ~base_path ~cli_path
+                 with_unified_autonomous_cycle ?takes_up ~base_path ~cli_path
                    (fun ~config ~keeper_name ~meta ~trace_id:_ ~checkpoint_path:_
                         ~shared_context:_ ~run ->
                       let base_path = config.Workspace.base_path in
@@ -3646,6 +3655,169 @@ let test_a_first_cycle_starts_a_clean_writer_record () =
        | Ok ((_, Ok Keeper_session_record.Started) :: _) -> ()
        | Ok _ -> fail "the first cycle did not start a clean writer record"
        | Error detail -> fail detail)
+;;
+
+(* A turn of the conversation a clear has ended. *)
+let ended_turn absolute_turn = Ids.Turn_ref.make ~trace_id:"trace-before-the-clear" ~absolute_turn
+let nowhere = Keeper_continuation_channel.unrouted "fixture"
+
+let a_settled_approval ~config:(_ : Workspace.config) ~meta:(_ : Keeper_meta_contract.keeper_meta) =
+  ( []
+  , Keeper_hitl_resolution_batch.singleton
+      { Keeper_event_queue.approval_id = "asked-in-the-ended-conversation"
+      ; decision = Keeper_event_queue.Hitl_approved
+      ; channel = nowhere
+      } )
+;;
+
+let a_finished_fork ~config:(_ : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
+  let completion : Keeper_event_queue.fork_completion =
+    { fk_id = String.make 64 'a'; fk_receipt = String.make 64 'b'; fk_channel = nowhere }
+  in
+  ( [ Keeper_world_observation.pending_board_event_of_fork ~keeper_name:meta.name ~arrived_at:1.
+        ~made_in:[ Some (ended_turn 3) ] completion ~pocket:(`Assoc [])
+    ]
+  , Keeper_hitl_resolution_batch.empty )
+;;
+
+let an_answered_question ~config:(_ : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
+  let question =
+    Result.get_ok
+      (Keeper_ask.question ~question_id:"which-day" ~header:"day" ~prompt:"Which day?"
+         ~choices:[] ~mode:Keeper_ask.Single
+         ~free_text:(Keeper_ask.Free_text_allowed { hint = None }))
+  in
+  let ask =
+    Result.get_ok
+      (Keeper_ask.ask ~ask_id:"ask-1" ~keeper_name:meta.name ~questions:[ question ]
+         ~source_turn_ref:(ended_turn 3) ~continuation:nowhere ~asked_at:1. ())
+  in
+  let answers =
+    Result.get_ok
+      (Keeper_ask.parse_answers ~ask
+         ~submissions:[ question.question_id, Keeper_ask.Wrote "Monday" ])
+  in
+  ( [ Keeper_world_observation.pending_board_event_of_ask_answer ~meta ~ask ~answers
+        ~responder:
+          { Keeper_ask.surface = Surface_ref.Dashboard { session_id = None }
+          ; actor_id = None
+          ; display_name = None
+          }
+        ~answered_at:2.
+    ]
+  , Keeper_hitl_resolution_batch.empty )
+;;
+
+let a_due_schedule ~config ~(meta : Keeper_meta_contract.keeper_meta) =
+  let itself : Schedule_domain.actor =
+    { id = meta.name; kind = Schedule_domain.Automated_actor; display_name = None }
+  in
+  let message = "Look at the build again." in
+  let request =
+    match
+      Schedule_service.create config ~now:1. ~runner_tick_sec:1. ~schedule_id:"look-again"
+        ~requested_at:1.
+        ~written_in:{ keeper_name = meta.name; turn_ref = Some (ended_turn 3) }
+        ~requested_by:itself ~scheduled_by:itself ~due_at:2.
+        ~payload:
+          (`Assoc
+             [ "kind", `String Schedule_supported_kinds.keeper_wake
+             ; ( "body"
+               , `Assoc [ "keeper_name", `String meta.name; "message", `String message ] )
+             ])
+        ~source:Schedule_domain.Automated_request ()
+    with
+    | Ok request -> request
+    | Error error -> fail (Schedule_service.service_error_to_string error)
+  in
+  ( [ Keeper_world_observation.pending_board_event_of_scheduled_wake ~meta
+        ~post_id:"look-again-occurrence" ~arrived_at:2.
+        { occurrence_id = "look-again-occurrence"
+        ; schedule_instance_id = request.schedule_instance_id
+        ; schedule_id = request.schedule_id
+        ; due_at = request.due_at
+        ; payload_digest = Schedule_domain.payload_digest request.payload
+        ; title = Some "Look again"
+        ; message
+        ; result_delivery = None
+        }
+    ]
+  , Keeper_hitl_resolution_batch.empty )
+;;
+
+let guest_account = "300000000000000003"
+
+(* The guest asks this Keeper for something and no turn answers. *)
+let a_guest_asks ~base_path ~keeper_name =
+  Keeper_chat_store.append_user_message ~base_dir:base_path ~keeper_name
+    ~content:("@" ^ keeper_name ^ " is the build done?")
+    ~surface:
+      (Surface_ref.Discord
+         { guild_id = Some "100000000000000001"
+         ; channel_id = "200000000000000002"
+         ; channel_name = None
+         ; parent_channel_id = None
+         ; thread_id = None
+         })
+    ~speaker:
+      { Keeper_chat_store.speaker_id = Some guest_account
+      ; speaker_name = None
+      ; speaker_authority = Keeper_chat_store.External
+      }
+    ()
+;;
+
+(* The Keeper asks itself for something and no turn answers. *)
+let it_asks_itself ~base_path ~keeper_name =
+  Keeper_chat_store.append_user_message ~base_dir:base_path ~keeper_name
+    ~content:("@" ^ keeper_name ^ " look at the build again")
+    ~surface:Surface_ref.Agent
+    ~speaker:
+      { Keeper_chat_store.speaker_id = Some keeper_name
+      ; speaker_name = None
+      ; speaker_authority = Keeper_chat_store.Keeper
+      }
+    ()
+;;
+
+(* A guest wrote in a conversation that a clear ended and left nothing of.
+   This Keeper's own model wrote each of the texts a turn [takes_up] there,
+   after it read the guest, and a line of [chat] is still owed an answer. The
+   turn that shows one names the guest again before it builds its prompt, and
+   a turn that shows none names nobody. *)
+let test_text_of_an_ended_conversation
+      ?(chat = fun ~base_path:_ ~keeper_name:_ -> ())
+      ~names_the_guest
+      takes_up
+      ()
+  =
+  let ok = function
+    | Ok value -> value
+    | Error detail -> fail detail
+  in
+  let guest = Outside_text_laws.Discord_account guest_account in
+  run_refused_autonomous_cycle
+    ~seed:(fun ~base_path ~keeper_name ->
+      let place = Keeper_session_record.place ~base_path ~keeper_name in
+      Masc_test_deps.start_session_record place;
+      ok (Keeper_session_record.enter place [ guest ]);
+      chat ~base_path ~keeper_name;
+      let chat_end =
+        ok (Keeper_chat_store.open_transcript ~base_dir:base_path ~keeper_name)
+        |> Option.fold ~none:0 ~some:(fun (transcript : Keeper_chat_store.transcript) ->
+          transcript.rows_end)
+      in
+      Masc_test_deps.clear_session_record place ~next_turn:(ended_turn 4) ~chat_end)
+    ~takes_up
+    [ Emit (rate_limit_event ~status:"rejected" (an_hour_from_now ())); Emit quota_result ]
+    (fun ~base_path ~keeper_name
+         (_ : (Keeper_unified_turn.turn_success, Keeper_unified_turn.turn_failure) result) ->
+       match
+         Keeper_session_record.record (Keeper_session_record.place ~base_path ~keeper_name)
+       with
+       | Outside_text_laws.Recorded writers ->
+         check bool "the guest is on the record" names_the_guest (List.mem guest writers)
+       | Outside_text_laws.Unrecorded -> fail "the record did not read")
 ;;
 
 let test_unrepresentable_reset_is_undated () =
@@ -8602,6 +8774,22 @@ let () =
             (test_dated_quota_refusal_rests_the_keeper 604800)
         ; test_case "a first cycle starts a clean writer record" `Quick
             test_a_first_cycle_starts_a_clean_writer_record
+        ; test_case "a turn that takes nothing up names nobody of an ended conversation" `Quick
+            (test_text_of_an_ended_conversation ~names_the_guest:false takes_nothing_up)
+        ; test_case "a settled approval names the writers of the conversation that asked" `Quick
+            (test_text_of_an_ended_conversation ~names_the_guest:true a_settled_approval)
+        ; test_case "a finished fork names the writers of the conversation that started it" `Quick
+            (test_text_of_an_ended_conversation ~names_the_guest:true a_finished_fork)
+        ; test_case "an answered question names the writers of the conversation that asked" `Quick
+            (test_text_of_an_ended_conversation ~names_the_guest:true an_answered_question)
+        ; test_case "a due schedule names the writers of the conversation that made it" `Quick
+            (test_text_of_an_ended_conversation ~names_the_guest:true a_due_schedule)
+        ; test_case "a line nobody answered names who wrote it" `Quick
+            (test_text_of_an_ended_conversation ~chat:a_guest_asks ~names_the_guest:true
+               takes_nothing_up)
+        ; test_case "a line the Keeper sent to itself names whom it had read" `Quick
+            (test_text_of_an_ended_conversation ~chat:it_asks_itself ~names_the_guest:true
+               takes_nothing_up)
         ; test_case "an unrepresentable reset leaves the quota undated" `Quick
             test_unrepresentable_reset_is_undated
         ; test_case "a 429 after an allowed event is a turn failure" `Quick

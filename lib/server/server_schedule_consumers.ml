@@ -879,6 +879,13 @@ let dispatch_keeper_receipt config (request : Schedule_domain.schedule_request)
           "the schedule that wrote this receipt records no result destination")
     |> terminal_dispatch_result
   in
+  let trace_id =
+    match owner_meta with
+    | Owner_meta_answered (Ok meta) -> Some meta.runtime.trace_id
+    | Owner_meta_answered (Error _)
+    | Owner_meta_not_current _
+    | Owner_meta_unavailable _ -> None
+  in
   let* () =
     Keeper_schedule_receipt.deliver
       ~base_path
@@ -886,7 +893,11 @@ let dispatch_keeper_receipt config (request : Schedule_domain.schedule_request)
       ~origin
       ~receipt_key
       (Keeper_schedule_receipt.Delivered
-         { schedule_id = request.schedule_id; message })
+         { schedule_id = request.schedule_id
+         ; message
+         ; made_in = Keeper_earlier_turns.of_schedule ~keeper_name request
+         ; trace_id
+         })
     |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
   in
   let detail =

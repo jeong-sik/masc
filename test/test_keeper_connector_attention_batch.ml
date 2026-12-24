@@ -455,27 +455,67 @@ let test_scheduled_batches_preserve_result_delivery () =
        |> require |> Q.length))
 ;;
 
+let of_fork_store = function
+  | Ok value -> value
+  | Error error -> fail (Keeper_fork_store.describe error)
+;;
+
+(* A supervisor that computes nothing: the test moves each fork itself. *)
+let idle_fork_hooks : Keeper_fork_runner.hooks =
+  { now = Unix.gettimeofday
+  ; io = { run = (fun f -> f ()) }
+  ; active_owner = (fun ~keeper:_ -> None)
+  ; capture = (fun _ -> fail "unexpected capture")
+  ; panel = (fun ~owner:_ ~same_station:_ _ -> fail "unexpected question")
+  ; prepare = (fun ~owner:_ _ -> fail "no running forks expected")
+  ; deliver = (fun _ ~receipt:_ -> fail "manual delivery only")
+  ; observe = (fun _ -> None)
+  ; error = (fun ~keeper:_ detail -> fail detail)
+  }
+;;
+
+(* A fork that [turn] started, with its draft written and handed over: the row
+   that tells its Keeper. *)
+let finished_fork store ~keeper ~trace ~turn call channel =
+  let module Store = Keeper_fork_store in
+  let turn = Ids.Turn_ref.to_string turn in
+  let request : Keeper_fork.input =
+    { keeper; trace; parent = turn; task = None; basis = None; persona = "private persona"
+    ; route = "lane"; subject = "review"; context = "private context"
+    ; source =
+        Thought
+          { turn; call; resource = None
+          ; channel = Option.map Keeper_continuation_channel.to_yojson channel
+          }
+    }
+  in
+  ignore (of_fork_store (Store.submit store ~now:1. request));
+  let row = of_fork_store (Store.claim store ~keeper ~trace ~now:2.) |> Option.get in
+  let drafted =
+    of_fork_store
+      (Store.change store ~now:3. row
+         (Propose { text = call; runtime = "writer"; input_tokens = None; output_tokens = None }))
+  in
+  let receipt = Option.get (Store.receipt drafted) in
+  match Keeper_fork_join.stimulus drafted ~receipt with
+  | Error detail -> fail detail
+  | Ok stimulus ->
+    ignore (of_fork_store (Store.change store ~now:4. drafted (Acknowledge receipt)));
+    stimulus
+;;
+
 let test_fork_delivery_protects_one_source () =
   let module Batch = Keeper_heartbeat_source_batch in
   let module Store = Keeper_fork_store in
-  let module Runner = Keeper_fork_runner in
   let require = function Ok value -> value | Error detail -> fail detail in
-  let store_result r = require (Result.map_error Store.describe r) in
   let route thread_id = Keeper_continuation_channel.dashboard ~thread_id |> require in
   List.iter (fun board_first ->
     with_ctx ~mode:Keeper_activation_mode.On_demand "fork-returns" (fun ~base_path ~keeper_name ~meta ~ctx ->
       let directory = Common.masc_dir_from_base_path ~base_path in
-      let store = store_result (Store.open_store ~directory) in
+      let store = of_fork_store (Store.open_store ~directory) in
       let keeper = keeper_name and trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-      let hooks : Runner.hooks =
-        { now = Unix.gettimeofday; io = {run = (fun f -> f ())}
-        ; active_owner = (fun ~keeper:_ -> None)
-        ; capture = (fun _ -> fail "unexpected capture")
-        ; panel = (fun ~owner:_ ~same_station:_ _ -> fail "unexpected question")
-        ; prepare = (fun ~owner:_ _ -> fail "no running forks expected")
-        ; deliver = (fun _ ~receipt:_ -> fail "manual delivery only")
-        ; observe = (fun _ -> None); error = (fun ~keeper:_ detail -> fail detail) } in
-      let start prepare = Keeper_fork_workspace.start ~sw:ctx.sw ~base_path ~prepare hooks in
+      let start prepare =
+        Keeper_fork_workspace.start ~sw:ctx.sw ~base_path ~prepare idle_fork_hooks in
       let loser () = fail "second start reached destructive recovery" in
       check bool "failed preparation releases reservation" true
         (Result.is_error (start (fun () -> Error "startup failed")));
@@ -483,20 +523,8 @@ let test_fork_delivery_protects_one_source () =
         check bool "reserved before recovery" true (Result.is_error (start loser));
         Ok store)));
       check bool "one supervisor per workspace" true (Result.is_error (start loser));
-      let fork call channel =
-        let request : Keeper_fork.input =
-          {keeper; trace; parent="turn"; task=None; basis=None; persona="private persona"
-          ;route="lane"; subject="review"; context="private context"
-          ;source=Thought {turn="turn"; call; resource=None;
-              channel=Option.map Keeper_continuation_channel.to_yojson channel}} in
-        ignore (store_result (Store.submit store ~now:1. request));
-        let row = store_result (Store.claim store ~keeper ~trace ~now:2.) |> Option.get in
-        let done_row = store_result (Store.change store ~now:3. row
-          (Propose {text=call; runtime="writer"; input_tokens=None; output_tokens=None})) in
-        let receipt = Option.get (Store.receipt done_row) in
-        let source = require (Keeper_fork_join.stimulus done_row ~receipt) in
-        ignore (store_result (Store.change store ~now:4. done_row (Acknowledge receipt)));
-        source in
+      let turn = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:3 in
+      let fork = finished_fork store ~keeper ~trace ~turn in
       let personal = fork "additional" None in
       let carried =
         let event : Q.patchbay_event =
@@ -593,7 +621,12 @@ let test_fork_delivery_protects_one_source () =
             |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require in
           check bool "no approval attached" true (Keeper_hitl_resolution_batch.resolutions resolutions = []);
           match intake.pending_board_events with
-          | [{preview=Some pocket; _}] ->
+          | [ { preview = Some pocket
+              ; event_kind = Keeper_world_observation.Fork_completed { made_in; completion = _ }
+              ; _
+              } ] ->
+            check bool "the turn that started the fork" true
+              (List.equal (Option.equal Ids.Turn_ref.equal) [ Some turn ] made_in);
             check bool "no private input" false (contains ~needle:"private" pocket);
             check bool "one result" true (contains ~needle:"historical" pocket);
             let open Yojson.Safe.Util in
@@ -614,6 +647,48 @@ let test_fork_delivery_protects_one_source () =
       check int "unavailable evidence stays pending" 1
         (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> require |> Q.length)))
     [false;true]
+;;
+
+(* The turn that started a fork wrote what the fork answers, after it read its
+   conversation. When a clear has ended that conversation, a read of the draft
+   names its writers again, and a read of the fork's state alone names nobody. *)
+let test_a_draft_names_the_writers_its_turn_had_read () =
+  let require = function Ok value -> value | Error detail -> fail detail in
+  with_ctx "fork-draft" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    start_owner ~ctx ~base_path ~meta ~operation_runner:None;
+    let trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+    let turn number = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:number in
+    let store =
+      of_fork_store
+        (Keeper_fork_store.open_store ~directory:(Common.masc_dir_from_base_path ~base_path))
+    in
+    ignore
+      (require
+         (Keeper_fork_workspace.start ~sw:ctx.sw ~base_path ~prepare:(fun () -> Ok store)
+            idle_fork_hooks));
+    let place = Keeper_session_record.place ~base_path ~keeper_name in
+    let guest = Outside_text_laws.Discord_account "300000000000000003" in
+    Masc_test_deps.start_session_record place;
+    require (Keeper_session_record.enter place [ guest ]);
+    let told = finished_fork store ~keeper:keeper_name ~trace ~turn:(turn 3) "draft" None in
+    let fork_id = (Option.get (Q.fork_completion told)).fk_id in
+    Masc_test_deps.clear_session_record place ~next_turn:(turn 4) ~chat_end:0;
+    let read label ~include_proposal ~names_the_guest =
+      let result =
+        Keeper_fork_tool.handle ~config:ctx.config ~meta ~source_context:None
+          ~continuation_channel:None ~tool_use_id:None ~turn_ref:(Some (turn 4)) ~trace_id:None
+          ~name:"keeper_fork_status"
+          ~args:
+            (`Assoc [ "fork_id", `String fork_id; "include_proposal", `Bool include_proposal ])
+      in
+      check bool (label ^ " was read") true (result.disposition = Tool_result.Completed ());
+      match Keeper_session_record.record place with
+      | Outside_text_laws.Recorded writers ->
+        check bool (label ^ " names the guest") names_the_guest (List.mem guest writers)
+      | Outside_text_laws.Unrecorded -> fail "the record did not read"
+    in
+    read "the fork's state" ~include_proposal:false ~names_the_guest:false;
+    read "its draft" ~include_proposal:true ~names_the_guest:true)
 ;;
 
 let test_panel_claim_survives_ordinary_redelivery () =
@@ -2881,6 +2956,8 @@ let () =
             test_discord_approvals_keep_their_sender
         ; test_case "forks keep separate turns and do not borrow approvals" `Quick
             test_fork_delivery_protects_one_source
+        ; test_case "a fork's draft names the writers its turn had read" `Quick
+            test_a_draft_names_the_writers_its_turn_had_read
         ; test_case "panel ownership survives ordinary redelivery" `Quick
             test_panel_claim_survives_ordinary_redelivery
         ; test_case "scheduled batches keep reply routes and resume uncompleted requests" `Quick

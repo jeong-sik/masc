@@ -561,10 +561,19 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
            else
              empty_metrics_summary
          in
-         let (history_tail, history_raw_count) =
+         (* A clear leaves the rows of the ended conversation in the history
+            file. Without the record nobody can tell them from the running
+            one's, and none is given. *)
+         let (history_tail, history_raw_count, history_tail_error) =
            if not include_history_tail then
-             (`List [], 0)
+             (`List [], Some 0, None)
            else
+             match
+               Keeper_session_record.conversation ~trace_id:m.runtime.trace_id
+                 (Keeper_session_record.place ~base_path:config.base_path ~keeper_name:m.name)
+             with
+             | Error detail -> (`Null, None, Some detail)
+             | Ok conversation ->
              let lines =
                read_tail_lines_or_empty ~site:"keeper_status_detail_history"
                  history_path ~max_bytes:tail_bytes ~max_lines:tail_messages
@@ -574,6 +583,13 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
                  (fun (acc, raw_count) line ->
                    try
                      let j = Yojson.Safe.from_string line in
+                     if
+                       not
+                         (Keeper_session_record.holds_row conversation
+                            ~turn:(Keeper_context_core_history.row_turn_ref j)
+                            ~chat_at:None)
+                     then (acc, raw_count)
+                     else
                      let role = Safe_ops.json_string ~default:"unknown" "role" j in
                      (* History rows persist text as typed [content_blocks];
                         the flat "content" key is the pre-migration shape.
@@ -638,7 +654,8 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
                  ([], 0) lines
              in
             ( `List (apply_tail_order tail_order (List.rev items_rev)),
-              raw_count )
+              Some raw_count,
+              None )
          in
         (* No tool call log for this keeper means no reading, not a reading of
            zero. The branch removed here answered "0 calls" whenever lifetime
@@ -855,8 +872,9 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
            ("history_tail_count",
              match history_tail with
              | `List xs -> `Int (List.length xs)
-             | _ -> `Int 0);
-           ("history_raw_count", `Int history_raw_count);
+             | _ -> `Null);
+           ("history_raw_count", Json_util.int_opt_to_json history_raw_count);
+           ("history_tail_error", Json_util.string_opt_to_json history_tail_error);
            ("storage_paths", `Assoc [
              ("meta", `String (keeper_meta_path config m.name));
              ("metrics", `String (Dated_jsonl.base_dir metrics_store));

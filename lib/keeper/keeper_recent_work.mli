@@ -8,7 +8,10 @@ val collect : config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -
 (** Reads the recent direct conversation and latest internal assistant message
     independently, so a busy autonomous history cannot displace the user's
     request. Physical window omission remains explicit; it is not absence of
-    conversation. Uses the trace from [meta], never a host-global history. *)
+    conversation. Uses the trace from [meta], never a host-global history.
+    A message from before the last history clear is of another conversation
+    and is left out ({!Keeper_session_record.holds_row}); a session record
+    that does not read makes both an [Error]. *)
 
 type transmission = Absent | Evidence of string | Preview of string | Unavailable of string
 val transmit : base_path:string -> tools:Agent_core.Tool.t list -> t -> transmission

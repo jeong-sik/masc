@@ -110,10 +110,14 @@ val user_messages_newest_first : Agent_core.Types.message list -> string list
 val load_history_user_messages_result :
   path:string ->
   limit:int ->
+  in_conversation:(Ids.Turn_ref.t option -> bool) ->
   accept:(string -> bool) ->
   (string list, Keeper_memory_recall_exn_class.t) result * int
 (** Scan retained user messages newest-first until [limit] messages satisfy
-    [accept], or the file ends. Internal History sources and runtime-context
+    [accept], or the file ends. [in_conversation] says from the turn a row
+    names whether the row belongs to the running conversation
+    ({!Keeper_session_record.holds_row}); a row that does not is passed over
+    before its message is decoded. Internal History sources and runtime-context
     carriers remain excluded. Invalid or duplicate carrier provenance counts
     as an unreadable row rather than searchable User-role text.
     There is no raw-row or candidate-message cap. A missing file is [Ok []];

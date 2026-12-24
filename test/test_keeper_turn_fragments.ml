@@ -223,6 +223,19 @@ let test_a_torn_tail_is_not_a_line () =
   check bool "the torn tail stops nothing" true (Option.is_none (Fragments.first_refused lines))
 ;;
 
+let record session =
+  Masc.Keeper_session_record.place ~base_path:session.Keeper_types.session_dir ~keeper_name
+;;
+
+let running_conversation session =
+  match
+    Result.bind (Keeper_id.Trace_id.of_string trace_id) (fun trace_id ->
+      Masc.Keeper_session_record.conversation (record session) ~trace_id)
+  with
+  | Ok conversation -> conversation
+  | Error detail -> fail detail
+;;
+
 let test_recent_messages_skip_tools_without_losing_provenance () =
   with_session @@ fun session ->
   let request = { (message ~role:Types.User (String.make 900 'x' ^ " remaining PR"))
@@ -238,8 +251,8 @@ let test_recent_messages_skip_tools_without_losing_provenance () =
   History.persist_message ~keeper_name ~turn_ref:(turn 1) ~source:Masc.Keeper_types_support.Direct_assistant session
     (message ~role:Types.Assistant "PR remains; next read the changed consumer");
   let read file roles limit =
-    match Fragments.read_recent_messages ~session_dir:session.Keeper_types.session_dir
-      ~roles ~limit file with
+    match Fragments.read_recent_messages ~conversation:(running_conversation session)
+      ~session_dir:session.Keeper_types.session_dir ~roles ~limit file with
     | Ok window -> window.Fragments.messages
     | Error detail -> fail detail in
   (match read Fragments.Main [Types.User; Types.Assistant] 2 with
@@ -263,7 +276,7 @@ let test_recent_messages_skip_tools_without_losing_provenance () =
 
 let test_recent_messages_distinguish_missing_and_corrupt () =
   with_session @@ fun session ->
-  let read () = Fragments.read_recent_messages
+  let read () = Fragments.read_recent_messages ~conversation:(running_conversation session)
       ~session_dir:session.Keeper_types.session_dir ~roles:[Types.Assistant] ~limit:1 Fragments.Main in
   check bool "missing history is absent" true (read () = Ok {Fragments.messages=[];prefix_omitted=false});
   History.persist_message ~keeper_name ~turn_ref:(turn 1) ~source:Masc.Keeper_types_support.Direct_assistant session (message ~role:Types.Assistant "old reply");
@@ -281,7 +294,8 @@ let test_recent_messages_reject_complete_json_without_newline () =
   let committed = In_channel.with_open_bin file In_channel.input_all in
   Out_channel.with_open_bin file (fun out ->
     output_string out (String.sub committed 0 (String.length committed - 1)));
-  match Fragments.read_recent_messages ~session_dir:session.Keeper_types.session_dir
+  match Fragments.read_recent_messages ~conversation:(running_conversation session)
+      ~session_dir:session.Keeper_types.session_dir
       ~roles:[Types.Assistant] ~limit:1 Fragments.Main with
   | Error _ -> ()
   | Ok _ -> fail "uncommitted JSON was presented as a previous reply"
@@ -294,11 +308,41 @@ let test_recent_messages_report_a_tool_only_window () =
   (* One retained tool row alone exceeds the physical observation window. *)
   History.persist_message ~keeper_name ~turn_ref:(turn 2) ~source:Masc.Keeper_types_support.Internal_assistant session
     (message ~role:Types.Tool (String.make (Masc.Keeper_status_options_defaults.max_tail_bytes + 1) 'x'));
-  match Fragments.read_recent_messages ~session_dir:session.Keeper_types.session_dir
+  match Fragments.read_recent_messages ~conversation:(running_conversation session)
+      ~session_dir:session.Keeper_types.session_dir
       ~roles:[Types.Assistant] ~limit:1 Fragments.Internal with
   | Ok {messages=[];prefix_omitted=true} -> ()
   | Error detail -> fail detail
   | Ok _ -> fail "a clipped no-match window became full-history absence"
+;;
+
+(* The files keep the messages of the conversation a clear ended. An excerpt
+   that begins at the first message after the clear has left nothing out, also
+   when the window it is read from is shorter than the file. *)
+let test_recent_messages_start_after_a_clear () =
+  with_session @@ fun session ->
+  let say number text =
+    History.persist_message ~keeper_name ~turn_ref:(turn number)
+      ~source:Masc.Keeper_types_support.Direct_assistant session (message ~role:Types.Assistant text)
+  in
+  let read () =
+    match Fragments.read_recent_messages ~conversation:(running_conversation session)
+        ~session_dir:session.Keeper_types.session_dir
+        ~roles:[Types.Assistant] ~limit:8 Fragments.Main with
+    | Ok window ->
+      ( List.map (fun (m : Fragments.observed_message) -> Types.text_of_message m.message)
+          window.Fragments.messages
+      , window.prefix_omitted )
+    | Error detail -> fail detail
+  in
+  let excerpt = pair (list string) bool in
+  say 1 (String.make Masc.Keeper_status_options_defaults.max_tail_bytes 'x');
+  say 1 "before";
+  check excerpt "the end of the running conversation" ([ "before" ], true) (read ());
+  Masc_test_deps.clear_session_record (record session) ~next_turn:(turn 2) ~chat_end:0;
+  check excerpt "nothing of the ended one, and nothing left out" ([], false) (read ());
+  say 2 "after";
+  check excerpt "all of the next one" ([ "after" ], false) (read ())
 ;;
 
 let () =
@@ -313,6 +357,8 @@ let () =
             test_recent_messages_reject_complete_json_without_newline
         ; test_case "tool-only tail reports prefix omission" `Quick
             test_recent_messages_report_a_tool_only_window
+        ; test_case "recent messages start after a clear" `Quick
+            test_recent_messages_start_after_a_clear
         ; test_case "a turn's fragments come back by its turn_ref" `Quick
             test_a_turns_fragments_come_back_by_its_turn_ref
         ; test_case "grouping once hands each turn what a scan per turn does" `Quick

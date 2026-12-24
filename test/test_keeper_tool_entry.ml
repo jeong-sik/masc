@@ -73,11 +73,7 @@ let constitution_read ctx =
   Runtime.handle ctx ~descriptor ~args:(`Assoc [])
 ;;
 
-let start place =
-  match Record.append place Record.Started with
-  | Ok () -> ()
-  | Error detail -> fail detail
-;;
+let start = Masc_test_deps.start_session_record
 
 let lines place =
   match Record.read_lines place with
@@ -424,6 +420,62 @@ let test_a_history_read_adds_the_writers_of_its_lines () =
     (same_writers [ L.Masc_person person ] (recorded_writers place))
 ;;
 
+(* The Keeper read a guest and wrote a row, and its history was cleared before
+   or after that. The row does not say whose text it was made from. A read that
+   gives back a row of the ended conversation names the guest again, and a row
+   of the running one names nobody more. The row may note no turn: then its
+   place in the chat file tells which conversation it is of. *)
+let test_a_read_of_the_keepers_own_row ~turn ~before_the_clear () =
+  with_runtime
+  @@ fun ctx place ->
+  let base_dir = ctx.config.Masc.Workspace.base_path in
+  let keeper_name = ctx.meta.name in
+  let guest = L.Discord_account "300000000000000003" in
+  let turn_ref number = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:number in
+  let ok = function
+    | Ok value -> value
+    | Error detail -> fail detail
+  in
+  let says () =
+    let (_ : string) =
+      ok
+        (Masc.Keeper_chat_store.append_assistant_message_result ~base_dir ~keeper_name
+           ~content:"the guest asked for a build"
+           ~surface:(Masc.Surface_ref.Dashboard { session_id = None })
+           ?turn_ref:(Option.map turn_ref turn)
+           ())
+    in
+    ()
+  in
+  let clear () =
+    let chat_end =
+      ok (Masc.Keeper_chat_store.open_transcript ~base_dir ~keeper_name)
+      |> Option.fold ~none:0 ~some:(fun (transcript : Masc.Keeper_chat_store.transcript) ->
+        transcript.rows_end)
+    in
+    Masc_test_deps.clear_session_record place ~next_turn:(turn_ref 4) ~chat_end
+  in
+  start place;
+  entered (Record.enter place [ guest ]);
+  if before_the_clear
+  then (
+    says ();
+    clear ())
+  else (
+    clear ();
+    says ());
+  check bool "the clear left nobody" true (same_writers [] (recorded_writers place));
+  let result = surface_read ctx in
+  check bool "the page was read" true (result.disposition = Tool_result.Completed ());
+  check
+    bool
+    "the writers the row brings"
+    true
+    (same_writers
+       (if before_the_clear then [ guest; L.Unknown_writer ] else [ L.Unknown_writer ])
+       (recorded_writers place))
+;;
+
 let test_a_read_through_handle_does_not_run_on_an_unreadable_record () =
   with_runtime
   @@ fun ctx place ->
@@ -696,6 +748,14 @@ let () =
             test_a_read_through_handle_adds_the_rows_it_shows
         ; test_case "a history read adds the writers of its lines" `Quick
             test_a_history_read_adds_the_writers_of_its_lines
+        ; test_case "a read of an ended conversation's row names its writers" `Quick
+            (test_a_read_of_the_keepers_own_row ~turn:(Some 3) ~before_the_clear:true)
+        ; test_case "and one that notes no turn" `Quick
+            (test_a_read_of_the_keepers_own_row ~turn:None ~before_the_clear:true)
+        ; test_case "a read of the running conversation's row names nobody more" `Quick
+            (test_a_read_of_the_keepers_own_row ~turn:(Some 4) ~before_the_clear:false)
+        ; test_case "nor does one that notes no turn" `Quick
+            (test_a_read_of_the_keepers_own_row ~turn:None ~before_the_clear:false)
         ; test_case "a read through handle does not run on an unreadable record" `Quick
             test_a_read_through_handle_does_not_run_on_an_unreadable_record
         ; test_case "an image call records the image it reads" `Quick

@@ -9,10 +9,13 @@ module Registry = Keeper_tool_approval_registry
 module F = Masc_test_rbac_fixture
 
 let keeper_name = "luna"
+let running_trace = "review-trace"
 let tool_name = "Execute"
 let input = `Assoc ["argv", `List [`String "ls"]; "cwd", `String "."]
 let identity_tool_index = Keeper_identity_tool_index.empty
 let ok = function Ok x -> x | Error detail -> fail detail
+
+let start_record = Masc_test_deps.start_session_record
 
 let with_session ?(source = fun _ -> None) ?(persist = false)
       ?(writers = {|"web", "bot", "guest"|}) ?(ask = {|"runs_code"|})
@@ -28,10 +31,10 @@ let with_session ?(source = fun _ -> None) ?(persist = false)
   let config = Workspace.default_config base_path in
   ignore (ok (Keeper_gate_mode.set config ~actor:"test" mode));
   let meta = ok (Masc_test_deps.meta_of_json_fixture
-    (`Assoc ["name", `String keeper_name; "trace_id", `String "review-trace"])) in
+    (`Assoc ["name", `String keeper_name; "trace_id", `String running_trace])) in
   if persist then ok (Keeper_meta_store.replace_snapshot config meta);
   let place = Keeper_tool_entry.place ~config ~meta in
-  ok (Record.append place Started);
+  start_record place;
   let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
   let path = Patchbay_toml.patch_file_path ~config_root ~id:"ask" in
   Fs_compat.mkdir_p (Filename.dirname path);
@@ -144,7 +147,7 @@ let test_a_call_reads_its_rules_on_the_pool () =
 let test_conversation_older_than_its_record () =
   let older ~turn ~place =
     Sys.remove (Record.path place);
-    ok (Record.enter_continuation place []);
+    ok (Record.enter_continuation place ~trace_id:(ok (Keeper_id.Trace_id.of_string running_trace)) ~made_in:[] []);
     Outside.check turn ~identity_tool_index ~tool_name ~input
   in
   (with_session @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place ~write:_ ->

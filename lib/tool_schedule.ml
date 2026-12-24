@@ -1231,9 +1231,12 @@ type write_target =
       ; stored : Schedule_domain.schedule_request
       }
 
+(* [written_in] is the Keeper turn that makes the call: its model wrote the
+   arguments. A person's call and an agent session's have none. *)
 let handle_write
       ?judged_keeper
       ?keeper_caller
+      ?written_in
       ~action
       ~kind
       ~tool_name
@@ -1428,12 +1431,12 @@ let handle_write
       | New_row { schedule_id } ->
         Schedule_service.create
           ctx.config ~now:dispatched_at ~runner_tick_sec ?schedule_id ~requested_at ?expires_at
-          ~requested_by ~scheduled_by ~due_at ~payload ~source ~recurrence ()
+          ?written_in ~requested_by ~scheduled_by ~due_at ~payload ~source ~recurrence ()
       | Stored_row { schedule_id; _ } ->
         Schedule_service.update
           ctx.config ~authority ~now:dispatched_at ~runner_tick_sec ~timing_update
           ?expected_instance_id ~schedule_id ~requested_at ?expires_at
-          ~requested_by ~scheduled_by ~due_at ~payload ~source ~recurrence ()
+          ?written_in ~requested_by ~scheduled_by ~due_at ~payload ~source ~recurrence ()
     in
     Ok
       (match keeper_wake_target with
@@ -1456,18 +1459,21 @@ let handle_create ?keeper_caller ~tool_name ~start_time ctx args =
     ~tool_name ~start_time ctx args
 ;;
 
-let handle_update ?keeper_caller ~tool_name ~start_time ctx args =
-  handle_write ?keeper_caller ~action:Update_schedule ~kind:Schedule_payload_projection.Keeper_wake
+let handle_update ?keeper_caller ?written_in ~tool_name ~start_time ctx args =
+  handle_write ?keeper_caller ?written_in ~action:Update_schedule
+    ~kind:Schedule_payload_projection.Keeper_wake
     ~tool_name ~start_time ctx args
 ;;
 
-let handle_lane_act_create ?keeper_caller ~tool_name ~start_time ctx args =
-  handle_write ?keeper_caller ~action:Create_schedule ~kind:Schedule_payload_projection.Lane_act
+let handle_lane_act_create ?keeper_caller ?written_in ~tool_name ~start_time ctx args =
+  handle_write ?keeper_caller ?written_in ~action:Create_schedule
+    ~kind:Schedule_payload_projection.Lane_act
     ~tool_name ~start_time ctx args
 ;;
 
-let handle_lane_act_update ?keeper_caller ~tool_name ~start_time ctx args =
-  handle_write ?keeper_caller ~action:Update_schedule ~kind:Schedule_payload_projection.Lane_act
+let handle_lane_act_update ?keeper_caller ?written_in ~tool_name ~start_time ctx args =
+  handle_write ?keeper_caller ?written_in ~action:Update_schedule
+    ~kind:Schedule_payload_projection.Lane_act
     ~tool_name ~start_time ctx args
 ;;
 
@@ -2183,7 +2189,9 @@ let handle_notes_list ?keeper_caller ~tool_name ~start_time ctx args =
                            page)))))))
 ;;
 
-let dispatch ?judged_keeper ?keeper_caller ctx ~name ~args : Tool_result.result option =
+let dispatch ?judged_keeper ?keeper_caller ?written_in ctx ~name ~args
+  : Tool_result.result option
+  =
   let start_time = Tool_timing.start () in
   let handle f =
     try Some (f ~tool_name:name ~start_time ctx args) with
@@ -2200,18 +2208,19 @@ let dispatch ?judged_keeper ?keeper_caller ctx ~name ~args : Tool_result.result 
       (handle_write
          ?judged_keeper
          ?keeper_caller
+         ?written_in
          ~action:Create_schedule
          ~kind:Schedule_payload_projection.Keeper_wake)
-  | Some { action = Update_request; _ } -> handle (handle_update ?keeper_caller)
+  | Some { action = Update_request; _ } -> handle (handle_update ?keeper_caller ?written_in)
   | Some { action = List_requests; _ } -> handle handle_list
   | Some { action = Get_request; _ } -> handle (handle_get ?keeper_caller)
   | Some { action = Cancel_request; _ } -> handle (handle_cancel ?keeper_caller)
   | Some { action = Add_note; _ } -> handle (handle_note_add ?keeper_caller)
   | Some { action = List_notes; _ } -> handle (handle_notes_list ?keeper_caller)
   | Some { action = Create_lane_act_request; _ } ->
-    handle (handle_lane_act_create ?keeper_caller)
+    handle (handle_lane_act_create ?keeper_caller ?written_in)
   | Some { action = Update_lane_act_request; _ } ->
-    handle (handle_lane_act_update ?keeper_caller)
+    handle (handle_lane_act_update ?keeper_caller ?written_in)
   (* [None] is "not a schedule tool". Spelling it out rather than [_] keeps the
      action match exhaustive, so an action added to Tool_schemas_schedule is a
      compile error here instead of an advertised name with no route. *)

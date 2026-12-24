@@ -128,6 +128,7 @@ let mention_obs =
   { base_obs with
     pending_messages =
       [ { Masc.Keeper_world_observation_message_scope.message_id = "mention-1"
+        ; writer = Outside_text_laws.Unknown_writer; sent_by = None
         ; speaker = "peer"
         ; content = "ping"
         ; kind = Mention; skipped_before = 0

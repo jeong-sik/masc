@@ -11,3 +11,6 @@ val note_turn_ref : Ids.Turn_ref.t -> unit
 val with_owner : interrupt_token:Keeper_interrupt_token.t ->
   observation:turn_observation -> (unit -> 'a) -> 'a
 val current : unit -> Keeper_interrupt_token.t option
+val current_turn_ref : unit -> Ids.Turn_ref.t option
+(** The turn noted in this fiber's Owner slot, also after that turn ended by an
+    exception: {!observed_turn_ref} of the slot. [None] outside a slot. *)

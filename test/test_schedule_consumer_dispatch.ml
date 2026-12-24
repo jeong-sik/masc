@@ -1059,6 +1059,65 @@ let test_keeper_wake_with_receipt_delivery_writes_a_receipt_and_no_wake_message 
        (Keeper_registry_event_queue.snapshot ~base_path "schedule-keeper"))
 ;;
 
+(* A guest wrote in a conversation that a clear ended and left nothing of. A
+   message the Keeper's model wrote there was written after it read the guest,
+   so its receipt puts the guest back on the record. One written since the
+   clear puts nobody back. *)
+let test_a_receipt_brings_the_writers_its_message_was_written_after
+      ~written_in ~names_the_guest ()
+  =
+  with_workspace
+  @@ fun config ->
+  let ok = function
+    | Ok value -> value
+    | Error detail -> fail detail
+  in
+  let keeper_name = "schedule-keeper" in
+  let turn absolute_turn =
+    Ids.Turn_ref.make ~trace_id:("trace-" ^ keeper_name) ~absolute_turn
+  in
+  let base_path = config.Workspace_utils.base_path in
+  let place = Keeper_session_record.place ~base_path ~keeper_name in
+  let guest = Outside_text_laws.Slack_account (Some "T", "U") in
+  Masc_test_deps.start_session_record place;
+  ok (Keeper_session_record.enter place [ guest ]);
+  Masc_test_deps.clear_session_record place ~next_turn:(turn 2) ~chat_end:0;
+  let request =
+    match
+      Schedule_service.create config ~runner_tick_sec ~now:100.0
+        ~schedule_id:"keeper-receipt-own" ~requested_at:100.0
+        ~written_in:{ keeper_name; turn_ref = Some (turn written_in) }
+        ~requested_by:(automated keeper_name) ~scheduled_by:(automated keeper_name)
+        ~due_at:200.0 ~payload:keeper_receipt_payload
+        ~source:Schedule_domain.Automated_request ()
+    with
+    | Ok request -> request
+    | Error err -> fail ("create failed: " ^ Schedule_service.service_error_to_string err)
+  in
+  (* The dispatch reads the running trace from the Keeper's stored metadata,
+     and this workspace has none, so the receipt is delivered as it does. *)
+  ok
+    (Keeper_schedule_receipt.deliver ~base_path ~keeper_name
+       ~origin:(Keeper_continuation_channel.unrouted "test")
+       ~receipt_key:(ok (Schedule_supported_kinds.receipt_key_of_string keeper_receipt_key))
+       (Keeper_schedule_receipt.Delivered
+          { schedule_id = request.schedule_id
+          ; message = "the guest asked for a build"
+          ; made_in = Keeper_earlier_turns.of_schedule ~keeper_name request
+          ; trace_id = Some (ok (Keeper_id.Trace_id.of_string ("trace-" ^ keeper_name)))
+          }));
+  check bool "the message is in the outbox" true
+    (Keeper_client_tool_outbox.contains_call
+       (ok
+          (Keeper_client_tool_outbox.load ~base_path ~keeper_name
+             ~viewer:Keeper_client_tool_outbox.Every_receipt))
+       ~call_id:keeper_receipt_key);
+  match Keeper_session_record.record place with
+  | Outside_text_laws.Recorded writers ->
+    check bool "and the guest on the record" names_the_guest (List.mem guest writers)
+  | Outside_text_laws.Unrecorded -> fail "the record did not read"
+;;
+
 (* A run watch that settles rewrites the row under a new instance id. The
    receipt key is in the body, which the settling keeps. *)
 let test_a_settled_run_watch_keeps_the_receipt_under_the_receipt_key () =
@@ -6636,6 +6695,12 @@ let () =
         ; test_case "keeper wake with receipt delivery writes a receipt and no wake message"
             `Quick
             test_keeper_wake_with_receipt_delivery_writes_a_receipt_and_no_wake_message
+        ; test_case "a receipt brings the writers its message was written after" `Quick
+            (test_a_receipt_brings_the_writers_its_message_was_written_after ~written_in:1
+               ~names_the_guest:true)
+        ; test_case "a receipt of the running conversation brings nobody back" `Quick
+            (test_a_receipt_brings_the_writers_its_message_was_written_after ~written_in:2
+               ~names_the_guest:false)
         ; test_case "receipt delivery retries a configured runtime that is unavailable" `Quick
             test_receipt_schedule_retries_while_a_configured_route_is_unavailable
         ; test_case "a settled run watch keeps the receipt under the receipt key" `Quick

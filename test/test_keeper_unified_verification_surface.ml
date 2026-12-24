@@ -1632,7 +1632,7 @@ let test_fork_history_reprojection () =
     {fk_id=String.make 64 'a';fk_receipt=String.make 64 'b';
      fk_channel=Keeper_continuation_channel.unrouted "private fork"} in
   let event = WO.pending_board_event_of_fork ~keeper_name:"test-keeper"
-      ~arrived_at:1. completion ~pocket in
+      ~arrived_at:1. ~made_in:[] completion ~pocket in
   let other = {sample_board_event with preview=Some "{\"previous_proposal\":\"ordinary-board\"}"} in
   let observation = {base_observation with pending_board_events=[event;other]} in
   let turn_decision = WO.keeper_cycle_decision ~meta:minimal_meta observation in

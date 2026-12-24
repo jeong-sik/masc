@@ -500,6 +500,29 @@ let keeper_id_fixture name =
   | Some id -> id
   | None -> failwith "keeper_id_fixture: the keeper name is blank"
 
+(** Writes the start line of a session record that starts with its
+    conversation, and no line that a clear or a new Keeper adds: every stored
+    row is of the conversation. *)
+let start_session_record place =
+  let path = Masc.Keeper_session_record.path place in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_gen [ Open_append; Open_creat; Open_binary ] 0o600 path (fun channel ->
+    Out_channel.output_string channel "{\"kind\":\"started\"}\n")
+
+(** Ends the conversation of a session record as a clear that left no text of
+    it does: the next one starts at [next_turn] and at the byte [chat_end] of
+    the chat, and the record names nobody. Raises [Failure] otherwise. *)
+let clear_session_record place ~next_turn ~chat_end =
+  match
+    Masc.Keeper_session_record.clear place ~next_turn ~chat_end ~everything_went:(fun () -> true)
+  with
+  | Ok [] -> ()
+  | Ok (_ :: _) -> failwith "clear_session_record: the clear kept a writer"
+  | Error (Masc.Keeper_session_record.Does_not_read { path }) ->
+    failwith ("clear_session_record: does not read: " ^ path)
+  | Error (Masc.Keeper_session_record.Line_not_written detail) ->
+    failwith ("clear_session_record: " ^ detail)
+
 (** The patchbay events waiting in [keeper_name]'s event queue: the event id,
     the urgency and the sentence of each row. A Keeper with no queue file has
     none. Raises [Failure] when the queue cannot be read. *)

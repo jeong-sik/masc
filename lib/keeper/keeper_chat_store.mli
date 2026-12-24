@@ -771,6 +771,12 @@ val load_result :
     unreadable, malformed, incomplete or replaced files are errors. No cursor
     or exact-snapshot claim is made for this transcript projection. *)
 
+val load_selected_result :
+  select:(at:int -> chat_message -> bool) -> base_dir:string -> keeper_name:string ->
+  (chat_message list, Keeper_chat_history_page.error) result
+(** {!load_result} over the rows [select] picks: the others take no place in
+    the selection. [at] is the byte a row starts at, as in {!fold_back}. *)
+
 (** [load_all ~base_dir ~keeper_name] returns every valid persisted row in
     source order. It reads and parses the whole file, which took 2.4 s at the
     median for files of 50 to 80 MB (2026-12-23), so it is for a reader that has
@@ -911,6 +917,14 @@ val load_history_page_result :
     memory/tail window, this returns a consecutive prefix slice and never filters
     by timestamp. Every returned row is strictly decoded before its next cursor
     can be published; malformed rows fail the whole page. *)
+
+val load_placed_page_result :
+  base_dir:string -> keeper_name:string ->
+  ?cursor:Keeper_chat_history_page.cursor -> ?max_total:int -> unit ->
+  ((int * chat_message) list * Keeper_chat_history_page.cursor option,
+   Keeper_chat_history_page.error) result
+(** {!load_history_page_result} with the byte each row starts at, as in
+    {!fold_back}. *)
 
 val is_unaddressed_broadcast : chat_message -> bool
 (** A fleet broadcast row that names no Keeper: its [surface] is [Broadcast]

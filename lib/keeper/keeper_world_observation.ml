@@ -46,7 +46,10 @@ type pending_board_event_kind =
           asker has nowhere else to read it mid-cycle, and a wake with no
           content is a wake it cannot act on. *)
   | Composition_completed
-  | Fork_completed of Keeper_event_queue.fork_completion
+  | Fork_completed of
+      { completion : Keeper_event_queue.fork_completion
+      ; made_in : Ids.Turn_ref.t option list
+      }
   | Schedule_due of Keeper_event_queue.scheduled_wake
   | External_attention of Keeper_counterpart_observation.t
   | Completion_authority_rejected of Keeper_event_queue.completion_authority_rejection
@@ -368,8 +371,7 @@ type world_observation =
   ; connected_surface_failures : Gate_surface.presence_failure list
   ; own_recent_board_posts : Board.post list
   ; fleet_messages : Keeper_world_observation_message_scope.fleet_message list
-  ; own_recent_actions :
-      (Keeper_own_recent_actions.turn list, Keeper_tool_call_log.index_error) result
+  ; own_recent_actions : (Keeper_own_recent_actions.turn list, string) result
   }
 
 type keeper_cycle_channel =
@@ -795,8 +797,8 @@ let pending_board_event_of_composition_completion
   }
 ;;
 
-let pending_board_event_of_fork ~keeper_name ~arrived_at completion ~pocket =
-  { event_kind = Fork_completed completion
+let pending_board_event_of_fork ~keeper_name ~arrived_at ~made_in completion ~pocket =
+  { event_kind = Fork_completed { completion; made_in }
   ; post_id = Keeper_event_queue.fork_completion_post_id completion
   ; author = keeper_name
   ; title = Some "Result of my earlier fork"
@@ -1843,9 +1845,14 @@ let observe
   ; own_recent_board_posts = collect_own_recent_board_posts ~meta
   ; fleet_messages
   ; own_recent_actions =
-      Keeper_own_recent_actions.collect
-        ~keeper_name:meta.name
-        ~max_turns:(Keeper_config.keeper_own_recent_turns_max ())
+      Result.bind
+        (Keeper_session_record.conversation ~trace_id:meta.runtime.trace_id
+           (Keeper_session_record.place ~base_path:config.base_path ~keeper_name:meta.name))
+        (fun conversation ->
+           Keeper_own_recent_actions.collect
+             ~conversation
+             ~keeper_name:meta.name
+             ~max_turns:(Keeper_config.keeper_own_recent_turns_max ()))
   }
 ;;
 

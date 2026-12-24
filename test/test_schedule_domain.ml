@@ -282,6 +282,33 @@ let test_schedule_roundtrip () =
       (payload_digest decoded.payload)
 ;;
 
+let test_the_turn_that_wrote_the_payload () =
+  let turn =
+    { keeper_name = "imp"
+    ; turn_ref = Some (Shared_types.Turn_ref.make ~trace_id:"trace-imp" ~absolute_turn:3)
+    }
+  in
+  let reads written_in =
+    match
+      schedule_request_of_yojson
+        (schedule_request_to_yojson { (request ()) with written_in })
+    with
+    | Error msg -> fail msg
+    | Ok decoded -> check bool "the note comes back" true (written_in = decoded.written_in)
+  in
+  reads (Some turn);
+  reads (Some { turn with turn_ref = None });
+  reads None;
+  match schedule_request_to_yojson (request ()) with
+  | `Assoc fields ->
+    check bool "a row without the note names none" false (List.mem_assoc "written_in" fields);
+    check bool "a note that does not read is refused" true
+      (Result.is_error
+         (schedule_request_of_yojson
+            (`Assoc (("written_in", `Assoc [ "keeper_name", `String "imp" ]) :: fields))))
+  | _ -> fail "a schedule is an object"
+;;
+
 (* A wake record and an occurrence id carry this digest, so it must stay the
    SHA-256 of the payload's JSON with every object's keys sorted, printed
    compact: here, of the text below. *)
@@ -703,6 +730,8 @@ let () =
         [
           test_case "schedule roundtrip" `Quick test_schedule_roundtrip;
           test_case "cron schedule roundtrip" `Quick test_cron_schedule_roundtrip;
+          test_case "the turn that wrote the payload" `Quick
+            test_the_turn_that_wrote_the_payload;
           test_case "payload digest is the canonical SHA-256" `Quick
             test_payload_digest_is_the_canonical_sha256;
           test_case "recurrence summary" `Quick test_recurrence_summary;

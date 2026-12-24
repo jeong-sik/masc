@@ -40,6 +40,13 @@ let history_path_for_source ~(session_dir : string)
 (* Wire vocabulary shared with the reader. *)
 let key_ts_unix = "ts_unix"
 let key_turn_ref = "turn_ref"
+
+let row_turn_ref : Yojson.Safe.t -> Ids.Turn_ref.t option = function
+  | `Assoc fields ->
+    Option.bind (List.assoc_opt key_turn_ref fields) (fun turn_ref ->
+      Result.to_option (Ids.Turn_ref.of_yojson turn_ref))
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
+
 let key_kind = "kind"
 let key_source = "source"
 let key_tool_name = "tool_name"

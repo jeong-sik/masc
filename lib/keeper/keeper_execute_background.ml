@@ -19,19 +19,27 @@ let origin_field = Keeper_msg_async_record.background_origin_field
 
 let keeper_id_field = "keeper_id"
 
+(* The turn that started the run. Its result can come after a history clear,
+   and by this the session record knows whose words came back with it. *)
+let turn_field = "turn_ref"
+
 type request =
   { keeper_id : Keeper_id.Uid.t
   ; arguments : Yojson.Safe.t
   ; origin : Keeper_continuation_channel.t
+  ; made_in : Ids.Turn_ref.t option
   }
 
-let request_context { keeper_id; arguments; origin } =
+let request_context { keeper_id; arguments; origin; made_in } =
   [ ( context_key
     , `Assoc
-        [ keeper_id_field, Keeper_id.uid_to_yojson keeper_id
-        ; arguments_field, arguments
-        ; origin_field, Keeper_continuation_channel.to_yojson origin
-        ] )
+        ([ keeper_id_field, Keeper_id.uid_to_yojson keeper_id
+         ; arguments_field, arguments
+         ; origin_field, Keeper_continuation_channel.to_yojson origin
+         ]
+         @ match made_in with
+           | Some turn_ref -> [ turn_field, Ids.Turn_ref.to_yojson turn_ref ]
+           | None -> []) )
   ]
 ;;
 
@@ -150,12 +158,27 @@ let read_recipient ~base_path ~keeper_name =
     Error ("cannot verify the background run's Keeper: " ^ detail)
 ;;
 
+(* The run's receipt carries the arguments its turn wrote, so their writers go
+   on the session record with it. *)
+let retain_run ~base_path ~(meta : Keeper_meta_contract.keeper_meta) ~request_id ~request ending =
+  let keeper_name = meta.name in
+  Keeper_session_record.enter_late
+    (Keeper_session_record.place ~base_path ~keeper_name)
+    (Keeper_session_record.Result_of_call
+       { made_in = request.made_in; trace_id = meta.runtime.trace_id })
+    ~store:(fun () ->
+      Outbox.retain ~base_path ~keeper_name ~origin:request.origin
+        (receipt ~request_id ~arguments:(Outbox.Known request.arguments) ending))
+;;
+
 let retain ~base_path ~keeper_name ~request_id ~request ending =
   let open Result.Syntax in
   Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name (fun () ->
     let* current = read_recipient ~base_path ~keeper_name in
-    if not (Option.exists (fun meta -> belongs_to meta request) current) then Ok `Retired
-    else
+    match current with
+    | None -> Ok `Retired
+    | Some meta when not (belongs_to meta request) -> Ok `Retired
+    | Some meta ->
       let* held =
         match ending with
         | Finished _ -> Ok false
@@ -163,10 +186,7 @@ let retain ~base_path ~keeper_name ~request_id ~request ending =
       in
       if held then Ok `Held
       else
-        let* () =
-          Outbox.retain ~base_path ~keeper_name ~origin:request.origin
-            (receipt ~request_id ~arguments:(Outbox.Known request.arguments) ending)
-        in
+        let* () = retain_run ~base_path ~meta ~request_id ~request ending in
         Ok `Stored)
 ;;
 
@@ -303,7 +323,7 @@ let refusal ~class_ ?(effect_disposition = Tool_result.Proven_pre_effect) fields
        (`Assoc ([ "ok", `Bool false; "message", `String message ] @ fields)))
 ;;
 
-let defer ?continuation_channel ~config ~meta ~args run =
+let defer ?continuation_channel ~made_in ~config ~meta ~args run =
   let started = Tool_timing.start () in
   let origin = origin_of_call continuation_channel in
   let keeper_name = meta.Keeper_meta_contract.name in
@@ -332,7 +352,9 @@ let defer ?continuation_channel ~config ~meta ~args run =
       (* The request record and the receipts are files on disk. They keep the
          arguments with credential patterns masked, as the tool-call ledger
          does; [run] has the arguments as the model sent them. *)
-      let request = { keeper_id; arguments = Observability_redact.redact_json_value args; origin } in
+      let request =
+        { keeper_id; arguments = Observability_redact.redact_json_value args; origin; made_in }
+      in
       let accepted = Atomic.make None in
       (match
          Keeper_msg_async.submit_with_request_id
@@ -393,6 +415,13 @@ let request_origin fields =
          ("the origin in the request record of this run does not decode: " ^ detail))
 ;;
 
+(* A record that names no turn, or one that does not decode, leaves it unsaid:
+   the result then counts as one of an earlier conversation. *)
+let request_turn fields =
+  Option.bind (List.assoc_opt turn_field fields) (fun json ->
+    Result.to_option (Ids.Turn_ref.of_yojson json))
+;;
+
 let request (entry : Keeper_msg_async.entry) =
   let open Option.Syntax in
   let* context = entry.request_context in
@@ -402,7 +431,7 @@ let request (entry : Keeper_msg_async.entry) =
     (match List.assoc_opt keeper_id_field fields with
      | Some (`String id) ->
        let* keeper_id = Result.to_option (Keeper_id.Uid.of_string id) in
-       Some { keeper_id; arguments; origin = request_origin fields }
+       Some { keeper_id; arguments; origin = request_origin fields; made_in = request_turn fields }
      | _ -> None)
   | _ -> None
 ;;
@@ -428,17 +457,19 @@ let retain_source_lost_receipt ~base_path ~keeper_name ~request_id ~request =
   | Some meta ->
     let* held = holds_receipt ~base_path ~keeper_name ~request_id in
     if held then Ok ()
-    else
-      let arguments, origin =
-        match request with
-        | Some run when belongs_to meta run -> Outbox.Known run.arguments, run.origin
-        | Some _ | None ->
-          Outbox.Unknown,
-          Keeper_continuation_channel.unrouted
-            "no background Execute record of this Keeper names the origin"
-      in
-      Outbox.retain ~base_path ~keeper_name ~origin
-        (receipt ~request_id ~arguments (Unfinished { cause = source_lost_cause arguments }))
+    else (
+      match request with
+      | Some run when belongs_to meta run ->
+        retain_run ~base_path ~meta ~request_id ~request:run
+          (Unfinished { cause = source_lost_cause (Outbox.Known run.arguments) })
+      (* Nothing in it but the host's own words. *)
+      | Some _ | None ->
+        Outbox.retain ~base_path ~keeper_name
+          ~origin:
+            (Keeper_continuation_channel.unrouted
+               "no background Execute record of this Keeper names the origin")
+          (receipt ~request_id ~arguments:Outbox.Unknown
+             (Unfinished { cause = source_lost_cause Outbox.Unknown })))
 ;;
 
 let recover ~base_path (entry : Keeper_msg_async.entry) =

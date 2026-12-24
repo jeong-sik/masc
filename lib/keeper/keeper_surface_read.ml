@@ -40,6 +40,19 @@ let user_line_writer (m : Store.chat_message) =
        (Some _ | None) -> Outside_text_laws.Unknown_writer)
 ;;
 
+let sending_keeper (m : Store.chat_message) =
+  match m.speaker with
+  | Some { speaker_authority = Store.Keeper; speaker_id = Some id; speaker_name = (_ : string option) } ->
+    Keeper_identity.Keeper_id.of_string id
+  | Some { speaker_authority = Store.Keeper; speaker_id = None; speaker_name = (_ : string option) }
+  | Some
+      { speaker_authority = Store.Owner | Store.External | Store.Agent_session
+      ; speaker_id = (_ : string option)
+      ; speaker_name = (_ : string option)
+      }
+  | None -> None
+;;
+
 let row_writer ~facts ~principal (m : Store.chat_message) =
   match m.role with
   | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure | Store.Role.Tool ->
@@ -222,16 +235,17 @@ let classify_surface ~bindings ~whole_history ~(page_labels : string list)
       if List.mem surface page_labels || not whole_history then None
       else Some (Unknown_label page_labels)
 
+let on_lane ~surface (m : Store.chat_message) =
+  match m.surface with
+  | Some typed_surface ->
+    String.equal (Surface_ref.lane_label typed_surface |> String.trim) surface
+  | None -> false
+;;
+
 (* The store applies the limit before the lane filter. Every matching row
    must be returned before publishing that page's next cursor. *)
 let lane_rows ~surface (page : Store.history_page) =
-  List.filter
-    (fun (m : Store.chat_message) ->
-      match m.surface with
-      | Some typed_surface ->
-        String.equal (Surface_ref.lane_label typed_surface |> String.trim) surface
-      | None -> false)
-    page.history_messages
+  List.filter (on_lane ~surface) page.history_messages
 ;;
 
 (* A line other than a user's keeps no record of the session that wrote it:
@@ -245,6 +259,46 @@ let lane_writers ~surface page =
       | Store.Role.Tool ->
         Outside_text_laws.Unknown_writer)
     (lane_rows ~surface:(String.trim surface) page)
+;;
+
+(* The byte a row starts at says when it was stored. Two rows can be stored
+   after a clear although their text is from before it: a fork's answer to a
+   channel, which it reads beside the conversation, and a tool row that names no
+   turn. A turn that stores its own rows names itself on them, so somebody else
+   stored that one, and may have done so late. No byte says so, so they give
+   none. *)
+let written_at ~at (m : Store.chat_message) : Keeper_session_record.written_at =
+  let stored_later =
+    match m.disposition, m.role with
+    | Store.Fork_exchange, _ -> true
+    | (Store.Conversation | Store.Passive_row | Store.Reaction_row _), Store.Role.Tool ->
+      Option.is_none m.turn_ref
+    | ( (Store.Conversation | Store.Passive_row | Store.Reaction_row _)
+      , ( Store.Role.User | Store.Role.Assistant | Store.Role.System
+        | Store.Role.Request_failure ) ) -> false
+  in
+  { turn = m.turn_ref; chat_at = (if stored_later then None else Some at) }
+;;
+
+let own_rows ~keeper_name ~surface placed =
+  let surface = String.trim surface in
+  let self = Keeper_identity.Keeper_id.of_string keeper_name in
+  let is_own (m : Store.chat_message) =
+    match m.role with
+    | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure
+    | Store.Role.Tool ->
+      true
+    | Store.Role.User ->
+      (match sending_keeper m, self with
+       | Some sender, Some self -> Keeper_identity.Keeper_id.equal sender self
+       | Some (_ : Keeper_identity.Keeper_id.t), None
+       | None, (Some (_ : Keeper_identity.Keeper_id.t) | None) ->
+         false)
+  in
+  List.filter_map
+    (fun (at, (m : Store.chat_message)) ->
+      if on_lane ~surface m && is_own m then Some (written_at ~at m) else None)
+    placed
 ;;
 
 let respond_unverified ?passive_replay_error ~writer ~surface (page : Store.history_page) : string =

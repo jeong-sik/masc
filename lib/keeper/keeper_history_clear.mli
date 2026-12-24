@@ -18,9 +18,7 @@ type error =
 type history =
   | Emptied of { cleared_message_count : int; kept_message_count : int; checkpoint_found : bool }
       (** [kept_message_count] counts the System messages a clear that
-          preserves them keeps. They can hold retained tool results and
-          working-state summaries, so a clear that keeps any does not end what
-          the session has read ({!Keeper_session_record}). *)
+          preserves them keeps. *)
   | Removed of { checkpoint_path : string;
                  undecodable : Keeper_checkpoint_store.checkpoint_load_error }
 
@@ -65,4 +63,7 @@ val belongs_to : receipt -> authority -> bool
 val checkpoint : receipt -> Keeper_checkpoint_ref.t option
 val allows_turn_reset : receipt -> bool
 val history : receipt -> history
+val nothing_left : receipt -> bool
+(** Whether the clear left nothing of the conversation in the saved history:
+    no message was kept. A kept System message is text from before the clear. *)
 val error_to_string : error -> string

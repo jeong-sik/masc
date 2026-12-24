@@ -82,7 +82,7 @@
 (test
  (name test_keeper_fork_transcript)
  (modules test_keeper_fork_transcript)
- (libraries masc masc_test_deps masc.keeper_fork masc.keeper_scheduling_laws masc.keeper_runtime masc.keeper_chat_delivery_identity masc.keeper_chat_operations masc.ag_ui yojson unix))
+ (libraries masc masc_test_deps masc.keeper_fork masc.keeper_scheduling_laws masc.keeper_runtime masc.keeper_chat_delivery_identity masc.keeper_chat_operations masc.ag_ui masc.outside_text_laws yojson unix))
 
 (test
  (name test_keeper_fork_workload)

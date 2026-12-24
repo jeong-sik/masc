@@ -401,6 +401,10 @@ let committed_paths ~base_path ~keeper_name =
     | Fs_compat.Other -> Error "tool outbox is not a directory" in
   Ok (directory, List.map (Filename.concat directory) names)
 
+let holds_nothing ~base_path ~keeper_name =
+  let* _directory, paths = committed_paths ~base_path ~keeper_name in
+  Ok (List.is_empty paths)
+
 let read_committed path =
   let* json = read path in
   match json with

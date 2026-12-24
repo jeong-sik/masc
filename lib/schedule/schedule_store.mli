@@ -287,6 +287,8 @@ val update_request :
     replacing due time and expiry. The current row and its replacement must both belong to
     [authority] before any write. Replacement ownership uses the current
     row's scheduler, and the stored requester and scheduler are preserved.
+    A replacement that no Keeper wrote ([written_in] is [None]) keeps the
+    stored one: its payload can still hold what that Keeper's turn wrote.
     [expected_instance_id] makes the replacement conditional: under the
     mutation lock the stored row must carry that instance id, or the result is
     {!Stale_instance} and nothing is written. A caller that built the

@@ -72,6 +72,11 @@ val consumed_resolution_origin :
   base_path:string -> id:string -> keeper_name:string -> tool_name:string -> input:Yojson.Safe.t ->
   (Keeper_continuation_channel.t * string option) option
 
+val asked_in : base_path:string -> id:string -> Ids.Turn_ref.t option
+(** The turn whose call asked for this approval, approved, rejected or still
+    pending. [None] when the store holds no such approval of this workspace,
+    or its request names no turn. *)
+
 val approved_resolution_delivery :
   base_path:string ->
   id:string ->

@@ -4,17 +4,21 @@ type t =
   }
 
 let collect ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
+  let trace_id = meta.runtime.trace_id in
   let session_dir = Keeper_types_support.keeper_session_dir config
-      (Keeper_id.Trace_id.to_string meta.runtime.trace_id) in
-  (* Same eight-message conversation window as direct-turn context, but tools
-     cannot displace conversation and the messages retain their provenance.
-     The latest autonomous conclusion is separate: it may contain the next
-     step taken after the direct exchange. Neither is inferred open work. *)
-  let conversation = Keeper_turn_fragments.read_recent_messages
-      ~session_dir ~roles:[Agent_core.Types.User; Assistant] ~limit:8 Main in
-  let autonomous_reply = Keeper_turn_fragments.read_recent_messages
-      ~session_dir ~roles:[Agent_core.Types.Assistant] ~limit:1 Internal in
-  { conversation; autonomous_reply }
+      (Keeper_id.Trace_id.to_string trace_id) in
+  match Keeper_session_record.(conversation ~trace_id
+      (place ~base_path:config.base_path ~keeper_name:meta.name)) with
+  | Error detail -> { conversation = Error detail; autonomous_reply = Error detail }
+  | Ok conversation ->
+    let read = Keeper_turn_fragments.read_recent_messages ~conversation ~session_dir in
+    (* Same eight-message conversation window as direct-turn context, but tools
+       cannot displace conversation and the messages retain their provenance.
+       The latest autonomous conclusion is separate: it may contain the next
+       step taken after the direct exchange. Neither is inferred open work. *)
+    { conversation = read ~roles:[Agent_core.Types.User; Assistant] ~limit:8 Main
+    ; autonomous_reply = read ~roles:[Agent_core.Types.Assistant] ~limit:1 Internal
+    }
 
 type transmission = Absent | Evidence of string | Preview of string | Unavailable of string
 

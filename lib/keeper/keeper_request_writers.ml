@@ -12,19 +12,20 @@ let section_writers : Layers.source -> Outside_text_writer.identity list = funct
       | Lane_updates | Autonomous_trigger | Scheduled_automation )
   | Layers.Unattributed (Layers.World_frame | Direct_turn | Direct_host_notes) ->
     []
-  (* This Keeper's own calls and work. What this session did after its record
-     started holds only writers the record has; work from before a history
-     clear is the road §7 item 8 holds back. *)
+  (* This Keeper's own calls and work. What this conversation did holds only
+     writers the record has, and both leave out the rows of an earlier one
+     ({!Keeper_session_record.holds_row}). *)
   | Layers.Layer (Layers.Own_recent_actions | Recent_work) -> []
   (* The turn recorded each line's writer before it ran
-     ({!Keeper_world_observation_message_scope.writers}). *)
-  | Layers.Unattributed Layers.Direct_conversation -> []
-  (* Goal, Task, Board, mention, broadcast and event rows, memory facts, and
+     ({!Keeper_world_observation_message_scope.writers} and
+     [pending_writers]). *)
+  | Layers.Unattributed Layers.Direct_conversation | Layers.Layer Layers.Pending_mentions -> []
+  (* Goal, Task, Board, broadcast and event rows, memory facts, and
      turn instructions the request carried: none keeps a record of who wrote
      it yet. A section the renderer did not partition cannot be named. *)
   | Layers.Layer
       ( Layers.Active_goals | Goal_observations | Current_task | Completion_authority
-      | Task_cancellations | Work_events | Pending_mentions | Own_board_posts
+      | Task_cancellations | Work_events | Own_board_posts
       | Board_activity | Fleet_messages )
   | Layers.Unattributed
       ( Layers.Direct_task | Direct_turn_instructions | Host_workspace_recall

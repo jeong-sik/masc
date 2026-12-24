@@ -122,10 +122,11 @@ let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) 
     (match Keeper_fork_workspace.read_pocket ~config ~keeper:meta_after_triage.name
        ~trace:(Keeper_id.Trace_id.to_string meta_after_triage.runtime.trace_id)
        ~post_id:stim.post_id completion with
-     | Ok pocket ->
+     | Ok { pocket; made_in } ->
        Stimulus_observed
          [ Keeper_world_observation.pending_board_event_of_fork
-             ~keeper_name:meta_after_triage.name ~arrived_at:stim.arrived_at completion ~pocket ]
+             ~keeper_name:meta_after_triage.name ~arrived_at:stim.arrived_at ~made_in completion
+             ~pocket ]
      | Error detail -> Stimulus_fork_unavailable (completion.fk_id, detail))
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Tool_result_ready _

@@ -715,12 +715,17 @@ let run_keeper_invocation_turn_admitted_inner
          a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
       let record_writers =
         match operation_start with
-        | Keeper_turn_driver.From_admitted_input _ -> Keeper_tool_entry.record_turn_writers
+        | Keeper_turn_driver.From_admitted_input _ ->
+          Keeper_tool_entry.record_turn_writers ~keeper_turn_id
         | From_runtime_retry | From_other_continuation ->
           Keeper_tool_entry.record_continuation_writers
       in
       match
+        (* A clear is refused while a chat request waits for its approval or
+           its receipt. One that has not started waits through it, and what the
+           Keeper sent to itself was written in the conversation that ended. *)
         record_writers ~config:ctx.config ~meta
+          ~made_in:(Keeper_earlier_turns.of_speaker ~keeper_name:meta.name input_speaker)
           (input_writers @ Keeper_world_observation_message_scope.writers recent_direct_lines)
       with
       | Error error ->

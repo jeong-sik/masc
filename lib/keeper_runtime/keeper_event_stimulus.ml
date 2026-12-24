@@ -351,8 +351,8 @@ let task_outcome_post_id (outcome : task_outcome) =
 (* Queues are per Keeper, so the event id alone names the row: the same event
    delivered to one Keeper again, by another cable or a later pass, is the
    same row. *)
-let patchbay_event_post_id (event : patchbay_event) =
-  "patchbay-event:" ^ event.pe_event_id
+let patchbay_post_id ~event_id = "patchbay-event:" ^ event_id
+let patchbay_event_post_id (event : patchbay_event) = patchbay_post_id ~event_id:event.pe_event_id
 
 let hitl_resolution_decision_to_string = function
   | Hitl_approved -> "approve"

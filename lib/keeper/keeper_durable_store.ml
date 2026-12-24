@@ -684,7 +684,8 @@ let session_record_store =
   ; on_refusal =
       "a session record that does not decode reads as not recorded: every \
        outward call of that keeper is judged without knowing who wrote what \
-       it read"
+       it read, its next turn is shown neither its recent work nor its recent \
+       chat, and a history clear fails"
   ; scan =
       (fun ~base_path ->
          scan_keeper_dirs ~base_path (fun report ~keeper_id ->

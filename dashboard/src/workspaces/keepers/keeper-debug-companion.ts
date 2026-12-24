@@ -729,7 +729,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     setContextStatus('대화 컨텍스트 초기화 중…')
-    const res = await clearKeeperHistoryAction(targetKeeper, 'operator_debug_companion_clear', true)
+    const res = await clearKeeperHistoryAction(targetKeeper, 'operator_debug_companion_clear')
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
       setContextStatus(`Clear 실패: ${res.error.message}`)

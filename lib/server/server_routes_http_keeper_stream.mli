@@ -547,7 +547,13 @@ module For_testing : sig
   val has_external_speaker : keeper_chat_stream_request -> bool
   val message_for_request : keeper_chat_stream_request -> string
   val chat_surface_of_request : keeper_chat_stream_request -> Surface_ref.t
-  val chat_speaker_of_request : keeper_chat_stream_request -> Keeper_chat_store.speaker
+  val chat_speaker_of_request :
+    chat_writer:Keeper_chat_writer.t ->
+    keeper_chat_stream_request ->
+    Keeper_chat_store.speaker
+  (** The speaker the chat row records: the person of
+      {!input_speaker_of_request}. A guest is written as the account that wrote,
+      with authority [External]. *)
   val approval_gate_for_speaker :
     Keeper_chat_store.speaker -> create:(unit -> 'gate) -> 'gate option
   (** The tool approval gate a turn gets from who started it: [create ()]
@@ -557,8 +563,8 @@ module For_testing : sig
     chat_writer:Keeper_chat_writer.t ->
     keeper_chat_stream_request ->
     Keeper_input_speaker.t
-  (** The speaker the turn stamps on its input: a guest when [chat_writer]
-      names one, else the four cases of {!chat_speaker_of_request}. *)
+  (** The speaker the turn stamps on its input
+      ({!Keeper_request_speaker.person_of_parts}). *)
   val turn_instructions_for_request : keeper_chat_stream_request -> string option
   val direct_message_of_request :
     keeper_chat_stream_request -> Keeper_invocation_contract.direct_message

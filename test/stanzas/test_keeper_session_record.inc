@@ -1,5 +1,5 @@
-; The writers a Keeper session has read: kept until a clear leaves the
-; session without a message, and unrecorded when a line does not decode.
+; The writers a Keeper's conversation holds and where it starts: kept until a
+; clear ends it, and unrecorded when a line does not decode.
 
 (test
  (name test_keeper_session_record)

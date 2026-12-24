@@ -12,6 +12,7 @@ let with_keeper
       ?(save_checkpoint = true)
       ?(prior_input_unavailable = false)
       ?(official_owner_epoch = Keeper_official_client_session_store.process_epoch ())
+      ?preserve_system_prompt
       ~paused
       ~install_owner
       f
@@ -144,8 +145,11 @@ max-context = 200000
         Keeper_publication_recovery_availability.non_runtime_provider }
   in
   let clear () =
+    let kept = match preserve_system_prompt with
+      | None -> []
+      | Some keep -> [ "preserve_system_prompt", `Bool keep ] in
     match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_clear"
-      ~args:(`Assoc [ "name", `String meta.name; "reason", `String "operator reset" ]) with
+      ~args:(`Assoc ([ "name", `String meta.name; "reason", `String "operator reset" ] @ kept)) with
     | Some result -> result
     | None -> fail "clear tool was not dispatched"
   in
@@ -170,10 +174,8 @@ let check_refused result =
 ;;
 
 let check_empty load =
-  let messages = Context.messages_of_context (load ()) in
-  check bool "conversation is empty" true
-    (List.for_all (fun (message : Agent_core.Types.message) ->
-       message.role = Agent_core.Types.System) messages)
+  check int "conversation is empty" 0
+    (List.length (Context.messages_of_context (load ())))
 ;;
 
 let check_official_session_cleared official_session =
@@ -246,6 +248,8 @@ let writer_record (config : Workspace.config) (meta : Keeper_meta_contract.keepe
   Keeper_session_record.place ~base_path:config.base_path ~keeper_name:meta.name
 ;;
 
+let start_record = Masc_test_deps.start_session_record
+
 (* How often the turn log says that the history was cleared. *)
 let clears_in_turn_log (config : Workspace.config) (meta : Keeper_meta_contract.keeper_meta) =
   Keeper_turn_log_store.path_for_keepers_dir
@@ -285,8 +289,8 @@ let as_newer_version path =
 
 (* A checkpoint no turn can decode fails every turn, so the operator's clear
    deletes it: the canonical is gone, nothing else in the session directory
-   changes (the history window included), the Keeper's session record starts,
-   and the next turn starts from no checkpoint. *)
+   changes (the history window included), the conversation ends on the Keeper's
+   session record, and the next turn starts from no checkpoint. *)
 let test_undecodable_checkpoint_is_removed () =
   with_keeper ~paused:false ~install_owner:true
   @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session ~restart:_ ->
@@ -312,13 +316,17 @@ let test_undecodable_checkpoint_is_removed () =
   check bool "the canonical checkpoint is gone" true (is_absent path);
   check (list string) "nothing else changed in the session directory" others_before
     (session_entries session_dir);
-  (* The clear kept no message, so it starts the session record (#60723). *)
-  check bool "the session record starts with Started and holds nothing else" true
+  (* Nobody recorded who wrote what this Keeper had read. Nothing of it is
+     left, so the next conversation starts with nobody. *)
+  check bool "the conversation ends and keeps nobody" true
     (match Keeper_session_record.read_lines (writer_record config meta) with
-     | Ok [ (1, Ok Keeper_session_record.Started) ] -> true
+     | Ok
+         [ 1, Ok Keeper_session_record.Started_midway
+         ; 2, Ok (Keeper_session_record.Cleared ((_ : Keeper_session_record.mark), []))
+         ] -> true
      | _ -> false);
-  check bool "the answer says the record started" true
-    Yojson.Safe.Util.(Tool_result.data result |> member "session_record_started" |> to_bool);
+  check int "the answer names nobody" 0
+    Yojson.Safe.Util.(Tool_result.data result |> member "writers_kept" |> to_list |> List.length);
   check bool "a removed checkpoint counts as found" true
     Yojson.Safe.Util.(Tool_result.data result |> member "checkpoint_found" |> to_bool);
   (* No message was counted and no system prompt was kept, so neither is
@@ -558,24 +566,101 @@ let test_an_absent_checkpoint_is_still_a_clear () =
   check_official_session_cleared official_session
 ;;
 
-(* The clear's start line cannot mend a writer record with a line that does
-   not decode, so the answer does not say the record started. *)
-let test_a_damaged_writer_record_is_not_called_started () =
+let check_unfinished (result : Tool_result.result) =
+  match result with
+  | Tool_result.Failed { effect_disposition = Tool_result.Proven_post_effect; _ } -> ()
+  | Tool_result.Failed _ | Tool_result.Completed _ | Tool_result.Deferred _ ->
+    failf "the clear did not say that it ran and did not finish: %s" (Tool_result.message result)
+;;
+
+(* Nobody can say where the conversation starts on a record with a line that
+   does not decode, and one more line would not mend it. The saved messages are
+   gone, the clear did not end the conversation, and the answer says so. *)
+let test_a_clear_without_a_readable_record_is_a_failure () =
   with_keeper ~paused:false ~install_owner:true
-  @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session:_ ~restart:_ ->
-  Unix.unlink (checkpoint_path config meta);
+  @@ fun ~config ~meta ~saved:_ ~save:_ ~load ~clear ~official_session:_ ~restart:_ ->
   let place = writer_record config meta in
-  Keeper_session_record.append place Keeper_session_record.Started |> require_ok;
+  start_record place;
   Out_channel.with_open_gen
     [ Open_append; Open_binary ]
     0o600
     (Keeper_session_record.path place)
     (fun channel -> Out_channel.output_string channel "not a record line\n");
   let result = clear () in
+  check_unfinished result;
+  check bool "the answer names the file" true
+    (String_util.contains_substring (Tool_result.message result)
+       (Keeper_session_record.path place));
+  check_empty load;
+  check int "no line was added to the record" 2
+    (List.length (Keeper_session_record.read_lines place |> require_ok))
+;;
+
+let guest = Outside_text_laws.Slack_account (Some "T1", "U1")
+
+let with_what_a_guest_wrote ?(compacted = false) ?preserve_system_prompt f =
+  with_keeper ?preserve_system_prompt ~paused:false ~install_owner:true
+  @@ fun ~config ~meta ~saved ~save ~load:_ ~clear ~official_session:_ ~restart:_ ->
+  if compacted then save (Context.append saved (Agent_core.Types.system_msg "a summary"));
+  let place = writer_record config meta in
+  start_record place;
+  Keeper_session_record.enter place [ guest ] |> require_ok;
+  f ~config ~meta ~place ~clear
+;;
+
+(* Whom the clear's own line, the last one, keeps for the next conversation. *)
+let kept_on_record place =
+  match List.rev (Keeper_session_record.read_lines place |> require_ok) with
+  | (_, Ok (Keeper_session_record.Cleared (_, kept))) :: _ -> kept
+  | _ -> fail "the clear ended no conversation"
+;;
+
+let check_kept writers place result =
   check bool (Tool_result.message result) true (Tool_result.is_success result);
-  check bool "a record that does not read did not start" false
-    Yojson.Safe.Util.(
-      Tool_result.data result |> member "session_record_started" |> to_bool)
+  check bool "the answer names them" true
+    (Yojson.Safe.Util.(Tool_result.data result |> member "writers_kept" |> to_list)
+     = List.map Outside_text_writer.identity_to_json writers);
+  check bool "and so does the record" true (kept_on_record place = writers)
+;;
+
+let test_a_clear_that_leaves_nothing_keeps_nobody () =
+  with_what_a_guest_wrote
+  @@ fun ~config:_ ~meta:_ ~place ~clear -> check_kept [] place (clear ())
+;;
+
+(* A System message of the conversation goes with it, unless the operator asks
+   for it to stay. *)
+let test_a_clear_takes_a_system_message_along () =
+  with_what_a_guest_wrote ~compacted:true
+  @@ fun ~config:_ ~meta:_ ~place ~clear -> check_kept [] place (clear ())
+;;
+
+let test_a_clear_that_leaves_a_system_message_keeps_the_guest () =
+  with_what_a_guest_wrote ~compacted:true ~preserve_system_prompt:true
+  @@ fun ~config:_ ~meta:_ ~place ~clear -> check_kept [ guest ] place (clear ())
+;;
+
+(* The next turn is given the result of a call the ended conversation made. *)
+let test_a_clear_beside_an_undelivered_result_keeps_the_guest () =
+  with_what_a_guest_wrote
+  @@ fun ~config ~meta ~place ~clear ->
+  Keeper_client_tool_outbox.retain ~base_path:config.base_path ~keeper_name:meta.name
+    ~origin:(Keeper_continuation_channel.unrouted "test receipt")
+    { thread_id = "session"; turn_id = "turn"; call_id = "call"; tool_name = "Execute"
+    ; arguments = Unknown; response = `String "a result nobody read" }
+  |> require_ok;
+  check_kept [ guest ] place (clear ())
+;;
+
+(* An official client's next session is given the stored turns. The conversation
+   ends for the rows, and the turns that did not go keep their writers. *)
+let test_a_clear_that_leaves_the_stored_turns_is_a_failure () =
+  with_what_a_guest_wrote
+  @@ fun ~config ~meta ~place ~clear ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+  Unix.mkdir (Keeper_canonical_turn_store.db_path ~keepers_dir ~keeper_id:meta.name) 0o700;
+  check_unfinished (clear ());
+  check bool "the guest stays" true (kept_on_record place = [ guest ])
 ;;
 
 let test_superseded_checkpoint_clears_like_an_absent_one () =
@@ -994,8 +1079,18 @@ let () =
                    test_clear_reports_a_delete_that_did_not_happen
                ; test_case "a clear without a checkpoint still ends the conversation" `Quick
                    test_an_absent_checkpoint_is_still_a_clear
-               ; test_case "a damaged writer record is not called started" `Quick
-                   test_a_damaged_writer_record_is_not_called_started
+               ; test_case "a clear without a readable record is a failure" `Quick
+                   test_a_clear_without_a_readable_record_is_a_failure
+               ; test_case "a clear that leaves nothing keeps nobody" `Quick
+                   test_a_clear_that_leaves_nothing_keeps_nobody
+               ; test_case "a clear takes a System message along" `Quick
+                   test_a_clear_takes_a_system_message_along
+               ; test_case "a clear that leaves a System message keeps the guest" `Quick
+                   test_a_clear_that_leaves_a_system_message_keeps_the_guest
+               ; test_case "a clear beside an undelivered result keeps the guest" `Quick
+                   test_a_clear_beside_an_undelivered_result_keeps_the_guest
+               ; test_case "a clear that leaves the stored turns is a failure" `Quick
+                   test_a_clear_that_leaves_the_stored_turns_is_a_failure
                ; test_case "superseded checkpoint clears like an absent one" `Quick
                    test_superseded_checkpoint_clears_like_an_absent_one
                ; test_case "paused stale epoch clears without resume" `Quick

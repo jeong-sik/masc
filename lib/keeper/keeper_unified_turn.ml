@@ -427,19 +427,36 @@ let run_keeper_cycle
            | Ok execution ->
              (* The heartbeat gives every cycle a batch of settled approvals;
                 an empty one resumes nothing. *)
+             let settled =
+               Option.fold ~none:[] ~some:Keeper_hitl_resolution_batch.resolutions hitl_resolutions
+             in
              let record_writers =
-               match
-                 ( deferred_runtime_lane
-                 , Option.fold
-                     ~none:[]
-                     ~some:Keeper_hitl_resolution_batch.resolutions
-                     hitl_resolutions )
-               with
-               | None, [] -> Keeper_tool_entry.record_turn_writers
+               match deferred_runtime_lane, settled with
+               | None, [] -> Keeper_tool_entry.record_turn_writers ~keeper_turn_id
                | Some _, _ | None, _ :: _ -> Keeper_tool_entry.record_continuation_writers
              in
-             record_writers ~config ~meta
-               (Keeper_unified_prompt.autonomous_user_message_writers observation)
+             (* Text this Keeper's own model wrote in an earlier turn. A
+                settled approval brings back the call it was asked for, the
+                rows bring a question, a schedule's message or what a fork was
+                given, and a line still owed can be a request it sent to
+                itself. *)
+             let made_in =
+               List.map
+                 (fun (resolution : Keeper_event_queue.hitl_resolution) ->
+                    Keeper_approval_queue.asked_in
+                      ~base_path:config.base_path ~id:resolution.approval_id)
+                 settled
+               @ Keeper_earlier_turns.of_events ~config ~keeper_name:meta.name
+                   observation.pending_board_events
+               @ Keeper_earlier_turns.of_owed_lines ~keeper_name:meta.name
+                   observation.pending_messages
+             in
+             (* The lines still owed an answer ride the turn's context, and
+                each row names who wrote it. *)
+             record_writers ~config ~meta ~made_in
+               (Keeper_unified_prompt.autonomous_user_message_writers observation
+                @ Keeper_world_observation_message_scope.pending_writers
+                    observation.pending_messages)
              |> Result.map (fun () -> entry_profile_defaults, execution)
          in
          (match profile_and_execution

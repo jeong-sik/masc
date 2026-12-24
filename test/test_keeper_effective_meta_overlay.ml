@@ -1087,6 +1087,50 @@ let test_status_keeps_short_answers_and_excludes_internal_sources () =
   Alcotest.(check (list string)) "persisted answers survive source-based history selection"
     answers visible
 
+(* The history file keeps the rows of a conversation that a clear has ended. *)
+let test_status_tail_stays_in_the_running_conversation () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
+  let name = "status-conversation" in
+  write_keeper_toml ~keepers_dir ~name ~sandbox_profile:"docker"
+    ~instructions:"read persisted conversation history";
+  let config = Workspace.default_config base in
+  let meta = seed_runtime_meta config name in
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  let turn absolute_turn = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+  let history_path = Masc.Keeper_types_support.keeper_history_path config trace_id in
+  mkdir_p (Filename.dirname history_path);
+  let row absolute_turn text =
+    Yojson.Safe.to_string (`Assoc
+      [ "role", `String "user"; "source", `String "direct_user"
+      ; "ts_unix", `Float 1.0
+      ; "turn_ref", Ids.Turn_ref.to_yojson (turn absolute_turn)
+      ; "content_blocks", `List [ `Assoc [ "type", `String "text"; "text", `String text ] ] ])
+  in
+  write_file history_path
+    (row 1 "a guest wrote this" ^ "\n" ^ row 2 "asked after the clear" ^ "\n");
+  let place = Masc.Keeper_session_record.place ~base_path:config.base_path ~keeper_name:name in
+  Masc_test_deps.start_session_record place;
+  Masc_test_deps.clear_session_record place ~next_turn:(turn 2) ~chat_end:0;
+  let status () =
+    status_json_with_args config (`Assoc
+      [ "name", `String name; "fast", `Bool true
+      ; "include_context", `Bool false; "include_history_tail", `Bool true
+      ; "tail_messages", `Int 10 ])
+  in
+  let open Yojson.Safe.Util in
+  Alcotest.(check (list string)) "the tail starts where the conversation starts"
+    [ "asked after the clear" ]
+    (status () |> member "history_tail" |> to_list
+     |> List.map (fun item -> item |> member "content" |> to_string));
+  Out_channel.with_open_gen [ Open_wronly; Open_append ] 0o600
+    (Masc.Keeper_session_record.path place)
+    (fun output -> output_string output "{}\n");
+  let refused = status () in
+  Alcotest.(check bool) "a record that does not read gives no tail" true
+    (member "history_tail" refused = `Null);
+  Alcotest.(check bool) "and the answer says why" true
+    (member "history_tail_error" refused <> `Null)
+
 (* The status's message count is the head's: it holds with the messages'
    objects gone. *)
 let test_status_message_count_reads_the_head () =
@@ -2623,6 +2667,8 @@ let () =
             `Quick test_status_message_count_reads_the_head;
           Alcotest.test_case "status keeps short answers and excludes internal sources"
             `Quick test_status_keeps_short_answers_and_excludes_internal_sources;
+          Alcotest.test_case "the history tail stays in the running conversation"
+            `Quick test_status_tail_stays_in_the_running_conversation;
           Alcotest.test_case "fast status selects repository inspection explicitly"
             `Quick test_status_repository_inspection_selection;
           Alcotest.test_case "status rejects tail order outside schema" `Quick

@@ -2219,7 +2219,7 @@ module Make (Gate : GATE) = struct
              else Ok ()
            in
            match
-             Keeper_chat_store.load_history_page_result
+             Keeper_chat_store.load_placed_page_result
                ~base_dir:config.Workspace.base_path
                ~keeper_name:meta.name
                ?cursor
@@ -2233,7 +2233,10 @@ module Make (Gate : GATE) = struct
                | Invalid_row _ | Row_exceeds_window | Io_error _ -> Tool_args.Internal_error
              in
              discord_tool_error ~code (Keeper_chat_history_page.error_to_string error)
-           | Ok page ->
+           | Ok (placed, next_cursor) ->
+             let page =
+               { Keeper_chat_store.history_messages = List.map snd placed; next_cursor }
+             in
              (* Task-1596: hand the read the same binding knowledge post gets,
                 so an unbound connector label or a label matching no lane is
                 refused with an error instead of a silent zero-row page. A
@@ -2273,9 +2276,24 @@ module Make (Gate : GATE) = struct
                   | Ok () -> []
                   | Error (_ : string) -> [ Outside_text_laws.Unknown_writer ]
                 in
-                Keeper_tool_execution.success body
-                |> Keeper_tool_execution.with_read_writers
-                     (Keeper_surface_read.lane_writers ~surface page @ replay_writers)
+                (* A row this Keeper left before a clear can hold what others
+                   wrote in the conversation that ended. *)
+                (match
+                   Keeper_session_record.enter_read_back
+                     (Keeper_session_record.place
+                        ~base_path:config.Workspace.base_path
+                        ~keeper_name:meta.name)
+                     ~trace_id:meta.runtime.trace_id
+                     (Keeper_surface_read.own_rows ~keeper_name:meta.name ~surface placed)
+                 with
+                 | Ok () ->
+                   Keeper_tool_execution.success body
+                   |> Keeper_tool_execution.with_read_writers
+                        (Keeper_surface_read.lane_writers ~surface page @ replay_writers)
+                 | Error detail ->
+                   discord_tool_error ~code:Tool_args.Internal_error
+                     ("the rows are withheld: the session record could not take the writers of \
+                       the conversation they are from. " ^ detail))
               | Error refusal ->
                 Keeper_tool_execution.failure
                   ~class_:Tool_result.Policy_rejection

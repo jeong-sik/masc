@@ -109,6 +109,28 @@ let check_librarian base_path =
   | _ -> Alcotest.fail "channel transcript became general long-term context"
 ;;
 
+(* A fork can read a room before a clear and have its answer stored after it.
+   Where the row starts says only when it was stored, so a read of it brings
+   back whoever wrote in the conversation that ended. *)
+let check_read_back_after_a_clear ~base_path =
+  let module Record = Keeper_session_record in
+  let guest = Outside_text_laws.Slack_account (Some "123", "guest") in
+  let place = Record.place ~base_path ~keeper_name:keeper in
+  Masc_test_deps.start_session_record place;
+  require (Record.enter place [guest]);
+  Masc_test_deps.clear_session_record place
+    ~next_turn:(Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:1) ~chat_end:0;
+  match Chat.load_placed_page_result ~base_dir:base_path ~keeper_name:keeper () with
+  | Error _ -> Alcotest.fail "the transcript did not read"
+  | Ok (placed, (_ : Keeper_chat_history_page.cursor option)) ->
+    let answers = Keeper_surface_read.own_rows ~keeper_name:keeper ~surface:"slack" placed in
+    check "both Slack answers are the Keeper's own" (List.length answers = 2);
+    require (Record.enter_read_back place
+               ~trace_id:(require (Keeper_id.Trace_id.of_string trace)) answers);
+    check "the guest is back on the record"
+      (Record.record place = Outside_text_laws.Recorded [guest])
+;;
+
 let exercise env sw base_path work =
   Masc_test_deps.ensure_rng_initialized ();
   Masc_test_deps.init_eio_clock ~sw env;
@@ -258,6 +280,7 @@ let transcript ~uid ~base_path ~database =
   send ~network:`Slack ~event:"2.0" `Cancelled;
   send ~network:`Discord ~event:"112" `Unknown;
   check_librarian base_path;
+  check_read_back_after_a_clear ~base_path;
   check "no dialogue opened a parent input"
     (Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name:keeper
      |> require |> Keeper_event_queue_state.intake_ordered_selections = [])

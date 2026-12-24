@@ -42,12 +42,29 @@ let said (row : Store.chat_message) =
       | System | Request_failure | Tool -> None
 ;;
 
-let earlier ~base_path ~keeper address =
-  match Store.load_result ~base_dir:base_path ~keeper_name:keeper with
-  | Error e ->
-    Error ("the earlier conversation could not be read: " ^ Keeper_chat_history_page.error_to_string e)
-  | Ok rows ->
-    Ok (Store.conversation_rows rows |> List.filter (in_room address) |> List.filter_map said)
+(* The transcript keeps the rows of the conversations a clear has ended. While
+   the session record does not read, nobody can tell them from the running
+   one's, and the fork answers from the message alone. *)
+let earlier ~base_path ~keeper ~trace_id address =
+  match
+    Keeper_session_record.conversation ~trace_id
+      (Keeper_session_record.place ~base_path ~keeper_name:keeper)
+  with
+  | Error detail ->
+    Log.Keeper.warn ~keeper_name:keeper "the fork goes on without the earlier conversation: %s"
+      detail;
+    Ok []
+  | Ok conversation ->
+    let select ~at (row : Store.chat_message) =
+      Keeper_session_record.holds_row conversation ~turn:row.turn_ref ~chat_at:(Some at)
+    in
+    (match Store.load_selected_result ~select ~base_dir:base_path ~keeper_name:keeper with
+     | Error e ->
+       Error
+         ("the earlier conversation could not be read: "
+          ^ Keeper_chat_history_page.error_to_string e)
+     | Ok rows ->
+       Ok (Store.conversation_rows rows |> List.filter (in_room address) |> List.filter_map said))
 ;;
 
 module For_testing = struct

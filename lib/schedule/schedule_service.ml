@@ -37,6 +37,7 @@ let make_request
       ~schedule_id
       ?requested_at
       ?expires_at
+      ?written_in
       ~requested_by
       ~scheduled_by
       ~due_at
@@ -48,7 +49,7 @@ let make_request
   (* NDT-OK: API boundary default; callers may provide requested_at explicitly. *)
   let requested_at = Option.value requested_at ~default:(now ()) in
   Schedule_domain.create_request ~schedule_id ~requested_by ~scheduled_by
-    ~requested_at ~due_at ?expires_at ~payload ~source ?recurrence ()
+    ~requested_at ~due_at ?expires_at ?written_in ~payload ~source ?recurrence ()
   |> function
   | Ok request -> Ok request
   | Error msg -> Error (Invalid_request msg)
@@ -73,6 +74,7 @@ let create
   ?schedule_id:provided_schedule_id
   ?requested_at
   ?expires_at
+  ?written_in
   ~requested_by
   ~scheduled_by
   ~due_at
@@ -88,7 +90,7 @@ let create
   let* () = due_not_before_now ~now ~due_at in
   let schedule_id = schedule_id provided_schedule_id in
   let* request =
-    make_request ~schedule_id ?requested_at ?expires_at ~requested_by
+    make_request ~schedule_id ?requested_at ?expires_at ?written_in ~requested_by
       ~scheduled_by ~due_at ~payload ~source ?recurrence ()
   in
   Schedule_store.insert_request config ~runner_tick_sec request |> map_store
@@ -104,6 +106,7 @@ let update
       ~schedule_id
       ?requested_at
       ?expires_at
+      ?written_in
       ~requested_by
       ~scheduled_by
       ~due_at
@@ -113,7 +116,7 @@ let update
       ()
   =
   let* request =
-    make_request ~schedule_id ?requested_at ?expires_at ~requested_by
+    make_request ~schedule_id ?requested_at ?expires_at ?written_in ~requested_by
       ~scheduled_by ~due_at ~payload ~source ?recurrence ()
   in
   Schedule_store.update_request config ~authority ~now ~runner_tick_sec ?timing_update

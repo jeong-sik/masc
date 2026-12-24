@@ -3,10 +3,10 @@ open Masc_tui_core
 open Json_decode_fields
 module G = Board_posts_graphql_t
 
-type board_sort =
-  | Sort_recent
+type board_sort = G.board_sort_order =
   | Sort_hot
   | Sort_trending
+  | Sort_recent
   | Sort_updated
   | Sort_discussed
 
@@ -64,16 +64,9 @@ let next_board_sort = function
   | Sort_updated -> Sort_discussed
   | Sort_discussed -> Sort_recent
 
-let sort_order = function
-  | Sort_recent -> G.Sort_recent
-  | Sort_hot -> G.Sort_hot
-  | Sort_trending -> G.Sort_trending
-  | Sort_updated -> G.Sort_updated
-  | Sort_discussed -> G.Sort_discussed
-
 let board_list_path { Feed_filter.sort_by; hearth; signal_only } ~limit =
-  Board_posts_graphql_query.get_path ~first:limit
-    ~sort_by:(sort_order sort_by) ~hearth ~exclude_system:signal_only
+  Board_posts_graphql_query.get_path ~first:limit ~sort_by ~hearth
+    ~exclude_system:signal_only
 
 let board_post_path ~post_id = Board_post_graphql_query.get_path ~id:post_id
 let board_hearths_path = Board_hearths_graphql_query.get_path

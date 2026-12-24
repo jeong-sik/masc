@@ -291,11 +291,7 @@ let reread_board (m : Model.t) =
           get_cmd e
             (Cmd.Get_board_feed
                {
-                 sort_by =
-                   Wire_board.board_sort_to_string
-                     knowledge.board_sort_by;
-                 hearth = knowledge.board_hearth;
-                 signal_only = knowledge.board_signal_only;
+                 filter = Knowledge_board_store.board_filter knowledge;
                  limit = Some 50;
                  offset = None;
                });

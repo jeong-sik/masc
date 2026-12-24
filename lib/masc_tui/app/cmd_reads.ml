@@ -418,7 +418,7 @@ let rec execute_get t ~epoch req =
                 |> candle_ledger_read_result)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_board_feed _ ->
+        | Cmd.Get_board_feed { filter; _ } ->
             let feed_res =
               fetch_and_decode_get t ~path ~decode:(fun json ->
                   match Wire_board.decode_board_feed ~observed_at json with
@@ -439,10 +439,10 @@ let rec execute_get t ~epoch req =
                        Ui_bus.publish_snapshot t.Executor_state.bus
                          ~key:(Executor_bus.Key_get (epoch, path ^ "#meta"))
                          (Msg.Http_reply
-                            { epoch; reply = Msg.Reply_board_feed_meta meta })
+                            { epoch; reply = Msg.Reply_board_feed_meta { filter; meta } })
                    | None -> ());
-                  Msg.Reply_board_feed (Ok feed)
-              | Error _ as err -> Msg.Reply_board_feed err
+                  Msg.Reply_board_feed { filter; result = Ok feed }
+              | Error err -> Msg.Reply_board_feed { filter; result = Error err }
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_board_hearths ->

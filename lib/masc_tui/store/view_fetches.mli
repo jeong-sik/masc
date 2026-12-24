@@ -6,6 +6,11 @@
 
 val fetches_for_current_view : ?force:bool -> Model.t -> Cmd.t list
 
+val board_reads_for_new_filter : before:Model.t -> Model.t -> Cmd.t list
+(** The feed for the Board's filter, when it is another one than [before] and
+    the current view draws the Board. A feed still out for the old filter is
+    dropped when it arrives. *)
+
 val tools_roster_reads : before:Model.t -> Model.t -> Cmd.t list
 (** Read the newly selected Keeper after the roster arrives or changes. *)
 

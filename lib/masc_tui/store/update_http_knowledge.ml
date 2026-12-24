@@ -3,9 +3,14 @@ open Masc_tui_protocol
 
 let on_knowledge f (m : Model.t) = { m with knowledge = f m.knowledge }
 
-let board_feed ~now
+let shows_filter filter (m : Model.t) =
+  Wire_board.Feed_filter.equal filter
+    (Knowledge_board_store.board_filter m.knowledge)
+
+let board_feed ~now ~filter
     (result : (Wire_board.board_feed, Msg.http_error) result)
     (m : Model.t) =
+  if not (shows_filter filter m) then (m, []) else
   match result with
   | Ok feed ->
       let next0 =
@@ -62,12 +67,14 @@ let board_feed ~now
         ~source:Health.Source_client_http ~ko:"보드 피드 조회"
         ~en:"Board feed fetch" err m
 
-let board_feed_meta (meta : Wire_board.board_feed_meta) (m : Model.t) =
-  ( {
-      m with
-      knowledge = Knowledge_board_store.apply_board_feed_meta meta m.knowledge;
-    }
-  , [] )
+let board_feed_meta ~filter (meta : Wire_board.board_feed_meta) (m : Model.t) =
+  if not (shows_filter filter m) then (m, [])
+  else
+    ( {
+        m with
+        knowledge = Knowledge_board_store.apply_board_feed_meta meta m.knowledge;
+      }
+    , [] )
 
 let board_thread ~now
     ~(post_id : string)

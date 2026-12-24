@@ -2451,7 +2451,7 @@ let test_remote_editor_escape_hatch_blocked () =
       in
       Alcotest.(check bool) "local keeper toml not created" false
         (Sys.file_exists keeper_path);
-      let blocked_msgs =
+      let io_refusals =
         List.filter_map
           (function
             | Ui_bus.Stream_event msg -> (
@@ -2494,8 +2494,8 @@ let test_remote_editor_escape_hatch_blocked () =
                 | Msg.Stream_gap _ ->
                     None)
             | Ui_bus.Snapshot _ | Ui_bus.Stream_gap _ -> None)
-          drained
       in
+      let blocked_msgs = io_refusals drained in
       Alcotest.(check int) "Keeper TOML target emitted blocked ack" 1
         (List.length blocked_msgs);
       List.iter
@@ -2505,7 +2505,32 @@ let test_remote_editor_escape_hatch_blocked () =
           match m1.toast with
           | Some _ -> ()
           | None -> Alcotest.fail "expected error toast on blocked remote $EDITOR")
-        blocked_msgs);
+        blocked_msgs;
+      (* A link to itself fails to open for every user, root included. *)
+      Fs_compat.mkdir_p (Filename.dirname keeper_path);
+      Unix.symlink keeper_path keeper_path;
+      let unreadable =
+        Eio_main.run @@ fun env ->
+        Eio.Switch.run @@ fun sw ->
+        let clock = Eio.Stdenv.clock env in
+        let io = Io_domain.start ~sw ~env in
+        let worker = Worker_pool.create ~sw (Eio.Stdenv.domain_mgr env) in
+        let bus = Executor_bus.create_bus () in
+        let exec =
+          Executor_state.create ~sw ~io ~worker ~clock
+            ~cli:{ remote_cli with Cli_args.scheme = "http"; host = "127.0.0.1" } ~bus
+            ~bearer_token:None ~voice_backend:fake_voice ~editor_handoff:handoff
+            ~on_quit:(fun _ -> ()) ~on_restart:(fun () -> ()) ()
+        in
+        Cmd_executor.execute exec
+          (Cmd.Open_editor_escape_hatch (Cmd.Edit_keeper_toml "alpha"));
+        let items = Ui_bus.drain bus in
+        Cmd_executor.shutdown exec;
+        io_refusals items
+      in
+      Alcotest.(check int) "an unreadable Keeper TOML is reported" 1
+        (List.length unreadable);
+      Alcotest.(check int) "and no empty editor opens over it" 0 !pause_calls);
 
   (* 3. Settings Target_keeper_create + Open_external refuses cleanly with a
      toast instead of falling back to Edit_runtime_toml. *)
@@ -4896,6 +4921,20 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
         false (String.equal fname fname2);
       Alcotest.(check bool) "suffix uses unique hex tail, not constant '-artifact'"
         true (contains_substring ~needle:"6d7e8f90.html" fname);
+      List.iter
+        (fun (ext, kept, opens) ->
+          let name =
+            Desktop_handoff.build_artifact_export_filename ~filename_stem:"photo" ~id:"img-1" ~ext
+          in
+          Alcotest.(check string) ("saved as " ^ kept) kept (Filename.extension name);
+          let path = Filename.concat fake_base name in
+          (match Fs_compat.save_file_atomic path "bytes" with
+           | Ok () -> ()
+           | Error e -> Alcotest.fail e);
+          Alcotest.(check bool) ("opens " ^ kept) opens
+            (Desktop_handoff.is_safe_local_export_file path))
+        [ (".png", ".png", true); (".jpg", ".jpg", true); (".webp", ".webp", true);
+          (".gif", ".gif", true); (".command", ".bin", false) ];
       let good_file = Filename.concat fake_base "ok.html" in
       let bad_file = Filename.concat fake_base "bad.sh" in
       (match Fs_compat.save_file_atomic good_file "<!doctype html><h1>Safe</h1>" with
@@ -5489,9 +5528,10 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       ( "Get_board_feed"
       , Cmd.Get_board_feed
           {
-            sort_by = "recent";
-            hearth = None;
-            signal_only = false;
+            filter =
+              { Masc_tui_protocol.Wire_board.Feed_filter.sort_by =
+                  Masc_tui_protocol.Wire_board.Sort_recent;
+                hearth = None; signal_only = false };
             limit = Some 30;
             offset = None;
           } );

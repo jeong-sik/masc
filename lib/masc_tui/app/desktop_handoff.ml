@@ -37,7 +37,8 @@ let normalize_export_ext ext =
   match String.lowercase_ascii (String.trim ext) with
   | ".html" | "html" -> ".html"
   | ".md" | "md" | "markdown" -> ".md"
-  | _ -> ".md"
+  | (".png" | ".jpg" | ".webp" | ".gif") as image -> image
+  | _ -> ".bin"
 
 let build_artifact_export_filename ~filename_stem ~id ~ext =
   let safe_ext = normalize_export_ext ext in
@@ -67,10 +68,12 @@ let build_artifact_export_filename ~filename_stem ~id ~ext =
   in
   stem ^ suffix ^ safe_ext
 
+let openable_extensions = [ ".html"; ".md"; ".png"; ".jpg"; ".webp"; ".gif" ]
+
 let is_safe_local_export_file path =
   let lower = String.lowercase_ascii (String.trim path) in
   let ext_ok =
-    String.ends_with ~suffix:".html" lower || String.ends_with ~suffix:".md" lower
+    List.exists (fun suffix -> String.ends_with ~suffix lower) openable_extensions
   in
   if not ext_ok then false
   else

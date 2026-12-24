@@ -1079,10 +1079,7 @@ let fetches_for_workspace ~force (m : Model.t) =
            (needs_fetch ~force m.knowledge.board)
            (Cmd.Get_board_feed
               {
-                sort_by =
-                  Wire_board.board_sort_to_string m.knowledge.board_sort_by;
-                hearth = m.knowledge.board_hearth;
-                signal_only = m.knowledge.board_signal_only;
+                filter = Knowledge_board_store.board_filter m.knowledge;
                 limit = Some 30;
                 offset = None;
               })
@@ -1214,10 +1211,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.knowledge.board)
                (Cmd.Get_board_feed
                   {
-                    sort_by =
-                  Wire_board.board_sort_to_string m.knowledge.board_sort_by;
-                    hearth = m.knowledge.board_hearth;
-                    signal_only = m.knowledge.board_signal_only;
+                    filter = Knowledge_board_store.board_filter m.knowledge;
                     limit = Some 50;
                     offset = None;
                   })
@@ -1936,6 +1930,19 @@ let plan_view ~force ~also (m : Model.t) =
     (get_cmds @ post_cmds @ mcp_schema_cmds @ skill_read_cmds)
 
 let fetches_for_current_view ?(force = false) m = plan_view ~force ~also:[] m
+
+let board_reads_for_new_filter ~(before : Model.t) (m : Model.t) =
+  if
+    Wire_board.Feed_filter.equal
+      (Knowledge_board_store.board_filter before.knowledge)
+      (Knowledge_board_store.board_filter m.knowledge)
+  then []
+  else
+    List.filter
+      ((function
+        | Cmd.Http_get { req = Cmd.Get_board_feed _; _ } -> true
+        | _ -> false) [@warning "-4"])
+      (fetches_for_current_view m)
 
 let fetches_for_whole_screen m = plan_view ~force:true ~also:attention_reads m
 

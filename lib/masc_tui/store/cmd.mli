@@ -55,9 +55,7 @@ type get_request =
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
   | Get_board_feed of {
-      sort_by : string;
-      hearth : string option;
-      signal_only : bool;
+      filter : Wire_board.Feed_filter.t;
       limit : int option;
       offset : int option;
     }

@@ -48,9 +48,7 @@ type get_request =
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
   | Get_board_feed of {
-      sort_by : string;
-      hearth : string option;
-      signal_only : bool;
+      filter : Wire_board.Feed_filter.t;
       limit : int option;
       offset : int option;
     }
@@ -779,9 +777,11 @@ let get_request_path = function
   | Get_machine_screen { source; _ } -> Wire_machine_stream.screen_path source
   | Get_keeper_items { target; _ } -> Wire_wardrobe.path target
   | Get_candle_ledger { limit } -> Wire_candle.candle_ledger_path ?limit ()
-  | Get_board_feed { sort_by; hearth; signal_only; limit; offset } ->
-      Wire_board.board_list_path ~sort_by ?hearth ~signal_only ?limit
-        ?offset ()
+  | Get_board_feed
+      { filter = { Wire_board.Feed_filter.sort_by; hearth; signal_only }; limit; offset } ->
+      Wire_board.board_list_path
+        ~sort_by:(Wire_board.board_sort_to_string sort_by)
+        ?hearth ~signal_only ?limit ?offset ()
   | Get_board_hearths -> Wire_board.board_hearths_path
   | Get_board_thread { post_id; comment_limit } ->
       Wire_board.board_post_path ~post_id ?comment_limit ()

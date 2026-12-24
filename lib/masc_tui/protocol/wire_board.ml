@@ -826,6 +826,19 @@ let equal_board_sort a b =
   | Sort_discussed, (Sort_recent | Sort_hot | Sort_trending | Sort_updated) ->
       false
 
+module Feed_filter = struct
+  type t = {
+    sort_by : board_sort;
+    hearth : string option;
+    signal_only : bool;
+  }
+
+  let equal a b =
+    equal_board_sort a.sort_by b.sort_by
+    && Option.equal String.equal a.hearth b.hearth
+    && Bool.equal a.signal_only b.signal_only
+end
+
 let next_board_sort = function
   | Sort_recent -> Sort_hot
   | Sort_hot -> Sort_trending

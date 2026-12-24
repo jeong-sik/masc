@@ -855,7 +855,7 @@ let populated_model ~cols ~rows ~lang =
     |> Config_store.stage_patch ~full_key:"turn.stream_idle_timeout_sec"
          (Wire_config.Set_int
             { table = "turn"; key = "stream_idle_timeout_sec"; value = 180 })
-    |> Config_store.apply_patch_response ~dry_run:true dry_run_resp
+    |> Config_store.apply_patch_response ~dry_run:true ~ops:[] dry_run_resp
   in
   let incidents, _ =
     Incidents.empty
@@ -1139,7 +1139,11 @@ let test_all_7_overlays () =
             in
             let cfg =
               base.config
-              |> Config_store.apply_patch_response ~dry_run:false saved_resp
+              |> Config_store.apply_patch_response ~dry_run:false
+                   ~ops:
+                     [ Wire_config.Set_int
+                         { table = "turn"; key = "stream_idle_timeout_sec"; value = 180 } ]
+                   saved_resp
             in
             {
               base with

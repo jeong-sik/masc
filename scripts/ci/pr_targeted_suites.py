@@ -13,6 +13,12 @@ from targeted_suites import StanzaError, _skip_dir, atoms, enumerate_suite_sourc
 MODULE_ROOTS = {"bin", "lib", "packages", "test", "tools"}
 OCAML_SUFFIXES = {".ml", ".mli"}
 
+# Fixtures that suites share, and no test cases. The type check compiles every
+# suite that uses one. A change here comes with the suites it is made for, and
+# those are changed tests, so it does not select the rest: 609 suites use
+# Masc_test_deps, and a changed comment ran them all (#62573).
+SHARED_FIXTURES = Path("test/deps")
+
 
 # This integration suite calls Runtime and uses a fake Claude Code process.
 # Its assertions cover Runtime_claude_code even though the test only names
@@ -31,6 +37,38 @@ OCAML_TOKENS = re.compile(
 )
 
 
+# A constructor is spelled like a module, and `Error` is both: a change to
+# error.ml selected every suite that matches a result (1782 suites, #62568).
+# A name is a module when a dot follows it or when it stands where OCaml takes
+# only a module: after open, include, `module type of` or `(module`, on the
+# right of `module X =`, or alone between the parentheses of an application.
+# There the name may end a path, as in `module Log = Masc.Keeper_turn_log`.
+DOT_AFTER = re.compile(r"\s*\.")
+CLOSING_AFTER = re.compile(r"\s*\)")
+PATH_BEFORE = re.compile(r"(?:[A-Z][\w']*\s*\.\s*)+$")
+MODULE_KEYWORDS = ("open", "open!", "include", "of", "module")
+KEYWORD_BEFORE = re.compile(r"(?<![\w'])(?:open!?|include|of|module)$")
+BINDING_BEFORE = re.compile(r"\bmodule\s[^=]*=$")
+# How far back to look for the words before a name.
+WORDS_BEFORE = 200
+
+
+def names_a_module(source, start, end):
+    if DOT_AFTER.match(source, end):
+        return True
+    before = source[max(0, start - WORDS_BEFORE):start].rstrip()
+    if before.endswith("."):
+        before = PATH_BEFORE.sub("", before).rstrip()
+    if before.endswith("("):
+        before = before[:-1].rstrip()
+        applied = before and (before[-1].isalnum() or before[-1] in "_')")
+        if applied and CLOSING_AFTER.match(source, end):
+            return True
+    if before.endswith("="):
+        return bool(BINDING_BEFORE.search(before))
+    return before.endswith(MODULE_KEYWORDS) and bool(KEYWORD_BEFORE.search(before))
+
+
 def module_references(source):
     comment_depth = 0
     for match in OCAML_TOKENS.finditer(source):
@@ -39,7 +77,8 @@ def module_references(source):
             comment_depth += 1
         elif token == "*)" and comment_depth:
             comment_depth -= 1
-        elif comment_depth == 0 and "A" <= token[0] <= "Z":
+        elif (comment_depth == 0 and "A" <= token[0] <= "Z"
+              and names_a_module(source, match.start(), match.end())):
             yield token
 
 
@@ -145,11 +184,13 @@ def _build_reverse_caller_index(repo_root, excluded_files):
 
 def select_suites(repo_root, changed_paths):
     changed = set(changed_paths)
-    modules = {
-        changed_module(path)
+    module_paths = {
+        path
         for path in changed
         if path.parts and path.parts[0] in MODULE_ROOTS and path.suffix in OCAML_SUFFIXES
+        and SHARED_FIXTURES not in path.parents
     }
+    modules = {changed_module(path) for path in module_paths}
     if not modules and not any(path.suffix in OCAML_SUFFIXES for path in changed):
         return {}
 
@@ -191,11 +232,8 @@ def select_suites(repo_root, changed_paths):
     }
     raw_uncovered = {
         (path.parent.as_posix(), changed_module(path))
-        for path in changed
-        if path.parts
-        and path.parts[0] in MODULE_ROOTS
-        and path.suffix in OCAML_SUFFIXES
-        and path not in suite_files
+        for path in module_paths
+        if path not in suite_files
         and path.with_suffix(".ml") not in suite_files
         and changed_module(path) not in covered_modules
         and changed_module(path) not in covered_integration

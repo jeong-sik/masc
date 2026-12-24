@@ -74,6 +74,49 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 with self.subTest(path=path):
                     self.assertEqual(select_suites(root, [Path(path)]), {suite: [module]})
 
+    def test_a_constructor_spelled_like_the_module_is_no_use_of_it(self):
+        uses = {
+            "test_dot": "let _ = Error.to_string",
+            "test_open": "open Agent_core.Error",
+            "test_alias": "module E = Agent_core.Error",
+            "test_typed_alias": "module E : S = Error",
+            "test_argument": "module T = Make (Clock) (Agent_core.Error)",
+            "test_packed": "let _ = run (module Error : S)",
+            "test_type_of": "module type S = module type of Error",
+        }
+        constructors = {
+            "test_match": "let f = function Ok x -> x | Error e -> raise e",
+            "test_value": "let x = Error (Failure text)",
+            "test_qualified": "let x = Stdlib.Error 1",
+            "test_bare": "type level = Info | Error\nlet all = [ Info; Error ]",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "test"
+            tests.mkdir()
+            names = " ".join([*uses, *constructors])
+            (tests / "dune").write_text(f"(tests (names {names}))\n", encoding="utf-8")
+            for name, source in (uses | constructors).items():
+                (tests / f"{name}.ml").write_text(source, encoding="utf-8")
+            self.assertEqual(
+                select_suites(root, [Path("lib/base/error.ml")]),
+                {name: ["Error"] for name in uses},
+            )
+
+    def test_a_change_to_the_shared_fixtures_selects_only_changed_tests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test" / "deps").mkdir(parents=True)
+            (root / "test" / "deps" / "dune").write_text("(library (name shared))\n", encoding="utf-8")
+            (root / "test" / "deps" / "shared.ml").write_text("let value = ()", encoding="utf-8")
+            (root / "test" / "dune").write_text("(tests (names test_new test_other))\n", encoding="utf-8")
+            for name in ("test_new", "test_other"):
+                (root / "test" / f"{name}.ml").write_text("let _ = Shared.value", encoding="utf-8")
+            self.assertEqual(
+                select_suites(root, [Path("test/deps/shared.ml"), Path("test/test_new.ml")]),
+                {"test_new": ["changed test"]},
+            )
+
     def test_suite_owns_the_executable_it_declares_as_a_dependency(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

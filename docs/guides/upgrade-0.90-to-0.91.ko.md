@@ -21,10 +21,8 @@
    [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 거기 있는 [고치기-task]는 0.90.0으로 올릴 때의
    일입니다. 검사가 거절하면 고친 뒤에 설치합니다. 설치 끝에 `a carried Add-on package` 경고가 나오면
    [설치-2]도 실행합니다.
-   `lane-addon tool request owners`를 거절하면 11월에 없앤 Add-on이 남긴 요청 기록이 있는 것입니다. 0.91.0은
-   `preparation_intended`, `preparation_observed`, `replacement_intended`, `replacement_observed`,
-   `refusal_settled` 이벤트를 읽지 않습니다. 서버를 멈춘 채로 `.masc/lane-addons/tool-request-owners/`
-   아래에서 검사가 말하는 요청을 지웁니다 (#62674).
+   검사가 `lane-addon tool request owners`를 거절하면 [없앤 Add-on의 요청 기록](#없앤-add-on의-요청-기록)을
+   봅니다. **검사의 `fresh state:` 줄대로 지우지 않습니다.**
 5. **켠 뒤** [화면을 새로 엽니다](#켠-뒤).
 
 돌아가려면 [되돌아가야 한다면](#되돌아가야-한다면)을 봅니다.
@@ -120,22 +118,54 @@ PY
 
 `driver` 줄이 나오지 않거나 「괜찮습니다」가 나오면 이 절은 끝입니다. 둘 다 아니면 **서버를 멈추고 백업한
 뒤에** 설정 폴더를 작업 공간 밖으로 옮깁니다. `NEWCONF`에는 서버를 켜는 사용자가 가진, 작업 공간 밖의
-폴더를 적습니다. 그 경로에 링크가 있어도 되지만, `masc/official-clients`와 그 아래에는 링크를 두지
-않습니다. 있으면 Keeper가 시작하지 않습니다.
+폴더를 적습니다. 그 경로에 링크가 있어도 되지만, `masc/official-clients`부터 Keeper마다 있는 폴더까지는
+링크를 두지 않습니다. 있으면 Keeper가 시작하지 않습니다. Keeper의 폴더 안에 서버가 만든 링크는 그대로 둡니다.
 
 ```sh
 NEWCONF=/path/outside/workspace/config
 OLDCONF="${XDG_CONFIG_HOME:-$HOME/.config}"
-mkdir -p "$NEWCONF" && test ! -e "$NEWCONF/masc" && cp -Rp "$OLDCONF/masc" "$NEWCONF/masc" && echo '복사했습니다'
+mkdir -p "$NEWCONF" && test ! -e "$NEWCONF/masc" && cp -Rp "$OLDCONF/masc/." "$NEWCONF/masc" && echo '복사했습니다'
 ```
 
-그다음 서버와 `masc` 명령을 켜는 곳마다 `XDG_CONFIG_HOME`을 `NEWCONF`의 경로로 정합니다.
+그다음 서버와 `masc` 명령을 켜는 곳마다 `XDG_CONFIG_HOME`을 `NEWCONF`의 경로로 정합니다. 그 값으로 위의
+Python 확인을 한 번 더 실행해 「괜찮습니다」가 나오는지 봅니다.
 
 - **`masc` 폴더를 복사하지 않고 변수만 바꾸면 서버가 켜지지 않습니다.** 그 폴더에 이 작업 공간의 계정
   기록이 어디 있는지가 적혀 있습니다. `the external store does not confirm it`이 나오면 이 경우입니다.
 - 옛 `masc` 폴더는 지우지 않습니다. 계정 저장소가 아직 그 안에 있을 수 있고, 되돌아갈 때도 씁니다.
 - `XDG_CONFIG_HOME`은 서버가 켜는 다른 프로그램도 봅니다. 서버와 Keeper가 옛 폴더에 있던 설정을 쓴다면(예:
   `gh`, `git`, `muse`) 그 폴더도 복사합니다.
+
+## 없앤 Add-on의 요청 기록
+
+[검사-1]이나 [검사-2]가 `lane-addon tool request owners`를 거절할 때만 봅니다. 서버는 멈춘 채로 둡니다.
+
+**거절됐다고 모두 지우지 않습니다.** 지금 쓰는 Task 검증, Goal 검증, Candle 감정, 이미지 읽기의 요청도 같은 곳에
+있고, 본문이 없거나 내용이 틀려도 같은 이름으로 거절합니다. 검사의 `fresh state:` 줄은 거절한 요청 하나가
+아니라 같은 종류의 요청이 모두 든 폴더 둘을 말합니다.
+
+이 변경으로 지울 것은 11월에 없앤 Add-on이 남긴 요청뿐입니다. 0.91.0은 그 Add-on만 쓰던 이벤트
+`preparation_intended`, `preparation_observed`, `replacement_intended`, `replacement_observed`,
+`refusal_settled`를 읽지 않습니다 (#62674). 아래 명령이 그 이벤트가 든 요청의 파일과 종류를 보여 줍니다.
+아무것도 지우지 않습니다.
+
+```sh
+BASE=/path/to/workspace
+OWNERS="$BASE/.masc/lane-addons/tool-request-owners"
+test ! -d "$OWNERS" || find -H "$OWNERS" -type f -name '*.json' -exec jq -r '
+  select(any(.progress[]; .event == ("preparation_intended", "preparation_observed",
+    "replacement_intended", "replacement_observed", "refusal_settled")))
+  | "\(input_filename)\t\(.scope)"' {} \;
+```
+
+- **지웁니다:** 명령에 나온 파일이 검사의 `refusal:` 줄에도 있고, 그 줄이 `unknown request progress event`로
+  끝나고, 종류가 `workspace-curator`이거나 `keeper-librarian-`으로 시작할 때. 그 파일만 지웁니다.
+- **지우지 않습니다:** 나머지 모두. 이 변경 때문에 거절된 것이 아닙니다. `refusal:` 줄의 까닭을 읽고
+  [저장 상태 거절 해결](DURABLE-STORE-HARD-CUT.md#lane-add-on-tool-request-owners)을 봅니다. 까닭을 모르면 설치하지
+  않고 0.90.0에 머뭅니다.
+
+지운 뒤 검사를 다시 실행합니다. 지운 요청의 본문은 `tool-request-bodies/`에 남습니다. 검사는 그것을 거절하지
+않으니 그대로 둡니다.
 
 ## 켠 뒤
 
